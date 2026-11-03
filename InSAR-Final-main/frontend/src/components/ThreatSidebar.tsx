@@ -344,6 +344,10 @@ function SelectedBuilding({
   const pixelShare = bundle.insarPixelShare[row];
   const composite = bundle.compositeRisk[row];
   const dangerLevel = bundle.dangerLevel[row];
+  // No InSAR measurement: there is no movement reading and (unless a structural UNSAFE
+  // flag set a floor) no collapse score. Nothing below may present a number for it.
+  const unmeasured = isUnmeasured(bundle, row);
+  const scored = Number.isFinite(composite);
   // A certifier (engineer/authority) has recorded an on-the-ground assessment for this
   // building. This is GROUND-VERIFIED PROVENANCE, not a safety verdict — the danger
   // badge below is independent and still shows red if the building is unsafe.
@@ -358,7 +362,7 @@ function SelectedBuilding({
   // model: movement sets the magnitude, susceptibility only amplifies it.
   // Anchors mirror the backend named constants (COLLAPSE_* in postprocess.py).
   // NaN-means-unknown: an unmeasured term contributes exactly 0 (no phantom).
-  const subsScore  = clamp01(-v_end / 20);                                  // W_SUBS  0.45
+  const subsScore  = Number.isFinite(v_end) ? clamp01(-v_end / 20) : 0;     // W_SUBS  0.45
   const accelScore = Number.isFinite(accel) ? clamp01(-accel / 8) : 0;      // W_ACCEL 0.25
   const shearScore = Number.isFinite(ew_end)                               // W_SHEAR 0.20 (nominal)
     ? clamp01((Math.abs(ew_end) - 1.5) / 4) : 0;                            //   knee 1.5, span 4
@@ -412,7 +416,7 @@ function SelectedBuilding({
         <Metric label="Subsidence V"    value={fmtMm(v_now)}        unit="mm/yr" severe={severe}      sigma={vSigma} />
         <Metric label="Horizontal drift" value={fmtDrift(ew_now)}    unit="mm/yr" severe={driftSevere} sigma={ewSigma} />
         <Metric label="Cum displ"        value={fmtMm(d_now)}        unit="mm" />
-        <Metric label="Coherence"        value={coh.toFixed(2)}      severe={coh < 0.3} />
+        <Metric label="Coherence"        value={Number.isFinite(coh) ? coh.toFixed(2) : "—"} severe={coh < 0.3} />
         <TrendMetric accel={accel} />
         {/* Shoreline/riparian distances are REAL OSM-derived geometry (Ref_One
             Phase 1): join_insar.build_real_env supplies fetch_shoreline_dist_m /
@@ -438,8 +442,14 @@ function SelectedBuilding({
       <div className="mt-4">
         <div className="flex justify-between text-[10px] uppercase tracking-widest text-slate-500">
           <span>Collapse score</span>
-          <span className="tabular-nums text-slate-300">{(composite * 100).toFixed(0)}%</span>
+          <span className="tabular-nums text-slate-300">{scored ? `${(composite * 100).toFixed(0)}%` : "No data"}</span>
         </div>
+        {!scored ? (
+          <p className="mt-1 text-[10px] text-slate-500 leading-snug">
+            No collapse score: InSAR has no coherent measurement of this building, so
+            there is no movement to score. This is not a low score.
+          </p>
+        ) : <>
         <StackedRiskBar
           composite={composite}
           subs={wSubs * subsScore}
@@ -465,12 +475,16 @@ function SelectedBuilding({
           <span className="tabular-nums text-slate-400">×{(1 + suscUplift).toFixed(2)}</span>{" "}
           only amplifies a building already moving.
         </p>
-        <CohortContext
+        </>}
+        {/* Percentiles rank SCORED, measured buildings only — an unmeasured building's
+            stored 50 is a neutral placeholder, not a rank, so it is not shown. */}
+        {!unmeasured && <CohortContext
           compositePct={cohortComp}
           shearPct={cohortShear}
           cohortN={cohortN}
-        />
+        />}
         <BlockContext
+          ranked={!unmeasured}
           blockPct={cohortBlock}
           count={blkCount}
           worstVelocity={blkWorstVel}
@@ -1031,8 +1045,8 @@ function CohortContext({
  * threats). Singleton blocks suppress the percentile, same as the peer cohort.
  */
 function BlockContext({
-  blockPct, count, worstVelocity, confirmed,
-}: { blockPct: number; count: number; worstVelocity: number; confirmed: number }) {
+  ranked, blockPct, count, worstVelocity, confirmed,
+}: { ranked: boolean; blockPct: number; count: number; worstVelocity: number; confirmed: number }) {
   const hot = confirmed > 0 || worstVelocity < VEL_SEVERE_MM_YR;
   return (
     <div className={[
@@ -1045,10 +1059,12 @@ function BlockContext({
         Block context · ~170 m grid ({count} building{count === 1 ? "" : "s"})
       </div>
       <div className="mt-0.5">
-        {count > 1
+        {!ranked
+          ? <>this building not measured · </>
+          : count > 1
           ? <>rank <span className={blockPct >= 75 ? "text-amber-200" : "text-slate-100"}>{ordinal(blockPct)}</span> pct in block · </>
           : <>sole building in block · </>}
-        worst <span className={worstVelocity < VEL_SEVERE_MM_YR ? "text-red-300" : "text-slate-100"}>{worstVelocity.toFixed(1)}</span> mm/yr
+        worst <span className={worstVelocity < VEL_SEVERE_MM_YR ? "text-red-300" : "text-slate-100"}>{fmtMm(worstVelocity)}</span> mm/yr{Number.isFinite(worstVelocity) ? "" : " (no measured building)"}
       </div>
       {confirmed > 0 && (
         <div className="mt-0.5 text-red-300">

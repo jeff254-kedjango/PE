@@ -18,7 +18,7 @@ import { MapboxOverlay } from "@deck.gl/mapbox";
 import { SolidPolygonLayer, PolygonLayer, ScatterplotLayer, TextLayer } from "@deck.gl/layers";
 import "maplibre-gl/dist/maplibre-gl.css";
 
-import { Bundle, Classification, velocityAt, displacementAt, coherenceAt, horizontalVelocityAt, buildingSeries, blockPolygon, buildingCentroid } from "../lib/bundle";
+import { Bundle, Classification, velocityAt, displacementAt, coherenceAt, horizontalVelocityAt, buildingSeries, blockPolygon, buildingCentroid, riskRankWithinAoi } from "../lib/bundle";
 import { ApiError, AoiSummary, useAoiBundle, useAoiRegistry } from "../lib/useAois";
 import { initTelemetryFromUrl, meterBuildingView } from "../lib/telemetry";
 import { useShopsOnMap, ShopOnMap } from "../lib/useShopsOnMap";
@@ -275,25 +275,10 @@ function MapPane({
    * whatever the absolute level. The cross-AOI ABSOLUTE lens is danger_level
    * (the badge tier), shown alongside; the two are deliberately never conflated.
    * Computed once per bundle: O(n log n) sort here, then O(1) lookup per building
-   * at paint. riskRank[i] ∈ [0,1]; 1 = highest-risk in this AOI. */
+   * at paint. riskRank[i] ∈ [0,1]; 1 = highest-risk in this AOI; NaN = no data. */
   const riskRank = useMemo<Float32Array | null>(() => {
     if (!bundle) return null;
-    const risk = bundle.compositeRisk;
-    const n = risk.length;
-    const order = Array.from({ length: n }, (_, i) => i);
-    order.sort((a, b) => risk[a] - risk[b]);
-    const rank = new Float32Array(n);
-    // Average-rank for ties so a flat plateau of equal risk shares one colour
-    // rather than fanning across the ramp by array order.
-    let i = 0;
-    while (i < n) {
-      let j = i;
-      while (j + 1 < n && risk[order[j + 1]] === risk[order[i]]) j++;
-      const t = n > 1 ? (i + j) / 2 / (n - 1) : 0;
-      for (let k = i; k <= j; k++) rank[order[k]] = t;
-      i = j + 1;
-    }
-    return rank;
+    return riskRankWithinAoi(bundle);
   }, [bundle]);
 
   /* ---- Map init (once) -------------------------------------------------- */
@@ -1004,8 +989,12 @@ function MapPane({
           return {
             text:
               `block · ${d.count} buildings\n` +
-              `worst velocity: ${d.worstVelocity.toFixed(1)} mm/yr\n` +
-              `mean risk: ${(d.meanRisk * 100).toFixed(0)} · max ${(d.maxRisk * 100).toFixed(0)}\n` +
+              (Number.isFinite(d.worstVelocity)
+                ? `worst velocity: ${d.worstVelocity.toFixed(1)} mm/yr\n`
+                : `worst velocity: no data\n`) +
+              (Number.isFinite(d.maxRisk)
+                ? `mean risk: ${(d.meanRisk * 100).toFixed(0)} · max ${(d.maxRisk * 100).toFixed(0)}\n`
+                : `risk: no data\n`) +
               `confirmed threats: ${d.confirmed}`,
           };
         }
@@ -1232,6 +1221,8 @@ function MapPane({
  *  and is marked by the animated cyan/white halo instead.
  * =========================================================================== */
 function velocityToRGBA(v: number, coh: number): [number, number, number, number] {
+  // Unmeasured: NaN must never reach the ramp (it fell through to Math.round(NaN)).
+  if (!Number.isFinite(v)) return NO_DATA_RGBA;
   // Clamp + normalize
   let t = (v - VELOCITY_FLOOR_MM_YR) / (VELOCITY_CEIL_MM_YR - VELOCITY_FLOOR_MM_YR);
   if (t < 0) t = 0; else if (t > 1) t = 1;
@@ -1272,7 +1263,12 @@ function velocityToRGBA(v: number, coh: number): [number, number, number, number
  *  green/amber/red stops, traversed the other way, plus the shared coherence
  *  desaturation so untrustworthy footprints never shout a confident colour.
  * =========================================================================== */
+// "No data": flat, desaturated slate — the same colour driftToRGBA uses for unmeasured
+// drift. Deliberately NOT on the green→red ramp, so missing data never reads as safe.
+const NO_DATA_RGBA: [number, number, number, number] = [71, 85, 105, 90];
+
 function riskRankToRGBA(rank: number, coh: number): [number, number, number, number] {
+  if (!Number.isFinite(rank)) return NO_DATA_RGBA;
   let t = rank;
   if (t < 0) t = 0; else if (t > 1) t = 1;
 
@@ -1315,7 +1311,7 @@ function driftToRGBA(ew: number, coh: number): [number, number, number, number] 
   // decompose east-west). Paint a flat, desaturated slate — honestly "unknown",
   // not a blue/orange drift reading we don't have. NaN must never reach the ramp
   // math below (it propagates to Math.round(NaN) and paints garbage).
-  if (!Number.isFinite(ew)) return [71, 85, 105, 90];   // slate-600 @ low alpha
+  if (!Number.isFinite(ew)) return NO_DATA_RGBA;   // slate-600 @ low alpha
   // Normalize ew to t in [0, 1] where 0 = -bound (west) and 1 = +bound (east).
   let t = (ew + EW_VELOCITY_BOUND) / (2 * EW_VELOCITY_BOUND);
   if (t < 0) t = 0; else if (t > 1) t = 1;

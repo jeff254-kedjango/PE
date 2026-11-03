@@ -157,6 +157,7 @@ export interface Bundle {
   // Tier 3 (honesty layer): σ on the velocity estimates and peer-cohort percentiles.
   velocitySigmaMmYr:    Float32Array; // σ ≈ k*(1-γ); paired with velocityMmYr end-of-series
   velocityEwSigmaMmYr:  Float32Array; // σ on horizontal-drift; same coherence-driven model
+  insarMeasured:        Uint8Array;   // 1 = InSAR measured this building, 0 = no data (no coherent pixel)
   cohortCompositePct:   Uint8Array;   // 0-100 percentile rank of composite_risk in peer cohort
   cohortShearPct:       Uint8Array;   // 0-100 percentile rank of |v_ew| in peer cohort
   cohortSize:           Uint16Array;  // # of buildings in this building's peer cohort
@@ -312,6 +313,11 @@ export function parseBundle(buf: ArrayBuffer): Bundle {
     dangerLevel:          indexed["danger_level"]              as Uint8Array,
     velocitySigmaMmYr:    indexed["velocity_sigma_mm_yr"]      as Float32Array,
     velocityEwSigmaMmYr:  indexed["velocity_ew_sigma_mm_yr"]   as Float32Array,
+    // Explicit no-data state from the backend. An older backend doesn't send it: derive
+    // it from σ exactly as the backend does (σ is NULL/NaN only for unmeasured rows).
+    insarMeasured:        (indexed["insar_measured"]           as Uint8Array)
+                          ?? Uint8Array.from(indexed["velocity_sigma_mm_yr"] as Float32Array,
+                                             (s) => (Number.isFinite(s) ? 1 : 0)),
     cohortCompositePct:   indexed["cohort_composite_pct"]      as Uint8Array,
     cohortShearPct:       indexed["cohort_shear_pct"]          as Uint8Array,
     cohortSize:           indexed["cohort_size"]               as Uint16Array,
@@ -432,15 +438,48 @@ export function buildingSeries(
 const _DANGER_LABEL = ["STABLE", "LOW", "ELEVATED", "HIGH", "CRITICAL"] as const;
 
 /**
- * True when the building has NO InSAR measurement (no coherent pixel): the serving
- * layer sends a non-finite velocity σ for it. Its absolute tier then carries no
- * information about the ground — the pipeline scored it on a placeholder velocity
- * of 0, which lands on STABLE — so a STABLE tier must be presented as "no data",
- * never as "stable". A tier ABOVE stable on such a building can only come from a
- * structural flag (UNSAFE / AUTH_UNSAFE escalate regardless of motion) and stays.
+ * True when the building has NO InSAR measurement (no coherent pixel) — the backend's
+ * explicit `insar_measured` flag. Such a building has no movement reading: its
+ * collapse score is NaN (no score) and its absolute tier carries no ground
+ * information — STABLE there is only the "no motion signal" default — so STABLE must
+ * be presented as "no data", never as "stable". A tier ABOVE stable (and a finite
+ * score) on such a building can only come from a structural flag (UNSAFE /
+ * AUTH_UNSAFE escalate regardless of motion) and is shown as-is.
  */
 export function isUnmeasured(b: Bundle, i: number): boolean {
-  return !Number.isFinite(b.velocitySigmaMmYr[i]);
+  return b.insarMeasured[i] === 0;
+}
+
+/**
+ * Within-AOI percentile rank of collapse_score, rank[i] ∈ [0,1] (1 = highest risk),
+ * for the idle heat-map. Only SCORED buildings are ranked: an unmeasured building has
+ * no score (NaN) and gets rank NaN, which the map paints as "no data" — it is never
+ * placed on the green→red ramp, and NaN never reaches the sort comparator (which
+ * would make the order inconsistent). A structurally-flagged unmeasured building has
+ * a finite floor score and IS ranked, so it stays red. Ties share their average rank
+ * so a plateau of equal risk shares one colour. O(n log n).
+ */
+export function riskRankWithinAoi(b: Bundle): Float32Array {
+  const risk = b.compositeRisk;
+  const order: number[] = [];
+  for (let i = 0; i < risk.length; i++) if (Number.isFinite(risk[i])) order.push(i);
+  order.sort((x, y) => risk[x] - risk[y]);
+  const n = order.length;
+  const rank = new Float32Array(risk.length).fill(NaN);
+  let i = 0;
+  while (i < n) {
+    let j = i;
+    while (j + 1 < n && risk[order[j + 1]] === risk[order[i]]) j++;
+    const t = n > 1 ? (i + j) / 2 / (n - 1) : 0;
+    for (let k = i; k <= j; k++) rank[order[k]] = t;
+    i = j + 1;
+  }
+  return rank;
+}
+
+/** A CSV number: blank when there is no value (unmeasured), never "NaN" or a fake 0. */
+function csvNum(v: number, digits: number): string {
+  return Number.isFinite(v) ? v.toFixed(digits) : "";
 }
 
 /** CSV tier label: STABLE on an unmeasured building is exported as NO_DATA. */
@@ -460,7 +499,7 @@ export function dangerTierLabel(b: Bundle, i: number): string {
  */
 export function bundleToCsv(b: Bundle, aoiCode: string): string {
   const cols = [
-    "building_id", "aoi", "danger_tier", "collapse_score",
+    "building_id", "aoi", "danger_tier", "insar_measured", "collapse_score",
     "velocity_mm_yr", "velocity_sigma_mm_yr", "ew_drift_mm_yr",
     "trend_r2", "coherence_end", "insar_pixel_share", "data_provenance",
   ];
@@ -475,12 +514,13 @@ export function bundleToCsv(b: Bundle, aoiCode: string): string {
       b.buildingId[i],
       aoiCode,
       dangerTierLabel(b, i),
-      b.compositeRisk[i].toFixed(4),
-      velocityAt(b, i, m_last).toFixed(3),
-      isUnmeasured(b, i) ? "" : b.velocitySigmaMmYr[i].toFixed(3),
-      horizontalVelocityAt(b, i, m_last).toFixed(3),
-      b.trendR2[i].toFixed(3),
-      coherenceAt(b, i, m_last).toFixed(3),
+      isUnmeasured(b, i) ? "no" : "yes",
+      csvNum(b.compositeRisk[i], 4),
+      csvNum(velocityAt(b, i, m_last), 3),
+      csvNum(b.velocitySigmaMmYr[i], 3),
+      csvNum(horizontalVelocityAt(b, i, m_last), 3),
+      csvNum(b.trendR2[i], 3),
+      csvNum(coherenceAt(b, i, m_last), 3),
       b.insarPixelShare[i],
       prov,
     ].join(","));

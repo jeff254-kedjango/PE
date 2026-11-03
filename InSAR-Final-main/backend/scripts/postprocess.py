@@ -375,7 +375,22 @@ def composite_risk(
     **negative = subsidence/accelerating**. NaN-honest: NaN `v_ew`/`accel`/
     `trend_slope` (unmeasured) contribute 0 to their term — never a phantom value,
     never a penalty. Deterministic (no rng).
+
+    UNMEASURED BUILDING (`vel` not finite — no coherent InSAR pixel). There is no
+    movement reading, so there is NO collapse score: the result is NaN ("no data"),
+    never the low score a placeholder velocity of 0 would produce. The one exception
+    is an UNSAFE / AUTH_UNSAFE structural flag — a ground judgement independent of
+    InSAR — which still returns its floor, so a condemned building stays high-risk
+    whether or not the satellite could see it. A CLEARED flag on an unmeasured
+    building is not evidence of low risk either, so it also yields NaN.
     """
+    if not math.isfinite(vel):
+        if structural_flag_state == STRUCT_AUTH_UNSAFE:
+            return STRUCT_AUTH_UNSAFE_FLOOR
+        if structural_flag_state == STRUCT_UNSAFE:
+            return STRUCT_UNSAFE_FLOOR
+        return float("nan")
+
     # ---- Movement magnitude M -------------------------------------------------
     subs_score  = _clip01(-vel / COLLAPSE_VEL_FULL_MM_YR)
     accel_score = 0.0 if not math.isfinite(accel) else _clip01(-accel / COLLAPSE_ACCEL_FULL_MM_YR2)
@@ -929,6 +944,18 @@ def defensibility_thresholds(
 # Cohort percentile context
 # ============================================================================
 
+def _finite_rank_pct(vals: np.ndarray) -> np.ndarray:
+    """`_avg_rank_pct` over the FINITE values only; non-finite (unmeasured) entries get
+    the neutral 50 and take no part in the ranking. Without this, NaN sorts last in
+    argsort and an unmeasured building would be ranked as the WORST in its group (and
+    push every measured building's percentile down)."""
+    out = np.full(vals.size, 50, dtype=np.uint8)
+    finite = np.isfinite(vals)
+    if finite.sum() >= 2:
+        out[finite] = _avg_rank_pct(vals[finite])
+    return out
+
+
 def _avg_rank_pct(vals: np.ndarray) -> np.ndarray:
     """Tie-aware average-rank percentile (0..100) of a 1-D array.
 
@@ -975,7 +1002,7 @@ def _rank_within_groups(
         if len(grp) <= 1:
             continue  # singleton/empty already 50
         idx = np.asarray(grp, dtype=np.int64)
-        out[idx] = _avg_rank_pct(values[idx])
+        out[idx] = _finite_rank_pct(values[idx])
     return out
 
 
@@ -1017,7 +1044,7 @@ def _cohort_percentiles(
             shear_pct[idx[0]]     = 50
             cohort_size[idx[0]]   = 1
             continue
-        composite_pct[idx] = _avg_rank_pct(composite[idx])
+        composite_pct[idx] = _finite_rank_pct(composite[idx])   # NaN (no data) → 50, unranked
         # Drift ranking excludes unmeasured (NaN) buildings: rank only the finite
         # |v_ew| against each other; NaN rows stay at the neutral 50 default.
         sh = shear_abs[idx]
@@ -1103,9 +1130,11 @@ def aggregate_blocks(
 
     Returns dict of dense per-block arrays:
       count            (int32)   buildings in the block
-      worst_velocity   (float32) most-negative end velocity (mm/yr); 0 if empty
-      mean_risk        (float32) mean composite_risk; 0 if empty
-      max_risk         (float32) max composite_risk; 0 if empty
+      worst_velocity   (float32) most-negative MEASURED end velocity (mm/yr); 0 if
+                                 empty, NaN if no building in the block was measured
+      mean_risk        (float32) mean composite_risk over scored buildings; 0 if
+                                 empty, NaN if none is scored
+      max_risk         (float32) max composite_risk (same NaN/0 rules)
       confirmed        (int32)   # buildings classified CONFIRMED_THREAT
 
     All vectorized with np.add/minimum.at — O(n_buildings), no Python per-block
@@ -1115,19 +1144,29 @@ def aggregate_blocks(
     count = np.zeros(n_blocks, dtype=np.int32)
     np.add.at(count, gid, 1)
 
+    # Unmeasured buildings (NaN velocity / NaN composite) take no part in a block's
+    # rollups: np.minimum/np.maximum PROPAGATE NaN, so one unmeasured building used to
+    # turn a block's worst velocity into NaN → 0 ("stable"), hiding a real mover next
+    # door. fmin/fmax skip NaN; the mean is over the measured buildings only. A
+    # non-empty block with NO measured building gets NaN (no data), never 0.
+    risk = composite.astype(np.float64)
+    risk_ok = np.isfinite(risk)
+    n_risk = np.zeros(n_blocks, dtype=np.int64)
+    np.add.at(n_risk, gid, risk_ok.astype(np.int64))
     sum_risk = np.zeros(n_blocks, dtype=np.float64)
-    np.add.at(sum_risk, gid, composite.astype(np.float64))
+    np.add.at(sum_risk, gid, np.where(risk_ok, risk, 0.0))
     with np.errstate(invalid="ignore", divide="ignore"):
-        mean_risk = np.where(count > 0, sum_risk / np.maximum(count, 1), 0.0).astype(np.float32)
+        mean_risk = np.where(n_risk > 0, sum_risk / np.maximum(n_risk, 1), np.nan)
+    mean_risk = np.where(count > 0, mean_risk, 0.0).astype(np.float32)
 
-    max_risk = np.zeros(n_blocks, dtype=np.float32)
-    np.maximum.at(max_risk, gid, composite.astype(np.float32))
+    max_risk = np.full(n_blocks, np.nan, dtype=np.float32)
+    np.fmax.at(max_risk, gid, composite.astype(np.float32))
+    max_risk[count == 0] = 0.0
 
-    # Worst (most-negative) velocity. Seed with +inf so minimum.at picks the real
-    # min, then replace untouched (+inf) cells with 0.
-    worst = np.full(n_blocks, np.inf, dtype=np.float32)
-    np.minimum.at(worst, gid, vel_end.astype(np.float32))
-    worst[~np.isfinite(worst)] = 0.0
+    # Worst (most-negative) measured velocity; NaN if the block has none; 0 if empty.
+    worst = np.full(n_blocks, np.nan, dtype=np.float32)
+    np.fmin.at(worst, gid, vel_end.astype(np.float32))
+    worst[count == 0] = 0.0
 
     confirmed = np.zeros(n_blocks, dtype=np.int32)
     is_conf = (classification == CLASS_CONFIRMED_THREAT).astype(np.int32)
@@ -1295,7 +1334,8 @@ def synthesize_env_index_rows(
 
     Returns (table, composite_latest, danger_latest):
       - composite_latest: per-building collapse score (final period) — feeds
-        `_cohort_percentiles` for within-AOI peer ranking.
+        `_cohort_percentiles` for within-AOI peer ranking. NaN for an unmeasured,
+        unflagged building (no score); its env_index rows carry NULL.
       - danger_latest: per-building absolute danger tier (uint8) — written to the
         buildings table by the caller.
 
@@ -1368,7 +1408,9 @@ def synthesize_env_index_rows(
                 "groundwater_anom": None,
                 "rainfall_anom_mm": None,
                 "ndvi_proxy":       None,
-                "composite_risk":   comp,
+                # NULL (not NaN) when there is no score: SQL aggregates skip it and
+                # the API serialises it as null — never as a number.
+                "composite_risk":   comp if math.isfinite(comp) else None,
             })
         composite_latest[i] = comp
         danger_latest[i]    = dang

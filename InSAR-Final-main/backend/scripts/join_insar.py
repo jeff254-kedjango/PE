@@ -899,14 +899,18 @@ def emit_parquet(
     v_ew_sigma = v_ew_sig_px.copy()
     v_ew_sigma[dead] = np.nan
 
-    # End-of-series state for classification + composite_risk.
-    v_end = np.where(dead, 0.0, vel.astype(np.float64))
+    # End-of-series state for classification + composite_risk. Dead (unmeasured)
+    # rows stay NaN — NEVER a placeholder 0: a 0 mm/yr velocity is a real "not
+    # moving" reading, and fed to composite_risk/danger_level it scored an unseen
+    # building as low-risk / STABLE. NaN makes composite_risk return "no score"
+    # (except a structural UNSAFE floor) and danger_level fall back to the flag tier.
+    v_end = np.where(dead, np.nan, vel.astype(np.float64))
     # Real east-west drift where decomposed; NaN where 1-look or dead. NaN flows
     # to _classify/composite_risk as "drift unknown" (abs(NaN) comparisons are
     # False, and composite_risk zeroes the shear term) — never a fabricated zero,
     # so a building we couldn't measure for drift can't be ranked as drift-free.
     v_ew_end = np.where(dead, np.nan, v_ew)
-    coh_end = np.where(dead, 0.0, coh.astype(np.float64))
+    coh_end = np.where(dead, np.nan, coh.astype(np.float64))
     # Court-defensibility gate thresholds: σ_max from THIS AOI's own σ p75, r2_min
     # an absolute floor (see postprocess.defensibility_thresholds). trend_r2_m and
     # v_sigma are NaN for dead rows → they fail the gate per-building; the line
@@ -919,8 +923,8 @@ def emit_parquet(
          for i in range(N)],
         dtype=np.uint8,
     )
-    # Dead rows: their _classify result is meaningless because we fed it zeros;
-    # downgrade explicitly so the UI badges them as "no data" not "stable".
+    # Dead rows: NaN σ already sends them to INSUFFICIENT_EVIDENCE inside _classify;
+    # label them INDETERMINATE explicitly (the "no signal" class).
     classification[dead] = CLASS_INDETERMINATE
 
     # ---- Real env context + env_index ------------------------------------
@@ -946,11 +950,9 @@ def emit_parquet(
     # field, (mm/yr)/m. The differential-settlement signal that actually cracks
     # structures (uniform settlement is benign). NaN for buildings without enough
     # finite-velocity neighbours to constrain the local plane fit — flows to
-    # composite_risk as "tilt unknown", never a fabricated zero. v_end is the
-    # vertical velocity (dead rows zeroed); restore NaN on dead rows so they don't
-    # anchor a neighbour's plane fit to a fake 0.
-    vel_for_tilt = np.where(dead, np.nan, v_end)
-    tilt_rate, tilt_support = tilt_rate_from_velocity_field(c_lon, c_lat, vel_for_tilt)
+    # composite_risk as "tilt unknown", never a fabricated zero. v_end is NaN on dead
+    # rows, so they never anchor a neighbour's plane fit to a fake 0.
+    tilt_rate, tilt_support = tilt_rate_from_velocity_field(c_lon, c_lat, v_end)
     n_tilt = int(np.isfinite(tilt_rate).sum())
     print(f"  tilt: {n_tilt}/{N} buildings have a supported angular-distortion fit "
           f"(median support {int(np.median(tilt_support))} neighbours)", file=sys.stderr)

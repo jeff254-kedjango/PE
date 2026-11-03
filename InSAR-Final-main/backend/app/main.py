@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import struct
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -51,6 +52,11 @@ db = _DB()
 
 
 # ---------- bundle builder (runs once at startup; serving is O(1) bytes) ----
+
+def _finite_or_none(x):
+    """A DB number for a JSON response: NaN / ±inf (unmeasured) → None (null)."""
+    return None if x is None or not math.isfinite(x) else x
+
 
 def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str) -> bytes:
     """Build one binary payload per AOI:
@@ -269,7 +275,12 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str) -> bytes:
         [aoi_code],
     ).fetchall()
     risk_map = {r[0]: r[1] for r in risk_rows}
-    composite_risk = np.array([risk_map.get(b, 0.0) for b in bids], dtype=np.float32)
+    # No score (NULL / NaN — an unmeasured building, see postprocess.composite_risk) or
+    # no row at all stays NaN: a missing score is "no data", never the lowest risk.
+    composite_risk = np.array(
+        [float("nan") if risk_map.get(b) is None else risk_map[b] for b in bids],
+        dtype=np.float32,
+    )
 
     # --- ARCHITECTURE_THREE C1 — fixed-grid block aggregation -----------------
     # Blocks are a pure function of building centroids; per-building block_id was
@@ -343,6 +354,11 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str) -> bytes:
     failure_mode_np    = np.asarray(failure_mode,        dtype=np.uint8)
     danger_level_np    = np.asarray(danger_level,        dtype=np.uint8)
     velocity_sigma_np  = np.asarray(velocity_sigma,      dtype=np.float32)
+    # Explicit per-building no-data state: 1 = InSAR measured this building, 0 = no
+    # coherent pixel. The pipeline writes σ for every measured building and NULL σ
+    # only for unmeasured ones (join_insar.py `dead` rows), so this is the canonical
+    # flag the frontend badge, heat-map and CSV all key on.
+    insar_measured_np  = np.isfinite(velocity_sigma_np).astype(np.uint8)
     velocity_ew_sigma_np = np.asarray(velocity_ew_sigma, dtype=np.float32)
     # Defensibility gate thresholds for THIS AOI, recomputed from the same σ array
     # the pipeline used (one source of truth: defensibility_thresholds). The
@@ -379,6 +395,7 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str) -> bytes:
         ("failure_mode",                failure_mode_np),
         ("danger_level",                danger_level_np),
         ("velocity_sigma_mm_yr",        velocity_sigma_np),
+        ("insar_measured",              insar_measured_np),
         ("velocity_ew_sigma_mm_yr",     velocity_ew_sigma_np),
         ("cohort_composite_pct",        cohort_comp_pct_np),
         ("cohort_shear_pct",            cohort_shear_pct_np),
@@ -738,8 +755,10 @@ async def buildings_in_bbox(
             geometry=json.loads(r[2]),
             height_m=r[3], soil_class=r[4],
             riparian_dist_m=r[5], shoreline_dist_m=r[6], reclaimed_land=r[7],
-            latest_velocity_mm_yr=r[8], latest_displacement_mm=r[9],
-            latest_coherence=r[10], latest_composite_risk=r[11],
+            latest_velocity_mm_yr=_finite_or_none(r[8]),
+            latest_displacement_mm=_finite_or_none(r[9]),
+            latest_coherence=_finite_or_none(r[10]),
+            latest_composite_risk=_finite_or_none(r[11]),
         )
         for r in rows
     ]
@@ -838,17 +857,28 @@ async def building_timeseries(building_id: int, aoi: str = Query(...)) -> Buildi
 async def risk_summary(aoi: str = Query(...)) -> dict:
     _require_aoi(aoi)
     cur = db.cursor()
+    # Unmeasured buildings carry NaN velocity/coherence (and NULL composite): they are
+    # counted separately and excluded from every statistic, so "no data" can neither
+    # poison an average to NaN nor be averaged in as a reading.
     row = cur.execute(
         """
+        WITH m AS (
+            SELECT
+                CASE WHEN isnan(latest_velocity_mm_yr) THEN NULL ELSE latest_velocity_mm_yr END AS vel,
+                CASE WHEN isnan(latest_composite_risk) THEN NULL ELSE latest_composite_risk END AS risk,
+                CASE WHEN isnan(latest_coherence)      THEN NULL ELSE latest_coherence      END AS coh
+            FROM v_building_latest
+            WHERE aoi_code = ?
+        )
         SELECT
             COUNT(*),
-            AVG(latest_velocity_mm_yr),
-            QUANTILE_CONT(latest_velocity_mm_yr, 0.05),
-            SUM(CASE WHEN latest_velocity_mm_yr < -10 THEN 1 ELSE 0 END),
-            AVG(latest_composite_risk),
-            AVG(latest_coherence)
-        FROM v_building_latest
-        WHERE aoi_code = ?
+            AVG(vel),
+            QUANTILE_CONT(vel, 0.05),
+            SUM(CASE WHEN vel < -10 THEN 1 ELSE 0 END),
+            AVG(risk),
+            AVG(coh),
+            COUNT(*) - COUNT(vel)
+        FROM m
         """,
         [aoi],
     ).fetchone()
@@ -860,4 +890,5 @@ async def risk_summary(aoi: str = Query(...)) -> dict:
         "n_severe_subsidence": row[3],
         "avg_composite_risk": row[4],
         "avg_coherence": row[5],
+        "n_unmeasured": row[6],         # no InSAR measurement — excluded above, not "stable"
     }

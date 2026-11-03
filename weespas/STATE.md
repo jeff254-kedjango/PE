@@ -75,10 +75,16 @@ See `tests/README.md`. Covers app boot, JWT/bcrypt, and RBAC logic.
    deploy (rotating `SECRET_KEY` logs all users out).
 3. **Dev seed credentials.** `add_roles.py`, `add_staff_roles.py`,
    `seed_stats.py` contain hard-coded passwords (`admin123`, `agent123`,
-   `WeespasAdmin2024!`) for local seeding — not for production.
-4. **Admin seeding.** `main.py:_seed_admin()` always promotes
-   `kwemangenyagrowa@gmail.com` to admin on startup — fine for the demo, remove
-   for production.
+   `WeespasAdmin2024!`) for local seeding — not for production. Since 2026-10-19
+   an account these scripts create is **unverified** (`phone_verified_at` NULL) and
+   cannot hold a session until it completes one phone-code sign-in, so a seeded
+   admin with a known password is no longer usable on its own. Still remove them.
+4. ~~**Admin seeding.**~~ **Done (2026-10-19).** Startup no longer promotes any
+   account (the hard-coded-email seed in `main.py` is removed). The first admin is
+   created by an operator with `python -m PE.weespas.scripts.bootstrap_admin
+   --email <address> --phone-last4 <DDDD>` against an account that already signed
+   up and verified its phone; later admins are granted by an admin in the admin panel. See
+   `SECURITY.md` §11.
 5. **Production CORS.** `main.py` allows a localhost origin list with
    `allow_methods=["*"]`/`allow_headers=["*"]` — restrict origins/methods in prod.
 6. **Test depth.** Current suite is starter-level; add HTTP-layer integration

@@ -11,6 +11,7 @@ import {
 } from '../../api/properties';
 import type { Property, PropertyUpdatePayload, PropertyImage, PropertyVideo } from '../../types/propertyApi';
 import Icon from './Icon';
+import TrustedImage from './TrustedImage';
 import './AddPropertyModal.css';
 
 interface EditPropertyModalProps {
@@ -86,7 +87,7 @@ const EditPropertyModal: React.FC<EditPropertyModalProps> = ({ isOpen, onClose, 
   useEffect(() => {
     return () => { newImagePreviews.forEach(URL.revokeObjectURL); };
     // Intentionally only on unmount — running this on every change would
-    // revoke URLs still rendered by <img>.
+    // revoke URLs still rendered by the previews.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -508,7 +509,7 @@ const EditPropertyModal: React.FC<EditPropertyModalProps> = ({ isOpen, onClose, 
               <div className="prop-preview-grid">
                 {existingImages.map((img) => (
                   <div key={img.id} className="prop-preview-item">
-                    <img
+                    <TrustedImage
                       src={img.thumbnail_url || img.url}
                       alt={img.alt_text || 'Property image'}
                       loading="lazy"
@@ -526,7 +527,7 @@ const EditPropertyModal: React.FC<EditPropertyModalProps> = ({ isOpen, onClose, 
                 ))}
                 {newImagePreviews.map((src, i) => (
                   <div key={`new-${i}`} className="prop-preview-item">
-                    <img src={src} alt={`New image ${i + 1}`} loading="lazy" decoding="async" />
+                    <TrustedImage src={src} localPreview alt={`New image ${i + 1}`} loading="lazy" decoding="async" />
                     <button
                       type="button"
                       className="prop-preview-remove"

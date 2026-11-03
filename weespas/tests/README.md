@@ -19,6 +19,26 @@ before the app imports, so tests never connect to the live Postgres
 | `test_health.py` | App boots; `/health` and `/` respond via `TestClient` |
 | `test_auth_security.py` | bcrypt hash round-trip; JWT sign/verify; wrong-secret rejection |
 | `test_rbac.py` | `require_agent/staff/admin` allow/deny; ownership check + admin bypass |
+| `test_otp_service.py` | One-time codes against a real Redis: CSPRNG, hashed at rest, expiry, single use, attempt limit across codes and across worker processes, send limits, fail-closed, sealed Celery delivery, SMS providers, boot guard |
+| `test_auth_flows.py` | HTTP journeys: two-step sign-up, phone-code and password sign-in, unverified and deactivated accounts, admin-only reactivation, phone/email change, no code in any response or log |
+| `test_media_policy.py` | Which media URLs a client may store (`core/media_policy.py`): cases shared with the frontend and commerce, `MEDIA_ORIGINS` parsing and fail-fast settings, `PATCH /auth/me` avatar through HTTP (needs Redis, like the auth tests), legacy rows left untouched, the read-only audit and the config-drift check |
+| `test_admin_bootstrap.py` | Startup grants nothing; admin endpoints refuse non-admins; `scripts/bootstrap_admin.py` preconditions and CLI |
+
+### Authentication tests need Redis
+
+`test_otp_service.py`, `test_auth_flows.py` and `test_admin_bootstrap.py` exercise
+the production Lua scripts, so they run against a real Redis rather than a fake:
+
+- by default they start a private `redis-server` on a unix socket in pytest's temp
+  directory (nothing shared, no TCP port) and stop it afterwards;
+- or set `WEESPAS_TEST_REDIS_URL` to a disposable Redis database you provide;
+- with neither available they are **skipped** (pytest reports the reason) — a run
+  that shows these as skipped has NOT tested authentication. Set
+  `WEESPAS_REQUIRE_AUTH_TESTS=1` (do this in CI) to turn that skip into a failure.
+
+No SMS is ever sent: delivery is replaced by an in-memory recorder (`sms_outbox`
+in `conftest.py`). The browser-level journeys live in
+`weespas-frontend/e2e/` (Playwright).
 
 ## Worth adding next
 - Endpoint-level integration tests against a transactional SQLite/Postgres

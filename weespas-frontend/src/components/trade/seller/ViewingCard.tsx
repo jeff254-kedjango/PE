@@ -29,7 +29,8 @@ import {
   usePromoteAllShop,
 } from '../../../hooks/useShopViewers';
 import type { CommerceSession, LiveViewerOut, ShopOut } from '../../../api/commerce';
-import { resolveMediaUrl } from '../../../utils/media';
+import { trustedMediaUrl } from '../../../utils/media';
+import TrustedImage from '../../ui/TrustedImage';
 import './ViewingCard.css';
 
 type Tab = 'live' | 'history';
@@ -68,7 +69,7 @@ function avatarInitial(name: string): string {
  *       kept an empty hole where a face should be, and the seller had no way to tell a viewer
  *       with no picture apart from one whose picture didn't load.
  *
- *  `resolveMediaUrl` is the reason this exists at all. weespas stores avatars RELATIVE
+ *  Resolving the URL (`trustedMediaUrl`) is the reason this exists at all. weespas stores avatars RELATIVE
  *  (`/uploads/avatars/x.webp`, see weespas/routers/me.py) and commerce passes the value
  *  straight through, so a raw `src` resolves against the Vite dev origin (:5174) instead of
  *  the backend (:8000) — there is no dev proxy — and every real avatar 404s. Same helper +
@@ -76,7 +77,8 @@ function avatarInitial(name: string): string {
 const ViewerAvatar: React.FC<{ v: LiveViewerOut }> = ({ v }) => {
   const [broken, setBroken] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const resolved = resolveMediaUrl(v.avatar_url);
+  // Only a picture on a trusted media origin counts; anything else shows the monogram.
+  const resolved = trustedMediaUrl(v.avatar_url);
   const initial = avatarInitial(v.display_name);
 
   if (!resolved || broken) {
@@ -104,7 +106,7 @@ const ViewerAvatar: React.FC<{ v: LiveViewerOut }> = ({ v }) => {
       aria-hidden
     >
       {!loaded && <span className="viewing-card__viewer-avatar-ghost">{initial}</span>}
-      <img
+      <TrustedImage
         className={
           loaded
             ? 'viewing-card__viewer-avatar'

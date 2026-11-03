@@ -43,3 +43,108 @@ def _cleanup_test_db():
         _TEST_DB.unlink()
     except FileNotFoundError:
         pass
+
+
+# ---------------------------------------------------------------------------
+# Authentication test support (one-time codes, sign-up, account lifecycle)
+#
+# One-time-code state lives in Redis and every decision is a Lua script, so these
+# tests run against a REAL Redis — a Python re-implementation of the scripts would
+# only prove that the re-implementation agrees with itself. Resolution order:
+#
+#   1. $WEESPAS_TEST_REDIS_URL        — a Redis you provide (use a disposable DB).
+#   2. a private `redis-server` spawned on a unix socket in pytest's tmp dir
+#      (no TCP port, nothing shared, torn down with the session).
+#   3. neither available → the auth tests are SKIPPED with a visible reason —
+#      unless $WEESPAS_REQUIRE_AUTH_TESTS=1 (set this in CI), in which case they
+#      FAIL: a green run must never mean "authentication was not tested".
+#
+# No test ever sends an SMS: delivery is replaced by an in-memory recorder
+# (`sms_outbox`). Production delivery code is not altered to make that possible.
+# ---------------------------------------------------------------------------
+import shutil as _shutil
+import subprocess as _subprocess
+import time as _time
+
+
+def _no_redis(reason: str):
+    if os.environ.get("WEESPAS_REQUIRE_AUTH_TESTS", "").strip().lower() in {"1", "true", "yes"}:
+        pytest.fail(f"{reason} (WEESPAS_REQUIRE_AUTH_TESTS is set, so this is a failure, not a skip)")
+    pytest.skip(reason)
+
+
+@pytest.fixture(scope="session")
+def auth_redis_url(tmp_path_factory):
+    external = os.environ.get("WEESPAS_TEST_REDIS_URL")
+    if external:
+        yield external, False
+        return
+    exe = _shutil.which("redis-server")
+    if not exe:
+        _no_redis("auth tests need Redis: set WEESPAS_TEST_REDIS_URL or install redis-server")
+    workdir = tmp_path_factory.mktemp("redis")
+    sock = workdir / "r.sock"
+    proc = _subprocess.Popen(
+        [exe, "--port", "0", "--unixsocket", str(sock), "--unixsocketperm", "700",
+         "--save", "", "--appendonly", "no", "--dir", str(workdir)],
+        stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL,
+    )
+    try:
+        deadline = _time.time() + 10
+        while not sock.exists():
+            if proc.poll() is not None or _time.time() > deadline:
+                _no_redis("could not start a private redis-server for the auth tests")
+            _time.sleep(0.05)
+        yield f"unix://{sock}", True
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+
+
+@pytest.fixture
+def auth_redis(auth_redis_url, monkeypatch):
+    """Point the one-time-code service at the test Redis and reset the tunables to
+    their shipped defaults, so a test that changes one can't leak into the next."""
+    from redis import Redis
+
+    from PE.weespas.core.config import settings
+    from PE.weespas.services import otp_service
+
+    url, owned = auth_redis_url
+    client = Redis.from_url(url, decode_responses=True,
+                            socket_connect_timeout=2, socket_timeout=2)
+    if owned:
+        client.flushdb()          # private instance only — never flush one we were handed
+    monkeypatch.setattr(otp_service, "_client", client)
+    for name, value in {
+        "otp_ttl_s": 300, "otp_max_failures": 5, "otp_failure_window_s": 900,
+        "otp_send_cooldown_s": 60, "otp_send_max": 3, "otp_send_window_s": 900,
+        "otp_ip_send_max": 30, "otp_ip_send_window_s": 900,
+        "auth_ip_attempt_max": 100, "auth_ip_attempt_window_s": 900,
+        "registration_pending_ttl_s": 900, "login_max_failures": 10,
+        "login_failure_window_s": 900, "trusted_proxy_hops": 0,
+        "sms_provider": "africastalking", "app_env": "production",
+        "sms_test_outbox_path": "", "celery_send_otp_enabled": False,
+    }.items():
+        monkeypatch.setattr(settings, name, value)
+    yield client
+    client.close()
+
+
+@pytest.fixture
+def sms_outbox(monkeypatch):
+    """Capture what WOULD have been texted: a list of (phone, code). Replaces the SMS
+    provider call only — code generation, storage and limits are the real ones."""
+    from PE.weespas.services import sms_service
+
+    sent: list[tuple[str, str]] = []
+
+    def _record(phone: str, code: str) -> bool:
+        sent.append((phone, code))
+        return True
+
+    monkeypatch.setattr(sms_service, "send_otp", _record)
+    return sent

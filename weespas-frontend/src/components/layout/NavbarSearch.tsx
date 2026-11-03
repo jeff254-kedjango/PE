@@ -28,7 +28,6 @@ import { useTextSearch } from '../../hooks/useTextSearch';
 import { useTradeSearch } from '../../hooks/useTradeSearch';
 import { useCommerceSession } from '../../hooks/useCommerceSession';
 import { useGeolocation } from '../../hooks/useGeolocation';
-import { resolveMediaUrl } from '../../utils/media';
 import { categoryColor, categoryLabel } from '../../utils/categories';
 import { formatPrice } from '../../utils/format';
 import type { Property } from '../../types/propertyApi';
@@ -37,6 +36,7 @@ import type { Property } from '../../types/propertyApi';
 // row renders its own money correctly (passing cents to the property formatter would render 100×).
 import { formatPrice as formatTradePrice, type TradeSearchResult } from '../../api/commerce';
 import Icon from '../ui/Icon';
+import TrustedImage from '../ui/TrustedImage';
 import './NavbarSearch.css';
 
 // Trade search proximity fallback — the Kilimani demo centroid, identical to TradePage's DEFAULT_*
@@ -271,7 +271,6 @@ const PropertyRow: React.FC<{ property: Property; onSelect: (p: Property) => voi
   property, onSelect,
 }) => {
   const image = property.main_image ?? property.images?.[0];
-  const imgSrc = resolveMediaUrl(image?.thumbnail_url || image?.url);
   const place = property.address?.location_name || property.location_name;
   return (
     <li>
@@ -283,9 +282,12 @@ const PropertyRow: React.FC<{ property: Property; onSelect: (p: Property) => voi
         onMouseDown={(e) => { e.preventDefault(); onSelect(property); }}
       >
         <span className="navbar-search__thumb">
-          {imgSrc
-            ? <img src={imgSrc} alt="" loading="lazy" />
-            : <Icon name="home" size={20} />}
+          <TrustedImage
+            src={image?.thumbnail_url || image?.url}
+            alt=""
+            loading="lazy"
+            fallback={<Icon name="home" size={20} />}
+          />
         </span>
         <span className="navbar-search__row-body">
           <span className="navbar-search__row-title">{property.title}</span>
@@ -305,7 +307,6 @@ const PropertyRow: React.FC<{ property: Property; onSelect: (p: Property) => voi
 const TradeRow: React.FC<{ result: TradeSearchResult; onSelect: (r: TradeSearchResult) => void }> = ({
   result, onSelect,
 }) => {
-  const imgSrc = resolveMediaUrl(result.image_url);
   const catLabel = categoryLabel(result.shop_category);
   return (
     <li>
@@ -315,9 +316,12 @@ const TradeRow: React.FC<{ result: TradeSearchResult; onSelect: (r: TradeSearchR
         onMouseDown={(e) => { e.preventDefault(); onSelect(result); }}
       >
         <span className="navbar-search__thumb">
-          {imgSrc
-            ? <img src={imgSrc} alt="" loading="lazy" />
-            : <Icon name="trade" size={20} />}
+          <TrustedImage
+            src={result.image_url}
+            alt=""
+            loading="lazy"
+            fallback={<Icon name="trade" size={20} />}
+          />
         </span>
         <span className="navbar-search__row-body">
           <span className="navbar-search__row-title">{result.title}</span>

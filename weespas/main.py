@@ -6,8 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from PE.weespas.core.config import settings
-from PE.weespas.core.database import create_tables, SessionLocal
-from PE.weespas.models.user import User, UserRole
+from PE.weespas.core.database import create_tables
 from PE.weespas.routers.properties import router as properties_router
 from PE.weespas.routers.auth import router as auth_router
 from PE.weespas.routers.contact import router as contact_router
@@ -78,9 +77,24 @@ app.add_middleware(
 # ===================== STARTUP EVENTS =====================
 @app.on_event("startup")
 async def startup_event():
-    """Initialize database tables and seed admin user on startup."""
+    """Initialize database tables on startup.
+
+    Startup grants NO privileges. It used to promote whichever account held one
+    hard-coded email address to admin on every boot; since emails are not
+    verified, anyone who registered that address on a fresh / staging / restored
+    database became admin at the next restart. The first administrator is now
+    created by an explicit operator action — scripts/bootstrap_admin.py — and every
+    later one through the admin-only role endpoints."""
     create_tables()
-    _seed_admin()
+    if settings.cookie_secure and int(settings.trusted_proxy_hops or 0) == 0:
+        # A TLS deployment almost always sits behind a reverse proxy. With the proxy
+        # undeclared, every client appears as the proxy's address, so the per-IP limit
+        # on one-time-code requests is skipped (per-phone limits still apply).
+        logger.warning(
+            "TRUSTED_PROXY_HOPS is 0 on a COOKIE_SECURE deployment: per-IP limiting of "
+            "code requests is inactive behind a proxy. Set TRUSTED_PROXY_HOPS=1 if the "
+            "app is behind one reverse proxy."
+        )
 
 
 @app.on_event("shutdown")
@@ -88,23 +102,6 @@ async def shutdown_event():
     """Close the async Redis pool backing the SSE contact bus (§8.1b). Idempotent —
     a no-op when no SSE traffic ever opened the client this process."""
     await event_bus.aclose()
-
-
-def _seed_admin():
-    """Ensure Kwemange Nyagrowa is always set to admin role."""
-    db = SessionLocal()
-    try:
-        user = db.query(User).filter(User.email == "kwemangenyagrowa@gmail.com").first()
-        if user and user.role != UserRole.ADMIN:
-            logger.info("Promoting %s (%s) to admin", user.name, user.email)
-            user.role = UserRole.ADMIN
-            db.commit()
-        elif user:
-            logger.info("Admin user %s already has admin role", user.email)
-        else:
-            logger.warning("Admin user kwemangenyagrowa@gmail.com not found in DB — register first")
-    finally:
-        db.close()
 
 
 # ===================== API ROUTES =====================

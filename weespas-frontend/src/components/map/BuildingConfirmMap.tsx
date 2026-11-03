@@ -22,6 +22,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import Icon from '../ui/Icon';
 import type { InsarCandidate } from '../../api/insar';
+import { textElement } from './popupContent';
 import './BuildingConfirmMap.css';
 
 interface BuildingConfirmMapProps {
@@ -158,7 +159,8 @@ const BuildingConfirmMap: React.FC<BuildingConfirmMapProps> = ({
     const tierTxt = c.danger_level != null
       ? (TIER_LABEL[c.danger_level] ?? 'Unrated')
       : 'Unrated';
-    group.bindTooltip(`${tierTxt} · ${describe(c)}`, { direction: 'top', sticky: true });
+    // An element, not a string: Leaflet parses string content as HTML (see popupContent.ts).
+    group.bindTooltip(textElement('span', `${tierTxt} · ${describe(c)}`), { direction: 'top', sticky: true });
     group.on('click', () => setSelected(c.insar_building_id));
     return group;
   }, []);

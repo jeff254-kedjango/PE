@@ -13,6 +13,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Icon from '../ui/Icon';
+import TrustedImage from '../ui/TrustedImage';
 import { useMe, useUpdateMe } from '../../hooks/useMe';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -424,19 +425,18 @@ const PreferencesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             <div className="prefs-hidden-list">
               {hidden.data!.map((row) => (
                 <div key={row.property_id} className="prefs-hidden-row">
-                  {row.main_image_url ? (
-                    <img
-                      src={row.main_image_url}
-                      alt=""
-                      className="prefs-hidden-thumb"
-                      loading="lazy"
-                      decoding="async"
-                    />
-                  ) : (
-                    <div className="prefs-hidden-thumb prefs-hidden-thumb--placeholder">
-                      <Icon name="image" size={20} />
-                    </div>
-                  )}
+                  <TrustedImage
+                    src={row.main_image_url}
+                    alt=""
+                    className="prefs-hidden-thumb"
+                    loading="lazy"
+                    decoding="async"
+                    fallback={
+                      <div className="prefs-hidden-thumb prefs-hidden-thumb--placeholder">
+                        <Icon name="image" size={20} />
+                      </div>
+                    }
+                  />
                   <div className="prefs-hidden-meta">
                     <span className="prefs-hidden-title">{row.title ?? 'Untitled listing'}</span>
                     <span className="prefs-hidden-sub">

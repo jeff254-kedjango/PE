@@ -10,7 +10,7 @@
 // orders. While a request is in flight the button is disabled (no double-submit).
 import React, { useCallback, useState } from 'react';
 import Icon from '../ui/Icon';
-import { resolveMediaUrl } from '../../utils/media';
+import TrustedImage from '../ui/TrustedImage';
 import { formatPrice, formatDistance } from '../../utils/format';
 import { openOrder, type CommerceSession, type QuickBuyItem } from '../../api/commerce';
 
@@ -33,7 +33,6 @@ function newIdempotencyKey(): string {
 
 const QuickBuyCard: React.FC<QuickBuyCardProps> = ({ item, session, onSelectSeller }) => {
   const [state, setState] = useState<BuyState>('idle');
-  const thumb = resolveMediaUrl(item.thumbnail_url);
   const isBargain = item.pricing_mode === 'bargain';
 
   const handleAction = useCallback((e: React.MouseEvent) => {
@@ -66,13 +65,16 @@ const QuickBuyCard: React.FC<QuickBuyCardProps> = ({ item, session, onSelectSell
       aria-label={`${item.title} — ${formatPrice(item.price_cents / 100, item.currency)}`}
     >
       <div className="quick-buy-card__thumb">
-        {thumb ? (
-          <img src={thumb} alt={item.title} loading="lazy" />
-        ) : (
-          <span className="quick-buy-card__thumb-fallback" aria-hidden="true">
-            {item.title.slice(0, 1).toUpperCase()}
-          </span>
-        )}
+        <TrustedImage
+          src={item.thumbnail_url}
+          alt={item.title}
+          loading="lazy"
+          fallback={
+            <span className="quick-buy-card__thumb-fallback" aria-hidden="true">
+              {item.title.slice(0, 1).toUpperCase()}
+            </span>
+          }
+        />
       </div>
       <div className="quick-buy-card__body">
         <div className="quick-buy-card__title" title={item.title}>{item.title}</div>

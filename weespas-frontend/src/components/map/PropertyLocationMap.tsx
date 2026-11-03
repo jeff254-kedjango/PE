@@ -5,6 +5,7 @@
 import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { textElement } from './popupContent';
 
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
@@ -43,9 +44,12 @@ const PropertyLocationMap: React.FC<PropertyLocationMapProps> = ({ latitude, lon
       maxZoom: 19,
     }).addTo(map);
 
+    // The address is agent-entered text. It is handed to Leaflet as an element whose text
+    // was set with textContent — a string would be parsed as HTML (see popupContent.ts), and
+    // this popup opens by itself for everyone who views the listing.
     L.marker([latitude, longitude])
       .addTo(map)
-      .bindPopup(`<strong>${address}</strong>`, { maxWidth: 220 })
+      .bindPopup(textElement('strong', address), { maxWidth: 220 })
       .openPopup();
 
     mapRef.current = map;

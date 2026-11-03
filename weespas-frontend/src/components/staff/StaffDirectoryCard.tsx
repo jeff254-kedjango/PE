@@ -8,7 +8,7 @@ import {
   DIRECTORY_PAGE_SIZE,
 } from '../../hooks/useStaffDirectory';
 import { formatLastSeen } from '../../utils/format';
-import { resolveMediaUrl } from '../../utils/media';
+import TrustedImage from '../ui/TrustedImage';
 import './StaffDirectoryCard.css';
 
 interface Props {
@@ -157,20 +157,19 @@ const StaffDirectoryCard: React.FC<Props> = ({ token, onOpenSearch }) => {
               return (
                 <li key={`${item.source}-${item.id}`} className="staff-directory__row">
                   <div className="staff-directory__avatar-wrap">
-                    {item.avatar ? (
-                      <img
-                        // Backend serves /uploads/* on its own origin; the
-                        // helper prepends that origin so the request lands
-                        // on the StaticFiles mount instead of the SPA host.
-                        src={resolveMediaUrl(item.avatar)}
-                        alt=""
-                        className="staff-directory__avatar"
-                      />
-                    ) : (
-                      <div className="staff-directory__avatar staff-directory__avatar--placeholder">
-                        <Icon name="user" size={20} />
-                      </div>
-                    )}
+                    <TrustedImage
+                      // Backend serves /uploads/* on its own origin; TrustedImage
+                      // resolves the path there (the StaticFiles mount, not the
+                      // SPA host) and refuses any other host.
+                      src={item.avatar}
+                      alt=""
+                      className="staff-directory__avatar"
+                      fallback={
+                        <div className="staff-directory__avatar staff-directory__avatar--placeholder">
+                          <Icon name="user" size={20} />
+                        </div>
+                      }
+                    />
                     {item.is_online && (
                       <span
                         className="staff-directory__online-dot"

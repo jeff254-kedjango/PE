@@ -24,6 +24,7 @@ import {
   type PromoteAllOut,
 } from '../../../api/commerce';
 import ViewingCard from './ViewingCard';
+import { API_BASE_URL } from '../../../api/config';
 
 const mockLive = vi.mocked(getShopLiveViewers);
 const mockHistory = vi.mocked(getShopViewHistory);
@@ -169,7 +170,7 @@ describe('ViewingCard — live tab (C+)', () => {
     // The bug this guards: weespas stores avatars relative (/uploads/avatars/x.webp) and
     // commerce passes them through verbatim. Rendered raw, the browser resolves them against
     // the Vite dev origin (:5174) rather than the backend (:8000) — there is no dev proxy — so
-    // EVERY real viewer photo 404s. resolveMediaUrl is what makes the path absolute.
+    // EVERY real viewer photo 404s. trustedMediaUrl is what makes the path absolute.
     mockLive.mockResolvedValue(liveOut([
       viewer({ session_id: 's1', display_name: 'Alice', avatar_url: '/uploads/avatars/a.webp' }),
     ]));
@@ -180,14 +181,35 @@ describe('ViewingCard — live tab (C+)', () => {
     expect(img.getAttribute('src')).toMatch(/\/uploads\/avatars\/a\.webp$/);
   });
 
-  it('leaves an already-absolute avatar URL untouched', async () => {
-    const abs = 'https://cdn.example.com/faces/bob.jpg';
+  it('leaves an already-absolute avatar URL on the backend origin untouched', async () => {
+    const abs = `${new URL(API_BASE_URL, window.location.href).origin}/uploads/avatars/bob.jpg`;
     mockLive.mockResolvedValue(liveOut([
       viewer({ session_id: 's1', display_name: 'Bob', avatar_url: abs }),
     ]));
     renderCard();
     const img = await screen.findByTestId('viewing-card-viewer-avatar');
     expect(img).toHaveAttribute('src', abs);
+  });
+
+  it.each([
+    ['an external host', 'https://cdn.example.com/faces/bob.jpg'],
+    ['a protocol-relative external host', '//tracker.evil.example/bob.jpg'],
+    ['a lookalike of the backend', 'http://127.0.0.1.evil.example:8000/uploads/avatars/bob.jpg'],
+    ['a data: image', 'data:image/png;base64,iVBORw0KGgo='],
+  ])('shows the monogram, and requests nothing, for an avatar on %s', async (_label, url) => {
+    // A viewer's avatar comes from another user's profile: it must not make the SELLER's
+    // browser call a host of that user's choosing.
+    mockLive.mockResolvedValue(liveOut([
+      viewer({ session_id: 's1', display_name: 'Bob', avatar_url: url }),
+    ]));
+    renderCard();
+    const container = document.body;
+    await screen.findByTestId('viewing-card-viewer-row');
+    expect(screen.getByTestId('viewing-card-viewer-initial')).toHaveTextContent('B');
+    expect(screen.queryByTestId('viewing-card-viewer-avatar')).not.toBeInTheDocument();
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.innerHTML).not.toContain('example.com');
+    expect(container.innerHTML).not.toContain('evil.example');
   });
 
   it('shows a shimmering monogram placeholder until the avatar image loads', async () => {

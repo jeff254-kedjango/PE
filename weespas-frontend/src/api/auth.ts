@@ -4,6 +4,7 @@
 // `['auth', 'me']` so every screen that needs fresh user data subscribes to
 // the same source of truth without a network round-trip per consumer.
 import { API_BASE_URL, fetchJson } from './config';
+import { networkError, parseAuthError } from './authErrors';
 import type { User } from '../types/auth';
 
 export interface UserUpdateRequest {
@@ -174,41 +175,69 @@ export async function requestSelfDeletion(
 
 // ────────────────────────────────────────────────────────────────────
 // Phase 9 — phone / email change (OTP-gated)
+//
+// These four go through `codeRequest` rather than `fetchJson`: the endpoints answer rate
+// limits (429), wrong codes (400) and "temporarily unavailable" (503) with a structured
+// {code, message}, and `fetchJson` would surface that as "Request failed: 429 … {raw JSON}".
+// `parseAuthError` turns it into the sentence the server wrote for the user.
 // ────────────────────────────────────────────────────────────────────
-export async function startPhoneChange(token: string, newPhone: string) {
-  return fetchJson<{ ok: true; expires_in: number }>(
-    `${API_BASE_URL}/me/phone/start-change`,
-    {
+async function codeRequest<T>(url: string, token: string, body: unknown, fallback: string): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
       method: 'POST',
+      credentials: 'include',
       headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ new_phone: newPhone }),
-    },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw networkError();
+  }
+  if (response.status === 401) {
+    // Same contract as fetchJson: the session itself is no longer valid.
+    localStorage.removeItem('weespas_token');
+    localStorage.removeItem('weespas_user');
+    window.location.href = '/login';
+    throw new Error('Session expired. Please log in again.');
+  }
+  if (!response.ok) {
+    throw await parseAuthError(response, fallback);
+  }
+  return response.json() as Promise<T>;
+}
+
+export async function startPhoneChange(token: string, newPhone: string) {
+  return codeRequest<{ ok: true; expires_in: number }>(
+    `${API_BASE_URL}/me/phone/start-change`,
+    token,
+    { new_phone: newPhone },
+    'Could not start the phone change. Please try again.',
   );
 }
 
 export async function confirmPhoneChange(token: string, otp: string) {
-  return fetchJson<User>(`${API_BASE_URL}/me/phone/confirm`, {
-    method: 'POST',
-    headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ otp }),
-  });
+  return codeRequest<User>(
+    `${API_BASE_URL}/me/phone/confirm`,
+    token,
+    { otp },
+    "We couldn't verify that code. Please try again.",
+  );
 }
 
 export async function startEmailChange(token: string, newEmail: string) {
-  return fetchJson<{ ok: true; expires_in: number }>(
+  return codeRequest<{ ok: true; expires_in: number }>(
     `${API_BASE_URL}/me/email/start-change`,
-    {
-      method: 'POST',
-      headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ new_email: newEmail }),
-    },
+    token,
+    { new_email: newEmail },
+    'Could not start the email change. Please try again.',
   );
 }
 
 export async function confirmEmailChange(token: string, otp: string) {
-  return fetchJson<User>(`${API_BASE_URL}/me/email/confirm`, {
-    method: 'POST',
-    headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ otp }),
-  });
+  return codeRequest<User>(
+    `${API_BASE_URL}/me/email/confirm`,
+    token,
+    { otp },
+    "We couldn't verify that code. Please try again.",
+  );
 }

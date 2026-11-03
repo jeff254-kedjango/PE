@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, fireEvent } from '@testing-library/react';
+import L from 'leaflet';
 import BuildingConfirmMap from './BuildingConfirmMap';
 import type { InsarCandidate } from '../../api/insar';
 
@@ -122,5 +123,32 @@ describe('BuildingConfirmMap — tap-to-confirm picker', () => {
     fireEvent.click(container.querySelector('.bcm__option')!);
     const btn = getByRole('button', { name: /Confirming/ }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
+  });
+
+  it('gives Leaflet the hover tooltip as a text element, never as an HTML string', () => {
+    // Leaflet parses a string tooltip as HTML. The fields are numbers by contract, but the
+    // contract is only a TypeScript type — a string from the API must still end up as text.
+    const hostile = '<img src=x onerror="window.__xss=1">';
+    render(
+      <BuildingConfirmMap
+        candidates={[
+          cand({ insar_building_id: 1 }),
+          cand({ insar_building_id: 2, n_floors: hostile as unknown as number }),
+        ]}
+        onConfirm={vi.fn()}
+      />,
+    );
+    const tooltips = vi.mocked(L.featureGroup).mock.results
+      .flatMap((r) => vi.mocked((r.value as { bindTooltip: (...a: unknown[]) => unknown }).bindTooltip).mock.calls)
+      .map((call) => call[0]);
+    expect(tooltips.length).toBeGreaterThanOrEqual(2);
+    for (const content of tooltips) {
+      expect(typeof content).not.toBe('string');
+      expect(content).toBeInstanceOf(HTMLElement);
+      expect((content as HTMLElement).childElementCount).toBe(0);
+    }
+    const texts = tooltips.map((t) => (t as HTMLElement).textContent);
+    expect(texts).toContain('Stable · 4 floors · 5 m away');
+    expect(texts.some((t) => t!.includes(hostile))).toBe(true); // shown, as text
   });
 });

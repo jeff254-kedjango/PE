@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Property } from '../../types/propertyApi';
 import { fetchFeaturedProperties } from '../../api/properties';
-import { resolveMediaUrl } from '../../utils/media';
+import { trustedMediaUrl } from '../../utils/media';
 import Icon from '../ui/Icon';
+import TrustedImage, { type TrustedImageCandidate } from '../ui/TrustedImage';
 import './PropertyGallery.css';
 
 interface PropertyGalleryProps {
@@ -21,14 +22,16 @@ function formatShortPrice(price?: number, currency?: string): string {
   return `${prefix}${price}`;
 }
 
-/** Get carousel/hero image — prefer full-res URL for sharper display, thumbnail as fallback */
-function getCardImage(property: Property): { src: string; srcSet?: string } | null {
+/** Get carousel/hero image — prefer full-res URL for sharper display, thumbnail as fallback.
+ *  Only URLs on a trusted media origin count: a listing whose image is anywhere else has no
+ *  image here, and gets the placeholder. */
+function getCardImage(property: Property): { src: string; srcSet?: TrustedImageCandidate[] } | null {
   const img = property.main_image ?? property.images?.[0];
   if (!img) return null;
-  const full = resolveMediaUrl(img.url);
-  const thumb = resolveMediaUrl(img.thumbnail_url);
+  const full = trustedMediaUrl(img.url);
+  const thumb = trustedMediaUrl(img.thumbnail_url);
   if (full && thumb && full !== thumb) {
-    return { src: full, srcSet: `${thumb} 200w, ${full} 600w` };
+    return { src: full, srcSet: [{ src: thumb, descriptor: '200w' }, { src: full, descriptor: '600w' }] };
   }
   const src = full || thumb;
   if (!src) return null;
@@ -304,7 +307,7 @@ const PropertyGallery: React.FC<PropertyGalleryProps> = ({ selectedPropertyId, o
           {/* ── Hero (main display) — fills the stage ── */}
           <div className="gallery-hero" aria-label="Featured property">
             {heroImage ? (
-              <img
+              <TrustedImage
                 key={featured?.id}
                 className="gallery-hero__image"
                 src={heroImage.src}
@@ -401,7 +404,7 @@ const PropertyGallery: React.FC<PropertyGalleryProps> = ({ selectedPropertyId, o
                         aria-label={`View ${property.title}`}
                       >
                         {cardImg ? (
-                          <img
+                          <TrustedImage
                             className="thumbnail-visual__img"
                             src={cardImg.src}
                             srcSet={cardImg.srcSet}

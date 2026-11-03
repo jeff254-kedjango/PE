@@ -3,6 +3,7 @@
 // Purely presentational: the parent owns the File state and does the upload on submit (via the
 // weespas media pipeline). Mirrors TradeMediaUploader's file-input idiom but for one image.
 import React, { useEffect, useRef, useState } from 'react';
+import TrustedImage from '../../ui/TrustedImage';
 import './ShopImagePicker.css';
 
 const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/avif';
@@ -40,7 +41,12 @@ const ShopImagePicker: React.FC<ShopImagePickerProps> = ({
       <label htmlFor={id}>{label} <span className="seller-field__hint">(optional)</span></label>
       <div className="shop-image__row">
         <div className={`shop-image__preview shop-image__preview--${shape}`} aria-hidden="true">
-          {preview ? <img src={preview} alt="" /> : <span className="shop-image__placeholder">＋</span>}
+          <TrustedImage
+            src={preview}
+            localPreview
+            alt=""
+            fallback={<span className="shop-image__placeholder">＋</span>}
+          />
         </div>
         <div className="shop-image__controls">
           <input

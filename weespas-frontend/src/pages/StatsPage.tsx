@@ -27,20 +27,20 @@ import ListingBenchmarkCell from '../components/analytics/ListingBenchmarkCell';
 import { useListingBenchmarks } from '../hooks/useAnalytics';
 import type { SinceWindow, ListingBenchmark } from '../types/analytics';
 import { formatPrice, formatDate } from '../utils/format';
-import { resolveMediaUrl } from '../utils/media';
+import TrustedImage from '../components/ui/TrustedImage';
 import { hasRole, primaryRole } from '../utils/roles';
 import type { Property } from '../types/propertyApi';
 import './StatsPage.css';
 
 const PAGE_SIZE = 10;
 
+/** The listing's thumbnail as the API gave it — untrusted; TrustedImage decides whether it loads. */
 function getPropertyThumb(property: Property): string | null {
-  const raw = property.main_image?.thumbnail_url
+  return property.main_image?.thumbnail_url
     || property.main_image?.url
     || property.images?.[0]?.thumbnail_url
     || property.images?.[0]?.url
     || null;
-  return resolveMediaUrl(raw) ?? null;
 }
 
 const StatsPage: React.FC = () => {
@@ -478,18 +478,17 @@ const StatsPage: React.FC = () => {
                     return (
                       <tr key={property.id}>
                         <td>
-                          {thumb ? (
-                            <img
-                              src={thumb}
-                              alt={property.title}
-                              className="stats-table-thumb"
-                              loading="lazy"
-                            />
-                          ) : (
-                            <div className="stats-table-thumb-placeholder">
-                              <Icon name="mapPin" size={18} />
-                            </div>
-                          )}
+                          <TrustedImage
+                            src={thumb}
+                            alt={property.title}
+                            className="stats-table-thumb"
+                            loading="lazy"
+                            fallback={
+                              <div className="stats-table-thumb-placeholder">
+                                <Icon name="mapPin" size={18} />
+                              </div>
+                            }
+                          />
                         </td>
                         <td>
                           <span className="stats-table__title">
@@ -551,18 +550,17 @@ const StatsPage: React.FC = () => {
                   return (
                     <div key={property.id} className="stats-card-item">
                       <div className="stats-card-item__top">
-                        {thumb ? (
-                          <img
-                            src={thumb}
-                            alt={property.title}
-                            className="stats-card-item__thumb"
-                            loading="lazy"
-                          />
-                        ) : (
-                          <div className="stats-card-item__thumb-placeholder">
-                            <Icon name="mapPin" size={20} />
-                          </div>
-                        )}
+                        <TrustedImage
+                          src={thumb}
+                          alt={property.title}
+                          className="stats-card-item__thumb"
+                          loading="lazy"
+                          fallback={
+                            <div className="stats-card-item__thumb-placeholder">
+                              <Icon name="mapPin" size={20} />
+                            </div>
+                          }
+                        />
                         <div className="stats-card-item__info">
                           <p className="stats-card-item__title">
                             <span className="stats-card-item__title-text">{property.title}</span>

@@ -1,14 +1,22 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import Icon from '../components/ui/Icon';
 import type { LoginMethod } from '../types/auth';
 import PageMeta from '../components/ui/PageMeta';
+import CodeEntryForm from '../components/auth/CodeEntryForm';
+import { AuthError, authErrorMessage } from '../api/authErrors';
+import { PHONE_INPUT_MAX_LENGTH, isKenyanMobileLocal, kenyanLocalDigits } from '../utils/phone';
 import { useAfterAuthRedirect } from '../hooks/useAfterAuthRedirect';
 import './LoginPage.css';
 
-const RESEND_COOLDOWN = 60; // seconds
+interface CodeStep {
+  /** Bumped on every (re)send so the code form remounts with fresh timers. */
+  key: number;
+  expiresIn: number;
+  resendAfter: number;
+}
 
 const LoginPage: React.FC = () => {
   const { search } = useLocation();
@@ -21,100 +29,157 @@ const LoginPage: React.FC = () => {
 
   const [method, setMethod] = useState<LoginMethod>('phone');
   const [phone, setPhone] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
-  const [otp, setOtp] = useState('');
-  const [devOtp, setDevOtp] = useState('');
+  const [codeStep, setCodeStep] = useState<CodeStep | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [retryAfter, setRetryAfter] = useState<number | undefined>(undefined);
   const [showPassword, setShowPassword] = useState(false);
-  const [countdown, setCountdown] = useState(0);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [phoneInvalid, setPhoneInvalid] = useState(false);
+  // Which of this page's own requests is in flight (drives the button label; `isLoading` from
+  // the auth context is also true while a stored session is being checked on page load).
+  const [pending, setPending] = useState<'code' | 'password' | null>(null);
+  // Guards a double submit that lands before `isLoading` has re-rendered the disabled button.
+  const submitting = useRef(false);
+  // The password just proven on the Email tab for an account that still has to verify its
+  // phone. Sent WITH the code so the server keeps that password (see verify-otp); held in a
+  // ref for this page visit only — never in state that renders, never in storage.
+  const provenPassword = useRef<string | null>(null);
+  const ids = useId();
+  const errorId = `${ids}-error`;
 
-  const startCountdown = () => {
-    setCountdown(RESEND_COOLDOWN);
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          clearInterval(timerRef.current!);
-          timerRef.current = null;
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+  const phoneLocal = kenyanLocalDigits(phone);
+  const fullPhone = `+254${phoneLocal}`;
+
+  const showFailure = (err: unknown, fallback: string) => {
+    setError(authErrorMessage(err, fallback));
+    setRetryAfter(err instanceof AuthError ? err.retryAfter : undefined);
   };
 
-  useEffect(() => {
-    return () => { if (timerRef.current) clearInterval(timerRef.current); };
-  }, []);
-
-  const handleSendOtp = async (e: React.FormEvent) => {
+  const handleSendCode = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting.current) return;
     setError('');
+    setRetryAfter(undefined);
 
-    if (!phone || phone.length < 9) {
-      setError('Enter a valid phone number');
+    if (!isKenyanMobileLocal(phoneLocal)) {
+      setPhoneInvalid(true);
+      setError('Enter a valid phone number, for example 712 345 678.');
       return;
     }
+    setPhoneInvalid(false);
 
+    submitting.current = true;
+    setPending('code');
     try {
-      const result = await login({ phone });
+      const result = await login({ phone: fullPhone });
       if (result?.otp_sent) {
-        setOtpSent(true);
-        setDevOtp(result.otp || '');
-        startCountdown();
-        toast.success('OTP sent!');
+        setNotice('');
+        setCodeStep({ key: Date.now(), expiresIn: result.expires_in, resendAfter: result.resend_after });
       }
-    } catch (err: any) {
-      setError(err.message || 'Failed to send OTP');
+    } catch (err) {
+      showFailure(err, "We couldn't send a code. Please try again.");
+    } finally {
+      submitting.current = false;
+      setPending(null);
     }
   };
 
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleVerifyCode = async (code: string) => {
     setError('');
-
-    if (otp.length < 6) {
-      setError('Enter the full 6-digit OTP code');
-      return;
-    }
-
+    setRetryAfter(undefined);
+    let result;
     try {
-      await verifyOtp({ phone, otp });
+      result = await verifyOtp(
+        provenPassword.current
+          ? { phone: fullPhone, otp: code, password: provenPassword.current }
+          : { phone: fullPhone, otp: code },
+      );
+    } catch (err) {
+      showFailure(err, "We couldn't verify that code. Please try again.");
+      throw err;
+    }
+    provenPassword.current = null;
+    if (result.passwordCleared) {
+      toast.info(
+        'Phone verified. For your security your old password was removed — sign in with your phone number from now on.',
+        12000,
+      );
+    } else {
       toast.success('Login successful');
-      await goAfterLogin();
-    } catch (err: any) {
-      setError(err.message || 'Invalid OTP');
+    }
+    await goAfterLogin();
+  };
+
+  const handleResendCode = async () => {
+    setError('');
+    setRetryAfter(undefined);
+    try {
+      const result = await resendOtp(fullPhone);
+      return { expiresIn: result.expires_in, resendAfter: result.resend_after };
+    } catch (err) {
+      showFailure(err, "We couldn't send a new code. Please try again.");
+      throw err;
     }
   };
 
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting.current) return;
     setError('');
+    setNotice('');
 
     if (!email || !password) {
-      setError('Fill in all fields');
+      setError('Enter your email and password.');
       return;
     }
 
+    submitting.current = true;
+    setPending('password');
     try {
       await login({ email, password });
-      toast.success('Login successful');
-      await goAfterLogin();
-    } catch (err: any) {
-      setError(err.message || 'Login failed');
+    } catch (err) {
+      if (err instanceof AuthError && err.code === 'phone_verification_required') {
+        // The password was right, but this account has never proven its phone number. No
+        // session was issued; signing in with a phone code verifies the number and signs in.
+        // Keep the proven password for that one request so the account keeps it.
+        provenPassword.current = password;
+        setMethod('phone');
+        setCodeStep(null);
+        setPassword('');
+        setNotice(
+          `${err.message}${err.phoneHint ? ` Use the number ending ${err.phoneHint.slice(-3)}.` : ''}`,
+        );
+      } else {
+        showFailure(err, 'Sign-in failed. Please try again.');
+      }
+      return;
+    } finally {
+      submitting.current = false;
+      setPending(null);
     }
+    toast.success('Login successful');
+    await goAfterLogin();
   };
 
   const handleSocialLogin = async (provider: 'google' | 'apple') => {
     try {
       if (provider === 'google') await loginWithGoogle();
       else await loginWithApple();
-    } catch (err: any) {
-      setError(err.message || `${provider} login failed`);
+    } catch (err) {
+      setError(authErrorMessage(err, `${provider} login failed`));
     }
+  };
+
+  const switchMethod = (next: LoginMethod) => {
+    setMethod(next);
+    setError('');
+    setNotice('');
+    setRetryAfter(undefined);
+    setCodeStep(null);
+    setPhoneInvalid(false);
+    provenPassword.current = null; // the user chose a method themselves: start clean
   };
 
   return (
@@ -129,11 +194,12 @@ const LoginPage: React.FC = () => {
         </div>
 
         {/* Method Toggle */}
-        <div className="login-toggle">
+        <div className="login-toggle" role="group" aria-label="Sign-in method">
           <button
             type="button"
             className={`login-toggle__btn ${method === 'phone' ? 'login-toggle__btn--active' : ''}`}
-            onClick={() => { setMethod('phone'); setError(''); setOtpSent(false); }}
+            aria-pressed={method === 'phone'}
+            onClick={() => switchMethod('phone')}
           >
             <Icon name="phone" size={16} />
             Phone
@@ -141,114 +207,120 @@ const LoginPage: React.FC = () => {
           <button
             type="button"
             className={`login-toggle__btn ${method === 'email' ? 'login-toggle__btn--active' : ''}`}
-            onClick={() => { setMethod('email'); setError(''); }}
+            aria-pressed={method === 'email'}
+            onClick={() => switchMethod('email')}
           >
             <Icon name="user" size={16} />
             Email
           </button>
         </div>
 
-        {/* Error */}
-        {error && <div className="login-error">{error}</div>}
+        {/* Guidance that is not an error (e.g. "verify your phone to continue"). */}
+        {notice && (
+          <div className="login-notice" role="status">
+            {notice}
+          </div>
+        )}
 
-        {/* Phone + OTP Flow */}
-        {method === 'phone' && !otpSent && (
-          <form className="login-form" onSubmit={handleSendOtp}>
-            <label className="login-field">
-              <span className="login-field__label">Phone number</span>
+        {/* Error — the code step renders its own, next to the field it concerns. */}
+        {error && !codeStep && (
+          <div className="login-error" role="alert" id={errorId}>
+            {error}
+          </div>
+        )}
+
+        {/* Phone: ask for the number */}
+        {method === 'phone' && !codeStep && (
+          <form className="login-form" onSubmit={handleSendCode} noValidate>
+            <div className="login-field">
+              <label className="login-field__label" htmlFor={`${ids}-phone`}>Phone number</label>
               <div className="login-field__input-wrap">
-                <span className="login-field__prefix">+254</span>
+                <span className="login-field__prefix" aria-hidden="true">+254</span>
                 <input
                   type="tel"
+                  id={`${ids}-phone`}
+                  name="phone"
                   className="login-field__input login-field__input--prefixed"
                   placeholder="712 345 678"
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))}
-                  maxLength={10}
+                  onChange={(e) => {
+                    setPhone(kenyanLocalDigits(e.target.value));
+                    setPhoneInvalid(false);
+                  }}
+                  maxLength={PHONE_INPUT_MAX_LENGTH}
+                  inputMode="numeric"
+                  autoComplete="tel-national"
+                  aria-invalid={phoneInvalid ? true : undefined}
+                  aria-describedby={phoneInvalid ? errorId : undefined}
                   autoFocus
                 />
               </div>
-            </label>
+            </div>
             <button type="submit" className="login-submit" disabled={isLoading}>
-              {isLoading ? 'Sending...' : 'Send OTP'}
+              {pending === 'code' ? 'Sending…' : 'Send code'}
             </button>
           </form>
         )}
 
-        {/* OTP Verification */}
-        {method === 'phone' && otpSent && (
-          <form className="login-form" onSubmit={handleVerifyOtp}>
-            <p className="login-otp-info">
-              We sent a code to <strong>+254 {phone}</strong>
-            </p>
-            <label className="login-field">
-              <span className="login-field__label">Enter OTP</span>
-              <input
-                type="text"
-                className="login-field__input login-field__input--otp"
-                placeholder="0000"
-                value={otp}
-                onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
-                maxLength={6}
-                autoFocus
-                inputMode="numeric"
-              />
-            </label>
-            <button type="submit" className="login-submit" disabled={isLoading}>
-              {isLoading ? 'Verifying...' : 'Verify & Sign In'}
-            </button>
-            <button
-              type="button"
-              className="login-resend"
-              disabled={countdown > 0 || isLoading}
-              onClick={async () => {
-                setError('');
-                try {
-                  const result = await resendOtp(phone);
-                  setDevOtp(result.otp || '');
-                  setOtp('');
-                  startCountdown();
-                  toast.success('OTP resent!');
-                } catch (err: any) {
-                  setError(err.message || 'Failed to resend OTP');
-                }
-              }}
-            >
-              {countdown > 0
-                ? `Resend in ${countdown}s`
-                : "Didn't receive it? Resend"}
-            </button>
-            {devOtp && (
-              <div className="login-dev-otp">
-                DEV: {devOtp}
-              </div>
-            )}
-          </form>
+        {/* Phone: enter the code */}
+        {method === 'phone' && codeStep && (
+          <CodeEntryForm
+            key={codeStep.key}
+            sentTo={<>+254 {phoneLocal}</>}
+            onVerify={handleVerifyCode}
+            onResend={handleResendCode}
+            expiresIn={codeStep.expiresIn}
+            resendAfter={codeStep.resendAfter}
+            busy={isLoading}
+            error={error}
+            retryAfter={retryAfter}
+            submitLabel="Verify & sign in"
+            busyLabel="Please wait…"
+            onBack={() => {
+              setCodeStep(null);
+              setError('');
+              setRetryAfter(undefined);
+            }}
+            backLabel="Use a different number"
+          />
+        )}
+        {method === 'phone' && codeStep && (
+          <p className="login-code-help">
+            A code is only sent if this number has a Weespas account. No code?{' '}
+            <Link to={`/register${search}`} className="login-footer__link">Create an account</Link> or
+            contact support.
+          </p>
         )}
 
         {/* Email + Password Flow */}
         {method === 'email' && (
-          <form className="login-form" onSubmit={handleEmailLogin}>
-            <label className="login-field">
-              <span className="login-field__label">Email</span>
+          <form className="login-form" onSubmit={handleEmailLogin} noValidate>
+            <div className="login-field">
+              <label className="login-field__label" htmlFor={`${ids}-email`}>Email</label>
               <input
                 type="email"
+                id={`${ids}-email`}
+                name="email"
                 className="login-field__input"
                 placeholder="you@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                autoComplete="email"
                 autoFocus
               />
-            </label>
-            <label className="login-field">
-              <span className="login-field__label">Password</span>
+            </div>
+            <div className="login-field">
+              <label className="login-field__label" htmlFor={`${ids}-password`}>Password</label>
               <div className="login-field__input-wrap">
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  id={`${ids}-password`}
+                  name="password"
                   className="login-field__input"
                   placeholder="Enter your password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
                 />
                 <button
                   type="button"
@@ -259,9 +331,9 @@ const LoginPage: React.FC = () => {
                   {showPassword ? 'Hide' : 'Show'}
                 </button>
               </div>
-            </label>
+            </div>
             <button type="submit" className="login-submit" disabled={isLoading}>
-              {isLoading ? 'Signing in...' : 'Sign In'}
+              {pending === 'password' ? 'Signing in…' : 'Sign In'}
             </button>
           </form>
         )}

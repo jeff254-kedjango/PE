@@ -18,9 +18,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import Icon from '../ui/Icon';
+import TrustedImage from '../ui/TrustedImage';
 import { useMe, useUpdateMe } from '../../hooks/useMe';
 import { useAuth } from '../../context/AuthContext';
-import { resolveMediaUrl } from '../../utils/media';
 import {
   uploadAvatar,
   updateBio,
@@ -180,10 +180,11 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     [token, updateMe, queryClient],
   );
 
-  // previewUrl is a `blob:` URL from URL.createObjectURL — pass it through
-  // unchanged. me.avatar is the server's root-relative path; resolveMediaUrl
-  // prepends the backend origin so the static mount serves it correctly.
-  const displayedAvatar = previewUrl ?? (me?.avatar ? resolveMediaUrl(me.avatar) ?? null : null);
+  // previewUrl is a `blob:` URL from URL.createObjectURL (TrustedImage accepts
+  // it because `localPreview` is set). me.avatar is the server's root-relative
+  // path; TrustedImage resolves it against the backend origin so the static
+  // mount serves it correctly, and refuses any other host.
+  const displayedAvatar = previewUrl ?? me?.avatar ?? null;
 
   // ─── Agent bio (visible only to users linked to an Agent row) ────
   // The bio is stored on agents.bio (not users.*) and is the public
@@ -425,11 +426,13 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         <h3 className="edit-section__title">Avatar</h3>
         <div className="edit-avatar-row">
           <div className="edit-avatar">
-            {displayedAvatar ? (
-              <img src={displayedAvatar} alt={me.name} className="edit-avatar__img" />
-            ) : (
-              <span className="edit-avatar__initials">{initialsOf(me.name || '?')}</span>
-            )}
+            <TrustedImage
+              src={displayedAvatar}
+              localPreview
+              alt={me.name}
+              className="edit-avatar__img"
+              fallback={<span className="edit-avatar__initials">{initialsOf(me.name || '?')}</span>}
+            />
           </div>
           <div className="edit-avatar-actions">
             <input

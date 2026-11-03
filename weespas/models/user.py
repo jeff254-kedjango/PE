@@ -48,9 +48,18 @@ class User(Base):
     )
     agent_id = Column(String, ForeignKey("agents.id", ondelete="SET NULL"), nullable=True, unique=True, index=True)
     is_public_profile = Column(Boolean, default=False, index=True)  # If True, phone/email visible to all
+    # DEPRECATED, no longer read or written. Login codes used to be stored here in
+    # plaintext; they now live only as a keyed hash in Redis (services/otp_service).
+    # The columns stay so this change needs no destructive migration — the
+    # phone_verified_at migration NULLs any value left in them.
     otp_code = Column(String(6), nullable=True)
     otp_expires_at = Column(DateTime(timezone=True), nullable=True)
     is_active = Column(Boolean, default=True, index=True)
+    # When this account's phone number was proven by a one-time code. NULL = never
+    # verified: such an account cannot hold a session (auth_service.get_current_user
+    # rejects it) until it completes a phone-code sign-in. Set ONLY by a successful
+    # code verification — sign-up, phone login, or a confirmed phone change.
+    phone_verified_at = Column(DateTime(timezone=True), nullable=True)
     last_seen_at = Column(DateTime(timezone=True), nullable=True, index=True)
 
     # ─── Phase 6: notification preferences ──────────────────────────
@@ -77,6 +86,8 @@ class User(Base):
     # separately).
     pending_phone = Column(String(20), nullable=True)
     pending_email = Column(String(255), nullable=True)
+    # DEPRECATED, no longer written: the confirmation code for a pending change is
+    # held (hashed, attempt-limited) by services/otp_service like every other code.
     pending_contact_otp_hash = Column(String(128), nullable=True)
     pending_contact_expires_at = Column(DateTime(timezone=True), nullable=True)
     pending_contact_kind = Column(String(8), nullable=True)  # 'phone' | 'email'
@@ -105,6 +116,10 @@ class User(Base):
     def has_role(self, role) -> bool:
         target = role.value if isinstance(role, UserRole) else role
         return target in self.roles
+
+    @property
+    def phone_verified(self) -> bool:
+        return self.phone_verified_at is not None
 
 
 class UserRoleRow(Base):

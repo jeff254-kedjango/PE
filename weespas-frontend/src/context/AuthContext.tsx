@@ -1,21 +1,31 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { User, AuthState, LoginCredentials, OtpPayload, RegisterCredentials } from '../types/auth';
+import type {
+  User,
+  AuthState,
+  LoginCredentials,
+  OtpPayload,
+  RegisterCredentials,
+  CodeSentInfo,
+  OtpSignInResult,
+  RegistrationPending,
+} from '../types/auth';
+import { AuthError, networkError, parseAuthError } from '../api/authErrors';
 
 const TOKEN_KEY = 'weespas_token';
 const USER_KEY = 'weespas_user';
 
-interface OtpResponse {
-  otp_sent: boolean;
-  message: string;
-  otp?: string; // Only present in debug mode
-}
-
 interface AuthContextValue extends AuthState {
-  login: (credentials: LoginCredentials) => Promise<OtpResponse | void>;
-  register: (credentials: RegisterCredentials) => Promise<void>;
-  verifyOtp: (payload: OtpPayload) => Promise<void>;
-  resendOtp: (phone: string) => Promise<OtpResponse>;
+  /** Password sign-in resolves to nothing (session stored). Phone sign-in resolves to the
+   *  "code sent" info — the code itself is never part of any response. */
+  login: (credentials: LoginCredentials) => Promise<CodeSentInfo | void>;
+  /** Step 1 of sign-up. Creates NO session: the account exists only after `verifyRegistration`. */
+  register: (credentials: RegisterCredentials) => Promise<RegistrationPending>;
+  /** Step 2 of sign-up: the code sent to the phone creates the account and signs in. */
+  verifyRegistration: (registrationId: string, otp: string) => Promise<void>;
+  resendRegistrationCode: (registrationId: string) => Promise<CodeSentInfo>;
+  verifyOtp: (payload: OtpPayload) => Promise<OtpSignInResult>;
+  resendOtp: (phone: string) => Promise<CodeSentInfo>;
   loginWithGoogle: () => Promise<void>;
   loginWithApple: () => Promise<void>;
   logout: () => void;
@@ -24,6 +34,53 @@ interface AuthContextValue extends AuthState {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api/v1';
+
+// How many times the stored session is re-checked when the server can't be reached at all
+// (flaky mobile network), and how long to wait before each retry.
+const RESTORE_RETRY_DELAYS_MS = [800, 2000];
+
+function readStoredToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function clearStoredSession() {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+  } catch {
+    /* storage unavailable — nothing to clear */
+  }
+}
+
+/** A response only counts as a sign-in if it carries BOTH a token and a user. */
+function requireSession(data: any): { token: string; user: User } {
+  if (!data || typeof data.token !== 'string' || !data.token || !data.user || !data.user.id) {
+    throw new AuthError('Sign-in failed. Please try again.', { status: 200, code: 'unknown' });
+  }
+  return { token: data.token, user: data.user as User };
+}
+
+async function postJson(path: string, body: unknown, fallback: string): Promise<any> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw networkError();
+  }
+  if (!res.ok) {
+    throw await parseAuthError(res, fallback);
+  }
+  return res.json();
+}
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // React Query cache holds per-user data (useMe, saved searches, dismissals,
@@ -35,59 +92,83 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const queryClient = useQueryClient();
 
   const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  // The stored token is used for requests straight away (the server judges every call), but the
+  // USER — and therefore `isAuthenticated`, roles and every page guard — comes only from the
+  // server's answer to /auth/me, never from what localStorage claims.
+  const [token, setToken] = useState<string | null>(() => readStoredToken());
+  const [isRestoring, setIsRestoring] = useState<boolean>(() => !!readStoredToken());
+  const [isLoading, setIsLoading] = useState<boolean>(() => !!readStoredToken());
+  // Counts in-flight auth calls so overlapping ones can't flip isLoading off early.
+  const pending = useRef(0);
 
-  // Restore session from localStorage on mount and validate token with backend
+  // Confirm a stored session with the backend before anything treats the visitor as signed in.
+  //
+  // This used to seed `user` from localStorage immediately "so the UI doesn't flash" and keep
+  // that cached user whenever the check failed to complete. Page guards read `user.role`, so a
+  // stale or hand-edited stored user (say role "admin" on a deactivated account) rendered
+  // protected screens until — or, with the API unreachable, regardless of — the server's answer.
   useEffect(() => {
-    const savedToken = localStorage.getItem(TOKEN_KEY);
-    const savedUser = localStorage.getItem(USER_KEY);
-
-    if (!savedToken || !savedUser) {
-      localStorage.removeItem(TOKEN_KEY);
-      localStorage.removeItem(USER_KEY);
+    const savedToken = readStoredToken();
+    if (!savedToken) {
+      clearStoredSession();
+      setIsRestoring(false);
       setIsLoading(false);
       return;
     }
 
-    // Set cached values immediately so the UI doesn't flash
-    try {
-      setToken(savedToken);
-      setUser(JSON.parse(savedUser));
-    } catch {
-      localStorage.removeItem(TOKEN_KEY);
-      localStorage.removeItem(USER_KEY);
-      setIsLoading(false);
-      return;
-    }
+    let cancelled = false;
 
-    // Validate token against backend and refresh user data (role may have changed)
-    fetch(`${API_BASE}/auth/me`, {
-      headers: { Authorization: `Bearer ${savedToken}` },
-      credentials: 'include',
-    })
-      .then((res) => {
-        if (!res.ok) {
-          // Token expired or invalid — clear session
-          localStorage.removeItem(TOKEN_KEY);
-          localStorage.removeItem(USER_KEY);
-          setToken(null);
-          setUser(null);
-          return null;
-        }
-        return res.json();
-      })
-      .then((freshUser) => {
-        if (freshUser) {
-          // Update localStorage and state with fresh user data (including current role)
-          localStorage.setItem(USER_KEY, JSON.stringify(freshUser));
-          setUser(freshUser);
-        }
-      })
-      .catch(() => {
-        // Network error — keep cached session rather than logging out
-      })
-      .finally(() => setIsLoading(false));
+    const check = async (attempt: number): Promise<void> => {
+      let res: Response | null = null;
+      try {
+        res = await fetch(`${API_BASE}/auth/me`, {
+          headers: { Authorization: `Bearer ${savedToken}` },
+          credentials: 'include',
+        });
+      } catch {
+        res = null;
+      }
+      if (cancelled) return;
+
+      if (res && res.ok) {
+        const freshUser = (await res.json()) as User;
+        if (cancelled) return;
+        // Server-confirmed identity (role may have changed since last visit).
+        localStorage.setItem(USER_KEY, JSON.stringify(freshUser));
+        setUser(freshUser);
+        return;
+      }
+
+      if (res && (res.status === 401 || res.status === 403)) {
+        // The server rejected the session: expired/invalid token, deactivated account, or an
+        // account whose phone was never verified. The stored session is dead — drop it.
+        clearStoredSession();
+        setToken(null);
+        setUser(null);
+        return;
+      }
+
+      // Unreachable server or a 5xx: we don't know. Retry briefly, then continue SIGNED OUT for
+      // this page load — but leave the stored token alone so the next load can try again
+      // (one bad connection must not cost someone their session).
+      if (attempt < RESTORE_RETRY_DELAYS_MS.length) {
+        await new Promise((resolve) => setTimeout(resolve, RESTORE_RETRY_DELAYS_MS[attempt]));
+        if (cancelled) return;
+        return check(attempt + 1);
+      }
+      setToken(null);
+      setUser(null);
+    };
+
+    check(0).finally(() => {
+      if (cancelled) return;
+      setIsRestoring(false);
+      setIsLoading(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const persistSession = useCallback(
@@ -107,87 +188,101 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [queryClient, user?.id],
   );
 
-  const login = useCallback(async (credentials: LoginCredentials): Promise<OtpResponse | void> => {
+  /** Run an auth call with the shared loading flag held for its whole duration. */
+  const withLoading = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
+    pending.current += 1;
     setIsLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(credentials),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Login failed');
-      }
-      const data = await res.json();
-      if (data.otp_sent) {
-        return data as OtpResponse;
-      }
-      persistSession(data.token, data.user);
+      return await fn();
     } finally {
-      setIsLoading(false);
+      pending.current -= 1;
+      if (pending.current === 0) setIsLoading(false);
     }
   }, []);
 
-  const register = useCallback(async (credentials: RegisterCredentials) => {
-    setIsLoading(true);
-    try {
-      const res = await fetch(`${API_BASE}/auth/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(credentials),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Registration failed');
-      }
-      const data = await res.json();
-      persistSession(data.token, data.user);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+  const login = useCallback(
+    (credentials: LoginCredentials): Promise<CodeSentInfo | void> =>
+      withLoading(async () => {
+        const data = await postJson('/auth/login', credentials, 'Sign-in failed. Please try again.');
+        if (data.otp_sent) {
+          return data as CodeSentInfo;
+        }
+        // Anything that isn't a full session is not a sign-in.
+        const session = requireSession(data);
+        persistSession(session.token, session.user);
+      }),
+    [persistSession, withLoading],
+  );
 
-  const verifyOtp = useCallback(async (payload: OtpPayload) => {
-    setIsLoading(true);
-    try {
-      const res = await fetch(`${API_BASE}/auth/verify-otp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'OTP verification failed');
-      }
-      const data = await res.json();
-      persistSession(data.token, data.user);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+  const register = useCallback(
+    (credentials: RegisterCredentials): Promise<RegistrationPending> =>
+      withLoading(async () => {
+        const data = await postJson(
+          '/auth/register',
+          credentials,
+          'Registration failed. Please try again.',
+        );
+        if (!data.registration_id) {
+          throw new AuthError('Registration failed. Please try again.', { status: 200, code: 'unknown' });
+        }
+        // Deliberately NO persistSession here: nothing exists server-side until the code is verified.
+        return data as RegistrationPending;
+      }),
+    [withLoading],
+  );
 
-  const resendOtp = useCallback(async (phone: string): Promise<OtpResponse> => {
-    setIsLoading(true);
-    try {
-      const res = await fetch(`${API_BASE}/auth/resend-otp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ phone }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Failed to resend OTP');
-      }
-      return await res.json();
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+  const verifyRegistration = useCallback(
+    (registrationId: string, otp: string): Promise<void> =>
+      withLoading(async () => {
+        const data = await postJson(
+          '/auth/register/verify',
+          { registration_id: registrationId, otp },
+          "We couldn't verify that code. Please try again.",
+        );
+        const session = requireSession(data);
+        persistSession(session.token, session.user);
+      }),
+    [persistSession, withLoading],
+  );
+
+  const resendRegistrationCode = useCallback(
+    (registrationId: string): Promise<CodeSentInfo> =>
+      withLoading(async () =>
+        (await postJson(
+          '/auth/register/resend',
+          { registration_id: registrationId },
+          "We couldn't send a new code. Please try again.",
+        )) as CodeSentInfo,
+      ),
+    [withLoading],
+  );
+
+  const verifyOtp = useCallback(
+    (payload: OtpPayload): Promise<OtpSignInResult> =>
+      withLoading(async () => {
+        const data = await postJson(
+          '/auth/verify-otp',
+          payload,
+          "We couldn't verify that code. Please try again.",
+        );
+        const session = requireSession(data);
+        persistSession(session.token, session.user);
+        return { passwordCleared: data.password_cleared === true };
+      }),
+    [persistSession, withLoading],
+  );
+
+  const resendOtp = useCallback(
+    (phone: string): Promise<CodeSentInfo> =>
+      withLoading(async () =>
+        (await postJson(
+          '/auth/resend-otp',
+          { phone },
+          "We couldn't send a new code. Please try again.",
+        )) as CodeSentInfo,
+      ),
+    [withLoading],
+  );
 
   const loginWithGoogle = useCallback(async () => {
     // Placeholder — will redirect to Google OAuth when backend supports it
@@ -200,8 +295,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const logout = useCallback(() => {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
+    clearStoredSession();
     setToken(null);
     setUser(null);
     // Drop every cached query so the next user's session starts cold.
@@ -217,8 +311,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         token,
         isAuthenticated: !!token && !!user,
         isLoading,
+        isRestoring,
         login,
         register,
+        verifyRegistration,
+        resendRegistrationCode,
         verifyOtp,
         resendOtp,
         loginWithGoogle,

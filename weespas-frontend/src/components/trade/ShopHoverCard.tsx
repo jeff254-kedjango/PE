@@ -16,7 +16,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { useShopProfile, useToggleShopFollow } from '../../hooks/useShopProfile';
 import Icon from '../ui/Icon';
 import ShopAvatar from './ShopAvatar';
-import { resolveMediaUrl } from '../../utils/media';
+import TrustedImage from '../ui/TrustedImage';
 import type { CommerceSession } from '../../api/commerce';
 import './ShopHoverCard.css';
 
@@ -117,9 +117,7 @@ const ShopHoverCard: React.FC<ShopHoverCardProps> = ({ session, shopId, children
                   bottom edge. The cover always renders — a real banner image when uploaded, else a
                   brand-gradient fallback — so the avatar always has a backdrop to sit on. */}
               <div className="shop-hovercard__cover" data-testid="shop-hovercard-banner">
-                {resolveMediaUrl(data.banner_url) && (
-                  <img className="shop-hovercard__cover-img" src={resolveMediaUrl(data.banner_url)!} alt="" loading="lazy" />
-                )}
+                <TrustedImage className="shop-hovercard__cover-img" src={data.banner_url} alt="" loading="lazy" />
                 <ShopAvatar url={data.avatar_url} name={data.name} className="shop-hovercard__avatar" />
               </div>
 

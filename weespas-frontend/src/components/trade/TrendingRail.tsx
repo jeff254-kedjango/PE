@@ -19,9 +19,9 @@ import { useTrendingRotation } from '../../hooks/useTrendingRotation';
 import { useFitCount } from '../../hooks/useFitCount';
 import { categoryColor, categoryLabel } from '../../utils/categories';
 import { formatDistance, formatPrice, type CommerceSession, type TrendingProductCard } from '../../api/commerce';
-import { resolveMediaUrl } from '../../utils/media';
 import CategoryIcon from './CategoryIcon';
 import Icon from '../ui/Icon';
+import TrustedImage from '../ui/TrustedImage';
 import './TrendingRail.css';
 
 // One product row's footprint, in px, kept in lockstep with TrendingRail.css. The board fits
@@ -225,8 +225,8 @@ const TrendingCard: React.FC<TrendingCardProps> = ({ card, onSelect }) => {
   const label = categoryLabel(card.category);
   const price = formatPrice(card.price_cents, card.currency);
   // The product's own photo leads the card when the listing has one — the promotion shows the item
-  // for sale, not just a category tint. Falls back to the category icon when absent.
-  const image = resolveMediaUrl(card.image_url);
+  // for sale, not just a category tint. Falls back to the category icon when absent (or when the
+  // image is not on a trusted media origin).
   // The card has no shop name now — build an explicit accessible name from title + price + category
   // (color/icon alone are not announceable).
   const ariaLabel = `${card.title}, ${price}${label ? `, ${label}` : ''}. Boosted. Tap to view shop.`;
@@ -243,9 +243,13 @@ const TrendingCard: React.FC<TrendingCardProps> = ({ card, onSelect }) => {
         data-testid="trending-card"
       >
         <span className="trending-rail__icon" aria-hidden="true">
-          {image
-            ? <img className="trending-rail__logo" src={image} alt="" loading="lazy" />
-            : <CategoryIcon category={card.category} size={20} />}
+          <TrustedImage
+            className="trending-rail__logo"
+            src={card.image_url}
+            alt=""
+            loading="lazy"
+            fallback={<CategoryIcon category={card.category} size={20} />}
+          />
         </span>
         <span className="trending-rail__meta">
           <span className="trending-rail__name">{card.title}</span>

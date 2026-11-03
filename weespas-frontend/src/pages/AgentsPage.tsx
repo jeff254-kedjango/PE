@@ -8,7 +8,7 @@ import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useAuth } from '../context/AuthContext';
 import VerticalVideoFeed from '../components/shorts/VerticalVideoFeed';
 import type { PublicAgent } from '../types/propertyApi';
-import { resolveMediaUrl } from '../utils/media';
+import TrustedImage from '../components/ui/TrustedImage';
 import { formatCompactCount } from '../utils/format';
 import './AgentsPage.css';
 
@@ -30,20 +30,17 @@ const AgentCard = React.memo<{ agent: PublicAgent }>(({ agent }) => {
     <div className="cc-agent-card">
       <div className="cc-agent-card__left">
         <div className="cc-agent-card__avatar">
-          {agent.agent_profile_picture ? (
-            <img
-              // Backend returns root-relative `/uploads/avatars/...` — route
-              // through resolveMediaUrl so the request hits the backend origin
-              // where the StaticFiles mount serves it (same pattern as
-              // AgentProfilePage.tsx's avatar render).
-              src={resolveMediaUrl(agent.agent_profile_picture)}
-              alt={agent.agent_name}
-              loading="lazy"
-              decoding="async"
-            />
-          ) : (
-            <span className="cc-agent-card__initial">{initial}</span>
-          )}
+          <TrustedImage
+            // Backend returns root-relative `/uploads/avatars/...` — TrustedImage
+            // resolves it against the backend origin, where the StaticFiles
+            // mount serves it (same pattern as AgentProfilePage.tsx's avatar
+            // render), and refuses any other host.
+            src={agent.agent_profile_picture}
+            alt={agent.agent_name}
+            loading="lazy"
+            decoding="async"
+            fallback={<span className="cc-agent-card__initial">{initial}</span>}
+          />
           {agent.is_verified && (
             <span className="cc-agent-card__verified" title="Verified agent">
               <Icon name="verified" size={16} />

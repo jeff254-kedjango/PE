@@ -1,0 +1,151 @@
+# Browser tests (Playwright): authentication, map-popup XSS, and image privacy
+
+End-to-end tests for sign-up, phone verification, sign-in and account lifecycle:
+a real browser against the real frontend and the real Weespas API.
+
+```bash
+# once: a Playwright install OUTSIDE this package (same NODE_PATH convention as commerce/e2e)
+mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null
+npm i @playwright/test @axe-core/playwright && npx playwright install chromium
+
+# run (from the repo root)
+WEESPAS_PYTHON=/path/to/venv/bin/python NODE_PATH=/tmp/pw/node_modules \
+  weespas-frontend/e2e/run-auth-e2e.sh                 # both viewports
+  weespas-frontend/e2e/run-auth-e2e.sh --project=mobile  # one viewport
+```
+
+`@playwright/test` is deliberately **not** added to `package.json`: nothing in the app's
+dependency set changes. `@axe-core/playwright` is optional — without it the automated
+accessibility scan is reported as skipped.
+
+## What `run-auth-e2e.sh` starts
+
+A throwaway stack in a temp directory, on private ports, removed afterwards:
+
+| Piece | How | Why |
+|---|---|---|
+| Redis | `redis-server` on `:16391`, no persistence | one-time-code + rate-limit state |
+| Database | `initdb` Postgres on `:15441` (SQLite file if `initdb` is absent) | disposable, empty |
+| API | `uvicorn … --workers 2` on `:18010` | limits are exercised across workers |
+| Frontend | production build (to the temp dir) served by `vite preview` on `:15180` | the real UI, as shipped |
+
+It never touches a real database, the default Redis/ports, or an SMS provider. Codes are
+delivered by the API's **test-only outbox** (`SMS_PROVIDER=test_outbox`, accepted only with
+`APP_ENV=test`): each message is appended to a file in the temp directory and the tests
+read the code from that file, the way a person reads it from their phone. Every limit is
+the shipped default except the resend cooldown (6 s instead of 60 s) so the suite does not
+wait a minute between resends. `DEBUG=true` is set on purpose — it must not expose a code.
+
+After the run the script scans the API log for every code that was issued and fails if it
+finds one.
+
+## Files
+
+- `map-popup-xss.e2e.cjs` — hostile listing text must not run as script in the map popups,
+  and a listing's image URL must not make the browser call an untrusted host (see
+  "Map-popup XSS spec" below).
+- `image-privacy.e2e.cjs` — no image surface anywhere makes the browser contact an unapproved
+  host, and the `img-src` Content-Security-Policy is delivered and enforced (see "Image-privacy
+  spec" below). `media-servers.cjs` is its pair of throwaway image servers.
+- `listing-fixture.cjs` — the listings both of those specs look at, staged once per run.
+- `auth.e2e.cjs` — the authentication scenarios. CommonJS (`.cjs`) because this package is `"type": "module"` and only `require()` honours `NODE_PATH`; the `.e2e.cjs` name also keeps vitest from collecting it.
+- `helpers.cjs` — outbox reader, API helpers, page helpers.
+- `global-setup.cjs` — creates the one admin the scenarios need through the real procedure:
+  sign up + verify, then `python -m PE.weespas.scripts.bootstrap_admin --email … --phone-last4 …`.
+- `playwright.config.cjs` — `desktop` (1280×800) and `mobile` (Pixel 5) projects, one worker.
+- The "never verified" account is staged by `weespas/e2e/seed_auth_e2e.py` (no API can
+  create that state any more; the helper refuses to run unless `APP_ENV=test`).
+
+Artifacts (JSON results; trace + screenshot for a failing test only) are written to
+`$E2E_OUTPUT_DIR` (default `/tmp/weespas-auth-e2e-results`), never into the repository.
+A trace of a failing test can show the throwaway test codes typed during that run.
+
+## Map-popup XSS spec
+
+`map-popup-xss.e2e.cjs` stages a stored cross-site-scripting attack the way an attacker
+would — an admin-approved agent creates listings through the public API whose title,
+location and description are script payloads — and then views them as another, signed-in
+user: in the listing map's pin popups and in the listing-details location popup (which
+opens by itself). A second group tampers with API responses in transit to cover values the
+backend does not store today (hostile currency, image URLs, ids, a `javascript:` directions
+link).
+
+Execution is detected three ways in the real browser — a sentinel the payloads set
+(`window.__xss`), a request to a canary host (`http://127.0.0.1:9/`, aborted), and any
+dialog — plus a structural check that each popup contains only the elements the app builds.
+`window.open` is stubbed so no test navigates to a third party; the stub records what the
+app tried to open.
+
+The same spec also covers **popup image privacy** (two scenarios, "popup images are only
+requested from the app's own origins"): the list response is tampered so every listing's
+image URL points at — or imitates — a host that is not ours (an external http/https host, a
+protocol-relative one, lookalikes of the backend host, credentials, a `data:` image), next to
+one legitimate upload per round (a relative `/uploads/...` path, and an absolute URL on the
+API origin). Every request the browser makes is recorded. With the map shown and every pin
+opened: nothing was asked of the untrusted host (`untrusted-images.example`, reserved and
+aborted in any case), each such popup shows the placeholder and its buttons still work, and
+the legitimate upload **was** requested from the API origin, loaded, and sent no `Referer`.
+A control at the end creates an `<img>` for the untrusted host by hand and checks the
+recorder sees it. The list view's cards load listing images through a different, unchanged
+path; the scenario waits until the list is unmounted before measuring and records what the
+cards did as an `out-of-scope` annotation in the JSON results (see SECURITY.md §12).
+
+```bash
+weespas-frontend/e2e/run-auth-e2e.sh map-popup-xss      # only this spec, both viewports
+weespas-frontend/e2e/run-auth-e2e.sh                    # every *.e2e.cjs
+```
+
+(The runner keeps its original name; it starts the same throwaway stack for every spec.)
+
+## Image-privacy spec
+
+`image-privacy.e2e.cjs` checks, in a real browser against the production build, that an image
+URL in API data cannot make a viewer's browser contact a host the application did not approve
+— through either layer: the page-side check (`TrustedImage` / `trustedMediaUrl`) or the
+`img-src` Content-Security-Policy the build ships (SECURITY.md §13).
+
+The runner builds the frontend with `VITE_MEDIA_ORIGINS=http://127.0.0.1:<media port>` — and
+`WEESPAS_ALLOW_LOOPBACK_BUILD=1`, because a build otherwise refuses loopback origins — then
+runs `image-csp.mjs verify --allow-loopback` on the artifact before any browser starts. The
+spec starts two image servers on private loopback ports (`E2E_MEDIA_PORT`, default 15190;
+`E2E_UNTRUSTED_PORT`, default 15191):
+
+| Server | Role |
+|---|---|
+| media (approved) | the one configured media origin: `/ok/*` serves a PNG, `/redirect/*` answers 302 to the untrusted server |
+| untrusted | answers every request with a PNG and **records it** |
+
+"No request was made" is read from the untrusted server's own log, not inferred from the page,
+and every blocked case has a **control** in a context with the policy bypassed (Playwright
+`bypassCSP`) in which the same request does arrive — a test that could not see a leak fails
+its control. Scenarios:
+
+- the policy is present as a response header and as the first `<meta>` in the document, equal,
+  on `/` and on client-side routes;
+- the deployment check (`scripts/image-csp.mjs verify`) passes against the built artifact and
+  the header the running server sends, refuses the same artifact as *deployable* (it names
+  loopback origins), and fails for a host config written for another API host;
+- a hand-made `<img>` and a CSS image for the untrusted host are blocked (control: they load);
+- an image on the approved media origin that **redirects** to the untrusted host: the approved
+  origin receives the request, the destination receives nothing (control: it does);
+- untrusted URLs (direct, protocol-relative, credentials, lookalike, `data:`) planted into the
+  list, featured-gallery, listing-detail (photos, lightbox, video thumbnail, agent photo),
+  agent-directory, own-profile and shop (banner, shop picture, covers) responses: placeholders
+  are shown, the legitimate image in the same response loads, nothing is requested, and the
+  policy reports no violation (the page-side check dropped them first);
+- a real avatar uploaded through the API is stored as a relative `/uploads/...` path and
+  displayed from the API's own mount, while an external avatar URL is refused with 422;
+- the map still works under the policy (tiles, marker icons, popup, View Details).
+
+Hostile URLs are planted by tampering with real API responses in transit; the commerce service
+is not part of the stack, so the shop page's commerce calls are answered by routes. Map tiles
+and web fonts are answered locally: the spec contacts no public host.
+An empty database has no property categories and no API creates them, so the spec calls
+`weespas/e2e/seed_listing_e2e.py category apartment` once — it inserts that one row and
+refuses to run unless `APP_ENV=test`. The jsdom unit tests for the same code live in
+`src/components/map/*.test.*` and `src/utils/safeUrl.test.ts`.
+
+If `@playwright/test` is ALSO present in `weespas-frontend/node_modules`, Node resolves the
+spec's `require` there first, so put that directory first in `NODE_PATH` (the CLI and the
+specs must be the same copy, or Playwright reports "did not expect test…() to be called
+here"), e.g. `NODE_PATH=$PWD/weespas-frontend/node_modules:/tmp/pw/node_modules`.

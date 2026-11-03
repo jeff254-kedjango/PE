@@ -3,7 +3,7 @@ import Icon from './Icon';
 import ListingTypeBadge from './ListingTypeBadge';
 import VerifiedBadge from './VerifiedBadge';
 import { formatPrice } from '../../utils/format';
-import { resolveMediaUrl } from '../../utils/media';
+import TrustedImage from './TrustedImage';
 import type { Property } from '../../types/propertyApi';
 import './RelatedProperties.css';
 
@@ -21,18 +21,19 @@ const RelatedPropertyCard = React.memo<{
   const image = property.main_image
     ?? property.images?.find((img) => img.is_main)
     ?? property.images?.[0];
-  const imgSrc = resolveMediaUrl(image?.thumbnail_url || image?.url);
-
   return (
     <button type="button" className="rp-card" onClick={() => onSelect(property)}>
       <div className="rp-card__image">
-        {imgSrc ? (
-          <img src={imgSrc} alt={image?.alt_text ?? property.title} loading="lazy" />
-        ) : (
-          <div className="rp-card__image-fallback">
-            <Icon name="home" size={24} />
-          </div>
-        )}
+        <TrustedImage
+          src={image?.thumbnail_url || image?.url}
+          alt={image?.alt_text ?? property.title}
+          loading="lazy"
+          fallback={
+            <div className="rp-card__image-fallback">
+              <Icon name="home" size={24} />
+            </div>
+          }
+        />
         {property.listing_type && (
           <div className="rp-card__badge">
             <ListingTypeBadge type={property.listing_type} />

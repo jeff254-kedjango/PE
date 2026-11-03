@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from PE.commerce.core.categories import is_valid_category
+from PE.commerce.core.config import settings
+from PE.commerce.core.media_policy import validated_media_url
 from PE.commerce.services import flash_sales, ranking
 
 # A listing prices either at a fixed sticker (order locks immediately) or via bargain (order
@@ -53,6 +55,36 @@ def _word_count(text: str) -> int:
     return len(text.split())
 
 
+# ----------------------------- media URLs -----------------------------
+# A stored media URL is loaded by every buyer's browser, so the client does not get to point it
+# at an arbitrary host: it must be a relative /uploads/... path (what the weespas upload endpoint
+# returns) or an absolute http(s) URL on a configured MEDIA_ORIGINS origin. The rule lives in
+# core/media_policy.py; a violation is a 422 at the API boundary, before the service runs.
+# Applied to EVERY entry of media_urls — images and the optional video alike: the field is a
+# list of upload URLs, and an external "video" would otherwise be a way around the check.
+# Existing rows are not touched (see scripts/audit_media_urls.py); the frontend refuses to
+# load a disallowed URL whenever it was stored.
+
+# A listing carries up to 20 photos and one video (the seller console's own limit).
+MAX_MEDIA_URLS = 21
+
+
+def _media_url(value: str) -> str:
+    return validated_media_url(value, settings.media_origins_set)
+
+
+def _optional_media_url(value: str | None) -> str | None:
+    # None / blank = "no image" (the service stores NULL for both).
+    if value is None or value.strip() == "":
+        return value
+    return validated_media_url(value, settings.media_origins_set)
+
+
+MediaUrl = Annotated[str, AfterValidator(_media_url)]
+OptionalMediaUrl = Annotated[str | None, AfterValidator(_optional_media_url)]
+MediaUrlList = Annotated[list[MediaUrl], Field(max_length=MAX_MEDIA_URLS)]
+
+
 # ----------------------------- requests -----------------------------
 
 class ShopCreate(BaseModel):
@@ -70,8 +102,9 @@ class ShopCreate(BaseModel):
     # (/uploads/... relative or absolute), same shape as a listing's media_urls. Both opt-in and
     # nullable. The avatar doubles as the business logo shown on promoted cards (that's surfaced to
     # the seller at upload time). Not PII (S6) — seller-published storefront imagery.
-    avatar_url: str | None = Field(default=None, max_length=512)
-    banner_url: str | None = Field(default=None, max_length=512)
+    # Each must be an /uploads/... path or on a MEDIA_ORIGINS origin (see "media URLs" above).
+    avatar_url: OptionalMediaUrl = Field(default=None, max_length=512)
+    banner_url: OptionalMediaUrl = Field(default=None, max_length=512)
     # Optional trade category (§8 trending rail color). A slug from core.categories — validated
     # against the allow-list below (422 on an unknown value); None ⇒ un-categorised.
     category: str | None = Field(default=None, max_length=40)
@@ -120,7 +153,7 @@ class ListingCreate(BaseModel):
     description: str | None = Field(default=None, max_length=DESCRIPTION_MAX_LEN)
     price_cents: int = Field(ge=0)  # integer money — never float (S9)
     currency: str = Field(default="KES", min_length=3, max_length=3)
-    media_urls: list[str] = Field(default_factory=list)
+    media_urls: MediaUrlList = Field(default_factory=list)
     intent_weight: float = Field(default=1.0, ge=0.0, le=1.0)
     # Default 1, not 0: the buyer feed hides out-of-stock listings (stock_qty <= 0), so a create that
     # OMITS stock would otherwise publish a listing invisible to buyers — a "I published but nobody
@@ -150,7 +183,7 @@ class PostCreate(BaseModel):
     anchor the post in the proximity feed (the client sends the buyer's current location, same as
     the feed query)."""
     body: str = Field(min_length=1, max_length=DESCRIPTION_MAX_LEN)
-    media_urls: list[str] = Field(default_factory=list)
+    media_urls: MediaUrlList = Field(default_factory=list)
     is_short_video: bool = False
     lat: float = Field(ge=-90.0, le=90.0)
     lng: float = Field(ge=-180.0, le=180.0)
@@ -177,7 +210,7 @@ class ListingUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=DESCRIPTION_MAX_LEN)
     price_cents: int | None = Field(default=None, ge=0)  # integer money — never float (S9)
-    media_urls: list[str] | None = None
+    media_urls: MediaUrlList | None = None
     intent_weight: float | None = Field(default=None, ge=0.0, le=1.0)
     low_stock_threshold: int | None = Field(default=None, ge=0)
     pricing_mode: PricingMode | None = None

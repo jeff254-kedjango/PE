@@ -1,0 +1,174 @@
+/* ============================================
+   CODE ENTRY — the one-time-code step shared by
+   the sign-in and sign-up pages
+   ============================================ */
+
+.code-entry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.code-entry__sent {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  text-align: center;
+  margin: 0;
+  line-height: var(--leading-relaxed);
+}
+
+.code-entry__sent strong {
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+/* Errors and the "expired" notice: darker than --color-error (#EF4444 is only 3.8:1 on white)
+   so the text clears 4.5:1, and carried by an icon + words, never by colour alone. */
+.code-entry__alert,
+.code-entry__expired {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(180, 35, 24, 0.35);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+  color: #b42318;
+  text-align: left;
+}
+
+.code-entry__alert-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  background: #b42318;
+  color: #ffffff;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  line-height: 1;
+}
+
+.code-entry__status {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.code-entry__status:empty {
+  display: none;
+}
+
+.code-entry__notice {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-primary-light);
+  text-align: center;
+}
+
+.code-entry__label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+}
+
+.code-entry__input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-3) var(--space-2);
+  border: 1.5px solid rgba(2, 44, 34, 0.35);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  color: var(--color-text);
+  text-align: center;
+  letter-spacing: 0.5em;
+  /* 16px minimum so iOS Safari does not zoom the page on focus. */
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-bold);
+  font-family: var(--font-heading);
+}
+
+.code-entry__input::placeholder {
+  color: var(--color-text-tertiary);
+  letter-spacing: 0.3em;
+}
+
+.code-entry__input[aria-invalid='true'] {
+  border-color: #b42318;
+}
+
+.code-entry__timer {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+.code-entry__submit {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-3) var(--space-6);
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+  font-family: var(--font-heading);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+
+.code-entry__submit:hover:not(:disabled) {
+  background: var(--color-primary-light);
+}
+
+.code-entry__submit:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.code-entry__resend,
+.code-entry__back {
+  min-height: 44px;
+  background: none;
+  border: none;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  color: var(--color-primary-light);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  padding: 0 var(--space-2);
+  align-self: center;
+}
+
+.code-entry__resend:disabled,
+.code-entry__back:disabled {
+  color: var(--color-text-secondary);
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
+/* Visible keyboard focus on every control in this step (the page-level inputs set
+   `outline: none` and rely on a border colour change alone). */
+.code-entry__input:focus-visible,
+.code-entry__submit:focus-visible,
+.code-entry__resend:focus-visible,
+.code-entry__back:focus-visible {
+  outline: 3px solid var(--color-primary-light);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .code-entry__input {
+    letter-spacing: 0.35em;
+    font-size: var(--text-xl);
+  }
+}

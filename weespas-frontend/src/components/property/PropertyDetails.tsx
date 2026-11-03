@@ -11,6 +11,7 @@ import { useFavorites } from '../../hooks/useFavorites';
 import { formatPrice, formatDistance, getVibeTags } from '../../utils/format';
 import { resolveMediaUrl } from '../../utils/media';
 import Icon from '../ui/Icon';
+import TrustedImage from '../ui/TrustedImage';
 import FavoriteButton from '../ui/FavoriteButton';
 import ListingTypeBadge from '../ui/ListingTypeBadge';
 import VerifiedBadge from '../ui/VerifiedBadge';
@@ -26,6 +27,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useListingRisk } from '../../hooks/useListingRisk';
 import { openInsarRiskMap } from '../../api/insar';
 import { isCertifier } from '../../utils/roles';
+import { openDirections } from '../../utils/safeUrl';
 import './PropertyDetails.css';
 
 interface PropertyDetailsProps {
@@ -264,7 +266,7 @@ const PropertyDetails: React.FC<PropertyDetailsProps> = ({ property, onClose }) 
     setRevealing(true);
     try {
       const coords = await requestReveal(property.id);
-      if (coords) window.open(coords.directions_url, '_blank', 'noopener,noreferrer');
+      if (coords) openDirections(coords);
     } finally {
       setRevealing(false);
     }
@@ -374,11 +376,16 @@ const PropertyDetails: React.FC<PropertyDetailsProps> = ({ property, onClose }) 
                     tabIndex={0}
                     aria-label="Open fullscreen gallery"
                   >
-                    <img
-                      src={resolveMediaUrl(img.url || img.thumbnail_url)}
+                    <TrustedImage
+                      src={img.url || img.thumbnail_url}
                       alt={img.alt_text ?? property.title}
                       loading={isNear ? 'eager' : 'lazy'}
                       decoding="async"
+                      fallback={
+                        <div className="pd-carousel__placeholder">
+                          <Icon name="home" size={48} />
+                        </div>
+                      }
                       // fetchpriority lets the active slide jump ahead of the
                       // background video stream still draining a connection
                       // slot from the shorts feed. Cast: the attr is in the
@@ -519,13 +526,16 @@ const PropertyDetails: React.FC<PropertyDetailsProps> = ({ property, onClose }) 
                         className="pd-video-tour__thumb"
                         onClick={() => setVideoPlayerOpen(src)}
                       >
-                        {video.thumbnail_url ? (
-                          <img src={resolveMediaUrl(video.thumbnail_url)} alt={video.title ?? 'Video tour'} loading="lazy" />
-                        ) : (
-                          <div className="pd-video-tour__thumb-fallback">
-                            <Icon name="video" size={28} />
-                          </div>
-                        )}
+                        <TrustedImage
+                          src={video.thumbnail_url}
+                          alt={video.title ?? 'Video tour'}
+                          loading="lazy"
+                          fallback={
+                            <div className="pd-video-tour__thumb-fallback">
+                              <Icon name="video" size={28} />
+                            </div>
+                          }
+                        />
                         <div className="pd-video-tour__play-overlay">
                           <div className="pd-video-tour__play-btn">
                             <Icon name="play" size={20} />
@@ -623,11 +633,12 @@ const PropertyDetails: React.FC<PropertyDetailsProps> = ({ property, onClose }) 
           {agent && (
             <div>
               <div className="pd-agent">
-                {agent.agent_profile_picture ? (
-                  <img className="pd-agent__photo" src={resolveMediaUrl(agent.agent_profile_picture)} alt={agent.agent_name ?? 'Agent'} />
-                ) : (
-                  <div className="pd-agent__photo pd-agent__photo--placeholder">{agentInitial}</div>
-                )}
+                <TrustedImage
+                  className="pd-agent__photo"
+                  src={agent.agent_profile_picture}
+                  alt={agent.agent_name ?? 'Agent'}
+                  fallback={<div className="pd-agent__photo pd-agent__photo--placeholder">{agentInitial}</div>}
+                />
                 <div className="pd-agent__info">
                   <div className="pd-agent__name">{agent.agent_name ?? 'Agent'}</div>
                   <div className="pd-agent__role">Property Agent{agent.is_verified ? ' \u00b7 Verified' : ''}</div>

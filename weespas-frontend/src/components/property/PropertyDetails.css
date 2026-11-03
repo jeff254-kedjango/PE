@@ -139,6 +139,17 @@
   object-fit: cover;
 }
 
+/* Shown in place of a photo whose URL is refused (not on a trusted media origin). */
+.pd-carousel__placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--color-text-muted, #9aa3ad);
+  background: var(--color-surface-alt, #eef1f4);
+}
+
 .pd-carousel__slide[role="button"] {
   cursor: zoom-in;
 }

@@ -9,7 +9,10 @@
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview",
     "test": "vitest",
-    "test:run": "vitest run"
+    "test:run": "vitest run",
+    "csp:print": "node scripts/image-csp.mjs print",
+    "csp:render": "node scripts/image-csp.mjs render",
+    "csp:verify": "node scripts/image-csp.mjs verify"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.0.0",

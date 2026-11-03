@@ -40,6 +40,21 @@ maps via Leaflet; charts via Recharts. Native `fetch` (no axios).
 - `VITE_API_BASE_URL` (in `.env`, git-ignored; template in `.env.example`) —
   base URL of the backend API; consumed in `src/api/config.ts`. No secrets in
   the frontend env.
+- `VITE_MEDIA_ORIGINS` (optional, same files) — comma-separated exact origins,
+  beyond the page and API origins, that images may be loaded from. Unset =
+  none. One value, two uses (both via `src/utils/mediaPolicy.ts`): the
+  page-side check (`trustedMediaUrl` in `src/utils/media.ts`, used by
+  `components/ui/TrustedImage.tsx` — the app's only `<img>`), and the
+  `img-src` Content-Security-Policy that `vite.config.ts` writes into
+  `index.html` and the Vite servers send as a header. Keep it equal to
+  `MEDIA_ORIGINS` in the weespas and commerce backends (SECURITY.md §13).
+- **Builds have no default API.** The dev server falls back to
+  `http://127.0.0.1:8000/api/v1`; `vite build` does not — it fails unless
+  `VITE_API_BASE_URL` is set (`.env.production`, template
+  `../deploy/weespas-frontend.env.prod.example`) and refuses a loopback value unless
+  `WEESPAS_ALLOW_LOOPBACK_BUILD=1` (`src/utils/buildImagePolicy.ts`).
+  `scripts/image-csp.mjs` prints the built policy, renders it as a host header
+  snippet, and verifies a host config / a live URL against the build.
 
 ## Run / build / test
 ```bash
@@ -47,7 +62,10 @@ cd weespas-frontend
 npm install
 cp .env.example .env        # adjust VITE_API_BASE_URL if needed
 npm run dev                 # http://localhost:5173
-npm run build               # tsc + vite production build
+npm run build               # tsc + vite production build — needs .env.production
+                            # (VITE_API_BASE_URL; no default, loopback refused). Local test
+                            # artifact: WEESPAS_ALLOW_LOOPBACK_BUILD=1 npm run build
+npm run csp:verify          # check the built image policy (see deploy/weespas-frontend.conf)
 npm run test:run            # vitest (jsdom + React Testing Library)
 ```
 

@@ -78,7 +78,9 @@
   font-family: var(--font-body);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
-  color: var(--color-text-secondary);
+  /* #4b5563 rather than the secondary/tertiary text tokens: those measure 4.4:1 and 2.5:1 here
+     (WCAG AA needs 4.5:1). Scoped to the auth screens; the tokens themselves are unchanged. */
+  color: #4b5563;
   cursor: pointer;
   transition: all var(--duration-fast) var(--ease-out);
 }
@@ -102,7 +104,8 @@
   padding: var(--space-3) var(--space-4);
   margin-bottom: var(--space-4);
   font-size: var(--text-sm);
-  color: var(--color-error);
+  /* Darker than --color-error (#EF4444 is ~3.8:1 on this background) to clear 4.5:1. */
+  color: #b42318;
   text-align: center;
 }
 
@@ -138,7 +141,7 @@
   font-family: var(--font-body);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
-  color: var(--color-text-secondary);
+  color: #4b5563;
   pointer-events: none;
 }
 
@@ -266,20 +269,26 @@
 }
 
 /* ── Dev OTP badge (only visible in debug mode) ── */
-.login-dev-otp {
-  background: rgba(251, 191, 36, 0.12);
-  border: 1px dashed rgba(251, 191, 36, 0.5);
+/* Guidance that is not an error (e.g. "verify your phone to continue"). */
+.login-notice {
+  background: rgba(2, 44, 34, 0.05);
+  border: 1px solid rgba(2, 44, 34, 0.18);
   border-radius: var(--radius-md);
-  padding: var(--space-2) var(--space-3);
-  font-family: var(--font-heading);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-4);
   font-size: var(--text-sm);
-  font-weight: var(--weight-bold);
-  color: #92400e;
-  text-align: center;
-  letter-spacing: 0.3em;
+  line-height: var(--leading-relaxed);
+  color: var(--color-text);
 }
 
-/* ── Divider ── */
+.login-code-help {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-relaxed);
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
 .login-divider {
   display: flex;
   align-items: center;
@@ -297,7 +306,7 @@
 
 .login-divider span {
   font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
+  color: #4b5563;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   font-weight: var(--weight-medium);

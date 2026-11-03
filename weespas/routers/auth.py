@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from PE.weespas.core.database import get_db
@@ -6,9 +6,16 @@ import logging
 
 from pydantic import BaseModel, Field
 
-from PE.weespas.schemas.auth import RegisterRequest, LoginRequest, OtpVerifyRequest, ResendOtpRequest, AuthResponse, UserResponse, UserUpdateRequest
+from PE.weespas.schemas.auth import (
+    RegisterRequest, LoginRequest, OtpVerifyRequest, ResendOtpRequest, AuthResponse,
+    UserResponse, UserUpdateRequest, CodeSentResponse, RegistrationPendingResponse,
+    RegistrationVerifyRequest, RegistrationResendRequest,
+)
+from PE.weespas.services import otp_service
 from PE.weespas.services.auth_service import (
-    register_user,
+    start_registration,
+    complete_registration,
+    resend_registration_code,
     login_user,
     verify_otp,
     resend_otp,
@@ -26,37 +33,72 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 @router.post(
     "/register",
+    response_model=RegistrationPendingResponse,
+    status_code=202,
+    summary="Start sign-up: park the details and text a verification code",
+)
+def register(request: Request, background: BackgroundTasks,
+             data: RegisterRequest = Body(...), db: Session = Depends(get_db)):
+    """Step 1 of 2. Creates NO account and returns NO token — the account is created
+    by /auth/register/verify once the phone number has been proven."""
+    return start_registration(db, data, client_ip=otp_service.client_ip(request),
+                              defer=background.add_task)
+
+
+@router.post(
+    "/register/verify",
     response_model=AuthResponse,
     status_code=201,
-    summary="Register a new user",
+    summary="Finish sign-up: verify the code, create the account, sign in",
 )
-def register(data: RegisterRequest = Body(...), db: Session = Depends(get_db)):
-    return register_user(db, data)
+def register_verify(request: Request, data: RegistrationVerifyRequest = Body(...),
+                    db: Session = Depends(get_db)):
+    return complete_registration(db, data.registration_id, data.otp,
+                                 client_ip=otp_service.client_ip(request))
+
+
+@router.post(
+    "/register/resend",
+    response_model=CodeSentResponse,
+    summary="Resend the sign-up verification code (rate-limited)",
+)
+def register_resend(request: Request, background: BackgroundTasks,
+                    data: RegistrationResendRequest = Body(...), db: Session = Depends(get_db)):
+    return resend_registration_code(db, data.registration_id,
+                                    client_ip=otp_service.client_ip(request),
+                                    defer=background.add_task)
 
 
 @router.post(
     "/login",
-    summary="Login with email/password, phone/password, or request OTP",
+    summary="Login with email/password, phone/password, or request a phone code",
 )
-def login(data: LoginRequest = Body(...), db: Session = Depends(get_db)):
-    return login_user(db, data)
+def login(request: Request, background: BackgroundTasks,
+          data: LoginRequest = Body(...), db: Session = Depends(get_db)):
+    # The code SMS (if any) is sent after the response, so a real number and an unknown
+    # one answer in the same time.
+    return login_user(db, data, client_ip=otp_service.client_ip(request),
+                      defer=background.add_task)
 
 
 @router.post(
     "/verify-otp",
     response_model=AuthResponse,
-    summary="Verify OTP code sent to phone",
+    summary="Verify the code sent to a phone and sign in",
 )
-def otp_verify(data: OtpVerifyRequest = Body(...), db: Session = Depends(get_db)):
-    return verify_otp(db, data)
+def otp_verify(request: Request, data: OtpVerifyRequest = Body(...), db: Session = Depends(get_db)):
+    return verify_otp(db, data, client_ip=otp_service.client_ip(request))
 
 
 @router.post(
     "/resend-otp",
-    summary="Resend OTP to phone (rate-limited: 3 per 15 min)",
+    response_model=CodeSentResponse,
+    summary="Resend the login code (rate-limited per phone and per client)",
 )
-def resend(data: ResendOtpRequest = Body(...), db: Session = Depends(get_db)):
-    return resend_otp(db, data.phone)
+def resend(request: Request, background: BackgroundTasks,
+           data: ResendOtpRequest = Body(...), db: Session = Depends(get_db)):
+    return resend_otp(db, data.phone, client_ip=otp_service.client_ip(request),
+                      defer=background.add_task)
 
 
 @router.get(

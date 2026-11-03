@@ -1,4 +1,6 @@
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api/v1';
+import { DEFAULT_API_BASE_URL } from '../utils/mediaPolicy';
+
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL;
 
 // NOTE: InSAR is now free-but-login-required, so there is no anonymous "public map" URL
 // to open from the frontend any more. Authed users get the InSAR deep-link from the

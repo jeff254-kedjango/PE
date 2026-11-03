@@ -10,6 +10,7 @@
 import React, { useRef, useState } from 'react';
 import { resolveMediaUrl, isVideoUrl } from '../../utils/media';
 import Icon from '../ui/Icon';
+import TrustedImage from '../ui/TrustedImage';
 import './MediaCarousel.css';
 
 interface MediaCarouselProps {
@@ -50,8 +51,9 @@ const MediaCarousel: React.FC<MediaCarouselProps> = ({ urls, title, onSelect }) 
   // Clamp defensively (a parent re-render with fewer urls shouldn't strand the index out of range).
   const safeIndex = Math.min(index, Math.max(0, count - 1));
   const current = urls[safeIndex];
-  const resolved = resolveMediaUrl(current);
   const isVideo = isVideoUrl(current);
+  // Video sources keep their existing resolver; an image slide goes through TrustedImage below.
+  const videoSrc = isVideo ? resolveMediaUrl(current) : undefined;
 
   const go = (next: number) => {
     if (count === 0) return;
@@ -89,7 +91,7 @@ const MediaCarousel: React.FC<MediaCarouselProps> = ({ urls, title, onSelect }) 
           // Inline playback; stop a tap on the controls from also opening the storefront.
           <video
             key={current}
-            src={resolved}
+            src={videoSrc}
             controls
             playsInline
             preload="metadata"
@@ -98,16 +100,15 @@ const MediaCarousel: React.FC<MediaCarouselProps> = ({ urls, title, onSelect }) 
             onLoadedMetadata={isFirstSlide ? onFirstVideoMeta : undefined}
             data-testid="carousel-video"
           />
-        ) : resolved ? (
-          <img
-            src={resolved}
+        ) : (
+          <TrustedImage
+            src={current}
             alt={title}
             loading="lazy"
             className="media-carousel__img"
             onLoad={isFirstSlide ? onFirstImgLoad : undefined}
+            fallback={<span className="media-carousel__fallback" aria-hidden="true">{title.slice(0, 1)}</span>}
           />
-        ) : (
-          <span className="media-carousel__fallback" aria-hidden="true">{title.slice(0, 1)}</span>
         )}
       </div>
 

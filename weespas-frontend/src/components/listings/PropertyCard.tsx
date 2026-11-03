@@ -2,7 +2,7 @@
 import React from 'react';
 import { Property } from '../../types/propertyApi';
 import { formatPrice } from '../../utils/format';
-import { resolveMediaUrl } from '../../utils/media';
+import TrustedImage from '../ui/TrustedImage';
 import VerifiedBadge from '../ui/VerifiedBadge';
 import ListingTypeBadge from '../ui/ListingTypeBadge';
 import DismissButton from '../ui/DismissButton';
@@ -32,7 +32,6 @@ const PropertyCard: React.FC<PropertyCardProps> = ({ property, onSelect, onDismi
   const image = property.main_image
     ?? property.images?.find((img) => img.is_main)
     ?? property.images?.[0];
-  const imgSrc = resolveMediaUrl(image?.thumbnail_url || image?.url);
   const locationLabel = formatLocation(property);
   const hasDistance = property.distance !== undefined && property.distance !== null;
 
@@ -56,17 +55,14 @@ const PropertyCard: React.FC<PropertyCardProps> = ({ property, onSelect, onDismi
         <DismissButton onDismiss={() => onDismiss(property)} />
       )}
       <div className="property-card__image">
-        {imgSrc ? (
-          <img
-            src={imgSrc}
-            alt={image?.alt_text ?? property.title}
-            loading="lazy"
-            width={160}
-            height={120}
-          />
-        ) : (
-          <span>{property.title?.slice(0, 1)}</span>
-        )}
+        <TrustedImage
+          src={image?.thumbnail_url || image?.url}
+          alt={image?.alt_text ?? property.title}
+          loading="lazy"
+          width={160}
+          height={120}
+          fallback={<span>{property.title?.slice(0, 1)}</span>}
+        />
         {property.listing_type && (
           <ListingTypeBadge type={property.listing_type} className="property-card__listing-badge" />
         )}

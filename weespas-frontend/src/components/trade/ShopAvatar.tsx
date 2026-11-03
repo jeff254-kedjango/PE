@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { resolveMediaUrl } from '../../utils/media';
+import { trustedMediaUrl } from '../../utils/media';
+import TrustedImage from '../ui/TrustedImage';
 import './ShopAvatar.css';
 
 interface ShopAvatarProps {
@@ -19,12 +20,13 @@ interface ShopAvatarProps {
  *  identity is conveyed by the adjacent name/label text. */
 export default function ShopAvatar({ url, name, className = '' }: ShopAvatarProps) {
   const [broken, setBroken] = useState(false);
-  const resolved = resolveMediaUrl(url);
+  // Only a picture on a trusted media origin counts; anything else shows the initials.
+  const resolved = trustedMediaUrl(url);
   const initial = (name || '').trim().slice(0, 1).toUpperCase() || '•';
 
   if (resolved && !broken) {
     return (
-      <img
+      <TrustedImage
         src={resolved}
         alt=""
         aria-hidden="true"

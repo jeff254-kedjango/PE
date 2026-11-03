@@ -8,6 +8,7 @@ import Pagination from '../components/ui/Pagination';
 import PageMeta from '../components/ui/PageMeta';
 import PropertyDetailsById from '../components/property/PropertyDetailsById';
 import RelatedProperties from '../components/ui/RelatedProperties';
+import TrustedImage from '../components/ui/TrustedImage';
 import { useAgentProfile } from '../hooks/useAgentProfile';
 import { useAgentPublicProperties } from '../hooks/useAgentPublicProperties';
 import { useRelatedProperties } from '../hooks/useRelatedProperties';
@@ -38,18 +39,20 @@ const AgentPropertyCard = React.memo<{
   const image = property.main_image
     ?? property.images?.find((img) => img.is_main)
     ?? property.images?.[0];
-  const imgSrc = resolveMediaUrl(image?.thumbnail_url || image?.url);
 
   return (
     <button type="button" className="ap-prop-card" onClick={() => onSelect(property)}>
       <div className="ap-prop-card__image">
-        {imgSrc ? (
-          <img src={imgSrc} alt={image?.alt_text ?? property.title} loading="lazy" />
-        ) : (
-          <div className="ap-prop-card__image-fallback">
-            <Icon name="home" size={28} />
-          </div>
-        )}
+        <TrustedImage
+          src={image?.thumbnail_url || image?.url}
+          alt={image?.alt_text ?? property.title}
+          loading="lazy"
+          fallback={
+            <div className="ap-prop-card__image-fallback">
+              <Icon name="home" size={28} />
+            </div>
+          }
+        />
         {property.listing_type && (
           <div className="ap-prop-card__badge">
             <ListingTypeBadge type={property.listing_type} />
@@ -101,13 +104,16 @@ const ShortVideoCard = React.memo<{
       onClick={() => onPlay(src)}
     >
       <div className="ap-short-video__thumb">
-        {video.thumbnail_url ? (
-          <img src={resolveMediaUrl(video.thumbnail_url)} alt={video.title ?? 'Short video'} loading="lazy" />
-        ) : (
-          <div className="ap-short-video__fallback">
-            <Icon name="video" size={32} />
-          </div>
-        )}
+        <TrustedImage
+          src={video.thumbnail_url}
+          alt={video.title ?? 'Short video'}
+          loading="lazy"
+          fallback={
+            <div className="ap-short-video__fallback">
+              <Icon name="video" size={32} />
+            </div>
+          }
+        />
         <div className="ap-short-video__overlay">
           <div className="ap-short-video__play">
             <Icon name="play" size={18} />
@@ -248,15 +254,12 @@ const AgentProfilePage: React.FC = () => {
         <section className="ap-profile">
           <div className="ap-profile__avatar-wrap">
             <div className="ap-profile__avatar">
-              {agent.agent_profile_picture ? (
-                <img
-                  src={resolveMediaUrl(agent.agent_profile_picture)}
-                  alt={agent.agent_name}
-                  loading="eager"
-                />
-              ) : (
-                <span className="ap-profile__initial">{initial}</span>
-              )}
+              <TrustedImage
+                src={agent.agent_profile_picture}
+                alt={agent.agent_name}
+                loading="eager"
+                fallback={<span className="ap-profile__initial">{initial}</span>}
+              />
             </div>
             {agent.is_verified && (
               <span className="ap-profile__verified" title="Verified agent">

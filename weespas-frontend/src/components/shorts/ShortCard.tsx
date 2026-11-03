@@ -3,8 +3,9 @@ import React from 'react';
 import Icon from '../ui/Icon';
 import DismissButton from '../ui/DismissButton';
 import ListingTypeBadge from '../ui/ListingTypeBadge';
+import TrustedImage from '../ui/TrustedImage';
 import { formatPrice } from '../../utils/format';
-import { resolveMediaUrl } from '../../utils/media';
+import { resolveMediaUrl, trustedMediaUrl } from '../../utils/media';
 import type { PropertyShort } from '../../api/shorts';
 import './ShortCard.css';
 
@@ -30,7 +31,8 @@ const ShortCard: React.FC<ShortCardProps> = ({
   priceLabel,
   posterFromVideo = false,
 }) => {
-  const poster = resolveMediaUrl(short.video.thumbnail_url || short.main_image?.thumbnail_url || short.main_image?.url);
+  // The poster is an IMAGE: only a URL on a trusted media origin counts as one.
+  const poster = trustedMediaUrl(short.video.thumbnail_url || short.main_image?.thumbnail_url || short.main_image?.url);
   // Fall back to the video's first frame when there's no image poster (commerce path).
   const videoPoster = posterFromVideo && !poster
     ? resolveMediaUrl(short.video.streaming_url || short.video.url)
@@ -52,7 +54,7 @@ const ShortCard: React.FC<ShortCardProps> = ({
       {onDismiss && <DismissButton onDismiss={() => onDismiss(short.id)} />}
       <div className="short-card__poster">
         {poster ? (
-          <img src={poster} alt={short.title} loading="lazy" />
+          <TrustedImage src={poster} alt={short.title} loading="lazy" />
         ) : videoPoster ? (
           // First-frame still — muted/preload=metadata, never autoplays. The shelf is a poster wall;
           // playback happens in the vertical feed on tap.

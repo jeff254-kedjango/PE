@@ -55,7 +55,7 @@ export interface FeedItem {
   shop_id: string;
   seller_id: string;
   /** Owning shop's display name + profile picture for the social header. shop_avatar_url is a media
-   *  URL (absolute or /uploads/... relative) — resolve via resolveMediaUrl; null ⇒ initials fallback. */
+   *  URL (absolute or /uploads/... relative) — render via ShopAvatar / TrustedImage; null ⇒ initials fallback. */
   shop_name: string | null;
   shop_avatar_url: string | null;
   /** Owning shop's trade category slug (§8) — the client maps it to a color (utils/categories.ts).
@@ -586,7 +586,7 @@ export interface ShopProfile {
   shop_id: string;
   seller_id: string;
   name: string;
-  /** Shop profile picture / logo — a media URL (resolve via resolveMediaUrl); null ⇒ initials. */
+  /** Shop profile picture / logo — a media URL (render via ShopAvatar / TrustedImage); null ⇒ initials. */
   avatar_url: string | null;
   /** Wide banner / cover image for the shop profile — a media URL; null ⇒ plain header. */
   banner_url: string | null;

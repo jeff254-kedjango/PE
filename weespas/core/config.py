@@ -1,7 +1,10 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from PE.weespas.core.media_policy import parse_media_origins
 
 
 @lru_cache(maxsize=8)
@@ -27,7 +30,16 @@ class Settings(BaseSettings):
     secret_key: str
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
-    debug: bool = True
+    # Defaults to False (was True). `debug` no longer changes ANY authentication
+    # behaviour: one-time codes are never returned in a response or written to a
+    # log regardless of this flag (see services/otp_service.py). It is kept only as
+    # a general-purpose switch so existing `.env` files that set it still parse.
+    debug: bool = False
+
+    # Deployment label: "production" (default), "development" or "test". The default
+    # is the SAFE one, so an environment that forgets to set it gets production
+    # behaviour. Its only job today is to gate the test-only SMS outbox below.
+    app_env: str = "production"
 
     # Africa's Talking SMS
     at_username: str = "sandbox"
@@ -35,6 +47,54 @@ class Settings(BaseSettings):
     # Empty in sandbox; set to your approved alphanumeric sender ID in prod
     # (e.g. "WEESPAS"). Passed through to africastalking.SMS.send when set.
     at_sender_id: str = ""
+
+    # ---- One-time-code delivery ----
+    # "africastalking" (default) sends real SMS when AT_API_KEY is set; with no key
+    # the code is simply NOT delivered (and never logged). "test_outbox" appends the
+    # message to SMS_TEST_OUTBOX_PATH instead of sending — for automated tests and
+    # local development ONLY. The app REFUSES TO START with "test_outbox" unless
+    # APP_ENV is "development" or "test", the outbox path is set, and COOKIE_SECURE
+    # is off (see _validate_sms_provider) so it can never be enabled by accident on
+    # a TLS deployment.
+    sms_provider: str = "africastalking"
+    sms_test_outbox_path: str = ""
+
+    # ---- One-time codes: lifetime, attempt limits, send limits ----
+    # All state lives in Redis (shared by every worker/instance), written atomically
+    # by Lua. See services/otp_service.py for the full contract.
+    otp_ttl_s: int = 300                 # a code is valid for 5 minutes, single-use
+    # Wrong guesses allowed per phone/account inside the failure window, counted
+    # ACROSS codes: requesting a new code never resets it. At the limit the active
+    # code is destroyed and both verifying and requesting codes are refused until
+    # the window expires.
+    otp_max_failures: int = 5
+    otp_failure_window_s: int = 900
+    # Per destination phone: minimum gap between sends, and max sends per window.
+    otp_send_cooldown_s: int = 60
+    otp_send_max: int = 3
+    otp_send_window_s: int = 900
+    # Per client IP (secondary, best-effort — mobile carriers put many users behind
+    # one address, so this is deliberately generous). 0 disables.
+    otp_ip_send_max: int = 30
+    otp_ip_send_window_s: int = 900
+    # Per client IP: code VERIFICATIONS and password attempts per window. Bounds one
+    # client spreading guesses across many phones/accounts (each of which has its own
+    # small budget). 0 disables.
+    auth_ip_attempt_max: int = 100
+    auth_ip_attempt_window_s: int = 900
+    # How long an unconfirmed sign-up is kept before the visitor must start again.
+    registration_pending_ttl_s: int = 900
+    # Wrong PASSWORD attempts per login identifier per window before a 429.
+    # Secondary control (bcrypt is the primary); fails OPEN on a Redis error.
+    login_max_failures: int = 10
+    login_failure_window_s: int = 900
+    # Number of trusted reverse proxies in front of the app. 0 (default) = use the
+    # socket peer address and IGNORE X-Forwarded-For (a client can forge it). Set to
+    # 1 behind the single nginx gateway in deploy/, so the limiter keys on the
+    # address nginx appended rather than on anything the client sent.
+    # Do NOT run uvicorn with --forwarded-allow-ips='*': that makes the "peer" itself
+    # the left-most, client-supplied X-Forwarded-For entry.
+    trusted_proxy_hops: int = 0
 
     # Analytics / GeoIP
     geoip_db_path: str = "data/GeoLite2-City.mmdb"
@@ -52,6 +112,16 @@ class Settings(BaseSettings):
     # (`last_seen_at == created_at`), so /analytics/engagement aggregated
     # to all-zero series. See `compute_engagement()` in analytics_service.py.
     cookie_secure: bool = False
+
+    # Media origins: which hosts a client-supplied media URL (today: the profile
+    # avatar on PATCH /auth/me) may point at. A stored image URL is loaded by every
+    # browser that views it, so a client may only store a relative /uploads/... path
+    # (what the upload endpoints return) or an absolute http(s) URL on one of these
+    # origins. Comma-separated exact origins (scheme://host[:port]); EMPTY by
+    # default — no CDN or object store is configured, so none is assumed. Keep it
+    # equal to the frontend's VITE_MEDIA_ORIGINS (see core/media_policy.py). An
+    # entry that is not a bare origin refuses to start rather than being ignored.
+    media_origins: str = ""
 
     # CORS allow-list (browser origins permitted to call the API with credentials).
     # Comma-separated in .env (CORS_ORIGINS). Default = the local Vite dev ports so
@@ -308,6 +378,17 @@ class Settings(BaseSettings):
         """Parsed CORS allow-list (CSV → list) for the CORSMiddleware in main.py."""
         return [o.strip() for o in (self.cors_origins or "").split(",") if o.strip()]
 
+    @field_validator("media_origins")
+    @classmethod
+    def _media_origins_are_origins(cls, value: str) -> str:
+        parse_media_origins(value)  # raises on a path, wildcard, bare host name or credentials
+        return value
+
+    @property
+    def media_origins_set(self) -> frozenset:
+        """Parsed MEDIA_ORIGINS: the exact origins a stored media URL may point at."""
+        return parse_media_origins(self.media_origins)
+
     @property
     def mpesa_callback_allowed_ip_set(self) -> set[str]:
         """Parsed Safaricom callback IP allow-list (CSV → set). Empty ⇒ no IP check."""
@@ -330,6 +411,57 @@ class Settings(BaseSettings):
     @property
     def is_sms_enabled(self) -> bool:
         return bool(self.at_api_key)
+
+    @property
+    def is_test_outbox(self) -> bool:
+        return (self.sms_provider or "").strip().lower() == "test_outbox"
+
+    @model_validator(mode="after")
+    def _validate_sms_provider(self):
+        """Fail CLOSED at boot on an unsafe one-time-code delivery configuration.
+
+        The test outbox writes raw codes to a local file, so it must be impossible to
+        enable by accident on a real deployment: it is refused unless the operator
+        has ALSO declared a non-production APP_ENV, named an outbox file, and is not
+        running with the HTTPS-only cookie switch that marks a TLS deployment."""
+        # A zero/negative window would make Redis delete the counter the moment it is
+        # created — i.e. silently switch the limit off. Refuse to boot instead.
+        for name in ("otp_ttl_s", "otp_failure_window_s", "otp_send_window_s",
+                     "otp_ip_send_window_s", "auth_ip_attempt_window_s",
+                     "login_failure_window_s", "registration_pending_ttl_s"):
+            if int(getattr(self, name)) <= 0:
+                raise ValueError(f"{name.upper()} must be a positive number of seconds")
+        if int(self.otp_max_failures) < 1 or int(self.otp_send_max) < 1:
+            raise ValueError("OTP_MAX_FAILURES and OTP_SEND_MAX must be at least 1")
+        for name in ("otp_send_cooldown_s", "otp_ip_send_max", "auth_ip_attempt_max",
+                     "login_max_failures", "trusted_proxy_hops"):
+            if int(getattr(self, name)) < 0:
+                raise ValueError(f"{name.upper()} cannot be negative")
+
+        provider = (self.sms_provider or "").strip().lower()
+        if provider not in {"africastalking", "test_outbox"}:
+            raise ValueError(
+                f"SMS_PROVIDER must be 'africastalking' or 'test_outbox', got {self.sms_provider!r}"
+            )
+        if provider == "test_outbox":
+            env = (self.app_env or "").strip().lower()
+            if env not in {"development", "test"}:
+                raise ValueError(
+                    "SMS_PROVIDER=test_outbox is only allowed with APP_ENV=development "
+                    "or APP_ENV=test (refusing to start)"
+                )
+            if self.cookie_secure:
+                raise ValueError(
+                    "SMS_PROVIDER=test_outbox cannot be combined with COOKIE_SECURE=true "
+                    "(refusing to start)"
+                )
+            outbox = (self.sms_test_outbox_path or "").strip()
+            if not outbox:
+                raise ValueError("SMS_PROVIDER=test_outbox requires SMS_TEST_OUTBOX_PATH")
+            # /uploads is served statically by the app: a code file there would be public.
+            if "uploads" in Path(outbox).parts:
+                raise ValueError("SMS_PROVIDER=test_outbox: SMS_TEST_OUTBOX_PATH must not be under an uploads/ directory")
+        return self
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 

@@ -2,7 +2,7 @@
 // with price, stock state, promo state, and inline POS (StockControl). Traditional admin layout —
 // NOT the social feed look (the locked "shops are catalogue / feed is social" split).
 import React from 'react';
-import { resolveMediaUrl } from '../../../utils/media';
+import TrustedImage from '../../ui/TrustedImage';
 import { useMyStorefront } from '../../../hooks/useMyStorefront';
 import { formatPrice, type CommerceSession, type ListingOut, type ShopOut } from '../../../api/commerce';
 import BulkStockUpload from './BulkStockUpload';
@@ -90,12 +90,15 @@ const SellerDashboard: React.FC<SellerDashboardProps> = ({ session, onCreateShop
             <ul className="seller-dash__listings">
               {listings.map((li) => {
                 const badge = stockBadge(li);
-                const thumb = resolveMediaUrl(li.media_urls[0]);
                 return (
                   <li key={li.id} className="seller-dash__row" data-testid="dash-listing">
                     <div className="seller-dash__thumb">
-                      {thumb ? <img src={thumb} alt={li.title} loading="lazy" />
-                             : <span aria-hidden="true">{li.title.slice(0, 1)}</span>}
+                      <TrustedImage
+                        src={li.media_urls[0]}
+                        alt={li.title}
+                        loading="lazy"
+                        fallback={<span aria-hidden="true">{li.title.slice(0, 1)}</span>}
+                      />
                       {li.is_short_video && <span className="seller-dash__vbadge">▶</span>}
                     </div>
                     <div className="seller-dash__meta">

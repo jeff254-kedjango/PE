@@ -9,7 +9,7 @@ import { submitRoleApplication, type RoleApplicationRole } from '../api/roleAppl
 import Icon from '../components/ui/Icon';
 import PageMeta from '../components/ui/PageMeta';
 import { hasRole } from '../utils/roles';
-import { resolveMediaUrl } from '../utils/media';
+import TrustedImage from '../components/ui/TrustedImage';
 import './ProfilePage.css';
 
 // Phase 1+ profile panels are lazy-loaded so users who never open them pay
@@ -146,14 +146,15 @@ const ProfilePage: React.FC = () => {
         {/* Avatar & Name */}
         <div className="profile-identity">
           <div className="profile-avatar">
-            {user.avatar ? (
-              // Backend stores root-relative `/uploads/avatars/...`; the static
-              // mount lives on the backend origin, not the frontend origin, so
-              // we route through resolveMediaUrl (matches PropertyCard et al.).
-              <img src={resolveMediaUrl(user.avatar)} alt={user.name} className="profile-avatar__img" />
-            ) : (
-              <span className="profile-avatar__initials">{initials}</span>
-            )}
+            {/* Backend stores root-relative `/uploads/avatars/...`; the static
+                mount lives on the backend origin, not the frontend origin, so
+                TrustedImage resolves it there (matches PropertyCard et al.). */}
+            <TrustedImage
+              src={user.avatar}
+              alt={user.name}
+              className="profile-avatar__img"
+              fallback={<span className="profile-avatar__initials">{initials}</span>}
+            />
           </div>
           <h2 className="profile-identity__name">{user.name}</h2>
           <p className="profile-identity__since">Member since {memberSince}</p>

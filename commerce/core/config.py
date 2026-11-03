@@ -14,7 +14,10 @@ unconfigured key must refuse rather than silently serve unauthenticated (see aut
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from PE.commerce.core.media_policy import parse_media_origins
 
 
 @lru_cache(maxsize=8)
@@ -63,6 +66,16 @@ class Settings(BaseSettings):
         "http://localhost:5173,http://localhost:5174,http://localhost:5175,"
         "http://127.0.0.1:5173,http://127.0.0.1:5174,http://127.0.0.1:5175"
     )
+
+    # ---- Media origins (which hosts a stored media URL may point at) ----
+    # A listing's media_urls and a shop's avatar_url / banner_url are loaded by every buyer's
+    # browser, so a client may only store (a) a relative /uploads/... path — what the weespas
+    # upload endpoint returns — or (b) an absolute http(s) URL on one of these origins.
+    # Comma-separated, exact origins (scheme://host[:port]); EMPTY by default: no CDN or object
+    # store is configured, so none is assumed. Set MEDIA_ORIGINS to the same value as the
+    # frontend's VITE_MEDIA_ORIGINS (see core/media_policy.py for how the two relate). An entry
+    # that is not a bare origin refuses to start rather than being silently ignored.
+    media_origins: str = ""
 
     # ---- Redis (revocation denylist on the settlement path — §2/S5) ----
     redis_url: str = "redis://localhost:6379/3"
@@ -352,6 +365,17 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> list[str]:
         """CSV → list (used by CORSMiddleware)."""
         return [o.strip() for o in (self.cors_origins or "").split(",") if o.strip()]
+
+    @field_validator("media_origins")
+    @classmethod
+    def _media_origins_are_origins(cls, value: str) -> str:
+        parse_media_origins(value)  # raises on a path, wildcard, bare host name or credentials
+        return value
+
+    @property
+    def media_origins_set(self) -> frozenset:
+        """Parsed MEDIA_ORIGINS: the exact origins a stored media URL may point at."""
+        return parse_media_origins(self.media_origins)
 
     @property
     def admin_roles_tuple(self) -> tuple[str, ...]:

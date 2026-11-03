@@ -7,7 +7,7 @@ import { useUnifiedSearch } from '../../hooks/useUnifiedSearch';
 import { useToast } from '../../context/ToastContext';
 import { deleteAdminUser, updateUserRoles, patchUserStatus, promoteToAgent, submitDeletionRequest } from '../../api/admin';
 import { ALL_ROLES, getRoles, hasRole } from '../../utils/roles';
-import { resolveMediaUrl } from '../../utils/media';
+import TrustedImage from './TrustedImage';
 import Icon from './Icon';
 import ConfirmDeleteDialog from './ConfirmDeleteDialog';
 import DeletionRequestModal from './DeletionRequestModal';
@@ -268,15 +268,19 @@ const UnifiedSearchPanel: React.FC<UnifiedSearchPanelProps> = ({
           tabIndex={isPerson ? 0 : undefined}
           onKeyDown={isPerson ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpandedId(isExpanded ? null : key); } } : undefined}
         >
-          {item.avatar ? (
-            // Route through resolveMediaUrl so root-relative /uploads/avatars/*
-            // paths hit the backend origin (the StaticFiles mount), not the SPA.
-            <img src={resolveMediaUrl(item.avatar)} alt={item.name} className="search-result__avatar" loading="lazy" />
-          ) : (
-            <div className="search-result__avatar-placeholder">
-              <Icon name={isPerson ? 'user' : 'grid'} size={18} />
-            </div>
-          )}
+          {/* TrustedImage resolves root-relative /uploads/avatars/* paths against the backend
+              origin (the StaticFiles mount), not the SPA, and refuses any other host. */}
+          <TrustedImage
+            src={item.avatar}
+            alt={item.name}
+            className="search-result__avatar"
+            loading="lazy"
+            fallback={
+              <div className="search-result__avatar-placeholder">
+                <Icon name={isPerson ? 'user' : 'grid'} size={18} />
+              </div>
+            }
+          />
 
           <div className="search-result__info">
             <p className="search-result__name">{item.name}</p>

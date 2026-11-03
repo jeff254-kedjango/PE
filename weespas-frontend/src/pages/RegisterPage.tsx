@@ -1,15 +1,30 @@
-import React, { useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import Icon from '../components/ui/Icon';
 import PageMeta from '../components/ui/PageMeta';
+import CodeEntryForm from '../components/auth/CodeEntryForm';
+import { AuthError, authErrorMessage } from '../api/authErrors';
+import { PHONE_INPUT_MAX_LENGTH, isKenyanMobileLocal, kenyanLocalDigits } from '../utils/phone';
 import { useAfterAuthRedirect } from '../hooks/useAfterAuthRedirect';
 import './RegisterPage.css';
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+interface VerifyStep {
+  registrationId: string;
+  phoneHint: string;
+  expiresIn: number;
+  resendAfter: number;
+}
+
 const RegisterPage: React.FC = () => {
   const { search } = useLocation();
-  const { register, loginWithGoogle, loginWithApple, isLoading } = useAuth();
+  const {
+    register, verifyRegistration, resendRegistrationCode,
+    loginWithGoogle, loginWithApple, isLoading,
+  } = useAuth();
   const { toast } = useToast();
 
   // Home page after sign-up, or resume into InSAR when arriving via ?next=insar.
@@ -23,6 +38,16 @@ const RegisterPage: React.FC = () => {
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [generalError, setGeneralError] = useState('');
+  const [showSignInLink, setShowSignInLink] = useState(false);
+  // Sign-up is two steps. Until the code is verified NO account exists and nobody is signed in,
+  // so this page neither stores a session nor navigates away after step one.
+  const [verifyStep, setVerifyStep] = useState<VerifyStep | null>(null);
+  const [verifyError, setVerifyError] = useState('');
+  const [retryAfter, setRetryAfter] = useState<number | undefined>(undefined);
+  const submitting = useRef(false);
+  const ids = useId();
+
+  const phoneLocal = kenyanLocalDigits(phone);
 
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
@@ -31,13 +56,13 @@ const RegisterPage: React.FC = () => {
       newErrors.name = 'Full name is required';
     }
 
-    if (!phone || phone.length < 9) {
-      newErrors.phone = 'Enter a valid Kenyan phone number';
+    if (!isKenyanMobileLocal(phoneLocal)) {
+      newErrors.phone = 'Enter a valid Kenyan phone number, for example 712 345 678';
     }
 
     if (!email.trim()) {
       newErrors.email = 'Email is required';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    } else if (!EMAIL_RE.test(email)) {
       newErrors.email = 'Enter a valid email address';
     }
 
@@ -57,28 +82,90 @@ const RegisterPage: React.FC = () => {
 
   const isFormValid =
     name.trim() &&
-    phone.length >= 9 &&
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
+    isKenyanMobileLocal(phoneLocal) &&
+    EMAIL_RE.test(email) &&
     password.length >= 8 &&
     agreedToTerms;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting.current) return;
     setGeneralError('');
+    setShowSignInLink(false);
 
     if (!validate()) return;
 
+    submitting.current = true;
     try {
-      await register({
+      const pending = await register({
         name: name.trim(),
-        phone: `+254${phone}`,
+        phone: `+254${phoneLocal}`,
         email: email.trim(),
         password,
       });
-      toast.success('Account created!');
-      await goAfterRegister();
-    } catch (err: any) {
-      setGeneralError(err.message || 'Registration failed. Please try again.');
+      setVerifyError('');
+      setRetryAfter(undefined);
+      setVerifyStep({
+        registrationId: pending.registration_id,
+        phoneHint: pending.phone_hint,
+        expiresIn: pending.expires_in,
+        resendAfter: pending.resend_after,
+      });
+    } catch (err) {
+      setGeneralError(authErrorMessage(err, 'Registration failed. Please try again.'));
+      setShowSignInLink(err instanceof AuthError && err.code === 'registration_unavailable');
+    } finally {
+      submitting.current = false;
+    }
+  };
+
+  /** The parked sign-up is gone (expired, or already used): back to the form, details intact. */
+  const restartFromForm = (message: string) => {
+    setVerifyStep(null);
+    setVerifyError('');
+    setRetryAfter(undefined);
+    setGeneralError(message);
+  };
+
+  const handleVerify = async (code: string) => {
+    if (!verifyStep) return;
+    setVerifyError('');
+    setRetryAfter(undefined);
+    try {
+      await verifyRegistration(verifyStep.registrationId, code);
+    } catch (err) {
+      if (err instanceof AuthError && err.code === 'registration_expired') {
+        restartFromForm(`${err.message} Your details are still filled in below.`);
+        return;
+      }
+      if (err instanceof AuthError && err.code === 'registration_unavailable') {
+        restartFromForm(err.message);
+        setShowSignInLink(true);
+        return;
+      }
+      setVerifyError(authErrorMessage(err, "We couldn't verify that code. Please try again."));
+      setRetryAfter(err instanceof AuthError ? err.retryAfter : undefined);
+      throw err;
+    }
+    toast.success('Account created!');
+    await goAfterRegister();
+  };
+
+  const handleResend = async () => {
+    if (!verifyStep) return;
+    setVerifyError('');
+    setRetryAfter(undefined);
+    try {
+      const result = await resendRegistrationCode(verifyStep.registrationId);
+      return { expiresIn: result.expires_in, resendAfter: result.resend_after };
+    } catch (err) {
+      if (err instanceof AuthError && err.code === 'registration_expired') {
+        restartFromForm(`${err.message} Your details are still filled in below.`);
+        return;
+      }
+      setVerifyError(authErrorMessage(err, "We couldn't send a new code. Please try again."));
+      setRetryAfter(err instanceof AuthError ? err.retryAfter : undefined);
+      throw err;
     }
   };
 
@@ -86,10 +173,44 @@ const RegisterPage: React.FC = () => {
     try {
       if (provider === 'google') await loginWithGoogle();
       else await loginWithApple();
-    } catch (err: any) {
-      setGeneralError(err.message || `${provider} sign up failed`);
+    } catch (err) {
+      setGeneralError(authErrorMessage(err, `${provider} sign up failed`));
     }
   };
+
+  if (verifyStep) {
+    return (
+      <div className="register-page">
+        <PageMeta title="Verify your phone" description="Enter the code we sent to your phone to finish creating your Weespas account." />
+        <div className="register-card">
+          <div className="register-header">
+            <Link to="/" className="register-logo">weespas</Link>
+            <h1>Verify your phone</h1>
+            <p>One last step — your account is created once your number is confirmed.</p>
+          </div>
+          <CodeEntryForm
+            key={verifyStep.registrationId}
+            sentTo={verifyStep.phoneHint}
+            onVerify={handleVerify}
+            onResend={handleResend}
+            expiresIn={verifyStep.expiresIn}
+            resendAfter={verifyStep.resendAfter}
+            busy={isLoading}
+            error={verifyError}
+            retryAfter={retryAfter}
+            submitLabel="Verify & create account"
+            busyLabel="Please wait…"
+            onBack={() => {
+              setVerifyStep(null);
+              setVerifyError('');
+              setRetryAfter(undefined);
+            }}
+            backLabel="Edit my details"
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="register-page">
@@ -103,66 +224,96 @@ const RegisterPage: React.FC = () => {
         </div>
 
         {/* General Error */}
-        {generalError && <div className="register-error">{generalError}</div>}
+        {generalError && (
+          <div className="register-error" role="alert">
+            {generalError}
+            {showSignInLink && (
+              <>
+                {' '}
+                <Link to={`/login${search}`} className="register-footer__link">Sign in</Link>
+              </>
+            )}
+          </div>
+        )}
 
         {/* Registration Form */}
         <form className="register-form" onSubmit={handleSubmit} noValidate>
           {/* Full Name */}
-          <label className="register-field">
-            <span className="register-field__label">Full Name</span>
+          <div className="register-field">
+            <label className="register-field__label" htmlFor={`${ids}-name`}>Full Name</label>
             <div className="register-field__input-wrap">
               <Icon name="user" size={18} />
               <input
                 type="text"
                 className={`register-field__input register-field__input--icon ${errors.name ? 'register-field__input--error' : ''}`}
                 placeholder="John Kamau"
+                id={`${ids}-name`}
+                name="name"
+                autoComplete="name"
+                aria-invalid={errors.name ? true : undefined}
+                aria-describedby={errors.name ? `${ids}-name-error` : undefined}
                 value={name}
                 onChange={(e) => { setName(e.target.value); setErrors((prev) => ({ ...prev, name: '' })); }}
                 autoFocus
               />
             </div>
-            {errors.name && <span className="register-field__error">{errors.name}</span>}
-          </label>
+            {errors.name && <span className="register-field__error" id={`${ids}-name-error`} role="alert">{errors.name}</span>}
+          </div>
 
           {/* Phone Number */}
-          <label className="register-field">
-            <span className="register-field__label">Phone Number</span>
+          <div className="register-field">
+            <label className="register-field__label" htmlFor={`${ids}-phone`}>Phone Number</label>
             <div className="register-field__input-wrap">
-              <span className="register-field__prefix">+254</span>
+              <span className="register-field__prefix" aria-hidden="true">+254</span>
               <input
                 type="tel"
                 className={`register-field__input register-field__input--prefixed ${errors.phone ? 'register-field__input--error' : ''}`}
                 placeholder="712 345 678"
                 value={phone}
-                onChange={(e) => { setPhone(e.target.value.replace(/\D/g, '')); setErrors((prev) => ({ ...prev, phone: '' })); }}
-                maxLength={10}
+                onChange={(e) => { setPhone(kenyanLocalDigits(e.target.value)); setErrors((prev) => ({ ...prev, phone: '' })); }}
+                maxLength={PHONE_INPUT_MAX_LENGTH}
                 inputMode="numeric"
+                id={`${ids}-phone`}
+                name="phone"
+                autoComplete="tel-national"
+                aria-invalid={errors.phone ? true : undefined}
+                aria-describedby={errors.phone ? `${ids}-phone-error` : undefined}
               />
             </div>
-            {errors.phone && <span className="register-field__error">{errors.phone}</span>}
-          </label>
+            {errors.phone && <span className="register-field__error" id={`${ids}-phone-error`} role="alert">{errors.phone}</span>}
+          </div>
 
           {/* Email */}
-          <label className="register-field">
-            <span className="register-field__label">Email</span>
+          <div className="register-field">
+            <label className="register-field__label" htmlFor={`${ids}-email`}>Email</label>
             <input
               type="email"
               className={`register-field__input ${errors.email ? 'register-field__input--error' : ''}`}
               placeholder="you@example.com"
+              id={`${ids}-email`}
+              name="email"
+              autoComplete="email"
+              aria-invalid={errors.email ? true : undefined}
+              aria-describedby={errors.email ? `${ids}-email-error` : undefined}
               value={email}
               onChange={(e) => { setEmail(e.target.value); setErrors((prev) => ({ ...prev, email: '' })); }}
             />
-            {errors.email && <span className="register-field__error">{errors.email}</span>}
-          </label>
+            {errors.email && <span className="register-field__error" id={`${ids}-email-error`} role="alert">{errors.email}</span>}
+          </div>
 
           {/* Password */}
-          <label className="register-field">
-            <span className="register-field__label">Password</span>
+          <div className="register-field">
+            <label className="register-field__label" htmlFor={`${ids}-password`}>Password</label>
             <div className="register-field__input-wrap">
               <input
                 type={showPassword ? 'text' : 'password'}
                 className={`register-field__input ${errors.password ? 'register-field__input--error' : ''}`}
                 placeholder="At least 8 characters"
+                id={`${ids}-password`}
+                name="password"
+                autoComplete="new-password"
+                aria-invalid={errors.password ? true : undefined}
+                aria-describedby={errors.password ? `${ids}-password-error` : undefined}
                 value={password}
                 onChange={(e) => { setPassword(e.target.value); setErrors((prev) => ({ ...prev, password: '' })); }}
               />
@@ -175,11 +326,11 @@ const RegisterPage: React.FC = () => {
                 {showPassword ? 'Hide' : 'Show'}
               </button>
             </div>
-            {errors.password && <span className="register-field__error">{errors.password}</span>}
+            {errors.password && <span className="register-field__error" id={`${ids}-password-error`} role="alert">{errors.password}</span>}
             {password && password.length >= 8 && (
               <span className="register-field__hint register-field__hint--valid">Strong enough</span>
             )}
-          </label>
+          </div>
 
           {/* Terms & Conditions */}
           <label className={`register-terms ${errors.terms ? 'register-terms--error' : ''}`}>
@@ -187,20 +338,22 @@ const RegisterPage: React.FC = () => {
               type="checkbox"
               className="register-terms__checkbox"
               checked={agreedToTerms}
+              aria-invalid={errors.terms ? true : undefined}
+              aria-describedby={errors.terms ? `${ids}-terms-error` : undefined}
               onChange={(e) => { setAgreedToTerms(e.target.checked); setErrors((prev) => ({ ...prev, terms: '' })); }}
             />
             <span className="register-terms__text">
               I agree to the <a href="/terms" className="register-terms__link">Terms of Service</a> and <a href="/privacy" className="register-terms__link">Privacy Policy</a>
             </span>
           </label>
-          {errors.terms && <span className="register-field__error">{errors.terms}</span>}
+          {errors.terms && <span className="register-field__error" id={`${ids}-terms-error`} role="alert">{errors.terms}</span>}
 
           {/* Submit */}
           <button type="submit" className="register-submit" disabled={!isFormValid || isLoading}>
             {isLoading ? (
               <span className="register-submit__loading">
                 <span className="register-submit__spinner" />
-                Creating account...
+                Sending code…
               </span>
             ) : (
               'Create Account'

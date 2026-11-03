@@ -7,7 +7,7 @@
 // create two orders), showing a brief "✓ Placed" state. Tapping the tile opens the seller storefront.
 import React, { useCallback, useState } from 'react';
 import Icon from '../ui/Icon';
-import { resolveMediaUrl } from '../../utils/media';
+import TrustedImage from '../ui/TrustedImage';
 import { formatPrice } from '../../utils/format';
 import { openOrder, type CommerceSession, type FlashSaleItem } from '../../api/commerce';
 
@@ -30,7 +30,6 @@ function newIdempotencyKey(): string {
 
 const FlashSaleCard: React.FC<FlashSaleCardProps> = ({ item, session, onSelectSeller }) => {
   const [state, setState] = useState<BuyState>('idle');
-  const thumb = resolveMediaUrl(item.thumbnail_url);
 
   const handleBuy = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();  // the tile opens the storefront; the button owns its own action
@@ -61,13 +60,16 @@ const FlashSaleCard: React.FC<FlashSaleCardProps> = ({ item, session, onSelectSe
       aria-label={`${item.title} — ${formatPrice(item.flash_price_cents / 100, item.currency)}, ${item.discount_percent}% off`}
     >
       <div className="flash-sale-card__thumb">
-        {thumb ? (
-          <img src={thumb} alt={item.title} loading="lazy" />
-        ) : (
-          <span className="flash-sale-card__thumb-fallback" aria-hidden="true">
-            {item.title.slice(0, 1).toUpperCase()}
-          </span>
-        )}
+        <TrustedImage
+          src={item.thumbnail_url}
+          alt={item.title}
+          loading="lazy"
+          fallback={
+            <span className="flash-sale-card__thumb-fallback" aria-hidden="true">
+              {item.title.slice(0, 1).toUpperCase()}
+            </span>
+          }
+        />
         {item.discount_percent > 0 && (
           <span className="flash-sale-card__badge" aria-hidden="true">
             <Icon name="bolt" size={11} /> {item.discount_percent}%

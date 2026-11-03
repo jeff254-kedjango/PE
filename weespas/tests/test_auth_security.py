@@ -39,3 +39,17 @@ def test_token_rejected_under_wrong_secret():
     token = create_access_token("user-123")
     with pytest.raises(Exception):
         jwt.decode(token, "a-different-secret", algorithms=[settings.algorithm])
+
+
+@pytest.mark.parametrize("candidate", ["has\x00nul", "x" * 5000, "", None])
+def test_verify_password_never_raises_on_hostile_input(candidate):
+    # The hasher raises on a NUL byte / oversized input. If that escaped, an existing
+    # account would answer 500 where an unknown one answers 401.
+    assert verify_password(candidate, hash_password("s3cret-pw")) is False
+
+
+@pytest.mark.parametrize("stored", ["!", "", "not-a-hash", None])
+def test_verify_password_treats_a_non_hash_as_no_match(stored):
+    # "!" is the marker for "this account has no usable password".
+    assert verify_password("s3cret-pw", stored) is False
+    assert verify_password("!", stored) is False

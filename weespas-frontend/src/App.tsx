@@ -47,6 +47,7 @@ import { ToastProvider, useToast } from './context/ToastContext';
 import { RevealProvider, useReveal } from './context/RevealContext';
 import ToastContainer from './components/ui/Toast';
 import SoftGate from './components/billing/SoftGate';
+import SessionGate from './components/auth/SessionGate';
 import { usePropertySearch } from './hooks/usePropertySearch';
 import { useNearbySearch } from './hooks/useNearbySearch';
 import { useShortsFeed } from './hooks/useShortsFeed';
@@ -55,6 +56,7 @@ import { useFavorites } from './hooks/useFavorites';
 import { useDismissals } from './hooks/useDismissals';
 import { useFilterParams } from './hooks/useFilterParams';
 import { Property, PropertyFilterParams } from './types/propertyApi';
+import { openDirections } from './utils/safeUrl';
 import './App.css';
 
 const RouteLoader = () => (
@@ -347,7 +349,7 @@ const AppContent: React.FC = () => {
                     center={filters.latitude && filters.longitude ? [filters.latitude, filters.longitude] : undefined}
                     onGetDirections={async (property: Property) => {
                       const coords = await requestReveal(property.id);
-                      if (coords) window.open(coords.directions_url, '_blank', 'noopener,noreferrer');
+                      if (coords) openDirections(coords);
                     }}
                   />
                 )}
@@ -368,20 +370,22 @@ const AppContent: React.FC = () => {
         <Route path="/favorites" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><FavoritesPage /></Suspense></RouteErrorBoundary>} />
         <Route path="/login" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><LoginPage /></Suspense></RouteErrorBoundary>} />
         <Route path="/register" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><RegisterPage /></Suspense></RouteErrorBoundary>} />
-        <Route path="/profile" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><ProfilePage /></Suspense></RouteErrorBoundary>} />
-        <Route path="/stats" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><StatsPage /></Suspense></RouteErrorBoundary>} />
-        <Route path="/admin" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><AdminPage /></Suspense></RouteErrorBoundary>} />
-        <Route path="/staff" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><StaffPage /></Suspense></RouteErrorBoundary>} />
+        {/* Signed-in-only pages wait for the stored session to be confirmed by the server
+            (SessionGate) before their own guards run — see components/auth/SessionGate.tsx. */}
+        <Route path="/profile" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><ProfilePage /></Suspense></SessionGate></RouteErrorBoundary>} />
+        <Route path="/stats" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><StatsPage /></Suspense></SessionGate></RouteErrorBoundary>} />
+        <Route path="/admin" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><AdminPage /></Suspense></SessionGate></RouteErrorBoundary>} />
+        <Route path="/staff" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><StaffPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/customer-care" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><CustomerCarePage /></Suspense></RouteErrorBoundary>} />
         <Route path="/agents" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><AgentsPage onOpenProperty={setSelectedPropertyId} /></Suspense></RouteErrorBoundary>} />
         <Route path="/agents/:agentId" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><AgentProfilePage /></Suspense></RouteErrorBoundary>} />
         {/* Commerce buyer feed (FE-1). The :sellerId variant deep-links a storefront panel open. */}
-        <Route path="/trade" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><TradePage /></Suspense></RouteErrorBoundary>} />
-        <Route path="/trade/sell" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><SellerConsolePage /></Suspense></RouteErrorBoundary>} />
-        <Route path="/trade/sellers/:sellerId" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><TradePage /></Suspense></RouteErrorBoundary>} />
+        <Route path="/trade" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><TradePage /></Suspense></SessionGate></RouteErrorBoundary>} />
+        <Route path="/trade/sell" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><SellerConsolePage /></Suspense></SessionGate></RouteErrorBoundary>} />
+        <Route path="/trade/sellers/:sellerId" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><TradePage /></Suspense></SessionGate></RouteErrorBoundary>} />
         {/* WeesStock investor market (§F4) — discovery/analytics only, consent-gated. */}
-        <Route path="/markets" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><MarketsPage /></Suspense></RouteErrorBoundary>} />
-        <Route path="/markets/:sellerId" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><MarketDetailPage /></Suspense></RouteErrorBoundary>} />
+        <Route path="/markets" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><MarketsPage /></Suspense></SessionGate></RouteErrorBoundary>} />
+        <Route path="/markets/:sellerId" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><MarketDetailPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         {/* §8 shop URL — ONE route, one component. The :key param carries either "@<handle>"
             (canonical shareable URL) or a bare sellerId (legacy fallback). ShopPage inspects the
             "@" prefix to pick the entry, and if a sellerId resolves to a shop with a handle it

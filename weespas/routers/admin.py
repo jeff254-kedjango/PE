@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Path, Body, status
@@ -18,6 +19,8 @@ from PE.weespas.schemas.property import (
 )
 from PE.weespas.services.property_service import PropertyService, _list_load_options
 from PE.weespas.services.deletion_request_service import serialize_deletion_requests
+
+logger = logging.getLogger(__name__)
 
 
 def _ensure_agent_profile(db: Session, user: User) -> None:
@@ -219,16 +222,29 @@ def toggle_user_status(
     current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    """Activate or deactivate a user account. Admin only."""
+    """Activate or deactivate a user account. Admin only.
+
+    This is the ONLY way a deactivated account comes back: an explicit, authenticated
+    admin decision. Public registration can no longer reactivate one (it used to —
+    see auth_service.start_registration). Reactivation restores the account exactly
+    as it was, roles included, so the admin should review its roles first; it does
+    not mark an unverified phone as verified.
+    """
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     if user.id == current_user.id:
         raise HTTPException(status_code=400, detail="Cannot deactivate yourself")
 
+    was_active = bool(user.is_active)
     user.is_active = active
     db.commit()
     action = "activated" if active else "deactivated"
+    if was_active != bool(active):
+        logger.warning(
+            "admin.user.status user_id=%s action=%s by_admin=%s roles=%s",
+            user.id, action, current_user.id, ",".join(user.roles),
+        )
     return {"message": f"User '{user.name}' {action}", "user_id": user.id, "is_active": user.is_active}
 
 

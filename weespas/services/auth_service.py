@@ -1,29 +1,38 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+import json
 import logging
-import random
-import string
+import secrets
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 from passlib.context import CryptContext
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from sqlalchemy import func as sql_func, or_
+from sqlalchemy import or_
 
 from PE.weespas.core.config import settings
 from PE.weespas.core.database import get_db
 from PE.weespas.models.user import User, UserRole
-from PE.weespas.schemas.auth import RegisterRequest, LoginRequest, OtpVerifyRequest, UserResponse, AuthResponse
-from PE.weespas.services.sms_service import send_otp as sms_send_otp
+from PE.weespas.schemas.auth import RegisterRequest, LoginRequest, OtpVerifyRequest
+from PE.weespas.services import otp_service
+from PE.weespas.services.otp_service import OtpRateLimited, OtpUnavailable, VerifyOutcome
+from PE.weespas.services.sms_service import mask_phone
 from PE.weespas.services.celery_helpers import safe_delay, redis_setnx_lock
 
 logger = logging.getLogger(__name__)
 
-# In-memory rate limit store: phone -> list of UTC timestamps
-_otp_rate_limit: dict[str, list[datetime]] = {}
-OTP_MAX_REQUESTS = 3
-OTP_RATE_WINDOW = timedelta(minutes=15)
+# Machine-readable error codes carried in `detail.code` so the frontend can branch
+# without string-matching human copy.
+ERR_INVALID_CODE = "invalid_code"
+ERR_RATE_LIMITED = "rate_limited"
+ERR_UNAVAILABLE = "verification_unavailable"
+ERR_REGISTRATION_UNAVAILABLE = "registration_unavailable"
+ERR_REGISTRATION_EXPIRED = "registration_expired"
+ERR_PHONE_VERIFICATION_REQUIRED = "phone_verification_required"
+ERR_ACCOUNT_DEACTIVATED = "account_deactivated"
+ERR_INVALID_CREDENTIALS = "invalid_credentials"
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 security = HTTPBearer()
@@ -35,8 +44,21 @@ def hash_password(password: str) -> str:
     return pwd_context.hash(password)
 
 
+# Stored in place of a hash when an account must not be reachable by password (see
+# verify_otp). Not a valid hash of anything, so no password can ever match it.
+UNUSABLE_PASSWORD = "!"
+
+
 def verify_password(plain: str, hashed: str) -> bool:
-    return pwd_context.verify(plain, hashed)
+    """True iff `plain` matches `hashed`. Never raises: input the hasher rejects (NUL
+    byte, oversized) or a stored value that is not a hash (UNUSABLE_PASSWORD) is simply
+    "no match" — an exception here used to become a 500 for existing accounts only."""
+    if not plain or not hashed or hashed == UNUSABLE_PASSWORD:
+        return False
+    try:
+        return bool(pwd_context.verify(plain, hashed))
+    except (ValueError, TypeError):
+        return False
 
 
 def create_access_token(user_id: str, role: str = "user") -> str:
@@ -146,6 +168,7 @@ def _build_auth_response(user: User) -> dict:
             "roles": roles_value,
             "agent_id": user.agent_id,
             "is_public_profile": user.is_public_profile,
+            "phone_verified": user.phone_verified_at is not None,
             # Phase 6 — notification prefs (surfaced so clients can render
             # the toggles without an extra round-trip after login).
             "notify_inquiries_sms": getattr(user, "notify_inquiries_sms", True),
@@ -161,168 +184,453 @@ def _build_auth_response(user: User) -> dict:
     }
 
 
-def register_user(db: Session, data: RegisterRequest) -> dict:
-    # Active-only conflict checks: a soft-deleted row (is_active=False) that
-    # still owns this email or phone must NOT block re-registration, because
-    # login also ignores inactive rows (`is_active == True` everywhere in
-    # this module). Without this, the user is wedged: register says
-    # "already registered", login says "no account found".
-    #
-    # Two unioned existence checks instead of two separate queries — one
-    # round-trip, indexed on `email` and `phone` so it's ~sub-ms.
-    conflict = (
-        db.query(User.email, User.phone)
-        .filter(
-            User.is_active == True,  # noqa: E712
-            or_(User.email == data.email, User.phone == data.phone),
-        )
-        .first()
-    )
-    if conflict is not None:
-        # Disambiguate which field collided so the client renders the right
-        # message. Email match wins the report when both match (rare).
-        if conflict[0] == data.email:
-            raise HTTPException(status_code=400, detail="Email already registered")
-        raise HTTPException(status_code=400, detail="Phone number already registered")
+# ===================== ERROR HELPERS =====================
 
-    # Inactive rows still own the unique (email, phone) at the DB level.
-    # Resurrect the existing row instead of INSERTing: keeps the user_id
-    # stable (so the soft-deletion audit trail in DeletionRequest still
-    # points at a real user) and avoids an IntegrityError on the unique
-    # index. Falls through to a fresh INSERT when no inactive ghost exists.
-    ghost = (
-        db.query(User)
-        .filter(
-            User.is_active == False,  # noqa: E712
-            or_(User.email == data.email, User.phone == data.phone),
-        )
-        .first()
+def _auth_error(status_code: int, code: str, message: str, *, headers: dict | None = None,
+                **extra) -> HTTPException:
+    """An HTTPException whose detail is {code, message, ...}. `message` is the
+    user-facing copy; it must never contain a code, a token, or account data the
+    caller has not already proven they own."""
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": code, "message": message, **extra},
+        headers=headers,
     )
-    if ghost is not None:
-        ghost.name = data.name
-        ghost.email = data.email
-        ghost.phone = data.phone
-        ghost.hashed_password = hash_password(data.password)
-        ghost.is_active = True
-        # Wipe any pending contact-change OTP state left over from the prior
-        # life of the row so it can't be confirmed across the resurrection.
-        ghost.pending_phone = None
-        ghost.pending_email = None
-        ghost.pending_contact_otp_hash = None
-        ghost.pending_contact_expires_at = None
-        ghost.pending_contact_kind = None
-        db.commit()
-        db.refresh(ghost)
-        logger.info("auth.register.resurrected user_id=%s", ghost.id)
-        return _build_auth_response(ghost)
+
+
+def _humanize_wait(seconds: int) -> str:
+    seconds = max(int(seconds), 1)
+    if seconds < 60:
+        return f"{seconds} second{'s' if seconds != 1 else ''}"
+    minutes = -(-seconds // 60)  # ceil
+    return f"{minutes} minute{'s' if minutes != 1 else ''}"
+
+
+_RATE_LIMIT_COPY = {
+    "locked": "Too many incorrect codes. For your security, please wait {wait} before trying again.",
+    "cooldown": "Please wait {wait} before requesting another code.",
+    "send_limit": "You have requested too many codes. Please wait {wait} and try again.",
+    "ip_limit": "Too many requests from your network. Please wait {wait} and try again.",
+    "password": "Too many failed sign-in attempts. Please wait {wait} and try again.",
+}
+
+
+def _rate_limited(reason: str, retry_after: int) -> HTTPException:
+    retry_after = max(int(retry_after), 1)
+    return _auth_error(
+        status.HTTP_429_TOO_MANY_REQUESTS,
+        ERR_RATE_LIMITED,
+        _RATE_LIMIT_COPY.get(reason, _RATE_LIMIT_COPY["send_limit"]).format(
+            wait=_humanize_wait(retry_after)
+        ),
+        headers={"Retry-After": str(retry_after)},
+        reason=reason,
+        retry_after=retry_after,
+    )
+
+
+def _unavailable() -> HTTPException:
+    # Redis (which holds code + attempt state) is unreachable. Refuse rather than
+    # authenticate without brute-force protection.
+    return _auth_error(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        ERR_UNAVAILABLE,
+        "Verification is temporarily unavailable. Please try again in a moment.",
+    )
+
+
+def _invalid_code(remaining_attempts: int | None = None) -> HTTPException:
+    # One message for wrong, expired, already-used and never-issued codes — which of
+    # those it was is not something an unauthenticated caller needs to learn.
+    extra = {}
+    if remaining_attempts is not None:
+        extra["remaining_attempts"] = remaining_attempts
+    return _auth_error(
+        status.HTTP_401_UNAUTHORIZED,
+        ERR_INVALID_CODE,
+        "That code is incorrect or has expired. Check the code, or request a new one.",
+        **extra,
+    )
+
+
+def _send(defer, destination: str, code: str) -> None:
+    """Deliver now, or hand the delivery to `defer` (FastAPI BackgroundTasks.add_task) so
+    it runs AFTER the response has gone out. Deferring keeps the SMS provider's latency
+    out of the response time — otherwise "a code was really texted" is measurably slower
+    than "nothing was sent", which tells a caller whether the number has an account."""
+    if defer is not None:
+        defer(otp_service.deliver_code, destination, code)
+    else:
+        otp_service.deliver_code(destination, code)
+
+
+def _spend_ip_attempt(client_ip: Optional[str], *, fail_open: bool = False) -> None:
+    """Charge one verification / password attempt to the caller's address."""
+    try:
+        otp_service.spend_ip_attempt(client_ip)
+    except OtpRateLimited as exc:
+        raise _rate_limited(exc.reason, exc.retry_after)
+    except OtpUnavailable:
+        if fail_open:
+            logger.warning("auth: per-client attempt limit unavailable — allowing")
+            return
+        raise _unavailable()
+
+
+def issue_and_deliver_code(purpose: str, subject: str, destination: str, *,
+                           client_ip: Optional[str] = None, deliver: bool = True,
+                           binding: str = "", defer=None) -> None:
+    """Issue a one-time code under the shared limits and send it. Translates the
+    otp_service exceptions into the API's 429 / 503. `deliver=False` runs the SAME
+    limits and stores a code nobody will ever receive — used so that a request for
+    an unknown or deactivated phone is indistinguishable from a real one."""
+    try:
+        code = otp_service.issue_code(purpose, subject, destination,
+                                      client_ip=client_ip, binding=binding)
+    except OtpRateLimited as exc:
+        raise _rate_limited(exc.reason, exc.retry_after)
+    except OtpUnavailable:
+        logger.error("auth: one-time code storage unavailable — refusing (purpose=%s)", purpose)
+        raise _unavailable()
+    if deliver:
+        _send(defer, destination, code)
+
+
+def check_code(purpose: str, subject: str, code: str, *, binding: str = "") -> None:
+    """Verify a one-time code or raise the API error (401 invalid / 429 locked / 503)."""
+    try:
+        result = otp_service.verify_code(purpose, subject, code, binding=binding)
+    except OtpUnavailable:
+        logger.error("auth: one-time code storage unavailable — refusing (purpose=%s)", purpose)
+        raise _unavailable()
+    if result.outcome is VerifyOutcome.LOCKED:
+        raise _rate_limited("locked", result.retry_after)
+    if result.outcome is not VerifyOutcome.OK:
+        raise _invalid_code(result.remaining_attempts)
+
+
+def _code_sent_response(message: str) -> dict:
+    return {
+        "otp_sent": True,
+        "message": message,
+        "expires_in": int(settings.otp_ttl_s),
+        "resend_after": int(settings.otp_send_cooldown_s),
+    }
+
+
+# ===================== REGISTRATION =====================
+#
+# Sign-up is two steps, and NO account exists until the phone is proven:
+#
+#   1. POST /auth/register          → details are parked in Redis under a random
+#                                     registration id; a code goes to the phone.
+#                                     No user row, no token.
+#   2. POST /auth/register/verify   → registration id + code. Only now is the user
+#                                     row created (phone_verified_at stamped) and a
+#                                     session issued.
+#
+# Why park instead of inserting an "unverified" row: an unverified row would let
+# anyone SQUAT someone else's phone/email (blocking the real owner), and would let
+# an attacker pre-register a victim's phone with the attacker's own password and
+# wait for the victim to verify it. With parking, the account is created from the
+# details of whoever presents BOTH the registration id and the code sent to the
+# phone — nobody else's password ever lands on it.
+#
+# A phone or email that already belongs to ANY account — active or deactivated —
+# cannot be registered again. In particular a deactivated account is never
+# reactivated here (it used to be: re-registering its email or phone flipped it
+# back to active with its roles, agent profile and history intact, which made
+# admin deactivation meaningless and handed staff/admin rights to anyone who knew a
+# deactivated member's contact details). Reactivation is an explicit admin action:
+# PATCH /admin/users/{id}/status.
+
+_REGISTRATION_NS = "registration"
+
+_REGISTRATION_UNAVAILABLE_MSG = (
+    "We couldn't create an account with these details. If you already have an "
+    "account, sign in instead; otherwise contact support."
+)
+
+
+def _identity_taken(db: Session, email: str, phone: str) -> bool:
+    return (
+        db.query(User.id)
+        .filter(or_(User.email == email, User.phone == phone))
+        .first()
+        is not None
+    )
+
+
+def start_registration(db: Session, data: RegisterRequest, *,
+                       client_ip: Optional[str] = None, defer=None) -> dict:
+    # Spend the per-IP budget BEFORE the existence check, so the 409 below cannot be
+    # used as an unthrottled "is this phone/email registered?" oracle.
+    try:
+        otp_service.spend_ip_budget(client_ip)
+    except OtpRateLimited as exc:
+        raise _rate_limited(exc.reason, exc.retry_after)
+    except OtpUnavailable:
+        raise _unavailable()
+
+    if _identity_taken(db, data.email, data.phone):
+        # Deliberately one message for "email taken", "phone taken" and "belongs to
+        # a deactivated account". No code is issued on this path, so THIS endpoint
+        # cannot be used to text an existing account's phone or spend its send budget.
+        raise _auth_error(status.HTTP_409_CONFLICT, ERR_REGISTRATION_UNAVAILABLE,
+                          _REGISTRATION_UNAVAILABLE_MSG)
+
+    # bcrypt BEFORE the per-phone limits are spent: if hashing fails nothing has been
+    # charged to the phone. (The per-IP budget above already bounds how often one
+    # client can make the server hash.) The code is bound to this registration id, so
+    # it completes exactly the sign-up that asked for it.
+    registration_id = secrets.token_urlsafe(32)
+    password_hash = hash_password(data.password)
+    try:
+        code = otp_service.issue_code(otp_service.PURPOSE_REGISTER, data.phone, data.phone,
+                                      binding=registration_id)
+        otp_service.put_blob(
+            _REGISTRATION_NS,
+            registration_id,
+            json.dumps({
+                "name": data.name,
+                "email": data.email,
+                "phone": data.phone,
+                "password_hash": password_hash,
+            }),
+            ttl_seconds=int(settings.registration_pending_ttl_s),
+        )
+    except OtpRateLimited as exc:
+        raise _rate_limited(exc.reason, exc.retry_after)
+    except OtpUnavailable:
+        logger.error("auth: registration storage unavailable — refusing")
+        raise _unavailable()
+
+    _send(defer, data.phone, code)
+    logger.info("auth.register.started phone=%s", mask_phone(data.phone))
+    return {
+        "verification_required": True,
+        "registration_id": registration_id,
+        "phone_hint": mask_phone(data.phone),
+        "message": "We sent a 6-digit code to your phone. Enter it to finish creating your account.",
+        "expires_in": int(settings.otp_ttl_s),
+        "resend_after": int(settings.otp_send_cooldown_s),
+    }
+
+
+def _load_pending_registration(registration_id: str) -> dict:
+    try:
+        raw = otp_service.get_blob(_REGISTRATION_NS, registration_id)
+    except OtpUnavailable:
+        raise _unavailable()
+    if not raw:
+        raise _auth_error(
+            status.HTTP_410_GONE,
+            ERR_REGISTRATION_EXPIRED,
+            "Your sign-up session has expired. Please start again.",
+        )
+    return json.loads(raw)
+
+
+def resend_registration_code(db: Session, registration_id: str, *,
+                             client_ip: Optional[str] = None, defer=None) -> dict:
+    pending = _load_pending_registration(registration_id)
+    if _identity_taken(db, pending["email"], pending["phone"]):
+        # The phone/email was registered (by its owner, or a competing sign-up) after
+        # this one was parked. Stop texting it and drop the parked details.
+        otp_service.delete_blob(_REGISTRATION_NS, registration_id)
+        raise _auth_error(status.HTTP_409_CONFLICT, ERR_REGISTRATION_UNAVAILABLE,
+                          _REGISTRATION_UNAVAILABLE_MSG)
+    issue_and_deliver_code(otp_service.PURPOSE_REGISTER, pending["phone"], pending["phone"],
+                           client_ip=client_ip, binding=registration_id, defer=defer)
+    return _code_sent_response("We sent a new 6-digit code to your phone.")
+
+
+def complete_registration(db: Session, registration_id: str, otp: str, *,
+                          client_ip: Optional[str] = None) -> dict:
+    _spend_ip_attempt(client_ip)
+    pending = _load_pending_registration(registration_id)
+    check_code(otp_service.PURPOSE_REGISTER, pending["phone"], otp, binding=registration_id)
+
+    # The code was valid and is now consumed. Create the account from the parked
+    # details. Re-check uniqueness: someone may have completed a competing sign-up
+    # for the same email in the meantime (the DB unique indexes are the backstop).
+    if _identity_taken(db, pending["email"], pending["phone"]):
+        otp_service.delete_blob(_REGISTRATION_NS, registration_id)
+        raise _auth_error(status.HTTP_409_CONFLICT, ERR_REGISTRATION_UNAVAILABLE,
+                          _REGISTRATION_UNAVAILABLE_MSG)
 
     user = User(
-        name=data.name,
-        email=data.email,
-        phone=data.phone,
-        hashed_password=hash_password(data.password),
+        name=pending["name"],
+        email=pending["email"],
+        phone=pending["phone"],
+        hashed_password=pending["password_hash"],
+        phone_verified_at=datetime.now(timezone.utc),
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        otp_service.delete_blob(_REGISTRATION_NS, registration_id)
+        raise _auth_error(status.HTTP_409_CONFLICT, ERR_REGISTRATION_UNAVAILABLE,
+                          _REGISTRATION_UNAVAILABLE_MSG)
     db.refresh(user)
+    otp_service.delete_blob(_REGISTRATION_NS, registration_id)
+    logger.info("auth.register.completed user_id=%s", user.id)
     return _build_auth_response(user)
 
 
-def _check_otp_rate_limit(phone: str) -> None:
-    """Raise 429 if phone has exceeded OTP_MAX_REQUESTS in the rate window."""
-    now = datetime.now(timezone.utc)
-    cutoff = now - OTP_RATE_WINDOW
-    timestamps = [t for t in _otp_rate_limit.get(phone, []) if t > cutoff]
-    if len(timestamps) >= OTP_MAX_REQUESTS:
-        raise HTTPException(
-            status_code=429,
-            detail="Too many OTP requests. Try again in 15 minutes.",
-        )
-    timestamps.append(now)
-    _otp_rate_limit[phone] = timestamps
+# ===================== PHONE-CODE LOGIN =====================
+
+_CODE_REQUESTED_MSG = "If that number has a Weespas account, we've sent it a 6-digit code."
 
 
-def _generate_and_send_otp(db: Session, user: User) -> dict:
-    """Generate a 6-digit OTP, persist it, and send via SMS."""
-    _check_otp_rate_limit(user.phone)
+def request_login_code(db: Session, phone: str, *, client_ip: Optional[str] = None,
+                       defer=None) -> dict:
+    """Send a login code to `phone` — or appear to.
 
-    otp = "".join(random.choices(string.digits, k=6))
-    user.otp_code = otp
-    user.otp_expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    The response (and the limits applied) are IDENTICAL whether the number belongs
+    to an active account, a deactivated one, or nobody: this endpoint is not an
+    account-existence oracle and cannot be used to learn that an account was
+    deactivated. Only an active account's phone actually receives an SMS."""
+    user = db.query(User.id).filter(User.phone == phone, User.is_active == True).first()  # noqa: E712
+    issue_and_deliver_code(otp_service.PURPOSE_LOGIN, phone, phone,
+                           client_ip=client_ip, deliver=user is not None, defer=defer)
+    return _code_sent_response(_CODE_REQUESTED_MSG)
+
+
+def verify_otp(db: Session, data: OtpVerifyRequest, *, client_ip: Optional[str] = None) -> dict:
+    _spend_ip_attempt(client_ip)
+    check_code(otp_service.PURPOSE_LOGIN, data.phone, data.otp)
+
+    user = db.query(User).filter(User.phone == data.phone, User.is_active == True).first()  # noqa: E712
+    if not user:
+        # Unreachable for a real attacker (no code is ever delivered for a phone with
+        # no active account), but never turn "valid code, no account" into a
+        # distinguishable answer.
+        raise _invalid_code()
+
+    # Receiving and returning the code IS proof of control of the number: this is the
+    # one place (besides sign-up and a confirmed phone change) verification is stamped.
+    password_cleared = False
+    if user.phone_verified_at is None:
+        # First verification of a "legacy" account — one created before sign-up
+        # required proof of the phone. Nothing says the person who set its password
+        # is the person who owns the phone: the old sign-up let anyone register any
+        # number with a password of their choosing (and the seed scripts created
+        # accounts with published passwords). The phone's owner is the account's owner
+        # from here on, so the password survives ONLY if this same request also proves
+        # it. Otherwise it is cleared — the account stays reachable by phone code, and
+        # whoever set that password can no longer walk in with it.
+        if not (data.password and verify_password(data.password, user.hashed_password)):
+            user.hashed_password = UNUSABLE_PASSWORD
+            password_cleared = True
+        user.phone_verified_at = datetime.now(timezone.utc)
+        logger.info("auth.phone.verified user_id=%s via=login_code password_cleared=%s",
+                    user.id, password_cleared)
     db.commit()
+    db.refresh(user)
+    response = _build_auth_response(user)
+    response["password_cleared"] = password_cleared
+    return response
 
-    if settings.debug:
-        logger.info("DEBUG OTP for %s: %s", user.phone, otp)
 
-    # Phase 1.1: offload the Africa's Talking REST call. The OTP row is
-    # already committed, so the response can return immediately and we
-    # never block on AT's infrastructure. A 30s SETNX dedupes bursts from
-    # the resend button so we don't fire two SMS for the same code.
-    if settings.celery_send_otp_enabled and redis_setnx_lock(
-        f"otp:sent:{user.phone}", 30
-    ):
-        from PE.weespas.services import auth_tasks  # local import — avoids circular at module load
-        safe_delay(auth_tasks.send_otp, user.phone, otp)
-    elif settings.celery_send_otp_enabled:
-        # Lock taken → another worker is already sending. Skip the dispatch
-        # silently; the OTP row is still valid and the user got their code.
+# ===================== PASSWORD LOGIN =====================
+
+_dummy_hash: Optional[str] = None
+
+
+def _burn_password_check(password: str) -> None:
+    """Run a bcrypt verify against a throwaway hash so "no such account" costs the
+    same time as "wrong password" (no timing oracle on account existence)."""
+    global _dummy_hash
+    if _dummy_hash is None:
+        _dummy_hash = hash_password(secrets.token_urlsafe(16))
+    verify_password(password, _dummy_hash)
+
+
+def _password_attempt(identifier: str) -> None:
+    """Count this password attempt against `identifier` and refuse once the window's budget
+    is spent. Counted BEFORE the password is checked (and cleared on success), so the limit
+    is one atomic increment — a burst of parallel guesses cannot all slip under a
+    check-then-increment gap, and a refused attempt never reaches bcrypt."""
+    if settings.login_max_failures <= 0:
+        return
+    try:
+        count, ttl = otp_service.hit_fixed_window(
+            "pw-fail", identifier, window_seconds=int(settings.login_failure_window_s))
+    except OtpUnavailable:
+        # Secondary control: bcrypt is the primary one. A Redis outage must not
+        # take password sign-in down with it.
+        logger.warning("auth: password throttle unavailable — allowing")
+        return
+    if count > settings.login_max_failures:
+        raise _rate_limited("password", ttl)
+
+
+def _password_success(identifier: str) -> None:
+    try:
+        otp_service.reset_fixed_window("pw-fail", identifier)
+    except OtpUnavailable:
         pass
-    else:
-        sms_send_otp(user.phone, otp)
-
-    result: dict = {"message": "OTP sent to your phone", "otp_sent": True}
-    if settings.debug:
-        result["otp"] = otp  # Only exposed in dev — never in production
-    return result
 
 
-def login_user(db: Session, data: LoginRequest) -> dict:
-    user: Optional[User] = None
+def _password_login(db: Session, *, identifier: str, lookup, password: str,
+                    client_ip: Optional[str] = None) -> dict:
+    invalid = _auth_error(status.HTTP_401_UNAUTHORIZED, ERR_INVALID_CREDENTIALS,
+                          "Invalid sign-in details. Check them and try again.")
+    _spend_ip_attempt(client_ip, fail_open=True)
+    _password_attempt(identifier)
 
+    user: Optional[User] = db.query(User).filter(lookup).first()
+    if user is None:
+        _burn_password_check(password)
+        raise invalid
+    if not verify_password(password, user.hashed_password):
+        raise invalid
+
+    # From here the caller has PROVEN the password, so telling them about their own
+    # account's state discloses nothing to a stranger.
+    if not user.is_active:
+        raise _auth_error(
+            status.HTTP_403_FORBIDDEN,
+            ERR_ACCOUNT_DEACTIVATED,
+            "This account has been deactivated. Please contact support.",
+        )
+    if user.phone_verified_at is None:
+        # No session for an unverified account, password or not. The user completes a
+        # phone-code sign-in (which verifies the number) and is in.
+        raise _auth_error(
+            status.HTTP_403_FORBIDDEN,
+            ERR_PHONE_VERIFICATION_REQUIRED,
+            "Please verify your phone number to continue. Sign in with your phone "
+            "number and we'll text you a code.",
+            phone_hint=mask_phone(user.phone),
+        )
+
+    _password_success(identifier)
+    return _build_auth_response(user)
+
+
+def login_user(db: Session, data: LoginRequest, *, client_ip: Optional[str] = None,
+               defer=None) -> dict:
     if data.email and data.password:
-        user = db.query(User).filter(User.email == data.email.lower(), User.is_active == True).first()
-        if not user or not verify_password(data.password, user.hashed_password):
-            raise HTTPException(status_code=401, detail="Invalid email or password")
-    elif data.phone and data.password:
-        user = db.query(User).filter(User.phone == data.phone, User.is_active == True).first()
-        if not user or not verify_password(data.password, user.hashed_password):
-            raise HTTPException(status_code=401, detail="Invalid phone or password")
-    elif data.phone:
-        user = db.query(User).filter(User.phone == data.phone, User.is_active == True).first()
-        if not user:
-            raise HTTPException(status_code=404, detail="No account found with this phone number")
-        return _generate_and_send_otp(db, user)
-    else:
-        raise HTTPException(status_code=400, detail="Provide email+password, phone+password, or phone for OTP")
-
-    return _build_auth_response(user)
+        email = data.email.lower()
+        return _password_login(db, identifier=f"email:{email}", lookup=(User.email == email),
+                               password=data.password, client_ip=client_ip)
+    if data.phone and data.password:
+        return _password_login(db, identifier=f"phone:{data.phone}",
+                               lookup=(User.phone == data.phone),
+                               password=data.password, client_ip=client_ip)
+    if data.phone:
+        return request_login_code(db, data.phone, client_ip=client_ip, defer=defer)
+    raise HTTPException(status_code=400, detail="Provide email+password, phone+password, or phone for OTP")
 
 
-def resend_otp(db: Session, phone: str) -> dict:
-    """Generate a fresh OTP and send it, invalidating any previous code."""
-    user = db.query(User).filter(User.phone == phone, User.is_active == True).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="No account found with this phone number")
-    return _generate_and_send_otp(db, user)
-
-
-def verify_otp(db: Session, data: OtpVerifyRequest) -> dict:
-    user = db.query(User).filter(User.phone == data.phone, User.is_active == True).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="No account found with this phone number")
-
-    if not user.otp_code or user.otp_code != data.otp:
-        raise HTTPException(status_code=401, detail="Invalid OTP code")
-
-    if user.otp_expires_at and user.otp_expires_at < datetime.now(timezone.utc):
-        raise HTTPException(status_code=401, detail="OTP has expired")
-
-    # Clear OTP after successful verification
-    user.otp_code = None
-    user.otp_expires_at = None
-    db.commit()
-    db.refresh(user)
-    return _build_auth_response(user)
+def resend_otp(db: Session, phone: str, *, client_ip: Optional[str] = None, defer=None) -> dict:
+    """Send a fresh login code (the previous one stops working). Same limits and the
+    same uniform answer as the first request."""
+    return request_login_code(db, phone, client_ip=client_ip, defer=defer)
 
 
 def get_current_user(
@@ -347,6 +655,16 @@ def get_current_user(
     user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
+    # An account whose phone was never verified cannot hold a session. No endpoint
+    # issues a token to one any more; this check is what makes that true for tokens
+    # minted BEFORE verification existed (and for any future mint path that forgets).
+    # Enforced here, on the server, for every protected route — not in the frontend.
+    if user.phone_verified_at is None:
+        raise _auth_error(
+            status.HTTP_401_UNAUTHORIZED,
+            ERR_PHONE_VERIFICATION_REQUIRED,
+            "Please verify your phone number to continue.",
+        )
 
     # Throttled presence touch: write last_seen_at at most once per 60s per user.
     # When the offload flag is on, dispatch to Celery instead of committing
@@ -397,7 +715,12 @@ def get_current_user_optional(
     user_id = payload.get("sub")
     if not user_id:
         return None
-    return db.query(User).filter(User.id == user_id, User.is_active == True).first()
+    user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
+    # Same rule as get_current_user: an unverified account is not an identity. It
+    # degrades to anonymous here rather than quietly personalising the response.
+    if user is not None and user.phone_verified_at is None:
+        return None
+    return user
 
 
 def require_insar_telemetry_token(

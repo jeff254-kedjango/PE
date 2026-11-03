@@ -1,0 +1,743 @@
+{
+ "_about": [
+  "Shared cases for the trusted-media-origin policy. Three implementations are tested against this file:",
+  "  frontend  weespas-frontend/src/utils/mediaPolicy.ts  trustedMediaUrlFor   (what a browser may LOAD)",
+  "  backend   weespas/core/media_policy.py and commerce/core/media_policy.py   (what a client may STORE)",
+  "For each case: `frontend` is the normalised URL the page loads, or null if it is refused; `backend` is",
+  "whether the API stores it. The backend is deliberately stricter, never looser: every case with",
+  "backend=true has a non-null frontend value (both test suites assert this), so anything storable is",
+  "displayable and anything the frontend refuses cannot be stored.",
+  "`mediaOrigins` is VITE_MEDIA_ORIGINS for the frontend and MEDIA_ORIGINS for the backends. The backend",
+  "REFUSES TO START on an entry that is not a bare origin (config `badlist`); the frontend ignores it.",
+  "Either way the entry grants nothing."
+ ],
+ "configs": {
+  "dev": {
+   "pageUrl": "http://localhost:5174/",
+   "apiBaseUrl": "http://127.0.0.1:8000/api/v1",
+   "mediaOrigins": ""
+  },
+  "none": {
+   "pageUrl": "https://app.weespas.example/properties/42?view=map",
+   "apiBaseUrl": "https://api.weespas.example/api/v1",
+   "mediaOrigins": ""
+  },
+  "proxied": {
+   "pageUrl": "https://weespas.example/map",
+   "apiBaseUrl": "/api/v1",
+   "mediaOrigins": ""
+  },
+  "cdn": {
+   "pageUrl": "https://app.weespas.example/properties/42?view=map",
+   "apiBaseUrl": "https://api.weespas.example/api/v1",
+   "mediaOrigins": "https://cdn.weespas.example, https://media.weespas.example:8443"
+  },
+  "badlist": {
+   "pageUrl": "https://app.weespas.example/",
+   "apiBaseUrl": "https://api.weespas.example/api/v1",
+   "mediaOrigins": "*, *.weespas.example, cdn.weespas.example, https://cdn.weespas.example/images, https://user:pw@cdn.weespas.example, ftp://cdn.weespas.example, https://*.weespas.example"
+  }
+ },
+ "cases": [
+  {
+   "config": "cdn",
+   "url": "/uploads/images/a.webp",
+   "frontend": "https://api.weespas.example/uploads/images/a.webp",
+   "backend": true,
+   "why": "relative upload path (property image)"
+  },
+  {
+   "config": "cdn",
+   "url": "/uploads/avatars/u1-abc.webp",
+   "frontend": "https://api.weespas.example/uploads/avatars/u1-abc.webp",
+   "backend": true,
+   "why": "relative upload path (avatar)"
+  },
+  {
+   "config": "cdn",
+   "url": "/uploads/trade/images/x.png",
+   "frontend": "https://api.weespas.example/uploads/trade/images/x.png",
+   "backend": true,
+   "why": "relative upload path (trade image)"
+  },
+  {
+   "config": "cdn",
+   "url": "/uploads/trade/videos/clip.mp4",
+   "frontend": "https://api.weespas.example/uploads/trade/videos/clip.mp4",
+   "backend": true,
+   "why": "relative upload path (trade video in media_urls)"
+  },
+  {
+   "config": "cdn",
+   "url": "/uploads/images/a.webp?v=2",
+   "frontend": "https://api.weespas.example/uploads/images/a.webp?v=2",
+   "backend": true,
+   "why": "upload path with a query string"
+  },
+  {
+   "config": "cdn",
+   "url": "  /uploads/images/a.webp  ",
+   "frontend": "https://api.weespas.example/uploads/images/a.webp",
+   "backend": true,
+   "why": "surrounding whitespace is trimmed, then checked"
+  },
+  {
+   "config": "cdn",
+   "url": "https://cdn.weespas.example/p/a.webp",
+   "frontend": "https://cdn.weespas.example/p/a.webp",
+   "backend": true,
+   "why": "configured media origin"
+  },
+  {
+   "config": "cdn",
+   "url": "https://media.weespas.example:8443/a.webp",
+   "frontend": "https://media.weespas.example:8443/a.webp",
+   "backend": true,
+   "why": "configured media origin with a port"
+  },
+  {
+   "config": "cdn",
+   "url": "HTTPS://CDN.WEESPAS.EXAMPLE/a.webp",
+   "frontend": "https://cdn.weespas.example/a.webp",
+   "backend": true,
+   "why": "scheme and host compare case-insensitively"
+  },
+  {
+   "config": "cdn",
+   "url": "https://cdn.weespas.example:443/a.webp",
+   "frontend": "https://cdn.weespas.example/a.webp",
+   "backend": true,
+   "why": "an explicit default port is the same origin"
+  },
+  {
+   "config": "cdn",
+   "url": "https://cdn.weespas.example/a/../b.webp",
+   "frontend": "https://cdn.weespas.example/b.webp",
+   "backend": true,
+   "why": "dot-segments cannot leave an origin"
+  },
+  {
+   "config": "dev",
+   "url": "/uploads/images/a.webp",
+   "frontend": "http://127.0.0.1:8000/uploads/images/a.webp",
+   "backend": true,
+   "why": "relative upload path in local development"
+  },
+  {
+   "config": "proxied",
+   "url": "/uploads/images/a.webp",
+   "frontend": "https://weespas.example/uploads/images/a.webp",
+   "backend": true,
+   "why": "relative upload path when the API is behind the page origin"
+  },
+  {
+   "config": "cdn",
+   "url": "https://api.weespas.example/uploads/images/a.webp",
+   "frontend": "https://api.weespas.example/uploads/images/a.webp",
+   "backend": false,
+   "why": "absolute URL on the API origin: the backends store upload paths, not their own public origin"
+  },
+  {
+   "config": "cdn",
+   "url": "https://app.weespas.example/assets/hero.png",
+   "frontend": "https://app.weespas.example/assets/hero.png",
+   "backend": false,
+   "why": "same-origin page asset: loadable, never a stored media URL"
+  },
+  {
+   "config": "cdn",
+   "url": "uploads/images/a.webp",
+   "frontend": "https://api.weespas.example/uploads/images/a.webp",
+   "backend": false,
+   "why": "upload path without its leading slash"
+  },
+  {
+   "config": "cdn",
+   "url": "/assets/logo.png",
+   "frontend": "https://api.weespas.example/assets/logo.png",
+   "backend": false,
+   "why": "a path outside /uploads/"
+  },
+  {
+   "config": "cdn",
+   "url": "//cdn.weespas.example/a.webp",
+   "frontend": "https://cdn.weespas.example/a.webp",
+   "backend": false,
+   "why": "protocol-relative URL to a trusted host: never storable"
+  },
+  {
+   "config": "cdn",
+   "url": "/uploads/../api/v1/auth/logout",
+   "frontend": "https://api.weespas.example/api/v1/auth/logout",
+   "backend": false,
+   "why": "dot-segments climbing out of /uploads/ (stays on the API origin, so loadable; not storable)"
+  },
+  {
+   "config": "cdn",
+   "url": "/uploads/%2e%2e/api/v1/x",
+   "frontend": "https://api.weespas.example/api/v1/x",
+   "backend": false,
+   "why": "percent-encoded dot-segments"
+  },
+  {
+   "config": "cdn",
+   "url": "/uploads/./a.webp",
+   "frontend": "https://api.weespas.example/uploads/a.webp",
+   "backend": false,
+   "why": "a \".\" segment"
+  },
+  {
+   "config": "dev",
+   "url": "http://127.0.0.1:8000/uploads/a.webp",
+   "frontend": "http://127.0.0.1:8000/uploads/a.webp",
+   "backend": false,
+   "why": "absolute URL on the dev API origin"
+  },
+  {
+   "config": "dev",
+   "url": "http://localhost:5174/logo.png",
+   "frontend": "http://localhost:5174/logo.png",
+   "backend": false,
+   "why": "same-origin page asset in development"
+  },
+  {
+   "config": "cdn",
+   "url": "https://evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "arbitrary external host"
+  },
+  {
+   "config": "cdn",
+   "url": "http://evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "arbitrary external host over http"
+  },
+  {
+   "config": "cdn",
+   "url": "//evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "protocol-relative external URL"
+  },
+  {
+   "config": "cdn",
+   "url": "https://images.unsplash.com/photo-1?w=500",
+   "frontend": null,
+   "backend": false,
+   "why": "the dev seed data's image host is not trusted by default"
+  },
+  {
+   "config": "none",
+   "url": "https://evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "arbitrary external host"
+  },
+  {
+   "config": "none",
+   "url": "http://evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "arbitrary external host over http"
+  },
+  {
+   "config": "none",
+   "url": "//evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "protocol-relative external URL"
+  },
+  {
+   "config": "none",
+   "url": "https://images.unsplash.com/photo-1?w=500",
+   "frontend": null,
+   "backend": false,
+   "why": "the dev seed data's image host is not trusted by default"
+  },
+  {
+   "config": "dev",
+   "url": "https://evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "arbitrary external host"
+  },
+  {
+   "config": "dev",
+   "url": "http://evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "arbitrary external host over http"
+  },
+  {
+   "config": "dev",
+   "url": "//evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "protocol-relative external URL"
+  },
+  {
+   "config": "dev",
+   "url": "https://images.unsplash.com/photo-1?w=500",
+   "frontend": null,
+   "backend": false,
+   "why": "the dev seed data's image host is not trusted by default"
+  },
+  {
+   "config": "proxied",
+   "url": "https://evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "arbitrary external host"
+  },
+  {
+   "config": "proxied",
+   "url": "http://evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "arbitrary external host over http"
+  },
+  {
+   "config": "proxied",
+   "url": "//evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "protocol-relative external URL"
+  },
+  {
+   "config": "proxied",
+   "url": "https://images.unsplash.com/photo-1?w=500",
+   "frontend": null,
+   "backend": false,
+   "why": "the dev seed data's image host is not trusted by default"
+  },
+  {
+   "config": "none",
+   "url": "https://cdn.weespas.example/p/a.webp",
+   "frontend": null,
+   "backend": false,
+   "why": "a media origin is trusted only where it is configured"
+  },
+  {
+   "config": "cdn",
+   "url": "http://cdn.weespas.example/a.webp",
+   "frontend": null,
+   "backend": false,
+   "why": "the http form of a configured https origin (the scheme is part of the origin)"
+  },
+  {
+   "config": "cdn",
+   "url": "https://media.weespas.example/a.webp",
+   "frontend": null,
+   "backend": false,
+   "why": "a configured host on another port"
+  },
+  {
+   "config": "cdn",
+   "url": "https://cdn.weespas.example:8443/a.webp",
+   "frontend": null,
+   "backend": false,
+   "why": "a configured host on another port (reverse)"
+  },
+  {
+   "config": "cdn",
+   "url": "http://203.0.113.7/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "external IP address"
+  },
+  {
+   "config": "cdn",
+   "url": "https://cdn.weespas.example.evil.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "trusted host as a subdomain label of another host"
+  },
+  {
+   "config": "cdn",
+   "url": "https://api.weespas.example.evil.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "API host as a subdomain label of another host"
+  },
+  {
+   "config": "cdn",
+   "url": "https://evil.example/cdn.weespas.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "trusted host as a path segment"
+  },
+  {
+   "config": "cdn",
+   "url": "https://evil.example/a.png?u=https://cdn.weespas.example/",
+   "frontend": null,
+   "backend": false,
+   "why": "trusted origin in the query"
+  },
+  {
+   "config": "cdn",
+   "url": "https://evil.example/a.png#@cdn.weespas.example",
+   "frontend": null,
+   "backend": false,
+   "why": "trusted host in the fragment"
+  },
+  {
+   "config": "cdn",
+   "url": "https://xcdn.weespas.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "trusted host with a different prefix"
+  },
+  {
+   "config": "cdn",
+   "url": "https://cdn-weespas.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "hyphen for a dot"
+  },
+  {
+   "config": "cdn",
+   "url": "https://img.cdn.weespas.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "subdomain of a trusted host"
+  },
+  {
+   "config": "cdn",
+   "url": "https://cdn.weespas.example./a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "trailing dot"
+  },
+  {
+   "config": "cdn",
+   "url": "https://cdn.weespas.example.co/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "different TLD"
+  },
+  {
+   "config": "cdn",
+   "url": "https://\u0441dn.weespas.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "homograph (Cyrillic \"\u0441\")"
+  },
+  {
+   "config": "dev",
+   "url": "http://127.0.0.1.evil.example:8000/uploads/a.webp",
+   "frontend": null,
+   "backend": false,
+   "why": "dev API host as a subdomain label"
+  },
+  {
+   "config": "dev",
+   "url": "http://localhost:8000/uploads/a.webp",
+   "frontend": null,
+   "backend": false,
+   "why": "another name for the same machine is another origin"
+  },
+  {
+   "config": "cdn",
+   "url": "\\\\evil.example\\pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "protocol-relative, written with backslashes"
+  },
+  {
+   "config": "cdn",
+   "url": "/\\evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "protocol-relative, mixed slash"
+  },
+  {
+   "config": "cdn",
+   "url": "/\t/evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "protocol-relative, split by a tab"
+  },
+  {
+   "config": "cdn",
+   "url": "//cdn.weespas.example.evil.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "protocol-relative lookalike"
+  },
+  {
+   "config": "proxied",
+   "url": "\\evil.example/pixel.png",
+   "frontend": null,
+   "backend": false,
+   "why": "a backslash path that becomes //evil.example once joined to an origin-relative base"
+  },
+  {
+   "config": "cdn",
+   "url": "https://user:pw@cdn.weespas.example/a.webp",
+   "frontend": null,
+   "backend": false,
+   "why": "credentials on a trusted host"
+  },
+  {
+   "config": "cdn",
+   "url": "https://user@cdn.weespas.example/a.webp",
+   "frontend": null,
+   "backend": false,
+   "why": "user name on a trusted host"
+  },
+  {
+   "config": "cdn",
+   "url": "https://cdn.weespas.example@evil.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "trusted host used as the user name"
+  },
+  {
+   "config": "cdn",
+   "url": "https://cdn.weespas.example:443@evil.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "trusted host:port used as credentials"
+  },
+  {
+   "config": "cdn",
+   "url": "//user:pw@cdn.weespas.example/a.webp",
+   "frontend": null,
+   "backend": false,
+   "why": "credentials in a protocol-relative URL"
+  },
+  {
+   "config": "cdn",
+   "url": "https://",
+   "frontend": null,
+   "backend": false,
+   "why": "scheme with no host"
+  },
+  {
+   "config": "cdn",
+   "url": "http://[::1/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "unclosed IPv6 literal"
+  },
+  {
+   "config": "cdn",
+   "url": "https://evil example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "space in the host"
+  },
+  {
+   "config": "cdn",
+   "url": "http://%zz/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "bad percent-escape in the host"
+  },
+  {
+   "config": "cdn",
+   "url": "https://cdn.weespas.example:99999/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "out-of-range port"
+  },
+  {
+   "config": "cdn",
+   "url": "ht\ntps://evil.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "scheme split by a newline"
+  },
+  {
+   "config": "cdn",
+   "url": "https://evil.exa\tmple/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "host split by a tab"
+  },
+  {
+   "config": "cdn",
+   "url": "https:/evil.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "single-slash absolute URL"
+  },
+  {
+   "config": "cdn",
+   "url": "https:evil.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "no-slash absolute URL"
+  },
+  {
+   "config": "cdn",
+   "url": "",
+   "frontend": null,
+   "backend": false,
+   "why": "empty string"
+  },
+  {
+   "config": "cdn",
+   "url": "   ",
+   "frontend": null,
+   "backend": false,
+   "why": "whitespace only"
+  },
+  {
+   "config": "cdn",
+   "url": "javascript:alert(1)",
+   "frontend": null,
+   "backend": false,
+   "why": "javascript:"
+  },
+  {
+   "config": "cdn",
+   "url": "JaVaScRiPt:alert(1)",
+   "frontend": null,
+   "backend": false,
+   "why": "javascript:, mixed case"
+  },
+  {
+   "config": "cdn",
+   "url": " javascript:alert(1)",
+   "frontend": null,
+   "backend": false,
+   "why": "javascript:, leading space"
+  },
+  {
+   "config": "cdn",
+   "url": "java\tscript:alert(1)",
+   "frontend": null,
+   "backend": false,
+   "why": "javascript:, split by a tab"
+  },
+  {
+   "config": "cdn",
+   "url": "\u0001javascript:alert(1)",
+   "frontend": null,
+   "backend": false,
+   "why": "javascript:, leading control character"
+  },
+  {
+   "config": "cdn",
+   "url": "data:image/png;base64,iVBORw0KGgo=",
+   "frontend": null,
+   "backend": false,
+   "why": "data: image"
+  },
+  {
+   "config": "cdn",
+   "url": "data:text/html,<script>alert(1)</script>",
+   "frontend": null,
+   "backend": false,
+   "why": "data: markup"
+  },
+  {
+   "config": "cdn",
+   "url": "vbscript:msgbox(1)",
+   "frontend": null,
+   "backend": false,
+   "why": "vbscript:"
+  },
+  {
+   "config": "cdn",
+   "url": "blob:https://api.weespas.example/1234-5678",
+   "frontend": null,
+   "backend": false,
+   "why": "blob:"
+  },
+  {
+   "config": "cdn",
+   "url": "file:///etc/passwd",
+   "frontend": null,
+   "backend": false,
+   "why": "file:"
+  },
+  {
+   "config": "cdn",
+   "url": "ftp://cdn.weespas.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "ftp:"
+  },
+  {
+   "config": "cdn",
+   "url": "ws://cdn.weespas.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "ws:"
+  },
+  {
+   "config": "cdn",
+   "url": "wss://cdn.weespas.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "wss:"
+  },
+  {
+   "config": "cdn",
+   "url": "about:blank",
+   "frontend": null,
+   "backend": false,
+   "why": "about:"
+  },
+  {
+   "config": "cdn",
+   "url": "filesystem:https://api.weespas.example/temporary/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "filesystem:"
+  },
+  {
+   "config": "cdn",
+   "url": "view-source:https://api.weespas.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "view-source:"
+  },
+  {
+   "config": "cdn",
+   "url": "mailto:a@b.co",
+   "frontend": null,
+   "backend": false,
+   "why": "mailto:"
+  },
+  {
+   "config": "cdn",
+   "url": "weespas://uploads/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "custom scheme"
+  },
+  {
+   "config": "cdn",
+   "url": "C:\\uploads\\a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "Windows path"
+  },
+  {
+   "config": "badlist",
+   "url": "https://cdn.weespas.example/images/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "an allow-list entry with a path / wildcard / bare host / credentials grants nothing"
+  },
+  {
+   "config": "badlist",
+   "url": "https://x.weespas.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "\"*\" in an allow-list entry is not a wildcard"
+  },
+  {
+   "config": "badlist",
+   "url": "https://evil.example/a.png",
+   "frontend": null,
+   "backend": false,
+   "why": "\"*\" alone grants nothing"
+  }
+ ]
+}

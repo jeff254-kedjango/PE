@@ -25,14 +25,11 @@ import uuid
 from pathlib import Path
 from typing import List, Optional
 
-import hashlib
-import hmac
-import random
-import string
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field, validator
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from PE.weespas.core.config import settings
@@ -42,7 +39,10 @@ from PE.weespas.core.database import get_db
 from PE.weespas.models.analytics import PropertyDismissal, UserSession
 from PE.weespas.models.property import Address, Agent, Property, PropertyImage
 from PE.weespas.models.user import User
-from PE.weespas.services.auth_service import get_current_user
+from PE.weespas.services import otp_service
+from PE.weespas.services.auth_service import (
+    get_current_user, issue_and_deliver_code, check_code, _rate_limited,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/me", tags=["Me"])
@@ -471,51 +471,44 @@ def request_self_deletion(
 # Phase 9 — phone / email change with OTP confirmation
 #
 # Storage strategy:
-# - pending_phone / pending_email / pending_contact_otp_hash live on the
-#   user row (avoids a JOIN on confirm — confirm must be fast).
-# - OTP is hashed at rest with HMAC-SHA256(secret_key, otp). Hash-only
-#   storage means a DB dump can't replay OTPs.
-# - Single in-flight pending change at a time; starting a new one
-#   overwrites the prior pending state (cheap UX, no orphans to clean up).
-# - Rate limiting borrows the auth_service in-memory store at login; for
-#   change flows we keep it simpler and gate by the per-row expires_at
-#   (a fresh start within the OTP window overwrites the prior code; outside
-#   the window, any number is allowed). Production should add a Redis
-#   token bucket here — flagged in the doc deprioritized section.
+# - pending_phone / pending_email / pending_contact_kind / _expires_at live on
+#   the user row (avoids a JOIN on confirm — confirm must be fast).
+# - The confirmation CODE is not on the row. It is issued and checked by
+#   services/otp_service exactly like a login code: CSPRNG, keyed hash in
+#   Redis, single-use, wrong guesses capped per user across codes, sends
+#   capped per destination phone and per client. It is never logged.
+# - The code is BOUND to the value being confirmed (the new phone / new
+#   email). There is one in-flight change at a time and starting another
+#   overwrites it, so without the binding a code texted for number A could
+#   be replayed to confirm number B that the user never proved they own.
+# - Starts are also capped per account (5 per window), which slows — it does
+#   not eliminate — a signed-in user probing the "already registered" 409
+#   below for other people's phones/emails.
 # ─────────────────────────────────────────────────────────────────────
-OTP_TTL = timedelta(minutes=5)
-PHONE_RE = "[0-9+\\-\\s()]"  # documentation only — validator does the work
+OTP_TTL = timedelta(seconds=int(settings.otp_ttl_s))
+_CHANGE_STARTS_PER_WINDOW = 5
 
 
-def _hash_otp(otp: str) -> str:
-    """HMAC-SHA256 the OTP with the server secret. Constant-time compare on
-    confirm (hmac.compare_digest) keeps timing leaks off the table."""
-    key = settings.secret_key.encode("utf-8")
-    return hmac.new(key, otp.encode("utf-8"), hashlib.sha256).hexdigest()
+def _otp_subject(user: User) -> str:
+    return f"user:{user.id}"
 
 
-def _generate_otp() -> str:
-    # `secrets.choice` would be cryptographically stronger, but the existing
-    # auth_service uses `random.choices` and we match that for consistency —
-    # both are good enough for a 5-minute single-use code over a side-channel.
-    return "".join(random.choices(string.digits, k=6))
-
-
-def _send_otp_via_sms(phone: str, otp: str) -> None:
-    """Dispatch the OTP to the user's phone. Mirrors the login OTP path so
-    Africa's Talking dedupes and offload-flags apply identically."""
-    if settings.debug:
-        logger.info("DEBUG contact-change OTP for %s: %s", phone, otp)
+def _throttle_change_start(user: User) -> None:
+    """At most _CHANGE_STARTS_PER_WINDOW start-change calls per account per send
+    window. Fails closed with the rest of the code machinery (503 via issue)."""
     try:
-        if settings.celery_send_otp_enabled:
-            from PE.weespas.services import auth_tasks
-            from PE.weespas.services.celery_helpers import safe_delay
-            safe_delay(auth_tasks.send_otp, phone, otp)
-        else:
-            from PE.weespas.services.sms_service import send_otp as sms_send_otp
-            sms_send_otp(phone, otp)
-    except Exception as exc:
-        logger.warning("contact_change.sms_send_failed phone=%s err=%s", phone, exc)
+        count, ttl = otp_service.hit_fixed_window(
+            "contact-change-start", str(user.id),
+            window_seconds=int(settings.otp_send_window_s),
+        )
+    except otp_service.OtpUnavailable:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "verification_unavailable",
+                    "message": "Verification is temporarily unavailable. Please try again in a moment."},
+        )
+    if count > _CHANGE_STARTS_PER_WINDOW:
+        raise _rate_limited("send_limit", ttl)
 
 
 class StartPhoneChangeRequest(BaseModel):
@@ -562,6 +555,7 @@ class StartChangeResponse(BaseModel):
     summary="Start changing the user's phone — sends OTP to the NEW number",
 )
 def start_phone_change(
+    request: Request,
     body: StartPhoneChangeRequest,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -570,25 +564,32 @@ def start_phone_change(
     if new_phone == user.phone:
         raise HTTPException(status_code=400, detail="Phone number is unchanged")
 
-    # Uniqueness check against active users — refusing here keeps the
-    # confirm path simple (no race condition between OTP send and commit).
+    _throttle_change_start(user)
+
+    # Uniqueness check against EVERY account, active or not — `users.phone` is
+    # unique at the DB level, and a deactivated account's number must not be
+    # claimable this way either. Refusing here keeps the confirm path simple.
     taken = (
         db.query(User.id)
-        .filter(User.phone == new_phone, User.id != user.id, User.is_active == True)  # noqa: E712
+        .filter(User.phone == new_phone, User.id != user.id)
         .first()
     )
     if taken:
         raise HTTPException(status_code=409, detail="Phone number already registered to another account")
 
-    otp = _generate_otp()
+    # Limits + code first: if this raises (429 / 503) nothing about the pending
+    # change is touched. The code goes to the NEW number and is bound to it.
+    issue_and_deliver_code(
+        otp_service.PURPOSE_PHONE_CHANGE, _otp_subject(user), new_phone,
+        client_ip=otp_service.client_ip(request), binding=new_phone,
+    )
     user.pending_phone = new_phone
     user.pending_email = None  # mutually exclusive — only one in-flight
     user.pending_contact_kind = "phone"
-    user.pending_contact_otp_hash = _hash_otp(otp)
+    user.pending_contact_otp_hash = None
     user.pending_contact_expires_at = datetime.now(timezone.utc) + OTP_TTL
     db.commit()
 
-    _send_otp_via_sms(new_phone, otp)
     logger.info("user.phone_change.started user_id=%s", user.id)
     return StartChangeResponse()
 
@@ -613,6 +614,7 @@ def confirm_phone_change(
     summary="Start changing the user's email — sends OTP via SMS to the current phone",
 )
 def start_email_change(
+    request: Request,
     body: StartEmailChangeRequest,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -621,28 +623,31 @@ def start_email_change(
     if new_email == (user.email or "").lower():
         raise HTTPException(status_code=400, detail="Email is unchanged")
 
+    _throttle_change_start(user)
+
     taken = (
         db.query(User.id)
-        .filter(User.email == new_email, User.id != user.id, User.is_active == True)  # noqa: E712
+        .filter(User.email == new_email, User.id != user.id)
         .first()
     )
     if taken:
         raise HTTPException(status_code=409, detail="Email already in use")
 
-    otp = _generate_otp()
+    # Email channel isn't wired yet — until SMTP lands the confirmation code goes
+    # to the account's (verified) phone. So this proves the request comes from the
+    # account holder; it does NOT prove ownership of the new address, and nothing
+    # treats a Weespas email as verified. The code is bound to the new email.
+    issue_and_deliver_code(
+        otp_service.PURPOSE_EMAIL_CHANGE, _otp_subject(user), user.phone,
+        client_ip=otp_service.client_ip(request), binding=new_email,
+    )
     user.pending_email = new_email
     user.pending_phone = None  # mutually exclusive
     user.pending_contact_kind = "email"
-    user.pending_contact_otp_hash = _hash_otp(otp)
+    user.pending_contact_otp_hash = None
     user.pending_contact_expires_at = datetime.now(timezone.utc) + OTP_TTL
     db.commit()
 
-    # Email channel isn't wired yet — until SMTP lands we dispatch the
-    # confirmation code to the existing phone. This is documented in the
-    # plan as a stub behavior; persists the preference so the flow works
-    # end-to-end today.
-    if user.phone:
-        _send_otp_via_sms(user.phone, otp)
     logger.info("user.email_change.started user_id=%s", user.id)
     return StartChangeResponse()
 
@@ -661,35 +666,53 @@ def confirm_email_change(
     return user
 
 
+def _as_utc(dt: datetime) -> datetime:
+    # SQLite hands timezone-aware columns back naive; Postgres keeps them aware.
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
 def _confirm_pending(user: User, db: Session, *, kind: str, otp: str) -> None:
-    """Shared confirm path — verifies OTP, promotes pending → active,
-    clears pending state. Constant-time hash compare prevents timing
-    side-channel on the OTP guess. Race-free: single-row UPDATE."""
-    if user.pending_contact_kind != kind:
+    """Shared confirm path — verifies the code, promotes pending → active, clears
+    pending state. The code check is atomic, single-use and attempt-limited
+    (otp_service); a wrong guess counts against the account whatever happens next."""
+    purpose = (otp_service.PURPOSE_PHONE_CHANGE if kind == "phone"
+               else otp_service.PURPOSE_EMAIL_CHANGE)
+    target = user.pending_phone if kind == "phone" else user.pending_email
+    if user.pending_contact_kind != kind or not target or not user.pending_contact_expires_at:
         raise HTTPException(status_code=400, detail=f"No pending {kind} change")
-    if not user.pending_contact_otp_hash or not user.pending_contact_expires_at:
-        raise HTTPException(status_code=400, detail=f"No pending {kind} change")
-    if user.pending_contact_expires_at < datetime.now(timezone.utc):
+    if _as_utc(user.pending_contact_expires_at) < datetime.now(timezone.utc):
         # Clear stale pending state so retries don't keep failing on the
         # same expired code.
         _clear_pending(user)
+        otp_service.discard_code(purpose, _otp_subject(user))
         db.commit()
         raise HTTPException(status_code=410, detail="Code has expired — please start over")
 
-    if not hmac.compare_digest(user.pending_contact_otp_hash, _hash_otp(otp)):
-        raise HTTPException(status_code=401, detail="Invalid code")
+    # Raises 429 (too many wrong codes) or 503 as-is. A wrong/expired/used code is a 400
+    # HERE, not the 401 the login endpoints use: this caller IS authenticated, and a 401
+    # tells every client "your session is dead" — the web app reacts by signing the user out,
+    # which is what a mistyped code in the profile screen used to do.
+    try:
+        check_code(purpose, _otp_subject(user), otp, binding=target)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.detail)
+        raise
 
     if kind == "phone":
-        if not user.pending_phone:
-            raise HTTPException(status_code=400, detail="No pending phone change")
-        user.phone = user.pending_phone
+        user.phone = target
+        # The code was texted to the new number, so it is proven.
+        user.phone_verified_at = datetime.now(timezone.utc)
     else:
-        if not user.pending_email:
-            raise HTTPException(status_code=400, detail="No pending email change")
-        user.email = user.pending_email
+        user.email = target
 
     _clear_pending(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Someone else took this phone/email between start and confirm.
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"That {kind} is no longer available")
     db.refresh(user)
     logger.info("user.%s_change.confirmed user_id=%s", kind, user.id)
 
@@ -700,6 +723,3 @@ def _clear_pending(user: User) -> None:
     user.pending_contact_otp_hash = None
     user.pending_contact_expires_at = None
     user.pending_contact_kind = None
-
-
-

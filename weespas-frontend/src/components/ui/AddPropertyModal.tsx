@@ -6,6 +6,7 @@ import { useGeolocation } from '../../hooks/useGeolocation';
 import { createProperty, uploadPropertyImages, uploadPropertyVideo } from '../../api/properties';
 import type { ListingType, PropertyCategory, PropertyCreatePayload } from '../../types/propertyApi';
 import Icon from './Icon';
+import TrustedImage from './TrustedImage';
 import './AddPropertyModal.css';
 
 interface AddPropertyModalProps {
@@ -686,7 +687,7 @@ const AddPropertyModal: React.FC<AddPropertyModalProps> = ({ isOpen, onClose, to
               <div className="prop-preview-grid">
                 {imagePreviews.map((src, i) => (
                   <div key={i} className="prop-preview-item">
-                    <img src={src} alt={`Preview ${i + 1}`} loading="lazy" />
+                    <TrustedImage src={src} localPreview alt={`Preview ${i + 1}`} loading="lazy" />
                     <button
                       type="button"
                       className="prop-preview-remove"

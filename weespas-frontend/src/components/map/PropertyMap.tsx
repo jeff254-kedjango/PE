@@ -3,8 +3,7 @@ import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Property } from '../../types/propertyApi';
-import { formatPrice } from '../../utils/format';
-import { resolveMediaUrl } from '../../utils/media';
+import { buildPropertyPopup } from './popupContent';
 import './PropertyMap.css';
 
 // Fix Leaflet's default icon paths (broken by bundlers)
@@ -96,55 +95,17 @@ const PropertyMap: React.FC<PropertyMapProps> = ({ properties, onSelect, loading
       const latlng = L.latLng(lat!, lng!);
       bounds.extend(latlng);
 
-      const priceText = property.price
-        ? formatPrice(property.price, property.currency, property.listing_type)
-        : 'Price on request';
-
-      const imageHtml = property.main_image?.thumbnail_url
-        ? `<img src="${resolveMediaUrl(property.main_image.thumbnail_url)}" alt="${property.title}" class="map-popup__image" />`
-        : `<div class="map-popup__image map-popup__image--placeholder">${property.title?.slice(0, 1) ?? 'W'}</div>`;
-
-      const distanceText = property.distance != null
-        ? `<span class="map-popup__distance">${property.distance.toFixed(1)} km away</span>`
-        : '';
-
-      // The pin sits at the FUZZED coordinate from the list payload (~1km blur) —
-      // exact location is sold via the reveal flow, never painted on the open map.
-      const directionsHtml = onGetDirections
-        ? `<button type="button" class="map-popup__directions">Get directions</button>`
-        : '';
-
-      const popupContent = `
-        <div class="map-popup" data-property-id="${property.id}">
-          ${imageHtml}
-          <div class="map-popup__body">
-            <h4 class="map-popup__title">${property.title}</h4>
-            <p class="map-popup__price">${priceText}</p>
-            ${distanceText}
-            <div class="map-popup__actions">
-              <button type="button" class="map-popup__cta">View Details</button>
-              ${directionsHtml}
-            </div>
-          </div>
-        </div>
-      `;
-
+      // The popup is built as DOM nodes (see popupContent.ts), never as an HTML string:
+      // Leaflet parses a string as HTML, which made every listing field in it a script-
+      // injection point. Passing a function builds the popup only when its pin is opened;
+      // the buttons are wired when they are created, so there is nothing to look up later.
       const marker = L.marker(latlng)
-        .bindPopup(popupContent, {
+        .bindPopup(() => buildPropertyPopup(property, { onSelect, onGetDirections }), {
           maxWidth: 260,
           minWidth: 200,
           className: 'map-popup-container',
           closeButton: true,
         });
-
-      marker.on('popupopen', () => {
-        const popup = marker.getPopup();
-        if (!popup) return;
-        const el = popup.getElement();
-        el?.querySelector('.map-popup__cta')?.addEventListener('click', () => onSelect(property));
-        el?.querySelector('.map-popup__directions')
-          ?.addEventListener('click', () => onGetDirections?.(property));
-      });
 
       markersRef.current!.addLayer(marker);
     });

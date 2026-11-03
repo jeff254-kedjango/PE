@@ -43,11 +43,32 @@ def normalize_phone(raw: str) -> str:
     raise ValueError("Invalid phone number format")
 
 
+def _clean_password(v):
+    """Reject what the hasher cannot take. A NUL byte makes bcrypt raise, which used to
+    surface as a 500 — and only for accounts that exist, i.e. an existence oracle."""
+    if v is not None and "\x00" in v:
+        raise ValueError("Password contains an invalid character")
+    return v
+
+
 class RegisterRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     email: str = Field(..., max_length=255)
     phone: str = Field(..., max_length=20)
-    password: str = Field(..., min_length=6, max_length=128)
+    # 8 matches what the sign-up form has always enforced client-side; the API used
+    # to accept 6, so the stricter rule only existed for people who used the form.
+    password: str = Field(..., min_length=8, max_length=128)
+
+    @validator("name")
+    def _strip_name(cls, v):
+        v = (v or "").strip()
+        if not v:
+            raise ValueError("Name is required")
+        return v
+
+    @validator("password")
+    def _vpassword(cls, v):
+        return _clean_password(v)
 
     @validator("email")
     def validate_email(cls, v):
@@ -62,26 +83,88 @@ class RegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: Optional[str] = None
-    password: Optional[str] = None
-    phone: Optional[str] = None
+    email: Optional[str] = Field(None, max_length=255)
+    # Bounded like every other password field: an unbounded one reached the hasher,
+    # which rejects oversized input with an exception (a 500, for existing accounts only).
+    password: Optional[str] = Field(None, max_length=128)
+    phone: Optional[str] = Field(None, max_length=20)
 
     @validator("email", pre=True)
     def normalize_email(cls, v):
-        return v.lower() if v else v
+        # `pre=True` runs before type validation: a non-string must fall through to the
+        # type check (422), not blow up here on `.lower()` (500).
+        return v.lower() if isinstance(v, str) and v else v
+
+    @validator("password")
+    def _vpassword(cls, v):
+        return _clean_password(v)
 
     @validator("phone")
     def _normalize_phone(cls, v):
         return normalize_phone(v) if v else v
 
 
+def _clean_code(v: str) -> str:
+    """Exactly six ASCII digits. Rejecting anything else at the edge keeps junk out of
+    the verifier (a malformed code is a 422, not a guess)."""
+    v = (v or "").strip()
+    if len(v) != 6 or not v.isascii() or not v.isdigit():
+        raise ValueError("Enter the 6-digit code")
+    return v
+
+
 class OtpVerifyRequest(BaseModel):
-    phone: str
+    phone: str = Field(..., max_length=20)
     otp: str = Field(..., min_length=6, max_length=6)
+    # Optional. Only matters the FIRST time a pre-verification ("legacy") account proves
+    # its phone: presenting the account's current password in the same request keeps
+    # that password; otherwise it is cleared (see auth_service.verify_otp).
+    password: Optional[str] = Field(None, max_length=128)
 
     @validator("phone")
     def _normalize_phone(cls, v):
         return normalize_phone(v)
+
+    @validator("otp")
+    def _vcode(cls, v):
+        return _clean_code(v)
+
+    @validator("password")
+    def _vpassword(cls, v):
+        return _clean_password(v)
+
+
+class RegistrationVerifyRequest(BaseModel):
+    registration_id: str = Field(..., min_length=16, max_length=128)
+    otp: str = Field(..., min_length=6, max_length=6)
+
+    @validator("otp")
+    def _vcode(cls, v):
+        return _clean_code(v)
+
+
+class RegistrationResendRequest(BaseModel):
+    registration_id: str = Field(..., min_length=16, max_length=128)
+
+
+class CodeSentResponse(BaseModel):
+    """Answer to "send me a code". Deliberately carries NO code (it used to, in debug
+    mode) and is identical whether or not the phone belongs to an account."""
+    otp_sent: bool = True
+    message: str
+    expires_in: int
+    resend_after: int
+
+
+class RegistrationPendingResponse(BaseModel):
+    """Answer to POST /auth/register: nothing has been created yet. The client keeps
+    `registration_id` and presents it with the code to /auth/register/verify."""
+    verification_required: bool = True
+    registration_id: str
+    phone_hint: str
+    message: str
+    expires_in: int
+    resend_after: int
 
 
 class ResendOtpRequest(BaseModel):
@@ -102,6 +185,10 @@ class UserResponse(BaseModel):
     roles: List[str] = []
     agent_id: Optional[str] = None
     is_public_profile: bool = False
+    # True once the phone number has been proven with a one-time code. Any user who
+    # can read this over an authenticated call is verified (the API refuses a session
+    # otherwise); it is surfaced so the UI never has to infer it.
+    phone_verified: bool = False
     # Phase 6 — notification prefs
     notify_inquiries_sms: bool = True
     notify_inquiries_email: bool = False
@@ -137,6 +224,20 @@ class UserUpdateRequest(BaseModel):
     default_radius_km: Optional[int] = Field(None, ge=1, le=200)
     preferred_listing_type: Optional[str] = Field(None, max_length=16)
     language: Optional[str] = Field(None, max_length=8)
+
+    @validator("avatar")
+    def _vavatar(cls, v):
+        # The avatar is loaded by every browser that sees this user (directory,
+        # search, agent profile, a shop's live viewers), so a client may not
+        # point it at an arbitrary host: only an /uploads/... path — what
+        # POST /me/avatar returns and the frontend PATCHes back — or a URL on a
+        # configured MEDIA_ORIGINS origin. See core/media_policy.py.
+        # None / blank still clear the avatar.
+        if v is None or v.strip() == "":
+            return v
+        from PE.weespas.core.config import settings
+        from PE.weespas.core.media_policy import validated_media_url
+        return validated_media_url(v, settings.media_origins_set)
 
     @validator("preferred_listing_type")
     def _vlt(cls, v):
@@ -184,6 +285,7 @@ class UserAdminResponse(BaseModel):
     agent_id: Optional[str] = None
     is_public_profile: bool = False
     is_active: bool = True
+    phone_verified: bool = False
     created_at: datetime
     updated_at: Optional[datetime] = None
 
@@ -267,3 +369,6 @@ class PaginatedUserResponse(BaseModel):
 class AuthResponse(BaseModel):
     token: str
     user: UserResponse
+    # True when this sign-in cleared the account's password (first phone verification of
+    # a legacy account without the password being proven). The client tells the user.
+    password_cleared: bool = False

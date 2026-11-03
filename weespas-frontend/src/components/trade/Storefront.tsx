@@ -18,9 +18,10 @@ import { useShopProfile, useToggleShopFollow } from '../../hooks/useShopProfile'
 import { useStorefront, useStorefrontByHandle } from '../../hooks/useStorefront';
 import { useSellerReviews } from '../../hooks/useSellerReviews';
 import { useShopHeartbeat } from '../../hooks/useShopHeartbeat';
-import { resolveMediaUrl } from '../../utils/media';
+import { trustedMediaUrl } from '../../utils/media';
 import { CATEGORY_META, CATEGORY_NEUTRAL_VAR } from '../../utils/categories';
 import ShopAvatar from './ShopAvatar';
+import TrustedImage from '../ui/TrustedImage';
 import {
   formatPrice,
   type CommerceSession, type PublicListing, type PublicStorefront,
@@ -67,7 +68,8 @@ const IdentityHeader: React.FC<{
   followPending: boolean;
 }> = ({ storefront, profile, canFollow, onToggleFollow, followPending }) => {
   const shopName = storefront.shops[0]?.shop.name ?? storefront.display_name;
-  const bannerUrl = resolveMediaUrl(profile?.banner_url);
+  // Only a banner on a trusted media origin counts; anything else renders the empty banner.
+  const bannerUrl = trustedMediaUrl(profile?.banner_url);
   const avatarUrl = profile?.avatar_url ?? null;
   const category = profile?.category ?? null;
   const meta = category ? CATEGORY_META[category] : undefined;
@@ -86,7 +88,7 @@ const IdentityHeader: React.FC<{
         style={{ ['--storefront-cat-color' as string]: `var(${colorVar})` }}
       >
         {bannerUrl ? (
-          <img className="storefront__banner-img" src={bannerUrl} alt="" aria-hidden="true" />
+          <TrustedImage className="storefront__banner-img" src={bannerUrl} alt="" aria-hidden="true" />
         ) : null}
       </div>
       <div className="storefront__id">
@@ -147,7 +149,7 @@ const CatalogueGrid: React.FC<{
   return (
     <ul className="storefront__grid" data-testid="storefront-catalogue">
       {listings.map((listing) => {
-        const cover = resolveMediaUrl(listing.media_urls[0]);
+        const cover = listing.media_urls[0];
         const priceLabel = formatPrice(listing.price_cents, listing.currency);
         const interactive = !!onSelect;
         return (
@@ -182,11 +184,13 @@ const CardBody: React.FC<{
 }> = ({ cover, title, price, pricing }) => (
   <>
     <div className="storefront__card-media">
-      {cover ? (
-        <img src={cover} alt="" aria-hidden="true" loading="lazy" />
-      ) : (
-        <div className="storefront__card-media--empty" aria-hidden="true" />
-      )}
+      <TrustedImage
+        src={cover}
+        alt=""
+        aria-hidden="true"
+        loading="lazy"
+        fallback={<div className="storefront__card-media--empty" aria-hidden="true" />}
+      />
     </div>
     <div className="storefront__card-text">
       <p className="storefront__card-title">{title}</p>

@@ -7,8 +7,8 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { PropertyImage } from '../../types/propertyApi';
-import { resolveMediaUrl } from '../../utils/media';
 import Icon from './Icon';
+import TrustedImage from './TrustedImage';
 import './ImageGallery.css';
 
 interface ImageGalleryProps {
@@ -107,11 +107,16 @@ const ImageGallery: React.FC<ImageGalleryProps> = ({ images, initialIndex = 0, o
         >
           {images.map((img, i) => (
             <div key={img.id} className="ig-slide">
-              <img
-                src={resolveMediaUrl(img.url || img.thumbnail_url)}
+              <TrustedImage
+                src={img.url || img.thumbnail_url}
                 alt={img.alt_text ?? `Image ${i + 1}`}
                 loading={Math.abs(i - current) <= 1 ? 'eager' : 'lazy'}
                 draggable={false}
+                fallback={
+                  <div className="ig-slide__unavailable" role="img" aria-label="Image unavailable">
+                    <Icon name="home" size={48} />
+                  </div>
+                }
               />
             </div>
           ))}
@@ -140,8 +145,8 @@ const ImageGallery: React.FC<ImageGalleryProps> = ({ images, initialIndex = 0, o
               onClick={() => goTo(i)}
               aria-label={`View image ${i + 1}`}
             >
-              <img
-                src={resolveMediaUrl(img.thumbnail_url || img.url)}
+              <TrustedImage
+                src={img.thumbnail_url || img.url}
                 alt={img.alt_text ?? `Thumbnail ${i + 1}`}
                 loading="lazy"
                 draggable={false}

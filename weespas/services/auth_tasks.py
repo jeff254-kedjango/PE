@@ -25,21 +25,37 @@ logger = logging.getLogger(__name__)
     retry_jitter=True,
     max_retries=3,
     acks_late=True,
+    # The return value is a bare bool, but there is no reason to keep even that
+    # in the result backend for an auth task.
+    ignore_result=True,
     # OTP send is short and idempotent (Africa's Talking dedupes by recipient);
     # losing a worker mid-flight + reprocessing is preferable to dropping the
-    # SMS entirely. The 30s SETNX dedupe at the call site bounds duplicates.
+    # SMS entirely. Per-phone send limits at the call site bound duplicates.
 )
-def send_otp(self, phone: str, otp_code: str) -> bool:
+def send_otp(self, phone: str, sealed_code: str) -> bool:
     """Async fire-and-forget OTP SMS dispatch.
 
-    The OTP row is already committed before this task runs (see
-    auth_service._generate_and_send_otp), so a worker crash never strands a
-    user on a code they can't verify — the next /auth/resend-otp will work.
+    `sealed_code` is the one-time code ENCRYPTED by otp_service.seal_code — the
+    plaintext code never transits the broker, the result backend or Flower. It is
+    opened here, inside the worker, and handed straight to the SMS provider.
+
+    The code is already stored (hashed) before this task runs, so a worker crash
+    never strands a user on a code they can't verify — requesting a new one works.
     """
+    from PE.weespas.services import otp_service
+
+    code = otp_service.unseal_code(sealed_code)
+    if code is None:
+        # Not a seal we can open (stale past the code's lifetime, or a task queued by
+        # a pre-upgrade worker with a plaintext argument). Drop it — do NOT retry,
+        # and do NOT log the argument.
+        logger.warning("auth.send_otp: dropping task with an unreadable/expired sealed code")
+        return False
     try:
-        return sms_service.send_otp(phone, otp_code)
+        return sms_service.send_otp(phone, code)
     except Exception as exc:
-        logger.warning("auth.send_otp failed (attempt %s): %s", self.request.retries, exc)
+        logger.warning("auth.send_otp failed (attempt %s): %s",
+                       self.request.retries, type(exc).__name__)
         raise
 
 

@@ -4,7 +4,7 @@
 // (PE/billing_architecture.md §4/§6). One public entry point:
 //
 //     const coords = await requestReveal(listingId);
-//     if (coords) window.open(coords.directions_url, '_blank');
+//     if (coords) openDirections(coords);   // utils/safeUrl — http(s) links only
 //
 // `requestReveal` resolves with the exact coords whether they were already
 // unlocked, revealed against an active window, or revealed AFTER the user paid

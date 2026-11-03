@@ -8,6 +8,7 @@
 // Client-side caps mirror the weespas endpoint (the server is the authority and 413/400s anyway):
 // images ≤10 MB each, ≤20; one video ≤250 MB. The 250 MB cap is the §8 short-video limit.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import TrustedImage from '../../ui/TrustedImage';
 import './TradeMediaUploader.css';
 
 const MAX_IMAGES = 20;
@@ -88,7 +89,7 @@ const TradeMediaUploader = React.forwardRef<TradeMediaUploaderHandle, TradeMedia
         <div className="trade-uploader__grid">
           {imageUrls.map((url, i) => (
             <div key={url} className="trade-uploader__thumb">
-              <img src={url} alt={`Selected ${i + 1}`} />
+              <TrustedImage src={url} localPreview alt={`Selected ${i + 1}`} />
               <button
                 type="button"
                 className="trade-uploader__remove"

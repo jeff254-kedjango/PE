@@ -1,8 +1,9 @@
 // src/components/shorts/ShortItem.tsx
 import React, { useEffect, useRef } from 'react';
 import Icon from '../ui/Icon';
+import TrustedImage from '../ui/TrustedImage';
 import { formatPrice } from '../../utils/format';
-import { resolveMediaUrl } from '../../utils/media';
+import { resolveMediaUrl, trustedMediaUrl } from '../../utils/media';
 import { recordShortView } from '../../utils/shortsAnalytics';
 import { useIsFavorite, useToggleFavorite } from '../../hooks/useFavorites';
 import type { PropertyShort } from '../../api/shorts';
@@ -133,9 +134,8 @@ const ShortItemBase: React.FC<ShortItemBaseProps> = ({
   }, [short.id, onWatched]);
 
   const videoSrc = resolveMediaUrl(short.video.streaming_url || short.video.url);
-  const poster = resolveMediaUrl(
-    short.video.thumbnail_url || short.main_image?.thumbnail_url || short.main_image?.url,
-  );
+  // The poster is an IMAGE (the <img> below and the <video poster>): untrusted until checked.
+  const rawPoster = short.video.thumbnail_url || short.main_image?.thumbnail_url || short.main_image?.url;
   const shouldMountSrc = preload !== 'none';
 
   return (
@@ -150,22 +150,20 @@ const ShortItemBase: React.FC<ShortItemBaseProps> = ({
           to trigger onSelect, which surprised users who just wanted to mute or
           replay. */}
       <div className="short-item__media" role="presentation">
-        {poster && (
-          <img
-            className="short-item__poster"
-            src={poster}
-            alt=""
-            loading={preload === 'auto' ? 'eager' : 'lazy'}
-            decoding="async"
-            aria-hidden="true"
-          />
-        )}
+        <TrustedImage
+          className="short-item__poster"
+          src={rawPoster}
+          alt=""
+          loading={preload === 'auto' ? 'eager' : 'lazy'}
+          decoding="async"
+          aria-hidden="true"
+        />
         {shouldMountSrc && videoSrc && (
           <video
             ref={videoRef}
             className="short-item__video"
             src={videoSrc}
-            poster={poster}
+            poster={trustedMediaUrl(rawPoster)}
             preload={preload}
             muted
             loop

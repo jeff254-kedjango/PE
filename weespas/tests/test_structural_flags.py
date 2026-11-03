@@ -159,3 +159,20 @@ def test_resolver_unavailable_when_no_db_configured(monkeypatch):
     result = R.resolve_point(-1.25, 36.875)
     assert result.coverage == R.COVERAGE_UNAVAILABLE
     assert result.danger_level is None
+
+
+def test_future_dated_flag_is_rejected(db):
+    """A clearance dated in the future would win "latest judgement" forever and never
+    age — e.g. silencing an authority's AUTH_UNSAFE with observed_at=2099-01-01."""
+    from datetime import timedelta
+    with pytest.raises(HTTPException) as exc:
+        svc.record_flag(db, actor=_engineer(), aoi_code="huruma",
+                        insar_building_id=1, state=FLAG_CLEARED, source="engineer",
+                        observed_at=date(2099, 1, 1))
+    assert exc.value.status_code == 400
+    # today (and one day of timezone slack) is still accepted
+    tomorrow = svc._today_utc() + timedelta(days=1)
+    flag = svc.record_flag(db, actor=_engineer(), aoi_code="huruma",
+                           insar_building_id=1, state=FLAG_CLEARED, source="engineer",
+                           observed_at=tomorrow)
+    assert flag.observed_at == tomorrow

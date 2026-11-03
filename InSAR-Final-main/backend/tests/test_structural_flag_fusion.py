@@ -242,3 +242,24 @@ def test_loader_malformed_export_fails_safe(tmp_path, monkeypatch):
     (tmp_path / "bad.json").write_text("{not valid json")
     state, age, obs, src = sf.fetch_structural_flags("bad", np.array([1, 2]))
     assert list(state) == [STRUCT_NONE, STRUCT_NONE]   # never auto-clears on corruption
+
+
+# ---- a future-dated clearance earns nothing -------------------------------
+
+@pytest.mark.parametrize("age", [-1.0, -365.0 * 70])
+def test_future_dated_clearance_earns_no_damp(age):
+    """A CLEARED flag dated in the future (negative age — e.g. observed_at=2099-01-01)
+    can never age, so it would otherwise read as fresh until that date arrives. It
+    must score exactly like no flag at all. (An UNDATED clearance — NaN age — is still
+    treated as fresh: test_nan_age_treated_as_fresh.)"""
+    args = _base(vel=-6.0, soil_class="black_cotton", failure_mode=FAILURE_ELASTIC)
+    unflagged = composite_risk(**args)
+    cleared = composite_risk(**args, structural_flag_state=STRUCT_CLEARED, flag_age_days=age)
+    assert cleared == unflagged
+
+
+def test_dated_clearance_still_damps():
+    """Control: a genuinely fresh, dated clearance keeps its (bounded) damp."""
+    args = _base(vel=-6.0, soil_class="black_cotton", failure_mode=FAILURE_ELASTIC)
+    assert composite_risk(**args, structural_flag_state=STRUCT_CLEARED,
+                          flag_age_days=0.0) < composite_risk(**args)

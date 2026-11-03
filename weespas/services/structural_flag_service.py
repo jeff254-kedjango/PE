@@ -20,7 +20,7 @@ NO notification is dispatched here (that is P4c); this only records the input.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -35,6 +35,10 @@ from PE.weespas.services import flag_review_service
 
 # States that actually represent a recorded judgement (NONE is the absence of one).
 _RECORDABLE_STATES = {FLAG_CLEARED, FLAG_UNSAFE, FLAG_AUTH_UNSAFE}
+
+
+def _today_utc() -> date:
+    return datetime.now(timezone.utc).date()
 
 
 def record_flag(
@@ -74,6 +78,13 @@ def record_flag(
     if source == "authority" and not is_authority:
         raise HTTPException(status.HTTP_403_FORBIDDEN,
                             "source 'authority' requires the authority role")
+    # An inspection can't have happened in the future. A future date would win the
+    # export's "latest judgement" ordering forever (superseding, e.g., an authority's
+    # AUTH_UNSAFE) and, for a clearance, never age. One day of slack covers a
+    # certifier whose local date is ahead of the server's UTC date.
+    if observed_at is not None and observed_at > _today_utc() + timedelta(days=1):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "observed_at cannot be in the future")
 
     flag = StructuralFlag(
         aoi_code=aoi_code,

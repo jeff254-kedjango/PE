@@ -43,7 +43,17 @@ from PE.weespas.models.insar_link import StructuralFlag, FLAG_NONE
 logger = logging.getLogger(__name__)
 
 
-def _latest_flags(db: Session, aoi_code: str) -> dict[str, dict]:
+def _recorded_on(r, ref: date) -> date | None:
+    """The (UTC) date a flag row was recorded, capped at the export reference date."""
+    if r.created_at is None:
+        return None
+    created = r.created_at
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return min(created.astimezone(timezone.utc).date(), ref)
+
+
+def _latest_flags(db: Session, aoi_code: str, as_of: date | None = None) -> dict[str, dict]:
     """Most-recent recordable flag per building for one AOI, as the loader's `flags` map.
 
     "Latest" = the most recent JUDGEMENT, i.e. by `observed_at` (the inspection date),
@@ -52,7 +62,23 @@ def _latest_flags(db: Session, aoi_code: str) -> dict[str, dict]:
     `observed_at` differs between SQLite and Postgres — an explicit key is deterministic
     and DB-agnostic. A flag with no observed_at sorts oldest on that axis (it falls back
     to record time), so a dated judgement always supersedes an undated one.
+
+    A row dated AFTER the export's reference date (`as_of`, default today) is treated
+    as UNDATED on both counts — for ordering and in the exported `observed_at`. An
+    inspection can't be in the future; honouring such a date would let one row win
+    "latest" forever (superseding an authority's AUTH_UNSAFE) and, for a clearance,
+    never age. `record_flag` refuses new future dates; this covers rows already stored.
+
+    The exported `observed_at` of an undated row is the date it was RECORDED. InSAR
+    ages a clearance from this date; a missing date would read as permanently fresh
+    (README: a CLEARED flag "decays over two years"). Ordering is unaffected — an
+    undated row still sorts below every dated judgement.
     """
+    ref = as_of or date.today()
+
+    def _usable_obs(r):
+        return r.observed_at if (r.observed_at is not None and r.observed_at <= ref) else None
+
     rows = (
         db.query(StructuralFlag)
         .filter(StructuralFlag.aoi_code == aoi_code,
@@ -64,7 +90,7 @@ def _latest_flags(db: Session, aoi_code: str) -> dict[str, dict]:
         # Newest judgement first: max observed_at, then max created_at. created_at is
         # tz-aware on Postgres but naive on SQLite; normalise to a comparable epoch so
         # the sort never raises on a naive/aware mismatch.
-        obs = r.observed_at or date.min
+        obs = _usable_obs(r) or date.min
         created = r.created_at
         if created is None:
             ts = 0.0
@@ -79,9 +105,10 @@ def _latest_flags(db: Session, aoi_code: str) -> dict[str, dict]:
         key = str(int(r.insar_building_id))
         if key in flags:
             continue  # already have the newer judgement for this building
+        obs = _usable_obs(r) or _recorded_on(r, ref)
         flags[key] = {
             "state": int(r.state),
-            "observed_at": r.observed_at.isoformat() if r.observed_at else None,
+            "observed_at": obs.isoformat() if obs else None,
             "source": r.source,
         }
     return flags
@@ -97,9 +124,10 @@ def export_aoi(db: Session, aoi_code: str, *, export_dir: str | None = None,
     out_dir = Path(target_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    ref = as_of or date.today()
     doc = {
-        "as_of": (as_of or date.today()).isoformat(),
-        "flags": _latest_flags(db, aoi_code),
+        "as_of": ref.isoformat(),
+        "flags": _latest_flags(db, aoi_code, ref),
     }
     out_path = out_dir / f"{aoi_code}.json"
     # Atomic write: never let the InSAR build read a partial file.

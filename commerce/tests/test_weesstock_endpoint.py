@@ -24,7 +24,7 @@ from PE.commerce.models.receipt import Receipt
 from PE.commerce.models.seller import Seller, Shop
 from PE.commerce.services import credit_score as cs
 
-_KEYS = Path(__file__).resolve().parents[3] / "PE" / "dev" / "keys"
+_KEYS = Path(__file__).resolve().parents[2] / "dev" / "keys"
 _PRIVATE = (_KEYS / "insar_jwt_private.pem").read_text()
 _SELLER_SCOPES = ("read:feed", "create:trades")
 _LAT, _LNG = -1.2920, 36.8219

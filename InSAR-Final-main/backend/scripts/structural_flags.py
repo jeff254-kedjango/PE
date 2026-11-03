@@ -65,7 +65,8 @@ def fetch_structural_flags(
     Returns four arrays aligned to `building_ids`:
       - state         (uint8)   : STRUCT_NONE/CLEARED/UNSAFE/AUTH_UNSAFE
       - age_days      (float64) : days from observed_at to `as_of`; NaN if no flag
-                                  (NaN ⇒ composite_risk treats a clearance as fresh,
+                                  (NaN ⇒ composite_risk treats a clearance as fresh; a
+                                  negative (future) age earns a clearance no damp;
                                   but state==NONE makes age moot for unflagged rows)
       - observed_at   (object)  : datetime.date or None per building (for the parquet
                                   `structural_flag_observed_at` column)

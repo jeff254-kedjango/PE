@@ -432,6 +432,25 @@ export function buildingSeries(
 const _DANGER_LABEL = ["STABLE", "LOW", "ELEVATED", "HIGH", "CRITICAL"] as const;
 
 /**
+ * True when the building has NO InSAR measurement (no coherent pixel): the serving
+ * layer sends a non-finite velocity σ for it. Its absolute tier then carries no
+ * information about the ground — the pipeline scored it on a placeholder velocity
+ * of 0, which lands on STABLE — so a STABLE tier must be presented as "no data",
+ * never as "stable". A tier ABOVE stable on such a building can only come from a
+ * structural flag (UNSAFE / AUTH_UNSAFE escalate regardless of motion) and stays.
+ */
+export function isUnmeasured(b: Bundle, i: number): boolean {
+  return !Number.isFinite(b.velocitySigmaMmYr[i]);
+}
+
+/** CSV tier label: STABLE on an unmeasured building is exported as NO_DATA. */
+export function dangerTierLabel(b: Bundle, i: number): string {
+  const level = b.dangerLevel[i];
+  if (level === DangerLevel.STABLE && isUnmeasured(b, i)) return "NO_DATA";
+  return _DANGER_LABEL[level] ?? String(level);
+}
+
+/**
  * Serialize the current AOI's per-building screening columns to a CSV string —
  * client-side, O(n_buildings), from the already-in-memory bundle (no backend call,
  * so the locked read app stays untouched). Emits the danger TIER (not a bare %) plus
@@ -455,10 +474,10 @@ export function bundleToCsv(b: Bundle, aoiCode: string): string {
     lines.push([
       b.buildingId[i],
       aoiCode,
-      _DANGER_LABEL[b.dangerLevel[i]] ?? b.dangerLevel[i],
+      dangerTierLabel(b, i),
       b.compositeRisk[i].toFixed(4),
       velocityAt(b, i, m_last).toFixed(3),
-      b.velocitySigmaMmYr[i].toFixed(3),
+      isUnmeasured(b, i) ? "" : b.velocitySigmaMmYr[i].toFixed(3),
       horizontalVelocityAt(b, i, m_last).toFixed(3),
       b.trendR2[i].toFixed(3),
       coherenceAt(b, i, m_last).toFixed(3),

@@ -446,8 +446,15 @@ def composite_risk(
     # Placed before the protect floor so a PLASTIC / hard-accel mover is re-floored
     # below — a clearance can never silence a building that is visibly failing.
     if structural_flag_state == STRUCT_CLEARED:
-        age = 0.0 if not math.isfinite(flag_age_days) else max(0.0, flag_age_days)
-        decay = _clip01(age / CLEAR_DECAY_DAYS)            # 0 fresh → 1 fully decayed
+        if math.isfinite(flag_age_days) and flag_age_days < 0:
+            # Dated in the FUTURE: corrupt or tampered (an inspection can't be in the
+            # future), and a future date would read as fresh until it arrives — a
+            # clearance that never decays. Clearance is the bribable path, so it earns
+            # NO damp. (UNSAFE floors below don't use age.)
+            decay = 1.0
+        else:
+            age = 0.0 if not math.isfinite(flag_age_days) else flag_age_days
+            decay = _clip01(age / CLEAR_DECAY_DAYS)            # 0 fresh → 1 fully decayed
         move_span = CLEAR_MOVE_HI - CLEAR_MOVE_LO
         move_override = _clip01((M - CLEAR_MOVE_LO) / move_span) if move_span > 0 else 0.0
         clear_room = CLEAR_MAX_DAMP * (1.0 - decay) * (1.0 - move_override)

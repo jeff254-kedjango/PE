@@ -28,7 +28,7 @@ from PE.commerce.models.order import Order, STATUS_SETTLED
 from PE.commerce.models.receipt import Receipt
 from PE.commerce.models.seller import Seller, Shop
 
-_KEYS = Path(__file__).resolve().parents[3] / "PE" / "dev" / "keys"
+_KEYS = Path(__file__).resolve().parents[2] / "dev" / "keys"
 _PRIVATE = (_KEYS / "insar_jwt_private.pem").read_text()
 _BUYER_SCOPES = ("read:feed",)
 _SELLER_SCOPES = ("read:feed", "create:trades")

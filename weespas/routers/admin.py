@@ -321,13 +321,20 @@ def review_deletion_request(
     if req.status != "pending":
         raise HTTPException(status_code=400, detail=f"Request already {req.status}")
 
+    target = None
+    if body.status == "approved":
+        target = db.query(User).filter(User.id == req.target_user_id).first()
+        # Re-check at approval time: the target may have gained the admin role after the
+        # request was filed, and a staff request must never delete an admin.
+        if target is not None and (target.role == UserRole.ADMIN or target.has_role(UserRole.ADMIN)):
+            raise HTTPException(status_code=403, detail="Cannot delete an admin via a deletion request")
+
     req.status = body.status
     req.reviewed_by_id = current_user.id
     req.review_note = body.review_note
     req.reviewed_at = datetime.now(timezone.utc)
 
     if body.status == "approved":
-        target = db.query(User).filter(User.id == req.target_user_id).first()
         if target:
             req.target_user_name_snapshot = target.name
             db.delete(target)

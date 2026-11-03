@@ -25,7 +25,7 @@ from PE.commerce.core.database import get_db
 from PE.commerce.main import app
 from PE.commerce.models.listing import Listing
 
-_KEYS = Path(__file__).resolve().parents[3] / "PE" / "dev" / "keys"
+_KEYS = Path(__file__).resolve().parents[2] / "dev" / "keys"
 _PRIVATE = (_KEYS / "insar_jwt_private.pem").read_text()
 
 _LAT, _LNG = -1.2920, 36.8219

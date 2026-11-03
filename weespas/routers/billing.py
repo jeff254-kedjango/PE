@@ -12,6 +12,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from PE.weespas.core.database import get_db
 from PE.weespas.models.user import User
@@ -20,7 +21,7 @@ from PE.weespas.core.config import settings
 from PE.weespas.services.auth_service import get_current_user
 from PE.weespas.services import billing_service, mpesa_client, entitlement_service
 from PE.weespas.services.billing_tiers import PAID_TIERS
-from PE.weespas.middleware.session import _client_ip
+from PE.weespas.services.otp_service import client_ip
 from PE.weespas.services.celery_helpers import safe_delay
 from PE.weespas.services.metering_service import record_metering_event_async
 from PE.weespas.models.metering import EVENT_CHECKOUT_INITIATED
@@ -66,8 +67,10 @@ def checkout(
         raise HTTPException(503, "billing not configured")
     except ValueError as e:
         raise HTTPException(400, str(e))
-    except billing_service.BillingError as e:
-        raise HTTPException(502, f"payment initiation failed: {e}")
+    except billing_service.BillingError:
+        # The detail (Daraja's raw response) is for our logs, not for the client.
+        logger.exception("checkout initiation failed user=%s tier=%s", user.id, body.tier)
+        raise HTTPException(502, "payment initiation failed")
     # Best-effort metering (§8) — never blocks the checkout. checkout_paid is emitted
     # from billing_service.settle so it fires for callback AND reconciliation alike.
     safe_delay(
@@ -102,17 +105,21 @@ def checkout_status(
 @router.post("/mpesa/callback")
 async def mpesa_callback(request: Request, db: Session = Depends(get_db)) -> dict:
     """Safaricom posts the STK result here. PUBLIC (Safaricom calls it) but safe: the
-    body is only a lookup key; we verify ResultCode + Amount and dedupe on the receipt.
-    Always returns 200 with Daraja's expected shape (a non-200 makes Safaricom retry)."""
+    body is only a lookup key — the outcome is confirmed with Daraja's authenticated
+    STK Query before anything is marked paid or failed, and an intent settles at most
+    once (billing_service). Always returns 200 with Daraja's expected shape (a non-200
+    makes Safaricom retry)."""
     # Defense-in-depth: if an IP allow-list is configured, drop callbacks from any
     # other source. Default (empty list) = no check, so sandbox/dev are unchanged.
     # We still return 200 on a drop — a non-200 would make Safaricom retry-storm —
-    # and simply don't process the (untrusted) body.
+    # and simply don't process the (untrusted) body. The source address is resolved
+    # with the trusted-proxy-hop rule (otp_service.client_ip): a client-supplied
+    # X-Forwarded-For entry is never taken at face value.
     allowed_ips = settings.mpesa_callback_allowed_ip_set
     if allowed_ips:
-        client_ip = _client_ip(request)
-        if client_ip not in allowed_ips:
-            logger.warning("mpesa callback from non-allowed ip=%s (ignored)", client_ip)
+        source_ip = client_ip(request)
+        if source_ip not in allowed_ips:
+            logger.warning("mpesa callback from non-allowed ip=%s (ignored)", source_ip)
             return {"ResultCode": 0, "ResultDesc": "Accepted"}
     try:
         body = await request.json()
@@ -120,7 +127,9 @@ async def mpesa_callback(request: Request, db: Session = Depends(get_db)) -> dic
         body = {}
     parsed = mpesa_client.parse_callback(body)
     try:
-        outcome = billing_service.settle_from_callback(db, parsed)
+        # Blocking work (DB + the Daraja confirmation call) stays off the event loop so
+        # one slow Daraja answer can't stall every other request on this worker.
+        outcome = await run_in_threadpool(billing_service.settle_from_callback, db, parsed)
         logger.info("mpesa callback outcome=%s crid=%s", outcome,
                     parsed.get("checkout_request_id"))
     except Exception:  # never error back to Safaricom; we'll reconcile if needed

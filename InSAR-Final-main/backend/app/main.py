@@ -172,8 +172,13 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str) -> bytes:
         trend_r2_list.append(float(t_r2) if t_r2 is not None else 0.0)
         failure_mode.append(int(fmode) if fmode is not None else 0)
         danger_level.append(int(dlevel) if dlevel is not None else 0)
-        velocity_sigma.append(float(v_sig) if v_sig is not None else 0.0)
-        velocity_ew_sigma.append(float(v_ew_sig) if v_ew_sig is not None else 0.0)
+        # NULL σ = the building was NOT measured (no coherent pixel / 1-look drift).
+        # Serve NaN, never 0.0: σ=0 reads as "perfectly measured" (a green confidence
+        # pill next to a "Ground stable" badge on a building we have no data for), and
+        # zeros would also drag this AOI's σ p75 (sigma_max) below the pipeline's own
+        # gate. The frontend treats non-finite σ as "not measured".
+        velocity_sigma.append(float(v_sig) if v_sig is not None else float("nan"))
+        velocity_ew_sigma.append(float(v_ew_sig) if v_ew_sig is not None else float("nan"))
         cohort_composite_pct.append(int(c_comp_pct) if c_comp_pct is not None else 50)
         cohort_shear_pct.append(int(c_shear_pct) if c_shear_pct is not None else 50)
         cohort_size.append(int(c_size) if c_size is not None else 1)

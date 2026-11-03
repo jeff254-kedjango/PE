@@ -28,7 +28,7 @@ from sqlalchemy import tuple_, update
 from sqlalchemy.orm import Session
 
 from PE.commerce.core.config import settings
-from PE.commerce.models.listing import Listing
+from PE.commerce.models.listing import POST_KIND_PRODUCT, Listing
 from PE.commerce.models.order import (
     OPEN_STATUSES,
     STATUS_CANCELLED,
@@ -248,6 +248,29 @@ def list_my_orders(db: Session, user_uuid: str, *, as_seller: bool = False,
     return page, next_cursor
 
 
+def _take_unit(db: Session, listing_id: str) -> bool:
+    """Decrement the listing's stock by one iff a unit is left. A single conditional UPDATE, so
+    concurrent settles serialise on the row (Postgres row lock) and never drive stock below 0.
+    Caller commits."""
+    res = db.execute(
+        update(Listing)
+        .where(Listing.id == listing_id, Listing.stock_qty >= 1)
+        .values(stock_qty=Listing.stock_qty - 1)
+        .execution_options(synchronize_session=False)
+    )
+    return res.rowcount == 1
+
+
+def _return_unit(db: Session, listing_id: str) -> None:
+    """Undo ``_take_unit`` when the settlement did not go through. Caller commits."""
+    db.execute(
+        update(Listing)
+        .where(Listing.id == listing_id)
+        .values(stock_qty=Listing.stock_qty + 1)
+        .execution_options(synchronize_session=False)
+    )
+
+
 def _party_role(order: Order, user_uuid: str, seller: Seller | None) -> str | None:
     """Which side the caller is on for this order: 'buyer', 'seller', or None (not a party)."""
     if order.buyer_uuid == user_uuid:
@@ -286,6 +309,16 @@ def open_order(db: Session, buyer_uuid: str, listing_id: str, *, offer_cents: in
     listing = _active_listing(db, listing_id)
     if listing is None:
         raise NotFoundError("Listing not found")
+    # Only a sellable product can be ordered: a social post has no price and no inventory.
+    if listing.post_kind != POST_KIND_PRODUCT or listing.price_cents <= 0:
+        raise ValidationError("This listing is not for sale")
+    # A seller can't buy from their own shop: a self-sale would mint a receipt (and so a
+    # review and "verified revenue" for the credit score) without any real buyer.
+    own = _seller_for(db, buyer_uuid)
+    if own is not None and listing.seller_id == own.id:
+        raise ForbiddenError("You cannot order from your own shop")
+    if listing.stock_qty <= 0:
+        raise ConflictError("This listing is out of stock")
 
     # One open negotiation per (buyer, listing) — service guard (the prod partial-unique index is
     # the hard backstop; this makes the SQLite test path correct too and yields a clean 409).
@@ -450,9 +483,10 @@ def cancel(db: Session, user_uuid: str, order_id: str) -> Order:
 
 
 def settle(db: Session, user_uuid: str, order_id: str, *, idem_key: str) -> Order:
-    """Record the 3% obligation and run the (stub) rail. CAS PRICE_LOCKED→SETTLING, compute
-    commission from the SACRED locked price, call the rail, then →SETTLED or →SETTLEMENT_FAILED.
-    Either party may trigger settlement of their locked order."""
+    """Record the 3% obligation and run the (stub) rail. Take one unit of stock, CAS
+    PRICE_LOCKED→SETTLING, compute commission from the SACRED locked price, call the rail, then
+    →SETTLED or →SETTLEMENT_FAILED (the unit is returned). Either party may trigger settlement of
+    their locked order; a party can never be both buyer and seller (``open_order``)."""
     scope = f"settle:{user_uuid}:{order_id}"
     if _replay(db, scope, idem_key):
         return get_order(db, order_id)
@@ -465,6 +499,11 @@ def settle(db: Session, user_uuid: str, order_id: str, *, idem_key: str) -> Orde
         raise NotFoundError("Order not found")
     if order.status != STATUS_PRICE_LOCKED:
         raise ConflictError(f"Cannot settle an order in state {order.status}")
+    # The sale takes one unit, atomically, before anything is recorded — two buyers racing
+    # for the last unit can't both settle. A lost CAS below rolls this back with it.
+    if not _take_unit(db, order.listing_id):
+        db.rollback()
+        raise ConflictError("This listing is out of stock")
 
     # 3% from the sacred locked price — the ONLY settlement input.
     commission = commission_cents(order.locked_price_cents)
@@ -493,6 +532,7 @@ def settle(db: Session, user_uuid: str, order_id: str, *, idem_key: str) -> Orde
         # it is verifiable against the tamper-evident event log. Idempotent on re-settle.
         receipts.issue_receipt(db, order, chain_tip_hash=settle_ok.row_hash)
     else:
+        _return_unit(db, order.listing_id)  # nothing was sold
         _cas(db, order, expected_status=STATUS_SETTLING, expected_version=order.version, changes={
             "status": STATUS_SETTLEMENT_FAILED,
         })

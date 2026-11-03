@@ -30,7 +30,7 @@ from PE.commerce.models.listing import PROMO_STORY, Listing
 from PE.commerce.models.seller import Seller, Shop
 from PE.commerce.services import proximity, search
 
-_KEYS = Path(__file__).resolve().parents[3] / "PE" / "dev" / "keys"
+_KEYS = Path(__file__).resolve().parents[2] / "dev" / "keys"
 _PRIVATE = (_KEYS / "insar_jwt_private.pem").read_text()
 
 _LAT, _LNG = -1.2920, 36.8219          # Nairobi CBD-ish

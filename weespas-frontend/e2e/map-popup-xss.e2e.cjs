@@ -368,9 +368,16 @@ for (const [roundIndex, round] of IMAGE_ROUNDS.entries()) {
       }
     };
 
-    // The trusted uploads do not exist on the throwaway backend: answer them with a real image.
+    // The trusted uploads do not exist on the throwaway backend: answer them with a real image —
+    // but only once the map is shown. The list view's cards (out of scope, below) render the SAME
+    // thumbnail URL with loading="lazy"; when a card is in the viewport it loads that URL first,
+    // and the popup's <img> is then served from the browser's in-memory image cache with no
+    // network request at all, so "the popup requested it" could not be observed (viewport- and
+    // timing-dependent). An aborted (errored) load is not reused from that cache, so the popup's
+    // own request is always a real, observable one.
+    let serveUploads = false;
     await page.route((url) => url.origin === API_ORIGIN && url.pathname.startsWith('/uploads/e2e/'), (route) =>
-      route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL_PNG }));
+      serveUploads ? route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL_PNG }) : route.abort());
 
     const assigned = {}; // listing id -> spec
     await page.route(/\/api\/v1\/properties(\?|$)/, async (route) => {
@@ -399,6 +406,12 @@ for (const [roundIndex, round] of IMAGE_ROUNDS.entries()) {
       type: 'out-of-scope',
       description: `list-view cards requested ${untrustedSince(0).length} untrusted image URL(s) before the map was measured`,
     });
+    const trustedHref = new URL(round.find((spec) => spec.trusted).url, API_ORIGIN).href;
+    test.info().annotations.push({
+      type: 'out-of-scope',
+      description: `list-view cards requested the trusted upload ${requests.filter((r) => r.url === trustedHref).length} time(s) before the map was measured`,
+    });
+    serveUploads = true;
     const mapShown = requests.length;
 
     const kindsSeen = [];

@@ -178,7 +178,9 @@ def request_deletion(
     if not target:
         raise HTTPException(status_code=404, detail="Target user not found")
 
-    if target.role == UserRole.ADMIN:
+    # Multi-role accounts: an admin can carry a different primary `role` (e.g. after
+    # promote_to_agent), so check the full role set, not the legacy single column.
+    if target.role == UserRole.ADMIN or target.has_role(UserRole.ADMIN):
         raise HTTPException(status_code=403, detail="Cannot request deletion of an admin")
 
     # Check for existing pending request

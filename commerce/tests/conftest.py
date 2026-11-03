@@ -21,7 +21,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]  # /home/jeff
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-_KEYS = _REPO_ROOT / "PE" / "dev" / "keys"
+_KEYS = Path(__file__).resolve().parents[2] / "dev" / "keys"  # this checkout's dev/keys, whatever the directory is named
 
 os.environ.setdefault("DATABASE_URL", "sqlite://")  # in-memory; overridden per-fixture
 os.environ.setdefault("COMMERCE_ENV", "development")

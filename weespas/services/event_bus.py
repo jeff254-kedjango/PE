@@ -40,7 +40,11 @@ def get_client() -> aioredis.Redis:
     """The shared async Redis client (lazy singleton)."""
     global _client
     if _client is None:
-        _client = aioredis.Redis.from_url(settings.redis_url, decode_responses=True)
+        # Connect timeout only: an unreachable Redis must fail fast instead of hanging
+        # the request, but SSE subscribers legitimately block on reads, so no read timeout.
+        _client = aioredis.Redis.from_url(
+            settings.redis_url, decode_responses=True, socket_connect_timeout=2,
+        )
     return _client
 
 

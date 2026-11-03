@@ -24,7 +24,7 @@ from PE.commerce.services import shop_views as views_svc
 from PE.commerce.services import weespas_client
 from PE.commerce.services.proximity import set_location
 
-_KEYS = Path(__file__).resolve().parents[3] / "PE" / "dev" / "keys"
+_KEYS = Path(__file__).resolve().parents[2] / "dev" / "keys"
 _PRIVATE = (_KEYS / "insar_jwt_private.pem").read_text()
 _SELLER = ("read:feed", "create:trades")
 _LAT, _LNG = -1.2920, 36.8219   # Nairobi-ish default

@@ -5,7 +5,8 @@ Two controls added in routers/billing.py:
      fail-open. The Nth+1 attempt in the window returns 429.
   2. POST /billing/mpesa/callback honours an optional Safaricom IP allow-list:
      empty (default) ⇒ processed; configured + foreign IP ⇒ ignored but still 200
-     (a non-200 would make Safaricom retry-storm).
+     (a non-200 would make Safaricom retry-storm). The source address follows the
+     trusted-proxy-hop rule, so a client-supplied X-Forwarded-For can't spoof it.
 
 The billing service's money/network paths are monkeypatched out; the entitlement
 Redis is the in-memory fake from the step-1 suite. No Postgres, no Daraja.
@@ -94,11 +95,59 @@ def test_callback_ignored_from_foreign_ip(client, monkeypatch):
 def test_callback_processed_from_allowed_ip(client, monkeypatch):
     c, _fake, mp = client
     mp.setattr(settings, "mpesa_callback_allowed_ips", "9.9.9.9", raising=False)
+    # One reverse proxy of ours in front: it APPENDS the peer it saw, so the real
+    # source is the right-most X-Forwarded-For entry.
+    mp.setattr(settings, "trusted_proxy_hops", 1, raising=False)
     called = {"n": 0}
     mp.setattr(billing_router.billing_service, "settle_from_callback",
                lambda db, parsed: called.__setitem__("n", called["n"] + 1) or "processed")
-    # Spoof the source via X-Forwarded-For (the _client_ip helper honours it).
     r = c.post("/api/v1/billing/mpesa/callback", json={"Body": {}},
                headers={"X-Forwarded-For": "9.9.9.9"})
     assert r.status_code == 200
     assert called["n"] == 1
+
+
+def test_callback_spoofed_forwarded_for_is_ignored_without_trusted_proxy(client, monkeypatch):
+    """No proxy of ours in front (trusted_proxy_hops=0): X-Forwarded-For is entirely
+    client-supplied, so naming an allow-listed address in it must not get the body
+    processed."""
+    c, _fake, mp = client
+    mp.setattr(settings, "mpesa_callback_allowed_ips", "9.9.9.9", raising=False)
+    mp.setattr(settings, "trusted_proxy_hops", 0, raising=False)
+    called = {"n": 0}
+    mp.setattr(billing_router.billing_service, "settle_from_callback",
+               lambda db, parsed: called.__setitem__("n", called["n"] + 1) or "processed")
+    r = c.post("/api/v1/billing/mpesa/callback", json={"Body": {}},
+               headers={"X-Forwarded-For": "9.9.9.9"})
+    assert r.status_code == 200 and r.json()["ResultCode"] == 0
+    assert called["n"] == 0
+
+
+def test_callback_spoofed_leftmost_forwarded_for_is_ignored_behind_proxy(client, monkeypatch):
+    """Behind one trusted proxy the attacker can still PREPEND entries; the proxy's
+    appended (right-most) entry is the attacker's real address and must be the one
+    checked."""
+    c, _fake, mp = client
+    mp.setattr(settings, "mpesa_callback_allowed_ips", "9.9.9.9", raising=False)
+    mp.setattr(settings, "trusted_proxy_hops", 1, raising=False)
+    called = {"n": 0}
+    mp.setattr(billing_router.billing_service, "settle_from_callback",
+               lambda db, parsed: called.__setitem__("n", called["n"] + 1) or "processed")
+    r = c.post("/api/v1/billing/mpesa/callback", json={"Body": {}},
+               headers={"X-Forwarded-For": "9.9.9.9, 203.0.113.7"})
+    assert r.status_code == 200
+    assert called["n"] == 0
+
+
+def test_checkout_failure_does_not_echo_provider_response(client, monkeypatch):
+    """A Daraja rejection carries Daraja's raw response; it belongs in our logs, not
+    in the client's error message."""
+    c, _fake, mp = client
+    def reject(db, **kw):
+        raise billing_router.billing_service.BillingError(
+            "STK initiate failed: stk_push rejected: {'errorMessage': 'Invalid Access Token', 'requestId': 'abc'}")
+    mp.setattr(billing_router.billing_service, "create_checkout", reject)
+    r = c.post("/api/v1/billing/checkout", json={"tier": "T1"})
+    assert r.status_code == 502
+    assert r.json()["detail"] == "payment initiation failed"
+    assert "Access Token" not in r.text and "requestId" not in r.text

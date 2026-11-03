@@ -27,7 +27,7 @@ from PE.commerce.services import ranking_entitlement
 from PE.commerce.models.ranking import ENTITLEMENT_KIND_ONE_TIME_2H
 from PE.commerce.services.proximity import set_location
 
-_KEYS = Path(__file__).resolve().parents[3] / "PE" / "dev" / "keys"
+_KEYS = Path(__file__).resolve().parents[2] / "dev" / "keys"
 _PRIVATE = (_KEYS / "insar_jwt_private.pem").read_text()
 _SELLER = ("read:feed", "create:trades")
 _BUYER = ("read:feed",)

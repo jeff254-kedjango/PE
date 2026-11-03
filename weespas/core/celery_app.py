@@ -62,6 +62,20 @@ celery_app.conf.update(
     # well before the hard limit SIGKILLs the worker as a backstop. Env-overridable.
     task_soft_time_limit=int(os.environ.get("CELERY_TASK_SOFT_TIME_LIMIT", "120")),
     task_time_limit=int(os.environ.get("CELERY_TASK_TIME_LIMIT", "180")),
+    # Publishing is done from REQUEST handlers (services/celery_helpers.safe_delay:
+    # metering, notifications, fan-out), and safe_delay's inline fallback only helps if
+    # `.delay()` FAILS. Kombu's Redis transport has no connect timeout by default, so an
+    # unreachable broker blocked each publish attempt for the kernel's TCP connect
+    # timeout — times the publish retries — before falling back, stalling the request.
+    # Bound it: a short connect/read timeout and a single publish retry, so a broker
+    # outage costs a request a few seconds and degrades to the inline path.
+    broker_transport_options={
+        "socket_connect_timeout": float(os.environ.get("CELERY_BROKER_CONNECT_TIMEOUT", "2")),
+    },
+    redis_socket_connect_timeout=float(os.environ.get("CELERY_BROKER_CONNECT_TIMEOUT", "2")),
+    task_publish_retry_policy={
+        "max_retries": 1, "interval_start": 0, "interval_step": 0.2, "interval_max": 0.2,
+    },
     # Throughput — workers prefetch 4 tasks per concurrency slot. Tuned for
     # short tasks (OTP, log writes, cache invalidations) where overhead per
     # fetch matters more than fairness across queues.

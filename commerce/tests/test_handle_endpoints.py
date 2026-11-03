@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from PE.commerce.core.database import get_db
 from PE.commerce.main import app
 
-_KEYS = Path(__file__).resolve().parents[3] / "PE" / "dev" / "keys"
+_KEYS = Path(__file__).resolve().parents[2] / "dev" / "keys"
 _PRIVATE = (_KEYS / "insar_jwt_private.pem").read_text()
 
 _SELLER_SCOPES = ("read:feed", "create:trades")

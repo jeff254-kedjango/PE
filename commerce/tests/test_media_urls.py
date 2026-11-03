@@ -36,7 +36,7 @@ from PE.commerce.models.seller import Shop
 from PE.commerce.schemas.catalog import MAX_MEDIA_URLS, ListingCreate, ListingUpdate, PostCreate, ShopCreate
 
 _PE = Path(__file__).resolve().parents[2]
-_KEYS = Path(__file__).resolve().parents[3] / "PE" / "dev" / "keys"
+_KEYS = Path(__file__).resolve().parents[2] / "dev" / "keys"
 _PRIVATE = (_KEYS / "insar_jwt_private.pem").read_text()
 _VECTORS = json.loads((_PE / "weespas-frontend" / "src" / "utils" / "trustedMedia.vectors.json").read_text(encoding="utf-8"))
 

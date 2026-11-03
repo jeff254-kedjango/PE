@@ -7,7 +7,7 @@ unchanged until an operator sets the env var.
 """
 from PE.weespas.core.config import Settings, settings
 
-_REQ = {"database_url": "postgresql://x:y@localhost/z", "secret_key": "test-secret"}
+_REQ = {"database_url": "postgresql://x:y@localhost/z", "secret_key": "test-secret-" + "x" * 32}
 
 
 def test_cors_default_is_local_dev_list():
@@ -42,3 +42,31 @@ def test_checkout_rate_limit_defaults_are_generous():
     # A real buyer taps a few times; only automation should hit the cap.
     assert settings.checkout_rate_max >= 3
     assert settings.checkout_rate_window_s >= 60
+
+
+# ---- SECRET_KEY boot guard -------------------------------------------------
+
+import pytest
+
+
+@pytest.mark.parametrize("key", [
+    "change-me-to-a-long-random-string",   # weespas/.env.example
+    "__set_a_long_random_secret__",        # deploy/weespas.env.prod.example
+    "short-secret",
+])
+def test_production_refuses_placeholder_or_short_secret_key(key):
+    with pytest.raises(ValueError, match="SECRET_KEY"):
+        Settings(_env_file=None, database_url="sqlite://", secret_key=key, app_env="production")
+
+
+def test_development_accepts_the_template_secret_key():
+    s = Settings(_env_file=None, database_url="sqlite://",
+                 secret_key="change-me-to-a-long-random-string", app_env="development")
+    assert s.app_env == "development"
+
+
+def test_production_accepts_a_long_random_secret_key():
+    import secrets
+    s = Settings(_env_file=None, database_url="sqlite://",
+                 secret_key=secrets.token_urlsafe(48), app_env="production")
+    assert len(s.secret_key) >= 32

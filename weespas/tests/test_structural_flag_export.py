@@ -157,3 +157,51 @@ def test_trigger_rebuild_non_2xx_is_false(monkeypatch):
 
     monkeypatch.setattr(exp.urllib.request, "urlopen", lambda req, timeout=None: _Resp())
     assert exp.trigger_rebuild("huruma") is False
+
+
+def test_future_dated_clearance_cannot_supersede_authority_condemnation(db, tmp_path):
+    """A row stored with a future observed_at (pre-validation data, or a clock bug) is
+    treated as undated: it neither wins the latest-judgement ordering over a dated
+    AUTH_UNSAFE nor exports a date InSAR could read as a permanently fresh clearance."""
+    _add(db, aoi="huruma", bid=42, state=FLAG_AUTH_UNSAFE, source="authority",
+         observed=date(2026, 6, 1))
+    _add(db, aoi="huruma", bid=42, state=FLAG_CLEARED, source="engineer",
+         observed=date(2099, 1, 1))
+    path = exp.export_aoi(db, "huruma", export_dir=str(tmp_path), as_of=date(2026, 6, 22))
+    flags = json.loads(path.read_text())["flags"]
+    assert flags["42"]["state"] == FLAG_AUTH_UNSAFE
+    assert flags["42"]["observed_at"] == "2026-06-01"
+
+
+def test_future_dated_flag_exports_its_record_date(db, tmp_path):
+    """Treated as undated → exported with the date it was recorded (capped at as_of), so
+    InSAR ages it from then instead of reading 2099 as a permanently fresh clearance."""
+    _add(db, aoi="huruma", bid=43, state=FLAG_CLEARED, source="engineer",
+         observed=date(2099, 1, 1))
+    path = exp.export_aoi(db, "huruma", export_dir=str(tmp_path), as_of=date(2026, 6, 22))
+    exported = json.loads(path.read_text())["flags"]["43"]["observed_at"]
+    assert exported is not None and exported <= "2026-06-22"
+
+
+def test_undated_clearance_exports_its_record_date(db, tmp_path):
+    """observed_at is optional in the API. Without a date the InSAR side would treat
+    the clearance as fresh forever; exporting the record date lets it decay."""
+    from datetime import datetime, timezone
+    db.add(StructuralFlag(aoi_code="huruma", insar_building_id=44, state=FLAG_CLEARED,
+                          source="engineer", observed_at=None,
+                          created_at=datetime(2024, 3, 5, 9, 0, tzinfo=timezone.utc)))
+    db.commit()
+    path = exp.export_aoi(db, "huruma", export_dir=str(tmp_path), as_of=date(2026, 6, 22))
+    assert json.loads(path.read_text())["flags"]["44"]["observed_at"] == "2024-03-05"
+
+
+def test_undated_judgement_still_loses_to_a_dated_one(db, tmp_path):
+    from datetime import datetime, timezone
+    _add(db, aoi="huruma", bid=45, state=FLAG_UNSAFE, source="engineer",
+         observed=date(2025, 1, 1))
+    db.add(StructuralFlag(aoi_code="huruma", insar_building_id=45, state=FLAG_CLEARED,
+                          source="engineer", observed_at=None,
+                          created_at=datetime(2026, 6, 1, tzinfo=timezone.utc)))
+    db.commit()
+    path = exp.export_aoi(db, "huruma", export_dir=str(tmp_path), as_of=date(2026, 6, 22))
+    assert json.loads(path.read_text())["flags"]["45"]["state"] == FLAG_UNSAFE

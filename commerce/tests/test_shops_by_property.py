@@ -22,7 +22,7 @@ from PE.commerce.services import proximity
 
 _URL = "/api/v1/shops/by-property"
 
-_KEYS = Path(__file__).resolve().parents[3] / "PE" / "dev" / "keys"
+_KEYS = Path(__file__).resolve().parents[2] / "dev" / "keys"
 _PRIVATE = (_KEYS / "insar_jwt_private.pem").read_text()
 
 

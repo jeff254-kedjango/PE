@@ -19,6 +19,14 @@ def _read_pem_cached(path: str) -> str:
     return p.read_text()
 
 
+# Values shipped in weespas/.env.example and deploy/weespas.env.prod.example.
+_PLACEHOLDER_SECRET_KEYS = frozenset({
+    "change-me-to-a-long-random-string",
+    "__set_a_long_random_secret__",
+})
+_MIN_SECRET_KEY_LEN = 32
+
+
 class Settings(BaseSettings):
     # Required — no default on purpose. These used to ship as hard-coded
     # literals (a real DB password + a guessable JWT secret), which meant the
@@ -38,7 +46,7 @@ class Settings(BaseSettings):
 
     # Deployment label: "production" (default), "development" or "test". The default
     # is the SAFE one, so an environment that forgets to set it gets production
-    # behaviour. Its only job today is to gate the test-only SMS outbox below.
+    # behaviour. It gates the test-only SMS outbox and the SECRET_KEY strength check below.
     app_env: str = "production"
 
     # Africa's Talking SMS
@@ -437,6 +445,21 @@ class Settings(BaseSettings):
                      "login_max_failures", "trusted_proxy_hops"):
             if int(getattr(self, name)) < 0:
                 raise ValueError(f"{name.upper()} cannot be negative")
+
+        # SECRET_KEY signs every HS256 access token (an admin token included), keys the
+        # one-time-code HMACs and derives the queued-SMS Fernet key. A guessable value is
+        # a full compromise, so a production deployment refuses to boot with one of the
+        # placeholders shipped in the env templates, or with a short key.
+        env = (self.app_env or "").strip().lower()
+        if env not in {"development", "test"}:
+            key = (self.secret_key or "").strip()
+            if key in _PLACEHOLDER_SECRET_KEYS or len(key) < _MIN_SECRET_KEY_LEN:
+                raise ValueError(
+                    f"SECRET_KEY must be a random value of at least {_MIN_SECRET_KEY_LEN} "
+                    "characters, not a template placeholder (generate one with "
+                    "`python -c 'import secrets; print(secrets.token_urlsafe(48))'`, or set "
+                    "APP_ENV=development for a local stack). Refusing to start."
+                )
 
         provider = (self.sms_provider or "").strip().lower()
         if provider not in {"africastalking", "test_outbox"}:

@@ -24,7 +24,7 @@ def _url(shop_id: str) -> str:
     return f"/api/v1/shops/{shop_id}/seller"
 
 
-_KEYS = Path(__file__).resolve().parents[3] / "PE" / "dev" / "keys"
+_KEYS = Path(__file__).resolve().parents[2] / "dev" / "keys"
 _PRIVATE = (_KEYS / "insar_jwt_private.pem").read_text()
 
 

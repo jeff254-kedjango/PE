@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Bundle, Classification, DataProvenance, FailureMode, DangerLevel, velocityAt, displacementAt, coherenceAt, horizontalVelocityAt, buildingSeries, bundleToCsv } from "../lib/bundle";
+import { Bundle, Classification, DataProvenance, FailureMode, DangerLevel, velocityAt, displacementAt, coherenceAt, horizontalVelocityAt, buildingSeries, bundleToCsv, isUnmeasured } from "../lib/bundle";
 import { AoiSummary } from "../lib/useAois";
 import { meterExport } from "../lib/telemetry";
 import { ViewMode } from "./TopBar";
@@ -406,7 +406,7 @@ function SelectedBuilding({
       </div>
 
       <ClassificationBadge dangerLevel={dangerLevel} failureMode={failureMode} vEwEnd={ew_end} accel={accel}
-        vSigma={vSigma} sigmaMax={bundle.header.sigma_max} />
+        vSigma={vSigma} sigmaMax={bundle.header.sigma_max} unmeasured={isUnmeasured(bundle, row)} />
 
       <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
         <Metric label="Subsidence V"    value={fmtMm(v_now)}        unit="mm/yr" severe={severe}      sigma={vSigma} />
@@ -538,9 +538,12 @@ function ConfirmedBadge() {
 }
 
 function ClassificationBadge({
-  dangerLevel, failureMode, vEwEnd, accel, vSigma, sigmaMax,
+  dangerLevel, failureMode, vEwEnd, accel, vSigma, sigmaMax, unmeasured,
 }: { dangerLevel: number; failureMode: number; vEwEnd: number; accel: number;
-     vSigma: number; sigmaMax: number | null }) {
+     vSigma: number; sigmaMax: number | null; unmeasured: boolean }) {
+  // No InSAR measurement: a STABLE tier here is a placeholder, not an observation.
+  // Missing data must never read as "ground stable" (life-safety honesty).
+  const noData = unmeasured && dangerLevel === DangerLevel.STABLE;
   const isPlastic = failureMode === FailureMode.PLASTIC;
   const shearDominant = Math.abs(vEwEnd) > 2.5;
   const accelerating = Number.isFinite(accel) && accel < ACCEL_HIGH_MM_YR2;
@@ -574,8 +577,10 @@ function ClassificationBadge({
       bg = "bg-amber-950/20 border-amber-400/40 text-amber-200";
       break;
     default: // STABLE
-      text = "Ground stable · no movement detected";
-      bg = "bg-green-950/30 border-green-500/40 text-green-300";
+      text = noData ? "No data · ground movement not measured"
+                    : "Ground stable · no movement detected";
+      bg = noData ? "bg-ink-800/50 border-slate-500/40 text-slate-300"
+                  : "bg-green-950/30 border-green-500/40 text-green-300";
       break;
   }
   return (
@@ -591,7 +596,13 @@ function ClassificationBadge({
           under-design, bad materials and construction-stage failures (the South
           C class) do not move the ground first and are invisible here. State the
           scope so a green badge can never be read as "this building is safe". */}
-      {dangerLevel === DangerLevel.STABLE && (
+      {noData && (
+        <div className="mt-1 px-2 py-1 border border-wire-700 bg-ink-800/50 text-[9px] leading-snug text-slate-400 normal-case tracking-normal">
+          No coherent satellite measurement for this building. The absence of data
+          is not evidence that it is stable — inspect on the ground.
+        </div>
+      )}
+      {dangerLevel === DangerLevel.STABLE && !noData && (
         <div className="mt-1 px-2 py-1 border border-wire-700 bg-ink-800/50 text-[9px] leading-snug text-slate-400 normal-case tracking-normal">
           Scope: ground/foundation movement only. Not a structural-capacity
           assessment — overload, under-design or material failure are not

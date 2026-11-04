@@ -79,3 +79,32 @@ def all_redis_text(client) -> str:
         elif kind == "list":
             parts.append(str(client.lrange(key, 0, -1)))
     return "\n".join(parts)
+
+
+def device_token(user_id: str, *, epoch: int = 0, kind: str = "access", db=None, **claims) -> str:
+    """A token for `user_id` bound to a NEW device session — what a real sign-in hands out.
+    Uses `db` if given, else the database the app is currently pointed at by the test's
+    get_db override. `kind`: "access" | "insar" | "commerce"."""
+    from PE.weespas.core.database import get_db
+    from PE.weespas.main import app
+    from PE.weespas.models.auth_session import AuthSession
+    from PE.weespas.services import auth_service
+
+    gen = None
+    if db is None:
+        gen = app.dependency_overrides[get_db]()
+        db = next(gen)
+    try:
+        row = AuthSession(user_id=user_id)
+        db.add(row)
+        db.commit()
+        sid = row.id
+    finally:
+        if gen is not None:
+            gen.close()
+    if kind == "insar":
+        return auth_service.create_insar_telemetry_token(user_id, claims.get("role", "user"), epoch, sid)
+    if kind == "commerce":
+        return auth_service.create_commerce_token(user_id, claims.get("role", "user"),
+                                                  claims.get("scopes"), epoch=epoch, sid=sid)
+    return auth_service.create_access_token(user_id, claims.get("role", "user"), epoch, sid)

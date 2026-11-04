@@ -13,10 +13,12 @@ anyway, so telemetry simply stays off for them (the Weespas frontend opens InSAR
 from __future__ import annotations
 
 import logging
+import time
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 from sqlalchemy.orm import Session
@@ -25,14 +27,16 @@ from PE.weespas.core.config import settings
 from PE.weespas.core.database import get_db
 from PE.weespas.models.user import User, UserRole
 from PE.weespas.models.insar_link import BuildingLink, BuildingLinkCandidate
-from PE.weespas.services import commerce_read_client, contact_service, entitlement_service, insar_resolver
+from PE.weespas.services import commerce_read_client, contact_service, session_service, entitlement_service, insar_resolver
 from PE.weespas.services import event_bus, structural_flag_service
 from PE.weespas.services.auth_service import (
     create_insar_telemetry_token,
+    current_sid,
     publish_revocation,
     get_current_user,
     get_current_user_optional,
     require_insar_telemetry_token,
+    telemetry_token_still_valid,
     verify_property_ownership,
 )
 
@@ -146,7 +150,10 @@ def session_token(
     ("View on risk map"); without it, returns a nav-level link ("Risk Map").
     """
     role_value = user.role.value if isinstance(user.role, UserRole) else (user.role or "user")
-    token = create_insar_telemetry_token(user.id, role_value, user.auth_epoch or 0)
+    # Bound to the caller's device session: signing that one device out ends this token too.
+    sid = current_sid(user)
+    session_service.prepare_downstream_mint(db, sid)
+    token = create_insar_telemetry_token(user.id, role_value, user.auth_epoch or 0, sid)
     publish_revocation(user)   # idempotent re-publish; heals a failed one
 
     aoi_code: Optional[str] = None
@@ -531,9 +538,25 @@ async def contact_stream(
     body: a pure realtime pipe. ``X-Accel-Buffering: no`` disables nginx response buffering so
     frames flush immediately (SECURITY.md/§5 note); ``Cache-Control: no-cache`` keeps proxies from
     caching the stream."""
+    # The dependency above authorised the stream BEFORE any header is sent. While it is open,
+    # the token is re-checked at most every heartbeat: a revocation (this device signed out,
+    # or the account's credentials changed) ends the stream instead of letting it run on.
+    token = request.headers.get("authorization", "")[7:].strip()
+    recheck_every = max(1.0, float(settings.contact_sse_heartbeat_s))
+    last_check = time.monotonic()
+
+    async def ended() -> bool:
+        nonlocal last_check
+        if await request.is_disconnected():
+            return True
+        if time.monotonic() - last_check < recheck_every:
+            return False
+        last_check = time.monotonic()
+        return not await run_in_threadpool(telemetry_token_still_valid, token)
+
     stream = event_bus.sse_subscribe(
         contact_service.channel_for(_sub),
-        is_disconnected=request.is_disconnected,
+        is_disconnected=ended,
         heartbeat_s=settings.contact_sse_heartbeat_s,
         max_connection_s=settings.contact_sse_max_connection_s,
     )

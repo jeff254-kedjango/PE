@@ -23,7 +23,7 @@ from PE.weespas.main import app
 from PE.weespas.models.user import User, UserRole, UserRoleRow
 from PE.weespas.scripts import bootstrap_admin as script
 from PE.weespas.scripts.bootstrap_admin import BootstrapError, active_admin_count, bootstrap_admin
-from PE.weespas.services.auth_service import create_access_token
+from tests.auth_helpers import device_token
 from tests.auth_helpers import make_user, memory_sessionmaker, unique_email
 
 API = "/api/v1"
@@ -52,7 +52,7 @@ def http(SM, auth_redis):
 
 
 def _bearer(user_id: str) -> dict:
-    return {"Authorization": f"Bearer {create_access_token(user_id)}"}
+    return {"Authorization": f"Bearer {device_token(user_id)}"}
 
 
 def _admins(SM) -> int:

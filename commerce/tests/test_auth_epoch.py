@@ -21,9 +21,12 @@ _PRIVATE = (Path(__file__).resolve().parents[2] / "dev" / "keys" / "insar_jwt_pr
 _URL = os.environ.get("REDIS_URL", "redis://localhost:6379/3")
 
 
+_SID = "epoch-test-session"   # a device session the `store` fixture marks active
+
+
 def _tok(sub, **extra):
     claims = {"sub": sub, "role": "user", "scope": "commerce_trade", "scopes": ["read:feed"],
-              "exp": datetime.now(timezone.utc) + timedelta(minutes=5), **extra}
+              "sid": _SID, "exp": datetime.now(timezone.utc) + timedelta(minutes=5), **extra}
     return {"Authorization": "Bearer " + jwt.encode(claims, _PRIVATE, algorithm="RS256")}
 
 
@@ -45,8 +48,11 @@ def store(monkeypatch):
         pytest.skip(f"Redis not reachable: {exc}")
     monkeypatch.setattr(settings, "commerce_auth_epoch_redis_url", _URL)
     monkeypatch.setattr(auth_epoch, "_client", None)
+    r.set(f"pe:auth_session:{_SID}", "active")
+    r.set("pe:auth_store:checkpoint", "ok")   # the store is verified whole (Weespas' worker)
     yield r
-    for k in r.scan_iter("pe:auth_epoch:epoch-test-*"):
+    r.delete("pe:auth_store:checkpoint")
+    for k in [*r.scan_iter("pe:auth_epoch:epoch-test-*"), *r.scan_iter("pe:auth_session:epoch-test-*")]:
         r.delete(k)
 
 

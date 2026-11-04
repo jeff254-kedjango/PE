@@ -180,3 +180,19 @@ every token → one renewal, no loop, no sign-out; a Weespas session revoked on 
 one redirect to sign-in, and signing in again restores commerce; InSAR's sidebar, map tooltip and
 CSV keeping a measured 0.0 apart from "no data" (HIGH preserved); and an InSAR token revoked while
 the map is open → "session ended", one redirect to sign-in, and sign-in returning to the map.
+
+## Device-sessions spec
+
+`device-sessions.e2e.cjs` (needs `E2E_DOWNSTREAM=1`; desktop project only — the journey spans
+three browsers, the mobile project would only repeat it) signs one account in on three separate
+browser contexts (Chrome/Linux, Firefox/Windows, Safari/macOS user agents — separate storage, real
+sign-in page). Device A signs B out from Preferences → Active devices; the spec then asks the real
+services: B's Weespas token is refused as `session_revoked`, B's commerce and InSAR tokens minted
+before the sign-out are refused by commerce and InSAR, `/insar/verify` and the mints refuse B,
+B's browser is sent to sign-in once at its next request, and A and C keep working (downstream
+included). Then "Sign out of all other devices" (same session, fresh token for A; C ended), a
+device signing itself out, and Logout revoking the device server-side. A third journey makes the
+real shared store unresponsive for 7 s (`redis-cli CLIENT PAUSE`): the sign-out answers 202
+`pending`, the row stays listed as "Signing out…" (also after a reload), nothing claims completion,
+commerce fails closed — and only once the outbox worker has delivered it does the server report
+`complete`, the row disappear, and B's tokens get refused everywhere (SECURITY.md §11.11).

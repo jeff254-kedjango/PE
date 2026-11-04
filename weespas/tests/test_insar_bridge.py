@@ -37,8 +37,46 @@ from PE.weespas.services import policy_tasks as pt
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def bridge_db():
+    """Every telemetry-token endpoint now checks the account and device session in the
+    database (require_insar_telemetry_token), so these tests run against a real schema."""
+    from tests.auth_helpers import memory_sessionmaker
+    SM = memory_sessionmaker()
+
+    def _override_db():
+        db = SM()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        yield SM
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+def _ensure_user(user_id: str) -> None:
+    """A verified, active account with exactly this id (the tests key captures on it)."""
+    gen = app.dependency_overrides[get_db]()
+    db = next(gen)
+    try:
+        if db.get(User, user_id) is None:
+            db.add(User(id=user_id, name="Bridge Test", email=f"{user_id}@bridge.example",
+                        phone="+2547" + str(uuid.uuid4().int)[:8], hashed_password="x",
+                        phone_verified_at=datetime.now(timezone.utc)))
+            db.commit()
+    finally:
+        gen.close()
+
+
 def _telemetry_token(user_id="user-1", role="user"):
-    return auth_service.create_insar_telemetry_token(user_id, role)
+    """A telemetry token from a real signed-in device session of a real account."""
+    from tests.auth_helpers import device_token
+    _ensure_user(user_id)
+    return device_token(user_id, kind="insar", role=role)
 
 
 def _expired_telemetry_token(user_id="user-1"):
@@ -333,7 +371,7 @@ def test_minter_signs_rs256_when_key_present(rs256_enabled):
 
 def test_rs256_token_accepted_by_verify_and_sink(rs256_enabled):
     """An RS256 telemetry token works on /insar/verify (200) and the telemetry sink (202)."""
-    tok = auth_service.create_insar_telemetry_token("user-rs", "user")
+    tok = _telemetry_token("user-rs")
     with TestClient(app) as c:
         assert c.get("/api/v1/insar/verify", headers=_bearer(tok)).status_code == 200
         r = c.post("/api/v1/insar-telemetry/event",
@@ -351,9 +389,13 @@ def test_rs256_telemetry_token_still_cannot_reach_money_or_pii(rs256_enabled):
         assert c.post("/api/v1/reveal/some-listing", headers=_bearer(tok)).status_code == 401
 
 
-def test_legacy_hs256_token_still_accepted_during_overlap(rs256_enabled):
+def test_legacy_hs256_token_still_accepted_during_overlap(rs256_enabled, monkeypatch):
     """A still-valid HS256 telemetry token (minted before the cutover) is ACCEPTED while
-    RS256 is enabled — the dual-alg window prevents an in-flight-token lockout."""
+    RS256 is enabled — the dual-alg window prevents an in-flight-token lockout. (It also
+    predates device sessions: no `sid`, so it needs the legacy transition window too.)"""
+    _ensure_user("u-legacy")
+    monkeypatch.setattr(settings, "legacy_sessionless_tokens_until",
+                        (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat())
     legacy = jwt.encode(
         {"sub": "u-legacy", "role": "user", "scope": auth_service.INSAR_TELEMETRY_SCOPE},
         settings.secret_key, algorithm="HS256",
@@ -367,7 +409,7 @@ def test_require_rs256_flag_rejects_legacy_hs256(rs256_enabled, monkeypatch):
     token is rejected (telemetry path pinned to RS256) while a fresh RS256 token still
     works — and this does NOT affect access tokens (they keep using HS256 elsewhere)."""
     monkeypatch.setattr(settings, "insar_telemetry_require_rs256", True)
-    rs256_tok = auth_service.create_insar_telemetry_token("user-rs", "user")
+    rs256_tok = _telemetry_token("user-rs")
     legacy_hs = jwt.encode(
         {"sub": "u-legacy", "role": "user", "scope": auth_service.INSAR_TELEMETRY_SCOPE},
         settings.secret_key, algorithm="HS256",

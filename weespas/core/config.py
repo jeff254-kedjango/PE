@@ -149,6 +149,31 @@ class Settings(BaseSettings):
     # commerce (COMMERCE_AUTH_EPOCH_REDIS_URL) and InSAR (INSAR_AUTH_EPOCH_REDIS_URL) read.
     # Empty = use redis_url.
     auth_epoch_redis_url: str = ""
+    # Tokens minted before per-device sessions existed carry no `sid` and cannot be revoked one
+    # device at a time. They are accepted only while this ISO-8601 instant has not passed —
+    # set it at deploy to (deploy time + the longest token TTL) so nobody is signed out by the
+    # release; every legacy token has expired by then anyway. Empty (the default) = never
+    # accepted. Account-wide revocation (auth_epoch) still ends them inside the window.
+    legacy_sessionless_tokens_until: str = ""
+
+    # ---- Revocation propagation (services/revocation_outbox.py, SECURITY.md §11.11) ----
+    # Run the outbox worker inside every API process (a daemon thread started at boot). Safe
+    # with any number of processes: events are claimed with row leases (SKIP LOCKED). Turn it
+    # off only where a standalone worker (python -m PE.weespas.workers.revocation_worker) runs
+    # instead. With neither, revocations stay pending and commerce / InSAR fail closed.
+    revocation_worker_enabled: bool = True
+    revocation_worker_interval_s: float = 2.0     # one cycle: verify store, drain, checkpoint
+    revocation_lease_s: int = 30                  # a claimed event is re-claimable after this
+    revocation_retry_base_s: float = 1.0          # retry backoff: base * 2^(attempts-1), jittered
+    revocation_retry_max_s: float = 300.0         # capped here; a failing event never stops retrying
+    revocation_stuck_after_attempts: int = 5      # reported as "stuck" (health, logs) from here on
+    revocation_worker_stale_after_s: int = 30     # a worker silent this long counts as stopped
+    revocation_worker_max_backoff_s: float = 10.0  # worker-wide backoff cap while the store / DB is down
+    # Commerce / InSAR honour tokens only while the store checkpoint exists. The worker refreshes
+    # it every cycle, and only after verifying that the store holds every acknowledged revocation
+    # and that nothing has been pending longer than auth_store_max_pending_age_s.
+    auth_store_checkpoint_ttl_s: int = 30
+    auth_store_max_pending_age_s: int = 60
     feed_cache_ttl: int = 300  # seconds — personalized feed cache TTL
 
     # Celery broker + backend. Split from app cache so a flood of analytics

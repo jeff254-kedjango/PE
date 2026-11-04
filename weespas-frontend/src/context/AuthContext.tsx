@@ -13,6 +13,7 @@ import type {
 import { AuthError, networkError, parseAuthError } from '../api/authErrors';
 import { setDownstreamRenewer } from '../api/config';
 import { getCommerceSession, type CommerceSession } from '../api/commerce';
+import { sessionIdOf } from '../api/auth';
 
 const TOKEN_KEY = 'weespas_token';
 const USER_KEY = 'weespas_user';
@@ -364,6 +365,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const logout = useCallback(() => {
+    // End THIS device's session on the server too, so the token being dropped here (and the
+    // commerce / InSAR tokens minted from it) stop working everywhere — not just in this tab.
+    // Best-effort and fire-and-forget: signing out locally never waits on the network.
+    // `keepalive` lets it finish if the page navigates away straight after.
+    const current = readStoredToken();
+    const sid = sessionIdOf(current);
+    if (current && sid) {
+      void fetch(`${API_BASE}/me/sessions/${encodeURIComponent(sid)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${current}` },
+        credentials: 'include',
+        keepalive: true,
+      }).catch(() => undefined);
+    }
     clearStoredSession();
     setToken(null);
     setUser(null);

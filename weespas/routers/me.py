@@ -29,7 +29,8 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field, validator
-from sqlalchemy.exc import IntegrityError
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from PE.weespas.core.config import settings
@@ -39,11 +40,11 @@ from PE.weespas.core.database import get_db
 from PE.weespas.models.analytics import PropertyDismissal, UserSession
 from PE.weespas.models.property import Address, Agent, Property, PropertyImage
 from PE.weespas.models.user import User
-from PE.weespas.services import otp_service
+from PE.weespas.services import otp_service, session_service
 from PE.weespas.services.auth_service import (
     get_current_user, issue_and_deliver_code, check_code, _rate_limited,
     UNUSABLE_PASSWORD, ERR_REAUTH_REQUIRED, _auth_error, _password_attempt, _password_success,
-    issue_access_token, publish_revocation, revoke_all_tokens, verify_password,
+    current_sid, issue_access_token, publish_revocation, revoke_all_tokens, verify_password,
 )
 
 logger = logging.getLogger(__name__)
@@ -326,66 +327,138 @@ class ActiveSessionItem(BaseModel):
     last_seen_at: Optional[str] = None
     created_at: Optional[str] = None
     is_current: bool = False
+    # "active", or "revoking": signed out of Weespas, commerce / InSAR delivery still pending.
+    state: str = "active"
 
 
 @router.get(
     "/sessions",
     response_model=List[ActiveSessionItem],
-    summary="List the user's active sessions (most-recent first, max 10)",
+    summary="List the user's signed-in devices (most-recent first)",
 )
 def list_sessions(
-    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    current_sid = getattr(request.state, "session_id", None)
-    rows = (
-        db.query(UserSession)
-        .filter(UserSession.user_id == user.id)
-        .order_by(UserSession.last_seen_at.desc().nullslast())
-        .limit(10)
-        .all()
-    )
-    return [
-        ActiveSessionItem(
+    """Every device session of this account that is still signed in (models/auth_session.py),
+    plus — as `state: "revoking"` — sessions already signed out of Weespas whose sign-out is
+    still being delivered to commerce / InSAR, so a reload never shows them as finished.
+    `is_current` marks the one this request's token belongs to."""
+    this_device = current_sid(user)
+
+    def item(s, state):
+        return ActiveSessionItem(
             id=s.id,
             user_agent=s.user_agent,
             ip_address=s.ip_address,
-            geo_city=s.geo_city,
-            geo_county=s.geo_county,
             last_seen_at=s.last_seen_at.isoformat() if s.last_seen_at else None,
             created_at=s.created_at.isoformat() if s.created_at else None,
-            is_current=(s.id == current_sid),
+            is_current=(s.id == this_device),
+            state=state,
         )
-        for s in rows
-    ]
+
+    return ([item(s, "active") for s in session_service.list_active(db, user.id)[:20]]
+            + [item(s, "revoking") for s in session_service.list_revoking(db, user.id)[:20]])
 
 
 class FreshTokenResponse(BaseModel):
-    """A fresh access token for the calling device after a revocation."""
+    """A fresh access token for the calling device after a revocation. `propagation`:
+    "complete" once commerce / InSAR have been told, "pending" while that is still being
+    delivered (the revocation is already in force on Weespas)."""
     ok: bool = True
     token: str
+    propagation: str = "complete"
+
+
+class SessionRevocationResponse(BaseModel):
+    """Where a device sign-out stands.
+
+      status       "revoked" (or "active" from GET for a session not signed out)
+      propagation  "complete" — Weespas refuses the device AND the store commerce / InSAR
+                                check holds its tombstone: every service refuses it
+                   "pending"  — durably revoked (Weespas already refuses it) but commerce /
+                                InSAR have not acknowledged yet; the outbox worker keeps
+                                delivering it. Not "done": ask again (GET, or DELETE again).
+    """
+    status: str
+    propagation: Optional[str] = None
+    message: str
+
+
+_REVOCATION_MESSAGES = {
+    "complete": "Signed out on every service.",
+    "pending": "Signed out of Weespas. Finishing on Trade and the risk map…",
+    "active": "This device is signed in.",
+}
+
+
+def _revocation_response(status_value: str, propagation: Optional[str]) -> JSONResponse:
+    body = SessionRevocationResponse(
+        status=status_value, propagation=propagation,
+        message=_REVOCATION_MESSAGES[propagation or status_value],
+    ).model_dump()
+    # 200: complete (or active); 202 Accepted: recorded, still being delivered.
+    return JSONResponse(status_code=202 if propagation == "pending" else 200, content=body)
 
 
 @router.delete(
     "/sessions/{session_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Revoke a specific session",
+    response_model=SessionRevocationResponse,
+    responses={
+        202: {"model": SessionRevocationResponse,
+              "description": "Revoked durably; commerce / InSAR propagation still pending"},
+        404: {"description": "Not one of the caller's sessions"},
+        503: {"description": "The revocation could not be recorded — nothing was revoked"},
+    },
+    summary="Sign out ONE device — its tokens (and the commerce / InSAR tokens minted from them) stop working",
 )
 def revoke_session(
     session_id: str,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    deleted = (
-        db.query(UserSession)
-        .filter(UserSession.id == session_id, UserSession.user_id == user.id)
-        .delete()
-    )
-    db.commit()
-    if not deleted:
+    """Revokes exactly that device session of the CALLER's account; the account epoch is not
+    touched, so every other device stays signed in. The revocation and its propagation event
+    commit together (services/session_service.revoke):
+
+      200 {"status":"revoked","propagation":"complete"}  — refused everywhere
+      202 {"status":"revoked","propagation":"pending"}   — refused by Weespas now; commerce /
+                                                           InSAR delivery still in progress
+      404 — not one of the caller's sessions (someone else's or nonexistent: same answer)
+      503 revocation_not_recorded — the database did not record it: NOTHING was revoked
+
+    Idempotent: repeating it (e.g. after a lost response) never revokes twice and reports the
+    current state. The caller may revoke its own session (this device is then signed out)."""
+    try:
+        result = session_service.revoke(db, user.id, session_id)
+    except SQLAlchemyError:
+        logger.error("auth_session.revoke_not_recorded user_id=%s sid=%s", user.id, session_id,
+                     exc_info=True)
+        raise HTTPException(status_code=503, detail={
+            "code": "revocation_not_recorded",
+            "message": "We couldn't sign that device out. Nothing was changed — please try again.",
+        })
+    if not result.found:
         raise HTTPException(status_code=404, detail="Session not found")
-    return None
+    return _revocation_response("revoked", result.propagation)
+
+
+@router.get(
+    "/sessions/{session_id}/revocation",
+    response_model=SessionRevocationResponse,
+    summary="Has this device's sign-out reached every service?",
+)
+def session_revocation_status(
+    session_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """200 complete / active, 202 pending — same bodies as DELETE /me/sessions/{id}; 404 for a
+    session that is not the caller's. Read-only (a DELETE retry also nudges delivery)."""
+    status_ = session_service.revocation_status(db, user.id, session_id)
+    if status_ is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return _revocation_response(status_["status"], status_["propagation"])
 
 
 @router.delete(
@@ -398,19 +471,23 @@ def revoke_all_other_sessions(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    current_sid = getattr(request.state, "session_id", None)
+    this_device = current_sid(user)
+    # Analytics rows of other cookies: hidden from nothing any more, kept as before.
+    cookie_sid = getattr(request.state, "session_id", None)
     q = db.query(UserSession).filter(UserSession.user_id == user.id)
-    if current_sid:
-        q = q.filter(UserSession.id != current_sid)
+    if cookie_sid:
+        q = q.filter(UserSession.id != cookie_sid)
     q.delete(synchronize_session=False)
-    # Deleting the session rows only hides them from the list; the tokens on those
-    # devices are what actually grant access. Revoke them all and hand THIS device a
-    # fresh one, so "sign out other devices" really does.
+    # Account-wide: the epoch bump ends EVERY earlier token (this device's too, which gets a
+    # fresh one for the same session below); the other device sessions are marked ended.
+    ended = session_service.end_other_sessions(db, user.id, this_device)
     revoke_all_tokens(db, user)
     db.commit()
     db.refresh(user)
-    publish_revocation(user)
-    return FreshTokenResponse(token=issue_access_token(user))
+    propagation = publish_revocation(user)
+    logger.info("user.sessions.revoked_all user_id=%s ended_sessions=%s propagation=%s",
+                user.id, len(ended), propagation)
+    return FreshTokenResponse(token=issue_access_token(user, this_device), propagation=propagation)
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -582,6 +659,7 @@ class UserWithTokenResponse(UserResponse):
     # A phone change revokes every token issued before it, this device's included; the
     # device that completed the change gets this fresh one in the same response.
     token: str
+    propagation: str = "complete"   # see FreshTokenResponse
 
 
 def _has_usable_password(user: User) -> bool:
@@ -681,10 +759,14 @@ def confirm_phone_change(
     token for this device in the response. If the change fails (wrong / expired code,
     number taken), nothing is revoked and nothing changes."""
     needs_current_phone = not _has_usable_password(user)
+    this_device = current_sid(user)
     _confirm_pending(user, db, kind="phone", otp=body.otp, current_otp=body.current_otp,
                      require_current_otp=needs_current_phone)
-    publish_revocation(user)   # end InSAR / commerce tokens minted before the change, too
-    return {**UserResponse.model_validate(user).model_dump(), "token": issue_access_token(user)}
+    # End InSAR / commerce tokens minted before the change, too (durably: the outbox events
+    # committed with the change; this delivers them now if the store answers).
+    propagation = publish_revocation(user)
+    return {**UserResponse.model_validate(user).model_dump(),
+            "token": issue_access_token(user, this_device), "propagation": propagation}
 
 
 @router.post(
@@ -792,10 +874,13 @@ def _confirm_pending(user: User, db: Session, *, kind: str, otp: str,
         # The code was texted to the new number, so it is proven.
         user.phone_verified_at = datetime.now(timezone.utc)
         # The login factor moved: end every token issued before now. Same transaction
-        # as the update — if the commit below fails, neither happens.
+        # as the update — if the commit below fails, neither happens. The other device
+        # sessions are marked ended with it; this device keeps its session.
         revoke_all_tokens(db, user)
+        ended = session_service.end_other_sessions(db, user.id, current_sid(user))
     else:
         user.email = target
+        ended = []
 
     _clear_pending(user)
     try:

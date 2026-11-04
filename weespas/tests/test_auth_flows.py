@@ -30,6 +30,7 @@ from PE.weespas.services.auth_service import (
     verify_password,
 )
 from tests.auth_helpers import (
+    device_token,
     PASSWORD, all_redis_text, make_user, memory_sessionmaker, unique_email, unique_phone,
 )
 
@@ -76,7 +77,7 @@ def _wrong(code: str) -> str:
 
 def _bearer(user_or_id) -> dict:
     uid = user_or_id if isinstance(user_or_id, str) else user_or_id.id
-    return {"Authorization": f"Bearer {create_access_token(uid)}"}
+    return {"Authorization": f"Bearer {device_token(uid)}"}
 
 
 def _err(resp) -> dict:
@@ -544,7 +545,7 @@ def test_unverified_token_degrades_to_anonymous_on_optional_auth(ctx):
         verified = make_user(db)
         for user, expect_identity in ((unverified, False), (verified, True)):
             creds = HTTPAuthorizationCredentials(scheme="Bearer",
-                                                 credentials=create_access_token(user.id))
+                                                 credentials=device_token(user.id, db=db))
             resolved = get_current_user_optional(credentials=creds, db=db)
             assert (resolved is not None) is expect_identity
 

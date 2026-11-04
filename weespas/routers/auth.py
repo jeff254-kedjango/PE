@@ -11,7 +11,7 @@ from PE.weespas.schemas.auth import (
     UserResponse, UserUpdateRequest, CodeSentResponse, RegistrationPendingResponse,
     RegistrationVerifyRequest, RegistrationResendRequest,
 )
-from PE.weespas.services import otp_service
+from PE.weespas.services import otp_service, session_service
 from PE.weespas.services.auth_service import (
     start_registration,
     complete_registration,
@@ -21,6 +21,7 @@ from PE.weespas.services.auth_service import (
     resend_otp,
     get_current_user,
     hash_password,
+    current_sid,
     issue_access_token,
     publish_revocation,
     revoke_all_tokens,
@@ -57,7 +58,8 @@ def register(request: Request, background: BackgroundTasks,
 def register_verify(request: Request, data: RegistrationVerifyRequest = Body(...),
                     db: Session = Depends(get_db)):
     return complete_registration(db, data.registration_id, data.otp,
-                                 client_ip=otp_service.client_ip(request))
+                                 client_ip=otp_service.client_ip(request),
+                                 user_agent=request.headers.get("user-agent"))
 
 
 @router.post(
@@ -81,7 +83,7 @@ def login(request: Request, background: BackgroundTasks,
     # The code SMS (if any) is sent after the response, so a real number and an unknown
     # one answer in the same time.
     return login_user(db, data, client_ip=otp_service.client_ip(request),
-                      defer=background.add_task)
+                      defer=background.add_task, user_agent=request.headers.get("user-agent"))
 
 
 @router.post(
@@ -90,7 +92,8 @@ def login(request: Request, background: BackgroundTasks,
     summary="Verify the code sent to a phone and sign in",
 )
 def otp_verify(request: Request, data: OtpVerifyRequest = Body(...), db: Session = Depends(get_db)):
-    return verify_otp(db, data, client_ip=otp_service.client_ip(request))
+    return verify_otp(db, data, client_ip=otp_service.client_ip(request),
+                      user_agent=request.headers.get("user-agent"))
 
 
 @router.post(
@@ -207,17 +210,23 @@ def change_password(
     # is either intentional (user wants other devices signed out) or
     # defensive (account is compromised). Keep the current session row so
     # the user isn't kicked out of the request that just mutated state.
-    current_sid = getattr(request.state, "session_id", None)
+    cookie_sid = getattr(request.state, "session_id", None)   # analytics row, not a device session
     q = db.query(UserSession).filter(UserSession.user_id == current_user.id)
-    if current_sid:
-        q = q.filter(UserSession.id != current_sid)
+    if cookie_sid:
+        q = q.filter(UserSession.id != cookie_sid)
     q.delete(synchronize_session=False)
     # ...and end every token issued before now (the session rows are only the device
     # list — the tokens are what grant access). This device gets a fresh token below.
     revoke_all_tokens(db, current_user)
+    this_device = current_sid(current_user)
+    ended = session_service.end_other_sessions(db, current_user.id, this_device)
 
     db.commit()
     db.refresh(current_user)
-    publish_revocation(current_user)
-    logger.info("user.password.changed user_id=%s", current_user.id)
-    return {"ok": True, "token": issue_access_token(current_user)}
+    propagation = publish_revocation(current_user)
+    logger.info("user.password.changed user_id=%s ended_sessions=%s propagation=%s",
+                current_user.id, len(ended), propagation)
+    # `propagation`: "complete" once commerce / InSAR have been told; "pending" while the
+    # outbox worker still delivers it (the revocation itself is already durable).
+    return {"ok": True, "token": issue_access_token(current_user, this_device),
+            "propagation": propagation}

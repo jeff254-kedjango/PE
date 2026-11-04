@@ -31,7 +31,7 @@ from PE.weespas.core.media_policy import (
 from PE.weespas.main import app
 from PE.weespas.models.user import User
 from PE.weespas.schemas.auth import UserUpdateRequest
-from PE.weespas.services.auth_service import create_access_token
+from tests.auth_helpers import device_token
 from tests.auth_helpers import make_user, memory_sessionmaker
 
 API = "/api/v1"
@@ -184,7 +184,7 @@ def ctx(auth_redis):
         with SM() as db:
             user = make_user(db)
             uid = user.id
-        headers = {"Authorization": f"Bearer {create_access_token(uid)}"}
+        headers = {"Authorization": f"Bearer {device_token(uid)}"}
         yield SimpleNamespace(client=TestClient(app), SM=SM, uid=uid, headers=headers)
     finally:
         app.dependency_overrides.pop(get_db, None)

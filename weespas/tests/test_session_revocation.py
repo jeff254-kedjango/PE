@@ -29,7 +29,7 @@ from PE.weespas.services.auth_service import (
     UNUSABLE_PASSWORD, create_access_token, get_current_user_optional, revoke_all_tokens,
 )
 
-from tests.auth_helpers import PASSWORD, make_user, unique_phone
+from tests.auth_helpers import PASSWORD, device_token, make_user, unique_phone
 from tests.test_auth_flows import API, ctx, _err, _last_code, _signup, _wrong  # noqa: F401  (ctx: fixture)
 
 
@@ -129,8 +129,11 @@ def test_revoked_token_is_anonymous_on_optional_auth_endpoints(ctx):
     assert as_new is not None and as_new.id == signed_up["user"]["id"]
 
 
-def test_a_token_from_before_epochs_existed_works_until_the_first_revocation(ctx):
-    """Deploying this signs nobody out: a token with no `ae` claim counts as epoch 0."""
+def test_a_token_from_before_epochs_existed_works_until_the_first_revocation(ctx, monkeypatch):
+    """A token with no `ae` claim counts as epoch 0. It also carries no `sid` (it predates
+    device sessions), so it is admitted only inside the configured transition window."""
+    monkeypatch.setattr(settings, "legacy_sessionless_tokens_until",
+                        (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat())
     with ctx.SM() as db:
         user = make_user(db)
         uid = user.id
@@ -160,8 +163,8 @@ def test_a_forged_future_epoch_cannot_outlive_a_revocation(ctx):
     epoch N dies when the account moves to N+1."""
     with ctx.SM() as db:
         uid = make_user(db).id
-    current = create_access_token(uid, "user", 0)
-    ahead = create_access_token(uid, "user", 1)
+    current = device_token(uid, epoch=0)
+    ahead = device_token(uid, epoch=1)
     assert _me(ctx, current).status_code == 200
     assert _me(ctx, ahead).status_code == 401          # not the current epoch
     with ctx.SM() as db:
@@ -310,7 +313,7 @@ def _me_token(ctx, signed_up) -> str:
     """Alice's current token after her phone change: sign in again with the password."""
     with ctx.SM() as db:
         user = db.query(User).filter(User.id == signed_up["user"]["id"]).one()
-        return create_access_token(user.id, "user", user.auth_epoch)
+        return device_token(user.id, epoch=user.auth_epoch, db=db)
 
 
 def test_concurrent_revocations_each_advance_the_epoch(ctx):
@@ -355,7 +358,7 @@ def test_wrong_old_password_revokes_nothing(ctx):
 def test_sign_out_other_devices_ends_their_tokens(ctx):
     payload, signed_up = _signup(ctx)
     this_device = signed_up["token"]
-    other_device = create_access_token(signed_up["user"]["id"], "user", 0)   # a second sign-in
+    other_device = device_token(signed_up["user"]["id"], epoch=0)   # a second sign-in
     assert _me(ctx, other_device).status_code == 200
     r = ctx.client.delete(f"{API}/me/sessions", headers=_auth(this_device))
     assert r.status_code == 200

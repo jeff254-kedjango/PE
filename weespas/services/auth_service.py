@@ -63,12 +63,17 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
-def create_access_token(user_id: str, role: str = "user", epoch: int = 0) -> str:
+def create_access_token(user_id: str, role: str = "user", epoch: int = 0,
+                        sid: Optional[str] = None) -> str:
     """Mint an access token. `epoch` is the account's users.auth_epoch at mint time
     (claim `ae`): the token is honoured only while that is still the account's epoch,
-    so `revoke_all_tokens` can end it before `exp` (see _token_epoch_current)."""
+    so `revoke_all_tokens` can end it before `exp` (see _token_epoch_current). `sid` is the
+    device session (models/auth_session.py) — revoking that one session ends this token
+    without touching the account's other devices. Server-chosen, never client-supplied."""
     expire = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_expire_minutes)
     payload = {"sub": user_id, "role": role, "ae": int(epoch), "exp": expire}
+    if sid:
+        payload["sid"] = sid
     return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
 
 
@@ -87,23 +92,39 @@ def revoke_all_tokens(db: Session, user: User) -> None:
     advancing their credential epoch. Atomic in SQL (`auth_epoch = auth_epoch + 1`), so
     concurrent revocations can't collapse into one. Part of the CALLER's transaction:
     it takes effect when — and only if — the caller's commit succeeds, so a failed
-    change leaves the old epoch (and the account) exactly as it was. Call
-    `issue_access_token` after the commit to hand the current device a fresh token."""
+    change leaves the old epoch (and the account) exactly as it was. The outbox event that
+    tells commerce / InSAR is added to the SAME transaction, carrying the new epoch read back
+    under this transaction's row lock. Call `issue_access_token` after the commit to hand
+    the current device a fresh token, and `publish_revocation` to deliver the event."""
+    from PE.weespas.services import revocation_outbox
     db.query(User).filter(User.id == user.id).update(
         {User.auth_epoch: User.auth_epoch + 1}, synchronize_session=False)
+    new_epoch = db.query(User.auth_epoch).filter(User.id == user.id).scalar()
+    revocation_outbox.record_epoch_raised(db, user.id, int(new_epoch or 0))
 
 
-def publish_revocation(user: User) -> bool:
-    """After a revoking commit: tell InSAR / commerce the account's new epoch so tokens
-    they already hold stop working now, not at their TTL."""
-    from PE.weespas.services import auth_epoch_store
-    return auth_epoch_store.publish(user.id, int(user.auth_epoch or 0))
+def publish_revocation(user: User) -> str:
+    """After a revoking commit: deliver this account's pending revocation events (its epoch,
+    and the sessions it ended) to commerce / InSAR now. Returns "complete" when the store has
+    acknowledged all of them, "pending" when the worker still has to (the revocation itself is
+    already durable). Never raises for a store failure."""
+    from sqlalchemy.orm import object_session
+    from PE.weespas.models.revocation_outbox import RevocationEvent
+    from PE.weespas.services import revocation_outbox
+    db = object_session(user)
+    if db is None:
+        return revocation_outbox.PENDING
+    ids = [i for (i,) in db.query(RevocationEvent.id).filter(
+        RevocationEvent.user_id == user.id, RevocationEvent.published_at.is_(None)).all()]
+    return revocation_outbox.publish_now(db, ids)
 
 
-def issue_access_token(user: User) -> str:
-    """A fresh access token for `user` under their current epoch (read after commit)."""
+def issue_access_token(user: User, sid: Optional[str] = None) -> str:
+    """A fresh access token for `user` under their current epoch (read after commit), for
+    the SAME device session `sid` as the request that asked for it (an account-wide
+    revocation keeps the calling device signed in)."""
     role_value = user.role.value if isinstance(user.role, UserRole) else user.role
-    return create_access_token(user.id, role_value, user.auth_epoch or 0)
+    return create_access_token(user.id, role_value, user.auth_epoch or 0, sid)
 
 
 # A telemetry-scoped token can do exactly ONE thing: append best-effort metering
@@ -115,12 +136,15 @@ def issue_access_token(user: User) -> str:
 INSAR_TELEMETRY_SCOPE = "insar_telemetry"
 
 
-def create_insar_telemetry_token(user_id: str, role: str = "user", epoch: int = 0) -> str:
+def create_insar_telemetry_token(user_id: str, role: str = "user", epoch: int = 0,
+                                 sid: Optional[str] = None) -> str:
     # `ae`: the account's credential epoch — InSAR rejects the token once Weespas has
     # published a higher one (services/auth_epoch_store.py).
     expire = datetime.now(timezone.utc) + timedelta(minutes=settings.insar_telemetry_token_ttl_min)
     payload = {"sub": user_id, "role": role, "scope": INSAR_TELEMETRY_SCOPE,
                "ae": int(epoch), "exp": expire}
+    if sid:
+        payload["sid"] = sid   # the originating device session (services/session_service.py)
     # Sign RS256 with the private key once it's provisioned, so the InSAR read app can verify
     # with the PUBLIC key alone (and never mint). Until a key is configured, fall back to
     # HS256 so the rollout can land the dual-verify path before keys exist. _decode_token
@@ -146,7 +170,7 @@ _FOREIGN_SCOPES = frozenset({INSAR_TELEMETRY_SCOPE, COMMERCE_TRADE_SCOPE})
 
 def create_commerce_token(
     user_id: str, role: str = "user", scopes: list[str] | None = None, name: str | None = None,
-    epoch: int = 0,
+    epoch: int = 0, sid: str | None = None,
 ) -> str:
     expire = datetime.now(timezone.utc) + timedelta(minutes=settings.commerce_token_ttl_min)
     payload = {
@@ -157,6 +181,8 @@ def create_commerce_token(
         "ae": int(epoch),   # credential epoch — see services/auth_epoch_store.py
         "exp": expire,
     }
+    if sid:
+        payload["sid"] = sid   # the originating device session (services/session_service.py)
     # The caller's display name, carried as a claim so commerce can SNAPSHOT it onto comments/
     # inquiries at write time (commerce owns no identity and never queries the weespas DB). Optional
     # and self-asserted: it's a display convenience, never an authorization input.
@@ -197,11 +223,15 @@ def _decode_token(token: str) -> dict:
     raise JWTError(f"unsupported token algorithm: {alg!r}")
 
 
-def _build_auth_response(user: User) -> dict:
+def _build_auth_response(user: User, db: Session, *, client_ip: Optional[str] = None,
+                         user_agent: Optional[str] = None) -> dict:
+    """The response of a SUCCESSFUL sign-in: a new device session, and a token bound to it."""
+    from PE.weespas.services import session_service
     role_value = user.role.value if isinstance(user.role, UserRole) else user.role
     roles_value = list(user.roles) if user.roles else ([role_value] if role_value else [])
+    device = session_service.create_session(db, user.id, user_agent=user_agent, ip_address=client_ip)
     return {
-        "token": create_access_token(user.id, role_value, user.auth_epoch or 0),
+        "token": create_access_token(user.id, role_value, user.auth_epoch or 0, device.id),
         "user": {
             "id": user.id,
             "name": user.name,
@@ -490,7 +520,7 @@ def resend_registration_code(db: Session, registration_id: str, *,
 
 
 def complete_registration(db: Session, registration_id: str, otp: str, *,
-                          client_ip: Optional[str] = None) -> dict:
+                          client_ip: Optional[str] = None, user_agent: Optional[str] = None) -> dict:
     _spend_ip_attempt(client_ip)
     pending = _load_pending_registration(registration_id)
     check_code(otp_service.PURPOSE_REGISTER, pending["phone"], otp, binding=registration_id)
@@ -521,7 +551,7 @@ def complete_registration(db: Session, registration_id: str, otp: str, *,
     db.refresh(user)
     otp_service.delete_blob(_REGISTRATION_NS, registration_id)
     logger.info("auth.register.completed user_id=%s", user.id)
-    return _build_auth_response(user)
+    return _build_auth_response(user, db, client_ip=client_ip, user_agent=user_agent)
 
 
 # ===================== PHONE-CODE LOGIN =====================
@@ -543,7 +573,8 @@ def request_login_code(db: Session, phone: str, *, client_ip: Optional[str] = No
     return _code_sent_response(_CODE_REQUESTED_MSG)
 
 
-def verify_otp(db: Session, data: OtpVerifyRequest, *, client_ip: Optional[str] = None) -> dict:
+def verify_otp(db: Session, data: OtpVerifyRequest, *, client_ip: Optional[str] = None,
+               user_agent: Optional[str] = None) -> dict:
     _spend_ip_attempt(client_ip)
     check_code(otp_service.PURPOSE_LOGIN, data.phone, data.otp)
 
@@ -574,7 +605,7 @@ def verify_otp(db: Session, data: OtpVerifyRequest, *, client_ip: Optional[str] 
                     user.id, password_cleared)
     db.commit()
     db.refresh(user)
-    response = _build_auth_response(user)
+    response = _build_auth_response(user, db, client_ip=client_ip, user_agent=user_agent)
     response["password_cleared"] = password_cleared
     return response
 
@@ -620,7 +651,7 @@ def _password_success(identifier: str) -> None:
 
 
 def _password_login(db: Session, *, identifier: str, lookup, password: str,
-                    client_ip: Optional[str] = None) -> dict:
+                    client_ip: Optional[str] = None, user_agent: Optional[str] = None) -> dict:
     invalid = _auth_error(status.HTTP_401_UNAUTHORIZED, ERR_INVALID_CREDENTIALS,
                           "Invalid sign-in details. Check them and try again.")
     _spend_ip_attempt(client_ip, fail_open=True)
@@ -653,19 +684,19 @@ def _password_login(db: Session, *, identifier: str, lookup, password: str,
         )
 
     _password_success(identifier)
-    return _build_auth_response(user)
+    return _build_auth_response(user, db, client_ip=client_ip, user_agent=user_agent)
 
 
 def login_user(db: Session, data: LoginRequest, *, client_ip: Optional[str] = None,
-               defer=None) -> dict:
+               defer=None, user_agent: Optional[str] = None) -> dict:
     if data.email and data.password:
         email = data.email.lower()
         return _password_login(db, identifier=f"email:{email}", lookup=(User.email == email),
-                               password=data.password, client_ip=client_ip)
+                               password=data.password, client_ip=client_ip, user_agent=user_agent)
     if data.phone and data.password:
         return _password_login(db, identifier=f"phone:{data.phone}",
                                lookup=(User.phone == data.phone),
-                               password=data.password, client_ip=client_ip)
+                               password=data.password, client_ip=client_ip, user_agent=user_agent)
     if data.phone:
         return request_login_code(db, data.phone, client_ip=client_ip, defer=defer)
     raise HTTPException(status_code=400, detail="Provide email+password, phone+password, or phone for OTP")
@@ -675,6 +706,26 @@ def resend_otp(db: Session, phone: str, *, client_ip: Optional[str] = None, defe
     """Send a fresh login code (the previous one stops working). Same limits and the
     same uniform answer as the first request."""
     return request_login_code(db, phone, client_ip=client_ip, defer=defer)
+
+
+def current_sid(user: User) -> Optional[str]:
+    """The device session (`sid`) of the token that authenticated this request, or None for
+    a legacy session-less token. Set by get_current_user on the request's User instance."""
+    return getattr(user, "_auth_sid", None)
+
+
+def _revoked() -> HTTPException:
+    return _auth_error(status.HTTP_401_UNAUTHORIZED, ERR_SESSION_REVOKED,
+                       "Your session has ended. Please sign in again.")
+
+
+def _session_usable(db: Session, payload: dict, user: User):
+    """The token's device session if usable (or True for an admitted legacy token), else
+    False. Account-wide (epoch) and per-device (sid) revocation are checked independently."""
+    from PE.weespas.services import session_service
+    if not _token_epoch_current(payload, user):
+        return False
+    return session_service.active_session(db, payload, user.id)
 
 
 def get_current_user(
@@ -700,14 +751,12 @@ def get_current_user(
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
     # Revoked: the account's credential epoch moved on (phone or password changed, or
-    # the user signed out other devices). A 401 like any dead session, so every client
-    # drops it and asks for a fresh sign-in.
-    if not _token_epoch_current(payload, user):
-        raise _auth_error(
-            status.HTTP_401_UNAUTHORIZED,
-            ERR_SESSION_REVOKED,
-            "Your session has ended. Please sign in again.",
-        )
+    # the user signed out other devices), or THIS device's session was signed out on its
+    # own. A 401 like any dead session, so every client drops it and asks for a fresh
+    # sign-in.
+    device = _session_usable(db, payload, user)
+    if device is False:
+        raise _revoked()
     # An account whose phone was never verified cannot hold a session. No endpoint
     # issues a token to one any more; this check is what makes that true for tokens
     # minted BEFORE verification existed (and for any future mint path that forgets).
@@ -742,7 +791,28 @@ def get_current_user(
         except Exception:
             pass
 
+    if device is not True:
+        user._auth_sid = device.id
+        _touch_device(db, device)
     return user
+
+
+def _touch_device(db: Session, device) -> None:
+    """`last_seen_at` for the device list, at most one write per minute per device."""
+    try:
+        now = datetime.now(timezone.utc)
+        prev = device.last_seen_at
+        if prev is not None and prev.tzinfo is None:
+            prev = prev.replace(tzinfo=timezone.utc)
+        if prev is None or (now - prev) > timedelta(seconds=60):
+            device.last_seen_at = now
+            db.commit()
+    except Exception as e:
+        logger.warning("auth session touch failed: %s", e)
+        try:
+            db.rollback()
+        except Exception:
+            pass
 
 
 def get_current_user_optional(
@@ -772,19 +842,26 @@ def get_current_user_optional(
     # Same rules as get_current_user: an unverified account, or a revoked token, is not
     # an identity. It degrades to anonymous rather than quietly personalising the response.
     if user is not None and (user.phone_verified_at is None
-                             or not _token_epoch_current(payload, user)):
+                             or _session_usable(db, payload, user) is False):
         return None
     return user
 
 
 def require_insar_telemetry_token(
     credentials: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
 ) -> str:
-    """Dependency for the InSAR telemetry endpoint ONLY. Verifies a token minted by
-    ``create_insar_telemetry_token`` and returns its ``sub`` (the user id) — with
-    NO database load, so the metering hot path stays O(1) and resilient even if the
-    user row is mid-mutation. The ``sub`` is signed, so it is unforgeable; rejecting
-    any token that lacks the telemetry scope keeps normal access tokens out of here.
+    """Dependency for every Weespas endpoint the InSAR SPA calls with its telemetry token
+    (/insar/verify, /insar/shops/near, /insar/contact, /insar/contact/stream and the metering
+    sink POST /insar-telemetry/event). Verifies a token minted by
+    ``create_insar_telemetry_token`` and returns its ``sub`` (the user id).
+
+    Signature, expiry and scope (the audience: only an insar_telemetry token, never an access
+    or commerce token) are checked first; then the SAME account checks as get_current_user —
+    active account, current credential epoch, and the token's device session not revoked —
+    against the Weespas database, the authority. A revoked token must not pass the map's gate,
+    reach contact / shops data, open a stream or create metering rows. Two primary-key reads;
+    this used to be DB-free, which is exactly why a revoked token was still accepted here.
     """
     try:
         payload = _decode_token(credentials.credentials)
@@ -802,7 +879,30 @@ def require_insar_telemetry_token(
     user_id = payload.get("sub")
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token")
+    user = db.query(User).filter(User.id == user_id, User.is_active == True).first()  # noqa: E712
+    if user is None or user.phone_verified_at is None:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    if _session_usable(db, payload, user) is False:
+        raise _revoked()
     return user_id
+
+
+def telemetry_token_still_valid(token: str) -> bool:
+    """Re-run require_insar_telemetry_token's checks for an ALREADY-OPEN stream (own DB
+    session), so a revocation ends a live /insar/contact/stream too — not only new ones."""
+    from PE.weespas.core.database import SessionLocal
+    db = SessionLocal()
+    try:
+        require_insar_telemetry_token(
+            HTTPAuthorizationCredentials(scheme="Bearer", credentials=token), db)
+        return True
+    except HTTPException:
+        return False
+    except Exception:
+        logger.warning("telemetry re-validation failed — ending the stream", exc_info=True)
+        return False   # fail closed: an open stream is never kept on an unknown answer
+    finally:
+        db.close()
 
 
 # ===================== PERMISSION DEPENDENCIES =====================

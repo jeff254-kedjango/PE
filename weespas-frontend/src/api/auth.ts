@@ -122,6 +122,18 @@ export interface ActiveSessionItem {
   last_seen_at?: string | null;
   created_at?: string | null;
   is_current: boolean;
+  /** "revoking": already signed out of Weespas, still being delivered to Trade / the risk map. */
+  state?: 'active' | 'revoking';
+}
+
+/** Where a device sign-out stands (DELETE / GET /me/sessions/{id}[/revocation]).
+ *  propagation "complete": refused by every service. "pending": refused by Weespas, still
+ *  being delivered to Trade / the risk map — NOT done yet. */
+export type Propagation = 'complete' | 'pending';
+export interface SessionRevocation {
+  status: 'revoked' | 'active';
+  propagation: Propagation | null;
+  message: string;
 }
 
 export async function fetchSessions(token: string): Promise<ActiveSessionItem[]> {
@@ -130,19 +142,57 @@ export async function fetchSessions(token: string): Promise<ActiveSessionItem[]>
   });
 }
 
-export async function revokeSession(token: string, id: string): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/me/sessions/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-    headers: authHeaders(token),
-    credentials: 'include',
-  });
+/** Signs ONE device out, server-side: that device's tokens — and the commerce / InSAR
+ *  tokens minted from them — stop working. Resolves with the server's account of it: 200
+ *  `propagation: "complete"` (refused everywhere) or 202 `"pending"` (refused by Weespas,
+ *  still being delivered to Trade / the risk map). Rejects with a readable AuthError when
+ *  nothing was revoked (503 revocation_not_recorded, network) or the device is not yours
+ *  (404). Safe to repeat. */
+export async function revokeSession(token: string, id: string): Promise<SessionRevocation> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}/me/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: authHeaders(token),
+      credentials: 'include',
+    });
+  } catch {
+    throw networkError();
+  }
   if (res.status === 401) handleSessionExpired(token);
-  if (!res.ok) throw new Error(`revoke session failed: ${res.status}`);
+  if (res.status === 404) {
+    throw new AuthError('That device is no longer signed in.', { status: 404, code: 'unknown' });
+  }
+  if (!res.ok) throw await parseAuthError(res, "Couldn't sign out that device. Please try again.");
+  return res.json() as Promise<SessionRevocation>;
+}
+
+/** Re-read a sign-out's state (read-only). */
+export async function getSessionRevocation(token: string, id: string): Promise<SessionRevocation> {
+  return fetchJson<SessionRevocation>(
+    `${API_BASE_URL}/me/sessions/${encodeURIComponent(id)}/revocation`,
+    { headers: authHeaders(token) },
+  );
+}
+
+/** The device session (`sid` claim) a token belongs to — read, not verified (the server
+ *  verifies every use); only used to address this device's own session. */
+export function sessionIdOf(token: string | null): string | null {
+  try {
+    const part = (token ?? '').split('.')[1];
+    if (!part) return null;
+    const json = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof json.sid === 'string' ? json.sid : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Signs out every other device. The server revokes ALL earlier tokens — this one
  *  included — and returns a fresh token for this device, which the caller must adopt. */
-export async function revokeAllOtherSessions(token: string): Promise<{ ok: true; token: string }> {
+export async function revokeAllOtherSessions(
+  token: string,
+): Promise<{ ok: true; token: string; propagation?: Propagation }> {
   const res = await fetch(`${API_BASE_URL}/me/sessions`, {
     method: 'DELETE',
     headers: authHeaders(token),
@@ -150,7 +200,7 @@ export async function revokeAllOtherSessions(token: string): Promise<{ ok: true;
   });
   if (res.status === 401) handleSessionExpired(token);
   if (!res.ok) throw await parseAuthError(res, 'Could not sign out your other devices. Please try again.');
-  return res.json() as Promise<{ ok: true; token: string }>;
+  return res.json() as Promise<{ ok: true; token: string; propagation?: Propagation }>;
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -160,7 +210,7 @@ export async function changePassword(
   token: string,
   oldPassword: string,
   newPassword: string,
-): Promise<{ ok: true; token: string }> {
+): Promise<{ ok: true; token: string; propagation?: Propagation }> {
   // The change revokes every earlier token (this one too); adopt the returned one.
   //
   // Not fetchJson: the backend answers a WRONG OLD PASSWORD with 401 too, and treating that
@@ -194,7 +244,7 @@ export async function changePassword(
   if (!res.ok) {
     throw await parseAuthError(res, 'Could not change password. Please try again.');
   }
-  return res.json() as Promise<{ ok: true; token: string }>;
+  return res.json() as Promise<{ ok: true; token: string; propagation?: Propagation }>;
 }
 
 export async function requestSelfDeletion(

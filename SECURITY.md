@@ -373,6 +373,134 @@ one module. Properties, all enforced server-side:
   sign the user out. The InSAR SPA drops a token its data API refused and shows "session ended"
   with one automatic redirect to sign-in per minute (`lib/access.ts`).
 
+### 11.10 Per-device sessions (added 2026-11-04)
+
+- **Identity.** Every successful sign-in (password, phone code, completed sign-up) creates an
+  `auth_sessions` row; its server-generated UUID is the `sid` claim of the access token and of
+  every commerce / InSAR token minted from it (`services/session_service.py`). A client never
+  supplies it; a token whose `sid` is malformed, unknown, revoked or another account's is refused.
+  There are no refresh tokens; the token exchanges are `GET /commerce/session-token` and
+  `GET /insar/session-token`, both behind `get_current_user`, so a revoked session cannot mint.
+- **Revocation.** `DELETE /me/sessions/{id}` (own sessions only — any other id is a uniform 404)
+  sets `revoked_at` (permanent; signing in again creates a new session) and, in the SAME
+  transaction, its outbox event (§11.11). It answers **200 `propagation: "complete"`** once the
+  store commerce / InSAR read has acknowledged the tombstone, **202 `"pending"`** when the
+  revocation is durable (Weespas refuses the device already) but delivery is still in progress,
+  and **503 `revocation_not_recorded`** when the database did not record it (nothing revoked).
+  Repeats are safe and report the current state; `GET /me/sessions/{id}/revocation` reads it. The
+  account epoch is NOT touched, so the account's other devices stay signed in. Logout also
+  revokes the device's own session (best-effort).
+- **Downstream.** Commerce and InSAR honour a token only while `pe:auth_session:{sid}` reads
+  `"active"` — so a missing key (expired, store flushed) refuses too, fail-closed — and still check
+  the epoch independently. Weespas (re)marks a session active on sign-in and on every mint, with a
+  compare-and-set that never overwrites a tombstone, and re-reads the session AFTER writing the
+  marker (`session_service.prepare_downstream_mint`) — so in every interleaving a mint racing a
+  revocation either fails or has its marker overwritten by the revocation's tombstone. Store
+  unreachable or not verified whole (§11.11) → 503 (never reported as a revocation; the web app
+  keeps the user signed in).
+- **InSAR endpoints on Weespas** (`/insar/verify`, `/insar/shops/near`, `/insar/contact`,
+  `/insar/contact/stream`, `POST /insar-telemetry/event`) now check the account, epoch and session
+  in the database before anything else (`require_insar_telemetry_token`); a live contact stream is
+  re-checked every heartbeat and ends on revocation.
+- **Account-wide revocation unchanged:** phone change, password change and "sign out other
+  devices" bump the epoch as before; the caller keeps its session (fresh token, same `sid`) and the
+  account's other sessions are marked ended.
+
+### 11.11 Durable revocation propagation and store recovery (added 2026-11-04)
+
+The Weespas database is the source of truth; the Redis store commerce / InSAR read is an
+enforcement copy that is never allowed to contradict it in a way that ACCEPTS a revoked credential.
+Code: `services/revocation_outbox.py`, `workers/revocation_worker.py`, `models/revocation_outbox.py`,
+`commerce/services/auth_epoch.py`, `InSAR-Final-main/backend/app/auth_epoch.py`.
+
+**Outbox.** Every revocation writes `auth_revocation_events` in the same transaction as the
+revocation itself: `session_revoked` (one per session — unique index) for a device sign-out and
+for each session an account-wide revocation ends; `epoch_raised` (carrying the new epoch) for
+every `auth_epoch` bump. There is no state with a committed revocation and no event. The request
+then tries to publish at once; whatever is left, a worker publishes.
+
+**Workers.** A daemon thread in every API process (`REVOCATION_WORKER_ENABLED`, default on), and
+optionally standalone (`python -m PE.weespas.workers.revocation_worker`). Each cycle
+(`REVOCATION_WORKER_INTERVAL_S`): heartbeat → claim due events with a lease
+(`FOR UPDATE SKIP LOCKED`, `REVOCATION_LEASE_S`) → apply each with one Lua script (idempotent:
+tombstone SET / epoch compare-and-raise, absolute expiry = event time + retention) → only then
+mark it published → verify the store and refresh the checkpoint → periodically clean up.
+A crash anywhere leaves an unpublished event: re-claimed when its lease expires; a duplicate
+delivery is harmless. Store unreachable → the batch is released for immediate retry (no per-event
+penalty) and the worker backs off (≤ `REVOCATION_WORKER_MAX_BACKOFF_S`, jittered). An event the
+store itself rejects retries with exponential backoff + jitter (`REVOCATION_RETRY_BASE_S`, capped
+at `REVOCATION_RETRY_MAX_S`) forever; from `REVOCATION_STUCK_AFTER_ATTEMPTS` it is reported stuck.
+Nothing is ever discarded; published events are kept for the retention window.
+
+**Knowing the store is whole.** Each applied event increments `pe:auth_store:seq` in the same
+script; the acknowledgement records (store incarnation, seq). Commerce and InSAR honour a token
+only while `pe:auth_store:checkpoint` = "ok" exists. The worker refreshes it (TTL
+`AUTH_STORE_CHECKPOINT_TTL_S`) through one atomic Lua compare — the store's
+`pe:auth_store:incarnation` is the one `auth_store_state` trusts AND its seq ≥ the highest seq the
+database acknowledged in that incarnation — and only while no event is older than
+`AUTH_STORE_MAX_PENDING_AGE_S`. Otherwise the checkpoint is deleted (commerce / InSAR → 503) and the
+worker **recovers**: under a row lock (one worker at a time) it starts a new incarnation (checkpoint
+deleted first), replays every retained event, records the incarnation, and verifies again.
+- Flush / data dir lost / restart empty: no incarnation → recovered.
+- Stale snapshot restored: lower seq, or an older incarnation → recovered; its own checkpoint was
+  restored with its original absolute expiry, so it is already gone unless the snapshot is
+  younger than the checkpoint TTL (then: the worker's next cycle — bound in §11.9).
+- Data lost during a recovery: the final compare fails → not vouched for → next cycle retries.
+- Active markers lost with the store are not replayed: those devices are refused (fail closed)
+  until their next mint re-marks them (the web app does that on the 401 automatically).
+
+**Lifetimes.** Retention = tombstone / epoch-key lifetime = longest token TTL (120 min) + 1 h
+margin (absorbs clock skew between services; downstream verifiers use no leeway). A tombstone
+outlives every token minted before its revocation; once it expires the key is missing → refused,
+never active. An active marker gets that same TTL at each mint (> any token minted then). The
+checkpoint is short-lived by design. A revoked session can never be re-marked active: the mint
+checks the database before and after writing the marker, and the marker script never overwrites
+a tombstone.
+
+**Configuration** (Weespas; defaults in `core/config.py`): `AUTH_EPOCH_REDIS_URL` (the shared
+store; commerce `COMMERCE_AUTH_EPOCH_REDIS_URL` and InSAR `INSAR_AUTH_EPOCH_REDIS_URL` MUST point at
+the same Redis database), `REVOCATION_WORKER_ENABLED`, `REVOCATION_WORKER_INTERVAL_S`,
+`REVOCATION_LEASE_S`, `REVOCATION_RETRY_BASE_S`, `REVOCATION_RETRY_MAX_S`,
+`REVOCATION_STUCK_AFTER_ATTEMPTS`, `REVOCATION_WORKER_STALE_AFTER_S`,
+`REVOCATION_WORKER_MAX_BACKOFF_S`, `AUTH_STORE_CHECKPOINT_TTL_S`, `AUTH_STORE_MAX_PENDING_AGE_S`.
+
+**Deploy order.** (1) `alembic upgrade head` (b1c2d3e4f5a6, c5d6e7f8a9b0 — additive; the latter
+backfills events for sessions already revoked); (2) Weespas (its workers verify and build the
+store: watch `/health/revocation` turn 200); (3) commerce and InSAR. Commerce / InSAR of this
+version require the checkpoint: started against a store no Weespas worker maintains, they answer
+503 to every authenticated request. Older commerce / InSAR versions ignore the new keys.
+
+#### Runbook
+
+1. **Start / monitor the worker.** It starts with every API process. `GET /health/revocation`
+   → 200 when healthy, 503 with `problems` otherwise (counts and ages only: `pending_events`,
+   `oldest_pending_age_s`, `stuck_events`, `workers_alive`, `propagation_latency_s`,
+   `store_checkpoint`, `last_recovery`). Logs: `revocation.published` (with `latency_s`),
+   `revocation.publish_deferred`, `revocation.publish_failed` (ERROR once stuck),
+   `revocation.store_unreachable`, `auth_store.unverified`, `auth_store.recovery_started` /
+   `_completed`, `auth_store.checkpoint_withheld`, `revocation_worker.cycle_failed`. Standalone /
+   one-shot: `python -m PE.weespas.workers.revocation_worker [--once]`.
+2. **Growing backlog** (`pending_events` / `oldest_pending_age_s` rising): is the store reachable
+   (`redis` in the health body)? is any worker alive (`workers_alive`, table
+   `auth_revocation_workers`)? `python -m PE.weespas.scripts.revocation_status --failing` lists the
+   oldest pending events with their `last_error`.
+3. **Redis outage.** Nothing to do for correctness: revocations stay durable (API answers 202),
+   commerce / InSAR refuse with 503, Weespas itself keeps working. When Redis is back the worker
+   drains the backlog within seconds and rebuilds the store if it lost data.
+4. **Complete flush / data loss.** Automatic: the next cycle sees no trusted incarnation and
+   recovers. To force it: `revocation_status --recover`. Users' downstream tokens are refused once
+   and transparently re-minted.
+5. **Stale restore.** Automatic (seq / incarnation regression). If in doubt, `--recover`: always
+   safe. Never "fix" it by setting `pe:auth_store:checkpoint` by hand.
+6. **Restart a failed worker.** Restart the API process (or the standalone worker) at any time:
+   leased events are re-claimed after `REVOCATION_LEASE_S`; duplicates are harmless.
+7. **Repeatedly failing events.** `--failing` shows `attempts` / `last_error`. A store-side error
+   (OOM, read-only replica, ACL) fails every event — fix the store. After the fix,
+   `revocation_status --retry-now` makes every pending event due at once. Never delete an event.
+8. **Did THIS session's revocation reach enforcement?** `revocation_status --sid <session id>`:
+   `revoked_at`, its event (`published`, `attempts`, `last_error`), the store marker, and
+   `enforced_downstream` (exit code 1 if not).
+
 ### 11.9 Known limits (tracked, not done)
 
 - **Lock-out by a third party.** Anyone can spend a phone's guess budget (5 wrong codes →
@@ -389,10 +517,22 @@ one module. Properties, all enforced server-side:
   the three services (weespas `AUTH_EPOCH_REDIS_URL`, `COMMERCE_AUTH_EPOCH_REDIS_URL`,
   `INSAR_AUTH_EPOCH_REDIS_URL`); both services refuse an older token on every protected
   request and fail closed (503) if the store is unreachable; production refuses to start
-  without it. The publish happens after the revoking commit — if Redis is down at that
-  instant it is logged and re-published on the user's next downstream-token mint, and
-  until then pre-change downstream tokens keep working. Revoking ONE listed session (`DELETE /me/sessions/{id}`) removes the
-  row only — tokens are not bound to session rows; use "sign out other devices".
+  without it. Publication is durable (§11.11): a store outage delays it — commerce / InSAR
+  then refuse everything with 503 — but never loses it.
+- **Bounded windows that remain (§11.11):** (a) while a revocation is PENDING (store reachable
+  but the write not yet delivered — e.g. a blip), commerce / InSAR may still accept that device's
+  existing tokens; it is reported as pending, never as done, and if it stays pending longer than
+  `AUTH_STORE_MAX_PENDING_AGE_S` (60 s) the checkpoint is withheld and they refuse everything.
+  (b) After the store is restored from a snapshot YOUNGER than `AUTH_STORE_CHECKPOINT_TTL_S`
+  (30 s), revocations made after that snapshot may be missing until the worker's next cycle
+  (`REVOCATION_WORKER_INTERVAL_S`, 2 s) detects the regression — at most the checkpoint TTL.
+- **Session-less legacy tokens** (minted before §11.10) cannot be revoked one device at a time.
+  They are refused unless the transition window is configured (`LEGACY_SESSIONLESS_TOKENS_UNTIL`,
+  `COMMERCE_/INSAR_LEGACY_SESSIONLESS_TOKENS_UNTIL`), and even then the account epoch still ends
+  them. Deploy with the window set to deploy time + the longest token TTL (2 h) to avoid signing
+  everyone out, or leave it unset to require one sign-in per device.
+- **An open `/insar/contact/stream` ends within one heartbeat** (`CONTACT_SSE_HEARTBEAT_S`, 20 s)
+  of a revocation, not instantly; nothing is sent to a refused token.
 - **Email is unverified**, so an email address can be registered by someone who does not
   own it (they still need their own verified phone).
 - **Enumeration that remains:** `POST /auth/register` answers 409 for a taken phone/email

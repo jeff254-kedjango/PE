@@ -19,12 +19,17 @@ class _Store:
             raise ConnectionError("down")
         return self.data.get(key)
 
+    def mget(self, *keys):
+        return [self.get(k) for k in keys]
+
 
 @pytest.fixture
 def store(monkeypatch):
     monkeypatch.setenv("INSAR_AUTH_EPOCH_REDIS_URL", "redis://example.invalid/0")
     import app.auth_epoch as ae
     s = _Store()
+    s.data["pe:auth_session:s-default"] = "active"   # the device session _tok's tokens name
+    s.data["pe:auth_store:checkpoint"] = "ok"         # the store is verified whole
     monkeypatch.setattr(ae, "_get_client", lambda: s)
     return s
 
@@ -39,7 +44,7 @@ def make_token(rsa_keypair):
 
 def _tok(make_token, sub, **extra):
     return {"Authorization": "Bearer " + make_token(
-        {"sub": sub, "role": "user", "scope": "insar_telemetry",
+        {"sub": sub, "role": "user", "scope": "insar_telemetry", "sid": "s-default",
          "exp": int(time.time()) + 300, **extra})}
 
 

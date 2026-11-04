@@ -58,6 +58,40 @@ PASSWORD = "correct-horse-battery-1"
 checks: list[tuple[str, bool]] = []
 
 
+def redis_lib():
+    import redis
+    return redis
+
+
+def store_db():
+    return redis_lib().Redis(port=PORTS["redis"], db=5, decode_responses=True)
+
+
+def wait_store_verified(timeout: float = 30.0) -> bool:
+    """Until Weespas' worker has verified the shared store (health endpoint 200)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if httpx.get(f"http://127.0.0.1:{PORTS['weespas']}/health/revocation", timeout=5).status_code == 200:
+                return True
+        except httpx.HTTPError:
+            pass
+        time.sleep(0.25)
+    return False
+
+
+def never_accepted(tokens: list[tuple[str, str]], seconds: float = 3.0) -> tuple[bool, set]:
+    """Poll commerce + InSAR with these (commerce, InSAR) token pairs for a while: True iff no
+    request was ever answered 200. Also returns every status seen."""
+    seen: set = set()
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        for pair in tokens:
+            seen.update(downstream(*pair))
+        time.sleep(0.1)
+    return 200 not in seen, seen
+
+
 def check(name: str, ok: bool, detail: str = "") -> None:
     checks.append((name, ok))
     print(f"  {'✓' if ok else '✗'} {name}{'' if ok else '  — ' + detail}")
@@ -94,8 +128,10 @@ class Stack:
         (root / "PE").symlink_to(REPO)          # the code imports PE.weespas / PE.commerce
         redis_url = f"redis://127.0.0.1:{PORTS['redis']}"
 
-        self.spawn("redis", ["redis-server", "--port", str(PORTS["redis"]), "--bind", "127.0.0.1",
-                             "--save", "", "--appendonly", "no"], {}, d)
+        self.redis_argv = ["redis-server", "--port", str(PORTS["redis"]), "--bind", "127.0.0.1",
+                           "--save", "", "--appendonly", "no", "--dir", str(d), "--dbfilename", "dump.rdb"]
+        self.spawn("redis", self.redis_argv, {}, d)
+        self.redis_proc = self.procs[-1]
 
         pgbin = Path(sorted(Path("/usr/lib/postgresql").glob("*/bin"))[-1])
         self.pg_ctl = pgbin / "pg_ctl"
@@ -107,12 +143,19 @@ class Stack:
                         "start"], check=True, capture_output=True)
         subprocess.run([pgbin / "createdb", "-h", "127.0.0.1", "-p", str(PORTS["pg"]), "-U", "e2e",
                         "commerce"], check=True)
+        subprocess.run([pgbin / "createdb", "-h", "127.0.0.1", "-p", str(PORTS["pg"]), "-U", "e2e",
+                        "weespas"], check=True)
 
         self.outbox = d / "sms-outbox.jsonl"
         weespas_env = {
             "PYTHONPATH": str(root), "APP_ENV": "test", "SMS_PROVIDER": "test_outbox",
             "SMS_TEST_OUTBOX_PATH": str(self.outbox), "COOKIE_SECURE": "false",
-            "DATABASE_URL": f"sqlite:///{d / 'weespas.sqlite3'}",
+            # Weespas on real PostgreSQL too (row locks / SKIP LOCKED of the revocation outbox).
+            "DATABASE_URL": f"postgresql+psycopg2://e2e@127.0.0.1:{PORTS['pg']}/weespas",
+            # The in-process propagation worker, fast for the run; a short checkpoint so a
+            # stale-snapshot restore is observable within the run.
+            "REVOCATION_WORKER_ENABLED": "true", "REVOCATION_WORKER_INTERVAL_S": "0.5",
+            "AUTH_STORE_CHECKPOINT_TTL_S": "4",
             "SECRET_KEY": secrets.token_urlsafe(48),
             "REDIS_URL": f"{redis_url}/0", "AUTH_EPOCH_REDIS_URL": f"{redis_url}/5",
             "CELERY_BROKER_URL": f"{redis_url}/1", "CELERY_RESULT_BACKEND": f"{redis_url}/1",
@@ -124,9 +167,12 @@ class Stack:
         subprocess.run([REPO / "weespas/.venv/bin/python", "-c",
                         "import PE.weespas.main; from PE.weespas.core.database import create_tables; create_tables()"],
                        env={**os.environ, **weespas_env}, cwd=d / "wcwd", check=True, capture_output=True)
-        wlog = self.spawn("weespas", [str(REPO / "weespas/.venv/bin/python"), "-m", "uvicorn",
-                                      "PE.weespas.main:app", "--host", "127.0.0.1",
-                                      "--port", str(PORTS["weespas"])], weespas_env, d / "wcwd")
+        self.weespas_spec = ([str(REPO / "weespas/.venv/bin/python"), "-m", "uvicorn",
+                              "PE.weespas.main:app", "--host", "127.0.0.1",
+                              "--port", str(PORTS["weespas"])], weespas_env, d / "wcwd")
+        wlog = self.spawn("weespas", *self.weespas_spec)
+        self.weespas_proc = self.procs[-1]
+        self.redis_url = redis_url
         (d / "ccwd").mkdir()
         clog = self.spawn("commerce", [str(REPO / "commerce/.venv/bin/python"), "-m", "uvicorn",
                                        "PE.commerce.main:app", "--host", "127.0.0.1",
@@ -147,6 +193,40 @@ class Stack:
         wait_http(f"http://127.0.0.1:{PORTS['weespas']}/health", "weespas", wlog)
         wait_http(f"http://127.0.0.1:{PORTS['commerce']}/health", "commerce", clog)
         wait_http(f"http://127.0.0.1:{PORTS['insar']}/health", "insar", ilog, tries=240)
+
+    def kill_redis(self) -> None:
+        """Hard stop (SIGKILL): nothing is saved; with --save "" a restart comes back EMPTY."""
+        self.redis_proc.kill()
+        self.redis_proc.wait(timeout=10)
+        self.procs.remove(self.redis_proc)
+
+    def start_redis(self, from_snapshot: str | None = None) -> None:
+        (self.dir / "dump.rdb").unlink(missing_ok=True)
+        if from_snapshot:
+            shutil.copy(self.dir / from_snapshot, self.dir / "dump.rdb")
+        self.spawn("redis-restarted", self.redis_argv, {}, self.dir)
+        self.redis_proc = self.procs[-1]
+        for _ in range(100):
+            try:
+                if redis_lib().Redis(port=PORTS["redis"]).ping():
+                    return
+            except Exception:
+                time.sleep(0.05)
+        raise RuntimeError("redis did not come back")
+
+    def snapshot_redis(self, name: str) -> None:
+        r = redis_lib().Redis(port=PORTS["redis"])
+        r.save()
+        shutil.copy(self.dir / "dump.rdb", self.dir / name)
+
+    def restart_weespas(self) -> None:
+        """Stop the Weespas API and start it again on the same database and Redis."""
+        self.weespas_proc.send_signal(signal.SIGTERM)
+        self.weespas_proc.wait(timeout=15)
+        self.procs.remove(self.weespas_proc)
+        log = self.spawn("weespas-restarted", *self.weespas_spec)
+        self.weespas_proc = self.procs[-1]
+        wait_http(f"http://127.0.0.1:{PORTS['weespas']}/health", "weespas (restarted)", log)
 
     def stop(self) -> None:
         for p in self.procs:
@@ -203,7 +283,7 @@ def signup(stack: Stack, tag: str) -> dict:
     done = httpx.post(f"{W}/auth/register/verify", json={
         "registration_id": r.json()["registration_id"], "otp": code_for(stack, phone, 0)})
     assert done.status_code == 201, done.text
-    return {"token": done.json()["token"], "phone": phone, "password": PASSWORD}
+    return {"token": done.json()["token"], "phone": phone, "password": PASSWORD, "email": email}
 
 
 def mint(weespas_token: str) -> tuple[str, str]:
@@ -271,14 +351,161 @@ def scenario(stack: Stack, label: str, revoke, alice: dict, bob: dict) -> None:
           httpx.get(f"{W}/auth/me", headers=bearer(bob["token"])).status_code == 200)
 
 
+def sign_in(user: dict, agent: str) -> str:
+    r = httpx.post(f"{W}/auth/login", json={"email": user["email"], "password": user["password"]},
+                   headers={"User-Agent": agent})
+    assert r.status_code == 200, r.text
+    return r.json()["token"]
+
+
+def sid_of(token: str) -> str:
+    import base64
+    body = token.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))["sid"]
+
+
+def me(token: str) -> int:
+    return httpx.get(f"{W}/auth/me", headers=bearer(token)).status_code
+
+
+def per_device_scenario(stack: Stack, carol: dict, bob: dict) -> None:
+    """Devices A, B, C of one account; B is signed out from A. No account-wide revocation."""
+    import concurrent.futures
+    import redis as redis_lib
+    print("\n[per-device sign-out]")
+    a = carol["token"]
+    b, c = sign_in(carol, "device-B"), sign_in(carol, "device-C")
+    check("three independent sessions (distinct sid)", len({sid_of(t) for t in (a, b, c)}) == 3)
+    tokens = {k: mint(t) for k, t in (("a", a), ("b", b), ("c", c))}
+    check("all three devices reach commerce + InSAR",
+          all(downstream(*tokens[k]) == (200, 200) for k in "abc"))
+    store = redis_lib.Redis.from_url(f"{stack.redis_url}/5", decode_responses=True)
+    epoch_key = f"pe:auth_epoch:{json.loads(__import__('base64').urlsafe_b64decode(a.split('.')[1] + '==').decode())['sub']}"
+    epoch_before = store.get(epoch_key)
+
+    # Mints for B racing B's sign-out (real concurrency, real HTTP).
+    def mint_b():
+        # 16 concurrent requests on a single SQLite-backed worker: allow for queueing. A mint
+        # that times out handed the client no token, so it counts as "nothing minted".
+        try:
+            r = httpx.get(f"{W}/commerce/session-token", headers=bearer(b), timeout=30)
+        except httpx.TimeoutException:
+            return None
+        return r.json()["token"] if r.status_code == 200 else None
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        racers = [pool.submit(mint_b) for _ in range(16)]
+        t0 = time.monotonic()
+        rv = httpx.delete(f"{W}/me/sessions/{sid_of(b)}", headers=bearer(a), timeout=60)
+        print(f"    (sign-out answered in {time.monotonic() - t0:.1f}s under 16 concurrent mints)")
+        raced = [f.result() for f in racers]
+    check("B signed out from A (200, propagation complete)",
+          rv.status_code == 200 and rv.json().get("propagation") == "complete", f"{rv.status_code} {rv.text[:100]}")
+    check("B: Weespas token refused", me(b) == 401)
+    after = downstream(*tokens["b"])
+    check("B: its EXISTING commerce token refused by commerce", after[0] == 401, str(after))
+    check("B: its EXISTING InSAR token refused by InSAR", after[1] == 401, str(after))
+    check("B: /insar/verify refuses its InSAR token",
+          httpx.get(f"{W}/insar/verify", headers=bearer(tokens["b"][1])).status_code == 401)
+    check("B: cannot mint new commerce / InSAR tokens",
+          httpx.get(f"{W}/commerce/session-token", headers=bearer(b)).status_code == 401
+          and httpx.get(f"{W}/insar/session-token", headers=bearer(b)).status_code == 401)
+    live = [t for t in raced if t and httpx.get(f"{C}/me/saves", headers=bearer(t)).status_code != 401]
+    check(f"B: none of the {sum(1 for t in raced if t)} tokens minted in the race works", not live)
+    check("A and C: Weespas + their own downstream tokens still work",
+          me(a) == 200 and me(c) == 200
+          and downstream(*tokens["a"]) == (200, 200) and downstream(*tokens["c"]) == (200, 200))
+    check("account epoch unchanged by a per-device sign-out", store.get(epoch_key) == epoch_before)
+    check("another account unaffected", me(bob["token"]) == 200)
+    again = httpx.delete(f"{W}/me/sessions/{sid_of(b)}", headers=bearer(a))
+    check("repeating the sign-out is safe (200 complete again)",
+          again.status_code == 200 and again.json().get("propagation") == "complete")
+
+    # Restart Weespas, then lose the whole shared store.
+    stack.restart_weespas()
+    check("after a Weespas restart: B still refused, A still works", me(b) == 401 and me(a) == 200)
+    store.flushdb()
+    ok, seen = never_accepted([tokens["b"]])
+    check("store lost: B's tokens are never accepted while the store is rebuilt "
+          "(503 until verified, then 401)", ok and seen <= {401, 503}, str(seen))
+    check("store lost: B still cannot mint",
+          httpx.get(f"{W}/commerce/session-token", headers=bearer(b)).status_code == 401)
+    check("store lost: the worker rebuilds and verifies it", wait_store_verified())
+    check("store rebuilt: B's old downstream tokens refused (401)", downstream(*tokens["b"]) == (401, 401),
+          str(downstream(*tokens["b"])))
+    healed = mint(a)
+    check("store rebuilt: A re-mints and works again (self-healing)", downstream(*healed) == (200, 200))
+    carol["token"] = a
+
+
+def infrastructure_scenario(stack: Stack, dave: dict, bob: dict) -> None:
+    """The store dies mid-revocation, comes back empty, and is later restored from a STALE
+    snapshot that still says "active" for a since-revoked device."""
+    print("\n[infrastructure failures: store killed, restarted empty, restored stale]")
+    a = dave["token"]
+    b, c = sign_in(dave, "device-B"), sign_in(dave, "device-C")
+    toks = {k: mint(t) for k, t in (("a", a), ("b", b), ("c", c))}
+    check("all devices work before the outage", all(downstream(*toks[k]) == (200, 200) for k in "abc"))
+
+    stack.kill_redis()
+    t0 = time.monotonic()
+    rv = httpx.delete(f"{W}/me/sessions/{sid_of(b)}", headers=bearer(a), timeout=30)
+    took = time.monotonic() - t0
+    check("store down: sign-out of B answers 202 PENDING (not done, not an error)",
+          rv.status_code == 202 and rv.json().get("propagation") == "pending", f"{rv.status_code} {rv.text[:120]}")
+    check(f"store down: the request answered promptly ({took:.1f}s)", took < 8)
+    check("store down: Weespas refuses B at once (database)", me(b) == 401)
+    check("store down: A's and B's downstream tokens fail CLOSED (503), never 200",
+          downstream(*toks["a"]) == (503, 503) and downstream(*toks["b"]) == (503, 503),
+          f"{downstream(*toks['a'])} {downstream(*toks['b'])}")
+    h = httpx.get(f"http://127.0.0.1:{PORTS['weespas']}/health/revocation", timeout=10)
+    check("store down: /health/revocation is 503 and names the problem",
+          h.status_code == 503 and "store unreachable" in h.json().get("problems", []), h.text[:200])
+    st = httpx.get(f"{W}/me/sessions/{sid_of(b)}/revocation", headers=bearer(a))
+    check("store down: B's sign-out status stays 'pending'", st.status_code == 202)
+
+    stack.start_redis()                                   # back — EMPTY
+    ok, seen = never_accepted([toks["a"], toks["b"]])
+    check("store back (empty): no token of B, nor of A (its marker was lost), is ever accepted "
+          "while the store is rebuilt", ok, str(seen))
+    check("store back: worker drains the backlog and rebuilds the store", wait_store_verified())
+    st = httpx.get(f"{W}/me/sessions/{sid_of(b)}/revocation", headers=bearer(a))
+    check("store back: B's sign-out now 'complete'", st.status_code == 200 and st.json()["propagation"] == "complete")
+    check("store back: B's tokens refused by commerce + InSAR", downstream(*toks["b"]) == (401, 401))
+    fresh_a, fresh_c = mint(a), mint(c)
+    check("store back: A and C re-mint and work", downstream(*fresh_a) == (200, 200) and downstream(*fresh_c) == (200, 200))
+
+    # Stale snapshot: taken while C is active; then C is revoked (complete); then restored.
+    stack.snapshot_redis("stale.rdb")
+    rc = httpx.delete(f"{W}/me/sessions/{sid_of(c)}", headers=bearer(a))
+    check("C signed out: 200 complete", rc.status_code == 200 and rc.json()["propagation"] == "complete")
+    check("C: its tokens refused", downstream(*fresh_c) == (401, 401))
+    time.sleep(5)                                         # the snapshot's checkpoint ages out
+    stack.kill_redis()
+    stack.start_redis(from_snapshot="stale.rdb")
+    marker = store_db().get(f"pe:auth_session:{sid_of(c)}")
+    print(f"    (C's marker right after the restore: {marker!r} — 'active' = the stale snapshot, "
+          f"'revoked' = the worker already repaired it)")
+    ok, seen = never_accepted([fresh_c])
+    check("stale restore: C's tokens are never accepted while / after the store is repaired", ok, str(seen))
+    check("stale restore: the worker detects the regression and rebuilds", wait_store_verified())
+    check("stale restore: C refused (401) by commerce + InSAR after recovery",
+          downstream(*fresh_c) == (401, 401), str(downstream(*fresh_c)))
+    check("stale restore: A works again after a re-mint", downstream(*mint(a)) == (200, 200))
+    check("another account unaffected throughout", me(bob["token"]) == 200)
+
+
 def main() -> int:
     stack = Stack()
     try:
         stack.start()
+        if not wait_store_verified(60):
+            raise SystemExit("the shared store was never verified by Weespas' worker")
         alice, bob = signup(stack, "alice"), signup(stack, "bob")
         scenario(stack, "phone change", lambda u: change_phone(stack, u), alice, bob)
         scenario(stack, "password change", change_password, alice, bob)
         scenario(stack, "sign out other devices", sign_out_others, alice, bob)
+        per_device_scenario(stack, signup(stack, "carol"), bob)
+        infrastructure_scenario(stack, signup(stack, "dave"), bob)
     finally:
         stack.stop()
     failed = [n for n, ok in checks if not ok]

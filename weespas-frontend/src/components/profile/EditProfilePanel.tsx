@@ -250,7 +250,12 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     try {
       const res = await changePassword(token, oldPw, newPw);
       adoptToken(res.token);   // the change revoked every earlier token, this one too
-      setPwStatus({ kind: 'ok', msg: 'Password updated. Other devices have been signed out.' });
+      setPwStatus({
+        kind: 'ok',
+        msg: res.propagation === 'pending'
+          ? 'Password updated. Other devices are signed out of Weespas; finishing on Trade and the risk map…'
+          : 'Password updated. Other devices have been signed out.',
+      });
       setOldPw('');
       setNewPw('');
     } catch (err: unknown) {

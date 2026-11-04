@@ -85,6 +85,10 @@ class Settings(BaseSettings):
     # at once (services/auth_epoch.py). Empty = check inert (dev only — production refuses
     # to start without it).
     commerce_auth_epoch_redis_url: str = ""
+    # Tokens minted before device sessions existed carry no `sid` and cannot be revoked one
+    # device at a time. With the store configured they are accepted only while this ISO-8601
+    # instant has not passed (set it to deploy time + the commerce token TTL). Empty = refused.
+    commerce_legacy_sessionless_tokens_until: str = ""
 
     # ---- Settlement (§6/§7 — the LEDGER, not the live M-Pesa rail) ----
     # Which payment rail to use. ONLY "stub" exists today (inert, moves no money). The real

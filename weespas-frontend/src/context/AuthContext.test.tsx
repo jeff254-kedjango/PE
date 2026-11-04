@@ -272,3 +272,21 @@ describe('adopting a rotated token', () => {
     expect(JSON.parse(localStorage.getItem('weespas_user')!).phone).toBe('+254700000001');
   });
 });
+
+describe('logout ends this device on the server too', () => {
+  it('asks the server to revoke this device session, then clears the local session', async () => {
+    const sid = 'sid-logout';
+    const token = `h.${btoa(JSON.stringify({ sub: 'u-1', sid })).replace(/=+$/, '')}.s`;
+    seedStorage(VERIFIED_USER, token);
+    const api = mockApi({
+      'GET /auth/me': () => ({ body: VERIFIED_USER }),
+      [`DELETE /me/sessions/${sid}`]: () => ({ status: 204 }),
+    });
+    renderWithAuth(<Probe />);
+    await waitFor(() => expect(screen.getByTestId('authed')).toHaveTextContent('true'));
+    act(() => auth.logout());
+    expect(localStorage.getItem('weespas_token')).toBeNull();
+    await waitFor(() => expect(api.callsTo(`DELETE /me/sessions/${sid}`)).toHaveLength(1));
+    expect(api.callsTo(`DELETE /me/sessions/${sid}`)[0].headers.Authorization).toBe(`Bearer ${token}`);
+  });
+});

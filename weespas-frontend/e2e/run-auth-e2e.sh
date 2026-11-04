@@ -124,6 +124,9 @@ export CELERY_BROKER_URL="redis://127.0.0.1:$REDIS_PORT/1"
 export CELERY_RESULT_BACKEND="redis://127.0.0.1:$REDIS_PORT/1"
 export CORS_ORIGINS="http://127.0.0.1:$WEB_PORT,http://localhost:$WEB_PORT"
 export OTP_SEND_COOLDOWN_S="${OTP_SEND_COOLDOWN_S:-6}"     # shipped default: 60
+# Revocation propagation worker (in-process, the shipped default) — a 1 s cycle instead of 2 s
+# so pending sign-outs complete promptly in the browser specs.
+export REVOCATION_WORKER_INTERVAL_S="${REVOCATION_WORKER_INTERVAL_S:-1}"
 unset AT_API_KEY || true
 
 if [ "$DOWNSTREAM" = "1" ]; then

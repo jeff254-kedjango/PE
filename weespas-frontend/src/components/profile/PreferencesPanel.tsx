@@ -10,7 +10,7 @@
 //   so opening the panel twice in quick succession hits the cache.
 // - Preference toggles (privacy, notifications, search defaults) write
 //   through useUpdateMe → optimistic ['auth', 'me'] cache, no extra GET.
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Icon from '../ui/Icon';
 import TrustedImage from '../ui/TrustedImage';
@@ -36,6 +36,7 @@ import './PreferencesPanel.css';
 
 const DISMISSALS_KEY = ['me', 'dismissals'] as const;
 const SESSIONS_KEY = ['me', 'sessions'] as const;
+const REVOKING_POLL_MS = 3000;
 
 // Tiny UA parser — covers ~95% of real traffic with 30 lines. Far cheaper
 // than ua-parser-js (which ships 50+ KB minified) and runs synchronously
@@ -103,7 +104,7 @@ const ToggleRow: React.FC<{
 const PreferencesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const { data: me } = useMe();
   const updateMe = useUpdateMe();
-  const { token, adoptToken } = useAuth();
+  const { token, adoptToken, logout } = useAuth();
   const queryClient = useQueryClient();
 
   // ─── Privacy ──────────────────────────────────────────────────────
@@ -173,29 +174,69 @@ const PreferencesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   });
 
   // ─── Active sessions (Phase 5) ───────────────────────────────────
+  // While any sign-out is still being delivered to Trade / the risk map ("revoking"), the list
+  // is re-read every few seconds; a row leaves the list only once the server says it is done.
   const sessionsQ = useQuery<ActiveSessionItem[], Error>({
     queryKey: SESSIONS_KEY,
     queryFn: () => fetchSessions(token!),
     enabled: !!token,
     staleTime: 30_000,
+    refetchInterval: (q) =>
+      (q.state.data ?? []).some((s) => s.state === 'revoking') ? REVOKING_POLL_MS : false,
   });
 
+  // Signing ONE device out. Nothing is removed from the list until the server has confirmed
+  // the revocation is complete everywhere (no optimistic update: a device must never LOOK
+  // signed out while it isn't). A "pending" answer keeps the row, marked as signing out.
+  const [revokeNotice, setRevokeNotice] = useState<string | null>(null);
+  const [awaiting, setAwaiting] = useState<Record<string, string>>({});   // id → device label
   const revokeOne = useMutation({
-    mutationFn: (id: string) => revokeSession(token!, id),
-    onMutate: async (id) => {
-      await queryClient.cancelQueries({ queryKey: SESSIONS_KEY });
-      const prev = queryClient.getQueryData<ActiveSessionItem[]>(SESSIONS_KEY) ?? [];
-      queryClient.setQueryData<ActiveSessionItem[]>(
-        SESSIONS_KEY,
-        prev.filter((s) => s.id !== id),
-      );
-      return { prev };
+    mutationFn: (s: ActiveSessionItem) => revokeSession(token!, s.id),
+    onMutate: () => setRevokeNotice(null),
+    onSuccess: (result, s) => {
+      if (s.is_current) {
+        // This device signed itself out on the server (Weespas already refuses it, whatever
+        // the downstream delivery state): drop the local session and every cached per-user
+        // query (downstream tokens included), then go to sign-in.
+        logout();
+        navigate('/login', { replace: true });
+        return;
+      }
+      const ua = parseUA(s.user_agent);
+      const label = `${ua.browser} on ${ua.os}`;
+      if (result.propagation === 'complete') {
+        setRevokeNotice(`Signed out ${label} on every service.`);
+        setAwaiting((a) => {
+          const { [s.id]: _done, ...rest } = a;
+          return rest;
+        });
+        queryClient.setQueryData<ActiveSessionItem[]>(
+          SESSIONS_KEY,
+          (rows) => (rows ?? []).filter((r) => r.id !== s.id),
+        );
+      } else {
+        setRevokeNotice(`${label} is signed out of Weespas. Finishing on Trade and the risk map…`);
+        setAwaiting((a) => ({ ...a, [s.id]: label }));
+        queryClient.setQueryData<ActiveSessionItem[]>(
+          SESSIONS_KEY,
+          (rows) => (rows ?? []).map((r) => (r.id === s.id ? { ...r, state: 'revoking' } : r)),
+        );
+      }
+      queryClient.invalidateQueries({ queryKey: SESSIONS_KEY });
     },
-    onError: (_e, _v, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(SESSIONS_KEY, ctx.prev);
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: SESSIONS_KEY }),
+    // Failed: nothing changed on the server — re-read the list so it shows exactly that.
+    onError: () => queryClient.invalidateQueries({ queryKey: SESSIONS_KEY }),
   });
+
+  // A pending sign-out that the server now reports finished (the row left the list).
+  useEffect(() => {
+    const rows = sessionsQ.data;
+    if (!rows) return;
+    const done = Object.keys(awaiting).filter((id) => !rows.some((r) => r.id === id));
+    if (done.length === 0) return;
+    setRevokeNotice(`Signed out ${done.map((id) => awaiting[id]).join(', ')} on every service.`);
+    setAwaiting((a) => Object.fromEntries(Object.entries(a).filter(([id]) => !done.includes(id))));
+  }, [sessionsQ.data, awaiting]);
 
   const [showRevokeAllConfirm, setShowRevokeAllConfirm] = useState(false);
   const revokeAll = useMutation({
@@ -487,36 +528,50 @@ const PreferencesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             <div className="prefs-sessions">
               {sessionsQ.data!.map((s) => {
                 const ua = parseUA(s.user_agent);
+                const revoking = s.state === 'revoking';
                 return (
-                  <div key={s.id} className={`prefs-session ${s.is_current ? 'prefs-session--current' : ''}`}>
+                  <div key={s.id} className={`prefs-session ${s.is_current ? 'prefs-session--current' : ''}`}
+                       data-state={s.state ?? 'active'}>
                     <div className="prefs-session__main">
                       <span className="prefs-session__device">
                         {ua.browser} on {ua.os}
                         {s.is_current && <span className="prefs-session__current">Current</span>}
+                        {revoking && <span className="prefs-session__revoking">Signing out…</span>}
                       </span>
                       <span className="prefs-session__meta">
                         {s.geo_city ?? s.geo_county ?? s.ip_address ?? '—'} · {timeAgo(s.last_seen_at)}
                       </span>
                     </div>
-                    {!s.is_current && (
-                      <button
-                        type="button"
-                        className="prefs-link-btn"
-                        onClick={() => revokeOne.mutate(s.id)}
-                      >
-                        Sign out
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="prefs-link-btn"
+                      onClick={() => revokeOne.mutate(s)}
+                      disabled={revokeOne.isPending}
+                      aria-label={revoking ? `Check sign-out of ${ua.browser} on ${ua.os}`
+                        : s.is_current ? 'Sign out this device' : `Sign out ${ua.browser} on ${ua.os}`}
+                    >
+                      {revokeOne.isPending && revokeOne.variables?.id === s.id ? 'Signing out…'
+                        : revoking ? 'Check again' : 'Sign out'}
+                    </button>
                   </div>
                 );
               })}
             </div>
             {revokeOne.isError && (
-              <p className="prefs-error" role="alert">Couldn't sign out that device. Please try again.</p>
+              <p className="prefs-error" role="alert">
+                {revokeOne.error instanceof Error && revokeOne.error.message
+                  ? revokeOne.error.message
+                  : "Couldn't sign out that device. Please try again."}
+              </p>
+            )}
+            {revokeNotice && !revokeOne.isError && (
+              <p className="prefs-ok" role="status">{revokeNotice}</p>
             )}
             {revokeAll.isSuccess && (
               <p className="prefs-ok" role="status">
-                Signed out of every other device. This device is still signed in.
+                {revokeAll.data?.propagation === 'pending'
+                  ? 'Signed out of every other device on Weespas. Finishing on Trade and the risk map… This device is still signed in.'
+                  : 'Signed out of every other device. This device is still signed in.'}
               </p>
             )}
             {revokeAll.isError && (

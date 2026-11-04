@@ -49,6 +49,12 @@ finds one.
   spec" below). `media-servers.cjs` is its pair of throwaway image servers.
 - `listing-fixture.cjs` — the listings both of those specs look at, staged once per run.
 - `auth.e2e.cjs` — the authentication scenarios. CommonJS (`.cjs`) because this package is `"type": "module"` and only `require()` honours `NODE_PATH`; the `.e2e.cjs` name also keeps vitest from collecting it.
+- `account-security.e2e.cjs` — phone change (password step-up + code from the outbox), password
+  change (a wrong old password keeps the session), "sign out other devices", and a session
+  revoked on another device; each checks what the page shows, which token it holds afterwards,
+  and that the revoked token is never sent again (see "Account-security and downstream specs").
+- `downstream.e2e.cjs` — commerce and InSAR from a signed-in browser; needs `E2E_DOWNSTREAM=1`
+  (otherwise reported as skipped). `dev/e2e/insar_nodata_fixture.py` builds its InSAR data.
 - `helpers.cjs` — outbox reader, API helpers, page helpers.
 - `global-setup.cjs` — creates the one admin the scenarios need through the real procedure:
   sign up + verify, then `python -m PE.weespas.scripts.bootstrap_admin --email … --phone-last4 …`.
@@ -149,3 +155,28 @@ If `@playwright/test` is ALSO present in `weespas-frontend/node_modules`, Node r
 spec's `require` there first, so put that directory first in `NODE_PATH` (the CLI and the
 specs must be the same copy, or Playwright reports "did not expect test…() to be called
 here"), e.g. `NODE_PATH=$PWD/weespas-frontend/node_modules:/tmp/pw/node_modules`.
+
+## Account-security and downstream specs
+
+```bash
+weespas-frontend/e2e/run-auth-e2e.sh account-security                 # Weespas only
+E2E_DOWNSTREAM=1 weespas-frontend/e2e/run-auth-e2e.sh downstream      # + commerce + InSAR
+E2E_DOWNSTREAM=1 weespas-frontend/e2e/run-auth-e2e.sh                 # every spec
+```
+
+`E2E_DOWNSTREAM=1` additionally starts, on private ports and sharing this run's Redis as the
+account auth-epoch store (`pe:auth_epoch:*`): **commerce** (its own database in the throwaway
+Postgres — needs `initdb` + PostGIS, `COMMERCE_PYTHON`), the **InSAR read API** serving a
+throwaway copy of `demo.duckdb` (`INSAR_PYTHON`), and the **InSAR SPA** (vite, proxying `/api` to
+it). Weespas signs both services' tokens with the dev key pair in `dev/keys`. The copy holds three
+fixture buildings (`dev/e2e/insar_nodata_fixture.py`): one measured at exactly 0.0 mm/yr, one
+unmeasured, one unmeasured with a structural UNSAFE flag (tier HIGH).
+
+`downstream.e2e.cjs` covers: commerce working with the page's token; a password change on this
+device replacing the cached commerce token (the old one is refused by the real commerce); a
+refused commerce token renewed once without touching the Weespas session (the expiry is
+simulated by answering requests that carry that one token with 401 in transit); commerce refusing
+every token → one renewal, no loop, no sign-out; a Weespas session revoked on another device →
+one redirect to sign-in, and signing in again restores commerce; InSAR's sidebar, map tooltip and
+CSV keeping a measured 0.0 apart from "no data" (HIGH preserved); and an InSAR token revoked while
+the map is open → "session ended", one redirect to sign-in, and sign-in returning to the map.

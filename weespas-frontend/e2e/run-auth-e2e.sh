@@ -22,7 +22,16 @@
 #   redis-server on PATH; initdb/pg_ctl on PATH or under /usr/lib/postgresql/*/bin (optional).
 #
 # Usage:  NODE_PATH=/tmp/pw/node_modules weespas-frontend/e2e/run-auth-e2e.sh [playwright args]
-#   KEEP_STACK=1   leave the stack running afterwards (prints how to stop it)
+#   KEEP_STACK=1     leave the stack running afterwards (prints how to stop it)
+#   E2E_DOWNSTREAM=1 ALSO start the downstream services the commerce / InSAR specs need, all
+#                    sharing this run's Redis as the account auth-epoch store:
+#                      * commerce (uvicorn, its own database in the same throwaway Postgres —
+#                        needs initdb + PostGIS; COMMERCE_PYTHON, default commerce/.venv)
+#                      * the InSAR read API on a throwaway copy of demo.duckdb with no-data
+#                        fixtures (dev/e2e/insar_nodata_fixture.py; INSAR_PYTHON, default
+#                        InSAR-Final-main/backend/.venv)
+#                      * the InSAR SPA (vite, proxying /api to that read API)
+#                    Without it, specs that need these services are reported as skipped.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,6 +51,10 @@ REDIS_PORT="${E2E_REDIS_PORT:-16391}"
 PG_PORT="${E2E_PG_PORT:-15441}"
 MEDIA_PORT="${E2E_MEDIA_PORT:-15190}"          # approved media origin (image-privacy spec)
 UNTRUSTED_PORT="${E2E_UNTRUSTED_PORT:-15191}"  # untrusted image host   (image-privacy spec)
+DOWNSTREAM="${E2E_DOWNSTREAM:-0}"
+COMMERCE_PORT="${E2E_COMMERCE_PORT:-18013}"    # commerce API          (E2E_DOWNSTREAM=1)
+INSAR_API_PORT="${E2E_INSAR_API_PORT:-18012}"  # InSAR read API        (E2E_DOWNSTREAM=1)
+INSAR_WEB_PORT="${E2E_INSAR_WEB_PORT:-15183}"  # InSAR SPA             (E2E_DOWNSTREAM=1)
 PIDS=()
 
 cleanup() {
@@ -113,6 +126,19 @@ export CORS_ORIGINS="http://127.0.0.1:$WEB_PORT,http://localhost:$WEB_PORT"
 export OTP_SEND_COOLDOWN_S="${OTP_SEND_COOLDOWN_S:-6}"     # shipped default: 60
 unset AT_API_KEY || true
 
+if [ "$DOWNSTREAM" = "1" ]; then
+  [ -n "${PGBIN:-}" ] || { echo "E2E_DOWNSTREAM=1 needs initdb (commerce runs on Postgres + PostGIS)" >&2; exit 2; }
+  # The dev RS256 pair: Weespas signs commerce / InSAR tokens with it, both services verify.
+  export INSAR_JWT_PRIVATE_KEY_PATH="$REPO_ROOT/dev/keys/insar_jwt_private.pem"
+  export INSAR_JWT_PUBLIC_KEY_PATH="$REPO_ROOT/dev/keys/insar_jwt_public.pem"
+  # One Redis db is the shared account auth-epoch store of all three services.
+  export AUTH_EPOCH_REDIS_URL="redis://127.0.0.1:$REDIS_PORT/5"
+  export COMMERCE_PUBLIC_URL="http://127.0.0.1:$COMMERCE_PORT"
+  export INSAR_PUBLIC_URL="http://127.0.0.1:$INSAR_WEB_PORT"
+  # The InSAR SPA calls Weespas directly (/insar/verify, telemetry).
+  export CORS_ORIGINS="$CORS_ORIGINS,http://127.0.0.1:$INSAR_WEB_PORT"
+fi
+
 # Create the schema ONCE before the workers start. The app also runs create_all() in every
 # worker's startup hook, and two workers doing that concurrently on an empty Postgres race
 # each other (duplicate pg_type) — a pre-existing startup hazard, sidestepped here.
@@ -122,6 +148,44 @@ unset AT_API_KEY || true
 ( cd "$RUN_DIR/cwd" && exec "$PY" -m uvicorn PE.weespas.main:app --host 127.0.0.1 \
     --port "$API_PORT" --workers 2 --log-level info ) >"$RUN_DIR/api.log" 2>&1 &
 PIDS+=($!)
+
+if [ "$DOWNSTREAM" = "1" ]; then
+  COMMERCE_PY="${COMMERCE_PYTHON:-$REPO_ROOT/commerce/.venv/bin/python}"
+  INSAR_PY="${INSAR_PYTHON:-$REPO_ROOT/InSAR-Final-main/backend/.venv/bin/python}"
+  INSAR_FE_DIR="$REPO_ROOT/InSAR-Final-main/frontend"
+  [ -f "$INSAR_FE_DIR/node_modules/vite/bin/vite.js" ] || { echo "run npm ci in InSAR-Final-main/frontend first" >&2; exit 2; }
+  "$PGBIN/createdb" -h 127.0.0.1 -p "$PG_PORT" -U weespas_e2e commerce_e2e
+  mkdir -p "$RUN_DIR/ccwd"
+  # Per-process env (`env`), so nothing here leaks into the Weespas API's environment.
+  ( cd "$RUN_DIR/ccwd" && exec env COMMERCE_ENV=development \
+      DATABASE_URL="postgresql+psycopg2://weespas_e2e@127.0.0.1:$PG_PORT/commerce_e2e" \
+      COMMERCE_JWT_PUBLIC_KEY_PATH="$INSAR_JWT_PUBLIC_KEY_PATH" \
+      REDIS_URL="redis://127.0.0.1:$REDIS_PORT/3" \
+      COMMERCE_AUTH_EPOCH_REDIS_URL="$AUTH_EPOCH_REDIS_URL" \
+      CORS_ORIGINS="http://127.0.0.1:$WEB_PORT" \
+      "$COMMERCE_PY" -m uvicorn PE.commerce.main:app --host 127.0.0.1 --port "$COMMERCE_PORT" ) \
+    >"$RUN_DIR/commerce.log" 2>&1 &
+  PIDS+=($!)
+
+  # A throwaway copy of the demo DB with a measured-zero, an unmeasured and a flagged-unmeasured
+  # building; the real InSAR app serves it.
+  INSAR_FIXTURE="$( cd "$REPO_ROOT/InSAR-Final-main/backend" && \
+    "$INSAR_PY" "$REPO_ROOT/dev/e2e/insar_nodata_fixture.py" build "$RUN_DIR/insar.duckdb" )"
+  ( cd "$REPO_ROOT/InSAR-Final-main/backend" && exec env -u REDIS_URL INSAR_ENV=development \
+      INSAR_JWT_PUBLIC_KEY_PATH="$INSAR_JWT_PUBLIC_KEY_PATH" \
+      INSAR_AUTH_EPOCH_REDIS_URL="$AUTH_EPOCH_REDIS_URL" \
+      "$INSAR_PY" "$REPO_ROOT/dev/e2e/insar_nodata_fixture.py" serve "$RUN_DIR/insar.duckdb" "$INSAR_API_PORT" ) \
+    >"$RUN_DIR/insar-api.log" 2>&1 &
+  PIDS+=($!)
+
+  # The InSAR SPA's dev server is what proxies /api to the read API (vite.config.ts).
+  ( cd "$INSAR_FE_DIR" && exec env VITE_INSAR_API_TARGET="http://127.0.0.1:$INSAR_API_PORT" \
+      VITE_WEESPAS_API="http://127.0.0.1:$API_PORT/api/v1" \
+      VITE_WEESPAS_LOGIN_URL="http://127.0.0.1:$WEB_PORT/login" \
+      node "$INSAR_FE_DIR/node_modules/vite/bin/vite.js" --host 127.0.0.1 --port "$INSAR_WEB_PORT" --strictPort ) \
+    >"$RUN_DIR/insar-web.log" 2>&1 &
+  PIDS+=($!)
+fi
 
 # Frontend: a PRODUCTION build served by `vite preview` — what users would actually get, and
 # stable under test (the dev server re-optimises dependencies and reloads pages mid-run). The
@@ -154,6 +218,18 @@ PIDS+=($!)
 
 wait_http "http://127.0.0.1:$API_PORT/health" "API" 120
 wait_http "http://127.0.0.1:$WEB_PORT/" "frontend" 120
+if [ "$DOWNSTREAM" = "1" ]; then
+  wait_http "http://127.0.0.1:$COMMERCE_PORT/health" "commerce" 120
+  wait_http "http://127.0.0.1:$INSAR_API_PORT/health" "InSAR API" 240
+  wait_http "http://127.0.0.1:$INSAR_WEB_PORT/" "InSAR SPA" 120
+  export E2E_DOWNSTREAM=1
+  export E2E_COMMERCE_URL="http://127.0.0.1:$COMMERCE_PORT"
+  export E2E_INSAR_API_URL="http://127.0.0.1:$INSAR_API_PORT"
+  export E2E_INSAR_WEB_URL="http://127.0.0.1:$INSAR_WEB_PORT"
+  export E2E_INSAR_FIXTURE="$INSAR_FIXTURE"
+else
+  export E2E_DOWNSTREAM=0
+fi
 
 export E2E_WEB_URL="http://127.0.0.1:$WEB_PORT"
 export E2E_API_URL="http://127.0.0.1:$API_PORT/api/v1"

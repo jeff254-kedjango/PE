@@ -490,6 +490,26 @@ export function dangerTierLabel(b: Bundle, i: number): string {
 }
 
 /**
+ * Hover text for one building on the map. A measured reading — including a genuine
+ * 0.0 mm/yr — is shown as a number; an unmeasured building says "no data" in words and
+ * never shows a number, a score or a rank. The tier is the same label the CSV exports
+ * (STABLE on an unmeasured building reads NO_DATA; a structural HIGH/CRITICAL stays).
+ */
+export function buildingTooltipText(b: Bundle, i: number): string {
+  const m_last = b.header.n_months - 1;
+  const v = velocityAt(b, i, m_last);
+  const measured = !isUnmeasured(b, i) && Number.isFinite(v);
+  const tier = dangerTierLabel(b, i);
+  return [
+    `building #${b.buildingId[i]}`,
+    measured
+      ? `velocity: ${v.toFixed(1)} mm/yr (measured)`
+      : "velocity: no data — not measured by InSAR",
+    `tier: ${tier === "NO_DATA" ? "NO DATA (not stable)" : tier}`,
+  ].join("\n");
+}
+
+/**
  * Serialize the current AOI's per-building screening columns to a CSV string —
  * client-side, O(n_buildings), from the already-in-memory bundle (no backend call,
  * so the locked read app stays untouched). Emits the danger TIER (not a bare %) plus

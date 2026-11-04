@@ -145,6 +145,12 @@
   color: var(--color-danger, #c53030);
 }
 
+.prefs-ok {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-xs);
+  color: var(--color-success, #2f855a);
+}
+
 /* ─── New section primitives (Phases 4, 5, 6, 8) ────────────────────── */
 .prefs-section__count {
   color: var(--color-muted, #777);

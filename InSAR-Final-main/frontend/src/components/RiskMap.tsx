@@ -18,7 +18,7 @@ import { MapboxOverlay } from "@deck.gl/mapbox";
 import { SolidPolygonLayer, PolygonLayer, ScatterplotLayer, TextLayer } from "@deck.gl/layers";
 import "maplibre-gl/dist/maplibre-gl.css";
 
-import { Bundle, Classification, velocityAt, displacementAt, coherenceAt, horizontalVelocityAt, buildingSeries, blockPolygon, buildingCentroid, riskRankWithinAoi } from "../lib/bundle";
+import { Bundle, Classification, velocityAt, displacementAt, coherenceAt, horizontalVelocityAt, buildingSeries, blockPolygon, buildingCentroid, riskRankWithinAoi, buildingTooltipText } from "../lib/bundle";
 import { ApiError, AoiSummary, useAoiBundle, useAoiRegistry } from "../lib/useAois";
 import { initTelemetryFromUrl, meterBuildingView } from "../lib/telemetry";
 import { useShopsOnMap, ShopOnMap } from "../lib/useShopsOnMap";
@@ -977,11 +977,16 @@ function MapPane({
   useEffect(() => {
     overlayRef.current?.setProps({
       layers,
-      // Tooltip for the block overlay + reference pin. Building picks are
-      // handled by onClick → sidebar, so we only surface the non-building
-      // layers here.
-      getTooltip: (info: { layer?: { id?: string } | null; object?: unknown }) => {
+      // Tooltip for buildings (short reading + tier; the full analysis is on click →
+      // sidebar), the block overlay and the reference pin.
+      getTooltip: (info: { layer?: { id?: string } | null; object?: unknown; index?: number }) => {
         const id = info.layer?.id;
+        // Buildings are a binary-attribute layer: deck hands back an index, no object.
+        // The hover text keeps a measured 0.0 mm/yr apart from "no data".
+        if (id === "buildings-3d" && bundle && typeof info.index === "number" && info.index >= 0
+            && info.index < bundle.buildingId.length) {
+          return { text: buildingTooltipText(bundle, info.index) };
+        }
         const o = info.object as Record<string, number> | { note?: string } | undefined;
         if (!o) return null;
         if (id === "block-overlay") {
@@ -1013,7 +1018,7 @@ function MapPane({
         return null;
       },
     });
-  }, [layers]);
+  }, [layers, bundle]);
 
   /* ---- DEV-only e2e hook (§8.1a shops-on-map). Exposes deck's REAL render-buffer picking so a
    * live Playwright check can prove a shop pin actually PAINTED (not merely that data arrived) and

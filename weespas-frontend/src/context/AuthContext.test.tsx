@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
 import { useAuth } from './AuthContext';
 import { AuthError } from '../api/authErrors';
+import type { User } from '../types/auth';
 import { CODE_SENT, VERIFIED_USER, deferred, mockApi, rateLimited, renderWithAuth } from '../test-utils/authHarness';
 
 let auth: ReturnType<typeof useAuth>;
@@ -264,7 +265,7 @@ describe('adopting a rotated token', () => {
     renderWithAuth(<Probe />);
     await waitFor(() => expect(screen.getByTestId('authed')).toHaveTextContent('true'));
 
-    act(() => auth.adoptToken('rotated-token', { ...VERIFIED_USER, phone: '+254700000001' }));
+    act(() => auth.adoptToken('rotated-token', { ...VERIFIED_USER, phone: '+254700000001' } as User));
     expect(screen.getByTestId('token')).toHaveTextContent('rotated-token');
     expect(screen.getByTestId('authed')).toHaveTextContent('true');
     expect(localStorage.getItem('weespas_token')).toBe('rotated-token');

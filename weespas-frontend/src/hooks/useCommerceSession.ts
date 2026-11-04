@@ -25,13 +25,16 @@ export function useCommerceSession(): UseCommerceSession {
 
   const { data, isLoading, error } = useQuery<CommerceSession, Error>({
     // Keyed by user id so a different sign-in gets its own entry (belt-and-braces with the
-    // cache wipe in AuthContext).
-    queryKey: ['commerce', 'session', user?.id ?? 'anon'],
+    // cache wipe in AuthContext), and by the Weespas token: a commerce token is only as good
+    // as the Weespas credentials it was minted from, so a new Weespas token (phone / password
+    // change, "sign out other devices", re-sign-in) always mints a new commerce token.
+    queryKey: ['commerce', 'session', user?.id ?? 'anon', token],
     queryFn: () => getCommerceSession(token!),
     enabled: !!token && isAuthenticated,
     staleTime: COMMERCE_SESSION_STALE_MS,
     // A failed mint (e.g. transient weespas blip) retries once; a hard 401 is handled by
-    // fetchJson (clears session → /login), so we don't loop on auth failure here.
+    // fetchJson (clears session → /login), so we don't loop on auth failure here. A commerce
+    // REFUSAL of a minted token is renewed by AuthContext (onDownstreamRejection), once.
     retry: 1,
   });
 

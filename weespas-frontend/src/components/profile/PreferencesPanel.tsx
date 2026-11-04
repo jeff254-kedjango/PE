@@ -204,8 +204,15 @@ const PreferencesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       // Every earlier token is revoked, this device's included: keep it signed in.
       adoptToken(data.token);
       setShowRevokeAllConfirm(false);
-      queryClient.invalidateQueries({ queryKey: SESSIONS_KEY });
+      // Refresh the device list with the FRESH token. An invalidate here would refetch through
+      // the query's current queryFn, which still closes over the token just revoked — its 401
+      // would sign this device out too.
+      void fetchSessions(data.token)
+        .then((rows) => queryClient.setQueryData(SESSIONS_KEY, rows))
+        .catch(() => undefined);
     },
+    // A failed sign-out-others revokes nothing; this device stays signed in (a dead session is
+    // handled by the API client, which sends the user to sign in).
   });
 
   // ─── Notification mutations (each as its own bound callback so React
@@ -504,6 +511,21 @@ const PreferencesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 );
               })}
             </div>
+            {revokeOne.isError && (
+              <p className="prefs-error" role="alert">Couldn't sign out that device. Please try again.</p>
+            )}
+            {revokeAll.isSuccess && (
+              <p className="prefs-ok" role="status">
+                Signed out of every other device. This device is still signed in.
+              </p>
+            )}
+            {revokeAll.isError && (
+              <p className="prefs-error" role="alert">
+                {revokeAll.error instanceof Error && revokeAll.error.message
+                  ? revokeAll.error.message
+                  : "Couldn't sign out your other devices. Please try again."}
+              </p>
+            )}
             {!showRevokeAllConfirm ? (
               <button
                 type="button"
@@ -528,7 +550,7 @@ const PreferencesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   onClick={() => revokeAll.mutate()}
                   disabled={revokeAll.isPending}
                 >
-                  Confirm
+                  {revokeAll.isPending ? 'Signing out…' : 'Confirm'}
                 </button>
               </div>
             )}

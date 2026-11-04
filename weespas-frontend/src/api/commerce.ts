@@ -10,9 +10,56 @@
 // The commerce base URL is returned by the bridge (`commerce_url`) rather than hard-coded, so a
 // deploy can move the service without a frontend change. We read the feed/storefront against
 // that base; the weespas API base (API_BASE_URL) is used only to fetch the token.
-import { fetchJson, API_BASE_URL } from './config';
+import {
+  fetchJson as weespasFetchJson,
+  API_BASE_URL,
+  DownstreamAuthError,
+  bearerOf,
+  renewDownstreamToken,
+} from './config';
 
 const authHeaders = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+const isWeespasUrl = (input: RequestInfo) =>
+  (typeof input === 'string' ? input : input.url).startsWith(API_BASE_URL);
+
+/** Re-send `init` with a different bearer token. */
+function withBearer(init: RequestInit | undefined, token: string): RequestInit {
+  const headers = new Headers(init?.headers);
+  headers.set('Authorization', `Bearer ${token}`);
+  return { ...init, headers };
+}
+
+/** A commerce request. A 401 from commerce means the COMMERCE token was refused (expired, or
+ *  revoked by an account credential change — commerce checks the shared auth epoch on every
+ *  request). That is not a dead Weespas session: the token is renewed (AuthContext re-mints it
+ *  from the current Weespas token) and THIS request is sent once more with the fresh one. A
+ *  second refusal is a DownstreamAuthError for the caller — never a sign-out, never a loop. If
+ *  the Weespas session itself is gone, the re-mint is refused by Weespas and its normal 401
+ *  handling (sign-in) runs. */
+async function commerceFetch(input: RequestInfo, init: RequestInit | undefined, credentials: RequestCredentials) {
+  let response = await fetch(input, { credentials, ...init });
+  if (response.status !== 401) return response;
+  const rejected = bearerOf(init);
+  const fresh = await renewDownstreamToken('commerce', rejected);
+  if (fresh && fresh !== rejected) {
+    response = await fetch(input, { credentials, ...withBearer(init, fresh) });
+    if (response.status !== 401) return response;
+  }
+  throw new DownstreamAuthError('commerce', rejected);
+}
+
+/** fetchJson for this file. Weespas calls (token mint, media upload) keep Weespas' contract —
+ *  a 401 there IS the Weespas session ending. Commerce calls go through commerceFetch. */
+async function fetchJson<T>(input: RequestInfo, init?: RequestInit): Promise<T> {
+  if (isWeespasUrl(input)) return weespasFetchJson<T>(input, init);
+  const response = await commerceFetch(input, init, 'include');
+  if (!response.ok) {
+    const errorText = await response.text().catch(() => response.statusText);
+    throw new Error(`Request failed: ${response.status} ${response.statusText} - ${errorText}`);
+  }
+  return response.json() as Promise<T>;
+}
 
 // Commerce calls are CROSS-ORIGIN to a token-authenticated service; we do NOT want the weespas
 // session cookie sent along (it is meaningless to commerce and avoids needless preflight noise).
@@ -1593,13 +1640,7 @@ export async function uploadTradeMedia(
 /** Fire a commerce request that returns 204 No Content (no JSON body). Mirrors fetchJson's auth
  *  failure + error handling, but never parses a body. */
 async function fetchNoContent(input: RequestInfo, init?: RequestInit): Promise<void> {
-  const response = await fetch(input, { credentials: 'omit', ...init });
-  if (response.status === 401) {
-    localStorage.removeItem('weespas_token');
-    localStorage.removeItem('weespas_user');
-    window.location.href = '/login';
-    throw new Error('Session expired. Please log in again.');
-  }
+  const response = await commerceFetch(input, init, 'omit');
   if (!response.ok) {
     const errorText = await response.text().catch(() => response.statusText);
     throw new Error(`Request failed: ${response.status} ${response.statusText} - ${errorText}`);

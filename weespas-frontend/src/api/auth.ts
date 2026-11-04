@@ -3,8 +3,8 @@
 // localStorage cache; React Query (`useMe`) owns the in-memory cache key
 // `['auth', 'me']` so every screen that needs fresh user data subscribes to
 // the same source of truth without a network round-trip per consumer.
-import { API_BASE_URL, fetchJson } from './config';
-import { networkError, parseAuthError } from './authErrors';
+import { API_BASE_URL, fetchJson, handleSessionExpired } from './config';
+import { AuthError, networkError, parseAuthError } from './authErrors';
 import type { User } from '../types/auth';
 
 export interface UserUpdateRequest {
@@ -106,6 +106,7 @@ export async function unhideAllDismissals(token: string): Promise<void> {
     headers: authHeaders(token),
     credentials: 'include',
   });
+  if (res.status === 401) handleSessionExpired(token);
   if (!res.ok) throw new Error(`unhide-all failed: ${res.status}`);
 }
 
@@ -135,6 +136,7 @@ export async function revokeSession(token: string, id: string): Promise<void> {
     headers: authHeaders(token),
     credentials: 'include',
   });
+  if (res.status === 401) handleSessionExpired(token);
   if (!res.ok) throw new Error(`revoke session failed: ${res.status}`);
 }
 
@@ -146,7 +148,8 @@ export async function revokeAllOtherSessions(token: string): Promise<{ ok: true;
     headers: authHeaders(token),
     credentials: 'include',
   });
-  if (!res.ok) throw new Error(`revoke-all failed: ${res.status}`);
+  if (res.status === 401) handleSessionExpired(token);
+  if (!res.ok) throw await parseAuthError(res, 'Could not sign out your other devices. Please try again.');
   return res.json() as Promise<{ ok: true; token: string }>;
 }
 
@@ -159,11 +162,39 @@ export async function changePassword(
   newPassword: string,
 ): Promise<{ ok: true; token: string }> {
   // The change revokes every earlier token (this one too); adopt the returned one.
-  return fetchJson<{ ok: true; token: string }>(`${API_BASE_URL}/auth/change-password`, {
-    method: 'POST',
-    headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
-  });
+  //
+  // Not fetchJson: the backend answers a WRONG OLD PASSWORD with 401 too, and treating that
+  // as a dead session would sign the user out for a typo. On a 401 we ask /auth/me whether
+  // this session is still good: if it is, the password was wrong and nothing was revoked.
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}/auth/change-password`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+    });
+  } catch {
+    throw networkError();
+  }
+  if (res.status === 401) {
+    let sessionOk = false;
+    try {
+      const me = await fetch(`${API_BASE_URL}/auth/me`, {
+        headers: authHeaders(token),
+        credentials: 'include',
+      });
+      sessionOk = me.ok;
+    } catch {
+      throw networkError();
+    }
+    if (!sessionOk) handleSessionExpired(token);
+    throw new AuthError('Your current password is incorrect.', { status: 401, code: 'invalid_credentials' });
+  }
+  if (!res.ok) {
+    throw await parseAuthError(res, 'Could not change password. Please try again.');
+  }
+  return res.json() as Promise<{ ok: true; token: string }>;
 }
 
 export async function requestSelfDeletion(
@@ -199,10 +230,7 @@ async function codeRequest<T>(url: string, token: string, body: unknown, fallbac
   }
   if (response.status === 401) {
     // Same contract as fetchJson: the session itself is no longer valid.
-    localStorage.removeItem('weespas_token');
-    localStorage.removeItem('weespas_user');
-    window.location.href = '/login';
-    throw new Error('Session expired. Please log in again.');
+    handleSessionExpired(token);
   }
   if (!response.ok) {
     throw await parseAuthError(response, fallback);

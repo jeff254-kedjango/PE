@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Bundle, fetchBundle } from "./bundle";
 import { authHeaders } from "./telemetry";
+import { reportAccessRevoked } from "./access";
 
 export interface AoiSummary {
   aoi_code: string;
@@ -44,6 +45,10 @@ export function useAoiRegistry() {
     (async () => {
       try {
         const r = await fetch("/api/aois", { signal: ctl.signal, headers: authHeaders() });
+        if (r.status === 401) {
+          reportAccessRevoked();   // the gate takes over; no raw "HTTP 401" panel
+          return;
+        }
         if (!r.ok) {
           setError({ kind: "http", status: r.status, message: `/aois returned HTTP ${r.status}` });
           return;
@@ -101,7 +106,9 @@ export function useAoiBundle(activeCode: string | null) {
       // path also raises plain Errors (e.g. "start offset of Int32Array...").
       const msg = (e as Error).message ?? String(e);
       const httpMatch = /^bundle fetch failed: (\d+)/.exec(msg);
-      if (httpMatch) {
+      if (httpMatch && httpMatch[1] === "401") {
+        reportAccessRevoked();
+      } else if (httpMatch) {
         setError({ kind: "http", status: parseInt(httpMatch[1], 10), message: msg });
       } else if (e instanceof TypeError) {
         setError(networkError(e));

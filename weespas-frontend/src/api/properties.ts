@@ -1,4 +1,4 @@
-import { fetchJson, API_BASE_URL } from './config';
+import { fetchJson, API_BASE_URL, handleSessionExpired } from './config';
 import { PaginatedResponse, Property, PropertyCategory, PropertyCreatePayload, PropertyUpdatePayload, PropertyFilterParams } from '../types/propertyApi';
 
 function buildSearchParams(params: Record<string, any>) {
@@ -205,10 +205,7 @@ export async function deleteProperty(
   });
 
   if (res.status === 401) {
-    localStorage.removeItem('weespas_token');
-    localStorage.removeItem('weespas_user');
-    window.location.href = '/login';
-    throw new Error('Session expired. Please log in again.');
+    handleSessionExpired(token);
   }
 
   if (!res.ok) {

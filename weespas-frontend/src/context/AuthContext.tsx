@@ -11,6 +11,8 @@ import type {
   RegistrationPending,
 } from '../types/auth';
 import { AuthError, networkError, parseAuthError } from '../api/authErrors';
+import { setDownstreamRenewer } from '../api/config';
+import { getCommerceSession, type CommerceSession } from '../api/commerce';
 
 const TOKEN_KEY = 'weespas_token';
 const USER_KEY = 'weespas_user';
@@ -38,6 +40,13 @@ interface AuthContextValue extends AuthState {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api/v1';
+
+// Cached downstream (commerce) tokens. Keyed under this prefix by hooks/useCommerceSession.
+const COMMERCE_SESSION_KEY = ['commerce', 'session'] as const;
+// After a downstream token was re-minted because commerce refused it, a refusal of the FRESH
+// token within this window is not answered with another re-mint (that would only repeat the
+// same request forever); the error is shown instead.
+const DOWNSTREAM_RENEW_COOLDOWN_MS = 15_000;
 
 // How many times the stored session is re-checked when the server can't be reached at all
 // (flaky mobile network), and how long to wait before each retry.
@@ -194,6 +203,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const adoptToken = useCallback(
     (newToken: string, newUser?: User) => {
+      // The revocation that produced this token ended every downstream token minted before
+      // it (commerce / InSAR check the shared account epoch). Drop the cached commerce token
+      // so the next commerce call mints a fresh one with the NEW Weespas token, instead of
+      // presenting a revoked one. Same identity, so the rest of the cache stays.
+      queryClient.removeQueries({ queryKey: COMMERCE_SESSION_KEY });
       localStorage.setItem(TOKEN_KEY, newToken);
       setToken(newToken);
       if (newUser) {
@@ -201,7 +215,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(newUser);
       }
     },
-    [],
+    [queryClient],
+  );
+
+  // Commerce refused a token (api/commerce.ts asks this before re-sending the request once).
+  // The Weespas session is not touched: the commerce token is re-minted from the CURRENT Weespas
+  // token — if the Weespas session itself has been revoked, that mint gets a Weespas 401 and the
+  // normal sign-out path runs (api/config.ts handleSessionExpired).
+  //  * an already-REPLACED token was refused (a request in flight across a renewal or a
+  //    credential change) → answer with the current token, no mint;
+  //  * the current token was refused → one shared re-mint (concurrent refusals wait for it), at
+  //    most once per cooldown — a fresh token refused again gets no new mint (no loop).
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
+  const userIdRef = useRef(user?.id ?? null);
+  userIdRef.current = user?.id ?? null;
+  const lastDownstreamRenewal = useRef(0);
+  const downstreamRenewal = useRef<Promise<string | null> | null>(null);
+  useEffect(
+    () =>
+      setDownstreamRenewer(async (_service, rejected) => {
+        const weespas = tokenRef.current;
+        if (!weespas) return null;
+        const key = [...COMMERCE_SESSION_KEY, userIdRef.current ?? 'anon', weespas];
+        const cached = queryClient.getQueryData<CommerceSession>(key)?.token;
+        if (cached && rejected && cached !== rejected) return cached;
+        if (downstreamRenewal.current) return downstreamRenewal.current;
+        if (Date.now() - lastDownstreamRenewal.current < DOWNSTREAM_RENEW_COOLDOWN_MS) return null;
+        lastDownstreamRenewal.current = Date.now();
+        downstreamRenewal.current = getCommerceSession(weespas)
+          .then((session) => {
+            queryClient.setQueryData(key, session);   // every commerce hook moves to it
+            return session.token;
+          })
+          .catch(() => null)
+          .finally(() => {
+            downstreamRenewal.current = null;
+          });
+        return downstreamRenewal.current;
+      }),
+    [queryClient],
   );
 
   /** Run an auth call with the shared loading flag held for its whole duration. */

@@ -557,11 +557,17 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       <section className="edit-section">
         <h3 className="edit-section__title">Phone</h3>
         <div className="edit-row edit-row--read">
-          <span className="edit-readonly">+254 {me.phone}</span>
+          {/* The backend stores E.164 (+2547…); older rows may hold the bare local part. */}
+          <span className="edit-readonly" data-testid="profile-phone">
+            {me.phone?.startsWith('+') ? me.phone : `+254 ${me.phone ?? ''}`}
+          </span>
           <button
             type="button"
             className="edit-btn"
-            onClick={() => setPhoneOpen((v) => !v)}
+            onClick={() => {
+              setPhoneOpen((v) => !v);
+              if (phoneStatus.kind !== 'busy') setPhoneStatus({ kind: 'idle' });
+            }}
           >
             {phoneOpen ? 'Cancel' : 'Change'}
           </button>
@@ -575,6 +581,7 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   type="tel"
                   inputMode="tel"
                   placeholder="New phone (e.g. 0712345678)"
+                  aria-label="New phone number"
                   value={newPhone}
                   onChange={(e) => setNewPhone(e.target.value)}
                 />
@@ -604,6 +611,7 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   inputMode="numeric"
                   maxLength={6}
                   placeholder="6-digit code"
+                  aria-label="Code sent to your new number"
                   value={phoneOtp}
                   onChange={(e) => setPhoneOtp(e.target.value.replace(/\D/g, ''))}
                 />
@@ -633,9 +641,13 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               <p className="edit-msg edit-msg--error" role="alert">{phoneStatus.msg}</p>
             )}
             {phoneStatus.kind === 'ok' && (
-              <p className="edit-msg edit-msg--ok">{phoneStatus.msg}</p>
+              <p className="edit-msg edit-msg--ok" role="status">{phoneStatus.msg}</p>
             )}
           </div>
+        )}
+        {/* A completed change closes the form; its confirmation stays visible. */}
+        {!phoneOpen && phoneStatus.kind === 'ok' && (
+          <p className="edit-msg edit-msg--ok" role="status">{phoneStatus.msg}</p>
         )}
       </section>
 
@@ -722,6 +734,7 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               className="edit-input"
               type="password"
               placeholder="Current password"
+              aria-label="Current password"
               autoComplete="current-password"
               value={oldPw}
               onChange={(e) => setOldPw(e.target.value)}
@@ -730,6 +743,7 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               className="edit-input"
               type="password"
               placeholder="New password (min 6 chars)"
+              aria-label="New password"
               autoComplete="new-password"
               value={newPw}
               onChange={(e) => setNewPw(e.target.value)}
@@ -746,7 +760,7 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               <p className="edit-msg edit-msg--error" role="alert">{pwStatus.msg}</p>
             )}
             {pwStatus.kind === 'ok' && (
-              <p className="edit-msg edit-msg--ok">{pwStatus.msg}</p>
+              <p className="edit-msg edit-msg--ok" role="status">{pwStatus.msg}</p>
             )}
           </div>
         )}

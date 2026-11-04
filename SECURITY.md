@@ -362,6 +362,16 @@ one module. Properties, all enforced server-side:
   `phone_change_current`, bound to the new number).
 - There are no refresh tokens in this system; the access token is the only Weespas
   credential.
+- **Web app handling (rendering only — every service still decides).** A Weespas 401 clears the
+  stored session and goes to sign-in once (`api/config.ts handleSessionExpired`), except a 401 to
+  a token this device has already replaced (a request in flight across a rotation). A commerce 401
+  only rejects the commerce token: it is re-minted from the current Weespas token (one shared
+  re-mint, at most once per 15 s) and that request is re-sent once with the fresh token — a second
+  refusal is an error, never a loop or a sign-out; a rotated Weespas token always mints a new one
+  (`api/commerce.ts commerceFetch`, `AuthContext`, `useCommerceSession`).
+  A wrong old password on change-password (401 there) is checked against `/auth/me` and does not
+  sign the user out. The InSAR SPA drops a token its data API refused and shows "session ended"
+  with one automatic redirect to sign-in per minute (`lib/access.ts`).
 
 ### 11.9 Known limits (tracked, not done)
 

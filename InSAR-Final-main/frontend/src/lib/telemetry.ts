@@ -47,6 +47,13 @@ export function getTelemetryToken(): string | null {
   return _token;
 }
 
+/** Forget the token. Called once a data request has been refused with 401 (the Weespas
+ *  session behind it was revoked or the token expired): a rejected credential is never
+ *  sent again — not by the data hooks, not by telemetry. */
+export function clearTelemetryToken(): void {
+  _token = null;
+}
+
 /**
  * Authorization header for the InSAR DATA API (the bundle + AOI fetches). The data
  * endpoints are RS256-token-gated server-side (the data is the real asset, not just the

@@ -516,6 +516,13 @@ async def lifespan(_app: FastAPI):
     # ahead of key provisioning) — but that same inertness would silently serve the entire
     # risk dataset to the world if the key env were ever forgotten in prod. Refuse to start
     # instead. Dev is unaffected (auth stays optional there).
+    if config.is_production() and config.auth_enabled():
+        from . import auth_epoch
+        if not auth_epoch.enabled():
+            raise RuntimeError(
+                "INSAR_ENV=production but INSAR_AUTH_EPOCH_REDIS_URL is not set — tokens of "
+                "revoked Weespas sessions would stay valid here. Refusing to start."
+            )
     if config.is_production() and not config.auth_enabled():
         raise RuntimeError(
             "INSAR_ENV=production but no telemetry public key is configured "

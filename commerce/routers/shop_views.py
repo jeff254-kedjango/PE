@@ -70,6 +70,14 @@ def _optional_principal(
     sub = payload.get("sub")
     if not sub:
         return None
+    # A revoked token is not an identity (it would put the account's name/phone on a
+    # seller's live-viewer card); like every other bad token here it folds into anon.
+    from PE.commerce.services import auth_epoch
+    try:
+        if not auth_epoch.is_current(str(sub), payload):
+            return None
+    except auth_epoch.EpochStoreUnavailable:
+        return None
     # We DO NOT check the commerce scope here — a token that fails the audience guard collapses
     # to anon rather than raising. The heartbeat cares only about a stable sub, and this is a
     # strictly-additive attribution, never a permission grant.

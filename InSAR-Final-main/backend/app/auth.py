@@ -63,4 +63,14 @@ def require_telemetry_token(
         # were it ever RS256) must not read the data. Only the telemetry scope may.
         raise HTTPException(status_code=401, detail="Token is not telemetry-scoped")
 
-    return payload.get("sub")
+    sub = payload.get("sub")
+    # Revoked in Weespas (phone / password changed, other devices signed out)? Checked on
+    # every data request. Fails closed when the epoch store is configured but unreachable.
+    from . import auth_epoch
+    try:
+        current = auth_epoch.is_current(str(sub), payload)
+    except auth_epoch.EpochStoreUnavailable:
+        raise HTTPException(status_code=503, detail="Authentication temporarily unavailable")
+    if not current:
+        raise HTTPException(status_code=401, detail="Session revoked")
+    return sub

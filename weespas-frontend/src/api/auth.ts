@@ -138,13 +138,16 @@ export async function revokeSession(token: string, id: string): Promise<void> {
   if (!res.ok) throw new Error(`revoke session failed: ${res.status}`);
 }
 
-export async function revokeAllOtherSessions(token: string): Promise<void> {
+/** Signs out every other device. The server revokes ALL earlier tokens — this one
+ *  included — and returns a fresh token for this device, which the caller must adopt. */
+export async function revokeAllOtherSessions(token: string): Promise<{ ok: true; token: string }> {
   const res = await fetch(`${API_BASE_URL}/me/sessions`, {
     method: 'DELETE',
     headers: authHeaders(token),
     credentials: 'include',
   });
   if (!res.ok) throw new Error(`revoke-all failed: ${res.status}`);
+  return res.json() as Promise<{ ok: true; token: string }>;
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -154,8 +157,9 @@ export async function changePassword(
   token: string,
   oldPassword: string,
   newPassword: string,
-): Promise<{ ok: true }> {
-  return fetchJson<{ ok: true }>(`${API_BASE_URL}/auth/change-password`, {
+): Promise<{ ok: true; token: string }> {
+  // The change revokes every earlier token (this one too); adopt the returned one.
+  return fetchJson<{ ok: true; token: string }>(`${API_BASE_URL}/auth/change-password`, {
     method: 'POST',
     headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
     body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
@@ -206,20 +210,24 @@ async function codeRequest<T>(url: string, token: string, body: unknown, fallbac
   return response.json() as Promise<T>;
 }
 
-export async function startPhoneChange(token: string, newPhone: string) {
-  return codeRequest<{ ok: true; expires_in: number }>(
+/** Re-authenticates with the current password (required when the account has one). When
+ *  the account has no password the server texts a code to the CURRENT phone instead and
+ *  says so with `current_phone_code_sent` — pass that code to `confirmPhoneChange`. */
+export async function startPhoneChange(token: string, newPhone: string, currentPassword?: string) {
+  return codeRequest<{ ok: true; expires_in: number; current_phone_code_sent: boolean }>(
     `${API_BASE_URL}/me/phone/start-change`,
     token,
-    { new_phone: newPhone },
+    { new_phone: newPhone, ...(currentPassword ? { current_password: currentPassword } : {}) },
     'Could not start the phone change. Please try again.',
   );
 }
 
-export async function confirmPhoneChange(token: string, otp: string) {
-  return codeRequest<User>(
+/** On success every earlier token is revoked; the response carries this device's fresh one. */
+export async function confirmPhoneChange(token: string, otp: string, currentOtp?: string) {
+  return codeRequest<User & { token: string }>(
     `${API_BASE_URL}/me/phone/confirm`,
     token,
-    { otp },
+    { otp, ...(currentOtp ? { current_otp: currentOtp } : {}) },
     "We couldn't verify that code. Please try again.",
   );
 }

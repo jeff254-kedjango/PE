@@ -29,6 +29,10 @@ interface AuthContextValue extends AuthState {
   loginWithGoogle: () => Promise<void>;
   loginWithApple: () => Promise<void>;
   logout: () => void;
+  /** Replace this device's token after the server revoked the old one (phone change,
+   *  password change, "sign out other devices") and handed back a fresh one. Same
+   *  identity, so the query cache is kept. */
+  adoptToken: (token: string, user?: User) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -188,6 +192,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [queryClient, user?.id],
   );
 
+  const adoptToken = useCallback(
+    (newToken: string, newUser?: User) => {
+      localStorage.setItem(TOKEN_KEY, newToken);
+      setToken(newToken);
+      if (newUser) {
+        localStorage.setItem(USER_KEY, JSON.stringify(newUser));
+        setUser(newUser);
+      }
+    },
+    [],
+  );
+
   /** Run an auth call with the shared loading flag held for its whole duration. */
   const withLoading = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
     pending.current += 1;
@@ -321,6 +337,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loginWithGoogle,
         loginWithApple,
         logout,
+        adoptToken,
       }}
     >
       {children}

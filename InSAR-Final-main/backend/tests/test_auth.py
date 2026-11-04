@@ -141,6 +141,8 @@ def test_prod_with_key_starts(rsa_keypair, monkeypatch):
     _, public_pem = rsa_keypair
     monkeypatch.setenv("INSAR_ENV", "production")
     monkeypatch.setenv("INSAR_JWT_PUBLIC_KEY", public_pem)
+    # Production also requires the credential-epoch store (Weespas revocations).
+    monkeypatch.setenv("INSAR_AUTH_EPOCH_REDIS_URL", "redis://127.0.0.1:1/0")
 
     import app.config as cfg
     importlib.reload(cfg)

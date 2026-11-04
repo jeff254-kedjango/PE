@@ -29,6 +29,7 @@ from PE.weespas.services import commerce_read_client, contact_service, entitleme
 from PE.weespas.services import event_bus, structural_flag_service
 from PE.weespas.services.auth_service import (
     create_insar_telemetry_token,
+    publish_revocation,
     get_current_user,
     get_current_user_optional,
     require_insar_telemetry_token,
@@ -145,7 +146,8 @@ def session_token(
     ("View on risk map"); without it, returns a nav-level link ("Risk Map").
     """
     role_value = user.role.value if isinstance(user.role, UserRole) else (user.role or "user")
-    token = create_insar_telemetry_token(user.id, role_value)
+    token = create_insar_telemetry_token(user.id, role_value, user.auth_epoch or 0)
+    publish_revocation(user)   # idempotent re-publish; heals a failed one
 
     aoi_code: Optional[str] = None
     building_id: Optional[int] = None

@@ -339,7 +339,31 @@ one module. Properties, all enforced server-side:
   Signed-in-only routes wait for that answer (`components/auth/SessionGate.tsx`). This is a
   rendering rule — the API authorises every call regardless.
 
-### 11.8 Known limits (tracked, not done)
+### 11.8 Credential revocation and phone-change step-up (added 2026-11-04)
+
+- **Revocable access tokens.** Every access token carries the account's credential epoch
+  (`ae` claim, `users.auth_epoch`) and is honoured only while it still equals the column —
+  checked in `get_current_user` (→ 401 `session_revoked`) and `get_current_user_optional`
+  (→ anonymous). `auth_service.revoke_all_tokens` advances the epoch with an atomic SQL
+  increment inside the caller's transaction, so it takes effect iff the change commits,
+  and only for that one account. Tokens minted before this release carry no claim and
+  count as epoch 0, so the release signs nobody out.
+- **What revokes:** a confirmed phone change (`POST /me/phone/confirm`), a password change
+  (`POST /auth/change-password`) and "sign out other devices" (`DELETE /me/sessions`). Each
+  revokes every earlier token — the caller's too — and returns a fresh `token` for the
+  device that made the change, which the web app adopts (`AuthContext.adoptToken`). Every
+  other device must sign in again. A wrong / expired code, a taken number or a wrong old
+  password revokes nothing.
+- **Step-up for a phone change.** A bearer token alone can no longer move the login factor:
+  `POST /me/phone/start-change` requires `current_password` (403
+  `reauthentication_required` otherwise, attempt-limited per account with the password
+  limiter), or — for an account with no usable password — the start texts a code to the
+  CURRENT phone too and the confirm requires it as `current_otp` (purpose
+  `phone_change_current`, bound to the new number).
+- There are no refresh tokens in this system; the access token is the only Weespas
+  credential.
+
+### 11.9 Known limits (tracked, not done)
 
 - **Lock-out by a third party.** Anyone can spend a phone's guess budget (5 wrong codes →
   15 min) or send budget (3 code requests → 15 min), or a login identifier's password
@@ -350,8 +374,15 @@ one module. Properties, all enforced server-side:
   deliberately no "mark verified" admin action. Purge or correct them before launch.
 - **A cleared password cannot be set again yet**: there is no password-reset / set-password
   flow (change-password needs the old one). Such accounts sign in by phone code.
-- **No token revocation** on password change (access tokens live 60 min); scoped InSAR /
-  commerce tokens (120 min) are not re-checked against account state.
+- **Downstream revocation needs the shared epoch store.** InSAR / commerce tokens carry
+  `ae`, and each revocation is published to `pe:auth_epoch:{user}` in one Redis shared by
+  the three services (weespas `AUTH_EPOCH_REDIS_URL`, `COMMERCE_AUTH_EPOCH_REDIS_URL`,
+  `INSAR_AUTH_EPOCH_REDIS_URL`); both services refuse an older token on every protected
+  request and fail closed (503) if the store is unreachable; production refuses to start
+  without it. The publish happens after the revoking commit — if Redis is down at that
+  instant it is logged and re-published on the user's next downstream-token mint, and
+  until then pre-change downstream tokens keep working. Revoking ONE listed session (`DELETE /me/sessions/{id}`) removes the
+  row only — tokens are not bound to session rows; use "sign out other devices".
 - **Email is unverified**, so an email address can be registered by someone who does not
   own it (they still need their own verified phone).
 - **Enumeration that remains:** `POST /auth/register` answers 409 for a taken phone/email

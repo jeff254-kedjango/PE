@@ -103,7 +103,7 @@ const ToggleRow: React.FC<{
 const PreferencesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const { data: me } = useMe();
   const updateMe = useUpdateMe();
-  const { token } = useAuth();
+  const { token, adoptToken } = useAuth();
   const queryClient = useQueryClient();
 
   // ─── Privacy ──────────────────────────────────────────────────────
@@ -200,7 +200,9 @@ const PreferencesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [showRevokeAllConfirm, setShowRevokeAllConfirm] = useState(false);
   const revokeAll = useMutation({
     mutationFn: () => revokeAllOtherSessions(token!),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      // Every earlier token is revoked, this device's included: keep it signed in.
+      adoptToken(data.token);
       setShowRevokeAllConfirm(false);
       queryClient.invalidateQueries({ queryKey: SESSIONS_KEY });
     },

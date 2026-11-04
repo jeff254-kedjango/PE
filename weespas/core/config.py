@@ -144,6 +144,11 @@ class Settings(BaseSettings):
 
     # Redis (shared cache)
     redis_url: str = "redis://localhost:6379/0"
+    # Where the per-account credential epoch is PUBLISHED for the services that verify
+    # Weespas tokens offline (services/auth_epoch_store.py). Must be the same Redis that
+    # commerce (COMMERCE_AUTH_EPOCH_REDIS_URL) and InSAR (INSAR_AUTH_EPOCH_REDIS_URL) read.
+    # Empty = use redis_url.
+    auth_epoch_redis_url: str = ""
     feed_cache_ttl: int = 300  # seconds — personalized feed cache TTL
 
     # Celery broker + backend. Split from app cache so a flood of analytics

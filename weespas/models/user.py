@@ -92,6 +92,12 @@ class User(Base):
     pending_contact_expires_at = Column(DateTime(timezone=True), nullable=True)
     pending_contact_kind = Column(String(8), nullable=True)  # 'phone' | 'email'
 
+    # Credential epoch. Every access token carries the epoch it was minted under (the
+    # `ae` claim) and is accepted only while it still matches this column. Bumping it
+    # revokes EVERY token issued so far for this account — on a phone change, a password
+    # change or "sign out other devices" — without touching any other account.
+    auth_epoch = Column(Integer, nullable=False, default=0, server_default="0")
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

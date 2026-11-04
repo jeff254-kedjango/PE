@@ -892,7 +892,7 @@ def test_auth_is_refused_not_bypassed_when_code_storage_is_down(ctx, monkeypatch
                         json={"registration_id": "x" * 43, "otp": "123456"}),
         ctx.client.post(f"{API}/auth/register/resend", json={"registration_id": "x" * 43}),
         ctx.client.post(f"{API}/me/phone/start-change", headers=signed_in,
-                        json={"new_phone": unique_phone()}),
+                        json={"new_phone": unique_phone(), "current_password": PASSWORD}),
         ctx.client.post(f"{API}/me/email/start-change", headers=signed_in,
                         json={"new_email": unique_email("x")}),
     ):
@@ -1032,8 +1032,10 @@ def test_no_code_appears_in_any_response_or_log_across_the_whole_journey(ctx, mo
                 json={"phone": payload["phone"], "otp": _last_code(ctx, payload["phone"])}).status_code == 200
 
     new_phone = unique_phone()
-    assert call("post", "/me/phone/start-change", json={"new_phone": new_phone}, headers=auth).status_code == 200
-    assert call("post", "/me/phone/confirm", json={"otp": _last_code(ctx, new_phone)}, headers=auth).status_code == 200
+    assert call("post", "/me/phone/start-change", json={"new_phone": new_phone, "current_password": PASSWORD}, headers=auth).status_code == 200
+    confirmed = call("post", "/me/phone/confirm", json={"otp": _last_code(ctx, new_phone)}, headers=auth)
+    assert confirmed.status_code == 200
+    auth = {"Authorization": f"Bearer {confirmed.json()['token']}"}   # the change revoked the old one
     assert call("post", "/me/email/start-change", json={"new_email": unique_email("changed")}, headers=auth).status_code == 200
     assert call("post", "/me/email/confirm", json={"otp": _last_code(ctx, new_phone)}, headers=auth).status_code == 200
 
@@ -1094,8 +1096,9 @@ def test_phone_change_requires_the_code_sent_to_the_new_number(ctx):
     auth = {"Authorization": f"Bearer {signed_up['token']}"}
     new_phone = unique_phone()
 
-    start = ctx.client.post(f"{API}/me/phone/start-change", json={"new_phone": new_phone}, headers=auth)
-    assert start.status_code == 200 and set(start.json()) == {"ok", "expires_in"}
+    start = ctx.client.post(f"{API}/me/phone/start-change", json={"new_phone": new_phone, "current_password": PASSWORD}, headers=auth)
+    assert start.status_code == 200 and set(start.json()) == {"ok", "expires_in", "current_phone_code_sent"}
+    assert start.json()["current_phone_code_sent"] is False   # password re-auth was enough
     code = _last_code(ctx, new_phone)                       # texted to the NEW number
 
     bad = ctx.client.post(f"{API}/me/phone/confirm", json={"otp": _wrong(code)}, headers=auth)
@@ -1108,7 +1111,9 @@ def test_phone_change_requires_the_code_sent_to_the_new_number(ctx):
     ok = ctx.client.post(f"{API}/me/phone/confirm", json={"otp": code}, headers=auth)
     assert ok.status_code == 200 and ok.json()["phone"] == new_phone
     assert ok.json()["phone_verified"] is True
-    replay = ctx.client.post(f"{API}/me/phone/confirm", json={"otp": code}, headers=auth)
+    # The change revoked the old session; the fresh token in the response replaces it.
+    fresh = {"Authorization": f"Bearer {ok.json()['token']}"}
+    replay = ctx.client.post(f"{API}/me/phone/confirm", json={"otp": code}, headers=fresh)
     assert replay.status_code == 400                        # nothing pending any more
 
 
@@ -1121,10 +1126,10 @@ def test_a_code_for_one_number_cannot_confirm_a_different_number(ctx, monkeypatc
 
     codes = iter(["111111", "222222"])
     monkeypatch.setattr(otp_service, "generate_code", lambda: next(codes))
-    ctx.client.post(f"{API}/me/phone/start-change", json={"new_phone": mine}, headers=auth)
+    ctx.client.post(f"{API}/me/phone/start-change", json={"new_phone": mine, "current_password": PASSWORD}, headers=auth)
     code_for_mine = _last_code(ctx, mine)
     assert ctx.client.post(f"{API}/me/phone/start-change",
-                           json={"new_phone": not_mine}, headers=auth).status_code == 200
+                           json={"new_phone": not_mine, "current_password": PASSWORD}, headers=auth).status_code == 200
     assert (code_for_mine, _last_code(ctx, not_mine)) == ("111111", "222222")
 
     stolen = ctx.client.post(f"{API}/me/phone/confirm", json={"otp": code_for_mine}, headers=auth)
@@ -1142,7 +1147,7 @@ def test_phone_change_confirmation_is_attempt_limited(ctx):
     payload, signed_up = _signup(ctx)
     auth = {"Authorization": f"Bearer {signed_up['token']}"}
     new_phone = unique_phone()
-    ctx.client.post(f"{API}/me/phone/start-change", json={"new_phone": new_phone}, headers=auth)
+    ctx.client.post(f"{API}/me/phone/start-change", json={"new_phone": new_phone, "current_password": PASSWORD}, headers=auth)
     code = _last_code(ctx, new_phone)
 
     statuses = [ctx.client.post(f"{API}/me/phone/confirm", json={"otp": _wrong(code)},
@@ -1156,7 +1161,7 @@ def test_phone_change_cannot_be_used_to_spam_a_number(ctx):
     payload, signed_up = _signup(ctx)
     auth = {"Authorization": f"Bearer {signed_up['token']}"}
     target = unique_phone()
-    statuses = [ctx.client.post(f"{API}/me/phone/start-change", json={"new_phone": target},
+    statuses = [ctx.client.post(f"{API}/me/phone/start-change", json={"new_phone": target, "current_password": PASSWORD},
                                 headers=auth).status_code for _ in range(4)]
     assert statuses[0] == 200 and set(statuses[1:]) == {429}
     assert [to for to, _ in ctx.sms].count(target) == 1
@@ -1165,7 +1170,7 @@ def test_phone_change_cannot_be_used_to_spam_a_number(ctx):
 def test_phone_change_starts_are_capped_per_account(ctx):
     payload, signed_up = _signup(ctx)
     auth = {"Authorization": f"Bearer {signed_up['token']}"}
-    statuses = [ctx.client.post(f"{API}/me/phone/start-change", json={"new_phone": unique_phone()},
+    statuses = [ctx.client.post(f"{API}/me/phone/start-change", json={"new_phone": unique_phone(), "current_password": PASSWORD},
                                 headers=auth).status_code for _ in range(7)]
     assert statuses[:5] == [200] * 5 and statuses[5:] == [429, 429]
 
@@ -1178,7 +1183,7 @@ def test_phone_change_refuses_a_number_held_by_any_account_including_deactivated
         taken_dead = make_user(db, active=False).phone
     sent = len(ctx.sms)
     for phone in (taken_active, taken_dead):
-        resp = ctx.client.post(f"{API}/me/phone/start-change", json={"new_phone": phone}, headers=auth)
+        resp = ctx.client.post(f"{API}/me/phone/start-change", json={"new_phone": phone, "current_password": PASSWORD}, headers=auth)
         assert resp.status_code == 409
     assert len(ctx.sms) == sent                              # the owners are not texted
 

@@ -19,7 +19,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import Icon from '../ui/Icon';
 import TrustedImage from '../ui/TrustedImage';
-import { useMe, useUpdateMe } from '../../hooks/useMe';
+import { ME_QUERY_KEY, useMe, useUpdateMe } from '../../hooks/useMe';
 import { useAuth } from '../../context/AuthContext';
 import {
   uploadAvatar,
@@ -46,7 +46,7 @@ const initialsOf = (name: string) =>
 
 const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const { data: me } = useMe();
-  const { token } = useAuth();
+  const { token, adoptToken } = useAuth();
   const updateMe = useUpdateMe();
   const queryClient = useQueryClient();
 
@@ -248,7 +248,8 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     }
     setPwStatus({ kind: 'busy' });
     try {
-      await changePassword(token, oldPw, newPw);
+      const res = await changePassword(token, oldPw, newPw);
+      adoptToken(res.token);   // the change revoked every earlier token, this one too
       setPwStatus({ kind: 'ok', msg: 'Password updated. Other devices have been signed out.' });
       setOldPw('');
       setNewPw('');
@@ -258,7 +259,7 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         msg: err instanceof Error ? err.message : 'Could not change password.',
       });
     }
-  }, [token, oldPw, newPw]);
+  }, [token, oldPw, newPw, adoptToken]);
 
   // ─── Phase 7: delete account (two-step confirm) ──────────────────
   const [delOpen, setDelOpen] = useState(false);
@@ -296,6 +297,11 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [newPhone, setNewPhone] = useState('');
   const [phoneOtp, setPhoneOtp] = useState('');
+  // Step-up: the current password, or — for an account without one — a code the server
+  // texts to the CURRENT phone (`needsCurrentCode`).
+  const [phonePassword, setPhonePassword] = useState('');
+  const [currentOtp, setCurrentOtp] = useState('');
+  const [needsCurrentCode, setNeedsCurrentCode] = useState(false);
   const [phoneStage, setPhoneStage] = useState<'enter' | 'verify'>('enter');
   const [phoneStatus, setPhoneStatus] = useState<Status>({ kind: 'idle' });
 
@@ -308,33 +314,41 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     }
     setPhoneStatus({ kind: 'busy' });
     try {
-      await startPhoneChange(token, cleaned);
+      const started = await startPhoneChange(token, cleaned, phonePassword || undefined);
+      setPhonePassword('');
+      setNeedsCurrentCode(started.current_phone_code_sent === true);
       setPhoneStage('verify');
-      setPhoneStatus({ kind: 'ok', msg: 'OTP sent to the new number.' });
+      setPhoneStatus({
+        kind: 'ok',
+        msg: started.current_phone_code_sent
+          ? 'Codes sent to your new number and your current number.'
+          : 'OTP sent to the new number.',
+      });
     } catch (err: unknown) {
       setPhoneStatus({
         kind: 'error',
         msg: err instanceof Error ? err.message : 'Could not start phone change.',
       });
     }
-  }, [token, newPhone]);
+  }, [token, newPhone, phonePassword]);
 
   const submitPhoneConfirm = useCallback(async () => {
     if (!token) return;
-    if (phoneOtp.length !== 6) {
+    if (phoneOtp.length !== 6 || (needsCurrentCode && currentOtp.length !== 6)) {
       setPhoneStatus({ kind: 'error', msg: 'Enter the 6-digit code.' });
       return;
     }
     setPhoneStatus({ kind: 'busy' });
     try {
-      const fresh = await confirmPhoneChange(token, phoneOtp);
-      // Push the fresh user into the cache so the header re-renders.
-      await updateMe.mutateAsync({}); // touch — server already updated; revalidate cache
-      // (the mutateAsync call above is a no-op PATCH; instead we set directly)
-      if (fresh) {
-        // best-effort: also stash in localStorage
-        try { localStorage.setItem('weespas_user', JSON.stringify(fresh)); } catch {}
-      }
+      const { token: freshToken, ...freshUser } = await confirmPhoneChange(
+        token, phoneOtp, needsCurrentCode ? currentOtp : undefined,
+      );
+      // The change revoked every earlier token — on every device, this one included.
+      // Adopt the fresh one BEFORE any further request, then refresh the cached profile.
+      adoptToken(freshToken, freshUser);
+      queryClient.setQueryData(ME_QUERY_KEY, freshUser);
+      setCurrentOtp('');
+      setNeedsCurrentCode(false);
       setPhoneStatus({ kind: 'ok', msg: 'Phone number updated.' });
       setPhoneStage('enter');
       setNewPhone('');
@@ -346,7 +360,7 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         msg: err instanceof Error ? err.message : 'Verification failed.',
       });
     }
-  }, [token, phoneOtp, updateMe]);
+  }, [token, phoneOtp, needsCurrentCode, currentOtp, adoptToken, queryClient]);
 
   const [emailOpen, setEmailOpen] = useState(false);
   const [newEmail, setNewEmail] = useState('');
@@ -564,6 +578,15 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   value={newPhone}
                   onChange={(e) => setNewPhone(e.target.value)}
                 />
+                <input
+                  className="edit-input"
+                  type="password"
+                  autoComplete="current-password"
+                  placeholder="Current password"
+                  aria-label="Current password"
+                  value={phonePassword}
+                  onChange={(e) => setPhonePassword(e.target.value)}
+                />
                 <button
                   type="button"
                   className="edit-btn edit-btn--primary"
@@ -584,6 +607,18 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   value={phoneOtp}
                   onChange={(e) => setPhoneOtp(e.target.value.replace(/\D/g, ''))}
                 />
+                {needsCurrentCode && (
+                  <input
+                    className="edit-input"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    placeholder="Code sent to your current number"
+                    aria-label="Code sent to your current number"
+                    value={currentOtp}
+                    onChange={(e) => setCurrentOtp(e.target.value.replace(/\D/g, ''))}
+                  />
+                )}
                 <button
                   type="button"
                   className="edit-btn edit-btn--primary"

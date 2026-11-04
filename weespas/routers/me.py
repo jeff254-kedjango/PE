@@ -42,6 +42,8 @@ from PE.weespas.models.user import User
 from PE.weespas.services import otp_service
 from PE.weespas.services.auth_service import (
     get_current_user, issue_and_deliver_code, check_code, _rate_limited,
+    UNUSABLE_PASSWORD, ERR_REAUTH_REQUIRED, _auth_error, _password_attempt, _password_success,
+    issue_access_token, publish_revocation, revoke_all_tokens, verify_password,
 )
 
 logger = logging.getLogger(__name__)
@@ -359,6 +361,12 @@ def list_sessions(
     ]
 
 
+class FreshTokenResponse(BaseModel):
+    """A fresh access token for the calling device after a revocation."""
+    ok: bool = True
+    token: str
+
+
 @router.delete(
     "/sessions/{session_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -382,8 +390,8 @@ def revoke_session(
 
 @router.delete(
     "/sessions",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Revoke all sessions except the current one",
+    response_model=FreshTokenResponse,
+    summary="Sign out every other device — revokes all earlier tokens, returns a fresh one",
 )
 def revoke_all_other_sessions(
     request: Request,
@@ -395,8 +403,14 @@ def revoke_all_other_sessions(
     if current_sid:
         q = q.filter(UserSession.id != current_sid)
     q.delete(synchronize_session=False)
+    # Deleting the session rows only hides them from the list; the tokens on those
+    # devices are what actually grant access. Revoke them all and hand THIS device a
+    # fresh one, so "sign out other devices" really does.
+    revoke_all_tokens(db, user)
     db.commit()
-    return None
+    db.refresh(user)
+    publish_revocation(user)
+    return FreshTokenResponse(token=issue_access_token(user))
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -513,6 +527,11 @@ def _throttle_change_start(user: User) -> None:
 
 class StartPhoneChangeRequest(BaseModel):
     new_phone: str = Field(..., max_length=20)
+    # Step-up: a bearer token alone must not be able to move the account's phone (the
+    # phone IS the login factor — moving it hands the account over for good). Required
+    # when the account has a password; an account without one proves the CURRENT phone
+    # with a code instead (see start_phone_change).
+    current_password: Optional[str] = Field(None, max_length=128)
 
     @validator("new_phone")
     def _clean(cls, v):
@@ -544,15 +563,53 @@ class ConfirmOtpRequest(BaseModel):
     otp: str = Field(..., min_length=6, max_length=6)
 
 
+class ConfirmPhoneRequest(ConfirmOtpRequest):
+    # The code texted to the CURRENT phone — required only when start_phone_change
+    # said so (`current_phone_code_sent`), i.e. for an account with no password.
+    current_otp: Optional[str] = Field(None, min_length=6, max_length=6)
+
+
 class StartChangeResponse(BaseModel):
     ok: bool = True
     expires_in: int = int(OTP_TTL.total_seconds())
 
 
+class StartPhoneChangeResponse(StartChangeResponse):
+    current_phone_code_sent: bool = False
+
+
+class UserWithTokenResponse(UserResponse):
+    # A phone change revokes every token issued before it, this device's included; the
+    # device that completed the change gets this fresh one in the same response.
+    token: str
+
+
+def _has_usable_password(user: User) -> bool:
+    return bool(user.hashed_password) and user.hashed_password != UNUSABLE_PASSWORD
+
+
+def _require_current_password(user: User, password: Optional[str]) -> None:
+    """Step-up for a sensitive change: the account password, attempt-limited per
+    account (the same fixed-window limiter as password sign-in, its own key). 403, not
+    401 — the caller's session is fine; a 401 would make the web app sign them out."""
+    key = f"stepup:{user.id}"
+    _password_attempt(key)          # counted first; 429 once the budget is spent
+    if not password or not verify_password(password, user.hashed_password):
+        raise _auth_error(status.HTTP_403_FORBIDDEN, ERR_REAUTH_REQUIRED,
+                          "Enter your current password to change your phone number.")
+    _password_success(key)
+
+
+# Purpose of the code that proves the CURRENT phone during a phone change (accounts
+# without a password). Distinct from PURPOSE_PHONE_CHANGE, so the two codes of one
+# change can never stand in for each other.
+_PURPOSE_PHONE_CHANGE_CURRENT = "phone_change_current"
+
+
 @router.post(
     "/phone/start-change",
-    response_model=StartChangeResponse,
-    summary="Start changing the user's phone — sends OTP to the NEW number",
+    response_model=StartPhoneChangeResponse,
+    summary="Start changing the user's phone — re-authenticate, then OTP to the NEW number",
 )
 def start_phone_change(
     request: Request,
@@ -565,6 +622,11 @@ def start_phone_change(
         raise HTTPException(status_code=400, detail="Phone number is unchanged")
 
     _throttle_change_start(user)
+    # Re-authenticate BEFORE anything else (and before the "number taken" answer below):
+    # a stolen access token must not be enough to move the login factor.
+    has_password = _has_usable_password(user)
+    if has_password:
+        _require_current_password(user, body.current_password)
 
     # Uniqueness check against EVERY account, active or not — `users.phone` is
     # unique at the DB level, and a deactivated account's number must not be
@@ -579,6 +641,15 @@ def start_phone_change(
 
     # Limits + code first: if this raises (429 / 503) nothing about the pending
     # change is touched. The code goes to the NEW number and is bound to it.
+    if not has_password:
+        # No password to re-authenticate with: prove the CURRENT phone instead (the
+        # same proof the email change uses). Bound to the new number, so it can only
+        # confirm THIS change. Issued FIRST: if its limits refuse (429 / 503), nothing
+        # has been texted to the new number and nothing is pending.
+        issue_and_deliver_code(
+            _PURPOSE_PHONE_CHANGE_CURRENT, _otp_subject(user), user.phone,
+            client_ip=otp_service.client_ip(request), binding=new_phone,
+        )
     issue_and_deliver_code(
         otp_service.PURPOSE_PHONE_CHANGE, _otp_subject(user), new_phone,
         client_ip=otp_service.client_ip(request), binding=new_phone,
@@ -591,21 +662,29 @@ def start_phone_change(
     db.commit()
 
     logger.info("user.phone_change.started user_id=%s", user.id)
-    return StartChangeResponse()
+    return StartPhoneChangeResponse(current_phone_code_sent=not has_password)
 
 
 @router.post(
     "/phone/confirm",
-    response_model=UserResponse,
-    summary="Confirm a phone change with the OTP sent to the new number",
+    response_model=UserWithTokenResponse,
+    summary="Confirm a phone change — revokes every earlier session, returns a fresh token",
 )
 def confirm_phone_change(
-    body: ConfirmOtpRequest,
+    body: ConfirmPhoneRequest,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    _confirm_pending(user, db, kind="phone", otp=body.otp)
-    return user
+    """On success the account's credential epoch advances in the SAME transaction as the
+    phone update: every access token issued before this moment — on every device,
+    including one an attacker copied — stops working at once. The caller gets a fresh
+    token for this device in the response. If the change fails (wrong / expired code,
+    number taken), nothing is revoked and nothing changes."""
+    needs_current_phone = not _has_usable_password(user)
+    _confirm_pending(user, db, kind="phone", otp=body.otp, current_otp=body.current_otp,
+                     require_current_otp=needs_current_phone)
+    publish_revocation(user)   # end InSAR / commerce tokens minted before the change, too
+    return {**UserResponse.model_validate(user).model_dump(), "token": issue_access_token(user)}
 
 
 @router.post(
@@ -671,10 +750,12 @@ def _as_utc(dt: datetime) -> datetime:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
-def _confirm_pending(user: User, db: Session, *, kind: str, otp: str) -> None:
-    """Shared confirm path — verifies the code, promotes pending → active, clears
+def _confirm_pending(user: User, db: Session, *, kind: str, otp: str,
+                     current_otp: Optional[str] = None, require_current_otp: bool = False) -> None:
+    """Shared confirm path — verifies the code(s), promotes pending → active, clears
     pending state. The code check is atomic, single-use and attempt-limited
-    (otp_service); a wrong guess counts against the account whatever happens next."""
+    (otp_service); a wrong guess counts against the account whatever happens next.
+    A phone change also revokes every earlier token, atomically with the update."""
     purpose = (otp_service.PURPOSE_PHONE_CHANGE if kind == "phone"
                else otp_service.PURPOSE_EMAIL_CHANGE)
     target = user.pending_phone if kind == "phone" else user.pending_email
@@ -692,17 +773,27 @@ def _confirm_pending(user: User, db: Session, *, kind: str, otp: str) -> None:
     # HERE, not the 401 the login endpoints use: this caller IS authenticated, and a 401
     # tells every client "your session is dead" — the web app reacts by signing the user out,
     # which is what a mistyped code in the profile screen used to do.
-    try:
-        check_code(purpose, _otp_subject(user), otp, binding=target)
-    except HTTPException as exc:
-        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.detail)
-        raise
+    checks = [(purpose, otp)]
+    if require_current_otp:
+        if not current_otp:
+            raise _auth_error(status.HTTP_400_BAD_REQUEST, ERR_REAUTH_REQUIRED,
+                              "Enter the code we sent to your current phone number.")
+        checks.insert(0, (_PURPOSE_PHONE_CHANGE_CURRENT, current_otp))
+    for check_purpose, check_otp in checks:
+        try:
+            check_code(check_purpose, _otp_subject(user), check_otp, binding=target)
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.detail)
+            raise
 
     if kind == "phone":
         user.phone = target
         # The code was texted to the new number, so it is proven.
         user.phone_verified_at = datetime.now(timezone.utc)
+        # The login factor moved: end every token issued before now. Same transaction
+        # as the update — if the commit below fails, neither happens.
+        revoke_all_tokens(db, user)
     else:
         user.email = target
 

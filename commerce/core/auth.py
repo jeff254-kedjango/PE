@@ -97,6 +97,16 @@ def get_current_principal(
     if not sub:
         raise HTTPException(status_code=401, detail="Invalid token")
 
+    # Revoked in weespas (phone / password changed, other devices signed out)? Checked on
+    # EVERY protected request, not only at mint. Fails closed if the store is unreachable.
+    from PE.commerce.services import auth_epoch
+    try:
+        current = auth_epoch.is_current(str(sub), payload)
+    except auth_epoch.EpochStoreUnavailable:
+        raise HTTPException(status_code=503, detail="Authentication temporarily unavailable")
+    if not current:
+        raise HTTPException(status_code=401, detail="Session revoked")
+
     name = payload.get("name")
     return CommercePrincipal(
         sub=str(sub),

@@ -256,3 +256,18 @@ describe('sign-in', () => {
     expect(localStorage.getItem('weespas_user')).toBeNull();
   });
 });
+
+describe('adopting a rotated token', () => {
+  it('replaces the stored token in place after a revocation, keeping the session signed in', async () => {
+    seedStorage(VERIFIED_USER, 'old-token');
+    mockApi({ 'GET /auth/me': () => ({ body: VERIFIED_USER }) });
+    renderWithAuth(<Probe />);
+    await waitFor(() => expect(screen.getByTestId('authed')).toHaveTextContent('true'));
+
+    act(() => auth.adoptToken('rotated-token', { ...VERIFIED_USER, phone: '+254700000001' }));
+    expect(screen.getByTestId('token')).toHaveTextContent('rotated-token');
+    expect(screen.getByTestId('authed')).toHaveTextContent('true');
+    expect(localStorage.getItem('weespas_token')).toBe('rotated-token');
+    expect(JSON.parse(localStorage.getItem('weespas_user')!).phone).toBe('+254700000001');
+  });
+});

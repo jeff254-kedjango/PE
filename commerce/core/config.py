@@ -79,6 +79,12 @@ class Settings(BaseSettings):
 
     # ---- Redis (revocation denylist on the settlement path — §2/S5) ----
     redis_url: str = "redis://localhost:6379/3"
+    # The Redis weespas PUBLISHES each account's credential epoch to (its
+    # AUTH_EPOCH_REDIS_URL). Every protected request checks the token's `ae` claim against it
+    # so a weespas revocation (phone / password change, sign-out-others) ends commerce tokens
+    # at once (services/auth_epoch.py). Empty = check inert (dev only — production refuses
+    # to start without it).
+    commerce_auth_epoch_redis_url: str = ""
 
     # ---- Settlement (§6/§7 — the LEDGER, not the live M-Pesa rail) ----
     # Which payment rail to use. ONLY "stub" exists today (inert, moves no money). The real

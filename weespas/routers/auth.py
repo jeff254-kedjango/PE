@@ -21,6 +21,9 @@ from PE.weespas.services.auth_service import (
     resend_otp,
     get_current_user,
     hash_password,
+    issue_access_token,
+    publish_revocation,
+    revoke_all_tokens,
     verify_password,
 )
 from PE.weespas.models.user import User
@@ -209,7 +212,12 @@ def change_password(
     if current_sid:
         q = q.filter(UserSession.id != current_sid)
     q.delete(synchronize_session=False)
+    # ...and end every token issued before now (the session rows are only the device
+    # list — the tokens are what grant access). This device gets a fresh token below.
+    revoke_all_tokens(db, current_user)
 
     db.commit()
+    db.refresh(current_user)
+    publish_revocation(current_user)
     logger.info("user.password.changed user_id=%s", current_user.id)
-    return {"ok": True}
+    return {"ok": True, "token": issue_access_token(current_user)}

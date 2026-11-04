@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from PE.weespas.core.config import settings
 from PE.weespas.core.database import get_db
 from PE.weespas.models.user import User, UserRole
-from PE.weespas.services.auth_service import create_commerce_token, get_current_user
+from PE.weespas.services.auth_service import create_commerce_token, get_current_user, publish_revocation
 
 router = APIRouter(prefix="/commerce", tags=["commerce"])
 
@@ -46,8 +46,12 @@ def session_token(user: User = Depends(get_current_user)) -> CommerceSession:
     # /settlement scopes are NOT granted here — they land behind require_settlement_principal
     # (the Redis denylist hook) when that path ships.
     token = create_commerce_token(
-        user.id, role_value, scopes=["read:feed", "create:trades"], name=user.name
+        user.id, role_value, scopes=["read:feed", "create:trades"], name=user.name,
+        epoch=user.auth_epoch or 0,
     )
+    # Re-publish the current epoch on every mint (an idempotent raise): heals a publish
+    # that failed when the revocation committed.
+    publish_revocation(user)
     return CommerceSession(token=token, commerce_url=settings.commerce_public_url)
 
 

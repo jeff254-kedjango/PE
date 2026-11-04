@@ -33,6 +33,8 @@ ERR_REGISTRATION_EXPIRED = "registration_expired"
 ERR_PHONE_VERIFICATION_REQUIRED = "phone_verification_required"
 ERR_ACCOUNT_DEACTIVATED = "account_deactivated"
 ERR_INVALID_CREDENTIALS = "invalid_credentials"
+ERR_SESSION_REVOKED = "session_revoked"
+ERR_REAUTH_REQUIRED = "reauthentication_required"
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 security = HTTPBearer()
@@ -61,10 +63,47 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
-def create_access_token(user_id: str, role: str = "user") -> str:
+def create_access_token(user_id: str, role: str = "user", epoch: int = 0) -> str:
+    """Mint an access token. `epoch` is the account's users.auth_epoch at mint time
+    (claim `ae`): the token is honoured only while that is still the account's epoch,
+    so `revoke_all_tokens` can end it before `exp` (see _token_epoch_current)."""
     expire = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_expire_minutes)
-    payload = {"sub": user_id, "role": role, "exp": expire}
+    payload = {"sub": user_id, "role": role, "ae": int(epoch), "exp": expire}
     return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
+
+
+def _token_epoch_current(payload: dict, user: User) -> bool:
+    """True iff the token was minted under the account's CURRENT credential epoch. A
+    token without the claim (minted before epochs existed) counts as epoch 0, so the
+    release signs nobody out; any bump ends it. A malformed claim is never honoured."""
+    claim = payload.get("ae", 0)
+    if isinstance(claim, bool) or not isinstance(claim, int):
+        return False
+    return claim == int(user.auth_epoch or 0)
+
+
+def revoke_all_tokens(db: Session, user: User) -> None:
+    """Revoke every access token issued so far for `user` (and ONLY this user) by
+    advancing their credential epoch. Atomic in SQL (`auth_epoch = auth_epoch + 1`), so
+    concurrent revocations can't collapse into one. Part of the CALLER's transaction:
+    it takes effect when — and only if — the caller's commit succeeds, so a failed
+    change leaves the old epoch (and the account) exactly as it was. Call
+    `issue_access_token` after the commit to hand the current device a fresh token."""
+    db.query(User).filter(User.id == user.id).update(
+        {User.auth_epoch: User.auth_epoch + 1}, synchronize_session=False)
+
+
+def publish_revocation(user: User) -> bool:
+    """After a revoking commit: tell InSAR / commerce the account's new epoch so tokens
+    they already hold stop working now, not at their TTL."""
+    from PE.weespas.services import auth_epoch_store
+    return auth_epoch_store.publish(user.id, int(user.auth_epoch or 0))
+
+
+def issue_access_token(user: User) -> str:
+    """A fresh access token for `user` under their current epoch (read after commit)."""
+    role_value = user.role.value if isinstance(user.role, UserRole) else user.role
+    return create_access_token(user.id, role_value, user.auth_epoch or 0)
 
 
 # A telemetry-scoped token can do exactly ONE thing: append best-effort metering
@@ -76,9 +115,12 @@ def create_access_token(user_id: str, role: str = "user") -> str:
 INSAR_TELEMETRY_SCOPE = "insar_telemetry"
 
 
-def create_insar_telemetry_token(user_id: str, role: str = "user") -> str:
+def create_insar_telemetry_token(user_id: str, role: str = "user", epoch: int = 0) -> str:
+    # `ae`: the account's credential epoch — InSAR rejects the token once Weespas has
+    # published a higher one (services/auth_epoch_store.py).
     expire = datetime.now(timezone.utc) + timedelta(minutes=settings.insar_telemetry_token_ttl_min)
-    payload = {"sub": user_id, "role": role, "scope": INSAR_TELEMETRY_SCOPE, "exp": expire}
+    payload = {"sub": user_id, "role": role, "scope": INSAR_TELEMETRY_SCOPE,
+               "ae": int(epoch), "exp": expire}
     # Sign RS256 with the private key once it's provisioned, so the InSAR read app can verify
     # with the PUBLIC key alone (and never mint). Until a key is configured, fall back to
     # HS256 so the rollout can land the dual-verify path before keys exist. _decode_token
@@ -103,7 +145,8 @@ _FOREIGN_SCOPES = frozenset({INSAR_TELEMETRY_SCOPE, COMMERCE_TRADE_SCOPE})
 
 
 def create_commerce_token(
-    user_id: str, role: str = "user", scopes: list[str] | None = None, name: str | None = None
+    user_id: str, role: str = "user", scopes: list[str] | None = None, name: str | None = None,
+    epoch: int = 0,
 ) -> str:
     expire = datetime.now(timezone.utc) + timedelta(minutes=settings.commerce_token_ttl_min)
     payload = {
@@ -111,6 +154,7 @@ def create_commerce_token(
         "role": role,
         "scope": COMMERCE_TRADE_SCOPE,
         "scopes": scopes or ["read:feed"],
+        "ae": int(epoch),   # credential epoch — see services/auth_epoch_store.py
         "exp": expire,
     }
     # The caller's display name, carried as a claim so commerce can SNAPSHOT it onto comments/
@@ -157,7 +201,7 @@ def _build_auth_response(user: User) -> dict:
     role_value = user.role.value if isinstance(user.role, UserRole) else user.role
     roles_value = list(user.roles) if user.roles else ([role_value] if role_value else [])
     return {
-        "token": create_access_token(user.id, role_value),
+        "token": create_access_token(user.id, role_value, user.auth_epoch or 0),
         "user": {
             "id": user.id,
             "name": user.name,
@@ -655,6 +699,15 @@ def get_current_user(
     user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
+    # Revoked: the account's credential epoch moved on (phone or password changed, or
+    # the user signed out other devices). A 401 like any dead session, so every client
+    # drops it and asks for a fresh sign-in.
+    if not _token_epoch_current(payload, user):
+        raise _auth_error(
+            status.HTTP_401_UNAUTHORIZED,
+            ERR_SESSION_REVOKED,
+            "Your session has ended. Please sign in again.",
+        )
     # An account whose phone was never verified cannot hold a session. No endpoint
     # issues a token to one any more; this check is what makes that true for tokens
     # minted BEFORE verification existed (and for any future mint path that forgets).
@@ -716,9 +769,10 @@ def get_current_user_optional(
     if not user_id:
         return None
     user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
-    # Same rule as get_current_user: an unverified account is not an identity. It
-    # degrades to anonymous here rather than quietly personalising the response.
-    if user is not None and user.phone_verified_at is None:
+    # Same rules as get_current_user: an unverified account, or a revoked token, is not
+    # an identity. It degrades to anonymous rather than quietly personalising the response.
+    if user is not None and (user.phone_verified_at is None
+                             or not _token_epoch_current(payload, user)):
         return None
     return user
 

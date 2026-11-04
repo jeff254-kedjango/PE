@@ -70,3 +70,44 @@ describe('contact-change API helpers', () => {
     expect(err.message).toMatch(/couldn't reach Weespas/i);
   });
 });
+
+describe('phone change re-authentication and token rotation', () => {
+  it('sends the current password with the start, and the current-phone code with the confirm', async () => {
+    const api = mockApi({
+      'POST /me/phone/start-change': () => ({ body: { ok: true, expires_in: 300, current_phone_code_sent: false } }),
+      'POST /me/phone/confirm': () => ({ body: { id: 'u1', phone: '+254712345678', token: 'fresh-token' } }),
+    });
+    const started = await startPhoneChange(TOKEN, '+254712345678', 'my-password');
+    expect(api.calls[0].body).toEqual({ new_phone: '+254712345678', current_password: 'my-password' });
+    expect(started.current_phone_code_sent).toBe(false);
+
+    const confirmed = await confirmPhoneChange(TOKEN, '123456', '654321');
+    expect(api.calls[1].body).toEqual({ otp: '123456', current_otp: '654321' });
+    // The fresh token for this device comes back with the user.
+    expect(confirmed.token).toBe('fresh-token');
+  });
+
+  it('a refused re-authentication (403) is a readable error and does NOT sign the user out', async () => {
+    mockApi({
+      'POST /me/phone/start-change': () => ({
+        status: 403,
+        body: { detail: { code: 'reauthentication_required', message: 'Enter your current password to change your phone number.' } },
+      }),
+    });
+    const err = await startPhoneChange(TOKEN, '+254712345678', 'wrong').catch((e) => e);
+    expect(err).toBeInstanceOf(AuthError);
+    expect(err.message).toBe('Enter your current password to change your phone number.');
+    expect(localStorage.getItem('weespas_token')).toBe(TOKEN);
+  });
+
+  it('a revoked session (401) is dropped like any dead session', async () => {
+    mockApi({
+      'POST /me/phone/confirm': () => ({
+        status: 401,
+        body: { detail: { code: 'session_revoked', message: 'Your session has ended. Please sign in again.' } },
+      }),
+    });
+    await confirmPhoneChange(TOKEN, '123456').catch(() => undefined);
+    expect(localStorage.getItem('weespas_token')).toBeNull();
+  });
+});

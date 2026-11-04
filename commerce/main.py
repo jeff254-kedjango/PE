@@ -52,6 +52,14 @@ async def lifespan(_app: FastAPI):
             "(set COMMERCE_JWT_PUBLIC_KEY_PATH or COMMERCE_JWT_PUBLIC_KEY_INLINE). "
             "Refusing to start unauthenticated."
         )
+    if settings.is_production() and settings.auth_enabled \
+            and not settings.commerce_auth_epoch_redis_url.strip():
+        # Fail closed: without the epoch store a weespas revocation could not end commerce
+        # tokens before their TTL.
+        raise RuntimeError(
+            "COMMERCE_ENV=production but COMMERCE_AUTH_EPOCH_REDIS_URL is not set — "
+            "revoked weespas sessions would stay valid here. Refusing to start."
+        )
     if not settings.auth_enabled:
         logger.warning(
             "commerce starting with auth DISABLED (no JWT public key) — dev only; "

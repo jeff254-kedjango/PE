@@ -25,9 +25,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-# The revocation propagation worker is driven explicitly by the tests that exercise it
-# (services/revocation_outbox.py); no background thread races the assertions.
-os.environ.setdefault("REVOCATION_WORKER_ENABLED", "false")
+# Startup retires the pre-M3 Redis checkpoint (services/revocation_outbox.fence_legacy_store).
+# Tests must never reach for whatever Redis the developer runs on localhost: off here, and
+# exercised explicitly by the tests that cover it.
+os.environ.setdefault("LEGACY_STORE_FENCE_ON_STARTUP", "false")
 
 # A disposable SQLite DB just for the test process. Created lazily by
 # SQLAlchemy; removed at session end (see _cleanup fixture below).
@@ -123,10 +124,6 @@ def auth_redis(auth_redis_url, monkeypatch):
     if owned:
         client.flushdb()          # private instance only — never flush one we were handed
     monkeypatch.setattr(otp_service, "_client", client)
-    # The shared store commerce / InSAR read (account epochs, device-session markers).
-    from PE.weespas.services import auth_epoch_store, session_service
-    monkeypatch.setattr(auth_epoch_store, "_client", client)
-    monkeypatch.setattr(session_service, "_client", client)
     for name, value in {
         "otp_ttl_s": 300, "otp_max_failures": 5, "otp_failure_window_s": 900,
         "otp_send_cooldown_s": 60, "otp_send_max": 3, "otp_send_window_s": 900,

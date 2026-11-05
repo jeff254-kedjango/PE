@@ -15,6 +15,9 @@ export type AuthErrorCode =
   | 'phone_verification_required'
   | 'account_deactivated'
   | 'invalid_credentials'
+  | 'revocation_not_recorded'
+  | 'revocation_outcome_unknown'
+  | 'authorization_unavailable'
   | 'validation'
   | 'network'
   | 'unknown';
@@ -53,6 +56,9 @@ export class AuthError extends Error {
 }
 
 const KNOWN_CODES = new Set<string>([
+  'revocation_not_recorded',
+  'revocation_outcome_unknown',
+  'authorization_unavailable',
   'invalid_code',
   'rate_limited',
   'verification_unavailable',

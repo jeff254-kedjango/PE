@@ -23,8 +23,9 @@
 #
 # Usage:  NODE_PATH=/tmp/pw/node_modules weespas-frontend/e2e/run-auth-e2e.sh [playwright args]
 #   KEEP_STACK=1     leave the stack running afterwards (prints how to stop it)
-#   E2E_DOWNSTREAM=1 ALSO start the downstream services the commerce / InSAR specs need, all
-#                    sharing this run's Redis as the account auth-epoch store:
+#   E2E_DOWNSTREAM=1 ALSO start the downstream services the commerce / InSAR specs need, each
+#                    authorizing every request with the Weespas session authority
+#                    (POST /internal/auth/introspect, its own throwaway credential):
 #                      * commerce (uvicorn, its own database in the same throwaway Postgres —
 #                        needs initdb + PostGIS; COMMERCE_PYTHON, default commerce/.venv)
 #                      * the InSAR read API on a throwaway copy of demo.duckdb with no-data
@@ -124,9 +125,6 @@ export CELERY_BROKER_URL="redis://127.0.0.1:$REDIS_PORT/1"
 export CELERY_RESULT_BACKEND="redis://127.0.0.1:$REDIS_PORT/1"
 export CORS_ORIGINS="http://127.0.0.1:$WEB_PORT,http://localhost:$WEB_PORT"
 export OTP_SEND_COOLDOWN_S="${OTP_SEND_COOLDOWN_S:-6}"     # shipped default: 60
-# Revocation propagation worker (in-process, the shipped default) — a 1 s cycle instead of 2 s
-# so pending sign-outs complete promptly in the browser specs.
-export REVOCATION_WORKER_INTERVAL_S="${REVOCATION_WORKER_INTERVAL_S:-1}"
 unset AT_API_KEY || true
 
 if [ "$DOWNSTREAM" = "1" ]; then
@@ -134,8 +132,9 @@ if [ "$DOWNSTREAM" = "1" ]; then
   # The dev RS256 pair: Weespas signs commerce / InSAR tokens with it, both services verify.
   export INSAR_JWT_PRIVATE_KEY_PATH="$REPO_ROOT/dev/keys/insar_jwt_private.pem"
   export INSAR_JWT_PUBLIC_KEY_PATH="$REPO_ROOT/dev/keys/insar_jwt_public.pem"
-  # One Redis db is the shared account auth-epoch store of all three services.
-  export AUTH_EPOCH_REDIS_URL="redis://127.0.0.1:$REDIS_PORT/5"
+  # Each downstream service's own credential for the session authority (throwaway, per run).
+  export COMMERCE_INTROSPECTION_SECRET="$("$PY" -c 'import secrets; print(secrets.token_urlsafe(32))')"
+  export INSAR_INTROSPECTION_SECRET="$("$PY" -c 'import secrets; print(secrets.token_urlsafe(32))')"
   export COMMERCE_PUBLIC_URL="http://127.0.0.1:$COMMERCE_PORT"
   export INSAR_PUBLIC_URL="http://127.0.0.1:$INSAR_WEB_PORT"
   # The InSAR SPA calls Weespas directly (/insar/verify, telemetry).
@@ -164,7 +163,7 @@ if [ "$DOWNSTREAM" = "1" ]; then
       DATABASE_URL="postgresql+psycopg2://weespas_e2e@127.0.0.1:$PG_PORT/commerce_e2e" \
       COMMERCE_JWT_PUBLIC_KEY_PATH="$INSAR_JWT_PUBLIC_KEY_PATH" \
       REDIS_URL="redis://127.0.0.1:$REDIS_PORT/3" \
-      COMMERCE_AUTH_EPOCH_REDIS_URL="$AUTH_EPOCH_REDIS_URL" \
+      WEESPAS_URL="http://127.0.0.1:$API_PORT" WEESPAS_INTROSPECTION_SECRET="$COMMERCE_INTROSPECTION_SECRET" \
       CORS_ORIGINS="http://127.0.0.1:$WEB_PORT" \
       "$COMMERCE_PY" -m uvicorn PE.commerce.main:app --host 127.0.0.1 --port "$COMMERCE_PORT" ) \
     >"$RUN_DIR/commerce.log" 2>&1 &
@@ -176,7 +175,7 @@ if [ "$DOWNSTREAM" = "1" ]; then
     "$INSAR_PY" "$REPO_ROOT/dev/e2e/insar_nodata_fixture.py" build "$RUN_DIR/insar.duckdb" )"
   ( cd "$REPO_ROOT/InSAR-Final-main/backend" && exec env -u REDIS_URL INSAR_ENV=development \
       INSAR_JWT_PUBLIC_KEY_PATH="$INSAR_JWT_PUBLIC_KEY_PATH" \
-      INSAR_AUTH_EPOCH_REDIS_URL="$AUTH_EPOCH_REDIS_URL" \
+      INSAR_WEESPAS_URL="http://127.0.0.1:$API_PORT" INSAR_WEESPAS_INTROSPECTION_SECRET="$INSAR_INTROSPECTION_SECRET" \
       "$INSAR_PY" "$REPO_ROOT/dev/e2e/insar_nodata_fixture.py" serve "$RUN_DIR/insar.duckdb" "$INSAR_API_PORT" ) \
     >"$RUN_DIR/insar-api.log" 2>&1 &
   PIDS+=($!)

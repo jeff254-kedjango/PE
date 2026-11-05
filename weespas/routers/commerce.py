@@ -28,9 +28,8 @@ from sqlalchemy.orm import Session
 from PE.weespas.core.config import settings
 from PE.weespas.core.database import get_db
 from PE.weespas.models.user import User, UserRole
-from PE.weespas.services import session_service
 from PE.weespas.services.auth_service import (
-    create_commerce_token, current_sid, get_current_user, publish_revocation,
+    create_commerce_token, current_sid, get_current_user,
 )
 
 router = APIRouter(prefix="/commerce", tags=["commerce"])
@@ -42,23 +41,22 @@ class CommerceSession(BaseModel):
 
 
 @router.get("/session-token", response_model=CommerceSession)
-def session_token(user: User = Depends(get_current_user),
-                  db: Session = Depends(get_db)) -> CommerceSession:
-    """Mint a commerce-scoped token for the signed-in user."""
+def session_token(user: User = Depends(get_current_user)) -> CommerceSession:
+    """Mint a commerce-scoped token for the signed-in user.
+
+    Bound to the caller's device session (`sid`) and account epoch (`ae`). Commerce asks the
+    session authority about both on EVERY request it serves with it, so this token is exactly
+    as alive as the session: a revocation that commits after get_current_user accepted the
+    session (a mint racing a sign-out) still ends it — nothing is written here that any later
+    decision trusts."""
     role_value = user.role.value if isinstance(user.role, UserRole) else (user.role or "user")
     # Least-privilege: the read feed + the seller write path (shops/listings/POS stock). Money
     # /settlement scopes are NOT granted here — they land behind require_settlement_principal
     # (the Redis denylist hook) when that path ships.
-    # Bound to the caller's device session: signing that one device out ends this token too.
-    sid = current_sid(user)
-    session_service.prepare_downstream_mint(db, sid)
     token = create_commerce_token(
         user.id, role_value, scopes=["read:feed", "create:trades"], name=user.name,
-        epoch=user.auth_epoch or 0, sid=sid,
+        epoch=user.auth_epoch or 0, sid=current_sid(user),
     )
-    # Re-publish the current epoch on every mint (an idempotent raise): heals a publish
-    # that failed when the revocation committed.
-    publish_revocation(user)
     return CommerceSession(token=token, commerce_url=settings.commerce_public_url)
 
 

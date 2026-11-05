@@ -383,123 +383,337 @@ one module. Properties, all enforced server-side:
   `GET /insar/session-token`, both behind `get_current_user`, so a revoked session cannot mint.
 - **Revocation.** `DELETE /me/sessions/{id}` (own sessions only — any other id is a uniform 404)
   sets `revoked_at` (permanent; signing in again creates a new session) and, in the SAME
-  transaction, its outbox event (§11.11). It answers **200 `propagation: "complete"`** once the
-  store commerce / InSAR read has acknowledged the tombstone, **202 `"pending"`** when the
-  revocation is durable (Weespas refuses the device already) but delivery is still in progress,
-  and **503 `revocation_not_recorded`** when the database did not record it (nothing revoked).
-  Repeats are safe and report the current state; `GET /me/sessions/{id}/revocation` reads it. The
-  account epoch is NOT touched, so the account's other devices stay signed in. Logout also
+  transaction, its log record. Since M3 (§11.12) it answers **200 `"revoked"`** only once that
+  commit is known to have happened — the instant from which all three services refuse the device —
+  and 503 otherwise (`revocation_not_recorded` / `revocation_outcome_unknown`). There is no 202 /
+  "pending" state any more. Repeats are safe; `GET /me/sessions/{id}/revocation` reads the state.
+  The account epoch is NOT touched, so the account's other devices stay signed in. Logout also
   revokes the device's own session (best-effort).
-- **Downstream.** Commerce and InSAR honour a token only while `pe:auth_session:{sid}` reads
-  `"active"` — so a missing key (expired, store flushed) refuses too, fail-closed — and still check
-  the epoch independently. Weespas (re)marks a session active on sign-in and on every mint, with a
-  compare-and-set that never overwrites a tombstone, and re-reads the session AFTER writing the
-  marker (`session_service.prepare_downstream_mint`) — so in every interleaving a mint racing a
-  revocation either fails or has its marker overwritten by the revocation's tombstone. Store
-  unreachable or not verified whole (§11.11) → 503 (never reported as a revocation; the web app
-  keeps the user signed in).
+- **Downstream.** *Superseded by §11.12:* commerce and InSAR no longer read Redis markers; they
+  ask the session authority on every request.
 - **InSAR endpoints on Weespas** (`/insar/verify`, `/insar/shops/near`, `/insar/contact`,
-  `/insar/contact/stream`, `POST /insar-telemetry/event`) now check the account, epoch and session
-  in the database before anything else (`require_insar_telemetry_token`); a live contact stream is
-  re-checked every heartbeat and ends on revocation.
+  `/insar/contact/stream`, `POST /insar-telemetry/event`) check the account, epoch and session in
+  the database before anything else (`require_insar_telemetry_principal`); a live contact stream is
+  re-decided before every data frame (§11.12).
 - **Account-wide revocation unchanged:** phone change, password change and "sign out other
   devices" bump the epoch as before; the caller keeps its session (fresh token, same `sid`) and the
   account's other sessions are marked ended.
 
-### 11.11 Durable revocation propagation and store recovery (added 2026-11-04)
+### 11.11 Durable revocation propagation and store recovery (added 2026-11-04) — RETIRED by §11.12
 
-The Weespas database is the source of truth; the Redis store commerce / InSAR read is an
-enforcement copy that is never allowed to contradict it in a way that ACCEPTS a revoked credential.
-Code: `services/revocation_outbox.py`, `workers/revocation_worker.py`, `models/revocation_outbox.py`,
-`commerce/services/auth_epoch.py`, `InSAR-Final-main/backend/app/auth_epoch.py`.
+Until M3, commerce and InSAR authorized from a Redis copy of session state (`pe:auth_session:*`,
+`pe:auth_epoch:*`, gated on `pe:auth_store:checkpoint`) that a transactional outbox and a worker
+kept up to date. That design bounded the revocation window but could not close it: a revocation
+committed in PostgreSQL could still be accepted downstream while its event was pending, and a
+restored snapshot younger than the checkpoint TTL could re-authorize a revoked session until the
+worker's next cycle. M3 removes Redis from every authorization decision (§11.12). What remains:
+`auth_revocation_events` as a revocation log (rows written already "published"), the retired
+tables `auth_store_state` / `auth_revocation_workers` (kept, unmapped, fenced by a trigger), and
+`python -m PE.weespas.workers.revocation_worker`, which now only retires the checkpoint and exits.
+The `/health/revocation` route answers the same as `/health/authority`.
 
-**Outbox.** Every revocation writes `auth_revocation_events` in the same transaction as the
-revocation itself: `session_revoked` (one per session — unique index) for a device sign-out and
-for each session an account-wide revocation ends; `epoch_raised` (carrying the new epoch) for
-every `auth_epoch` bump. There is no state with a committed revocation and no event. The request
-then tries to publish at once; whatever is left, a worker publishes.
+### 11.12 Authoritative session authorization — revocation in force at commit, everywhere (M3, added 2026-11-05)
 
-**Workers.** A daemon thread in every API process (`REVOCATION_WORKER_ENABLED`, default on), and
-optionally standalone (`python -m PE.weespas.workers.revocation_worker`). Each cycle
-(`REVOCATION_WORKER_INTERVAL_S`): heartbeat → claim due events with a lease
-(`FOR UPDATE SKIP LOCKED`, `REVOCATION_LEASE_S`) → apply each with one Lua script (idempotent:
-tombstone SET / epoch compare-and-raise, absolute expiry = event time + retention) → only then
-mark it published → verify the store and refresh the checkpoint → periodically clean up.
-A crash anywhere leaves an unpublished event: re-claimed when its lease expires; a duplicate
-delivery is harmless. Store unreachable → the batch is released for immediate retry (no per-event
-penalty) and the worker backs off (≤ `REVOCATION_WORKER_MAX_BACKOFF_S`, jittered). An event the
-store itself rejects retries with exponential backoff + jitter (`REVOCATION_RETRY_BASE_S`, capped
-at `REVOCATION_RETRY_MAX_S`) forever; from `REVOCATION_STUCK_AFTER_ATTEMPTS` it is reported stuck.
-Nothing is ever discarded; published events are kept for the retention window.
+Supersedes the downstream-enforcement parts of §11.8, §11.10 and all of §11.11.
 
-**Knowing the store is whole.** Each applied event increments `pe:auth_store:seq` in the same
-script; the acknowledgement records (store incarnation, seq). Commerce and InSAR honour a token
-only while `pe:auth_store:checkpoint` = "ok" exists. The worker refreshes it (TTL
-`AUTH_STORE_CHECKPOINT_TTL_S`) through one atomic Lua compare — the store's
-`pe:auth_store:incarnation` is the one `auth_store_state` trusts AND its seq ≥ the highest seq the
-database acknowledged in that incarnation — and only while no event is older than
-`AUTH_STORE_MAX_PENDING_AGE_S`. Otherwise the checkpoint is deleted (commerce / InSAR → 503) and the
-worker **recovers**: under a row lock (one worker at a time) it starts a new incarnation (checkpoint
-deleted first), replays every retained event, records the incarnation, and verifies again.
-- Flush / data dir lost / restart empty: no incarnation → recovered.
-- Stale snapshot restored: lower seq, or an older incarnation → recovered; its own checkpoint was
-  restored with its original absolute expiry, so it is already gone unless the snapshot is
-  younger than the checkpoint TTL (then: the worker's next cycle — bound in §11.9).
-- Data lost during a recovery: the final compare fails → not vouched for → next cycle retries.
-- Active markers lost with the store are not replayed: those devices are refused (fail closed)
-  until their next mint re-marks them (the web app does that on the 401 automatically).
+#### The guarantee
 
-**Lifetimes.** Retention = tombstone / epoch-key lifetime = longest token TTL (120 min) + 1 h
-margin (absorbs clock skew between services; downstream verifiers use no leeway). A tombstone
-outlives every token minted before its revocation; once it expires the key is missing → refused,
-never active. An active marker gets that same TTL at each mint (> any token minted then). The
-checkpoint is short-lived by design. A revoked session can never be re-marked active: the mint
-checks the database before and after writing the marker, and the marker script never overwrites
-a tombstone.
+> Once a device revocation (`auth_sessions.revoked_at` set) or an account-wide revocation
+> (`users.auth_epoch` advanced) has **committed** on the Weespas PostgreSQL primary, every protected
+> authorization decision on Weespas, commerce and InSAR whose authoritative read starts after that
+> commit refuses the session — whatever Redis holds (stale markers, a restored snapshot, nothing,
+> or no Redis at all), with no worker running, across restarts. If the decision cannot be taken,
+> the request is refused (503), never admitted.
 
-**Configuration** (Weespas; defaults in `core/config.py`): `AUTH_EPOCH_REDIS_URL` (the shared
-store; commerce `COMMERCE_AUTH_EPOCH_REDIS_URL` and InSAR `INSAR_AUTH_EPOCH_REDIS_URL` MUST point at
-the same Redis database), `REVOCATION_WORKER_ENABLED`, `REVOCATION_WORKER_INTERVAL_S`,
-`REVOCATION_LEASE_S`, `REVOCATION_RETRY_BASE_S`, `REVOCATION_RETRY_MAX_S`,
-`REVOCATION_STUCK_AFTER_ATTEMPTS`, `REVOCATION_WORKER_STALE_AFTER_S`,
-`REVOCATION_WORKER_MAX_BACKOFF_S`, `AUTH_STORE_CHECKPOINT_TTL_S`, `AUTH_STORE_MAX_PENDING_AGE_S`.
+#### Architecture
 
-**Deploy order.** (1) `alembic upgrade head` (b1c2d3e4f5a6, c5d6e7f8a9b0 — additive; the latter
-backfills events for sessions already revoked); (2) Weespas (its workers verify and build the
-store: watch `/health/revocation` turn 200); (3) commerce and InSAR. Commerce / InSAR of this
-version require the checkpoint: started against a store no Weespas worker maintains, they answer
-503 to every authenticated request. Older commerce / InSAR versions ignore the new keys.
+- **One authority.** `weespas/services/session_authority.py::decide` is the only thing that
+  authorizes a session. It is ONE SQL statement — `users` LEFT JOIN `auth_sessions` by primary key —
+  on the primary, under READ COMMITTED. It accepts only if the account exists, is active and
+  phone-verified, the token's `ae` equals `users.auth_epoch`, and the token's `sid` names a
+  session of that account with `revoked_at IS NULL` (or, for a session-less legacy token, the
+  `LEGACY_SESSIONLESS_TOKENS_UNTIL` window is open). Nothing caches its answer, anywhere.
+- **Weespas' own routes** (`get_current_user`, `get_current_user_optional`, the telemetry routes via
+  `require_insar_telemetry_principal`) call it in-process on the request's database session.
+- **Commerce and InSAR** keep their offline checks (RS256 signature with the public key, `exp`,
+  `sub`, audience scope), then on EVERY protected request call
+  `POST /internal/auth/introspect` with the bearer and their own credential. The endpoint
+  re-verifies the token, binds it to the caller's audience, runs `decide` on its own connection
+  pool, and answers `{"active": true, sub, sid, ae, role}` or `{"active": false}`
+  (`weespas/routers/internal_auth.py`; clients: `commerce/services/session_authority.py`,
+  `InSAR-Final-main/backend/app/session_authority.py`).
+- **Where the authority runs.** The main Weespas app serves `/internal/auth/*`. For production,
+  run it as its own process too: `uvicorn PE.weespas.authority_app:app` on an internal address,
+  with `--workers N`. It uses the same router, decision and database, without the browser
+  middleware stack (analytics session, security headers, CORS). That stack is about a third of a
+  decision's latency on the main app, and running separately means browser load and downstream
+  authorization load no longer share an event loop and threadpool. Point
+  `WEESPAS_AUTHORITY_URL` / `INSAR_WEESPAS_URL` at it.
+- **Redis is not in any authorization decision.** The Redis keys of the pre-M3 design
+  (`pe:auth_session:*`, `pe:auth_epoch:*`, `pe:auth_store:checkpoint`) are not read by any M3
+  service. The checkpoint is actively *retired* so that an un-upgraded instance fails closed (see
+  Rollout).
 
-#### Runbook
+**Alternatives considered.**
 
-1. **Start / monitor the worker.** It starts with every API process. `GET /health/revocation`
-   → 200 when healthy, 503 with `problems` otherwise (counts and ages only: `pending_events`,
-   `oldest_pending_age_s`, `stuck_events`, `workers_alive`, `propagation_latency_s`,
-   `store_checkpoint`, `last_recovery`). Logs: `revocation.published` (with `latency_s`),
-   `revocation.publish_deferred`, `revocation.publish_failed` (ERROR once stuck),
-   `revocation.store_unreachable`, `auth_store.unverified`, `auth_store.recovery_started` /
-   `_completed`, `auth_store.checkpoint_withheld`, `revocation_worker.cycle_failed`. Standalone /
-   one-shot: `python -m PE.weespas.workers.revocation_worker [--once]`.
-2. **Growing backlog** (`pending_events` / `oldest_pending_age_s` rising): is the store reachable
-   (`redis` in the health body)? is any worker alive (`workers_alive`, table
-   `auth_revocation_workers`)? `python -m PE.weespas.scripts.revocation_status --failing` lists the
-   oldest pending events with their `last_error`.
-3. **Redis outage.** Nothing to do for correctness: revocations stay durable (API answers 202),
-   commerce / InSAR refuse with 503, Weespas itself keeps working. When Redis is back the worker
-   drains the backlog within seconds and rebuilds the store if it lost data.
-4. **Complete flush / data loss.** Automatic: the next cycle sees no trusted incarnation and
-   recovers. To force it: `revocation_status --recover`. Users' downstream tokens are refused once
-   and transparently re-minted.
-5. **Stale restore.** Automatic (seq / incarnation regression). If in doubt, `--recover`: always
-   safe. Never "fix" it by setting `pe:auth_store:checkpoint` by hand.
-6. **Restart a failed worker.** Restart the API process (or the standalone worker) at any time:
-   leased events are re-claimed after `REVOCATION_LEASE_S`; duplicates are harmless.
-7. **Repeatedly failing events.** `--failing` shows `attempts` / `last_error`. A store-side error
-   (OOM, read-only replica, ACL) fails every event — fix the store. After the fix,
-   `revocation_status --retry-now` makes every pending event due at once. Never delete an event.
-8. **Did THIS session's revocation reach enforcement?** `revocation_status --sid <session id>`:
-   `revoked_at`, its event (`published`, `attempts`, `last_error`), the store marker, and
-   `enforced_downstream` (exit code 1 if not).
+| Option | Why not chosen |
+|---|---|
+| Keep Redis markers, shorten TTLs / poll faster (the M2 design, tuned) | Only shrinks the window. Positive state in a copy can always be stale: a pending delivery, a restored snapshot. |
+| Commerce / InSAR read Weespas' PostgreSQL directly (a read-only role or a `SECURITY DEFINER` function) | Also authoritative, and saves one HTTP hop (~1–2 ms locally). But it hands database credentials to InSAR, the most exposed service; couples both services to Weespas' schema and migrations; and duplicates the decision logic in three codebases. |
+| Positive-result cache with a version fence | Validating a cached "yes" needs an authoritative read per request, so the cache saves nothing. Without that read it is the M2 window again. |
+| **Authoritative introspection (chosen)** | One decision implementation, one trust boundary (Weespas owns identity data). Per-caller credentials with audience binding. No positive state outside the primary. Costs an HTTP round trip plus one PK query per downstream request (measured below). |
+
+#### Consistency model and the linearization point
+
+- **Linearization point:** the COMMIT of the revoking transaction on the primary. A device sign-out
+  is `UPDATE auth_sessions SET revoked_at = now()` plus its log row in one transaction. An
+  account-wide sign-out (phone change, password change, "sign out other devices") advances
+  `auth_epoch` and ends the other sessions in one transaction.
+- **Why one statement matters:** PostgreSQL READ COMMITTED takes each statement's snapshot when the
+  statement starts, so the snapshot contains every transaction committed before then. A decision
+  is a single statement. So a decision that starts after the commit sees the revocation and
+  refuses, and one that started before it is ordered before the revocation.
+- **No resurrection.** Revocations are permanent and the database enforces it (triggers,
+  `models/auth_invariants.py`, migration `d7e8f9a0b1c2`): `revoked_at` can never be cleared or
+  moved, a session never changes `id` / `user_id`, and `auth_epoch` never decreases. Sign-in always
+  creates a NEW session. Minting a downstream token writes nothing that any decision trusts: a
+  token is only a pointer to (sub, sid, ae), decided at each use.
+- **Proven, not assumed:** `tests/postgres/test_authority_concurrency.py` observes the point
+  directly. With the revoking transaction open (row updated, uncommitted), decisions still accept
+  and do not block (MVCC). The first decision after COMMIT refuses. In a stress run, no decision
+  that started after `revoke()` returned ever accepted.
+
+#### What a successful revocation response means
+
+- `DELETE /me/sessions/{id}` → **200 `{"status":"revoked"}`** only once the commit is KNOWN to have
+  happened. From that instant every service refuses the device. There is nothing to propagate, so
+  there is no 202 / "pending" state. `propagation: "complete"` is still sent for older clients.
+- A commit that raises is not assumed to have failed: the row is re-read on a fresh connection.
+  The answer is then 200 (it did commit), **503 `revocation_not_recorded`** (it did not: nothing
+  changed), or **503 `revocation_outcome_unknown`** (it could not be read; retrying is safe).
+- `DELETE /me/sessions`, `POST /auth/change-password` and `POST /me/phone/confirm` work the same
+  way: a fresh token only after a known commit, 503 otherwise.
+- Repeat-safe: a retry never revokes twice, never reactivates anything, and returns the current
+  state. The web app removes a device from the list only on a 200 `"revoked"`. After
+  `revocation_outcome_unknown` it re-reads `GET /me/sessions/{id}/revocation` and reports what the
+  server says.
+
+#### In-flight requests and residual risk
+
+A request whose decision was taken **before** the commit is in flight. What it can still do:
+
+- **Ordinary reads and writes** complete with the authority they had. The exposure is the
+  remaining handler time, typically milliseconds.
+- **Credential changes are fenced.** Change password, phone / email change confirm, and "sign out
+  other devices" re-decide the caller's session inside their own transaction, under row locks
+  (`session_authority.fence`). A revocation that committed meanwhile makes them fail with 401 and
+  change nothing; one that arrives later waits for them. Example: an owner signs out a stolen
+  device while its change-password is in flight. The password is changed only if that commit came
+  first. Two devices pressing "sign out other devices" at once are serialized: exactly one wins.
+- **Open SSE streams** (`/insar/contact/stream`, the only long-lived connection in the three
+  services) re-decide the session before EVERY data frame, and at least every heartbeat while idle.
+  No event is delivered after the revocation commits. A decision that cannot be taken ends the
+  stream.
+- **Background work queued by an earlier request** runs after the request: OTP SMS delivery,
+  listing-verification tasks, metering events, InSAR rebuild triggers. It runs under the
+  authorization of the request that queued it. None of it grants access, discloses data to the
+  revoked device, or moves money. M-Pesa STK pushes and reveal-quota spends are synchronous in
+  their request.
+- **Weespas → commerce S2S reads** (`/insar/shops/near`, `/insar/contact`) carry the caller's own
+  `sid` / `ae`, so commerce decides them like the user's own requests.
+- **Pre-M3 instances during a rollout:** see Rollout. An un-upgraded commerce / InSAR instance is
+  fenced (503 for everyone). It could still accept again only if someone restored a Redis
+  snapshot whose checkpoint is unexpired (≤ 30 s of the pre-M3 TTL), and only until the next
+  fence.
+
+#### Trust boundary and credentials
+
+- `COMMERCE_INTROSPECTION_SECRET` and `INSAR_INTROSPECTION_SECRET` (Weespas) are distinct,
+  ≥ 32 characters in production (boot fails otherwise), and compared in constant time. The secret
+  identifies the caller, which may introspect only its own audience's tokens. A compromised InSAR
+  can neither validate commerce tokens through it nor mint anything: Weespas re-verifies the
+  signature and only answers about tokens it signed.
+- `/internal/` is outside `/api/v1`, skipped by the analytics middleware, and refused at the
+  gateway (`deploy/insar-gateway.conf`). The secret is the control; network isolation is defence in
+  depth.
+- **Role freshness (commerce):** the authority returns the account's current role. A role claim
+  the account no longer holds is downgraded to `user` (a demoted staff token loses staff routes at
+  once).
+- Unchanged: RS256 verification and the audience checks in each service, the HS256/RS256
+  algorithm-confusion defences, the scope guards, and the denylist on commerce money routes.
+  Commerce's heartbeat optional identity now uses the same verifier plus authority. Before M3 it
+  checked no audience, so an InSAR token passed as a commerce identity.
+
+#### Fail-closed behaviour
+
+| Condition | Weespas protected | commerce / InSAR protected | Public routes, `/health` |
+|---|---|---|---|
+| Revoked / unknown / other account's session, epoch moved | 401 `session_revoked` | 401 | unaffected |
+| Weespas DB down, pool exhausted, statement timeout | 503 `authorization_unavailable` | 503 | unaffected |
+| DSN points at a hot standby | 503 (connection refused at connect) | 503 | unaffected |
+| Weespas down / frozen / network timeout | — | 503 within the read timeout (1.5 s) | unaffected |
+| Authority answer malformed, about another sid, or 401 to the caller | — | 503 | unaffected |
+| Redis down, flushed, restored from any snapshot | **no effect** | **no effect** | unaffected |
+| Optional-auth routes with a token that cannot be decided | 503 (not silently anonymous) | commerce heartbeat: anonymous (no identity granted) | — |
+
+Bounds (Weespas): `AUTHORITY_DB_POOL_SIZE` 20, `AUTHORITY_DB_MAX_OVERFLOW` 0 (a fixed-size pool:
+an overflow connection is closed on return, so a pool smaller than the load reconnects on every
+request beyond it),
+`AUTHORITY_DB_POOL_TIMEOUT_S` 1.0, `AUTHORITY_DB_CONNECT_TIMEOUT_S` 2.0,
+`AUTHORITY_DB_STATEMENT_TIMEOUT_MS` 1500, `DB_POOL_TIMEOUT_S` 30 (request pool, unchanged default).
+Callers (commerce / InSAR): connect 0.5 s, read `SESSION_AUTHORITY_TIMEOUT_S` /
+`INSAR_SESSION_AUTHORITY_TIMEOUT_S` 1.5 s, 64 pooled connections. They retry at most once, and only
+for a connection that was dead before the request reached Weespas.
+
+#### Replicas
+
+Authorization never reads a replica. There is no setting that points the authority elsewhere than
+`DATABASE_URL`, and every new connection of both Weespas pools runs `pg_is_in_recovery()`: a
+standby is refused at connect (503). `tests/postgres/test_authority_failures.py` builds a real
+streaming replica and pauses its replay. The standby then still shows a revoked session as active,
+the authority refuses to decide on it, and the primary refuses the session.
+
+#### Cross-service coverage matrix
+
+Every protected route reaches the authority through exactly one dependency. This is checked on the
+real route tables, not by hand: `weespas/tests/test_authority_coverage.py` (92 required, 5 optional,
+5 telemetry, 3 service-to-service, 23 public), `commerce/tests/test_authority_coverage.py`
+(64 required, 1 optional, 2 public) and `InSAR-Final-main/backend/tests/test_authority_coverage.py`
+(all 6 data routes). Each test fails if a route is neither authorized nor explicitly listed as
+public.
+
+| Service | Routes | Dependency → authority | Revocation tests |
+|---|---|---|---|
+| Weespas | every route behind `get_current_user` / `require_role(...)` (`require_agent` / `_staff` / `_admin` / `_certifier`): auth/me, change-password, me/\*, sessions, billing checkout, reveal, favorites, dismissals, saved searches, notifications, policy/me, properties write, media, admin/\*, staff/\*, analytics/\*, structural-flags, flag-reviews, role-applications, commerce/insar session-token, insar listing confirm/candidates | `get_current_user` → `session_authority.decide` (in-process) | `test_device_sessions.py`, `test_session_revocation.py`, `test_auth_flows.py`, postgres suites, e2e |
+| Weespas | optional identity: GET /properties, /properties/shorts, /properties/{id}, /insar/listing/{id}/risk, POST /metering/event | `get_current_user_optional` → `decide` (revoked → anonymous; undecidable → 503) | `test_session_revocation.py`, `test_device_sessions.py` |
+| Weespas | InSAR SPA token: /insar/verify, /insar/shops/near, /insar/contact, /insar/contact/stream (SSE, re-decided per frame), POST /insar-telemetry/event | `require_insar_telemetry_principal` → `decide` | `test_device_sessions.py` (all five, incl. no side effect when refused), e2e |
+| Weespas | S2S: POST /commerce/users/lookup | `X-Service-Secret` (commerce's lookup secret), no user session | unchanged (`test_users_lookup_bridge.py`) |
+| Weespas | S2S: POST /internal/auth/introspect, GET /internal/auth/health | per-caller `X-Service-Secret` plus audience binding | `test_internal_auth.py` |
+| commerce | every route behind `get_current_principal`, `require_scope("create:trades")`, `require_staff`, `require_settlement_principal` (64 routes: feed, search, trending, engagement, orders, receipts, reviews, sellers, shops, boosts, admin caps, weesstock, ranking, shop views) | offline RS256 + audience → `session_authority.check` (HTTP) | `test_session_authority.py`, e2e |
+| commerce | POST /shops/{id}/heartbeat (optional identity) | same verifier + authority; any failure → anonymous | `test_session_authority.py` |
+| InSAR | GET /aois, /aoi/{code}/bundle (incl. 304 revalidation), /buildings, /buildings/at-date, /buildings/{id}/timeseries, /risk-summary | `rate_limit` → `require_telemetry_token` → `session_authority.is_active` (HTTP) | `test_session_revocation.py` (every route; trailing-slash aliases and other methods too), e2e |
+
+**Intentionally public:** `/health` on every service (liveness; no tokens, no user data), the
+Weespas sign-up / sign-in / OTP routes (before any session exists), public listings / agents /
+categories, `/billing/tiers`, `POST /contact`, `POST /sessions/geo` (analytics cookie only, no
+identity), the M-Pesa callback (body trusted only as a lookup key, outcome re-queried at Daraja),
+`/uploads/*`, and the OpenAPI docs. **InSAR control API** (`scripts/pipeline/control_api.py`,
+:8001) is operator-only, behind `X-Admin-Token`, which is now compared in constant time. Two
+findings there were noted and NOT changed in this milestone: `GET /admin/refresh/{task_id}` is
+public, and its `/health` echoes the Celery broker URL.
+
+#### Rollout (no window during a partial deployment)
+
+The danger is an old (pre-M3) commerce / InSAR instance still honouring Redis markers. The
+migration makes that impossible to rely on:
+
+1. **`alembic upgrade head`** (`d7e8f9a0b1c2`): installs the invariant triggers, marks pending
+   outbox rows published, clears `auth_store_state.incarnation`, and installs a trigger that
+   REFUSES every write to `auth_store_state`. From this moment no pre-M3 Weespas worker can ever
+   vouch for the Redis store again: its recovery write is refused and its recovery deletes the
+   checkpoint first. `tests/postgres/test_migration_upgrade.py` runs the real M2 worker and the real
+   M2 commerce decision code (from `git archive 5653671`) against the migrated database.
+2. **`python -m PE.weespas.scripts.revocation_status --fence-legacy-store`**: deletes the
+   checkpoint that is live right now. Any pre-M3 commerce / InSAR instance then answers 503 to
+   every token: fail closed. New Weespas processes also do this at startup
+   (`LEGACY_STORE_FENCE_ON_STARTUP`, default on).
+3. **Deploy Weespas** (all instances), plus the dedicated authority process
+   (`PE.weespas.authority_app`, internal address, same environment). Set
+   `COMMERCE_INTROSPECTION_SECRET` and `INSAR_INTROSPECTION_SECRET`. Check
+   `GET /health/authority` on the API and `GET /health` on the authority process → 200.
+4. **Deploy commerce and InSAR** with `WEESPAS_AUTHORITY_URL` (or `WEESPAS_URL`) and
+   `WEESPAS_INTROSPECTION_SECRET`, and `INSAR_WEESPAS_URL` and `INSAR_WEESPAS_INTROSPECTION_SECRET`.
+   Production refuses to start without them. Each instance's `/health` reports
+   `"authorization": "session_authority"` (a pre-M3 instance does not), and `/health/authority`
+   → 200.
+5. Remove retired settings: `REVOCATION_WORKER_*`, `AUTH_STORE_*`, `COMMERCE_AUTH_EPOCH_REDIS_URL`,
+   `COMMERCE_/INSAR_LEGACY_SESSIONLESS_TOKENS_UNTIL`, `INSAR_AUTH_EPOCH_REDIS_URL`. They are
+   accepted and ignored, with a startup warning, so an old `.env` still boots. Remove any standalone
+   `revocation_worker` process: it now only fences and exits 0.
+
+**During steps 1–4:**
+- Pre-M3 commerce / InSAR instances refuse every authenticated request (503). That is safe but an
+  outage of those routes until they are upgraded, so keep steps 2–4 short.
+- M3 commerce / InSAR enforce the guarantee as soon as they start.
+- Pre-M3 Weespas instances still running keep enforcing revocations for their own routes (database)
+  and cannot re-enable old downstream instances.
+
+**Minimum versions:** commerce and InSAR at M3 require Weespas at M3 (the introspection endpoint).
+Before then they answer 503: deploy Weespas first.
+
+**Rollback:** `alembic downgrade c5d6e7f8a9b0` removes the triggers and the fence. The pre-M3 code
+then rebuilds its store from the database on its first worker cycle. Rolling back re-opens the
+pre-M3 bounded windows (§11.11).
+
+**Residual during rollout:** if an operator restores a Redis snapshot that contains a still-valid
+pre-M3 checkpoint while a pre-M3 instance is serving, that instance trusts the snapshot until the
+checkpoint expires (≤ 30 s) or the next fence. `dev/e2e/downstream_revocation_e2e.py --with-m2`
+demonstrates this residual. M3 instances are never affected.
+
+#### Monitoring and runbook
+
+- **Probes:**
+  - Weespas `GET /health/authority`, and `/health/revocation` for old probes: 200 when a decision
+    can be taken on the primary (`database`, `primary`, `isolation`).
+  - commerce / InSAR `GET /health/authority`: 200 when Weespas answers. The body includes decision
+    counters (`decisions`, `active`, `inactive`, `unavailable`).
+  - `/health` stays a pure liveness check everywhere.
+- **Alert on:**
+  - `/health/authority` 503 on any service: every authenticated request there is being refused.
+  - A rising `unavailable` counter.
+  - `session_authority.unavailable` warnings (commerce / InSAR, with the reason).
+  - `session_authority.unavailable` / `fence_unavailable` errors (Weespas).
+  - `legacy_store.checkpoint_removed` after the rollout (something re-created it: a pre-M3 process
+    is alive).
+  - `revocation_status` exit code 1.
+- **Is this session refused everywhere?**
+  `python -m PE.weespas.scripts.revocation_status --sid <id>` reports `refused_everywhere`.
+  Revoked in the database means refused by all three; there is no copy that could disagree.
+- **Authority unavailable.** Check the primary: is it reachable, and is the pool sized for the
+  downstream concurrency (`AUTHORITY_DB_POOL_SIZE`)? Check slow statements, lock contention on
+  `users` / `auth_sessions`, and that `DATABASE_URL` reaches the primary. Do NOT disable the
+  authority to "restore service": `SESSION_AUTHORITY_MODE=disabled` / `INSAR_SESSION_AUTHORITY=disabled`
+  are refused in production by design.
+- **Redis incidents** need no auth action. Restoring any snapshot is safe for M3 services.
+- **Troubleshooting a 503 on commerce / InSAR with Weespas healthy:**
+  - wrong or missing secret: Weespas logs a 401 to the caller, and the caller logs `status 401`;
+  - wrong `WEESPAS_AUTHORITY_URL` / `INSAR_WEESPAS_URL`: `ConnectError`;
+  - or the gateway blocking `/internal/`: use the internal address, not the public host.
+
+#### Tests and measurements
+
+- Unit and real-HTTP tests: `weespas/tests/test_device_sessions.py`, `test_internal_auth.py`,
+  `test_revocation_log.py`; `commerce/tests/test_session_authority.py`;
+  `InSAR-Final-main/backend/tests/test_session_revocation.py`.
+- Real PostgreSQL: `weespas/tests/postgres/test_authority_concurrency.py` (linearization point,
+  stress, mint / sign-in / password / account-wide races), `test_authority_failures.py` (standby,
+  timeouts, pool exhaustion, outage), `test_migration_upgrade.py` (M2 → M3 with M2's own code).
+- Cross-service with real processes: `dev/e2e/downstream_revocation_e2e.py [--with-m2]`. It covers:
+  - an immediate pre-revocation snapshot restore;
+  - Redis killed, then all three services restarted;
+  - account-wide sign-out, phone change and password change;
+  - the authority database stopped, Weespas frozen, and a lock-pressure test;
+  - mint races;
+  - an SSE stream;
+  - the M2 rollout fence.
+- Browser: `weespas-frontend/e2e/device-sessions.e2e.cjs`.
+- Performance: `dev/bench/auth_bench.py`; results and analysis in `dev/bench/RESULTS.md`.
+
+**Measured cost** (one 8-vCPU WSL2 host shared by every service, both databases and the load
+generator; ±20 % run to run):
+- **Steady c16** (dedicated authority ×2): commerce `/me/saves` 120 → 75 rps (p50 128 → 204 ms),
+  InSAR `/aois` 152 → 94 rps (p50 99 → 168 ms). Weespas' own routes are unchanged.
+- **Database cost:** two Weespas transactions per downstream request (pool pre-ping plus the one
+  decision SELECT). Before M3 this was one Redis MGET.
+- **Where the comparison reverses:**
+  - Weespas at c64: the baseline completes 0 requests (an existing event-loop deadlock, now fixed).
+    M3 serves 50–54 rps.
+  - Commerce / InSAR at c64: the baseline answers 91–100 % 503 (the deadlock starved the
+    checkpoint). M3 serves 100 % 200.
+  - Redis down: the baseline answers 100 % 503 on commerce / InSAR. M3 is unaffected.
+- **One authority process** sustains about 140 decisions/s at c16 here; two processes about 220.
+  The authority is stateless, so add processes, and run it with `uvicorn[standard]`, for more
+  capacity.
 
 ### 11.9 Known limits (tracked, not done)
 
@@ -512,27 +726,14 @@ version require the checkpoint: started against a store no Weespas worker mainta
   deliberately no "mark verified" admin action. Purge or correct them before launch.
 - **A cleared password cannot be set again yet**: there is no password-reset / set-password
   flow (change-password needs the old one). Such accounts sign in by phone code.
-- **Downstream revocation needs the shared epoch store.** InSAR / commerce tokens carry
-  `ae`, and each revocation is published to `pe:auth_epoch:{user}` in one Redis shared by
-  the three services (weespas `AUTH_EPOCH_REDIS_URL`, `COMMERCE_AUTH_EPOCH_REDIS_URL`,
-  `INSAR_AUTH_EPOCH_REDIS_URL`); both services refuse an older token on every protected
-  request and fail closed (503) if the store is unreachable; production refuses to start
-  without it. Publication is durable (§11.11): a store outage delays it — commerce / InSAR
-  then refuse everything with 503 — but never loses it.
-- **Bounded windows that remain (§11.11):** (a) while a revocation is PENDING (store reachable
-  but the write not yet delivered — e.g. a blip), commerce / InSAR may still accept that device's
-  existing tokens; it is reported as pending, never as done, and if it stays pending longer than
-  `AUTH_STORE_MAX_PENDING_AGE_S` (60 s) the checkpoint is withheld and they refuse everything.
-  (b) After the store is restored from a snapshot YOUNGER than `AUTH_STORE_CHECKPOINT_TTL_S`
-  (30 s), revocations made after that snapshot may be missing until the worker's next cycle
-  (`REVOCATION_WORKER_INTERVAL_S`, 2 s) detects the regression — at most the checkpoint TTL.
+- **Downstream revocation** is enforced by the session authority (§11.12), not by Redis; the
+  windows the pre-M3 design left (pending delivery, young snapshot restore) are closed. The
+  residual behaviours that remain are listed in §11.12 ("In-flight requests and residual risk").
 - **Session-less legacy tokens** (minted before §11.10) cannot be revoked one device at a time.
-  They are refused unless the transition window is configured (`LEGACY_SESSIONLESS_TOKENS_UNTIL`,
-  `COMMERCE_/INSAR_LEGACY_SESSIONLESS_TOKENS_UNTIL`), and even then the account epoch still ends
-  them. Deploy with the window set to deploy time + the longest token TTL (2 h) to avoid signing
-  everyone out, or leave it unset to require one sign-in per device.
-- **An open `/insar/contact/stream` ends within one heartbeat** (`CONTACT_SSE_HEARTBEAT_S`, 20 s)
-  of a revocation, not instantly; nothing is sent to a refused token.
+  They are refused unless the transition window is configured (`LEGACY_SESSIONLESS_TOKENS_UNTIL`
+  on Weespas — since M3 it decides for commerce and InSAR too), and even then the account epoch
+  still ends them. Deploy with the window set to deploy time + the longest token TTL (2 h) to
+  avoid signing everyone out, or leave it unset to require one sign-in per device.
 - **Email is unverified**, so an email address can be registered by someone who does not
   own it (they still need their own verified phone).
 - **Enumeration that remains:** `POST /auth/register` answers 409 for a taken phone/email

@@ -52,14 +52,24 @@ async def lifespan(_app: FastAPI):
             "(set COMMERCE_JWT_PUBLIC_KEY_PATH or COMMERCE_JWT_PUBLIC_KEY_INLINE). "
             "Refusing to start unauthenticated."
         )
-    if settings.is_production() and settings.auth_enabled \
-            and not settings.commerce_auth_epoch_redis_url.strip():
-        # Fail closed: without the epoch store a weespas revocation could not end commerce
-        # tokens before their TTL.
+    if settings.is_production() and settings.auth_enabled and (
+            not settings.session_authority_required or not settings.weespas_introspection_secret):
+        # Fail closed: without the session authority a weespas revocation could not end a
+        # commerce token before its TTL (SECURITY.md §11.12).
         raise RuntimeError(
-            "COMMERCE_ENV=production but COMMERCE_AUTH_EPOCH_REDIS_URL is not set — "
+            "COMMERCE_ENV=production requires the weespas session authority "
+            "(WEESPAS_INTROSPECTION_SECRET set, SESSION_AUTHORITY_MODE not 'disabled') — "
             "revoked weespas sessions would stay valid here. Refusing to start."
         )
+    if not settings.session_authority_required:
+        logger.warning("commerce starting with the session authority DISABLED — tokens are not "
+                       "revocable here (isolated tests / local dev only; refused in production)")
+    elif settings.auth_enabled and not settings.weespas_introspection_secret:
+        logger.warning("WEESPAS_INTROSPECTION_SECRET is not set: every authenticated request "
+                       "will be refused with 503 until it is")
+    if settings.commerce_auth_epoch_redis_url or settings.commerce_legacy_sessionless_tokens_until:
+        logger.warning("COMMERCE_AUTH_EPOCH_REDIS_URL / COMMERCE_LEGACY_SESSIONLESS_TOKENS_UNTIL "
+                       "are retired and IGNORED (the weespas session authority decides). Remove them.")
     if not settings.auth_enabled:
         logger.warning(
             "commerce starting with auth DISABLED (no JWT public key) — dev only; "
@@ -84,7 +94,21 @@ app.add_middleware(
 
 @app.get("/health", tags=["health"])
 def health() -> dict:
-    return {"status": "ok", "version": VERSION, "auth_enabled": settings.auth_enabled}
+    # `authorization` lets an operator confirm every instance runs the M3 enforcement path
+    # (a pre-M3 instance does not report it) — SECURITY.md §11.12 rollout.
+    return {"status": "ok", "version": VERSION, "auth_enabled": settings.auth_enabled,
+            "authorization": "session_authority" if settings.session_authority_required else "disabled"}
+
+
+@app.get("/health/authority", tags=["health"])
+def authority_health():
+    """Readiness: can this instance obtain session decisions right now? 503 → every
+    authenticated request is being refused (fail closed). Counts only, no tokens."""
+    from fastapi.responses import JSONResponse
+    from PE.commerce.services import session_authority
+    ok, body = session_authority.health()
+    body["decisions"] = session_authority.stats()
+    return JSONResponse(status_code=200 if ok else 503, content=body)
 
 
 app.include_router(feed_router, prefix="/api/v1", tags=["feed"])

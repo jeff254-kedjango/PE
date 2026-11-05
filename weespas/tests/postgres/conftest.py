@@ -1,4 +1,4 @@
-"""Real PostgreSQL + real Redis for the revocation durability suite.
+"""Real PostgreSQL + real Redis for the session-authority suite.
 
   * one throwaway PostgreSQL 14+ cluster per test session (initdb into a private temp dir,
     TCP on a free localhost port, fsync off) — never the developer's database;
@@ -6,8 +6,8 @@
   * a private redis-server per test (its own unix socket and data dir) that tests may stop,
     restart empty, snapshot and restore.
 
-No mocks of either: these tests exist to prove what PostgreSQL row locks / SKIP LOCKED /
-READ COMMITTED and Redis restarts actually do. Without `initdb` / `redis-server` they are
+No mocks of either: these tests exist to prove what PostgreSQL row locks / READ COMMITTED
+snapshots / triggers / a hot standby, and Redis restarts and snapshot restores, actually do. Without `initdb` / `redis-server` they are
 skipped — unless WEESPAS_REQUIRE_PG_TESTS=1 (set it in CI), which turns the skip into a failure.
 """
 from __future__ import annotations
@@ -61,6 +61,13 @@ class PgCluster:
     def start(self):
         subprocess.run([self.bin / "initdb", "-D", self.dir / "data", "-U", "pgtest", "--auth=trust",
                         "-E", "UTF8", "--locale=C"], check=True, capture_output=True)
+        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-w", "-l", self.dir / "log",
+                        "-o", f"-p {self.port} -c listen_addresses=127.0.0.1 -k {self.dir} "
+                              f"-c fsync=off -c max_connections=200", "start"],
+                       check=True, capture_output=True)
+
+    def start_existing(self):
+        """Start the (stopped) cluster again on its data directory and port."""
         subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-w", "-l", self.dir / "log",
                         "-o", f"-p {self.port} -c listen_addresses=127.0.0.1 -k {self.dir} "
                               f"-c fsync=off -c max_connections=200", "start"],
@@ -136,7 +143,7 @@ class PrivateRedis:
         raise RuntimeError("private redis-server did not start")
 
     def client(self, **kw):
-        # Same explicit policy as the production client (session_service._redis): no retries.
+        # No client-side retries: a stopped store must fail fast.
         from redis.backoff import NoBackoff
         from redis.retry import Retry
         return redis.Redis(unix_socket_path=str(self.sock), decode_responses=True,
@@ -169,26 +176,18 @@ class PrivateRedis:
 
 
 @pytest.fixture
-def store(monkeypatch):
-    """A private Redis wired in as THE shared auth store for Weespas' services."""
-    from PE.weespas.services import auth_epoch_store, session_service
+def store():
+    """A private, real Redis (pre-M3 commerce / InSAR's enforcement store, for the tests that
+    prove it no longer has any say — snapshots, restores, the legacy fence)."""
     r = PrivateRedis().start()
-    monkeypatch.setattr(session_service, "_client", r.client())
-    monkeypatch.setattr(auth_epoch_store, "_client", r.client())
     yield r
     r.close()
 
 
-def reconnect(monkeypatch, store) -> None:
-    """After a Redis restart: a new client (the old connections are dead)."""
-    from PE.weespas.services import auth_epoch_store, session_service
-    monkeypatch.setattr(session_service, "_client", store.client())
-    monkeypatch.setattr(auth_epoch_store, "_client", store.client())
-
-
-def downstream_accepts(client, sub: str, sid: str, ae: int = 0) -> str:
-    """Exactly the decision commerce / InSAR make (their auth_epoch.is_current), on the real
-    store: "accept", "refuse" (401) or "unavailable" (503)."""
+def pre_m3_downstream_decision(client, sub: str, sid: str, ae: int = 0) -> str:
+    """Exactly the decision a PRE-M3 commerce / InSAR takes (their old auth_epoch.is_current) on
+    the store: "accept", "refuse" (401) or "unavailable" (503). Used to show what an un-upgraded
+    instance would do — never what the current services do (they ask the session authority)."""
     try:
         cp, epoch, state = client.mget("pe:auth_store:checkpoint", f"pe:auth_epoch:{sub}",
                                        f"pe:auth_session:{sid}")

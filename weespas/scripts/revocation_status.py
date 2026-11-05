@@ -1,66 +1,59 @@
-"""Operator tool for revocation propagation (runbook: PE/SECURITY.md §11.11).
+"""Operator tool for session revocation (runbook: PE/SECURITY.md §11.12).
 
-    python -m PE.weespas.scripts.revocation_status                 # summary (same as /health/revocation)
-    python -m PE.weespas.scripts.revocation_status --sid <id>      # did THIS session's sign-out reach the store?
-    python -m PE.weespas.scripts.revocation_status --failing       # pending events, oldest first, with errors
-    python -m PE.weespas.scripts.revocation_status --retry-now     # make every pending event due immediately
-    python -m PE.weespas.scripts.revocation_status --recover       # rebuild the store from the database now
+    python -m PE.weespas.scripts.revocation_status                      # authority health + recent counts
+    python -m PE.weespas.scripts.revocation_status --sid <id>           # is THIS session refused everywhere?
+    python -m PE.weespas.scripts.revocation_status --fence-legacy-store # retire the pre-M3 Redis checkpoint
+    python -m PE.weespas.scripts.revocation_status --cleanup-days N     # prune log rows older than N days
 
-Read-only except --retry-now / --recover. Prints no tokens. --recover is always safe: it starts
-a new store incarnation and replays every retained revocation (commerce / InSAR refuse with 503
-for the moment it takes, then accept again).
+Read-only except --fence-legacy-store (deletes one Redis key that only un-upgraded commerce /
+InSAR instances read — they then refuse every token) and --cleanup-days. Prints no tokens.
+Exit code 1 when the answer is "not safe": the session is still active (--sid), the authority
+cannot decide, or the legacy checkpoint is present.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
 
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     g = p.add_mutually_exclusive_group()
     g.add_argument("--sid")
-    g.add_argument("--failing", action="store_true")
-    g.add_argument("--retry-now", action="store_true")
-    g.add_argument("--recover", action="store_true")
-    p.add_argument("--limit", type=int, default=50)
+    g.add_argument("--fence-legacy-store", action="store_true")
+    g.add_argument("--cleanup-days", type=int)
     args = p.parse_args(argv)
 
-    from PE.weespas.core.database import SessionLocal
-    from PE.weespas.models.revocation_outbox import RevocationEvent
-    from PE.weespas.services import revocation_outbox as outbox
+    from PE.weespas.core.database import AuthoritySession
+    from PE.weespas.services import revocation_outbox as log
+    from PE.weespas.services import session_authority
 
-    db = SessionLocal()
+    db = AuthoritySession()
+    ok = True
     try:
         if args.sid:
-            out = outbox.session_report(db, args.sid)
-        elif args.failing:
-            rows = (db.query(RevocationEvent).filter(RevocationEvent.published_at.is_(None))
-                    .order_by(RevocationEvent.id).limit(args.limit).all())
-            out = [{"id": e.id, "kind": e.kind, "user_id": e.user_id, "sid": e.sid,
-                    "created_at": outbox._aware(e.created_at).isoformat(), "attempts": e.attempts,
-                    "next_attempt_at": outbox._aware(e.next_attempt_at).isoformat(),
-                    "locked_by": e.locked_by, "last_error": e.last_error} for e in rows]
-        elif args.retry_now:
-            n = (db.query(RevocationEvent).filter(RevocationEvent.published_at.is_(None))
-                 .update({RevocationEvent.next_attempt_at: datetime.now(timezone.utc),
-                          RevocationEvent.locked_until: None}, synchronize_session=False))
-            db.commit()
-            out = {"made_due": n}
-        elif args.recover:
-            out = {"events_replayed": outbox.recover(db, "operator: revocation_status --recover",
-                                                     worker_id="operator"),
-                   "check": outbox.verify_and_checkpoint(db, worker_id="operator").__dict__}
+            out = log.session_report(db, args.sid)
+            ok = out["refused_everywhere"]
+        elif args.fence_legacy_store:
+            out = {"legacy_store_checkpoint": log.fence_legacy_store(),
+                   "now": log.legacy_store_status()}
+            ok = out["now"] != "PRESENT"
+        elif args.cleanup_days is not None:
+            out = {"deleted": log.cleanup(db, older_than_days=args.cleanup_days)}
         else:
-            out = outbox.stats(db)
+            try:
+                out = session_authority.primary_reachable(db)
+                out.update(log.stats(db))
+            except Exception as exc:
+                out = {"database": f"unavailable ({type(exc).__name__})"}
+                ok = False
+            out["legacy_store_checkpoint"] = log.legacy_store_status()
+            ok = ok and out.get("primary", True) and out["legacy_store_checkpoint"] != "PRESENT"
     finally:
         db.close()
     print(json.dumps(out, indent=2, default=str))
-    if isinstance(out, dict) and out.get("enforced_downstream") is False:
-        return 1
-    return 0
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

@@ -312,14 +312,6 @@
   font-weight: 600;
 }
 
-.prefs-session__revoking {
-  display: inline-block;
-  margin-left: 8px;
-  font-size: 0.7rem;
-  color: var(--color-warning, #b7791f);
-  font-weight: 600;
-}
-
 .prefs-session__meta {
   font-size: 0.78rem;
   color: var(--color-muted, #666);

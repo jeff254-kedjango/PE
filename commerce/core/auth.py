@@ -11,9 +11,11 @@ a key is provisioned; commerce carries trade identity, so when no key is configu
 protected endpoint returns 503 (and main.py refuses to boot in production). Auth is never
 silently off.
 
-O(1): a signature check + dict lookups, no DB, no network. The revocation denylist
-(SISMEMBER) is intentionally NOT here — it belongs only on money/settlement actions, which
-are out of scope this increment; the inert hook below marks where it lands (S5).
+Revocation (SECURITY.md §11.12): after the offline checks, EVERY protected request asks the
+weespas session authority whether the token's device session and account epoch are still in
+force (services/session_authority.py) — one bounded HTTP round trip, no cache. Revoked → 401;
+no answer → 503. A valid signature alone never authorizes. The revocation denylist (SISMEMBER)
+is separate — it belongs only on money/settlement actions (S5).
 """
 from __future__ import annotations
 
@@ -64,20 +66,13 @@ def _extract_scopes(payload: dict) -> tuple[str, ...]:
     return tuple(dict.fromkeys(scopes))  # de-dup, order-preserving
 
 
-def get_current_principal(
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
-) -> CommercePrincipal:
-    """Verify the RS256 commerce token and return the principal. Fails closed."""
-    if not settings.auth_enabled:
-        # No public key configured → refuse rather than serve unauthenticated (S1).
-        raise HTTPException(status_code=503, detail="Auth is not configured")
-
-    if credentials is None or not credentials.credentials:
-        raise HTTPException(status_code=401, detail="Missing bearer token")
-
+def verify_token(token: str) -> dict:
+    """The OFFLINE checks: RS256 signature (public key only — S3), `exp` + `sub` present, and the
+    commerce audience (S2). Returns the claims; raises HTTP 401. Not an authorization on its own:
+    callers then ask the session authority (authorize)."""
     try:
         payload = jwt.decode(
-            credentials.credentials,
+            token,
             settings.commerce_jwt_public_key,
             algorithms=[settings.commerce_jwt_algorithm],  # RS256 only — no HMAC path (S3)
             options=_DECODE_OPTIONS,
@@ -85,35 +80,57 @@ def get_current_principal(
     except jwt.PyJWTError:
         # Bad signature, expired, malformed, missing required claim — all collapse to 401.
         raise HTTPException(status_code=401, detail="Invalid or expired token")
-
-    scopes = _extract_scopes(payload)
     # Audience guard (S2): a correctly-signed token of the WRONG kind — a weespas access
     # token (were it RS256), an insar_telemetry token, or a future mobility token — must
     # not authenticate against commerce. Only a commerce_trade-scoped token may.
-    if settings.commerce_jwt_scope not in scopes:
+    if settings.commerce_jwt_scope not in _extract_scopes(payload):
         raise HTTPException(status_code=401, detail="Token is not commerce-scoped")
-
-    sub = payload.get("sub")
-    if not sub:
+    if not payload.get("sub"):
         raise HTTPException(status_code=401, detail="Invalid token")
+    return payload
 
-    # Revoked in weespas (phone / password changed, other devices signed out)? Checked on
-    # EVERY protected request, not only at mint. Fails closed if the store is unreachable.
-    from PE.commerce.services import auth_epoch
+
+def authorize(token: str, payload: dict) -> CommercePrincipal:
+    """Ask the session authority (weespas) whether the token's session may act NOW; build the
+    principal. 401 revoked, 503 when the answer cannot be obtained (fail closed)."""
+    from PE.commerce.services import session_authority
     try:
-        current = auth_epoch.is_current(str(sub), payload)
-    except auth_epoch.EpochStoreUnavailable:
-        raise HTTPException(status_code=503, detail="Authentication temporarily unavailable")
-    if not current:
+        answer = session_authority.check(token, payload)
+    except session_authority.AuthorityUnavailable:
+        raise HTTPException(status_code=503, detail="Authentication temporarily unavailable",
+                            headers={"Retry-After": "2"})
+    if not answer.active:
         raise HTTPException(status_code=401, detail="Session revoked")
-
+    role = str(payload.get("role", "user"))
+    # The token's role claim was true at mint; the authority knows today's. A role the account
+    # no longer holds is not honoured (a demoted staff member's token is a "user" token).
+    if answer.role is not None and role != "user" and role != answer.role:
+        role = "user"
     name = payload.get("name")
     return CommercePrincipal(
-        sub=str(sub),
-        role=str(payload.get("role", "user")),
-        scopes=scopes,
+        sub=str(payload["sub"]),
+        role=role,
+        scopes=_extract_scopes(payload),
         name=str(name) if name else "",
     )
+
+
+def get_current_principal(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+) -> CommercePrincipal:
+    """Verify the RS256 commerce token offline, then authorize its session with the session
+    authority. Fails closed."""
+    if not settings.auth_enabled:
+        # No public key configured → refuse rather than serve unauthenticated (S1).
+        raise HTTPException(status_code=503, detail="Auth is not configured")
+
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(status_code=401, detail="Missing bearer token")
+
+    payload = verify_token(credentials.credentials)
+    # Revoked in weespas (this device signed out, phone / password changed, other devices
+    # signed out)? Decided by weespas' database on EVERY protected request.
+    return authorize(credentials.credentials, payload)
 
 
 def require_scope(scope: str):

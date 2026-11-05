@@ -20,7 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from PE.weespas.core.config import settings
-from PE.weespas.core.database import get_db
+from PE.weespas.core.database import get_authority_db, get_db
 from PE.weespas.main import app
 from PE.weespas.models.user import User, UserRole
 from PE.weespas.services import otp_service, sms_service
@@ -49,10 +49,13 @@ def ctx(auth_redis, sms_outbox):
             db.close()
 
     app.dependency_overrides[get_db] = _override_db
+    # The session authority's own pool (commerce / InSAR introspection, /health/authority).
+    app.dependency_overrides[get_authority_db] = _override_db
     try:
         yield SimpleNamespace(client=TestClient(app), SM=SM, sms=sms_outbox, redis=auth_redis)
     finally:
         app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(get_authority_db, None)
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────

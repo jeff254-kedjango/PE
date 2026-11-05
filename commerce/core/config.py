@@ -79,15 +79,26 @@ class Settings(BaseSettings):
 
     # ---- Redis (revocation denylist on the settlement path — §2/S5) ----
     redis_url: str = "redis://localhost:6379/3"
-    # The Redis weespas PUBLISHES each account's credential epoch to (its
-    # AUTH_EPOCH_REDIS_URL). Every protected request checks the token's `ae` claim against it
-    # so a weespas revocation (phone / password change, sign-out-others) ends commerce tokens
-    # at once (services/auth_epoch.py). Empty = check inert (dev only — production refuses
-    # to start without it).
+
+    # ---- Session authority (services/session_authority.py, SECURITY.md §11.12) ----
+    # Every protected request asks weespas — POST {weespas_authority_url}/internal/auth/introspect —
+    # whether the token's device session and account epoch are still in force, as of weespas'
+    # database NOW. No answer, a late answer or an odd answer → 503 (fail closed); never cached.
+    #   weespas_introspection_secret  this service's credential (weespas: COMMERCE_INTROSPECTION_SECRET)
+    #   weespas_authority_url         where to ask (internal address); empty = weespas_url
+    #   session_authority_mode        "required" (default). "disabled" skips the check — refused in
+    #                                 production (main.py), and only for isolated tests / local dev
+    #                                 with no weespas; tokens are then NOT revocable here.
+    weespas_introspection_secret: str = ""
+    weespas_authority_url: str = ""
+    session_authority_mode: str = "required"
+    session_authority_connect_timeout_s: float = 0.5
+    session_authority_timeout_s: float = 1.5
+    session_authority_max_connections: int = 64
+    # Retired (M3): commerce no longer reads Redis to authorize. Accepted and IGNORED so an
+    # existing .env still loads (startup warns). Weespas' LEGACY_SESSIONLESS_TOKENS_UNTIL now
+    # decides session-less tokens for every service.
     commerce_auth_epoch_redis_url: str = ""
-    # Tokens minted before device sessions existed carry no `sid` and cannot be revoked one
-    # device at a time. With the store configured they are accepted only while this ISO-8601
-    # instant has not passed (set it to deploy time + the commerce token TTL). Empty = refused.
     commerce_legacy_sessionless_tokens_until: str = ""
 
     # ---- Settlement (§6/§7 — the LEDGER, not the live M-Pesa rail) ----
@@ -416,6 +427,15 @@ class Settings(BaseSettings):
 
     def is_production(self) -> bool:
         return self.commerce_env.strip().lower().startswith("prod")
+
+    @property
+    def session_authority_required(self) -> bool:
+        return (self.session_authority_mode or "").strip().lower() != "disabled"
+
+    @property
+    def session_authority_introspect_url(self) -> str:
+        base = (self.weespas_authority_url or self.weespas_url or "").rstrip("/")
+        return f"{base}/internal/auth/introspect"
 
     @property
     def commerce_jwt_public_key(self) -> str:

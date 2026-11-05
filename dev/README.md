@@ -33,9 +33,17 @@ weespas cache `/0`, weespas celery `/1`, InSAR celery `/2`.
 ( cd ../weespas-frontend && npm install )
 ( cd ../InSAR-Final-main/frontend && npm install )
 
-# Optional shared dev config (admin token for InSAR rebuilds):
+# Shared dev config (admin token for InSAR rebuilds, identity-bridge secret, and the two
+# session-authority credentials):
 cp dev.env.example dev.env   # then edit
 ```
+
+Commerce and InSAR authorize every signed-in request by asking Weespas whether the session is
+still signed in (`POST /internal/auth/introspect`, SECURITY.md §11.12). Set
+`PE_COMMERCE_INTROSPECTION_SECRET` and `PE_INSAR_INTROSPECTION_SECRET` in `dev.env` (two
+different random values, e.g. `openssl rand -hex 32`); the launchers hand each to both ends.
+Without them, Trade and the risk map answer 503 to every signed-in request: they fail closed. They
+do not fall back to accepting tokens. Weespas must be running for either to serve signed-in users.
 
 ## Run (one terminal per server)
 

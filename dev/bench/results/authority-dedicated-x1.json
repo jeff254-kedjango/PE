@@ -1,0 +1,47 @@
+{
+  "label": "authority-dedicated-x1",
+  "accounts": 10,
+  "devices": 3,
+  "authority": "dedicated x1",
+  "duration_s": 10.0,
+  "git": "5653671",
+  "phases": {
+    "authority/c16/introspect": {
+      "requests": 1416,
+      "rps": 141.6,
+      "p50_ms": 107.87,
+      "p95_ms": 167.38,
+      "p99_ms": 248.89,
+      "mean_ms": 114.2,
+      "status": {
+        "200": 1416
+      },
+      "weespas_db": {
+        "xacts_per_req": 2.03,
+        "tup_fetched_per_req": 9.0,
+        "conn_peak": 19,
+        "conn_mean": 18.5
+      },
+      "redis_cmds_per_req": 0.0
+    },
+    "authority/c64/introspect": {
+      "requests": 365,
+      "rps": 36.5,
+      "p50_ms": 1037.98,
+      "p95_ms": 4628.17,
+      "p99_ms": 5682.26,
+      "mean_ms": 1534.57,
+      "status": {
+        "200": 365
+      },
+      "weespas_db": {
+        "xacts_per_req": 2.3,
+        "tup_fetched_per_req": 9.76,
+        "conn_peak": 22,
+        "conn_mean": 21.9
+      },
+      "redis_cmds_per_req": 0.01
+    }
+  },
+  "sessions": 30
+}

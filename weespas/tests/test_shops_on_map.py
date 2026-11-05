@@ -28,7 +28,7 @@ from PE.weespas.main import app
 from PE.weespas.core.database import Base, get_db
 from PE.weespas.models.insar_link import BuildingLink, StructuralFlag, FLAG_UNSAFE, FLAG_CLEARED
 from PE.weespas.services import commerce_read_client, entitlement_service
-from PE.weespas.services.auth_service import require_insar_telemetry_token
+from PE.weespas.services.auth_service import TelemetryPrincipal, require_insar_telemetry_principal
 
 
 @pytest.fixture
@@ -48,10 +48,10 @@ def env():
 
     app.dependency_overrides[get_db] = _override_db
     # Default: the telemetry gate passes with a fixed user id. Individual auth tests remove it.
-    app.dependency_overrides[require_insar_telemetry_token] = lambda: "user-1"
+    app.dependency_overrides[require_insar_telemetry_principal] = lambda: TelemetryPrincipal(sub="user-1", sid="sid-1", epoch=0)
     yield db
     app.dependency_overrides.pop(get_db, None)
-    app.dependency_overrides.pop(require_insar_telemetry_token, None)
+    app.dependency_overrides.pop(require_insar_telemetry_principal, None)
     db.close()
 
 
@@ -83,7 +83,7 @@ def _patch_commerce(monkeypatch, rows_or_exc):
     """Stub the S2S commerce read. Pass a list of shop dicts, or an exception instance to raise."""
     calls = {"n": 0, "last_uuids": None}
 
-    def _fake(user_id, role, property_uuids):
+    def _fake(user_id, role, property_uuids, *, sid=None, epoch=0):
         calls["n"] += 1
         calls["last_uuids"] = property_uuids
         if isinstance(rows_or_exc, Exception):
@@ -210,7 +210,7 @@ def test_linked_but_no_shops_is_complete_empty(env, monkeypatch):
 
 def test_requires_telemetry_token(env):
     # Remove the override so the real gate runs and rejects a token-less caller.
-    app.dependency_overrides.pop(require_insar_telemetry_token, None)
+    app.dependency_overrides.pop(require_insar_telemetry_principal, None)
     client = TestClient(app)
     resp = client.get("/api/v1/insar/shops/near", params={"aoi": "huruma"})
     assert resp.status_code in (401, 403)

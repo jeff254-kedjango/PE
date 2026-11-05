@@ -1,26 +1,14 @@
-"""Per-device sessions: creation at sign-in, validation on every request, revocation.
+"""Per-device sessions: creation at sign-in, revocation, and the device list.
 
-Authority. `auth_sessions` in the Weespas database is the ONLY source of truth: Weespas
-checks the token's `sid` against it on every authenticated request (get_current_user), and
-a revoked row is never reactivated — signing in again creates a new session.
+Authority. `auth_sessions` in the Weespas database is the ONLY source of truth, for all three
+services: every protected request on Weespas, commerce and InSAR is decided against it by the
+session authority (services/session_authority.py) — there is no downstream copy. A revoked row
+is never reactivated (the database refuses it: models/auth_invariants.py); signing in again
+creates a new session.
 
-Downstream. Commerce and InSAR verify their tokens offline, so the state of each session is
-mirrored into the Redis they share with Weespas (the same store as the account epoch,
-services/auth_epoch_store.py):
-
-    pe:auth_session:{sid}  →  "active" | "revoked"
-
-A downstream token is honoured only while its session's key reads "active" (and the store
-checkpoint exists — services/revocation_outbox.py). A missing key (expired, or the store lost
-its data) therefore REFUSES — fail-closed — and the web app recovers by minting a fresh
-downstream token: the mint re-checks the database and re-marks the session active, which a
-revoked session can never get. "revoked" is a tombstone the mint's compare-and-set will not
-overwrite, and the mint re-reads the session AFTER marking it, so a mint racing a revocation
-cannot resurrect the session downstream in any interleaving.
-
-Revocations reach the store through the transactional outbox (services/revocation_outbox.py):
-the revocation and its event commit together, the request then tries to publish at once, and
-a worker finishes (and retries) whatever is still pending. `revoke` reports which happened.
+A revocation is enforced everywhere at its COMMIT. `revoke` therefore reports a revocation only
+once the commit is known to have happened, and an uncertain commit is re-read from the database
+before anything is reported (Revocation.outcome).
 
 Independent of the account epoch: nothing here touches users.auth_epoch.
 """
@@ -32,61 +20,14 @@ from typing import Optional
 
 from dataclasses import dataclass
 
-from redis import Redis
-from redis.backoff import NoBackoff
-from redis.retry import Retry
-from redis.exceptions import RedisError
-from sqlalchemy import and_, update as sa_update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import update as sa_update
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from PE.weespas.core.config import settings
 from PE.weespas.models.auth_session import AuthSession
+from PE.weespas.services.session_authority import token_sid  # noqa: F401  (re-exported)
 
 logger = logging.getLogger(__name__)
-
-KEY_PREFIX = "pe:auth_session:"
-ACTIVE = "active"
-REVOKED = "revoked"
-
-# Mark active unless a revocation tombstone is already there; (re)apply the TTL.
-_MARK_ACTIVE = """
-local cur = redis.call('GET', KEYS[1])
-if cur == ARGV[2] then
-  return 0
-end
-redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
-return 1
-"""
-
-_client: Optional[Redis] = None
-
-
-class SessionStoreUnavailable(Exception):
-    """The shared session store could not be written — the caller answers 503."""
-
-
-def _redis() -> Redis:
-    global _client
-    if _client is None:
-        # Fail FAST and explicitly: no client-side retries (redis-py's default differs between
-        # constructors and versions — up to ~10 s of backoff per call). A request must answer
-        # promptly (202 pending / 503) when the store is down; the outbox worker does the
-        # retrying, with its own backoff.
-        _client = Redis.from_url(
-            settings.auth_epoch_redis_url or settings.redis_url,
-            decode_responses=True, socket_connect_timeout=2, socket_timeout=2,
-            retry=Retry(NoBackoff(), 0),
-        )
-    return _client
-
-
-def _ttl_seconds() -> int:
-    """Outlives every downstream token minted while the key was last refreshed."""
-    longest_min = max(int(settings.commerce_token_ttl_min),
-                      int(settings.insar_telemetry_token_ttl_min),
-                      int(settings.access_token_expire_minutes))
-    return longest_min * 60 + 3600
 
 
 # ---- creation -------------------------------------------------------------------------
@@ -100,98 +41,7 @@ def create_session(db: Session, user_id: str, *, user_agent: Optional[str] = Non
     db.add(row)
     db.commit()
     db.refresh(row)
-    try:
-        publish_active(row.id)
-    except SessionStoreUnavailable:
-        # Not fatal for the sign-in itself: Weespas works, and the first downstream mint
-        # re-publishes (and fails closed with 503 if the store is still down).
-        pass
     return row
-
-
-# ---- validation -----------------------------------------------------------------------
-
-def _legacy_window_open(now: Optional[datetime] = None) -> bool:
-    raw = (settings.legacy_sessionless_tokens_until or "").strip()
-    if not raw:
-        return False
-    try:
-        until = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        logger.error("LEGACY_SESSIONLESS_TOKENS_UNTIL=%r is not ISO-8601 — legacy tokens refused", raw)
-        return False
-    if until.tzinfo is None:
-        until = until.replace(tzinfo=timezone.utc)
-    return (now or datetime.now(timezone.utc)) < until
-
-
-def token_sid(payload: dict) -> Optional[str]:
-    """The token's `sid`, or None when absent. A present but malformed claim raises
-    ValueError — never treated as "no session"."""
-    if "sid" not in payload:
-        return None
-    sid = payload.get("sid")
-    if not isinstance(sid, str) or not (1 <= len(sid) <= 36):
-        raise ValueError("malformed sid claim")
-    return sid
-
-
-def active_session(db: Session, payload: dict, user_id: str) -> Optional[AuthSession] | bool:
-    """Is the token's session usable for `user_id`?
-
-    Returns the AuthSession when it is active, True for a sid-less legacy token inside the
-    configured transition window, and False otherwise (revoked, unknown, another user's,
-    malformed, or a legacy token outside the window)."""
-    try:
-        sid = token_sid(payload)
-    except ValueError:
-        return False
-    if sid is None:
-        return True if _legacy_window_open() else False
-    row = db.get(AuthSession, sid)
-    if row is None or row.user_id != user_id or row.revoked_at is not None:
-        return False
-    return row
-
-
-# ---- downstream markers ---------------------------------------------------------------
-
-def publish_active(sid: str) -> bool:
-    """(Re)mark `sid` active for commerce / InSAR. Never overwrites a revocation: returns False
-    (and writes nothing) when the session's tombstone is already in the store."""
-    try:
-        return bool(_redis().eval(_MARK_ACTIVE, 1, f"{KEY_PREFIX}{sid}", ACTIVE, REVOKED, _ttl_seconds()))
-    except RedisError as exc:
-        logger.error("session store publish FAILED sid=%s", sid, exc_info=True)
-        raise SessionStoreUnavailable() from exc
-
-
-def prepare_downstream_mint(db: Session, sid: Optional[str]) -> None:
-    """Before a commerce / InSAR token is minted for device session `sid` (already checked
-    active in the database by get_current_user): (re)mark it active for the downstream
-    services, then RE-READ the session. Raises HTTP 503 if the store cannot be written (a
-    token commerce / InSAR would refuse anyway is not handed out — fail closed, and not a
-    sign-out), and 401 session_revoked if the session was revoked meanwhile.
-
-    Why this order is race-free: the compare-and-set never overwrites a tombstone, and the
-    re-read happens after the marker was written. So either the revocation committed before
-    the re-read (this mint fails), or it committed after the marker was written — and its
-    tombstone, published after that commit, overwrites the marker. No interleaving leaves an
-    "active" marker for a session whose revocation has been reported complete."""
-    if sid is None:
-        return  # legacy session-less token inside its transition window
-    from fastapi import HTTPException
-    try:
-        marked = publish_active(sid)
-    except SessionStoreUnavailable:
-        raise HTTPException(status_code=503, detail={
-            "code": "session_store_unavailable",
-            "message": "Authentication is temporarily unavailable. Please try again in a moment.",
-        })
-    revoked_at = db.query(AuthSession.revoked_at).filter(AuthSession.id == sid).scalar()
-    if not marked or revoked_at is not None:
-        raise HTTPException(status_code=401, detail={
-            "code": "session_revoked", "message": "Your session has ended. Please sign in again."})
 
 
 # ---- listing / revocation ---------------------------------------------------------------
@@ -203,100 +53,114 @@ def list_active(db: Session, user_id: str) -> list[AuthSession]:
             .all())
 
 
-def list_revoking(db: Session, user_id: str) -> list[AuthSession]:
-    """Sessions of `user_id` revoked in the database whose revocation has not yet reached the
-    store commerce / InSAR read — shown as "signing out" so they never look finished."""
-    from PE.weespas.models.revocation_outbox import KIND_SESSION_REVOKED, RevocationEvent
-    return (db.query(AuthSession)
-            .join(RevocationEvent, and_(RevocationEvent.sid == AuthSession.id,
-                                        RevocationEvent.kind == KIND_SESSION_REVOKED))
-            .filter(AuthSession.user_id == user_id, AuthSession.revoked_at.isnot(None),
-                    RevocationEvent.published_at.is_(None))
-            .order_by(AuthSession.revoked_at.desc())
-            .all())
+# Revocation outcomes.
+REVOKED = "revoked"            # committed: refused by every service from that commit on
+NOT_REVOKED = "not_revoked"    # the database did not record it: the session is still active
+UNKNOWN = "unknown"            # the commit's outcome could not be established (retry is safe)
 
 
 @dataclass
 class Revocation:
     """Outcome of revoking one session. `found` False → not one of the caller's sessions.
-    `propagation`: "complete" once commerce / InSAR's store has acknowledged the tombstone,
-    "pending" while the durable event is still being delivered (the worker retries)."""
+    `outcome` REVOKED only when the revocation is known to be committed — the instant from which
+    Weespas, commerce and InSAR all refuse the session (there is nothing left to deliver)."""
     found: bool
-    propagation: Optional[str] = None
+    outcome: Optional[str] = None
     newly_revoked: bool = False
+
+
+def _recheck_committed(bind, sid: str) -> Optional[bool]:
+    """After a failed commit: is the session revoked in the database? Read in a NEW session —
+    a new connection from the same pool (the request's may be the broken one). None if it
+    cannot be read."""
+    db = Session(bind=bind)
+    try:
+        revoked_at = db.query(AuthSession.revoked_at).filter(AuthSession.id == sid).scalar()
+        return revoked_at is not None
+    except SQLAlchemyError:
+        return None
+    finally:
+        db.close()
 
 
 def revoke(db: Session, user_id: str, sid: str) -> Revocation:
     """Revoke ONE session of `user_id`.
 
-    The revocation and its outbox event commit in ONE transaction — a commit failure raises
-    and revokes nothing (the caller reports failure). After the commit the request tries to
-    publish at once; if the store does not acknowledge, the revocation is still durable and
-    the worker delivers it ("pending"). Repeating the call is safe: an already-revoked session
-    is not revoked again (its timestamp and event are kept) and the call reports — and nudges
-    — its propagation. 404-equivalent (found=False) for an id that is not one of the caller's,
-    whether someone else's or nonexistent."""
-    from PE.weespas.services import revocation_outbox as outbox
+    The revocation and its log record commit in ONE transaction; from that commit every
+    service's next decision refuses the session. A commit that raises is not assumed to have
+    failed (the server may have committed and the acknowledgement been lost): the row is
+    re-read on a fresh connection, and the outcome is REVOKED / NOT_REVOKED as the database
+    says, or UNKNOWN if it cannot be read — never reported as revoked without evidence.
+
+    Repeating the call is safe: an already-revoked session is not revoked again (its timestamp
+    and record are kept) and the call reports REVOKED. 404-equivalent (found=False) for an id
+    that is not one of the caller's, whether someone else's or nonexistent."""
+    from PE.weespas.services import revocation_outbox as log
     from PE.weespas.models.revocation_outbox import KIND_SESSION_REVOKED, RevocationEvent
 
     if not isinstance(sid, str) or not (1 <= len(sid) <= 36):
         return Revocation(found=False)
-    row = db.get(AuthSession, sid)
+    try:
+        row = db.get(AuthSession, sid)
+    except SQLAlchemyError:
+        db.rollback()
+        return Revocation(found=True, outcome=UNKNOWN)   # nothing attempted; state not readable
     if row is None or row.user_id != user_id:
         return Revocation(found=False)
 
     newly = False
+    bind = db.get_bind()
     try:
         # Conditional UPDATE: of concurrent revocations of one row exactly one changes it (the
-        # others wait for its row lock, then match nothing) and only that one adds the event.
+        # others wait for its row lock, then match nothing) and only that one adds the record.
         changed = (db.query(AuthSession)
                    .filter(AuthSession.id == sid, AuthSession.user_id == user_id,
                            AuthSession.revoked_at.is_(None))
                    .update({AuthSession.revoked_at: datetime.now(timezone.utc)},
                            synchronize_session=False))
         if changed:
-            outbox.record_session_revoked(db, user_id, sid)
+            log.record_session_revoked(db, user_id, sid)
             newly = True
         else:
-            # Already revoked. A session revoked before the outbox existed (and not covered by
-            # the migration backfill) gets its event now — never a revocation without one.
+            # Already revoked. A session revoked before the log existed (and not covered by
+            # the migration backfill) gets its record now.
             has_event = db.query(RevocationEvent.id).filter(
                 RevocationEvent.kind == KIND_SESSION_REVOKED, RevocationEvent.sid == sid).first()
             if not has_event:
-                outbox.record_session_revoked(db, user_id, sid)
+                log.record_session_revoked(db, user_id, sid)
         db.commit()
     except IntegrityError:
-        # Only the backfill path can collide (two retries for a pre-outbox revocation both
-        # adding its event): the unique index kept ONE — the revocation is recorded.
+        # Only the backfill path can collide (two retries for a pre-log revocation both adding
+        # its record): the unique index kept ONE — and the session is revoked either way.
         db.rollback()
-        if db.get(AuthSession, sid).revoked_at is None:
+        revoked = _recheck_committed(bind, sid)
+        if revoked is None:
+            return Revocation(found=True, outcome=UNKNOWN)
+        if not revoked:
             raise
-    except Exception:
-        db.rollback()
-        raise
-    event_ids = [i for (i,) in db.query(RevocationEvent.id).filter(
-        RevocationEvent.kind == KIND_SESSION_REVOKED, RevocationEvent.sid == sid).all()]
-    propagation = outbox.publish_now(db, event_ids)
-    logger.info("auth_session.revoked user_id=%s sid=%s newly=%s propagation=%s",
-                user_id, sid, newly, propagation)
-    return Revocation(found=True, propagation=propagation, newly_revoked=newly)
+    except SQLAlchemyError:
+        try:
+            db.rollback()
+        except SQLAlchemyError:
+            pass
+        revoked = _recheck_committed(bind, sid)
+        outcome = UNKNOWN if revoked is None else (REVOKED if revoked else NOT_REVOKED)
+        logger.error("auth_session.revoke_commit_failed user_id=%s sid=%s outcome=%s",
+                     user_id, sid, outcome, exc_info=True)
+        return Revocation(found=True, outcome=outcome)
+    logger.info("auth_session.revoked user_id=%s sid=%s newly=%s", user_id, sid, newly)
+    return Revocation(found=True, outcome=REVOKED, newly_revoked=newly)
 
 
 def revocation_status(db: Session, user_id: str, sid: str) -> Optional[dict]:
-    """{"status": "active"} or {"status": "revoked", "propagation": ...} for one of the caller's
-    sessions; None if it is not one of theirs."""
-    from PE.weespas.services import revocation_outbox as outbox
-    from PE.weespas.models.revocation_outbox import KIND_SESSION_REVOKED, RevocationEvent
+    """{"status": "active"} or {"status": "revoked"} for one of the caller's sessions, as of
+    this read of the database; None if it is not one of theirs."""
     if not isinstance(sid, str) or not (1 <= len(sid) <= 36):
         return None
     row = db.get(AuthSession, sid)
     if row is None or row.user_id != user_id:
         return None
-    if row.revoked_at is None:
-        return {"status": "active", "propagation": None}
-    ids = [i for (i,) in db.query(RevocationEvent.id).filter(
-        RevocationEvent.kind == KIND_SESSION_REVOKED, RevocationEvent.sid == sid).all()]
-    return {"status": "revoked", "propagation": outbox.propagation_of(db, ids) if ids else outbox.PENDING}
+    return {"status": "revoked" if row.revoked_at is not None else "active"}
 
 
 def end_other_sessions(db: Session, user_id: str, keep_sid: Optional[str]) -> list[str]:
@@ -304,7 +168,7 @@ def end_other_sessions(db: Session, user_id: str, keep_sid: Optional[str]) -> li
     account-wide revocation (the epoch bump is what kills their tokens) — and add an outbox
     event for each, in the caller's transaction: all of it takes effect with its commit, or
     none of it. Conditional (revoked_at IS NULL), so a session concurrently revoked on its own
-    keeps its single event. Returns the ended session ids."""
+    keeps its single record. Returns the ended session ids."""
     from PE.weespas.services import revocation_outbox as outbox
     conds = [AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)]
     if keep_sid:

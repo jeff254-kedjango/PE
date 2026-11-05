@@ -23,7 +23,9 @@ from PE.weespas.services.auth_service import (
     hash_password,
     current_sid,
     issue_access_token,
-    publish_revocation,
+    commit_account_revocation,
+    fence_current_session,
+    revocation_failed,
     revoke_all_tokens,
     verify_password,
 )
@@ -204,6 +206,9 @@ def change_password(
     if body.old_password == body.new_password:
         raise HTTPException(status_code=400, detail="New password must differ from the old one")
 
+    # Serialize against a revocation of THIS session (or of the account) that commits while
+    # this request runs: a session signed out meanwhile must not change the password.
+    fence_current_session(db, current_user)
     current_user.hashed_password = hash_password(body.new_password)
 
     # Revoke every other session — the assumption is that a password change
@@ -217,16 +222,18 @@ def change_password(
     q.delete(synchronize_session=False)
     # ...and end every token issued before now (the session rows are only the device
     # list — the tokens are what grant access). This device gets a fresh token below.
+    epoch_before = int(current_user.auth_epoch or 0)
     revoke_all_tokens(db, current_user)
     this_device = current_sid(current_user)
     ended = session_service.end_other_sessions(db, current_user.id, this_device)
 
-    db.commit()
-    db.refresh(current_user)
-    propagation = publish_revocation(current_user)
-    logger.info("user.password.changed user_id=%s ended_sessions=%s propagation=%s",
-                current_user.id, len(ended), propagation)
-    # `propagation`: "complete" once commerce / InSAR have been told; "pending" while the
-    # outbox worker still delivers it (the revocation itself is already durable).
-    return {"ok": True, "token": issue_access_token(current_user, this_device),
-            "propagation": propagation}
+    # From this commit every service refuses the earlier tokens (services/session_authority).
+    # Reported as done only when the commit is known to have happened.
+    outcome, epoch = commit_account_revocation(db, current_user, epoch_before)
+    if outcome != session_service.REVOKED:
+        raise revocation_failed(outcome)
+    logger.info("user.password.changed user_id=%s ended_sessions=%s", current_user.id, len(ended))
+    # `propagation` is always "complete" (kept for clients of the previous release): the
+    # revocation is enforced everywhere at its commit — there is nothing left to deliver.
+    return {"ok": True, "token": issue_access_token(current_user, this_device, epoch),
+            "propagation": "complete"}

@@ -1,7 +1,8 @@
 // Per-device sign-out through the real app, with THREE independent browser contexts — three
 // separate "devices" of one account, each signed in through the actual sign-in page (no shared
 // storage, no mocked authentication) — against the real Weespas, commerce and InSAR services
-// (run-auth-e2e.sh with E2E_DOWNSTREAM=1; the shared Redis is the session / epoch store).
+// (run-auth-e2e.sh with E2E_DOWNSTREAM=1). Commerce and InSAR ask the Weespas session authority
+// on every request (SECURITY.md §11.12) — Redis has no part in any decision here.
 //
 // Device A signs device B out from Preferences → Active devices. Then, checked against the real
 // services: B's Weespas token is refused (session_revoked); B's previously minted commerce and
@@ -164,7 +165,7 @@ test('one device signed out from another: genuinely revoked everywhere, the othe
   expect(all.status()).toBe(200);
   const fresh = (await all.json()).token;
   expect(sidOf(fresh)).toBe(sidOf(A.token));                     // this device: same session, new token
-  await expect(prefsA.getByRole('status')).toHaveText('Signed out of every other device. This device is still signed in.');
+  await expect(prefsA.getByRole('status')).toHaveText('Signed out of every other device on every service. This device is still signed in.');
   expect(await storedToken(A.page)).toBe(fresh);
   expect((await weespasMe(fresh)).code).toBe(200);
   expect(await weespasMe(C.token)).toEqual({ code: 401, reason: 'session_revoked' });
@@ -204,68 +205,66 @@ test('Logout ends the device on the server, not only in the browser', async ({ b
 });
 
 
-// ---- the store does not answer: a sign-out is reported PENDING, never "done", until delivered ----
+// ---- Redis has no say; an uncertain outcome is never shown as done ----
 
 const { execFileSync } = require('child_process');
-/** Make the real shared store unresponsive for `ms` (Redis CLIENT PAUSE): every Weespas,
- *  commerce and InSAR call to it blocks until its own timeout. */
-const pauseStore = (ms) => execFileSync('redis-cli', ['-p', String(process.env.E2E_REDIS_PORT), 'CLIENT', 'PAUSE', String(ms)]);
+/** Make the real shared Redis unresponsive for `ms` (CLIENT PAUSE). */
+const pauseRedis = (ms) => execFileSync('redis-cli', ['-p', String(process.env.E2E_REDIS_PORT), 'CLIENT', 'PAUSE', String(ms)]);
 
-test('a sign-out the store has not confirmed is shown as pending, then completes', async ({ browser }) => {
-  test.setTimeout(180_000);
-  const person = await signUpViaApi(newPerson('pending'));
+test('with Redis not answering, a sign-out is complete at once and enforced by every service', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const person = await signUpViaApi(newPerson('redis-paused'));
   const A = await device(browser, 'A', person);
   const B = await device(browser, 'B', person);
   const bCommerce = await commerceTokenOf(B);
+  const bInsar = await insarTokenOf(B);
   expect((await commerceSaves(bCommerce)).code).toBe(200);
   const prefs = await openDevices(A.page);
   await expect(rowOf(prefs, LABEL.B)).toBeVisible();
 
-  pauseStore(7000);
+  pauseRedis(6000);
+  const pausedAt = Date.now();
   const [revoke] = await Promise.all([
     A.page.waitForResponse((r) => r.url().endsWith(`/me/sessions/${sidOf(B.token)}`) && r.request().method() === 'DELETE'),
     rowOf(prefs, LABEL.B).getByRole('button', { name: `Sign out ${LABEL.B}` }).click(),
   ]);
-  expect(revoke.status()).toBe(202);                                      // recorded, not yet delivered
-  expect((await revoke.json()).propagation).toBe('pending');
-
-  // The page says exactly that — the row stays, marked, and nothing claims completion.
-  await expect(prefs.getByText(`${LABEL.B} is signed out of Weespas. Finishing on Trade and the risk map…`)).toBeVisible();
-  await expect(rowOf(prefs, LABEL.B)).toHaveAttribute('data-state', 'revoking');
-  await expect(rowOf(prefs, LABEL.B).getByText('Signing out…')).toBeVisible();
-  await expect(prefs.getByText(/on every service/)).toHaveCount(0);
-  // Meanwhile: Weespas already refuses B; commerce fails closed (store not answering).
+  expect(revoke.status()).toBe(200);                                      // no 202 / pending state
+  expect((await revoke.json()).status).toBe('revoked');
+  await expect(prefs.getByText(`Signed out ${LABEL.B} on every service.`)).toBeVisible();
+  await expect(rowOf(prefs, LABEL.B)).toHaveCount(0);
+  // Still inside the Redis pause: refused by Weespas, commerce and InSAR — immediately.
   expect(await weespasMe(B.token)).toEqual({ code: 401, reason: 'session_revoked' });
-  expect((await commerceSaves(bCommerce)).code).not.toBe(200);
-
-  // A reload shows the authoritative state: still listed as signing out while the server says
-  // pending (the list is loaded — the current device's row is there — before B is looked at).
-  const statusUrl = `${process.env.E2E_API_URL}/me/sessions/${sidOf(B.token)}/revocation`;
-  await A.page.reload();
-  const prefs2 = await openDevices(A.page);
-  await expect(rowOf(prefs2, LABEL.A)).toBeVisible();
-  if ((await status_(statusUrl, A.token)).propagation === 'pending') {
-    await expect(rowOf(prefs2, LABEL.B)).toHaveAttribute('data-state', 'revoking');
-    await expect(rowOf(prefs2, LABEL.B).getByText('Signing out…')).toBeVisible();
-  }
-
-  // The store answers again; the worker delivers it; only then does the server say complete…
-  await expect.poll(() => status_(statusUrl, A.token), { timeout: 60_000 })
-    .toEqual({ code: 200, propagation: 'complete' });
-  // …and the polled list drops B (its row was there, marked, until this point).
-  await expect(rowOf(prefs2, LABEL.B)).toHaveCount(0, { timeout: 15_000 });
-  await expect(rowOf(prefs2, LABEL.A)).toBeVisible();
-  // Once complete: no credential of B works anywhere.
-  await expect.poll(async () => (await commerceSaves(bCommerce)).code, { timeout: 30_000 }).toBe(401);
-  expect(await weespasMe(B.token)).toEqual({ code: 401, reason: 'session_revoked' });
+  expect((await commerceSaves(bCommerce)).code).toBe(401);
+  expect((await insarAois(bInsar)).code).toBe(401);
   expect((await weespasMe(A.token)).code).toBe(200);
+  // Let the pause run out (no CLIENT UNPAUSE before Redis 6.2): the next spec signs up, and
+  // one-time codes live in Redis.
+  await new Promise((r) => setTimeout(r, Math.max(0, 6000 - (Date.now() - pausedAt)) + 500));
   for (const d of [A, B]) await d.context.close();
 });
 
-async function status_(url, token) {
-  const api = await apiContext();
-  const res = await api.get(url, { headers: { Authorization: `Bearer ${token}` } });
-  const body = await res.json().catch(() => ({}));
-  await api.dispose();
-  return { code: res.status(), propagation: body.propagation };
-}
+test('a sign-out whose outcome the server could not confirm is not shown as done; the retry is', async ({ browser }) => {
+  const person = await signUpViaApi(newPerson('uncertain'));
+  const A = await device(browser, 'A', person);
+  const B = await device(browser, 'B', person);
+  const prefs = await openDevices(A.page);
+  await expect(rowOf(prefs, LABEL.B)).toBeVisible();
+  // The network answers the DELETE with "outcome unknown" (as after a lost commit
+  // acknowledgement); the page re-reads the REAL state, which says B is still active.
+  const url = `**/me/sessions/${sidOf(B.token)}`;
+  await A.page.route(url, (route) => route.request().method() === 'DELETE'
+    ? route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: {
+        code: 'revocation_outcome_unknown',
+        message: "We couldn't confirm that went through. Please try again — repeating it is safe." } }) })
+    : route.continue());
+  await rowOf(prefs, LABEL.B).getByRole('button', { name: `Sign out ${LABEL.B}` }).click();
+  await expect(prefs.getByRole('alert')).toContainText('repeating it is safe');
+  await expect(prefs.getByText(/on every service/)).toHaveCount(0);
+  await expect(rowOf(prefs, LABEL.B)).toBeVisible();
+  expect((await weespasMe(B.token)).code).toBe(200);                     // truthfully: still signed in
+  await A.page.unroute(url);
+  await rowOf(prefs, LABEL.B).getByRole('button', { name: `Sign out ${LABEL.B}` }).click();
+  await expect(prefs.getByText(`Signed out ${LABEL.B} on every service.`)).toBeVisible();
+  expect(await weespasMe(B.token)).toEqual({ code: 401, reason: 'session_revoked' });
+  for (const d of [A, B]) await d.context.close();
+});

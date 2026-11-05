@@ -125,7 +125,7 @@ test.describe('password change', () => {
       pw.getByRole('button', { name: 'Update password' }).click(),
     ]);
     expect(res.status()).toBe(200);
-    await expect(pw.getByRole('status')).toHaveText('Password updated. Other devices have been signed out.');
+    await expect(pw.getByRole('status')).toHaveText('Password updated. Other devices have been signed out everywhere.');
     const fresh = await storedToken(page);
     expect(fresh).toBe((await res.json()).token);
     expect(await meWith(oldToken)).toMatchObject({ status: 401, code: 'session_revoked' });
@@ -160,7 +160,7 @@ test.describe('sign out other devices', () => {
     ]);
     expect(res.status()).toBe(200);
 
-    await expect(prefs.getByRole('status')).toHaveText('Signed out of every other device. This device is still signed in.');
+    await expect(prefs.getByRole('status')).toHaveText('Signed out of every other device on every service. This device is still signed in.');
     // The device list refreshes with the fresh token, and this device is NOT sent to sign in.
     await expect(prefs.getByText('Current', { exact: true })).toBeVisible();
     await page.waitForTimeout(1000);

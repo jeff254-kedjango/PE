@@ -32,7 +32,7 @@ from PE.weespas.models.property import (
 )
 from PE.weespas.models.user import User, UserRole
 from PE.weespas.services import commerce_read_client, entitlement_service, event_bus
-from PE.weespas.services.auth_service import require_insar_telemetry_token
+from PE.weespas.services.auth_service import TelemetryPrincipal, require_insar_telemetry_principal
 
 VIEWER = "viewer-sub-1"
 
@@ -52,7 +52,7 @@ def env():
             pass
 
     app.dependency_overrides[get_db] = _override_db
-    app.dependency_overrides[require_insar_telemetry_token] = lambda: VIEWER
+    app.dependency_overrides[require_insar_telemetry_principal] = lambda: TelemetryPrincipal(sub=VIEWER, sid="sid-1", epoch=0)
     # Rate limit open by default; the throttle test overrides it closed.
     import PE.weespas.services.entitlement_service as es
     _orig = es.check_rate_limit
@@ -60,7 +60,7 @@ def env():
     yield db
     es.check_rate_limit = _orig
     app.dependency_overrides.pop(get_db, None)
-    app.dependency_overrides.pop(require_insar_telemetry_token, None)
+    app.dependency_overrides.pop(require_insar_telemetry_principal, None)
     db.close()
 
 
@@ -95,7 +95,7 @@ def _link(db, listing_id: str, building: int, aoi: str = "huruma"):
 
 
 def _patch_seller(monkeypatch, seller_uuid_or_exc):
-    def _fake(user_id, role, shop_id):
+    def _fake(user_id, role, shop_id, *, sid=None, epoch=0):
         if isinstance(seller_uuid_or_exc, Exception):
             raise seller_uuid_or_exc
         return seller_uuid_or_exc
@@ -225,7 +225,7 @@ def test_plain_buyer_empty_glow(env, monkeypatch):
 # ── 5b. telemetry gate ────────────────────────────────────────────────────────────
 
 def test_requires_telemetry_token(env):
-    app.dependency_overrides.pop(require_insar_telemetry_token, None)
+    app.dependency_overrides.pop(require_insar_telemetry_principal, None)
     resp = _post()
     assert resp.status_code in (401, 403)
 

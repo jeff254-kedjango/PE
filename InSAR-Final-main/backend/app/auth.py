@@ -12,8 +12,11 @@ immune to the HS256 algorithm-confusion attack by construction (we never HMAC-ve
 
 Fail-closed: any problem (missing/garbled header, bad signature, expired, wrong scope)
 → 401. Inert when no public key is configured (``auth_enabled()`` is False) — the endpoints
-stay public, preserving the historical dev behaviour until keys are provisioned. O(1): a
-signature check and a dict lookup, no DB, no network.
+stay public, preserving the historical dev behaviour until keys are provisioned.
+
+Revocation (SECURITY.md §11.12): a valid signature is never enough. After the offline checks,
+every request asks the Weespas session authority whether the token's device session and
+account epoch are still in force (app/session_authority.py) — revoked → 401, no answer → 503.
 """
 from __future__ import annotations
 
@@ -64,13 +67,14 @@ def require_telemetry_token(
         raise HTTPException(status_code=401, detail="Token is not telemetry-scoped")
 
     sub = payload.get("sub")
-    # Revoked in Weespas (phone / password changed, other devices signed out)? Checked on
-    # every data request. Fails closed when the epoch store is configured but unreachable.
-    from . import auth_epoch
+    # Revoked in Weespas (this device signed out, phone / password changed, other devices
+    # signed out)? Decided by the Weespas database on EVERY data request; fails closed.
+    from . import session_authority
     try:
-        current = auth_epoch.is_current(str(sub), payload)
-    except auth_epoch.EpochStoreUnavailable:
-        raise HTTPException(status_code=503, detail="Authentication temporarily unavailable")
-    if not current:
+        active = session_authority.is_active(credentials.credentials, payload)
+    except session_authority.AuthorityUnavailable:
+        raise HTTPException(status_code=503, detail="Authentication temporarily unavailable",
+                            headers={"Retry-After": "2"})
+    if not active:
         raise HTTPException(status_code=401, detail="Session revoked")
     return sub

@@ -1,0 +1,171 @@
+"""The session authority for commerce and InSAR: POST /internal/auth/introspect.
+
+Commerce and InSAR verify their tokens' signature, expiry and audience offline (RS256 public
+key) and then, on EVERY protected request, ask here whether the token's session may act. The
+answer is the session authority's single read of the Weespas primary
+(services/session_authority.py) — the same decision Weespas' own routes take — so a revocation
+is refused by all three services from the instant it commits (SECURITY.md §11.12). Nothing is
+cached on either side.
+
+Trust boundary.
+  * Callers authenticate with their OWN secret (X-Service-Secret): COMMERCE_INTROSPECTION_SECRET
+    or INSAR_INTROSPECTION_SECRET, compared in constant time. The secret identifies the caller,
+    and a caller may only introspect tokens of its own audience — commerce a commerce_trade
+    token, InSAR an insar_telemetry token. A compromised InSAR therefore cannot use this to
+    validate (or probe) commerce tokens, and neither can mint anything: the endpoint only
+    answers about tokens Weespas itself signed.
+  * The caller sends the token, not claims: Weespas re-verifies the signature, so the answer is
+    always about a genuine Weespas-minted token.
+  * Not under /api/v1: the gateway (deploy/*.conf) does not route /internal/ from the internet.
+    The secret is the control; network isolation is defence in depth.
+
+Answers (RFC 7662 style):
+  200 {"active": true, "sub", "sid", "ae", "role"}   session may act, as of this read
+  200 {"active": false}                               invalid, wrong audience, revoked, unknown
+  401                                                 caller not authenticated
+  503                                                 caller not configured, or the decision
+                                                      could not be taken — callers fail closed
+"""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import logging
+import weakref
+from typing import Optional
+
+import anyio
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.responses import JSONResponse
+from jose import JWTError, jwt
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from PE.weespas.core.config import settings
+from PE.weespas.core.database import get_authority_db
+from PE.weespas.models.user import UserRole
+from PE.weespas.services import session_authority as authority
+from PE.weespas.services.auth_service import (
+    COMMERCE_TRADE_SCOPE, INSAR_TELEMETRY_SCOPE, _decode_token,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/internal/auth", tags=["internal-auth"])
+
+COMMERCE = "commerce"
+INSAR = "insar"
+
+
+class IntrospectRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=4096)
+
+
+def _configured_callers() -> dict[str, str]:
+    return {name: secret for name, secret in (
+        (COMMERCE, settings.commerce_introspection_secret),
+        (INSAR, settings.insar_introspection_secret)) if secret}
+
+
+def _authenticate(secret: Optional[str]) -> str:
+    """Which service is calling. 503 when no caller is configured (fail closed: a deployment
+    that forgot the secrets refuses, it does not answer anonymously); 401 on a bad secret."""
+    callers = _configured_callers()
+    if not callers:
+        raise HTTPException(status_code=503, detail="Session authority not configured")
+    if not secret:
+        raise HTTPException(status_code=401, detail="Invalid service credentials")
+    found = None
+    for name, expected in callers.items():   # compare against every one: no early exit
+        if hmac.compare_digest(expected.encode(), secret.encode()):
+            found = name
+    if found is None:
+        raise HTTPException(status_code=401, detail="Invalid service credentials")
+    return found
+
+
+def _audience_ok(caller: str, payload: dict, token: str) -> bool:
+    if caller == COMMERCE:
+        scopes = payload.get("scopes")
+        scopes = list(scopes) if isinstance(scopes, (list, tuple)) else []
+        return COMMERCE_TRADE_SCOPE in scopes or payload.get("scope") == COMMERCE_TRADE_SCOPE
+    if payload.get("scope") != INSAR_TELEMETRY_SCOPE:
+        return False
+    if settings.insar_telemetry_require_rs256:   # same pin as require_insar_telemetry_principal
+        return jwt.get_unverified_header(token).get("alg") == "RS256"
+    return True
+
+
+_INACTIVE = {"active": False}
+
+# Load management. A decision needs a pooled connection; running more decisions at once than the
+# pool has connections only makes threads queue for one (and fight over the GIL) — under a burst,
+# throughput then COLLAPSES instead of levelling off. So at most pool-size decisions run at a
+# time, per process; the rest wait cheaply on the event loop. Waiting is still bounded by the
+# caller's own read timeout (commerce / InSAR then answer 503). One limiter per event loop.
+_limiters: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, anyio.CapacityLimiter]" = \
+    weakref.WeakKeyDictionary()
+
+
+def _limiter() -> anyio.CapacityLimiter:
+    loop = asyncio.get_running_loop()
+    lim = _limiters.get(loop)
+    if lim is None:
+        lim = _limiters[loop] = anyio.CapacityLimiter(
+            max(1, int(settings.authority_db_pool_size) + int(settings.authority_db_max_overflow)))
+    return lim
+
+
+@router.post("/introspect")
+async def introspect(body: IntrospectRequest,
+                     x_service_secret: Optional[str] = Header(default=None),
+                     db: Session = Depends(get_authority_db)):
+    caller = _authenticate(x_service_secret)
+    return await anyio.to_thread.run_sync(_introspect, caller, body.token, db, limiter=_limiter())
+
+
+def _introspect(caller: str, token: str, db: Session):
+    try:
+        payload = _decode_token(token)
+    except JWTError:
+        return _INACTIVE
+    if not _audience_ok(caller, payload, token):
+        logger.warning("introspect.wrong_audience caller=%s", caller)
+        return _INACTIVE
+    try:
+        decision = authority.decide(db, payload, load_roles=False)
+    except authority.AuthorityUnavailable:
+        return JSONResponse(status_code=503, headers={"Retry-After": "2"},
+                            content={"detail": "Session authority unavailable"})
+    except authority.SessionRejected as exc:
+        logger.info("introspect.inactive caller=%s reason=%s", caller, exc.reason)
+        return _INACTIVE
+    # Read the answer from the objects the decision loaded — no further statement. The session
+    # (and its read-only transaction) ends when the dependency closes it.
+    user = decision.user
+    role = user.role.value if isinstance(user.role, UserRole) else (user.role or "user")
+    return {"active": True, "sub": user.id,
+            "sid": decision.session.id if decision.session else None,
+            "ae": int(user.auth_epoch or 0), "role": role}
+
+
+@router.get("/health")
+def authority_health(x_service_secret: Optional[str] = Header(default=None),
+                     db: Session = Depends(get_authority_db)):
+    """For commerce / InSAR readiness probes: authenticated like introspect; 200 when a
+    decision can be taken now (primary reachable), 503 otherwise."""
+    _authenticate(x_service_secret)
+    return health_body(db)
+
+
+def health_body(db: Session):
+    try:
+        out = authority.primary_reachable(db)
+    except Exception as exc:
+        logger.error("authority.health_failed err=%s", type(exc).__name__)
+        return JSONResponse(status_code=503, content={
+            "status": "unavailable", "database": f"unavailable ({type(exc).__name__})"})
+    if out.get("primary") is False:
+        return JSONResponse(status_code=503, content={**out, "status": "unavailable"})
+    return {**out, "status": "ok"}

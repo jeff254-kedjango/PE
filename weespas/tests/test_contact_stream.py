@@ -45,7 +45,7 @@ def captured_bus(monkeypatch):
     the endpoint's real subscribe-call + StreamingResponse wiring."""
     seen = {}
 
-    async def _fake(channel, *, is_disconnected, heartbeat_s, max_connection_s):
+    async def _fake(channel, *, is_disconnected, heartbeat_s, max_connection_s, may_deliver=None):
         seen["channel"] = channel
         seen["heartbeat_s"] = heartbeat_s
         seen["max_connection_s"] = max_connection_s

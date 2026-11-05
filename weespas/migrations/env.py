@@ -49,7 +49,7 @@ import PE.weespas.models.insar_link       # noqa: F401,E402  (the new P4a tables
 import PE.weespas.models.billing          # noqa: F401,E402  (billing: payment_intent/ledger)
 import PE.weespas.models.metering         # noqa: F401,E402  (metering_event/user_usage_profile)
 import PE.weespas.models.auth_session     # noqa: F401,E402  (per-device sessions)
-import PE.weespas.models.revocation_outbox  # noqa: F401,E402  (revocation outbox)
+import PE.weespas.models.revocation_outbox  # noqa: F401,E402  (revocation log)
 
 config = context.config
 
@@ -66,8 +66,10 @@ MANAGED_TABLES = {"building_link", "building_link_candidate",
                   "metering_event", "user_usage_profile",
                   "notifications",
                   "flag_review", "flag_review_view",
-                  "auth_sessions", "auth_revocation_events", "auth_store_state",
-                  "auth_revocation_workers"}
+                  "auth_sessions", "auth_revocation_events"}
+# auth_store_state / auth_revocation_workers (pre-M3 propagation) are retired: no longer mapped,
+# kept in the database (and fenced) by d7e8f9a0b1c2, and outside this set so autogenerate never
+# proposes dropping them before the contract migration does it deliberately.
 # NOTE: the legacy `properties` table stays OUT of this set on purpose. The
 # verification_status / verified_at columns are added by a HAND-WRITTEN migration
 # (op.add_column), which runs regardless of this allow-list; keeping `properties`

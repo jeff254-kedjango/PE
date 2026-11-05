@@ -27,14 +27,15 @@ from PE.weespas.core.config import settings
 from PE.weespas.core.database import get_db
 from PE.weespas.models.user import User, UserRole
 from PE.weespas.models.insar_link import BuildingLink, BuildingLinkCandidate
-from PE.weespas.services import commerce_read_client, contact_service, session_service, entitlement_service, insar_resolver
+from PE.weespas.services import commerce_read_client, contact_service, entitlement_service, insar_resolver
 from PE.weespas.services import event_bus, structural_flag_service
 from PE.weespas.services.auth_service import (
+    TelemetryPrincipal,
     create_insar_telemetry_token,
     current_sid,
-    publish_revocation,
     get_current_user,
     get_current_user_optional,
+    require_insar_telemetry_principal,
     require_insar_telemetry_token,
     telemetry_token_still_valid,
     verify_property_ownership,
@@ -150,11 +151,9 @@ def session_token(
     ("View on risk map"); without it, returns a nav-level link ("Risk Map").
     """
     role_value = user.role.value if isinstance(user.role, UserRole) else (user.role or "user")
-    # Bound to the caller's device session: signing that one device out ends this token too.
-    sid = current_sid(user)
-    session_service.prepare_downstream_mint(db, sid)
-    token = create_insar_telemetry_token(user.id, role_value, user.auth_epoch or 0, sid)
-    publish_revocation(user)   # idempotent re-publish; heals a failed one
+    # Bound to the caller's device session and epoch; InSAR (and Weespas' own telemetry routes)
+    # ask the session authority about them on every request — see routers/commerce.py.
+    token = create_insar_telemetry_token(user.id, role_value, user.auth_epoch or 0, current_sid(user))
 
     aoi_code: Optional[str] = None
     building_id: Optional[int] = None
@@ -321,7 +320,7 @@ class ShopsOnMapResponse(BaseModel):
 def shops_near(
     aoi: str = Query(..., min_length=1, max_length=64),
     db: Session = Depends(get_db),
-    _sub: str = Depends(require_insar_telemetry_token),
+    principal: TelemetryPrincipal = Depends(require_insar_telemetry_principal),
 ) -> ShopsOnMapResponse:
     """Which building footprints in ``aoi`` are shops (§8.1a). Telemetry-scoped: the same gate as
     /insar/verify — a normal access token (no telemetry scope) is 401, so this is reachable only
@@ -333,6 +332,7 @@ def shops_near(
 
     Graceful degradation (decided in the plan): if the commerce read fails, return the shops list
     EMPTY with ``partial=true`` and log it — the map renders exactly as today rather than erroring."""
+    _sub = principal.sub
     # Per-sub throttle: each call fans out one bounded S2S read into commerce, so cap how fast a
     # single signed-in account can drive it (SECURITY.md §3/§9 posture on the weespas plane). O(1),
     # fail-open on a Redis error — auth already gated us; a Redis blip must not blind the risk map.
@@ -356,7 +356,8 @@ def shops_near(
     try:
         # Least-privilege S2S: role "user" — a read:feed call needs no elevated role, and the
         # telemetry token intentionally carries no role we should trust for authorization.
-        raw_shops = commerce_read_client.shops_by_property(_sub, "user", property_uuids)
+        raw_shops = commerce_read_client.shops_by_property(
+            _sub, "user", property_uuids, sid=principal.sid, epoch=principal.epoch)
     except commerce_read_client.CommerceReadError as e:
         # Degrade, don't fail: the map is a life-safety surface and must not go dark because
         # commerce is slow/down/inert. Log for the telemetry; return no pins + partial flag.
@@ -525,6 +526,7 @@ def confirm_listing_building(
 async def contact_stream(
     request: Request,
     _sub: str = Depends(require_insar_telemetry_token),
+    db: Session = Depends(get_db),
 ) -> StreamingResponse:
     """Subscribe to this user's OWN pair-radiate channel as an SSE stream (§8.1b downlink).
 
@@ -539,9 +541,12 @@ async def contact_stream(
     frames flush immediately (SECURITY.md/§5 note); ``Cache-Control: no-cache`` keeps proxies from
     caching the stream."""
     # The dependency above authorised the stream BEFORE any header is sent. While it is open,
-    # the token is re-checked at most every heartbeat: a revocation (this device signed out,
-    # or the account's credentials changed) ends the stream instead of letting it run on.
+    # the session is decided again (a) before EVERY frame that carries data — so no event is
+    # delivered to a session whose revocation has committed — and (b) at least every heartbeat,
+    # so an idle stream of a revoked session is closed too. An undecidable answer ends the
+    # stream (fail closed: the client reconnects and is then answered 401 / 503).
     token = request.headers.get("authorization", "")[7:].strip()
+    bind = db.get_bind()
     recheck_every = max(1.0, float(settings.contact_sse_heartbeat_s))
     last_check = time.monotonic()
 
@@ -552,11 +557,17 @@ async def contact_stream(
         if time.monotonic() - last_check < recheck_every:
             return False
         last_check = time.monotonic()
-        return not await run_in_threadpool(telemetry_token_still_valid, token)
+        return not await run_in_threadpool(telemetry_token_still_valid, token, bind)
+
+    async def may_deliver() -> bool:
+        nonlocal last_check
+        last_check = time.monotonic()
+        return await run_in_threadpool(telemetry_token_still_valid, token, bind)
 
     stream = event_bus.sse_subscribe(
         contact_service.channel_for(_sub),
         is_disconnected=ended,
+        may_deliver=may_deliver,
         heartbeat_s=settings.contact_sse_heartbeat_s,
         max_connection_s=settings.contact_sse_max_connection_s,
     )
@@ -596,7 +607,7 @@ class ContactResponse(BaseModel):
 def contact(
     body: ContactRequest,
     db: Session = Depends(get_db),
-    _sub: str = Depends(require_insar_telemetry_token),
+    principal: TelemetryPrincipal = Depends(require_insar_telemetry_principal),
 ) -> ContactResponse:
     """Register a pair-radiate contact and fan out its anonymized pulse (§8.1b uplink).
 
@@ -614,6 +625,7 @@ def contact(
     so a forged id can't make a seller glow an arbitrary building. The seller lookup / publish are
     best-effort: any failure degrades to ``radiated=false`` and still returns the buyer glow — a
     contact must never error just because the other party is offline or commerce is inert."""
+    _sub = principal.sub
     if not entitlement_service.check_rate_limit(
         "insar_contact", _sub,
         max_hits=settings.contact_rate_max,
@@ -634,7 +646,8 @@ def contact(
     if footprint_ok:
         try:
             # least-privilege S2S: role "user" — a read:feed lookup needs no elevated role.
-            seller_uuid = commerce_read_client.seller_uuid_for_shop(_sub, "user", body.shop_id)
+            seller_uuid = commerce_read_client.seller_uuid_for_shop(
+                _sub, "user", body.shop_id, sid=principal.sid, epoch=principal.epoch)
         except commerce_read_client.CommerceReadError as e:
             logger.warning("contact: seller lookup failed for shop=%s: %s", body.shop_id, e)
             seller_uuid = None

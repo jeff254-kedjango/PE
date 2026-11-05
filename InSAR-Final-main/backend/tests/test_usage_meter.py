@@ -19,6 +19,7 @@ def metered_app(rsa_keypair, monkeypatch):
 
     _, public_pem = rsa_keypair
     monkeypatch.setenv("INSAR_JWT_PUBLIC_KEY", public_pem)
+    monkeypatch.setenv("INSAR_SESSION_AUTHORITY", "disabled")   # metering, not authorization, is under test
     monkeypatch.setenv("WEESPAS_TELEMETRY_URL", "http://weespas.test/api/v1/insar-telemetry/event")
     monkeypatch.delenv("REDIS_URL", raising=False)
 
@@ -94,6 +95,7 @@ def test_meter_swallows_sink_failure(rsa_keypair, make_token, monkeypatch):
 
     _, public_pem = rsa_keypair
     monkeypatch.setenv("INSAR_JWT_PUBLIC_KEY", public_pem)
+    monkeypatch.setenv("INSAR_SESSION_AUTHORITY", "disabled")   # metering, not authorization, is under test
     monkeypatch.setenv("WEESPAS_TELEMETRY_URL", "http://weespas.test/sink")
     monkeypatch.delenv("REDIS_URL", raising=False)
 

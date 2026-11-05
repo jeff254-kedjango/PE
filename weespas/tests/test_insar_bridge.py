@@ -121,14 +121,15 @@ def test_scoped_token_rejected_by_optional_auth_returns_none():
 def test_normal_access_token_still_works_as_identity():
     """The reject guards key on scope EQUALITY, so ordinary (claim-less) tokens are
     unaffected — verified by decoding through the same dependency path."""
-    from PE.weespas.services.auth_service import require_insar_telemetry_token
+    from PE.weespas.services.auth_service import require_insar_telemetry_principal
     from fastapi import HTTPException
     from fastapi.security import HTTPAuthorizationCredentials
     normal = auth_service.create_access_token("user-1", "user")
     creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=normal)
-    # A normal token must be refused by the telemetry dep (wrong/!= scope).
+    # A normal token must be refused by the telemetry dep (wrong/!= scope) — before any
+    # database read (db=None would fail loudly if it got that far).
     with pytest.raises(HTTPException) as ei:
-        require_insar_telemetry_token(credentials=creds)
+        require_insar_telemetry_principal(credentials=creds, db=None)
     assert ei.value.status_code == 401
 
 

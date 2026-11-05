@@ -8,4 +8,10 @@ PORT="${INSAR_PORT:-8002}"
 require_port_free "$PORT" "InSAR read app"
 banner "InSAR read app → http://127.0.0.1:$PORT  (health: /health)"
 cd "$INSAR_DIR"
+# Session authority (SECURITY.md §11.12) — only consulted when a telemetry public key is set
+# (INSAR_JWT_PUBLIC_KEY[_PATH]); without a key the dev data API stays public, as before.
+export INSAR_WEESPAS_URL="${PE_WEESPAS_INTERNAL_URL:-http://127.0.0.1:8000}"
+if [ -n "${PE_INSAR_INTROSPECTION_SECRET:-}" ]; then
+  export INSAR_WEESPAS_INTROSPECTION_SECRET="$PE_INSAR_INTROSPECTION_SECRET"
+fi
 exec "$INSAR_VENV/uvicorn" app.main:app --reload --port "$PORT"

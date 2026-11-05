@@ -23,4 +23,13 @@ if [ -n "${PE_USERS_LOOKUP_SECRET:-}" ]; then
   export COMMERCE_USERS_LOOKUP_SECRET="$PE_USERS_LOOKUP_SECRET"
 fi
 
+# Session authority (SECURITY.md §11.12): commerce and InSAR authenticate to
+# /internal/auth/introspect with their own credential — the same values their launchers export.
+if [ -n "${PE_COMMERCE_INTROSPECTION_SECRET:-}" ]; then
+  export COMMERCE_INTROSPECTION_SECRET="$PE_COMMERCE_INTROSPECTION_SECRET"
+fi
+if [ -n "${PE_INSAR_INTROSPECTION_SECRET:-}" ]; then
+  export INSAR_INTROSPECTION_SECRET="$PE_INSAR_INTROSPECTION_SECRET"
+fi
+
 exec "$WEESPAS_VENV/uvicorn" PE.weespas.main:app --reload --port "$PORT"

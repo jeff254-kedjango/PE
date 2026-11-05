@@ -1,0 +1,185 @@
+{
+  "label": "baseline-5653671",
+  "accounts": 10,
+  "devices": 3,
+  "duration_s": 15.0,
+  "git": "",
+  "phases": {
+    "steady/c16/weespas": {
+      "requests": 729,
+      "rps": 48.6,
+      "p50_ms": 317.34,
+      "p95_ms": 459.02,
+      "p99_ms": 568.82,
+      "mean_ms": 329.25,
+      "status": {
+        "200": 729
+      },
+      "weespas_db": {
+        "xacts_per_req": 5.96,
+        "tup_fetched_per_req": 47.8,
+        "conn_peak": 16,
+        "conn_mean": 14.1
+      },
+      "redis_cmds_per_req": 0.05
+    },
+    "steady/c16/commerce": {
+      "requests": 1802,
+      "rps": 120.1,
+      "p50_ms": 128.43,
+      "p95_ms": 195.29,
+      "p99_ms": 237.5,
+      "mean_ms": 133.52,
+      "status": {
+        "200": 1802
+      },
+      "weespas_db": {
+        "xacts_per_req": 0.05,
+        "tup_fetched_per_req": 1.0,
+        "conn_peak": 10,
+        "conn_mean": 10.0
+      },
+      "redis_cmds_per_req": 1.05
+    },
+    "steady/c16/insar": {
+      "requests": 2272,
+      "rps": 151.5,
+      "p50_ms": 99.22,
+      "p95_ms": 148.86,
+      "p99_ms": 177.81,
+      "mean_ms": 105.61,
+      "status": {
+        "200": 2272
+      },
+      "weespas_db": {
+        "xacts_per_req": 0.02,
+        "tup_fetched_per_req": 0.37,
+        "conn_peak": 10,
+        "conn_mean": 10.0
+      },
+      "redis_cmds_per_req": 1.02
+    },
+    "steady/c64/weespas": {
+      "requests": 0,
+      "rps": 0.0,
+      "p50_ms": null,
+      "p95_ms": null,
+      "p99_ms": null,
+      "mean_ms": null,
+      "status": {},
+      "weespas_db": {
+        "xacts_per_req": 283.0,
+        "tup_fetched_per_req": 880.0,
+        "conn_peak": 30,
+        "conn_mean": 29.4
+      },
+      "redis_cmds_per_req": 3.0
+    },
+    "steady/c64/commerce": {
+      "requests": 1985,
+      "rps": 132.3,
+      "p50_ms": 337.12,
+      "p95_ms": 1293.78,
+      "p99_ms": 2214.21,
+      "mean_ms": 462.41,
+      "status": {
+        "503": 1985
+      },
+      "weespas_db": {
+        "xacts_per_req": 0.0,
+        "tup_fetched_per_req": 0.0,
+        "conn_peak": 30,
+        "conn_mean": 30.0
+      },
+      "redis_cmds_per_req": 1.01
+    },
+    "steady/c64/insar": {
+      "requests": 1856,
+      "rps": 123.7,
+      "p50_ms": 330.54,
+      "p95_ms": 1482.29,
+      "p99_ms": 2440.03,
+      "mean_ms": 493.79,
+      "status": {
+        "503": 1682,
+        "200": 174
+      },
+      "weespas_db": {
+        "xacts_per_req": 0.1,
+        "tup_fetched_per_req": 4.07,
+        "conn_peak": 30,
+        "conn_mean": 24.5
+      },
+      "redis_cmds_per_req": 1.04
+    },
+    "redis_down/c16/weespas": {
+      "requests": 251,
+      "rps": 50.2,
+      "p50_ms": 318.07,
+      "p95_ms": 432.43,
+      "p99_ms": 482.38,
+      "mean_ms": 326.24,
+      "status": {
+        "200": 251
+      }
+    },
+    "redis_down/c16/commerce": {
+      "requests": 1165,
+      "rps": 233.0,
+      "p50_ms": 60.47,
+      "p95_ms": 150.19,
+      "p99_ms": 235.9,
+      "mean_ms": 69.26,
+      "status": {
+        "503": 1165
+      }
+    },
+    "redis_down/c16/insar": {
+      "requests": 1165,
+      "rps": 233.0,
+      "p50_ms": 53.65,
+      "p95_ms": 169.35,
+      "p99_ms": 256.01,
+      "mean_ms": 69.05,
+      "status": {
+        "503": 1165
+      }
+    },
+    "authority_db_down/c16/weespas": {
+      "requests": 728,
+      "rps": 145.6,
+      "p50_ms": 121.51,
+      "p95_ms": 231.81,
+      "p99_ms": 286.1,
+      "mean_ms": 110.13,
+      "status": {
+        "500": 564,
+        "ReadError": 112,
+        "RemoteProtocolError": 52
+      }
+    },
+    "authority_db_down/c16/commerce": {
+      "requests": 1020,
+      "rps": 204.0,
+      "p50_ms": 63.07,
+      "p95_ms": 196.91,
+      "p99_ms": 278.28,
+      "mean_ms": 78.91,
+      "status": {
+        "503": 1020
+      }
+    },
+    "authority_db_down/c16/insar": {
+      "requests": 1155,
+      "rps": 231.0,
+      "p50_ms": 52.57,
+      "p95_ms": 180.91,
+      "p99_ms": 250.79,
+      "mean_ms": 69.77,
+      "status": {
+        "503": 1155
+      }
+    }
+  },
+  "sessions": 30
+}

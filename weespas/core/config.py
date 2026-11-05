@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import ClassVar, Optional
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -144,36 +145,55 @@ class Settings(BaseSettings):
 
     # Redis (shared cache)
     redis_url: str = "redis://localhost:6379/0"
-    # Where the per-account credential epoch is PUBLISHED for the services that verify
-    # Weespas tokens offline (services/auth_epoch_store.py). Must be the same Redis that
-    # commerce (COMMERCE_AUTH_EPOCH_REDIS_URL) and InSAR (INSAR_AUTH_EPOCH_REDIS_URL) read.
-    # Empty = use redis_url.
+    # The Redis that pre-M3 commerce / InSAR read session markers and the "store checkpoint"
+    # from. Nothing authorizes from it any more (SECURITY.md §11.12); it is used only to RETIRE
+    # that checkpoint (scripts/revocation_status.py --fence-legacy-store, and at startup), so an
+    # un-upgraded commerce / InSAR instance refuses every token instead of trusting stale
+    # markers. Empty = redis_url.
     auth_epoch_redis_url: str = ""
+    legacy_store_fence_on_startup: bool = True
     # Tokens minted before per-device sessions existed carry no `sid` and cannot be revoked one
     # device at a time. They are accepted only while this ISO-8601 instant has not passed —
     # set it at deploy to (deploy time + the longest token TTL) so nobody is signed out by the
     # release; every legacy token has expired by then anyway. Empty (the default) = never
     # accepted. Account-wide revocation (auth_epoch) still ends them inside the window.
+    # Applies to commerce / InSAR tokens too: the session authority decides for them.
     legacy_sessionless_tokens_until: str = ""
 
-    # ---- Revocation propagation (services/revocation_outbox.py, SECURITY.md §11.11) ----
-    # Run the outbox worker inside every API process (a daemon thread started at boot). Safe
-    # with any number of processes: events are claimed with row leases (SKIP LOCKED). Turn it
-    # off only where a standalone worker (python -m PE.weespas.workers.revocation_worker) runs
-    # instead. With neither, revocations stay pending and commerce / InSAR fail closed.
-    revocation_worker_enabled: bool = True
-    revocation_worker_interval_s: float = 2.0     # one cycle: verify store, drain, checkpoint
-    revocation_lease_s: int = 30                  # a claimed event is re-claimable after this
-    revocation_retry_base_s: float = 1.0          # retry backoff: base * 2^(attempts-1), jittered
-    revocation_retry_max_s: float = 300.0         # capped here; a failing event never stops retrying
-    revocation_stuck_after_attempts: int = 5      # reported as "stuck" (health, logs) from here on
-    revocation_worker_stale_after_s: int = 30     # a worker silent this long counts as stopped
-    revocation_worker_max_backoff_s: float = 10.0  # worker-wide backoff cap while the store / DB is down
-    # Commerce / InSAR honour tokens only while the store checkpoint exists. The worker refreshes
-    # it every cycle, and only after verifying that the store holds every acknowledged revocation
-    # and that nothing has been pending longer than auth_store_max_pending_age_s.
-    auth_store_checkpoint_ttl_s: int = 30
-    auth_store_max_pending_age_s: int = 60
+    # ---- Session authority (services/session_authority.py, SECURITY.md §11.12) ----
+    # Every protected request on Weespas, commerce and InSAR is decided against auth_sessions /
+    # users in THIS database's primary — Weespas' own routes in-process, commerce and InSAR
+    # through POST /internal/auth/introspect. Each downstream service has its own credential,
+    # sent as X-Service-Secret, and may introspect only tokens of its own audience. Blank = that
+    # caller is refused (503 to it, so it fails closed). Set the same value on the peer:
+    # commerce WEESPAS_INTROSPECTION_SECRET, InSAR INSAR_WEESPAS_INTROSPECTION_SECRET.
+    commerce_introspection_secret: str = ""
+    insar_introspection_secret: str = ""
+    # The authority's own connection pool (core/database.py authority_engine): separate from the
+    # request pool, bounded waits, so a decision that cannot be made quickly is refused (503)
+    # rather than queued. Fixed size by default: an overflow connection is CLOSED when returned,
+    # so a pool smaller than the steady downstream concurrency reconnects (a new PostgreSQL
+    # backend) on every request beyond it. Size it for the concurrent decisions it serves.
+    authority_db_pool_size: int = 20
+    authority_db_max_overflow: int = 0
+    authority_db_pool_timeout_s: float = 1.0      # wait for a free connection, then 503
+    authority_db_connect_timeout_s: float = 2.0   # TCP/handshake to PostgreSQL, then 503
+    authority_db_statement_timeout_ms: int = 1500  # the decision query itself, then 503
+    # The request pool's wait for a free connection (core/database.py engine). Weespas' own
+    # routes decide authorization on this pool; past this wait they answer 503.
+    db_pool_timeout_s: float = 30.0
+    # ---- Retired (M3): accepted and IGNORED, so an existing .env still loads (unknown keys are
+    # refused). Nothing reads them; startup logs a warning when one is set. Remove them.
+    revocation_worker_enabled: Optional[str] = None
+    revocation_worker_interval_s: Optional[str] = None
+    revocation_lease_s: Optional[str] = None
+    revocation_retry_base_s: Optional[str] = None
+    revocation_retry_max_s: Optional[str] = None
+    revocation_stuck_after_attempts: Optional[str] = None
+    revocation_worker_stale_after_s: Optional[str] = None
+    revocation_worker_max_backoff_s: Optional[str] = None
+    auth_store_checkpoint_ttl_s: Optional[str] = None
+    auth_store_max_pending_age_s: Optional[str] = None
     feed_cache_ttl: int = 300  # seconds — personalized feed cache TTL
 
     # Celery broker + backend. Split from app cache so a flood of analytics
@@ -407,6 +427,16 @@ class Settings(BaseSettings):
         HS256. Lets the dual-verify changes deploy inert until keys land (rollout step 1→3)."""
         return bool(self.insar_jwt_private_key)
 
+    RETIRED_SETTINGS: ClassVar[tuple[str, ...]] = (
+        "revocation_worker_enabled", "revocation_worker_interval_s", "revocation_lease_s",
+        "revocation_retry_base_s", "revocation_retry_max_s", "revocation_stuck_after_attempts",
+        "revocation_worker_stale_after_s", "revocation_worker_max_backoff_s",
+        "auth_store_checkpoint_ttl_s", "auth_store_max_pending_age_s")
+
+    @property
+    def retired_settings_in_use(self) -> list[str]:
+        return [n.upper() for n in self.RETIRED_SETTINGS if getattr(self, n) is not None]
+
     @property
     def company_domain_set(self) -> set[str]:
         return {d.strip().lower() for d in (self.company_email_domains or "").split(",") if d.strip()}
@@ -469,6 +499,18 @@ class Settings(BaseSettings):
                      "login_failure_window_s", "registration_pending_ttl_s"):
             if int(getattr(self, name)) <= 0:
                 raise ValueError(f"{name.upper()} must be a positive number of seconds")
+        if int(self.authority_db_max_overflow) < 0:
+            raise ValueError("AUTHORITY_DB_MAX_OVERFLOW cannot be negative")
+        for name in ("authority_db_pool_timeout_s", "authority_db_connect_timeout_s",
+                     "authority_db_statement_timeout_ms", "authority_db_pool_size", "db_pool_timeout_s"):
+            if float(getattr(self, name)) <= 0:
+                raise ValueError(f"{name.upper()} must be positive (an unbounded wait would queue "
+                                 "authorization decisions instead of refusing them)")
+        # One credential per caller: a shared one would let either service introspect the
+        # other's tokens (the audience binding in routers/internal_auth.py keys on it).
+        c, i = self.commerce_introspection_secret, self.insar_introspection_secret
+        if c and i and c == i:
+            raise ValueError("COMMERCE_INTROSPECTION_SECRET and INSAR_INTROSPECTION_SECRET must differ")
         if int(self.otp_max_failures) < 1 or int(self.otp_send_max) < 1:
             raise ValueError("OTP_MAX_FAILURES and OTP_SEND_MAX must be at least 1")
         for name in ("otp_send_cooldown_s", "otp_ip_send_max", "auth_ip_attempt_max",
@@ -490,6 +532,11 @@ class Settings(BaseSettings):
                     "`python -c 'import secrets; print(secrets.token_urlsafe(48))'`, or set "
                     "APP_ENV=development for a local stack). Refusing to start."
                 )
+            for name in ("commerce_introspection_secret", "insar_introspection_secret"):
+                value = getattr(self, name) or ""
+                if value and len(value) < _MIN_SECRET_KEY_LEN:
+                    raise ValueError(f"{name.upper()} must be at least {_MIN_SECRET_KEY_LEN} "
+                                     "random characters. Refusing to start.")
 
         provider = (self.sms_provider or "").strip().lower()
         if provider not in {"africastalking", "test_outbox"}:

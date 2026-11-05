@@ -6,7 +6,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from PE.weespas.core.config import settings
-from PE.weespas.core.database import create_tables, get_db
+from PE.weespas.core.database import create_tables, get_authority_db
 from PE.weespas.routers.properties import router as properties_router
 from PE.weespas.routers.auth import router as auth_router
 from PE.weespas.routers.contact import router as contact_router
@@ -31,6 +31,7 @@ from PE.weespas.routers.insar_telemetry import router as insar_telemetry_router
 from PE.weespas.routers.notifications import router as notifications_router
 from PE.weespas.routers.flag_reviews import router as flag_reviews_router
 from PE.weespas.routers.commerce import router as commerce_router
+from PE.weespas.routers.internal_auth import router as internal_auth_router, health_body as authority_health_body
 from PE.weespas.services import event_bus
 from PE.weespas.middleware import SessionMiddleware
 
@@ -86,10 +87,17 @@ async def startup_event():
     created by an explicit operator action — scripts/bootstrap_admin.py — and every
     later one through the admin-only role endpoints."""
     create_tables()
-    # Revocation propagation (outbox → shared store commerce / InSAR read). Without it running
-    # somewhere, device sign-outs stay "pending" and commerce / InSAR fail closed.
-    from PE.weespas.workers.revocation_worker import start_in_process
-    start_in_process()
+    # Commerce / InSAR authorize from the session authority (SECURITY.md §11.12). Retire the
+    # pre-M3 Redis checkpoint so an un-upgraded commerce / InSAR instance refuses every token
+    # instead of trusting markers that may be stale. Best-effort; nothing here depends on it.
+    if settings.retired_settings_in_use:
+        logger.warning("Retired settings are set and IGNORED (SECURITY.md §11.12 — there is no "
+                       "revocation propagation any more): %s. Remove them.",
+                       ", ".join(settings.retired_settings_in_use))
+    if settings.legacy_store_fence_on_startup:
+        from PE.weespas.services.revocation_outbox import fence_legacy_store
+        from starlette.concurrency import run_in_threadpool
+        await run_in_threadpool(fence_legacy_store)
     if settings.cookie_secure and int(settings.trusted_proxy_hops or 0) == 0:
         # A TLS deployment almost always sits behind a reverse proxy. With the proxy
         # undeclared, every client appears as the proxy's address, so the per-IP limit
@@ -106,8 +114,6 @@ async def shutdown_event():
     """Close the async Redis pool backing the SSE contact bus (§8.1b). Idempotent —
     a no-op when no SSE traffic ever opened the client this process."""
     await event_bus.aclose()
-    from PE.weespas.workers.revocation_worker import stop_in_process
-    stop_in_process()
 
 
 # ===================== API ROUTES =====================
@@ -135,6 +141,9 @@ app.include_router(insar_telemetry_router, prefix="/api/v1", tags=["insar-teleme
 app.include_router(notifications_router, prefix="/api/v1", tags=["notifications"])
 app.include_router(flag_reviews_router, prefix="/api/v1", tags=["flag-reviews"])
 app.include_router(commerce_router, prefix="/api/v1", tags=["commerce"])
+# Service-to-service only (commerce / InSAR → the session authority). Deliberately outside
+# /api/v1: the gateway does not route /internal/ from the internet (deploy/*.conf).
+app.include_router(internal_auth_router)
 
 # Serve uploaded files (images, videos)
 #
@@ -163,36 +172,17 @@ async def health_check():
     return {"status": "ok", "version": "2.0.0"}
 
 
-@app.get("/health/revocation")
-def revocation_health(db=Depends(get_db)):
-    """Readiness of revocation propagation (runbook: SECURITY.md §11.11). 200 when healthy;
-    503 when commerce / InSAR would currently refuse tokens or a revocation is overdue —
-    store unreachable or without a valid checkpoint, no live worker, an event pending longer
-    than auth_store_max_pending_age_s, or stuck events. Counts and ages only: no tokens,
-    no session ids."""
-    from fastapi.responses import JSONResponse
-    from PE.weespas.services import revocation_outbox
-    problems: list[str] = []
-    try:
-        out = revocation_outbox.stats(db)
-    except Exception as exc:
-        return JSONResponse(status_code=503, content={
-            "status": "degraded", "database": f"unavailable ({type(exc).__name__})"})
-    out["database"] = "ok"
-    if out["redis"] != "ok":
-        problems.append("store unreachable")
-    elif out["store_checkpoint"] != "valid":
-        problems.append("store checkpoint missing (recovery in progress or worker not running)")
-    if out["workers_alive"] == 0:
-        problems.append("no live propagation worker")
-    if out["oldest_pending_age_s"] is not None and \
-            out["oldest_pending_age_s"] > settings.auth_store_max_pending_age_s:
-        problems.append("revocation propagation overdue")
-    if out["stuck_events"]:
-        problems.append("stuck revocation events")
-    out["status"] = "degraded" if problems else "ok"
-    out["problems"] = problems
-    return JSONResponse(status_code=503 if problems else 200, content=out)
+@app.get("/health/authority")
+def authority_health(db=Depends(get_authority_db)):
+    """Can the session authority decide right now? 200 when the database primary answers;
+    503 otherwise — then every protected request on Weespas, commerce and InSAR is refused
+    with 503 (fail closed). Runbook: SECURITY.md §11.12. No tokens, no session ids."""
+    return authority_health_body(db)
+
+
+# The pre-M3 readiness route, kept for existing probes: same answer as /health/authority
+# (there is no propagation left to be ready for).
+app.add_api_route("/health/revocation", authority_health, methods=["GET"], include_in_schema=False)
 
 
 @app.get("/")

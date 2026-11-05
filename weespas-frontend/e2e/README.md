@@ -164,8 +164,9 @@ E2E_DOWNSTREAM=1 weespas-frontend/e2e/run-auth-e2e.sh downstream      # + commer
 E2E_DOWNSTREAM=1 weespas-frontend/e2e/run-auth-e2e.sh                 # every spec
 ```
 
-`E2E_DOWNSTREAM=1` additionally starts, on private ports and sharing this run's Redis as the
-account auth-epoch store (`pe:auth_epoch:*`): **commerce** (its own database in the throwaway
+`E2E_DOWNSTREAM=1` additionally starts, on private ports, each authorizing every request with the
+Weespas session authority (`POST /internal/auth/introspect`, a throwaway credential per service —
+SECURITY.md §11.12): **commerce** (its own database in the throwaway
 Postgres — needs `initdb` + PostGIS, `COMMERCE_PYTHON`), the **InSAR read API** serving a
 throwaway copy of `demo.duckdb` (`INSAR_PYTHON`), and the **InSAR SPA** (vite, proxying `/api` to
 it). Weespas signs both services' tokens with the dev key pair in `dev/keys`. The copy holds three
@@ -191,8 +192,9 @@ services: B's Weespas token is refused as `session_revoked`, B's commerce and In
 before the sign-out are refused by commerce and InSAR, `/insar/verify` and the mints refuse B,
 B's browser is sent to sign-in once at its next request, and A and C keep working (downstream
 included). Then "Sign out of all other devices" (same session, fresh token for A; C ended), a
-device signing itself out, and Logout revoking the device server-side. A third journey makes the
-real shared store unresponsive for 7 s (`redis-cli CLIENT PAUSE`): the sign-out answers 202
-`pending`, the row stays listed as "Signing out…" (also after a reload), nothing claims completion,
-commerce fails closed — and only once the outbox worker has delivered it does the server report
-`complete`, the row disappear, and B's tokens get refused everywhere (SECURITY.md §11.11).
+device signing itself out, and Logout revoking the device server-side. Two more journeys: with the
+real Redis unresponsive (`redis-cli CLIENT PAUSE`), a sign-out answers 200 `revoked` at once, the
+row leaves the list, and — still inside the pause — B's Weespas, commerce and InSAR tokens are all
+refused (Redis has no part in the decision); and a sign-out whose response is "outcome unknown"
+(503, injected in transit) is NOT shown as done — the page re-reads the real state (still signed
+in), keeps the row, shows the error, and the retry then succeeds (SECURITY.md §11.12).

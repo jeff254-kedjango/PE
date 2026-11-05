@@ -1,0 +1,185 @@
+{
+  "label": "m3-main",
+  "accounts": 10,
+  "devices": 3,
+  "authority": "main x1",
+  "duration_s": 15.0,
+  "git": "5653671",
+  "phases": {
+    "steady/c16/weespas": {
+      "requests": 831,
+      "rps": 55.4,
+      "p50_ms": 279.35,
+      "p95_ms": 387.32,
+      "p99_ms": 506.48,
+      "mean_ms": 287.57,
+      "status": {
+        "200": 831
+      },
+      "weespas_db": {
+        "xacts_per_req": 5.99,
+        "tup_fetched_per_req": 52.41,
+        "conn_peak": 17,
+        "conn_mean": 16.3
+      },
+      "redis_cmds_per_req": 0.0
+    },
+    "steady/c16/commerce": {
+      "requests": 973,
+      "rps": 64.9,
+      "p50_ms": 222.24,
+      "p95_ms": 431.97,
+      "p99_ms": 557.04,
+      "mean_ms": 246.15,
+      "status": {
+        "200": 973
+      },
+      "weespas_db": {
+        "xacts_per_req": 1.98,
+        "tup_fetched_per_req": 10.0,
+        "conn_peak": 26,
+        "conn_mean": 25.8
+      },
+      "redis_cmds_per_req": 0.0
+    },
+    "steady/c16/insar": {
+      "requests": 1216,
+      "rps": 81.1,
+      "p50_ms": 188.58,
+      "p95_ms": 291.76,
+      "p99_ms": 324.4,
+      "mean_ms": 196.74,
+      "status": {
+        "200": 1216
+      },
+      "weespas_db": {
+        "xacts_per_req": 1.97,
+        "tup_fetched_per_req": 2.96,
+        "conn_peak": 26,
+        "conn_mean": 26.0
+      },
+      "redis_cmds_per_req": 0.0
+    },
+    "steady/c64/weespas": {
+      "requests": 811,
+      "rps": 54.1,
+      "p50_ms": 1124.06,
+      "p95_ms": 1533.99,
+      "p99_ms": 1788.34,
+      "mean_ms": 1155.68,
+      "status": {
+        "200": 811
+      },
+      "weespas_db": {
+        "xacts_per_req": 6.29,
+        "tup_fetched_per_req": 29.25,
+        "conn_peak": 46,
+        "conn_mean": 45.3
+      },
+      "redis_cmds_per_req": 0.0
+    },
+    "steady/c64/commerce": {
+      "requests": 976,
+      "rps": 65.1,
+      "p50_ms": 921.93,
+      "p95_ms": 1407.11,
+      "p99_ms": 1771.54,
+      "mean_ms": 966.09,
+      "status": {
+        "200": 976
+      },
+      "weespas_db": {
+        "xacts_per_req": 2.01,
+        "tup_fetched_per_req": 3.32,
+        "conn_peak": 30,
+        "conn_mean": 29.8
+      },
+      "redis_cmds_per_req": 0.0
+    },
+    "steady/c64/insar": {
+      "requests": 1139,
+      "rps": 75.9,
+      "p50_ms": 753.09,
+      "p95_ms": 1691.75,
+      "p99_ms": 2875.68,
+      "mean_ms": 854.56,
+      "status": {
+        "200": 1139
+      },
+      "weespas_db": {
+        "xacts_per_req": 2.07,
+        "tup_fetched_per_req": 1.03,
+        "conn_peak": 30,
+        "conn_mean": 30.0
+      },
+      "redis_cmds_per_req": 0.0
+    },
+    "redis_down/c16/weespas": {
+      "requests": 285,
+      "rps": 57.0,
+      "p50_ms": 262.21,
+      "p95_ms": 478.74,
+      "p99_ms": 552.95,
+      "mean_ms": 284.98,
+      "status": {
+        "200": 285
+      }
+    },
+    "redis_down/c16/commerce": {
+      "requests": 418,
+      "rps": 83.6,
+      "p50_ms": 182.31,
+      "p95_ms": 290.35,
+      "p99_ms": 358.51,
+      "mean_ms": 194.14,
+      "status": {
+        "200": 418
+      }
+    },
+    "redis_down/c16/insar": {
+      "requests": 490,
+      "rps": 98.0,
+      "p50_ms": 154.29,
+      "p95_ms": 252.54,
+      "p99_ms": 301.01,
+      "mean_ms": 165.08,
+      "status": {
+        "200": 490
+      }
+    },
+    "authority_db_down/c16/weespas": {
+      "requests": 646,
+      "rps": 129.2,
+      "p50_ms": 114.09,
+      "p95_ms": 224.41,
+      "p99_ms": 257.09,
+      "mean_ms": 124.85,
+      "status": {
+        "503": 646
+      }
+    },
+    "authority_db_down/c16/commerce": {
+      "requests": 558,
+      "rps": 111.6,
+      "p50_ms": 135.13,
+      "p95_ms": 248.23,
+      "p99_ms": 367.56,
+      "mean_ms": 146.14,
+      "status": {
+        "503": 558
+      }
+    },
+    "authority_db_down/c16/insar": {
+      "requests": 567,
+      "rps": 113.4,
+      "p50_ms": 137.47,
+      "p95_ms": 214.09,
+      "p99_ms": 278.98,
+      "mean_ms": 142.28,
+      "status": {
+        "503": 567
+      }
+    }
+  },
+  "sessions": 30
+}

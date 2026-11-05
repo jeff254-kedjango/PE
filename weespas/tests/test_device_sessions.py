@@ -1,15 +1,17 @@
-"""Per-device sign-out is real (services/session_service.py, routers/me.py).
+"""Per-device sign-out is real (services/session_service.py, routers/me.py), and enforced by
+the session authority for all three services (services/session_authority.py).
 
 Devices A, B and C of one account sign in independently through the API. Signing ONE out:
-its Weespas token, and the commerce / InSAR tokens minted from it, stop working; it cannot
-mint new ones; the other devices and the account epoch are untouched. Plus: the session list,
-ownership (another user cannot revoke yours, ids are not guessable into someone else's),
-idempotency, the current device signing itself out, races, a lost shared store, and every
-Weespas endpoint that accepts the InSAR telemetry token (/insar/verify, shops/near, contact,
-contact/stream, the metering sink) — including that a refused request has no side effect.
-There are no refresh tokens in this system: the token exchanges are the commerce and InSAR
-session-token mints, covered here."""
-import asyncio
+its Weespas token, and the commerce / InSAR tokens minted from it, are refused — the latter
+by POST /internal/auth/introspect, exactly what commerce / InSAR ask on every request — from
+the revocation's commit on; it cannot mint new ones; the other devices and the account epoch
+are untouched. Plus: the session list, ownership, idempotency, the current device signing
+itself out, races forced at the worst instants, uncertain commits, an unavailable authority
+(503, never admitted), Redis having no say at all, and every Weespas endpoint that accepts the
+InSAR telemetry token (/insar/verify, shops/near, contact, contact/stream, the metering sink)
+— including that a refused request has no side effect. There are no refresh tokens in this
+system: the token exchanges are the commerce and InSAR session-token mints, covered here.
+Truly concurrent requests on real PostgreSQL: tests/postgres/test_authority_concurrency.py."""
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -71,8 +73,36 @@ def _insar(ctx, token):
     return ctx.client.get(f"{API}/insar/session-token", headers=_auth(token))
 
 
-def _marker(ctx, sid):
-    return ctx.redis.get(f"{session_service.KEY_PREFIX}{sid}")
+COMMERCE_SECRET = "commerce-introspection-secret-for-tests-0123456789"
+INSAR_SECRET = "insar-introspection-secret-for-tests-0123456789abc"
+
+
+@pytest.fixture(autouse=True)
+def _introspection_secrets(monkeypatch):
+    monkeypatch.setattr(settings, "commerce_introspection_secret", COMMERCE_SECRET)
+    monkeypatch.setattr(settings, "insar_introspection_secret", INSAR_SECRET)
+
+
+def _introspect(ctx, token, caller="commerce"):
+    """What commerce (caller="commerce") / InSAR ("insar") are told about `token`."""
+    secret = COMMERCE_SECRET if caller == "commerce" else INSAR_SECRET
+    r = ctx.client.post("/internal/auth/introspect", json={"token": token},
+                        headers={"X-Service-Secret": secret})
+    return r
+
+
+def _downstream(ctx, commerce_token, insar_token):
+    """(commerce decision, InSAR decision): "accept", "refuse" or "unavailable"."""
+    out = []
+    for tok, caller in ((commerce_token, "commerce"), (insar_token, "insar")):
+        r = _introspect(ctx, tok, caller)
+        out.append("unavailable" if r.status_code != 200 else
+                   ("accept" if r.json()["active"] else "refuse"))
+    return tuple(out)
+
+
+def _tokens(ctx, token):
+    return _commerce(ctx, token).json()["token"], _insar(ctx, token).json()["token"]
 
 
 # ---- identity ----------------------------------------------------------------------------
@@ -85,8 +115,8 @@ def test_each_sign_in_is_its_own_server_controlled_session(ctx, three):
     with ctx.SM() as db:
         rows = db.query(AuthSession).filter(AuthSession.user_id == three["uid"]).all()
     assert {r.id for r in rows} == sids and all(r.revoked_at is None for r in rows)
-    for s in sids:
-        assert _marker(ctx, s) == "active"
+    for k in "abc":
+        assert _downstream(ctx, *_tokens(ctx, three[k])) == ("accept", "accept")
     # Downstream tokens carry the session of the device that minted them.
     assert _claims(_commerce(ctx, three["b"]).json()["token"])["sid"] == _sid(three["b"])
     assert _claims(_insar(ctx, three["b"]).json()["token"])["sid"] == _sid(three["b"])
@@ -111,7 +141,8 @@ def test_signing_out_device_b_ends_b_only(ctx, three):
 
     r = ctx.client.delete(f"{API}/me/sessions/{_sid(three['b'])}", headers=_auth(three["a"]))
     assert r.status_code == 200
-    assert r.json()["status"] == "revoked" and r.json()["propagation"] == "complete"
+    assert r.json() == {"status": "revoked", "propagation": "complete",
+                        "message": "Signed out on every service."}
 
     # B: Weespas refuses it, as a revoked session.
     me = _me(ctx, three["b"])
@@ -119,10 +150,10 @@ def test_signing_out_device_b_ends_b_only(ctx, three):
     # B cannot exchange its revoked token for new downstream credentials.
     assert _commerce(ctx, three["b"]).status_code == 401
     assert _insar(ctx, three["b"]).status_code == 401
-    # B's EXISTING downstream tokens: their session reads "revoked" in the shared store, which
-    # is what commerce / InSAR check (their own tests pin that rule), and InSAR's gate refuses.
+    # B's EXISTING downstream tokens: the authority tells commerce and InSAR "inactive" — the
+    # very next decision after the commit, with nothing propagated — and InSAR's gate refuses.
     assert _claims(commerce_b)["sid"] == _claims(insar_b)["sid"] == _sid(three["b"])
-    assert _marker(ctx, _sid(three["b"])) == "revoked"
+    assert _downstream(ctx, commerce_b, insar_b) == ("refuse", "refuse")
     assert ctx.client.get(f"{API}/insar/verify", headers=_auth(insar_b)).status_code == 401
 
     # A and C are untouched, downstream included; the epoch did not move.
@@ -131,7 +162,7 @@ def test_signing_out_device_b_ends_b_only(ctx, three):
         assert _commerce(ctx, three[k]).status_code == 200
         assert ctx.client.get(f"{API}/insar/verify",
                               headers=_auth(_insar(ctx, three[k]).json()["token"])).status_code == 200
-        assert _marker(ctx, _sid(three[k])) == "active"
+        assert _downstream(ctx, *_tokens(ctx, three[k])) == ("accept", "accept")
     assert _claims(commerce_a)["sid"] == _sid(three["a"])
     assert _epoch(ctx, three["uid"]) == epoch_before
 
@@ -178,7 +209,7 @@ def test_another_user_cannot_revoke_your_sessions(ctx, three):
     r = ctx.client.delete(f"{API}/me/sessions/{_sid(three['b'])}", headers=_auth(mallory["token"]))
     assert r.status_code == 404                              # same answer as "does not exist"
     assert _me(ctx, three["b"]).status_code == 200
-    assert _marker(ctx, _sid(three["b"])) == "active"
+    assert _downstream(ctx, *_tokens(ctx, three["b"])) == ("accept", "accept")
     # ...and their list never shows your devices.
     theirs = {s["id"] for s in ctx.client.get(f"{API}/me/sessions", headers=_auth(mallory["token"])).json()}
     assert not theirs & {_sid(three[k]) for k in "abc"}
@@ -250,119 +281,99 @@ def test_per_device_revocation_never_moves_the_epoch(ctx, three):
     for k in "bc":
         ctx.client.delete(f"{API}/me/sessions/{_sid(three[k])}", headers=_auth(three["a"]))
     assert _epoch(ctx, three["uid"]) == before
-    assert ctx.redis.get(f"pe:auth_epoch:{three['uid']}") in (None, str(before))
+    assert _downstream(ctx, *_tokens(ctx, three["a"])) == ("accept", "accept")
 
 
-# ---- races and persistence ---------------------------------------------------------------
+# ---- account-wide revocation, downstream ------------------------------------------------
 
-def test_a_mint_racing_a_revocation_cannot_resurrect_the_session(ctx, three, monkeypatch):
-    """The worst interleaving, forced: B's mint has passed the database check, then B is
-    signed out (committed + tombstoned), THEN the mint writes its marker. The marker write is
-    refused by the tombstone and the mint's re-read sees the revocation: no token is handed
-    out, and the session stays revoked everywhere. (Truly concurrent requests on Postgres:
-    tests/postgres/test_revocation_concurrency.py.)"""
+def test_account_wide_sign_out_ends_every_devices_downstream_tokens_at_once(ctx, three):
+    before = {k: _tokens(ctx, three[k]) for k in "abc"}
+    r = ctx.client.delete(f"{API}/me/sessions", headers=_auth(three["a"]))
+    assert r.status_code == 200
+    for k in "abc":                                         # A's earlier tokens too (epoch)
+        assert _downstream(ctx, *before[k]) == ("refuse", "refuse"), k
+    assert _downstream(ctx, *_tokens(ctx, r.json()["token"])) == ("accept", "accept")
+
+
+# ---- races, forced at the worst instant ------------------------------------------------------
+
+def test_a_mint_racing_a_revocation_hands_out_a_token_that_is_already_dead(ctx, three, monkeypatch):
+    """The worst interleaving, forced: B's mint has passed get_current_user (session active),
+    THEN B is signed out (committed), THEN the token is signed and returned. The token names a
+    revoked session, so its very first use is refused — by commerce and by InSAR. Nothing the
+    mint did can make the session acceptable again."""
+    import PE.weespas.routers.commerce as commerce_router
+    import PE.weespas.routers.insar as insar_router
     sid = _sid(three["b"])
-    real = session_service.publish_active
     fired = []
 
-    def revoke_in_the_middle(s):
-        if s == sid and not fired:
-            fired.append(True)
-            with ctx.SM() as db:
-                assert session_service.revoke(db, three["uid"], sid).propagation == "complete"
-        return real(s)
+    def revoking(real):
+        def mint(*a, **k):
+            if not fired:
+                fired.append(True)
+                with ctx.SM() as db:
+                    assert session_service.revoke(db, three["uid"], sid).outcome == session_service.REVOKED
+            return real(*a, **k)
+        return mint
 
-    monkeypatch.setattr(session_service, "publish_active", revoke_in_the_middle)
+    monkeypatch.setattr(commerce_router, "create_commerce_token", revoking(commerce_router.create_commerce_token))
     r = _commerce(ctx, three["b"])
-    assert fired
-    assert r.status_code == 401 and r.json()["detail"]["code"] == "session_revoked"
-    assert _marker(ctx, sid) == "revoked"
-    with ctx.SM() as db:
-        assert db.get(AuthSession, sid).revoked_at is not None
+    assert fired and r.status_code == 200                   # handed out mid-race...
+    assert _introspect(ctx, r.json()["token"], "commerce").json() == {"active": False}   # ...dead
+    fired.clear()
+    sid = _sid(three["c"])
+    monkeypatch.setattr(insar_router, "create_insar_telemetry_token",
+                        revoking(insar_router.create_insar_telemetry_token))
+    r = _insar(ctx, three["c"])
+    assert fired and r.status_code == 200
+    assert _introspect(ctx, r.json()["token"], "insar").json() == {"active": False}
+    assert ctx.client.get(f"{API}/insar/verify", headers=_auth(r.json()["token"])).status_code == 401
     assert _commerce(ctx, three["a"]).status_code == 200
 
 
-def test_a_mint_whose_marker_lands_before_the_revocation_commits_is_refused_by_the_reread(ctx, three, monkeypatch):
-    """The other interleaving: the marker is written, THEN the revocation commits (its
-    tombstone not yet published), THEN the mint re-reads the session — it must refuse."""
+def test_the_database_refuses_to_resurrect_a_revoked_session(ctx, three):
+    """Not even a direct UPDATE can clear revoked_at, move a session to another account, or
+    lower the epoch (models/auth_invariants.py) — the authority's refusal is permanent."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import DatabaseError
     sid = _sid(three["b"])
-    real = session_service.publish_active
-
-    def revoke_after_marking(s):
-        out = real(s)
-        if s == sid:
-            with ctx.SM() as db:
-                db.query(AuthSession).filter(AuthSession.id == sid).update(
-                    {AuthSession.revoked_at: datetime.now(timezone.utc)})
-                db.commit()
-        return out
-
-    monkeypatch.setattr(session_service, "publish_active", revoke_after_marking)
-    r = _commerce(ctx, three["b"])
-    assert r.status_code == 401
-
-
-def test_the_tombstone_is_never_overwritten_by_a_late_mint(ctx, three):
-    sid = _sid(three["b"])
+    ctx.client.delete(f"{API}/me/sessions/{sid}", headers=_auth(three["a"]))
     with ctx.SM() as db:
-        assert session_service.revoke(db, three["uid"], sid).propagation == "complete"
-    assert session_service.publish_active(sid) is False      # a mint that lost the race
-    assert _marker(ctx, sid) == "revoked"
-
-
-def test_revocation_survives_a_lost_shared_store_and_a_restart(ctx, three):
-    """The database is the authority: after the shared store loses everything (flush) and
-    a fresh app/DB session (restart), B stays signed out everywhere and A recovers."""
-    sid_b = _sid(three["b"])
-    ctx.client.delete(f"{API}/me/sessions/{sid_b}", headers=_auth(three["a"]))
-    ctx.redis.flushdb()
-    assert _marker(ctx, sid_b) is None and _marker(ctx, _sid(three["a"])) is None
-    # Downstream now refuses everything (missing marker = refused); the web app re-mints:
-    restarted = TestClient(app)
-    assert restarted.get(f"{API}/commerce/session-token", headers=_auth(three["b"])).status_code == 401
-    assert _marker(ctx, sid_b) is None                      # a revoked session never re-marks
-    assert restarted.get(f"{API}/commerce/session-token", headers=_auth(three["a"])).status_code == 200
-    assert _marker(ctx, _sid(three["a"])) == "active"       # the healthy device heals itself
-    assert restarted.get(f"{API}/auth/me", headers=_auth(three["b"])).status_code == 401
-
-
-def test_store_down_on_revoke_is_202_pending_and_the_worker_completes_it(ctx, three, monkeypatch):
-    """The store refuses the write: the revocation is still durable (Weespas refuses B at
-    once) and reported as PENDING — never as done — until the outbox worker delivers it."""
-    from redis.exceptions import ConnectionError as RedisConnectionError
-    from PE.weespas.services import revocation_outbox
-    sid = _sid(three["b"])
-    real = revocation_outbox.apply_to_store
-
-    def down(client, ev):
-        raise RedisConnectionError("store unreachable (injected)")
-
-    monkeypatch.setattr(revocation_outbox, "apply_to_store", down)
-    r = ctx.client.delete(f"{API}/me/sessions/{sid}", headers=_auth(three["a"]))
-    assert r.status_code == 202
-    assert r.json() == {"status": "revoked", "propagation": "pending",
-                        "message": "Signed out of Weespas. Finishing on Trade and the risk map…"}
-    assert _me(ctx, three["b"]).status_code == 401           # Weespas already refuses it
-    listed = {x["id"]: x["state"] for x in ctx.client.get(f"{API}/me/sessions", headers=_auth(three["a"])).json()}
-    assert listed[sid] == "revoking"                         # a reload shows it unfinished
-    st = ctx.client.get(f"{API}/me/sessions/{sid}/revocation", headers=_auth(three["a"]))
-    assert st.status_code == 202 and st.json()["propagation"] == "pending"
-    # A retry while the store is still down: same honest answer, nothing duplicated.
-    assert ctx.client.delete(f"{API}/me/sessions/{sid}", headers=_auth(three["a"])).status_code == 202
-
-    monkeypatch.setattr(revocation_outbox, "apply_to_store", real)
-    with ctx.SM() as db:
-        from PE.weespas.models.revocation_outbox import RevocationEvent
-        db.query(RevocationEvent).update({RevocationEvent.next_attempt_at: datetime.now(timezone.utc)})
+        for stmt in ("UPDATE auth_sessions SET revoked_at = NULL WHERE id = :s",
+                     "UPDATE auth_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE id = :s"):
+            with pytest.raises(DatabaseError, match="stays revoked"):
+                db.execute(text(stmt), {"s": sid})
+            db.rollback()
+        with pytest.raises(DatabaseError, match="never changes id or owner"):
+            db.execute(text("UPDATE auth_sessions SET user_id = 'someone-else' WHERE id = :s"),
+                       {"s": _sid(three["a"])})
+        db.rollback()
+        db.execute(text("UPDATE users SET auth_epoch = auth_epoch + 2 WHERE id = :u"), {"u": three["uid"]})
         db.commit()
-        res = revocation_outbox.drain_once(db, "test-worker")
-    assert res.published == 1
-    assert _marker(ctx, sid) == "revoked"
-    st = ctx.client.get(f"{API}/me/sessions/{sid}/revocation", headers=_auth(three["a"]))
-    assert st.status_code == 200 and st.json()["propagation"] == "complete"
-    listed = {x["id"] for x in ctx.client.get(f"{API}/me/sessions", headers=_auth(three["a"])).json()}
-    assert sid not in listed
+        with pytest.raises(DatabaseError, match="only ever advances"):
+            db.execute(text("UPDATE users SET auth_epoch = auth_epoch - 1 WHERE id = :u"), {"u": three["uid"]})
+        db.rollback()
+        assert db.get(AuthSession, sid).revoked_at is not None
 
+
+def test_redis_has_no_say_in_any_decision(ctx, three):
+    """The shared Redis holding pre-M3-style "active" markers, an epoch of 0 and a valid
+    checkpoint for a REVOKED session changes nothing; flushing it changes nothing either."""
+    sid_b = _sid(three["b"])
+    toks_b = _tokens(ctx, three["b"])
+    ctx.client.delete(f"{API}/me/sessions/{sid_b}", headers=_auth(three["a"]))
+    ctx.redis.mset({f"pe:auth_session:{sid_b}": "active", f"pe:auth_epoch:{three['uid']}": "0",
+                    "pe:auth_store:checkpoint": "ok"})
+    assert _downstream(ctx, *toks_b) == ("refuse", "refuse")
+    assert _me(ctx, three["b"]).status_code == 401
+    ctx.redis.flushdb()
+    assert _downstream(ctx, *toks_b) == ("refuse", "refuse")
+    restarted = TestClient(app)                              # a fresh client: same answers
+    assert restarted.get(f"{API}/commerce/session-token", headers=_auth(three["b"])).status_code == 401
+    assert _downstream(ctx, *_tokens(ctx, three["a"])) == ("accept", "accept")
+
+
+# ---- uncertain commits and an unavailable authority ----------------------------------------
 
 def test_a_revocation_that_cannot_be_recorded_is_a_503_and_revokes_nothing(ctx, three, monkeypatch):
     from sqlalchemy.exc import OperationalError
@@ -376,17 +387,97 @@ def test_a_revocation_that_cannot_be_recorded_is_a_503_and_revokes_nothing(ctx, 
     r = ctx.client.delete(f"{API}/me/sessions/{sid}", headers=_auth(three["a"]))
     assert r.status_code == 503 and r.json()["detail"]["code"] == "revocation_not_recorded"
     with ctx.SM() as db:
-        assert db.get(AuthSession, sid).revoked_at is None   # rolled back with the event
+        assert db.get(AuthSession, sid).revoked_at is None   # rolled back with its record
     assert _me(ctx, three["b"]).status_code == 200
 
 
-def test_store_down_on_mint_is_503_not_a_sign_out(ctx, three, monkeypatch):
-    def down(_sid):
-        raise session_service.SessionStoreUnavailable()
-    monkeypatch.setattr(session_service, "publish_active", down)
-    r = _commerce(ctx, three["a"])
-    assert r.status_code == 503 and r.json()["detail"]["code"] == "session_store_unavailable"
+def test_a_commit_whose_acknowledgement_is_lost_is_reported_from_the_database(ctx, three, monkeypatch):
+    """The server committed but the client saw an error: the revocation IS in force, and the
+    response says so (re-read on a new connection) instead of "nothing changed"."""
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm import Session as OrmSession
+    sid = _sid(three["b"])
+    real_commit = OrmSession.commit
+    state = {"armed": True}
+
+    def commit_then_fail(self):
+        real_commit(self)
+        if state["armed"] and self.get(AuthSession, sid).revoked_at is not None:
+            state["armed"] = False
+            raise OperationalError("COMMIT", {}, Exception("connection reset after commit (injected)"))
+
+    monkeypatch.setattr(OrmSession, "commit", commit_then_fail)
+    r = ctx.client.delete(f"{API}/me/sessions/{sid}", headers=_auth(three["a"]))
+    monkeypatch.setattr(OrmSession, "commit", real_commit)
+    assert not state["armed"]
+    assert r.status_code == 200 and r.json()["status"] == "revoked"
+    assert _me(ctx, three["b"]).status_code == 401
+
+
+def test_an_unknowable_commit_outcome_is_never_reported_as_done(ctx, three, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm import Session as OrmSession
+    from PE.weespas.services import session_service as ss
+    sid = _sid(three["b"])
+
+    def commit_fails(self):
+        raise OperationalError("COMMIT", {}, Exception("connection reset (injected)"))
+
+    real_commit, real_recheck = OrmSession.commit, ss._recheck_committed
+    monkeypatch.setattr(OrmSession, "commit", commit_fails)
+    monkeypatch.setattr(ss, "_recheck_committed", lambda bind, s: None)
+    r = ctx.client.delete(f"{API}/me/sessions/{sid}", headers=_auth(three["a"]))
+    monkeypatch.setattr(OrmSession, "commit", real_commit)
+    monkeypatch.setattr(ss, "_recheck_committed", real_recheck)
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "revocation_outcome_unknown"
+    # ...and the retry the message asks for is safe and conclusive.
+    r = ctx.client.delete(f"{API}/me/sessions/{sid}", headers=_auth(three["a"]))
+    assert r.status_code == 200 and r.json()["status"] == "revoked"
+
+
+def test_an_account_wide_sign_out_that_cannot_be_committed_is_a_503_not_a_fresh_token(ctx, three, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm import Session as OrmSession
+
+    def commit_fails(self):
+        raise OperationalError("COMMIT", {}, Exception("connection reset (injected)"))
+
+    epoch = _epoch(ctx, three["uid"])
+    real_commit = OrmSession.commit
+    monkeypatch.setattr(OrmSession, "commit", commit_fails)
+    r = ctx.client.delete(f"{API}/me/sessions", headers=_auth(three["a"]))
+    monkeypatch.setattr(OrmSession, "commit", real_commit)
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "revocation_not_recorded"
+    assert "token" not in r.text
+    assert _epoch(ctx, three["uid"]) == epoch
+    assert _me(ctx, three["b"]).status_code == 200
+
+
+def test_an_unavailable_authority_is_503_everywhere_never_admitted(ctx, three, monkeypatch):
+    """The decision cannot be taken (database down / pool exhausted / timeout — all surface as
+    SQLAlchemyError): Weespas, the telemetry routes and the introspection endpoint answer 503,
+    and none of them falls back to anything cached. Not a sign-out: 503, not 401."""
+    from sqlalchemy.exc import OperationalError
+    from PE.weespas.services import session_authority
+    toks = _tokens(ctx, three["a"])
+    real = session_authority.Session.execute
+
+    def down(self, *a, **k):
+        raise OperationalError("SELECT", {}, Exception("could not connect (injected)"))
+
+    monkeypatch.setattr(session_authority.Session, "execute", down)
+    try:
+        me = _me(ctx, three["a"])
+        assert me.status_code == 503 and me.json()["detail"]["code"] == "authorization_unavailable"
+        assert ctx.client.get(f"{API}/insar/verify", headers=_auth(toks[1])).status_code == 503
+        assert _introspect(ctx, toks[0], "commerce").status_code == 503
+        assert _introspect(ctx, toks[1], "insar").status_code == 503
+        # Optional-auth routes too: a token that cannot be decided is not quietly anonymous.
+        assert ctx.client.get(f"{API}/properties/shorts", headers=_auth(three["a"])).status_code == 503
+    finally:
+        monkeypatch.setattr(session_authority.Session, "execute", real)
     assert _me(ctx, three["a"]).status_code == 200
+    assert _downstream(ctx, *toks) == ("accept", "accept")
 
 
 # ---- Weespas endpoints that accept the InSAR telemetry token -----------------------------
@@ -461,43 +552,130 @@ def test_telemetry_endpoints_refuse_bad_tokens(ctx, three, telemetry):
     assert telemetry["effects"]["metering"] == [] and telemetry["effects"]["contact"] == []
 
 
-def test_contact_stream_is_refused_before_any_header_and_ends_on_revocation(ctx, three, monkeypatch):
-    """A refused token gets a 401 and no stream at all; an OPEN stream ends shortly after
-    its device is signed out (re-checked at most every heartbeat)."""
+def test_contact_stream_is_refused_before_any_header_and_delivers_nothing_after_revocation(ctx, three, monkeypatch):
+    """A refused token gets a 401 and no stream at all. An OPEN stream re-decides the session
+    before EVERY data frame: the first event published after the device's sign-out commits is
+    not delivered, and the stream ends — not "within a heartbeat". (The revocation is committed
+    from inside the event source, between two events: TestClient buffers a streamed body, so
+    the client cannot interleave it.)"""
     import PE.weespas.routers.insar as insar_router
     opened = []
+    published = []
+    revoke_at_event_3 = {"sid": _sid(three["b"])}
 
-    def fake_subscribe(channel, *, is_disconnected, heartbeat_s, max_connection_s):
+    def fake_subscribe(channel, *, is_disconnected, heartbeat_s, max_connection_s, may_deliver=None):
         opened.append(channel)
 
         async def gen():
             yield ": connected\n\n"
-            for i in range(200):
+            for i in range(20):
                 if await is_disconnected():
                     return
+                if i == 3 and revoke_at_event_3["sid"]:      # B is signed out from device A
+                    with ctx.SM() as db:
+                        out = session_service.revoke(db, three["uid"], revoke_at_event_3["sid"])
+                        assert out.outcome == session_service.REVOKED
+                published.append(i)
+                if may_deliver is not None and not await may_deliver():
+                    return
                 yield f"data: {i}\n\n"
-                await asyncio.sleep(0.05)
         return gen()
 
     monkeypatch.setattr(insar_router.event_bus, "sse_subscribe", fake_subscribe)
-    monkeypatch.setattr(settings, "contact_sse_heartbeat_s", 1.0)
+    monkeypatch.setattr(settings, "contact_sse_heartbeat_s", 3600.0)   # heartbeat re-check out of the picture
     tok = _insar(ctx, three["b"]).json()["token"]
 
-    # Open, read a little, sign the device out from A, and the stream ends well before 200 frames.
-    frames = 0
-    with ctx.client.stream("GET", f"{API}/insar/contact/stream", headers=_auth(tok)) as r:
-        assert r.status_code == 200
-        for line in r.iter_lines():
-            if line.startswith("data:"):
-                frames += 1
-                if frames == 3:
-                    revoker = TestClient(app)
-                    assert revoker.delete(f"{API}/me/sessions/{_sid(three['b'])}",
-                                          headers=_auth(three["a"])).status_code == 200
-    assert 3 <= frames < 200
-    assert len(opened) == 1
+    r = ctx.client.get(f"{API}/insar/contact/stream", headers=_auth(tok))
+    assert r.status_code == 200
+    frames = [l for l in r.text.splitlines() if l.startswith("data:")]
+    assert frames == ["data: 0", "data: 1", "data: 2"]   # event 3 was published, never delivered
+    assert published == [0, 1, 2, 3] and len(opened) == 1
 
     # A new attempt with the revoked token: 401, and the subscription is never opened.
     r = ctx.client.get(f"{API}/insar/contact/stream", headers=_auth(tok))
     assert r.status_code == 401 and "text/event-stream" not in r.headers.get("content-type", "")
     assert len(opened) == 1
+    # Another device's stream is unaffected: every event delivered.
+    revoke_at_event_3["sid"] = None
+    r = ctx.client.get(f"{API}/insar/contact/stream", headers=_auth(_insar(ctx, three["a"]).json()["token"]))
+    assert r.status_code == 200
+    assert len([l for l in r.text.splitlines() if l.startswith("data:")]) == 20
+
+
+# ---- Weespas → commerce S2S reads carry the caller's session ----------------------------------
+
+def test_s2s_commerce_reads_are_bound_to_the_callers_session(ctx, three, monkeypatch):
+    """/insar/shops/near and /insar/contact call commerce with a token Weespas mints for the
+    caller. It carries the caller's sid and epoch, so commerce's session-authority check applies
+    to it: accepted while the device is signed in, refused once it is signed out."""
+    from PE.weespas.services import commerce_read_client
+    sent = []
+
+    class Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"shops": [], "seller_uuid": None}
+
+    def capture(url, json=None, headers=None, timeout=None):
+        sent.append(headers["Authorization"][7:])
+        return Resp()
+
+    monkeypatch.setattr(commerce_read_client.requests, "post", capture)
+    monkeypatch.setattr(commerce_read_client.requests, "get",
+                        lambda url, headers=None, timeout=None: capture(url, headers=headers))
+    sid = _sid(three["b"])
+    commerce_read_client.shops_by_property(three["uid"], "user", ["p1"], sid=sid, epoch=0)
+    commerce_read_client.seller_uuid_for_shop(three["uid"], "user", "s1", sid=sid, epoch=0)
+    assert len(sent) == 2
+    for tok in sent:
+        assert _claims(tok)["sid"] == sid and _claims(tok)["ae"] == 0
+        assert _introspect(ctx, tok, "commerce").json()["active"] is True
+    ctx.client.delete(f"{API}/me/sessions/{sid}", headers=_auth(three["a"]))
+    for tok in sent:
+        assert _introspect(ctx, tok, "commerce").json() == {"active": False}
+
+
+# ---- in-flight credential changes are serialized against revocation --------------------------
+
+def test_a_password_change_cannot_commit_after_its_session_is_revoked(ctx, three, monkeypatch):
+    """B's change-password was authorized at its start; B is signed out from A while it runs.
+    The change re-decides B's session inside its own transaction (session fence): it is refused
+    — the password, the epoch and the other devices are untouched."""
+    import PE.weespas.routers.auth as auth_router
+    real_verify = auth_router.verify_password
+    sid_b = _sid(three["b"])
+    epoch = _epoch(ctx, three["uid"])
+
+    def verify_then_lose_the_race(plain, hashed):
+        with ctx.SM() as db:
+            assert session_service.revoke(db, three["uid"], sid_b).outcome == session_service.REVOKED
+        return real_verify(plain, hashed)
+
+    monkeypatch.setattr(auth_router, "verify_password", verify_then_lose_the_race)
+    r = ctx.client.post(f"{API}/auth/change-password", headers=_auth(three["b"]),
+                        json={"old_password": PASSWORD, "new_password": "attacker-chosen-9"})
+    monkeypatch.setattr(auth_router, "verify_password", real_verify)
+    assert r.status_code == 401 and r.json()["detail"]["code"] == "session_revoked"
+    assert "token" not in r.text
+    assert _epoch(ctx, three["uid"]) == epoch
+    assert _me(ctx, three["a"]).status_code == 200 and _me(ctx, three["c"]).status_code == 200
+    assert _sign_in(ctx, three["email"], "same password still works")
+
+
+def test_sign_out_others_from_a_device_revoked_meanwhile_is_refused(ctx, three, monkeypatch):
+    import PE.weespas.routers.me as me_router
+    real_fence = me_router.fence_current_session
+    sid_b = _sid(three["b"])
+
+    def revoked_just_before(db, user):
+        with ctx.SM() as other:
+            session_service.revoke(other, three["uid"], sid_b)
+        return real_fence(db, user)
+
+    monkeypatch.setattr(me_router, "fence_current_session", revoked_just_before)
+    r = ctx.client.delete(f"{API}/me/sessions", headers=_auth(three["b"]))
+    assert r.status_code == 401 and r.json()["detail"]["code"] == "session_revoked"
+    for k in "ac":                                        # nobody else was signed out by B
+        assert _me(ctx, three[k]).status_code == 200

@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import struct
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -24,7 +25,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from scripts.postprocess import _block_grid_meta, aggregate_blocks, defensibility_thresholds
 from scripts.provenance import get_provenance
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from starlette.background import BackgroundTask
@@ -516,13 +517,20 @@ async def lifespan(_app: FastAPI):
     # ahead of key provisioning) — but that same inertness would silently serve the entire
     # risk dataset to the world if the key env were ever forgotten in prod. Refuse to start
     # instead. Dev is unaffected (auth stays optional there).
-    if config.is_production() and config.auth_enabled():
-        from . import auth_epoch
-        if not auth_epoch.enabled():
-            raise RuntimeError(
-                "INSAR_ENV=production but INSAR_AUTH_EPOCH_REDIS_URL is not set — tokens of "
-                "revoked Weespas sessions would stay valid here. Refusing to start."
-            )
+    from app import session_authority
+    if config.is_production() and config.auth_enabled() and (
+            not session_authority.required() or not session_authority.configured()):
+        raise RuntimeError(
+            "INSAR_ENV=production requires the Weespas session authority (INSAR_WEESPAS_URL and "
+            "INSAR_WEESPAS_INTROSPECTION_SECRET set, INSAR_SESSION_AUTHORITY not 'disabled') — "
+            "tokens of revoked Weespas sessions would stay valid here. Refusing to start."
+        )
+    if config.auth_enabled() and not session_authority.required():
+        print("[startup] WARNING: session authority DISABLED — telemetry tokens are not "
+              "revocable here (isolated tests / dev only; refused in production)")
+    if os.getenv("INSAR_AUTH_EPOCH_REDIS_URL") or os.getenv("INSAR_LEGACY_SESSIONLESS_TOKENS_UNTIL"):
+        print("[startup] WARNING: INSAR_AUTH_EPOCH_REDIS_URL / INSAR_LEGACY_SESSIONLESS_TOKENS_UNTIL "
+              "are retired and IGNORED (the Weespas session authority decides). Remove them.")
     if config.is_production() and not config.auth_enabled():
         raise RuntimeError(
             "INSAR_ENV=production but no telemetry public key is configured "
@@ -657,7 +665,22 @@ class BuildingTimeSeries(BaseModel):
 
 @app.get("/health")
 async def health() -> dict:
-    return {"ok": True, "aois": sorted(db.aoi_codes)}
+    # `authorization` lets an operator confirm every instance runs the M3 enforcement path
+    # (a pre-M3 instance does not report it) — SECURITY.md §11.12 rollout.
+    from app import session_authority
+    return {"ok": True, "aois": sorted(db.aoi_codes),
+            "authorization": ("session_authority" if session_authority.required() else "disabled")
+            if config.auth_enabled() else "off (no public key)"}
+
+
+@app.get("/health/authority")
+def authority_health():
+    """Readiness: can this instance obtain session decisions right now? 503 → every data
+    request is being refused (fail closed). Counts only, no tokens."""
+    from app import session_authority
+    ok, body = session_authority.health()
+    body["decisions"] = session_authority.stats()
+    return JSONResponse(status_code=200 if ok else 503, content=body)
 
 
 @app.get("/aoi/{code}/bundle", dependencies=[Depends(rate_limit)])

@@ -26,6 +26,10 @@ _KEYS = Path(__file__).resolve().parents[2] / "dev" / "keys"  # this checkout's 
 os.environ.setdefault("DATABASE_URL", "sqlite://")  # in-memory; overridden per-fixture
 os.environ.setdefault("COMMERCE_ENV", "development")
 os.environ.setdefault("COMMERCE_JWT_PUBLIC_KEY_PATH", str(_KEYS / "insar_jwt_public.pem"))
+# The business-logic suites exercise endpoints, not the weespas session authority; they run
+# with it disabled (non-production only). tests/test_session_authority.py turns it on against a
+# real HTTP authority, and dev/e2e/downstream_revocation_e2e.py against the real weespas.
+os.environ.setdefault("SESSION_AUTHORITY_MODE", "disabled")
 
 import pytest
 from geoalchemy2 import Geography

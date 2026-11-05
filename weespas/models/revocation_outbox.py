@@ -1,18 +1,23 @@
-"""Durable propagation of revocations to the store commerce / InSAR read.
+"""The revocation log: one row per committed revocation, written in the revoking transaction.
 
-`auth_revocation_events` is a transactional outbox: every revocation — one device signed out
-(`session_revoked`) or an account-wide credential-epoch bump (`epoch_raised`) — inserts its
-event IN THE SAME TRANSACTION as the revocation itself, so a committed revocation always has a
-durable record of what commerce / InSAR still have to be told. Workers
-(services/revocation_outbox.py) claim pending events with a lease, write them to Redis
-(idempotently) and only then mark them published. Events are also the replay log used to
-rebuild the store after it loses data, so published events are kept for the retention window
-(the longest downstream-token lifetime plus a margin) before cleanup.
+`auth_revocation_events` records every revocation — one device signed out (`session_revoked`,
+at most one per session: unique index) or an account-wide credential-epoch bump
+(`epoch_raised`, carrying the new epoch) — IN THE SAME TRANSACTION as the revocation itself, so
+there is no committed revocation without its record (audit, runbook:
+scripts/revocation_status.py).
 
-No foreign key to users on purpose: a revocation must stay replayable even if the account
-row is later removed.
+History. Until M3 (SECURITY.md §11.12) this table was a transactional OUTBOX: workers delivered
+each event to a Redis store that commerce / InSAR authorized from, and `published_at` /
+`attempts` / `locked_*` / `redis_*` tracked that delivery. Commerce and InSAR now ask the session
+authority instead, so there is nothing to deliver: a new row is written already "published"
+(published_at = created_at) and the delivery columns stay NULL. They are kept, unused, so the
+previous application version still runs against this schema during a rollout (and is harmless:
+it finds nothing pending); a later contract migration can drop them. The retired tables
+`auth_store_state` / `auth_revocation_workers` are no longer mapped here (migration d7e8f9a0b1c2).
+
+No foreign key to users on purpose: the record outlives the account row.
 """
-from sqlalchemy import BigInteger, Boolean, Column, DateTime, Index, Integer, String, text
+from sqlalchemy import BigInteger, Column, DateTime, Index, Integer, String, text
 
 from PE.weespas.core.database import Base
 
@@ -32,7 +37,7 @@ class RevocationEvent(Base):
     sid = Column(String(36), nullable=True)            # session_revoked only
     epoch = Column(Integer, nullable=True)             # epoch_raised only: the NEW epoch value
     created_at = Column(DateTime(timezone=True), nullable=False)
-    # Delivery bookkeeping. published_at is set ONLY after Redis acknowledged the write.
+    # Pre-M3 delivery bookkeeping (see the module docstring): written as published, otherwise unused.
     published_at = Column(DateTime(timezone=True), nullable=True)
     redis_incarnation = Column(String(36), nullable=True)   # store incarnation the write landed in
     redis_write_seq = Column(BigInteger, nullable=True)     # its position in that incarnation
@@ -44,7 +49,7 @@ class RevocationEvent(Base):
     locked_until = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
-        # The pending queue (small, hot) and the replay/cleanup range scan.
+        # The pre-M3 pending queue (empty now: rows are written published) and the range scan.
         Index("ix_auth_revocation_events_pending", "next_attempt_at", "id",
               postgresql_where=text("published_at IS NULL"),
               sqlite_where=text("published_at IS NULL")),
@@ -55,33 +60,3 @@ class RevocationEvent(Base):
               postgresql_where=text("kind = 'session_revoked'"),
               sqlite_where=text("kind = 'session_revoked'")),
     )
-
-
-class AuthStoreState(Base):
-    """Single row (id=1): which incarnation of the shared store the database trusts.
-
-    A worker that finds the store missing data (flushed, restarted empty, restored from an
-    older snapshot) starts a NEW incarnation, replays every retained event into it and records
-    it here; only acknowledgements made in this incarnation count when the store is verified."""
-    __tablename__ = "auth_store_state"
-
-    id = Column(Integer, primary_key=True)
-    incarnation = Column(String(36), nullable=True)
-    established_at = Column(DateTime(timezone=True), nullable=True)
-    last_recovery_at = Column(DateTime(timezone=True), nullable=True)
-    last_recovery_reason = Column(String(200), nullable=True)
-    last_recovery_events = Column(Integer, nullable=True)
-
-
-class RevocationWorker(Base):
-    """Heartbeat of each running propagation worker (health / runbook)."""
-    __tablename__ = "auth_revocation_workers"
-
-    worker_id = Column(String(80), primary_key=True)
-    hostname = Column(String(255), nullable=True)
-    pid = Column(Integer, nullable=True)
-    started_at = Column(DateTime(timezone=True), nullable=False)
-    last_heartbeat_at = Column(DateTime(timezone=True), nullable=False)
-    last_cycle_ok = Column(Boolean, nullable=True)
-    last_error = Column(String(500), nullable=True)
-    events_published = Column(BigInteger, nullable=False, default=0, server_default="0")

@@ -40,19 +40,24 @@ class CommerceReadError(RuntimeError):
     degrades to no-shop-pins on this — never propagates it as a map error."""
 
 
-def shops_by_property(user_id: str, role: str, property_uuids: list[str]) -> list[dict]:
+def shops_by_property(user_id: str, role: str, property_uuids: list[str], *,
+                      sid: str | None = None, epoch: int = 0) -> list[dict]:
     """Ask commerce which of ``property_uuids`` are shops; return the raw shop dicts
     (``property_uuid``, ``shop_id``, ``name``, ``category``).
 
     ``user_id``/``role`` come from the verified telemetry token — the minted commerce token
     is scoped to that user (least-privilege, auditable), never a service-wide superuser token.
     Empty input short-circuits to ``[]`` with NO network call (the common no-linked-shops AOI).
+    ``sid``/``epoch`` are the caller's device session and account epoch (from the verified
+    telemetry token): the minted token carries them, so commerce's session-authority check
+    (SECURITY.md §11.12) applies to this call exactly as to the user's own requests — a revoked
+    session cannot reach commerce through Weespas either.
 
     Raises ``CommerceReadError`` on any failure so the aggregator can fall back to empty pins.
     """
     if not property_uuids:
         return []
-    token = create_commerce_token(user_id, role, scopes=["read:feed"])
+    token = create_commerce_token(user_id, role, scopes=["read:feed"], epoch=epoch, sid=sid)
     url = f"{settings.commerce_public_url}{_SHOPS_BY_PROPERTY_PATH}"
     try:
         resp = requests.post(
@@ -74,21 +79,23 @@ def shops_by_property(user_id: str, role: str, property_uuids: list[str]) -> lis
     return [s for s in shops if isinstance(s, dict)]
 
 
-def seller_uuid_for_shop(user_id: str, role: str, shop_id: str) -> str | None:
+def seller_uuid_for_shop(user_id: str, role: str, shop_id: str, *,
+                         sid: str | None = None, epoch: int = 0) -> str | None:
     """Resolve a shop to its OWNING seller's weespas user id (§8.1b pair-radiate seam).
 
     The contact uplink knows the shop a buyer opened and needs the seller's per-user SSE
     channel key to publish the anonymized "a viewer is looking" pulse. Exactly one field crosses
     (``seller_uuid`` == the seller's synchronized weespas identity) — no shop meta, no buyer data,
     no coordinates. ``user_id``/``role`` come from the verified telemetry token; the minted commerce
-    token is scoped to that user (least-privilege ``read:feed``), never a service-wide token.
+    token is scoped to that user (least-privilege ``read:feed``), never a service-wide token, and
+    bound to the caller's ``sid``/``epoch`` like ``shops_by_property``.
 
     Returns the seller uuid, or ``None`` when the shop is unknown/unowned (commerce answers 200 with
     ``seller_uuid: null``). Raises ``CommerceReadError`` on any transport failure so the caller can
     degrade to buyer-local glow (skip the publish) rather than error the whole contact."""
     if not shop_id:
         return None
-    token = create_commerce_token(user_id, role, scopes=["read:feed"])
+    token = create_commerce_token(user_id, role, scopes=["read:feed"], epoch=epoch, sid=sid)
     url = f"{settings.commerce_public_url}{_SHOP_SELLER_PATH.format(shop_id=shop_id)}"
     try:
         resp = requests.get(

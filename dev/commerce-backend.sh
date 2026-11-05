@@ -23,4 +23,14 @@ else
   echo "    as 'Guest' (identity bridge disabled). See dev/dev.env.example." >&2
 fi
 
+# Session authority (SECURITY.md §11.12): every protected request asks weespas whether the
+# token's session is still signed in. Unset ⇒ every authenticated request is refused (503).
+export WEESPAS_AUTHORITY_URL="${PE_WEESPAS_INTERNAL_URL:-http://127.0.0.1:8000}"
+if [ -n "${PE_COMMERCE_INTROSPECTION_SECRET:-}" ]; then
+  export WEESPAS_INTROSPECTION_SECRET="$PE_COMMERCE_INTROSPECTION_SECRET"
+else
+  echo "  ⓘ PE_COMMERCE_INTROSPECTION_SECRET unset in dev/dev.env — every authenticated commerce" >&2
+  echo "    request will answer 503 (fail closed). See dev/dev.env.example." >&2
+fi
+
 exec "$COMMERCE_VENV/uvicorn" PE.commerce.main:app --reload --port "$PORT"

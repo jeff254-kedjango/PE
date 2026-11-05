@@ -97,6 +97,7 @@ async def sse_subscribe(
     is_disconnected: Callable[[], Awaitable[bool]],
     heartbeat_s: float,
     max_connection_s: float,
+    may_deliver: Optional[Callable[[], Awaitable[bool]]] = None,
 ) -> AsyncIterator[str]:
     """Yield SSE-formatted strings for every event published to ``channel``, plus a
     ``:keep-alive`` comment every ``heartbeat_s`` idle seconds.
@@ -106,6 +107,10 @@ async def sse_subscribe(
     server-side subscriber state; the client transparently reconnects). The Redis
     subscription is torn down on ANY exit — normal return, cancellation, or error
     — so a dropped connection never leaks a subscriber slot.
+
+    ``may_deliver`` (optional) is awaited before EVERY data frame; False ends the
+    stream without sending that frame — the hook a caller uses to re-authorize the
+    subscriber per event rather than per heartbeat.
 
     ``heartbeat_s <= 0`` disables heartbeats; ``max_connection_s <= 0`` disables
     the connection cap (both used by tests)."""
@@ -143,6 +148,8 @@ async def sse_subscribe(
                 continue
             data = msg.get("data")
             if isinstance(data, str):
+                if may_deliver is not None and not await may_deliver():
+                    return
                 yield _sse_frame(data)
     finally:
         # aclose() unsubscribes and returns the connection to the pool. Guard it:

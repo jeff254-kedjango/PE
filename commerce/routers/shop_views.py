@@ -30,9 +30,10 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy.orm import Session
 
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-import jwt
 
-from PE.commerce.core.auth import CommercePrincipal, get_current_principal, require_scope
+from PE.commerce.core.auth import (
+    CommercePrincipal, authorize, get_current_principal, require_scope, verify_token,
+)
 from PE.commerce.core.config import settings
 from PE.commerce.core.database import get_db
 from PE.commerce.models.seller import Seller, Shop
@@ -50,50 +51,20 @@ def _optional_principal(
     credentials: HTTPAuthorizationCredentials | None = Depends(_anon_bearer),
 ) -> Optional[CommercePrincipal]:
     """Optional-auth dependency for the heartbeat endpoint. Returns None for an anonymous
-    caller; a signed-in caller's principal for a valid commerce token; and — importantly —
-    also returns None for a MALFORMED token rather than 401ing. Rationale: a heartbeat that
-    can't be attributed to a user is still a heartbeat; erroring out because the client's
-    token happened to expire would drop live-count visibility for no gain to the seller.
-
-    A signed-in caller whose token was minted by the wrong service (weespas access token,
-    say) also folds into anon — same reasoning."""
+    caller, and the principal only for a token that passes EVERYTHING get_current_principal
+    checks — signature, expiry, the commerce audience, and the session authority. Any token that
+    fails (malformed, expired, an InSAR or weespas token, a revoked session) folds into anon
+    rather than 401ing: a heartbeat that can't be attributed is still a heartbeat. When the
+    authority cannot be asked, the caller is anon too — the less privileged answer: an identity
+    here is what puts a name (and, for followers, a phone number) on a seller's live-viewer card,
+    so it is never granted on a guess."""
     if not settings.auth_enabled or credentials is None or not credentials.credentials:
         return None
     try:
-        payload = jwt.decode(
-            credentials.credentials,
-            settings.commerce_jwt_public_key,
-            algorithms=[settings.commerce_jwt_algorithm],
-        )
-    except jwt.PyJWTError:
+        payload = verify_token(credentials.credentials)
+        return authorize(credentials.credentials, payload)
+    except HTTPException:
         return None
-    sub = payload.get("sub")
-    if not sub:
-        return None
-    # A revoked token is not an identity (it would put the account's name/phone on a
-    # seller's live-viewer card); like every other bad token here it folds into anon.
-    from PE.commerce.services import auth_epoch
-    try:
-        if not auth_epoch.is_current(str(sub), payload):
-            return None
-    except auth_epoch.EpochStoreUnavailable:
-        return None
-    # We DO NOT check the commerce scope here — a token that fails the audience guard collapses
-    # to anon rather than raising. The heartbeat cares only about a stable sub, and this is a
-    # strictly-additive attribution, never a permission grant.
-    scopes: list[str] = []
-    for k in ("scopes", "scope"):
-        v = payload.get(k)
-        if isinstance(v, (list, tuple)):
-            scopes.extend(str(s) for s in v)
-        elif v:
-            scopes.append(str(v))
-    return CommercePrincipal(
-        sub=str(sub),
-        role=str(payload.get("role", "user")),
-        scopes=tuple(scopes),
-        name=str(payload.get("name", "")),
-    )
 
 router = APIRouter(prefix="/shops", tags=["shop-views"])
 

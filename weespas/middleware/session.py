@@ -21,6 +21,7 @@ import uuid
 from datetime import datetime, timezone
 
 from jose import JWTError, jwt
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
@@ -149,8 +150,10 @@ class SessionMiddleware(BaseHTTPMiddleware):
         # note below guards against). Both carry their own scoped JWT identity instead.
         # NOTE: /insar/session-token is deliberately NOT skipped — it's called from the
         # Weespas frontend (same-origin, cookie present) and should anchor the session.
+        # /internal: service-to-service (the session authority) — no visitor to track, and
+        # nothing on that path may wait on the analytics write below.
         if path.startswith(("/uploads", "/docs", "/redoc", "/openapi.json", "/health",
-                            "/api/v1/insar-telemetry", "/api/v1/insar/verify")):
+                            "/internal/", "/api/v1/insar-telemetry", "/api/v1/insar/verify")):
             return await call_next(request)
 
         token = request.cookies.get(COOKIE_NAME)
@@ -163,7 +166,10 @@ class SessionMiddleware(BaseHTTPMiddleware):
         user_agent = request.headers.get("user-agent")
         user_id = _user_id_from_auth(request)
 
-        session_id, is_new_row = _upsert_session(token, ip, user_agent, user_id)
+        # A blocking database write: off the event loop, so one visitor's analytics row never
+        # stalls every other request on this process — the session authority's answers to
+        # commerce / InSAR (/internal/auth/introspect) included.
+        session_id, is_new_row = await run_in_threadpool(_upsert_session, token, ip, user_agent, user_id)
 
         # Phase 2.1 — fire the GeoIP enrichment for new rows only. Existing
         # session reads don't re-enrich; the data is sticky for the row's life.

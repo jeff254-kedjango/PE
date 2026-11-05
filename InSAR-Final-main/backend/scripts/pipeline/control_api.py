@@ -16,6 +16,7 @@ Run (separately from the read app, different port):
 """
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -50,7 +51,8 @@ def _require_admin(token: str | None) -> None:
     expected = os.environ.get("INSAR_ADMIN_TOKEN")
     if not expected:
         raise HTTPException(503, "refresh disabled: INSAR_ADMIN_TOKEN not configured")
-    if token != expected:
+    # Constant-time: the comparison must not leak how much of a guessed token was right.
+    if not token or not hmac.compare_digest(token.encode(), expected.encode()):
         raise HTTPException(401, "invalid or missing X-Admin-Token")
 
 

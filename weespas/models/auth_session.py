@@ -35,3 +35,8 @@ class AuthSession(Base):
     revoked_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (Index("idx_auth_sessions_user_active", "user_id", "revoked_at"),)
+
+
+from PE.weespas.models import auth_invariants as _auth_invariants  # noqa: E402
+
+_auth_invariants.install(Base.metadata)

@@ -1,5 +1,5 @@
 // "Active devices": signing ONE device out goes to the server and the list only changes once
-// the server has confirmed it. The real AuthProvider, router and query client; only fetch is
+// the server has confirmed the revocation committed (in force on every service at once). The real AuthProvider, router and query client; only fetch is
 // replaced (test-utils/authHarness).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -20,13 +20,14 @@ const SESSIONS = [
 ];
 
 const COMPLETE = { status: 200, body: { status: 'revoked', propagation: 'complete', message: 'Signed out on every service.' } };
-const PENDING = { status: 202, body: { status: 'revoked', propagation: 'pending', message: 'Signed out of Weespas. Finishing on Trade and the risk map…' } };
+const UNKNOWN = { status: 503, body: { detail: { code: 'revocation_outcome_unknown',
+  message: "We couldn't confirm that went through. Please try again — repeating it is safe." } } };
 
 type Reply = { status?: number; body?: unknown };
 
-/** The server: the session list reflects what DELETE did (gone when complete, "revoking"
- *  while pending); `deliver()` simulates the outbox worker finishing a pending sign-out. */
-function api(revoke: () => Reply | Promise<Reply>) {
+/** The server: the session list reflects what DELETE did (gone once revoked). `committed`
+ *  lets a test say the database committed a revocation whose response was an error. */
+function api(revoke: () => Reply | Promise<Reply>, opts: { committedAnyway?: boolean } = {}) {
   let rows: any[] = [...SESSIONS];
   const calls = mockApi({
     'GET /auth/me': () => ({ body: VERIFIED_USER }),
@@ -35,14 +36,15 @@ function api(revoke: () => Reply | Promise<Reply>) {
     'GET /me/saved-searches': () => ({ body: [] }),
     'DELETE /me/sessions/sid-other': async () => {
       const reply = await revoke();
-      const st = reply.status ?? 200;
-      if (st === 200) rows = rows.filter((r) => r.id !== 'sid-other');
-      if (st === 202) rows = rows.map((r) => (r.id === 'sid-other' ? { ...r, state: 'revoking' } : r));
+      if ((reply.status ?? 200) === 200 || opts.committedAnyway) rows = rows.filter((r) => r.id !== 'sid-other');
       return reply;
     },
+    'GET /me/sessions/sid-other/revocation': () => ({ body: {
+      status: rows.some((r) => r.id === 'sid-other') ? 'active' : 'revoked',
+      propagation: rows.some((r) => r.id === 'sid-other') ? null : 'complete', message: '' } }),
     'DELETE /me/sessions/sid-this': () => COMPLETE,
   });
-  return Object.assign(calls, { deliver: () => { rows = rows.filter((r) => r.id !== 'sid-other'); } });
+  return calls;
 }
 
 beforeEach(() => {
@@ -76,14 +78,26 @@ describe('Active devices — signing one device out', () => {
     expect(screen.getByRole('button', { name: 'Sign out this device' })).toBeInTheDocument();
   });
 
-  it('a failed sign-out keeps the device listed and says why', async () => {
-    api(() => ({ status: 503, body: { detail: { code: 'session_store_unavailable',
-      message: "We couldn't finish signing that device out. Please try again." } } }));
+  it('a sign-out the database did not record keeps the device listed and says why', async () => {
+    api(() => ({ status: 503, body: { detail: { code: 'revocation_not_recorded',
+      message: "That didn't go through — nothing was changed. Please try again." } } }));
     renderWithAuth(<PreferencesPanel onClose={() => undefined} />);
     await userEvent.click(await screen.findByRole('button', { name: /Sign out Firefox/ }));
-    expect(await screen.findByRole('alert')).toHaveTextContent("We couldn't finish signing that device out");
+    expect(await screen.findByRole('alert')).toHaveTextContent("That didn't go through — nothing was changed");
+    expect(screen.queryByText(/on every service/)).toBeNull();
     expect(otherRow()).toHaveTextContent('Sign out');
     expect(localStorage.getItem('weespas_token')).toBe(THIS);
+  });
+
+  it('an unavailable authority is an error, not a sign-out of this device', async () => {
+    api(() => ({ status: 503, body: { detail: { code: 'authorization_unavailable',
+      message: "We couldn't confirm your session right now. Please try again in a moment." } } }));
+    renderWithAuth(<PreferencesPanel onClose={() => undefined} />);
+    await userEvent.click(await screen.findByRole('button', { name: /Sign out Firefox/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent("We couldn't confirm your session");
+    expect(otherRow()).toBeInTheDocument();
+    expect(localStorage.getItem('weespas_token')).toBe(THIS);       // still signed in here
+    expect(screen.getByTestId('location')).not.toHaveTextContent('/login');
   });
 
   it('a device the server says is already gone reads as such', async () => {
@@ -104,64 +118,67 @@ describe('Active devices — signing one device out', () => {
   });
 });
 
-describe('Active devices — a sign-out still being delivered', () => {
-  it('a 202 pending answer keeps the device listed as signing out — never "signed out" — until the server reports it complete', async () => {
-    const server = api(() => PENDING);
+describe('Active devices — uncertain outcomes are resolved from the server, never guessed', () => {
+  it('an unknown outcome whose revocation DID commit is reported as signed out (re-read from the server)', async () => {
+    const server = api(() => UNKNOWN, { committedAnyway: true });
     renderWithAuth(<PreferencesPanel onClose={() => undefined} />);
     await userEvent.click(await screen.findByRole('button', { name: /Sign out Firefox/ }));
+    expect(await screen.findByText('Signed out Firefox on macOS on every service.')).toHaveAttribute('role', 'status');
+    expect(server.callsTo('GET /me/sessions/sid-other/revocation')).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Sign out Firefox/ })).toBeNull());
+  });
 
-    // Pending: still listed, marked, with a retry; the notice does not claim completion.
-    const notice = await screen.findByText(/signed out of Weespas\. Finishing on Trade and the risk map/);
-    expect(notice).toHaveAttribute('role', 'status');
+  it('an unknown outcome that did NOT commit is an error, the device stays listed, and the retry works', async () => {
+    let first = true;
+    const server = api(() => { if (first) { first = false; return UNKNOWN; } return COMPLETE; });
+    renderWithAuth(<PreferencesPanel onClose={() => undefined} />);
+    await userEvent.click(await screen.findByRole('button', { name: /Sign out Firefox/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('repeating it is safe');
     expect(screen.queryByText(/on every service/)).toBeNull();
-    const row = screen.getByRole('button', { name: /Check sign-out of Firefox/ }).closest('.prefs-session') as HTMLElement;
-    expect(row).toHaveAttribute('data-state', 'revoking');
-    expect(within(row).getByText('Signing out…')).toBeInTheDocument();
-
-    // A reload (fresh render) shows the authoritative state: still signing out.
-    // The worker finishes; the list (polled) no longer has it → only now "on every service".
-    server.deliver();
-    expect(await screen.findByText('Signed out Firefox on macOS on every service.', {}, { timeout: 8000 }))
-      .toHaveAttribute('role', 'status');
-    expect(screen.queryByRole('button', { name: /Firefox/ })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Sign out this device' })).toBeInTheDocument();
-  }, 15_000);
-
-  it('retrying a pending sign-out is safe and keeps it pending', async () => {
-    const server = api(() => PENDING);
-    renderWithAuth(<PreferencesPanel onClose={() => undefined} />);
-    await userEvent.click(await screen.findByRole('button', { name: /Sign out Firefox/ }));
-    await userEvent.click(await screen.findByRole('button', { name: /Check sign-out of Firefox/ }));
-    await waitFor(() => expect(server.callsTo('DELETE /me/sessions/sid-other')).toHaveLength(2));
-    expect(screen.getByRole('button', { name: /Check sign-out of Firefox/ })).toBeInTheDocument();
-    expect(localStorage.getItem('weespas_token')).toBe(THIS);
+    await userEvent.click(otherRow());
+    expect(await screen.findByText('Signed out Firefox on macOS on every service.')).toBeInTheDocument();
+    expect(server.callsTo('DELETE /me/sessions/sid-other')).toHaveLength(2);
   });
 
-  it('after a reload the list itself says which devices are still signing out', async () => {
-    api(() => PENDING);
-    const { unmount } = renderWithAuth(<PreferencesPanel onClose={() => undefined} />);
-    await userEvent.click(await screen.findByRole('button', { name: /Sign out Firefox/ }));
-    await screen.findByRole('button', { name: /Check sign-out of Firefox/ });
-    unmount();
+  it('there is no "signing out…" state any more: a 200 that is not "revoked" is not a success', async () => {
+    api(() => ({ status: 200, body: { status: 'active', propagation: null, message: '' } }));
     renderWithAuth(<PreferencesPanel onClose={() => undefined} />);
-    const again = await screen.findByRole('button', { name: /Check sign-out of Firefox/ });
-    expect(again.closest('.prefs-session')).toHaveAttribute('data-state', 'revoking');
+    await userEvent.click(await screen.findByRole('button', { name: /Sign out Firefox/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't confirm that device was signed out");
+    expect(screen.queryByText(/on every service/)).toBeNull();
   });
 
-  it('"sign out of all other devices" says so honestly when delivery is pending', async () => {
+  it('"sign out of all other devices" reports completion everywhere', async () => {
     const rotated = `h.${btoa(JSON.stringify({ sub: 'u-1', sid: 'sid-this' })).replace(/=+$/, '')}.s2`;
     mockApi({
       'GET /auth/me': () => ({ body: VERIFIED_USER }),
       'GET /me/sessions': () => ({ body: SESSIONS.slice(0, 1) }),
       'GET /me/dismissals': () => ({ body: [] }),
       'GET /me/saved-searches': () => ({ body: [] }),
-      'DELETE /me/sessions': () => ({ body: { ok: true, token: rotated, propagation: 'pending' } }),
+      'DELETE /me/sessions': () => ({ body: { ok: true, token: rotated, propagation: 'complete' } }),
     });
     renderWithAuth(<PreferencesPanel onClose={() => undefined} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Sign out of all other devices' }));
     await userEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('Finishing on Trade and the risk map');
+    expect(await screen.findByRole('status')).toHaveTextContent('Signed out of every other device on every service');
     expect(localStorage.getItem('weespas_token')).toBe(rotated);
+  });
+
+  it('"sign out of all other devices" that fails keeps this device and claims nothing', async () => {
+    mockApi({
+      'GET /auth/me': () => ({ body: VERIFIED_USER }),
+      'GET /me/sessions': () => ({ body: SESSIONS }),
+      'GET /me/dismissals': () => ({ body: [] }),
+      'GET /me/saved-searches': () => ({ body: [] }),
+      'DELETE /me/sessions': () => ({ status: 503, body: { detail: { code: 'revocation_not_recorded',
+        message: "That didn't go through — nothing was changed. Please try again." } } }),
+    });
+    renderWithAuth(<PreferencesPanel onClose={() => undefined} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out of all other devices' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent("nothing was changed");
+    expect(screen.queryByText(/on every service/)).toBeNull();
+    expect(localStorage.getItem('weespas_token')).toBe(THIS);
   });
 });
 

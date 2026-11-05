@@ -23,6 +23,10 @@ before the app imports, so tests never connect to the live Postgres
 | `test_auth_flows.py` | HTTP journeys: two-step sign-up, phone-code and password sign-in, unverified and deactivated accounts, admin-only reactivation, phone/email change, no code in any response or log |
 | `test_media_policy.py` | Which media URLs a client may store (`core/media_policy.py`): cases shared with the frontend and commerce, `MEDIA_ORIGINS` parsing and fail-fast settings, `PATCH /auth/me` avatar through HTTP (needs Redis, like the auth tests), legacy rows left untouched, the read-only audit and the config-drift check |
 | `test_admin_bootstrap.py` | Startup grants nothing; admin endpoints refuse non-admins; `scripts/bootstrap_admin.py` preconditions and CLI |
+| `test_device_sessions.py` | Per-device sign-out enforced for Weespas AND (through the introspection endpoint) commerce / InSAR; forced races, uncertain commits, an unavailable authority (503), Redis having no say, the SSE stream re-decided per frame, the session fence on credential changes (SECURITY.md §11.12) |
+| `test_internal_auth.py` | `POST /internal/auth/introspect`: per-caller credentials, audience binding, genuine tokens only, fail closed when unconfigured |
+| `test_authority_coverage.py` | Every route on the real route table is authorized by the session authority or explicitly public |
+| `postgres/` | Real PostgreSQL (+ Redis where relevant): the linearization point and races (`test_authority_concurrency.py`), standby / timeouts / pool exhaustion / outage (`test_authority_failures.py`), the M2 → M3 upgrade with M2's own code (`test_migration_upgrade.py`). Set `WEESPAS_REQUIRE_PG_TESTS=1` in CI |
 
 ### Authentication tests need Redis
 

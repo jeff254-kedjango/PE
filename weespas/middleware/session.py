@@ -21,6 +21,7 @@ import uuid
 from datetime import datetime, timezone
 
 from jose import JWTError, jwt
+from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -36,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 COOKIE_NAME = "weespas_session"
 COOKIE_MAX_AGE = 60 * 60 * 24 * 365  # 1 year
+_UPSERT_STATEMENT_TIMEOUT_MS = 1000  # the analytics write is a 1-2 ms indexed upsert
 
 
 def _client_ip(request: Request) -> str | None:
@@ -91,6 +93,12 @@ def _upsert_session(
     """
     db = SessionLocal()
     try:
+        if db.get_bind().dialect.name == "postgresql":
+            # This write runs BEFORE the route (and its authorization). Bounded, so a lock on
+            # user_sessions or users (the FK) skips the analytics row instead of holding the
+            # request — and a threadpool thread — for as long as the lock is held.
+            db.execute(text("SELECT set_config('statement_timeout', :ms, true)"),
+                       {"ms": str(_UPSERT_STATEMENT_TIMEOUT_MS)})
         sess = db.query(UserSession).filter(UserSession.session_token == token).first()
         now = datetime.now(timezone.utc)
         if sess:

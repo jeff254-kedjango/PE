@@ -549,7 +549,7 @@ A request whose decision was taken **before** the commit is in flight. What it c
 | Condition | Weespas protected | commerce / InSAR protected | Public routes, `/health` |
 |---|---|---|---|
 | Revoked / unknown / other account's session, epoch moved | 401 `session_revoked` | 401 | unaffected |
-| Weespas DB down, pool exhausted, statement timeout | 503 `authorization_unavailable` | 503 | unaffected |
+| Weespas DB down or unreachable (refused or silently dropped), pool exhausted, statement timeout, lock on `users` / `auth_sessions` | 503 `authorization_unavailable`, in bounded time | 503 | unaffected |
 | DSN points at a hot standby | 503 (connection refused at connect) | 503 | unaffected |
 | Weespas down / frozen / network timeout | — | 503 within the read timeout (1.5 s) | unaffected |
 | Authority answer malformed, about another sid, or 401 to the caller | — | 503 | unaffected |
@@ -561,6 +561,27 @@ an overflow connection is closed on return, so a pool smaller than the load reco
 request beyond it),
 `AUTHORITY_DB_POOL_TIMEOUT_S` 1.0, `AUTHORITY_DB_CONNECT_TIMEOUT_S` 2.0,
 `AUTHORITY_DB_STATEMENT_TIMEOUT_MS` 1500, `DB_POOL_TIMEOUT_S` 30 (request pool, unchanged default).
+
+Weespas' own routes decide on the **request pool**, after the analytics session middleware has
+written its row on the same pool. Both are bounded:
+- `DB_CONNECT_TIMEOUT_S` 2.0 is the request pool's connect bound. Without it, a primary whose host
+  stops answering blocks each connection attempt for the kernel's SYN retries (about 130 s on
+  Linux). That happens when the host is down, the network is partitioned, or a firewall drops
+  packets. WSL2's mirrored networking does the same to a stopped local PostgreSQL. `/auth/me` then
+  hangs instead of answering 503, and each hung request holds a threadpool thread (2026-11-05,
+  found by the E2E).
+- The decision statement runs under `AUTHORITY_DB_STATEMENT_TIMEOUT_MS`, set transaction-locally
+  just for that statement and then restored (`session_authority.decide`). The request's other
+  queries keep the default, and the deliberate row-lock waits of `session_authority.fence` are
+  unchanged.
+- The analytics write is bounded at 1 s and skipped on failure. Its FK to `users` is blocked by an
+  `ACCESS EXCLUSIVE` lock, for example from DDL.
+
+Worst case while the primary is unreachable: a Weespas request makes two connection attempts,
+about 4 s, and then answers 503. Under a lock it takes about 2.5 s. The E2E asserts these bounds
+(< 6 s), and `tests/postgres/test_request_pool_bounds.py` covers them. That test uses a primary
+that accepts TCP and never answers, and it fails on the pre-fix code.
+
 Callers (commerce / InSAR): connect 0.5 s, read `SESSION_AUTHORITY_TIMEOUT_S` /
 `INSAR_SESSION_AUTHORITY_TIMEOUT_S` 1.5 s, 64 pooled connections. They retry at most once, and only
 for a connection that was dead before the request reached Weespas.
@@ -646,9 +667,22 @@ then rebuilds its store from the database on its first worker cycle. Rolling bac
 pre-M3 bounded windows (§11.11).
 
 **Residual during rollout:** if an operator restores a Redis snapshot that contains a still-valid
-pre-M3 checkpoint while a pre-M3 instance is serving, that instance trusts the snapshot until the
-checkpoint expires (≤ 30 s) or the next fence. `dev/e2e/downstream_revocation_e2e.py --with-m2`
-demonstrates this residual. M3 instances are never affected.
+pre-M3 checkpoint while a pre-M3 instance is serving, that instance trusts the snapshot. It does so
+until the checkpoint expires (its pre-M3 TTL, 30 s by default) or the next fence. In that window it
+**accepts revoked sessions**. M3 instances are never affected.
+
+**A pre-M3 commerce / InSAR instance cannot safely remain in production traffic.** The fence is a
+one-off deletion, not a standing control: the next restore re-opens the residual. Operator
+procedure:
+- Find un-upgraded instances: their `/health` lacks `"authorization": "session_authority"`.
+- Drain them from the load balancer, or upgrade them, as part of step 4.
+- Do not restore a Redis snapshot while any of them is serving.
+- Finish with `revocation_status` (exit 0, `legacy_store_checkpoint: absent`). Exit 1 / `PRESENT`
+  means something re-created the checkpoint: fence again and find the instance.
+
+`dev/e2e/downstream_revocation_e2e.py --with-m2` demonstrates each step: the M2 instance accepting
+a revoked session after a restore, `revocation_status` detecting it, the fence, a second restore
+re-opening it, a Weespas restart fencing again, and M3 unaffected throughout.
 
 #### Monitoring and runbook
 
@@ -687,15 +721,25 @@ demonstrates this residual. M3 instances are never affected.
   `InSAR-Final-main/backend/tests/test_session_revocation.py`.
 - Real PostgreSQL: `weespas/tests/postgres/test_authority_concurrency.py` (linearization point,
   stress, mint / sign-in / password / account-wide races), `test_authority_failures.py` (standby,
-  timeouts, pool exhaustion, outage), `test_migration_upgrade.py` (M2 → M3 with M2's own code).
+  timeouts, pool exhaustion, outage), `test_request_pool_bounds.py` (Weespas' own routes: a silent
+  primary, locks, outage and recovery, on the request pool), `test_migration_upgrade.py` (M2 → M3
+  with M2's own code).
 - Cross-service with real processes: `dev/e2e/downstream_revocation_e2e.py [--with-m2]`. It covers:
   - an immediate pre-revocation snapshot restore;
   - Redis killed, then all three services restarted;
   - account-wide sign-out, phone change and password change;
-  - the authority database stopped, Weespas frozen, and a lock-pressure test;
+  - the authority database stopped: every answer is 503 within a bound asserted on Weespas'
+    own routes and on commerce / InSAR, readiness goes 503 and then 200, and the revoked session
+    stays refused after recovery. Also Weespas frozen, and a lock-pressure test on all three;
   - mint races;
   - an SSE stream;
-  - the M2 rollout fence.
+  - worker independence: a second Weespas instance and the dedicated authority process refuse a
+    revocation made through another instance at once, with no revocation worker;
+  - the M2 rollout: an un-upgraded instance accepting a revoked session, then detection, the
+    fence, and why fencing alone is not enough.
+
+  Only `--with-m2` is accepted; anything else is refused. `E2E_PORT_OFFSET` moves every port, and
+  the run refuses to start on a port that is taken.
 - Browser: `weespas-frontend/e2e/device-sessions.e2e.cjs`.
 - Performance: `dev/bench/auth_bench.py`; results and analysis in `dev/bench/RESULTS.md`.
 

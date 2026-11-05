@@ -5,13 +5,29 @@ from PE.weespas.core.config import settings
 
 _IS_POSTGRES = settings.database_url.startswith("postgresql")
 
-engine = create_engine(
-    settings.database_url,
-    pool_size=10,
-    max_overflow=20,
-    pool_timeout=settings.db_pool_timeout_s,
-    pool_pre_ping=True,
-)
+
+# Engine execution option: every connection of this engine already carries a statement_timeout.
+STATEMENT_BOUNDED = "pe_statement_timeout_bounded"
+
+
+def _connect_timeout(seconds: float) -> int:
+    """libpq's connect_timeout: whole seconds (it treats anything below 2 as 2)."""
+    return max(1, int(round(seconds)))
+
+
+def make_request_engine(url: str):
+    """The request pool: every ordinary Weespas query, including the authorization decision of
+    Weespas' own routes (session_authority.decide bounds that statement itself)."""
+    kwargs = dict(pool_size=10, max_overflow=20, pool_timeout=settings.db_pool_timeout_s,
+                  pool_pre_ping=True)
+    if url.startswith("postgresql"):
+        # Bounded connect: an unreachable primary is a prompt 503, not a request that hangs for
+        # the kernel's SYN retries (and holds a threadpool thread all that time).
+        kwargs["connect_args"] = {"connect_timeout": _connect_timeout(settings.db_connect_timeout_s)}
+    return create_engine(url, **kwargs)
+
+
+engine = make_request_engine(settings.database_url)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
@@ -49,9 +65,12 @@ def make_authority_engine(url: str):
         # before it. Not forced per connection: that costs a SET on every checkout. The health
         # probe reports the level in force (session_authority.primary_reachable).
         kwargs["connect_args"] = {
-            "connect_timeout": max(1, int(round(settings.authority_db_connect_timeout_s))),
+            "connect_timeout": _connect_timeout(settings.authority_db_connect_timeout_s),
             "options": f"-c statement_timeout={int(settings.authority_db_statement_timeout_ms)}",
         }
+        # Tells session_authority.decide the decision is already bounded on this pool, so it
+        # adds no per-request SET of its own (it does on the request pool).
+        kwargs["execution_options"] = {STATEMENT_BOUNDED: True}
     eng = create_engine(url, **kwargs)
     if postgres:
         event.listen(eng, "connect", _refuse_standby)

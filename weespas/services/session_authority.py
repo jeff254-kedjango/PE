@@ -31,11 +31,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, noload
 
 from PE.weespas.core.config import settings
+from PE.weespas.core.database import STATEMENT_BOUNDED
 from PE.weespas.models.auth_session import AuthSession
 from PE.weespas.models.user import User
 
@@ -97,6 +98,14 @@ def token_epoch(payload: dict) -> Optional[int]:
     return claim
 
 
+def _needs_decision_bound(db: Session) -> bool:
+    """PostgreSQL, and the session's connections do not already carry a statement_timeout
+    (the authority pool's do: core/database.make_authority_engine)."""
+    bind = db.get_bind()
+    return bind.dialect.name == "postgresql" and \
+        not bind.get_execution_options().get(STATEMENT_BOUNDED, False)
+
+
 def decide(db: Session, payload: dict, *, load_roles: bool = True) -> Decision:
     """Authorize the session a verified token names. Raises SessionRejected or
     AuthorityUnavailable; returns the account (and its session) only when, as of this single
@@ -122,8 +131,19 @@ def decide(db: Session, payload: dict, *, load_roles: bool = True) -> Decision:
     q = q.where(User.id == sub).execution_options(populate_existing=True)
     if not load_roles:
         q = q.options(noload(User._role_rows))
+    bound = _needs_decision_bound(db)
     try:
+        if bound:
+            # The request pool has no statement_timeout (its other queries must not inherit
+            # one), so bound THIS statement, transaction-locally, and restore the default for
+            # whatever the request runs next. A decision blocked behind a lock (DDL on users /
+            # auth_sessions) is then a 503 in bounded time, as on the authority pool — not a
+            # request, and a threadpool thread, held for as long as the lock is.
+            db.execute(text("SELECT set_config('statement_timeout', :ms, true)"),
+                       {"ms": str(int(settings.authority_db_statement_timeout_ms))})
         row = db.execute(q).first()
+        if bound:
+            db.execute(text("SET LOCAL statement_timeout TO DEFAULT"))
     except SQLAlchemyError as exc:
         logger.error("session_authority.unavailable err=%s", type(exc).__name__)
         try:

@@ -130,6 +130,10 @@ def test_unbounded_authority_waits_are_refused():
     with pytest.raises(ValueError, match="AUTHORITY_DB_POOL_TIMEOUT_S"):
         Settings(database_url="sqlite://", secret_key="k" * 40, app_env="test",
                  authority_db_pool_timeout_s=0)
+    # The request pool decides Weespas' own routes: its connect must be bounded too.
+    with pytest.raises(ValueError, match="DB_CONNECT_TIMEOUT_S"):
+        Settings(database_url="sqlite://", secret_key="k" * 40, app_env="test",
+                 db_connect_timeout_s=0)
 
 
 def test_the_dedicated_authority_process_answers_identically_and_serves_nothing_else(ctx, world):

@@ -182,6 +182,11 @@ class Settings(BaseSettings):
     # The request pool's wait for a free connection (core/database.py engine). Weespas' own
     # routes decide authorization on this pool; past this wait they answer 503.
     db_pool_timeout_s: float = 30.0
+    # The request pool's TCP/handshake bound to PostgreSQL. Without it a database host that
+    # stops answering (host down, partition, a firewall dropping SYNs) blocks each connection
+    # attempt for the kernel's SYN-retry budget (~130 s on Linux) — every Weespas request then
+    # hangs instead of answering 503. libpq rounds to whole seconds, minimum 2.
+    db_connect_timeout_s: float = 2.0
     # ---- Retired (M3): accepted and IGNORED, so an existing .env still loads (unknown keys are
     # refused). Nothing reads them; startup logs a warning when one is set. Remove them.
     revocation_worker_enabled: Optional[str] = None
@@ -502,7 +507,8 @@ class Settings(BaseSettings):
         if int(self.authority_db_max_overflow) < 0:
             raise ValueError("AUTHORITY_DB_MAX_OVERFLOW cannot be negative")
         for name in ("authority_db_pool_timeout_s", "authority_db_connect_timeout_s",
-                     "authority_db_statement_timeout_ms", "authority_db_pool_size", "db_pool_timeout_s"):
+                     "authority_db_statement_timeout_ms", "authority_db_pool_size", "db_pool_timeout_s",
+                     "db_connect_timeout_s"):
             if float(getattr(self, name)) <= 0:
                 raise ValueError(f"{name.upper()} must be positive (an unbounded wait would queue "
                                  "authorization decisions instead of refusing them)")

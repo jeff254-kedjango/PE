@@ -26,7 +26,7 @@ before the app imports, so tests never connect to the live Postgres
 | `test_device_sessions.py` | Per-device sign-out enforced for Weespas AND (through the introspection endpoint) commerce / InSAR; forced races, uncertain commits, an unavailable authority (503), Redis having no say, the SSE stream re-decided per frame, the session fence on credential changes (SECURITY.md §11.12) |
 | `test_internal_auth.py` | `POST /internal/auth/introspect`: per-caller credentials, audience binding, genuine tokens only, fail closed when unconfigured |
 | `test_authority_coverage.py` | Every route on the real route table is authorized by the session authority or explicitly public |
-| `postgres/` | Real PostgreSQL (+ Redis where relevant): the linearization point and races (`test_authority_concurrency.py`), standby / timeouts / pool exhaustion / outage (`test_authority_failures.py`), the M2 → M3 upgrade with M2's own code (`test_migration_upgrade.py`). Set `WEESPAS_REQUIRE_PG_TESTS=1` in CI |
+| `postgres/` | Real PostgreSQL (+ Redis where relevant): the linearization point and races (`test_authority_concurrency.py`), standby / timeouts / pool exhaustion / outage (`test_authority_failures.py`), Weespas' own routes bounded on the request pool — a silent primary, locks, outage and recovery (`test_request_pool_bounds.py`), the M2 → M3 upgrade with M2's own code (`test_migration_upgrade.py`). Set `WEESPAS_REQUIRE_PG_TESTS=1` in CI |
 
 ### Authentication tests need Redis
 

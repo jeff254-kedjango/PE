@@ -20,10 +20,18 @@ Redis or SMS provider:
 Everything goes through the real HTTP APIs. Protected endpoints probed:
   Weespas GET /api/v1/auth/me (+ /insar/verify)   commerce GET /api/v1/me/saves   InSAR GET /aois
 
+  * weespas-b (uvicorn)      a second Weespas instance, and the dedicated authority process
+  * authority (uvicorn)      (PE.weespas.authority_app): independent workers sharing only the DB
+
 Usage (from the repo root; needs each service's .venv, redis-server, PostgreSQL ≥ 14 with
 PostGIS, the dev RSA keypair in dev/keys, InSAR-Final-main/backend/data/demo.duckdb):
 
     weespas/.venv/bin/python dev/e2e/downstream_revocation_e2e.py [--with-m2]
+
+--with-m2 is the only option (-h / --help prints this); anything else is refused, so a typo
+cannot silently skip the rollout scenario. E2E_PORT_OFFSET=<n> shifts every port (two runs on
+one machine); the run refuses to start if any port it needs is taken. E2E_KEEP_LOGS=<dir>
+keeps the service logs.
 
 Exit 0 when every check passes; non-zero otherwise.
 """
@@ -36,6 +44,7 @@ import os
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tarfile
@@ -47,9 +56,18 @@ from pathlib import Path
 import httpx
 
 REPO = Path(__file__).resolve().parents[2]
-WITH_M2 = "--with-m2" in sys.argv
-PORTS = {"redis": 16595, "pg_auth": 15955, "pg_app": 15956, "weespas": 18950,
-         "commerce": 18953, "insar": 18952, "commerce_m2": 18954}
+WITH_M2 = False   # set by main() from the command line
+# E2E_PORT_OFFSET shifts every port, so two runs (e.g. two checkouts) can share a machine.
+_PORT_OFFSET = int(os.environ.get("E2E_PORT_OFFSET", "0"))
+PORTS = {k: v + _PORT_OFFSET for k, v in {
+    "redis": 16595, "pg_auth": 15955, "pg_app": 15956, "weespas": 18950,
+    "commerce": 18953, "insar": 18952, "commerce_m2": 18954,
+    "weespas_b": 18955, "authority": 18956}.items()}
+# Upper bounds for a fail-closed answer while the authority database is unreachable: Weespas'
+# own routes make two bounded connection attempts (analytics write, then the decision; 2 s
+# each), commerce / InSAR wait on one introspection (authority connect, 2 s).
+WEESPAS_503_BOUND_S = 6.0
+DOWNSTREAM_503_BOUND_S = 5.0
 KEYS = REPO / "dev" / "keys"
 PASSWORD = "correct-horse-battery-1"
 COMMERCE_SECRET = secrets.token_urlsafe(32)
@@ -73,6 +91,22 @@ def note(text: str) -> None:
 
 def _pgbin() -> Path:
     return Path(sorted(Path("/usr/lib/postgresql").glob("*/bin"))[-1])
+
+
+def require_free(*names: str) -> None:
+    """Refuse to run against a port something else holds — e.g. another run of this script. A
+    child that fails to bind exits quietly, and every later probe would then be talking to
+    the OTHER stack's Redis / services."""
+    for name in names:
+        s = socket.socket()
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)   # TIME_WAIT is fine
+        try:
+            s.bind(("127.0.0.1", PORTS[name]))
+        except OSError:
+            raise SystemExit(f"port {PORTS[name]} ({name}) is already in use — another run? "
+                             "Set E2E_PORT_OFFSET to run beside it.")
+        finally:
+            s.close()
 
 
 # ---- the stack ---------------------------------------------------------------------------------
@@ -107,6 +141,7 @@ class Stack:
             subprocess.run([self.pgbin / "pg_ctl", "-D", data, "-m", "immediate", "stop"], capture_output=True)
 
     def start(self) -> None:
+        require_free(*(n for n in PORTS if WITH_M2 or n != "commerce_m2"))
         d = self.dir
         root = d / "root"
         root.mkdir()
@@ -170,10 +205,22 @@ class Stack:
                 **cenv, "PYTHONPATH": str(m2), "COMMERCE_AUTH_EPOCH_REDIS_URL": f"{redis_url}/5",
                 "DATABASE_URL": f"postgresql+psycopg2://e2e@127.0.0.1:{PORTS['pg_app']}/commerce_m2"}, d / "m2cwd")
         self.wait("weespas", f"http://127.0.0.1:{PORTS['weespas']}/health")
+        # Started once the first instance is up (its startup schema work has run). Same
+        # database and environment; nothing else in common with the first instance.
+        self.spawn("weespas_b", [REPO / "weespas/.venv/bin/python", "-m", "uvicorn", "PE.weespas.main:app",
+                                 "--host", "127.0.0.1", "--port", PORTS["weespas_b"]], wenv, d / "wcwd")
+        self.spawn("authority", [REPO / "weespas/.venv/bin/python", "-m", "uvicorn",
+                                 "PE.weespas.authority_app:app", "--host", "127.0.0.1",
+                                 "--port", PORTS["authority"]], wenv, d / "wcwd")
         self.wait("commerce", f"http://127.0.0.1:{PORTS['commerce']}/health")
         self.wait("insar", f"{I}/health", tries=240)
+        self.wait("weespas_b", f"http://127.0.0.1:{PORTS['weespas_b']}/health")
+        self.wait("authority", f"http://127.0.0.1:{PORTS['authority']}/health")
         if WITH_M2:
             self.wait("commerce_m2", f"http://127.0.0.1:{PORTS['commerce_m2']}/health")
+        for name, p in self.procs.items():   # each child really owns its port
+            if p.poll() is not None:
+                raise SystemExit(f"{name} exited at startup (code {p.returncode}); see {self.dir / name}.log")
 
     def wait(self, name: str, url: str, tries: int = 120) -> None:
         for _ in range(tries):
@@ -190,6 +237,7 @@ class Stack:
         p = self.procs.pop(name)
         p.send_signal(signal.SIGTERM)
         p.wait(timeout=20)
+        require_free(name)
         self.spawn(name, *self.specs[name])
         self.wait(name, health, tries=240)
 
@@ -207,12 +255,19 @@ class Stack:
         (self.dir / "dump.rdb").unlink(missing_ok=True)
         if from_snapshot:
             shutil.copy(self.dir / from_snapshot, self.dir / "dump.rdb")
+        require_free("redis")
         t0 = time.monotonic()
         self.spawn("redis", self.redis_argv, {}, self.dir)
         for _ in range(200):
             try:
                 if self.redis().ping():
-                    return time.monotonic() - t0
+                    took = time.monotonic() - t0
+                    # Ours, not a server someone else started on this port in the meantime.
+                    if self.redis().config_get("dir").get("dir") != str(self.dir):
+                        raise SystemExit("the Redis answering on our port is not this run's")
+                    return took
+            except SystemExit:
+                raise
             except Exception:
                 time.sleep(0.02)
         raise RuntimeError("redis did not come back")
@@ -309,6 +364,22 @@ def probe(dev: dict, timeout: float = 10.0) -> tuple:
         except httpx.HTTPError as exc:
             return type(exc).__name__
     return (get(f"{W}/auth/me", dev["w"]), get(f"{C}/me/saves", dev["c"]), get(f"{I}/aois", dev["i"]))
+
+
+def timed_get(url: str, tok: str | None = None, timeout: float = 15.0) -> tuple:
+    """(status or exception name, seconds, body or None). The client timeout is only a backstop
+    well above every bound asserted on the returned duration — a slow answer is a failed check
+    that says how slow, not an exception that ends the run."""
+    t0 = time.monotonic()
+    try:
+        r = httpx.get(url, headers=bearer(tok) if tok else None, timeout=timeout)
+    except httpx.HTTPError as exc:
+        return type(exc).__name__, time.monotonic() - t0, None
+    try:
+        body = r.json()
+    except ValueError:
+        body = None
+    return r.status_code, time.monotonic() - t0, body
 
 
 def never_accepted(devs: list[dict], seconds: float = 2.0) -> tuple[bool, set]:
@@ -476,6 +547,30 @@ def change_password(user: dict) -> str:
     return r.json()["token"]
 
 
+def outage_samples(live: dict, dead: dict, rounds: int) -> list[tuple]:
+    """Weespas' own routes and commerce / InSAR, for a live and a revoked device, `rounds` times
+    over: (label, status, seconds, body)."""
+    samples = []
+    for _ in range(rounds):
+        for d in (live, dead):
+            samples.append(("Weespas /auth/me", *timed_get(f"{W}/auth/me", d["w"])))
+            samples.append(("Weespas /insar/verify", *timed_get(f"{W}/insar/verify", d["i"])))
+            samples.append(("commerce", *timed_get(f"{C}/me/saves", d["c"])))
+            samples.append(("InSAR", *timed_get(f"{I}/aois", d["i"])))
+    return samples
+
+
+def bounded_503s(samples: list[tuple], when: str) -> None:
+    w = [s for s in samples if s[0].startswith("Weespas")]
+    dn = [s for s in samples if not s[0].startswith("Weespas")]
+    check(f"{len(samples)} requests {when}: every one 503, none 200, none hung "
+          f"(Weespas ≤ {max(s[2] for s in w):.2f}s, commerce / InSAR ≤ {max(s[2] for s in dn):.2f}s; "
+          f"bounds {WEESPAS_503_BOUND_S:.0f}s / {DOWNSTREAM_503_BOUND_S:.0f}s)",
+          all(s[1] == 503 for s in samples) and all(s[2] < WEESPAS_503_BOUND_S for s in w)
+          and all(s[2] < DOWNSTREAM_503_BOUND_S for s in dn),
+          str(sorted({(s[0], s[1], round(s[2], 1)) for s in samples if s[1] != 503 or s[2] > 2.5})[:8]))
+
+
 def scenario_authority_down(stack: Stack, live: dict, dead: dict) -> None:
     print("\n[fail closed: the authority's database stopped · Weespas frozen · authority under lock pressure]")
     stack.pg("pg_auth", PORTS["pg_auth"], "stop")
@@ -485,25 +580,63 @@ def scenario_authority_down(stack: Stack, live: dict, dead: dict) -> None:
     took = time.monotonic() - t0
     check(f"live device: 503 on all three, never 200 ({took:.2f}s for both probes)", pl == (503, 503, 503), str(pl))
     check("revoked device: 503 on all three, never 200", pd == (503, 503, 503), str(pd))
-    body = httpx.get(f"{W}/auth/me", headers=bearer(live["w"])).json()
-    check("Weespas answers authorization_unavailable (not a sign-out)",
-          body.get("detail", {}).get("code") == "authorization_unavailable", str(body)[:150])
-    check("liveness unaffected: /health 200 on all three",
-          all(httpx.get(u).status_code == 200 for u in (f"http://127.0.0.1:{PORTS['weespas']}/health",
-                                                         f"http://127.0.0.1:{PORTS['commerce']}/health", f"{I}/health")))
-    check("readiness reports it: /health/authority 503 on Weespas, commerce and InSAR",
-          all(httpx.get(u, timeout=10).status_code == 503 for u in (
-              f"http://127.0.0.1:{PORTS['weespas']}/health/authority",
-              f"http://127.0.0.1:{PORTS['commerce']}/health/authority", f"{I}/health/authority")))
+    # Repeatedly, for a while: the pool's dead connections are gone after the first requests,
+    # and every later one must open a NEW connection to an unreachable primary. That is where
+    # the request pool used to hang (no connect bound: ~130 s per attempt when SYNs go
+    # unanswered) and this scenario stopped with a ReadTimeout.
+    samples = outage_samples(live, dead, rounds=3)
+    bounded_503s(samples, "over the outage")
+    codes = {s[3].get("detail", {}).get("code") for s in samples
+             if s[0] == "Weespas /auth/me" and isinstance(s[3], dict)}
+    check("Weespas answers authorization_unavailable (not a sign-out: the client keeps the session)",
+          codes == {"authorization_unavailable"}, str(codes))
+    live_ok = [timed_get(u, timeout=5) for u in (f"http://127.0.0.1:{PORTS['weespas']}/health",
+                                                 f"http://127.0.0.1:{PORTS['commerce']}/health", f"{I}/health")]
+    check("liveness unaffected: /health 200 on all three, promptly",
+          all(s == 200 and t < 1.0 for s, t, _ in live_ok), str([(s, round(t, 2)) for s, t, _ in live_ok]))
+    ready = [timed_get(u) for u in (f"http://127.0.0.1:{PORTS['weespas']}/health/authority",
+                                    f"http://127.0.0.1:{PORTS['commerce']}/health/authority",
+                                    f"{I}/health/authority",
+                                    f"http://127.0.0.1:{PORTS['authority']}/health")]
+    check("readiness reports it: /health/authority 503 on Weespas, commerce and InSAR, and the "
+          "authority process's /health 503 — each in bounded time",
+          all(s == 503 and t < DOWNSTREAM_503_BOUND_S for s, t, _ in ready),
+          str([(s, round(t, 2)) for s, t, _ in ready]))
+    # The other kind of outage: the primary's host still completes TCP handshakes (or a
+    # middlebox does) but nothing answers — a hung host, a partition. Here every attempt waits
+    # for a connect timeout; without one (the request pool before 2026-11-05) for ever.
+    silent = socket.socket()
+    silent.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    silent.bind(("127.0.0.1", PORTS["pg_auth"]))
+    silent.listen(512)                                  # never accept()ed
+    note("a listener that accepts TCP and never answers now holds the authority's port")
+    try:
+        bounded_503s(outage_samples(live, dead, rounds=2), "against a silent primary")
+        ready = [timed_get(u) for u in (f"http://127.0.0.1:{PORTS['weespas']}/health/authority",
+                                        f"http://127.0.0.1:{PORTS['commerce']}/health/authority",
+                                        f"{I}/health/authority")]
+        check("…and readiness: /health/authority 503 on all three, in bounded time",
+              all(s == 503 and t < DOWNSTREAM_503_BOUND_S for s, t, _ in ready),
+              str([(s, round(t, 2)) for s, t, _ in ready]))
+    finally:
+        silent.close()
     stack.pg("pg_auth", PORTS["pg_auth"], "start")
+    t0 = time.monotonic()
     ok = False
     for _ in range(40):
         if probe(live) == OK3:
             ok = True
             break
         time.sleep(0.25)
-    check("database back: live device accepted again, revoked one still refused",
+    back = time.monotonic() - t0
+    check(f"database back: live device accepted again on all three ({back:.2f}s), revoked one still refused",
           ok and probe(dead) == DENIED3, f"{probe(live)} {probe(dead)}")
+    ready = [timed_get(u)[0] for u in (f"http://127.0.0.1:{PORTS['weespas']}/health/authority",
+                                       f"http://127.0.0.1:{PORTS['commerce']}/health/authority",
+                                       f"{I}/health/authority")]
+    check("readiness back: /health/authority 200 on all three", ready == [200, 200, 200], str(ready))
+    ok, seen = never_accepted([dead])
+    check("recovery never reactivates the revoked session (2 s of probing)", ok, str(seen))
 
     # A frozen authority (network partition / hung process): bounded time, 503.
     wp = stack.procs["weespas"]
@@ -532,11 +665,20 @@ def scenario_authority_down(stack: Stack, live: dict, dead: dict) -> None:
                                                 headers=bearer(live["c"] if i % 2 else live["i"]),
                                                 timeout=15).status_code, range(24)))
     took = time.monotonic() - t0
+    # Weespas' OWN routes decide on the request pool, behind the analytics write: both used to
+    # wait for as long as the lock was held. A fresh client (no analytics cookie: the INSERT
+    # path, whose FK to users is what the lock blocks) and the revoked device too.
+    own = [timed_get(f"{W}/auth/me", d["w"]) for d in (live, dead)] + \
+          [timed_get(f"{W}/insar/verify", d["i"]) for d in (live, dead)]
     conn.rollback()
     conn.close()
     check(f"24 concurrent downstream requests under the lock: all 503, none 200 ({took:.1f}s total)",
           set(res) == {503}, str(sorted(set(res))))
-    check("lock released: accepted again", probe(live) == OK3, str(probe(live)))
+    check(f"Weespas' own /auth/me and /insar/verify under the lock: 503 in bounded time "
+          f"(≤ {max(t for _, t, _ in own):.2f}s), live and revoked alike",
+          all(s == 503 and t < WEESPAS_503_BOUND_S for s, t, _ in own), str([(s, round(t, 2)) for s, t, _ in own]))
+    check("lock released: live accepted again, revoked still refused",
+          probe(live) == OK3 and probe(dead) == DENIED3, f"{probe(live)} {probe(dead)}")
 
 
 def scenario_concurrency(stack: Stack, erin: dict) -> None:
@@ -601,31 +743,121 @@ def scenario_stream(stack: Stack, fay: dict) -> None:
           rv.status_code == 200 and not any('"n": 2' in f for f in data) and done.is_set(), str(frames[-4:]))
 
 
+def scenario_workers(stack: Stack, gil: dict) -> None:
+    print("\n[worker independence: two Weespas instances and the dedicated authority process — "
+          "no revocation worker, no shared memory, only the database]")
+    wb = f"http://127.0.0.1:{PORTS['weespas_b']}/api/v1"
+    au = f"http://127.0.0.1:{PORTS['authority']}/internal/auth/introspect"
+
+    def active(tok: str):
+        r = httpx.post(au, json={"token": tok}, headers={"X-Service-Secret": COMMERCE_SECRET}, timeout=10)
+        return r.json().get("active") if r.status_code == 200 else r.status_code
+
+    def me_b(d):
+        return httpx.get(f"{wb}/auth/me", headers=bearer(d["w"])).status_code
+
+    check("no Celery / revocation worker is part of this stack (none was started)",
+          not any("celery" in n or "worker" in n for n in stack.procs), str(sorted(stack.procs)))
+    a = device(gil["token"])
+    b = device(sign_in(gil, "worker-b"))
+    check("before: B accepted by instance A, instance B and the authority process",
+          probe(b) == OK3 and me_b(b) == 200 and active(b["c"]) is True)
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        warm = list(pool.map(lambda _: active(b["c"]), range(16)))   # the authority's pool is warm
+    rv = httpx.delete(f"{W}/me/sessions/{b['sid']}", headers=bearer(a["w"]))   # through instance A
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        after = list(pool.map(lambda _: active(b["c"]), range(32)))
+    check("B signed out through instance A: instance B refuses it on its very next request",
+          rv.status_code == 200 and me_b(b) == 401, f"{rv.status_code} {me_b(b)}")
+    check(f"…and the authority process: {len(after)} concurrent introspections right after, all inactive "
+          f"(warm before: {len(warm)} active)", set(warm) == {True} and set(after) == {False}, f"{set(warm)} {set(after)}")
+    check("A still accepted by both instances and the authority process",
+          probe(a) == OK3 and me_b(a) == 200 and active(a["c"]) is True)
+    c = device(sign_in(gil, "worker-c"))
+    rv = httpx.delete(f"{wb}/me/sessions/{c['sid']}", headers=bearer(a["w"]))   # through instance B
+    check("C signed out through instance B: refused by instance A, commerce, InSAR and the authority process",
+          rv.status_code == 200 and probe(c) == DENIED3 and active(c["c"]) is False, f"{rv.status_code} {probe(c)}")
+
+
+def run_status(stack: Stack, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([REPO / "weespas/.venv/bin/python", "-m", "PE.weespas.scripts.revocation_status",
+                           *args], env={**os.environ, **stack.wenv}, cwd=stack.dir / "wcwd",
+                          capture_output=True, text=True)
+
+
 def scenario_rollout_fence(stack: Stack, dead: dict, live: dict) -> None:
     print("\n[rollout: an un-upgraded (pre-M3, 5653671) commerce instance next to the M3 stack]")
 
     def m2(dev):
         return httpx.get(f"{C_M2}/me/saves", headers=bearer(dev["c"])).status_code
 
+    h3 = httpx.get(f"http://127.0.0.1:{PORTS['commerce']}/health").json()
+    h2 = httpx.get(f"http://127.0.0.1:{PORTS['commerce_m2']}/health").json()
+    check("operators can find un-upgraded instances: M3 commerce /health says "
+          "authorization=session_authority, the M2 one does not",
+          h3.get("authorization") == "session_authority" and h2.get("authorization") != "session_authority",
+          f"M3 {h3} M2 {h2}")
     stack.redis().delete("pe:auth_store:checkpoint")
     check("fenced (no checkpoint — Weespas M3 retires it at start, nothing re-creates it): "
           "M2 commerce refuses EVERY token with 503, the revoked one included",
           m2(dead) == 503 and m2(live) == 503, f"{m2(dead)} {m2(live)}")
+    st = run_status(stack)
+    check("revocation_status: exit 0, legacy checkpoint absent", st.returncode == 0
+          and '"legacy_store_checkpoint": "absent"' in st.stdout, st.stdout[-300:] + st.stderr[-300:])
+
+    # A Redis snapshot from before the revocation is restored (or anything else re-creates the
+    # pre-M3 checkpoint) while the M2 instance is still in traffic.
     plant_pre_m3_state(stack, [dead, live])
+    st = run_status(stack)
+    check("revocation_status detects it: exit 1, legacy checkpoint PRESENT",
+          st.returncode == 1 and '"legacy_store_checkpoint": "PRESENT"' in st.stdout, st.stdout[-300:])
     residual = m2(dead)
-    note(f"RESIDUAL (documented): with a pre-revocation snapshot's live checkpoint restored, M2 commerce "
-         f"answers {residual} for the REVOKED session — an un-upgraded instance must not serve traffic")
-    out = subprocess.run([REPO / "weespas/.venv/bin/python", "-m", "PE.weespas.scripts.revocation_status",
-                          "--fence-legacy-store"], env={**os.environ, **stack.wenv}, cwd=stack.dir / "wcwd",
-                         capture_output=True, text=True)
-    check("operator fence (revocation_status --fence-legacy-store) removes it",
-          out.returncode == 0 and '"now": "absent"' in out.stdout, out.stdout[-200:] + out.stderr[-300:])
+    check("UNSAFE: the M2 instance now ACCEPTS the REVOKED session (200) — while M3 commerce / InSAR "
+          "refuse it. A pre-M3 instance cannot safely remain in production traffic",
+          residual == 200 and probe(dead) == DENIED3, f"M2 {residual}, M3 {probe(dead)}")
+    out = run_status(stack, "--fence-legacy-store")
+    check("operator fence (revocation_status --fence-legacy-store): checkpoint removed, exit 0",
+          out.returncode == 0 and '"legacy_store_checkpoint": "removed"' in out.stdout
+          and '"now": "absent"' in out.stdout, out.stdout[-200:] + out.stderr[-300:])
     check("M2 commerce back to refusing everything (503)", m2(dead) == 503 and m2(live) == 503)
-    check("M3 commerce / InSAR were never affected: revoked 401, live 200",
-          probe(dead) == DENIED3 and probe(live) == OK3)
+
+    # The fence is a one-off deletion, not a standing control: the next restore re-opens it.
+    plant_pre_m3_state(stack, [dead, live])
+    again = m2(dead)
+    check("the fence does not stay: another restore and the M2 instance accepts the revoked session "
+          "again (200) — fencing alone is not enough, the instance must be drained",
+          again == 200, str(again))
+    stack.restart("weespas", f"http://127.0.0.1:{PORTS['weespas']}/health")
+    check("a Weespas M3 (re)start fences too (LEGACY_STORE_FENCE_ON_STARTUP): checkpoint gone, M2 503 again",
+          stack.redis().get("pe:auth_store:checkpoint") is None and m2(dead) == 503 and m2(live) == 503)
+    m2p = stack.procs.pop("commerce_m2")
+    m2p.terminate()
+    m2p.wait(timeout=20)
+    note("M2 commerce drained (stopped) — the only state in which the residual cannot recur")
+    plant_pre_m3_state(stack, [dead, live])
+    check("M3 commerce / InSAR were never affected: revoked 401, live 200 — even with the checkpoint back",
+          probe(dead) == DENIED3 and probe(live) == OK3, f"{probe(dead)} {probe(live)}")
+    run_status(stack, "--fence-legacy-store")
 
 
-def main() -> int:
+def parse_args(argv: list[str]) -> bool:
+    """--with-m2, or nothing. Anything else is refused rather than ignored."""
+    if any(a in ("-h", "--help") for a in argv):
+        print(__doc__)
+        raise SystemExit(0)
+    unknown = [a for a in argv if a != "--with-m2"]
+    if unknown:
+        sys.stderr.write(f"unknown argument(s): {' '.join(unknown)}\n"
+                         f"usage: {Path(sys.argv[0]).name} [--with-m2]   (-h for help)\n")
+        raise SystemExit(2)
+    return "--with-m2" in argv
+
+
+def main(argv: list[str] | None = None) -> int:
+    global WITH_M2
+    WITH_M2 = parse_args(sys.argv[1:] if argv is None else argv)
+    print(f"stack: ports {PORTS}  --with-m2: {WITH_M2}", flush=True)
+    t0 = time.monotonic()
     stack = Stack()
     try:
         stack.start()
@@ -636,12 +868,21 @@ def main() -> int:
         scenario_authority_down(stack, devs["a"], devs["b"])
         scenario_concurrency(stack, signup(stack, "erin"))
         scenario_stream(stack, signup(stack, "fay"))
+        scenario_workers(stack, signup(stack, "gil"))
         if WITH_M2:
             scenario_rollout_fence(stack, devs["b"], devs["a"])
+    except BaseException as exc:
+        # A scenario that raises has not passed: say which, and still print the tally.
+        check(f"scenario aborted: {type(exc).__name__}: {str(exc)[:200]}", False)
+        if not isinstance(exc, Exception):
+            raise
     finally:
         stack.stop()
     failed = [n for n, ok in checks if not ok]
-    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
+    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed in {time.monotonic() - t0:.0f}s"
+          f"{'' if WITH_M2 else '  (M2 rollout scenario NOT run: --with-m2)'}")
+    for n in failed:
+        print(f"  FAILED: {n}")
     return 1 if failed else 0
 
 

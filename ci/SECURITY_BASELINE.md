@@ -1,0 +1,111 @@
+# Security baseline: automated checks
+
+Recorded **2026-11-06** at commit `4406314`, when CI was introduced. These are automated scans.
+They are **not** an independent security assessment or a penetration test, which remain separate
+Production Readiness workstreams.
+
+| Check | Tool (pinned) | Gate | Baseline |
+|---|---|---|---|
+| committed secrets | gitleaks 8.30.1 (SHA-256 verified) | any finding in the whole git history or the working tree fails | 0 real secrets. 1 verified false positive (below) |
+| vulnerable dependencies | OSV-Scanner 2.7.0 over every lock | a new **CRITICAL/HIGH** (or unrated) advisory fails | 133 advisories, all pre-existing (below) |
+| Python security lint | bandit 1.9.4 | ratchet: no file may gain a finding | 201 findings, 0 verified exploitable (below) |
+| Python correctness | ruff 0.17.4 `E9,F63,F7,F82` | ratchet | 1 broken file (below) |
+| TypeScript lint | ESLint 8 (`weespas-frontend/.eslintrc.cjs`) | ratchet | 356 findings in 148 (file, rule) pairs |
+| configuration | `ci/scripts/check_config.py` | any finding fails | clean (after the fixes below) |
+| security regressions | the test suites | must pass | every security suite runs in the PR tier |
+
+## Secrets
+
+* Full history (28 commits) plus working tree. **No credential has ever been committed.** The
+  dev RS256 keypair, every `.env` and every `*.pem` are gitignored, and CI generates a throwaway
+  keypair at runtime.
+* **False positive, verified:** commit `5653671`, `weespas/tests/postgres/test_migration_upgrade.py:11`
+  (`generic-api-key`). The matched value is `c5d6e7f8a9b0`, the Alembic revision ID of
+  `weespas/migrations/versions/c5d6e7f8a9b0_revocation_outbox.py`, quoted in that commit's
+  docstring. It is suppressed by its exact fingerprint in `.gitleaksignore`. No rule-wide or
+  path-wide allowlist exists.
+* Test-only literals such as `test-only-secret-not-used-in-prod` and the throwaway introspection
+  secrets in conftests are not flagged by the default ruleset and need no suppression.
+
+## Dependency vulnerabilities
+
+133 advisories (**12 critical, 63 high, 52 moderate, 6 low**). Every one is in a version pinned by
+a service `requirements.txt` or a frontend `package-lock.json` **before** this change. The locks
+CI added have **none**: `ci/constraints/insar.txt` (newly pinning the previously unpinned InSAR
+backend), `ci/constraints/tools.txt` and `ci/e2e-tools/package-lock.json`.
+
+pip-audit was evaluated and **rejected** for that reason. Its dependency `filelock` has no release
+without a HIGH advisory installable on Python 3.10, so adopting it would have introduced a new
+high-severity vulnerability. OSV-Scanner is a single verified binary with no such dependency.
+
+Remediation is the dependency-upgrade workstream (wholesale upgrades are out of scope here).
+Each advisory, with its aliases, affected lock and fixed versions, is in
+`ci/security/vulnerability-baseline.json`. The dispositions are the CI author's evidence-based
+proposal and **need the owner's sign-off**.
+
+| Package | Version | Severity (C/H/M/L) | Where | Clears all at | Reachability / disposition |
+|---|---|---|---|---|---|
+| `pillow` | 12.3.0 | 5 / 23 / 13 / 0 | weespas | 13.0.0 | **runtime, reachable.** Decodes user-uploaded images (`services/image_processing.py`). **Priority** |
+| `pyjwt` | 2.9.0 | 1 / 6 / 9 / 1 | commerce, mobility | 2.15.0 | **runtime, reachable.** Verifies every RS256 bearer token. **Priority** |
+| `python-jose` | 3.3.0 | 1 / 0 / 2 / 0 | weespas | 3.4.0 | **runtime, reachable.** Decodes bearer tokens (`middleware/session.py`). **Priority**; or replace it with PyJWT |
+| `starlette` | 0.27.0 | 0 / 3 / 3 / 1 | all three APIs | ≥ 1.3.1 | **runtime, reachable**, every request. Upgrade together with `fastapi` |
+| `fastapi` | 0.104.1 | 0 / 1 / 0 / 0 | all three APIs | 0.109.1+ | **runtime, reachable**, every request |
+| `anyio` | 3.7.1 | 1 / 0 / 1 / 0 | all three APIs | 4.14.2 | runtime (starlette/httpx); moves with fastapi |
+| `cryptography` | 46.0.7 | 0 / 3 / 1 / 0 | all three APIs | 50.0.0 | runtime: RS256 sign (weespas) / verify (commerce, mobility) |
+| `pyasn1` | 0.6.3 | 0 / 7 / 0 / 0 | weespas | 0.6.5 | runtime, transitive (python-jose, rsa) |
+| `ecdsa` | 0.19.2 | 0 / 1 / 0 / 0 | weespas | **no fix** | transitive (python-jose). Not on the token path (HS256 / RS256 only); goes away with python-jose |
+| `idna` | 3.12 | 0 / 0 / 1 / 0 | weespas | 3.15 | runtime, transitive |
+| `tornado` | 6.5.10 | 0 / 0 / 2 / 1 | weespas | 6.6 | ops tool only (flower, the Celery dashboard) |
+| `pytest` | 8.3.4 | 0 / 0 / 1 / 0 | all three | 9.0.3 | test-only |
+| `maplibre-gl` | 4.7.1 | 1 / 0 / 0 / 0 | InSAR frontend | 6.4.1 | **runtime, shipped in the bundle. Priority** (a major-version upgrade) |
+| `react-router`, `react-router-dom`, `@remix-run/router` | 6.30.3 / 1.23.2 | 0 / 0 / 5 / 0 | Weespas frontend | 6.30.6 | runtime, shipped |
+| `vitest`, `tinypool` | 1.6.1, 0.8.4 | 3 / 0 / 0 / 0 | Weespas frontend | 3.2.6 | dev / test only, not shipped |
+| `vite`, `esbuild`, `postcss`, `nanoid`, `browserslist`, `source-map-js`, `js-yaml`, `brace-expansion`, `postcss-selector-parser`, `baseline-browser-mapping`, `@babel/core` | various | 0 / 19 / 15 / 3 | both frontends | see JSON | dev / build only, not shipped (OSV `dependency_groups: dev`) |
+
+How the gate behaves: an advisory published tomorrow against an existing pin **fails the next PR**.
+That is intentional, because it has to be triaged (upgraded, or recorded here with evidence) rather
+than inherited silently. When a fix lands, the gate reports the baseline entry as *resolved* so it
+can be removed.
+
+## Static analysis (bandit, ruff)
+
+201 bandit findings: 1 HIGH, 13 MEDIUM, the rest LOW (`B311` random for non-crypto use, `B603`
+subprocess, `B110` try/except/pass, …). Every HIGH and MEDIUM finding was read:
+
+| Finding | Location | Verdict |
+|---|---|---|
+| B324 weak SHA1 (HIGH) | `commerce/scripts/seed_shop_profiles.py:37` | false positive: deterministic taxonomy bucketing in a seed script, not security |
+| B608 SQL string (MEDIUM) | `weespas/services/insar_resolver.py:443,481` | false positive: `_in_clause()` emits only constant `?` placeholders; values are bound |
+| B608 | `InSAR…/scripts/hyp3_pipeline.py:602-603`, `join_insar.py:1196`, `weespas/add_featured_expires.py` | operator-run offline/one-off scripts; interpolated values are local paths / constants |
+| B310 urlopen | `weespas/services/structural_flag_export.py:183` | URL from operator config (`INSAR_CONTROL_API_URL`), with a timeout. Accepted |
+| B113 no timeout | `InSAR…/scripts/osm_footprints.py:113` | offline pipeline script. Robustness, not security. Recorded |
+| B105 / B108 | `dev/bench/*`, `weespas/services/auth_service.py:54,343` | false positives (bench config, a deliberately unmatchable dummy hash, a message string) |
+| parse error / ruff `invalid-syntax` | `weespas/relink_eunice.py:27` | **defect**: `from sqlalchemy import or`. This one-off maintenance script has not run since the initial import. Recorded for the Weespas workstream, not changed here |
+
+## Configuration checks: findings fixed by this change
+
+* `migrations/env.py` imported a hand-written list of model modules that **missed `notification`
+  and `flag_review`**. Alembic autogenerate therefore proposed `DROP TABLE notifications /
+  flag_review / flag_review_view` (live, managed tables), and `alembic check` could never pass.
+  Fixed: every module in the models package is imported.
+* **Fresh installs lacked the append-only guards** on `notification_audit` (the legal audit hash
+  chain) and `payment_ledger` (one row per settled payment). Only the migrations installed the
+  triggers, while a fresh database is built by `create_all`. On a fresh install both tables
+  accepted UPDATE / DELETE / TRUNCATE. Fixed (`core.database.guard_on_create`), with a behavioural
+  test on real PostgreSQL.
+* **Commerce: `sellers.weesstock_listed` had no additive DDL.** Any database provisioned before
+  WeesStock F4 would never get the NOT NULL column, and every query loading a `Seller` would fail.
+  Fixed (backfills `false`, i.e. not listed, the consent-off default), with an upgrade test that
+  builds a database with the initial-import release.
+
+## Known security-relevant defects recorded, not changed (outside this task's scope)
+
+* `weespas-frontend/src/pages/StaffPage.tsx:34` and `StatsPage.tsx:130-140` call React hooks after
+  an early `return <Navigate/>` (`react-hooks/rules-of-hooks`). When the auth state flips while
+  the page is mounted (a device signed out elsewhere, a revoked session), React renders fewer
+  hooks and throws, so the page crashes instead of redirecting. Frontend workstream.
+* On a database upgraded along production's path, uniqueness of `flag_review.flag_id` and
+  `payment_intent.checkout_request_id` is a UNIQUE **constraint** (plus a redundant index), where
+  the models declare a UNIQUE **index**. Enforcement is identical; `alembic check` reports the
+  difference. Pinned exactly in `tests/postgres/test_fresh_install.py` (`KNOWN_UPGRADE_DRIFT`).
+  Reconciling it means a production migration on the payment table: database workstream.

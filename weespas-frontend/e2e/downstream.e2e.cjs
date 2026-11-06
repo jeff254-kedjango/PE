@@ -158,7 +158,12 @@ test.describe('commerce with an authenticated browser session', () => {
     const person = await signUpViaApi(newPerson('noloop'));
     const log = recordCommerce(page);
     const w1 = await signInViaUi(page, person.email);
-    await page.waitForLoadState('networkidle');   // the home page's own mint is counted before the baseline
+    await page.waitForLoadState('networkidle');
+    // The home page's own mint must be COUNTED before the baseline. `networkidle` alone did not
+    // ensure it: the page can start that mint after the network went quiet, and the recorder pushes
+    // a mint only once its body is read — measured 1 run in 10 counting it AFTER the baseline (3
+    // mints instead of 2, from the trace: the home mint, then this load's mint + one renewal).
+    await expect.poll(() => log.mints.length, { message: "the home page's own commerce-token mint" }).toBeGreaterThan(0);
     await page.route(`${COMMERCE}/**`, (route) => route.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"Session revoked"}' }));
     const loginLoads = recordLoginLoads(page);
     const mintsBefore = log.mints.length;

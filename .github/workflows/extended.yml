@@ -1,0 +1,58 @@
+# Extended verification — nightly, and on demand. The release tier plus the slower checks that do
+# not block an ordinary pull request (ci/README.md "Extended tier"). A failure is never quiet: the
+# run is red, and an issue labelled `ci-extended-failure` is opened (or updated) with the run link;
+# it is closed by the next green run.
+name: Extended verification
+
+on:
+  schedule:
+    - cron: "30 2 * * *"      # 02:30 UTC = 05:30 Nairobi, daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extended
+  cancel-in-progress: false
+
+jobs:
+  extended:
+    name: Extended
+    uses: ./.github/workflows/_pipeline.yml
+    with:
+      tier: extended
+
+  report:
+    name: Report outcome
+    needs: extended
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          RESULT: ${{ needs.extended.result }}
+        with:
+          script: |
+            const label = 'ci-extended-failure';
+            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const failed = process.env.RESULT !== 'success';
+            const { data: open } = await github.rest.issues.listForRepo({ ...context.repo, state: 'open', labels: label });
+            if (failed) {
+              const body = `The scheduled extended verification concluded **${process.env.RESULT}**.\n\nRun: ${run}\n\n` +
+                'Each job uploads its logs and reports as a `reports-extended-*` artifact. Triage per ci/README.md.';
+              if (open.length) {
+                await github.rest.issues.createComment({ ...context.repo, issue_number: open[0].number, body });
+              } else {
+                await github.rest.issues.create({ ...context.repo, title: 'Extended (nightly) verification is failing', labels: [label], body });
+              }
+              core.setFailed(`extended verification: ${process.env.RESULT}`);
+            } else {
+              for (const issue of open) {
+                await github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body: `Green again: ${run}` });
+                await github.rest.issues.update({ ...context.repo, issue_number: issue.number, state: 'closed' });
+              }
+            }

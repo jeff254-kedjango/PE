@@ -23,6 +23,7 @@
 #
 # Usage:  NODE_PATH=/tmp/pw/node_modules weespas-frontend/e2e/run-auth-e2e.sh [playwright args]
 #   KEEP_STACK=1     leave the stack running afterwards (prints how to stop it)
+#   E2E_REQUIRE_POSTGRES=1  fail instead of falling back to SQLite when initdb is missing (CI sets it)
 #   E2E_DOWNSTREAM=1 ALSO start the downstream services the commerce / InSAR specs need, each
 #                    authorizing every request with the Weespas session authority
 #                    (POST /internal/auth/introspect, its own throwaway credential):
@@ -108,6 +109,11 @@ if [ -n "$PG_CTL" ] && [ -x "$(dirname "$PG_CTL")/initdb" ]; then
   export DATABASE_URL="postgresql://weespas_e2e@127.0.0.1:$PG_PORT/weespas_e2e"
   echo "database: disposable Postgres on :$PG_PORT"
 else
+  # CI sets E2E_REQUIRE_POSTGRES=1: a run meant to exercise PostgreSQL must not pass on SQLite.
+  if [ "${E2E_REQUIRE_POSTGRES:-0}" = "1" ]; then
+    echo "E2E_REQUIRE_POSTGRES=1 but initdb/pg_ctl were not found — refusing the SQLite fallback" >&2
+    exit 2
+  fi
   export DATABASE_URL="sqlite:///$RUN_DIR/weespas_e2e.sqlite3"
   echo "database: disposable SQLite file (initdb not found)"
 fi

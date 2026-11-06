@@ -1,6 +1,6 @@
 from contextlib import contextmanager
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 from PE.weespas.core.config import settings
@@ -144,6 +144,21 @@ def schema_lock(bind):
             yield
         finally:
             conn.exec_driver_sql(f"SELECT pg_advisory_unlock({_SCHEMA_LOCK_KEY})")
+
+
+def guard_on_create(table, *statements: str) -> None:
+    """Run `statements` on PostgreSQL right after `create_all` CREATES `table` — for the
+    database-level guards a column definition cannot express (the append-only triggers on
+    the audit chain and the payment ledger). A fresh install builds its schema this way
+    (tests/postgres/test_fresh_install.py); an upgraded database gets the same SQL from the
+    table's migration. Never runs for a table that already exists; a no-op on SQLite."""
+    def _apply(_table, connection, **_kw) -> None:
+        if connection.dialect.name != "postgresql":
+            return
+        for stmt in statements:
+            connection.execute(text(stmt))
+
+    event.listen(table, "after_create", _apply)
 
 
 def create_tables(bind=None):

@@ -219,6 +219,12 @@ _ADDITIVE_DDL: tuple[str, ...] = (
     # un-categorised until the seller picks one. Indexed for the trending slate / category filters.
     "ALTER TABLE shops ADD COLUMN IF NOT EXISTS category VARCHAR(40)",
     "CREATE INDEX IF NOT EXISTS ix_shops_category ON shops (category)",
+    # WeesStock market consent (models/seller.py Seller.weesstock_listed, §WeesStock F4). The model
+    # gained this NOT NULL column without a statement here, so a database provisioned before it never
+    # got the column and every query loading a Seller failed (UndefinedColumn) — caught by
+    # tests/test_schema_postgis.py upgrading a database built by the initial import. Existing sellers
+    # backfill to false: NOT listed, the consent-off default the model declares.
+    "ALTER TABLE sellers ADD COLUMN IF NOT EXISTS weesstock_listed BOOLEAN NOT NULL DEFAULT false",
     # Shop handle (§8 shareable storefront URL: /shop/<handle>). Nullable — a shop without a claimed
     # handle simply keeps NULL and its storefront URL degrades to the seller_id form, so shareable
     # links exist from day one. Case-insensitive uniqueness is enforced by a FUNCTIONAL UNIQUE index

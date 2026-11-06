@@ -68,6 +68,8 @@ backup_*.sql
 *.nc
 
 # --- Logs & scratch ---
+# CI work area (virtualenvs, reports, tool downloads) — ci/lib.sh PE_WORK.
+.ci-work/
 *.log
 *.out
 # Agent/IDE scratch dir (preview run docs, dev-server logs, thread state) — never source.

@@ -1,0 +1,10 @@
+{
+  "name": "pe-e2e-tools",
+  "private": true,
+  "description": "Browser-test tooling for weespas-frontend/e2e (Playwright + axe). Deliberately NOT an app dependency: the runner resolves it through NODE_PATH (weespas-frontend/e2e/README.md). Locked by package-lock.json; CI installs it with npm ci.",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "1.64.1"
+  }
+}

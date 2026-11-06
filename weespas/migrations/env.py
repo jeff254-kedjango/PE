@@ -35,21 +35,21 @@ if str(_REPO_ROOT) not in sys.path:
 from PE.weespas.core.config import settings          # noqa: E402
 from PE.weespas.core.database import Base             # noqa: E402
 
-# Import every model module so its tables register on Base.metadata. The new
-# integration models MUST be imported for autogenerate to see them; the legacy
+# Import EVERY model module so its tables register on Base.metadata. The managed
+# models MUST be imported for autogenerate / `alembic check` to see them; the legacy
 # models are imported too (harmless — the allow-list filters them out).
-import PE.weespas.models.user             # noqa: F401,E402
-import PE.weespas.models.property         # noqa: F401,E402
-import PE.weespas.models.analytics        # noqa: F401,E402
-import PE.weespas.models.saved_search     # noqa: F401,E402
-import PE.weespas.models.contact          # noqa: F401,E402
-import PE.weespas.models.role_application  # noqa: F401,E402
-import PE.weespas.models.deletion_request  # noqa: F401,E402
-import PE.weespas.models.insar_link       # noqa: F401,E402  (the new P4a tables)
-import PE.weespas.models.billing          # noqa: F401,E402  (billing: payment_intent/ledger)
-import PE.weespas.models.metering         # noqa: F401,E402  (metering_event/user_usage_profile)
-import PE.weespas.models.auth_session     # noqa: F401,E402  (per-device sessions)
-import PE.weespas.models.revocation_outbox  # noqa: F401,E402  (revocation log)
+#
+# This used to be a hand-written list, and it missed `notification` and `flag_review`:
+# with those MANAGED tables absent from the metadata, autogenerate proposed DROP TABLE
+# notifications / flag_review / flag_review_view, and `alembic check` could never pass.
+# Walking the package cannot miss a module (tests/postgres/test_fresh_install.py).
+import importlib                                       # noqa: E402
+import pkgutil                                         # noqa: E402
+
+import PE.weespas.models as _models_pkg                # noqa: E402
+
+for _mod in pkgutil.iter_modules(_models_pkg.__path__):
+    importlib.import_module(f"{_models_pkg.__name__}.{_mod.name}")
 
 config = context.config
 

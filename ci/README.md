@@ -1,0 +1,158 @@
+# CI — automated regression and release gates
+
+Every check in GitHub Actions is a script in this directory, and the scripts run unchanged on a
+developer machine. Nothing in a workflow file does work that a local command cannot reproduce.
+
+| Document | Contents |
+|---|---|
+| this file | how to run it, the tiers, the release policy, what an administrator must configure |
+| [`TEST_INVENTORY.md`](TEST_INVENTORY.md) | every suite: service, purpose, dependencies, command, tier |
+| [`SECURITY_BASELINE.md`](SECURITY_BASELINE.md) | secret / dependency / static-analysis baselines and dispositions |
+| [`VERIFICATION.md`](VERIFICATION.md) | measured evidence: runs, counts, durations, repeatability, open items |
+
+## Running it locally
+
+Requirements: Python 3.10, Node 22, PostgreSQL 14 server + PostGIS 3, `redis-server`, `tc`
+(`ci/install-system-deps.sh` checks and prints the install command). Nothing else: virtualenvs,
+`node_modules`, dev keys and test data are built by the scripts.
+
+```bash
+ci/verify.sh pr              # the whole PR tier exactly as CI runs it, in a clean snapshot
+ci/verify.sh release         # the release tier
+ci/verify.sh pr weespas      # one job of a tier
+
+ci/test-backend.sh weespas            # weespas | weespas-postgres | commerce | insar | mobility
+ci/test-frontend.sh weespas-frontend  # weespas-frontend | insar-frontend
+ci/test-e2e.sh pr                     # pr (desktop) | release (desktop + mobile)
+ci/test-cross-service.sh release      # release | extended
+ci/security.sh                        # secrets deps sast config workflows (any subset)
+ci/repeat.sh 3 weespas commerce       # N consecutive runs, no retries
+```
+
+`ci/verify.sh` clones this repository with its full history into `/tmp`, overlays the working
+tree (tracked + new files, never ignored ones), reads the tier's jobs from
+`.github/workflows/_pipeline.yml` (`ci/scripts/pipeline_jobs.py`), runs them one after another, and
+applies the same gate CI requires. Evidence lands in `.ci-work/verify/<tier>-<time>/`.
+
+Running a single script in your own checkout works too, but two things differ from CI: an
+existing `InSAR-Final-main/backend/data/demo.duckdb` is reused rather than reseeded
+(`PE_INSAR_RESEED=1` rebuilds it), and the scripts **refuse to run** if `weespas/.env`,
+`commerce/.env` or `mobility/.env` exists. The services' settings read those files, so a real
+one would put live credentials under the tests.
+
+## What every run guarantees
+
+* **No silent skips.** Every pytest suite loads `ci/pytest_pe_guard.py`. A skipped or xfailed test
+  fails the run unless `ci/skip-allowlist.txt` lists it with a justification. The backend
+  allowlist is empty. The browser gate (`ci/scripts/playwright_gate.py`) applies the same rule, and
+  it also refuses a test that passed only on a retry.
+* **No silent loss of tests.** Each suite must execute at least its recorded number of tests
+  (`ci/baselines/test-floors.json`). A deleted, deselected or uncollected test fails the run until
+  the floor is lowered in a reviewed change. No coverage tool is in the locked environments yet,
+  so this floor, plus the route-authorization coverage tests, is the guard against unexplained
+  reductions in security and business-logic coverage.
+* **The code under test is this checkout's.** The services import `PE.<service>` from `sys.path`.
+  The guard stops the run if any `PE.*` module was loaded from outside the checkout (for example a
+  stray `PE/` directory next to it).
+* **Real engines.** PostgreSQL 14 + PostGIS 3 and Redis are throwaway instances on free localhost
+  ports (`ci/lib.sh`). `WEESPAS_REQUIRE_AUTH_TESTS=1`, `WEESPAS_REQUIRE_PG_TESTS=1` and
+  `E2E_REQUIRE_POSTGRES=1` turn a missing engine into a failure. SQLite results are reported as
+  SQLite results and never stand in for PostgreSQL.
+* **No real provider.** No payment or SMS credential may be set. The Daraja host is forced to
+  `127.0.0.1:9`. SMS codes go to the test outbox (pytest: `sms_outbox`; browser:
+  `SMS_PROVIDER=test_outbox`).
+* **Reproducible dependencies.** Python environments are installed from `requirements.txt` plus
+  the exact lock `ci/constraints/<svc>.txt`, then checked: every installed distribution must be
+  pinned at exactly its installed version (`ci/scripts/check_python_lock.py`). npm projects install
+  with `npm ci`. Tool binaries (gitleaks, OSV-Scanner, actionlint) are pinned and SHA-256 verified.
+  GitHub Actions are pinned to commit SHAs.
+* **Diagnosable failures.** Each step keeps its full log. Each suite writes JUnit (pytest, vitest)
+  or JSON (Playwright) and lists its 15 slowest tests. Every job uploads `.ci-work/reports` as the
+  artifact `reports-<tier>-<job>`, pass or fail, and appends a summary table to the job page.
+
+## Tiers
+
+No job is path-filtered. The services share identity, dependencies and helpers, so a change
+anywhere can break any of them, and every tier runs every job it lists.
+
+| Job (`_pipeline.yml`) | Command | PR | Release | Extended |
+|---|---|:-:|:-:|:-:|
+| `static` | `ci/security.sh sast config workflows` | ✔ | ✔ | ✔ |
+| `secrets` | `ci/security.sh secrets` (whole history + working tree) | ✔ | ✔ | ✔ |
+| `dependencies` | `ci/security.sh deps` | ✔ | ✔ | ✔ |
+| `weespas` | `ci/test-backend.sh weespas` | ✔ | ✔ | ✔ |
+| `weespas-postgres` | `ci/test-backend.sh weespas-postgres` | ✔ | ✔ | ✔ |
+| `commerce` | `ci/test-backend.sh commerce` (SQLite + PostgreSQL/PostGIS passes) | ✔ | ✔ | ✔ |
+| `insar` | `ci/test-backend.sh insar` | ✔ | ✔ | ✔ |
+| `mobility` | `ci/test-backend.sh mobility` | ✔ | ✔ | ✔ |
+| `weespas-frontend` | `ci/test-frontend.sh weespas-frontend` | ✔ | ✔ | ✔ |
+| `insar-frontend` | `ci/test-frontend.sh insar-frontend` | ✔ | ✔ | ✔ |
+| `browser-e2e` | `ci/test-e2e.sh pr` / `release` | desktop | desktop + mobile | desktop + mobile |
+| `cross-service` | `ci/test-cross-service.sh release` / `extended` | — | ✔ | ✔ + M2 fence, 3 trials, DB partition |
+| `repeatability` | `ci/repeat.sh 3 <suite>` per backend suite | — | — | ✔ |
+| **`gate` — "Required checks"** | `ci/scripts/gate.py <tier>` | ✔ | ✔ | ✔ |
+
+* **PR tier** (`ci.yml`) runs on every pull request, on every push to `main`, in the merge queue
+  (`merge_group`) and on demand.
+* **Release tier** (`release.yml`) runs on `v*` tags, on pull requests into `release/**`, and on
+  demand. It is the complete designated regression suite. A green PR tier does not replace it.
+* **Extended tier** (`extended.yml`) runs nightly at 02:30 UTC (05:30 Nairobi) and on demand. A red
+  run opens an issue labelled `ci-extended-failure` with the run link, or comments on the open one.
+  The next green run closes it. The run itself also stays red on the Actions page.
+
+The `gate` job runs `if: always()` and passes only if **every** job its tier requires concluded
+`success`. A skipped, cancelled, missing or unknown job fails it. `ci/security.sh workflows`
+(`pipeline_jobs.py --check`) fails if any workflow job is missing from the gate's `needs`, or if
+the gate's per-tier expectations differ from the jobs that actually run.
+
+## Release policy
+
+### Required before merge into `main`
+
+Exactly one required status check: **`PR / Required checks`**. That is the PR-tier `gate` job:
+the reusable-workflow check name is `<caller job> / <called job>`. Requiring the gate alone is
+deliberate. Branch protection that lists individual jobs is satisfied by a job that was *skipped*,
+whereas the gate is not.
+
+### Required before release
+
+**`Release / Required checks`** must be green on the exact commit being released:
+* protect `release/**` branches and require `Release / Required checks` on pull requests into them;
+* or run *Release verification* (`workflow_dispatch`) on the commit, or let the `v*` tag push run it.
+  The deployment that follows (out of scope here) must consume a green run. Configure that with a
+  GitHub Environment whose deployment protection rules require it.
+
+### Scheduled
+
+*Extended verification* nightly. Failures are tracked as `ci-extended-failure` issues, which a
+maintainer triages within one working day. GitHub disables scheduled workflows after 60 days with
+no repository activity, so re-enable it from the Actions page if that happens.
+
+### Administrator configuration (not done by this change; nothing here can enforce it)
+
+1. **Settings → Rules → Rulesets → New branch ruleset** targeting `main` (the default branch):
+   * Require a pull request before merging (≥1 approval; dismiss stale approvals).
+   * Require status checks to pass: add **`PR / Required checks`**. Enable *Require branches to be
+     up to date before merging*, or use the merge queue (the workflow already listens to `merge_group`).
+   * Block force pushes; restrict deletions.
+   * Leave the bypass list empty (or admins only, audited).
+2. A second ruleset for `release/**` requiring **`Release / Required checks`**.
+3. A tag ruleset for `v*` restricting tag creation to release managers.
+4. **Settings → Actions → General**: allow GitHub-owned actions only (every action used here is
+   `actions/*`, pinned by SHA); set workflow permissions to *read repository contents*.
+5. Make sure Issues are enabled (the nightly failure tracker needs them).
+6. Optionally, a `production` Environment whose protection rules require a green release run.
+
+Until the rulesets exist, these checks report results but **do not block** merges or releases.
+
+## Maintaining it
+
+| Change | How |
+|---|---|
+| a Python dependency | edit `requirements.txt`, then `ci/lock-python.sh <svc> --seed <svc>/.venv` and review the lock diff |
+| an npm dependency | `npm install` in the project, then commit `package-lock.json` (CI uses `npm ci`) |
+| a new advisory blocks CI | upgrade the package, or record it in `ci/security/vulnerability-baseline.json` with evidence and a disposition (`SECURITY_BASELINE.md`) |
+| a verified secret false positive | add its fingerprint to `.gitleaksignore`, with the evidence in a comment above it |
+| fixed lint / bandit / ruff findings | rerun the ratchet with `--write` (`ci/scripts/ratchet.py`) to tighten the baseline |
+| a test that genuinely cannot run in CI | do not skip it: provide its dependency. Only a property of the test itself (e.g. one viewport) goes into `ci/skip-allowlist.txt` |
+| a new CI job | add it to `_pipeline.yml`, to the `gate` job's `needs`, and to `ci/scripts/gate.py` `TIERS` (the parity check enforces all three) |

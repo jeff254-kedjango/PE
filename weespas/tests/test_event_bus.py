@@ -21,7 +21,10 @@ from PE.weespas.services import event_bus
 
 def _redis_up() -> bool:
     async def _ping() -> bool:
-        c = aioredis.Redis.from_url(settings.redis_url, decode_responses=True)
+        # Bounded: an address that silently drops packets must read as "no Redis" in seconds,
+        # not hold collection for the OS TCP timeout (minutes). CI turns the skip into a failure.
+        c = aioredis.Redis.from_url(settings.redis_url, decode_responses=True,
+                                    socket_connect_timeout=2, socket_timeout=2)
         try:
             return bool(await c.ping())
         finally:

@@ -54,13 +54,29 @@ async function device(browser, name, person) {
   return { name, context, page, token: await storedToken(page) };
 }
 
-/** The commerce token this device's page minted (it opens the markets board). */
+/** The commerce token this device's page minted (it opens the markets board).
+ *
+ * Each mint's body is read the moment its response arrives, and the LATEST one is returned once the
+ * board is shown — the token the markets page holds. Waiting for "the next mint response" instead
+ * could catch a mint fired by the page being LEFT (the home page mints too, right after sign-in),
+ * whose body the navigation then discards: measured once in a full run ("Response body is not
+ * available for a response that was navigated away from"). */
 async function commerceTokenOf(d) {
-  const minted = d.page.waitForResponse((r) => r.url().includes('/commerce/session-token') && r.ok());
-  await d.page.goto('/markets');
-  const token = (await (await minted).json()).token;
-  await expect(d.page.getByTestId('markets-empty').or(d.page.getByRole('table'))).toBeVisible();
-  return token;
+  const tokens = [];
+  const onResponse = async (r) => {
+    if (!r.url().includes('/commerce/session-token') || !r.ok()) return;
+    const body = await r.json().catch(() => null);   // a mint by the page being left may lose its body
+    if (body?.token) tokens.push(body.token);
+  };
+  d.page.on('response', onResponse);
+  try {
+    await d.page.goto('/markets');
+    await expect(d.page.getByTestId('markets-empty').or(d.page.getByRole('table'))).toBeVisible();
+    await expect.poll(() => tokens.length, { message: 'the markets page minted a commerce token' }).toBeGreaterThan(0);
+    return tokens.at(-1);
+  } finally {
+    d.page.off('response', onResponse);
+  }
 }
 
 /** The InSAR token this device's page minted when opening the risk map from the menu. */

@@ -1,0 +1,293 @@
+# The verification pipeline, called by ci.yml (tier pr), release.yml (tier release) and
+# extended.yml (tier extended). Every job runs a ci/*.sh script — the same command a developer runs
+# locally (ci/README.md) — and uploads its logs + JUnit/JSON reports, pass or fail.
+#
+# Tiers (ci/README.md "Release policy"):
+#   pr        static + config + workflows, secrets, dependency vulnerabilities, every backend suite
+#             (real PostgreSQL/PostGIS/Redis), both frontends, browser e2e (desktop, full stack)
+#   release   pr + browser e2e on BOTH projects + cross-service integration over real processes
+#   extended  release + the cross-service extras (previous release's commerce, 3 startup trials,
+#             database partition) + every backend suite three times in a row
+# No job is path-filtered: shared code and dependencies make any change able to break any service.
+# The `gate` job is the one status branch protection requires (ci/scripts/gate.py).
+name: pipeline
+
+on:
+  workflow_call:
+    inputs:
+      tier:
+        description: pr | release | extended
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  PE_PG_MAJOR: "14"
+  PE_PYTHON_VERSION: "3.10"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: ci/security.sh sast config workflows
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.tier }}-static
+          path: .ci-work/reports
+          retention-days: 30
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0            # the WHOLE history is scanned, not only this change
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: ci/security.sh secrets
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.tier }}-secrets
+          path: .ci-work/reports
+          retention-days: 30
+
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: ci/security.sh deps
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.tier }}-dependencies
+          path: .ci-work/reports
+          retention-days: 30
+
+  weespas:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          system: "true"
+      - run: ci/test-backend.sh weespas
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.tier }}-weespas
+          path: .ci-work/reports
+          retention-days: 30
+
+  weespas-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0            # the migration tests rebuild production's history from git
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          system: "true"
+      - run: ci/test-backend.sh weespas-postgres
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.tier }}-weespas-postgres
+          path: .ci-work/reports
+          retention-days: 30
+
+  commerce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0            # the schema-upgrade test builds databases with earlier releases
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          system: "true"
+      - run: ci/test-backend.sh commerce
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.tier }}-commerce
+          path: .ci-work/reports
+          retention-days: 30
+
+  insar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          system: "true"
+      - run: ci/test-backend.sh insar
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.tier }}-insar
+          path: .ci-work/reports
+          retention-days: 30
+
+  mobility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          system: "true"
+      - run: ci/test-backend.sh mobility
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.tier }}-mobility
+          path: .ci-work/reports
+          retention-days: 30
+
+  weespas-frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: "true"
+      - run: ci/test-frontend.sh weespas-frontend
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.tier }}-weespas-frontend
+          path: .ci-work/reports
+          retention-days: 30
+
+  insar-frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: "true"
+      - run: ci/test-frontend.sh insar-frontend
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.tier }}-insar-frontend
+          path: .ci-work/reports
+          retention-days: 30
+
+  browser-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PE_PLAYWRIGHT_WITH_DEPS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: "true"
+          system: "true"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('ci/e2e-tools/package-lock.json') }}
+      - run: ci/test-e2e.sh ${{ inputs.tier == 'pr' && 'pr' || 'release' }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.tier }}-browser-e2e
+          path: .ci-work/reports
+          retention-days: 30
+
+  cross-service:
+    if: inputs.tier != 'pr'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0            # --with-m2 runs the previous release from git
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          system: "true"
+      - run: ci/test-cross-service.sh ${{ inputs.tier }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.tier }}-cross-service
+          path: .ci-work/reports
+          retention-days: 30
+
+  repeatability:
+    if: inputs.tier == 'extended'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [weespas, weespas-postgres, commerce, insar, mobility]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          system: "true"
+      - run: ci/repeat.sh 3 ${{ matrix.suite }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.tier }}-repeatability-${{ matrix.suite }}
+          path: .ci-work/reports
+          retention-days: 30
+
+  gate:
+    name: Required checks
+    if: always()
+    needs: [static, secrets, dependencies, weespas, weespas-postgres, commerce, insar, mobility,
+            weespas-frontend, insar-frontend, browser-e2e, cross-service, repeatability]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: ci/scripts
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+          TIER: ${{ inputs.tier }}
+        run: python3 ci/scripts/gate.py "$TIER"

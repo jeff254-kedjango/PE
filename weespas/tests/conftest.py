@@ -31,8 +31,12 @@ if str(_REPO_ROOT) not in sys.path:
 os.environ.setdefault("LEGACY_STORE_FENCE_ON_STARTUP", "false")
 
 # A disposable SQLite DB just for the test process. Created lazily by
-# SQLAlchemy; removed at session end (see _cleanup fixture below).
-_TEST_DB = Path(tempfile.gettempdir()) / "weespas_test.sqlite3"
+# SQLAlchemy; removed at session end (see _cleanup fixture below). The directory is
+# private to THIS process: a fixed path in the shared temp dir let two concurrent runs
+# (two checkouts, or CI-equivalent runs side by side) share one database — and the
+# first to finish deleted it under the other.
+_TEST_DB_DIR = Path(tempfile.mkdtemp(prefix="weespas-test-"))
+_TEST_DB = _TEST_DB_DIR / "weespas_test.sqlite3"
 
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{_TEST_DB}")
 os.environ.setdefault("SECRET_KEY", "test-only-secret-not-used-in-prod")
@@ -44,10 +48,7 @@ import pytest
 @pytest.fixture(scope="session", autouse=True)
 def _cleanup_test_db():
     yield
-    try:
-        _TEST_DB.unlink()
-    except FileNotFoundError:
-        pass
+    _shutil.rmtree(_TEST_DB_DIR, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------

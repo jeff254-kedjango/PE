@@ -1,0 +1,6 @@
+# CI-only static analysis. Never installed into a service environment.
+# Locked in ci/constraints/tools.txt (ci/lock-python.sh tools). Dependency and secret scanning use
+# pinned, checksum-verified binaries instead (OSV-Scanner, gitleaks — ci/security.sh): pip-audit's
+# dependency set has no release without a HIGH advisory (filelock) on Python 3.10.
+bandit
+ruff

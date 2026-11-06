@@ -126,13 +126,15 @@ Every service has a launcher in `dev/`, and `work_flow.md` documents the exact p
 the order to start things in. Each backend has its own `requirements.txt` and expects its
 own virtualenv; the frontend is a standard Vite app.
 
-Test suites (all must be green before a change lands):
+Test suites (all must be green before a change lands). CI runs every one of them on real
+PostgreSQL + PostGIS and Redis, with no skips. The same commands run locally (`ci/README.md`):
 
 ```bash
-cd commerce && .venv/bin/pytest tests/     # commerce API
-cd weespas  && .venv/bin/pytest tests/     # identity, listings, flags
-cd weespas-frontend && npx vitest run      # React components + hooks
-cd weespas-frontend && npx tsc --noEmit    # type check
+ci/verify.sh pr                            # the whole PR gate, exactly as CI runs it
+ci/test-backend.sh weespas                 # one suite: weespas | weespas-postgres | commerce | insar | mobility
+ci/test-frontend.sh weespas-frontend       # tsc, lint ratchet, vitest, production build + CSP check
+ci/test-e2e.sh pr                          # Playwright against a throwaway full stack
+ci/security.sh                             # secrets, dependency advisories, static analysis, config
 ```
 
 ---

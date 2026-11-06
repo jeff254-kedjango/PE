@@ -1,0 +1,25 @@
+# Release verification — the FULL designated regression suite. A passing PR tier does not replace it.
+# Runs on a version tag, on pull requests into release/** branches (protect those to require
+# "Release / Required checks"), and on demand for any commit about to be released.
+name: Release verification
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    branches: ["release/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release
+    uses: ./.github/workflows/_pipeline.yml
+    with:
+      tier: release

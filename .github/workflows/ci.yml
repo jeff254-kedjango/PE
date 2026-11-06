@@ -1,0 +1,25 @@
+# Pull-request and main-branch verification — the merge gate.
+# Branch protection / ruleset for `main` requires ONE status: "PR / Required checks"
+# (ci/README.md "Release policy"). It is green only if every PR-tier job passed.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pr:
+    name: PR
+    uses: ./.github/workflows/_pipeline.yml
+    with:
+      tier: pr

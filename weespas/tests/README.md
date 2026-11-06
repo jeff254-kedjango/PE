@@ -29,7 +29,7 @@ before the app imports, so tests never connect to the live Postgres
 | `test_analytics_session_middleware.py` | The analytics session row: created with a cookie, presence written at most once a minute, the anonymous → signed-in link written at once, the id reported without a re-read |
 | `test_admission.py` | Admission control (`middleware/admission.py`): within the bound served; beyond it a prompt 503 + Retry-After; health never shed; no slot leaked after a burst; 0 = off |
 | `test_authority_coverage.py` | Every route on the real route table is authorized by the session authority or explicitly public |
-| `postgres/` | Real PostgreSQL (+ Redis where relevant): the linearization point and races (`test_authority_concurrency.py`), standby / timeouts / pool exhaustion / outage (`test_authority_failures.py`), Weespas' own routes bounded on the request pool — a silent primary, locks, outage and recovery, TCP liveness, sign-in 503 (`test_request_pool_bounds.py`), the linearization point and stress on the production authority engine — autocommit — and its statement log (`test_authority_engine.py`), the M2 → M3 upgrade with M2's own code (`test_migration_upgrade.py`). Set `WEESPAS_REQUIRE_PG_TESTS=1` in CI |
+| `postgres/` | Real PostgreSQL (+ Redis where relevant): the linearization point and races (`test_authority_concurrency.py`), standby / timeouts / pool exhaustion / outage (`test_authority_failures.py`), Weespas' own routes bounded on the request pool — a silent primary, locks, outage and recovery, TCP liveness, sign-in 503 (`test_request_pool_bounds.py`), the linearization point and stress on the production authority engine — autocommit — and its statement log (`test_authority_engine.py`), the M2 → M3 upgrade with M2's own code (`test_migration_upgrade.py`), the fresh install (`create_all` + `alembic stamp head`) and its parity with an upgraded database, append-only guards included (`test_fresh_install.py`). Set `WEESPAS_REQUIRE_PG_TESTS=1` in CI |
 
 ### Authentication tests need Redis
 
@@ -46,6 +46,13 @@ the production Lua scripts, so they run against a real Redis rather than a fake:
 No SMS is ever sent: delivery is replaced by an in-memory recorder (`sms_outbox`
 in `conftest.py`). The browser-level journeys live in
 `weespas-frontend/e2e/` (Playwright).
+
+## In CI
+
+`ci/test-backend.sh weespas` and `ci/test-backend.sh weespas-postgres` (see `ci/README.md`) run
+these with both `WEESPAS_REQUIRE_*` flags set, a private Redis behind `REDIS_URL` for the event bus,
+PostgreSQL 14 on `PATH`, the full git history, and `ci/pytest_pe_guard.py`. That plugin fails the
+run on ANY skip, so `test_event_bus.py` and the git-history migration tests cannot quietly not run.
 
 ## Worth adding next
 - Endpoint-level integration tests against a transactional SQLite/Postgres

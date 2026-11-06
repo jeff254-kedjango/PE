@@ -1,0 +1,10 @@
+# Skips CI accepts — each one a deliberate property of the test, never a missing dependency.
+# Format:  <node id glob> | <skip-reason regex> | <why this skip is legitimate in CI>
+# Read by ci/pytest_pe_guard.py (pytest node ids) and ci/scripts/playwright_gate.py
+# (`e2e:<spec> > <title path> [<project>]`). Anything not listed here fails the run.
+#
+# pytest: none. Every backend test must run in CI.
+#
+# Playwright: the two journeys that are defined for ONE viewport.
+e2e:auth.e2e.cjs > * [mobile] | hardware-keyboard journey | Keyboard-only sign-in journey; on the touch project the same pages are covered by the layout test (auth.e2e.cjs).
+e2e:device-sessions.e2e.cjs > * [mobile] | multi-device journey runs once, on the desktop project | Three separate browser contexts are the "devices"; the mobile viewport would only repeat the identical journey (spec header).

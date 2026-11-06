@@ -23,7 +23,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.sql import func
 
-from PE.weespas.core.database import Base
+from PE.weespas.core.database import Base, guard_on_create
 
 
 # Intent lifecycle states.
@@ -63,8 +63,9 @@ class PaymentIntent(Base):
 
 class PaymentLedger(Base):
     """Append-only record of a settled payment + what it granted. UNIQUE mpesa_receipt
-    is the idempotency key. Never UPDATE/DELETE (optionally enforced by a trigger, like
-    notification_audit)."""
+    is the idempotency key. Never UPDATE/DELETE — enforced on PostgreSQL by a trigger, like
+    notification_audit (migration a1b2c3d4e5f6 on an upgraded database, the guard at the
+    end of this module on a fresh one)."""
     __tablename__ = "payment_ledger"
 
     # BigInteger on Postgres (the real target); SQLite only autoincrements a plain
@@ -81,3 +82,25 @@ class PaymentLedger(Base):
     quota = Column(Integer, nullable=False)           # what was granted (audit)
     window_seconds = Column(Integer, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+# APPEND-ONLY guard for the ledger on a FRESH install: migration a1b2c3d4e5f6's own SQL, run when
+# create_all CREATES the table (core.database.guard_on_create). Without it a freshly installed
+# payment_ledger accepted UPDATE / DELETE / TRUNCATE — the "exactly one ledger row per settled
+# payment" record was mutable. Parity with an upgraded database: tests/postgres/test_fresh_install.py.
+guard_on_create(
+    PaymentLedger.__table__,
+    """
+        CREATE OR REPLACE FUNCTION payment_ledger_append_only()
+        RETURNS trigger AS $$
+        BEGIN
+            RAISE EXCEPTION 'payment_ledger is append-only (no % allowed)', TG_OP;
+        END;
+        $$ LANGUAGE plpgsql;
+        """,
+    """
+        CREATE TRIGGER trg_payment_ledger_no_update
+        BEFORE UPDATE OR DELETE OR TRUNCATE ON payment_ledger
+        FOR EACH STATEMENT EXECUTE FUNCTION payment_ledger_append_only();
+        """,
+)

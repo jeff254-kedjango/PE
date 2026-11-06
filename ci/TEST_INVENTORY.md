@@ -1,0 +1,260 @@
+# Test inventory
+
+Every test suite and check in the repository, its purpose, dependencies, the command that runs
+it, and its CI tier. Investigated at `4406314` plus this change. Counts are test functions in the
+source; the executed counts (parametrization included) are in [`VERIFICATION.md`](VERIFICATION.md).
+
+**Tiers:** PR = `ci.yml`, on every pull request and on pushes to `main` (required). Release =
+`release.yml`. Extended = `extended.yml` (nightly). Every PR-tier suite also runs in the release
+and extended tiers, and the extended tier runs each backend suite three times.
+
+## Summary
+
+| # | Area | Suite | Service | Runs on | Command | Tier |
+|---|---|---|---|---|---|---|
+| 1 | backend | `weespas/tests` (49 files, not `postgres/`) | Weespas | SQLite file + real Redis (auth Lua scripts, Pub/Sub) | `ci/test-backend.sh weespas` | PR |
+| 2 | backend | `weespas/tests/postgres` (6 files) | Weespas | throwaway PostgreSQL 14 clusters + Redis + git history | `ci/test-backend.sh weespas-postgres` | PR |
+| 3 | backend | `commerce/tests` (49 files), pass 1 | Commerce | SQLite + real Redis (denylist) + PostGIS for the PostGIS suites | `ci/test-backend.sh commerce` | PR |
+| 4 | backend | `commerce/tests`, pass 2 (`COMMERCE_TEST_DB=postgres`) | Commerce | **PostgreSQL 14 + PostGIS 3**, production schema, real Redis | (same job) | PR |
+| 5 | backend | `InSAR-Final-main/backend/tests` (23 files) | InSAR | seeded synthetic `demo.duckdb` + spatial ext., private Redis | `ci/test-backend.sh insar` | PR |
+| 6 | backend | `mobility/tests` (4 files) | Mobility | real Redis (GEO + Pub/Sub) | `ci/test-backend.sh mobility` | PR |
+| 7 | frontend | Weespas frontend: `npm ci`, `tsc --noEmit`, ESLint ratchet, vitest (99 files), production build + image-CSP deployability check | Weespas + Commerce UI | Node 22 | `ci/test-frontend.sh weespas-frontend` | PR |
+| 8 | frontend | InSAR frontend: `npm ci`, `tsc -b` + production build | InSAR | Node 22 | `ci/test-frontend.sh insar-frontend` | PR |
+| 9 | browser | `weespas-frontend/e2e/*.e2e.cjs` (6 specs), desktop project | all three + both SPAs | full throwaway stack (below) | `ci/test-e2e.sh pr` | PR |
+| 10 | browser | the same 6 specs, desktop + mobile projects | | | `ci/test-e2e.sh release` | Release |
+| 11 | cross-service | `dev/e2e/downstream_revocation_e2e.py`, `concurrent_startup_check.py` (1 trial) | all three | real processes, PostgreSQL ×2 (+PostGIS), Redis | `ci/test-cross-service.sh release` | Release |
+| 12 | cross-service | the above + `--with-m2`, 3 startup trials, `db_partition_check.py` (tc netem in a user+net namespace) | Weespas, Commerce | + git history, `unshare`, `tc` | `ci/test-cross-service.sh extended` | Extended |
+| 13 | repeatability | rows 1–6, three consecutive runs each, no retries | all | as above | `ci/repeat.sh 3 <suite>` | Extended |
+| 14 | security | gitleaks: full history + working tree | repo | — | `ci/security.sh secrets` | PR |
+| 15 | security | OSV-Scanner over every lock, baseline gate | all | network (OSV) | `ci/security.sh deps` | PR |
+| 16 | static | bandit + ruff ratchets; config checks; actionlint + gate parity; `bash -n` / shellcheck | all | — | `ci/security.sh sast config workflows` | PR |
+| 17 | locks | each Python env installed from its lock, then lock-checked; `npm ci` | all | — | every job | PR |
+
+## How each infrastructure-dependent test is kept from skipping silently
+
+| Precondition (as found) | Behaviour before | In CI |
+|---|---|---|
+| Weespas auth tests need Redis (`conftest.auth_redis_url`) | skip, or fail with `WEESPAS_REQUIRE_AUTH_TESTS=1` | flag set; private `redis-server` |
+| Weespas `tests/postgres` need `initdb` | skip, or fail with `WEESPAS_REQUIRE_PG_TESTS=1` | flag set; PostgreSQL 14 on PATH |
+| Weespas migration tests need git history | `pytest.skip("git history not available")` | full-history checkout; the runner fails early without it; guard refuses the skip |
+| Weespas `test_event_bus.py` probes `settings.redis_url` at import | **silent skip** (and a ~2 min hang on an address that drops packets) | `REDIS_URL` → a private Redis; probe now times out in 2 s; guard refuses the skip |
+| Commerce `test_proximity_postgis.py` needs `COMMERCE_TEST_PG_URL` | **silent skip** | throwaway PostGIS database provided |
+| Commerce money paths need a Redis denylist | 503 → test failure (not a skip) | private Redis provided |
+| Commerce `test_categories.py` parity needs the frontend checked out | skip | the monorepo checkout always has it; guard refuses the skip |
+| InSAR classification / uncertainty suites need `data/demo.duckdb` | skip | seeded with the deterministic synthetic seed first |
+| InSAR synthetic-only invariants skip for AOIs with provenance `insar` | skip | tracked `provenance.json` marks all AOIs `partial`, so they run; a change to `insar` would be refused until justified |
+| InSAR `test_session_revocation` / `test_ratelimit_redis` need `redis-server` | skip | installed; guard refuses the skip |
+| Mobility: every test needs Redis (autouse fixture) | **silent skip of all 19** (proven: exit 0) | private Redis; guard refuses the skip (proven: exit 1) |
+| Playwright runner: no `initdb` → SQLite | **silent fallback** | `E2E_REQUIRE_POSTGRES=1` (new): exit 2 instead |
+| Playwright downstream specs need `E2E_DOWNSTREAM=1` | skip | always set; the Playwright gate refuses the skip |
+| Playwright accessibility scan needs `@axe-core/playwright` | skip | locked in `ci/e2e-tools`; gate refuses the skip |
+| Two Playwright journeys defined for one viewport (`isMobile`) | skip on the mobile project | **allowlisted** in `ci/skip-allowlist.txt` with the reason (the only two entries) |
+
+## Not run by CI, and why
+
+| Item | What it is | Why not in CI | What it would take |
+|---|---|---|---|
+| `commerce/e2e/*.js` (25 scripts: `run_all.js`, `commerce.e2e.js`, `*.fe.e2e.js`, `*.visual.js`, `trending.perf.js`) | Playwright scripts against the **persistent, seeded dev stack** on fixed ports (8000/8003/5173), with the dev login | they need the developer's seeded catalogue and live services; `run_all.js` *skips* any script whose services are down. Their API-level money assertions are covered by Commerce pass 2 on PostGIS, and the browser commerce journeys by `downstream.e2e.cjs` | a seeding fixture + throwaway-stack launcher like `run-auth-e2e.sh`; visual / perf scripts belong to a separate visual-regression / performance workstream |
+| `commerce/e2e/expiry_sweep_live.py`, `cleanup_run.py` | DB-direct maintenance probes on the dev database | operate on a live dev database | out of scope |
+| `mobility/e2e/dispatch.e2e.js` | dispatch flow against a running mobility server | no launcher; mobility is the earliest-stage service. Its unit + Redis suite runs in the PR tier | a throwaway launcher |
+| `InSAR-Final-main/frontend/scripts/drive*.mjs`, `probe.mjs`, `inspect-layout.mjs`, `shot_phaseA.mjs` | manual Playwright probes and screenshots of the InSAR SPA | exploratory, no assertions | the InSAR SPA's contracts are asserted by `downstream.e2e.cjs` (no-data vs measured 0.0, HIGH tier preserved, session-ended redirect) |
+| `dev/bench/*` | capacity / latency benchmarks (`RESULTS.md`) | performance benchmarking is out of scope for this workstream | — |
+| `weespas/e2e/seed_*.py`, `dev/e2e/insar_nodata_fixture.py` | fixtures used **by** the browser suites | not tests; exercised through rows 9–10 | — |
+| `weespas/redis_test.py` | a manual `PING localhost:6379` | not a test (not collected: `testpaths = tests`) | — |
+
+## Frontend unit tests (vitest, `weespas-frontend`)
+
+99 files: `api` 8 · `components/trade` 18 · `components/trade/seller` 16 · `utils` 9 ·
+`components/layout` 7 · `pages` 7 · `hooks` 6 · `components/map` 5 · `components/property` 5 ·
+`components/ui` 3 · `context` 2 · `components` 2 · `components/auth` 2 · `components/staff` 2 ·
+`components/{admin,analytics,billing,profile,shorts}` 1 each · `styles` 1 · `scripts` 1 (`image-csp.test.mjs`).
+jsdom; no network. **The InSAR frontend has no unit-test framework**: its checks are type
+checking and the production build, and its behaviour is asserted in the browser by
+`downstream.e2e.cjs`. A unit framework there is a recommended follow-up (see `VERIFICATION.md`).
+
+## Browser suites (`weespas-frontend/e2e`, Playwright 1.64.1 + axe 4.14.0, Chromium)
+
+Stack per run (`run-auth-e2e.sh`, every port free and private): Redis, PostgreSQL 14 + PostGIS
+(initdb), Weespas API with 2 workers, Commerce API, the InSAR read API on a no-data fixture copy of
+the demo DB, the InSAR SPA, the Weespas SPA as a production build. SMS goes to the test outbox,
+there is no payment provider, and public hosts are answered locally. Afterwards the API log is
+scanned for any issued code.
+
+| Spec | Covers |
+|---|---|
+| `auth.e2e.cjs` | two-step sign-up, phone code + password sign-in, unverified / deactivated accounts, keyboard-only journey, layout + named controls, axe accessibility scan |
+| `account-security.e2e.cjs` | phone change (step-up + code), password change, "sign out other devices", a session revoked elsewhere; the revoked token is never re-sent |
+| `device-sessions.e2e.cjs` | three devices; per-device sign-out enforced by Weespas **and** Commerce **and** InSAR; sign-out with Redis paused; "outcome unknown" not shown as done |
+| `downstream.e2e.cjs` | Commerce and InSAR from a signed-in browser: token renewal, no loops, revoked Weespas session → one redirect; InSAR no-data vs measured 0.0, HIGH preserved, CSV |
+| `map-popup-xss.e2e.cjs` | stored-XSS payloads in map popups; popup image privacy |
+| `image-privacy.e2e.cjs` | no unapproved image host contacted; the `img-src` CSP delivered and enforced; redirect-to-untrusted blocked |
+
+**Payments in the browser:** no spec drives a checkout. The repository's Daraja "mock" is the
+monkeypatched `mpesa_client.stk_query` in `weespas/tests/test_billing_service.py`, which proves the
+billing state machine (forged callbacks, duplicate settles, Daraja unreachable). There is no
+HTTP-level Daraja mock to reuse for a browser payment journey; that is recorded as a gap. In every
+CI environment billing is disabled (no credentials) and the Daraja host is `127.0.0.1:9`.
+
+## Backend suites, per file
+
+Every file runs in the PR tier (and therefore in release and extended), with no skips. Commerce
+runs twice: SQLite and PostgreSQL + PostGIS. Its PostgreSQL pass deselects exactly 4 tests whose
+subject is SQLite itself or a SQLite-only harness, and each of those runs in the SQLite pass
+(`ci/test-backend.sh`, with the reasons).
+
+### weespas (49 files, 526 test functions before parametrization)
+
+| file | tests | purpose | dependencies |
+|---|---:|---|---|
+| `test_admin_bootstrap.py` | 19 | Administrator privileges | Redis (private, real Lua scripts) |
+| `test_admission.py` | 4 | Admission control (middleware/admission.py) | SQLite file, in-process |
+| `test_analytics_session_middleware.py` | 5 | The analytics session middleware (middleware/session.py) writes at most once a minute per visitor | SQLite file, in-process |
+| `test_auth_flows.py` | 54 | Authentication, sign-up and account-lifecycle journeys through the real HTTP API | Redis (private, real Lua scripts) |
+| `test_auth_security.py` | 6 | Auth primitives | SQLite file, in-process |
+| `test_authority_coverage.py` | 1 | Every Weespas route is either authorized by the session authority or explicitly public — checked on the REAL route table | SQLite file, in-process |
+| `test_avatar_downscale.py` | 8 | Avatar downscale-on-transcode — services/image_processing.py | SQLite file, in-process |
+| `test_billing_router_hardening.py` | 8 | Router-level tests for the billing security-hardening pass | SQLite file, in-process |
+| `test_billing_service.py` | 22 | Billing state machine | SQLite file, in-process |
+| `test_billing_tasks.py` | 3 | The reconciliation sweep task | SQLite file, in-process |
+| `test_celery_publish_bounds.py` | 2 | A broker outage must not stall the request that publishes a task | SQLite file, in-process |
+| `test_celery_task_registry.py` | 5 | Contract tests for the Celery task REGISTRY — names, routing, and module identity | SQLite file, in-process |
+| `test_commerce_token.py` | 6 | Commerce session-token bridge | SQLite file, in-process |
+| `test_config_parsing.py` | 9 | Config CSV-parsing properties for the security-hardening pass | SQLite file, in-process |
+| `test_confirmed_listings.py` | 5 | POST /insar/listings/confirmed — batch "is this listing ground-confirmed?" badge feed | SQLite file, in-process |
+| `test_contact_post.py` | 8 | §8.1b — POST /insar/contact | SQLite file, in-process |
+| `test_contact_service.py` | 6 | §8.1b pair-radiate — contact_service.viewer_building_ids_in_aoi (Chunk 1) | SQLite file, in-process |
+| `test_contact_stream.py` | 4 | §8.1b — GET /insar/contact/stream | SQLite file, in-process |
+| `test_deletion_requests.py` | 3 | Staff deletion requests can never delete an admin | SQLite file, in-process |
+| `test_device_sessions.py` | 31 | Per-device sign-out is real (services/session_service.py, routers/me.py), and enforced by the session authority for all  | SQLite file, in-process |
+| `test_entitlement_service.py` | 19 | Entitlement primitive tests (PE/billing_architecture.md §2, step 1) | SQLite file, in-process |
+| `test_event_bus.py` | 5 | Chunk 0 — generic SSE + Redis Pub/Sub rail (services/event_bus.py) | Redis Pub/Sub (`REDIS_URL`) |
+| `test_featured_trust.py` | 13 | Trust-weighted featured listings (the free 'advertisement' surface) | SQLite file, in-process |
+| `test_flag_reviews.py` | 9 | Flag-review queue — service + router, the staff/admin side of "flag a building" | SQLite file, in-process |
+| `test_geo_fuzz.py` | 7 | Coordinate fuzzing tests (PE/billing_architecture.md §5, step 2) | SQLite file, in-process |
+| `test_health.py` | 3 | Smoke tests | SQLite file, in-process |
+| `test_insar_bridge.py` | 23 | InSAR↔Weespas bridge | SQLite file, in-process |
+| `test_insar_listing_risk.py` | 5 | GET /insar/listing/{id}/risk — the honest 3-state coverage badge (work_flow.md §9.3 B) | SQLite file, in-process |
+| `test_insar_verify.py` | 5 | Background InSAR footprint-verification of a listing (services.insar_verify_tasks) | SQLite file, in-process |
+| `test_internal_auth.py` | 12 | POST /internal/auth/introspect — the session authority commerce and InSAR ask on every protected request (routers/intern | SQLite file, in-process |
+| `test_media_policy.py` | 19 | Media URLs a client may store through the Weespas API — today, the profile avatar | Redis (private, real Lua scripts) |
+| `test_metering_service.py` | 4 | Metering service — event recording + the action vocabulary guard | SQLite file, in-process |
+| `test_notifications.py` | 6 | In-app notification inbox — service + router, with the cardinal SECURITY guard | SQLite file, in-process |
+| `test_otp_service.py` | 46 | One-time-code service | Redis (private, real Lua scripts) |
+| `test_policy_engine.py` | 11 | Company-detection policy engine — scoring + the free/metered gate | SQLite file, in-process |
+| `test_policy_tasks.py` | 3 | The company-detection beat job | SQLite file, in-process |
+| `test_rbac.py` | 8 | Role-based access control logic | SQLite file, in-process |
+| `test_resolver_disambiguation.py` | 19 | Attribute-aware resolver — the "bad pin" disambiguation, veto, land, provisional tier | SQLite file, in-process |
+| `test_reveal_endpoint.py` | 8 | Reveal endpoint tests (PE/billing_architecture.md §6, step 3) | SQLite file, in-process |
+| `test_revocation_log.py` | 9 | The revocation log, authority health, the operator tool, and the retirement of the pre-M3 Redis enforcement store (servi | SQLite file, in-process |
+| `test_risk_summary.py` | 4 | Admin risk-oversight aggregate (analytics_service.aggregate_risk_summary + the staff-gated /analytics/risk/summary endpo | SQLite file, in-process |
+| `test_session_revocation.py` | 18 | A phone change (and a password change, and "sign out other devices") must leave no earlier credential usable | SQLite file, in-process |
+| `test_shops_on_map.py` | 11 | GET /insar/shops/near — the shops-on-the-InSAR-map aggregator (§8.1a) | SQLite file, in-process |
+| `test_structural_flag_export.py` | 14 | The Weespas → InSAR structural-flag export (sync seam) | SQLite file, in-process |
+| `test_structural_flags.py` | 13 | P4a integration | SQLite file, in-process |
+| `test_token_signing.py` | 3 | RS256 minting of commerce and InSAR session tokens (services/auth_service._sign_rs256) | SQLite file, in-process |
+| `test_trade_media_upload.py` | 5 | Generic commerce-listing media upload — POST /api/v1/media/trade | SQLite file, in-process |
+| `test_uploads_static_mime.py` | 4 | Static /uploads Content-Type correctness | SQLite file, in-process |
+| `test_users_lookup_bridge.py` | 11 | Commerce → weespas user-summary bridge (§8 Chunk C+) | SQLite file, in-process |
+
+### weespas-postgres (6 files, 37 test functions before parametrization)
+
+| file | tests | purpose | dependencies |
+|---|---:|---|---|
+| `test_authority_concurrency.py` | 12 | The session authority's consistency guarantee on REAL PostgreSQL | PostgreSQL 14 (throwaway clusters), Redis |
+| `test_authority_engine.py` | 5 | The zero-window guarantee on the REAL authority engine (core/database.make_authority_engine), on real PostgreSQL | PostgreSQL 14 (throwaway clusters) |
+| `test_authority_failures.py` | 5 | The session authority under failure, on REAL PostgreSQL | PostgreSQL 14 (throwaway clusters) |
+| `test_fresh_install.py` | 2 | A FRESH install on real PostgreSQL, and its parity with a database upgraded the way production's was | PostgreSQL 14 (throwaway clusters), Redis, git history |
+| `test_migration_upgrade.py` | 4 | The real Alembic upgrade path on PostgreSQL, from data that already exists — and the M2 → M3 rollout with the PREVIOUS v | PostgreSQL 14 (throwaway clusters), Redis, git history |
+| `test_request_pool_bounds.py` | 9 | Weespas' OWN routes fail closed in bounded time, on REAL PostgreSQL | PostgreSQL 14 (throwaway clusters) |
+
+### commerce (49 files, 710 test functions before parametrization)
+
+| file | tests | purpose | dependencies |
+|---|---:|---|---|
+| `test_admission.py` | 4 | Admission control (core/admission.py) | SQLite (in-memory) |
+| `test_auth.py` | 5 | Auth verification | SQLite (in-memory) |
+| `test_authority_coverage.py` | 1 | Every commerce route reaches the weespas session authority — checked on the REAL route table | SQLite (in-memory), real HTTP authority (in-process) |
+| `test_bargain_machine.py` | 8 | Bargain state machine — offer/counter/accept turn-taking, round cap, bounds, CAS races | SQLite (in-memory) |
+| `test_boost.py` | 40 | §8.3 Boost — reach economy | SQLite (in-memory) |
+| `test_boost_cap.py` | 17 | Unit tests for the per-shop sponsored-cap OVERRIDE service (§8.3 item 1) | SQLite (in-memory) |
+| `test_catalog_write.py` | 72 | Seller write path — ownership, scope-gating, stock-adjust validation, storefront view | SQLite (in-memory) |
+| `test_categories.py` | 3 | Shop-category taxonomy | SQLite (in-memory) |
+| `test_credit_score.py` | 30 | WeesStock credit-profile scoring (§WeesStock F1) — services/credit_score.py | SQLite (in-memory) |
+| `test_db_liveness.py` | 3 | Connections to commerce's PostgreSQL are bounded (core/database.connect_args) | SQLite (in-memory) |
+| `test_denylist.py` | 4 | Denylist gate on money actions — denied → 403, Redis-down → 503 (fail closed), clean → through | SQLite (in-memory) |
+| `test_engagement.py` | 34 | Social engagement — saves (idempotent toggle + display-only social proof) and inquiries | SQLite (in-memory) |
+| `test_expiry_sweep.py` | 6 | TTL expiry sweep — settlement.expire_stale + services.expiry_sweeper.run_once | SQLite (in-memory) |
+| `test_feed_stock.py` | 3 | Stock-aware buyer feed | SQLite (in-memory) |
+| `test_flash_sales.py` | 15 | Flash Sales — the §8 nationwide "crazy offer" grid, on the SQLite path | SQLite (in-memory) |
+| `test_handle_endpoints.py` | 18 | Handle claim + resolve endpoints (§8 storefront | SQLite (in-memory) |
+| `test_handle_validator.py` | 24 | Handle validator unit tests (pure function — no DB, no HTTP) | SQLite (in-memory) |
+| `test_health.py` | 1 | Health endpoint smoke test (no auth required) | SQLite (in-memory) |
+| `test_live_viewers.py` | 19 | Hydrated live-viewers tests (§8 Chunk C+) | SQLite (in-memory) |
+| `test_media_urls.py` | 21 | Media URLs a client may store | SQLite (in-memory) |
+| `test_order_integrity.py` | 6 | Order integrity — inventory and self-dealing (marketplace trust, §7/§8) | SQLite (in-memory) |
+| `test_promotion.py` | 12 | §8 ephemerality — the "selling now" promotion slice, driven end to end | SQLite (in-memory) |
+| `test_proximity_feed.py` | 11 | Proximity feed end-to-end on the SQLite Haversine path | SQLite (in-memory) |
+| `test_proximity_postgis.py` | 1 | Opt-in PostGIS fidelity test | **PostgreSQL + PostGIS** |
+| `test_quick_buys.py` | 13 | Quick Buys grid — the §8 near/interest MIX, on the SQLite Haversine path | SQLite (in-memory) |
+| `test_ranking.py` | 14 | Pure unit tests for the ranking function — monotonic in each signal, no I/O | SQLite (in-memory) |
+| `test_ranking_entitlement.py` | 11 | Ranking entitlement service tests (§8, Chunk B) | SQLite (in-memory) |
+| `test_receipts.py` | 12 | Digital receipts (§8) — issuance on settle, money split, hash binding, authorization, reads | SQLite (in-memory) |
+| `test_reverse_geocode.py` | 18 | Reverse-geocode service tests (§8 Chunk C+) | SQLite (in-memory) |
+| `test_reviews.py` | 12 | Local reviews / ratings (§8) — proof-of-purchase gate, aggregate, authorization, reads | SQLite (in-memory) |
+| `test_schema_postgis.py` | 3 | Commerce's schema mechanism on real PostgreSQL + PostGIS | **PostgreSQL + PostGIS**, git history |
+| `test_search.py` | 18 | Global trade search (navbar unified search — trade half) | SQLite (in-memory) |
+| `test_seed_weesstock_credit.py` | 38 | WeesStock credit seeder — scripts/seed_weesstock_credit.py | SQLite (in-memory) |
+| `test_session_authority.py` | 14 | Commerce authorizes every protected request with the weespas session authority (services/session_authority.py, core/auth | SQLite (in-memory), real HTTP authority (in-process) |
+| `test_settlement.py` | 12 | Settlement — fixed-price flow, commission ledger, idempotency, authorization, event chain | SQLite (in-memory) |
+| `test_shop_profile.py` | 12 | Shop profile hovercard (§8) + follow ("Notify") — published business card, follower count, per-viewer follow state, and  | SQLite (in-memory) |
+| `test_shop_ranking.py` | 11 | Shop ranking service tests (§8) | SQLite (in-memory) |
+| `test_shop_ranking_endpoint.py` | 11 | GET /api/v1/sellers/me/ranking (§8, Chunk B) — endpoint tests | SQLite (in-memory) |
+| `test_shop_seller.py` | 5 | §8.1b — GET /shops/{shop_id}/seller | SQLite (in-memory) |
+| `test_shop_views.py` | 26 | Shop-view service tests (§8, Chunk C) | SQLite (in-memory) |
+| `test_shop_views_endpoint.py` | 22 | Shop-view endpoint tests (§8, Chunk C) | SQLite (in-memory) |
+| `test_shops_by_property.py` | 9 | §8.1a — POST /shops/by-property | SQLite (in-memory) |
+| `test_sql_cache.py` | 4 | Listing and proximity queries stay in SQLAlchemy's compiled-statement cache (models/geo.py) | SQLite (in-memory) |
+| `test_sqlite_tz_parity.py` | 4 | Regression guard for the SQLite ⇄ Postgres timestamptz parity adapter (conftest `_UTCDateTime`) | SQLite (in-memory) |
+| `test_trending.py` | 23 | §8 trending rail — the deterministic queue of boosted PRODUCTS near the buyer | SQLite (in-memory) |
+| `test_trending_demo.py` | 10 | trending_demo seeder — the LOCAL/DEMO fixed-pool product seeder for the §8 rail | SQLite (in-memory) |
+| `test_viewer_demo.py` | 20 | Live-viewer demo seeder — services/viewer_demo.py | SQLite (in-memory) |
+| `test_weesstock_endpoint.py` | 12 | GET /sellers/me/credit-profile (§WeesStock F2) — the seller's own credit profile | SQLite (in-memory) |
+| `test_weesstock_market.py` | 18 | WeesStock market endpoints (§WeesStock F4) — the investor discovery/analytics surface | SQLite (in-memory) |
+
+### insar (23 files, 162 test functions before parametrization)
+
+| file | tests | purpose | dependencies |
+|---|---:|---|---|
+| `test_admission.py` | 4 | Admission control (app/admission.py) | real HTTP authority (in-process) |
+| `test_auth.py` | 12 | The data API must require a valid RS256 telemetry token | real HTTP authority (in-process) |
+| `test_authority_coverage.py` | 1 | Every InSAR data route reaches the Weespas session authority — checked on the REAL route table | real HTTP authority (in-process) |
+| `test_classification_invariants.py` | 8 | Regression test for the synthetic risk engine | seeded `demo.duckdb` (DuckDB + spatial) |
+| `test_collapse_score.py` | 12 | Unit tests for the unified collapse score + absolute danger scale (scripts/postprocess.py | in-process |
+| `test_cors.py` | 3 | CORS is origin-locked | in-process |
+| `test_decompose.py` | 10 | Unit tests for ASC + DESC LOS decomposition (scripts/decompose.py) | in-process |
+| `test_event_loop_offload.py` | 2 | The DuckDB data routes run in the threadpool, not on the event loop | real HTTP authority (in-process) |
+| `test_gacos_bounce.py` | 4 | Unit tests for the GACOS submission-rejection heuristic (scripts/fetch_gacos._looks_like_bounce) | in-process |
+| `test_height_pipeline.py` | 9 | Unit tests for the building-height imputation and InSAR pixel-share signal (scripts/join_insar.py | in-process |
+| `test_pipeline_phase3.py` | 10 | Tests for Phase 3 | in-process |
+| `test_pipeline_tasks.py` | 12 | Tests for the Celery build-pipeline orchestration (scripts/pipeline) | in-process |
+| `test_ratelimit.py` | 3 | Per-account rate limiting | in-process |
+| `test_ratelimit_redis.py` | 2 | Per-account rate limiting against a REAL Redis | Redis (private) |
+| `test_reconcile_flags.py` | 8 | Tests for startup structural-flag reconciliation (scripts/pipeline/reconcile_flags) | seeded `demo.duckdb` (DuckDB + spatial), real HTTP authority (in-process) |
+| `test_retry_forever.py` | 7 | Unit tests for the network-resilience helper that makes the overnight InSAR download survive a flaky connection (scripts | in-process |
+| `test_seed_guard.py` | 2 | Safety guard | in-process |
+| `test_session_revocation.py` | 11 | Every protected InSAR data route asks the Weespas session authority on every request (app/session_authority.py) | Redis (private), real HTTP authority (in-process) |
+| `test_stl_parallel.py` | 5 | Regression guard for the parallelized STL decomposition | in-process |
+| `test_structural_flag_fusion.py` | 19 | Structural-flag fusion — the second-sensor (engineer/authority) signal | real HTTP authority (in-process) |
+| `test_unmeasured_buildings.py` | 13 | Unmeasured buildings are "no data", never a measured zero | seeded `demo.duckdb` (DuckDB + spatial) |
+| `test_unmeasured_sigma.py` | 1 | An unmeasured building must never be served as a perfectly measured one | seeded `demo.duckdb` (DuckDB + spatial) |
+| `test_usage_meter.py` | 4 | Server-side access metering | real HTTP authority (in-process) |
+
+### mobility (4 files, 19 test functions before parametrization)
+
+| file | tests | purpose | dependencies |
+|---|---:|---|---|
+| `test_auth.py` | 5 | Auth | Redis (`REDIS_URL`, db 15) |
+| `test_matcher.py` | 6 | Ride matcher | Redis (`REDIS_URL`, db 15) |
+| `test_ping.py` | 4 | Ping uplink | Redis (`REDIS_URL`, db 15) |
+| `test_rides_endpoint.py` | 4 | Ride endpoint | Redis (`REDIS_URL`, db 15) |
+

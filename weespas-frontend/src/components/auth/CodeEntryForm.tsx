@@ -43,6 +43,14 @@ function clock(seconds: number): string {
  *   enforces the limit regardless and its 429 is shown if the button is somehow pressed early.
  * - Expiry is shown in words (not just a colour or a ticking clock) and announced once.
  */
+/** When a countdown of `seconds` that starts NOW ends. Decrementing a counter on a tick that started
+ * at mount let a resend answered mid-second lose up to a second, so the button came back BEFORE the
+ * cooldown the server announced had ended (and an early click got a 429). A deadline set when the
+ * server's answer arrives can only end at or after the server's own. */
+function deadline(seconds: number): number {
+  return Date.now() + Math.max(0, Math.ceil(seconds)) * 1000;
+}
+
 const CodeEntryForm: React.FC<CodeEntryFormProps> = ({
   sentTo,
   onVerify,
@@ -60,8 +68,13 @@ const CodeEntryForm: React.FC<CodeEntryFormProps> = ({
   const [code, setCode] = useState('');
   const [localError, setLocalError] = useState('');
   const [notice, setNotice] = useState('');
-  const [resendIn, setResendIn] = useState(Math.max(0, Math.ceil(resendAfter)));
-  const [expiresLeft, setExpiresLeft] = useState(Math.max(0, Math.ceil(expiresIn)));
+  // Both countdowns are DEADLINES (see `deadline`), re-read on a 1-second display tick.
+  const [resendUntil, setResendUntil] = useState(() => deadline(resendAfter));
+  const [expiresAt, setExpiresAt] = useState(() => deadline(expiresIn));
+  const [now, setNow] = useState(() => Date.now());
+  const secondsLeft = (until: number) => Math.max(0, Math.ceil((until - now) / 1000));
+  const resendIn = secondsLeft(resendUntil);
+  const expiresLeft = secondsLeft(expiresAt);
   const [working, setWorking] = useState(false);
   const inFlight = useRef(false);
   // Set when focus should return to the code field once it is enabled again (a disabled
@@ -73,19 +86,18 @@ const CodeEntryForm: React.FC<CodeEntryFormProps> = ({
   const hintId = `${baseId}-hint`;
   const errorId = `${baseId}-error`;
 
-  // One 1-second tick drives both countdowns.
+  // One 1-second tick re-reads the clock for both countdowns.
   useEffect(() => {
-    const timer = setInterval(() => {
-      setResendIn((s) => (s > 0 ? s - 1 : 0));
-      setExpiresLeft((s) => (s > 0 ? s - 1 : 0));
-    }, 1000);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
 
-  // A server-imposed wait (429) pushes the resend countdown out.
+  // A server-imposed wait (429) pushes the resend deadline out.
   useEffect(() => {
     if (retryAfter && retryAfter > 0) {
-      setResendIn((s) => Math.max(s, Math.ceil(retryAfter)));
+      const until = deadline(retryAfter);
+      setResendUntil((u) => Math.max(u, until));
+      setNow(Date.now());
     }
   }, [retryAfter]);
 
@@ -140,8 +152,9 @@ const CodeEntryForm: React.FC<CodeEntryFormProps> = ({
     try {
       const next = await onResend();
       setCode('');
-      setResendIn(Math.max(0, Math.ceil(next?.resendAfter ?? resendAfter)));
-      setExpiresLeft(Math.max(0, Math.ceil(next?.expiresIn ?? expiresIn)));
+      setResendUntil(deadline(next?.resendAfter ?? resendAfter));
+      setExpiresAt(deadline(next?.expiresIn ?? expiresIn));
+      setNow(Date.now());
       setNotice('We sent a new code. The previous code no longer works.');
     } catch {
       // Message comes from the parent via `error` (and `retryAfter` for a 429).

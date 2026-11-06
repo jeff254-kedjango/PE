@@ -139,6 +139,32 @@ describe('CodeEntryForm', () => {
     expect(screen.getByRole('status')).toHaveTextContent('We sent a new code. The previous code no longer works.');
   });
 
+  it('a resend mid-tick keeps the button disabled for the WHOLE cooldown the server announced', async () => {
+    // The countdown used to tick from mount: a resend answered 900 ms into a second had its first
+    // "second" taken off 100 ms later, so the button came back ~1 s before the server's cooldown
+    // ended and an early click got a 429 "cooldown" (seen in the browser suite on the mobile run).
+    vi.useFakeTimers();
+    const onResend = vi.fn().mockResolvedValue({ expiresIn: 300, resendAfter: 3 });
+    setup({ resendAfter: 0, onResend });
+    const resend = () => screen.getByRole('button', { name: /new code/i });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900);
+      fireEvent.click(resend());
+    });
+    expect(onResend).toHaveBeenCalledTimes(1);
+    expect(resend()).toHaveTextContent('Send a new code in 3s');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2999);   // 1 ms short of the server's 3 s
+    });
+    expect(resend()).toBeDisabled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1001);   // past it (the next display tick)
+    });
+    expect(resend()).toBeEnabled();
+  });
+
   it('extends the wait when the server answers a resend with "try again in N seconds"', () => {
     const { rerender, props } = setup({ resendAfter: 0 });
     rerender(<CodeEntryForm {...props} error="Please wait 42 seconds before requesting another code." retryAfter={42} />);

@@ -1,0 +1,8 @@
+# gitleaks: VERIFIED false positives only — one fingerprint per line, each with its evidence above
+# it. Never add an entry without checking the matched value; a real secret is rotated, not ignored.
+#
+# Commit 5653671, weespas/tests/postgres/test_migration_upgrade.py line 11 (rule generic-api-key):
+# the matched value is the 12-hex-digit Alembic revision id of the revocation-outbox migration,
+# quoted in that commit's module docstring — weespas/migrations/versions/ holds the same id as
+# a file name. Not a credential.
+5653671b6b5f054dce7feb97492c3d1d7c00c6ac:weespas/tests/postgres/test_migration_upgrade.py:generic-api-key:11

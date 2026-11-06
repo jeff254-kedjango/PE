@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# One backend test suite, exactly as CI runs it (locally too — see ci/README.md).
+#
+#   ci/test-backend.sh <suite>
+#
+#   weespas            weespas/tests minus tests/postgres: auth + device sessions (real Redis, the
+#                      production Lua scripts), RBAC, billing state machine, internal introspection,
+#                      the route-authorization table, event bus (real Redis Pub/Sub), …
+#   weespas-postgres   weespas/tests/postgres: the session authority on real PostgreSQL + Redis
+#                      (races, standby, outage, pool bounds), the M2 → M3 upgrade from git history,
+#                      the fresh install and its parity with an upgraded database
+#   commerce           commerce/tests incl. the PostGIS suites (proximity, schema install/upgrade)
+#   insar              InSAR backend tests on a freshly seeded synthetic demo.duckdb
+#   mobility           mobility/tests against a real Redis (GEO + Pub/Sub dispatch spine)
+#
+# Every suite: its own throwaway services, no skips (ci/pytest_pe_guard.py), a JUnit report and logs
+# in $PE_REPORTS. Exit status is the suite's.
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+suite="${1:?usage: ci/test-backend.sh <weespas|weespas-postgres|commerce|insar|mobility> [pytest args…]}"
+shift
+pe_forbid_live_providers
+pe_dev_keys
+
+case "$suite" in
+  weespas|weespas-postgres) svc=weespas ;;
+  *) svc="$suite" ;;
+esac
+pe_step "lock-$svc" pe_setup_venv "$svc"
+[ ${#_PE_FAILED[@]} -eq 0 ] || pe_finish
+
+dir="$(pe_service_dir "$svc")"
+case "$suite" in
+  weespas)
+    # Auth tests start their own private redis-server (conftest.py); the event bus uses REDIS_URL.
+    pe_start_redis bus
+    export REDIS_URL="redis://127.0.0.1:$PE_REDIS_PORT_bus/0"
+    export WEESPAS_REQUIRE_AUTH_TESTS=1
+    pe_pytest "$suite" weespas "$dir" tests --ignore=tests/postgres "$@"
+    pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"
+    ;;
+  weespas-postgres)
+    pe_pg_setup                                 # conftest starts its own clusters with these binaries
+    export WEESPAS_REQUIRE_PG_TESTS=1 WEESPAS_REQUIRE_AUTH_TESTS=1
+    export WEESPAS_PG_KEEP_LOG="$PE_REPORTS/weespas-postgres-cluster.log"
+    git -C "$PE_REPO_ROOT" cat-file -e 5653671^{commit} 2>/dev/null \
+      || pe_die "git history incomplete: the migration tests need c6d44bd, fd5a483, 5653671 (fetch-depth: 0)"
+    pe_pytest "$suite" weespas "$dir" tests/postgres "$@"
+    pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"
+    ;;
+  commerce)
+    # Money actions check the denylist in Redis and fail CLOSED (503) without it; the settlement,
+    # order, receipt and review suites exercise exactly that, against a real Redis.
+    pe_start_redis denylist
+    export REDIS_URL="redis://127.0.0.1:$PE_REDIS_PORT_denylist/0"
+    pe_start_pg commerce
+    export COMMERCE_TEST_PG_URL
+    COMMERCE_TEST_PG_URL="$(pe_pg_createdb commerce commerce_test postgis)"
+    # Pass 1 — the suite as developers run it (SQLite), plus the PostGIS-only suites.
+    pe_pytest "$suite" commerce "$dir" tests "$@"
+    pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"
+    # Pass 2 — the SAME suite on PostgreSQL + PostGIS (COMMERCE_TEST_DB=postgres, tests/conftest.py):
+    # every db_session is a fresh database with the production schema. SQLite results are never
+    # evidence for PostgreSQL. Not run here — each ran in pass 1 — are four tests whose subject is
+    # SQLite itself or a SQLite-only harness:
+    #   test_sqlite_tz_parity          tests the SQLite timestamptz shim in conftest.py
+    #   test_shop_ranking (2 tests)    their fixture writes reviews for an order id that does not
+    #                                  exist; SQLite does not enforce the foreign key, PostgreSQL does
+    #   test_concurrent_requests_…     12 threads share ONE db_session (one connection) — SQLite's
+    #                                  StaticPool tolerates it, a psycopg2 connection does not
+    COMMERCE_TEST_DB=postgres pe_pytest "$suite-postgres" commerce "$dir" tests \
+      --deselect tests/test_sqlite_tz_parity.py::test_datetime_reads_back_tz_aware_utc \
+      --deselect tests/test_shop_ranking.py::TestComputeShopScores::test_sales_dominates_composite \
+      --deselect tests/test_shop_ranking.py::TestComputeShopScores::test_composite_settles_ties_when_no_sales \
+      --deselect tests/test_session_authority.py::test_concurrent_requests_are_each_decided_by_the_authority \
+      "$@"
+    pe_floor "$suite-postgres" "$PE_REPORTS/$suite-postgres.junit.xml" "$@"
+    ;;
+  insar)
+    # The pipeline control API reads task state from Celery's result backend — Redis at REDIS_URL
+    # (scripts/pipeline/celery_app.py; default localhost:6379/2, i.e. whatever a developer runs).
+    # Provide a private one. (auth_app unsets REDIS_URL for the rate-limit suites' own scope.)
+    pe_start_redis celery
+    export REDIS_URL="redis://127.0.0.1:$PE_REDIS_PORT_celery/2"
+    # The classification / uncertainty suites read data/demo.duckdb. CI builds it fresh from the
+    # deterministic synthetic seed; a local run keeps an existing one (never clobbers a developer's).
+    if [ ! -f "$dir/data/demo.duckdb" ] || [ "${PE_INSAR_RESEED:-0}" = "1" ]; then
+      pe_step insar-seed bash -c 'cd "$0" && exec "$1" -m scripts.seed_synthetic' "$dir" "$(pe_venv insar)/bin/python"
+    else
+      pe_log "using the existing $dir/data/demo.duckdb (PE_INSAR_RESEED=1 rebuilds it)"
+    fi
+    pe_pytest "$suite" insar "$dir" tests "$@"
+    pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"
+    ;;
+  mobility)
+    pe_start_redis dispatch
+    export REDIS_URL="redis://127.0.0.1:$PE_REDIS_PORT_dispatch/15"
+    pe_pytest "$suite" mobility "$dir" tests "$@"
+    pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"
+    ;;
+  *) pe_die "unknown suite '$suite'" ;;
+esac
+pe_finish

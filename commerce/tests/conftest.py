@@ -115,9 +115,76 @@ def _register_sqlite_math(dbapi_conn, _rec):  # pragma: no cover - connection ho
     dbapi_conn.create_function("ST_AsBinary", 1, lambda v: v)
 
 
+# --- PostgreSQL + PostGIS mode (COMMERCE_TEST_DB=postgres) --------------------------------------
+# The suites above run on SQLite by default — fast, but SQLite is not the production engine (it
+# ignores VARCHAR lengths, has no partial unique indexes, no row locks, no PostGIS). With
+# COMMERCE_TEST_DB=postgres every `db_session` is instead a FRESH database on the
+# COMMERCE_TEST_PG_URL server, cloned from a template built the way production builds it:
+# PostGIS, create_all, then the additive DDL (core/database.py — where e.g. the one-open-order
+# partial unique index lives). CI runs the money and integrity suites this way
+# (ci/test-backend.sh commerce).
+_PG_MODE = os.environ.get("COMMERCE_TEST_DB", "sqlite").strip().lower() == "postgres"
+
+
+@pytest.fixture(scope="session")
+def _pg_template():
+    import uuid
+
+    from sqlalchemy import text
+    from sqlalchemy.engine import make_url
+
+    from PE.commerce.core import database as cdb
+    import PE.commerce.models  # noqa: F401
+
+    url = os.environ.get("COMMERCE_TEST_PG_URL")
+    if not url:
+        pytest.fail("COMMERCE_TEST_DB=postgres needs COMMERCE_TEST_PG_URL (a disposable PostGIS server)")
+    admin = create_engine(url, isolation_level="AUTOCOMMIT")
+    name = "ctmpl_" + uuid.uuid4().hex[:10]
+    with admin.connect() as c:
+        c.execute(text(f"CREATE DATABASE {name}"))
+    tmpl_url = make_url(url).set(database=name)
+    eng = create_engine(tmpl_url)
+    with eng.begin() as c:
+        c.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+    cdb.Base.metadata.create_all(eng)
+    with eng.begin() as c:
+        for stmt in cdb._ADDITIVE_DDL:
+            c.execute(text(stmt))
+    eng.dispose()
+    yield admin, tmpl_url, name
+    with admin.connect() as c:
+        c.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+    admin.dispose()
+
+
+def _pg_db_session(request):
+    import uuid
+
+    from sqlalchemy import text
+
+    admin, tmpl_url, tmpl = request.getfixturevalue("_pg_template")
+    name = "ct_" + uuid.uuid4().hex[:12]
+    with admin.connect() as c:
+        c.execute(text(f"CREATE DATABASE {name} TEMPLATE {tmpl}"))
+    engine = create_engine(tmpl_url.set(database=name))
+    db = sessionmaker(bind=engine)()
+    try:
+        yield db
+    finally:
+        db.close()
+        engine.dispose()
+        with admin.connect() as c:
+            c.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+
+
 @pytest.fixture
-def db_session():
-    """A fresh in-memory SQLite DB with all commerce tables, math funcs registered."""
+def db_session(request):
+    """A fresh database with all commerce tables: in-memory SQLite (math funcs registered), or —
+    with COMMERCE_TEST_DB=postgres — a fresh PostgreSQL + PostGIS database (see above)."""
+    if _PG_MODE:
+        yield from _pg_db_session(request)
+        return
     from PE.commerce.core.database import Base
     import PE.commerce.models  # noqa: F401 — register tables on Base.metadata
 

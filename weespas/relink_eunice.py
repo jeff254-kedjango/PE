@@ -7,11 +7,15 @@ which orphaned her from her property listings. We now keep agent_id on every
 role change. This script:
 
   1. Finds her user row by email (set EUNICE_EMAIL or pass --email).
-  2. Looks up the Agent record matching her phone OR by name OR by agent_id
-     argument; relinks users.agent_id.
+  2. Relinks users.agent_id: to --agent-id if given, otherwise to the ONE Agent record whose
+     agent_name contains her name (case-insensitive) — see find_agent(). If no agent, or more
+     than one, matches, it refuses and asks for --agent-id: linking the wrong agent would hand
+     her another agent's listings. (An earlier version of this docstring also promised a match
+     by phone; the code never did that, and it is not added here.)
   3. Sets her roles to [agent, staff] (or whatever you pass via --roles).
 
-Safe to re-run.
+Safe to re-run. Importing this module does no database work (no connection, no query): all of
+it is in main() / find_agent().
 
 Usage:
   python relink_eunice.py --email eunice@example.com [--agent-id <uuid>] \
@@ -24,7 +28,6 @@ import sys
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-from sqlalchemy import or
 from PE.weespas.core.database import SessionLocal
 from PE.weespas.models.user import User, UserRole, UserRoleRow
 from PE.weespas.models.property import Property
@@ -35,6 +38,31 @@ try:
     from PE.weespas.models.property import Agent  # noqa: F401
 except ImportError:
     Agent = None
+
+
+class AgentNotFound(Exception):
+    """No single Agent record can be chosen for the user; the message says what to do."""
+
+
+def find_agent(db, user):
+    """The one Agent whose agent_name contains `user.name` (case-insensitive, SQL ILIKE).
+
+    The original lookup was `or_(Agent.name.ilike(f"%{user.name}%"),)` — a one-arm or_, i.e. this
+    ILIKE alone — on a column that does not exist (the model's column is `agent_name`), behind an
+    import (`from sqlalchemy import or`) that was a syntax error, so it never ran. Same match,
+    on the real column. It never guesses: a blank name, no match, or several matches raise
+    AgentNotFound (with `.first()`, several matches would have linked an arbitrary one)."""
+    name = (user.name or "").strip()
+    if not name:
+        raise AgentNotFound("the user has no name to match an Agent by. Pass --agent-id explicitly.")
+    matches = db.query(Agent).filter(Agent.agent_name.ilike(f"%{name}%")).limit(2).all()
+    if not matches:
+        raise AgentNotFound("could not locate an Agent record by name. Pass --agent-id explicitly.")
+    if len(matches) > 1:
+        raise AgentNotFound(
+            f"more than one Agent record matches the name {name!r}. Pass --agent-id explicitly."
+        )
+    return matches[0]
 
 
 def main():
@@ -69,19 +97,13 @@ def main():
                 if Agent is None:
                     print("ERROR: Agent model not importable; pass --agent-id explicitly")
                     sys.exit(1)
-                candidate = (
-                    db.query(Agent)
-                    .filter(or_(Agent.name.ilike(f"%{user.name}%"),))
-                    .first()
-                )
-                if not candidate:
-                    print(
-                        "ERROR: could not locate an Agent record by name. "
-                        "Pass --agent-id explicitly."
-                    )
+                try:
+                    candidate = find_agent(db, user)
+                except AgentNotFound as exc:
+                    print(f"ERROR: {exc}")
                     sys.exit(1)
                 user.agent_id = candidate.id
-                print(f"  Linking agent_id -> {candidate.id} (matched Agent.name)")
+                print(f"  Linking agent_id -> {candidate.id} (matched Agent.agent_name)")
 
         # Replace roles.
         db.query(UserRoleRow).filter(UserRoleRow.user_id == user.id).delete(

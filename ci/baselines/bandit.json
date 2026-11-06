@@ -44,7 +44,6 @@
  "weespas/add_featured_expires.py :: B608 (MEDIUM/LOW)": 3,
  "weespas/backfill_session_users.py :: B110 (LOW/HIGH)": 1,
  "weespas/middleware/session.py :: B110 (LOW/HIGH)": 1,
- "weespas/relink_eunice.py :: parse-error": 1,
  "weespas/routers/me.py :: B112 (LOW/HIGH)": 1,
  "weespas/routers/properties.py :: B110 (LOW/HIGH)": 3,
  "weespas/seed_analytics_edges.py :: B311 (LOW/HIGH)": 32,

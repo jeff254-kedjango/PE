@@ -11,7 +11,7 @@ worktree, nothing in the repository touched):
   3. 5653671 (M2, the previous release): its migrations → c5d6e7f8a9b0, then M2's own code signs
      devices in, revokes one, and its propagation worker builds the Redis enforcement store
      (incarnation + checkpoint) in a REAL Redis; plus a revocation left PENDING (store was down);
-  4. the current tree: `alembic upgrade head` → d7e8f9a0b1c2.
+  4. the current tree: `alembic upgrade head` → d7e8f9a0b1c2 (M3) → e8f9a0b1c2d3 (append-only guards).
 
 Then: existing data intact; schema == models for the tables this work manages; the invariant
 triggers bite; the session authority decides every pre-existing session correctly; and, with
@@ -234,7 +234,7 @@ def test_upgrade_from_m2_with_existing_data_and_m2_still_running(history_db, sto
     assert _m2_commerce_decision(s["m2"], url, store, "user-0", s["c"]) == "accept"
 
     _alembic(root, url, "upgrade", "head")
-    assert "d7e8f9a0b1c2 (head)" in _alembic(root, url, "current")
+    assert "e8f9a0b1c2d3 (head)" in _alembic(root, url, "current")
 
     # Existing data untouched.
     assert _snapshot(url) == before
@@ -331,7 +331,7 @@ def test_an_app_boot_before_the_migration_does_not_break_it(history_db):
         create_tables()
     """)
     _alembic(root, url, "upgrade", "head")
-    assert "d7e8f9a0b1c2 (head)" in _alembic(root, url, "current")
+    assert "e8f9a0b1c2d3 (head)" in _alembic(root, url, "current")
     eng = create_engine(url)
     with eng.connect() as c:
         triggers = {t for (t,) in c.execute(text("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal"))}

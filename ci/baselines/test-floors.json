@@ -1,12 +1,12 @@
 {
  "_about": "Minimum number of tests each suite must EXECUTE in CI (ci/scripts/test_floor.py). Recorded 2026-11-06 from the suites as they stood. Fewer means tests were deleted, deselected or not collected: that fails the run until this file is lowered in a reviewed change that says why. Raise it when tests are added.",
  "weespas": 769,
- "weespas-postgres": 38,
+ "weespas-postgres": 59,
  "commerce": 956,
  "commerce-postgres": 952,
  "insar": 234,
  "mobility": 19,
- "weespas-frontend-unit": 1583,
+ "weespas-frontend-unit": 1593,
  "e2e-pr": 47,
  "e2e-release": 94
 }

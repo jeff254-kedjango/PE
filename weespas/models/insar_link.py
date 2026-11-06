@@ -196,7 +196,9 @@ class NotificationAudit(Base):
 # database; create_all knew nothing of it, so a freshly installed notification_audit accepted
 # UPDATE, DELETE and TRUNCATE — the legal evidence chain was mutable. This runs the migration's
 # own SQL when create_all CREATES the table (core.database.guard_on_create). The two installs
-# are proven identical by that test (trigger definition and function body).
+# are proven identical by that test (trigger definition and function body). A database that
+# EXISTED without the guard (installed before it was added) gets this same SQL from migration
+# e8f9a0b1c2d3 (tests/postgres/test_append_only_lifecycle.py).
 # ---------------------------------------------------------------------------------------------
 _AUDIT_APPEND_ONLY_SQL = (
     """

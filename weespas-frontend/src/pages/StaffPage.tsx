@@ -19,13 +19,23 @@ import './AdminPage.css';
 // placeholder card matching the eventual chart's height to avoid layout shift.
 const EngagementCharts = lazy(() => import('../components/analytics/EngagementCharts'));
 
+type StaffUser = NonNullable<ReturnType<typeof useAuth>['user']>;
+
+/** The guard. It reads the session and nothing else, so its hooks are the same on every render;
+ *  the dashboard — every data hook and request — exists only while access does. When access ends
+ *  with the page open (sign-out, an expired or revoked session) the dashboard unmounts: no further
+ *  request starts, and a late response has nothing left to render into. Keyed by user, so another
+ *  account signing in on this tab never inherits this one's page state. */
 const StaffPage: React.FC = () => {
   const { user, token, isAuthenticated } = useAuth();
-  const [showSearch, setShowSearch] = useState(false);
-
-  if (!isAuthenticated || !user || !checkStaffOrAdmin(user)) {
+  if (!isAuthenticated || !user || !token || !checkStaffOrAdmin(user)) {
     return <Navigate to="/profile" replace />;
   }
+  return <StaffDashboard key={user.id} user={user} token={token} />;
+};
+
+const StaffDashboard: React.FC<{ user: StaffUser; token: string }> = ({ user, token }) => {
+  const [showSearch, setShowSearch] = useState(false);
 
   const {
     data: drData,

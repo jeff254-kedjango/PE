@@ -13,12 +13,12 @@ and extended tiers, and the extended tier runs each backend suite three times.
 | # | Area | Suite | Service | Runs on | Command | Tier |
 |---|---|---|---|---|---|---|
 | 1 | backend | `weespas/tests` (49 files, not `postgres/`) | Weespas | SQLite file + real Redis (auth Lua scripts, Pub/Sub) | `ci/test-backend.sh weespas` | PR |
-| 2 | backend | `weespas/tests/postgres` (6 files) | Weespas | throwaway PostgreSQL 14 clusters + Redis + git history | `ci/test-backend.sh weespas-postgres` | PR |
+| 2 | backend | `weespas/tests/postgres` (8 files) | Weespas | throwaway PostgreSQL 14 clusters + Redis + git history | `ci/test-backend.sh weespas-postgres` | PR |
 | 3 | backend | `commerce/tests` (49 files), pass 1 | Commerce | SQLite + real Redis (denylist) + PostGIS for the PostGIS suites | `ci/test-backend.sh commerce` | PR |
 | 4 | backend | `commerce/tests`, pass 2 (`COMMERCE_TEST_DB=postgres`) | Commerce | **PostgreSQL 14 + PostGIS 3**, production schema, real Redis | (same job) | PR |
 | 5 | backend | `InSAR-Final-main/backend/tests` (23 files) | InSAR | seeded synthetic `demo.duckdb` + spatial ext., private Redis | `ci/test-backend.sh insar` | PR |
 | 6 | backend | `mobility/tests` (4 files) | Mobility | real Redis (GEO + Pub/Sub) | `ci/test-backend.sh mobility` | PR |
-| 7 | frontend | Weespas frontend: `npm ci`, `tsc --noEmit`, ESLint ratchet, vitest (99 files), production build + image-CSP deployability check | Weespas + Commerce UI | Node 22 | `ci/test-frontend.sh weespas-frontend` | PR |
+| 7 | frontend | Weespas frontend: `npm ci`, `tsc --noEmit`, ESLint ratchet, vitest (101 files), production build + image-CSP deployability check | Weespas + Commerce UI | Node 22 | `ci/test-frontend.sh weespas-frontend` | PR |
 | 8 | frontend | InSAR frontend: `npm ci`, `tsc -b` + production build | InSAR | Node 22 | `ci/test-frontend.sh insar-frontend` | PR |
 | 9 | browser | `weespas-frontend/e2e/*.e2e.cjs` (6 specs), desktop project | all three + both SPAs | full throwaway stack (below) | `ci/test-e2e.sh pr` | PR |
 | 10 | browser | the same 6 specs, desktop + mobile projects | | | `ci/test-e2e.sh release` | Release |
@@ -64,8 +64,8 @@ and extended tiers, and the extended tier runs each backend suite three times.
 
 ## Frontend unit tests (vitest, `weespas-frontend`)
 
-99 files: `api` 8 · `components/trade` 18 · `components/trade/seller` 16 · `utils` 9 ·
-`components/layout` 7 · `pages` 7 · `hooks` 6 · `components/map` 5 · `components/property` 5 ·
+101 files: `api` 8 · `components/trade` 18 · `components/trade/seller` 16 · `utils` 9 ·
+`components/layout` 7 · `pages` 9 · `hooks` 6 · `components/map` 5 · `components/property` 5 ·
 `components/ui` 3 · `context` 2 · `components` 2 · `components/auth` 2 · `components/staff` 2 ·
 `components/{admin,analytics,billing,profile,shorts}` 1 each · `styles` 1 · `scripts` 1 (`image-csp.test.mjs`).
 jsdom; no network. **The InSAR frontend has no unit-test framework**: its checks are type
@@ -156,16 +156,18 @@ subject is SQLite itself or a SQLite-only harness, and each of those runs in the
 | `test_uploads_static_mime.py` | 4 | Static /uploads Content-Type correctness | SQLite file, in-process |
 | `test_users_lookup_bridge.py` | 11 | Commerce → weespas user-summary bridge (§8 Chunk C+) | SQLite file, in-process |
 
-### weespas-postgres (6 files, 37 test functions before parametrization)
+### weespas-postgres (8 files, 56 test functions before parametrization)
 
 | file | tests | purpose | dependencies |
 |---|---:|---|---|
 | `test_authority_concurrency.py` | 12 | The session authority's consistency guarantee on REAL PostgreSQL | PostgreSQL 14 (throwaway clusters), Redis |
 | `test_authority_engine.py` | 5 | The zero-window guarantee on the REAL authority engine (core/database.make_authority_engine), on real PostgreSQL | PostgreSQL 14 (throwaway clusters) |
 | `test_authority_failures.py` | 5 | The session authority under failure, on REAL PostgreSQL | PostgreSQL 14 (throwaway clusters) |
+| `test_append_only_lifecycle.py` | 13 | The append-only guards on `notification_audit` and `payment_ledger` across the lifecycle (2026-11-06 follow-up): fresh install; a pre-guard install stamped at the old head (built from `4406314`); an `af132e7` install (already protected: left untouched); partial, weakened, disabled and altered guards repaired; production's upgrade path; identical protection everywhere; downgrade retains; a missing table refused; a non-owner role cannot bypass; the owner limit | PostgreSQL 14 (throwaway clusters), git history |
 | `test_fresh_install.py` | 2 | A FRESH install on real PostgreSQL, and its parity with a database upgraded the way production's was | PostgreSQL 14 (throwaway clusters), Redis, git history |
 | `test_migration_upgrade.py` | 4 | The real Alembic upgrade path on PostgreSQL, from data that already exists — and the M2 → M3 rollout with the PREVIOUS v | PostgreSQL 14 (throwaway clusters), Redis, git history |
 | `test_request_pool_bounds.py` | 9 | Weespas' OWN routes fail closed in bounded time, on REAL PostgreSQL | PostgreSQL 14 (throwaway clusters) |
+| `test_relink_eunice.py` | 6 (8 with parametrization) | `weespas/relink_eunice.py` (2026-11-06 follow-up): compiles; import opens no connection; the agent lookup on real PostgreSQL (ILIKE on `agents.agent_name`), refusing blank / no / several matches; the script run as an operator runs it, against a disposable database, and idempotent; nothing changed when it refuses | PostgreSQL 14 (throwaway clusters) |
 
 ### commerce (49 files, 710 test functions before parametrization)
 
@@ -257,4 +259,13 @@ subject is SQLite itself or a SQLite-only harness, and each of those runs in the
 | `test_matcher.py` | 6 | Ride matcher | Redis (`REDIS_URL`, db 15) |
 | `test_ping.py` | 4 | Ping uplink | Redis (`REDIS_URL`, db 15) |
 | `test_rides_endpoint.py` | 4 | Ride endpoint | Redis (`REDIS_URL`, db 15) |
+
+## Follow-up of 2026-11-06 (database integrity, page resilience, maintenance script)
+
+| Suite | Added | Runs in |
+|---|---|---|
+| `weespas-postgres` | `test_append_only_lifecycle.py` (13 tests), `test_relink_eunice.py` (8 tests). Floor 38 → **59** | PR (and release, extended) |
+| `weespas-frontend-unit` | `src/pages/StaffPage.test.tsx` (5), `src/pages/StatsPage.test.tsx` (5): authorized view; sign-out while open without a hook-order error and with no request afterwards; a late response never shown; no protected request for a user without the role; the page unmounted BEFORE `logout()` clears the query cache. Helpers `src/test-utils/protectedPageHarness.tsx`, `src/test-utils/ProtectedPage.tsx`. Floor 1583 → **1593** | PR (and release, extended) |
+
+No skip was added to `ci/skip-allowlist.txt`; no test was removed or deselected.
 

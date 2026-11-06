@@ -88,8 +88,9 @@ class PaymentLedger(Base):
 # create_all CREATES the table (core.database.guard_on_create). Without it a freshly installed
 # payment_ledger accepted UPDATE / DELETE / TRUNCATE — the "exactly one ledger row per settled
 # payment" record was mutable. Parity with an upgraded database: tests/postgres/test_fresh_install.py.
-guard_on_create(
-    PaymentLedger.__table__,
+# migrations/versions/e8f9a0b1c2d3 carries the same SQL for EXISTING databases (equality is tested:
+# tests/postgres/test_append_only_lifecycle.py).
+_LEDGER_APPEND_ONLY_SQL = (
     """
         CREATE OR REPLACE FUNCTION payment_ledger_append_only()
         RETURNS trigger AS $$
@@ -104,3 +105,4 @@ guard_on_create(
         FOR EACH STATEMENT EXECUTE FUNCTION payment_ledger_append_only();
         """,
 )
+guard_on_create(PaymentLedger.__table__, *_LEDGER_APPEND_ONLY_SQL)

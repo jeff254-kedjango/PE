@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import type {
   User,
@@ -371,6 +372,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // `keepalive` lets it finish if the page navigates away straight after.
     const current = readStoredToken();
     const sid = sessionIdOf(current);
+    clearStoredSession();
+    // Signed out IN THE UI FIRST, synchronously: every protected page re-renders signed-out and
+    // unmounts here, before anything below. Order matters. Clearing the query cache while such a
+    // page was still mounted let an effect it had already committed (react-query's
+    // observer.setOptions) run right after the clear, find the cache empty, build a NEW query and
+    // fetch it with the token being revoked — measured: 1 sign-out in 25 under load sent a staff
+    // request after the revocation (StaffPage.test.tsx / StatsPage.test.tsx pin the order).
+    flushSync(() => {
+      setToken(null);
+      setUser(null);
+    });
     if (current && sid) {
       void fetch(`${API_BASE}/me/sessions/${encodeURIComponent(sid)}`, {
         method: 'DELETE',
@@ -379,9 +391,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         keepalive: true,
       }).catch(() => undefined);
     }
-    clearStoredSession();
-    setToken(null);
-    setUser(null);
     // Drop every cached query so the next user's session starts cold.
     // `clear()` cancels in-flight requests too, which prevents a late
     // response from the previous token from repopulating `['auth', 'me']`.

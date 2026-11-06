@@ -80,7 +80,7 @@ subprocess, `B110` try/except/pass, …). Every HIGH and MEDIUM finding was read
 | B310 urlopen | `weespas/services/structural_flag_export.py:183` | URL from operator config (`INSAR_CONTROL_API_URL`), with a timeout. Accepted |
 | B113 no timeout | `InSAR…/scripts/osm_footprints.py:113` | offline pipeline script. Robustness, not security. Recorded |
 | B105 / B108 | `dev/bench/*`, `weespas/services/auth_service.py:54,343` | false positives (bench config, a deliberately unmatchable dummy hash, a message string) |
-| parse error / ruff `invalid-syntax` | `weespas/relink_eunice.py:27` | **defect**: `from sqlalchemy import or`. This one-off maintenance script has not run since the initial import. Recorded for the Weespas workstream, not changed here |
+| parse error / ruff `invalid-syntax` | `weespas/relink_eunice.py:27` | **defect**: `from sqlalchemy import or`. This one-off maintenance script has not run since the initial import. Recorded for the Weespas workstream, not changed here — **Resolved in the 2026-11-06 follow-up** (baseline entries removed) |
 
 ## Configuration checks: findings fixed by this change
 
@@ -100,7 +100,7 @@ subprocess, `B110` try/except/pass, …). Every HIGH and MEDIUM finding was read
 
 ## Known security-relevant defects recorded, not changed (outside this task's scope)
 
-* `weespas-frontend/src/pages/StaffPage.tsx:34` and `StatsPage.tsx:130-140` call React hooks after
+* **(Resolved 2026-11-06, see the follow-up below.)** `weespas-frontend/src/pages/StaffPage.tsx:34` and `StatsPage.tsx:130-140` call React hooks after
   an early `return <Navigate/>` (`react-hooks/rules-of-hooks`). When the auth state flips while
   the page is mounted (a device signed out elsewhere, a revoked session), React renders fewer
   hooks and throws, so the page crashes instead of redirecting. Frontend workstream.
@@ -109,3 +109,32 @@ subprocess, `B110` try/except/pass, …). Every HIGH and MEDIUM finding was read
   the models declare a UNIQUE **index**. Enforcement is identical; `alembic check` reports the
   difference. Pinned exactly in `tests/postgres/test_fresh_install.py` (`KNOWN_UPGRADE_DRIFT`).
   Reconciling it means a production migration on the payment table: database workstream.
+
+## Follow-up of 2026-11-06
+
+Three defects recorded above were fixed, each with regression tests (evidence: `VERIFICATION.md`,
+"Follow-up of 2026-11-06"):
+
+* **Append-only guards on existing databases.** Migration `e8f9a0b1c2d3` installs or repairs the
+  `notification_audit` and `payment_ledger` guards on every database that reaches it. That
+  includes databases installed before `af132e7` that were left bare. Privilege review: the guard
+  binds every non-owner role; the table owner and superusers can still disable it (documented,
+  and asserted by a test so the statement stays true).
+* **`StaffPage` / `StatsPage` hook order.** Fixed. In addition, a signed-in user WITHOUT the role who
+  opened `/stats` used to send `GET /agents/me/stats` and `GET /agents/me/properties` with their
+  token before being redirected. That no longer happens.
+* **Sign-out ordering (`AuthContext.logout`), found while verifying the above.** `logout()` cleared
+  the query cache while protected pages were still mounted. An effect those pages had already
+  committed could then rebuild a query and send it with the token being revoked, AFTER the
+  revocation request (measured: 1 sign-out in 25 under load sent `GET /staff/users`; the response
+  would also have been cached after sign-out). The protected UI now unmounts first (`flushSync`),
+  and only then is the device revoked and the cache cleared. Measured after the fix: 0 late
+  requests in 40 sign-outs under the same load.
+* **`weespas/relink_eunice.py`.** Compiles. Its lookup also used a non-existent column
+  (`Agent.name`, not `agent_name`) and could link an arbitrary agent among several name matches;
+  it now refuses ambiguous matches.
+
+Baselines changed only by removing these verified-resolved entries: ESLint 356 → 350 (StaffPage
+`rules-of-hooks` ×1, StatsPage `rules-of-hooks` ×4, StatsPage `exhaustive-deps` ×1); bandit
+201 → 200 (the `relink_eunice.py` parse error); ruff 2 → 0. Parsing the script produced no new
+bandit finding. The vulnerability baseline and its dispositions are unchanged.

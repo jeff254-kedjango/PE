@@ -43,8 +43,26 @@ function getPropertyThumb(property: Property): string | null {
     || null;
 }
 
+type DashboardUser = NonNullable<ReturnType<typeof useAuth>['user']>;
+
+const canViewDashboard = (user: DashboardUser) =>
+  hasRole(user, 'agent') || hasRole(user, 'staff') || hasRole(user, 'admin');
+
+/** The guard. It reads the session and nothing else, so its hooks are the same on every render;
+ *  the dashboard — every data hook and request — exists only while access does. A visitor without
+ *  the role never starts a protected request on the way to the redirect, and when access ends with
+ *  the page open (sign-out, an expired or revoked session) the dashboard unmounts: no further
+ *  request starts, and a late response has nothing left to render into. Keyed by user, so another
+ *  account signing in on this tab never inherits this one's page state. */
 const StatsPage: React.FC = () => {
   const { user, token, isAuthenticated } = useAuth();
+  if (!isAuthenticated || !user || !token || !canViewDashboard(user)) {
+    return <Navigate to="/profile" replace />;
+  }
+  return <StatsDashboard key={user.id} user={user} token={token} />;
+};
+
+const StatsDashboard: React.FC<{ user: DashboardUser; token: string }> = ({ user, token }) => {
   const [searchParams] = useSearchParams();
   const { toast } = useToast();
   const [currentPage, setCurrentPage] = useState(0);
@@ -97,9 +115,7 @@ const StatsPage: React.FC = () => {
 
   const isAdmin = hasRole(user, 'admin');
 
-  const showAgentCompare = isAuthenticated
-    && !!user
-    && hasRole(user, 'agent')
+  const showAgentCompare = hasRole(user, 'agent')
     && analyticsScope === 'mine'
     && listingScope === 'mine';
 
@@ -117,11 +133,7 @@ const StatsPage: React.FC = () => {
     return map;
   }, [benchmarks]);
 
-  if (!isAuthenticated || !user || !(hasRole(user, 'agent') || hasRole(user, 'staff') || hasRole(user, 'admin'))) {
-    return <Navigate to="/profile" replace />;
-  }
-
-  const properties = propertiesData?.items ?? [];
+  const properties = useMemo(() => propertiesData?.items ?? [], [propertiesData]);
   const totalProperties = propertiesData?.total ?? 0;
   const totalPages = Math.ceil(totalProperties / PAGE_SIZE);
 

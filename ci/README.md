@@ -40,6 +40,36 @@ existing `InSAR-Final-main/backend/data/demo.duckdb` is reused rather than resee
 `commerce/.env` or `mobility/.env` exists. The services' settings read those files, so a real
 one would put live credentials under the tests.
 
+## Weespas database: install, upgrade, downgrade
+
+The application never runs migrations: at start-up it only runs `create_tables()` (`create_all`),
+which creates MISSING tables and never alters an existing one. Schema changes reach an existing
+database only through Alembic, so an operator runs it (with `ALEMBIC_DATABASE_URL`, or
+`DATABASE_URL`, pointing at the database):
+
+| Situation | Procedure | Proven by |
+|---|---|---|
+| fresh install | start the application once (or call `core.database.create_tables()`), then `alembic stamp head`. (`alembic upgrade head` on an EMPTY database does not work: the baseline revision assumes the legacy tables exist.) | `tests/postgres/test_fresh_install.py` |
+| every deployment onto an existing database | `alembic upgrade head` | `test_migration_upgrade.py`, `test_append_only_lifecycle.py` |
+| rollback | `alembic downgrade <revision>`. Downgrading below `e8f9a0b1c2d3` deliberately keeps the append-only guards (it logs that it does) | `test_append_only_lifecycle.py` |
+
+**Required once on every existing database: `alembic upgrade head` to `e8f9a0b1c2d3`.** A database
+installed by the fresh-install procedure before `af132e7` has no append-only guard on
+`notification_audit` or `payment_ledger` (their audit and payment rows can be updated or deleted)
+and was already stamped at the previous head, so nothing had repaired it. This revision installs
+or repairs both guards and leaves correct ones untouched. Check afterwards:
+
+```sql
+SELECT tgrelid::regclass, tgname, tgenabled FROM pg_trigger
+ WHERE tgname IN ('trg_notification_audit_no_update', 'trg_payment_ledger_no_update');
+-- two rows, tgenabled = 'O'
+```
+
+The guards bind every role that does **not own** these tables. The owner, and any superuser, can
+disable or drop a trigger. Today the application's own role owns them (it creates them at
+start-up), so the guards stop application SQL (bugs, injected statements) but not a compromised
+owner credential. See `VERIFICATION.md`, follow-up of 2026-11-06, "Privilege review".
+
 ## What every run guarantees
 
 * **No silent skips.** Every pytest suite loads `ci/pytest_pe_guard.py`. A skipped or xfailed test

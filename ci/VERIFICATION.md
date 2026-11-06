@@ -257,3 +257,222 @@ push, no settings change). To verify after promotion:
 
 Merges and releases are **not** technically blocked yet. That requires the rulesets of
 `ci/README.md` and a first green hosted run.
+
+---
+
+# Follow-up of 2026-11-06: database integrity, page resilience, maintenance script
+
+Everything above is the original record and is unchanged. This section covers the follow-up task,
+starting from commit **`af132e7`** ("ci: establish automated regression and release gates").
+Measured on the same machine; nothing committed or pushed. Hosted CI and branch protection keep
+their status: **NOT VERIFIED**.
+
+## F1. Baseline (verified before any change)
+
+| Item | Found |
+|---|---|
+| Checkout | `af132e7`, clean working tree; the primary repository's `main` also at `af132e7` |
+| Alembic | 15 revisions, one head **`d7e8f9a0b1c2`** (M3). `4406314` has the identical 14 migrations (no diff), so it shares that head |
+| Test floors | weespas 769 · weespas-postgres **38** · commerce 956 · commerce-postgres 952 · insar 234 · mobility 19 · weespas-frontend-unit **1583** · e2e-pr 47 · e2e-release 94 |
+| Ratchets | ESLint 356 (incl. StaffPage `rules-of-hooks` ×1, StatsPage `rules-of-hooks` ×4 + `exhaustive-deps` ×1) · bandit 201 (incl. `relink_eunice.py` parse-error) · ruff 2 (`relink_eunice.py` invalid-syntax) |
+| Schema at start-up | `main.py` runs `create_tables()` (`create_all`) only. **No Alembic at start-up**: an existing database changes only when an operator runs `alembic upgrade head` |
+| DB roles | no runtime/migration role split is documented. The role in `DATABASE_URL` runs `create_all`, so it **owns** the tables (`ALEMBIC_DATABASE_URL` can name another role for migrations) |
+
+## F2. Root causes
+
+1. **Append-only guards missing on existing databases.** The guards come from two places: the
+   original migrations (`e15260c80e9d`, `a1b2c3d4e5f6`), and since `af132e7` the models'
+   `after_create` listeners. `after_create` fires only when `create_all` *creates* a table. Every
+   database installed with the fresh-install procedure (create_all, then `alembic stamp head`)
+   before `af132e7` therefore has bare `notification_audit` and `payment_ledger` tables and is
+   stamped at the current head. `alembic upgrade head` had nothing to apply, and nothing repaired
+   them. Demonstrated by building such a database from `git archive 4406314` with that release's
+   own procedure: no guard triggers, and a full-table `UPDATE payment_ledger` succeeds.
+2. **StaffPage / StatsPage hook order.** Data hooks ran after the guard's early `return
+   <Navigate/>`. When access ended with the page mounted, React threw `Rendered fewer hooks than
+   expected. This may be caused by an accidental early return statement.` (reproduced by the new
+   tests; the error boundary caught it). StatsPage also declared its protected queries *before*
+   the guard, so a signed-in user **without** the role who opened `/stats` sent `GET
+   /agents/me/stats?scope=mine` and `GET /agents/me/properties?skip=0&limit=10` with their token
+   on the way to the redirect.
+3. **`relink_eunice.py`.** `from sqlalchemy import or` (syntax error). The script's only use was
+   `or_(Agent.name.ilike(f"%{user.name}%"),)`, a one-arm `or_`, i.e. that `ILIKE` alone, on a column
+   that **does not exist** (the model's is `agent_name`): a second, run-time defect behind the
+   first. `.first()` without ordering would also have linked an arbitrary agent among several
+   matches. The docstring's "phone OR name" was never implemented.
+4. **Found during verification: sign-out ordering in `AuthContext.logout()`.** `logout()` cleared
+   the query cache synchronously while the protected page was still mounted, and only scheduled
+   the signed-out re-render. A react-query effect the page had already committed
+   (`observer.setOptions`, captured stack: `commitPassiveMountEffects → setOptions →
+   #executeFetch → Query.fetch`) then ran on the empty cache, built a new query, and fetched it
+   **with the token being revoked, after `DELETE /me/sessions`**. Its response would also have been
+   cached after sign-out. It first showed as a failure of the new StaffPage test in a full run
+   (`GET /staff/users` after the revocation). Measured under 8-core load: 1 of 25 sign-outs, and 24
+   of 40 in a deeper-traced run.
+
+## F3. Changes, each with its test and result
+
+| File | Defect | Regression test | Observed |
+|---|---|---|---|
+| `weespas/migrations/versions/e8f9a0b1c2d3_append_only_guards_on_existing_databases.py` (new; `down_revision = d7e8f9a0b1c2`) | 1 | `tests/postgres/test_append_only_lifecycle.py` (13) | 13/13. Without the migration, the 4 repair scenarios fail |
+| `weespas/models/billing.py` (ledger SQL named `_LEDGER_APPEND_ONLY_SQL`; behaviour unchanged), `models/insar_link.py` (comment) | 1 (SQL synchronization) | `test_the_migration_carries_exactly_the_fresh_install_sql` | pass |
+| `weespas/tests/postgres/test_migration_upgrade.py` | head moved | the two `"… (head)"` assertions now name `e8f9a0b1c2d3`. Same assertion, new head | pass |
+| `weespas-frontend/src/pages/StaffPage.tsx`, `StatsPage.tsx` | 2 | `src/pages/StaffPage.test.tsx` (5), `StatsPage.test.tsx` (5) | 10/10. On the original pages and `AuthContext`: 7 fail, 3 pass |
+| `weespas-frontend/src/context/AuthContext.tsx` (`logout()`: UI signed out first via `flushSync`, then revoke + `queryClient.clear()`) | 4 | the two "unmounts the page BEFORE the query cache is cleared" tests; the 18 existing `AuthContext` tests | pass; stress: 0 late requests in 40 sign-outs under load |
+| `weespas/relink_eunice.py` | 3 | `tests/postgres/test_relink_eunice.py` (8) | 8/8; `py_compile` OK (the original raises `SyntaxError`) |
+| `ci/baselines/*` | resolved findings only | the ratchets | ESLint 356→350, bandit 201→200, ruff 2→0; 0 new findings in each |
+| `ci/baselines/test-floors.json` | raised to measured | the floor checks | weespas-postgres 38→**59**, weespas-frontend-unit 1583→**1593**; nothing lowered |
+
+**Migration design.** For each table, in the migration's transaction: refuse with the reason if
+the table is missing; `CREATE OR REPLACE` the guard function (restores an altered body); keep the
+trigger if it is exactly right (`tgtype` 58 = statement-level BEFORE UPDATE OR DELETE OR
+TRUNCATE, enabled `O`/`A`, calling that function), otherwise drop and recreate it. Because DDL is
+transactional there is no visible unguarded moment and never a duplicate. The audit table also
+gets the same best-effort REVOKE as `e15260c80e9d`. Rows are never read or rewritten. **Downgrade
+deliberately retains the guards** and logs that it does: removing them would leave legal and
+financial rows mutable, and the previous version never updates these tables. The SQL is inlined,
+byte-identical to the models' (tested).
+
+**Page design.** Each page's default export is now a guard that calls only `useAuth()` and
+renders either `<Navigate/>` or `<…Dashboard key={user.id}/>`, which holds every hook. So the hook
+order is constant, and a visitor without access never mounts a data hook. The API functions take
+no `AbortSignal`, so in-flight fetches are not aborted at the network level. Instead, the
+dashboard unmounts and the cache is cleared (cancelling the queries) before anything else, and a
+late response has nothing to render into (tested with a held response).
+
+**Script semantics.** Same match as the original expression (`agent_name ILIKE '%name%'`). It now
+refuses a blank name, no match, or several matches, and asks for `--agent-id`. No phone matching
+was added.
+
+## F4. Privilege review (append-only guards)
+
+Measured on the throwaway cluster (`test_a_role_that_does_not_own_the_tables_cannot_bypass_the_guard`,
+`test_the_table_owner_can_disable_the_guard__documented_limit`):
+
+* A role that does **not own** the tables, even one explicitly GRANTed UPDATE, DELETE and TRUNCATE,
+  is refused by the trigger (SQLSTATE P0001) on all six operations. It cannot `ALTER TABLE …
+  DISABLE TRIGGER`, `DROP TRIGGER` or `DROP FUNCTION` (42501, must be owner), and cannot `SET
+  session_replication_role = replica` (42501, superuser only).
+* The **owner can** disable the trigger, and so can any superuser. Today the application's role
+  owns these tables, so the guards stop application SQL (bugs, injected statements) but **not** a
+  compromised owner credential or a DBA. The repository's REVOKE is best-effort for the same reason.
+* Not changed here (no role redesign): a runtime role that does not own the schema, with migrations
+  under `ALEMBIC_DATABASE_URL`, would make the guard binding for the running application too.
+  Recommended for the database / deployment workstream.
+
+## F5. Database lifecycle evidence (`test_append_only_lifecycle.py`, real PostgreSQL 14.24)
+
+| Scenario (how the "before" database was built) | Result |
+|---|---|
+| Fresh install, current code: `create_tables()` + `stamp head` | both guards canonical; 6/6 refused; INSERT works |
+| **Pre-guard install stamped at the old head** (`git archive 4406314`, its own procedure): no guards, UPDATE succeeded | upgrade: "was missing or wrong — installed" ×2; rows unchanged; 6/6 refused |
+| Already protected (`git archive af132e7` install) | upgrade: "present and correct" ×2; **trigger OIDs unchanged** (not even recreated); protection and rows identical; 6/6 |
+| Partially protected (pre-guard install, ledger guard added by hand) | audit installed, ledger left untouched (same OID); 6/6 |
+| Weakened / disabled / altered (audit trigger BEFORE UPDATE only; ledger trigger DISABLED and its function changed to `RETURN NULL`, proven mutable) | both repaired; 6/6 |
+| Historical production path (`history_db`: c6d44bd → fd5a483 → M2 → `d7e8f9a0b1c2`, with data) | "present and correct" ×2; rows unchanged; 6/6 |
+| Parity: fresh vs repaired pre-guard vs `af132e7` vs production path | identical `pg_get_triggerdef`, `tgtype`, `tgenabled`, `md5(prosrc)` and table ACLs |
+| Downgrade to `d7e8f9a0b1c2` | guards retained (same OIDs), still 6/6 enforced; "RETAINED" logged; re-upgrade clean |
+| A protected table missing | upgrade refused ("table(s) payment_ledger do not exist"); stays at `d7e8f9a0b1c2` |
+| `alembic heads` | exactly `e8f9a0b1c2d3`, `down_revision = d7e8f9a0b1c2` |
+
+"6/6" means UPDATE, DELETE and TRUNCATE on each table were rejected with SQLSTATE **P0001**, the
+guard's own message, and the guard function named in the error context. A permission,
+foreign-key or missing-table error would fail that check. The seeded rows are valid (a real user,
+a paid intent, its ledger row, an audit record), and every pre-existing row was compared before
+and after.
+
+## F6. Focused repeatability (3 consecutive runs each, no retries)
+
+| Set | Command | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|---|
+| Database: lifecycle + script + fresh install + migration upgrade (fresh throwaway cluster per run) | `ci/test-backend.sh weespas-postgres tests/postgres/test_append_only_lifecycle.py tests/postgres/test_relink_eunice.py tests/postgres/test_fresh_install.py tests/postgres/test_migration_upgrade.py` | 27 passed, 0 skipped, 231 s | 27 / 0, 223 s | 27 / 0, 252 s |
+| Pages + auth context (final code) | `npx vitest run src/pages/StaffPage.test.tsx src/pages/StatsPage.test.tsx src/context/AuthContext.test.tsx` | 28 passed, 9 s | 28, 9 s | 28, 10 s |
+
+(The script's docstring wording was corrected after the database runs. It is a doc-only change,
+covered by the final full run below.)
+
+## F7. Full regression and every failure along the way
+
+Two complete `ci/verify.sh pr` runs on the final tree. They are the **same snapshot**: `af132e7`
+plus 22 changed or new paths, change-list hash `a6ae7e38aa6a`. Nothing ran alongside them.
+
+| Job | Run A `pr-20261106T174953Z` | Run B `pr-20261106T183613Z` |
+|---|---|---|
+| static (sast + config + workflows) | success 17 s | success 11 s |
+| secrets (history + tree) | success 5 s | success 5 s |
+| dependencies (133 known, 0 new) | success 324 s | success 183 s |
+| weespas (769) | success 417 s | success 362 s |
+| weespas-postgres (**59**) | success 305 s | success 324 s |
+| commerce (956 SQLite + 952 PostgreSQL/PostGIS) | success 550 s | success 832 s |
+| insar (234) | success 99 s | success 156 s |
+| mobility (19) | success 2 s | success 4 s |
+| weespas-frontend (tsc, lint ratchet, **1593** vitest, build + CSP) | success 135 s | success 232 s |
+| insar-frontend | success 24 s | success 33 s |
+| browser-e2e (47) | **failure** 564 s: 46 passed, 1 failed | success 478 s: 47 passed first time |
+| **gate** | **FAILED** | **PASSED** |
+| tests | 4629: 4628 passed, 1 failed, 0 skipped | **4629: 4629 passed, 0 failed, 0 skipped** |
+| serial wall time | 2442 s (40.7 min) | 2620 s (43.7 min) |
+
+Run B in detail: ratchets ESLint 350/350, bandit 200/200, ruff 0/0 (0 new); gate parity ok;
+every floor met exactly (weespas-postgres 59, weespas-frontend-unit 1593, the rest unchanged);
+Playwright 47/47 first time, 0 skips; 0 of 39 issued one-time codes in the API log.
+
+**Run A's one failure, diagnosed from its evidence, not retried away.** `downstream.e2e.cjs:275`
+("InSAR presentation of measured zero vs. no data"), at its THIRD navigation of the InSAR SPA.
+The measured-zero and no-data buildings had already passed in the same test. The trace shows the
+page document loaded and then three `net::ERR_NETWORK_CHANGED` console errors: Chromium aborted
+the SPA's module loads, React never started, and no request reached the InSAR API. The kernel log
+shows WSL's connectivity checker failing at 21:27:59 EAT, 3 s from that navigation; its count
+since boot rose from 2211 (the `af132e7` record) to 3555. This is the host-network signature
+already recorded for `af132e7` (its run 4). Nothing changed in this task is on that path (the InSAR
+SPA and API are untouched; the failure precedes the page's boot). Run B, on the identical
+snapshot, passed that test and all others. **Classification: environmental (this machine's
+networking), documented, not counted as a pass.**
+
+Failures before the final run, none retried into a pass:
+
+| Run | Failed | Cause (from the evidence) | Disposition |
+|---|---|---|---|
+| `ci/test-frontend.sh weespas-frontend` (1st) | 1 of 1591: new StaffPage test, "Target: Jane Kamau" not found | **my test**: Testing Library's default 1 s wait, under full-suite load (≈12 CPU-min in 3.4 min) | every async wait in the new tests given an explicit 10 s timeout, late-event windows lengthened 50 ms → 500 ms (stricter); green |
+| `ci/verify.sh pr` → `pr-20261106T162734Z` | `weespas-frontend`: StaffPage test saw `GET /staff/users` after `DELETE /me/sessions` | **application defect #4** (F2) | fixed in `AuthContext.logout()`, with the ordering tests |
+| (same run) | `browser-e2e`: 3 map tests (InSAR map ×2, Leaflet map ×1) | **invalid run, my own procedure**: while it ran I saturated all 8 cores for the stress diagnostics (≈17:26–17:35 UTC, inside the job's 17:20:45–17:43:01 window); the job took 1336 s against ~420 s | not attributed to the code. The final run below was executed with nothing else running |
+| stress diagnostics (temporary test, deleted) | — | before the fix: late request in 1/25 and 24/40 sign-outs | after: 0/40 |
+
+## F8. Acceptance matrix
+
+| Area | Required | Measured | Verdict |
+|---|---|---|---|
+| Protected tables | 2 of 2 | `notification_audit`, `payment_ledger`: canonical guard after every scenario | **PASS** |
+| Prohibited operations | 6/6 rejected for the intended reason | 6/6 (P0001 + guard message + guard function in context) in each of 7 scenario checks (fresh, pre-guard, already-protected, partial, damaged, production path, after downgrade); 6/6 for a non-owner role with explicit grants | **PASS** |
+| Lifecycle scenarios | all install / upgrade paths | fresh; stamped-at-old-head pre-guard; production path; already-protected; partial; weakened/disabled/altered; downgrade; missing table | **PASS** |
+| Already-protected DB | succeeds, no duplicate or damage | "present and correct" ×2, trigger OIDs unchanged, protection identical | **PASS** |
+| Partial protection | repaired | missing audit guard installed, existing ledger guard untouched | **PASS** |
+| Data preservation | 0 lost or modified rows | every pre-existing row of both tables equal before and after, in every scenario | **PASS** |
+| Fresh/upgraded parity | 100 % | identical triggerdef, tgtype, tgenabled, `md5(prosrc)`, ACLs over 4 kinds of database; migration SQL byte-equal to the models' | **PASS** |
+| Downgrade | cannot silently remove | retained (same OIDs), still enforced, logged "RETAINED" | **PASS** |
+| React pages | 2 of 2 corrected | StaffPage, StatsPage: 0 `rules-of-hooks` findings | **PASS** |
+| Auth transitions | 2 of 2 pass mounted-revocation tests | both: redirect, no hook-order error (boundary + console), 3× consecutive | **PASS** |
+| Post-revocation API activity | 0 new protected requests | both pages: only the device's own `DELETE /me/sessions`; cache cleared only after unmount; stress 0/40 late requests (before the logout fix: 24/40) | **PASS** |
+| Stale async results | 0 protected content after revocation | held responses resolved after sign-out: never rendered, never re-requested | **PASS** |
+| Maintenance script | compiles + query validated | `py_compile` OK; lookup, refusals and operator invocation tested on disposable PostgreSQL; import opens no connection | **PASS** |
+| New regression tests | 100 % pass | 21 backend + 10 frontend, all passing | **PASS** |
+| Focused repeatability | 3 consecutive | DB set 27/27 ×3; page + auth set 28/28 ×3 | **PASS** |
+| New unintended skips | 0 | 0 in every run; allowlist unchanged | **PASS** |
+| Test floors | no reductions | raised 38→59, 1583→1593; none lowered | **PASS** |
+| ESLint ratchet | 0 new | 350/350, 0 worse | **PASS** |
+| Ruff critical-error ratchet | 0 new E9/F63/F7/F82 | 0/0 | **PASS** |
+| Security regressions | 0 | all security suites green; secrets 0; 0 new advisories; vulnerability baseline untouched | **PASS** |
+| Alembic history | one valid head, correctly linked | `e8f9a0b1c2d3`, `down_revision d7e8f9a0b1c2` (tested) | **PASS** |
+| Complete PR verification | all required jobs pass | run B: 11/11, gate passed. Run A: 10/11, 1 environmental browser failure (diagnosed above) | **PASS** (run B), with run A's failure recorded |
+| Hosted CI / branch protection | (unchanged status) | not executed / not configured | **NOT VERIFIED** |
+
+## F9. Remaining gaps and recommended next actions
+
+| # | Gap | Evidence | Next action |
+|---|---|---|---|
+| H1 | Existing databases are protected only **after an operator runs `alembic upgrade head`**. The application does not migrate or check the guards at start-up | `main.py` runs `create_tables()` only | Run `alembic upgrade head` on every existing Weespas database (check: `ci/README.md`). Consider a read-only start-up check that refuses to serve when a guard is missing (deployment workstream) |
+| H2 | The guards do not bind the **table owner**, which today is the application role | `test_the_table_owner_can_disable_the_guard__documented_limit` | Separate a non-owning runtime role from the migration role (`ALEMBIC_DATABASE_URL`); database / deployment workstream |
+| H3 | Fetches are not aborted at the network level on sign-out (the API functions take no `AbortSignal`). Their results are discarded instead (tested) | `src/api/*` signatures | Optional: thread react-query's `signal` through the API layer |
+| H4 | Other protected pages may share the shape StaffPage/StatsPage had. `AdminPage` was out of scope (no recorded finding), but the `logout()` ordering fix protects every page | ESLint reports no `rules-of-hooks` elsewhere | Frontend workstream: guard/dashboard split as a convention |
+| H5 | This machine's WSL networking intermittently aborts browser requests (`ERR_NETWORK_CHANGED`) | run A trace + kernel log; `af132e7` run 4 | Hosted runners are expected to be unaffected; verify on the first hosted run |
+| H6 | Unchanged from `af132e7`: hosted CI, branch protection, 133 dependency advisories, user-deletion vs. ledger retention, monitoring, backup, external assessment | — | their own workstreams; status **NOT VERIFIED** / open, as before |

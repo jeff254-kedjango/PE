@@ -1,0 +1,3247 @@
+{
+ "label": "ramp-x2-dedicated-fast",
+ "plan": "ramp",
+ "lock_waited_s": 0.0,
+ "phases": {
+  "ramp/25rps": {
+   "requests": 487,
+   "rps": 24.4,
+   "status": {
+    "200": 481,
+    "304": 6
+   },
+   "error_5xx_or_transport": 0,
+   "error_rate": 0.0,
+   "client_ms": {
+    "p50": 43.1,
+    "p95": 151.21,
+    "p99": 431.91,
+    "max": 588.6
+   },
+   "server_ms": {
+    "p50": 37.96,
+    "p95": 142.82,
+    "p99": 424.57
+   },
+   "authz_ms": {
+    "p50": 9.51,
+    "p95": 24.3,
+    "p99": 38.63,
+    "n": 389
+   },
+   "per_request": {
+    "db_ms": 11.922,
+    "db_statements": 5.655,
+    "pool_wait_ms": 0.077,
+    "pool_checkouts": 1.508,
+    "authz_calls": 1.0,
+    "redis_ms": 3.419,
+    "redis_cmds": 1.682,
+    "bytes": 30502.0
+   },
+   "threadpool_in_use_max": 2.0,
+   "ok_requests": 487,
+   "offered": 487,
+   "achieved_ratio": 1.0,
+   "offered_rps": 25.0,
+   "dropped_by_loadgen": 0,
+   "by_journey": {
+    "w_me": {
+     "requests": 59,
+     "rps": 3.0,
+     "status": {
+      "200": 59
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 37.18,
+      "p95": 91.51,
+      "p99": 93.92,
+      "max": 93.9
+     },
+     "server_ms": {
+      "p50": 30.77,
+      "p95": 80.84,
+      "p99": 85.89
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 12.113,
+      "db_statements": 8.966,
+      "pool_wait_ms": 0.049,
+      "pool_checkouts": 2.881,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 474.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 59
+    },
+    "w_sessions": {
+     "requests": 3,
+     "rps": 0.1,
+     "status": {
+      "200": 3
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 30.44,
+      "p95": 134.33,
+      "p99": 134.33,
+      "max": 134.3
+     },
+     "server_ms": {
+      "p50": 24.88,
+      "p95": 127.21,
+      "p99": 127.21
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 24.919,
+      "db_statements": 9.0,
+      "pool_wait_ms": 0.051,
+      "pool_checkouts": 2.667,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 877.0
+     },
+     "threadpool_in_use_max": 0.0,
+     "ok_requests": 3
+    },
+    "w_favorites": {
+     "requests": 5,
+     "rps": 0.2,
+     "status": {
+      "200": 5
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 40.72,
+      "p95": 60.68,
+      "p99": 60.68,
+      "max": 60.7
+     },
+     "server_ms": {
+      "p50": 35.72,
+      "p95": 56.41,
+      "p99": 56.41
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 12.913,
+      "db_statements": 11.4,
+      "pool_wait_ms": 0.047,
+      "pool_checkouts": 3.4,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 2.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 5
+    },
+    "w_mint_commerce": {
+     "requests": 7,
+     "rps": 0.3,
+     "status": {
+      "200": 7
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 37.91,
+      "p95": 108.7,
+      "p99": 108.7,
+      "max": 108.7
+     },
+     "server_ms": {
+      "p50": 33.03,
+      "p95": 101.39,
+      "p99": 101.39
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 10.344,
+      "db_statements": 7.571,
+      "pool_wait_ms": 0.054,
+      "pool_checkouts": 2.429,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 718.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 7
+    },
+    "w_mint_insar": {
+     "requests": 5,
+     "rps": 0.2,
+     "status": {
+      "200": 5
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 42.79,
+      "p95": 61.89,
+      "p99": 61.89,
+      "max": 61.9
+     },
+     "server_ms": {
+      "p50": 38.04,
+      "p95": 51.17,
+      "p99": 51.17
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 10.332,
+      "db_statements": 8.8,
+      "pool_wait_ms": 0.056,
+      "pool_checkouts": 2.8,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 670.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 5
+    },
+    "w_insar_verify": {
+     "requests": 4,
+     "rps": 0.2,
+     "status": {
+      "200": 4
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 22.47,
+      "p95": 37.2,
+      "p99": 37.2,
+      "max": 37.2
+     },
+     "server_ms": {
+      "p50": 17.7,
+      "p95": 27.27,
+      "p99": 27.27
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 5.798,
+      "db_statements": 4.0,
+      "pool_wait_ms": 0.024,
+      "pool_checkouts": 1.0,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 11.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 4
+    },
+    "w_login": {
+     "requests": 15,
+     "rps": 0.8,
+     "status": {
+      "200": 15
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 394.79,
+      "p95": 588.57,
+      "p99": 588.57,
+      "max": 588.6
+     },
+     "server_ms": {
+      "p50": 388.59,
+      "p95": 579.05,
+      "p99": 579.05
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 18.02,
+      "db_statements": 8.733,
+      "pool_wait_ms": 0.077,
+      "pool_checkouts": 3.0,
+      "authz_calls": null,
+      "redis_ms": 3.784,
+      "redis_cmds": 2.0,
+      "bytes": 736.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 15
+    },
+    "c_feed": {
+     "requests": 115,
+     "rps": 5.8,
+     "status": {
+      "200": 115
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 63.06,
+      "p95": 173.77,
+      "p99": 276.54,
+      "max": 388.9
+     },
+     "server_ms": {
+      "p50": 57.27,
+      "p95": 158.88,
+      "p99": 270.1
+     },
+     "authz_ms": {
+      "p50": 10.08,
+      "p95": 23.78,
+      "p99": 38.63,
+      "n": 115
+     },
+     "per_request": {
+      "db_ms": 17.083,
+      "db_statements": 7.0,
+      "pool_wait_ms": 0.172,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 13413.0
+     },
+     "threadpool_in_use_max": 2.0,
+     "ok_requests": 115
+    },
+    "c_search": {
+     "requests": 35,
+     "rps": 1.8,
+     "status": {
+      "200": 35
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 38.55,
+      "p95": 96.79,
+      "p99": 138.23,
+      "max": 138.2
+     },
+     "server_ms": {
+      "p50": 33.44,
+      "p95": 85.59,
+      "p99": 118.03
+     },
+     "authz_ms": {
+      "p50": 9.62,
+      "p95": 28.46,
+      "p99": 32.82,
+      "n": 35
+     },
+     "per_request": {
+      "db_ms": 15.562,
+      "db_statements": 1.0,
+      "pool_wait_ms": 0.022,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 10723.0
+     },
+     "threadpool_in_use_max": 2.0,
+     "ok_requests": 35
+    },
+    "c_shop_profile": {
+     "requests": 49,
+     "rps": 2.5,
+     "status": {
+      "200": 49
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 32.58,
+      "p95": 104.13,
+      "p99": 188.1,
+      "max": 188.1
+     },
+     "server_ms": {
+      "p50": 25.63,
+      "p95": 98.47,
+      "p99": 172.24
+     },
+     "authz_ms": {
+      "p50": 9.34,
+      "p95": 26.2,
+      "p99": 30.5,
+      "n": 49
+     },
+     "per_request": {
+      "db_ms": 6.459,
+      "db_statements": 4.0,
+      "pool_wait_ms": 0.02,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 335.0
+     },
+     "threadpool_in_use_max": 2.0,
+     "ok_requests": 49
+    },
+    "c_storefront": {
+     "requests": 25,
+     "rps": 1.2,
+     "status": {
+      "200": 25
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 32.24,
+      "p95": 46.71,
+      "p99": 47.28,
+      "max": 47.3
+     },
+     "server_ms": {
+      "p50": 27.73,
+      "p95": 40.33,
+      "p99": 41.55
+     },
+     "authz_ms": {
+      "p50": 8.63,
+      "p95": 16.84,
+      "p99": 18.93,
+      "n": 25
+     },
+     "per_request": {
+      "db_ms": 5.185,
+      "db_statements": 4.0,
+      "pool_wait_ms": 0.02,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 2662.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 25
+    },
+    "c_saves": {
+     "requests": 26,
+     "rps": 1.3,
+     "status": {
+      "200": 26
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 23.79,
+      "p95": 68.84,
+      "p99": 240.69,
+      "max": 240.7
+     },
+     "server_ms": {
+      "p50": 18.45,
+      "p95": 57.49,
+      "p99": 229.84
+     },
+     "authz_ms": {
+      "p50": 8.27,
+      "p95": 36.37,
+      "p99": 174.46,
+      "n": 26
+     },
+     "per_request": {
+      "db_ms": 2.78,
+      "db_statements": 1.0,
+      "pool_wait_ms": 0.019,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 8171.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 26
+    },
+    "c_save_toggle": {
+     "requests": 13,
+     "rps": 0.7,
+     "status": {
+      "200": 13
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 41.32,
+      "p95": 76.81,
+      "p99": 76.81,
+      "max": 76.8
+     },
+     "server_ms": {
+      "p50": 34.97,
+      "p95": 64.88,
+      "p99": 64.88
+     },
+     "authz_ms": {
+      "p50": 10.28,
+      "p95": 21.18,
+      "p99": 21.18,
+      "n": 13
+     },
+     "per_request": {
+      "db_ms": 7.641,
+      "db_statements": 5.0,
+      "pool_wait_ms": 0.036,
+      "pool_checkouts": 2.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 81.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 13
+    },
+    "c_shops_mine": {
+     "requests": 6,
+     "rps": 0.3,
+     "status": {
+      "200": 6
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 31.22,
+      "p95": 89.61,
+      "p99": 89.61,
+      "max": 89.6
+     },
+     "server_ms": {
+      "p50": 24.88,
+      "p95": 74.46,
+      "p99": 74.46
+     },
+     "authz_ms": {
+      "p50": 7.89,
+      "p95": 18.97,
+      "p99": 18.97,
+      "n": 6
+     },
+     "per_request": {
+      "db_ms": 7.434,
+      "db_statements": 4.0,
+      "pool_wait_ms": 0.019,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 15287.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 6
+    },
+    "c_orders": {
+     "requests": 7,
+     "rps": 0.3,
+     "status": {
+      "200": 7
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 24.55,
+      "p95": 49.84,
+      "p99": 49.84,
+      "max": 49.8
+     },
+     "server_ms": {
+      "p50": 19.54,
+      "p95": 42.48,
+      "p99": 42.48
+     },
+     "authz_ms": {
+      "p50": 9.13,
+      "p95": 26.78,
+      "p99": 26.78,
+      "n": 7
+     },
+     "per_request": {
+      "db_ms": 2.247,
+      "db_statements": 1.0,
+      "pool_wait_ms": 0.053,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": 2.636,
+      "redis_cmds": 1.0,
+      "bytes": 31.0
+     },
+     "threadpool_in_use_max": 0.0,
+     "ok_requests": 7
+    },
+    "i_aois": {
+     "requests": 6,
+     "rps": 0.3,
+     "status": {
+      "200": 6
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 25.34,
+      "p95": 95.71,
+      "p99": 95.71,
+      "max": 95.7
+     },
+     "server_ms": {
+      "p50": 20.63,
+      "p95": 77.39,
+      "p99": 77.39
+     },
+     "authz_ms": {
+      "p50": 10.57,
+      "p95": 40.12,
+      "p99": 40.12,
+      "n": 6
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 5733.0
+     },
+     "threadpool_in_use_max": 0.0,
+     "ok_requests": 6
+    },
+    "i_bundle": {
+     "requests": 7,
+     "rps": 0.3,
+     "status": {
+      "200": 7
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 29.76,
+      "p95": 40.43,
+      "p99": 40.43,
+      "max": 40.4
+     },
+     "server_ms": {
+      "p50": 14.48,
+      "p95": 21.44,
+      "p99": 21.44
+     },
+     "authz_ms": {
+      "p50": 10.19,
+      "p95": 15.09,
+      "p99": 15.09,
+      "n": 7
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 960168.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 7
+    },
+    "i_bundle_304": {
+     "requests": 6,
+     "rps": 0.3,
+     "status": {
+      "304": 6
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 17.23,
+      "p95": 30.04,
+      "p99": 30.04,
+      "max": 30.0
+     },
+     "server_ms": {
+      "p50": 12.82,
+      "p95": 20.91,
+      "p99": 20.91
+     },
+     "authz_ms": {
+      "p50": 8.59,
+      "p95": 16.64,
+      "p99": 16.64,
+      "n": 6
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 0.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 6
+    },
+    "i_buildings": {
+     "requests": 56,
+     "rps": 2.8,
+     "status": {
+      "200": 56
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 60.14,
+      "p95": 129.2,
+      "p99": 147.84,
+      "max": 147.8
+     },
+     "server_ms": {
+      "p50": 53.12,
+      "p95": 119.22,
+      "p99": 134.38
+     },
+     "authz_ms": {
+      "p50": 9.67,
+      "p95": 25.71,
+      "p99": 27.81,
+      "n": 56
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 89736.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 56
+    },
+    "i_buildings_date": {
+     "requests": 10,
+     "rps": 0.5,
+     "status": {
+      "200": 10
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 44.69,
+      "p95": 57.31,
+      "p99": 57.31,
+      "max": 57.3
+     },
+     "server_ms": {
+      "p50": 38.94,
+      "p95": 51.06,
+      "p99": 51.06
+     },
+     "authz_ms": {
+      "p50": 9.04,
+      "p95": 18.39,
+      "p99": 18.39,
+      "n": 10
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 65812.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 10
+    },
+    "i_timeseries": {
+     "requests": 18,
+     "rps": 0.9,
+     "status": {
+      "200": 18
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 30.46,
+      "p95": 72.27,
+      "p99": 72.27,
+      "max": 72.3
+     },
+     "server_ms": {
+      "p50": 26.6,
+      "p95": 63.23,
+      "p99": 63.23
+     },
+     "authz_ms": {
+      "p50": 8.87,
+      "p95": 20.7,
+      "p99": 20.7,
+      "n": 18
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 3172.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 18
+    },
+    "i_risk": {
+     "requests": 10,
+     "rps": 0.5,
+     "status": {
+      "200": 10
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 42.92,
+      "p95": 89.04,
+      "p99": 89.04,
+      "max": 89.0
+     },
+     "server_ms": {
+      "p50": 36.62,
+      "p95": 78.48,
+      "p99": 78.48
+     },
+     "authz_ms": {
+      "p50": 10.42,
+      "p95": 36.94,
+      "p99": 36.94,
+      "n": 10
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 236.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 10
+    }
+   },
+   "by_service": {
+    "weespas": {
+     "requests": 98,
+     "rps": 4.9,
+     "status": {
+      "200": 98
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 39.23,
+      "p95": 431.91,
+      "p99": 588.57,
+      "max": 588.6
+     },
+     "server_ms": {
+      "p50": 33.03,
+      "p95": 424.57,
+      "p99": 579.05
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 12.975,
+      "db_statements": 8.745,
+      "pool_wait_ms": 0.053,
+      "pool_checkouts": 2.806,
+      "authz_calls": null,
+      "redis_ms": 3.784,
+      "redis_cmds": 2.0,
+      "bytes": 511.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 98
+    },
+    "commerce": {
+     "requests": 276,
+     "rps": 13.8,
+     "status": {
+      "200": 276
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 42.87,
+      "p95": 140.37,
+      "p99": 240.69,
+      "max": 388.9
+     },
+     "server_ms": {
+      "p50": 37.38,
+      "p95": 135.06,
+      "p99": 229.84
+     },
+     "authz_ms": {
+      "p50": 9.44,
+      "p95": 24.3,
+      "p99": 38.63,
+      "n": 276
+     },
+     "per_request": {
+      "db_ms": 11.548,
+      "db_statements": 4.558,
+      "pool_wait_ms": 0.085,
+      "pool_checkouts": 1.047,
+      "authz_calls": 1.0,
+      "redis_ms": 2.636,
+      "redis_cmds": 1.0,
+      "bytes": 8356.0
+     },
+     "threadpool_in_use_max": 2.0,
+     "ok_requests": 276
+    },
+    "insar": {
+     "requests": 113,
+     "rps": 5.7,
+     "status": {
+      "200": 107,
+      "304": 6
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 47.99,
+      "p95": 107.41,
+      "p99": 142.44,
+      "max": 147.8
+     },
+     "server_ms": {
+      "p50": 41.52,
+      "p95": 99.85,
+      "p99": 134.24
+     },
+     "authz_ms": {
+      "p50": 9.67,
+      "p95": 24.67,
+      "p99": 36.94,
+      "n": 113
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 110605.0
+     },
+     "threadpool_in_use_max": 1.0,
+     "ok_requests": 113
+    }
+   },
+   "resources": {
+    "cpu_cores": {
+     "redis": 0.0,
+     "weespas": 0.36,
+     "authority": 0.13,
+     "commerce": 0.37,
+     "insar": 0.39,
+     "pg_auth": 0.05,
+     "pg_app": 0.11,
+     "loadgen": 0.14
+    },
+    "host_busy_cores": 2.24,
+    "host_cores": 8,
+    "host_utilization": 0.28,
+    "foreign_cores": 0.69,
+    "contaminated": false,
+    "memory_pss_mb": {
+     "redis": 4.7,
+     "weespas": 224.4,
+     "authority": 163.3,
+     "commerce": 208.2,
+     "insar": 491.6,
+     "pg_auth": 55.9,
+     "pg_app": 151.9,
+     "loadgen": 42.2
+    },
+    "pg_connections": {
+     "weespas": {
+      "peak": 9,
+      "mean": 8.3,
+      "non_idle_mean": 0.4,
+      "non_idle_by_wait": {
+       "idle in transaction:Client:ClientRead": 41,
+       "active:running": 3,
+       "active:Client:ClientRead": 1,
+       "active:IO:WALSync": 1
+      }
+     },
+     "commerce": {
+      "peak": 5,
+      "mean": 4.6,
+      "non_idle_mean": 0.5,
+      "non_idle_by_wait": {
+       "idle in transaction:Client:ClientRead": 41,
+       "active:running": 8
+      }
+     }
+    },
+    "pg_xacts": {
+     "weespas": {
+      "commit": 1348,
+      "rollback": 149,
+      "fetched": 2528
+     },
+     "commerce": {
+      "commit": 385,
+      "rollback": 312,
+      "fetched": 99666
+     }
+    },
+    "quiet_before": 0.47,
+    "cpu_probe_ms": 24.79,
+    "attempt": 1,
+    "rejected_attempts_foreign_cores": []
+   },
+   "slo": {
+    "server_p50": true,
+    "server_p95": true,
+    "server_p99": true,
+    "errors": true,
+    "served": true
+   }
+  },
+  "ramp/50rps": {
+   "requests": 992,
+   "rps": 49.6,
+   "status": {
+    "200": 977,
+    "304": 15
+   },
+   "error_5xx_or_transport": 0,
+   "error_rate": 0.0,
+   "client_ms": {
+    "p50": 1330.03,
+    "p95": 4517.45,
+    "p99": 5107.12,
+    "max": 5933.6
+   },
+   "server_ms": {
+    "p50": 1049.69,
+    "p95": 4022.41,
+    "p99": 4574.26
+   },
+   "authz_ms": {
+    "p50": 98.0,
+    "p95": 380.07,
+    "p99": 602.59,
+    "n": 810
+   },
+   "per_request": {
+    "db_ms": 214.172,
+    "db_statements": 5.249,
+    "pool_wait_ms": 35.617,
+    "pool_checkouts": 1.337,
+    "authz_calls": 1.002,
+    "redis_ms": 29.182,
+    "redis_cmds": 1.559,
+    "bytes": 32366.0
+   },
+   "threadpool_in_use_max": 40.0,
+   "ok_requests": 992,
+   "offered": 992,
+   "achieved_ratio": 1.0,
+   "offered_rps": 50.0,
+   "dropped_by_loadgen": 0,
+   "by_journey": {
+    "w_me": {
+     "requests": 115,
+     "rps": 5.8,
+     "status": {
+      "200": 115
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 160.09,
+      "p95": 448.99,
+      "p99": 546.06,
+      "max": 701.9
+     },
+     "server_ms": {
+      "p50": 91.46,
+      "p95": 370.81,
+      "p99": 465.37
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 45.967,
+      "db_statements": 6.713,
+      "pool_wait_ms": 6.141,
+      "pool_checkouts": 2.2,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 474.0
+     },
+     "threadpool_in_use_max": 4.0,
+     "ok_requests": 115
+    },
+    "w_sessions": {
+     "requests": 6,
+     "rps": 0.3,
+     "status": {
+      "200": 6
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 97.27,
+      "p95": 186.91,
+      "p99": 186.91,
+      "max": 186.9
+     },
+     "server_ms": {
+      "p50": 78.23,
+      "p95": 138.37,
+      "p99": 138.37
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 27.628,
+      "db_statements": 7.667,
+      "pool_wait_ms": 0.062,
+      "pool_checkouts": 2.167,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 964.0
+     },
+     "threadpool_in_use_max": 2.0,
+     "ok_requests": 6
+    },
+    "w_favorites": {
+     "requests": 12,
+     "rps": 0.6,
+     "status": {
+      "200": 12
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 105.12,
+      "p95": 621.18,
+      "p99": 621.18,
+      "max": 621.2
+     },
+     "server_ms": {
+      "p50": 88.11,
+      "p95": 279.48,
+      "p99": 279.48
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 38.639,
+      "db_statements": 7.833,
+      "pool_wait_ms": 0.082,
+      "pool_checkouts": 2.25,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 2.0
+     },
+     "threadpool_in_use_max": 3.0,
+     "ok_requests": 12
+    },
+    "w_mint_commerce": {
+     "requests": 12,
+     "rps": 0.6,
+     "status": {
+      "200": 12
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 133.54,
+      "p95": 405.37,
+      "p99": 405.37,
+      "max": 405.4
+     },
+     "server_ms": {
+      "p50": 90.97,
+      "p95": 280.55,
+      "p99": 280.55
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 41.68,
+      "db_statements": 7.333,
+      "pool_wait_ms": 0.124,
+      "pool_checkouts": 2.417,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 718.0
+     },
+     "threadpool_in_use_max": 2.0,
+     "ok_requests": 12
+    },
+    "w_mint_insar": {
+     "requests": 8,
+     "rps": 0.4,
+     "status": {
+      "200": 8
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 135.3,
+      "p95": 539.31,
+      "p99": 539.31,
+      "max": 539.3
+     },
+     "server_ms": {
+      "p50": 85.82,
+      "p95": 383.73,
+      "p99": 383.73
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 45.23,
+      "db_statements": 7.0,
+      "pool_wait_ms": 0.089,
+      "pool_checkouts": 2.25,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 670.0
+     },
+     "threadpool_in_use_max": 4.0,
+     "ok_requests": 8
+    },
+    "w_insar_verify": {
+     "requests": 10,
+     "rps": 0.5,
+     "status": {
+      "200": 10
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 98.71,
+      "p95": 214.87,
+      "p99": 214.87,
+      "max": 214.9
+     },
+     "server_ms": {
+      "p50": 51.4,
+      "p95": 78.09,
+      "p99": 78.09
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 18.243,
+      "db_statements": 4.0,
+      "pool_wait_ms": 0.033,
+      "pool_checkouts": 1.0,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 11.0
+     },
+     "threadpool_in_use_max": 3.0,
+     "ok_requests": 10
+    },
+    "w_login": {
+     "requests": 19,
+     "rps": 0.9,
+     "status": {
+      "200": 19
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 1511.06,
+      "p95": 2176.7,
+      "p99": 2176.7,
+      "max": 2176.7
+     },
+     "server_ms": {
+      "p50": 1464.43,
+      "p95": 2085.97,
+      "p99": 2085.97
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 65.733,
+      "db_statements": 8.053,
+      "pool_wait_ms": 0.126,
+      "pool_checkouts": 3.0,
+      "authz_calls": null,
+      "redis_ms": 12.898,
+      "redis_cmds": 2.0,
+      "bytes": 737.0
+     },
+     "threadpool_in_use_max": 2.0,
+     "ok_requests": 19
+    },
+    "c_feed": {
+     "requests": 256,
+     "rps": 12.8,
+     "status": {
+      "200": 256
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 3355.64,
+      "p95": 4978.19,
+      "p99": 5595.06,
+      "max": 5933.6
+     },
+     "server_ms": {
+      "p50": 2952.11,
+      "p95": 4479.77,
+      "p99": 5116.85
+     },
+     "authz_ms": {
+      "p50": 136.31,
+      "p95": 507.25,
+      "p99": 720.58,
+      "n": 256
+     },
+     "per_request": {
+      "db_ms": 383.663,
+      "db_statements": 7.0,
+      "pool_wait_ms": 41.359,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.004,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 13413.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 256
+    },
+    "c_search": {
+     "requests": 52,
+     "rps": 2.6,
+     "status": {
+      "200": 52
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 2784.49,
+      "p95": 4033.19,
+      "p99": 4680.37,
+      "max": 4680.4
+     },
+     "server_ms": {
+      "p50": 2335.39,
+      "p95": 3823.05,
+      "p99": 4022.41
+     },
+     "authz_ms": {
+      "p50": 110.0,
+      "p95": 337.12,
+      "p99": 454.03,
+      "n": 52
+     },
+     "per_request": {
+      "db_ms": 147.43,
+      "db_statements": 1.0,
+      "pool_wait_ms": 18.295,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 10723.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 52
+    },
+    "c_shop_profile": {
+     "requests": 99,
+     "rps": 5.0,
+     "status": {
+      "200": 99
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 3084.22,
+      "p95": 4324.03,
+      "p99": 4782.49,
+      "max": 4782.5
+     },
+     "server_ms": {
+      "p50": 2576.98,
+      "p95": 3875.37,
+      "p99": 4527.51
+     },
+     "authz_ms": {
+      "p50": 155.56,
+      "p95": 456.47,
+      "p99": 724.28,
+      "n": 99
+     },
+     "per_request": {
+      "db_ms": 218.545,
+      "db_statements": 4.0,
+      "pool_wait_ms": 71.683,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.01,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 335.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 99
+    },
+    "c_storefront": {
+     "requests": 38,
+     "rps": 1.9,
+     "status": {
+      "200": 38
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 2950.88,
+      "p95": 4226.78,
+      "p99": 4549.69,
+      "max": 4549.7
+     },
+     "server_ms": {
+      "p50": 2579.38,
+      "p95": 3757.05,
+      "p99": 4211.0
+     },
+     "authz_ms": {
+      "p50": 155.57,
+      "p95": 351.51,
+      "p99": 358.73,
+      "n": 38
+     },
+     "per_request": {
+      "db_ms": 237.727,
+      "db_statements": 4.0,
+      "pool_wait_ms": 15.877,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 2584.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 38
+    },
+    "c_saves": {
+     "requests": 60,
+     "rps": 3.0,
+     "status": {
+      "200": 60
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 2813.24,
+      "p95": 3995.86,
+      "p99": 4704.97,
+      "max": 4705.0
+     },
+     "server_ms": {
+      "p50": 2372.56,
+      "p95": 3654.1,
+      "p99": 4398.78
+     },
+     "authz_ms": {
+      "p50": 163.1,
+      "p95": 367.08,
+      "p99": 654.47,
+      "n": 60
+     },
+     "per_request": {
+      "db_ms": 63.154,
+      "db_statements": 1.0,
+      "pool_wait_ms": 53.379,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 8107.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 60
+    },
+    "c_save_toggle": {
+     "requests": 23,
+     "rps": 1.1,
+     "status": {
+      "200": 23
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 3139.08,
+      "p95": 4347.3,
+      "p99": 4564.32,
+      "max": 4564.3
+     },
+     "server_ms": {
+      "p50": 2793.26,
+      "p95": 3893.71,
+      "p99": 3910.67
+     },
+     "authz_ms": {
+      "p50": 116.41,
+      "p95": 493.41,
+      "p99": 579.5,
+      "n": 23
+     },
+     "per_request": {
+      "db_ms": 225.201,
+      "db_statements": 4.478,
+      "pool_wait_ms": 40.145,
+      "pool_checkouts": 2.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 82.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 23
+    },
+    "c_shops_mine": {
+     "requests": 11,
+     "rps": 0.6,
+     "status": {
+      "200": 11
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 3669.76,
+      "p95": 5203.01,
+      "p99": 5203.01,
+      "max": 5203.0
+     },
+     "server_ms": {
+      "p50": 3390.87,
+      "p95": 4448.78,
+      "p99": 4448.78
+     },
+     "authz_ms": {
+      "p50": 163.13,
+      "p95": 367.16,
+      "p99": 367.16,
+      "n": 11
+     },
+     "per_request": {
+      "db_ms": 288.361,
+      "db_statements": 4.0,
+      "pool_wait_ms": 61.215,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 15288.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 11
+    },
+    "c_orders": {
+     "requests": 15,
+     "rps": 0.8,
+     "status": {
+      "200": 15
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 3236.8,
+      "p95": 5404.89,
+      "p99": 5404.89,
+      "max": 5404.9
+     },
+     "server_ms": {
+      "p50": 2898.05,
+      "p95": 4840.71,
+      "p99": 4840.71
+     },
+     "authz_ms": {
+      "p50": 161.36,
+      "p95": 378.3,
+      "p99": 378.3,
+      "n": 15
+     },
+     "per_request": {
+      "db_ms": 48.463,
+      "db_statements": 1.0,
+      "pool_wait_ms": 97.511,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": 49.808,
+      "redis_cmds": 1.0,
+      "bytes": 31.0
+     },
+     "threadpool_in_use_max": 38.0,
+     "ok_requests": 15
+    },
+    "i_aois": {
+     "requests": 16,
+     "rps": 0.8,
+     "status": {
+      "200": 16
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 141.88,
+      "p95": 406.78,
+      "p99": 406.78,
+      "max": 406.8
+     },
+     "server_ms": {
+      "p50": 80.32,
+      "p95": 171.75,
+      "p99": 171.75
+     },
+     "authz_ms": {
+      "p50": 38.53,
+      "p95": 97.11,
+      "p99": 97.11,
+      "n": 16
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 5733.0
+     },
+     "threadpool_in_use_max": 4.0,
+     "ok_requests": 16
+    },
+    "i_bundle": {
+     "requests": 16,
+     "rps": 0.8,
+     "status": {
+      "200": 16
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 174.43,
+      "p95": 712.58,
+      "p99": 712.58,
+      "max": 712.6
+     },
+     "server_ms": {
+      "p50": 48.22,
+      "p95": 219.33,
+      "p99": 219.33
+     },
+     "authz_ms": {
+      "p50": 33.02,
+      "p95": 150.97,
+      "p99": 150.97,
+      "n": 16
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 902886.0
+     },
+     "threadpool_in_use_max": 3.0,
+     "ok_requests": 16
+    },
+    "i_bundle_304": {
+     "requests": 15,
+     "rps": 0.8,
+     "status": {
+      "304": 15
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 167.64,
+      "p95": 600.05,
+      "p99": 600.05,
+      "max": 600.1
+     },
+     "server_ms": {
+      "p50": 82.58,
+      "p95": 586.97,
+      "p99": 586.97
+     },
+     "authz_ms": {
+      "p50": 47.04,
+      "p95": 129.0,
+      "p99": 129.0,
+      "n": 15
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 0.0
+     },
+     "threadpool_in_use_max": 3.0,
+     "ok_requests": 15
+    },
+    "i_buildings": {
+     "requests": 123,
+     "rps": 6.2,
+     "status": {
+      "200": 123
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 269.29,
+      "p95": 620.05,
+      "p99": 782.18,
+      "max": 858.9
+     },
+     "server_ms": {
+      "p50": 169.99,
+      "p95": 502.72,
+      "p99": 648.31
+     },
+     "authz_ms": {
+      "p50": 30.63,
+      "p95": 102.44,
+      "p99": 149.21,
+      "n": 123
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 90437.0
+     },
+     "threadpool_in_use_max": 4.0,
+     "ok_requests": 123
+    },
+    "i_buildings_date": {
+     "requests": 21,
+     "rps": 1.1,
+     "status": {
+      "200": 21
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 152.01,
+      "p95": 518.49,
+      "p99": 646.18,
+      "max": 646.2
+     },
+     "server_ms": {
+      "p50": 130.74,
+      "p95": 338.39,
+      "p99": 544.87
+     },
+     "authz_ms": {
+      "p50": 34.19,
+      "p95": 90.37,
+      "p99": 98.98,
+      "n": 21
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 67254.0
+     },
+     "threadpool_in_use_max": 3.0,
+     "ok_requests": 21
+    },
+    "i_timeseries": {
+     "requests": 51,
+     "rps": 2.5,
+     "status": {
+      "200": 51
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 152.8,
+      "p95": 507.19,
+      "p99": 596.74,
+      "max": 596.7
+     },
+     "server_ms": {
+      "p50": 108.81,
+      "p95": 400.27,
+      "p99": 469.16
+     },
+     "authz_ms": {
+      "p50": 32.58,
+      "p95": 113.64,
+      "p99": 178.49,
+      "n": 51
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 3168.0
+     },
+     "threadpool_in_use_max": 4.0,
+     "ok_requests": 51
+    },
+    "i_risk": {
+     "requests": 14,
+     "rps": 0.7,
+     "status": {
+      "200": 14
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 269.31,
+      "p95": 810.86,
+      "p99": 810.86,
+      "max": 810.9
+     },
+     "server_ms": {
+      "p50": 232.76,
+      "p95": 746.28,
+      "p99": 746.28
+     },
+     "authz_ms": {
+      "p50": 47.6,
+      "p95": 91.14,
+      "p99": 91.14,
+      "n": 14
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 235.0
+     },
+     "threadpool_in_use_max": 4.0,
+     "ok_requests": 14
+    }
+   },
+   "by_service": {
+    "weespas": {
+     "requests": 182,
+     "rps": 9.1,
+     "status": {
+      "200": 182
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 157.62,
+      "p95": 1511.06,
+      "p99": 2140.02,
+      "max": 2176.7
+     },
+     "server_ms": {
+      "p50": 93.34,
+      "p95": 1464.43,
+      "p99": 2072.01
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 45.105,
+      "db_statements": 6.863,
+      "pool_wait_ms": 3.915,
+      "pool_checkouts": 2.236,
+      "authz_calls": null,
+      "redis_ms": 12.898,
+      "redis_cmds": 2.0,
+      "bytes": 486.0
+     },
+     "threadpool_in_use_max": 4.0,
+     "ok_requests": 182
+    },
+    "commerce": {
+     "requests": 554,
+     "rps": 27.7,
+     "status": {
+      "200": 554
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 3174.32,
+      "p95": 4733.44,
+      "p99": 5217.47,
+      "max": 5933.6
+     },
+     "server_ms": {
+      "p50": 2728.6,
+      "p95": 4274.14,
+      "p99": 4840.71
+     },
+     "authz_ms": {
+      "p50": 146.22,
+      "p95": 443.25,
+      "p99": 654.47,
+      "n": 554
+     },
+     "per_request": {
+      "db_ms": 269.714,
+      "db_statements": 4.718,
+      "pool_wait_ms": 46.031,
+      "pool_checkouts": 1.042,
+      "authz_calls": 1.004,
+      "redis_ms": 49.808,
+      "redis_cmds": 1.0,
+      "bytes": 8627.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 554
+    },
+    "insar": {
+     "requests": 256,
+     "rps": 12.8,
+     "status": {
+      "200": 241,
+      "304": 15
+     },
+     "error_5xx_or_transport": 0,
+     "error_rate": 0.0,
+     "client_ms": {
+      "p50": 216.23,
+      "p95": 615.77,
+      "p99": 782.18,
+      "max": 858.9
+     },
+     "server_ms": {
+      "p50": 143.74,
+      "p95": 469.2,
+      "p99": 648.31
+     },
+     "authz_ms": {
+      "p50": 33.89,
+      "p95": 108.18,
+      "p99": 150.97,
+      "n": 256
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 106402.0
+     },
+     "threadpool_in_use_max": 4.0,
+     "ok_requests": 256
+    }
+   },
+   "resources": {
+    "cpu_cores": {
+     "redis": 0.0,
+     "weespas": 0.75,
+     "authority": 0.38,
+     "commerce": 1.82,
+     "insar": 1.15,
+     "pg_auth": 0.11,
+     "pg_app": 0.55,
+     "loadgen": 0.6
+    },
+    "host_busy_cores": 6.09,
+    "host_cores": 8,
+    "host_utilization": 0.761,
+    "foreign_cores": 0.73,
+    "contaminated": false,
+    "memory_pss_mb": {
+     "redis": 4.7,
+     "weespas": 225.5,
+     "authority": 167.9,
+     "commerce": 333.0,
+     "insar": 507.1,
+     "pg_auth": 76.4,
+     "pg_app": 242.2,
+     "loadgen": 42.8
+    },
+    "pg_connections": {
+     "weespas": {
+      "peak": 21,
+      "mean": 16.9,
+      "non_idle_mean": 1.5,
+      "non_idle_by_wait": {
+       "idle in transaction:Client:ClientRead": 148,
+       "active:running": 8,
+       "active:Client:ClientRead": 3,
+       "idle in transaction:running": 1,
+       "active:IO:WALSync": 1
+      }
+     },
+     "commerce": {
+      "peak": 60,
+      "mean": 37.5,
+      "non_idle_mean": 28.5,
+      "non_idle_by_wait": {
+       "idle in transaction:Client:ClientRead": 2871,
+       "active:running": 82,
+       "idle in transaction:running": 6,
+       "active:Client:ClientRead": 4,
+       "active:LWLock:LockManager": 2,
+       "active:IO:WALSync": 2
+      }
+     }
+    },
+    "pg_xacts": {
+     "weespas": {
+      "commit": 2316,
+      "rollback": 378,
+      "fetched": 8945
+     },
+     "commerce": {
+      "commit": 654,
+      "rollback": 601,
+      "fetched": 298220
+     }
+    },
+    "quiet_before": 0.56,
+    "cpu_probe_ms": 24.47,
+    "attempt": 1,
+    "rejected_attempts_foreign_cores": []
+   },
+   "slo": {
+    "server_p50": false,
+    "server_p95": false,
+    "server_p99": false,
+    "errors": true,
+    "served": true
+   }
+  },
+  "ramp/75rps": {
+   "requests": 1305,
+   "rps": 65.2,
+   "status": {
+    "200": 841,
+    "Dropped": 295,
+    "ReadError": 82,
+    "ConnectTimeout": 7,
+    "ReadTimeout": 29,
+    "503": 29,
+    "RemoteProtocolError": 6,
+    "304": 16
+   },
+   "error_5xx_or_transport": 448,
+   "error_rate": 0.3433,
+   "client_ms": {
+    "p50": 4633.28,
+    "p95": 55083.92,
+    "p99": 60084.22,
+    "max": 65582.5
+   },
+   "server_ms": {
+    "p50": 744.77,
+    "p95": 7936.67,
+    "p99": 11248.51
+   },
+   "authz_ms": {
+    "p50": 126.58,
+    "p95": 1565.53,
+    "p99": 2225.61,
+    "n": 656
+   },
+   "per_request": {
+    "db_ms": 262.093,
+    "db_statements": 5.83,
+    "pool_wait_ms": 24.841,
+    "pool_checkouts": 1.625,
+    "authz_calls": 1.0,
+    "redis_ms": 77.36,
+    "redis_cmds": 1.71,
+    "bytes": 24674.0
+   },
+   "threadpool_in_use_max": 40.0,
+   "ok_requests": 857,
+   "offered": 1522,
+   "achieved_ratio": 0.857,
+   "offered_rps": 75.0,
+   "dropped_by_loadgen": 295,
+   "by_journey": {
+    "w_me": {
+     "requests": 191,
+     "rps": 9.6,
+     "status": {
+      "200": 143,
+      "Dropped": 43,
+      "ReadError": 2,
+      "ConnectTimeout": 2,
+      "ReadTimeout": 1
+     },
+     "error_5xx_or_transport": 48,
+     "error_rate": 0.25131,
+     "client_ms": {
+      "p50": 1781.08,
+      "p95": 49570.02,
+      "p99": 56217.77,
+      "max": 56781.1
+     },
+     "server_ms": {
+      "p50": 138.84,
+      "p95": 7756.45,
+      "p99": 8295.09
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 211.479,
+      "db_statements": 7.699,
+      "pool_wait_ms": 46.751,
+      "pool_checkouts": 2.503,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 355.0
+     },
+     "threadpool_in_use_max": 24.0,
+     "ok_requests": 143
+    },
+    "w_sessions": {
+     "requests": 8,
+     "rps": 0.4,
+     "status": {
+      "200": 6,
+      "Dropped": 2
+     },
+     "error_5xx_or_transport": 2,
+     "error_rate": 0.25,
+     "client_ms": {
+      "p50": 703.4,
+      "p95": 45375.93,
+      "p99": 45375.93,
+      "max": 45375.9
+     },
+     "server_ms": {
+      "p50": 104.56,
+      "p95": 6950.57,
+      "p99": 6950.57
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 133.942,
+      "db_statements": 7.0,
+      "pool_wait_ms": 100.754,
+      "pool_checkouts": 2.0,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 755.0
+     },
+     "threadpool_in_use_max": 8.0,
+     "ok_requests": 6
+    },
+    "w_favorites": {
+     "requests": 23,
+     "rps": 1.1,
+     "status": {
+      "200": 15,
+      "Dropped": 7,
+      "ConnectTimeout": 1
+     },
+     "error_5xx_or_transport": 8,
+     "error_rate": 0.34783,
+     "client_ms": {
+      "p50": 2099.09,
+      "p95": 50020.35,
+      "p99": 53320.04,
+      "max": 53320.0
+     },
+     "server_ms": {
+      "p50": 185.09,
+      "p95": 4445.36,
+      "p99": 4445.36
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 216.982,
+      "db_statements": 9.0,
+      "pool_wait_ms": 5.17,
+      "pool_checkouts": 2.6,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 1.0
+     },
+     "threadpool_in_use_max": 24.0,
+     "ok_requests": 15
+    },
+    "w_mint_commerce": {
+     "requests": 26,
+     "rps": 1.3,
+     "status": {
+      "200": 20,
+      "Dropped": 6
+     },
+     "error_5xx_or_transport": 6,
+     "error_rate": 0.23077,
+     "client_ms": {
+      "p50": 3852.34,
+      "p95": 50147.96,
+      "p99": 51140.37,
+      "max": 51140.4
+     },
+     "server_ms": {
+      "p50": 217.49,
+      "p95": 7735.65,
+      "p99": 7818.89
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 282.132,
+      "db_statements": 7.9,
+      "pool_wait_ms": 54.801,
+      "pool_checkouts": 2.5,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 552.0
+     },
+     "threadpool_in_use_max": 13.0,
+     "ok_requests": 20
+    },
+    "w_mint_insar": {
+     "requests": 15,
+     "rps": 0.8,
+     "status": {
+      "200": 12,
+      "Dropped": 3
+     },
+     "error_5xx_or_transport": 3,
+     "error_rate": 0.2,
+     "client_ms": {
+      "p50": 2009.4,
+      "p95": 47589.19,
+      "p99": 47589.19,
+      "max": 47589.2
+     },
+     "server_ms": {
+      "p50": 100.82,
+      "p95": 2306.71,
+      "p99": 2306.71
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 126.307,
+      "db_statements": 6.75,
+      "pool_wait_ms": 4.394,
+      "pool_checkouts": 2.25,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 536.0
+     },
+     "threadpool_in_use_max": 7.0,
+     "ok_requests": 12
+    },
+    "w_insar_verify": {
+     "requests": 16,
+     "rps": 0.8,
+     "status": {
+      "200": 12,
+      "ConnectTimeout": 1,
+      "Dropped": 3
+     },
+     "error_5xx_or_transport": 4,
+     "error_rate": 0.25,
+     "client_ms": {
+      "p50": 2927.63,
+      "p95": 47211.55,
+      "p99": 47211.55,
+      "max": 47211.6
+     },
+     "server_ms": {
+      "p50": 65.84,
+      "p95": 6988.2,
+      "p99": 6988.2
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 52.402,
+      "db_statements": 4.0,
+      "pool_wait_ms": 0.028,
+      "pool_checkouts": 1.0,
+      "authz_calls": null,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 8.0
+     },
+     "threadpool_in_use_max": 6.0,
+     "ok_requests": 12
+    },
+    "w_login": {
+     "requests": 33,
+     "rps": 1.6,
+     "status": {
+      "200": 22,
+      "ReadError": 3,
+      "ReadTimeout": 1,
+      "Dropped": 7
+     },
+     "error_5xx_or_transport": 11,
+     "error_rate": 0.33333,
+     "client_ms": {
+      "p50": 2019.03,
+      "p95": 53708.74,
+      "p99": 56160.04,
+      "max": 56160.0
+     },
+     "server_ms": {
+      "p50": 1511.85,
+      "p95": 8570.42,
+      "p99": 11993.72
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 125.156,
+      "db_statements": 8.273,
+      "pool_wait_ms": 13.171,
+      "pool_checkouts": 3.0,
+      "authz_calls": null,
+      "redis_ms": 41.87,
+      "redis_cmds": 2.0,
+      "bytes": 491.0
+     },
+     "threadpool_in_use_max": 5.0,
+     "ok_requests": 22
+    },
+    "c_feed": {
+     "requests": 252,
+     "rps": 12.6,
+     "status": {
+      "200": 141,
+      "Dropped": 60,
+      "ReadTimeout": 15,
+      "ReadError": 29,
+      "503": 6,
+      "RemoteProtocolError": 1
+     },
+     "error_5xx_or_transport": 111,
+     "error_rate": 0.44048,
+     "client_ms": {
+      "p50": 5715.58,
+      "p95": 56948.91,
+      "p99": 61290.67,
+      "max": 62311.4
+     },
+     "server_ms": {
+      "p50": 3668.31,
+      "p95": 8564.11,
+      "p99": 12104.92
+     },
+     "authz_ms": {
+      "p50": 141.62,
+      "p95": 885.63,
+      "p99": 1895.28,
+      "n": 147
+     },
+     "per_request": {
+      "db_ms": 435.612,
+      "db_statements": 7.0,
+      "pool_wait_ms": 15.309,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 7506.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 141
+    },
+    "c_search": {
+     "requests": 55,
+     "rps": 2.8,
+     "status": {
+      "200": 34,
+      "Dropped": 11,
+      "ReadError": 8,
+      "503": 1,
+      "ReadTimeout": 1
+     },
+     "error_5xx_or_transport": 21,
+     "error_rate": 0.38182,
+     "client_ms": {
+      "p50": 5369.16,
+      "p95": 52375.35,
+      "p99": 65582.54,
+      "max": 65582.5
+     },
+     "server_ms": {
+      "p50": 3208.56,
+      "p95": 8044.31,
+      "p99": 12241.23
+     },
+     "authz_ms": {
+      "p50": 159.89,
+      "p95": 1076.66,
+      "p99": 2571.43,
+      "n": 35
+     },
+     "per_request": {
+      "db_ms": 233.558,
+      "db_statements": 1.0,
+      "pool_wait_ms": 14.622,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 6628.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 34
+    },
+    "c_shop_profile": {
+     "requests": 109,
+     "rps": 5.5,
+     "status": {
+      "200": 57,
+      "Dropped": 24,
+      "ReadError": 20,
+      "503": 4,
+      "ReadTimeout": 3,
+      "RemoteProtocolError": 1
+     },
+     "error_5xx_or_transport": 52,
+     "error_rate": 0.47706,
+     "client_ms": {
+      "p50": 7127.97,
+      "p95": 54496.53,
+      "p99": 61047.56,
+      "max": 63481.2
+     },
+     "server_ms": {
+      "p50": 3420.96,
+      "p95": 10435.63,
+      "p99": 11248.51
+     },
+     "authz_ms": {
+      "p50": 194.51,
+      "p95": 1583.33,
+      "p99": 1926.91,
+      "n": 61
+     },
+     "per_request": {
+      "db_ms": 287.195,
+      "db_statements": 4.0,
+      "pool_wait_ms": 28.784,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 177.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 57
+    },
+    "c_storefront": {
+     "requests": 52,
+     "rps": 2.6,
+     "status": {
+      "200": 31,
+      "Dropped": 14,
+      "ReadError": 4,
+      "ReadTimeout": 2,
+      "503": 1
+     },
+     "error_5xx_or_transport": 21,
+     "error_rate": 0.40385,
+     "client_ms": {
+      "p50": 5611.76,
+      "p95": 57662.11,
+      "p99": 59483.58,
+      "max": 59483.6
+     },
+     "server_ms": {
+      "p50": 2971.35,
+      "p95": 11389.34,
+      "p99": 13576.14
+     },
+     "authz_ms": {
+      "p50": 148.52,
+      "p95": 1343.85,
+      "p99": 1760.76,
+      "n": 32
+     },
+     "per_request": {
+      "db_ms": 228.191,
+      "db_statements": 4.0,
+      "pool_wait_ms": 0.057,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 1562.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 31
+    },
+    "c_saves": {
+     "requests": 66,
+     "rps": 3.3,
+     "status": {
+      "200": 37,
+      "Dropped": 19,
+      "503": 3,
+      "ReadError": 5,
+      "ReadTimeout": 2
+     },
+     "error_5xx_or_transport": 29,
+     "error_rate": 0.43939,
+     "client_ms": {
+      "p50": 7004.6,
+      "p95": 59364.38,
+      "p99": 64490.49,
+      "max": 64490.5
+     },
+     "server_ms": {
+      "p50": 3168.47,
+      "p95": 8932.98,
+      "p99": 10946.62
+     },
+     "authz_ms": {
+      "p50": 143.87,
+      "p95": 1670.94,
+      "p99": 2225.61,
+      "n": 40
+     },
+     "per_request": {
+      "db_ms": 65.317,
+      "db_statements": 1.0,
+      "pool_wait_ms": 15.324,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 4722.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 37
+    },
+    "c_save_toggle": {
+     "requests": 34,
+     "rps": 1.7,
+     "status": {
+      "200": 15,
+      "Dropped": 12,
+      "503": 1,
+      "ReadError": 5,
+      "ReadTimeout": 1
+     },
+     "error_5xx_or_transport": 19,
+     "error_rate": 0.55882,
+     "client_ms": {
+      "p50": 4071.65,
+      "p95": 61858.3,
+      "p99": 62105.48,
+      "max": 62105.5
+     },
+     "server_ms": {
+      "p50": 3314.76,
+      "p95": 9598.41,
+      "p99": 9598.41
+     },
+     "authz_ms": {
+      "p50": 249.72,
+      "p95": 2750.13,
+      "p99": 2750.13,
+      "n": 16
+     },
+     "per_request": {
+      "db_ms": 258.85,
+      "db_statements": 4.733,
+      "pool_wait_ms": 7.354,
+      "pool_checkouts": 2.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 37.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 15
+    },
+    "c_shops_mine": {
+     "requests": 14,
+     "rps": 0.7,
+     "status": {
+      "200": 4,
+      "Dropped": 6,
+      "ReadError": 2,
+      "503": 1,
+      "RemoteProtocolError": 1
+     },
+     "error_5xx_or_transport": 10,
+     "error_rate": 0.71429,
+     "client_ms": {
+      "p50": 3812.78,
+      "p95": 58761.38,
+      "p99": 58761.38,
+      "max": 58761.4
+     },
+     "server_ms": {
+      "p50": 4268.76,
+      "p95": 10535.24,
+      "p99": 10535.24
+     },
+     "authz_ms": {
+      "p50": 218.36,
+      "p95": 1587.54,
+      "p99": 1587.54,
+      "n": 5
+     },
+     "per_request": {
+      "db_ms": 406.42,
+      "db_statements": 4.0,
+      "pool_wait_ms": 19.823,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 4372.0
+     },
+     "threadpool_in_use_max": 36.0,
+     "ok_requests": 4
+    },
+    "c_orders": {
+     "requests": 12,
+     "rps": 0.6,
+     "status": {
+      "200": 9,
+      "Dropped": 2,
+      "503": 1
+     },
+     "error_5xx_or_transport": 3,
+     "error_rate": 0.25,
+     "client_ms": {
+      "p50": 7441.94,
+      "p95": 51940.91,
+      "p99": 51940.91,
+      "max": 51940.9
+     },
+     "server_ms": {
+      "p50": 3243.17,
+      "p95": 10634.92,
+      "p99": 10634.92
+     },
+     "authz_ms": {
+      "p50": 243.69,
+      "p95": 1813.12,
+      "p99": 1813.12,
+      "n": 10
+     },
+     "per_request": {
+      "db_ms": 75.077,
+      "db_statements": 1.0,
+      "pool_wait_ms": 0.03,
+      "pool_checkouts": 1.0,
+      "authz_calls": 1.0,
+      "redis_ms": 164.113,
+      "redis_cmds": 1.0,
+      "bytes": 28.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 9
+    },
+    "i_aois": {
+     "requests": 25,
+     "rps": 1.2,
+     "status": {
+      "200": 22,
+      "Dropped": 3
+     },
+     "error_5xx_or_transport": 3,
+     "error_rate": 0.12,
+     "client_ms": {
+      "p50": 2721.35,
+      "p95": 52422.99,
+      "p99": 54026.69,
+      "max": 54026.7
+     },
+     "server_ms": {
+      "p50": 134.14,
+      "p95": 5757.32,
+      "p99": 6546.22
+     },
+     "authz_ms": {
+      "p50": 45.76,
+      "p95": 1013.63,
+      "p99": 1114.2,
+      "n": 22
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 5045.0
+     },
+     "threadpool_in_use_max": 22.0,
+     "ok_requests": 22
+    },
+    "i_bundle": {
+     "requests": 24,
+     "rps": 1.2,
+     "status": {
+      "200": 17,
+      "Dropped": 4,
+      "ConnectTimeout": 1,
+      "503": 2
+     },
+     "error_5xx_or_transport": 7,
+     "error_rate": 0.29167,
+     "client_ms": {
+      "p50": 5187.94,
+      "p95": 58634.19,
+      "p99": 61601.66,
+      "max": 61601.7
+     },
+     "server_ms": {
+      "p50": 340.56,
+      "p95": 7531.56,
+      "p99": 7531.56
+     },
+     "authz_ms": {
+      "p50": 193.64,
+      "p95": 1774.43,
+      "p99": 1774.43,
+      "n": 19
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 640775.0
+     },
+     "threadpool_in_use_max": 25.0,
+     "ok_requests": 17
+    },
+    "i_bundle_304": {
+     "requests": 20,
+     "rps": 1.0,
+     "status": {
+      "304": 16,
+      "Dropped": 2,
+      "503": 2
+     },
+     "error_5xx_or_transport": 4,
+     "error_rate": 0.2,
+     "client_ms": {
+      "p50": 3153.71,
+      "p95": 52454.71,
+      "p99": 55599.53,
+      "max": 55599.5
+     },
+     "server_ms": {
+      "p50": 116.88,
+      "p95": 6280.06,
+      "p99": 6280.06
+     },
+     "authz_ms": {
+      "p50": 50.02,
+      "p95": 1639.03,
+      "p99": 1639.03,
+      "n": 18
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 5.0
+     },
+     "threadpool_in_use_max": 25.0,
+     "ok_requests": 16
+    },
+    "i_buildings": {
+     "requests": 191,
+     "rps": 9.6,
+     "status": {
+      "200": 136,
+      "Dropped": 42,
+      "RemoteProtocolError": 2,
+      "ReadTimeout": 2,
+      "ReadError": 2,
+      "ConnectTimeout": 2,
+      "503": 5
+     },
+     "error_5xx_or_transport": 55,
+     "error_rate": 0.28796,
+     "client_ms": {
+      "p50": 2358.9,
+      "p95": 54205.92,
+      "p99": 58587.61,
+      "max": 59570.9
+     },
+     "server_ms": {
+      "p50": 399.14,
+      "p95": 6468.61,
+      "p99": 9151.03
+     },
+     "authz_ms": {
+      "p50": 55.35,
+      "p95": 1524.4,
+      "p99": 3645.19,
+      "n": 141
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 64275.0
+     },
+     "threadpool_in_use_max": 25.0,
+     "ok_requests": 136
+    },
+    "i_buildings_date": {
+     "requests": 26,
+     "rps": 1.3,
+     "status": {
+      "200": 20,
+      "Dropped": 4,
+      "RemoteProtocolError": 1,
+      "503": 1
+     },
+     "error_5xx_or_transport": 6,
+     "error_rate": 0.23077,
+     "client_ms": {
+      "p50": 2667.18,
+      "p95": 48463.82,
+      "p99": 56374.76,
+      "max": 56374.8
+     },
+     "server_ms": {
+      "p50": 452.6,
+      "p95": 3983.89,
+      "p99": 8015.94
+     },
+     "authz_ms": {
+      "p50": 98.25,
+      "p95": 1551.87,
+      "p99": 1820.91,
+      "n": 21
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 52223.0
+     },
+     "threadpool_in_use_max": 15.0,
+     "ok_requests": 20
+    },
+    "i_timeseries": {
+     "requests": 86,
+     "rps": 4.3,
+     "status": {
+      "200": 67,
+      "Dropped": 16,
+      "ReadTimeout": 1,
+      "ReadError": 1,
+      "503": 1
+     },
+     "error_5xx_or_transport": 19,
+     "error_rate": 0.22093,
+     "client_ms": {
+      "p50": 4210.21,
+      "p95": 56140.39,
+      "p99": 58162.5,
+      "max": 58162.5
+     },
+     "server_ms": {
+      "p50": 580.85,
+      "p95": 7066.09,
+      "p99": 8369.84
+     },
+     "authz_ms": {
+      "p50": 127.01,
+      "p95": 1258.26,
+      "p99": 2002.18,
+      "n": 68
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 2468.0
+     },
+     "threadpool_in_use_max": 24.0,
+     "ok_requests": 67
+    },
+    "i_risk": {
+     "requests": 27,
+     "rps": 1.4,
+     "status": {
+      "200": 21,
+      "Dropped": 5,
+      "ReadError": 1
+     },
+     "error_5xx_or_transport": 6,
+     "error_rate": 0.22222,
+     "client_ms": {
+      "p50": 1630.24,
+      "p95": 50676.81,
+      "p99": 51422.63,
+      "max": 51422.6
+     },
+     "server_ms": {
+      "p50": 259.73,
+      "p95": 4483.87,
+      "p99": 7446.33
+     },
+     "authz_ms": {
+      "p50": 51.46,
+      "p95": 639.98,
+      "p99": 1615.2,
+      "n": 21
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 183.0
+     },
+     "threadpool_in_use_max": 23.0,
+     "ok_requests": 21
+    }
+   },
+   "by_service": {
+    "weespas": {
+     "requests": 312,
+     "rps": 15.6,
+     "status": {
+      "200": 230,
+      "Dropped": 71,
+      "ReadError": 5,
+      "ConnectTimeout": 4,
+      "ReadTimeout": 2
+     },
+     "error_5xx_or_transport": 82,
+     "error_rate": 0.26282,
+     "client_ms": {
+      "p50": 2099.09,
+      "p95": 49611.74,
+      "p99": 53708.74,
+      "max": 56781.1
+     },
+     "server_ms": {
+      "p50": 164.04,
+      "p95": 7735.65,
+      "p99": 8534.11
+     },
+     "authz_ms": null,
+     "per_request": {
+      "db_ms": 194.958,
+      "db_statements": 7.596,
+      "pool_wait_ms": 38.288,
+      "pool_checkouts": 2.452,
+      "authz_calls": null,
+      "redis_ms": 41.87,
+      "redis_cmds": 2.0,
+      "bytes": 361.0
+     },
+     "threadpool_in_use_max": 24.0,
+     "ok_requests": 230
+    },
+    "commerce": {
+     "requests": 594,
+     "rps": 29.7,
+     "status": {
+      "200": 328,
+      "Dropped": 148,
+      "ReadTimeout": 24,
+      "ReadError": 73,
+      "503": 18,
+      "RemoteProtocolError": 3
+     },
+     "error_5xx_or_transport": 266,
+     "error_rate": 0.44781,
+     "client_ms": {
+      "p50": 5977.13,
+      "p95": 57662.11,
+      "p99": 62013.44,
+      "max": 65582.5
+     },
+     "server_ms": {
+      "p50": 3420.96,
+      "p95": 9598.41,
+      "p99": 12104.92
+     },
+     "authz_ms": {
+      "p50": 171.26,
+      "p95": 1587.54,
+      "p99": 2225.61,
+      "n": 346
+     },
+     "per_request": {
+      "db_ms": 309.168,
+      "db_statements": 4.591,
+      "pool_wait_ms": 15.412,
+      "pool_checkouts": 1.046,
+      "authz_calls": 1.0,
+      "redis_ms": 164.113,
+      "redis_cmds": 1.0,
+      "bytes": 4598.0
+     },
+     "threadpool_in_use_max": 40.0,
+     "ok_requests": 328
+    },
+    "insar": {
+     "requests": 399,
+     "rps": 19.9,
+     "status": {
+      "200": 283,
+      "Dropped": 76,
+      "ConnectTimeout": 3,
+      "503": 11,
+      "304": 16,
+      "RemoteProtocolError": 3,
+      "ReadTimeout": 3,
+      "ReadError": 4
+     },
+     "error_5xx_or_transport": 100,
+     "error_rate": 0.25063,
+     "client_ms": {
+      "p50": 2882.97,
+      "p95": 55096.58,
+      "p99": 58587.61,
+      "max": 61601.7
+     },
+     "server_ms": {
+      "p50": 358.26,
+      "p95": 6546.22,
+      "p99": 9047.18
+     },
+     "authz_ms": {
+      "p50": 67.32,
+      "p95": 1524.4,
+      "p99": 2002.18,
+      "n": 310
+     },
+     "per_request": {
+      "db_ms": null,
+      "db_statements": null,
+      "pool_wait_ms": null,
+      "pool_checkouts": null,
+      "authz_calls": 1.0,
+      "redis_ms": null,
+      "redis_cmds": null,
+      "bytes": 73575.0
+     },
+     "threadpool_in_use_max": 25.0,
+     "ok_requests": 299
+    }
+   },
+   "resources": {
+    "cpu_cores": {
+     "redis": 0.02,
+     "weespas": 0.8,
+     "authority": 0.31,
+     "commerce": 1.47,
+     "insar": 1.14,
+     "pg_auth": 0.2,
+     "pg_app": 0.38,
+     "loadgen": 0.88
+    },
+    "host_busy_cores": 5.64,
+    "host_cores": 8,
+    "host_utilization": 0.705,
+    "foreign_cores": 0.44,
+    "contaminated": false,
+    "memory_pss_mb": {
+     "redis": 4.7,
+     "weespas": 230.2,
+     "authority": 169.9,
+     "commerce": 339.3,
+     "insar": 568.4,
+     "pg_auth": 113.8,
+     "pg_app": 381.1,
+     "loadgen": 42.8
+    },
+    "pg_connections": {
+     "weespas": {
+      "peak": 50,
+      "mean": 29.9,
+      "non_idle_mean": 3.7,
+      "non_idle_by_wait": {
+       "idle in transaction:Client:ClientRead": 588,
+       "active:running": 25,
+       "active:IO:WALSync": 7,
+       "idle in transaction:running": 4,
+       "active:Client:ClientRead": 3,
+       "active:LWLock:LockManager": 1
+      }
+     },
+     "commerce": {
+      "peak": 59,
+      "mean": 31.9,
+      "non_idle_mean": 20.3,
+      "non_idle_by_wait": {
+       "idle in transaction:Client:ClientRead": 3326,
+       "active:running": 132,
+       "idle in transaction:running": 6,
+       "active:Client:ClientRead": 6,
+       "active:LWLock:LockManager": 1
+      }
+     }
+    },
+    "pg_xacts": {
+     "weespas": {
+      "commit": 2702,
+      "rollback": 491,
+      "fetched": 33099
+     },
+     "commerce": {
+      "commit": 535,
+      "rollback": 475,
+      "fetched": 228790
+     }
+    },
+    "quiet_before": 1.15,
+    "cpu_probe_ms": 45.48,
+    "attempt": 1,
+    "rejected_attempts_foreign_cores": []
+   },
+   "slo": {
+    "server_p50": false,
+    "server_p95": false,
+    "server_p99": false,
+    "errors": false,
+    "served": false
+   }
+  }
+ },
+ "env": {
+  "tree": "/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-oak/e78f125a-1448-4041-857d-c13d4e28257b/scratchpad/hist/final",
+  "git": "82f980a",
+  "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+  "cpus": 8,
+  "mem_mb": 7832,
+  "kernel": "6.6.87.2-microsoft-standard-WSL2",
+  "python": "3.10.12",
+  "postgres": "postgres (PostgreSQL) 14.24 (Ubuntu 14.24-0ubuntu0.22.04.1)",
+  "uvicorn_weespas": "0.24.0",
+  "uvicorn_insar": "0.54.0",
+  "topology": {
+   "weespas_workers": 2,
+   "commerce_workers": 2,
+   "insar_workers": 2,
+   "authority": "dedicated",
+   "authority_workers": 2,
+   "fast_http": true
+  },
+  "pg": "fsync=on synchronous_commit=on shared_buffers=256MB max_connections=300",
+  "loadgen": "same host, python httpx asyncio, 2 process(es) for open loop",
+  "loadavg_at_start": [
+   2.9755859375,
+   4.203125,
+   3.3857421875
+  ],
+  "cpu_calibration": {
+   "bcrypt12_ms": 230.4,
+   "py_loop_3m_ms": 194.2
+  }
+ },
+ "fixture": {
+  "accounts": 40,
+  "devices_per_account": 3,
+  "sessions": 120,
+  "seller_accounts": 10,
+  "commerce": {
+   "shops": 1210,
+   "listings": 6200
+  },
+  "towns": {
+   "kisumu": 138,
+   "nairobi": 630,
+   "eldoret": 117,
+   "mombasa": 156,
+   "nakuru": 120,
+   "garissa": 49
+  },
+  "saves_per_account": 10,
+  "seconds": 131.6
+ },
+ "seconds": 278.0
+}

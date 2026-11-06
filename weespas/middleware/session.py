@@ -1,7 +1,7 @@
 """ASGI middleware: attaches a per-visitor session row to every request.
 
 - Reads/sets the `weespas_session` cookie (UUID token).
-- Resolves client IP, INSERTs/touches a UserSession row.
+- Resolves client IP, INSERTs a UserSession row, or touches it (last_seen_at at most once a minute).
 - When ``settings.celery_session_geo_enabled`` is True, the MaxMind GeoIP
   read is offloaded to ``session.enrich_geo`` — the middleware writes a
   stub row with ``geo_*=NULL`` and the worker fills it in seconds later.
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from jose import JWTError, jwt
 from sqlalchemy import text
@@ -38,6 +38,7 @@ logger = logging.getLogger(__name__)
 COOKIE_NAME = "weespas_session"
 COOKIE_MAX_AGE = 60 * 60 * 24 * 365  # 1 year
 _UPSERT_STATEMENT_TIMEOUT_MS = 1000  # the analytics write is a 1-2 ms indexed upsert
+_LAST_SEEN_WRITE_EVERY = timedelta(seconds=60)
 
 
 def _client_ip(request: Request) -> str | None:
@@ -102,15 +103,28 @@ def _upsert_session(
         sess = db.query(UserSession).filter(UserSession.session_token == token).first()
         now = datetime.now(timezone.utc)
         if sess:
-            sess.last_seen_at = now
+            sess_id = sess.id          # read before commit: commit expires it (a re-SELECT)
+            changed = False
+            prev = sess.last_seen_at
+            if prev is not None and prev.tzinfo is None:
+                prev = prev.replace(tzinfo=timezone.utc)
+            # At most one presence write per visitor per minute — the same granularity as
+            # users.last_seen_at and the device list. Writing on every request made every page
+            # view a committed (WAL-flushed) transaction before the route ran.
+            if prev is None or (now - prev) >= _LAST_SEEN_WRITE_EVERY:
+                sess.last_seen_at = now
+                changed = True
             if ip and not sess.ip_address:
                 sess.ip_address = ip
+                changed = True
             # First-time link: anonymous → authed. After this, leave user_id
             # alone so device-sharing doesn't reassign historical sessions.
             if user_id and not sess.user_id:
                 sess.user_id = user_id
-            db.commit()
-            return sess.id, False
+                changed = True
+            if changed:
+                db.commit()
+            return sess_id, False
 
         # New session — when the offload flag is on, insert with geo_*=NULL
         # and let the worker fill them. The 1-2ms indexed write stays sync
@@ -133,9 +147,10 @@ def _upsert_session(
             geo_county=geo["county"] if geo else None,
             geo_source="ip" if geo else None,
         )
+        sess_id = sess.id
         db.add(sess)
         db.commit()
-        return sess.id, True
+        return sess_id, True
     except Exception as e:
         logger.warning("session upsert failed: %s", e)
         try:

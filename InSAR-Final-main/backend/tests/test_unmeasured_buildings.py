@@ -16,7 +16,6 @@ contract end to end on the backend:
   * serving:  the bundle carries NaN score + an explicit insar_measured=0 flag; the JSON
               endpoints return null and /risk-summary excludes and counts them
 """
-import asyncio
 import json
 import math
 import shutil
@@ -232,7 +231,7 @@ def test_json_endpoints_return_null_and_summary_excludes_unmeasured(dead_buildin
     total, measured_avg = con.execute(
         "SELECT COUNT(*), AVG(latest_composite_risk) FROM v_building_latest "
         "WHERE aoi_code = ? AND building_id <> ?", [aoi, bid]).fetchone()
-    s = asyncio.run(app_main.risk_summary(aoi=aoi))
+    s = app_main.risk_summary(aoi=aoi)
     assert s["n_unmeasured"] == 1
     assert s["n_buildings"] == total + 1
     assert s["avg_composite_risk"] == pytest.approx(measured_avg)
@@ -241,9 +240,9 @@ def test_json_endpoints_return_null_and_summary_excludes_unmeasured(dead_buildin
     lon, lat = con.execute(
         "SELECT ST_X(ST_Centroid(geom)), ST_Y(ST_Centroid(geom)) FROM buildings WHERE building_id = ?",
         [bid]).fetchone()
-    rows = asyncio.run(app_main.buildings_in_bbox(
+    rows = app_main.buildings_in_bbox(
         aoi=aoi, minlon=lon - 1e-4, minlat=lat - 1e-4, maxlon=lon + 1e-4, maxlat=lat + 1e-4, limit=50,
-    ))
+    )
     dead = [b for b in rows if b.building_id == bid]
     assert dead and dead[0].latest_composite_risk is None
     assert dead[0].latest_velocity_mm_yr is None and dead[0].latest_coherence is None

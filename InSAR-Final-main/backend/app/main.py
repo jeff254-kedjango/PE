@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from app import config
+from app.admission import AdmissionLimit
 from app.ratelimit import rate_limit
 from app.usage_meter import meter_bundle_fetch, usage_metering_enabled
 
@@ -566,6 +567,12 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="infra-proptech MVP", version="0.2.0", lifespan=lifespan)
+# Admission control (app/admission.py): at most INSAR_ADMISSION_MAX_INFLIGHT requests in the app per
+# worker; one that cannot start within INSAR_ADMISSION_MAX_WAIT_MS is a 503 + Retry-After at once,
+# not a queue past every client's timeout (dev/bench/RESULTS.md). Added before CORS so it sits
+# inside it: a refused request still carries CORS headers. 0 = off.
+app.add_middleware(AdmissionLimit, max_inflight=int(os.getenv("INSAR_ADMISSION_MAX_INFLIGHT", "12")),
+                   max_wait_s=int(os.getenv("INSAR_ADMISSION_MAX_WAIT_MS", "250")) / 1000.0)
 # Origin-locked CORS. In prod set INSAR_ALLOWED_ORIGINS to the real InSAR frontend origin(s)
 # (see app/config.py). The data fetch is a cross-origin GET carrying an Authorization header,
 # which is a non-simple request — the browser preflights OPTIONS, and Starlette answers it for
@@ -590,6 +597,13 @@ async def security_headers(request: Request, call_next):
             "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
         )
     return response
+
+
+# The data routes below are plain `def`, not `async def`: their DuckDB queries are synchronous,
+# so FastAPI runs them in its threadpool. As coroutines they ran ON the event loop and one query
+# (tens of ms for a viewport of buildings) stalled every other request of the worker — including
+# ones only waiting for the session authority. Each request queries through its own
+# `db.cursor()` (DuckDB's per-thread handle), and DuckDB releases the GIL while executing.
 
 
 def _require_aoi(aoi: str) -> None:
@@ -724,7 +738,7 @@ async def aoi_bundle(code: str, request: Request) -> Response:
 
 
 @app.get("/aois", response_model=list[AOI], dependencies=[Depends(rate_limit)])
-async def list_aois() -> list[AOI]:
+def list_aois() -> list[AOI]:
     cur = db.cursor()
     rows = cur.execute(
         """
@@ -749,7 +763,7 @@ async def list_aois() -> list[AOI]:
 
 
 @app.get("/buildings", response_model=list[Building], dependencies=[Depends(rate_limit)])
-async def buildings_in_bbox(
+def buildings_in_bbox(
     aoi: str = Query(..., description="AOI code; see /aois"),
     minlon: float = Query(...),
     minlat: float = Query(...),
@@ -795,7 +809,7 @@ async def buildings_in_bbox(
 
 
 @app.get("/buildings/at-date", response_model=list[BuildingAtDate], dependencies=[Depends(rate_limit)])
-async def buildings_at_date(
+def buildings_at_date(
     aoi: str = Query(...),
     minlon: float = Query(...),
     minlat: float = Query(...),
@@ -849,7 +863,7 @@ async def buildings_at_date(
 
 @app.get("/buildings/{building_id}/timeseries", response_model=BuildingTimeSeries,
          dependencies=[Depends(rate_limit)])
-async def building_timeseries(building_id: int, aoi: str = Query(...)) -> BuildingTimeSeries:
+def building_timeseries(building_id: int, aoi: str = Query(...)) -> BuildingTimeSeries:
     _require_aoi(aoi)
     cur = db.cursor()
     meta = cur.execute(
@@ -884,7 +898,7 @@ async def building_timeseries(building_id: int, aoi: str = Query(...)) -> Buildi
 
 
 @app.get("/risk-summary", dependencies=[Depends(rate_limit)])
-async def risk_summary(aoi: str = Query(...)) -> dict:
+def risk_summary(aoi: str = Query(...)) -> dict:
     _require_aoi(aoi)
     cur = db.cursor()
     # Unmeasured buildings carry NaN velocity/coherence (and NULL composite): they are

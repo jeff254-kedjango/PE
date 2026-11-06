@@ -33,8 +33,7 @@ from PE.commerce.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-_client: Optional[httpx.Client] = None
-_client_lock = threading.Lock()
+_local = threading.local()
 _stats = {"decisions": 0, "active": 0, "inactive": 0, "unavailable": 0}
 _stats_lock = threading.Lock()
 
@@ -50,18 +49,22 @@ class Answer:
 
 
 def _http() -> httpx.Client:
-    global _client
-    if _client is None:
-        with _client_lock:
-            if _client is None:
-                n = int(settings.session_authority_max_connections)
-                _client = httpx.Client(
-                    timeout=httpx.Timeout(float(settings.session_authority_timeout_s),
-                                          connect=float(settings.session_authority_connect_timeout_s),
-                                          pool=float(settings.session_authority_connect_timeout_s)),
-                    limits=httpx.Limits(max_connections=n, max_keepalive_connections=n),
-                )
-    return _client
+    """This request thread's client: one per thread, each holding ONE keep-alive connection.
+
+    Not one shared client: its connection pool takes a lock and select()s every pooled connection
+    on each request, and with the 40 request threads of a process calling at once that lock became
+    the largest single cost of the authority call (dev/bench/RESULTS.md, commerce and InSAR
+    profiles). A thread makes one call at a time, so one connection per thread is enough, and the
+    total stays bounded by the threadpool. Timeouts are unchanged."""
+    client = getattr(_local, "client", None)
+    if client is None:
+        client = _local.client = httpx.Client(
+            timeout=httpx.Timeout(float(settings.session_authority_timeout_s),
+                                  connect=float(settings.session_authority_connect_timeout_s),
+                                  pool=float(settings.session_authority_connect_timeout_s)),
+            limits=httpx.Limits(max_connections=1, max_keepalive_connections=1),
+        )
+    return client
 
 
 def _count(key: str) -> None:

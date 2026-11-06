@@ -1,0 +1,890 @@
+{
+ "label": "exp-noping",
+ "plan": "journeys",
+ "lock_waited_s": 0.0,
+ "phases": {
+  "journey/a_introspect/c1": {
+   "requests": 464,
+   "rps": 58.0,
+   "status": {
+    "200": 464
+   },
+   "error_5xx_or_transport": 0,
+   "error_rate": 0.0,
+   "client_ms": {
+    "p50": 17.19,
+    "p95": 26.19,
+    "p99": 39.83,
+    "max": 48.8
+   },
+   "server_ms": {
+    "p50": 10.88,
+    "p95": 17.92,
+    "p99": 21.19
+   },
+   "authz_ms": null,
+   "per_request": {
+    "db_ms": 2.029,
+    "db_statements": 1.0,
+    "pool_wait_ms": 0.024,
+    "pool_checkouts": 1.0,
+    "authz_calls": null,
+    "redis_ms": null,
+    "redis_cmds": null,
+    "bytes": 126.0
+   },
+   "threadpool_in_use_max": 0.0,
+   "ok_requests": 464,
+   "resources": {
+    "cpu_cores": {
+     "redis": 0.0,
+     "weespas": 0.79,
+     "commerce": 0.0,
+     "insar": 0.0,
+     "pg_auth": 0.05,
+     "pg_app": 0.01,
+     "loadgen": 0.27
+    },
+    "host_busy_cores": 1.94,
+    "host_cores": 8,
+    "host_utilization": 0.242,
+    "foreign_cores": 0.82,
+    "contaminated": false,
+    "memory_pss_mb": {
+     "redis": 4.8,
+     "weespas": 113.0,
+     "commerce": 95.7,
+     "insar": 294.3,
+     "pg_auth": 44.1,
+     "pg_app": 121.6,
+     "loadgen": 39.5
+    },
+    "pg_connections": {
+     "weespas": {
+      "peak": 2,
+      "mean": 2.0
+     },
+     "commerce": {
+      "peak": 1,
+      "mean": 1.0
+     }
+    },
+    "pg_xacts": {
+     "weespas": {
+      "commit": 591,
+      "rollback": 0,
+      "fetched": 0
+     },
+     "commerce": {
+      "commit": 0,
+      "rollback": 0,
+      "fetched": 0
+     }
+    },
+    "quiet_before": 1.09,
+    "cpu_probe_ms": 25.99,
+    "attempt": 1,
+    "rejected_attempts_foreign_cores": []
+   },
+   "sent_including_warmup": 580.0,
+   "db_xacts_per_request": {
+    "weespas": 1.02,
+    "commerce": 0.0
+   }
+  },
+  "journey/a_introspect/c16": {
+   "requests": 771,
+   "rps": 96.4,
+   "status": {
+    "200": 771
+   },
+   "error_5xx_or_transport": 0,
+   "error_rate": 0.0,
+   "client_ms": {
+    "p50": 164.74,
+    "p95": 236.83,
+    "p99": 282.21,
+    "max": 329.7
+   },
+   "server_ms": {
+    "p50": 105.11,
+    "p95": 152.14,
+    "p99": 213.91
+   },
+   "authz_ms": null,
+   "per_request": {
+    "db_ms": 15.14,
+    "db_statements": 1.0,
+    "pool_wait_ms": 0.019,
+    "pool_checkouts": 1.0,
+    "authz_calls": null,
+    "redis_ms": null,
+    "redis_cmds": null,
+    "bytes": 126.0
+   },
+   "threadpool_in_use_max": 12.0,
+   "ok_requests": 771,
+   "resources": {
+    "cpu_cores": {
+     "redis": 0.0,
+     "weespas": 1.04,
+     "commerce": 0.0,
+     "insar": 0.0,
+     "pg_auth": 0.07,
+     "pg_app": 0.01,
+     "loadgen": 0.41
+    },
+    "host_busy_cores": 2.37,
+    "host_cores": 8,
+    "host_utilization": 0.296,
+    "foreign_cores": 0.84,
+    "contaminated": false,
+    "memory_pss_mb": {
+     "redis": 4.8,
+     "weespas": 118.1,
+     "commerce": 95.6,
+     "insar": 294.3,
+     "pg_auth": 69.3,
+     "pg_app": 119.8,
+     "loadgen": 40.9
+    },
+    "pg_connections": {
+     "weespas": {
+      "peak": 17,
+      "mean": 16.4
+     },
+     "commerce": {
+      "peak": 1,
+      "mean": 1.0
+     }
+    },
+    "pg_xacts": {
+     "weespas": {
+      "commit": 967,
+      "rollback": 0,
+      "fetched": 7995
+     },
+     "commerce": {
+      "commit": 0,
+      "rollback": 0,
+      "fetched": 0
+     }
+    },
+    "quiet_before": 1.21,
+    "cpu_probe_ms": 41.95,
+    "attempt": 1,
+    "rejected_attempts_foreign_cores": []
+   },
+   "sent_including_warmup": 963.75,
+   "db_xacts_per_request": {
+    "weespas": 1.0,
+    "commerce": 0.0
+   }
+  },
+  "journey/a_introspect/c64": {
+   "requests": 458,
+   "rps": 57.2,
+   "status": {
+    "200": 458
+   },
+   "error_5xx_or_transport": 0,
+   "error_rate": 0.0,
+   "client_ms": {
+    "p50": 754.39,
+    "p95": 2392.81,
+    "p99": 3685.83,
+    "max": 4636.6
+   },
+   "server_ms": {
+    "p50": 400.32,
+    "p95": 670.76,
+    "p99": 708.91
+   },
+   "authz_ms": null,
+   "per_request": {
+    "db_ms": 9.741,
+    "db_statements": 1.0,
+    "pool_wait_ms": 13.089,
+    "pool_checkouts": 1.0,
+    "authz_calls": null,
+    "redis_ms": null,
+    "redis_cmds": null,
+    "bytes": 126.0
+   },
+   "threadpool_in_use_max": 13.0,
+   "ok_requests": 458,
+   "resources": {
+    "cpu_cores": {
+     "redis": 0.0,
+     "weespas": 0.75,
+     "commerce": 0.0,
+     "insar": 0.0,
+     "pg_auth": 0.05,
+     "pg_app": 0.01,
+     "loadgen": 0.79
+    },
+    "host_busy_cores": 2.34,
+    "host_cores": 8,
+    "host_utilization": 0.293,
+    "foreign_cores": 0.74,
+    "contaminated": false,
+    "memory_pss_mb": {
+     "redis": 4.8,
+     "weespas": 124.9,
+     "commerce": 95.6,
+     "insar": 294.3,
+     "pg_auth": 75.8,
+     "pg_app": 119.6,
+     "loadgen": 42.3
+    },
+    "pg_connections": {
+     "weespas": {
+      "peak": 21,
+      "mean": 20.8
+     },
+     "commerce": {
+      "peak": 1,
+      "mean": 1.0
+     }
+    },
+    "pg_xacts": {
+     "weespas": {
+      "commit": 656,
+      "rollback": 0,
+      "fetched": 2146
+     },
+     "commerce": {
+      "commit": 8,
+      "rollback": 0,
+      "fetched": 1053
+     }
+    },
+    "quiet_before": 0.7,
+    "cpu_probe_ms": 36.65,
+    "attempt": 1,
+    "rejected_attempts_foreign_cores": []
+   },
+   "sent_including_warmup": 572.5,
+   "db_xacts_per_request": {
+    "weespas": 1.15,
+    "commerce": 0.01
+   }
+  },
+  "journey/c_saves/c1": {
+   "requests": 259,
+   "rps": 32.4,
+   "status": {
+    "200": 259
+   },
+   "error_5xx_or_transport": 0,
+   "error_rate": 0.0,
+   "client_ms": {
+    "p50": 29.07,
+    "p95": 43.44,
+    "p99": 49.77,
+    "max": 60.8
+   },
+   "server_ms": {
+    "p50": 24.29,
+    "p95": 36.76,
+    "p99": 42.48
+   },
+   "authz_ms": {
+    "p50": 12.36,
+    "p95": 19.16,
+    "p99": 23.09,
+    "n": 259
+   },
+   "per_request": {
+    "db_ms": 3.052,
+    "db_statements": 1.0,
+    "pool_wait_ms": 0.019,
+    "pool_checkouts": 1.0,
+    "authz_calls": 1.0,
+    "redis_ms": null,
+    "redis_cmds": null,
+    "bytes": 7988.0
+   },
+   "threadpool_in_use_max": 0.0,
+   "ok_requests": 259,
+   "resources": {
+    "cpu_cores": {
+     "redis": 0.0,
+     "weespas": 0.38,
+     "commerce": 0.43,
+     "insar": 0.0,
+     "pg_auth": 0.04,
+     "pg_app": 0.06,
+     "loadgen": 0.13
+    },
+    "host_busy_cores": 1.95,
+    "host_cores": 8,
+    "host_utilization": 0.244,
+    "foreign_cores": 0.91,
+    "contaminated": false,
+    "memory_pss_mb": {
+     "redis": 4.8,
+     "weespas": 124.3,
+     "commerce": 95.9,
+     "insar": 294.3,
+     "pg_auth": 75.8,
+     "pg_app": 119.7,
+     "loadgen": 42.3
+    },
+    "pg_connections": {
+     "weespas": {
+      "peak": 21,
+      "mean": 21.0
+     },
+     "commerce": {
+      "peak": 1,
+      "mean": 1.0
+     }
+    },
+    "pg_xacts": {
+     "weespas": {
+      "commit": 340,
+      "rollback": 0,
+      "fetched": 0
+     },
+     "commerce": {
+      "commit": 347,
+      "rollback": 321,
+      "fetched": 3972
+     }
+    },
+    "quiet_before": 0.64,
+    "cpu_probe_ms": 23.99,
+    "attempt": 1,
+    "rejected_attempts_foreign_cores": []
+   },
+   "sent_including_warmup": 323.75,
+   "db_xacts_per_request": {
+    "weespas": 1.05,
+    "commerce": 2.06
+   }
+  },
+  "journey/c_saves/c16": {
+   "requests": 572,
+   "rps": 71.5,
+   "status": {
+    "200": 572
+   },
+   "error_5xx_or_transport": 0,
+   "error_rate": 0.0,
+   "client_ms": {
+    "p50": 211.58,
+    "p95": 328.5,
+    "p99": 409.76,
+    "max": 422.6
+   },
+   "server_ms": {
+    "p50": 194.06,
+    "p95": 309.1,
+    "p99": 372.59
+   },
+   "authz_ms": {
+    "p50": 73.31,
+    "p95": 185.68,
+    "p99": 239.14,
+    "n": 572
+   },
+   "per_request": {
+    "db_ms": 11.739,
+    "db_statements": 1.0,
+    "pool_wait_ms": 0.267,
+    "pool_checkouts": 1.0,
+    "authz_calls": 1.0,
+    "redis_ms": null,
+    "redis_cmds": null,
+    "bytes": 7987.0
+   },
+   "threadpool_in_use_max": 15.0,
+   "ok_requests": 572,
+   "resources": {
+    "cpu_cores": {
+     "redis": 0.0,
+     "weespas": 0.93,
+     "commerce": 1.27,
+     "insar": 0.0,
+     "pg_auth": 0.05,
+     "pg_app": 0.16,
+     "loadgen": 0.3
+    },
+    "host_busy_cores": 3.64,
+    "host_cores": 8,
+    "host_utilization": 0.455,
+    "foreign_cores": 0.93,
+    "contaminated": false,
+    "memory_pss_mb": {
+     "redis": 4.7,
+     "weespas": 125.0,
+     "commerce": 116.2,
+     "insar": 294.3,
+     "pg_auth": 73.8,
+     "pg_app": 143.4,
+     "loadgen": 42.2
+    },
+    "pg_connections": {
+     "weespas": {
+      "peak": 21,
+      "mean": 21.0
+     },
+     "commerce": {
+      "peak": 13,
+      "mean": 10.8
+     }
+    },
+    "pg_xacts": {
+     "weespas": {
+      "commit": 726,
+      "rollback": 0,
+      "fetched": 0
+     },
+     "commerce": {
+      "commit": 735,
+      "rollback": 729,
+      "fetched": 28095
+     }
+    },
+    "quiet_before": 1.06,
+    "cpu_probe_ms": 23.1,
+    "attempt": 1,
+    "rejected_attempts_foreign_cores": []
+   },
+   "sent_including_warmup": 715.0,
+   "db_xacts_per_request": {
+    "weespas": 1.02,
+    "commerce": 2.05
+   }
+  },
+  "journey/c_saves/c64": {
+   "requests": 368,
+   "rps": 46.0,
+   "status": {
+    "200": 368
+   },
+   "error_5xx_or_transport": 0,
+   "error_rate": 0.0,
+   "client_ms": {
+    "p50": 1335.66,
+    "p95": 1596.87,
+    "p99": 1694.28,
+    "max": 1840.5
+   },
+   "server_ms": {
+    "p50": 1209.37,
+    "p95": 1479.22,
+    "p99": 1560.83
+   },
+   "authz_ms": {
+    "p50": 225.92,
+    "p95": 637.01,
+    "p99": 726.99,
+    "n": 368
+   },
+   "per_request": {
+    "db_ms": 25.847,
+    "db_statements": 1.0,
+    "pool_wait_ms": 5.642,
+    "pool_checkouts": 1.0,
+    "authz_calls": 1.0,
+    "redis_ms": null,
+    "redis_cmds": null,
+    "bytes": 7987.0
+   },
+   "threadpool_in_use_max": 45.0,
+   "ok_requests": 368,
+   "resources": {
+    "cpu_cores": {
+     "redis": 0.0,
+     "weespas": 0.89,
+     "commerce": 1.44,
+     "insar": 0.0,
+     "pg_auth": 0.06,
+     "pg_app": 0.4,
+     "loadgen": 0.34
+    },
+    "host_busy_cores": 4.15,
+    "host_cores": 8,
+    "host_utilization": 0.519,
+    "foreign_cores": 1.02,
+    "contaminated": false,
+    "memory_pss_mb": {
+     "redis": 4.7,
+     "weespas": 125.5,
+     "commerce": 146.9,
+     "insar": 294.3,
+     "pg_auth": 74.0,
+     "pg_app": 77.0,
+     "loadgen": 42.3
+    },
+    "pg_connections": {
+     "weespas": {
+      "peak": 21,
+      "mean": 21.0
+     },
+     "commerce": {
+      "peak": 30,
+      "mean": 23.8
+     }
+    },
+    "pg_xacts": {
+     "weespas": {
+      "commit": 434,
+      "rollback": 0,
+      "fetched": 0
+     },
+     "commerce": {
+      "commit": 434,
+      "rollback": 438,
+      "fetched": 40426
+     }
+    },
+    "quiet_before": 0.79,
+    "cpu_probe_ms": 53.69,
+    "attempt": 1,
+    "rejected_attempts_foreign_cores": []
+   },
+   "sent_including_warmup": 460.0,
+   "db_xacts_per_request": {
+    "weespas": 0.94,
+    "commerce": 1.9
+   }
+  },
+  "journey/i_aois/c1": {
+   "requests": 285,
+   "rps": 35.6,
+   "status": {
+    "200": 285
+   },
+   "error_5xx_or_transport": 0,
+   "error_rate": 0.0,
+   "client_ms": {
+    "p50": 24.07,
+    "p95": 42.59,
+    "p99": 51.83,
+    "max": 59.6
+   },
+   "server_ms": {
+    "p50": 20.41,
+    "p95": 36.62,
+    "p99": 43.58
+   },
+   "authz_ms": {
+    "p50": 11.54,
+    "p95": 20.35,
+    "p99": 24.24,
+    "n": 285
+   },
+   "per_request": {
+    "db_ms": null,
+    "db_statements": null,
+    "pool_wait_ms": null,
+    "pool_checkouts": null,
+    "authz_calls": 1.0,
+    "redis_ms": null,
+    "redis_cmds": null,
+    "bytes": 5733.0
+   },
+   "threadpool_in_use_max": 0.0,
+   "ok_requests": 285,
+   "resources": {
+    "cpu_cores": {
+     "redis": 0.01,
+     "weespas": 0.41,
+     "commerce": 0.0,
+     "insar": 0.49,
+     "pg_auth": 0.03,
+     "pg_app": 0.01,
+     "loadgen": 0.13
+    },
+    "host_busy_cores": 1.87,
+    "host_cores": 8,
+    "host_utilization": 0.234,
+    "foreign_cores": 0.79,
+    "contaminated": false,
+    "memory_pss_mb": {
+     "redis": 4.7,
+     "weespas": 125.0,
+     "commerce": 146.9,
+     "insar": 272.2,
+     "pg_auth": 73.9,
+     "pg_app": 76.9,
+     "loadgen": 42.3
+    },
+    "pg_connections": {
+     "weespas": {
+      "peak": 21,
+      "mean": 21.0
+     },
+     "commerce": {
+      "peak": 10,
+      "mean": 10.0
+     }
+    },
+    "pg_xacts": {
+     "weespas": {
+      "commit": 360,
+      "rollback": 0,
+      "fetched": 0
+     },
+     "commerce": {
+      "commit": 0,
+      "rollback": 0,
+      "fetched": 0
+     }
+    },
+    "quiet_before": 0.65,
+    "cpu_probe_ms": 23.63,
+    "attempt": 1,
+    "rejected_attempts_foreign_cores": []
+   },
+   "sent_including_warmup": 356.25,
+   "db_xacts_per_request": {
+    "weespas": 1.01,
+    "commerce": 0.0
+   }
+  },
+  "journey/i_aois/c16": {
+   "requests": 653,
+   "rps": 81.6,
+   "status": {
+    "200": 653
+   },
+   "error_5xx_or_transport": 0,
+   "error_rate": 0.0,
+   "client_ms": {
+    "p50": 189.83,
+    "p95": 279.48,
+    "p99": 321.76,
+    "max": 342.4
+   },
+   "server_ms": {
+    "p50": 179.23,
+    "p95": 266.72,
+    "p99": 314.68
+   },
+   "authz_ms": {
+    "p50": 141.51,
+    "p95": 222.73,
+    "p99": 272.91,
+    "n": 653
+   },
+   "per_request": {
+    "db_ms": null,
+    "db_statements": null,
+    "pool_wait_ms": null,
+    "pool_checkouts": null,
+    "authz_calls": 1.0,
+    "redis_ms": null,
+    "redis_cmds": null,
+    "bytes": 5733.0
+   },
+   "threadpool_in_use_max": 15.0,
+   "ok_requests": 653,
+   "resources": {
+    "cpu_cores": {
+     "redis": 0.01,
+     "weespas": 0.99,
+     "commerce": 0.0,
+     "insar": 1.49,
+     "pg_auth": 0.06,
+     "pg_app": 0.01,
+     "loadgen": 0.32
+    },
+    "host_busy_cores": 3.69,
+    "host_cores": 8,
+    "host_utilization": 0.461,
+    "foreign_cores": 0.81,
+    "contaminated": false,
+    "memory_pss_mb": {
+     "redis": 4.8,
+     "weespas": 125.3,
+     "commerce": 146.9,
+     "insar": 295.5,
+     "pg_auth": 74.0,
+     "pg_app": 77.0,
+     "loadgen": 42.3
+    },
+    "pg_connections": {
+     "weespas": {
+      "peak": 21,
+      "mean": 21.0
+     },
+     "commerce": {
+      "peak": 10,
+      "mean": 10.0
+     }
+    },
+    "pg_xacts": {
+     "weespas": {
+      "commit": 764,
+      "rollback": 0,
+      "fetched": 14
+     },
+     "commerce": {
+      "commit": 2,
+      "rollback": 0,
+      "fetched": 14
+     }
+    },
+    "quiet_before": 1.26,
+    "cpu_probe_ms": 62.29,
+    "attempt": 1,
+    "rejected_attempts_foreign_cores": []
+   },
+   "sent_including_warmup": 816.25,
+   "db_xacts_per_request": {
+    "weespas": 0.94,
+    "commerce": 0.0
+   }
+  },
+  "journey/i_aois/c64": {
+   "requests": 390,
+   "rps": 48.8,
+   "status": {
+    "200": 390
+   },
+   "error_5xx_or_transport": 0,
+   "error_rate": 0.0,
+   "client_ms": {
+    "p50": 997.87,
+    "p95": 3225.96,
+    "p99": 3778.96,
+    "max": 4396.3
+   },
+   "server_ms": {
+    "p50": 28.78,
+    "p95": 702.88,
+    "p99": 759.3
+   },
+   "authz_ms": {
+    "p50": 16.11,
+    "p95": 438.3,
+    "p99": 526.69,
+    "n": 390
+   },
+   "per_request": {
+    "db_ms": null,
+    "db_statements": null,
+    "pool_wait_ms": null,
+    "pool_checkouts": null,
+    "authz_calls": 1.0,
+    "redis_ms": null,
+    "redis_cmds": null,
+    "bytes": 5733.0
+   },
+   "threadpool_in_use_max": 40.0,
+   "ok_requests": 390,
+   "resources": {
+    "cpu_cores": {
+     "redis": 0.01,
+     "weespas": 0.54,
+     "commerce": 0.0,
+     "insar": 0.98,
+     "pg_auth": 0.04,
+     "pg_app": 0.0,
+     "loadgen": 0.89
+    },
+    "host_busy_cores": 3.21,
+    "host_cores": 8,
+    "host_utilization": 0.401,
+    "foreign_cores": 0.75,
+    "contaminated": false,
+    "memory_pss_mb": {
+     "redis": 4.7,
+     "weespas": 125.4,
+     "commerce": 146.9,
+     "insar": 328.0,
+     "pg_auth": 74.0,
+     "pg_app": 77.0,
+     "loadgen": 42.5
+    },
+    "pg_connections": {
+     "weespas": {
+      "peak": 21,
+      "mean": 21.0
+     },
+     "commerce": {
+      "peak": 10,
+      "mean": 10.0
+     }
+    },
+    "pg_xacts": {
+     "weespas": {
+      "commit": 551,
+      "rollback": 0,
+      "fetched": 0
+     },
+     "commerce": {
+      "commit": 0,
+      "rollback": 0,
+      "fetched": 0
+     }
+    },
+    "quiet_before": 0.72,
+    "cpu_probe_ms": 27.53,
+    "attempt": 1,
+    "rejected_attempts_foreign_cores": []
+   },
+   "sent_including_warmup": 487.5,
+   "db_xacts_per_request": {
+    "weespas": 1.13,
+    "commerce": 0.0
+   }
+  }
+ },
+ "env": {
+  "tree": "/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-oak/e78f125a-1448-4041-857d-c13d4e28257b/scratchpad/hist/exp-noping",
+  "git": "82f980a",
+  "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+  "cpus": 8,
+  "mem_mb": 7832,
+  "kernel": "6.6.87.2-microsoft-standard-WSL2",
+  "python": "3.10.12",
+  "postgres": "postgres (PostgreSQL) 14.24 (Ubuntu 14.24-0ubuntu0.22.04.1)",
+  "uvicorn_weespas": "0.24.0",
+  "uvicorn_insar": "0.54.0",
+  "topology": {
+   "weespas_workers": 1,
+   "commerce_workers": 1,
+   "insar_workers": 1,
+   "authority": "main-app",
+   "authority_workers": null,
+   "fast_http": false
+  },
+  "pg": "fsync=on synchronous_commit=on shared_buffers=256MB max_connections=300",
+  "loadgen": "same host, python httpx asyncio, 2 process(es) for open loop",
+  "loadavg_at_start": [
+   2.845703125,
+   2.4140625,
+   2.1064453125
+  ],
+  "cpu_calibration": {
+   "bcrypt12_ms": 226.1,
+   "py_loop_3m_ms": 163.1
+  }
+ },
+ "fixture": {
+  "accounts": 40,
+  "devices_per_account": 3,
+  "sessions": 120,
+  "seller_accounts": 10,
+  "commerce": {
+   "shops": 1210,
+   "listings": 6200
+  },
+  "towns": {
+   "kisumu": 138,
+   "nairobi": 630,
+   "eldoret": 117,
+   "mombasa": 156,
+   "nakuru": 120,
+   "garissa": 49
+  },
+  "saves_per_account": 10,
+  "seconds": 169.8
+ },
+ "seconds": 300.1
+}

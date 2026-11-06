@@ -104,7 +104,7 @@ def authority(monkeypatch, db_session):
     monkeypatch.setattr(settings, "session_authority_connect_timeout_s", 0.5)
     # No Redis anywhere: the decision must not need one.
     monkeypatch.setattr(settings, "commerce_auth_epoch_redis_url", "redis://127.0.0.1:1/0")
-    monkeypatch.setattr(session_authority, "_client", None)
+    monkeypatch.setattr(session_authority, "_local", threading.local())   # fresh per-thread clients
 
     def _override():
         yield db_session
@@ -112,7 +112,7 @@ def authority(monkeypatch, db_session):
     yield a
     app.dependency_overrides.pop(get_db, None)
     a.close()
-    monkeypatch.setattr(session_authority, "_client", None)
+    monkeypatch.setattr(session_authority, "_local", threading.local())   # fresh per-thread clients
 
 
 def _saves(token):
@@ -227,3 +227,44 @@ def test_production_refuses_to_start_without_the_authority(monkeypatch):
         with pytest.raises(RuntimeError, match="session authority"):
             with TestClient(app):
                 pass
+
+
+def test_each_request_thread_has_its_own_client(authority):
+    """One client per thread (services/session_authority._http) — not one shared pool, whose lock
+    and per-request select() over every pooled connection was the largest single cost of the call
+    under concurrency (dev/bench/RESULTS.md)."""
+    got = {}
+
+    def grab(k):
+        got[k] = (session_authority._http(), session_authority._http())
+    ts = [threading.Thread(target=grab, args=(k,)) for k in range(4)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert all(a is b for a, b in got.values())                 # reused within its thread
+    assert len({id(a) for a, _ in got.values()}) == 4           # never shared across threads
+
+
+def test_concurrent_requests_are_each_decided_by_the_authority(authority):
+    tok = _token()
+    results = []
+
+    def go():
+        for _ in range(5):
+            results.append(_saves(tok).status_code)
+    ts = [threading.Thread(target=go) for _ in range(12)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert results == [200] * 60
+    assert len(authority.calls) == 60                            # every one asked, none cached
+    authority.mode = "inactive"                                  # revoked: every thread refuses
+    results.clear()
+    ts = [threading.Thread(target=go) for _ in range(12)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert results == [401] * 60

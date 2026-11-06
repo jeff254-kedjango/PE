@@ -38,6 +38,19 @@ class Settings(BaseSettings):
     # Full SQLAlchemy URL for the commerce database, e.g.
     # postgresql+psycopg2://commerce:commerce@localhost:5432/commerce
     database_url: str
+    # Bounded connections to commerce's PostgreSQL (core/database.py). Without them a database
+    # host that stops answering blocks a NEW connection for the kernel's SYN retries (~130 s) and a
+    # query on an ESTABLISHED one until TCP retransmission gives up (~15 min) — every request
+    # thread then waits, and commerce stops answering. TCP keepalives + tcp_user_timeout turn a
+    # vanished database into an error in seconds; a live server acknowledges both even during a
+    # long query, so neither cuts a slow query short (measured: dev/bench/RESULTS.md).
+    db_connect_timeout_s: float = 2.0
+    db_tcp_user_timeout_ms: int = 5000
+    # Admission control (core/admission.py): at most this many requests in the application per
+    # worker; one that cannot start within the wait is answered 503 + Retry-After at once instead
+    # of queueing past every client's timeout (congestion collapse — dev/bench/RESULTS.md). 0 = off.
+    admission_max_inflight: int = 12
+    admission_max_wait_ms: int = 250
 
     # ---- Deployment environment ----
     # "development" (default) or "production". In production the app refuses to start
@@ -94,6 +107,8 @@ class Settings(BaseSettings):
     session_authority_mode: str = "required"
     session_authority_connect_timeout_s: float = 0.5
     session_authority_timeout_s: float = 1.5
+    # Unused since each request thread has its own client with one keep-alive connection
+    # (services/session_authority.py): the threadpool bounds them. Kept so an .env still loads.
     session_authority_max_connections: int = 64
     # Retired (M3): commerce no longer reads Redis to authorize. Accepted and IGNORED so an
     # existing .env still loads (startup warns). Weespas' LEGACY_SESSIONLESS_TOKENS_UNTIL now

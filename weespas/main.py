@@ -4,7 +4,10 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from PE.weespas.core.config import settings
 from PE.weespas.core.database import create_tables, get_authority_db
 from PE.weespas.routers.properties import router as properties_router
@@ -34,6 +37,7 @@ from PE.weespas.routers.commerce import router as commerce_router
 from PE.weespas.routers.internal_auth import router as internal_auth_router, health_body as authority_health_body
 from PE.weespas.services import event_bus
 from PE.weespas.middleware import SessionMiddleware
+from PE.weespas.middleware.admission import AdmissionLimit
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +47,21 @@ app = FastAPI(
     description="Enterprise-scale property marketplace API for millions of concurrent users",
     version="2.0.0"
 )
+
+
+# The database unreachable / too slow — connection refused or dropped, statement or pool-wait
+# timeout — on a route that queries it directly (sign-in, sign-up, profile writes…): 503 with
+# Retry-After, like every authorization decision that cannot be taken, not a 500. Nothing is
+# admitted either way; this makes the answer predictable for clients and monitoring (the
+# measured case: password sign-in during an authority-database outage — dev/bench/RESULTS.md).
+@app.exception_handler(OperationalError)
+@app.exception_handler(InterfaceError)
+@app.exception_handler(PoolTimeoutError)
+async def database_unavailable(request: Request, exc: Exception):
+    logger.error("database.unavailable path=%s err=%s", request.url.path, type(exc).__name__)
+    return JSONResponse(status_code=503, headers={"Retry-After": "2"}, content={"detail": {
+        "code": "service_unavailable",
+        "message": "We couldn't complete that right now. Please try again in a moment."}})
 
 
 # Analytics session middleware (must run inside CORS so it can set cookies)
@@ -61,6 +80,12 @@ async def security_headers(request: Request, call_next):
             "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
         )
     return response
+
+# Admission control (middleware/admission.py): inside CORS (a refused request still carries CORS
+# headers, so the browser sees the 503) and outside everything else — the analytics middleware
+# included — so a refused request costs nothing.
+app.add_middleware(AdmissionLimit, max_inflight=settings.admission_max_inflight,
+                   max_wait_s=settings.admission_max_wait_ms / 1000.0)
 
 # CORS Middleware — origins are env-driven (settings.cors_origins, CSV in .env).
 # Default = the local Vite dev ports, so dev is unchanged; in PROD set CORS_ORIGINS

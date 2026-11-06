@@ -40,7 +40,10 @@ def main(argv=None) -> int:
                    "now": log.legacy_store_status()}
             ok = out["now"] != "PRESENT"
         elif args.cleanup_days is not None:
-            out = {"deleted": log.cleanup(db, older_than_days=args.cleanup_days)}
+            # The one write: on the request pool — the authority pool is read-only (autocommit).
+            from PE.weespas.core.database import SessionLocal
+            with SessionLocal() as wdb:
+                out = {"deleted": log.cleanup(wdb, older_than_days=args.cleanup_days)}
         else:
             try:
                 out = session_authority.primary_reachable(db)

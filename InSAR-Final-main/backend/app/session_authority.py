@@ -31,14 +31,13 @@ from __future__ import annotations
 import logging
 import os
 import threading
-from typing import Optional
 
 import httpx
 
 logger = logging.getLogger(__name__)
 
-_client: Optional[httpx.Client] = None
-_lock = threading.Lock()
+_local = threading.local()
+_lock = threading.Lock()          # the decision counters
 _stats = {"decisions": 0, "active": 0, "inactive": 0, "unavailable": 0}
 
 
@@ -63,14 +62,19 @@ def configured() -> bool:
 
 
 def _http() -> httpx.Client:
-    global _client
-    if _client is None:
-        with _lock:
-            if _client is None:
-                read = float(os.getenv("INSAR_SESSION_AUTHORITY_TIMEOUT_S", "1.5"))
-                _client = httpx.Client(timeout=httpx.Timeout(read, connect=0.5, pool=0.5),
-                                       limits=httpx.Limits(max_connections=64, max_keepalive_connections=64))
-    return _client
+    """This request thread's client: one per thread, each holding ONE keep-alive connection.
+
+    Not one shared client: its connection pool takes a lock and select()s every pooled connection
+    on each request, and with the request threads of a worker calling at once that lock became the
+    largest single cost of the authority call (dev/bench/RESULTS.md, InSAR profile). A thread makes
+    one call at a time, so one connection per thread is enough, and the total stays bounded by the
+    threadpool. Timeouts are unchanged."""
+    client = getattr(_local, "client", None)
+    if client is None:
+        read = float(os.getenv("INSAR_SESSION_AUTHORITY_TIMEOUT_S", "1.5"))
+        client = _local.client = httpx.Client(timeout=httpx.Timeout(read, connect=0.5, pool=0.5),
+                                              limits=httpx.Limits(max_connections=1, max_keepalive_connections=1))
+    return client
 
 
 def _count(key: str) -> None:

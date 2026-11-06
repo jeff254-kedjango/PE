@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Optional
 import json
 import logging
@@ -7,7 +8,7 @@ import secrets
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from jose import JWTError, jwt
+from jose import JWTError, jwk, jwt
 from passlib.context import CryptContext
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -173,6 +174,23 @@ def issue_access_token(user: User, sid: Optional[str] = None, epoch: Optional[in
 INSAR_TELEMETRY_SCOPE = "insar_telemetry"
 
 
+@lru_cache(maxsize=4)
+def _rs256_signing_key(pem: str, algorithm: str):
+    """The private key as a ready-to-sign key object, built once per (PEM, algorithm).
+
+    jwt.encode(payload, <PEM string>) re-parses the PEM on every call, and `cryptography`
+    validates the RSA key on each load: ~45 ms of CPU per token on the dev host, against ~1 ms to
+    sign with the parsed key (dev/bench/RESULTS.md). Same key, same signature — keyed on the PEM
+    so a rotated key is picked up on its first use."""
+    return jwk.construct(pem, algorithm)
+
+
+def _sign_rs256(payload: dict) -> str:
+    return jwt.encode(payload, _rs256_signing_key(settings.insar_jwt_private_key,
+                                                  settings.insar_jwt_algorithm),
+                      algorithm=settings.insar_jwt_algorithm)
+
+
 def create_insar_telemetry_token(user_id: str, role: str = "user", epoch: int = 0,
                                  sid: Optional[str] = None) -> str:
     # `ae` + `sid`: the account epoch and device session the token was minted under. InSAR asks
@@ -187,7 +205,7 @@ def create_insar_telemetry_token(user_id: str, role: str = "user", epoch: int = 
     # HS256 so the rollout can land the dual-verify path before keys exist. _decode_token
     # accepts both, so in-flight HS256 tokens stay valid through the cutover.
     if settings.insar_jwt_rs256_enabled:
-        return jwt.encode(payload, settings.insar_jwt_private_key, algorithm=settings.insar_jwt_algorithm)
+        return _sign_rs256(payload)
     return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
 
 
@@ -229,7 +247,7 @@ def create_commerce_token(
     # provisioned, else HS256 dev fallback. So this minter ships INERT (HS256, commerce's
     # RS256-only verifier won't accept it) until keys land — exactly like the telemetry minter.
     if settings.insar_jwt_rs256_enabled:
-        return jwt.encode(payload, settings.insar_jwt_private_key, algorithm=settings.insar_jwt_algorithm)
+        return _sign_rs256(payload)
     return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
 
 

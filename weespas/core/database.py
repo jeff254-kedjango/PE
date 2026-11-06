@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 from sqlalchemy import create_engine, event
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
@@ -15,6 +17,15 @@ def _connect_timeout(seconds: float) -> int:
     return max(1, int(round(seconds)))
 
 
+def _liveness_args(tcp_user_timeout_ms: int, keepalive_idle_s: int) -> dict:
+    """libpq settings bounding how long an ESTABLISHED connection can block on a primary that has
+    vanished without a reset (config.py db_tcp_user_timeout_ms). Both are needed: tcp_user_timeout
+    catches a request sent into the void; keepalives catch the void opening while we wait for the
+    answer (no data of ours is unacknowledged then)."""
+    return {"keepalives": 1, "keepalives_idle": keepalive_idle_s, "keepalives_interval": 1,
+            "keepalives_count": 3, "tcp_user_timeout": int(tcp_user_timeout_ms)}
+
+
 def make_request_engine(url: str):
     """The request pool: every ordinary Weespas query, including the authorization decision of
     Weespas' own routes (session_authority.decide bounds that statement itself)."""
@@ -23,7 +34,8 @@ def make_request_engine(url: str):
     if url.startswith("postgresql"):
         # Bounded connect: an unreachable primary is a prompt 503, not a request that hangs for
         # the kernel's SYN retries (and holds a threadpool thread all that time).
-        kwargs["connect_args"] = {"connect_timeout": _connect_timeout(settings.db_connect_timeout_s)}
+        kwargs["connect_args"] = {"connect_timeout": _connect_timeout(settings.db_connect_timeout_s),
+                                  **_liveness_args(settings.db_tcp_user_timeout_ms, keepalive_idle_s=2)}
     return create_engine(url, **kwargs)
 
 
@@ -60,13 +72,19 @@ def make_authority_engine(url: str):
                   max_overflow=settings.authority_db_max_overflow,
                   pool_timeout=settings.authority_db_pool_timeout_s, pool_pre_ping=True)
     if postgres:
-        # PostgreSQL's default isolation (READ COMMITTED) is what the decision relies on — each
-        # decision is the first statement of a fresh transaction, so it sees every commit made
-        # before it. Not forced per connection: that costs a SET on every checkout. The health
-        # probe reports the level in force (session_authority.primary_reachable).
+        # Autocommit: a decision is ONE read-only SELECT, and in autocommit that statement is its
+        # own transaction, whose snapshot is taken when it starts — so it sees every commit made
+        # before it, exactly as the first statement of a READ COMMITTED transaction did. What it
+        # removes is psycopg2's BEGIN and the closing ROLLBACK: two of the four round trips each
+        # decision cost on a pooled connection (pre-ping, BEGIN, SELECT, ROLLBACK). The level is
+        # set client-side once per connection (psycopg2's `autocommit`), not by a SET per checkout.
+        # Nothing on this pool writes (routers/internal_auth.py, the health probe, the operator
+        # report in scripts/revocation_status.py).
+        kwargs["isolation_level"] = "AUTOCOMMIT"
         kwargs["connect_args"] = {
             "connect_timeout": _connect_timeout(settings.authority_db_connect_timeout_s),
             "options": f"-c statement_timeout={int(settings.authority_db_statement_timeout_ms)}",
+            **_liveness_args(settings.authority_db_tcp_user_timeout_ms, keepalive_idle_s=1),
         }
         # Tells session_authority.decide the decision is already bounded on this pool, so it
         # adds no per-request SET of its own (it does on the request pool).
@@ -105,5 +123,30 @@ def get_authority_db():
     finally:
         db.close()
 
-def create_tables():
-    Base.metadata.create_all(bind=engine)
+# Startup schema work runs in EVERY worker of EVERY instance at once (uvicorn --workers N, a rolling
+# deploy). Concurrent create_all on a database missing a table races on PostgreSQL's catalog
+# (UniqueViolation on pg_type) and the losing worker exits at startup — nothing restarts it, so
+# capacity silently drops (measured: dev/bench/RESULTS.md). One process at a time does it; the rest
+# then find the schema in place. Session-level advisory lock, bounded wait.
+_SCHEMA_LOCK_KEY = 0x5765657370617301      # "Weespas\x01": any constant unique to this database
+_SCHEMA_LOCK_TIMEOUT = "120s"
+
+
+@contextmanager
+def schema_lock(bind):
+    if bind.dialect.name != "postgresql":
+        yield
+        return
+    with bind.connect() as conn:
+        conn.exec_driver_sql(f"SET lock_timeout = '{_SCHEMA_LOCK_TIMEOUT}'")
+        conn.exec_driver_sql(f"SELECT pg_advisory_lock({_SCHEMA_LOCK_KEY})")
+        try:
+            yield
+        finally:
+            conn.exec_driver_sql(f"SELECT pg_advisory_unlock({_SCHEMA_LOCK_KEY})")
+
+
+def create_tables(bind=None):
+    bind = bind if bind is not None else engine
+    with schema_lock(bind):
+        Base.metadata.create_all(bind=bind)

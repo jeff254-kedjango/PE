@@ -19,11 +19,17 @@ The main app keeps serving /internal/auth/* too, so a small deployment can run o
 """
 from fastapi import Depends, FastAPI
 
+from PE.weespas.core.config import settings
 from PE.weespas.core.database import get_authority_db
+from PE.weespas.middleware.admission import AdmissionLimit
 from PE.weespas.routers.internal_auth import health_body, router
 
 app = FastAPI(title="Weespas session authority", docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(router)
+# A decision that cannot start within the wait is a 503 (callers fail closed) rather than one
+# that waits past the caller's read timeout (middleware/admission.py).
+app.add_middleware(AdmissionLimit, max_inflight=settings.authority_admission_max_inflight,
+                   max_wait_s=settings.admission_max_wait_ms / 1000.0)
 
 
 @app.get("/health")

@@ -26,7 +26,7 @@ records ``source='paid'`` and bypasses it. The column is forward-compatible sche
 """
 from datetime import date
 
-from geoalchemy2 import Geography
+from PE.commerce.models.geo import Geography
 from sqlalchemy import (
     Column,
     Date,

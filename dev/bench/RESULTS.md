@@ -1,9 +1,1091 @@
-# Authorization benchmark: pre-M3 (Redis markers) vs M3 (session authority)
+# Benchmarks and capacity — Weespas, commerce, InSAR
+
+1. **Kenya-wide launch readiness** (2026-11-05, baseline `82f980a`) — this report.
+2. Appendix: the M3 authorization benchmark (`auth_bench.py`), kept as recorded.
+
+Raw results are in `results/launch/` (one JSON per run; `summarize_launch.py` makes every table
+below from them). Nothing here was measured outside one laptop: read §0 before any number.
+
+---
+
+## 0. Recommendation and what the evidence can and cannot show
+
+**READY WITH CONDITIONS.** The code paths are secure under every failure and overload tried, and
+fast at the premium targets on the measured hardware up to its capacity. The infrastructure that a
+99.95 % nationwide launch needs does not exist yet. It is specified in §13, with the sizing that the
+measurements support. Section 15 lists every acceptance criterion with its status.
+
+What was measured, and where:
+
+* **One laptop, everything on it.** An i7-8665U with 4 cores / 8 threads and a 15 W budget, under
+  WSL2. It ran five services, two PostgreSQL clusters, Redis *and the load generator*, sharing the
+  host with another benchmark campaign (serialized by a lock, §3).
+  - Absolute capacity here is **35 requests/s of the realistic mix at the premium targets**
+    (measured). That is half the modelled launch peak of 72 rps. This is a fact about this laptop,
+    not about the code.
+  - Production capacity is therefore derived from the measured **CPU cost per request** of each
+    tier (§9), not from this machine's throughput.
+* **No geographic measurement was possible.** Nothing is deployed, and no test agents exist in
+  Kenyan networks. §10 isolates the network's share of the wait by **emulation** (`tc netem`) and
+  says exactly what must be measured from Kenya before launch.
+* **Availability (99.95 %/month) cannot be measured here.** §13 states the architecture it
+  requires; §12 gives the measured recovery behaviour of each failure.
+
+What changed in the code (§6–7), every item measured before and after:
+
+| # | Change | Evidence (before → after) |
+|---|---|---|
+| 1 | RS256 signing key parsed once (`auth_service._rs256_signing_key`) | 46.6 → 1.2 ms per token signature; mints c16 12.5–13 → 41.5–50.9 rps, c64 130 dropped connections → 0 (3 rounds) |
+| 2 | Analytics middleware: presence written ≤ 1/min, no post-commit re-read | `/auth/me` 8 → 6 statements, 3 → 2 pool checkouts, no commit (WAL flush) per page view; c16 37.5 → 50.6 rps, c64 31.2 → 47.4 rps |
+| 3 | InSAR DuckDB routes run in the threadpool, not on the event loop | a 0.6 s query no longer stalls `/health` (test); viewport buildings c16 24.4 → 35.8 rps, at-date 28.2 → 44.8 rps |
+| 4 | Authority pool in autocommit | 4 → 2 round trips per decision (PostgreSQL's own statement log); linearization point re-proved on this engine |
+| 5 | Commerce SQL statements cacheable (GeoAlchemy2 disabled SQLAlchemy's cache) | byte-identical SQL; ~15 % of feed CPU was SQL compilation |
+| 6 | Commerce / InSAR: one authority client per request thread | the shared pool's lock + per-request `select()` was the largest cost of the call under concurrency (profile); commerce authz wait at c16 166–323 → 55–77 ms |
+| 7 | TCP liveness on every database pool; commerce connect timeout | a vanished database blocked queries > 45 s (~15 min) → error in 2–8 s |
+| 8 | Startup schema work serialized (advisory lock) | 4 workers starting at once: 3 of 4 **died** in every trial → 0 |
+| 9 | Admission control (bounded in-flight, fast 503) | at 72 rps (1.45× this host's saturation throughput), goodput 8.4 → 49.9 rps |
+| 10 | Database-unreachable → 503 + Retry-After (not 500) | sign-in during an outage: 17 × 500 → 0 |
+
+Defects 7 and 8 are production-reliability defects that the benchmark found; they were not
+performance work. Both have checks that fail on `82f980a` and pass now.
+
+**Security.** The decision is unchanged: one statement on the primary, no cache. **234
+revocation probes** ran during normal load, overload (up to 10×) and every failure tried. Not one
+revoked session was ever accepted, and no legitimate device was refused where that was recorded.
+Every security, PostgreSQL, cross-service and browser test passes: 805 + 951 + 232 tests, E2E
+71/71, browser 12/12 (§11).
+
+---
+
+## 1. Performance standards and how they are judged
+
+Server-side time is measured inside each service (`pe_bench_timing.py`, §3). It runs from the
+request reaching the application to the response start, so it excludes the client, the network
+and the load generator.
+
+| Class | Journeys | Target (server-side) |
+|---|---|---|
+| **Ordinary** authenticated API — held to the premium targets | everything below **except** the expensive classes — including the commerce feed and search | p50 ≤ 100 · p95 ≤ 200 · p99 ≤ 500 ms; unexpected 5xx < 0.1 % |
+| Authorization decision (the authority endpoint itself) | `a_introspect` | p50 ≤ 25 · p95 ≤ 50 · p99 ≤ 100 ms |
+| Password sign-in — bcrypt-12 is the security parameter | `w_login` | p95 ≤ 1000 ms |
+| InSAR geospatial queries | `i_buildings`, `i_buildings_date`, `i_risk` | p95 ≤ 500 ms |
+| InSAR AOI bundle (~0.8–1.1 MB, first visit) | `i_bundle` | p95 ≤ 300 ms |
+
+The expensive classes are reported in every capacity table, beside the ordinary class; none is
+dropped. A 503 from admission control (§7) is an intended refusal under overload, never under
+target load. It is counted separately from unexpected 5xx, and no run that is claimed to meet a
+target had any.
+
+---
+
+## 2. Architecture as built (request paths)
+
+Established from the code and from statement traces on real PostgreSQL, not from documentation.
+
+**Weespas' own routes** (`/api/v1/*`, e.g. `GET /auth/me`). The request passes through, in order:
+1. uvicorn and CORS;
+2. admission control (new);
+3. `security_headers`, a BaseHTTPMiddleware;
+4. the analytics `SessionMiddleware`: one `SELECT user_sessions` by cookie, on the request pool, in
+   the threadpool, plus a presence write at most once a minute;
+5. the route, which calls `get_current_user` → `session_authority.decide` on the **request pool**:
+   `set_config(statement_timeout)`, then ONE `SELECT users LEFT JOIN auth_sessions` with the role
+   rows, then `SET LOCAL statement_timeout TO DEFAULT`.
+
+**Commerce and InSAR protected routes.**
+1. An offline RS256 check with the public key.
+2. One HTTP call to `POST /internal/auth/introspect` on the dedicated authority process
+   (`PE.weespas.authority_app`) or the Weespas main app. It goes through a per-thread keep-alive
+   client (connect 0.5 s, read 1.5 s), from FastAPI's threadpool, never the event loop.
+3. On the authority:
+   - the per-caller secret, JWT re-verification and audience binding;
+   - a capacity limiter of 20 concurrent decisions per process;
+   - `decide` on the **authority pool**: 20 fixed connections, autocommit, 1 s pool wait, 2 s
+     connect, 1.5 s statement timeout, TCP liveness, and a hot standby refused at connect.
+4. No cache, positive or negative: 401 when revoked, 503 when the decision cannot be taken.
+
+**Redis** holds the OTP and login-rate counters and the SSE bus (Weespas), the trending cache and
+the settlement denylist (commerce), and the per-account rate limiter (InSAR). It is not in any
+authorization decision.
+
+**Processes as shipped.**
+- Every `dev/` launcher runs one uvicorn process with `--reload`.
+- There is no worker count, no process manager, and no production HTTP stack: Weespas and commerce
+  lack `uvloop`/`httptools`, while InSAR has them.
+- FastAPI's threadpool is the default 40 threads per process.
+- Database connections per process: up to 30 (request pool) + 20 (authority pool) = 50 per Weespas
+  worker, and 30 per commerce worker, against PostgreSQL's default `max_connections` of 100.
+
+**Deployment as documented (`deploy/`).**
+- Reference nginx only: one TLS gateway, upstreams on loopback, no gzip, no upstream keep-alive
+  (both added now, §7), and commerce not routed at all (the frontend calls `:8003` directly).
+- No load balancer, no second instance, no database HA, no backup procedure.
+- No metrics, tracing or error reporting: no Prometheus, OpenTelemetry or Sentry anywhere in the
+  code.
+
+**Which costs are inherent to authoritative revocation, and which are avoidable.** Inherent: one
+PostgreSQL primary-key read per protected request, plus one internal HTTP round trip for commerce
+and InSAR. Measured, the decision's PostgreSQL CPU is ~1 ms, and its round trips are 0.1 ms on
+loopback (0.3–1 ms across hosts). Everything else in the ~10 ms of authority CPU per decision
+measured on the main app was avoidable overhead: Python, the browser middleware stack, the pure-
+Python HTTP stack, client pool locking and BEGIN/ROLLBACK round trips. §6 attributes it.
+
+---
+
+## 3. Method
+
+**Harness.** `dev/bench/product_bench.py` succeeds `auth_bench.py`, which is kept for the M3
+record below. It runs one throwaway stack per run, on private ports:
+- Redis;
+- PostgreSQL 14 "auth" (Weespas, the session authority) and PostgreSQL+PostGIS "app" (commerce),
+  both with **fsync on and synchronous commit** — production durability, where commits cost a WAL
+  flush (the M3 record ran fsync off);
+- Weespas, commerce, InSAR, and optionally the dedicated authority process.
+
+Every service runs behind `pe_bench_timing.py`, a benchmark-only ASGI wrapper (the same file for
+every commit). It reports per request in a `Server-Timing` header:
+- server-side time;
+- database time and statement count;
+- pool-checkout wait;
+- time in calls to the authority;
+- Redis time;
+- threadpool use.
+
+The harness also records:
+- CPU per component from `/proc`, with reaped children included;
+- memory (PSS) per component;
+- peak PostgreSQL connections and **what active backends were waiting on**;
+- transactions per request;
+- a per-phase CPU-speed probe.
+
+**Commits.** Each commit is run from a pristine `git archive` extract with this repository's venvs
+and dev keys linked in; the shared repository and its worktrees are never modified.
+- `5653671`: pre-M3, Redis markers.
+- `fe38240`: M3.
+- `82f980a`: M3 + bounded database operations, the baseline of this milestone.
+
+This milestone's changes are measured as cumulative extracts of `82f980a` with one change added at
+a time: `opt1-jwk` → `opt2-middleware` → `opt3-insar-threadpool` → `opt4-authority-autocommit` →
+`opt5-commerce-sql-cache` → `final` (+ liveness, per-thread client, startup lock) → `final2`
+(+ admission control and the 503 handler = this worktree).
+
+**Fixtures.** Identical for every run, with deterministic seeds:
+- 40 Weespas accounts × 3 signed-in devices = 120 device sessions, each with a commerce and an
+  InSAR token minted from it.
+- 10 sellers with one shop of 20 listings each.
+- 1,200 background shops × 5 listings = 6,200 listings, created through commerce's own catalog
+  code, placed around six towns: Nairobi 630 shops, Mombasa 156, Kisumu 138, Nakuru 120,
+  Eldoret 117, Garissa 49.
+- Every account saves 10 listings.
+- InSAR on `demo.duckdb`: 5 AOIs (4 in Nairobi, 1 in Mombasa), 6,200 buildings, 148,800
+  time-series rows.
+
+**Load.** Python `httpx` (asyncio) on the **same host**.
+- **Closed loop** for the journeys: each client sends its next request when the previous one
+  answers; 2 s warm-up, 8 s measured; c1, c16, c64. The bcrypt-bound journeys run c1 and c16.
+- **Open loop** for ramps and scenarios: Poisson arrivals from 2 processes. Latency counts from
+  the *scheduled* send time, so there is no coordinated omission.
+- Abuse limits keyed on the client IP are lifted, because one load generator stands in for
+  thousands of users. Their Redis cost is still paid.
+
+**Integrity.**
+- Every run holds the host-wide benchmark locks, taken once per campaign with a blocking `flock` so
+  campaigns queue fairly. One is `/tmp/pe-host-bench.lock`, which another campaign on this host
+  was found to hold; the other is `/tmp/pe-bench-host.lock`.
+- A phase starts only when processes outside the run use < 1.3 cores. It is re-run (up to 3 times)
+  when they used > 1.5 cores during it.
+- The host's floor with nothing else running is ~0.9–1.0 core: two editor/agent sessions, the
+  VS Code server and kernel softirq.
+- Every phase records a CPU-speed probe: a fixed loop, ~24 ms when the laptop is cool and up to
+  60 ms when it throttles. Comparisons are read with it.
+- Rounds of different commits are interleaved (A B C, A B C, …).
+- Results that were disturbed are kept but **marked and excluded**: one round with my own
+  experiments running, and a "2-worker" ramp that turned out to run one commerce worker (§12).
+- Every multi-worker run verifies that all its workers survived startup.
+
+**Reproduce.** From the repository root, with the venvs, PostgreSQL ≥ 14 + PostGIS and
+redis-server:
+```bash
+weespas/.venv/bin/python dev/bench/product_bench.py --plan journeys --out j.json            # all journeys, c1/16/64
+weespas/.venv/bin/python dev/bench/product_bench.py --plan ramp --ramp 25,50,75 --fast-http \
+   --workers-weespas 2 --workers-commerce 2 --workers-insar 2 --authority dedicated --authority-workers 2 --out r.json
+weespas/.venv/bin/python dev/bench/product_bench.py --plan scenario --probes \
+   --scenario launch=72:120,double=144:120,burst5x=360:30 <same topology> --out s.json
+weespas/.venv/bin/python dev/bench/product_bench.py --plan outage --probes --outage-rate 35 <same topology> --out o.json
+weespas/.venv/bin/python dev/bench/product_bench.py --tree <git archive of a commit> ...   # historical
+unshare -rn weespas/.venv/bin/python dev/bench/network_emulation.py --out net.json         # §10
+weespas/.venv/bin/python dev/bench/summarize_launch.py journeys --prefix full- --trees 82f980a,final2
+```
+`--fast-http` needs `BENCH_FAST_HTTP_OVERLAY`, a directory with `uvloop` and `httptools`, so that
+no venv is modified. Profiles (§6): `--profile <service>` with `BENCH_PY_SPY=<py-spy>`.
+
+---
+
+## 4. Historical comparison — `5653671` vs `fe38240` vs `82f980a`
+
+Newly reproduced here, not copied from the M3 record (appendix), which ran fsync off and three
+probes only. Pristine `git archive` trees; identical harness, fixtures and topology (one process
+per service, the authority in the Weespas main app, as `dev/` runs them); fsync on; 3 rounds,
+interleaved. `w_me` runs last so that `5653671`'s known collapse at c64 cannot poison the phases
+after it. Each cell: rps median (min–max of 3) · server p50 / p95 / p99 ms · authz p50.
+
+| journey | c | 5653671 rps (min–max) · server p50/p95/p99 · authz p50 | fe38240 rps (min–max) · server p50/p95/p99 · authz p50 | 82f980a rps (min–max) · server p50/p95/p99 · authz p50 |
+|---|---|---|---|---|
+| c_feed | 1 | 23.6 (19.1–26.1) · 32.8/80.7/110.9 | 15.5 (15.0–19.8) · 55.3/101.9/146.0 · 10.8 | 17.6 (15.6–18.6) · 48.2/105.0/123.7 · 9.4 |
+| c_feed | 16 | 24.9 (19.0–27.5) · 636.2/792.1/874.6 | 19.4 (18.2–21.5) · 762.8/1123.3/1595.9 · 328.6 | 21.0 (20.8–21.1) · 701.1/1052.7/1245.6 · 288.1 |
+| c_feed | 64 | 21.9 (14.4–26.8) · 2521.2/3418.0/4493.8 | 19.1 (17.4–20.2) · 3290.1/4786.5/5553.4 · 1344.8 | 18.0 (15.9–20.8) · 3417.1/5040.9/6099.5 · 1713.7 |
+| c_saves | 1 | 84.6 (62.8–96.1) · 8.2/11.0/13.7 | 41.1 (40.6–47.0) · 19.9/24.8/30.3 · 10.9 | 42.5 (29.5–46.6) · 18.7/25.1/40.6 · 10.2 |
+| c_saves | 16 | 112.4 (73.0–125.9) · 121.2/172.9/213.4 | 56.8 (56.2–66.0) · 248.5/390.9/462.1 · 156.6 | 64.5 (63.1–70.5) · 221.9/351.0/431.8 · 143.8 |
+| c_saves | 64 | 113.0 (68.9–122.4) · 500.7/615.1/665.8 | 49.1 (31.5–52.1) · 1150.9/1930.3/2613.0 · 608.6 | 58.6 (57.5–58.9) · 985.3/1602.9/1932.0 · 506.8 |
+| c_shop_profile | 1 | 64.2 (58.5–80.6) · 11.6/15.8/21.9 | 36.5 (33.6–36.6) · 22.8/35.7/42.4 · 10.6 | 39.9 (25.0–42.0) · 20.1/32.0/47.2 · 9.4 |
+| c_shop_profile | 16 | 70.2 (61.5–101.1) · 190.4/303.2/385.8 | 48.9 (46.4–53.8) · 293.3/461.8/590.6 · 173.9 | 54.2 (40.5–60.2) · 256.3/475.3/605.5 · 182.9 |
+| c_shop_profile | 64 | 66.1 (52.1–73.0) · 586.3/937.0/1116.3 | 50.1 (47.0–51.6) · 1140.3/1769.6/1970.1 · 584.9 | 47.0 (46.1–49.8) · 1281.5/1898.8/2443.8 · 669.3 |
+| i_aois | 1 | 97.6 (95.4–100.8) · 6.7/9.3/11.4 | 52.2 (45.4–54.0) · 15.9/22.5/28.1 · 9.4 | 42.6 (32.8–51.1) · 19.0/26.8/31.6 · 11.5 |
+| i_aois | 16 | 132.0 (115.8–140.9) · 90.3/122.7/160.6 | 81.2 (71.0–82.0) · 165.9/258.3/291.4 · 92.2 | 76.0 (61.9–86.0) · 174.1/288.5/439.8 · 96.9 |
+| i_aois | 64 | 51.5 (41.2–59.1) · 14.6/268.9/290.3 | 57.8 (52.5–69.4) · 768.6/1067.7/1137.9 · 151.9 | 69.6 (61.4–72.6) · 730.9/1007.3/1150.1 · 173.4 |
+| i_buildings | 1 | 26.0 (21.0–26.2) · 33.6/46.4/56.8 | 20.8 (19.0–24.5) · 42.3/54.2/70.3 · 10.2 | 18.0 (16.9–21.4) · 47.8/73.8/95.6 · 10.9 |
+| i_buildings | 16 | 27.2 (24.2–28.5) · 480.1/614.8/726.2 | 18.6 (17.0–23.1) · 729.9/1144.9/1336.7 · 109.8 | 25.8 (15.4–26.4) · 532.8/693.9/767.0 · 92.6 |
+| i_buildings | 64 | 28.2 (24.0–28.4) · 1979.6/2298.8/2504.4 | 22.8 (17.9–26.1) · 2271.1/3068.3/3275.0 · 199.2 | 27.8 (16.0–28.0) · 1975.6/2737.1/2743.3 · 191.6 |
+| i_timeseries | 1 | 56.5 (52.2–61.1) · 14.2/17.3/22.0 | 34.5 (26.1–37.1) · 23.9/35.8/40.3 · 10.2 | 35.6 (26.4–36.2) · 22.9/38.2/52.1 · 9.8 |
+| i_timeseries | 16 | 58.4 (54.0–71.8) · 217.8/311.4/351.2 | 47.0 (45.4–49.1) · 286.5/419.9/454.5 · 90.0 | 54.5 (53.6–60.4) · 249.5/371.6/473.0 · 85.8 |
+| i_timeseries | 64 | 48.1 (46.4–55.5) · 600.4/836.9/891.7 ⚠2 5xx | 47.0 (38.1–47.9) · 997.2/1305.4/1488.7 · 174.0 | 49.8 (41.6–57.0) · 877.9/1143.7/1241.9 · 151.2 |
+| w_me | 1 | 31.0 (30.4–35.0) · 24.7/38.9/66.3 | 34.6 (31.0–37.4) · 21.4/38.6/50.7 | 33.6 (19.8–42.2) · 23.0/37.2/63.6 |
+| w_me | 16 | 39.1 (38.4–41.4) · 268.6/380.3/433.1 | 50.9 (30.9–51.4) · 247.1/340.7/379.1 | 50.2 (46.2–53.4) · 263.2/349.1/388.4 |
+| w_me | 64 | 0.0 (0.0–0.0) · None/None/None | 48.6 (43.1–49.0) · 932.7/1377.3/1602.2 | 46.9 (44.9–54.8) · 1021.5/1398.8/1601.1 |
+| a_introspect | 1 | — | 91.8 (70.8–93.4) · 7.0/9.5/11.3 | 88.4 (56.6–105.8) · 7.1/10.2/12.4 |
+| a_introspect | 16 | — | 102.4 (89.5–106.9) · 100.5/157.7/239.6 | 111.1 (101.2–122.5) · 93.1/151.6/188.8 |
+| a_introspect | 64 | — | 99.9 (61.6–104.9) · 392.7/550.5/622.5 | 90.2 (73.6–105.8) · 372.0/516.5/637.0 |
+
+
+**The cost of authoritative revocation (`5653671` → `fe38240`).** Every commerce and InSAR request
+gains one authority round trip, ~10 ms at c1 (the `authz` column). On these single-process
+topologies, throughput halves where the route itself is cheap:
+- `c_saves` c1 84.6 → 41.1 rps, c16 112.4 → 56.8;
+- `i_aois` c1 97.6 → 52.2;
+- `c_shop_profile` c1 64.2 → 36.5.
+
+It hurts much less where the route's own work dominates: the feed, 23.6 → 15.5; viewport buildings,
+26.0 → 20.8.
+
+In exchange:
+- the pre-M3 design **deadlocks at `/auth/me` c64 in every round (0 requests)**, and M3 serves ~48 rps
+  there;
+- the M3 record (appendix) shows it also lost commerce and InSAR entirely when Redis or the
+  revocation worker faltered;
+- M3 accepts no revoked session, ever (§11).
+
+**The cost of the bounded database operations (`fe38240` → `82f980a`):** none measurable. The two
+are within run-to-run spread everywhere; `82f980a` is slightly ahead at c16 / c64 (`c_saves` c64
+49.1 → 58.6, `i_timeseries` c16 47.0 → 54.5).
+
+**How much of the cost this milestone recovers** (§7). On the same single-process topology, the
+final code serves `c_saves` c16 at 68.8 rps (`82f980a` 47.9–64.5). With the production shape of the
+authority — dedicated process, fast HTTP — the decision costs ~7 ms at c1 and commerce `c_saves`
+runs at 76 rps at c16 (`ab-authority-fast`). The remaining gap to `5653671` is the inherent round
+trip, which buys the zero-window guarantee.
+
+---
+
+## 5. Current baseline (`82f980a`) — every product journey
+
+Every journey of §1 (`JOURNEYS` in `product_bench.py`, the reasons beside each), closed loop at
+c1 / c16 / c64, one process per service, the authority in the Weespas main app — the shape of the
+`dev/` launchers. 3 rounds, interleaved with the final code's. The `82f980a` column of the table in
+§7.1 *is* this baseline; the resource profile of representative journeys:
+
+| Journey | c | statements / req | DB ms / req | pool checkouts | Weespas xacts / req | CPU ms / req (Weespas · commerce · InSAR · PG auth · PG app) |
+|---|---|---:|---:|---:|---:|---|
+| `w_me` | 1 | 9.6 | 15.1 | 3.6 | 7.0 | 28.1 · — · — · 5.6 · 0.5 |
+| `w_mint_commerce` | 1 | 9.1 | 9.5 | 3.3 | 6.9 | **72.8** · — · — · 4.4 · 0.9 |
+| `c_feed` | 1 | 7.0 | 13.2 | 1.0 | 2.0 | 9.9 · **41.4** · — · 1.3 · 7.9 |
+| `c_saves` | 1 | 1.0 | 2.7 | 1.0 | 2.1 | 11.8 · 13.4 · — · 1.2 · 1.9 |
+| `i_buildings` | 1 | — | — | — | 2.1 | 9.1 · — · **76.4** · 1.4 · 0.5 |
+| `a_introspect` | 1 | 1.0 | 1.7 | 1.0 | 2.0 | 9.5 · — · — · 0.8 · 0.1 |
+
+**Against the targets at c1** (no queueing — the per-request cost):
+- The authorization decision meets its targets: `a_introspect` server p50 / p95 / p99 8.1 / 12.8 /
+  16.1 ms (targets 25 / 50 / 100).
+- Every ordinary journey meets the ordinary targets at c1. The token mints do too (p50 / p95 / p99
+  81 / 112 / 171 ms), but each costs 73 ms of CPU — the PEM re-parse (§6) — which is what
+  collapses them under concurrency.
+- At c16 / c64, one process per service saturates at 13–95 rps per journey. Latency is then
+  queueing: that shape is not a production topology (§9).
+
+**The added latency of authorization on the product paths** (c1, server-side `authz` — the
+authority call as commerce and InSAR see it — inside the request): 10–14 ms on every commerce and
+InSAR journey, of their 15–57 ms server time. At c16 on the baseline it grows to 87–323 ms, the
+authority (main app, one process) and the shared client pool saturating. On the final code at c16
+it is 55–162 ms on the same single-process topology (§7.1). With the dedicated authority and the
+fast HTTP stack it is ~7 ms at c1 (`ab-authority-*`).
+
+---
+
+## 6. Bottleneck analysis — what actually limits each path
+
+Measured with the per-request attribution above, with PostgreSQL wait-event sampling, and with
+sampling profiles (`py-spy`, launched as each service's parent; `ptrace_scope=1` forbids attaching).
+
+**The database is not the bottleneck anywhere.** At the load where the ordinary p95 first broke
+(50 rps), PostgreSQL's active backends were almost all `idle in transaction: ClientRead`: waiting
+for the application's next statement. Not one `Lock` wait was sampled. The authority database
+spent ~1 ms of CPU per decision, and the commerce database ~5 ms per request. **The first resource
+to saturate is commerce's worker CPU (the Python GIL)**: 2 workers at ~1 core each, their in-flight
+requests at the admission bound, while the database idled.
+
+**Per-request CPU** at low contention (ms of CPU per mixed request, x2 topology, 25 rps):
+
+| Weespas | authority | commerce | InSAR | PostgreSQL auth | PostgreSQL app | total |
+|---:|---:|---:|---:|---:|---:|---:|
+| 13.9 | 6.1 | 17.6 | 18.4 | 2.5 | 5.3 | **63.9** |
+
+Under contention (50 rps on this host) commerce's per-request CPU rises 17.6 → 21.2 ms, and PG's
+4.5 → 11 ms. That is GIL hand-off among 40 threads plus hyper-threading: by then 6 of 8 logical
+CPUs are busy on a 4-core part.
+
+**What each path spends its time on, and what was done about it:**
+
+* **Token minting (Weespas)** — `jwt.encode(payload, <PEM string>)` re-parsed and re-*validated*
+  the RSA private key on every token: 46.6 ms of CPU, against 1.24 ms to sign with the parsed key
+  (`load_pem_private_key` alone: 48 ms; with validation skipped: 0.03 ms). Every user mints a
+  commerce token on entering Trade and an InSAR token on opening the map. → change 1.
+* **Every Weespas request** — a statement trace of a warm `/auth/me` showed 8 statements on 3 pool
+  checkouts:
+  - the analytics middleware's `UPDATE … ; COMMIT` on every page view, a WAL flush with fsync on,
+    before the route ran;
+  - a re-`SELECT` of the same row, caused by reading `sess.id` after `commit()` expired it;
+  - the decision (set bound, `SELECT`, roles, reset).
+
+  → change 2: 6 statements, 2 checkouts, no commit.
+  The remaining profile of the authorization path: database round trips 49 %, the pool pre-ping
+  16 %, the roles lazy-load 23 %. These are waits, not CPU.
+* **InSAR** — every data handler was `async def` running synchronous DuckDB, so one query blocked
+  the event loop and with it every other request of the worker, including those only waiting for
+  the authority. → change 3.
+  - Under the profiler, 81 % of `/buildings` handler time is DuckDB itself.
+  - Every query re-reads Parquet through views and recomputes `row_number()` over all 148,800
+    time-series rows to find each building's latest value. Materialising that view once at startup
+    takes the query from **26.3 to 4.2 ms with identical results** (measured).
+  - **Not done**: it changes when `/buildings` sees a pipeline refresh (to the next restart, as the
+    bundles already do). That decision belongs to the InSAR owners. §14 has it as recommendation R2.
+  - The views also hard-code absolute paths into this worktree, so `demo.duckdb` is not portable as
+    a file.
+* **The authority decision** — PostgreSQL's own statement log showed what a warm decision sends:
+  `SELECT 1` (pool pre-ping), `BEGIN`, the decision, `ROLLBACK`. Four round trips, one of them the
+  decision. → change 4 (autocommit), leaving two.
+  - Removing the pre-ping too was measured (`exp-noping` vs `exp-ping`, same code otherwise). It
+    gave **no measurable gain** here, and it would cost transparent recovery after a database
+    restart. **Rejected.**
+  - The dominant authority cost is Python. On the Weespas main app, one process with pure-Python
+    HTTP, a decision cost 9.5–13 ms of CPU. On the dedicated authority process with the fast HTTP
+    stack it cost ~5–6 ms at c1 (`ab-authority-*`).
+  - The fast HTTP stack alone (A/B, the dedicated authority, two rounds each) cut CPU per request
+    by 10–25 % on every path. Authority 5.3–11.5 → 4.8–8.8 ms; commerce `c_saves` 9.2–32 → 8.3–25 ms;
+    Weespas `/auth/me` 15.9–24.7 → 13.4–20.2 ms. It is now in the requirements.
+* **Commerce feed** — the most frequent journey, ~40 ms of CPU at c1. The profile:
+  - ORM hydration of up to 500 candidate listings: ~27 %;
+  - waiting on PostgreSQL: 21 %;
+  - **SQL compilation: ~15 %**. GeoAlchemy2 0.14 declares `cache_ok = False` on its types and
+    returns its non-cacheable `Geometry` from its `ST_*` classes, which it also registers into
+    SQLAlchemy's `func` registry. Every statement touching `listings.geog` — the feed, search,
+    storefronts, saves, the seller console — was compiled from scratch on every request. → change 5.
+  - The sponsored lane: 11.5 %; ranking: 8 %.
+
+  Not done: scoring on columns and hydrating only the 20 winners would remove most of the 27 %. It
+  is a change to the ranking path, excluded by this milestone (R1 in §14).
+* **The authority call from commerce / InSAR** — in the InSAR profile, 25 % of all CPU samples were
+  inside the authority call. Of those, **41 % were `httpcore`'s connection-pool lock** and 14 % a
+  `select()` over every pooled connection per request (`has_expired → is_socket_readable`). That is
+  one shared `httpx.Client` serving 40 request threads. Commerce shows the same: 17.9 % of samples
+  in the call, more than its feed handler. → change 6: one client per request thread.
+
+**Found while measuring capacity — reliability defects:**
+
+* **A database that vanishes leaves established connections blocked for ~15 minutes.** This is a
+  host crash, a VM freeze, a partition, a failover. No reset arrives, so a query in flight waits for
+  TCP retransmission, and `statement_timeout` cannot help.
+  - Measured with 100 % packet loss in a network namespace, on the services' real engines:
+    **> 45 s blocked in every case** on `82f980a`, for both shapes (sent after the loss started, or
+    lost while awaiting the answer).
+  - `tcp_user_timeout` alone fixes only the first shape. Keepalives fix the second. → change 7:
+    errors in **2.1–7.7 s** (`dev/e2e/db_partition_check.py`).
+  - Commerce also had **no `connect_timeout`**, so a new connection to an unreachable host would
+    wait ~130 s of SYN retries.
+* **Multi-worker startup kills workers.** `uvicorn --workers N` runs `create_tables()` in every
+  worker at once; on a missing table they race in PostgreSQL's catalog (`UniqueViolation …
+  pg_type_typname_nsp_index`). The loser exits, nothing restarts it, and `/health` stays green.
+  - `dev/e2e/concurrent_startup_check.py` with 4 workers on a fresh database: on `82f980a`, **3 of
+    4 died in every trial, for both Weespas and commerce**. → change 8: 4 of 4, every trial.
+  - This is how a "2-worker" commerce measured as a single process, until the harness learned to
+    check that every worker was alive.
+* **Overload is a congestion collapse.** With no bound, excess requests queue — in the threadpool,
+  in 30 s pool waits — past every client's timeout, while the servers keep working on requests
+  nobody is waiting for. At 72 rps — 1.45× this host's saturation throughput (~50 rps) — goodput fell to **8.4 rps**.
+  → change 9.
+* **A database outage made sign-in return 500** (an unhandled `OperationalError` outside the
+  authority). That is not a security problem — no session was granted — but it is unpredictable
+  for clients and alerting. → change 10.
+
+---
+
+## 7. Implemented improvements — what changed, where, and why it is safe
+
+Every change is the smallest one that removed a measured cost or defect. None touches what a
+decision reads or when it is taken: one statement on the primary, no cache, 503 when
+undecidable. The before/after tables are in §7.1.
+
+| # | Change | Files | Why it cannot weaken revocation |
+|---|---|---|---|
+| 1 | The RS256 private key is parsed once per (PEM, algorithm): `_rs256_signing_key`, an `lru_cache` keyed on the PEM | `weespas/services/auth_service.py` | Same key, same signature. A rotated key is a new cache key, used from its first token (test). |
+| 2 | Analytics presence written ≤ 1/min per visitor (as `users.last_seen_at` and the device list already were); the row id read before commit | `weespas/middleware/session.py` | Analytics only; the anonymous → signed-in link is still written at once (test). `usage_minutes` can under-count a session by < 60 s. |
+| 3 | The five DuckDB data routes are plain `def` (threadpool); each request keeps its own `db.cursor()` | `InSAR-Final-main/backend/app/main.py` | Authorization is a dependency, unchanged; only where the query runs moved. |
+| 4 | The authority pool is `isolation_level="AUTOCOMMIT"`; `revocation_status --cleanup-days` writes through the request pool | `weespas/core/database.py`, `weespas/scripts/revocation_status.py` | The decision is one read-only `SELECT`; in autocommit it is its own transaction, its snapshot taken when it starts — the linearization point, re-proved on this engine (`test_authority_engine.py`, incl. 15-trial stress). |
+| 5 | Cacheable PostGIS type and `ST_*` expressions | `commerce/models/geo.py` (new), `models/{listing,seller,boost}.py`, `services/{proximity,boost}.py` | Byte-identical SQL and parameters (test against GeoAlchemy2's own functions). |
+| 6 | One authority HTTP client per request thread (one keep-alive connection each) | `commerce/services/session_authority.py`, `InSAR-Final-main/backend/app/session_authority.py` | Same request, timeouts, retry rule and fail-closed checks; every call still asks (test: 60 concurrent → 60 calls; revoked → 60 × 401). |
+| 7 | TCP keepalives + `tcp_user_timeout` on every pool; commerce `connect_timeout` | `weespas/core/{config,database}.py`, `commerce/core/{config,database}.py` | A dead connection becomes an error → 503, sooner. |
+| 8 | Startup schema work under a session-level advisory lock (`lock_timeout` 120 s) | `weespas/core/database.py`, `commerce/core/database.py` | Startup only. |
+| 9 | Admission control: ≤ N requests in flight per worker, else 503 + `Retry-After` after ≤ 250 ms | `weespas/middleware/admission.py`, `commerce/core/admission.py`, `InSAR-Final-main/backend/app/admission.py`; wired in each `main.py` / `authority_app.py` | It only refuses, before any work. A lock-free counter — no semaphore that could leak a permit (tests). |
+| 10 | Database connectivity errors → 503 + `Retry-After` | `weespas/main.py`, `commerce/main.py` | A refusal either way; only the status changes (500 → 503). |
+| — | `uvloop` + `httptools` in Weespas' and commerce's requirements; gateway gzip for JSON + upstream keep-alive | `*/requirements.txt`, `deploy/insar-gateway.conf` | Transport only. The nginx config is reference material and was **not run** (no nginx here). |
+
+**Considered and rejected on evidence:**
+* Removing the authority pool's pre-ping: no measurable gain (`exp-noping.json` vs `exp-ping.json`),
+  and recovery after a database restart would get worse.
+* Any cache of decisions: excluded by the guarantee.
+* Reading the authority's database from commerce / InSAR: excluded by SECURITY.md §11.12.
+
+**Recommended, not done** (§14): R1 the commerce feed's two-phase candidate load; R2 InSAR's
+"latest per building" materialised at startup; R3 a statement timeout for the request pool's other
+queries.
+
+### 7.1 Before and after
+
+Same topology as §5 (one process per service, the authority in the main app, **admission
+control off**: per-request cost, like for like; the overload policy is measured in §9). 3 rounds
+each, interleaved. **Read c1 with care**: the identical `82f980a` code measured `a_introspect` c1 at
+59–89 rps across its rounds — the laptop slows as it heats through a session (the CPU probe tracks
+it). At c1 the two versions are within that spread; the changes show at c16 / c64.
+
+| journey | c | `82f980a`: rps median (min–max of 3 rounds) · server p50 / p95 / p99 ms · authz p50 | final: same |
+|---|---|---|---|
+| w_login | 1 | 2.8 (1.4–2.9) · 349.6/514.6/529.5 | 2.6 (2.5–2.9) · 348.9/424.6/485.2 |
+| w_login | 16 | 12.9 (12.6–15.2) · 1162.8/1768.5/2080.4 | 11.5 (9.4–13.2) · 1302.1/1929.2/2317.8 |
+| w_me | 1 | 19.6 (10.8–34.0) · 41.8/66.8/74.4 | 23.1 (22.8–40.0) · 32.9/71.9/99.0 |
+| w_me | 16 | 37.5 (26.1–40.5) · 331.4/513.2/611.5 | 50.6 (45.9–59.2) · 255.2/355.4/407.1 |
+| w_me | 64 | 31.2 (26.8–41.2) · 1385.1/1964.0/2130.2 | 47.4 (41.8–60.9) · 965.2/1254.9/1493.1 |
+| w_sessions | 1 | 20.9 (12.8–27.9) · 41.0/56.6/73.7 | 25.0 (24.1–41.1) · 29.8/62.9/91.6 |
+| w_sessions | 16 | 42.5 (38.6–42.8) · 306.6/458.0/503.8 | 39.9 (38.1–54.9) · 303.8/456.0/537.8 |
+| w_sessions | 64 | 32.4 (31.0–34.4) · 1408.6/2012.2/2440.4 | 38.1 (29.5–44.1) · 1200.2/1596.6/1776.8 |
+| w_favorites | 1 | 23.4 (21.4–31.4) · 33.5/57.1/81.9 | 26.2 (17.2–39.4) · 29.8/48.2/70.7 |
+| w_favorites | 16 | 42.9 (39.1–44.6) · 310.4/392.7/454.4 | 44.0 (40.0–45.4) · 287.9/429.6/540.0 |
+| w_favorites | 64 | 35.8 (33.4–43.2) · 1299.2/1793.1/2315.6 | 41.5 (34.1–53.1) · 1096.4/1504.8/1736.2 |
+| w_mint_commerce | 1 | 11.4 (7.4–11.6) · 81.2/112.0/170.6 | 23.1 (21.4–38.9) · 33.3/79.7/96.8 |
+| w_mint_commerce | 16 | 12.5 (11.4–13.0) · 1106.8/1567.4/1639.9 | 41.5 (40.8–45.4) · 302.4/427.4/520.7 |
+| w_mint_commerce | 64 | 12.8 (10.2–13.1) · 3735.0/4762.4/4925.0 ⚠71 5xx | 43.4 (41.9–59.2) · 1040.7/1441.4/1621.8 |
+| w_mint_insar | 1 | 11.4 (10.4–12.1) · 80.2/109.1/148.2 | 29.6 (27.2–43.0) · 24.7/44.3/72.3 |
+| w_mint_insar | 16 | 13.0 (12.6–14.2) · 1014.9/1391.5/1521.8 | 50.9 (44.6–53.0) · 246.1/357.4/419.3 |
+| w_mint_insar | 64 | 13.5 (12.5–13.8) · 3706.3/4780.3/4937.2 ⚠59 5xx | 43.9 (40.1–50.6) · 995.0/1389.9/1705.2 |
+| w_insar_verify | 1 | 62.4 (41.8–63.5) · 12.1/15.7/20.8 | 44.8 (40.9–52.8) · 16.5/26.6/33.7 |
+| w_insar_verify | 16 | 66.2 (61.0–69.9) · 176.6/264.1/331.6 | 67.2 (58.0–75.8) · 161.9/287.0/353.6 |
+| w_insar_verify | 64 | 64.9 (56.0–69.5) · 698.3/1032.5/1225.9 | 61.6 (53.6–70.9) · 715.6/1156.8/1400.5 |
+| w_revoke_device | 1 | 2.5 (2.2–2.9) · 32.9/46.2/46.8 | 3.1 (2.9–3.1) · 31.2/43.1/47.5 |
+| w_revoke_device | 16 | 11.2 (9.6–11.4) · 343.6/543.0/620.1 | 11.9 (10.9–14.2) · 295.6/687.0/845.3 |
+| w_revoke_all | 1 | 19.9 (14.4–20.0) · 44.4/71.1/95.5 | 19.0 (16.4–20.1) · 43.1/66.8/92.1 |
+| w_revoke_all | 16 | 25.8 (23.9–27.8) · 537.1/785.6/851.8 | 33.2 (31.9–34.2) · 414.6/538.7/610.2 |
+| c_feed | 1 | 15.2 (12.6–19.8) · 56.7/120.3/146.8 · 10.6 | 15.8 (15.4–19.8) · 52.9/110.8/124.6 · 11.0 |
+| c_feed | 16 | 16.9 (16.5–22.1) · 860.1/1253.3/1445.0 · 323.3 | 22.9 (22.8–23.6) · 652.8/860.2/916.5 · 71.6 |
+| c_feed | 64 | 18.5 (18.2–19.2) · 3059.9/4433.0/5613.3 · 1614.1 | 21.5 (20.0–22.1) · 2735.2/3525.0/4010.8 · 118.2 |
+| c_search | 1 | 21.4 (18.6–28.6) · 38.5/68.0/75.6 · 11.5 | 24.1 (22.1–24.6) · 33.8/59.8/73.1 · 10.4 |
+| c_search | 16 | 47.6 (32.2–48.6) · 304.9/483.6/617.6 · 205.7 | 53.9 (37.9–56.5) · 258.8/466.1/541.3 · 74.1 |
+| c_search | 64 | 40.9 (35.1–41.6) · 1402.2/2242.9/2631.6 · 726.6 | 51.2 (42.4–52.2) · 1118.8/1463.2/1628.2 · 100.5 |
+| c_shop_profile | 1 | 30.1 (27.4–43.1) · 26.8/44.1/52.8 · 12.2 | 26.5 (25.6–27.8) · 30.5/47.5/52.8 · 13.9 |
+| c_shop_profile | 16 | 55.2 (38.6–56.9) · 260.3/459.8/661.4 · 187.3 | 57.8 (54.2–65.9) · 251.9/361.2/425.2 · 69.0 |
+| c_shop_profile | 64 | 42.9 (31.2–49.4) · 1411.5/2142.9/2614.5 · 721.0 | 51.9 (46.9–65.6) · 1163.1/1412.7/1490.0 · 99.8 |
+| c_storefront | 1 | 24.1 (23.5–32.8) · 34.5/56.5/78.5 · 14.2 | 24.0 (23.1–24.5) · 35.0/50.2/60.4 · 13.8 |
+| c_storefront | 16 | 40.5 (35.1–46.5) · 361.7/570.8/665.7 · 228.6 | 46.5 (43.5–50.6) · 307.8/444.1/554.2 · 74.5 |
+| c_storefront | 64 | 40.6 (37.2–41.4) · 1445.8/2236.3/2747.0 · 771.2 | 50.8 (48.6–52.9) · 1132.8/1391.3/1477.3 · 96.2 |
+| c_saves | 1 | 32.2 (29.4–41.1) · 23.9/40.8/52.6 · 13.0 | 30.2 (29.6–32.0) · 26.0/41.0/55.1 · 13.5 |
+| c_saves | 16 | 47.9 (47.2–56.4) · 277.4/578.3/843.4 · 166.4 | 68.8 (57.5–72.1) · 202.9/303.7/374.7 · 77.2 |
+| c_saves | 64 | 42.4 (26.1–52.0) · 1331.1/2053.0/2495.0 · 712.4 | 60.0 (59.0–71.8) · 922.2/1321.5/1398.9 · 146.7 |
+| c_save_toggle | 1 | 22.2 (13.9–24.2) · 37.1/60.3/84.4 · 13.7 | 20.5 (19.9–22.2) · 45.5/61.7/75.0 · 15.9 |
+| c_save_toggle | 16 | 26.8 (17.2–35.6) · 515.7/856.3/978.2 · 245.2 | 45.1 (44.6–55.0) · 304.4/491.9/547.5 · 63.7 |
+| c_save_toggle | 64 | 33.0 (16.9–40.1) · 1649.2/2493.6/3109.1 · 805.9 ⚠1 5xx | 53.1 (50.9–54.8) · 1097.0/1404.0/1529.8 · 82.3 |
+| c_shops_mine | 1 | 22.2 (17.4–31.0) · 36.4/62.3/93.6 · 14.3 | 23.5 (22.0–23.8) · 35.2/57.0/72.8 · 13.2 |
+| c_shops_mine | 16 | 45.9 (32.5–46.5) · 321.7/473.5/568.0 · 169.6 | 48.2 (42.0–48.5) · 302.3/445.8/543.1 · 55.2 |
+| c_shops_mine | 64 | 36.2 (34.2–38.6) · 1670.0/2411.4/3174.8 · 835.5 | 44.5 (44.2–48.0) · 1299.5/1569.8/1675.1 · 85.1 |
+| c_orders | 1 | 42.1 (32.0–43.5) · 18.1/32.0/48.4 · 10.1 | 31.1 (31.0–33.4) · 23.8/40.0/56.5 · 12.7 |
+| c_orders | 16 | 66.0 (60.1–67.4) · 217.7/336.2/456.2 · 135.6 | 71.0 (61.0–86.6) · 198.4/320.5/370.6 · 76.1 |
+| c_orders | 64 | 51.9 (43.5–52.5) · 1139.6/1739.0/2034.8 · 615.3 | 48.8 (40.0–78.2) · 611.9/1082.0/1208.7 · 109.6 ⚠1 5xx |
+| i_aois | 1 | 45.4 (32.9–46.5) · 17.9/25.9/35.8 · 10.7 | 33.4 (33.4–36.1) · 24.6/36.0/44.3 · 13.6 |
+| i_aois | 16 | 69.2 (67.8–73.0) · 189.0/309.9/358.0 · 120.2 | 69.1 (68.8–78.5) · 205.4/334.5/380.9 · 161.8 |
+| i_aois | 64 | 61.4 (55.1–63.9) · 749.0/1170.7/1263.2 · 199.7 | 52.9 (50.5–55.4) · 53.7/836.6/888.3 · 33.0 |
+| i_bundle | 1 | 41.9 (31.1–46.1) · 14.7/23.3/33.6 · 11.0 | 35.1 (34.0–35.8) · 17.0/29.5/33.7 · 12.4 |
+| i_bundle | 16 | 64.9 (45.5–76.2) · 191.4/305.7/343.6 · 169.9 | 75.9 (58.0–83.5) · 168.6/245.8/290.0 · 145.6 |
+| i_bundle | 64 | 37.8 (33.4–45.8) · 38.2/409.2/433.6 · 27.1 | 45.1 (43.2–50.1) · 23.5/102.1/139.4 · 16.9 |
+| i_bundle_304 | 1 | 49.2 (44.2–55.1) · 15.1/26.5/33.8 · 11.4 | 41.1 (38.4–41.2) · 20.9/29.4/33.4 · 15.4 |
+| i_bundle_304 | 16 | 74.2 (66.2–84.9) · 196.6/324.8/405.2 · 178.0 | 85.1 (76.2–87.9) · 168.7/262.6/337.8 · 148.0 |
+| i_bundle_304 | 64 | 55.2 (40.4–79.5) · 687.0/1005.6/1261.5 · 432.8 | 60.8 (32.1–80.4) · 44.9/996.4/1088.8 · 34.8 |
+| i_buildings | 1 | 20.8 (16.2–21.2) · 42.0/60.8/79.1 · 10.4 | 17.6 (16.2–18.2) · 47.9/77.7/96.2 · 11.2 |
+| i_buildings | 16 | 24.4 (23.1–25.5) · 577.7/787.0/929.1 · 107.5 | 35.8 (34.4–35.9) · 402.2/664.8/708.3 · 82.5 |
+| i_buildings | 64 | 23.1 (19.0–26.9) · 2094.9/2833.0/3157.9 · 154.3 | 32.1 (30.6–39.4) · 1628.8/2317.0/2449.0 · 150.0 |
+| i_buildings_date | 1 | 23.4 (17.2–24.8) · 36.8/57.8/76.2 · 10.7 | 19.6 (19.4–19.6) · 42.7/73.1/84.7 · 11.5 |
+| i_buildings_date | 16 | 28.2 (25.0–28.4) · 492.6/656.0/737.5 · 101.4 | 44.8 (38.0–47.5) · 298.5/464.7/663.4 · 70.0 |
+| i_buildings_date | 64 | 29.9 (22.9–30.6) · 1849.8/2174.8/2594.9 · 149.1 | 36.9 (29.6–42.4) · 1299.8/1742.3/1970.2 · 97.3 |
+| i_timeseries | 1 | 31.5 (27.4–36.0) · 25.9/42.1/56.4 · 11.1 | 26.6 (26.1–33.9) · 30.2/51.5/61.1 · 12.3 |
+| i_timeseries | 16 | 51.2 (24.9–51.4) · 259.2/379.2/451.1 · 86.5 | 63.1 (60.1–65.9) · 223.4/338.0/418.5 · 129.5 |
+| i_timeseries | 64 | 46.8 (34.0–46.9) · 1090.5/1448.2/1553.3 · 183.6 | 53.5 (48.6–64.9) · 649.7/1070.2/1259.0 · 287.9 |
+| i_risk | 1 | 26.4 (21.8–28.6) · 31.6/60.0/71.6 · 10.5 | 23.0 (20.9–28.6) · 35.0/61.8/88.1 · 10.9 |
+| i_risk | 16 | 34.9 (31.1–36.5) · 390.8/548.3/608.2 · 109.9 | 53.2 (32.1–60.9) · 269.0/411.1/518.0 · 117.2 |
+| i_risk | 64 | 35.6 (30.4–38.4) · 1338.0/1989.9/2076.8 · 220.6 | 43.2 (37.5–53.9) · 1215.3/1920.0/2092.0 · 467.9 |
+| a_introspect | 1 | 78.2 (59.4–89.1) · 8.1/12.8/16.1 | 67.5 (61.5–91.1) · 9.1/15.4/20.1 |
+| a_introspect | 16 | 93.1 (92.1–94.6) · 109.2/175.0/234.1 | 111.6 (106.4–113.0) · 94.0/161.6/196.3 |
+| a_introspect | 64 | 73.4 (66.0–93.5) · 396.4/549.6/595.5 | 86.9 (73.4–96.1) · 409.0/554.7/633.2 ⚠1 5xx |
+
+
+**Errors.** `82f980a`: 130 dropped connections (`RemoteProtocolError`) on the token mints at c64,
+in all three rounds, plus one 503. Final: 2 client-side `ReadError`s in ~25,000 c64 requests
+(keep-alive races under one-process overload), and no server 5xx.
+
+**Resource profile, final** (compare §5):
+
+| Journey | c | statements / req | pool checkouts | Weespas xacts / req | CPU ms / req |
+|---|---|---:|---:|---:|---|
+| `w_me` | 1 | **7.4** (9.6) | **2.5** (3.6) | **5.1** (7.0) | Weespas 24.6 (28.1) |
+| `w_mint_commerce` | 1 | 6.9 (9.1) | 2.2 (3.3) | 4.4 (6.9) | Weespas **25.5 (72.8)** |
+| `c_feed` | 1 | 7.0 | 1.0 | 2.0 | commerce 36.7 (41.4) |
+| `i_buildings` | 1 | — | — | 2.0 | InSAR **89.8 (76.4)** — see below |
+| `a_introspect` | 1 | 1.0 | 1.0 | 2.0 | Weespas 11.3 (9.5; same spread as above) |
+
+InSAR uses *more* CPU per viewport query in the threadpool, while serving 47 % more at c16. DuckDB
+now runs queries concurrently, each with its own intra-query parallelism. R2 (§14) removes most of
+that cost at the source.
+
+
+
+**Each change on its own** (cumulative, one round each except the end points; c16; `*` =
+disturbed by foreign CPU, excluded). Single rounds on this laptop vary ~±20 % (the CPU-probe row);
+read the step that moves, not the digits:
+
+| journey @ c16 (rps · server p50 ms) | 82f980a ×3 | +1 jwk | +2 middleware | +3 InSAR threadpool | +4 autocommit | +5 SQL cache | +6–8 per-thread client, liveness, startup lock | final ×3 |
+|---|---|---|---|---|---|---|---|---|
+| `w_me` | 38 · 331 | 50 · 262 | 60 · 203 | 61 · 206 | 66 · 191 | 46 · 243 | 41 · 283 | 51 · 255 |
+| `w_favorites` | 43 · 310 | 48 · 282 | 56 · 227 | 60 · 211 | 60 · 213 | 43 · 285 | 51 · 245 | 44 · 288 |
+| `w_mint_commerce` | 12 · 1107 | 48 · 279 | 49 · 250 | 52 · 237 | 54 · 229 | 37 · 301 | 46 · 264 | 42 · 302 |
+| `w_mint_insar` | 13 · 1015 | 48 · 278 | 55 · 224 | 52 · 249 | 54 · 234 | 49 · 248 | 40 · 300 | 51 · 246 |
+| `c_feed` | 17 · 860 | 23 · 661 | 16 · 941 | 14 · 1018 | 15 · 855 | 22 · 698 | 17 · 863 | 23 · 653 |
+| `c_saves` | 48 · 277 | 66 · 220 | 62 · 235 | 54 · 270 | 64 · 225 | 60 · 248 | 58 · 240 | 69 · 203 |
+| `c_shop_profile` | 55 · 260 | 62 · 236 | 53 · 268 | 42 · 332 | 56 · 259 | 48 · 301 | 54 · 270 | 58 · 252 |
+| `i_aois` | 69 · 189 | 86 · 157 | 55 · 232 | 66 · 215 | 81 · 181 | 75 · 193 | 64 · 221 | 69 · 205 |
+| `i_buildings` | 24 · 578 | 26 · 521 | 20 · 637 | 33 · 438 | 39 · 369 | 27 · 534 | 26 · 475 | 36 · 402 |
+| `i_timeseries` | 51 · 259 | 56 · 229 | 50 · 245 | 53 · 269 | 63 · 230 | 66 · 214 | 59 · 246 | 63 · 223 |
+| `a_introspect` | 93 · 109 | 119 · 89 | 106 · 94 | 94 · 111 | 99 · 102 | 112 · 93 | 82 · 125 | 112 · 94 |
+
+| CPU probe, median over the run's phases (ms; lower = faster CPU) | 24.9 | 20.3 | 22.2 | 23.1 | 31.1 | 22.5 | 23.8 | 26.1 |
+
+The +4 column is a clean re-run: its first run was disturbed by foreign CPU and is kept as
+`ablation-opt4-authority-autocommit-contaminated.json`. Its CPU probe varied 17–66 ms between
+phases, the laptop throttling hard.
+
+What moves at which step:
+- +1: the token mints, 12–13 → ~48 rps.
+- +2: Weespas' own routes, `/auth/me` 50 → 60 rps.
+- +3: InSAR geospatial, viewport buildings 20–26 → 33 rps.
+- +5: the commerce feed, 14 → 22 rps.
+- +6–8: the authority wait under concurrency. Clearest in the 3-round runs above: commerce authz
+  p50 at c16 166–323 → 55–77 ms.
+
+Measured in isolation:
+- Token mint: 46.6 → 1.24 ms CPU.
+- `/auth/me`: 8 → 6 statements, 3 → 2 checkouts, 1 → 0 commits.
+- Decision: 4 → 2 round trips.
+- Feed / listing SQL: recompiled every request → cached.
+- Vanished database: > 45 s → 2–8 s.
+- Concurrent startup: 3 of 4 workers lost → 0.
+- At 72 rps (1.45× this host's saturation throughput): goodput 8.4 → 49.9 rps.
+- Sign-in during an outage: 500 → 503.
+- Fast HTTP A/B (2 rounds each, the dedicated authority, `ab-authority-*`): 10–25 % less CPU per
+  request.
+  - Authority decision 5.3–11.5 → 4.8–8.8 ms.
+  - `c_saves` c16 62–64 → 76 rps.
+  - `/auth/me` c16 45–56 → 60 rps.
+- The authorization decision on the dedicated authority, one process, c1, four runs: **server p50
+  5.2–5.7 ms, p95 9.0–9.7 ms, p99 11.0–11.6 ms** (targets 25 / 50 / 100). At c16 on ONE process
+  (16 decisions at once), p50 49–77 ms: that is queueing for one core, which production avoids by
+  sizing authority workers (§9.2).
+
+---
+
+## 8. Nationwide workload model
+
+**There is no adoption forecast in this repository** (the business documents carry pricing and
+market facts — `commercial_model.md` §10 — not user numbers). Every input below is therefore an
+**assumption**, labelled as such, chosen to be checkable and easy to replace. Kenya's population at
+the 2019 census was 47.6 million (KNBS); nothing here assumes a share of it.
+
+| Input (assumption) | Value | Why this value |
+|---|---|---|
+| Daily / monthly active users (DAU/MAU) | 0.30 | typical for a utility-type consumer app; Weespas has daily commerce use and occasional InSAR use |
+| Sessions per daily user | 2 | morning / evening |
+| Session length | 8 min | short mobile sessions |
+| Share of a day's sessions in the busiest hour | 12 % | evening peak (19:00–21:00 EAT); 1/24 = 4 % would be flat |
+| Busiest minute ÷ busiest-hour average | 1.5 | arrivals are bursty within the hour |
+| API requests per active minute | 3 | the mix below: feed pages, profile taps, map pans, an InSAR viewport |
+
+Peak requests/s = MAU × DAU/MAU × sessions × peak-hour share × (session min ÷ 60) × (req/min ÷ 60)
+× minute factor. The model is **linear in every input**: an assumption off by 2× moves the peak by
+2×. The robust output is the conversion — **≈ 1,389 MAU per request/second of sustainable
+capacity** at these shape assumptions — so a real forecast can be dropped in later.
+
+| Scenario | MAU (assumption) | Peak concurrent users | Design peak | Run for |
+|---|---:|---:|---:|---|
+| Initial national launch | 100,000 | ~960 | **72 rps** | 120 s |
+| 2× peak | — | ~1,920 | **144 rps** | 120 s sustained |
+| 5× burst | — | ~4,800 | **360 rps** | 30 s |
+| Growth (more counties, merchants) | 1,000,000 | ~9,600 | **720 rps** | 20 s (this host) / sized below |
+
+**The request mix** (`MIX` in `product_bench.py`, relative weights; per 51 requests): Weespas 10
+(`/auth/me` 6, sign-in 1, token mints 1.5, favourites 1, device list 0.3, InSAR gate 0.5),
+commerce 28 (feed 12, shop profile 5, search 3, saves 3, storefront 2, save toggle 1.5, seller
+console 0.6, orders 0.6), InSAR 13 (viewport buildings 6, time series 3, at-date 1, risk 1, AOI
+list 1, bundle 0.6 + revalidated bundle 0.6). Merchants are the seller-console share (≈ 2 %).
+**Sign-ins**: there is no refresh token and the access token lives 60 minutes, so every user-hour
+of use costs about one bcrypt sign-in — ~2 % of requests, but ~350 ms of CPU each.
+
+**Geography in the model**: feed queries are drawn around six towns — Nairobi 45 %, Mombasa 15 %,
+Kisumu 12 %, Nakuru 12 %, Eldoret 10 %, Garissa 6 % (an assumption about where users are, not a
+forecast); the fixture's merchants are spread 52 / 13 / 11 / 10 / 10 / 4 % over the same towns.
+**InSAR data exists for 5 AOIs only — four in Nairobi, one in Mombasa** (`demo.duckdb`). Nationwide
+infrastructure reach is not nationwide data coverage: everywhere else the risk badge reads
+"Not monitored — outside coverage" by design (`analysis_three.md`).
+
+---
+
+## 9. Capacity — scenarios, the sustainable limit, and what production needs
+
+### 9.1 On this host
+
+Open loop, the mixed workload, final code, production-shaped topology: 2 workers per service, the
+dedicated authority ×2, fast HTTP. **Goodput** counts requests answered 2xx–4xx. A 503 is either
+shed by admission control or a fail-closed refusal; neither admits anything.
+
+**The sustainable limit at the premium targets on this host is 35 rps of the mix** (`ramp-x2-fine`,
+30 s per step). That is ~49,000 MAU at the model's shape (§8), on one 4-core laptop that is also
+running both databases and the load generator.
+
+| Offered | Ordinary p50 / p95 / p99 | Errors | All targets and budgets |
+|---:|---|---:|---|
+| 30 rps | 41 / 198 / 389 ms | 0 | ordinary ✓; sign-in p95 just over its 1 s budget (few samples) |
+| **35 rps** | **39 / 156 / 260 ms** | **0** | **✓ all** |
+| 40 rps | 101 / 722 / 1526 ms | 9 × 503 shed | ✗ |
+| 45 rps | 70 / 754 / 1223 ms | 5 × 503 shed | ✗ |
+
+The coarser ramps:
+
+| Configuration | Offered | Goodput | Ordinary p50 / p95 / p99 (ms) | Errors besides 503 | Probes / violations |
+|---|---:|---:|---|---:|---:|
+| 1 process each, authority in the main app | 25 | 24.4 | 68 / 211 / 457 | 0 | — |
+| 1 process each, authority in the main app | 50 | **26.7** | 1643 / 6632 / 8639 | 129 + 329 × 503 | — |
+| 1 process each + fast HTTP | 50 | 41.5 | 1290 / 6110 / 7163 | 162 | — |
+| 2 workers + dedicated authority ×2 + fast HTTP, **admission on** | 25 | 24.4 | **48 / 155 / 267** ✓ | 0 | — |
+| 〃 | 50 | 49.4 | 75 / 561 / 885 | 0 (5 shed) | — |
+| 〃 | 75 | 63.1 | 298 / 1149 / 1790 | 0 (220 shed) | — |
+
+At 25 rps every class is within its target (§1): sign-in p95 660 ms (budget 1000), InSAR geospatial
+p95 150 ms (500), the bundle p95 31 ms (300).
+
+**The national scenarios on this host** (same topology). Each scenario rate exceeds this laptop's
+capacity, so these runs test *behaviour under overload*, not the latency targets:
+
+| Scenario | Offered | Goodput **without** admission control | Goodput **with** it | Ordinary p95 with it | Not sent (load generator saturated) | Probes / violations |
+|---|---:|---:|---:|---:|---:|---:|
+| Launch, 120 s | 72 | **8.4** | **49.9** | 1127 ms | 1,967 | 30 / 0 |
+| 2× peak, 120 s | 144 | 42.5 | 42.2 | 1028 ms | 11,579 | 31 / 0 |
+| 5× burst, 30 s | 360 | 40.4 | 37.1 | 1090 ms | 9,654 | 10 / 0 |
+| Growth, 20 s | 720 | 39.2 | 0 | — | 14,589 (all) | 4 / 0 |
+
+From 2× upward, the **load generator** — Python, on the same 8 threads, with the host ~85 % busy —
+could not send what it was asked to. Those rows show that nothing crashed, nothing cascaded and no
+revoked session was accepted. They are not service throughput. On one host, valid service
+measurements end at ~1.5× its capacity; a 2×/5× demonstration at the premium targets needs the
+production-shaped environment of §13 and a separate load-generation host.
+
+### 9.2 What production needs (from measured CPU per request)
+
+Per mixed request (§6): **63.9 ms of CPU across all tiers** on this laptop's cores, measured at low
+contention while the CPU-speed probe showed the laptop well below its top speed (39.9 vs 24 ms).
+At ≤ 65 % sustained utilization:
+
+| Scenario | Peak | CPU busy | Cores at 65 % | Weespas | authority | commerce | InSAR | PG auth | PG app |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Launch | 72 rps | 4.6 | **7.1** | 1.5 | 0.7 | 2.0 | 2.0 | 0.3 | 0.6 |
+| 2× peak | 144 rps | 9.2 | **14.2** | 3.1 | 1.4 | 3.9 | 4.1 | 0.5 | 1.2 |
+| 5× burst | 360 rps | 23.0 | 35.4 | 7.7 | 3.4 | 9.8 | 10.2 | 1.4 | 3.0 |
+| Growth (1M MAU) | 720 rps | 46.0 | **70.8** | 15.4 | 6.8 | 19.5 | 20.4 | 2.7 | 5.9 |
+
+Two application hosts of 8 vCPU (16 vCPU total) carry the launch peak at ~29 % and the 2× peak at
+~58 %. A 5× burst is absorbed by admission control, refusing promptly what exceeds capacity, or by
+autoscaling. The databases are small at every scenario: < 6 cores at the growth peak.
+
+**The first resources to saturate, in order:**
+1. commerce worker CPU — the feed;
+2. InSAR worker CPU — geospatial queries;
+3. Weespas CPU — sign-in bcrypt and the middleware stack;
+4. **PostgreSQL connections, before PostgreSQL CPU.** At the growth scale, 30+ workers × up to 50
+   connections each is far beyond `max_connections` 100. PgBouncer (§13) is required before
+   horizontal scaling, not after.
+
+Memory is not a constraint: PSS per worker is Weespas ~110 MB, authority ~80 MB, commerce
+~100–170 MB, InSAR ~250 MB, and PostgreSQL 56–380 MB under load.
+
+---
+
+## 10. Geographic and network performance
+
+**What was not possible: a geographic measurement.** No service is deployed anywhere, and no test
+agent exists on a Kenyan network. So nothing here measures DNS resolution or real round-trip times
+from Nairobi, Mombasa, Kisumu, Nakuru, Eldoret or Garissa. Do not read anything in this section as
+"verified across Kenya". The plan that would verify it is §14, item 3.
+
+**What was measured instead: the network's share of a user's wait, by emulation**
+(`network_emulation.py`).
+- An unprivileged network namespace runs `tc netem` with per-direction delay, jitter, loss and rate.
+- A real TLS 1.3 HTTP/1.1 server serves byte-exact stand-ins for real responses (sizes measured from
+  the services; JSON as compressible JSON, the bundle as incompressible binary).
+- A raw-socket client times TCP connect, TLS, time to first byte and transfer, for a **cold**
+  request (new connection) and a **warm** one (kept alive). 15 samples each, 3–5 for the largest
+  payloads on slow links.
+- The profiles are **assumptions standing for classes of link**, not measurements of Kenyan
+  networks. DNS is excluded (one resolver round trip, usually cached).
+
+p50 totals, **network only** (add the server time: ordinary p50 ~40 ms at the sustainable load,
+§9.1):
+
+| Profile (assumed: one-way delay ± jitter, loss, down / up) | TCP + TLS setup | `/auth/me` cold / warm | feed page cold / warm | map viewport, raw → gzip (warm) | whole AOI, raw → gzip (warm) | AOI bundle (warm) |
+|---|---:|---:|---:|---:|---:|---:|
+| **fibre_wifi** (10 ± 1 ms, 0.0 %, 50.0 / 20.0 Mbit/s) | 51 ms | 94 ms / 24 ms | 102 ms / 26 ms | 40 ms → 29 ms | 169 ms → 60 ms | 198 ms |
+| **4g_good** (25 ± 5 ms, 0.1 %, 20.0 / 8.0 Mbit/s) | 124 ms | 236 ms / 56 ms | 237 ms / 61 ms | 98 ms → 67 ms | 417 ms → 148 ms | 492 ms |
+| **4g_congested** (50 ± 15 ms, 0.5 %, 5.0 / 2.0 Mbit/s) | 255 ms | 480 ms / 116 ms | 490 ms / 134 ms | 270 ms → 156 ms | 1.5 s → 493 ms | 1.8 s |
+| **3g_weak** (125 ± 30 ms, 1.0 %, 1.0 / 0.5 Mbit/s) | 586 ms | 1.2 s / 317 ms | 1.3 s / 394 ms | 1.1 s → 496 ms | 7.4 s → 2.2 s | 8.9 s |
+| **2g_edge** (300 ± 60 ms, 2.0 %, 0.2 / 0.1 Mbit/s) | 1.5 s | 2.9 s / 694 ms | 3.4 s / 1.2 s | 5.5 s → 1.8 s | 36.3 s → 10.0 s | 44.2 s |
+
+What this says for users across the country:
+- **The network, not the server, is most of a mobile user's wait.** On congested 4G, a cold
+  `/auth/me` costs ~480 ms of network for ~40 ms of server.
+- **Connection reuse is worth ~4×:** warm 116 ms vs cold 480 ms on congested 4G. Keep-alive at the
+  gateway, with a client keep-alive ≥ 60 s (nginx's default is 75 s), is the single largest lever.
+  One finding from this run: uvicorn's 5 s keep-alive starts when the response is handed to the
+  socket, so on a slow link it closed connections the client was still downloading on. That is
+  another reason to terminate clients at the gateway, not at uvicorn.
+- **gzip on JSON is decisive for the map**: the viewport 1.1 → 0.5 s on weak 3G; a whole AOI 7.4 →
+  2.2 s on weak 3G and 36 → 10 s on 2G. Configured in the gateway (§7), not yet run on nginx.
+- **The InSAR bundle is the biggest user-facing risk for the acquisition product on weak links**:
+  ~0.5 s on good 4G, **8.9 s on weak 3G, 44 s on 2G** for a first visit (a returning visitor's 304
+  costs one round trip). It does not compress (R4).
+- **Distance to the hosting region multiplies all of this.** A cold request costs ~4 round trips
+  here (TCP, TLS, and ~2 for the first byte with this Python TLS server; nginx should save one), so
+  every 50 ms of extra RTT to an overseas region adds ~200 ms to each cold request. Measure before
+  choosing the region (§13).
+
+**Product coverage is not infrastructure reach.** The infrastructure serves any county equally;
+the data does not. InSAR covers 5 AOIs (4 in Nairobi, 1 in Mombasa); everywhere else the badge reads
+"Not monitored — outside coverage" by design. Commerce discovery is only as dense as the merchants
+who join in each area. The fixture places them in six towns, and its density is not a forecast.
+
+---
+
+## 11. Security verification — zero-window revocation under load
+
+**The test suites, on the final code** (this worktree), under the host lock. Infrastructure was
+REQUIRED: with `WEESPAS_REQUIRE_AUTH_TESTS=1` and `WEESPAS_REQUIRE_PG_TESTS=1`, a missing Redis or
+PostgreSQL fails instead of skipping.
+
+| Suite | Command (abridged) | Result |
+|---|---|---|
+| Weespas — all, incl. real PostgreSQL (`tests/postgres/`: linearization, races, standby, timeouts, pool exhaustion, outage, migration, request-pool bounds, **the authority engine**) and real Redis | `WEESPAS_REQUIRE_AUTH_TESTS=1 WEESPAS_REQUIRE_PG_TESTS=1 REDIS_URL=<throwaway> pytest` | **805 passed, 0 skipped, 0 failed** (785 before this milestone + 20 new) |
+| Commerce — all | `REDIS_URL=<throwaway> pytest` | **951 passed, 1 skipped** — the PostGIS test, which needs its own database: |
+| Commerce — PostGIS proximity | `COMMERCE_TEST_PG_URL=<throwaway PostGIS> pytest tests/test_proximity_postgis.py` | **1 passed** |
+| InSAR — all | `INSAR_CELERY_BROKER_URL=… INSAR_CELERY_RESULT_BACKEND=<throwaway> pytest` | **232 passed** |
+| Cross-service E2E — revocation everywhere; a stale Redis snapshot restored at once; Redis down; every service restarted; account-wide, phone and password revocation; the authority database down and silent; Weespas frozen; lock pressure; mint races; SSE; worker independence; the M2 rollout fence | `downstream_revocation_e2e.py --with-m2` | **71 / 71 checks** |
+| Browser — device sessions, account security, with commerce + InSAR | `run-auth-e2e.sh device-sessions.e2e.cjs account-security.e2e.cjs` (`E2E_DOWNSTREAM=1`) | **12 passed**, 4 skipped by design (mobile copies of desktop-only multi-device journeys) |
+| A database vanishing under established connections | `unshare -rn … db_partition_check.py --service weespas / commerce` | **6 / 6** pools error in 2.1–7.7 s (on `82f980a`: 0 / 4, all > 45 s) |
+| N workers starting at once | `concurrent_startup_check.py --workers 4 --trials 3` | **6 / 6** trials, every worker alive (on `82f980a`: 0 / 6, 3 of 4 died each time) |
+
+New tests this milestone, all included above:
+- Weespas: `test_token_signing.py`, `test_analytics_session_middleware.py`, `test_admission.py`;
+  `tests/postgres/test_authority_engine.py`; additions to `test_request_pool_bounds.py` (liveness,
+  sign-in 503); `test_internal_auth.py`.
+- Commerce: `test_sql_cache.py`, `test_db_liveness.py`, `test_admission.py`; per-thread client tests
+  in `test_session_authority.py`.
+- InSAR: `test_event_loop_offload.py`, `test_admission.py`.
+- Changed, not weakened: `test_unmeasured_buildings.py` calls the handlers as functions now that
+  they are no longer coroutines — same assertions. The two authority fixtures reset the per-thread
+  clients instead of the old shared client.
+
+**Revocation probes ran inside every load phase** (`RevocationProbe`):
+1. A fresh device signs in.
+2. It is shown accepted by Weespas, commerce and InSAR.
+3. It is signed out from a sibling device; every 5th probe is account-wide instead.
+4. Immediately after the `DELETE` returns — that is, after the commit — its tokens are presented
+   to all three services **concurrently**. Those are the first decisions after the commit.
+
+A **violation** is any 200. **Legitimate-refused** is any 401 on a token that was *not* revoked:
+cross-device interference.
+
+| Where | Probes (account-wide) | Revoked tokens answered | Violations | Legitimate refused |
+|---|---:|---|---:|---:|
+| National scenarios, admission on — launch, 2×, 5×, 10× | 75 (14) | 218 × 401, 7 × 503 | **0** | 0 |
+| National scenarios, admission off | 52 | 401 / 503 | **0** | not recorded ¹ |
+| Failures under load at 72 rps (two runs) | 56 | 401 / 503 | **0** | not recorded ¹ |
+| Failures under load at 35 rps | 51 (8) | 145 × 401, 8 × 503 | **0** | **0** (recorded explicitly) |
+
+¹ These runs predate the explicit counter. The probes they flagged (two) were inspected: a fresh
+token answered 503 / transport errors while a dependency was down, or under 10× overload — not a
+401.
+
+The decision path itself is unchanged in substance:
+- one SQL statement on the primary, now in autocommit, which is the same snapshot semantics;
+- no cache;
+- 503 when undecidable;
+- standby refused;
+- admission control can only refuse.
+
+`tests/postgres/test_authority_engine.py` re-proves the linearization point on the production
+authority engine (§7).
+
+---
+
+## 12. Reliability and recovery
+
+Failures injected **while the mixed workload runs** at 35 rps — this host's limit at the premium
+targets, ~70 % of its saturation throughput (~50 rps):
+production topology, admission on, revocation probes running. Each failure was held 6–8 s.
+Recovery is the time from restoring the dependency until a signed-in device is answered 200 by all
+three services.
+
+| Failure | Recovery | During the failure | Worst wait | Probes / violations |
+|---|---:|---|---:|---:|
+| Authority PostgreSQL stopped (`-m immediate`) | **1.0 s** | 200 / 503 only | 0.5 s | 8 / 0 |
+| Commerce PostgreSQL stopped | **1.6 s** | 200 / 503 only | 0.5 s | 12 / 0 |
+| Redis killed | **0.3 s** | 3 × 503 (settlement denylist, fail-closed) | 0.6 s | 12 / 0 |
+| Authority process tree killed (master + workers), restarted | **3.4 s** (≈ its import time) | 200 / 503 only | 0.5 s | 11 / 0 |
+| `users` locked `ACCESS EXCLUSIVE` (DDL) | **1.1 s** | 200 / 503 only | 6.1 s (sign-in waits on the lock — R5) | 8 / 0 |
+
+The same plan at 72 rps, which is overload on this host, showed recoveries of 2–47 s. Admission
+control keeps shedding while the host is overloaded, including the recovery probe; those numbers
+measure overload, not recovery. That plan's only non-503 server errors were the sign-in 500s now
+fixed (change 10).
+
+**Failure shapes beyond the plan:**
+- **A database vanishing under established connections** (`db_partition_check.py`): every pool
+  errors in 2.1–7.7 s. It was > 45 s on `82f980a`.
+- **N workers starting at once** (`concurrent_startup_check.py`): all survive. On `82f980a`, 3 of 4
+  died.
+- **Pool exhaustion, lock pressure, statement timeouts and a hot standby**: the existing suites,
+  all passing (§11).
+- **Service restarts, Redis outage and recovery, account-wide revocation, mint races, SSE streams
+  and the M2 rollout fence**: `downstream_revocation_e2e.py --with-m2`, **71 / 71**.
+
+**Committed revocations survive.** A revocation is a committed row in the Weespas database (and its
+`revocation_events` log). Every outage above restarted PostgreSQL with crash recovery
+(`-m immediate`, fsync on), and the revoked probes stayed refused afterwards. In production, losing
+the *primary* needs synchronous replication to keep that guarantee (§13).
+
+**Recovery-time objectives** for the shared authentication service (targets; mechanisms in §13):
+- 0 for a single process or host, with ≥ 2 instances behind the load balancer;
+- ≤ 60 s for a database primary failover;
+- 0 for Redis;
+- RPO 0 for revocations (synchronous standby).
+
+---
+
+## 13. Production architecture for the national launch
+
+Proportionate to the modelled workload: **one region, in or near Kenya, two of everything that
+serves requests, a managed PostgreSQL primary with a synchronous standby, a CDN for static
+assets.** No per-county deployments and no multi-region architecture: county-level reach is a
+property of the network path to one well-placed region (§10), not of where servers sit.
+
+**Hosting location.** Users' round-trip time to the region is added to every request (§10: one
+cold request costs ~4 RTT before any server work). Prefer a Nairobi-hosted region or data centre
+(sub-20 ms RTT for most Kenyan fixed and 4G users, before radio latency). If only an overseas cloud
+region is available, expect the measured network cost to grow by roughly 4 × the extra RTT per
+cold request. That needs measuring from Kenyan networks before committing (see "Geographic").
+
+**Processes (per region, two availability zones / two hosts minimum):**
+
+| Tier | Launch (≈ 72 rps peak, ×2 headroom) | Notes |
+|---|---|---|
+| Load balancer / TLS gateway | 2 (managed LB, or nginx pair + VIP) | gzip on JSON (`application/json`, GeoJSON) — not on the binary bundle; HTTP/2 to clients; upstream keep-alive |
+| Weespas API | 2 hosts × N uvicorn workers | `uvicorn[standard]` (uvloop + httptools), `--workers` = cores; no `--reload` |
+| Session authority (`authority_app`) | 2 hosts × N workers, internal network only | stateless; scale on decisions/s |
+| Commerce | 2 hosts × N workers | the feed is its CPU budget |
+| InSAR read API | 2 hosts × N workers | DuckDB data is read-only: every worker can serve every request |
+| PostgreSQL (Weespas, the authority) | managed primary + synchronous standby in another zone + PgBouncer | `synchronous_commit=on` with the standby, so a committed revocation survives a failover |
+| PostgreSQL+PostGIS (commerce) | primary + standby | separate failure domain from the authority |
+| Redis | managed, with replica | not in any authorization decision; OTP and rate limits fail closed / open as designed |
+
+N and the host count come from the CPU-cost-per-request figures (§9.2), sized for ≤ 65 % sustained
+CPU at the 2× peak.
+
+**Database connections.** Every Weespas worker can open 30 (request pool) + 20 (authority pool),
+every commerce worker 30. PostgreSQL's default `max_connections` is 100: at two hosts × four workers
+the Weespas database alone would need 400. Put **PgBouncer (transaction pooling)** in front of each
+primary, size the per-worker pools to the measured peak in use (§9.2), and keep `max_connections`
+for the real backends. The authority pool's autocommit decisions are a single statement each and
+fit transaction pooling exactly.
+
+**Failover and the zero-window guarantee.** A revocation takes effect at its COMMIT on the
+primary. With asynchronous replication, a failover can lose the last committed transactions — a
+revocation the user saw succeed could be undone. Therefore: synchronous replication to the standby
+(`synchronous_standby_names`, `synchronous_commit=on`) for the Weespas database, and the authority
+keeps refusing standbys at connect (already enforced). After a failover the services reconnect
+within seconds (bounded connect, TCP liveness; §12), and the revocation log survives.
+
+**Observability (missing today — required for 99.95 %).** No metrics, tracing or error reporting
+exists in any service. Before launch: RED metrics per route (rate, errors, duration — the
+Server-Timing attribution used by this benchmark is a ready template), the authority's decision
+counters (already exposed on `/health/authority`), pool in-use / waits, PostgreSQL and Redis
+exporters, structured logs to a central store, error reporting, and synthetic probes of the
+critical journeys from at least one Kenyan network.
+
+**Availability objective: 99.95 % per month** = 21.9 minutes of error budget. Measure it as the
+share of good requests (non-5xx, under the latency SLO) on the critical journeys — sign-in,
+`/auth/me`, the authority decision, feed, saves, AOIs, buildings. Alert on burn rate (e.g. 2 % of
+the monthly budget in an hour). What it requires, and what this repository does not provide yet:
+two instances of every tier behind a load balancer, database HA with automatic failover, zero-
+downtime deploys (rolling, readiness-gated on `/health/authority`), the monitoring above, an
+on-call rota, and a backup / restore drill. **A single-host deployment cannot reach 99.95 %**: one
+reboot for a kernel patch spends the month's budget.
+
+**Recovery-time objectives (shared authentication).**
+
+| Failure | RTO target | Mechanism | Evidence |
+|---|---|---|---|
+| One API / authority process dies | 0 (no user impact) | ≥ 2 instances behind the LB, readiness probe on `/health/authority` | E2E restarts; outage plan (§12) |
+| Authority database primary lost | ≤ 60 s | managed failover to the synchronous standby; bounded connect + TCP liveness turn the dead primary into 503 in seconds, then reconnect | db_partition_check (§12); outage plan |
+| Redis lost | 0 for authorization | Redis is not in the decision | E2E, outage plan |
+| Region lost | hours (DR) | restore from backups in another region | not built |
+| Committed revocation lost | never (RPO 0) | synchronous replication; WAL archiving + PITR | requires the HA set-up above |
+
+**Backups.** WAL archiving with point-in-time recovery for both databases (RPO ≤ 5 minutes
+outside the synchronous pair), daily base backups kept 30 days, a restore drill before launch and
+quarterly. The revocation log (`revocation_events`) is part of the Weespas database.
+
+**Edge and caching.** The frontend's static build on a CDN. API responses are per-user and
+authorized on every request — no CDN caching of authenticated API responses, and no cache of
+authorization decisions (the guarantee). The InSAR bundle is the same bytes for everyone viewing an
+AOI but is served behind authorization and metering; keep it origin-served with its ETag (a 304
+costs one RTT and 0 bytes) unless a signed-URL design is adopted later.
+
+---
+
+## 14. Outstanding risks and recommendations
+
+**Before launch (conditions):**
+1. **No production environment exists.** Nothing in this repository deploys a service: no process
+   manager, no load balancer, no second instance, no database HA, no backups. Every launch number
+   above rests on the architecture in §13 being built.
+2. **No observability.** No metrics, tracing or error reporting in any service. A 99.95 % objective
+   cannot be operated, or even known, without it.
+3. **Not measured from Kenya.** §10 is emulation. Before launch, measure DNS, TCP, TLS, TTFB and
+   transfer from real mobile networks in at least Nairobi, Mombasa, Kisumu, Eldoret and Garissa
+   (RIPE Atlas probes, a synthetic-monitoring vendor with Kenyan nodes, or test phones on
+   Safaricom / Airtel / Telkom) against the chosen hosting region.
+4. **No adoption forecast.** The model (§8) is assumptions. Replace them with the business's
+   forecast and re-read §9.2: capacity is ≈ 1,389 MAU per sustainable rps at the modelled shape.
+5. **PostgreSQL connections.** Without PgBouncer, horizontal scaling exhausts `max_connections`
+   before CPU (§9.2).
+6. **Synchronous replication for the Weespas database.** Without it, a failover can lose committed
+   revocations (§13).
+
+**Product-path recommendations, measured but not implemented (owners' decisions):**
+- **R1 — commerce feed: two-phase candidate load.** Score the ≤ 500 candidates on the columns the
+  score needs, then load the full rows of the page only. ORM hydration is ~27 % of the feed's CPU,
+  and the feed is ~24 % of all requests and commerce's largest cost. It changes no ranking input,
+  but it touches the ranking path, so it is out of this milestone's scope.
+- **R2 — InSAR: materialise the "latest per building" view at startup**, as the bundles already
+  are. Measured 26.3 → 4.2 ms per viewport query, with identical results. Trade-off: `/buildings`
+  then sees a pipeline refresh at the next restart, as the bundles already do.
+- **R3 — a statement timeout for the request pool's other queries** (a generous one, e.g. 15 s).
+  Today only the authorization decision and the analytics write are bounded, so sign-in waits out a
+  DDL lock on `users` (6.1 s measured). Admission control stops that from cascading.
+- **R4 — the InSAR bundle (~0.8–1.1 MB) on slow links.** It does not compress (packed floats). On
+  an emulated weak 3G link it costs ~8.9 s, on 2G ~44 s (§10). Consider a lighter first-paint payload, or quantised
+  arrays — a data-format decision.
+- **R5 — sign-in cost.** bcrypt-12 is ~350 ms of CPU per sign-in. There is no refresh token, so
+  every user-hour costs one. Sign-in is ~2 % of requests but about **half of Weespas' own CPU**
+  (1 in ~10 Weespas requests × ~350 ms, of ~71 ms average per Weespas request). Keep the
+  cost; size for it. A refresh-token design would be an authentication change, a separate
+  milestone.
+- **R6 — `demo.duckdb` portability.** Its views hard-code absolute Parquet paths. Production InSAR
+  data must be built on, or relative to, its host.
+
+**Residual technical risks:**
+- The admission bound is per worker (12 by default). Too low sheds below capacity; too high lets
+  latency grow before shedding. It must be **set from production measurements per tier**. 12
+  measured well here (no shedding at 35 rps; goodput held at overload).
+- Every number is from one laptop that throttles (its CPU probe varied 2.5× between phases). The
+  conclusions rest on comparisons and on CPU-per-request, not on absolute throughput.
+- Beyond ~1.5× this host's capacity, the load generator was the bottleneck (§9.1). 2× and 5× at the
+  premium targets are **not demonstrated**; they are sized.
+
+---
+
+## 15. Acceptance criteria and recommendation
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | Reproducible performance measurements of the current implementation | **PASSED** | §3 harness and commands; 3 interleaved rounds; raw JSON in `results/launch/` |
+| 2 | The overall cost of authoritative revocation is understood | **PASSED** | Inherent: one PK read + one internal round trip (~1 ms PG CPU, sub-ms RTT). The rest was avoidable overhead, attributed (§2, §6); reproduced against `5653671` / `fe38240` / `82f980a`, 3 rounds (§4) |
+| 3 | Avoidable bottlenecks identified and addressed where justified | **PASSED** | 10 changes, each measured before and after (§7); R1–R6 measured, not implemented (owners' decisions) |
+| 4 | Capacity envelopes for Weespas, commerce and InSAR | **PASSED** | Per-tier CPU per request, sizing per scenario, first resource to saturate (§9) |
+| 5 | A transparent nationwide traffic model | **PASSED** | §8: assumption-labelled, linear, with the MAU-per-rps conversion |
+| 6 | Premium targets met at the forecast launch peak and at 2× | **NOT DEMONSTRATED — BLOCKED** | This host meets every target to **35 rps** (§9.1), half the 72 rps launch peak. Launch and 2× are **sized** (§9.2: 16 vCPU), not measured; that needs the §13 environment and a separate load generator |
+| 7 | A credible path to much higher adoption without redesign | **PASSED** | Stateless tiers scale horizontally; growth (1M MAU, 720 rps) ≈ 71 cores at 65 %, before R1/R2; PgBouncer the prerequisite (§9.2, §13) |
+| 8 | Geographic performance measured where possible; gaps documented | **NOT VERIFIED** (no Kenyan network was available; emulated only) | §10: the network's share of the wait under five emulated link classes; the measurement plan in §14, item 3 |
+| 9 | Security, failure and recovery tests continue to pass | **PASSED** | 805 + 951 (+1) + 232 tests, E2E 71/71, browser 12/12, partition 6/6, startup 6/6 — nothing skipped that needed infrastructure (§11) |
+| 10 | No optimization weakened per-device revocation | **PASSED** | Same decision; 234 probes under load, overload and failures, 0 violations, 0 legitimate refusals where recorded; every revocation suite passes (§11) |
+| 11 | Production deployment requirements and operational risks documented | **PASSED** | §13, §14 |
+
+### Recommendation: **READY WITH CONDITIONS**
+
+The code and the architecture are suitable for a nationwide launch:
+- One region.
+- Stateless services that scale horizontally.
+- Authoritative, zero-window revocation that held under every failure and overload measured.
+- Bounded failure everywhere: no hang, no 500, no cascade.
+- Per-request costs that size to a modest deployment (16 vCPU at the launch and 2× peak).
+
+What does not exist yet is the platform to run it on. **Launch only after each condition below is
+met and shown:**
+
+1. **C1 — Build the §13 environment**, sized from §9.2: ≥ 2 hosts per tier behind a load balancer;
+   PostgreSQL primary + **synchronous** standby with automatic failover; PgBouncer; Redis with a
+   replica; backups with a tested restore.
+2. **C2 — Demonstrate the premium targets there**, at the launch peak (72 rps) and at 2× (144 rps,
+   sustained), with a separate load-generation host. Show the 5× burst shed promptly and recovered,
+   with revocation probes running, as in this report.
+3. **C3 — Observability**: RED metrics per route, authority decision counters, pool and database
+   metrics, centralized logs, error reporting, alerts on the 99.95 % error budget's burn rate.
+4. **C4 — Measure from Kenya**: DNS, TCP, TLS, TTFB and transfer from real mobile networks, in at
+   least five regions, against the chosen hosting region (§14, item 3).
+5. **C5 — Replace the workload assumptions** with the business's forecast; re-size with §9.2.
+6. **C6 — Set the admission bound per tier** from the C2 measurements.
+7. **C7 — Install the measured runtime dependencies** (`uvloop`, `httptools`) and run no
+   `--reload` in production: N workers per host, verified alive after every deploy (§12).
+
+---
+
+# Appendix — M3 authorization benchmark (recorded 2026-11-05, `auth_bench.py`)
+
+Kept as recorded. It measured three probe endpoints, with fsync **off** and one process per
+service. It is superseded by the report above, which reproduces its comparison with fsync on, on
+product journeys, in §4.
+
 
 Produced by `dev/bench/auth_bench.py` (methodology in its docstring). Raw output is in
 `results/`. The baseline was run from a pristine `git archive 5653671` with the same harness file.
 
-## Environment and caveats
+### Environment and caveats
 
 - One host: 8 vCPU WSL2 (Linux 6.6), PostgreSQL 14 (two clusters: Weespas / commerce), Redis
   6.0.16. One uvicorn process per service, as in `dev/`.
@@ -16,7 +1098,7 @@ Produced by `dev/bench/auth_bench.py` (methodology in its docstring). Raw output
 - Workload: 10 accounts × 3 devices. Closed loop, 15 s measured after a 2 s warm-up. Outage phases
   run 5 s, count every request, and use a 10 s client timeout.
 
-## Steady state (c16 = 16 concurrent clients)
+### Steady state (c16 = 16 concurrent clients)
 
 | Endpoint | Baseline `5653671` | M3, main app is the authority | M3, dedicated authority ×2 |
 |---|---|---|---|
@@ -32,7 +1114,7 @@ Weespas database cost per downstream (commerce / InSAR) request:
 Peak connections to the Weespas database during downstream load: 10 in the baseline (the idle
 request pool), 26–29 with M3 (the request pool plus the fixed 20-connection authority pool).
 
-## Under pressure (c64)
+### Under pressure (c64)
 
 | Endpoint | Baseline | M3, main | M3, dedicated ×2 |
 |---|---|---|---|
@@ -40,14 +1122,14 @@ request pool), 26–29 with M3 (the request pool plus the fixed 20-connection au
 | commerce `/me/saves` | 132 rps but **100 % 503** | 65.1 rps, all 200, p50 0.9 s | 69.1 rps, all 200 |
 | InSAR `/aois` | 124 rps, **91 % 503** | 75.9 rps, all 200 | 49.3 rps, all 200, p95 3.3 s |
 
-## Outages (c16)
+### Outages (c16)
 
 | Condition | Baseline | M3 |
 |---|---|---|
 | Redis killed | commerce / InSAR **100 % 503** (no store, so no checkpoint); Weespas 200 | commerce / InSAR / Weespas **all 200**: Redis is not in the decision |
 | Weespas database stopped | Weespas: **500s and dropped connections**; commerce / InSAR 503 | **503 everywhere**, clean (`authorization_unavailable`), p50 ≈ 115–170 ms |
 
-## The authority alone (`--only-authority`: load `POST /internal/auth/introspect` directly)
+### The authority alone (`--only-authority`: load `POST /internal/auth/introspect` directly)
 
 | Authority topology | c16 | c64 |
 |---|---|---|
@@ -59,7 +1141,7 @@ request pool), 26–29 with M3 (the request pool plus the fixed 20-connection au
 
 Every row is 100 % 200. Each decision costs two Weespas transactions.
 
-## What changed while optimizing, and why
+### What changed while optimizing, and why
 
 1. **11 → 4 statements per decision.** The first M3 run (`results/m3-initial-before-fixes.json`)
    showed about 5.6 transactions per downstream request. Statement logging of 20 sequential
@@ -87,7 +1169,7 @@ Every row is 100 % 200. Each decision costs two Weespas transactions.
    the 30 s pool timeout. In the baseline the stall also starved the in-process revocation
    worker, so the Redis checkpoint lapsed and commerce / InSAR answered 503 to everyone.
 
-## The regression, stated plainly
+### The regression, stated plainly
 
 At c16 with the recommended topology (dedicated ×2), commerce throughput is **−37 %** and p50
 latency **+59 %** against the baseline. InSAR is −38 % / +69 %. Weespas' own routes are unchanged

@@ -22,8 +22,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from geoalchemy2.functions import ST_DWithin, ST_MakePoint, ST_SetSRID
-from sqlalchemy import and_, cast, or_, update
+from sqlalchemy import and_, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -41,6 +40,7 @@ from PE.commerce.models.boost import (
     BoostAllowance,
     BoostGrant,
 )
+from PE.commerce.models.geo import geog_point, st_dwithin
 from PE.commerce.models.listing import Listing
 from PE.commerce.models.seller import Seller, Shop
 from PE.commerce.services.proximity import _haversine_distance_m
@@ -289,10 +289,10 @@ def _scope_contains(db: Session, lat: float, lng: float):
     """Predicate: a grant's scope contains the buyer's point. Nation matches everyone; radius is
     point-in-circle on the dual path (GiST ST_DWithin in prod, Haversine bbox+exact in tests)."""
     if db.bind.dialect.name == "postgresql":
-        point = cast(ST_SetSRID(ST_MakePoint(lng, lat), 4326), BoostGrant.center_geog.type)
+        point = geog_point(lng, lat, BoostGrant.center_geog.type)   # cacheable SQL (models/geo.py)
         radius_match = and_(
             BoostGrant.scope_kind == SCOPE_RADIUS,
-            ST_DWithin(BoostGrant.center_geog, point, BoostGrant.radius_m),
+            st_dwithin(BoostGrant.center_geog, point, BoostGrant.radius_m),
         )
     else:
         # SQLite: a generous bbox prefilter (using the largest tier radius as a constant bound is

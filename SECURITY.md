@@ -553,6 +553,9 @@ A request whose decision was taken **before** the commit is in flight. What it c
 | DSN points at a hot standby | 503 (connection refused at connect) | 503 | unaffected |
 | Weespas down / frozen / network timeout | — | 503 within the read timeout (1.5 s) | unaffected |
 | Authority answer malformed, about another sid, or 401 to the caller | — | 503 | unaffected |
+| Primary vanishes with connections ESTABLISHED (host crash, VM freeze, partition, failover) | 503 within ~5–8 s (TCP keepalives + `tcp_user_timeout`) | 503 (the authority pool errors within ~2–4 s) | unaffected |
+| A route that queries the database directly (sign-in, sign-up, profile writes) while it is unreachable | 503 `service_unavailable` + `Retry-After` | commerce: 503 + `Retry-After` | unaffected |
+| Worker over its admission bound (overload) | 503 `overloaded` + `Retry-After: 1`, at once | 503 (commerce / InSAR's own bound, or the authority's, which they turn into their fail-closed 503) | `/health*` never shed |
 | Redis down, flushed, restored from any snapshot | **no effect** | **no effect** | unaffected |
 | Optional-auth routes with a token that cannot be decided | 503 (not silently anonymous) | commerce heartbeat: anonymous (no identity granted) | — |
 
@@ -582,9 +585,41 @@ about 4 s, and then answers 503. Under a lock it takes about 2.5 s. The E2E asse
 (< 6 s), and `tests/postgres/test_request_pool_bounds.py` covers them. That test uses a primary
 that accepts TCP and never answers, and it fails on the pre-fix code.
 
+**Established connections** (2026-11-05, launch-readiness milestone). A primary that vanishes
+without a reset leaves a query in flight waiting for TCP retransmission to give up, about 15
+minutes on Linux, and `statement_timeout` cannot help because the server enforcing it is gone.
+Every pool of Weespas and commerce therefore sets TCP keepalives and libpq's `tcp_user_timeout`:
+`DB_TCP_USER_TIMEOUT_MS` 5000 (request pool), `AUTHORITY_DB_TCP_USER_TIMEOUT_MS` 2000 (authority
+pool), and commerce's `DB_TCP_USER_TIMEOUT_MS` 5000 (commerce also gained a `DB_CONNECT_TIMEOUT_S`;
+it had none). Both settings are needed: `tcp_user_timeout` catches a query sent into the void, and
+keepalives catch the void opening while the answer is awaited. A live server acknowledges both even
+during a long query, so neither cuts a slow query short. `dev/e2e/db_partition_check.py` drops 100 %
+of the packets on established connections, in a network namespace, for the services' real engine
+factories. It measured: before, blocked > 45 s in every case; after, an error in 2–8 s.
+
+**Decisions run in autocommit.** The authority pool is `isolation_level="AUTOCOMMIT"`. A decision
+is one read-only `SELECT`; in autocommit that statement is its own transaction, with its snapshot
+taken when it starts. That is exactly the property the linearization point relies on, unchanged.
+What it removes is psycopg2's `BEGIN` and the closing `ROLLBACK`: a warm decision went from four
+round trips to two (pre-ping, decision). `tests/postgres/test_authority_engine.py` proves the
+linearization point, account-wide revocation and an 8-thread stress test on this exact engine. It
+reads PostgreSQL's own statement log to show that no `BEGIN` or `ROLLBACK` is sent. The one write
+the operator tool did through this pool (`revocation_status --cleanup-days`) now uses the request
+pool.
+
 Callers (commerce / InSAR): connect 0.5 s, read `SESSION_AUTHORITY_TIMEOUT_S` /
-`INSAR_SESSION_AUTHORITY_TIMEOUT_S` 1.5 s, 64 pooled connections. They retry at most once, and only
-for a connection that was dead before the request reached Weespas.
+`INSAR_SESSION_AUTHORITY_TIMEOUT_S` 1.5 s. Each request thread has its own HTTP client with one
+keep-alive connection. One shared client's pool lock, plus a `select()` over every pooled
+connection on each request, had become the largest single cost of the call under concurrency.
+They retry at most once, and only for a connection that was dead before the request reached
+Weespas.
+
+**Admission control** (`ADMISSION_MAX_INFLIGHT` 12 per worker, `AUTHORITY_ADMISSION_MAX_INFLIGHT`
+64, `ADMISSION_MAX_WAIT_MS` 250; commerce's own settings, InSAR's `INSAR_ADMISSION_*`; 0 = off).
+Beyond the bound, a request is answered 503 + `Retry-After` at once instead of queueing past every
+client's timeout. A refused request has done nothing — no token check, no decision, no database —
+so shedding can never admit. It exists because, without it, overload is a congestion collapse: at
+1.45× the dev host's saturation throughput only ~12 % of requests were still served (dev/bench/RESULTS.md).
 
 #### Replicas
 
@@ -684,6 +719,16 @@ procedure:
 a revoked session after a restore, `revocation_status` detecting it, the fence, a second restore
 re-opening it, a Weespas restart fencing again, and M3 unaffected throughout.
 
+#### Startup and multiple workers
+
+Every worker of every instance runs the startup schema work (`create_tables()`) at once —
+`uvicorn --workers N`, a rolling deploy. Concurrently, `create_all` races on PostgreSQL's catalog
+when a table is missing (a fresh database, a release that adds one); the losing worker exits with
+"Application startup failed", nothing restarts it, and the instance silently serves on fewer
+workers while `/health` stays green. Both Weespas and commerce now serialize it with a
+session-level advisory lock (bounded by `lock_timeout` 120 s); the rest then find the schema in
+place. Check after a deploy that every instance runs its configured number of workers.
+
 #### Monitoring and runbook
 
 - **Probes:**
@@ -722,8 +767,14 @@ re-opening it, a Weespas restart fencing again, and M3 unaffected throughout.
 - Real PostgreSQL: `weespas/tests/postgres/test_authority_concurrency.py` (linearization point,
   stress, mint / sign-in / password / account-wide races), `test_authority_failures.py` (standby,
   timeouts, pool exhaustion, outage), `test_request_pool_bounds.py` (Weespas' own routes: a silent
-  primary, locks, outage and recovery, on the request pool), `test_migration_upgrade.py` (M2 → M3
-  with M2's own code).
+  primary, locks, outage and recovery, on the request pool; TCP liveness read back from libpq),
+  `test_authority_engine.py` (the linearization point, account-wide revocation and stress ON the
+  production authority engine — autocommit — and its statement log), `test_migration_upgrade.py`
+  (M2 → M3 with M2's own code).
+- Failure shapes no unit test can make: `dev/e2e/db_partition_check.py` (a database vanishing
+  under established connections, 100 % packet loss in a network namespace, every pool of Weespas
+  and commerce) and `dev/e2e/concurrent_startup_check.py` (4 workers starting at once on a fresh
+  database: before the fix 3 of 4 died in every trial, for both services).
 - Cross-service with real processes: `dev/e2e/downstream_revocation_e2e.py [--with-m2]`. It covers:
   - an immediate pre-revocation snapshot restore;
   - Redis killed, then all three services restarted;
@@ -741,7 +792,9 @@ re-opening it, a Weespas restart fencing again, and M3 unaffected throughout.
   Only `--with-m2` is accepted; anything else is refused. `E2E_PORT_OFFSET` moves every port, and
   the run refuses to start on a port that is taken.
 - Browser: `weespas-frontend/e2e/device-sessions.e2e.cjs`.
-- Performance: `dev/bench/auth_bench.py`; results and analysis in `dev/bench/RESULTS.md`.
+- Performance and capacity: `dev/bench/product_bench.py` (product journeys, capacity scenarios
+  with revocation probes running throughout, failures under load) — the launch-readiness report
+  is `dev/bench/RESULTS.md`; the M3 record (`auth_bench.py`) is kept there too.
 
 **Measured cost** (one 8-vCPU WSL2 host shared by every service, both databases and the load
 generator; ±20 % run to run):

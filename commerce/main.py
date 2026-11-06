@@ -13,9 +13,13 @@ modern lifespan context manager (InSAR style) to host the guard.
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
+from PE.commerce.core.admission import AdmissionLimit
 from PE.commerce.core.config import settings
 from PE.commerce.core.database import create_tables
 from PE.commerce.routers.feed import router as feed_router
@@ -81,6 +85,22 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Commerce API", version=VERSION, lifespan=lifespan)
 
+
+# Commerce's database unreachable / too slow — connection refused or dropped, statement or pool-wait
+# timeout: 503 with Retry-After, not a 500. Nothing is served either way; the answer is predictable
+# for clients and monitoring (dev/bench/RESULTS.md, failures under load).
+@app.exception_handler(OperationalError)
+@app.exception_handler(InterfaceError)
+@app.exception_handler(PoolTimeoutError)
+async def database_unavailable(request: Request, exc: Exception):
+    logger.error("database.unavailable path=%s err=%s", request.url.path, type(exc).__name__)
+    return JSONResponse(status_code=503, headers={"Retry-After": "2"},
+                        content={"detail": "Service temporarily unavailable"})
+
+# Admission control (core/admission.py), inside CORS so a refused request still carries CORS headers.
+app.add_middleware(AdmissionLimit, max_inflight=settings.admission_max_inflight,
+                   max_wait_s=settings.admission_max_wait_ms / 1000.0)
+
 # Origin-locked CORS (mirrors weespas). allow_credentials so the weespas frontend may
 # send the commerce bearer with a credentialed fetch.
 app.add_middleware(
@@ -104,7 +124,6 @@ def health() -> dict:
 def authority_health():
     """Readiness: can this instance obtain session decisions right now? 503 → every
     authenticated request is being refused (fail closed). Counts only, no tokens."""
-    from fastapi.responses import JSONResponse
     from PE.commerce.services import session_authority
     ok, body = session_authority.health()
     body["decisions"] = session_authority.stats()

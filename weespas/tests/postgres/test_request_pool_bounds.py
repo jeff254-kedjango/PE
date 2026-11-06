@@ -225,3 +225,37 @@ def test_request_pool_outage_is_503_for_everyone_and_recovery_keeps_the_revocati
         assert _me(client, uid, dead).status_code == 401
     finally:
         cluster.stop()
+
+
+# ---- established connections: a vanished primary is an error in seconds ----------------------
+
+@pytest.mark.parametrize("factory", [make_request_engine, make_authority_engine])
+def test_established_connections_carry_tcp_liveness_bounds(world, factory):
+    """A primary that vanishes WITHOUT a reset (host crash, partition, failover) leaves a query in
+    flight waiting for TCP retransmission to give up (~15 min); statement_timeout cannot help, the
+    server is gone. libpq's keepalives + tcp_user_timeout bound it (measured with real packet loss:
+    dev/e2e/db_partition_check.py). Read back from libpq on a real connection: it accepted them."""
+    eng = factory(world["url"])
+    try:
+        with eng.connect() as c:
+            dsn = c.connection.dbapi_connection.get_dsn_parameters()
+        expected = (settings.db_tcp_user_timeout_ms if factory is make_request_engine
+                    else settings.authority_db_tcp_user_timeout_ms)
+        assert dsn.get("keepalives") == "1"
+        assert int(dsn.get("keepalives_idle", 0)) >= 1 and int(dsn.get("keepalives_interval", 0)) >= 1
+        assert int(dsn.get("tcp_user_timeout", 0)) == expected > 0
+    finally:
+        eng.dispose()
+
+
+def test_sign_in_with_the_database_unreachable_is_a_503_not_a_500(silent_primary, on_request_pool):
+    """A route that queries the database directly (sign-in) answers the same way an authorization
+    decision does when the database cannot be reached: 503 + Retry-After, in bounded time. It
+    used to be an unhandled OperationalError — a 500 (measured during an outage under load)."""
+    on_request_pool(silent_primary)
+    client = TestClient(app)
+    r, took = _within(15, lambda: client.post("/api/v1/auth/login",
+                                              json={"email": "someone@example.org", "password": "x" * 12}))
+    assert r.status_code == 503, (r.status_code, r.text)
+    assert r.json()["detail"]["code"] == "service_unavailable" and r.headers.get("retry-after") == "2"
+    assert took < 7, took

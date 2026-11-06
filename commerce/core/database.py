@@ -7,6 +7,7 @@ geography columns on first boot (mirrors the InSAR read app loading its DuckDB s
 extension at startup). Under SQLite (tests) the extension step is skipped.
 """
 import logging
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from sqlalchemy import create_engine, text
@@ -32,6 +33,17 @@ def utcnow() -> datetime:
     DB-side fallback for any non-ORM insert path."""
     return datetime.now(timezone.utc)
 
+def connect_args(url: str) -> dict:
+    """Bounded connections to PostgreSQL (config.py db_connect_timeout_s / db_tcp_user_timeout_ms):
+    a connect timeout, and TCP keepalives + tcp_user_timeout so an ESTABLISHED connection to a
+    database that vanished without a reset errors in seconds instead of ~15 minutes."""
+    if not url.startswith("postgresql"):
+        return {}
+    return {"connect_timeout": max(1, int(round(settings.db_connect_timeout_s))),
+            "keepalives": 1, "keepalives_idle": 2, "keepalives_interval": 1, "keepalives_count": 3,
+            "tcp_user_timeout": int(settings.db_tcp_user_timeout_ms)}
+
+
 # pool_pre_ping guards against stale connections; pool sizing mirrors weespas.
 # SQLite (tests) doesn't accept pool_size/max_overflow on its default pool, so only
 # pass them for real server DBs.
@@ -44,6 +56,7 @@ else:
         pool_size=10,
         max_overflow=20,
         pool_pre_ping=True,
+        connect_args=connect_args(settings.database_url),
     )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -61,7 +74,35 @@ def get_db():
         db.close()
 
 
+# Startup schema work runs in EVERY worker of EVERY instance at once (uvicorn --workers N, a rolling
+# deploy). Concurrently, create_all races on PostgreSQL's catalog (UniqueViolation on pg_type) and
+# the losing worker exits at startup — nothing restarts it, so commerce silently runs on fewer
+# workers (measured: dev/bench/RESULTS.md). One process at a time does it; the rest then find
+# everything in place (every step below is idempotent). Session-level advisory lock, bounded wait.
+_SCHEMA_LOCK_KEY = 0x436F6D6D65726301      # "Commerc\x01": any constant unique to this database
+_SCHEMA_LOCK_TIMEOUT = "120s"
+
+
+@contextmanager
+def schema_lock(bind):
+    if bind.dialect.name != "postgresql":
+        yield
+        return
+    with bind.connect() as conn:
+        conn.exec_driver_sql(f"SET lock_timeout = '{_SCHEMA_LOCK_TIMEOUT}'")
+        conn.exec_driver_sql(f"SELECT pg_advisory_lock({_SCHEMA_LOCK_KEY})")
+        try:
+            yield
+        finally:
+            conn.exec_driver_sql(f"SELECT pg_advisory_unlock({_SCHEMA_LOCK_KEY})")
+
+
 def create_tables() -> None:
+    with schema_lock(engine):
+        _create_tables()
+
+
+def _create_tables() -> None:
     # Importing the models package registers every table on Base.metadata.
     import PE.commerce.models  # noqa: F401
 

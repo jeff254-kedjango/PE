@@ -12,6 +12,7 @@ The authority is a REAL HTTP server (tests/conftest.py `authority`) holding the 
 epoch state; Redis is configured nowhere. Against the real Weespas:
 dev/e2e/downstream_revocation_e2e.py.
 """
+import threading
 import time
 
 import jwt
@@ -108,7 +109,7 @@ def test_an_unreachable_or_slow_authority_is_503_within_the_bound(authority, aut
     port = s_.getsockname()[1]
     s_.close()
     monkeypatch.setenv("INSAR_WEESPAS_URL", f"http://127.0.0.1:{port}")
-    monkeypatch.setattr(sa, "_client", None)
+    monkeypatch.setattr(sa, "_local", threading.local())   # fresh per-thread clients
     t0 = time.monotonic()
     assert auth_app.get("/aois", headers=_tok(rsa_keypair)).status_code == 503
     assert time.monotonic() - t0 < 2.0

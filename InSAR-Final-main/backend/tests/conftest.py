@@ -188,7 +188,7 @@ def authority(monkeypatch):
     monkeypatch.setenv("INSAR_SESSION_AUTHORITY_TIMEOUT_S", "0.5")
     monkeypatch.delenv("INSAR_AUTH_EPOCH_REDIS_URL", raising=False)     # no Redis anywhere
     import app.session_authority as sa
-    monkeypatch.setattr(sa, "_client", None)
+    monkeypatch.setattr(sa, "_local", threading.local())   # fresh per-thread clients
     yield a
     a.close()
-    monkeypatch.setattr(sa, "_client", None)
+    monkeypatch.setattr(sa, "_local", threading.local())   # fresh per-thread clients

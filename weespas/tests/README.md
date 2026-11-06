@@ -25,8 +25,11 @@ before the app imports, so tests never connect to the live Postgres
 | `test_admin_bootstrap.py` | Startup grants nothing; admin endpoints refuse non-admins; `scripts/bootstrap_admin.py` preconditions and CLI |
 | `test_device_sessions.py` | Per-device sign-out enforced for Weespas AND (through the introspection endpoint) commerce / InSAR; forced races, uncertain commits, an unavailable authority (503), Redis having no say, the SSE stream re-decided per frame, the session fence on credential changes (SECURITY.md §11.12) |
 | `test_internal_auth.py` | `POST /internal/auth/introspect`: per-caller credentials, audience binding, genuine tokens only, fail closed when unconfigured |
+| `test_token_signing.py` | RS256 commerce / InSAR token minting: verifies with the public key; the parsed key is reused, not rebuilt per token; a rotated key signs from its first token |
+| `test_analytics_session_middleware.py` | The analytics session row: created with a cookie, presence written at most once a minute, the anonymous → signed-in link written at once, the id reported without a re-read |
+| `test_admission.py` | Admission control (`middleware/admission.py`): within the bound served; beyond it a prompt 503 + Retry-After; health never shed; no slot leaked after a burst; 0 = off |
 | `test_authority_coverage.py` | Every route on the real route table is authorized by the session authority or explicitly public |
-| `postgres/` | Real PostgreSQL (+ Redis where relevant): the linearization point and races (`test_authority_concurrency.py`), standby / timeouts / pool exhaustion / outage (`test_authority_failures.py`), Weespas' own routes bounded on the request pool — a silent primary, locks, outage and recovery (`test_request_pool_bounds.py`), the M2 → M3 upgrade with M2's own code (`test_migration_upgrade.py`). Set `WEESPAS_REQUIRE_PG_TESTS=1` in CI |
+| `postgres/` | Real PostgreSQL (+ Redis where relevant): the linearization point and races (`test_authority_concurrency.py`), standby / timeouts / pool exhaustion / outage (`test_authority_failures.py`), Weespas' own routes bounded on the request pool — a silent primary, locks, outage and recovery, TCP liveness, sign-in 503 (`test_request_pool_bounds.py`), the linearization point and stress on the production authority engine — autocommit — and its statement log (`test_authority_engine.py`), the M2 → M3 upgrade with M2's own code (`test_migration_upgrade.py`). Set `WEESPAS_REQUIRE_PG_TESTS=1` in CI |
 
 ### Authentication tests need Redis
 

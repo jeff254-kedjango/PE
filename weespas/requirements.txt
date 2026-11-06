@@ -29,6 +29,10 @@ SQLAlchemy==2.0.23
 starlette==0.27.0
 typing_extensions==4.15.0
 uvicorn==0.24.0
+# uvicorn's fast loop + HTTP parser — picked up automatically when installed. Measured: 10–25 %
+# less CPU per request on the authority, commerce and Weespas paths (dev/bench/RESULTS.md, A/B).
+uvloop==0.19.0
+httptools==0.6.1
 geoip2==4.8.0
 celery==5.4.0
 flower==2.0.1

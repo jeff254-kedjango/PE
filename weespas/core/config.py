@@ -187,6 +187,23 @@ class Settings(BaseSettings):
     # attempt for the kernel's SYN-retry budget (~130 s on Linux) — every Weespas request then
     # hangs instead of answering 503. libpq rounds to whole seconds, minimum 2.
     db_connect_timeout_s: float = 2.0
+    # Liveness of ESTABLISHED connections (core/database.py _liveness_args). A primary that vanishes
+    # without closing its sockets (host crash, VM freeze, network partition, a failover) sends no
+    # reset: a query in flight then waits for TCP retransmission to give up — ~15 minutes on Linux —
+    # and PostgreSQL's statement_timeout cannot help (the server enforcing it is gone). TCP
+    # keepalives probe a connection that is waiting for an answer, and tcp_user_timeout drops it
+    # when data or probes go unacknowledged this long: a vanished primary becomes an error (→ 503)
+    # in seconds. A live server's kernel acknowledges both even during a long query, so neither
+    # cuts a slow query short. Measured: blocked > 45 s without, ~3 s with (RESULTS.md).
+    # Admission control (middleware/admission.py): at most this many requests in the application
+    # per worker; one that cannot start within the wait is answered 503 + Retry-After at once,
+    # instead of queueing past every client's timeout (congestion collapse — RESULTS.md). The
+    # authority process gets its own bound (its decisions are short and I/O-bound). 0 = off.
+    admission_max_inflight: int = 12
+    authority_admission_max_inflight: int = 64
+    admission_max_wait_ms: int = 250
+    db_tcp_user_timeout_ms: int = 5000            # request pool
+    authority_db_tcp_user_timeout_ms: int = 2000  # authority pool (its statements are ≤ 1.5 s)
     # ---- Retired (M3): accepted and IGNORED, so an existing .env still loads (unknown keys are
     # refused). Nothing reads them; startup logs a warning when one is set. Remove them.
     revocation_worker_enabled: Optional[str] = None
@@ -508,7 +525,7 @@ class Settings(BaseSettings):
             raise ValueError("AUTHORITY_DB_MAX_OVERFLOW cannot be negative")
         for name in ("authority_db_pool_timeout_s", "authority_db_connect_timeout_s",
                      "authority_db_statement_timeout_ms", "authority_db_pool_size", "db_pool_timeout_s",
-                     "db_connect_timeout_s"):
+                     "db_connect_timeout_s", "db_tcp_user_timeout_ms", "authority_db_tcp_user_timeout_ms"):
             if float(getattr(self, name)) <= 0:
                 raise ValueError(f"{name.upper()} must be positive (an unbounded wait would queue "
                                  "authorization decisions instead of refusing them)")

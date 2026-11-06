@@ -11,7 +11,7 @@ No cross-DB foreign keys: ``user_uuid`` and ``property_uuid`` are synchronized U
 the weespas/InSAR databases (architecture doc §3) — indexed string columns, stitched
 client-side, never SQL-joined.
 """
-from geoalchemy2 import Geography
+from PE.commerce.models.geo import Geography
 from sqlalchemy import (
     Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint,
 )

@@ -18,10 +18,10 @@ import math
 from datetime import datetime, timezone
 from typing import Any
 
-from geoalchemy2.functions import ST_DWithin, ST_Distance, ST_MakePoint, ST_SetSRID
 from sqlalchemy import Float, and_, cast, func, or_
 from sqlalchemy.orm import Session
 
+from PE.commerce.models.geo import geog_point, st_distance, st_dwithin
 from PE.commerce.models.listing import POST_KIND_POST, PROMO_STORY, Listing
 
 # Feed post-kind filter (§8 social toggle). The seller declares a post as a dedicated short video
@@ -67,9 +67,9 @@ def within_clause(db: Session, lat: float, lng: float, radius_m: float):
     """Return ``(predicate, distance_expr)`` for the active dialect. ``distance_expr`` is
     the SAME number the predicate filters on, so ranking reads a consistent distance."""
     if db.bind.dialect.name == "postgresql":
-        point = cast(ST_SetSRID(ST_MakePoint(lng, lat), 4326), Listing.geog.type)
-        distance = ST_Distance(Listing.geog, point)            # metres (geography)
-        predicate = ST_DWithin(Listing.geog, point, radius_m)  # GiST-backed
+        point = geog_point(lng, lat, Listing.geog.type)       # cacheable SQL (models/geo.py)
+        distance = st_distance(Listing.geog, point)            # metres (geography)
+        predicate = st_dwithin(Listing.geog, point, radius_m)  # GiST-backed
         return predicate, distance
 
     # SQLite (tests): bbox prefilter (indexable) + exact Haversine.

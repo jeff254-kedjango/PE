@@ -11,7 +11,7 @@ holds a JSON array of EXISTING /uploads URLs (the weespas media pipeline is reus
 rebuilt). ``intent_weight`` and ``created_at`` are the non-spatial ranking signals
 (seller intent + freshness).
 """
-from geoalchemy2 import Geography
+from PE.commerce.models.geo import Geography
 from sqlalchemy import (
     Boolean,
     Column,

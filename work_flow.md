@@ -361,7 +361,7 @@ INSAR_REBUILD_DEBOUNCE_SECONDS=120                # optional; default 120
 ```bash
 # InSAR: generate synthetic scored data + build demo.duckdb (~10s)
 cd /home/jeff/PE/InSAR-Final-main/backend && source .venv/bin/activate
-python -m scripts.seed_synthetic
+python -m scripts.seed_synthetic --publish   # new dataset generation, activated (InSAR-Final-main/docs/DATASETS.md)
 deactivate
 
 # Weespas: apply the non-destructive Alembic migration (creates the 3 P4a tables

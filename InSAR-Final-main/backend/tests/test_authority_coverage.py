@@ -3,7 +3,8 @@ table: each route's dependency tree must contain require_telemetry_token (which 
 app/session_authority.py), unless it is on the explicit public list (SECURITY.md §11.12)."""
 from fastapi.routing import APIRoute
 
-PUBLIC = {("GET", "/health"), ("GET", "/health/authority")}
+PUBLIC = {("GET", "/health"), ("GET", "/health/authority"),
+          ("GET", "/health/dataset")}   # dataset readiness: generation ids + statuses, no data
 
 
 def _calls(dependant):

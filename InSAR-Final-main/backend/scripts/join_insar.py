@@ -36,7 +36,7 @@ from pathlib import Path
 import numpy as np
 
 from scripts.aois import AOI, by_code
-from scripts.provenance import set_provenance
+from scripts import datasets
 from scripts.postprocess import (
     BUILDINGS_SCHEMA,
     SUBSIDENCE_SCHEMA,
@@ -68,10 +68,10 @@ from scripts.fetch_env_context import (
 from scripts.structural_flags import fetch_structural_flags
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
+# The partition root being written: a candidate generation's parquet/ (set by main()).
 PARQUET_ROOT = BACKEND_DIR / "data" / "parquet"
 MINTPY_DIR = BACKEND_DIR / "data" / "mintpy"
 FOOTPRINT_DIR = BACKEND_DIR / "data" / "footprints"
-DB_PATH = BACKEND_DIR / "data" / "demo.duckdb"
 
 # Coherence floor. Pixels below this are dropped before aggregation — they
 # carry effectively zero information and bias the LS fit if included.
@@ -1161,49 +1161,7 @@ def emit_parquet(
     print(f"  ✓ wrote {N} coh_series rows (T={n_epochs_used}) → {cs_dir/'data.parquet'}")
 
 
-def rebuild_demo_db() -> None:
-    """Build data/demo.duckdb.new from init_db.sql, then atomic-replace
-    data/demo.duckdb. Safe to call while FastAPI holds a read-only handle on
-    the live file — the existing handle stays bound to the unlinked inode;
-    new connections see the new data.
-    """
-    import duckdb
-
-    sql_path = BACKEND_DIR / "scripts" / "init_db.sql"
-    sql = sql_path.read_text().replace("${PARQUET_ROOT}", str(PARQUET_ROOT.resolve()))
-
-    db_new = BACKEND_DIR / "data" / "demo.duckdb.new"
-    db_new.unlink(missing_ok=True)
-    con = duckdb.connect(str(db_new))
-    con.execute(sql)
-    # Smoke-check: every (view, aoi) must be non-empty — but only for AOIs that
-    # actually have a buildings partition on disk. The DB is built incrementally
-    # as AOIs come online (each `join_insar --aoi X --rebuild-db` adds X's
-    # partitions), so checking the full static REGISTRY would fail the rebuild
-    # for any AOI not yet processed. The views glob `aoi=*/*.parquet`, so an
-    # un-joined AOI is simply absent — not an error.
-    present = sorted(
-        p.name.split("=", 1)[1]
-        for p in (PARQUET_ROOT / "buildings").glob("aoi=*")
-        if p.is_dir()
-    )
-    if not present:
-        con.close()
-        raise RuntimeError(f"no buildings partitions under {PARQUET_ROOT}/buildings")
-    for view in ("buildings", "subsidence_time_series", "environmental_index"):
-        for code in present:
-            n = con.execute(
-                f"SELECT COUNT(*) FROM {view} WHERE aoi_code = ?", [code]
-            ).fetchone()[0]
-            if n == 0:
-                con.close()
-                raise RuntimeError(f"{view} empty for aoi_code={code}")
-    con.close()
-    os.replace(str(db_new), str(DB_PATH))
-    print(f"  ✓ rebuilt {DB_PATH}")
-
-
-def run_join(aoi: AOI, track: str) -> None:
+def run_join(aoi: AOI, track: str) -> dict:
     track_safe = track.replace("/", "_")
     run_dir = MINTPY_DIR / f"{aoi.code}_{track_safe}"
     fp_path = FOOTPRINT_DIR / f"{aoi.code}.parquet"
@@ -1252,25 +1210,163 @@ def run_join(aoi: AOI, track: str) -> None:
         stack_shape=stack.coherence.shape,
         pixel_index=pixel_index,
     )
-    # Real InSAR products produced these partitions — flip this AOI's provenance
-    # so the bundle/disclaimer stop calling it synthetic. (We only reach here if
-    # the placeholder guard in load_mintpy_stack passed.)
-    set_provenance(aoi.code, "insar")
-    print(f"  ✓ provenance[{aoi.code}] = insar")
+    # Joining is NOT publishing: these partitions sit in a candidate generation. Their provenance
+    # is the manifest entry below — measured only with the hashed MintPy + footprint lineage that
+    # produced them; validated against the rows by Candidate.finalize before it can be activated.
+    return measured_entry(aoi, fp_path=fp_path, stacks=[(run_dir, stack)]
+                          + ([(desc_dir, stack_desc)] if stack_desc is not None else []),
+                          fused=fused, n_drift=n_drift)
 
 
-def main() -> None:
-    p = argparse.ArgumentParser(description="Join MintPy outputs to footprints → GeoParquet")
+def _config_id(run_dir: Path) -> tuple[str, list[str]]:
+    for name in ("smallbaselineApp.cfg", f"{run_dir.name}.txt"):
+        f = run_dir / name
+        if f.is_file():
+            return f"sha256:{datasets.sha256_file(f)}", []
+    txt = sorted(run_dir.glob("*.txt"))
+    if txt:
+        return f"sha256:{datasets.sha256_file(txt[0])}", []
+    return f"mintpy-run:{run_dir.name}", ["MintPy configuration file not found in the run directory: "
+                                         "the processing configuration is identified by name only"]
+
+
+def _reference(run_dir: Path, aoi: AOI) -> dict:
+    try:
+        import h5py
+        _, vel, _, _ = _resolve_mintpy_paths(run_dir)
+        with h5py.File(vel, "r") as f:
+            lat, lon = float(f.attrs["REF_LAT"]), float(f.attrs["REF_LON"])
+        return {"lon": lon, "lat": lat, "method": "MintPy reference point (REF_LAT/REF_LON of velocity.h5)",
+                "note": aoi.reference_note}
+    except Exception:  # noqa: BLE001 — absent attributes are recorded, not invented
+        return {"lon": aoi.reference_lon, "lat": aoi.reference_lat,
+                "method": "registry anchor; MintPy REF_LAT/REF_LON not readable (NOT VERIFIED)",
+                "note": aoi.reference_note}
+
+
+def measured_entry(aoi: AOI, *, fp_path: Path, stacks: list, fused: dict, n_drift: int) -> dict:
+    """Manifest entry for a joined AOI: deformation MEASURED, with every input hashed."""
+    inputs, limitations, dirs, dates = [], [], [], []
+    for run_dir, st in stacks:
+        for f in _resolve_mintpy_paths(run_dir):
+            if f.exists():
+                inputs.append({"path": str(f.relative_to(BACKEND_DIR)) if f.is_relative_to(BACKEND_DIR) else str(f),
+                               "sha256": datasets.sha256_file(f), "bytes": f.stat().st_size})
+        dirs.append(st.orbit_direction)
+        dates += list(st.dates)
+    config_ids = []
+    for run_dir, _ in stacks:
+        cid, lim = _config_id(run_dir)
+        config_ids.append(cid)
+        limitations += lim
+    fp_input = {"path": str(fp_path.relative_to(BACKEND_DIR)) if fp_path.is_relative_to(BACKEND_DIR) else str(fp_path),
+                "sha256": datasets.sha256_file(fp_path), "bytes": fp_path.stat().st_size}
+    date_range = [min(dates), max(dates)]
+    mode = "decomposition" if fused["mode"] == "decomposed_2look" and n_drift > 0 else "single_look"
+    st0 = stacks[0][1]
+    quality = {"n_epochs": len(st0.dates), "coherence_median": float(np.nanmedian(st0.coherence)),
+               "coherence_floor": COH_MIN, "decomposed_fraction": float(fused.get("decomposed_frac", 0.0)),
+               "buildings_with_measured_drift": int(n_drift)}
+
+    def _m(source: str, method: str, **kw) -> dict:
+        return {"classification": "measured", "source": source, "method": method,
+                "source_id": ",".join(r.name for r, _ in stacks), "config_id": ";".join(config_ids),
+                "inputs": inputs, "date_range": date_range, "quality": quality,
+                "limitations": limitations + kw.pop("limitations", []), **kw}
+    fp_name = {"open_buildings": "Google Open Buildings", "osm": "OpenStreetMap"}[aoi.footprint_source]
+    layers = {
+        "footprints": {"classification": "external", "source": fp_name, "source_id": fp_input["path"],
+                       "source_code": aoi.footprint_source,
+                       "method": "ingested footprint polygons", "inputs": [fp_input],
+                       "limitations": ["footprint source not independently verified in this repository"]},
+        "building_heights": {"classification": "derived", "source": fp_name, "source_id": fp_input["path"],
+                             "method": "floor count × 3 m, imputed where absent; InSAR height fused",
+                             "limitations": ["heights imputed where the source has none"]},
+        "environment_static": {"classification": "external",
+                               "source": "SoilGrids WRB; OpenStreetMap coastline/waterways",
+                               "source_id": "data/raw/env", "method": "build_real_env (no synthetic fallback)",
+                               "limitations": ["cached source data not independently verified"]},
+        "environmental_index": {"classification": "derived", "source": "join_insar", "source_id": "env_index",
+                                "method": "per-period environmental index computed during the join",
+                                "limitations": []},
+        "velocity": _m("Sentinel-1 via ASF HyP3 InSAR_GAMMA + MintPy SBAS",
+                       "LS velocity per building, coherence-gated centroid pixel lookup",
+                       limitations=["vertical-equivalent (LOS / cos θ) where no descending stack"]
+                       if mode == "single_look" else []),
+        "displacement_time_series": _m("Sentinel-1 via ASF HyP3 + MintPy SBAS", "per-epoch displacement"),
+        "coherence": _m("MintPy avgSpatialCoh (or temporalCoherence fallback)", "per-building coherence"),
+        "horizontal_drift": _m("ASC+DESC decomposition", "east-west from two looks")
+        if mode == "decomposition" else
+        {"classification": "unavailable", "source": "", "method": "single-look stack: not observable",
+         "limitations": ["east-west drift cannot be measured from one look direction; left empty"]},
+        "derived_indicators": {"classification": "derived", "source": "scripts/postprocess.py",
+                               "method": "risk scores and block aggregates from measured deformation",
+                               "limitations": ["screening indicators, not a structural-safety assessment"]},
+    }
+    entry = {"aoi_code": aoi.code, "producer": "join_insar",
+             "processing_mode": {"configured": aoi.processing_mode, "processed": mode},
+             "flight_directions": sorted(set(dirs)), "acquisition_range": date_range,
+             "reference": _reference(stacks[0][0], aoi), "footprint_source_configured": aoi.footprint_source,
+             "limitations": ["an absence of concerning observations is not evidence that a building is safe"]
+             + ([f"configured for {aoi.processing_mode} but processed {mode}"] if mode != aoi.processing_mode else []),
+             "layers": layers}
+    from scripts.provenance import derive_status
+    entry["status"] = derive_status(layers)
+    return entry
+
+
+def main(argv=None) -> int:
+    """Join → candidate generation. --rebuild-db finalizes it (Parquet + DuckDB + manifest, all
+    validated); --publish then activates it. Without --publish nothing that is served changes; an
+    un-finalized candidate (no --rebuild-db) can never be activated."""
+    global PARQUET_ROOT
+    p = argparse.ArgumentParser(description="Join MintPy outputs to footprints → candidate dataset generation")
     p.add_argument("--aoi", required=True, help="AOI code, e.g. huruma")
     p.add_argument("--track", default="ASCENDING/57",
                    help='"<flight>/<path>", default ASCENDING/57')
     p.add_argument("--rebuild-db", action="store_true",
-                   help="after writing parquet, rebuild data/demo.duckdb via atomic swap")
-    args = p.parse_args()
-    run_join(by_code(args.aoi), args.track)
-    if args.rebuild_db:
-        rebuild_demo_db()
+                   help="finalize the candidate: build its DuckDB + manifest and validate everything")
+    p.add_argument("--publish", action="store_true",
+                   help="after a successful --rebuild-db, activate the candidate generation")
+    args = p.parse_args(argv)
+    if args.publish and not args.rebuild_db:
+        print("ERROR: --publish requires --rebuild-db (an unvalidated candidate is never published)",
+              file=sys.stderr)
+        return 2
+    aoi = by_code(args.aoi)
+    active = datasets.load_active_manifest()
+    carry = set((active or {}).get("aois", {})) - {aoi.code}
+    cand = datasets.Candidate.create(base="active" if active else None, carry_aois=carry)
+    print(f"  candidate generation {cand.generation_id} for {aoi.code}")
+    PARQUET_ROOT = cand.parquet_dir
+    try:
+        entry = run_join(aoi, args.track)
+        if not args.rebuild_db:
+            print(f"  candidate {cand.generation_id}: partitions written, NOT finalized and NOT "
+                  "published (rerun with --rebuild-db [--publish]); provenance unchanged")
+            return 0
+        cand.finalize(producer={"tool": "join_insar", "aoi": aoi.code, "track": args.track},
+                      aoi_entries={aoi.code: entry})
+    except SystemExit as e:
+        cand.fail(f"join aborted: {e}")
+        print(f"  candidate {cand.generation_id} FAILED: {e}", file=sys.stderr)
+        return 1
+    except Exception as e:  # noqa: BLE001
+        cand.fail(f"{type(e).__name__}: {e}")
+        print(f"  candidate {cand.generation_id} FAILED: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+    if args.publish:
+        try:
+            datasets.activate(None, cand.dir, validated=True, reason="join_insar")
+        except datasets.DatasetError as e:
+            print(f"  publication of {cand.generation_id} FAILED: {e}", file=sys.stderr)
+            return 1
+        print(f"  ✓ published {cand.generation_id}: {aoi.code} = {entry['status']}")
+    else:
+        print(f"  ✓ candidate {cand.generation_id} validated ({aoi.code} = {entry['status']}), NOT active. "
+              f"Activate: python -m scripts.datasets activate {cand.generation_id}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

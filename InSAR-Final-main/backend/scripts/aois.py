@@ -10,6 +10,7 @@ from typing import Literal
 
 Phenomenon = Literal["informal_settlement_subsidence", "coastal_subsidence"]
 FootprintSource = Literal["open_buildings", "osm", "synthetic"]
+ProcessingMode = Literal["single_look", "decomposition"]
 
 
 @dataclass(frozen=True)
@@ -20,7 +21,10 @@ class AOI:
     center_lat: float
     side_m: float                       # AOI is a square of this side around the centroid
     phenomenon: Phenomenon
-    footprint_source: FootprintSource   # which real source we'll use when we leave synthetic
+    # The AUTHORITATIVE real footprint source for this AOI (decision record: docs/DATASETS.md,
+    # "Footprint sources") — what a real-data generation must be joined to. What a generation's
+    # rows actually carry is recorded per row and in its manifest (synthetic in demo data).
+    footprint_source: FootprintSource
     n_synthetic_buildings: int          # for the seeder
     narrative: str                      # short copy shown in the UI sidebar
     # ARCHITECTURE_THREE A3 — explicit InSAR reference point.
@@ -45,6 +49,19 @@ class AOI:
     # classifies on velocity RELATIVE to the AOI's coherent-stable-bulk median (the
     # honest differential signal). Defaulted True; must stay last among the fields.
     external_anchor: bool = True
+    # Processing mode this AOI is CONFIGURED for (docs/DATASETS.md, "Processing modes"). What a
+    # dataset generation actually processed is recorded in its manifest, never inferred from this.
+    #   single_look    one ascending stack → vertical-equivalent velocity; east-west drift is
+    #                  UNAVAILABLE (never invented)
+    #   decomposition  validated ascending AND descending stacks → vertical + east-west
+    processing_mode: ProcessingMode = "single_look"
+    # Tracks the configured mode needs, as (flight direction, relative orbit).
+    tracks: tuple[tuple[str, int], ...] = (("ASCENDING", 57),)
+    # Troposphere correction configured in scripts/mintpy_config.tmpl (GACOS for every AOI).
+    # `gacos_required` False = dates without a GACOS grid are EXCLUDED by mintpy_run (the current
+    # behaviour), so coverage is reported, not required; True = every acquisition date must have one.
+    tropo_method: str = "gacos"
+    gacos_required: bool = False
 
 
 HURUMA = AOI(
@@ -56,6 +73,7 @@ HURUMA = AOI(
     # Karura anchor is ~4396 m NW of centre — outside the 2 km display tile. A
     # 10 km processing box (half-side 5000 m) contains it with ~600 m margin.
     processing_side_m=10000.0,
+    # Single ascending stack, relative orbit 57 (the original ascending-only baseline).
     phenomenon="informal_settlement_subsidence",
     footprint_source="open_buildings",
     n_synthetic_buildings=1500,
@@ -85,6 +103,8 @@ MOMBASA = AOI(
     # Changamwe anchor is ~3840 m W of centre — outside the 2 km display tile. A
     # 9 km processing box (half-side 4500 m) contains it with ~660 m margin.
     processing_side_m=9000.0,
+    # Single ascending stack, relative orbit 159 (hyp3_pipeline.DEFAULT_TRACKS).
+    tracks=(("ASCENDING", 159),),
     phenomenon="coastal_subsidence",
     footprint_source="open_buildings",
     n_synthetic_buildings=1100,
@@ -120,6 +140,10 @@ KILELESHWA = AOI(
     # north of even the GACOS north edge, so the shared bedrock anchor is out of
     # tropospheric coverage here; we snap a LOCAL anchor and de-mean (see below).
     processing_side_m=1800.0,
+    # ASC 57 + DESC 79: the run directories this AOI carries (mintpy_run.py notes;
+    # join_insar decomposes only where both validated stacks exist).
+    processing_mode="decomposition",
+    tracks=(("ASCENDING", 57), ("DESCENDING", 79)),
     phenomenon="informal_settlement_subsidence",
     footprint_source="open_buildings",
     n_synthetic_buildings=1200,
@@ -160,6 +184,10 @@ KILIMANI = AOI(
     # Kileleshwa. Karura (−1.2391) is out of GACOS coverage at this latitude, so
     # the shared bedrock anchor is unreachable here; snap a LOCAL anchor + de-mean.
     processing_side_m=None,
+    # ASC 57 + DESC 79: the run directories this AOI carries (mintpy_run.py notes;
+    # join_insar decomposes only where both validated stacks exist).
+    processing_mode="decomposition",
+    tracks=(("ASCENDING", 57), ("DESCENDING", 79)),
     phenomenon="informal_settlement_subsidence",
     footprint_source="open_buildings",
     n_synthetic_buildings=1200,
@@ -213,6 +241,7 @@ SOUTH_C = AOI(
     # mintpy_run snap a LOCAL coherent+stable anchor instead of distant Karura —
     # see reference_* below, which are set to the snapped pixel.
     processing_side_m=None,
+    # Single ascending stack, relative orbit 57 (the original ascending-only baseline).
     phenomenon="informal_settlement_subsidence",
     footprint_source="open_buildings",
     n_synthetic_buildings=1200,

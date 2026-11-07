@@ -145,14 +145,17 @@ def mintpy_gate(aoi: str, track: str = "ASCENDING/57") -> str:
 
 
 @app.task(name="insar.join")
-def join(aoi: str, track: str = "ASCENDING/57", rebuild_db: bool = True) -> str:
-    """Join MintPy outputs to footprints, score buildings, write GeoParquet, and
-    (optionally) atomic-swap demo.duckdb. The swap is safe against the live
-    FastAPI reader — it keeps serving its old handle; the next connection sees
-    new data."""
+def join(aoi: str, track: str = "ASCENDING/57", rebuild_db: bool = True, publish: bool = False) -> str:
+    """Join MintPy outputs to footprints into a CANDIDATE dataset generation; `rebuild_db`
+    finalizes and validates it (docs/DATASETS.md). Only `publish` activates it — new satellite
+    data (refresh / rebuild_from_sbas) stays a candidate for an operator to review and activate
+    (`python -m scripts.datasets activate <id>`); the flag-triggered re-join publishes, because
+    it re-scores data that is already published. The API serves a new generation after a restart."""
     args = ["--aoi", aoi, "--track", track]
     if rebuild_db:
         args.append("--rebuild-db")
+        if publish:
+            args.append("--publish")
     return _run_module("scripts.join_insar", args, stage="join")
 
 
@@ -259,7 +262,7 @@ def rebuild_aoi(aoi: str, track: str = "ASCENDING/57") -> str:
     prov = get_provenance(aoi)
     if prov == "insar":
         # Real data: re-join (gate + join). The seeder would refuse this AOI.
-        sig = chain(mintpy_gate.si(aoi, track), join.si(aoi, track, True))
+        sig = chain(mintpy_gate.si(aoi, track), join.si(aoi, track, True, True))
         return f"insar rebuild (re-join) enqueued for {aoi}: {sig.apply_async().id}"
     # synthetic / partial: re-seed just this AOI and rebuild the DB views.
     return _run_module(

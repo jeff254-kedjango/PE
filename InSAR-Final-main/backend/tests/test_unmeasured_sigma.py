@@ -17,7 +17,14 @@ import pytest
 
 from app import main as app_main
 
-_DB = Path(__file__).resolve().parents[1] / "data" / "demo.duckdb"
+def _active_db() -> Path:
+    """The ACTIVE dataset generation's database (scripts/datasets.py); the legacy unversioned
+    data/demo.duckdb only when no generation was ever published."""
+    from scripts import datasets
+    return datasets.active_db_path() or (Path(__file__).resolve().parents[1] / "data" / "demo.duckdb")
+
+
+_DB = _active_db()
 
 
 def _decode(payload: bytes) -> dict[str, np.ndarray]:
@@ -36,7 +43,7 @@ def con(tmp_path):
     if not _DB.exists():
         pytest.skip("demo.duckdb not built (python -m scripts.seed_synthetic)")
     copy = tmp_path / "demo.duckdb"
-    shutil.copy(_DB, copy)
+    shutil.copyfile(_DB, copy)      # (generation files are read-only; the copy must not be)
     c = duckdb.connect(str(copy))
     c.execute("LOAD spatial;")   # same as the app (main.py lifespan)
     try:

@@ -1281,3 +1281,31 @@ database size. P95 not reported (15 observations per variant < 20).
 measured fixed overhead, so the backup-duration budget is **NOT VERIFIED** at ±10 % resolution here.
 The attributable overhead (≤ 0.5 s per run) is ~4 % of this 162 MiB database's backup and shrinks with
 size.
+
+---
+
+# Appendix — InSAR dataset generations (recorded 2026-11-07, baseline `f79a601`)
+
+**Method** (`dev/bench/insar_dataset_bench.py`): the backend's current data (5 AOIs, 6 200 buildings,
+148 800 time-series rows, 55 800 environmental rows, 9.9 MB), read-only. Three INTERLEAVED rounds of
+baseline (`git archive f79a601`, legacy `data/demo.duckdb`) and current code, each round 10 DB builds,
+10 cold API starts (fresh process: import + lifespan incl. every bundle; peak RSS = ru_maxrss), and a
+uvicorn bundle load (1 client × 200, then 10 concurrent clients × 1 000 GET /aoi/{code}/bundle over the 5
+AOIs after 50 warm-ups); plus 60 pointer publications alternating two prepared generations. Host:
+i7-8665U 4C/8T, 7.6 GiB, WSL2 Ubuntu 22.04, Python 3.10.12, DuckDB 1.5.6. **Another session loaded the
+host throughout (load average 6–14, peaks 32); rounds were interleaved so both builds saw it.**
+
+| Metric | Baseline (3 rounds: per-round median) | After | Target | Verdict |
+|---|---|---|---|---|
+| DB build path, median ms | 268 / 358 / 303 (build_duckdb) | 1 006 / 1 116 / 1 109 total = Parquet validation 35–41 + DuckDB build 285–322 + manifest (counts, checks, SHA-256) 323–353 + full re-validation from disk 348–370 | ≤ +20 % | **NOT MET** (+~250 %; the DuckDB build itself is unchanged; the rest is the new validation, not weakened) |
+| Pointer publication, ms | — | median 9–13, **P95 33–40**, max 47 (60 per round) | P95 ≤ 100 | **MET** |
+| Cold start, median ms | 1 903 / 2 409 / 2 203 | 2 293 / 2 709 / 2 669 | ≤ +10 % | **NOT MET** (+~21 % median of rounds): startup now verifies every artifact checksum and the row evidence |
+| Cold start P95 | n = 10 per round: not reported (needs ≥ 20); round maxima 2 126 / 3 052 / 2 580 vs 2 429 / 3 009 / 4 022 | | ≤ +10 % | **NOT VERIFIED** |
+| Peak RSS, MiB | 299–300 | 315–320 | ≤ +15 % | **MET** (+6 %) |
+| Bundles c10, P95 / P99 ms | 103 / 133, 118 / 161, 135 / 191 | 124 / 163, 107 / 149, 114 / 180 | P95 ≤ 100, P99 ≤ 250, ≤ +10 % P95 | P99 **MET**; P95 regression **MET** (median of rounds 118 → 114); P95 ≤ 100 **NOT MET** before or after on this loaded host |
+| Bundles c10 errors | 0 / 3 000 | 0 / 3 000 | 0 % | **MET** |
+| Single client P95 ms | 13.8 / 17.5 / 13.4 | 13.7 / 15.3 / 20.8 | — | recorded |
+
+Two optimizations came from this measurement, both keeping every check: the database checks became
+one grouped query per check instead of six per AOI (≈ 280 → 30 ms), and the API validates through its
+serving connection instead of opening a second one.

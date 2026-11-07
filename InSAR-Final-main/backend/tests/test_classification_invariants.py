@@ -35,8 +35,12 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DB_PATH = ROOT / "data" / "demo.duckdb"
-PROVENANCE_PATH = ROOT / "data" / "provenance.json"
+def _active_db() -> Path:
+    from scripts import datasets
+    return datasets.active_db_path() or (ROOT / "data" / "demo.duckdb")
+
+
+DB_PATH = _active_db()
 
 
 def _provenance(aoi_code: str) -> str:
@@ -50,9 +54,8 @@ def _provenance(aoi_code: str) -> str:
     synthetic-only invariants no longer apply and must skip, not fail.
     Defaults to 'synthetic' when provenance is unrecorded (fresh seed).
     """
-    if not PROVENANCE_PATH.exists():
-        return "synthetic"
-    return json.loads(PROVENANCE_PATH.read_text()).get(aoi_code, "synthetic")
+    from scripts.provenance import get_provenance
+    return get_provenance(aoi_code)
 
 
 def _require_synthetic(aoi_code: str) -> None:

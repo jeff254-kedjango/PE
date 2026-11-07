@@ -152,7 +152,7 @@ screenshots/             README images
 cd backend
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python -m backend.scripts.seed_synthetic        # plausible synthetic data (~10s)
+(cd backend && python -m scripts.seed_synthetic --publish)   # synthetic demo generation, activated (docs/DATASETS.md)
 uvicorn backend.app.main:app --port 8000
 
 # 2. Frontend

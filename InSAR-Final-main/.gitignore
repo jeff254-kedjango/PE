@@ -12,6 +12,11 @@ frontend/scripts/.bin/
 
 # --- Large InSAR / geospatial data (never commit; GitHub rejects >100MB) ---
 backend/data/demo.duckdb
+backend/data/generations/
+backend/data/active.json
+backend/data/active.json.tmp-*
+backend/data/publications.log
+backend/data/.dataset.lock
 backend/data/parquet/
 backend/data/hyp3_work/
 backend/data/hyp3_work_4326/

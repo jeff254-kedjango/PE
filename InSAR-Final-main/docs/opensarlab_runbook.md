@@ -199,8 +199,10 @@ Repeat all of section 2–5 for **mombasa / ASCENDING_159**.
 
 ```bash
 cd ~/infra-proptech/backend && source .venv/bin/activate
-python -m scripts.join_insar --aoi huruma  --track ASCENDING/57  --rebuild-db
-python -m scripts.join_insar --aoi mombasa --track ASCENDING/159 --rebuild-db
+python -m scripts.join_insar --aoi huruma  --track ASCENDING/57  --rebuild-db   # validated candidate
+python -m scripts.join_insar --aoi mombasa --track ASCENDING/159 --rebuild-db --publish
+python -m scripts.datasets activate <generation-id printed above>              # publish; restart the API
+# (join --rebuild-db --publish does both; see docs/DATASETS.md)
 ```
 
 The dry-run guard now passes (real grid is hundreds of px + gacos). The join writes

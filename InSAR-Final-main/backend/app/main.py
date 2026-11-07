@@ -1,8 +1,11 @@
 """
 FastAPI service for the infra-proptech MVP.
 
-Reads from a single DuckDB file produced by `python -m scripts.seed_synthetic`
-(or, eventually, the real HyP3+MintPy pipeline). No live network calls.
+Serves ONE dataset generation (scripts/datasets.py, docs/DATASETS.md): at startup it resolves the
+active pointer once, validates that generation (manifest, checksums, database ↔ manifest identity,
+row-level provenance evidence), opens ITS DuckDB and precomputes every bundle from it. The process
+keeps serving that generation until restarted; GET /health/dataset says when a newer one became
+active (restart_required). No live network calls.
 
 Run:
     cd backend
@@ -23,7 +26,7 @@ import duckdb
 import numpy as np
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from scripts.postprocess import _block_grid_meta, aggregate_blocks, defensibility_thresholds
-from scripts.provenance import get_provenance
+from scripts import datasets
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -35,7 +38,9 @@ from app.admission import AdmissionLimit
 from app.ratelimit import rate_limit
 from app.usage_meter import meter_bundle_fetch, usage_metering_enabled
 
-DB_PATH = Path(__file__).resolve().parents[1] / "data" / "demo.duckdb"
+# An explicit UNVERSIONED database (test fixtures, local experiments). Leave None to serve the
+# active dataset generation; refused in production.
+DB_PATH: Path | None = None
 
 
 class _DB:
@@ -43,6 +48,9 @@ class _DB:
     aoi_codes: set[str] = set()
     bundles: dict[str, bytes] = {}        # AOI bundle, precomputed at startup, served as-is
     bundle_etags: dict[str, str] = {}     # content-hash ETag per AOI; computed once
+    # The ONE generation every bundle, ETag and provenance answer of this process comes from.
+    dataset: dict = {}                    # mode, generation_id, manifest_sha256, data_dir, …
+    provenance: dict[str, dict] = {}      # aoi → {status, layers, processing_mode}
 
     def cursor(self) -> duckdb.DuckDBPyConnection:
         if self.con is None:
@@ -60,7 +68,7 @@ def _finite_or_none(x):
     return None if x is None or not math.isfinite(x) else x
 
 
-def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str) -> bytes:
+def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dict | None = None) -> bytes:
     """Build one binary payload per AOI:
 
         [u32 header_len][header_json_utf8][packed binary arrays]
@@ -492,7 +500,14 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str) -> bytes:
         },
         # ARCHITECTURE_THREE — 'synthetic' (plausible seed) or 'insar' (real
         # MintPy join). Drives the sidebar disclaimer copy. See scripts/provenance.py.
-        "data_provenance": get_provenance(meta_row[0]),
+        # Derived from the loaded generation's validated manifest (scripts/provenance.py);
+        # 'synthetic' whenever there is none — never optimistic.
+        "data_provenance": (provenance or {}).get("status", "synthetic"),
+        "dataset": {
+            "generation_id": (provenance or {}).get("generation_id"),
+            "layers":        (provenance or {}).get("layers", {}),
+            "processing_mode": (provenance or {}).get("processing_mode"),
+        },
         "arrays":        arrays_meta,
     }
     header_bytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
@@ -509,6 +524,71 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str) -> bytes:
     out += header_bytes
     out += body
     return bytes(out)
+
+
+def _load_dataset() -> duckdb.DuckDBPyConnection:
+    """Resolve, validate and open the dataset this process will serve — exactly once."""
+    if DB_PATH is not None:
+        if config.is_production():
+            raise RuntimeError("an explicit unversioned DB_PATH is refused in production")
+        if not Path(DB_PATH).exists():
+            raise RuntimeError(f"DuckDB file not found at {DB_PATH}")
+        return _open_unversioned(Path(DB_PATH), "explicit DB_PATH")
+    data_dir = datasets.default_data_dir()
+    try:
+        ptr = datasets.read_pointer(data_dir)
+    except datasets.DatasetError as e:
+        raise RuntimeError(f"active dataset pointer unusable: {e}") from None
+    if ptr is None:
+        legacy = data_dir / "demo.duckdb"
+        if legacy.exists() and not config.is_production():
+            print(f"[startup] WARNING: no dataset generation is active; serving the UNVERSIONED {legacy} "
+                  "with every AOI labelled synthetic. Run: python -m scripts.datasets adopt-legacy --activate")
+            return _open_unversioned(legacy, "legacy data/demo.duckdb")
+        raise RuntimeError(
+            f"no active dataset generation in {data_dir} (data/active.json). Create one: "
+            "cd backend && python -m scripts.seed_synthetic --publish "
+            "(or python -m scripts.datasets adopt-legacy --activate)")
+    gen_dir = datasets.generation_dir(data_dir, ptr["generation_id"])
+    try:
+        con = duckdb.connect(str(gen_dir / "demo.duckdb"), read_only=True)
+    except Exception as e:
+        raise RuntimeError(f"active dataset generation {ptr['generation_id']}: database unopenable "
+                           f"({type(e).__name__}); refusing to serve it") from None
+    try:
+        # Validated through the SAME connection that will serve every bundle.
+        manifest = datasets.validate_generation(gen_dir, con=con)
+        if datasets.sha256_file(gen_dir / "manifest.json") != ptr["manifest_sha256"]:
+            raise datasets.DatasetError("manifest does not match the active pointer")
+    except datasets.DatasetError as e:
+        con.close()
+        raise RuntimeError(f"active dataset generation {ptr['generation_id']} failed validation; "
+                           f"refusing to serve it: {e}") from None
+    db_gen = con.execute("SELECT generation_id FROM dataset_generation").fetchone()[0]
+    if db_gen != ptr["generation_id"] or manifest["generation_id"] != ptr["generation_id"]:
+        con.close()
+        raise RuntimeError(f"generation mismatch: pointer {ptr['generation_id']}, database {db_gen}, "
+                           f"manifest {manifest['generation_id']}")
+    db.dataset = {"mode": "generation", "generation_id": db_gen, "database_generation_id": db_gen,
+                  "manifest_generation_id": manifest["generation_id"],
+                  "manifest_sha256": ptr["manifest_sha256"], "manifest_valid": True,
+                  "published_at": ptr.get("published_at"), "data_dir": str(data_dir)}
+    db.provenance = {code: {"status": e["status"], "generation_id": db_gen,
+                            "layers": {n: l["classification"] for n, l in e["layers"].items()},
+                            "processing_mode": e["processing_mode"]["processed"]}
+                     for code, e in manifest["aois"].items()}
+    print(f"[startup] serving dataset generation {db_gen} "
+          "(" + ", ".join(f"{c}={p['status']}" for c, p in sorted(db.provenance.items())) + ")")
+    return con
+
+
+def _open_unversioned(path: Path, why: str) -> duckdb.DuckDBPyConnection:
+    con = duckdb.connect(str(path), read_only=True)
+    con.execute("LOAD spatial;")
+    db.dataset = {"mode": "unversioned", "generation_id": None, "database_generation_id": None,
+                  "manifest_generation_id": None, "manifest_valid": False, "source": why}
+    db.provenance = {}            # every AOI → 'synthetic' in its bundle: no manifest, no claim
+    return con
 
 
 @asynccontextmanager
@@ -538,24 +618,19 @@ async def lifespan(_app: FastAPI):
             "(set INSAR_JWT_PUBLIC_KEY or INSAR_JWT_PUBLIC_KEY_PATH). Refusing to start "
             "with the data API unauthenticated."
         )
-    if not DB_PATH.exists():
-        raise RuntimeError(
-            f"DuckDB file not found at {DB_PATH}. "
-            "Run: cd backend && python -m scripts.seed_synthetic"
-        )
-    con = duckdb.connect(str(DB_PATH), read_only=True)
-    con.execute("LOAD spatial;")
+    con = _load_dataset()
     db.con = con
     db.aoi_codes = {row[0] for row in con.execute("SELECT aoi_code FROM aoi_registry").fetchall()}
-    # Precompute every AOI bundle at startup so /aoi/{code}/bundle is a memcpy.
-    # Also hash each one once to use as a strong ETag. Pairs with the
-    # `Cache-Control: no-cache` we return: the browser must revalidate but
-    # on a clean hit it serves from its own cache (cheap 304).
+    # Precompute every AOI bundle at startup so /aoi/{code}/bundle is a memcpy — from the SAME
+    # connection, hence the same generation, as the provenance above. The ETag hashes the payload,
+    # whose header carries the generation id: a new generation can never revalidate as an old one.
     for code in sorted(db.aoi_codes):
-        payload = _build_bundle(con, code)
+        payload = _build_bundle(con, code, db.provenance.get(code))
         db.bundles[code] = payload
         db.bundle_etags[code] = '"' + hashlib.blake2b(payload, digest_size=16).hexdigest() + '"'
-        print(f"[startup] bundle '{code}': {len(payload) / 1024:.1f} KiB  etag={db.bundle_etags[code]}")
+        print(f"[startup] bundle '{code}': {len(payload) / 1024:.1f} KiB  etag={db.bundle_etags[code]}  "
+              f"provenance={db.provenance.get(code, {}).get('status', 'synthetic')}")
+    db.dataset["cache_generation_id"] = db.dataset.get("generation_id")
     try:
         yield
     finally:
@@ -564,6 +639,8 @@ async def lifespan(_app: FastAPI):
         db.aoi_codes = set()
         db.bundles.clear()
         db.bundle_etags.clear()
+        db.dataset = {}
+        db.provenance = {}
 
 
 app = FastAPI(title="infra-proptech MVP", version="0.2.0", lifespan=lifespan)
@@ -684,7 +761,51 @@ async def health() -> dict:
     from app import session_authority
     return {"ok": True, "aois": sorted(db.aoi_codes),
             "authorization": ("session_authority" if session_authority.required() else "disabled")
-            if config.auth_enabled() else "off (no public key)"}
+            if config.auth_enabled() else "off (no public key)",
+            "dataset": _dataset_state()}
+
+
+def _dataset_state() -> dict:
+    """What THIS process serves vs what is active on disk now. Reads the pointer (one small
+    file) on each call; never re-validates or reloads anything."""
+    loaded = db.dataset.get("generation_id")
+    active, pointer_error = None, None
+    if db.dataset.get("mode") == "generation":
+        try:
+            ptr = datasets.read_pointer(Path(db.dataset["data_dir"]))
+            active = ptr["generation_id"] if ptr else None
+        except datasets.DatasetError as e:
+            pointer_error = str(e)
+    stale = db.dataset.get("mode") == "generation" and active != loaded
+    ready = (db.con is not None and db.dataset.get("mode") == "generation"
+             and db.dataset.get("manifest_valid") is True
+             and db.dataset.get("database_generation_id") == loaded
+             and db.dataset.get("manifest_generation_id") == loaded
+             and db.dataset.get("cache_generation_id") == loaded)
+    return {
+        "mode": db.dataset.get("mode"),
+        "loaded_generation_id": loaded,           # what every bundle of this process comes from
+        "database_generation_id": db.dataset.get("database_generation_id"),
+        "manifest_generation_id": db.dataset.get("manifest_generation_id"),
+        "cache_generation_id": db.dataset.get("cache_generation_id"),
+        "manifest_valid": db.dataset.get("manifest_valid", False),
+        "active_generation_id": active,           # what data/active.json names right now
+        "serving_active_generation": bool(loaded) and not stale and pointer_error is None,
+        "restart_required": stale,
+        "data_ready": ready,
+        "pointer_error": pointer_error,
+        "provenance": {c: p["status"] for c, p in sorted(db.provenance.items())},
+    }
+
+
+@app.get("/health/dataset")
+def dataset_health():
+    """Dataset readiness of this process. 200 when it serves a validated generation whose
+    database, manifest and bundle cache all carry the same id — even if a NEWER generation has
+    since been activated (then `restart_required` is true: it keeps serving, and says so, the
+    generation it loaded). 503 when it serves no validated generation (unversioned mode)."""
+    state = _dataset_state()
+    return JSONResponse(status_code=200 if state["data_ready"] else 503, content=state)
 
 
 @app.get("/health/authority")
@@ -732,6 +853,7 @@ async def aoi_bundle(code: str, request: Request) -> Response:
             "ETag": etag,
             "Cache-Control": "no-cache",
             "Content-Length": str(len(payload)),
+            "X-Dataset-Generation": db.dataset.get("generation_id") or "unversioned",
         },
         background=background,
     )

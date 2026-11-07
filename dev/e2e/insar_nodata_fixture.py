@@ -29,7 +29,14 @@ import sys
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[2] / "InSAR-Final-main" / "backend"
-DEMO = BACKEND / "data" / "demo.duckdb"
+
+
+
+def _demo() -> Path:
+    """The active dataset generation's database (legacy data/demo.duckdb if none was published)."""
+    sys.path.insert(0, str(BACKEND))
+    from scripts import datasets
+    return datasets.active_db_path() or (BACKEND / "data" / "demo.duckdb")
 
 
 def build(out: Path) -> dict:
@@ -38,7 +45,7 @@ def build(out: Path) -> dict:
     sys.path.insert(0, str(BACKEND))
     from scripts.postprocess import DANGER_HIGH, DANGER_STABLE, STRUCT_UNSAFE, STRUCT_UNSAFE_FLOOR
 
-    shutil.copy(DEMO, out)
+    shutil.copyfile(_demo(), out)          # generation files are read-only; the copy is not
     con = duckdb.connect(str(out))
     con.execute("LOAD spatial;")
     for t in ("buildings", "environmental_index", "subsidence_time_series"):

@@ -82,12 +82,13 @@ case "$suite" in
     # Provide a private one. (auth_app unsets REDIS_URL for the rate-limit suites' own scope.)
     pe_start_redis celery
     export REDIS_URL="redis://127.0.0.1:$PE_REDIS_PORT_celery/2"
-    # The classification / uncertainty suites read data/demo.duckdb. CI builds it fresh from the
-    # deterministic synthetic seed; a local run keeps an existing one (never clobbers a developer's).
-    if [ ! -f "$dir/data/demo.duckdb" ] || [ "${PE_INSAR_RESEED:-0}" = "1" ]; then
-      pe_step insar-seed bash -c 'cd "$0" && exec "$1" -m scripts.seed_synthetic' "$dir" "$(pe_venv insar)/bin/python"
+    # The classification / uncertainty suites read the ACTIVE dataset generation (data/active.json).
+    # CI seeds one from the deterministic synthetic seed and publishes it; a local run keeps an
+    # existing active generation (or a legacy data/demo.duckdb) — never clobbers a developer's data.
+    if { [ ! -f "$dir/data/active.json" ] && [ ! -f "$dir/data/demo.duckdb" ]; } || [ "${PE_INSAR_RESEED:-0}" = "1" ]; then
+      pe_step insar-seed bash -c 'cd "$0" && exec "$1" -m scripts.seed_synthetic --publish' "$dir" "$(pe_venv insar)/bin/python"
     else
-      pe_log "using the existing $dir/data/demo.duckdb (PE_INSAR_RESEED=1 rebuilds it)"
+      pe_log "using the existing InSAR dataset under $dir/data (PE_INSAR_RESEED=1 seeds a new generation)"
     fi
     pe_pytest "$suite" insar "$dir" tests "$@"
     pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"

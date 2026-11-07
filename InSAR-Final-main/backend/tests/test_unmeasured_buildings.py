@@ -168,7 +168,14 @@ def test_one_unmeasured_building_cannot_mask_a_mover_in_its_block():
 
 # ---- serving layer ----------------------------------------------------------
 
-_DB = Path(__file__).resolve().parents[1] / "data" / "demo.duckdb"
+def _active_db() -> Path:
+    """The ACTIVE dataset generation's database (scripts/datasets.py); the legacy unversioned
+    data/demo.duckdb only when no generation was ever published."""
+    from scripts import datasets
+    return datasets.active_db_path() or (Path(__file__).resolve().parents[1] / "data" / "demo.duckdb")
+
+
+_DB = _active_db()
 
 
 def _decode(payload: bytes) -> dict[str, np.ndarray]:
@@ -190,7 +197,7 @@ def dead_building(tmp_path):
     if not _DB.exists():
         pytest.skip("demo.duckdb not built (python -m scripts.seed_synthetic)")
     copy = tmp_path / "demo.duckdb"
-    shutil.copy(_DB, copy)
+    shutil.copyfile(_DB, copy)      # (generation files are read-only; the copy must not be)
     con = duckdb.connect(str(copy))
     con.execute("LOAD spatial;")
     for t in ("buildings", "environmental_index", "subsidence_time_series"):

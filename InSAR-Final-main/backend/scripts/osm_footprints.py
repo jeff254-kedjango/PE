@@ -1,12 +1,11 @@
 """
 Fetch building footprints for an AOI from OpenStreetMap (Overpass API).
 
-For both Huruma and Mombasa, OSM is the simplest path to real footprints. The
-`aois.py` registry declares `footprint_source` per AOI — for huruma it's
-"open_buildings" (Google), but Open Buildings download requires either GEE or
-a 36-GB CSV download, neither of which we want as a build-time dependency.
-OSM coverage in Huruma is sparse but non-zero, and Mombasa is well-covered.
-We downgrade Huruma to OSM here and accept the lower density.
+FALLBACK ingester. The authoritative source for every AOI is Google Open Buildings
+(scripts/aois.py; decision record docs/DATASETS.md §7) via open_buildings_footprints.py.
+A footprint file written here carries `osm_id` (no `open_buildings_id`), so an AOI declared
+open_buildings cannot be joined or seeded from it as real footprints without changing its
+registry entry — a recorded decision, not a silent downgrade.
 
 Output: GeoParquet with columns:
     osm_id            : int64

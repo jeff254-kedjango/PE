@@ -11,6 +11,11 @@ User has no prior MintPy experience; laptop can't host the install (RAM + ISCE/P
 
 ### Two AOIs, two phenomena, two footprint sources
 
+> **Superseded decision (recorded 2026-11-07, docs/DATASETS.md §7):** the implementation uses Google
+> Open Buildings for every AOI, Mombasa included (registry, Mombasa narrative, phenomena.py's
+> open_buildings_id requirement, open_buildings_footprints.py). The OSM choice below is historical;
+> scripts/aois.py is authoritative. Footprint sources remain NOT VERIFIED until inputs exist.
+
 | AOI | Phenomenon | Footprints | Why |
 |---|---|---|---|
 | **Huruma, Nairobi** | Informal-settlement subsidence (riparian zones, black-cotton soils) | **Google Open Buildings** | OSM patchy in informal areas; Open Buildings is ML-derived and dense. InSAR will be noisy — we own that with coherence overlays. |

@@ -22,8 +22,8 @@ SELECT * FROM read_parquet('${PARQUET_ROOT}/aoi_registry.parquet');
 -- ---------------------------------------------------------------------------
 -- buildings: one row per footprint per AOI. WKB stored in `geom_wkb`; we
 -- expose a derived GEOMETRY column via the view for spatial predicates.
--- Sources:  Huruma  → Google Open Buildings
---           Mombasa → OpenStreetMap
+-- Source: per row (footprint_source); the configured real source of every AOI is Google Open
+-- Buildings (scripts/aois.py, docs/DATASETS.md §7). Synthetic demo rows say 'synthetic'.
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE VIEW buildings AS
 SELECT

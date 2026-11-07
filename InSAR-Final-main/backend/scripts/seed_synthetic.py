@@ -1,13 +1,16 @@
 """
-Generate plausible synthetic datasets for every AOI in the registry and emit them
-as Hive-partitioned GeoParquet:
+Generate plausible synthetic DEMONSTRATION datasets and emit them as a NEW candidate dataset
+generation (scripts/datasets.py, docs/DATASETS.md):
 
-    backend/data/parquet/
-        aoi_registry.parquet
-        buildings/aoi=<code>/data.parquet
-        subsidence/aoi=<code>/data.parquet
-        env_index/aoi=<code>/data.parquet
-        demo.duckdb                       (built last from the Parquet files)
+    backend/data/generations/<generation-id>/
+        parquet/{buildings,subsidence,env_index,coh_series}/aoi=<code>/data.parquet
+        parquet/aoi_registry.parquet
+        demo.duckdb, manifest.json        (built and validated by Candidate.finalize)
+
+The active generation is NOT touched unless --publish is given, and then only after the candidate
+passed every validation. An AOI whose active data carries MEASURED InSAR is never re-seeded: its
+partitions are carried over unchanged, unless --replace-measured names that intent explicitly.
+AOIs not being seeded are carried over from the active generation byte for byte.
 
 The data shape (columns, dtypes) matches what the real HyP3+MintPy pipeline will
 emit per AOI, so swapping in real data downstream changes no app code.
@@ -17,7 +20,9 @@ in `aois.py` and (if needed) writing a new phenomenon function.
 
 Run:
     cd backend
-    python -m scripts.seed_synthetic
+    python -m scripts.seed_synthetic                  # candidate only (prints its id)
+    python -m scripts.seed_synthetic --publish        # candidate, validated, then activated
+    python -m scripts.seed_synthetic --aoi huruma --publish
 """
 
 from __future__ import annotations
@@ -27,22 +32,20 @@ import zlib
 from datetime import date
 from pathlib import Path
 
-import duckdb
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from . import aois
+from . import datasets
 from .phenomena import generate_aoi_dataset
-from .provenance import get_provenance, set_provenance
 
 N_MONTHS = 24
 START_DATE = date(2024, 6, 1)
 
 ROOT = Path(__file__).resolve().parents[1]
-PARQUET_DIR = ROOT / "data" / "parquet"
-DB_PATH = ROOT / "data" / "demo.duckdb"
-SQL_PATH = Path(__file__).resolve().parent / "init_db.sql"
+# The partition root being written: the candidate generation's parquet/ during a run.
+PARQUET_DIR: Path = ROOT / "data" / "parquet"
 
 
 def monthly_dates() -> list[date]:
@@ -50,51 +53,6 @@ def monthly_dates() -> list[date]:
         date.fromordinal(START_DATE.toordinal() + int(30.44 * i))
         for i in range(N_MONTHS)
     ]
-
-
-def write_aoi_registry() -> None:
-    """Register only AOIs that actually have a buildings partition on disk.
-
-    A registered AOI MUST be servable: app/main.py bundles every registry entry
-    at startup, and bundling an AOI with no buildings raises (empty arrays), which
-    takes the whole server down — including the AOIs that do have data. The DB is
-    built incrementally (each `join_insar --aoi X --rebuild-db` adds X), so a
-    registered-but-empty AOI like a not-yet-joined Kileleshwa would otherwise
-    crash startup. Gating on partitions-on-disk keeps the registry in lockstep
-    with what's servable. (In the full synthetic seed, partitions are written
-    before this is called — see main().)
-    """
-    present = {
-        p.name.split("=", 1)[1]
-        for p in (PARQUET_DIR / "buildings").glob("aoi=*")
-        if p.is_dir()
-    }
-    rows = [
-        {
-            "aoi_code":          a.code,
-            "name":              a.name,
-            "center_lon":        a.center_lon,
-            "center_lat":        a.center_lat,
-            "side_m":            a.side_m,
-            "phenomenon":        a.phenomenon,
-            "footprint_source":  a.footprint_source,
-            "narrative":         a.narrative,
-            "bbox_minlon":       aois.bbox(a)[0],
-            "bbox_minlat":       aois.bbox(a)[1],
-            "bbox_maxlon":       aois.bbox(a)[2],
-            "bbox_maxlat":       aois.bbox(a)[3],
-            # ARCHITECTURE_THREE B4 — InSAR reference point. Rendered as the ⚓
-            # pin on the map. Every velocity in the bundle is measured
-            # relative to this lat/lon.
-            "reference_lon":     a.reference_lon,
-            "reference_lat":     a.reference_lat,
-            "reference_note":    a.reference_note,
-        }
-        for a in aois.REGISTRY
-        if a.code in present
-    ]
-    PARQUET_DIR.mkdir(parents=True, exist_ok=True)
-    pq.write_table(pa.Table.from_pylist(rows), PARQUET_DIR / "aoi_registry.parquet")
 
 
 def write_partition(table: str, aoi_code: str, rows: pa.Table) -> None:
@@ -138,46 +96,10 @@ def write_synthetic_coh_series(
     write_partition("coh_series", aoi_code, tbl)
 
 
-def build_duckdb() -> None:
-    if DB_PATH.exists():
-        DB_PATH.unlink()
-    con = duckdb.connect(str(DB_PATH))
-    con.execute("INSTALL spatial; LOAD spatial;")
-    sql = SQL_PATH.read_text().replace("${PARQUET_ROOT}", str(PARQUET_DIR))
-    con.execute(sql)
-    # Smoke check: counts per AOI
-    for a in aois.REGISTRY:
-        nb = con.execute("SELECT COUNT(*) FROM buildings WHERE aoi_code = ?", [a.code]).fetchone()[0]
-        nt = con.execute("SELECT COUNT(*) FROM subsidence_time_series WHERE aoi_code = ?", [a.code]).fetchone()[0]
-        print(f"  {a.code}: {nb} buildings, {nt} time-series rows")
-    con.close()
-
-
-def _seed_one_aoi(aoi, dates, *, force: bool = False) -> bool:
-    """Seed (regenerate the synthetic parquet for) ONE AOI. Returns True if it was
-    seeded, False if skipped by the provenance safety gate.
-
-    The single source of truth for the per-AOI seed body — shared by the full
-    `main()` sweep and the single-AOI `reseed_aoi()` rebuild entry point, so both
-    apply the SAME provenance guard and produce identical data.
-    """
-    # SAFETY GATE — never let synthetic data overwrite REAL InSAR.
-    # An AOI flagged 'insar' carries real MintPy-derived velocity. Re-running
-    # the synthetic seeder would clobber that real measurement with a
-    # fabricated one AND downgrade its provenance label — silently mixing
-    # synthetic into a real, life-safety dataset. We hard-skip such AOIs so
-    # "once real data exists, synthetic is not used" is enforced, not just
-    # hoped for. `--force` overrides (explicit operator intent only).
-    # NOTE: 'partial' AOIs ARE re-seeded — by definition they deliberately
-    # use synthetic velocity as a stand-in until the real SBAS join lands.
-    prov = get_provenance(aoi.code)
-    if prov == "insar" and not force:
-        print(f"\nAOI: {aoi.code} — SKIP (provenance='insar': real data present; "
-              f"refusing to overwrite with synthetic. Use --force to override.)")
-        return False
-    if prov == "insar" and force:
-        print(f"\nAOI: {aoi.code} — WARNING: --force overwriting REAL insar data "
-              f"with synthetic. Provenance will revert to synthetic/partial.")
+def _seed_one_aoi(aoi, dates) -> str:
+    """Generate ONE AOI's synthetic partitions into PARQUET_DIR. Returns the footprint source the
+    rows actually carry ('synthetic', or 'open_buildings' / 'osm' when real footprints were found
+    under data/footprints/) — the manifest is built from that, never from the configuration."""
     print(f"\nAOI: {aoi.code} ({aoi.phenomenon})")
     # Seed from a STABLE hash, not builtin hash(): Python randomizes string
     # hashing per process (PEP 456 / PYTHONHASHSEED), so hash(aoi.code) gave
@@ -205,64 +127,105 @@ def _seed_one_aoi(aoi, dates, *, force: bool = False) -> bool:
     # ARCHITECTURE_THREE B2 — packed Float32 coherence sparkline per building.
     bids_arr = np.asarray(buildings.column("building_id").to_numpy(), dtype=np.int64)
     write_synthetic_coh_series(aoi.code, bids_arr, subsidence)
-    # Record provenance. When real footprints + real static terrain were
-    # used (the parquet exists), this AOI is 'partial' — real geometry/soil/
-    # proximity, synthetic velocity until the MintPy join. Otherwise it's a
-    # fully-synthetic fallback. A later real join (scripts/join_insar.py)
-    # flips just this AOI to 'insar'.
-    has_real_footprints = (ROOT / "data" / "footprints" / f"{aoi.code}.parquet").exists()
-    set_provenance(aoi.code, "partial" if has_real_footprints else "synthetic")
-    return True
+    sources = set(buildings.column("footprint_source").to_pylist())
+    return sources.pop() if len(sources) == 1 else "mixed"
+
+
+def _measured_aois(manifest) -> set[str]:
+    """AOIs of the active generation whose data include any MEASURED layer."""
+    out = set()
+    for code, e in ((manifest or {}).get("aois") or {}).items():
+        layers = e.get("layers") or {}
+        if any((l or {}).get("classification") == "measured" for l in layers.values()) \
+                or e.get("status") == "insar":
+            out.add(code)
+    return out
+
+
+def seed(aoi_codes=None, *, publish: bool = False, replace_measured: bool = False,
+         data_dir: Path | None = None) -> Path:
+    """Seed the given AOIs (default: all) into a NEW candidate generation; returns its directory.
+    Raises (nonzero CLI exit) on any failure; the active generation is then unchanged."""
+    global PARQUET_DIR
+    data_dir = data_dir or datasets.default_data_dir()
+    active = datasets.load_active_manifest(data_dir)
+    active_codes = set((active or {}).get("aois", {}))
+    wanted = [a.code for a in aois.REGISTRY] if not aoi_codes else list(aoi_codes)
+    for code in wanted:
+        aois.by_code(code)                                  # unknown code → error
+    measured = _measured_aois(active) & set(wanted)
+    if measured and not replace_measured:
+        for code in sorted(measured):
+            print(f"\nAOI: {code} — SKIP: the active generation "
+                  f"{active['generation_id']} holds MEASURED InSAR for it; synthetic data never "
+                  "replaces it (carried over unchanged). --replace-measured overrides.")
+    if measured and replace_measured:
+        print(f"\nWARNING: --replace-measured: the candidate REPLACES measured InSAR of "
+              f"{sorted(measured)} (active generation {active['generation_id']}) with SYNTHETIC "
+              "demonstration data. The measured generation stays on disk (rollback restores it).")
+    to_seed = [c for c in wanted if c not in measured or replace_measured]
+    carry = (active_codes - set(to_seed))
+    cand = datasets.Candidate.create(data_dir, base="active" if active else None, carry_aois=carry)
+    PARQUET_DIR = cand.parquet_dir
+    dates = monthly_dates()
+    entries = {}
+    try:
+        for code in to_seed:
+            aoi = aois.by_code(code)
+            actual = _seed_one_aoi(aoi, dates)
+            note = (f"replaced measured InSAR of generation {active['generation_id']} by explicit "
+                    "--replace-measured" if code in measured else "")
+            entries[code] = datasets.seeded_entry(aoi, actual, producer_note=note)
+        cand.finalize(producer={"tool": "seed_synthetic", "seed": "zlib.crc32(aoi_code)",
+                                "seeded": sorted(to_seed), "carried": sorted(carry)},
+                      aoi_entries=entries)
+    except Exception as e:
+        cand.fail(f"{type(e).__name__}: {e}")
+        raise
+    finally:
+        PARQUET_DIR = ROOT / "data" / "parquet"
+    if publish:
+        datasets.activate(data_dir, cand.dir, validated=True, reason="seed_synthetic")
+    else:
+        print(f"\nCandidate {cand.generation_id} validated, NOT activated. Activate with:\n"
+              f"  python -m scripts.datasets activate {cand.generation_id}")
+    return cand.dir
 
 
 def reseed_aoi(aoi_code: str, *, force: bool = False, rebuild_db: bool = True) -> bool:
-    """Re-seed a SINGLE AOI's synthetic parquet, then (optionally) rebuild the DB.
-
-    The provenance-aware rebuild path for synthetic/partial AOIs (the
-    `insar.rebuild_aoi` Celery task calls this; real `insar` AOIs go through
-    `join_insar` instead). Returns True if the AOI was re-seeded, False if the
-    safety gate skipped it (provenance 'insar' without force).
-
-    Rebuilding the DB re-runs build_duckdb (views over parquet), so the freshly
-    written partition is immediately reflected — and the registry is refreshed so a
-    newly-servable AOI appears.
-    """
+    """Re-seed ONE synthetic/partial AOI into a new generation (every other AOI carried over) and,
+    with rebuild_db, publish it — the flag-triggered rebuild path (scripts/reseed_one.py).
+    Returns False when the AOI holds measured InSAR and `force` was not given (nothing done)."""
     try:
-        aoi = aois.by_code(aoi_code)
+        aois.by_code(aoi_code)
     except (KeyError, ValueError, StopIteration) as e:
         raise ValueError(f"unknown AOI code: {aoi_code!r}") from e
-    dates = monthly_dates()
-    seeded = _seed_one_aoi(aoi, dates, force=force)
-    if seeded and rebuild_db:
-        write_aoi_registry()
-        build_duckdb()
-    return seeded
+    if aoi_code in _measured_aois(datasets.load_active_manifest()) and not force:
+        print(f"{aoi_code}: SKIP — measured InSAR in the active generation is never re-seeded")
+        return False
+    seed([aoi_code], publish=rebuild_db, replace_measured=force)
+    return True
 
 
-def main(*, force: bool = False) -> None:
-    print("Seeding synthetic data for all AOIs...")
-    dates = monthly_dates()
-
-    for aoi in aois.REGISTRY:
-        _seed_one_aoi(aoi, dates, force=force)
-
-    # After partitions exist on disk, so the registry covers exactly the servable
-    # AOIs (write_aoi_registry gates on buildings/aoi=* partitions).
-    write_aoi_registry()
-
-    print("\nBuilding DuckDB demo.duckdb from Parquet...")
-    build_duckdb()
-    print(f"\nDone. DB at: {DB_PATH}")
+def main(*, force: bool = False, publish: bool = False, aoi_codes=None) -> Path:
+    print("Seeding synthetic demonstration data…")
+    return seed(aoi_codes, publish=publish, replace_measured=force)
 
 
 if __name__ == "__main__":
     import argparse
+    import sys
 
-    _p = argparse.ArgumentParser(description="Seed synthetic InSAR data for all AOIs")
-    _p.add_argument(
-        "--force", action="store_true",
-        help="overwrite even AOIs flagged 'insar' (real data). Dangerous — "
-             "only when you intentionally want to discard real measurements.",
-    )
+    _p = argparse.ArgumentParser(description="Seed synthetic demonstration data into a new dataset generation")
+    _p.add_argument("--aoi", action="append", help="AOI code (repeatable; default: every AOI)")
+    _p.add_argument("--publish", action="store_true",
+                    help="activate the candidate after it validates (default: candidate only)")
+    _p.add_argument("--replace-measured", "--force", dest="force", action="store_true",
+                    help="ALSO replace AOIs whose active data are MEASURED InSAR with synthetic data. "
+                         "Dangerous; logged; the measured generation remains for rollback.")
     _args = _p.parse_args()
-    main(force=_args.force)
+    try:
+        main(force=_args.force, publish=_args.publish, aoi_codes=_args.aoi)
+    except Exception as e:  # noqa: BLE001 — any failure is a nonzero exit with the reason
+        print(f"ERROR: seeding failed: {e}", file=sys.stderr)
+        sys.exit(1)

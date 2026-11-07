@@ -118,3 +118,137 @@ def test_no_generation_in_production_is_refused_and_unversioned_data_is_never_re
         h = client.get("/health/dataset")
         assert h.status_code == 503 and h.json()["mode"] == "unversioned" and not h.json()["data_ready"]
         assert _header(client.get("/aoi/huruma/bundle").content)["data_provenance"] == "synthetic"
+
+
+# ---- startup validation (forked validator or in-process), invalid generations ------------------------
+
+def _tamper_checksum(gen, data):
+    f = gen / "parquet" / "env_index" / "aoi=mombasa" / "data.parquet"
+    for d in (gen, gen / "parquet", f.parent.parent, f.parent):
+        d.chmod(0o755)
+    f.chmod(0o644)
+    f.write_bytes(f.read_bytes()[:-1] + b"\x00")
+
+
+def _drop_artifact(gen, data):
+    f = gen / "parquet" / "coh_series" / "aoi=huruma" / "data.parquet"
+    for d in (gen, gen / "parquet", f.parent.parent, f.parent):
+        d.chmod(0o755)
+    f.unlink()
+
+
+def _point_at_candidate(gen, data):
+    cand = datasets.Candidate.create(data, base=None)
+    ptr = json.loads((data / "active.json").read_text())
+    ptr["generation_id"] = cand.generation_id
+    (data / "active.json").write_text(json.dumps(ptr))
+
+
+def _mark_failed(gen, data):
+    gen.chmod(0o755)
+    (gen / datasets.MARK_FAILED).write_text("x")
+
+
+@pytest.mark.parametrize("mode", ["fork", "inprocess"])
+@pytest.mark.parametrize("case, message", [
+    (_tamper_checksum, "checksum mismatch"), (_drop_artifact, "missing"),
+    (_point_at_candidate, "refusing to serve it"), (_mark_failed, "marked failed"),
+])
+def test_an_invalid_generation_is_refused_at_startup_in_either_validation_mode(data, template, monkeypatch,
+                                                                                mode, case, message):
+    monkeypatch.setenv("INSAR_STARTUP_VALIDATION", mode)
+    gen = make_generation(data, template, activate=True)
+    case(gen, data)
+    client, main = _client()
+    with pytest.raises(RuntimeError, match="refusing to serve it") as e:
+        with client:
+            pass
+    assert message in str(e.value), str(e.value)
+    assert main.db.con is None and not main.db.bundles
+
+
+@pytest.mark.parametrize("failure", ["crash", "timeout", "raises"])
+def test_a_validator_that_crashes_hangs_or_errors_refuses_to_serve(data, template, monkeypatch, failure):
+    import os
+    import time
+    make_generation(data, template, activate=True)
+    monkeypatch.setenv("INSAR_STARTUP_VALIDATION_TIMEOUT_S", "2")
+
+    def bad(*a, **k):
+        if failure == "crash":
+            os._exit(9)                               # the forked validator dies
+        if failure == "timeout":
+            time.sleep(30)
+        raise RuntimeError("unexpected validator bug")
+    monkeypatch.setattr(datasets, "validate_generation", bad)
+    client, main = _client()
+    expect = {"crash": "exited abnormally", "timeout": "did not finish within 2 s",
+              "raises": "validator failed: RuntimeError"}[failure]
+    with pytest.raises(RuntimeError, match=expect):
+        with client:
+            pass
+
+
+def test_startup_reports_how_it_validated_and_any_pending_publication(data, template, monkeypatch):
+    gen = make_generation(data, template, activate=True)
+    nxt = make_generation(data, template)
+
+    def crash(stage):
+        if stage == "commit:before":
+            raise KeyboardInterrupt("process dies after the pointer was replaced")
+    monkeypatch.setattr(datasets, "_checkpoint", crash)
+    with pytest.raises(KeyboardInterrupt):
+        datasets.activate(data, nxt)
+    monkeypatch.undo()
+    for var in ("INSAR_ENV", "INSAR_JWT_PUBLIC_KEY", "INSAR_JWT_PUBLIC_KEY_PATH", "REDIS_URL"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("INSAR_DATA_DIR", str(data))
+    client, main = _client()
+    with client:
+        s = client.get("/health/dataset").json()
+        assert s["loaded_generation_id"] == nxt.name and s["data_ready"]          # the pointer's generation
+        assert s["publication_pending"] is True and s["audit_at_startup"]["pending_intent"] is True
+        assert main.db.dataset["startup_validation"]["mode"] == "fork"
+        assert main.db.dataset["startup_validation"]["validator_peak_rss_mib"] > 0
+        datasets.recover(data)                                                    # the operator resolves it
+        assert client.get("/health/dataset").json()["publication_pending"] is False
+    assert datasets.verify_audit(data)["consistent"] and gen.name != nxt.name
+
+
+def test_a_running_process_never_mixes_generations_while_the_pointer_changes(data, template, tmp_path):
+    """Publications and rollbacks race with requests: every answer of the process comes from the one
+    generation it loaded, and /health/dataset says when it is stale."""
+    import threading
+    a = make_generation(data, template, activate=True)
+    b = make_measured_generation(data, template, tmp_path)
+    client, main = _client()
+    stop, flips, errors = threading.Event(), [0], []
+
+    def publisher():
+        try:
+            while not stop.is_set():
+                datasets.activate(data, b)
+                datasets.rollback(data)
+                flips[0] += 2
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+    with client:
+        etags = {c: client.get(f"/aoi/{c}/bundle").headers["etag"] for c in TEMPLATE_AOIS}
+        t = threading.Thread(target=publisher)
+        t.start()
+        try:
+            for i in range(120):
+                code = TEMPLATE_AOIS[i % 2]
+                r = client.get(f"/aoi/{code}/bundle")
+                assert r.status_code == 200 and r.headers["x-dataset-generation"] == a.name
+                assert r.headers["etag"] == etags[code] and _header(r.content)["dataset"]["generation_id"] == a.name
+                assert _header(r.content)["data_provenance"] == "synthetic"
+                s = client.get("/health/dataset").json()
+                assert s["loaded_generation_id"] == a.name and s["data_ready"]
+                assert s["restart_required"] == (s["active_generation_id"] != a.name)
+                assert client.get(f"/risk-summary?aoi={code}").status_code == 200
+        finally:
+            stop.set()
+            t.join()
+    assert not errors and flips[0] >= 2
+    assert datasets.verify_audit(data)["consistent"]

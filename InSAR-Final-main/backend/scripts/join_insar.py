@@ -37,6 +37,7 @@ import numpy as np
 
 from scripts.aois import AOI, by_code
 from scripts import datasets
+from scripts import provenance as prov
 from scripts.postprocess import (
     BUILDINGS_SCHEMA,
     SUBSIDENCE_SCHEMA,
@@ -1307,7 +1308,7 @@ def measured_entry(aoi: AOI, *, fp_path: Path, stacks: list, fused: dict, n_drif
              "processing_mode": {"configured": aoi.processing_mode, "processed": mode},
              "flight_directions": sorted(set(dirs)), "acquisition_range": date_range,
              "reference": _reference(stacks[0][0], aoi), "footprint_source_configured": aoi.footprint_source,
-             "limitations": ["an absence of concerning observations is not evidence that a building is safe"]
+             "limitations": [prov.NO_SAFETY_CLAIM]
              + ([f"configured for {aoi.processing_mode} but processed {mode}"] if mode != aoi.processing_mode else []),
              "layers": layers}
     from scripts.provenance import derive_status

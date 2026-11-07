@@ -18,12 +18,19 @@ import hashlib
 import json
 import math
 import os
+import select
+import signal
 import struct
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import duckdb
 import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+import shapely
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from scripts.postprocess import _block_grid_meta, aggregate_blocks, defensibility_thresholds
 from scripts import datasets
@@ -91,13 +98,13 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
     if meta_row is None:
         raise RuntimeError(f"AOI {aoi_code!r} not in registry")
 
-    # --- Static buildings: id + footprint polygon (lon/lat ring) + static attrs
-    # ST_AsGeoJSON keeps coordinates as nested arrays; we serialize once into
-    # flat [n_buildings] of variable-length rings via a flat ring_coords array
-    # + ring_offsets for O(1) lookup by building index.
-    cur = con.execute(
+    # --- Static buildings: id + footprint polygon (lon/lat ring) + static attrs. Column-wise
+    # (Arrow → numpy), never a Python loop per building: the footprint ring comes from the WKB with
+    # shapely (identical coordinates to the GeoJSON it replaced — tests/test_bundle_equivalence.py).
+    # Each NULL default below is the one the per-row builder applied (tests/_bundle_reference.py).
+    t = con.execute(
         """
-        SELECT building_id, ST_AsGeoJSON(geom),
+        SELECT building_id, ST_AsWKB(geom) AS wkb,
                height_m, insar_height_m, insar_height_sigma_m, fused_height_m,
                height_imputed, insar_pixel_share,
                n_floors, soil_class,
@@ -115,108 +122,85 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
         """,
         [aoi_code],
     )
-    bids: list[int] = []
-    heights: list[float] = []
-    insar_heights: list[float] = []
-    insar_height_sigmas: list[float] = []
-    fused_heights: list[float] = []
-    height_imputed: list[int] = []
-    insar_pixel_share: list[int] = []
-    n_floors_list: list[int] = []
-    soil_classes: list[str] = []
-    riparian_dist: list[float] = []
-    shoreline_dist: list[float] = []
-    reclaimed_land: list[bool] = []
-    classifications: list[int] = []
-    velocity_accel: list[float] = []
-    trend_slope: list[float] = []
-    seasonal_amp: list[float] = []
-    trend_r2_list: list[float] = []
-    failure_mode: list[int] = []
-    danger_level: list[int] = []
-    velocity_sigma: list[float] = []
-    velocity_ew_sigma: list[float] = []
-    cohort_composite_pct: list[int] = []
-    cohort_shear_pct: list[int] = []
-    cohort_size: list[int] = []
+    t = datasets.arrow_table(t)
+    n_buildings = t.num_rows
+
+    def col(name, default, dtype):
+        c = t.column(name)
+        if c.null_count:
+            c = pc.fill_null(c, default)
+        return np.asarray(c.to_numpy(zero_copy_only=False)).astype(dtype, copy=False)
+
+    def flag(name):                      # `1 if x else 0` — NULL and False are 0
+        return col(name, False, np.bool_).astype(np.uint8)
+
+    bids_i64 = col("building_id", 0, np.int64)
+    heights_f64 = col("height_m", 0.0, np.float64)
+    # NaN (not 0.0) when there is no InSAR height — the real path never computes one (the
+    # inversion is unbuilt), so a finite 0.0 would be a lie the frontend can't distinguish from a
+    # real measurement. NaN lets the UI gate the InSAR height line/disagreement check off cleanly.
+    insar_h_np = col("insar_height_m", np.nan, np.float32)
+    insar_sigma_np = col("insar_height_sigma_m", np.nan, np.float32)
+    # Fused is the source-of-truth for 3D rendering; fall back to the floor estimate so the map
+    # never sees a zero-height building.
+    fused = t.column("fused_height_m")
+    fused_f64 = np.where(fused.is_null().to_numpy(zero_copy_only=False), heights_f64,
+                         col("fused_height_m", 0.0, np.float64))
+    heights_np = heights_f64.astype(np.float32)
+    fused_h_np = fused_f64.astype(np.float32)
+    height_imputed_np = flag("height_imputed")
+    insar_pixel_share_np = col("insar_pixel_share", 1, np.int64).astype(np.uint16)
+    n_floors_np = col("n_floors", 0, np.int64).astype(np.int16)
+    soil_classes: list[str] = [s or "" for s in t.column("soil_class").to_pylist()]
+    riparian_np = col("riparian_dist_m", -1.0, np.float32)
+    shoreline_np = col("shoreline_dist_m", -1.0, np.float32)
+    reclaimed_np = flag("reclaimed_land")
+    classifications = col("classification", 0, np.int64)
+    classification_np = classifications.astype(np.uint8)
+    velocity_accel_np = col("velocity_accel_mm_yr2", 0.0, np.float32)
+    trend_slope_np = col("trend_slope_mm_yr", 0.0, np.float32)
+    seasonal_amp_np = col("seasonal_amplitude_mm", 0.0, np.float32)
+    trend_r2_np = col("trend_r2", 0.0, np.float32)
+    failure_mode_np = col("failure_mode", 0, np.int64).astype(np.uint8)
+    danger_level_np = col("danger_level", 0, np.int64).astype(np.uint8)
+    # NULL σ = the building was NOT measured (no coherent pixel / 1-look drift). Serve NaN, never
+    # 0.0: σ=0 reads as "perfectly measured" (a green confidence pill next to a "Ground stable"
+    # badge on a building we have no data for), and zeros would also drag this AOI's σ p75
+    # (sigma_max) below the pipeline's own gate. The frontend treats non-finite σ as "not measured".
+    velocity_sigma_np = col("velocity_sigma_mm_yr", np.nan, np.float32)
+    velocity_ew_sigma_np = col("velocity_ew_sigma_mm_yr", np.nan, np.float32)
+    cohort_comp_pct_np = col("cohort_composite_pct", 50, np.int64).astype(np.uint8)
+    cohort_shear_pct_np = col("cohort_shear_pct", 50, np.int64).astype(np.uint8)
+    cohort_size_np = col("cohort_size", 1, np.int64).astype(np.uint16)
     # ARCHITECTURE_THREE C1/C4 — block membership + block-relative cohort pct
-    block_ids: list[int] = []
-    cohort_block_pct: list[int] = []
-    # ARCHITECTURE_THREE B1/B3 — diagnostic columns
-    closure_rms: list[float] = []
-    dem_err: list[float] = []
-    dem_err_flag: list[int] = []
-    # External structural flag: 0=NONE 1=CLEARED 2=UNSAFE 3=AUTH_UNSAFE. Served so the
-    # sidebar can show a "ground-verified" provenance badge (a human assessed this
-    # building) — distinct from the motion-threat `classification`. 0/NULL = unflagged.
-    structural_flag_state: list[int] = []
-    ring_coords: list[float] = []   # flat [lon,lat,lon,lat,...]
-    ring_offsets: list[int] = [0]   # [n_buildings + 1]; ring_offsets[i+1]-ring_offsets[i] = vertex count * 2
+    block_ids_np = col("block_id", 0, np.int64).astype(np.uint16)
+    cohort_block_pct_np = col("cohort_block_pct", 50, np.int64).astype(np.uint8)
+    # NaN sentinel (-1.0) — frontend treats negative as "not available"; closure_rms_rad is
+    # physically in [0, π], so -1 is unambiguous.
+    closure_rms_np = col("closure_rms_rad", -1.0, np.float32)
+    dem_err_np = col("dem_err_m", 0.0, np.float32)
+    dem_err_flag_np = flag("dem_err_flag")
+    # External structural flag: 0=NONE 1=CLEARED 2=UNSAFE 3=AUTH_UNSAFE. Served so the sidebar can
+    # show a "ground-verified" provenance badge (a human assessed this building) — distinct from
+    # the motion-threat `classification`. 0/NULL = unflagged.
+    structural_flag_state_np = col("structural_flag_state", 0, np.int64).astype(np.uint8)
 
-    for row in cur.fetchall():
-        (bid, geojson, height_m, insar_h, insar_sigma, fused_h,
-         h_imp, px_share,
-         nf, soil, ripa, shore, recl, cls, accel,
-         t_slope, s_amp, t_r2, fmode, dlevel,
-         v_sig, v_ew_sig, c_comp_pct, c_shear_pct, c_size,
-         blk_id, c_block_pct,
-         closure_r, dem_e, dem_f, sflag_state) = row
-        bids.append(bid)
-        heights.append(height_m if height_m is not None else 0.0)
-        # NaN (not 0.0) when there is no InSAR height — the real path never
-        # computes one (the inversion is unbuilt), so a finite 0.0 would be a lie
-        # the frontend can't distinguish from a real measurement. NaN lets the UI
-        # gate the InSAR height line/disagreement check off cleanly.
-        insar_heights.append(insar_h if insar_h is not None else float("nan"))
-        insar_height_sigmas.append(insar_sigma if insar_sigma is not None else float("nan"))
-        # Fused is the source-of-truth for 3D rendering; fall back to floor
-        # estimate so the map never sees a zero-height building.
-        fused_heights.append(
-            fused_h if fused_h is not None else (height_m if height_m is not None else 0.0)
-        )
-        height_imputed.append(1 if h_imp else 0)
-        insar_pixel_share.append(int(px_share) if px_share is not None else 1)
-        n_floors_list.append(nf if nf is not None else 0)
-        soil_classes.append(soil or "")
-        riparian_dist.append(ripa if ripa is not None else -1.0)
-        shoreline_dist.append(shore if shore is not None else -1.0)
-        reclaimed_land.append(bool(recl) if recl is not None else False)
-        classifications.append(int(cls) if cls is not None else 0)
-        velocity_accel.append(float(accel) if accel is not None else 0.0)
-        trend_slope.append(float(t_slope) if t_slope is not None else 0.0)
-        seasonal_amp.append(float(s_amp) if s_amp is not None else 0.0)
-        trend_r2_list.append(float(t_r2) if t_r2 is not None else 0.0)
-        failure_mode.append(int(fmode) if fmode is not None else 0)
-        danger_level.append(int(dlevel) if dlevel is not None else 0)
-        # NULL σ = the building was NOT measured (no coherent pixel / 1-look drift).
-        # Serve NaN, never 0.0: σ=0 reads as "perfectly measured" (a green confidence
-        # pill next to a "Ground stable" badge on a building we have no data for), and
-        # zeros would also drag this AOI's σ p75 (sigma_max) below the pipeline's own
-        # gate. The frontend treats non-finite σ as "not measured".
-        velocity_sigma.append(float(v_sig) if v_sig is not None else float("nan"))
-        velocity_ew_sigma.append(float(v_ew_sig) if v_ew_sig is not None else float("nan"))
-        cohort_composite_pct.append(int(c_comp_pct) if c_comp_pct is not None else 50)
-        cohort_shear_pct.append(int(c_shear_pct) if c_shear_pct is not None else 50)
-        cohort_size.append(int(c_size) if c_size is not None else 1)
-        block_ids.append(int(blk_id) if blk_id is not None else 0)
-        cohort_block_pct.append(int(c_block_pct) if c_block_pct is not None else 50)
-        # NaN sentinel (-1.0) — frontend treats negative as "not available";
-        # closure_rms_rad is physically in [0, π], so -1 is unambiguous.
-        closure_rms.append(float(closure_r) if closure_r is not None else -1.0)
-        dem_err.append(float(dem_e) if dem_e is not None else 0.0)
-        dem_err_flag.append(1 if dem_f else 0)
-        # NULL (unflagged) → 0 (STRUCT_NONE), the same default the column uses.
-        structural_flag_state.append(int(sflag_state) if sflag_state is not None else 0)
-        coords = json.loads(geojson)["coordinates"][0]  # outer ring
-        # drop the closing duplicate vertex; deck.gl expects open rings
-        if coords and coords[0] == coords[-1]:
-            coords = coords[:-1]
-        for lon, lat in coords:
-            ring_coords.append(lon)
-            ring_coords.append(lat)
-        ring_offsets.append(len(ring_coords))
-
-    n_buildings = len(bids)
+    # Footprint rings: outer ring, flat [lon,lat,lon,lat,...], closing duplicate vertex dropped
+    # (deck.gl expects open rings); ring_offsets[i+1]-ring_offsets[i] = vertex count * 2.
+    geoms = shapely.from_wkb(t.column("wkb").to_numpy(zero_copy_only=False))
+    if n_buildings and not (shapely.get_type_id(geoms) == shapely.GeometryType.POLYGON).all():
+        raise RuntimeError(f"AOI {aoi_code!r}: a footprint is not a Polygon")
+    coords, ring_idx = shapely.get_coordinates(shapely.get_exterior_ring(geoms), return_index=True)
+    n_vertices = np.bincount(ring_idx, minlength=n_buildings)
+    starts = np.concatenate(([0], np.cumsum(n_vertices)[:-1])).astype(np.int64)
+    ends = starts + n_vertices - 1
+    nonempty = n_vertices > 0
+    closed = np.zeros(n_buildings, dtype=bool)
+    closed[nonempty] = (coords[starts[nonempty]] == coords[ends[nonempty]]).all(axis=1)
+    keep = np.ones(len(coords), dtype=bool)
+    keep[ends[closed]] = False
+    ring_coords_np = coords[keep].astype(np.float32).reshape(-1)
+    ring_offsets_np = np.concatenate(([0], np.cumsum((n_vertices - closed) * 2))).astype(np.int32)
 
     # --- Time series: dense [n_buildings, n_months] matrices
     months_rows = con.execute(
@@ -254,7 +238,7 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
         f"— a building is missing months or has a duplicate observation_date."
     )
     bid_matrix = np.asarray(arr["building_id"], dtype=np.int64).reshape(n_buildings, n_months)
-    bids_expected = np.asarray(bids, dtype=np.int64)
+    bids_expected = bids_i64
     # Each row must be a single building repeated across all months…
     assert (bid_matrix == bid_matrix[:, :1]).all(), (
         "time-series reshape misaligned: a row spans >1 building_id — the "
@@ -284,13 +268,20 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
         """,
         [aoi_code],
     ).fetchall()
-    risk_map = {r[0]: r[1] for r in risk_rows}
-    # No score (NULL / NaN — an unmeasured building, see postprocess.composite_risk) or
-    # no row at all stays NaN: a missing score is "no data", never the lowest risk.
-    composite_risk = np.array(
-        [float("nan") if risk_map.get(b) is None else risk_map[b] for b in bids],
-        dtype=np.float32,
-    )
+    # No score (NULL / NaN — an unmeasured building, see postprocess.composite_risk) or no row
+    # at all stays NaN: a missing score is "no data", never the lowest risk. (Vectorized lookup of
+    # the per-building map the per-row builder used; the last row of a building id wins.)
+    composite_risk = np.full(n_buildings, np.nan, dtype=np.float32)
+    if risk_rows:
+        r_ids = np.asarray([r[0] for r in risk_rows], dtype=np.int64)
+        r_val = np.asarray([np.nan if r[1] is None else r[1] for r in risk_rows], dtype=np.float64)
+        order = np.argsort(r_ids, kind="stable")
+        r_ids, r_val = r_ids[order], r_val[order]
+        last = np.r_[r_ids[1:] != r_ids[:-1], True]           # dict semantics: the last one wins
+        r_ids, r_val = r_ids[last], r_val[last]
+        pos = np.clip(np.searchsorted(r_ids, bids_i64), 0, len(r_ids) - 1)
+        hit = r_ids[pos] == bids_i64
+        composite_risk[hit] = r_val[pos[hit]].astype(np.float32)
 
     # --- ARCHITECTURE_THREE C1 — fixed-grid block aggregation -----------------
     # Blocks are a pure function of building centroids; per-building block_id was
@@ -298,8 +289,6 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
     # bbox. Reconstruct the SAME grid here from the bbox so n_blocks matches, then
     # roll buildings up per block. Aggregation is O(n_buildings), recomputed once
     # at startup alongside the rest of the bundle.
-    block_ids_np = np.asarray(block_ids, dtype=np.uint16)
-    cohort_block_pct_np = np.asarray(cohort_block_pct, dtype=np.uint8)
     aoi_bbox = (meta_row[8], meta_row[9], meta_row[10], meta_row[11])
     grid_meta = _block_grid_meta(aoi_bbox)
     n_blocks = grid_meta["nx"] * grid_meta["ny"]
@@ -308,7 +297,7 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
     block_agg = aggregate_blocks(
         block_ids_np.astype(np.int64), n_blocks,
         vel_end.astype(np.float32), composite_risk,
-        np.asarray(classifications, dtype=np.uint8),
+        classification_np,
     )
 
     # --- ARCHITECTURE_THREE B2 — coherence sparkline: one packed Float32 stream
@@ -318,72 +307,53 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
     # Coh_series parquet may not exist on older pipeline runs — treat absence
     # as "feature unavailable" rather than failing startup.
     try:
-        coh_rows = con.execute(
+        coh_t = con.execute(
             """
             SELECT building_id, coh_series FROM coh_series
             WHERE aoi_code = ? ORDER BY building_id
             """,
             [aoi_code],
-        ).fetchall()
+        )
+        coh_t = datasets.arrow_table(coh_t)
     except duckdb.Error:
-        coh_rows = []
+        coh_t = None
 
-    if coh_rows:
-        coh_by_bid = {r[0]: bytes(r[1]) for r in coh_rows}
-        # Every blob in a partition has the same length (T × 4). Infer T from
-        # the first blob — saves a parquet metadata read and is correct
-        # because the writer enforces uniformity.
-        sample_blob = next(iter(coh_by_bid.values()))
-        n_coh_epochs = len(sample_blob) // 4
-        # Buildings without a coh_series row get a zero blob — keeps the
-        # frontend matrix dense, sentinel 0 means "no sample".
-        zero_blob = bytes(n_coh_epochs * 4)
-        coh_series_flat = b"".join(coh_by_bid.get(b, zero_blob) for b in bids)
-        coh_series_np = np.frombuffer(coh_series_flat, dtype=np.float32).copy()
+    if coh_t is not None and coh_t.num_rows:
+        coh_ids = np.asarray(coh_t.column("building_id").to_numpy(zero_copy_only=False), dtype=np.int64)
+        blobs = coh_t.column("coh_series").combine_chunks()
+        lengths = pc.binary_length(blobs).to_numpy(zero_copy_only=False)
+        # Every blob in a partition has the same length (T × 4); validation rejects anything else
+        # (scripts/datasets.py). Infer T from the first blob.
+        n_coh_epochs = int(lengths[0]) // 4 if blobs[0].is_valid else 0
+        if (len(coh_ids) == n_buildings and blobs.null_count == 0 and (coh_ids == bids_i64).all()
+                and (lengths == n_coh_epochs * 4).all() and not pa.types.is_large_binary(blobs.type)):
+            # One blob per building, in building order: the packed matrix IS the Arrow data buffer.
+            off = np.frombuffer(blobs.buffers()[1], dtype=np.int32)[blobs.offset:blobs.offset + len(blobs) + 1]
+            coh_series_np = np.frombuffer(blobs.buffers()[2], dtype=np.float32,
+                                          count=(int(off[-1]) - int(off[0])) // 4, offset=int(off[0])).copy()
+        else:
+            coh_by_bid = {int(b): bytes(v) for b, v in zip(coh_ids.tolist(), blobs.to_pylist()) if v is not None}
+            n_coh_epochs = len(next(iter(coh_by_bid.values()))) // 4 if coh_by_bid else 0
+            # Buildings without a coh_series row get a zero blob — keeps the frontend matrix dense,
+            # sentinel 0 means "no sample".
+            zero_blob = bytes(n_coh_epochs * 4)
+            coh_series_flat = b"".join(coh_by_bid.get(b, zero_blob) for b in bids_i64.tolist())
+            coh_series_np = np.frombuffer(coh_series_flat, dtype=np.float32).copy()
     else:
         n_coh_epochs = 0
         coh_series_np = np.zeros(0, dtype=np.float32)
 
     # --- Pack binary section
-    bids_np            = np.asarray(bids,                dtype=np.int32)
-    heights_np         = np.asarray(heights,             dtype=np.float32)
-    insar_h_np         = np.asarray(insar_heights,       dtype=np.float32)
-    insar_sigma_np     = np.asarray(insar_height_sigmas, dtype=np.float32)
-    fused_h_np         = np.asarray(fused_heights,       dtype=np.float32)
-    height_imputed_np  = np.asarray(height_imputed,      dtype=np.uint8)
-    insar_pixel_share_np = np.asarray(insar_pixel_share, dtype=np.uint16)
-    n_floors_np        = np.asarray(n_floors_list,       dtype=np.int16)
-    riparian_np        = np.asarray(riparian_dist,       dtype=np.float32)
-    shoreline_np       = np.asarray(shoreline_dist,      dtype=np.float32)
-    reclaimed_np       = np.asarray(reclaimed_land,      dtype=np.uint8)
-    classification_np  = np.asarray(classifications,     dtype=np.uint8)
-    velocity_accel_np  = np.asarray(velocity_accel,      dtype=np.float32)
-    trend_slope_np     = np.asarray(trend_slope,         dtype=np.float32)
-    seasonal_amp_np    = np.asarray(seasonal_amp,        dtype=np.float32)
-    trend_r2_np        = np.asarray(trend_r2_list,       dtype=np.float32)
-    failure_mode_np    = np.asarray(failure_mode,        dtype=np.uint8)
-    danger_level_np    = np.asarray(danger_level,        dtype=np.uint8)
-    velocity_sigma_np  = np.asarray(velocity_sigma,      dtype=np.float32)
-    # Explicit per-building no-data state: 1 = InSAR measured this building, 0 = no
-    # coherent pixel. The pipeline writes σ for every measured building and NULL σ
-    # only for unmeasured ones (join_insar.py `dead` rows), so this is the canonical
-    # flag the frontend badge, heat-map and CSV all key on.
-    insar_measured_np  = np.isfinite(velocity_sigma_np).astype(np.uint8)
-    velocity_ew_sigma_np = np.asarray(velocity_ew_sigma, dtype=np.float32)
-    # Defensibility gate thresholds for THIS AOI, recomputed from the same σ array
-    # the pipeline used (one source of truth: defensibility_thresholds). The
-    # frontend ConfidencePill tints each building's σ against sigma_max so the
-    # colour bands track each AOI's own distribution (Huruma ≠ Mombasa ≠ real InSAR).
+    bids_np = bids_i64.astype(np.int32)
+    # Explicit per-building no-data state: 1 = InSAR measured this building, 0 = no coherent pixel.
+    # The pipeline writes σ for every measured building and NULL σ only for unmeasured ones
+    # (join_insar.py `dead` rows), so this is the canonical flag the frontend badge, heat-map and
+    # CSV all key on.
+    insar_measured_np = np.isfinite(velocity_sigma_np).astype(np.uint8)
+    # Defensibility gate thresholds for THIS AOI, recomputed from the same σ array the pipeline
+    # used (one source of truth: defensibility_thresholds). The frontend ConfidencePill tints each
+    # building's σ against sigma_max so the colour bands track each AOI's own distribution.
     r2_min_aoi, sigma_max_aoi = defensibility_thresholds(velocity_sigma_np)
-    cohort_comp_pct_np = np.asarray(cohort_composite_pct, dtype=np.uint8)
-    cohort_shear_pct_np = np.asarray(cohort_shear_pct,   dtype=np.uint8)
-    cohort_size_np     = np.asarray(cohort_size,         dtype=np.uint16)
-    closure_rms_np     = np.asarray(closure_rms,         dtype=np.float32)
-    dem_err_np         = np.asarray(dem_err,             dtype=np.float32)
-    dem_err_flag_np    = np.asarray(dem_err_flag,        dtype=np.uint8)
-    structural_flag_state_np = np.asarray(structural_flag_state, dtype=np.uint8)
-    ring_coords_np     = np.asarray(ring_coords,         dtype=np.float32)
-    ring_offsets_np    = np.asarray(ring_offsets,        dtype=np.int32)
 
     sections = [
         ("building_id",                 bids_np),
@@ -533,7 +503,7 @@ def _load_dataset() -> duckdb.DuckDBPyConnection:
             raise RuntimeError("an explicit unversioned DB_PATH is refused in production")
         if not Path(DB_PATH).exists():
             raise RuntimeError(f"DuckDB file not found at {DB_PATH}")
-        return _open_unversioned(Path(DB_PATH), "explicit DB_PATH")
+        return _open_unversioned(Path(DB_PATH), "explicit DB_PATH"), None
     data_dir = datasets.default_data_dir()
     try:
         ptr = datasets.read_pointer(data_dir)
@@ -544,42 +514,175 @@ def _load_dataset() -> duckdb.DuckDBPyConnection:
         if legacy.exists() and not config.is_production():
             print(f"[startup] WARNING: no dataset generation is active; serving the UNVERSIONED {legacy} "
                   "with every AOI labelled synthetic. Run: python -m scripts.datasets adopt-legacy --activate")
-            return _open_unversioned(legacy, "legacy data/demo.duckdb")
+            return _open_unversioned(legacy, "legacy data/demo.duckdb"), None
         raise RuntimeError(
             f"no active dataset generation in {data_dir} (data/active.json). Create one: "
             "cd backend && python -m scripts.seed_synthetic --publish "
             "(or python -m scripts.datasets adopt-legacy --activate)")
     gen_dir = datasets.generation_dir(data_dir, ptr["generation_id"])
     try:
-        con = duckdb.connect(str(gen_dir / "demo.duckdb"), read_only=True)
-    except Exception as e:
-        raise RuntimeError(f"active dataset generation {ptr['generation_id']}: database unopenable "
-                           f"({type(e).__name__}); refusing to serve it") from None
-    try:
-        # Validated through the SAME connection that will serve every bundle.
-        manifest = datasets.validate_generation(gen_dir, con=con)
-        if datasets.sha256_file(gen_dir / "manifest.json") != ptr["manifest_sha256"]:
+        # The manifest must be the one the pointer pinned — checked on the very bytes parsed here.
+        raw = (gen_dir / "manifest.json").read_bytes()
+        if hashlib.sha256(raw).hexdigest() != ptr["manifest_sha256"]:
             raise datasets.DatasetError("manifest does not match the active pointer")
-    except datasets.DatasetError as e:
-        con.close()
+        manifest = json.loads(raw)
+        if manifest.get("generation_id") != ptr["generation_id"] or not isinstance(manifest.get("aois"), dict):
+            raise datasets.DatasetError(f"manifest names {manifest.get('generation_id')!r}")
+    except (datasets.DatasetError, OSError, ValueError) as e:
         raise RuntimeError(f"active dataset generation {ptr['generation_id']} failed validation; "
                            f"refusing to serve it: {e}") from None
-    db_gen = con.execute("SELECT generation_id FROM dataset_generation").fetchone()[0]
-    if db_gen != ptr["generation_id"] or manifest["generation_id"] != ptr["generation_id"]:
-        con.close()
-        raise RuntimeError(f"generation mismatch: pointer {ptr['generation_id']}, database {db_gen}, "
-                           f"manifest {manifest['generation_id']}")
-    db.dataset = {"mode": "generation", "generation_id": db_gen, "database_generation_id": db_gen,
-                  "manifest_generation_id": manifest["generation_id"],
-                  "manifest_sha256": ptr["manifest_sha256"], "manifest_valid": True,
-                  "published_at": ptr.get("published_at"), "data_dir": str(data_dir)}
-    db.provenance = {code: {"status": e["status"], "generation_id": db_gen,
+    # Full validation from disk starts NOW, in a separate process (_StartupValidation), while this
+    # one opens its serving connection and builds the bundles; nothing is served before it passed.
+    validation = _StartupValidation(gen_dir).start()
+    try:
+        # DuckDB may spill only outside the (sealed, read-only) generation directory.
+        con = datasets.connect_generation_db(gen_dir / "demo.duckdb", read_only=True,
+                                             threads=_serving_threads())
+        datasets.load_spatial(con)                   # serving needs it (ST_AsGeoJSON, ST_Intersects)
+    except Exception as e:
+        validation.cancel()
+        raise RuntimeError(f"active dataset generation {ptr['generation_id']}: database unopenable "
+                           f"({type(e).__name__}); refusing to serve it") from None
+    # Bundles carry each AOI's provenance from the pinned manifest; they are discarded unless the
+    # validation passes (finish).
+    db.provenance = {code: {"status": e["status"], "generation_id": ptr["generation_id"],
                             "layers": {n: l["classification"] for n, l in e["layers"].items()},
                             "processing_mode": e["processing_mode"]["processed"]}
                      for code, e in manifest["aois"].items()}
-    print(f"[startup] serving dataset generation {db_gen} "
-          "(" + ", ".join(f"{c}={p['status']}" for c, p in sorted(db.provenance.items())) + ")")
-    return con
+
+    def finish() -> None:
+        try:
+            validation.result()
+        except datasets.DatasetError as e:
+            raise RuntimeError(f"active dataset generation {ptr['generation_id']} failed validation; "
+                               f"refusing to serve it: {e}") from None
+        # The serving connection is the validated database: same generation id, views over this
+        # generation's parquet/, the manifest's AOIs (its rows are the validated, checksummed files).
+        ident = datasets.serving_identity_errors(con, gen_dir, manifest)
+        db_gen = con.execute("SELECT generation_id FROM dataset_generation").fetchone()[0]
+        if ident or db_gen != ptr["generation_id"]:
+            raise RuntimeError(f"active dataset generation {ptr['generation_id']}: serving connection does not "
+                               f"match the validated generation ({'; '.join(ident) or db_gen}); refusing to serve it")
+        # The publication audit (docs/DATASETS.md §10) is reported, not enforced: the pointer itself
+        # is atomic and the generation was just validated; an unresolved intent or an inconsistent
+        # log is an operator matter (`python -m scripts.datasets recover` / `audit`).
+        audit = datasets.verify_audit(data_dir)
+        if not audit["consistent"] or audit["pending_intent"]:
+            print(f"[startup] WARNING: publication audit: {audit}")
+        db.dataset = {"mode": "generation", "generation_id": db_gen, "database_generation_id": db_gen,
+                      "manifest_generation_id": manifest["generation_id"],
+                      "manifest_sha256": ptr["manifest_sha256"], "manifest_valid": True,
+                      "published_at": ptr.get("published_at"), "publication_txn": ptr.get("txn"),
+                      "data_dir": str(data_dir), "startup_validation": validation.report,
+                      "audit_at_startup": {"consistent": audit["consistent"], "problems": audit["problems"][:5],
+                                           "pending_intent": audit["pending_intent"]}}
+        print(f"[startup] serving dataset generation {db_gen} "
+              "(" + ", ".join(f"{c}={p['status']}" for c, p in sorted(db.provenance.items())) + ")")
+    return con, finish
+
+
+def _serving_threads() -> int | None:
+    """DuckDB threads per query of the serving connection (INSAR_DUCKDB_THREADS; unset = DuckDB's
+    default, one per hardware thread)."""
+    v = os.getenv("INSAR_DUCKDB_THREADS")
+    return max(1, int(v)) if v else None
+
+
+class _StartupValidation:
+    """datasets.validate_generation of the generation about to be served, in a forked child: the
+    checks' memory dies with the child (the serving process keeps none of it), and the work overlaps
+    the parent's own startup. Forked before this process opens any DuckDB connection.
+
+    INSAR_STARTUP_VALIDATION=inprocess (or no os.fork) validates in this process instead, on a
+    short-lived DuckDB instance. Either way a failure, a crashed validator or a timeout
+    (INSAR_STARTUP_VALIDATION_TIMEOUT_S) refuses to serve."""
+
+    def __init__(self, gen_dir: Path):
+        self.gen_dir = gen_dir
+        self.threads = max(1, int(os.getenv("INSAR_STARTUP_VALIDATION_THREADS", "2")))
+        self.mode = os.getenv("INSAR_STARTUP_VALIDATION", "fork")
+        if self.mode != "inprocess" and not hasattr(os, "fork"):
+            self.mode = "inprocess"
+        self.timeout = float(os.getenv("INSAR_STARTUP_VALIDATION_TIMEOUT_S", "1800"))
+        self.pid, self.fd, self.error, self.report = None, None, None, {"mode": self.mode}
+
+    def _validate(self) -> dict:
+        engine = duckdb.connect(":memory:", config={"threads": self.threads, "autoload_known_extensions": False,
+                                                     "temp_directory": datasets.duckdb_temp_dir()})
+        try:
+            datasets.validate_generation(self.gen_dir, engine=engine, threads=self.threads)
+            return {"ok": True}
+        except datasets.DatasetError as e:
+            return {"ok": False, "error": str(e)}
+        except Exception as e:  # noqa: BLE001 — any validator failure refuses to serve
+            return {"ok": False, "error": f"validator failed: {type(e).__name__}: {e}"}
+        finally:
+            engine.close()
+
+    def start(self) -> "_StartupValidation":
+        self.t0 = time.perf_counter()
+        if self.mode == "inprocess":
+            out = self._validate()
+            pa.default_memory_pool().release_unused()
+            self.error = None if out["ok"] else out["error"]
+            self.report["ms"] = round((time.perf_counter() - self.t0) * 1000, 1)
+            return self
+        r, w = os.pipe()
+        pid = os.fork()
+        if pid == 0:                                   # the validator: never returns
+            code = 1
+            try:
+                os.close(r)
+                data = json.dumps(self._validate())[:65536].encode()
+                while data:
+                    data = data[os.write(w, data):]
+                code = 0
+            finally:
+                os._exit(code)
+        os.close(w)
+        self.pid, self.fd = pid, r
+        return self
+
+    def result(self) -> None:
+        if self.pid is not None:
+            chunks, deadline = [], time.monotonic() + self.timeout
+            try:
+                while True:
+                    left = deadline - time.monotonic()
+                    if left <= 0 or not select.select([self.fd], [], [], left)[0]:
+                        self.cancel()
+                        raise datasets.DatasetError(f"validation did not finish within {self.timeout:.0f} s")
+                    chunk = os.read(self.fd, 65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+            finally:
+                if self.fd is not None:
+                    os.close(self.fd)
+                    self.fd = None
+            _, status, usage = os.wait4(self.pid, 0)
+            self.pid = None
+            self.report.update(ms=round((time.perf_counter() - self.t0) * 1000, 1),
+                               validator_peak_rss_mib=round(usage.ru_maxrss / 1024, 1))
+            try:
+                out = json.loads(b"".join(chunks))
+            except ValueError:
+                out = {"ok": False, "error": f"validator exited abnormally (status {status})"}
+            self.error = None if out.get("ok") else out.get("error", "validation failed")
+        if self.error:
+            raise datasets.DatasetError(self.error)
+
+    def cancel(self) -> None:
+        if self.pid is not None:
+            try:
+                os.kill(self.pid, signal.SIGKILL)
+                os.waitpid(self.pid, 0)
+            except OSError:
+                pass
+            self.pid = None
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
 
 
 def _open_unversioned(path: Path, why: str) -> duckdb.DuckDBPyConnection:
@@ -618,14 +721,40 @@ async def lifespan(_app: FastAPI):
             "(set INSAR_JWT_PUBLIC_KEY or INSAR_JWT_PUBLIC_KEY_PATH). Refusing to start "
             "with the data API unauthenticated."
         )
-    con = _load_dataset()
+    con, finish = _load_dataset()
+    try:
+        db.aoi_codes = {row[0] for row in con.execute("SELECT aoi_code FROM aoi_registry").fetchall()}
+        # Precompute every AOI bundle at startup so /aoi/{code}/bundle is a memcpy — from the SAME
+        # connection, hence the same generation, as the provenance above. The ETag hashes the payload,
+        # whose header carries the generation id: a new generation can never revalidate as an old one.
+        # Every AOI on its own cursor; nothing is served before validation passed (finish).
+        # INSAR_BUNDLE_THREADS > 1 builds them concurrently (DuckDB releases the GIL).
+        def build(code: str) -> bytes:
+            cur = con.cursor()
+            try:
+                return _build_bundle(cur, code, db.provenance.get(code))
+            finally:
+                cur.close()
+        codes = sorted(db.aoi_codes)
+        workers = max(1, min(len(codes), int(os.getenv("INSAR_BUNDLE_THREADS", "1"))))
+        try:
+            if workers == 1:        # in this thread: its allocator arena is reused
+                payloads = [build(code) for code in codes]
+            else:                   # sooner, at the cost of one allocator arena (peak RSS) per thread
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    payloads = list(pool.map(build, codes))
+        except Exception:
+            if finish:
+                finish()            # a failed validation explains a failed build better
+            raise
+        if finish:
+            finish()                # ← the generation passed validation, or startup stops here
+    except BaseException:
+        con.close()
+        db.con, db.aoi_codes, db.dataset, db.provenance = None, set(), {}, {}
+        raise
     db.con = con
-    db.aoi_codes = {row[0] for row in con.execute("SELECT aoi_code FROM aoi_registry").fetchall()}
-    # Precompute every AOI bundle at startup so /aoi/{code}/bundle is a memcpy — from the SAME
-    # connection, hence the same generation, as the provenance above. The ETag hashes the payload,
-    # whose header carries the generation id: a new generation can never revalidate as an old one.
-    for code in sorted(db.aoi_codes):
-        payload = _build_bundle(con, code, db.provenance.get(code))
+    for code, payload in zip(codes, payloads):
         db.bundles[code] = payload
         db.bundle_etags[code] = '"' + hashlib.blake2b(payload, digest_size=16).hexdigest() + '"'
         print(f"[startup] bundle '{code}': {len(payload) / 1024:.1f} KiB  etag={db.bundle_etags[code]}  "
@@ -776,6 +905,9 @@ def _dataset_state() -> dict:
             active = ptr["generation_id"] if ptr else None
         except datasets.DatasetError as e:
             pointer_error = str(e)
+    pending = None
+    if db.dataset.get("mode") == "generation":
+        pending = (Path(db.dataset["data_dir"]) / datasets.INTENT).exists()
     stale = db.dataset.get("mode") == "generation" and active != loaded
     ready = (db.con is not None and db.dataset.get("mode") == "generation"
              and db.dataset.get("manifest_valid") is True
@@ -794,6 +926,8 @@ def _dataset_state() -> dict:
         "restart_required": stale,
         "data_ready": ready,
         "pointer_error": pointer_error,
+        "publication_pending": pending,           # an interrupted publication awaits `recover`
+        "audit_at_startup": db.dataset.get("audit_at_startup"),
         "provenance": {c: p["status"] for c, p in sorted(db.provenance.items())},
     }
 

@@ -49,6 +49,9 @@ ALLOWED: dict[str, frozenset[str]] = {
     "derived_indicators":       frozenset({"derived"}),
 }
 PROCESSING_MODES = ("none", "single_look", "decomposition")
+# Every AOI entry must carry this disclosure: an AOI where nothing concerning was observed is NOT
+# an AOI whose buildings were shown to be safe (and an unmeasured building is not a stable one).
+NO_SAFETY_CLAIM = "an absence of concerning observations is not evidence that a building is safe"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -97,6 +100,12 @@ def validate_aoi_entry(code: str, entry: dict) -> list[str]:
             dr = lay.get("date_range") or []
             if len(dr) != 2 or not all(_DATE.match(str(d)) for d in dr) or dr[0] > dr[1]:
                 errs.append(f"{code}: measured layer {name} has no valid acquisition date range")
+        if cls == "synthetic" and not (isinstance(lay.get("limitations"), list) and lay["limitations"]):
+            errs.append(f"{code}: synthetic layer {name} does not disclose that it is generated "
+                        "(no limitation recorded)")
+        if cls in ("synthetic", "unavailable") and (lay.get("inputs") or lay.get("config_id")):
+            errs.append(f"{code}: {cls} layer {name} carries measurement lineage (inputs / config_id) — "
+                        "only a measured layer may")
         if cls == "external" and not lay.get("source_id"):
             errs.append(f"{code}: external layer {name} has no source identifier")
         if name == "footprints" and lay.get("source_code") not in ("open_buildings", "osm", "synthetic"):
@@ -128,6 +137,9 @@ def validate_aoi_entry(code: str, entry: dict) -> list[str]:
                     f"got {c['horizontal_drift']!r})")
     if "measured" not in deform and mode != "none":
         errs.append(f"{code}: processed mode {mode!r} but no measured deformation")
+    lims = entry.get("limitations")
+    if not isinstance(lims, list) or NO_SAFETY_CLAIM not in lims:
+        errs.append(f"{code}: entry lacks the disclosure {NO_SAFETY_CLAIM!r}")
     status = entry.get("status")
     if status not in STATUSES:
         errs.append(f"{code}: unknown status {status!r}")

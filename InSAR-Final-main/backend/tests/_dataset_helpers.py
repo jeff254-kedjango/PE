@@ -33,8 +33,7 @@ def copy_parquet(template: Path, cand: datasets.Candidate, codes=TEMPLATE_AOIS) 
     for table in datasets.TABLES:
         for code in codes:
             shutil.copytree(template / table / f"aoi={code}", cand.parquet_dir / table / f"aoi={code}")
-            for f in (cand.parquet_dir / table / f"aoi={code}").glob("*"):
-                f.chmod(0o644)
+            datasets.unseal_copy(cand.parquet_dir / table / f"aoi={code}")    # copies of sealed partitions
 
 
 def synthetic_entries(codes=TEMPLATE_AOIS) -> dict:
@@ -56,7 +55,8 @@ def make_generation(data_dir: Path, template: Path, *, codes=TEMPLATE_AOIS, entr
 
 def make_rows_external(cand: datasets.Candidate, code: str, *, drop_ew: bool = True) -> None:
     """Turn one AOI's rows into what a REAL join writes: Open Buildings footprints with ids, and
-    (single look) no east-west drift."""
+    (single look) no east-west drift — neither a drift value per row nor a drift uncertainty or a
+    two-look decomposition per building (join_insar: sig_ew NaN, decomposition_mode 'los_1look')."""
     b = cand.parquet_dir / "buildings" / f"aoi={code}" / "data.parquet"
     t = pq.read_table(b)
     n = t.num_rows
@@ -64,6 +64,11 @@ def make_rows_external(cand: datasets.Candidate, code: str, *, drop_ew: bool = T
                      pa.array(["open_buildings"] * n, pa.string()))
     t = t.set_column(t.schema.get_field_index("open_buildings_id"), "open_buildings_id",
                      pa.array([f"ob-{code}-{i}" for i in range(n)], pa.string()))
+    if drop_ew:
+        i = t.schema.get_field_index("velocity_ew_sigma_mm_yr")
+        t = t.set_column(i, "velocity_ew_sigma_mm_yr", pa.nulls(n, t.schema.field(i).type))
+        i = t.schema.get_field_index("decomposition_mode")
+        t = t.set_column(i, "decomposition_mode", pa.array(["los_1look"] * n, t.schema.field(i).type))
     pq.write_table(t, b)
     if drop_ew:
         s = cand.parquet_dir / "subsidence" / f"aoi={code}" / "data.parquet"

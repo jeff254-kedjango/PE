@@ -1,0 +1,19 @@
+{
+ "scale": 1,
+ "classification": "measured fixture (seeded)",
+ "rows": {
+  "buildings": 6200,
+  "subsidence": 148800,
+  "env_index": 55800,
+  "coh_series": 6200
+ },
+ "parquet_bytes": 9898412,
+ "aois": [
+  "huruma",
+  "kileleshwa",
+  "kilimani",
+  "mombasa",
+  "south_c"
+ ],
+ "identical_to_legacy_data_parquet": true
+}

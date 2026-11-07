@@ -1,0 +1,19 @@
+{
+ "scale": 10,
+ "classification": "synthetic benchmark",
+ "rows": {
+  "buildings": 62000,
+  "subsidence": 1488000,
+  "env_index": 558000,
+  "coh_series": 62000
+ },
+ "parquet_bytes": 73375937,
+ "aois": [
+  "huruma",
+  "kileleshwa",
+  "kilimani",
+  "mombasa",
+  "south_c"
+ ],
+ "build_seconds": 2.0
+}

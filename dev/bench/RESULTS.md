@@ -1309,3 +1309,186 @@ host throughout (load average 6–14, peaks 32); rounds were interleaved so both
 Two optimizations came from this measurement, both keeping every check: the database checks became
 one grouped query per check instead of six per AOI (≈ 280 → 30 ms), and the API validates through its
 serving connection instead of opening a second one.
+
+---
+
+# Appendix — InSAR dataset milestone: performance, scalability, integrity (recorded 2026-11-07, baseline `7d30e6f`)
+
+**Status: PARTIAL.** Generation was measured at every scale (3 interleaved rounds). The API
+cold-start campaign, the 3,000-request / 5-minute / 10-minute load runs and the 10× / 50× / 100×
+scale tests were **not completed** (§F); the figures for them below are preliminary and labelled.
+
+**Variants** — three backend trees, the same interpreter and libraries: `orig` = `f79a601` (no
+dataset generations: `seed_synthetic.build_duckdb`), `base` = `7d30e6f` (generations, first
+implementation), `new` = this change. **Host**: i7-8665U 4C/8T, 7.6 GiB, WSL2 Ubuntu 22.04, Python
+3.10.12, DuckDB 1.5.6, pyarrow 25.0.1, shapely 2.1.2. Shared with other sessions: every run held the
+host benchmark locks and was gated on < 1.3 foreign cores, re-run above 1.5 (none needed; foreign
+cores per round in the table). The CPU-speed probe varied 19–73 ms between rounds (thermal / load).
+
+**Fixtures** (`dev/bench/insar_fixture.py`; counts in `results/insar-dataset-milestone/fixture-x*.json`):
+1× = the representative fixture, regenerated from code by `seed_synthetic` and **byte-identical,
+table for table, to the legacy `backend/data/parquet`** the previous appendix used (checked). 10× /
+50× / 100× are **SYNTHETIC BENCHMARK** sizes: K copies of every building per AOI (same 5 AOIs,
+partitioning, 24 monthly / 9 quarterly / 24-epoch rows per building, ids + K·10⁶, footprints moved
+≤ 4.5 m, deformation × [0.99, 1.01], coherence × [0.994, 1]). They are engineering stress sizes, not
+Weespas coverage.
+
+**Commands** (InSAR venv, repository root):
+
+```bash
+python dev/bench/insar_fixture.py --out $F --scales 1,10,50,100
+python dev/bench/insar_scale_bench.py generation --fixtures $F --scales 1,10,50,100 --rounds 3 \
+    --variant orig=$ORIG --variant base=$BASE --variant new=InSAR-Final-main/backend --out generation.json
+python dev/bench/insar_scale_bench.py api        (same arguments) --endpoint-requests 200 --out api.json
+python dev/bench/insar_load_bench.py --tree InSAR-Final-main/backend --variant new --data $DATA --warmup 300 \
+    --phase requests:3000:16:18.6 --phase sustained:300s:16:18.6 --phase elevated:600s:32:37.1 \
+    --phase capacity-c16:60s:16 --phase capacity-c32:60s:32 --out load-new.json
+INSAR_SCALE_TEST_FACTORS=10,50,100 python -m pytest tests/test_scale_generation.py      # from backend/
+python dev/bench/summarize_insar.py RESULTS_DIR                                          # these tables
+```
+
+Per repetition (generation): prepare a candidate, write every partition (zstd; "geoparquet"),
+finalize, publish (`activate(validated=True)`), then time a stand-alone `validate_generation`
+("validate", what `activate` / the CLI run). `orig`'s finalize = `build_duckdb` exactly as the
+previous appendix measured it. 1×: 5 warm-ups + 30 measured per round; 10×: 2 + 10; 50× / 100×:
+1 + 3 (the operation does not permit 30 at those sizes in this session). Peak RSS: VmHWM reset before
+finalize; "before" is the process's RSS at that moment (it has just read the fixture). Raw:
+`results/insar-dataset-milestone/generation.json` (`generation-superseded-run1.json` is a stopped
+first run on code without the two scale fixes below; kept for transparency, not used).
+
+### A. Generation per scale (median of per-round medians; rounds listed)
+
+| Scale | Rows (b / ts / env / coh) | Parquet MB | Variant | finalize ms (rounds) | min–max | publish ms P95 | validate ms | end-to-end ms | finalize CPU s | peak RSS MiB (before → peak) | generation MB | peak extra disk MB | foreign cores |
+|---|---|---:|---|---|---|---:|---:|---:|---:|---|---:|---:|---|
+| 1× | 6,200 / 148,800 / 55,800 / 6,200 | 10 | orig | **367** (367 / 387 / 359) | 254–666 | — | — | 677 | 1.20 | 415 → 439 | 10.2 | 0.02 | 0.54 / 0.51 / 0.54 |
+| 1× | 6,200 / 148,800 / 55,800 / 6,200 | 10 | base | **1,125** (1,125 / 1,116 / 1,165) | 770–2,086 | 70.1 | 359 | 1,457 | 4.17 | 416 → 465 | 10.5 | 0.00 | 0.56 / 0.58 / 0.57 |
+| 1× | 6,200 / 148,800 / 55,800 / 6,200 | 10 | new | **455** (455 / 479 / 440) | 302–684 | 55.5 | 210 | 727 | 1.00 | 426 → 494 | 10.5 | 0.00 | 0.4 / 0.42 / 0.42 |
+| 10× | 62,000 / 1,488,000 / 558,000 / 62,000 | 73 | orig | **261** (407 / 259 / 261) | 228–705 | — | — | 1,554 | 1.15 | 492 → 573 | 73.7 | 0.02 | 0.5 / 0.36 / 0.39 |
+| 10× | 62,000 / 1,488,000 / 558,000 / 62,000 | 73 | base | **1,448** (1,448 / 1,489 / 1,413) | 1,339–1,753 | 38.4 | 599 | 2,694 | 5.04 | 482 → 546 | 73.9 | 0.00 | 0.48 / 0.44 / 0.44 |
+| 10× | 62,000 / 1,488,000 / 558,000 / 62,000 | 73 | new | **747** (752 / 747 / 701) | 667–1,014 | 19.2 | 570 | 2,024 | 3.40 | 628 → 836 | 73.9 | 0.00 | 0.32 / 0.27 / 0.35 |
+| 50× | 310,000 / 7,440,000 / 2,790,000 / 310,000 | 327 | orig | **283** (283 / 299 / 282) | 262–336 | — | — | 4,709 | 1.16 | 606 → 674 | 327.3 | 0.02 | 0.32 / 0.35 / 0.38 |
+| 50× | 310,000 / 7,440,000 / 2,790,000 / 310,000 | 327 | base | **3,713** (3,713 / 3,635 / 3,752) | 3,625–4,017 | 9.4 (median) | 1,753 | 8,155 | 10.73 | 603 → 762 | 327.6 | 0.00 | 0.39 / 0.39 / 0.37 |
+| 50× | 310,000 / 7,440,000 / 2,790,000 / 310,000 | 327 | new | **3,167** (3,145 / 3,167 / 3,614) | 2,987–3,823 | 13.4 (median) | 2,587 | 7,646 | 17.64 | 697 → 1,058 | 327.6 | 0.00 | 0.32 / 0.33 / 0.27 |
+| 100× | 620,000 / 14,880,000 / 5,580,000 / 620,000 | 644 | orig | **333** (333 / 436 / 299) | 268–547 | — | — | 9,903 | 1.30 | 752 → 812 | 644.9 | 0.02 | 0.36 / 0.38 / 0.36 |
+| 100× | 620,000 / 14,880,000 / 5,580,000 / 620,000 | 644 | base | **7,252** (8,131 / 7,252 / 6,921) | 6,803–8,301 | 8.6 (median) | 3,119 | 16,423 | 20.21 | 758 → 903 | 645.2 | 0.00 | 0.41 / 0.38 / 0.39 |
+| 100× | 620,000 / 14,880,000 / 5,580,000 / 620,000 | 644 | new | **6,541** (6,541 / 6,245 / 6,643) | 6,229–7,121 | 14.7 (median) | 5,121 | 15,651 | 37.57 | 864 → 1,393 | 645.2 | 0.00 | 0.36 / 0.34 / 0.33 |
+
+#### Stages of `new` finalize (median ms over all measured repetitions)
+
+| Scale | parquet_validation | engine | database_build | database_validation | checksum_wait | manifest | verification | finalization | total | checksum_busy | verification_checksum | geoparquet | prep | publish |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1× | 21.1 | 23.2 | 148.1 | 127.8 | 0.0 | 52.1 | 50.6 | 4.9 | 449.2 | 29.6 | 26.8 | 199.5 | 1.2 | 33.4 |
+| 10× | 21.6 | 20.3 | 86.0 | 448.4 | 0.1 | 32.2 | 109.8 | 3.7 | 737.1 | 80.6 | 86.5 | 1,088.3 | 1.5 | 12.7 |
+| 50× | 37.3 | 21.6 | 109.5 | 2,550.9 | 0.0 | 58.0 | 396.6 | 14.8 | 3,166.0 | 2,089.5 | 375.8 | 3,727.7 | 1.3 | 13.4 |
+| 100× | 56.4 | 22.2 | 144.6 | 5,286.4 | 0.0 | 58.3 | 821.0 | 14.9 | 6,540.3 | 4,788.6 | 802.6 | 7,686.0 | 1.2 | 14.7 |
+
+#### Stages of `base` (7d30e6f) finalize (median ms)
+
+| Scale | parquet_validation | database_build | manifest | generation_validation | total | geoparquet | publish |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1× | 40.2 | 363.8 | 326.4 | 372.5 | 1,135.4 | 226.0 | 48.7 |
+| 10× | 32.9 | 229.0 | 606.6 | 567.1 | 1,447.4 | 1,060.0 | 20.0 |
+| 50× | 43.6 | 220.3 | 1,769.5 | 1,687.9 | 3,713.2 | 3,664.7 | 9.4 |
+| 100× | 64.6 | 230.9 | 3,465.3 | 3,278.3 | 7,083.4 | 7,717.3 | 8.6 |
+
+
+**Reading it.**
+
+* **The 1× regression is corrected relative to `7d30e6f`** — 1,125 → 455 ms (−60 %), with every check
+  kept and more added — **but not to the ≤ 120 % target against `orig`**: 455 / 367 = **124 %**
+  (run 2). The superseded run 1 (on the same `orig`, slightly different validation code) gave 391 /
+  363 = 108 %. The difference is I/O, not CPU: `database_build` (128–172 ms) and `manifest`
+  (21–52 ms) are dominated by the first fsyncs after 10 MB of Parquet was just written (ext4 ordered
+  mode flushes it) — `orig`'s close pays the same flush inside its 367 ms. The previous appendix's
+  268 / 358 / 303 ms baseline was **reproduced only approximately** (367 / 387 / 359 here, a
+  different, write-then-build procedure and a hotter host); a bare repeated `build_duckdb` loop gave
+  178–261 ms. The 364 ms threshold is therefore not used; the like-for-like ratio is.
+* **Where `7d30e6f` lost its time** (profiled): loading DuckDB's `spatial` extension (~130 ms per
+  instance) three times per finalize — build, manifest-stage checks, full re-validation — and every
+  database check run twice. The checks themselves cost ~30 ms (database) + ~20 ms (evidence) +
+  ~30 ms (SHA-256). `new`: no extension at all (§9 of docs/DATASETS.md), one engine, each check once,
+  concurrent, hashing overlapped.
+* **Scaling.** `orig` is flat (views only, no validation): it is no baseline above 1×. Against
+  `base`, `new` is faster at every scale (−48 % at 10×, −15 % at 50×, −10 % at 100×) while checking
+  far more (§7 evidence rules). Generation time is ~linear in rows above 10×; the longest stage is
+  database validation, and in it the footprint validity pass (shapely creates geometry objects
+  under the GIL: ~0.8 s per 310 k footprints). Disk: the generation is the Parquet + 0.3 MB; no
+  extra temporary disk was observed (DuckDB never spilled).
+* **Resources at scale — NOT MET.** Peak RSS of finalize exceeds `base` by +6 % at 1×, but +53 % at
+  10×, +39 % at 50× and +54 % at 100× (absolute 494 / 836 / 1,058 / 1,393 MiB), and finalize CPU
+  is 1.6–1.9× `base` above 10× (concurrent checks + the geometry pass). Stand-alone validation is
+  also slower than `base` above 10× (2.6 s vs 1.8 s at 50×). Two scale fixes were already made from
+  this measurement (the time-series grid check without a per-building DISTINCT: 1.35 s / +569 MiB →
+  0.40 s / +103 MiB at 50×; geometry in parallel batches). A DuckDB memory limit does not reduce
+  the peak (it is not DuckDB buffer memory). Next: profile the remaining peak (geometry batch size,
+  per-thread allocator arenas of the concurrent checks), make the validation concurrency
+  scale-aware, and validate only partitions whose checksums differ from an already-validated
+  generation (carried-over AOIs are byte-identical).
+* **Publication**: P95 55.5 ms at 1× (`base` 70.1 ms); 13–15 ms medians at scale (`base` 9–20 ms):
+  four fsynced steps (intent, pointer, commit, clear) instead of two.
+
+### B. API startup (1×) — preliminary, NOT VERIFIED (ad-hoc, 2–3 samples per variant)
+
+Fresh process: `import app.main` + lifespan, TestClient (as the previous appendix). Before the
+forked validator the in-process validation raised peak RSS to 343–409 MiB (+16–37 % over `orig`'s
+292–300 MiB); validation in a forked child (docs/DATASETS.md §5) measured **322–327 MiB (+8–10 %)**,
+lifespan 404–438 ms (`orig` 389–435 ms), import 1.32–1.38 s vs 1.17–1.25 s (spread, not attributable:
+identical modules differed by ±0.1 s). Not enough samples for a ±10 % verdict: **NOT VERIFIED.**
+
+### C. Load (1×, `new`, 2 uvicorn workers) — preliminary, NOT VERIFIED (short phases)
+
+Normal load = the documented launch-peak InSAR rate: 72 req/s design peak × InSAR's 13.2 / 51.2
+share of the launch mix = **18.6 req/s**, offered by 16 virtual users (the launch campaign's c16)
+with exponential think times; elevated = 32 users at 37.1 req/s (the model's 2× peak). This is
+**InSAR endpoints only** (no auth / session-authority call / rate limiter), not the whole-platform
+35 req/s of §0. Mix and checks: `insar_load_bench.py` docstring (the launch campaign's InSAR
+weights + `/health/dataset`; every bundle byte-compared, generation header checked).
+
+| Phase | Requests | Achieved rps | P50 / P95 / P99 ms | Errors | 503 shed | Server RSS MiB start → end | CPU ms / req |
+|---|---:|---:|---|---:|---:|---|---:|
+| paced c16 → 18.6 req/s (400 requests, not 3,000) | 400 | 16.7 | 46.5 / 127.7 / 147.8 | 0 | 0 | 675 → 661 | 77 (mostly idle workers' baseline) |
+| unpaced c16, 20 s (capacity) | 2,231 | 110.4 | 140.1 / 260.6 / 311.7 | 0 | 0 | 764 → 854 | 43.7 |
+
+Per endpoint at the paced load (P50 / P95 ms): buildings 67 / 143, at-date 72 / 133, risk summary
+52 / 94, time series 38 / 91, AOI list 19 / 66, bundle 40 / —, revalidated bundle 13 / 34, dataset
+metadata 11 / 35. Saturation is CPU (5.5 of 8 hardware threads busy at c16): DuckDB thread count per
+serving query mattered — 1 thread: 141 rps / P50 102 ms at c16 vs 101–112 rps with 2–8
+(`INSAR_DUCKDB_THREADS`, default unchanged pending the full run).
+
+### D. Integrity and provenance evidence (tests, all passing)
+
+`tests/test_evidence_validation.py` (36: every unavailable / contradictory / packed-coherence case
+rejected; partial observations accepted), `tests/test_generation_integrity.py` (36: file AND directory
+permissions, 7 deliberate-tamper cases detected and refused at activation and API start, edited
+manifest breaks the pointer pin, partition and manifest contradictions), `tests/test_publication_recovery.py`
+(24: crash and I/O failure at every publication stage, recovery idempotence, concurrent publishers
+and recoverers, legacy pointers), `tests/test_api_generations.py` (17: both validation modes,
+validator crash / hang / error, pointer flips during serving), `tests/test_bundle_equivalence.py`
+(bundles byte-identical to the previous builder), `tests/test_sustained_load.py`, `tests/test_scale_generation.py` (2×).
+
+### E. Acceptance
+
+| Target | Result | Status |
+|---|---|---|
+| Original-fixture generation ≤ 120 % of reproducible baseline | 455 ms vs `orig` 367 ms = 124 % (run 1: 108 %); `base` 1,125 ms | **NOT MET** (run 2), borderline; regression vs `7d30e6f` corrected (−60 %) |
+| Original baseline reproduced | 367 / 387 / 359 ms vs recorded 268 / 358 / 303 | **NOT VERIFIED** (procedure + host differ; ratio used) |
+| Cold API startup ≤ 110 % | ad hoc ~+8 % | **NOT VERIFIED** (campaign not run) |
+| API P50 ≤ 75 / P95 ≤ 150 / P99 ≤ 250 ms (normal load) | 46.5 / 127.7 / 147.8 ms on 400 requests | **NOT VERIFIED** (3,000-request run not done) |
+| 3,000 requests, 0 unexpected errors | 400 + 2,231 requests, 0 errors | **NOT VERIFIED** |
+| Sustained normal ≥ 5 min | not run | **NOT VERIFIED** |
+| Elevated 2× ≥ 10 min | not run (20 s capacity probe only) | **NOT VERIFIED** |
+| Pointer publication P95 ≤ 100 ms | 55.5 ms (1×, n = 90) | **PASS** |
+| Memory overhead ≤ 15 % | API startup ~+8–10 % (ad hoc); finalize +6 % at 1×, +39–54 % at 10–100× vs `base` | **NOT MET** at scale; startup NOT VERIFIED |
+| 10× / 50× / 100× results | generation complete (above); API / endpoint latency at scale not run | **PARTIAL** |
+| Provenance: unavailable / contradictory evidence rejected | 26 rejection cases + accepted partial cases | **PASS** |
+| Tamper protection | 7 deliberate-modification cases detected; API refuses | **PASS** |
+| Audit recovery | every stage, crash + I/O failure, idempotent | **PASS** |
+
+### F. Not completed, and why
+
+The full API / load / scale-test campaign was started and stopped twice to fix what it revealed (the
+scale memory and time of validation), then not restarted: it needs ~2.5 hours of the shared host,
+and an action of this session that killed processes by a broad name pattern (`uvicorn app.main`,
+while stopping its own benchmark children) may have hit another session's processes — the session
+stopped before running more host-wide load. To complete: run the commands above (stage order:
+generation, api, load, scale tests).

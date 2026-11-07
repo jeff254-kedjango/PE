@@ -1,0 +1,30 @@
+{
+  "interval_s": 30,
+  "failures_before_alert": 2,
+  "repeat_after_s": 1800,
+  "timeout_s": 5,
+  "state_file": "/var/lib/pe-probe/state.json",
+  "webhooks": [{"url_env": "PE_ALERT_WEBHOOK_URL"}],
+  "checks": [
+    {"name": "weespas-ready", "kind": "http", "url": "http://10.0.0.10:8000/health/ready",
+     "severity": "critical", "runbook": "ops/RUNBOOKS.md#weespas-not-ready"},
+    {"name": "authority-ready", "kind": "http", "url": "http://10.0.0.11:8010/health/ready",
+     "severity": "critical", "runbook": "ops/RUNBOOKS.md#authority-not-ready"},
+    {"name": "commerce-ready", "kind": "http", "url": "http://10.0.0.12:8003/health/ready",
+     "severity": "critical", "runbook": "ops/RUNBOOKS.md#commerce-not-ready"},
+    {"name": "commerce-authority", "kind": "http", "url": "http://10.0.0.12:8003/health/authority",
+     "severity": "critical", "runbook": "ops/RUNBOOKS.md#authority-not-ready"},
+    {"name": "insar-authority", "kind": "http", "url": "http://10.0.0.13:8002/health/authority",
+     "severity": "critical", "runbook": "ops/RUNBOOKS.md#authority-not-ready"},
+    {"name": "celery-heartbeat", "kind": "redis_key_age", "redis_url_env": "PE_PROBE_REDIS_URL",
+     "key": "pe:monitor:celery_heartbeat", "max_age_s": 300,
+     "severity": "critical", "runbook": "ops/RUNBOOKS.md#celery-heartbeat-stale"},
+    {"name": "celery-backlog", "kind": "redis_list_len", "redis_url_env": "PE_PROBE_BROKER_URL",
+     "keys": ["default", "auth", "analytics", "feeds", "media"], "max": 1000,
+     "severity": "warning", "runbook": "ops/RUNBOOKS.md#celery-backlog"},
+    {"name": "weespas-backup", "kind": "backup_status", "path": "/var/backups/pe/weespas/latest.json",
+     "max_age_s": 5400, "severity": "critical", "runbook": "ops/RUNBOOKS.md#backup-stale"},
+    {"name": "commerce-backup", "kind": "backup_status", "path": "/var/backups/pe/commerce/latest.json",
+     "max_age_s": 5400, "severity": "critical", "runbook": "ops/RUNBOOKS.md#backup-stale"}
+  ]
+}

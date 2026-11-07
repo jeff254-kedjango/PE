@@ -1,15 +1,19 @@
 import logging
 import mimetypes
+import os
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from PE.weespas.core.config import settings
-from PE.weespas.core.database import create_tables, get_authority_db
+from PE.weespas.core import health, metrics
+from PE.ops.observability import RequestContext, configure_logging
+from PE.weespas.core.database import authority_engine, create_tables, engine, get_authority_db
+from PE.weespas.core.schema_check import verify_database
 from PE.weespas.routers.properties import router as properties_router
 from PE.weespas.routers.auth import router as auth_router
 from PE.weespas.routers.contact import router as contact_router
@@ -40,6 +44,11 @@ from PE.weespas.middleware import SessionMiddleware
 from PE.weespas.middleware.admission import AdmissionLimit
 
 logger = logging.getLogger(__name__)
+
+# Structured JSON logs with request ids and secret redaction (ops/observability.py) in production,
+# or wherever LOG_FORMAT is set; development / test keep the default logging untouched.
+if (settings.app_env or "").strip().lower() not in {"development", "test"} or os.environ.get("LOG_FORMAT"):
+    configure_logging("weespas")
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -100,6 +109,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Outermost (added last): every request — including one refused by admission control or CORS — gets
+# a request id (X-Request-ID, on its log records too), one `http.request` record and its metrics.
+app.add_middleware(RequestContext, on_complete=metrics.observe_request)
+
 # ===================== STARTUP EVENTS =====================
 @app.on_event("startup")
 async def startup_event():
@@ -110,8 +123,21 @@ async def startup_event():
     verified, anyone who registered that address on a fresh / staging / restored
     database became admin at the next restart. The first administrator is now
     created by an explicit operator action — scripts/bootstrap_admin.py — and every
-    later one through the admin-only role endpoints."""
-    create_tables()
+    later one through the admin-only role endpoints.
+
+    Schema: DATABASE_SCHEMA_STARTUP (config.py). "create" (development / test) builds missing
+    tables; "verify" (production) changes nothing and refuses to start unless the schema is at this
+    release, the guards are in force and both pools connect as restricted runtime roles
+    (core/schema_check.py, ops/README.md)."""
+    if settings.schema_startup_mode == "create":
+        create_tables()
+        health.STATE["schema"] = "created"
+    else:
+        from starlette.concurrency import run_in_threadpool
+        await run_in_threadpool(verify_database, engine)
+        if settings.authority_database_url:
+            await run_in_threadpool(verify_database, authority_engine, schema=False)
+        health.STATE["schema"] = "verified"
     # Commerce / InSAR authorize from the session authority (SECURITY.md §11.12). Retire the
     # pre-M3 Redis checkpoint so an un-upgraded commerce / InSAR instance refuses every token
     # instead of trusting markers that may be stale. Best-effort; nothing here depends on it.
@@ -203,6 +229,18 @@ def authority_health(db=Depends(get_authority_db)):
     503 otherwise — then every protected request on Weespas, commerce and InSAR is refused
     with 503 (fail closed). Runbook: SECURITY.md §11.12. No tokens, no session ids."""
     return authority_health_body(db)
+
+
+@app.get("/health/ready", include_in_schema=False)
+def readiness(db=Depends(get_authority_db)):
+    """Can this process serve? Database primary, Redis, verified schema (core/health.py)."""
+    return health.readiness(db)
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics(authorization: str | None = Header(default=None)):
+    """Prometheus exposition (core/metrics.py); 404 unless METRICS_TOKEN is set, then bearer-only."""
+    return metrics.metrics_endpoint(authorization)
 
 
 # The pre-M3 readiness route, kept for existing probes: same answer as /health/authority

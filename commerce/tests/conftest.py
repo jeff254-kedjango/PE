@@ -119,10 +119,13 @@ def _register_sqlite_math(dbapi_conn, _rec):  # pragma: no cover - connection ho
 # The suites above run on SQLite by default — fast, but SQLite is not the production engine (it
 # ignores VARCHAR lengths, has no partial unique indexes, no row locks, no PostGIS). With
 # COMMERCE_TEST_DB=postgres every `db_session` is instead a FRESH database on the
-# COMMERCE_TEST_PG_URL server, cloned from a template built the way production builds it:
-# PostGIS, create_all, then the additive DDL (core/database.py — where e.g. the one-open-order
-# partial unique index lives). CI runs the money and integrity suites this way
-# (ci/test-backend.sh commerce).
+# COMMERCE_TEST_PG_URL server, cloned from a template built the way production builds it, under
+# the production privilege model (ops/db/privileges.py): a superuser PROVISIONS the roles and
+# PostGIS; the schema (create_all, then the additive DDL — core/database.py, where e.g. the
+# one-open-order partial unique index lives) is built by the migrator AS the owner role; and every
+# test then runs AS the restricted RUNTIME role (commerce_app: DML only, no DDL, no TRUNCATE, and no
+# UPDATE / DELETE on the order event log or receipts). So the whole suite doubles as the proof that
+# the application's workflows need nothing more. CI runs it this way (ci/test-backend.sh commerce).
 _PG_MODE = os.environ.get("COMMERCE_TEST_DB", "sqlite").strip().lower() == "postgres"
 
 
@@ -135,26 +138,43 @@ def _pg_template():
 
     from PE.commerce.core import database as cdb
     import PE.commerce.models  # noqa: F401
+    from PE.ops.db import privileges as P
 
     url = os.environ.get("COMMERCE_TEST_PG_URL")
     if not url:
         pytest.fail("COMMERCE_TEST_DB=postgres needs COMMERCE_TEST_PG_URL (a disposable PostGIS server)")
     admin = create_engine(url, isolation_level="AUTOCOMMIT")
-    name = "ctmpl_" + uuid.uuid4().hex[:10]
+    tag = uuid.uuid4().hex[:8]
+    name = "ctmpl_" + tag
+    model = P.COMMERCE.with_prefix(f"ct{tag}_")
     with admin.connect() as c:
         c.execute(text(f"CREATE DATABASE {name}"))
     tmpl_url = make_url(url).set(database=name)
     eng = create_engine(tmpl_url)
     with eng.begin() as c:
-        c.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
-    cdb.Base.metadata.create_all(eng)
-    with eng.begin() as c:
+        P.provision(c, model, log=lambda *_: None)          # roles, PostGIS, ownership, grants
+    eng.dispose()
+    owner = create_engine(tmpl_url.set(username=model.migrator, password=None))
+
+    @event.listens_for(owner, "connect")
+    def _as_owner(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute(f"SET ROLE {model.owner}")
+        cur.close()
+        dbapi_conn.commit()
+
+    cdb.Base.metadata.create_all(owner)
+    with owner.begin() as c:
         for stmt in cdb._ADDITIVE_DDL:
             c.execute(text(stmt))
-    eng.dispose()
-    yield admin, tmpl_url, name
+        P.apply_grants(c, model)
+        assert P.audit(c, model) == []
+    owner.dispose()
+    yield admin, tmpl_url, name, model
     with admin.connect() as c:
         c.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+        for role in reversed(model.all_roles):
+            c.execute(text(f"DROP ROLE IF EXISTS {role}"))
     admin.dispose()
 
 
@@ -163,11 +183,27 @@ def _pg_db_session(request):
 
     from sqlalchemy import text
 
-    admin, tmpl_url, tmpl = request.getfixturevalue("_pg_template")
+    admin, tmpl_url, tmpl, model = request.getfixturevalue("_pg_template")
     name = "ct_" + uuid.uuid4().hex[:12]
+    runtime = model.readwrite[0]
+    # @pytest.mark.db_owner: the few tests of a DEVELOPMENT tool that legitimately rewrites rows the
+    # runtime role may never touch (scripts/seed_weesstock_credit.py back-dates and purges seeded
+    # receipts and order events) run as the owner — exactly what that tool needs in a real stack.
+    as_owner = request.node.get_closest_marker("db_owner") is not None
+    role = model.migrator if as_owner else runtime
     with admin.connect() as c:
-        c.execute(text(f"CREATE DATABASE {name} TEMPLATE {tmpl}"))
-    engine = create_engine(tmpl_url.set(database=name))
+        c.execute(text(f"CREATE DATABASE {name} TEMPLATE {tmpl} OWNER {model.owner}"))
+        # A database's own ACL is not copied from its template: restore the provisioned one.
+        c.execute(text(f"REVOKE ALL ON DATABASE {name} FROM PUBLIC"))
+        c.execute(text(f"GRANT CONNECT ON DATABASE {name} TO {runtime}, {model.migrator}"))
+    engine = create_engine(tmpl_url.set(database=name, username=role, password=None))
+    if as_owner:
+        @event.listens_for(engine, "connect")
+        def _as_owner(dbapi_conn, _rec):
+            cur = dbapi_conn.cursor()
+            cur.execute(f"SET ROLE {model.owner}")
+            cur.close()
+            dbapi_conn.commit()
     db = sessionmaker(bind=engine)()
     try:
         yield db

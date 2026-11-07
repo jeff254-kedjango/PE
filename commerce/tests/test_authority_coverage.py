@@ -11,7 +11,8 @@ from PE.commerce.core.auth import get_current_principal
 from PE.commerce.main import app
 from PE.commerce.routers.shop_views import _optional_principal
 
-PUBLIC = {("GET", "/health"), ("GET", "/health/authority")}
+PUBLIC = {("GET", "/health"), ("GET", "/health/authority"),
+          ("GET", "/health/ready")}   # readiness probe: dependency status words only (main.py)
 
 
 def _calls(dependant):

@@ -37,6 +37,23 @@ class Settings(BaseSettings):
     # full SQLAlchemy URL; SECRET_KEY signs JWTs — rotating it logs everyone out.
     database_url: str
     secret_key: str
+    # ---- Database privilege separation (ops/README.md, ops/db/privileges.py) ----
+    # What start-up does to the schema: "create" runs create_all (local stacks and tests: the
+    # connecting role builds what is missing), "verify" changes NOTHING — it checks that the schema
+    # is installed and migrated to this release, that the guard triggers are in force, and that the
+    # connected role is a restricted RUNTIME role (owns nothing, cannot SET ROLE an owner, cannot
+    # CREATE, TRUNCATE or alter the append-only tables) — and refuses to start otherwise. Empty =
+    # "verify" when APP_ENV is production, "create" for development / test. "create" is refused
+    # in production: schema changes are made by the migration process with its own credential
+    # (python -m PE.weespas.scripts.db_migrate), never by the application at start-up.
+    database_schema_startup: str = ""
+    # The session authority's pool (core/database.py authority_engine). Empty = DATABASE_URL. In
+    # the separated model the authority process connects as the read-only weespas_authority role.
+    authority_database_url: str = ""
+    # ---- Monitoring (ops/README.md) ----
+    # GET /metrics (Prometheus text) needs `Authorization: Bearer <METRICS_TOKEN>`; empty = the route
+    # answers 404 (off). The gateway also refuses /metrics from the internet (deploy/insar-gateway.conf).
+    metrics_token: str = ""
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
     # Defaults to False (was True). `debug` no longer changes ANY authentication
@@ -503,6 +520,13 @@ class Settings(BaseSettings):
         return bool(self.at_api_key)
 
     @property
+    def schema_startup_mode(self) -> str:
+        mode = (self.database_schema_startup or "").strip().lower()
+        if mode:
+            return mode
+        return "create" if (self.app_env or "").strip().lower() in {"development", "test"} else "verify"
+
+    @property
     def is_test_outbox(self) -> bool:
         return (self.sms_provider or "").strip().lower() == "test_outbox"
 
@@ -541,6 +565,16 @@ class Settings(BaseSettings):
             if int(getattr(self, name)) < 0:
                 raise ValueError(f"{name.upper()} cannot be negative")
 
+        mode = self.schema_startup_mode
+        if mode not in {"create", "verify"}:
+            raise ValueError(f"DATABASE_SCHEMA_STARTUP must be 'create' or 'verify', got {mode!r}")
+        if mode == "create" and (self.app_env or "").strip().lower() not in {"development", "test"}:
+            raise ValueError(
+                "DATABASE_SCHEMA_STARTUP=create is refused when APP_ENV is production: the "
+                "application never changes the schema at start-up there. Install or upgrade the "
+                "schema with the migration credential (python -m PE.weespas.scripts.db_migrate; "
+                "ops/README.md), or set APP_ENV=development for a local stack. Refusing to start.")
+
         # SECRET_KEY signs every HS256 access token (an admin token included), keys the
         # one-time-code HMACs and derives the queued-SMS Fernet key. A guessable value is
         # a full compromise, so a production deployment refuses to boot with one of the
@@ -555,7 +589,7 @@ class Settings(BaseSettings):
                     "`python -c 'import secrets; print(secrets.token_urlsafe(48))'`, or set "
                     "APP_ENV=development for a local stack). Refusing to start."
                 )
-            for name in ("commerce_introspection_secret", "insar_introspection_secret"):
+            for name in ("commerce_introspection_secret", "insar_introspection_secret", "metrics_token"):
                 value = getattr(self, name) or ""
                 if value and len(value) < _MIN_SECRET_KEY_LEN:
                     raise ValueError(f"{name.upper()} must be at least {_MIN_SECRET_KEY_LEN} "

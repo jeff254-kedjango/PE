@@ -11,6 +11,7 @@ the service unauthenticated (contrast the InSAR read app, which may run public).
 modern lifespan context manager (InSAR style) to host the guard.
 """
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -21,7 +22,9 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from PE.commerce.core.admission import AdmissionLimit
 from PE.commerce.core.config import settings
-from PE.commerce.core.database import create_tables
+from PE.commerce.core.database import create_tables, engine
+from PE.commerce.core.schema_check import verify_database
+from PE.ops.observability import RequestContext, configure_logging
 from PE.commerce.routers.feed import router as feed_router
 from PE.commerce.routers.sellers import router as sellers_router
 from PE.commerce.routers.engagement import router as engagement_router
@@ -79,8 +82,24 @@ async def lifespan(_app: FastAPI):
             "commerce starting with auth DISABLED (no JWT public key) — dev only; "
             "every protected endpoint will return 503 until a key is provisioned."
         )
-    create_tables()
+    # Schema (DATABASE_SCHEMA_STARTUP, config.py): "create" builds / upgrades it (development);
+    # "verify" (production) changes nothing and refuses to start unless it is complete and the
+    # connection is a restricted runtime role (core/schema_check.py, ops/README.md).
+    if settings.schema_startup_mode == "create":
+        create_tables()
+        _SCHEMA_STATE["schema"] = "created"
+    else:
+        verify_database(engine)
+        _SCHEMA_STATE["schema"] = "verified"
     yield
+
+
+_SCHEMA_STATE = {"schema": "not checked"}
+
+# Structured JSON logs + request ids + secret redaction (ops/observability.py) in production, or
+# wherever LOG_FORMAT is set; development keeps the default logging.
+if settings.is_production() or os.environ.get("LOG_FORMAT"):
+    configure_logging("commerce")
 
 
 app = FastAPI(title="Commerce API", version=VERSION, lifespan=lifespan)
@@ -110,6 +129,39 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Outermost: a request id (X-Request-ID) and one `http.request` record (route template, status,
+# duration) for every request, refused ones included. Commerce has no metrics library in its lock:
+# request rate, error rate and latency come from these records (ops/README.md, "Monitoring").
+app.add_middleware(RequestContext)
+
+
+@app.get("/health/ready", tags=["health"])
+def readiness():
+    """200 only when this instance can serve: its database answers, Redis answers (every money
+    action checks the denylist there and fails closed without it), and start-up created or verified
+    the schema. 503 names the failing check (exception types only). Bounded: 2 s connect timeout,
+    1 s Redis timeouts."""
+    from sqlalchemy import text
+
+    from PE.commerce.services.denylist import _get_client
+    checks: dict[str, str] = {}
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        checks["database"] = "ok"
+    except Exception as exc:
+        checks["database"] = f"unavailable ({type(exc).__name__})"
+    try:
+        _get_client().ping()
+        checks["redis"] = "ok"
+    except Exception as exc:
+        checks["redis"] = f"unavailable ({type(exc).__name__})"
+    checks["schema"] = _SCHEMA_STATE["schema"]
+    ok = checks["database"] == "ok" and checks["redis"] == "ok" and checks["schema"] in ("created", "verified")
+    if not ok:
+        logger.warning("health.not_ready %s", ", ".join(f"{k}={v}" for k, v in checks.items()))
+    return JSONResponse(status_code=200 if ok else 503, content={"status": "ready" if ok else "not_ready",
+                                                                 "checks": checks})
 
 
 @app.get("/health", tags=["health"])

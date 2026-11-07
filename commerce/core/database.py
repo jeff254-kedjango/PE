@@ -97,23 +97,26 @@ def schema_lock(bind):
             conn.exec_driver_sql(f"SELECT pg_advisory_unlock({_SCHEMA_LOCK_KEY})")
 
 
-def create_tables() -> None:
-    with schema_lock(engine):
-        _create_tables()
+def create_tables(bind=None) -> None:
+    """Install / upgrade the schema on `bind` (default: the application engine — development and
+    tests only; production runs it through scripts/db_migrate.py with the migration credential)."""
+    bind = bind if bind is not None else engine
+    with schema_lock(bind):
+        _create_tables(bind)
 
 
-def _create_tables() -> None:
+def _create_tables(bind) -> None:
     # Importing the models package registers every table on Base.metadata.
     import PE.commerce.models  # noqa: F401
 
-    if engine.dialect.name == "postgresql":
-        _ensure_postgis()
+    if bind.dialect.name == "postgresql":
+        _ensure_postgis(bind)
 
-    Base.metadata.create_all(bind=engine)
+    Base.metadata.create_all(bind=bind)
 
-    if engine.dialect.name == "postgresql":
-        _apply_additive_columns()
-        _apply_search_indexes()
+    if bind.dialect.name == "postgresql":
+        _apply_additive_columns(bind)
+        _apply_search_indexes(bind)
 
     # Seed the Nairobi-metro neighbourhood rectangles (§8 Chunk C+). Idempotent: INSERT OR
     # IGNORE / ON CONFLICT DO NOTHING per slug — a restart on an already-seeded DB is a
@@ -121,7 +124,7 @@ def _create_tables() -> None:
     # imported inside the function so an app that only wants `create_tables` without the
     # seed doesn't pay the import cost.
     from PE.commerce.services.reverse_geocode import ensure_seeded as _seed_neighbourhoods
-    with SessionLocal() as _db:
+    with sessionmaker(autocommit=False, autoflush=False, bind=bind)() as _db:
         _seed_neighbourhoods(_db)
 
 
@@ -395,22 +398,22 @@ _SEARCH_TRGM_DDL: tuple[str, ...] = (
 )
 
 
-def _apply_additive_columns() -> None:
+def _apply_additive_columns(bind=None) -> None:
     """Run the additive DDL (PostgreSQL only — SQLite tests build the current schema directly
     via create_all, so they never need it). Each statement is idempotent."""
-    with engine.begin() as conn:
+    with (bind if bind is not None else engine).begin() as conn:
         for stmt in _ADDITIVE_DDL:
             conn.execute(text(stmt))
 
 
-def _apply_search_indexes() -> None:
+def _apply_search_indexes(bind=None) -> None:
     """Best-effort creation of the pg_trgm search indexes (PostgreSQL only). Each statement runs in
     its OWN transaction so one failure can't roll back the others, and any failure is logged and
     swallowed — search is CORRECT without these indexes (it degrades to a bounded seq scan), so a
     missing extension privilege must never break boot. Idempotent (IF NOT EXISTS)."""
     for stmt in _SEARCH_TRGM_DDL:
         try:
-            with engine.begin() as conn:
+            with (bind if bind is not None else engine).begin() as conn:
                 conn.execute(text(stmt))
         except SQLAlchemyError as exc:
             logger.warning(
@@ -421,7 +424,7 @@ def _apply_search_indexes() -> None:
             )
 
 
-def _ensure_postgis() -> None:
+def _ensure_postgis(bind=None) -> None:
     """Guarantee the PostGIS extension exists before ``create_all`` builds the geography
     columns. Three boot scenarios, distinguished so failures are actionable, not opaque:
 
@@ -435,15 +438,16 @@ def _ensure_postgis() -> None:
          been pre-provisioned by a superuser, the documented prod path) and only then
          proceed; otherwise we raise a message that names the exact fix.
     """
+    bind = bind if bind is not None else engine
     try:
-        with engine.begin() as conn:
+        with bind.begin() as conn:
             conn.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
         return
     except SQLAlchemyError as exc:
         # Could be a privilege error (role can't CREATE EXTENSION) or the extension's
         # binaries not being installed on the server at all. Re-check actual state on a
         # fresh connection — the failed transaction above is already rolled back.
-        if _postgis_installed():
+        if _postgis_installed(bind):
             logger.warning(
                 "commerce: could not run CREATE EXTENSION postgis (%s), but the extension "
                 "is already present — continuing. (Expected for the least-privilege prod "
@@ -459,10 +463,10 @@ def _ensure_postgis() -> None:
         ) from exc
 
 
-def _postgis_installed() -> bool:
+def _postgis_installed(bind=None) -> bool:
     """True iff the PostGIS extension is registered in the current database. Uses a fresh
     connection so it is unaffected by the rolled-back CREATE EXTENSION transaction."""
-    with engine.connect() as conn:
+    with (bind if bind is not None else engine).connect() as conn:
         return bool(
             conn.execute(
                 text("SELECT 1 FROM pg_extension WHERE extname = 'postgis'")

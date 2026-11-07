@@ -43,6 +43,8 @@ celery_app = Celery(
         "PE.weespas.services.policy_tasks",
         # InSAR footprint-verification of a listing on upload (→ status + inbox)
         "PE.weespas.services.insar_verify_tasks",
+        # Monitoring — the beat → broker → worker heartbeat (ops/monitoring/probe.py)
+        "PE.weespas.services.monitoring_tasks",
     ],
 )
 
@@ -133,7 +135,67 @@ celery_app.conf.update(
         # Slow cadence: commercial-scale use is a rolling pattern, not per-request.
         # Bounded — only recomputes users with a commercial event in the window.
         "usage-profiles":             {"task": "policy.recompute_usage_profiles", "schedule": timedelta(minutes=30)},
+        # ---- Monitoring: end-to-end liveness of beat + broker + a default-queue worker ----
+        "monitoring-heartbeat":       {"task": "monitoring.heartbeat",            "schedule": timedelta(minutes=1)},
     },
     # Result expiry — we mostly use ignore_result=True; keep what remains short.
     result_expires=3600,
 )
+
+
+# ---- Worker start-up: the same database verification as the API (core/schema_check.py) ------------
+# A Celery worker / beat is a runtime database consumer like the API: in production
+# (DATABASE_SCHEMA_STARTUP=verify) it refuses to start unless the schema is at this release, the
+# guard triggers are in force and DATABASE_URL connects as a restricted runtime role (the separated
+# model gives the workers their own: weespas_worker — ops/README.md). Workers never create tables.
+from celery.signals import worker_init  # noqa: E402
+
+
+@worker_init.connect
+def _verify_database_on_worker_start(**_kw) -> None:
+    if settings.schema_startup_mode != "verify":
+        return
+    from PE.weespas.core.database import engine
+    from PE.weespas.core.schema_check import DatabaseNotReady, verify_database
+    from sqlalchemy.exc import SQLAlchemyError
+    try:
+        verify_database(engine)
+    except (DatabaseNotReady, SQLAlchemyError) as exc:
+        # Celery's signal dispatch logs and SWALLOWS an Exception from a receiver; SystemExit is not
+        # one, so this stops the worker before it consumes a task. An unreachable database is a
+        # refusal too: the credential was never checked (the supervisor restarts the worker).
+        raise SystemExit(f"weespas worker refusing to start: {type(exc).__name__}: "
+                         f"{getattr(exc, 'findings', None) or 'database unreachable'}") from exc
+
+
+
+# ---- Failure visibility (ops/README.md, "Monitoring") -------------------------------------------------
+# One structured line per failed or retried task — task name, id and exception TYPE only (arguments
+# and messages can carry phone numbers or tokens) — for log-based alerting (ops/RUNBOOKS.md).
+import logging as _logging  # noqa: E402
+
+from celery.signals import task_failure, task_retry  # noqa: E402
+
+_task_log = _logging.getLogger("pe.celery")
+
+
+@task_failure.connect
+def _log_task_failure(sender=None, task_id=None, exception=None, **_kw) -> None:
+    _task_log.error("celery.task_failed task=%s id=%s exc=%s", getattr(sender, "name", sender), task_id,
+                    type(exception).__name__)
+
+
+@task_retry.connect
+def _log_task_retry(sender=None, request=None, reason=None, **_kw) -> None:
+    _task_log.warning("celery.task_retry task=%s id=%s reason=%s", getattr(sender, "name", sender),
+                      getattr(request, "id", None), type(reason).__name__)
+
+
+if (settings.app_env or "").strip().lower() not in {"development", "test"} or os.environ.get("LOG_FORMAT"):
+    from celery.signals import setup_logging  # noqa: E402
+
+    @setup_logging.connect
+    def _structured_worker_logs(**_kw) -> None:
+        """Connected = Celery leaves logging to us: the same JSON + redaction as the API."""
+        from PE.ops.observability import configure_logging
+        configure_logging("weespas-worker")

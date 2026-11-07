@@ -65,8 +65,10 @@ def make_authority_engine(url: str):
 
     Its own small pool, so a burst of ordinary Weespas traffic can never starve authorization
     (and the reverse), with bounded waits everywhere: a decision that cannot be taken quickly is
-    refused (503), never queued for the 30 s a browser request may wait. Same DATABASE_URL — the
-    primary — on purpose: there is no setting that could point authorization at a replica."""
+    refused (503), never queued for the 30 s a browser request may wait. The same database as
+    DATABASE_URL — the primary: AUTHORITY_DATABASE_URL (empty = DATABASE_URL) only names a different,
+    read-only ROLE for it (ops/db/privileges.py), and a connection that reaches a hot standby is
+    refused at connect (_refuse_standby), whichever URL got it there."""
     postgres = url.startswith("postgresql")
     kwargs = dict(pool_size=settings.authority_db_pool_size,
                   max_overflow=settings.authority_db_max_overflow,
@@ -95,7 +97,7 @@ def make_authority_engine(url: str):
     return eng
 
 
-authority_engine = make_authority_engine(settings.database_url)
+authority_engine = make_authority_engine(settings.authority_database_url or settings.database_url)
 AuthoritySession = sessionmaker(autocommit=False, autoflush=False, bind=authority_engine)
 
 if _IS_POSTGRES:

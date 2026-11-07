@@ -74,7 +74,7 @@ for check in "${checks[@]}"; do
     sast)
       pe_step lock-tools pe_setup_venv tools
       tools="$(pe_venv tools)/bin"
-      py_targets=(weespas commerce mobility InSAR-Final-main/backend dev)
+      py_targets=(weespas commerce mobility InSAR-Final-main/backend dev ops)
       bandit_run() {
         local rc=0
         "$tools/bandit" -q -r "${py_targets[@]}" -x '*/.venv/*,*/node_modules/*,*/tests/*,*/e2e/*' \

@@ -42,33 +42,31 @@ one would put live credentials under the tests.
 
 ## Weespas database: install, upgrade, downgrade
 
-The application never runs migrations: at start-up it only runs `create_tables()` (`create_all`),
-which creates MISSING tables and never alters an existing one. Schema changes reach an existing
-database only through Alembic, so an operator runs it (with `ALEMBIC_DATABASE_URL`, or
-`DATABASE_URL`, pointing at the database):
+**Production uses separated database roles** ([`ops/README.md`](../ops/README.md)): a NOLOGIN owner,
+a migrator that reaches it only by `SET ROLE`, and restricted runtime roles for the API, workers and
+the session authority. In production the application never changes the schema: start-up only
+**verifies** it (`DATABASE_SCHEMA_STARTUP=verify`, the default with `APP_ENV=production`) and refuses
+to serve when the schema is not at this release, a guard is missing or disabled, or its credential
+can own, create, alter, truncate or assume the owner. Schema changes go through the migration process
+with its own credential; Alembic refuses to fall back to `DATABASE_URL` outside development / test.
 
 | Situation | Procedure | Proven by |
 |---|---|---|
-| fresh install | start the application once (or call `core.database.create_tables()`), then `alembic stamp head`. (`alembic upgrade head` on an EMPTY database does not work: the baseline revision assumes the legacy tables exist.) | `tests/postgres/test_fresh_install.py` |
-| every deployment onto an existing database | `alembic upgrade head` | `test_migration_upgrade.py`, `test_append_only_lifecycle.py` |
-| rollback | `alembic downgrade <revision>`. Downgrading below `e8f9a0b1c2d3` deliberately keeps the append-only guards (it logs that it does) | `test_append_only_lifecycle.py` |
+| fresh install | `python -m PE.ops.db provision --service weespas` (superuser), then `python -m PE.weespas.scripts.db_migrate install` (migrator: create_all + `alembic stamp head` as `weespas_owner`, grants, audit). (`alembic upgrade head` on an EMPTY database does not work: the baseline revision assumes the legacy tables exist.) | `test_privilege_separation.py`, `tests/postgres/test_fresh_install.py` |
+| an existing single-role database | `provision --legacy-role OLD`, `db_migrate upgrade --legacy-role OLD`, deploy, `retire-legacy` (ops/README.md §2.2) | `test_a_previous_release_database_moves_into_the_model` |
+| every deployment onto an existing database | back up, `db_migrate upgrade`, `python -m PE.ops.preflight`, roll the release | `test_migration_upgrade.py`, `test_append_only_lifecycle.py`, `test_migrations_refuse_the_runtime_credential` |
+| rollback | `alembic downgrade <revision>` with the migration credential. Downgrading below `e8f9a0b1c2d3` deliberately keeps the append-only guards (it logs that it does) | `test_append_only_lifecycle.py` |
+| development / test stacks | `APP_ENV=development` / `test`: start-up runs `create_all` as the connecting role, as before | the PR suites |
 
-**Required once on every existing database: `alembic upgrade head` to `e8f9a0b1c2d3`.** A database
-installed by the fresh-install procedure before `af132e7` has no append-only guard on
-`notification_audit` or `payment_ledger` (their audit and payment rows can be updated or deleted)
-and was already stamped at the previous head, so nothing had repaired it. This revision installs
-or repairs both guards and leaves correct ones untouched. Check afterwards:
+**Required once on every existing database: `alembic upgrade head` to `e8f9a0b1c2d3`** (now through
+`db_migrate upgrade`). A database installed by the fresh-install procedure before `af132e7` has no
+append-only guard on `notification_audit` or `payment_ledger`. This revision installs or repairs both
+guards and leaves correct ones untouched; a production start-up now refuses to serve without them.
 
-```sql
-SELECT tgrelid::regclass, tgname, tgenabled FROM pg_trigger
- WHERE tgname IN ('trg_notification_audit_no_update', 'trg_payment_ledger_no_update');
--- two rows, tgenabled = 'O'
-```
-
-The guards bind every role that does **not own** these tables. The owner, and any superuser, can
-disable or drop a trigger. Today the application's own role owns them (it creates them at
-start-up), so the guards stop application SQL (bugs, injected statements) but not a compromised
-owner credential. See `VERIFICATION.md`, follow-up of 2026-11-06, "Privilege review".
+The guards bind every role that does not own the tables. Under the separated model no serving process
+owns them, so a stolen application credential can no longer disable a trigger, replace a guard
+function or truncate a protected table (`test_privilege_separation.py`: the full prohibited-operation
+matrix, as each non-owner credential, on PostgreSQL 14).
 
 ## What every run guarantees
 

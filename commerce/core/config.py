@@ -14,7 +14,7 @@ unconfigured key must refuse rather than silently serve unauthenticated (see aut
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from PE.commerce.core.media_policy import parse_media_origins
@@ -38,6 +38,13 @@ class Settings(BaseSettings):
     # Full SQLAlchemy URL for the commerce database, e.g.
     # postgresql+psycopg2://commerce:commerce@localhost:5432/commerce
     database_url: str
+    # What start-up does to the schema (ops/README.md). "create" (development): create_tables() —
+    # create_all + the additive DDL — as the connecting role. "verify": changes NOTHING; refuses to
+    # start unless every model table and column exists, PostGIS is installed and the connected
+    # role is a restricted runtime role (core/schema_check.py). Empty = "verify" in production,
+    # "create" otherwise. "create" is refused in production: the schema is installed / upgraded by
+    # the migration process with its own credential (python -m PE.commerce.scripts.db_migrate).
+    database_schema_startup: str = ""
     # Bounded connections to commerce's PostgreSQL (core/database.py). Without them a database
     # host that stops answering blocks a NEW connection for the kernel's SYN retries (~130 s) and a
     # query on an ESTABLISHED one until TCP retransmission gives up (~15 min) — every request
@@ -442,6 +449,24 @@ class Settings(BaseSettings):
 
     def is_production(self) -> bool:
         return self.commerce_env.strip().lower().startswith("prod")
+
+    @property
+    def schema_startup_mode(self) -> str:
+        mode = (self.database_schema_startup or "").strip().lower()
+        return mode or ("verify" if self.is_production() else "create")
+
+    @model_validator(mode="after")
+    def _schema_startup_is_safe(self):
+        mode = self.schema_startup_mode
+        if mode not in {"create", "verify"}:
+            raise ValueError(f"DATABASE_SCHEMA_STARTUP must be 'create' or 'verify', got {mode!r}")
+        if mode == "create" and self.is_production():
+            raise ValueError(
+                "DATABASE_SCHEMA_STARTUP=create is refused with COMMERCE_ENV=production: the "
+                "application never changes the schema at start-up there. Install / upgrade it with "
+                "the migration credential (python -m PE.commerce.scripts.db_migrate; ops/README.md). "
+                "Refusing to start.")
+        return self
 
     @property
     def session_authority_required(self) -> bool:

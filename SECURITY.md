@@ -1110,3 +1110,30 @@ the frontend and rejected by the backends.
   declared.
 - **Third parties the application chose** — OpenStreetMap tiles, Google Fonts — still see
   the viewer's IP address. They are not attacker-selectable.
+
+---
+
+## 14. Database privilege separation, backups and monitoring (Production Readiness Baseline, added 2026-11-07)
+
+**Database roles.** The database guards (§11.12 invariants on `auth_sessions` / `users.auth_epoch`, the
+append-only `notification_audit` and `payment_ledger`) bind every role except the tables' owner. No
+serving process owns anything any more: each database has a NOLOGIN owner (`weespas_owner`,
+`commerce_owner`), a migrator that reaches it only by `SET ROLE` from migration jobs, and restricted
+runtime roles — `weespas_app` (API), `weespas_worker` (Celery), `weespas_authority` (read-only session
+authority), `commerce_app` — with DML only, no TRUNCATE / TRIGGER / REFERENCES, no CREATE anywhere, no
+memberships, and no UPDATE / DELETE on the append-only tables (now including Commerce's `order_events`
+and `receipts`). Default privileges carry the same grants to future objects. In production the services
+refuse to start when their credential could own, create, alter or truncate, or assume the owner, when
+the schema is not at the release's revision, or when a guard is missing or disabled. Alembic and the
+Commerce schema tool refuse to fall back to the runtime credential. Model, procedures and rotation:
+[`ops/README.md`](ops/README.md); proof: `weespas/tests/postgres/test_privilege_separation.py`,
+`commerce/tests/test_privilege_separation_postgres.py`.
+
+**Backups** are taken by a read-only backup role, encrypted (GPG AES-256) before they reach the backup
+directory, checksummed, and restorable only into a database that does not exist on a cluster that is
+not the source (`ops/backup/`). **Logs** are JSON in production with request ids, and credentials
+(bearer tokens, JWTs, URL passwords, `password/secret/token=` values) are redacted before output;
+`/metrics` is off unless `METRICS_TOKEN` is set, then bearer-only, and blocked at the gateway.
+
+Independent assessment status and scope: [`docs/production-readiness/SECURITY_ASSESSMENT_READINESS.md`](docs/production-readiness/SECURITY_ASSESSMENT_READINESS.md)
+— **not yet performed**.

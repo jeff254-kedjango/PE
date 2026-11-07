@@ -17,6 +17,7 @@ from PE.weespas.services.auth_service import (
 API = "/api/v1"
 PUBLIC = {
     ("GET", "/health"), ("GET", "/health/authority"), ("GET", "/health/revocation"), ("GET", "/"),
+    ("GET", "/health/ready"),        # readiness probe: dependency status words, no data (core/health.py)
     # sign-up / sign-in / codes: before any session exists
     ("POST", f"{API}/auth/register"), ("POST", f"{API}/auth/register/verify"),
     ("POST", f"{API}/auth/register/resend"), ("POST", f"{API}/auth/login"),
@@ -33,7 +34,8 @@ PUBLIC = {
 }
 # Authenticate a calling SERVICE by its own secret (no user session involved).
 SERVICE = {("POST", f"{API}/commerce/users/lookup"),
-           ("POST", "/internal/auth/introspect"), ("GET", "/internal/auth/health")}
+           ("POST", "/internal/auth/introspect"), ("GET", "/internal/auth/health"),
+           ("GET", "/metrics")}       # the metrics scraper, by METRICS_TOKEN (core/metrics.py); off when unset
 DOCS = {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
 
 

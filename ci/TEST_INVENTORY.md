@@ -12,15 +12,15 @@ and extended tiers, and the extended tier runs each backend suite three times.
 
 | # | Area | Suite | Service | Runs on | Command | Tier |
 |---|---|---|---|---|---|---|
-| 1 | backend | `weespas/tests` (49 files, not `postgres/`) | Weespas | SQLite file + real Redis (auth Lua scripts, Pub/Sub) | `ci/test-backend.sh weespas` | PR |
-| 2 | backend | `weespas/tests/postgres` (8 files) | Weespas | throwaway PostgreSQL 14 clusters + Redis + git history | `ci/test-backend.sh weespas-postgres` | PR |
+| 1 | backend | `weespas/tests` (50 files, not `postgres/`; incl. `test_ops_monitoring.py`: probe → webhook alerting over real sockets, Celery heartbeat + backlog on real Redis, log redaction, request ids, `/metrics`, `/health/ready`) | Weespas | SQLite file + real Redis (auth Lua scripts, Pub/Sub) | `ci/test-backend.sh weespas` | PR |
+| 2 | backend | `weespas/tests/postgres` (10 files; incl. `test_privilege_separation.py` — the role model, the prohibited-operation matrix as every non-owner credential, production start-up / migration / preflight refusals, upgrade of a 4406314 database — and `test_backup_restore.py` — encrypted backup as the backup role, restore drill into a second cluster, refusals, PITR) | Weespas | throwaway PostgreSQL 14 clusters + Redis + git history + gpg | `ci/test-backend.sh weespas-postgres` | PR |
 | 3 | backend | `commerce/tests` (49 files), pass 1 | Commerce | SQLite + real Redis (denylist) + PostGIS for the PostGIS suites | `ci/test-backend.sh commerce` | PR |
-| 4 | backend | `commerce/tests`, pass 2 (`COMMERCE_TEST_DB=postgres`) | Commerce | **PostgreSQL 14 + PostGIS 3**, production schema, real Redis | (same job) | PR |
+| 4 | backend | `commerce/tests`, pass 2 (`COMMERCE_TEST_DB=postgres`) | Commerce | **PostgreSQL 14 + PostGIS 3**, production schema built by the migrator as `commerce_owner`; every test runs **as the runtime role `commerce_app`** (`@pytest.mark.db_owner`: the WeesStock dev seeder's tests only); `test_privilege_separation_postgres.py` (matrix, start-up, migration, upgrade from 5653671, backup + restore drill) | (same job) | PR |
 | 5 | backend | `InSAR-Final-main/backend/tests` (23 files) | InSAR | seeded synthetic `demo.duckdb` + spatial ext., private Redis | `ci/test-backend.sh insar` | PR |
 | 6 | backend | `mobility/tests` (4 files) | Mobility | real Redis (GEO + Pub/Sub) | `ci/test-backend.sh mobility` | PR |
 | 7 | frontend | Weespas frontend: `npm ci`, `tsc --noEmit`, ESLint ratchet, vitest (101 files), production build + image-CSP deployability check | Weespas + Commerce UI | Node 22 | `ci/test-frontend.sh weespas-frontend` | PR |
 | 8 | frontend | InSAR frontend: `npm ci`, `tsc -b` + production build | InSAR | Node 22 | `ci/test-frontend.sh insar-frontend` | PR |
-| 9 | browser | `weespas-frontend/e2e/*.e2e.cjs` (6 specs), desktop project | all three + both SPAs | full throwaway stack (below) | `ci/test-e2e.sh pr` | PR |
+| 9 | browser | `weespas-frontend/e2e/*.e2e.cjs` (6 specs), desktop project | all three + both SPAs | full throwaway stack (below) under the **production role model**: provisioned roles, schema by the migrators, API as `weespas_app`, authority pool as `weespas_authority`, Commerce as `commerce_app`, verify-only start-up | `ci/test-e2e.sh pr` | PR |
 | 10 | browser | the same 6 specs, desktop + mobile projects | | | `ci/test-e2e.sh release` | Release |
 | 11 | cross-service | `dev/e2e/downstream_revocation_e2e.py`, `concurrent_startup_check.py` (1 trial) | all three | real processes, PostgreSQL ×2 (+PostGIS), Redis | `ci/test-cross-service.sh release` | Release |
 | 12 | cross-service | the above + `--with-m2`, 3 startup trials, `db_partition_check.py` (tc netem in a user+net namespace) | Weespas, Commerce | + git history, `unshare`, `tc` | `ci/test-cross-service.sh extended` | Extended |
@@ -61,6 +61,9 @@ and extended tiers, and the extended tier runs each backend suite three times.
 | `dev/bench/*` | capacity / latency benchmarks (`RESULTS.md`) | performance benchmarking is out of scope for this workstream | — |
 | `weespas/e2e/seed_*.py`, `dev/e2e/insar_nodata_fixture.py` | fixtures used **by** the browser suites | not tests; exercised through rows 9–10 | — |
 | `weespas/redis_test.py` | a manual `PING localhost:6379` | not a test (not collected: `testpaths = tests`) | — |
+| `dev/e2e/alert_drill.py` | timed alert drill: kills the real API / its Redis, measures failure → webhook FIRING and recovery → RESOLVED with the probe's production settings (30 s interval, 2 failures) | ≈ 10 min per 3 trials of waiting by design; its logic is covered in the PR tier by `test_ops_monitoring.py` (same probe code, compressed clock) | run before a release that touches monitoring; results in `docs/production-readiness/REPORT.md` |
+| `dev/bench/observability_overhead.py` | A/B cost of the request-correlation / metrics middleware | benchmark | results in `docs/production-readiness/REPORT.md` §F |
+| cross-service stacks (rows 11–12) under the separated role model | they still run Weespas / Commerce on one superuser role (`create` start-up) | not converted in this milestone; the browser stack (row 9) and pass 2 (row 4) carry the role-model evidence | convert `dev/e2e/downstream_revocation_e2e.py` the way `run-auth-e2e.sh` was |
 
 ## Frontend unit tests (vitest, `weespas-frontend`)
 

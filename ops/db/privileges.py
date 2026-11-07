@@ -1,0 +1,606 @@
+"""The PostgreSQL privilege model of the Weespas services: who owns the schema, who may change it,
+and what the everyday application credential can do.
+
+Why it exists. The database guards (append-only triggers on the audit chain and the payment
+ledger, the revocation invariants on `auth_sessions` / `users`) bind every role EXCEPT the owner of
+the tables and superusers: an owner can `ALTER TABLE … DISABLE TRIGGER`, replace the guard function
+or drop the table. Until this model, the application connected as that owner (it created the tables
+at start-up), so a stolen application credential could switch every guard off.
+
+The model, per database (role names are those of `WEESPAS` / `COMMERCE` below):
+
+    <svc>_owner      NOLOGIN. Owns the database, the schema and every object in it. Nobody logs in
+                     as it; it is only ever reached by SET ROLE from the migrator.
+    <svc>_migrator   LOGIN, NOINHERIT, member of <svc>_owner. Holds no privilege of its own: a
+                     migration must `SET ROLE <svc>_owner` first (the migration tools do), so every
+                     object it creates is owned by the owner role and picks up the default
+                     privileges below. Used only by the migration / administration process.
+    readwrite roles  LOGIN, NOINHERIT, member of nothing. SELECT/INSERT/UPDATE/DELETE on the tables,
+                     USAGE/SELECT on the sequences, and NOT UPDATE/DELETE on the append-only tables.
+                     No TRUNCATE, TRIGGER or REFERENCES anywhere; no CREATE on the schema or the
+                     database; no TEMP. One role per process kind (API, workers), so each credential
+                     can be rotated and attributed on its own.
+    readonly roles   LOGIN. SELECT only (the session authority process).
+    <svc>_backup     LOGIN, INHERIT, member of the predefined role pg_read_all_data only (PostgreSQL
+                     ≥ 14): enough for pg_dump, nothing else.
+
+Every function here takes an open SQLAlchemy connection and runs plain SQL against the catalogs; the
+security-relevant decisions are made by PostgreSQL, and the verification (`audit`,
+`runtime_self_check`) reads effective privileges (has_*_privilege, pg_has_role), not configuration.
+Proven against a real server by weespas/tests/postgres/test_privilege_separation.py and
+commerce/tests/test_privilege_separation_postgres.py.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import re
+import secrets
+from dataclasses import dataclass, replace
+from typing import Iterable, Mapping, Optional, Sequence
+
+from sqlalchemy import text
+
+_ROLE_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+# Predefined roles whose membership would hand a runtime credential the server's files, programs,
+# or write access to every table (bypassing the append-only revokes).
+_DANGEROUS_PREDEFINED = ("pg_execute_server_program", "pg_write_server_files", "pg_read_server_files",
+                         "pg_write_all_data")
+
+
+@dataclass(frozen=True)
+class Guard:
+    """A database trigger that enforces an invariant (it must exist, be enabled, and call its
+    function, which the owner role must own)."""
+    table: str
+    trigger: str
+    function: str
+
+
+@dataclass(frozen=True)
+class RoleModel:
+    service: str
+    owner: str
+    migrator: str
+    readwrite: tuple[str, ...]
+    readonly: tuple[str, ...]
+    backup: str
+    append_only: tuple[str, ...] = ()
+    guards: tuple[Guard, ...] = ()
+    schema: str = "public"
+    # Extensions a superuser must create (provision does): the owner role cannot.
+    extensions: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        for name in (self.owner, self.migrator, self.backup, *self.readwrite, *self.readonly):
+            if not _ROLE_NAME.match(name):
+                raise ValueError(f"invalid role name {name!r}")
+        if len(set(self.all_roles)) != len(self.all_roles):
+            raise ValueError("role names must be distinct")
+
+    @property
+    def runtime(self) -> tuple[str, ...]:
+        return self.readwrite + self.readonly
+
+    @property
+    def all_roles(self) -> tuple[str, ...]:
+        return (self.owner, self.migrator, *self.readwrite, *self.readonly, self.backup)
+
+    @property
+    def login_roles(self) -> tuple[str, ...]:
+        return (self.migrator, *self.readwrite, *self.readonly, self.backup)
+
+    def with_prefix(self, prefix: str) -> "RoleModel":
+        """The same model under prefixed role names (roles are cluster-wide: two databases on one
+        cluster, or two tests, each get their own set)."""
+        p = prefix.lower()
+        return replace(self, owner=p + self.owner, migrator=p + self.migrator, backup=p + self.backup,
+                       readwrite=tuple(p + r for r in self.readwrite),
+                       readonly=tuple(p + r for r in self.readonly))
+
+
+WEESPAS = RoleModel(
+    service="weespas",
+    owner="weespas_owner",
+    migrator="weespas_migrator",
+    # API server (main app) and Celery workers / beat: identical table access, separate credentials.
+    readwrite=("weespas_app", "weespas_worker"),
+    # The session authority process (authority_app; AUTHORITY_DATABASE_URL): it only reads.
+    readonly=("weespas_authority",),
+    backup="weespas_backup",
+    append_only=("notification_audit", "payment_ledger"),
+    guards=(
+        Guard("notification_audit", "trg_notification_audit_no_update", "notification_audit_append_only"),
+        Guard("payment_ledger", "trg_payment_ledger_no_update", "payment_ledger_append_only"),
+        Guard("auth_sessions", "pe_auth_sessions_guard", "pe_auth_sessions_guard"),
+        Guard("users", "pe_users_auth_epoch_guard", "pe_users_auth_epoch_guard"),
+    ),
+)
+
+COMMERCE = RoleModel(
+    service="commerce",
+    owner="commerce_owner",
+    migrator="commerce_migrator",
+    readwrite=("commerce_app",),
+    readonly=(),
+    backup="commerce_backup",
+    # The hash-chained order event log and the receipts: the service only ever INSERTs them
+    # (models/order.py, models/receipt.py); the runtime role is refused UPDATE / DELETE / TRUNCATE.
+    append_only=("order_events", "receipts"),
+    # PostGIS is not a trusted extension (superuser only); pg_trgm backs the search indexes.
+    extensions=("postgis", "pg_trgm"),
+)
+
+MODELS = {"weespas": WEESPAS, "commerce": COMMERCE}
+
+
+# ---- helpers ---------------------------------------------------------------------------------
+
+def _q(conn, name: str) -> str:
+    return conn.dialect.identifier_preparer.quote(name)
+
+
+def _scalar(conn, sql: str, **params):
+    return conn.execute(text(sql), params).scalar()
+
+
+def _rows(conn, sql: str, **params) -> list:
+    return list(conn.execute(text(sql), params))
+
+
+def scram_sha256_verifier(password: str, *, iterations: int = 4096) -> str:
+    """The SCRAM-SHA-256 verifier PostgreSQL stores for `password` (RFC 5802 / 7677), computed
+    client-side so the clear-text password never reaches the server — not even its statement log.
+    ASCII only (SASLprep is the identity there); generate passwords with secrets.token_urlsafe."""
+    if not password or not password.isascii() or not password.isprintable():
+        raise ValueError("database passwords must be non-empty printable ASCII")
+    salt = secrets.token_bytes(16)
+    salted = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
+    client_key = hmac.new(salted, b"Client Key", hashlib.sha256).digest()
+    stored_key = hashlib.sha256(client_key).digest()
+    server_key = hmac.new(salted, b"Server Key", hashlib.sha256).digest()
+    b64 = lambda b: base64.b64encode(b).decode()  # noqa: E731
+    return f"SCRAM-SHA-256${iterations}:{b64(salt)}${b64(stored_key)}:{b64(server_key)}"
+
+
+def _role_exists(conn, role: str) -> bool:
+    return bool(_scalar(conn, "SELECT 1 FROM pg_roles WHERE rolname = :r", r=role))
+
+
+def _schema_objects_not_owned_by(conn, schema: str, owner: str) -> list[tuple[str, str]]:
+    """(kind, SQL identity) of every object in `schema` NOT owned by `owner`, extension members
+    excluded (they belong to the extension's installer, e.g. PostGIS's spatial_ref_sys)."""
+    return _rows(conn, """
+        WITH ext AS (SELECT objid, classid FROM pg_depend WHERE deptype = 'e')
+        SELECT CASE c.relkind WHEN 'S' THEN 'SEQUENCE' WHEN 'v' THEN 'VIEW'
+                              WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'f' THEN 'FOREIGN TABLE'
+                              ELSE 'TABLE' END,
+               format('%I.%I', n.nspname, c.relname)
+          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = :s AND c.relkind IN ('r','p','v','m','S','f')
+           AND c.relowner <> (SELECT oid FROM pg_roles WHERE rolname = :o)
+           AND NOT EXISTS (SELECT 1 FROM ext WHERE ext.objid = c.oid AND ext.classid = 'pg_class'::regclass)
+           -- a sequence OWNED BY a table column follows its table (ALTER TABLE moves it)
+           AND NOT (c.relkind = 'S' AND EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid
+                     AND d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
+                     AND d.deptype IN ('a','i')))
+        UNION ALL
+        SELECT CASE p.prokind WHEN 'a' THEN 'AGGREGATE' ELSE 'ROUTINE' END,
+               format('%I.%I(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid))
+          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+         WHERE n.nspname = :s AND p.proowner <> (SELECT oid FROM pg_roles WHERE rolname = :o)
+           AND NOT EXISTS (SELECT 1 FROM ext WHERE ext.objid = p.oid AND ext.classid = 'pg_proc'::regclass)
+        UNION ALL
+        SELECT CASE t.typtype WHEN 'd' THEN 'DOMAIN' ELSE 'TYPE' END, format('%I.%I', n.nspname, t.typname)
+          FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+         WHERE n.nspname = :s AND t.typtype IN ('e','d','r')
+           AND t.typowner <> (SELECT oid FROM pg_roles WHERE rolname = :o)
+           AND NOT EXISTS (SELECT 1 FROM ext WHERE ext.objid = t.oid AND ext.classid = 'pg_type'::regclass)
+        UNION ALL
+        SELECT 'TYPE', format('%I.%I', n.nspname, c.relname)
+          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = :s AND c.relkind = 'c'
+           AND c.relowner <> (SELECT oid FROM pg_roles WHERE rolname = :o)
+           AND NOT EXISTS (SELECT 1 FROM ext WHERE ext.objid = c.oid AND ext.classid = 'pg_class'::regclass)
+        ORDER BY 1, 2
+    """, s=schema, o=owner)
+
+
+# ---- provisioning (superuser, once per database and again whenever the model changes) ---------
+
+def provision(conn, model: RoleModel, *, legacy_roles: Sequence[str] = (),
+              passwords: Optional[Mapping[str, str]] = None, log=print) -> None:
+    """Create / correct the roles, hand the database, the schema and every object in it to the
+    owner role, close the PUBLIC defaults, and apply the grants. Idempotent: safe on a fresh
+    database, on an existing one built under the old single-role model, and on one already
+    provisioned. Must run as a superuser, in ONE transaction (the caller's).
+
+    `legacy_roles`: the role(s) the application used to connect as. They lose ownership of
+    everything and are kept working with READWRITE grants only, so instances of the previous
+    release keep serving until they are replaced (then `retire_legacy`)."""
+    if not _scalar(conn, "SELECT rolsuper FROM pg_roles WHERE rolname = current_user"):
+        raise PermissionError("provisioning needs a superuser connection (it creates roles and "
+                              "transfers ownership); use the provisioning credential, never the "
+                              "application's")
+    if int(_scalar(conn, "SHOW server_version_num")) < 140000:
+        raise RuntimeError("PostgreSQL 14 or newer is required (predefined role pg_read_all_data)")
+    me = _scalar(conn, "SELECT current_user")
+    for r in legacy_roles:
+        if not _ROLE_NAME.match(r):
+            raise ValueError(f"invalid legacy role name {r!r}")
+        if r in model.all_roles:
+            raise ValueError(f"{r} is part of the role model; it cannot also be a legacy role")
+    if me in model.all_roles:
+        raise ValueError(f"connected as {me}, one of the roles being provisioned")
+    db = _scalar(conn, "SELECT current_database()")
+    s = model.schema
+    q = lambda n: _q(conn, n)  # noqa: E731
+
+    safe = "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+    for role in model.all_roles:
+        login = "NOLOGIN" if role == model.owner else "LOGIN"
+        # The backup role INHERITs: its one membership (pg_read_all_data) is what it is for, and
+        # audit() refuses any other. Every other role is NOINHERIT (the migrator reaches the owner
+        # only by an explicit SET ROLE; runtime roles are members of nothing).
+        inherit = "INHERIT" if role == model.backup else "NOINHERIT"
+        if not _role_exists(conn, role):
+            conn.execute(text(f"CREATE ROLE {q(role)} {login} {safe} {inherit}"))
+            log(f"created role {role} ({login})")
+        conn.execute(text(f"ALTER ROLE {q(role)} {login} {safe} {inherit}"))
+    if passwords:
+        for role, pw in passwords.items():
+            if role not in model.login_roles:
+                raise ValueError(f"{role} is not a login role of the {model.service} model")
+            conn.execute(text(f"ALTER ROLE {q(role)} PASSWORD :v"), {"v": scram_sha256_verifier(pw)})
+            log(f"password set for {role} (SCRAM verifier; the clear text never left this process)")
+
+    # Memberships: the migrator reaches the owner by SET ROLE only; nothing else reaches it.
+    for role in (*model.runtime, model.backup, model.owner):
+        for (granted,) in _rows(conn, """SELECT g.rolname FROM pg_auth_members m
+                 JOIN pg_roles g ON g.oid = m.roleid JOIN pg_roles u ON u.oid = m.member
+                 WHERE u.rolname = :r""", r=role):
+            if role == model.backup and granted == "pg_read_all_data":
+                continue
+            conn.execute(text(f"REVOKE {q(granted)} FROM {q(role)}"))
+            log(f"revoked membership {role} -> {granted}")
+    for role in (*model.runtime, model.backup, *legacy_roles):
+        if _scalar(conn, """SELECT 1 FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
+                 JOIN pg_roles u ON u.oid = m.member WHERE g.rolname = :o AND u.rolname = :r""",
+                   o=model.owner, r=role):
+            conn.execute(text(f"REVOKE {q(model.owner)} FROM {q(role)}"))
+    conn.execute(text(f"GRANT {q(model.owner)} TO {q(model.migrator)}"))
+    conn.execute(text(f"GRANT pg_read_all_data TO {q(model.backup)}"))
+
+    # The database: owned by the owner role; PUBLIC may not connect, create schemas or temp tables.
+    conn.execute(text(f"ALTER DATABASE {q(db)} OWNER TO {q(model.owner)}"))
+    conn.execute(text(f"REVOKE ALL ON DATABASE {q(db)} FROM PUBLIC"))
+    for role in (*model.login_roles, *legacy_roles):
+        conn.execute(text(f"REVOKE ALL ON DATABASE {q(db)} FROM {q(role)}"))
+        conn.execute(text(f"GRANT CONNECT ON DATABASE {q(db)} TO {q(role)}"))
+
+    # The schema and everything in it.
+    if not _scalar(conn, "SELECT 1 FROM pg_namespace WHERE nspname = :s", s=s):
+        conn.execute(text(f"CREATE SCHEMA {q(s)}"))
+    conn.execute(text(f"ALTER SCHEMA {q(s)} OWNER TO {q(model.owner)}"))
+    conn.execute(text(f"REVOKE ALL ON SCHEMA {q(s)} FROM PUBLIC"))
+    for ext in model.extensions:
+        if not _scalar(conn, "SELECT 1 FROM pg_extension WHERE extname = :e", e=ext):
+            conn.execute(text(f"CREATE EXTENSION IF NOT EXISTS {q(ext)} SCHEMA {q(s)}"))
+            log(f"created extension {ext}")
+    for kind, ident in _schema_objects_not_owned_by(conn, s, model.owner):
+        conn.execute(text(f"ALTER {kind} {ident} OWNER TO {q(model.owner)}"))
+        log(f"ownership {kind.lower()} {ident} -> {model.owner}")
+    # Sequences linked to a table moved with it; anything still foreign is reported by audit().
+
+    # A guard that exists but was switched off is switched back on (a MISSING guard needs its
+    # migration: audit() reports it).
+    for g in model.guards:
+        if _scalar(conn, """SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                 JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = :s AND c.relname = :t AND t.tgname = :g AND t.tgenabled = 'D'""",
+                   s=s, t=g.table, g=g.trigger):
+            conn.execute(text(f"ALTER TABLE {q(s)}.{q(g.table)} ENABLE TRIGGER {q(g.trigger)}"))
+            log(f"re-enabled guard {g.trigger} on {g.table}")
+
+    apply_grants(conn, model, legacy_roles=legacy_roles)
+    log(f"{model.service}: provisioned database {db} (schema {s})")
+
+
+def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) -> None:
+    """(Re)apply the runtime grants and the owner's default privileges. Idempotent; resets drift
+    (e.g. a hand-granted TRUNCATE) because it REVOKEs ALL before granting. Run as the owner role
+    (the migration tools do, after every migration) or a superuser. One transaction."""
+    s, q = model.schema, (lambda n: _q(conn, n))
+    rw = [q(r) for r in (*model.readwrite, *legacy_roles)]
+    ro = [q(r) for r in model.readonly]
+    everyone = rw + ro
+    owner = q(model.owner)
+    conn.execute(text(f"REVOKE ALL ON SCHEMA {q(s)} FROM PUBLIC"))
+    if everyone:
+        conn.execute(text(f"GRANT USAGE ON SCHEMA {q(s)} TO {', '.join(everyone)}"))
+    conn.execute(text(f"GRANT USAGE ON SCHEMA {q(s)} TO {q(model.backup)}"))
+    # Only objects the owner owns: extension objects (PostGIS) keep their installer's grants.
+    tables = [r[0] for r in _rows(conn, """
+        SELECT format('%I.%I', n.nspname, c.relname) FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = :s AND c.relkind IN ('r','p','v','m','f')
+           AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = :o) ORDER BY 1""",
+        s=s, o=model.owner)]
+    seqs = [r[0] for r in _rows(conn, """
+        SELECT format('%I.%I', n.nspname, c.relname) FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = :s AND c.relkind = 'S'
+           AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = :o) ORDER BY 1""",
+        s=s, o=model.owner)]
+    for t in tables:
+        conn.execute(text(f"REVOKE ALL ON {t} FROM PUBLIC"))
+        if everyone:
+            conn.execute(text(f"REVOKE ALL ON {t} FROM {', '.join(everyone)}"))
+        if rw:
+            conn.execute(text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {t} TO {', '.join(rw)}"))
+        if ro:
+            conn.execute(text(f"GRANT SELECT ON {t} TO {', '.join(ro)}"))
+    for t in model.append_only:
+        if rw and _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
+            conn.execute(text(f"REVOKE UPDATE, DELETE, TRUNCATE ON {q(s)}.{q(t)} FROM {', '.join(rw)}"))
+    for sq in seqs:
+        conn.execute(text(f"REVOKE ALL ON SEQUENCE {sq} FROM PUBLIC"))
+        if everyone:
+            conn.execute(text(f"REVOKE ALL ON SEQUENCE {sq} FROM {', '.join(everyone)}"))
+        if rw:
+            conn.execute(text(f"GRANT USAGE, SELECT ON SEQUENCE {sq} TO {', '.join(rw)}"))
+        if ro:
+            conn.execute(text(f"GRANT SELECT ON SEQUENCE {sq} TO {', '.join(ro)}"))
+    # Future objects: whatever a migration creates as the owner role gets exactly these grants.
+    # (A new append-only table still needs its entry in RoleModel.append_only; audit() checks it.)
+    mrw = [q(r) for r in model.readwrite]
+    dp = f"ALTER DEFAULT PRIVILEGES FOR ROLE {owner} IN SCHEMA {q(s)}"
+    if mrw:
+        conn.execute(text(f"{dp} GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {', '.join(mrw)}"))
+        conn.execute(text(f"{dp} GRANT USAGE, SELECT ON SEQUENCES TO {', '.join(mrw)}"))
+    if ro:
+        conn.execute(text(f"{dp} GRANT SELECT ON TABLES TO {', '.join(ro)}"))
+        conn.execute(text(f"{dp} GRANT SELECT ON SEQUENCES TO {', '.join(ro)}"))
+
+
+def retire_legacy(conn, model: RoleModel, legacy_roles: Iterable[str], *, log=print) -> None:
+    """After the cut-over: the previous application role(s) lose every grant and the right to
+    connect (the roles themselves are left for the operator to drop)."""
+    db, s, q = _scalar(conn, "SELECT current_database()"), model.schema, (lambda n: _q(conn, n))
+    for r in legacy_roles:
+        if r in model.all_roles:
+            raise ValueError(f"{r} is part of the role model")
+        if not _role_exists(conn, r):
+            continue
+        conn.execute(text(f"REVOKE ALL ON ALL TABLES IN SCHEMA {q(s)} FROM {q(r)}"))
+        conn.execute(text(f"REVOKE ALL ON ALL SEQUENCES IN SCHEMA {q(s)} FROM {q(r)}"))
+        conn.execute(text(f"REVOKE ALL ON SCHEMA {q(s)} FROM {q(r)}"))
+        conn.execute(text(f"REVOKE ALL ON DATABASE {q(db)} FROM {q(r)}"))
+        log(f"retired legacy role {r} on {db}")
+
+
+# ---- verification ----------------------------------------------------------------------------
+
+def _membership_closure(conn, role: str) -> list[str]:
+    """Every role `role` is a member of, directly or transitively."""
+    return [r[0] for r in _rows(conn, """
+        WITH RECURSIVE up(oid) AS (
+            SELECT m.roleid FROM pg_auth_members m JOIN pg_roles u ON u.oid = m.member WHERE u.rolname = :r
+            UNION SELECT m.roleid FROM pg_auth_members m JOIN up ON m.member = up.oid)
+        SELECT rolname FROM pg_roles WHERE oid IN (SELECT oid FROM up) ORDER BY 1""", r=role)]
+
+
+def _elevated_attributes(conn, role: str) -> list[str]:
+    row = conn.execute(text("""SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls
+                                 FROM pg_roles WHERE rolname = :r"""), {"r": role}).first()
+    if row is None:
+        return ["<missing>"]
+    names = ("SUPERUSER", "CREATEDB", "CREATEROLE", "REPLICATION", "BYPASSRLS")
+    return [n for n, v in zip(names, row) if v]
+
+
+def _owned_anything(conn, role: str) -> list[str]:
+    return [r[0] for r in _rows(conn, """
+        SELECT 'database ' || datname FROM pg_database
+         WHERE datname = current_database() AND datdba = (SELECT oid FROM pg_roles WHERE rolname = :r)
+        UNION ALL SELECT 'schema ' || nspname FROM pg_namespace
+         WHERE nspowner = (SELECT oid FROM pg_roles WHERE rolname = :r)
+           AND (oid >= 16384 OR nspname = 'public')
+        UNION ALL SELECT 'relation ' || c.oid::regclass::text FROM pg_class c
+         WHERE c.relowner = (SELECT oid FROM pg_roles WHERE rolname = :r) AND c.relkind <> 'i'
+           AND c.oid >= 16384
+        UNION ALL SELECT 'function ' || p.oid::regprocedure::text FROM pg_proc p
+         WHERE p.proowner = (SELECT oid FROM pg_roles WHERE rolname = :r) AND p.oid >= 16384
+        UNION ALL SELECT 'type ' || t.oid::regtype::text FROM pg_type t
+         WHERE t.typowner = (SELECT oid FROM pg_roles WHERE rolname = :r) AND t.typtype IN ('e','d','r','m')
+           AND t.oid >= 16384
+        ORDER BY 1""", r=role)]
+# (oid >= 16384 = FirstNormalObjectId: the objects initdb created — pg_catalog, information_schema,
+#  — belong to the bootstrap superuser and say nothing here; `public`, created by initdb too, is
+#  the one such object an application role can come to own, so it is always checked.)
+
+
+def _guard_findings(conn, guards: Sequence[Guard], schema: str, owner: Optional[str]) -> list[str]:
+    out = []
+    for g in guards:
+        row = conn.execute(text("""
+            SELECT t.tgenabled, p.proname, pg_get_userbyid(p.proowner)
+              FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+              JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+             WHERE n.nspname = :s AND c.relname = :t AND t.tgname = :g AND NOT t.tgisinternal"""),
+            {"s": schema, "t": g.table, "g": g.trigger}).first()
+        if row is None:
+            out.append(f"guard {g.trigger} on {g.table} is MISSING")
+            continue
+        enabled, fn, fowner = row
+        if enabled not in ("O", "A"):
+            out.append(f"guard {g.trigger} on {g.table} is DISABLED (tgenabled={enabled})")
+        if fn != g.function:
+            out.append(f"guard {g.trigger} on {g.table} calls {fn}, expected {g.function}")
+        if owner and fowner != owner:
+            out.append(f"guard function {g.function} is owned by {fowner}, expected {owner}")
+    return out
+
+
+_TABLES_OF_SCHEMA = """
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = :s AND c.relkind IN ('r','p')
+       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e'
+                       AND d.classid = 'pg_class'::regclass)
+     ORDER BY 1"""
+
+
+def _table_privilege_findings(conn, role: str, schema: str, *, allowed: set[str],
+                              required: set[str], append_only: Sequence[str]) -> list[str]:
+    out = []
+    checks = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+    # Only the constant privilege names above are interpolated; role and schema are bound parameters.
+    cols = ", ".join(f"has_table_privilege(:r, c.oid, '{p}')" for p in checks)
+    query = "SELECT c.relname, " + cols + _TABLES_OF_SCHEMA  # nosec B608: constants only
+    rows = _rows(conn, query, r=role, s=schema)
+    for name, *flags in rows:
+        have = {p for p, f in zip(checks, flags) if f}
+        allow = allowed - ({"UPDATE", "DELETE"} if name in append_only else set())
+        extra = have - allow
+        if extra:
+            out.append(f"{role} has {', '.join(sorted(extra))} on {name}")
+        missing = (required - ({"UPDATE", "DELETE"} if name in append_only else set())) - have
+        if missing:
+            out.append(f"{role} lacks {', '.join(sorted(missing))} on {name} (a workflow needs it)")
+    return out
+
+
+def runtime_self_check(conn, *, append_only: Sequence[str] = (), guards: Sequence[Guard] = (),
+                       schema: str = "public") -> list[str]:
+    """What the CONNECTED role can do that a runtime credential must not — independent of role
+    names, read from effective privileges. Empty list = safe. The services call it at start-up in
+    production and refuse to serve on any finding (fail closed)."""
+    me = _scalar(conn, "SELECT current_user")
+    out = [f"{me} has {a}" for a in _elevated_attributes(conn, me)]
+    out += [f"{me} owns {o}" for o in _owned_anything(conn, me)]
+    for r in _membership_closure(conn, me):
+        if r in _DANGEROUS_PREDEFINED:
+            out.append(f"{me} is a member of {r}")
+    # Can it become (SET ROLE) whoever owns the schema, the database or a table in the schema?
+    for (owner,) in _rows(conn, """
+            SELECT DISTINCT pg_get_userbyid(o) FROM (
+              SELECT nspowner AS o FROM pg_namespace WHERE nspname = :s
+              UNION SELECT datdba FROM pg_database WHERE datname = current_database()
+              UNION SELECT c.relowner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                     WHERE n.nspname = :s AND c.relkind IN ('r','p','v','m','S')) x""", s=schema):
+        if owner != me and _scalar(conn, "SELECT pg_has_role(current_user, :o, 'MEMBER')", o=owner):
+            out.append(f"{me} can SET ROLE {owner}, which owns objects of this database")
+    if _scalar(conn, "SELECT has_schema_privilege(current_user, :s, 'CREATE')", s=schema):
+        out.append(f"{me} may CREATE in schema {schema}")
+    if _scalar(conn, "SELECT has_database_privilege(current_user, current_database(), 'CREATE')"):
+        out.append(f"{me} may CREATE schemas in this database")
+    out += _table_privilege_findings(conn, me, schema, allowed={"SELECT", "INSERT", "UPDATE", "DELETE"},
+                                     required=set(), append_only=append_only)
+    out += _guard_findings(conn, guards, schema, owner=None)
+    return out
+
+
+def schema_has_tables(conn, schema: str = "public") -> bool:
+    return bool(_scalar(conn, """SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = :s AND c.relkind IN ('r','p') AND NOT EXISTS (SELECT 1 FROM pg_depend d
+        WHERE d.objid = c.oid AND d.deptype = 'e' AND d.classid = 'pg_class'::regclass) LIMIT 1""", s=schema))
+
+
+def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) -> list[str]:
+    """Every deviation of the connected database from `model`. Empty list = compliant. Reads only
+    the catalogs and has_*_privilege, so any role can run it. On a database whose schema is not
+    installed yet (`schema_installed` False; default: detected) the table, append-only and guard
+    checks are skipped — provisioning comes before the schema install."""
+    s = model.schema
+    if schema_installed is None:
+        schema_installed = schema_has_tables(conn, s)
+    out: list[str] = []
+    for role in model.all_roles:
+        if not _role_exists(conn, role):
+            out.append(f"role {role} does not exist")
+    if out:
+        return out
+    for role in model.all_roles:
+        out += [f"{role} has {a}" for a in _elevated_attributes(conn, role)]
+    if _scalar(conn, "SELECT rolcanlogin FROM pg_roles WHERE rolname = :r", r=model.owner):
+        out.append(f"{model.owner} can LOG IN (must be NOLOGIN; reach it via SET ROLE from {model.migrator})")
+    if _scalar(conn, "SELECT rolinherit FROM pg_roles WHERE rolname = :r", r=model.migrator):
+        out.append(f"{model.migrator} INHERITs (must be NOINHERIT: no owner privileges without SET ROLE)")
+    if model.owner not in _membership_closure(conn, model.migrator):
+        out.append(f"{model.migrator} is not a member of {model.owner}")
+    for role in model.runtime:
+        if closure := _membership_closure(conn, role):
+            out.append(f"{role} is a member of {', '.join(closure)} (runtime roles belong to no role)")
+    extra = set(_membership_closure(conn, model.backup)) - {"pg_read_all_data"}
+    if extra:
+        out.append(f"{model.backup} is a member of {', '.join(sorted(extra))}")
+    for (member,) in _rows(conn, """SELECT rolname FROM pg_roles r
+             WHERE rolcanlogin AND NOT rolsuper AND rolname <> :m AND rolname <> :o
+               AND pg_has_role(r.oid, (SELECT oid FROM pg_roles WHERE rolname = :o), 'MEMBER')""",
+                           m=model.migrator, o=model.owner):
+        out.append(f"login role {member} can SET ROLE {model.owner} (only {model.migrator} may)")
+
+    if _scalar(conn, "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()") != model.owner:
+        out.append(f"the database is not owned by {model.owner}")
+    if _scalar(conn, "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = :s", s=s) != model.owner:
+        out.append(f"schema {s} is not owned by {model.owner}")
+    out += [f"{kind.lower()} {ident} is not owned by {model.owner}"
+            for kind, ident in _schema_objects_not_owned_by(conn, s, model.owner)]
+    for role in (model.migrator, *model.runtime, model.backup):
+        out += [f"{role} owns {o}" for o in _owned_anything(conn, role)]
+
+    for role in (*model.runtime, model.backup):
+        if _scalar(conn, "SELECT has_schema_privilege(:r, :s, 'CREATE')", r=role, s=s):
+            out.append(f"{role} may CREATE in schema {s}")
+        for priv in ("CREATE", "TEMPORARY"):
+            if _scalar(conn, f"SELECT has_database_privilege(:r, current_database(), '{priv}')", r=role):
+                out.append(f"{role} has {priv} on the database")
+    if _scalar(conn, """SELECT EXISTS (SELECT 1 FROM pg_namespace n, aclexplode(n.nspacl) a
+                         WHERE n.nspname = :s AND a.grantee = 0 AND a.privilege_type = 'CREATE')""", s=s):
+        out.append(f"PUBLIC may CREATE in schema {s}")
+    for role in model.readwrite:
+        out += _table_privilege_findings(conn, role, s, allowed={"SELECT", "INSERT", "UPDATE", "DELETE"},
+                                         required={"SELECT", "INSERT", "UPDATE", "DELETE"},
+                                         append_only=model.append_only)
+    for role in model.readonly:
+        out += _table_privilege_findings(conn, role, s, allowed={"SELECT"}, required={"SELECT"},
+                                         append_only=())
+    for t in (model.append_only if schema_installed else ()):
+        if not _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
+            out.append(f"append-only table {t} does not exist")
+    # Default privileges: what the next migration's tables will grant.
+    acl = {(r[0], r[1]) for r in _rows(conn, """
+        SELECT d.defaclobjtype, pg_get_userbyid(a.grantee) || ':' || a.privilege_type
+          FROM pg_default_acl d, aclexplode(d.defaclacl) a
+         WHERE d.defaclrole = (SELECT oid FROM pg_roles WHERE rolname = :o)
+           AND d.defaclnamespace = (SELECT oid FROM pg_namespace WHERE nspname = :s)""",
+        o=model.owner, s=s)}
+    for role in model.readwrite:
+        for p in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+            if ("r", f"{role}:{p}") not in acl:
+                out.append(f"default privileges: new tables would not grant {p} to {role}")
+        for p in ("USAGE", "SELECT"):
+            if ("S", f"{role}:{p}") not in acl:
+                out.append(f"default privileges: new sequences would not grant {p} to {role}")
+    for role in model.readonly:
+        if ("r", f"{role}:SELECT") not in acl:
+            out.append(f"default privileges: new tables would not grant SELECT to {role}")
+    for objtype, entry in sorted(acl):
+        grantee, priv = entry.split(":")
+        if grantee in model.readonly and priv != "SELECT":
+            out.append(f"default privileges grant {priv} to read-only {grantee}")
+        elif grantee in model.readwrite and (priv in ("TRUNCATE", "REFERENCES", "TRIGGER")
+                                             or (objtype == "S" and priv == "UPDATE")):
+            out.append(f"default privileges grant {priv} to {grantee}")
+    # SECURITY DEFINER code a runtime role may call runs with its owner's rights: an escalation path.
+    for (fn,) in _rows(conn, """
+            SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE p.prosecdef AND n.nspname = :s
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')""", s=s):
+        for role in model.runtime:
+            if _scalar(conn, "SELECT has_function_privilege(:r, CAST(:f AS regprocedure), 'EXECUTE')", r=role, f=fn):
+                out.append(f"{role} may EXECUTE SECURITY DEFINER function {fn}")
+    if schema_installed:
+        out += _guard_findings(conn, model.guards, s, owner=model.owner)
+    return out

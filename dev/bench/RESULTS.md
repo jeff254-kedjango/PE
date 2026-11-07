@@ -1195,3 +1195,43 @@ Under pressure and in failure the comparison reverses:
 **Considered and rejected:** reading the authority's PostgreSQL directly from commerce / InSAR,
 which saves the HTTP hop, would give database credentials to InSAR (SECURITY.md §11.12). Caching
 positive answers would re-open the window this milestone closes.
+
+---
+
+# Appendix — Production Readiness Baseline (recorded 2026-11-07)
+
+**Reused, not repeated.** Every result above (capacity, authorization latency, revocation under load,
+recovery from outages) stands. The Production Readiness Baseline changes none of the measured request
+paths' queries: the database role separation changes WHICH role runs the same statements (privilege
+checks are per statement in PostgreSQL either way, on catalogue data cached per backend), start-up
+verification runs once per process, and backups run in their own process. One change does sit on every
+request: the request-correlation / metrics middleware (`ops/observability.py` `RequestContext`,
+`weespas/core/metrics.py`) and the JSON access record. That is the only thing measured here.
+
+**Method** (`dev/bench/observability_overhead.py`): one process, one app object, same SQLite database
+and token; variant A = the shipped app with `RequestContext` removed from its middleware list, B = as
+shipped. Full ASGI stack in-process (httpx `ASGITransport`, no sockets). Production logging (JSON to
+stderr → /dev/null) in both. 3 000 measured requests per run after 200 warm-up, 3 runs per variant,
+interleaved A B A B. Concurrency 1 and 8 (8 < the admission limit of 12; at 16 admission control shed
+~25 % of requests in BOTH variants, confounding the first attempt). Host: the same WSL2 laptop as above
+(i7-8665U, 8 threads), Python 3.10.12, load average 1.3–2.5 from other processes.
+
+| Route, concurrency | A median / P95 ms | B median / P95 ms | P95 Δ | Throughput A → B | Δ | Errors |
+|---|---|---|---:|---|---:|---:|
+| `/health` c1 | 2.190 / 4.045 | 2.197 / 3.705 | −8.4 % | 407.5 → 414.9 | +1.8 % | 0 / 0 |
+| `/health` c8 | 16.62 / 27.56 | 17.55 / 28.41 | +3.1 % | 424.2 → 397.9 | −6.2 % | 0 / 0 |
+| `/api/v1/auth/me` c1 | 9.588 / 14.19 | 9.884 / 14.99 | **+5.7 %** (+0.81 ms) | 98.2 → 96.2 | −2.0 % | 0 / 0 |
+| `/api/v1/auth/me` c8 | 129.6 / 197.3 | 136.8 / 206.7 | +4.8 % | 60.7 → 56.8 | **−6.4 %** | 0 / 0 |
+
+**Run-to-run spread within ONE variant exceeds these differences**: `/auth/me` c8 throughput A
+54.2–61.1, B 52.8–64.6 req/s; `/health` c8 P95 A 25.6–41.4 ms. The deterministic cost of the
+middleware itself (`--micro`: 20 000 calls × 3 around a no-op ASGI app, metrics + one JSON access record
+with redaction to /dev/null) is **69 µs per request** (60–73) — 0.7 % of the `/auth/me` median at c1.
+Before two optimizations made during this measurement (skip the redaction regexes for text that cannot
+contain a secret; a cheaper timestamp) it was 115–146 µs.
+
+**Verdict against the proposed budgets (P95 ≤ +5 %, throughput ≤ −5 %, 0 new errors): NOT VERIFIED.**
+0 new errors and 0 pool failures (MET). Two of eight indicators are nominally past 5 % and the other six
+inside it, with the noise of this host larger than the effect; the measured per-request cost (69 µs)
+predicts ≤ 1 % on authenticated routes. A conclusive answer needs a quieter, dedicated host (or ≥ 10
+runs per variant) — recorded as an open item, not as a pass.

@@ -89,9 +89,47 @@ def include_object(obj, name, type_, reflected, compare_to):
     return parent is not None and parent.name in MANAGED_TABLES
 
 
+def _local_stack() -> bool:
+    return (settings.app_env or "").strip().lower() in {"development", "test"}
+
+
 def _db_url() -> str:
-    # Prefer the live settings URL; allow an env override for offline/CI generation.
-    return os.environ.get("ALEMBIC_DATABASE_URL") or settings.database_url
+    """The MIGRATION credential (ops/README.md). Outside development / test it must be given
+    explicitly as ALEMBIC_DATABASE_URL: there is no fallback to DATABASE_URL, which is the
+    application's runtime credential and cannot (and must not) change the schema."""
+    url = os.environ.get("ALEMBIC_DATABASE_URL", "").strip()
+    if url:
+        return url
+    if _local_stack():
+        return settings.database_url
+    raise SystemExit(
+        "ALEMBIC_DATABASE_URL is not set. Migrations run with the migration credential "
+        "(weespas_migrator, which SETs ROLE weespas_owner), never with DATABASE_URL — the runtime "
+        "credential. Set ALEMBIC_DATABASE_URL (and ALEMBIC_SET_ROLE=weespas_owner), or use "
+        "python -m PE.weespas.scripts.db_migrate. Refusing to migrate.")
+
+
+def _assume_owner(connection) -> None:
+    """SET ROLE to the owner role (ALEMBIC_SET_ROLE), so everything a migration creates is owned
+    by it and inherits its default privileges. Outside development / test, refuse to migrate as
+    any role that does not own the schema: objects created by another role would escape the
+    privilege model (ops/db/privileges.py audit reports them)."""
+    from sqlalchemy import text
+    role = os.environ.get("ALEMBIC_SET_ROLE", "").strip()
+    if role:
+        connection.exec_driver_sql(f"SET ROLE {connection.dialect.identifier_preparer.quote(role)}")
+    if connection.dialect.name == "postgresql" and not _local_stack():
+        me, schema_owner = connection.execute(text(
+            "SELECT current_user, pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'public'")).one()
+        if me != schema_owner:
+            raise SystemExit(
+                f"migrating as {me}, but schema public is owned by {schema_owner}. Migrations must "
+                f"run as the owner role (ALEMBIC_SET_ROLE={schema_owner}), after provisioning "
+                "(python -m PE.ops.db provision). Refusing to migrate.")
+    # End the implicit transaction those statements opened (SET ROLE is session-level and survives
+    # a COMMIT): Alembic's begin_transaction() would otherwise join it and never commit.
+    if connection.in_transaction():
+        connection.commit()
 
 
 def run_migrations_offline() -> None:
@@ -116,6 +154,7 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
+        _assume_owner(connection)
         context.configure(
             connection=connection,
             target_metadata=target_metadata,

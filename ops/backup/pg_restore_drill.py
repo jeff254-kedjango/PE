@@ -1,0 +1,203 @@
+"""Restore a backup into an ISOLATED PostgreSQL and prove the result can serve (ops/README.md).
+
+    export RESTORE_ADMIN_URL=postgresql://postgres@restore-host:5432/postgres   # superuser, NOT prod
+    export BACKUP_PASSPHRASE_FILE=/run/secrets/pe-backup-passphrase
+    python -m PE.ops.backup.pg_restore_drill --manifest /backups/weespas-<ts>.manifest.json \\
+        --service weespas --target-db weespas_drill_<date> [--report drill.json]
+
+Refusals (nothing is touched): the target database already exists (a drill never overwrites), or
+the target cluster IS the backup's source cluster (same system_identifier) unless --allow-same-cluster
+(for single-host development only). Then, timed phase by phase:
+
+  artifacts   SHA-256 of the encrypted file against the manifest → decrypt → SHA-256 of the clear
+              dump → `pg_restore --list` (any mismatch stops the drill)
+  provision   CREATE DATABASE, then the service's privilege model (ops/db/privileges.py provision):
+              the dump's owners and grants name these roles
+  restore     pg_restore --single-transaction --exit-on-error (all or nothing)
+  model       provision again (database-level ACLs are not in a dump) and audit(): must be clean
+  data        every table's row count equals the count taken IN the backup's snapshot; the Alembic
+              revision equals the manifest's
+  app         the service started as in production against the restored database, as its RUNTIME
+              role, with /health/ready 200 and the service's integrity checks clean (app_check.py)
+
+RTO of the drill = artifacts start → app check passed. RPO of the backup = the manifest's recovery
+point (the snapshot's own timestamp — not the time the job started). Exit 0 only if every phase passed.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess  # nosec B404: runs pg_restore / gpg / the app check with fixed argument vectors
+import sys
+import tempfile
+import time
+import urllib.parse
+from pathlib import Path
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.pool import NullPool
+
+from PE.ops.backup.pg_backup import decrypt, libpq_env, pg_tool, run, sha256
+from PE.ops.db import privileges as P
+
+
+class DrillFailed(RuntimeError):
+    pass
+
+
+def _url_for(admin_url: str, db: str, user: str | None = None, password: str | None = None) -> str:
+    u = urllib.parse.urlparse(admin_url.replace("postgresql+psycopg2://", "postgresql://", 1))
+    user = user if user is not None else urllib.parse.unquote(u.username or "")
+    cred = urllib.parse.quote(user) + (":" + urllib.parse.quote(password) if password else
+                                       (":" + u.password if (u.password and user == u.username) else ""))
+    return f"postgresql+psycopg2://{cred}@{u.hostname}:{u.port or 5432}/{db}"
+
+
+def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, passphrase_file: str, *,
+          prefix: str = "", allow_same_cluster: bool = False, runtime_password: str | None = None,
+          app_env: dict | None = None, keep: bool = True) -> dict:
+    model = P.MODELS[service].with_prefix(prefix) if prefix else P.MODELS[service]
+    manifest = json.loads(manifest_path.read_text())
+    enc = manifest_path.parent / manifest["file"]
+    report: dict = {"service": service, "target_db": target_db, "backup": manifest["file"],
+                    "recovery_point": manifest["recovery_point"], "phases": {}}
+    t_start = time.monotonic()
+
+    def phase(name, fn):
+        t = time.monotonic()
+        try:
+            out = fn()
+        except Exception as exc:
+            report["phases"][name] = {"ok": False, "seconds": round(time.monotonic() - t, 3),
+                                      "error": f"{type(exc).__name__}: {str(exc)[:800]}"}
+            raise DrillFailed(name) from exc
+        report["phases"][name] = {"ok": True, "seconds": round(time.monotonic() - t, 3), **(out or {})}
+
+    admin = create_engine(_url_for(admin_url, "postgres"), poolclass=NullPool, isolation_level="AUTOCOMMIT")
+    work = Path(tempfile.mkdtemp(prefix="pe-drill-"))
+    os.chmod(work, 0o700)
+    clear = work / "restore.dump"
+    created = False
+    try:
+        with admin.connect() as c:
+            if c.execute(text("SELECT 1 FROM pg_database WHERE datname = :d"), {"d": target_db}).scalar():
+                raise DrillFailed(f"target database {target_db} already exists: a drill never overwrites")
+            sysid = c.execute(text("SELECT system_identifier::text FROM pg_control_system()")).scalar()
+        if sysid == manifest.get("source_system_identifier") and not allow_same_cluster:
+            raise DrillFailed("the target cluster is the backup's SOURCE cluster; restore drills run on an "
+                              "isolated cluster (--allow-same-cluster for single-host development only)")
+
+        def artifacts():
+            if sha256(enc) != manifest["sha256"]:
+                raise DrillFailed("encrypted file checksum does not match the manifest")
+            decrypt(enc, clear, passphrase_file)
+            if sha256(clear) != manifest["sha256_plain"]:
+                raise DrillFailed("decrypted dump checksum does not match the manifest")
+            toc = run([pg_tool("pg_restore"), "--list", str(clear)]).stdout
+            return {"toc_entries": sum(1 for line in toc.splitlines() if line and not line.startswith(";"))}
+
+        def provision():
+            nonlocal created
+            with admin.connect() as c:
+                c.execute(text(f'CREATE DATABASE "{target_db}"'))
+            created = True
+            eng = create_engine(_url_for(admin_url, target_db), poolclass=NullPool)
+            with eng.begin() as c:
+                P.provision(c, model, log=lambda *_: None)
+            eng.dispose()
+
+        def restore():
+            env = libpq_env(_url_for(admin_url, target_db))
+            run([pg_tool("pg_restore"), "--single-transaction", "--exit-on-error", "--no-password",
+                 "--dbname", env["PGDATABASE"], str(clear)], env=env)
+
+        def model_check():
+            eng = create_engine(_url_for(admin_url, target_db), poolclass=NullPool)
+            with eng.begin() as c:
+                P.provision(c, model, log=lambda *_: None)
+                found = P.audit(c, model)
+            eng.dispose()
+            if found:
+                raise DrillFailed("privilege audit: " + "; ".join(found))
+            return {"audit_findings": 0}
+
+        def data():
+            eng = create_engine(_url_for(admin_url, target_db), poolclass=NullPool)
+            diffs = {}
+            with eng.connect() as c:
+                q = c.dialect.identifier_preparer.quote
+                for t, n in manifest["row_counts"].items():
+                    # names come from the manifest FILE: quoted as identifiers, never trusted as SQL
+                    got = c.execute(text("SELECT count(*) FROM public." + q(t))).scalar()  # nosec B608
+                    if got != n:
+                        diffs[t] = {"backup": n, "restored": got}
+                rev = (c.execute(text("SELECT version_num FROM alembic_version")).scalar()
+                       if c.execute(text("SELECT to_regclass('public.alembic_version')")).scalar() else None)
+            eng.dispose()
+            if diffs or rev != manifest.get("alembic_revision"):
+                raise DrillFailed(f"row counts differ: {diffs}; revision {rev} vs {manifest.get('alembic_revision')}")
+            return {"tables": len(manifest["row_counts"]), "rows": sum(manifest["row_counts"].values()),
+                    "alembic_revision": rev}
+
+        def app():
+            env = {**os.environ, **(app_env or {}),
+                   "DATABASE_URL": _url_for(admin_url, target_db, model.readwrite[0], runtime_password),
+                   "DATABASE_SCHEMA_STARTUP": "verify", "PYTHONDONTWRITEBYTECODE": "1"}
+            env.pop("AUTHORITY_DATABASE_URL", None)
+            r = subprocess.run([sys.executable, "-m", "PE.ops.backup.app_check", service], env=env,  # nosec B603
+                               capture_output=True, text=True, timeout=600, cwd=str(work))
+            lines = [ln for ln in r.stdout.splitlines() if ln.startswith("{")]
+            out = json.loads(lines[-1]) if lines else {"error": r.stderr[-1500:]}
+            if r.returncode != 0 or not out.get("ok"):
+                raise DrillFailed(f"application check failed: {json.dumps(out)[:1500]}")
+            return {"ready_status": out["ready_status"], "integrity": out["integrity"]}
+
+        for name, fn in (("artifacts", artifacts), ("provision", provision), ("restore", restore),
+                         ("model", model_check), ("data", data), ("app", app)):
+            phase(name, fn)
+        report["ok"] = True
+    except DrillFailed as exc:
+        report["ok"] = False
+        report["failed"] = str(exc)
+    finally:
+        clear.unlink(missing_ok=True)
+        work.rmdir() if work.exists() and not any(work.iterdir()) else None
+        report["rto_seconds"] = round(time.monotonic() - t_start, 3)
+        if created and not keep:
+            with admin.connect() as c:
+                c.execute(text(f'DROP DATABASE IF EXISTS "{target_db}" WITH (FORCE)'))
+        admin.dispose()
+    return report
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--manifest", required=True, type=Path)
+    ap.add_argument("--service", required=True, choices=sorted(P.MODELS))
+    ap.add_argument("--target-db", required=True)
+    ap.add_argument("--admin-url-env", default="RESTORE_ADMIN_URL")
+    ap.add_argument("--passphrase-file-env", default="BACKUP_PASSPHRASE_FILE")
+    ap.add_argument("--runtime-password-env", default="RESTORE_RUNTIME_PASSWORD")
+    ap.add_argument("--prefix", default="")
+    ap.add_argument("--allow-same-cluster", action="store_true")
+    ap.add_argument("--drop-after", action="store_true")
+    ap.add_argument("--report", type=Path)
+    a = ap.parse_args(argv)
+    admin_url = os.environ.get(a.admin_url_env, "")
+    pf = os.environ.get(a.passphrase_file_env, "")
+    if not admin_url or not pf:
+        print(f"error: {a.admin_url_env} and {a.passphrase_file_env} must be set", file=sys.stderr)
+        return 2
+    report = drill(a.manifest, a.service, a.target_db, admin_url, pf, prefix=a.prefix,
+                   allow_same_cluster=a.allow_same_cluster,
+                   runtime_password=os.environ.get(a.runtime_password_env) or None, keep=not a.drop_after)
+    text_out = json.dumps(report, indent=2, default=str)
+    if a.report:
+        a.report.write_text(text_out)
+    print(text_out)
+    return 0 if report.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

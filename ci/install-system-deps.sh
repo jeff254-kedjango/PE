@@ -17,9 +17,10 @@ missing=()
 [ -f "/usr/share/postgresql/$PG/extension/postgis.control" ] || missing+=("postgresql-$PG-postgis-3")
 command -v redis-server >/dev/null || missing+=("redis-server")
 command -v tc >/dev/null || missing+=("iproute2")
+command -v gpg >/dev/null || missing+=("gnupg")          # encrypted backups (ops/backup, test_backup_restore.py)
 
 if [ "${1:-}" != "--install" ]; then
-  if [ ${#missing[@]} -eq 0 ]; then echo "system deps: PostgreSQL $PG + PostGIS, redis-server, tc — all present"; exit 0; fi
+  if [ ${#missing[@]} -eq 0 ]; then echo "system deps: PostgreSQL $PG + PostGIS, redis-server, tc, gpg — all present"; exit 0; fi
   echo "system deps missing: ${missing[*]}" >&2
   echo "install (Debian/Ubuntu, PostgreSQL apt repo for postgresql-$PG): sudo apt-get install ${missing[*]}" >&2
   exit 1
@@ -30,7 +31,7 @@ sudo apt-get update -qq
 sudo apt-get install -y -qq postgresql-common >/dev/null
 sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
 sudo apt-get install -y -qq --no-install-recommends \
-  "postgresql-$PG" "postgresql-$PG-postgis-3" "postgresql-client-$PG" redis-server iproute2 >/dev/null
+  "postgresql-$PG" "postgresql-$PG-postgis-3" "postgresql-client-$PG" redis-server iproute2 gnupg >/dev/null
 for other in $(ls /usr/lib/postgresql | grep -vx "$PG" || true); do
   sudo apt-get purge -y -qq "postgresql-$other" "postgresql-client-$other" >/dev/null || true
   sudo rm -rf "/usr/lib/postgresql/$other"

@@ -29,6 +29,10 @@ if str(_REPO_ROOT) not in sys.path:
 # Tests must never reach for whatever Redis the developer runs on localhost: off here, and
 # exercised explicitly by the tests that cover it.
 os.environ.setdefault("LEGACY_STORE_FENCE_ON_STARTUP", "false")
+# This suite IS a test stack: a SQLite file whose schema start-up builds with create_all. Declared,
+# because the setting defaults to production, where start-up only VERIFIES a PostgreSQL schema and
+# connection (core/schema_check.py). Tests of production behaviour build their own Settings.
+os.environ.setdefault("APP_ENV", "test")
 
 # A disposable SQLite DB just for the test process. Created lazily by
 # SQLAlchemy; removed at session end (see _cleanup fixture below). The directory is
@@ -134,6 +138,9 @@ def auth_redis(auth_redis_url, monkeypatch):
         "login_failure_window_s": 900, "trusted_proxy_hops": 0,
         "sms_provider": "africastalking", "app_env": "production",
         "sms_test_outbox_path": "", "celery_send_otp_enabled": False,
+        # app_env is production above for the AUTH semantics under test; the database is still this
+        # suite's SQLite file, built by create_all at app start-up (verify mode needs PostgreSQL).
+        "database_schema_startup": "create",
     }.items():
         monkeypatch.setattr(settings, name, value)
     yield client

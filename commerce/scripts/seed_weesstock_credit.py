@@ -10,6 +10,9 @@ which is the whole product, was uninspectable outside unit tests.
 LOCAL / DEMO ONLY, and hard-gated: ``seed()`` refuses to run when ``settings.is_production()``.
 This writes settled orders and receipts — money-shaped rows — so it must be impossible to point at
 production by accident. The gate is code, not a flag anyone can flip from the environment.
+Under the separated privilege model (ops/README.md) it also needs the OWNER's credential: it
+back-dates and purges seeded receipts and order events, which the runtime role (commerce_app) may
+never UPDATE or DELETE — run it against a local stack only, as that stack's single role.
 
 **Everything flows through the real service functions.** Orders are opened by
 ``settlement.open_order``, bargains driven with ``counter``/``accept``/``cancel``, settled by

@@ -63,6 +63,12 @@ cleanup() {
   local code=$?
   # The throwaway admin's sign-in details were only needed while the scenarios ran.
   [ -n "${E2E_OUTPUT_DIR:-}" ] && rm -f "$E2E_OUTPUT_DIR/admin.json" 2>/dev/null || true
+  # Evidence of the privilege model this run used (provisioning + install + audit output; no secrets).
+  if [ -n "${E2E_OUTPUT_DIR:-}" ]; then
+    for f in schema.log commerce-schema.log; do
+      [ -f "$RUN_DIR/$f" ] && cp "$RUN_DIR/$f" "$E2E_OUTPUT_DIR/$f" 2>/dev/null || true
+    done
+  fi
   if [ "${KEEP_STACK:-0}" = "1" ]; then
     echo "KEEP_STACK=1 — stack left running. Stop it with: kill ${PIDS[*]:-}; rm -rf $RUN_DIR"
     exit $code
@@ -106,8 +112,16 @@ if [ -n "$PG_CTL" ] && [ -x "$(dirname "$PG_CTL")/initdb" ]; then
   "$PG_CTL" -D "$RUN_DIR/pg" -w -l "$RUN_DIR/postgres.log" \
     -o "-p $PG_PORT -c listen_addresses=127.0.0.1 -k $RUN_DIR/pgsock -c fsync=off" start >/dev/null
   "$PGBIN/createdb" -h 127.0.0.1 -p "$PG_PORT" -U weespas_e2e weespas_e2e
-  export DATABASE_URL="postgresql://weespas_e2e@127.0.0.1:$PG_PORT/weespas_e2e"
-  echo "database: disposable Postgres on :$PG_PORT"
+  # The production privilege model (ops/README.md): weespas_e2e is only the provisioning superuser.
+  # The schema is installed by the migrator as weespas_owner; the API (and every seed the specs run)
+  # connects as weespas_app, the session authority pool as the read-only weespas_authority, and
+  # start-up VERIFIES instead of creating — so every browser journey also proves the runtime roles
+  # suffice.
+  PG_ADMIN_URL="postgresql+psycopg2://weespas_e2e@127.0.0.1:$PG_PORT/weespas_e2e"
+  export DATABASE_URL="postgresql://weespas_app@127.0.0.1:$PG_PORT/weespas_e2e"
+  export AUTHORITY_DATABASE_URL="postgresql://weespas_authority@127.0.0.1:$PG_PORT/weespas_e2e"
+  export DATABASE_SCHEMA_STARTUP=verify
+  echo "database: disposable Postgres on :$PG_PORT (separated roles: weespas_app / weespas_authority)"
 else
   # CI sets E2E_REQUIRE_POSTGRES=1: a run meant to exercise PostgreSQL must not pass on SQLite.
   if [ "${E2E_REQUIRE_POSTGRES:-0}" = "1" ]; then
@@ -147,11 +161,18 @@ if [ "$DOWNSTREAM" = "1" ]; then
   export CORS_ORIGINS="$CORS_ORIGINS,http://127.0.0.1:$INSAR_WEB_PORT"
 fi
 
-# Create the schema ONCE before the workers start. The app also runs create_all() in every
-# worker's startup hook, and two workers doing that concurrently on an empty Postgres race
-# each other (duplicate pg_type) — a pre-existing startup hazard, sidestepped here.
-( cd "$RUN_DIR/cwd" && "$PY" -c "import PE.weespas.main; from PE.weespas.core.database import create_tables; create_tables()" ) \
-  >"$RUN_DIR/schema.log" 2>&1
+# Create the schema ONCE before the workers start. On PostgreSQL: provision the roles (superuser),
+# then the migration process installs the schema as the owner (python -m PE.weespas.scripts.db_migrate,
+# which also audits the result). On SQLite: create_all, as before (one role, nothing to separate).
+if [ -n "${PG_ADMIN_URL:-}" ]; then
+  ( cd "$RUN_DIR/cwd" && PE_DB_ADMIN_URL="$PG_ADMIN_URL" "$PY" -m PE.ops.db provision --service weespas \
+    && ALEMBIC_DATABASE_URL="postgresql+psycopg2://weespas_migrator@127.0.0.1:$PG_PORT/weespas_e2e" \
+       ALEMBIC_SET_ROLE=weespas_owner "$PY" -m PE.weespas.scripts.db_migrate install ) \
+    >"$RUN_DIR/schema.log" 2>&1 || { cat "$RUN_DIR/schema.log" >&2; echo "schema install failed" >&2; exit 2; }
+else
+  ( cd "$RUN_DIR/cwd" && "$PY" -c "import PE.weespas.main; from PE.weespas.core.database import create_tables; create_tables()" ) \
+    >"$RUN_DIR/schema.log" 2>&1
+fi
 
 ( cd "$RUN_DIR/cwd" && exec "$PY" -m uvicorn PE.weespas.main:app --host 127.0.0.1 \
     --port "$API_PORT" --workers 2 --log-level info ) >"$RUN_DIR/api.log" 2>&1 &
@@ -164,9 +185,20 @@ if [ "$DOWNSTREAM" = "1" ]; then
   [ -f "$INSAR_FE_DIR/node_modules/vite/bin/vite.js" ] || { echo "run npm ci in InSAR-Final-main/frontend first" >&2; exit 2; }
   "$PGBIN/createdb" -h 127.0.0.1 -p "$PG_PORT" -U weespas_e2e commerce_e2e
   mkdir -p "$RUN_DIR/ccwd"
+  # Commerce under the same model: provisioned roles + PostGIS, schema applied by commerce_migrator
+  # as commerce_owner, the service itself as commerce_app with a verify-only start-up.
+  ( cd "$RUN_DIR/ccwd" && env -u ALEMBIC_DATABASE_URL \
+      DATABASE_URL="postgresql+psycopg2://commerce_app@127.0.0.1:$PG_PORT/commerce_e2e" \
+      PE_DB_ADMIN_URL="postgresql+psycopg2://weespas_e2e@127.0.0.1:$PG_PORT/commerce_e2e" \
+      "$COMMERCE_PY" -m PE.ops.db provision --service commerce \
+    && env COMMERCE_ENV=development DATABASE_URL="postgresql+psycopg2://commerce_app@127.0.0.1:$PG_PORT/commerce_e2e" \
+      COMMERCE_MIGRATION_DATABASE_URL="postgresql+psycopg2://commerce_migrator@127.0.0.1:$PG_PORT/commerce_e2e" \
+      COMMERCE_MIGRATION_SET_ROLE=commerce_owner "$COMMERCE_PY" -m PE.commerce.scripts.db_migrate apply ) \
+    >"$RUN_DIR/commerce-schema.log" 2>&1 \
+    || { cat "$RUN_DIR/commerce-schema.log" >&2; echo "commerce schema install failed" >&2; exit 2; }
   # Per-process env (`env`), so nothing here leaks into the Weespas API's environment.
-  ( cd "$RUN_DIR/ccwd" && exec env COMMERCE_ENV=development \
-      DATABASE_URL="postgresql+psycopg2://weespas_e2e@127.0.0.1:$PG_PORT/commerce_e2e" \
+  ( cd "$RUN_DIR/ccwd" && exec env COMMERCE_ENV=development DATABASE_SCHEMA_STARTUP=verify \
+      DATABASE_URL="postgresql+psycopg2://commerce_app@127.0.0.1:$PG_PORT/commerce_e2e" \
       COMMERCE_JWT_PUBLIC_KEY_PATH="$INSAR_JWT_PUBLIC_KEY_PATH" \
       REDIS_URL="redis://127.0.0.1:$REDIS_PORT/3" \
       WEESPAS_URL="http://127.0.0.1:$API_PORT" WEESPAS_INTROSPECTION_SECRET="$COMMERCE_INTROSPECTION_SECRET" \

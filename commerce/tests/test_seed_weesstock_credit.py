@@ -36,6 +36,11 @@ from PE.commerce.scripts import seed_weesstock_credit as seeder
 from PE.commerce.services import credit_score
 from PE.commerce.services.credit_score import MIN_ORDERS_FOR_SCORE, MIN_TENURE_DAYS
 
+# The seeder back-dates and purges SEEDED receipts / order events — rows the restricted runtime role
+# may never update or delete (ops/db/privileges.py COMMERCE.append_only). It is a development tool
+# run with the owner's credential, so on PostgreSQL these tests run as the owner (tests/conftest.py).
+pytestmark = pytest.mark.db_owner
+
 NOW = datetime(2026, 8, 14, 12, 0, tzinfo=timezone.utc)
 _LAT, _LNG = -1.2921, 36.8219
 

@@ -476,3 +476,16 @@ Failures before the final run, none retried into a pass:
 | H4 | Other protected pages may share the shape StaffPage/StatsPage had. `AdminPage` was out of scope (no recorded finding), but the `logout()` ordering fix protects every page | ESLint reports no `rules-of-hooks` elsewhere | Frontend workstream: guard/dashboard split as a convention |
 | H5 | This machine's WSL networking intermittently aborts browser requests (`ERR_NETWORK_CHANGED`) | run A trace + kernel log; `af132e7` run 4 | Hosted runners are expected to be unaffected; verify on the first hosted run |
 | H6 | Unchanged from `af132e7`: hosted CI, branch protection, 133 dependency advisories, user-deletion vs. ledger retention, monitoring, backup, external assessment | — | their own workstreams; status **NOT VERIFIED** / open, as before |
+
+---
+
+# Production Readiness Baseline (2026-11-07, from `fc2eeea`)
+
+Recorded in full in [`docs/production-readiness/REPORT.md`](../docs/production-readiness/REPORT.md).
+Changes to this CI: `ci/security.sh` scans `ops/` too (bandit + ruff); `ci/install-system-deps.sh`
+requires `gnupg`; floors raised to the measured counts — weespas 769 → 787 (+18 monitoring tests),
+weespas-postgres 59 → 450 (+384 privilege-separation incl. preflight, +7 backup / restore / PITR),
+commerce 956 → 1018 and commerce-postgres 952 → 1014 (+62 privilege / drill tests each); nothing
+lowered. Commerce pass 2 now runs as the restricted runtime role, and the browser stack runs under the
+separated role model; prior record items H1 (no start-up guard check) and H2 (guards do not bind the
+application's role) are closed by that work.

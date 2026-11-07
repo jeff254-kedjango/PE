@@ -64,7 +64,15 @@ threshold (5400 s = the 1 h RPO + a dump's run time + margin).
   can connect (`psql` as `weespas_backup`); the passphrase file exists with mode 600; `offsite` result.
 * **Act.** Fix the cause and run `pg_backup` by hand now; confirm `latest.json` is `ok` and the probe
   resolves. If off-host upload failed, the local copy is valid: ship it by hand.
-* **Never** "fix" it by writing an unencrypted dump or by giving the backup role more privileges.
+* **`error` starts with `refusing to back up with this credential`** — the credential check found:
+  | Finding | Cause | Fix |
+  |---|---|---|
+  | `is a member of pg_read_all_data … run provision` | installation not upgraded to the per-database backup role | `python -m PE.ops.db provision --service <svc>` (ops/README.md §2.3a) |
+  | `lacks SELECT on table X` / `on sequence X` / `cannot read large object N` | an object not created by the migration path (by hand, as another role) | `python -m PE.ops.db provision` (reassigns ownership, re-grants) |
+  | `has SUPERUSER`, `has INSERT…`, `owns …`, `GRANT OPTION`, `may EXECUTE …lo_create` | `BACKUP_DATABASE_URL` names the wrong (or a tampered) role | point it at `<svc>_backup`; if the role itself drifted, `provision`, and treat a widened backup role as a security incident |
+  | `lacks BYPASSRLS but row-level security is enabled on …` | provisioning not re-run since RLS was introduced on a table | `provision` |
+* **Never** "fix" it by writing an unencrypted dump or by giving the backup role more privileges
+  (above all not `pg_read_all_data`: cluster-wide reads, and still incomplete).
 
 ## restore (a real recovery)
 

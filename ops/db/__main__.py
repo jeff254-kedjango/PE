@@ -4,6 +4,7 @@
     python -m PE.ops.db grant         --service weespas      # as the migrator (SET ROLE owner)
     python -m PE.ops.db audit         --service weespas      # exit 1 on any deviation
     python -m PE.ops.db self-check    --service weespas      # as a RUNTIME credential
+    python -m PE.ops.db backup-check  --service weespas      # as the BACKUP credential (BACKUP_DATABASE_URL)
     python -m PE.ops.db retire-legacy --service weespas --legacy-role OLD
 
 The connection URL is read from the environment variable named by --url-env (never from the
@@ -25,7 +26,7 @@ from PE.ops.db import privileges as P
 
 _DEFAULT_URL_ENV = {"provision": "PE_DB_ADMIN_URL", "retire-legacy": "PE_DB_ADMIN_URL",
                     "grant": "PE_DB_MIGRATION_URL", "audit": "PE_DB_ADMIN_URL",
-                    "self-check": "DATABASE_URL"}
+                    "self-check": "DATABASE_URL", "backup-check": "BACKUP_DATABASE_URL"}
 
 
 def _engine(url_env: str):
@@ -80,6 +81,8 @@ def main(argv=None) -> int:
                 findings = P.audit(conn, model)
             elif a.command == "audit":
                 findings = P.audit(conn, model)
+            elif a.command == "backup-check":
+                findings = P.backup_self_check(conn, schema=model.schema)
             else:
                 findings = P.runtime_self_check(conn, append_only=model.append_only, guards=model.guards,
                                                 schema=model.schema)

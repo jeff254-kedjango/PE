@@ -4,12 +4,19 @@
     export BACKUP_PASSPHRASE_FILE=/run/secrets/pe-backup-passphrase           # 0600, secret store
     python -m PE.ops.backup.pg_backup --service weespas --dest /var/backups/pe/weespas
 
-Connects as the BACKUP role (pg_read_all_data only: it can read everything and change nothing;
-ops/db/privileges.py). One run:
+Connects as the service's BACKUP role (ops/db/privileges.py: SELECT on its own database's tables,
+sequences and large objects only, BYPASSRLS, member of no role, owns nothing). One run:
 
-  1. opens a REPEATABLE READ, READ ONLY transaction and exports its snapshot. In THAT snapshot it
-     records the recovery point (the transaction's start time), the Alembic revision (weespas), and
-     the exact row count of every table in the schema;
+  0. checks the credential first (privileges.backup_self_check, from effective privileges) and
+     REFUSES to dump — status "failed", findings listed — if it can write, administer, own, grant,
+     belongs to any role (e.g. the previous model's cluster-wide pg_read_all_data), or cannot read
+     every table, sequence and large object of the database (the dump would fail or be partial);
+  1. opens a REPEATABLE READ, READ ONLY transaction with row_security=off (a row-level-security
+     filter is an ERROR, never a silently smaller count) and exports its snapshot. In THAT snapshot
+     it records the recovery point (the transaction's start time), the Alembic revision (weespas),
+     the exact row count of every table in the schema, every large object's size and SHA-256, and
+     every sequence's last_value / is_called (sequences are not transactional: read just before the
+     dump reads them, so the dumped value is never smaller);
   2. `pg_dump --snapshot=<it>` (custom format) — so the dump, the counts and the recovery point all
      describe the same instant; `pg_restore --list` must then read the archive (structural check);
   3. encrypts it (gpg symmetric, AES-256, passphrase from BACKUP_PASSPHRASE_FILE) and deletes the
@@ -91,11 +98,58 @@ def decrypt(src: Path, dst: Path, passphrase_file: str) -> None:
          passphrase_file, "--output", str(dst), "--decrypt", str(src)])
 
 
+def check_credential(url: str, schema: str) -> None:
+    """Refuse an over-privileged or insufficient backup credential before anything is dumped."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+
+    from PE.ops.db.privileges import backup_self_check
+    eng = create_engine(url.replace("postgresql://", "postgresql+psycopg2://", 1), poolclass=NullPool)
+    try:
+        with eng.connect() as c:
+            findings = backup_self_check(c, schema=schema)
+    finally:
+        eng.dispose()
+    if findings:
+        raise RuntimeError("refusing to back up with this credential: " + "; ".join(findings))
+
+
+def _large_objects(conn) -> dict:
+    """{oid: {bytes, sha256}} of every large object, read through the snapshot (read-only)."""
+    cur = conn.cursor()
+    cur.execute("SELECT oid FROM pg_largeobject_metadata ORDER BY 1")
+    out = {}
+    for (oid,) in cur.fetchall():
+        h, n = hashlib.sha256(), 0
+        lo = conn.lobject(oid, "rb")
+        try:
+            while chunk := lo.read(1 << 20):
+                h.update(chunk)
+                n += len(chunk)
+        finally:
+            lo.close()
+        out[str(oid)] = {"bytes": n, "sha256": h.hexdigest()}
+    return out
+
+
+def _sequences(cur, schema: str) -> dict:
+    from psycopg2 import sql
+    cur.execute("""SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = %s AND c.relkind = 'S' ORDER BY 1""", (schema,))
+    out = {}
+    for (name,) in cur.fetchall():
+        cur.execute(sql.SQL("SELECT last_value, is_called FROM {}").format(sql.Identifier(schema, name)))
+        last, called = cur.fetchone()
+        out[name] = {"last_value": int(last), "is_called": bool(called)}
+    return out
+
+
 def snapshot_and_dump(url: str, dump: Path) -> dict:
     import psycopg2
     env = libpq_env(url)
     conn = psycopg2.connect(host=env["PGHOST"], port=env["PGPORT"], dbname=env["PGDATABASE"],
-                            user=env["PGUSER"], password=env.get("PGPASSWORD"))
+                            user=env["PGUSER"], password=env.get("PGPASSWORD"),
+                            options="-c row_security=off")
     try:
         conn.set_session(isolation_level="REPEATABLE READ", readonly=True)
         cur = conn.cursor()
@@ -115,6 +169,8 @@ def snapshot_and_dump(url: str, dump: Path) -> dict:
             # the identifier is quoted by the driver (a table name is data, even from the catalog)
             cur.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier("public", t)))
             counts[t] = cur.fetchone()[0]
+        large_objects = _large_objects(conn)
+        sequences = _sequences(cur, "public")
         t0 = time.monotonic()
         run([pg_tool("pg_dump"), "--format=custom", "--compress=6", f"--snapshot={snap}",
              "--no-password", "--file", str(dump)], env=env)
@@ -126,7 +182,8 @@ def snapshot_and_dump(url: str, dump: Path) -> dict:
     return {"recovery_point": point.astimezone(timezone.utc).isoformat(),
             "recovery_point_epoch": point.timestamp(), "backup_role": role, "server_version": version,
             "source_system_identifier": sysid, "source_database": env["PGDATABASE"],
-            "alembic_revision": revision, "row_counts": counts, "dump_seconds": round(dump_s, 3)}
+            "alembic_revision": revision, "row_counts": counts, "large_objects": large_objects,
+            "sequences": sequences, "dump_seconds": round(dump_s, 3)}
 
 
 def archive_dir(src: Path, out: Path) -> int:
@@ -195,6 +252,8 @@ def main(argv=None) -> int:
                                "write an unencrypted backup)")
         if Path(pf).stat().st_mode & 0o077:
             raise RuntimeError("the passphrase file is readable by group / others (chmod 600)")
+        from PE.ops.db.privileges import MODELS
+        check_credential(url, MODELS[a.service].schema)
         old_umask = os.umask(0o077)
         try:
             meta = snapshot_and_dump(url, clear)

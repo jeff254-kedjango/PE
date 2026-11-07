@@ -489,3 +489,84 @@ commerce 956 → 1018 and commerce-postgres 952 → 1014 (+62 privilege / drill 
 lowered. Commerce pass 2 now runs as the restricted runtime role, and the browser stack runs under the
 separated role model; prior record items H1 (no start-up guard check) and H2 (guards do not bind the
 application's role) are closed by that work.
+
+---
+
+# Backup credential hardening (2026-11-07, from `c3493b4`)
+
+1. **Commit tested:** `c3493b41cd156bcffaa8acb430f3d3cc9c7af5ae` ("feat: establish production readiness
+   baseline") plus this change, uncommitted (18 changed / new paths; the PR-tier snapshot held 15 —
+   the remaining 3 are documentation written after it started: the report, this record, RESULTS.md).
+   Nothing committed or pushed.
+2. **PostgreSQL:** 14.24 (Ubuntu 14.24-0ubuntu0.22.04.1), `pg_dump` / `pg_restore` 14.24, PostGIS 3.2.0,
+   gnupg 2.2.27, Redis 6.0.16. The project declares and CI pins PostgreSQL 14 (`provision` requires
+   ≥ 14); no other major is installed here — **other majors NOT VERIFIED** (command to repeat on one:
+   `PE_PG_MAJOR=<n> ci/test-backend.sh weespas-postgres tests/postgres/test_backup_credential.py` on a host
+   with that server; `MAINTAIN` / `pg_maintain` are checked only where they exist, PostgreSQL ≥ 17).
+3. **Environment:** WSL2 Ubuntu 22.04.5, kernel 6.6.87.2, i7-8665U 4C/8T, Python 3.10.12.
+4. **Databases:** `test_backup_credential.py` starts its OWN clusters so the actual role names are used —
+   cluster A: `weespas` (provisioned, real schema via `db_migrate install`, seeded), `commerce`
+   (provisioned, PostGIS), `other_tenant` (unprovisioned, PostgreSQL defaults), `postgres`; cluster B:
+   restore target; cluster C: an installation of `c3493b4` (its own code from git) being upgraded. Both
+   service databases carry `backup_sentinel` (3 rows), `sentinel_counter` (4242, called), `rls_sentinel`
+   (2 rows, RLS enabled + forced, one row hidden by policy), a 1.5 MiB large object, and future objects
+   created after provisioning. The Commerce suite repeats the future-object path on the real Commerce
+   schema (`db_migrate apply`).
+5. **Commands and results**
+
+| Command | Tests | Passed | Failed | Skipped |
+|---|---:|---:|---:|---:|
+| `ci/test-backend.sh weespas-postgres tests/postgres/test_backup_credential.py` (×3 consecutive, final tree) | 18 | 18 ×3 | 0 | 0 |
+| `ci/test-backend.sh weespas-postgres tests/postgres/test_backup_credential.py tests/postgres/test_privilege_separation.py tests/postgres/test_backup_restore.py` | 409 | 408 | **1** | 0 |
+| — the failure: `test_granting_itself_privileges_has_no_effect[backup]` applied the RUNTIME self-check to the backup role, which now (by design) has BYPASSRLS; changed to the backup check; re-run 5 / 5 | | | | |
+| commerce pass 2, `tests/test_privilege_separation_postgres.py` | 63 | 63 | 0 | 0 |
+| commerce pass 2, its credential / matrix / future-object subset (×3 consecutive) | 56 | 56 ×3 | 0 | 0 |
+| **`ci/verify.sh pr` → `pr-20261107T072813Z`, clean snapshot: gate PASSED, 11 / 11 jobs** | **5 182** | **5 182** | **0** | **0** |
+| — per suite: weespas 787 · weespas-postgres **468** (floor 450 → 468) · commerce **1 019** (1 018 → 1 019) · commerce-postgres **1 015** (1 014 → 1 015) · insar 234 · mobility 19 · weespas-frontend-unit 1 593 · e2e-pr 47 (first time) | | | | |
+| `ci/security.sh sast secrets` | — | bandit 200 / 200, ruff 0 / 0, gitleaks 0 | — | — |
+
+   Failures during development (fixed, not retried away): 4 of the first 17 new tests — two test
+   defects (a table-count bound; unqualified names fail as 42P01 "does not exist" without schema USAGE,
+   so the cross-database probes are now schema-qualified and assert 42501), and the control test found
+   that the new role's NOINHERIT keeps a mistakenly re-granted `pg_read_all_data` dormant until SET ROLE
+   (the control now restores the old INHERIT too); then `has_table_privilege('public.x')` itself needs
+   schema USAGE — probed by OID. The benchmark first found the two "identical" databases differed
+   (`created_at` default `now()`), fixed by a deterministic timestamp. bandit: 5 new B608 (3 benchmark
+   SQL with integer / fixed-name inputs, 2 in `privileges.py`: a constant-only column list restructured,
+   and a false positive — message text "SELECT … from backups" — reworded).
+6. **Cross-database isolation:** both directions, actual logins. Connect to the other service's database:
+   refused ("permission denied for database"). With CONNECT granted by mistake: `SELECT` on its
+   table, its RLS table, its sequence state, `nextval`, `lo_get` of its large object, and one more table —
+   6 / 6 → 42501 per direction; schema USAGE / table SELECT / sequence SELECT / TEMP / CREATE privileges all
+   false. `other_tenant` and `postgres` (default PUBLIC CONNECT): connection accepted, 4 / 4 reads 42501.
+   Control: with the previous model's `pg_read_all_data` + INHERIT put back, the same reads returned 3 / 3
+   Commerce rows and 3 / 3 `other_tenant` rows; `provision` removed it and the reads were denied again.
+   **0 unauthorized rows returned in every isolation test.**
+7. **Read-only:** as each backup login, 31 (Weespas) / 27 (Commerce) prohibited statements — INSERT,
+   UPDATE, DELETE, TRUNCATE, nextval, setval, `lo_put`, `lo_open` for write, `lo_unlink`, `lo_from_bytea`,
+   `lo_create`, LO ownership, DISABLE TRIGGER, guard drop / replace, table ownership, RLS disable, policy
+   drop, DROP / CREATE TABLE, TEMP, CREATE SCHEMA / DATABASE / ROLE, ALTER ROLE, GRANT owner, SET ROLE
+   owner, COPY TO file, TRUNCATE ledger — every one 42501; rows, sequence state and large object
+   unchanged (md5) afterwards; a GRANT it attempted left no ACL entry.
+8. **Backup / restore:** the supported `pg_backup` as each backup login: credential check passed, exit 0,
+   archive listed by `pg_restore --list` with the sentinel / RLS / future table data, BLOBS, sequence SETs,
+   policy and ROW SECURITY entries; manifest row counts include both RLS rows. Weespas: the full drill into
+   cluster B (artifacts, provision, restore, audit 0 findings, row counts, LO SHA-256, sequences, app start
+   in production mode) passed; Commerce: decrypt + provision + `pg_restore --single-transaction` + provision.
+   Restored vs source, both: rows and values, sequence `last_value` / `is_called`, LO length + SHA-256,
+   policies, RLS / FORCE flags, constraints, indexes, relation list — **100 % equal**; the app credential
+   still sees 1 of 2 RLS rows on the copy; the restored backup role passes its self-check. Wrong
+   credentials refused before any dump: superuser, `weespas_app`, an un-upgraded `weespas_backup`, a
+   table it cannot read.
+9. **RLS / large objects:** neither real schema uses either (catalog: 0 RLS tables, 0 policies, 0 large
+   objects; code: no `lo_*` call, no OID column). Exercised with the fixtures: 2 / 2 forced-RLS rows and a
+   1 572 864-byte large object backed up and restored exactly.
+10. **Benchmark:** `dev/bench/backup_credential_bench.py`, 500 000 rows (162 MiB database), previous
+    release vs this tree, interleaved: 7 pairs then 15 pairs. Restore median 98.9 % / 90.6 % of before
+    (**MET**); `pg_dump` 98.6 % / 86.1 %; end-to-end backup tool 112.9 % / 90.7 % — **NOT VERIFIED** (the
+    campaigns disagree; spread ±25 % ≫ the measured fixed ≤ 0.5 s credential-check overhead); integrity
+    44 / 44 restores. Details: `dev/bench/RESULTS.md`, appendix "Backup credential hardening".
+11. **Open / NOT VERIFIED:** PostgreSQL majors other than 14; backup-duration budget; pg_hba per-database
+    restriction of the backup logins (hosting); large objects created at run time on PostgreSQL < 18
+    become readable only at the next `apply_grants` (none are created; `pg_backup` refuses loudly);
+    hosted CI (unchanged).

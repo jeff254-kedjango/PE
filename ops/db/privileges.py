@@ -21,8 +21,19 @@ The model, per database (role names are those of `WEESPAS` / `COMMERCE` below):
                      database; no TEMP. One role per process kind (API, workers), so each credential
                      can be rotated and attributed on its own.
     readonly roles   LOGIN. SELECT only (the session authority process).
-    <svc>_backup     LOGIN, INHERIT, member of the predefined role pg_read_all_data only (PostgreSQL
-                     ≥ 14): enough for pg_dump, nothing else.
+    <svc>_backup     LOGIN, NOINHERIT, BYPASSRLS, member of NO role. Explicit SELECT on the tables and
+                     sequences of ITS OWN database's schema, SELECT on its large objects, USAGE on the
+                     schema, CONNECT on the database — and the owner's default privileges give it
+                     SELECT on every table / sequence a future migration creates. Nothing else: no
+                     INSERT / UPDATE / DELETE / TRUNCATE / REFERENCES / TRIGGER, no USAGE on sequences
+                     (nextval would change state), no grant option, no CREATE / TEMP, owns nothing.
+                     It used to be a member of pg_read_all_data, which reads every table of EVERY
+                     database the login can connect to (cluster-wide), yet still could not dump an
+                     RLS-protected table or a large object. BYPASSRLS grants no access by itself: it
+                     only stops row-level security from FILTERING rows of tables the role may already
+                     SELECT — so a dump is complete, never silently partial (pg_dump runs with
+                     row_security=off and fails rather than omit rows). backup_self_check() verifies
+                     all of it from effective privileges; pg_backup refuses to run on any finding.
 
 Every function here takes an open SQLAlchemy connection and runs plain SQL against the catalogs; the
 security-relevant decisions are made by PostgreSQL, and the verification (`audit`,
@@ -47,6 +58,14 @@ _ROLE_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 # or write access to every table (bypassing the append-only revokes).
 _DANGEROUS_PREDEFINED = ("pg_execute_server_program", "pg_write_server_files", "pg_read_server_files",
                          "pg_write_all_data")
+# Cluster-wide data access a per-database backup credential must never hold (pg_maintain: PG ≥ 17).
+_CLUSTER_WIDE_DATA = ("pg_read_all_data", "pg_write_all_data", "pg_maintain")
+# PostgreSQL lets ANY role create a large object (and then own it): EXECUTE on these is PUBLIC by
+# default. Neither service uses large objects, so provision restricts creation to the owner role —
+# the backup (and runtime) credentials can neither add data that way nor come to own anything.
+# (Server-side lo_import is superuser-only already.)
+_LO_CREATE_FUNCTIONS = ("pg_catalog.lo_create(oid)", "pg_catalog.lo_creat(integer)",
+                        "pg_catalog.lo_from_bytea(oid, bytea)")
 
 
 @dataclass(frozen=True)
@@ -224,7 +243,7 @@ def provision(conn, model: RoleModel, *, legacy_roles: Sequence[str] = (),
                               "transfers ownership); use the provisioning credential, never the "
                               "application's")
     if int(_scalar(conn, "SHOW server_version_num")) < 140000:
-        raise RuntimeError("PostgreSQL 14 or newer is required (predefined role pg_read_all_data)")
+        raise RuntimeError("PostgreSQL 14 or newer is required (the supported range; CI runs 14)")
     me = _scalar(conn, "SELECT current_user")
     for r in legacy_roles:
         if not _ROLE_NAME.match(r):
@@ -237,17 +256,16 @@ def provision(conn, model: RoleModel, *, legacy_roles: Sequence[str] = (),
     s = model.schema
     q = lambda n: _q(conn, n)  # noqa: E731
 
-    safe = "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+    safe = "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT"
     for role in model.all_roles:
         login = "NOLOGIN" if role == model.owner else "LOGIN"
-        # The backup role INHERITs: its one membership (pg_read_all_data) is what it is for, and
-        # audit() refuses any other. Every other role is NOINHERIT (the migrator reaches the owner
-        # only by an explicit SET ROLE; runtime roles are members of nothing).
-        inherit = "INHERIT" if role == model.backup else "NOINHERIT"
+        # Only the backup role bypasses row-level security, so a dump is never silently partial. It
+        # grants no access of its own (module docstring); every other role stays subject to RLS.
+        rls = "BYPASSRLS" if role == model.backup else "NOBYPASSRLS"
         if not _role_exists(conn, role):
-            conn.execute(text(f"CREATE ROLE {q(role)} {login} {safe} {inherit}"))
+            conn.execute(text(f"CREATE ROLE {q(role)} {login} {safe} {rls}"))
             log(f"created role {role} ({login})")
-        conn.execute(text(f"ALTER ROLE {q(role)} {login} {safe} {inherit}"))
+        conn.execute(text(f"ALTER ROLE {q(role)} {login} {safe} {rls}"))
     if passwords:
         for role, pw in passwords.items():
             if role not in model.login_roles:
@@ -260,8 +278,7 @@ def provision(conn, model: RoleModel, *, legacy_roles: Sequence[str] = (),
         for (granted,) in _rows(conn, """SELECT g.rolname FROM pg_auth_members m
                  JOIN pg_roles g ON g.oid = m.roleid JOIN pg_roles u ON u.oid = m.member
                  WHERE u.rolname = :r""", r=role):
-            if role == model.backup and granted == "pg_read_all_data":
-                continue
+            # Upgrade from the previous model: this is where the backup role loses pg_read_all_data.
             conn.execute(text(f"REVOKE {q(granted)} FROM {q(role)}"))
             log(f"revoked membership {role} -> {granted}")
     for role in (*model.runtime, model.backup, *legacy_roles):
@@ -270,7 +287,6 @@ def provision(conn, model: RoleModel, *, legacy_roles: Sequence[str] = (),
                    o=model.owner, r=role):
             conn.execute(text(f"REVOKE {q(model.owner)} FROM {q(role)}"))
     conn.execute(text(f"GRANT {q(model.owner)} TO {q(model.migrator)}"))
-    conn.execute(text(f"GRANT pg_read_all_data TO {q(model.backup)}"))
 
     # The database: owned by the owner role; PUBLIC may not connect, create schemas or temp tables.
     conn.execute(text(f"ALTER DATABASE {q(db)} OWNER TO {q(model.owner)}"))
@@ -292,6 +308,17 @@ def provision(conn, model: RoleModel, *, legacy_roles: Sequence[str] = (),
         conn.execute(text(f"ALTER {kind} {ident} OWNER TO {q(model.owner)}"))
         log(f"ownership {kind.lower()} {ident} -> {model.owner}")
     # Sequences linked to a table moved with it; anything still foreign is reported by audit().
+    # Large objects belong to the database, not a schema: any role may lo_create one, so one created
+    # by another role is moved to the owner too (apply_grants then makes it readable by the backup).
+    for (lo,) in _rows(conn, """SELECT oid FROM pg_largeobject_metadata
+                                 WHERE lomowner <> (SELECT oid FROM pg_roles WHERE rolname = :o)
+                                 ORDER BY 1""", o=model.owner):
+        conn.execute(text(f"ALTER LARGE OBJECT {int(lo)} OWNER TO {q(model.owner)}"))
+        log(f"ownership large object {lo} -> {model.owner}")
+
+    for fn in _LO_CREATE_FUNCTIONS:
+        conn.execute(text(f"REVOKE EXECUTE ON FUNCTION {fn} FROM PUBLIC"))
+        conn.execute(text(f"GRANT EXECUTE ON FUNCTION {fn} TO {q(model.owner)}"))
 
     # A guard that exists but was switched off is switched back on (a MISSING guard needs its
     # migration: audit() reports it).
@@ -308,18 +335,19 @@ def provision(conn, model: RoleModel, *, legacy_roles: Sequence[str] = (),
 
 
 def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) -> None:
-    """(Re)apply the runtime grants and the owner's default privileges. Idempotent; resets drift
-    (e.g. a hand-granted TRUNCATE) because it REVOKEs ALL before granting. Run as the owner role
-    (the migration tools do, after every migration) or a superuser. One transaction."""
+    """(Re)apply the runtime and backup grants and the owner's default privileges. Idempotent; resets
+    drift (e.g. a hand-granted TRUNCATE, or INSERT to the backup role) because it REVOKEs ALL before
+    granting. Run as the owner role (the migration tools do, after every migration) or a superuser.
+    One transaction."""
     s, q = model.schema, (lambda n: _q(conn, n))
     rw = [q(r) for r in (*model.readwrite, *legacy_roles)]
     ro = [q(r) for r in model.readonly]
-    everyone = rw + ro
+    bk = q(model.backup)
+    everyone = rw + ro + [bk]
     owner = q(model.owner)
     conn.execute(text(f"REVOKE ALL ON SCHEMA {q(s)} FROM PUBLIC"))
-    if everyone:
-        conn.execute(text(f"GRANT USAGE ON SCHEMA {q(s)} TO {', '.join(everyone)}"))
-    conn.execute(text(f"GRANT USAGE ON SCHEMA {q(s)} TO {q(model.backup)}"))
+    conn.execute(text(f"REVOKE ALL ON SCHEMA {q(s)} FROM {', '.join(everyone)}"))
+    conn.execute(text(f"GRANT USAGE ON SCHEMA {q(s)} TO {', '.join(everyone)}"))
     # Only objects the owner owns: extension objects (PostGIS) keep their installer's grants.
     tables = [r[0] for r in _rows(conn, """
         SELECT format('%I.%I', n.nspname, c.relname) FROM pg_class c
@@ -335,23 +363,28 @@ def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) ->
         s=s, o=model.owner)]
     for t in tables:
         conn.execute(text(f"REVOKE ALL ON {t} FROM PUBLIC"))
-        if everyone:
-            conn.execute(text(f"REVOKE ALL ON {t} FROM {', '.join(everyone)}"))
+        conn.execute(text(f"REVOKE ALL ON {t} FROM {', '.join(everyone)}"))
         if rw:
             conn.execute(text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {t} TO {', '.join(rw)}"))
-        if ro:
-            conn.execute(text(f"GRANT SELECT ON {t} TO {', '.join(ro)}"))
+        conn.execute(text(f"GRANT SELECT ON {t} TO {', '.join(ro + [bk])}"))
     for t in model.append_only:
         if rw and _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
             conn.execute(text(f"REVOKE UPDATE, DELETE, TRUNCATE ON {q(s)}.{q(t)} FROM {', '.join(rw)}"))
     for sq in seqs:
         conn.execute(text(f"REVOKE ALL ON SEQUENCE {sq} FROM PUBLIC"))
-        if everyone:
-            conn.execute(text(f"REVOKE ALL ON SEQUENCE {sq} FROM {', '.join(everyone)}"))
+        conn.execute(text(f"REVOKE ALL ON SEQUENCE {sq} FROM {', '.join(everyone)}"))
         if rw:
             conn.execute(text(f"GRANT USAGE, SELECT ON SEQUENCE {sq} TO {', '.join(rw)}"))
-        if ro:
-            conn.execute(text(f"GRANT SELECT ON SEQUENCE {sq} TO {', '.join(ro)}"))
+        # SELECT reads last_value / is_called (what pg_dump needs); USAGE would allow nextval.
+        conn.execute(text(f"GRANT SELECT ON SEQUENCE {sq} TO {', '.join(ro + [bk])}"))
+    # Large objects (none today; PostgreSQL < 18 has no default privileges for them): every one the
+    # owner owns is readable — not writable — by the backup role. Run after each migration, so a
+    # migration that creates one is covered; backup_self_check() reports any it cannot read.
+    for (lo,) in _rows(conn, """SELECT oid FROM pg_largeobject_metadata
+                                 WHERE lomowner = (SELECT oid FROM pg_roles WHERE rolname = :o)
+                                 ORDER BY 1""", o=model.owner):
+        conn.execute(text(f"REVOKE ALL ON LARGE OBJECT {int(lo)} FROM PUBLIC, {', '.join(everyone)}"))
+        conn.execute(text(f"GRANT SELECT ON LARGE OBJECT {int(lo)} TO {bk}"))
     # Future objects: whatever a migration creates as the owner role gets exactly these grants.
     # (A new append-only table still needs its entry in RoleModel.append_only; audit() checks it.)
     mrw = [q(r) for r in model.readwrite]
@@ -359,9 +392,11 @@ def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) ->
     if mrw:
         conn.execute(text(f"{dp} GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {', '.join(mrw)}"))
         conn.execute(text(f"{dp} GRANT USAGE, SELECT ON SEQUENCES TO {', '.join(mrw)}"))
-    if ro:
-        conn.execute(text(f"{dp} GRANT SELECT ON TABLES TO {', '.join(ro)}"))
-        conn.execute(text(f"{dp} GRANT SELECT ON SEQUENCES TO {', '.join(ro)}"))
+    # Reset the backup role's defaults first (drift), then exactly SELECT on tables and sequences.
+    conn.execute(text(f"{dp} REVOKE ALL ON TABLES FROM {bk}"))
+    conn.execute(text(f"{dp} REVOKE ALL ON SEQUENCES FROM {bk}"))
+    conn.execute(text(f"{dp} GRANT SELECT ON TABLES TO {', '.join(ro + [bk])}"))
+    conn.execute(text(f"{dp} GRANT SELECT ON SEQUENCES TO {', '.join(ro + [bk])}"))
 
 
 def retire_legacy(conn, model: RoleModel, legacy_roles: Iterable[str], *, log=print) -> None:
@@ -415,6 +450,8 @@ def _owned_anything(conn, role: str) -> list[str]:
         UNION ALL SELECT 'type ' || t.oid::regtype::text FROM pg_type t
          WHERE t.typowner = (SELECT oid FROM pg_roles WHERE rolname = :r) AND t.typtype IN ('e','d','r','m')
            AND t.oid >= 16384
+        UNION ALL SELECT 'large object ' || l.oid::text FROM pg_largeobject_metadata l
+         WHERE l.lomowner = (SELECT oid FROM pg_roles WHERE rolname = :r)
         ORDER BY 1""", r=role)]
 # (oid >= 16384 = FirstNormalObjectId: the objects initdb created — pg_catalog, information_schema,
 #  — belong to the bootstrap superuser and say nothing here; `public`, created by initdb too, is
@@ -480,7 +517,7 @@ def runtime_self_check(conn, *, append_only: Sequence[str] = (), guards: Sequenc
     out = [f"{me} has {a}" for a in _elevated_attributes(conn, me)]
     out += [f"{me} owns {o}" for o in _owned_anything(conn, me)]
     for r in _membership_closure(conn, me):
-        if r in _DANGEROUS_PREDEFINED:
+        if r in _DANGEROUS_PREDEFINED or r in _CLUSTER_WIDE_DATA:
             out.append(f"{me} is a member of {r}")
     # Can it become (SET ROLE) whoever owns the schema, the database or a table in the schema?
     for (owner,) in _rows(conn, """
@@ -499,6 +536,131 @@ def runtime_self_check(conn, *, append_only: Sequence[str] = (), guards: Sequenc
                                      required=set(), append_only=append_only)
     out += _guard_findings(conn, guards, schema, owner=None)
     return out
+
+
+# ---- the backup credential ------------------------------------------------------------------
+
+def _server_version(conn) -> int:
+    return int(_scalar(conn, "SHOW server_version_num"))
+
+
+def _lo_privilege(conn, role: str, lo: int, priv: str) -> bool:
+    """Effective privilege of `role` on large object `lo` (PostgreSQL < 17 has no
+    has_largeobject_privilege): superuser, owner, or an ACL entry for the role, PUBLIC or a role it
+    is a member of. lo_compat_privileges=on would disable the checks altogether: reported apart."""
+    return bool(_scalar(conn, """
+        SELECT r.rolsuper OR l.lomowner = r.oid OR EXISTS (
+                 SELECT 1 FROM aclexplode(l.lomacl) a
+                  WHERE a.privilege_type = :p
+                    AND (a.grantee = 0 OR pg_has_role(r.oid, a.grantee, 'USAGE')))
+          FROM pg_largeobject_metadata l, pg_roles r WHERE l.oid = :lo AND r.rolname = :r""",
+        p=priv, lo=lo, r=role))
+
+
+_RELATIONS_OF_SCHEMA = """
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = :s AND c.relkind IN ('r','p','v','m','f')
+       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e'
+                       AND d.classid = 'pg_class'::regclass)
+     ORDER BY 1"""
+
+
+def _backup_findings(conn, role: str, schema: str) -> list[str]:
+    """Everything `role` may do beyond what a per-database backup credential needs, and every
+    backup-relevant object of THIS database it cannot read — from effective privileges."""
+    out: list[str] = []
+    attrs = conn.execute(text("""SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls
+                                   FROM pg_roles WHERE rolname = :r"""), {"r": role}).first()
+    if attrs is None:
+        return [f"role {role} does not exist"]
+    for name, on in zip(("SUPERUSER", "CREATEDB", "CREATEROLE", "REPLICATION"), attrs[:4]):
+        if on:
+            out.append(f"{role} has {name}")
+    for r in _membership_closure(conn, role):
+        hint = (" — the previous model's cluster-wide read role: run `python -m PE.ops.db provision`"
+                if r == "pg_read_all_data" else "")
+        out.append(f"{role} is a member of {r} (a backup credential belongs to no role){hint}")
+    out += [f"{role} owns {o}" for o in _owned_anything(conn, role)]
+    if _scalar(conn, "SELECT has_schema_privilege(:r, :s, 'CREATE')", r=role, s=schema):
+        out.append(f"{role} may CREATE in schema {schema}")
+    if not _scalar(conn, "SELECT has_schema_privilege(:r, :s, 'USAGE')", r=role, s=schema):
+        out.append(f"{role} lacks USAGE on schema {schema} (nothing in it could be dumped)")
+    for priv in ("CREATE", "TEMPORARY"):
+        if _scalar(conn, f"SELECT has_database_privilege(:r, current_database(), '{priv}')", r=role):
+            out.append(f"{role} has {priv} on the database")
+    for fn in _LO_CREATE_FUNCTIONS:
+        if _scalar(conn, "SELECT has_function_privilege(:r, CAST(:f AS regprocedure), 'EXECUTE')", r=role, f=fn):
+            out.append(f"{role} may EXECUTE {fn}: it could create (and own) large objects")
+    if _scalar(conn, "SHOW lo_compat_privileges") == "on":
+        out.append("lo_compat_privileges is on: large-object permission checks are disabled server-wide")
+
+    # Tables, views, materialized views, foreign tables (extension members excluded). INSERT on an
+    # auto-updatable view writes its base table with the view owner's rights, so views count too.
+    privs = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"]
+    if _server_version(conn) >= 170000:
+        privs.append("MAINTAIN")
+    cols = ", ".join(f"has_table_privilege(:r, c.oid, '{p}')" for p in privs)
+    query = "SELECT c.relname, c.relkind, c.relrowsecurity, " + cols + _RELATIONS_OF_SCHEMA  # nosec B608: constants only
+    rows = _rows(conn, query, r=role, s=schema)
+    rls_tables = []
+    for name, kind, rls, *flags in rows:
+        have = {p for p, f in zip(privs, flags) if f}
+        if have - {"SELECT"}:
+            out.append(f"{role} has {', '.join(sorted(have - {'SELECT'}))} on {name}")
+        if kind in ("r", "p") and "SELECT" not in have:
+            out.append(f"{role} lacks SELECT on table {name} (the dump would fail)")
+        if rls:
+            rls_tables.append(name)
+    if rls_tables and not attrs[4]:
+        out.append(f"{role} lacks BYPASSRLS but row-level security is enabled on "
+                   f"{', '.join(rls_tables)}: those rows could not be dumped completely")
+    for name, sel, usage, upd in _rows(conn, """
+            SELECT c.relname, has_sequence_privilege(:r, c.oid, 'SELECT'),
+                   has_sequence_privilege(:r, c.oid, 'USAGE'), has_sequence_privilege(:r, c.oid, 'UPDATE')
+              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = :s AND c.relkind = 'S'
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e'
+                               AND d.refclassid = 'pg_extension'::regclass)
+             ORDER BY 1""", r=role, s=schema):
+        if not sel:
+            out.append(f"{role} lacks SELECT on sequence {name} (its state would not be dumped)")
+        if usage or upd:
+            out.append(f"{role} has {'USAGE' if usage else 'UPDATE'} on sequence {name} (can advance it)")
+    for (lo,) in _rows(conn, "SELECT oid FROM pg_largeobject_metadata ORDER BY 1"):
+        if not _lo_privilege(conn, role, int(lo), "SELECT"):
+            out.append(f"{role} cannot read large object {lo} (the dump would fail)")
+        if _lo_privilege(conn, role, int(lo), "UPDATE"):
+            out.append(f"{role} may write large object {lo}")
+    # Grant options anywhere in this database: the credential must not pass access on.
+    for (what,) in _rows(conn, """
+            SELECT 'relation ' || c.oid::regclass::text FROM pg_class c, aclexplode(c.relacl) a
+             WHERE a.grantee = (SELECT oid FROM pg_roles WHERE rolname = :r) AND a.is_grantable
+            UNION SELECT 'schema ' || n.nspname FROM pg_namespace n, aclexplode(n.nspacl) a
+             WHERE a.grantee = (SELECT oid FROM pg_roles WHERE rolname = :r) AND a.is_grantable
+            UNION SELECT 'database ' || d.datname FROM pg_database d, aclexplode(d.datacl) a
+             WHERE d.datname = current_database() AND a.is_grantable
+               AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = :r)
+            UNION SELECT 'large object ' || l.oid::text FROM pg_largeobject_metadata l, aclexplode(l.lomacl) a
+             WHERE a.grantee = (SELECT oid FROM pg_roles WHERE rolname = :r) AND a.is_grantable
+            UNION SELECT 'default privileges' FROM pg_default_acl d, aclexplode(d.defaclacl) a
+             WHERE a.grantee = (SELECT oid FROM pg_roles WHERE rolname = :r) AND a.is_grantable
+            ORDER BY 1""", r=role):
+        out.append(f"{role} holds a GRANT OPTION on {what}")
+    # SECURITY DEFINER code runs with its owner's rights: callable by the backup, it is a write path.
+    for (fn,) in _rows(conn, """
+            SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE p.prosecdef AND n.nspname = :s
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
+               AND has_function_privilege(:r, p.oid, 'EXECUTE')""", r=role, s=schema):
+        out.append(f"{role} may EXECUTE SECURITY DEFINER function {fn}")
+    return out
+
+
+def backup_self_check(conn, *, schema: str = "public") -> list[str]:
+    """What the CONNECTED credential can do beyond reading this database for a backup, and what of
+    this database it cannot read. Empty list = a correct, complete-capable backup credential.
+    Role-name agnostic; pg_backup runs it before every dump and refuses to dump on any finding."""
+    return _backup_findings(conn, _scalar(conn, "SELECT current_user"), schema)
 
 
 def schema_has_tables(conn, schema: str = "public") -> bool:
@@ -522,7 +684,11 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
     if out:
         return out
     for role in model.all_roles:
-        out += [f"{role} has {a}" for a in _elevated_attributes(conn, role)]
+        out += [f"{role} has {a}" for a in _elevated_attributes(conn, role)
+                if not (role == model.backup and a == "BYPASSRLS")]
+    if not _scalar(conn, "SELECT rolbypassrls FROM pg_roles WHERE rolname = :r", r=model.backup):
+        out.append(f"{model.backup} lacks BYPASSRLS (a table with row-level security could not be "
+                   "dumped completely)")
     if _scalar(conn, "SELECT rolcanlogin FROM pg_roles WHERE rolname = :r", r=model.owner):
         out.append(f"{model.owner} can LOG IN (must be NOLOGIN; reach it via SET ROLE from {model.migrator})")
     if _scalar(conn, "SELECT rolinherit FROM pg_roles WHERE rolname = :r", r=model.migrator):
@@ -532,9 +698,10 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
     for role in model.runtime:
         if closure := _membership_closure(conn, role):
             out.append(f"{role} is a member of {', '.join(closure)} (runtime roles belong to no role)")
-    extra = set(_membership_closure(conn, model.backup)) - {"pg_read_all_data"}
-    if extra:
-        out.append(f"{model.backup} is a member of {', '.join(sorted(extra))}")
+    # The backup role: member of nothing (above all not of the cluster-wide pg_read_all_data), only
+    # SELECT, readable everything of this database, no grant option (_backup_findings).
+    out += [f for f in _backup_findings(conn, model.backup, s)
+            if schema_installed or not f.startswith(f"{model.backup} lacks SELECT")]
     for (member,) in _rows(conn, """SELECT rolname FROM pg_roles r
              WHERE rolcanlogin AND NOT rolsuper AND rolname <> :m AND rolname <> :o
                AND pg_has_role(r.oid, (SELECT oid FROM pg_roles WHERE rolname = :o), 'MEMBER')""",
@@ -547,10 +714,13 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
         out.append(f"schema {s} is not owned by {model.owner}")
     out += [f"{kind.lower()} {ident} is not owned by {model.owner}"
             for kind, ident in _schema_objects_not_owned_by(conn, s, model.owner)]
-    for role in (model.migrator, *model.runtime, model.backup):
+    for role in (model.migrator, *model.runtime):
         out += [f"{role} owns {o}" for o in _owned_anything(conn, role)]
+    out += [f"large object {lo} is not owned by {model.owner}" for (lo,) in _rows(conn, """
+        SELECT oid FROM pg_largeobject_metadata
+         WHERE lomowner <> (SELECT oid FROM pg_roles WHERE rolname = :o) ORDER BY 1""", o=model.owner)]
 
-    for role in (*model.runtime, model.backup):
+    for role in model.runtime:          # (the backup role: _backup_findings above)
         if _scalar(conn, "SELECT has_schema_privilege(:r, :s, 'CREATE')", r=role, s=s):
             out.append(f"{role} may CREATE in schema {s}")
         for priv in ("CREATE", "TEMPORARY"):
@@ -586,9 +756,13 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
     for role in model.readonly:
         if ("r", f"{role}:SELECT") not in acl:
             out.append(f"default privileges: new tables would not grant SELECT to {role}")
+    for objtype, kind in (("r", "tables"), ("S", "sequences")):
+        if (objtype, f"{model.backup}:SELECT") not in acl:
+            out.append(f"default privileges: {model.backup} would get no read access to new {kind} "
+                       "(a future migration's objects would be absent in backups)")
     for objtype, entry in sorted(acl):
         grantee, priv = entry.split(":")
-        if grantee in model.readonly and priv != "SELECT":
+        if grantee in (*model.readonly, model.backup) and priv != "SELECT":
             out.append(f"default privileges grant {priv} to read-only {grantee}")
         elif grantee in model.readwrite and (priv in ("TRUNCATE", "REFERENCES", "TRIGGER")
                                              or (objtype == "S" and priv == "UPDATE")):

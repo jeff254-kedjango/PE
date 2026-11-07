@@ -16,7 +16,8 @@ the target cluster IS the backup's source cluster (same system_identifier) unles
   restore     pg_restore --single-transaction --exit-on-error (all or nothing)
   model       provision again (database-level ACLs are not in a dump) and audit(): must be clean
   data        every table's row count equals the count taken IN the backup's snapshot; the Alembic
-              revision equals the manifest's
+              revision equals the manifest's; every large object has its recorded length and SHA-256
+              (and there are no others); no sequence is behind its recorded state
   app         the service started as in production against the restored database, as its RUNTIME
               role, with /health/ready 200 and the service's integrity checks clean (app_check.py)
 
@@ -52,6 +53,54 @@ def _url_for(admin_url: str, db: str, user: str | None = None, password: str | N
     cred = urllib.parse.quote(user) + (":" + urllib.parse.quote(password) if password else
                                        (":" + u.password if (u.password and user == u.username) else ""))
     return f"postgresql+psycopg2://{cred}@{u.hostname}:{u.port or 5432}/{db}"
+
+
+def _verify_large_objects(url: str, expected: dict) -> int:
+    """Every large object of the backup restored with exactly its bytes (SHA-256), and none extra."""
+    import hashlib
+
+    import psycopg2
+    env = libpq_env(url)
+    conn = psycopg2.connect(host=env["PGHOST"], port=env["PGPORT"], dbname=env["PGDATABASE"],
+                            user=env["PGUSER"], password=env.get("PGPASSWORD"))
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT oid::text FROM pg_largeobject_metadata ORDER BY 1")
+        have = [r[0] for r in cur.fetchall()]
+        if sorted(have) != sorted(expected):
+            raise DrillFailed(f"large objects differ: restored {len(have)}, backup {len(expected)}")
+        for oid, want in expected.items():
+            h, n = hashlib.sha256(), 0
+            lo = conn.lobject(int(oid), "rb")
+            while chunk := lo.read(1 << 20):
+                h.update(chunk)
+                n += len(chunk)
+            lo.close()
+            if n != want["bytes"] or h.hexdigest() != want["sha256"]:
+                raise DrillFailed(f"large object {oid} differs: {n} bytes vs {want['bytes']}")
+    finally:
+        conn.rollback()
+        conn.close()
+    return len(expected)
+
+
+def _verify_sequences(url: str, expected: dict) -> int:
+    """Every sequence of the backup exists and is not BEHIND the state recorded in the snapshot (the
+    dump reads sequences after the manifest does, so equal or ahead; behind = rows could collide)."""
+    eng = create_engine(url, poolclass=NullPool)
+    try:
+        with eng.connect() as c:
+            q = c.dialect.identifier_preparer.quote
+            for name, want in expected.items():
+                if not c.execute(text("SELECT to_regclass(:n)"), {"n": f"public.{name}"}).scalar():
+                    raise DrillFailed(f"sequence {name} missing after restore")
+                last, called = c.execute(text("SELECT last_value, is_called FROM public." + q(name))).one()  # nosec B608
+                if (int(last), bool(called)) < (want["last_value"], want["is_called"]):
+                    raise DrillFailed(f"sequence {name} restored behind the backup: {last}/{called} < "
+                                      f"{want['last_value']}/{want['is_called']}")
+    finally:
+        eng.dispose()
+    return len(expected)
 
 
 def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, passphrase_file: str, *,
@@ -137,8 +186,10 @@ def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, pas
             eng.dispose()
             if diffs or rev != manifest.get("alembic_revision"):
                 raise DrillFailed(f"row counts differ: {diffs}; revision {rev} vs {manifest.get('alembic_revision')}")
+            los = _verify_large_objects(_url_for(admin_url, target_db), manifest.get("large_objects", {}))
+            seqs = _verify_sequences(_url_for(admin_url, target_db), manifest.get("sequences", {}))
             return {"tables": len(manifest["row_counts"]), "rows": sum(manifest["row_counts"].values()),
-                    "alembic_revision": rev}
+                    "alembic_revision": rev, "large_objects": los, "sequences": seqs}
 
         def app():
             env = {**os.environ, **(app_env or {}),

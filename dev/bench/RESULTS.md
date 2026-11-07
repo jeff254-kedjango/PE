@@ -1235,3 +1235,49 @@ contain a secret; a cheaper timestamp) it was 115–146 µs.
 inside it, with the noise of this host larger than the effect; the measured per-request cost (69 µs)
 predicts ≤ 1 % on authenticated routes. A conclusive answer needs a quieter, dedicated host (or ≥ 10
 runs per variant) — recorded as an open item, not as a pass.
+
+---
+
+# Appendix — Backup credential hardening (recorded 2026-11-07)
+
+**What changed on the backup path:** the backup role's access (pg_read_all_data → explicit grants,
+BYPASSRLS), and `pg_backup` now (a) checks its credential before dumping, (b) records every large
+object's SHA-256 and every sequence's state in the manifest. `pg_dump` / `pg_restore` invocations,
+format and compression are unchanged.
+
+**Method** (`dev/bench/backup_credential_bench.py`): one throwaway PostgreSQL 14.24 cluster (fsync on),
+`pg_dump` 14.24, the same disk. Two databases with IDENTICAL deterministic content — the Weespas schema
+plus 500 000 `search_logs` rows (fingerprint `500000:762841615608921381910` in both; `search_logs`
+151 MiB, database 162 MiB) — `bench_pre` provisioned / installed by the previous release's own code
+(`git archive c3493b4`; backup role member of `pg_read_all_data`), `bench_post` by this tree (no
+membership). Pairs interleaved pre, post, …; each run: that release's own `pg_backup` as that database's
+backup role (wall time; custom format, `--compress=6`, gpg AES-256), then decrypt + `pg_restore
+--single-transaction --exit-on-error` into an empty database (timed separately), then every row count
+and the content fingerprint compared. Host: WSL2 laptop, i7-8665U 8 threads, load average 1.9–3.4 from
+other processes during the runs.
+
+| Campaign | Metric | pre median (min–max) | post median (min–max) | post / pre |
+|---|---|---|---|---:|
+| A, 7 pairs | backup tool wall, s | 10.90 (8.36–12.81) | 12.30 (8.92–14.60) | **112.9 %** |
+| | pg_dump only, s | 8.14 (5.03–8.30) | 8.03 (5.41–10.57) | 98.6 % |
+| | restore (pg_restore), s | 8.08 (5.84–10.02) | 7.99 (6.27–9.87) | 98.9 % |
+| | throughput, MiB/s (database size / backup wall) | 14.86 | 13.17 | 88.6 % |
+| B, 15 pairs | backup tool wall, s | 11.05 (7.23–13.42) | 10.03 (7.61–14.39) | **90.7 %** |
+| | pg_dump only, s | 7.50 (4.89–8.45) | 6.46 (4.94–10.26) | 86.1 % |
+| | restore (pg_restore), s | 7.38 (4.27–9.18) | 6.69 (4.87–10.20) | 90.6 % |
+| | throughput, MiB/s | 14.65 | 16.16 | 110.3 % |
+| both | encrypted artifact, bytes | 27 950 677 | 27 950 942 | 100.0 % (+265 B: the GRANT entries) |
+| both | integrity | 22 / 22 | 22 / 22 | row counts + fingerprint equal (44 / 44 restores) |
+
+Campaign B per-pair differences (post − pre): backup median +0.18 s (post slower in 8 / 15 pairs),
+pg_dump −0.23 s, restore +0.17 s; standard deviation within a variant ≈ 2 s (backup), 1.5 s (restore).
+The deterministic cost the change adds — the credential check, timed directly — is 0.05 s warm,
+0.47 s in a fresh process (SQLAlchemy import + ~20 catalog queries), fixed per run, independent of
+database size. P95 not reported (15 observations per variant < 20).
+
+**Verdict against the proposed budget (post median ≤ 110 % of pre):** restore **MET** in both campaigns
+(98.9 %, 90.6 %); `pg_dump` itself unchanged (98.6 %, 86.1 %). End-to-end backup duration: 112.9 % in A,
+90.7 % in B — the campaigns disagree in direction and the host's run-to-run spread (±25 %) is ~10× the
+measured fixed overhead, so the backup-duration budget is **NOT VERIFIED** at ±10 % resolution here.
+The attributable overhead (≤ 0.5 s per run) is ~4 % of this 162 MiB database's backup and shrinks with
+size.

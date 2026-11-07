@@ -119,11 +119,21 @@ def test_an_installed_database_complies_with_the_model(installed):
         assert owners == {installed.model.owner}
         assert c.execute(text("SELECT count(*) FROM neighbourhoods")).scalar() > 0      # the seed ran
     eng.dispose()
-    for role in (installed.app, installed.model.backup):
-        e = create_engine(installed.url(role))
-        with e.connect() as c:
-            assert P.runtime_self_check(c, append_only=installed.model.append_only) == [], role
-        e.dispose()
+    e = create_engine(installed.url(installed.app))
+    with e.connect() as c:
+        assert P.runtime_self_check(c, append_only=installed.model.append_only) == []
+    e.dispose()
+    e = create_engine(installed.url(installed.model.backup))
+    with e.connect() as c:
+        assert P.backup_self_check(c) == []
+        # PostGIS's spatial_ref_sys (extension member, dumped by pg_dump via its config filter) is
+        # readable through PostGIS's own PUBLIC grant; nothing else outside the model's grants.
+        assert c.execute(text("SELECT count(*) > 0 FROM spatial_ref_sys")).scalar() is True
+        assert c.execute(text("SELECT rolbypassrls, rolinherit FROM pg_roles WHERE rolname = current_user")).one() \
+            == (True, False)
+        assert c.execute(text("""SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member
+                                 WHERE r.rolname = current_user""")).scalar() == 0
+    e.dispose()
 
 
 MATRIX = [
@@ -326,3 +336,67 @@ def test_backup_as_the_backup_role_and_a_restore_drill(installed, tmp_path):
                                               "phases": {k: v["seconds"] for k, v in report["phases"].items()}}))
     finally:
         _admin(f"DROP DATABASE IF EXISTS {target} WITH (FORCE)")
+
+
+def test_the_real_schema_uses_no_rls_or_large_objects_and_future_objects_reach_the_restore(tmp_path):
+    """On the REAL commerce schema (installed by db_migrate): the evidence that commerce uses neither
+    row-level security nor large objects today; then a table and a sequence created AFTER install by the
+    migration path (commerce_migrator → SET ROLE commerce_owner) are readable by commerce_backup with NO
+    further GRANT, are in the backup it takes, and come back exactly from the restore drill."""
+    from PE.ops.backup import pg_restore_drill
+
+    sep = _provisioned()
+    target = "cfut_" + uuid.uuid4().hex[:8]
+    try:
+        _provision(sep)
+        r = _migrate(sep)
+        assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+        eng = create_engine(sep.url())
+        with eng.connect() as c:
+            assert c.execute(text("""SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                                     WHERE n.nspname = 'public' AND (c.relrowsecurity OR c.relforcerowsecurity)""")
+                             ).scalar() == 0
+            assert c.execute(text("SELECT count(*) FROM pg_policy")).scalar() == 0
+            assert c.execute(text("SELECT count(*) FROM pg_largeobject_metadata")).scalar() == 0
+        eng.dispose()
+        mig = create_engine(sep.url(sep.model.migrator))
+        with mig.begin() as c:
+            c.exec_driver_sql(f"SET ROLE {sep.model.owner}")
+            c.exec_driver_sql("CREATE TABLE future_ledger_note (id bigserial PRIMARY KEY, note text NOT NULL)")
+            c.exec_driver_sql("INSERT INTO future_ledger_note (note) VALUES ('n-1'), ('n-2'), ('n-3')")
+            c.exec_driver_sql("CREATE SEQUENCE future_counter")
+            c.exec_driver_sql("SELECT setval('future_counter', 9001, true)")
+        mig.dispose()
+        bk = create_engine(sep.url(sep.model.backup))
+        with bk.connect() as c:
+            assert [r[0] for r in c.execute(text("SELECT note FROM future_ledger_note ORDER BY id"))] == ["n-1", "n-2", "n-3"]
+            assert tuple(c.execute(text("SELECT last_value, is_called FROM future_counter")).one()) == (9001, True)
+            assert P.backup_self_check(c) == []
+        bk.dispose()
+
+        pf = tmp_path / "pass"
+        pf.write_text(uuid.uuid4().hex * 2)
+        pf.chmod(0o600)
+        dest = tmp_path / "backups"
+        env = _env(sep, BACKUP_DATABASE_URL=sep.url(sep.model.backup), BACKUP_PASSPHRASE_FILE=str(pf))
+        r = _py(["-m", "PE.ops.backup.pg_backup", "--service", "commerce", "--dest", str(dest)], env)
+        assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+        status = json.loads((dest / "latest.json").read_text())
+        manifest = json.loads((dest / status["manifest"]).read_text())
+        assert manifest["row_counts"]["future_ledger_note"] == 3 and manifest["large_objects"] == {}
+        assert manifest["sequences"]["future_counter"] == {"last_value": 9001, "is_called": True}
+        prefix = sep.model.owner[: -len(P.COMMERCE.owner)]
+        app_env = {k: v for k, v in _env(sep).items() if k in (
+            "PYTHONPATH", "COMMERCE_ENV", "COMMERCE_JWT_PUBLIC_KEY_INLINE", "WEESPAS_INTROSPECTION_SECRET",
+            "SESSION_AUTHORITY_MODE", "REDIS_URL")}
+        report = pg_restore_drill.drill(dest / status["manifest"], "commerce", target, _PG_URL, str(pf),
+                                        prefix=prefix, allow_same_cluster=True, app_env=app_env)
+        assert report["ok"] is True, json.dumps(report, indent=2)
+        restored = create_engine(make_url(_PG_URL).set(database=target).render_as_string(hide_password=False))
+        with restored.connect() as c:
+            assert [r[0] for r in c.execute(text("SELECT note FROM future_ledger_note ORDER BY id"))] == ["n-1", "n-2", "n-3"]
+            assert tuple(c.execute(text("SELECT last_value, is_called FROM future_counter")).one()) == (9001, True)
+        restored.dispose()
+    finally:
+        _admin(f"DROP DATABASE IF EXISTS {target} WITH (FORCE)")
+        _drop(sep)

@@ -36,6 +36,7 @@ Trust boundaries: (1) internet ↔ gateway ↔ public APIs; (2) Commerce / InSAR
 | T3 | Token forgery / replay across services (S) | sessions | RS256 with private key only in Weespas; audience-bound scopes; per-request authority decision | SECURITY.md §11, existing suites | key storage (hosting) |
 | T4 | Revoked session still accepted (S, E) | accounts | authoritative decision on the primary; DB invariants (revoked stays revoked, epoch only rises) — now unbypassable by the runtime role | M3 suites, matrix rows `unrevoke-session`, `lower-auth-epoch` | — |
 | T5 | Credential / token leakage in logs (I) | tokens, passwords | redaction filter on every record; no raw paths/query strings in access records; uvicorn access log lowered | `test_credentials_never_reach_the_log_output` (7 forms) | third-party library logs at DEBUG; log pipeline access control (hosting) |
+| T6b | Stolen **backup credential** used to read other databases or modify data (I, T) | every database of the cluster | per-database backup role: member of no role (was `pg_read_all_data`: cluster-wide reads), SELECT on its own database only, no write / LO creation / grant option / ownership; BYPASSRLS confers no access | `test_backup_credential.py` (both identities, both directions; control with the old membership reads the other tenant's rows) | it reads all of its OWN database (its purpose); pg_hba restriction per database recommended (hosting) |
 | T6 | Backup theft (I) | full database | GPG AES-256 with a passphrase from the secret store; dumps never written unencrypted to the backup directory (0700); backup role read-only | `test_the_backup_is_encrypted_checksummed_and_snapshot_consistent` | passphrase management, off-host storage ACLs (hosting) |
 | T7 | Tampered backup restored (T) | integrity | SHA-256 of ciphertext and clear dump in the manifest; drill refuses a mismatch before touching any database | `test_a_tampered_or_undecryptable_backup_is_refused…` | manifest itself is not signed (an attacker who can rewrite both file and manifest is not detected) |
 | T8 | Restore overwriting production (D) | production DB | drill refuses an existing database and the source cluster | `test_the_drill_refuses_to_overwrite…` | operator error on a fresh host is still possible |
@@ -71,6 +72,10 @@ Trust boundaries: (1) internet ↔ gateway ↔ public APIs; (2) Commerce / InSAR
 | CREATE in schema / database, TEMP, extensions | ✔ | ✘ | ✘ | ✘ | ✘ |
 | SET ROLE owner / SESSION AUTHORIZATION / GRANT role to self / ALTER ROLE attributes | — | SET ROLE owner ✔ | ✘ | ✘ | ✘ |
 | COPY to/from server files or programs | ✘ | ✘ | ✘ | ✘ | ✘ |
+| sequences: read state / `nextval` / `setval` | ✔ | ✘ | ✔ / ✔ / ✘ | ✔ / ✘ / ✘ | ✔ / ✘ 42501 / ✘ 42501 |
+| large objects: create / read / write / unlink | ✔ | ✘ | ✘ / ✘ / ✘ / ✘ | ✘ | ✘ 42501 / ✔ / ✘ 42501 / ✘ 42501 |
+| rows hidden by row-level security | owner: yes unless FORCE | ✘ | filtered | filtered | read (BYPASSRLS), its own database only |
+| any read in ANOTHER database of the cluster | ✘ | ✘ | ✘ | ✘ | ✘ (was ✔ under `pg_read_all_data`) |
 
 Source of truth: `ops/db/privileges.py`; every cell above is an executed assertion in
 `weespas/tests/postgres/test_privilege_separation.py` / `commerce/tests/test_privilege_separation_postgres.py`.

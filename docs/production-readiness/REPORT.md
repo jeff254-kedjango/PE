@@ -91,6 +91,12 @@ Severity: Critical / High / Medium / Low. Status: FIXED, NOT FIXED, NOT VERIFIED
 | PRB-43 | D | Medium | Uploaded media on local disk | `uploads/` | archived + encrypted by `pg_backup --media`; object storage recommended | media path exercised by option only | NOT VERIFIED |
 | PRB-50 | E | High | No independent security assessment | — | scope + package prepared | — | BLOCKED |
 | PRB-51 | E | Critical | 133 pre-existing dependency advisories (12 critical, 63 high) | `ci/SECURITY_BASELINE.md` | upgrade / disposition with owner sign-off (outside this milestone by instruction) | OSV gate blocks NEW ones | NOT FIXED — release blocker |
+| PRB-70 | A / D | High | The backup roles were members of `pg_read_all_data`: SELECT on every table of every database of the cluster they could connect to (measured: the `postgres` database, an unprovisioned tenant database, all of Commerce once CONNECT was granted) | `provision()`; reproduction §K | per-database explicit grants, no membership (§K) | `test_backup_credential.py`, both directions | **FIXED** |
+| PRB-71 | D | High | Backups could not be complete: `pg_dump` as the backup role FAILED on any RLS-protected table and on any large object it did not own (pg_read_all_data covers neither) | reproduction §K | BYPASSRLS (no access of its own) + per-LO SELECT; manifest + drill verify LO SHA-256 and sequence state | RLS + 1.5 MiB LO backed up and restored 100 % | **FIXED** |
+| PRB-72 | A | Medium | Any role — backup and runtime included — could create (and own) large objects (PostgreSQL's PUBLIC EXECUTE on `lo_create` & co.) | probe §K | EXECUTE restricted to the owner role per provisioned database | matrix rows `lo_from_bytea`, `lo_create` | **FIXED** |
+| PRB-73 | D | Low | `pg_backup` accepted any credential (superuser, runtime, un-upgraded) | `pg_backup.py` | `backup_self_check` before every dump; refusal reported in `latest.json` | `test_the_backup_tool_refuses_…` | **FIXED** |
+| PRB-74 | D | Low | PostgreSQL < 18 has no default privileges for large objects: a large object created at run time (no code does) stays unreadable by the backup until the next `apply_grants` | PostgreSQL limitation | `pg_backup` refuses with that finding (loud, alerting) | `backup_self_check` | NOT FIXED (documented) |
+| PRB-75 | A | Low | Backup login can still CONNECT to databases that keep PostgreSQL's default PUBLIC CONNECT (e.g. `postgres`); data there is denied, catalogs readable | measured | `pg_hba.conf` per-database restriction in hosting | — | BLOCKED (hosting) |
 | PRB-53 | E | Medium | DB / Redis TLS and Redis AUTH not required by the templates | `deploy/*.env.prod.example` | `sslmode=verify-full`, Redis ACL / private network in hosting | — | BLOCKED |
 | PRB-60 | Deploy | Medium | No release preflight; a release could start against an un-migrated schema or with an owner credential | — | `ops/preflight.py`; verify-mode start-up | `test_the_preflight_passes_…` | **FIXED** |
 
@@ -126,7 +132,8 @@ for the verified privilege matrix. Enforcement points, in depth:
 ### C.3 Backup and recovery
 
 ```
- weespas_backup (pg_read_all_data) ─ REPEATABLE READ snapshot ─▶ counts + revision + recovery point
+ weespas_backup (SELECT on its own DB only; BYPASSRLS; §K) ─ credential self-check ─▶ REPEATABLE READ,
+                                   row_security=off snapshot ─▶ counts + revision + recovery point + LO / sequence state
                                    └ pg_dump --snapshot ─▶ pg_restore --list ─▶ gpg AES-256 ─▶ manifest (sha256 ×2)
                                                                          └▶ BACKUP_OFFSITE_CMD (hosting)
  drill: checksum → decrypt → checksum → provision roles → pg_restore --single-transaction → audit
@@ -348,3 +355,42 @@ INTERNAL.
   pre-existing dependency advisories), PRB-50 (no independent assessment), PRB-41 (no off-host backups),
   PRB-32 (CI not enforced), and the hosted alerting path. **Weespas is not production-ready and has not
   been independently assessed.**
+
+---
+
+## K. Backup credential least-privilege hardening (from `c3493b4`, 2026-11-07)
+
+Full verification record: [`ci/VERIFICATION.md`](../../ci/VERIFICATION.md), "Backup credential
+hardening". Model and procedures: [`ops/README.md` §1.1, §2.3a](../../ops/README.md).
+
+**Reproduced before the change** (baseline code, throwaway PostgreSQL 14.24 cluster, real role names):
+`weespas_backup` (member of `pg_read_all_data`) returned `tenant-secret` from an unprovisioned
+database, `postgres-db-secret` from the `postgres` database, and `commerce-A,commerce-B,commerce-C`
+from Commerce as soon as CONNECT was granted; `pg_dump` as it exited 1 on an RLS table ("query would be
+affected by row-level security policy") and on an owner-owned large object ("permission denied for
+large object"); and it could `lo_from_bytea` a large object it then owned.
+
+**Model now:** member of no role, NOINHERIT, BYPASSRLS, SELECT on its own database's tables / views /
+sequences / large objects, USAGE on `public`, CONNECT on its own database; default privileges of the
+owner role for future tables and sequences; no write, grant option, ownership, CREATE, TEMP, LO
+creation. `pg_backup` checks all of it before every dump.
+
+| Requirement | Target | Result | Status |
+|---|---|---|---|
+| `pg_read_all_data` / `pg_write_all_data` / server-file / `pg_maintain` memberships | 0 | 0 direct, 0 indirect (both identities; `pg_has_role` MEMBER and USAGE false) | **VERIFIED** |
+| SUPERUSER / CREATEDB / CREATEROLE / REPLICATION | disabled | disabled (both) | **VERIFIED** |
+| Connection to own database | 100 % | 100 % (both) | **VERIFIED** |
+| Unauthorized cross-database reads | 0 | 0 rows in every attempt: other service's DB refused at connect; with CONNECT granted by mistake 6 / 6 reads 42501 per direction; default-PUBLIC-CONNECT databases 4 / 4 reads 42501. Control with the old membership: 3 / 3 rows exposed | **VERIFIED** |
+| Own tables / sequences readable | 100 % | 100 % (every non-extension table and sequence) | **VERIFIED** |
+| INSERT / UPDATE / DELETE / TRUNCATE | 100 % denied | 100 % (42501), rows unchanged; plus nextval, setval, LO write / unlink / create, DDL, trigger / RLS / policy changes, ownership, GRANT, role / database creation — 27 (Commerce) / 31 (Weespas) statements | **VERIFIED** |
+| Objects owned by backup | 0 | 0 (databases, schemas, relations, functions, types, large objects) | **VERIFIED** |
+| Schema CREATE, GRANT OPTION | denied, 0 | denied, 0 | **VERIFIED** |
+| REFERENCES / TRIGGER | 0 | 0 (MAINTAIN: PostgreSQL 17+ only, checked when present; NOT APPLICABLE on 14) | **VERIFIED** |
+| Future tables / sequences | 100 % | 100 % (Weespas and real Commerce schema; created by migrator → SET ROLE owner; read with no further GRANT; in the backup and the restore) | **VERIFIED** |
+| RLS completeness | all rows | 2 / 2 RLS rows (FORCE RLS) dumped and restored; app credential sees 1 / 2 before and after; policies equal | **VERIFIED** (neither real schema uses RLS: catalog evidence) |
+| Large objects | exact bytes | 1.5 MiB payload: length and SHA-256 equal after restore; read-only for the backup | **VERIFIED** (neither application creates any: code + catalog evidence) |
+| Restore agreement | 100 % | 100 %: rows, values, sequence state, LO, policies, RLS flags, constraints, indexes, relation list | **VERIFIED** |
+| Provisioning idempotency (upgrade) | 2 / 2 | 2 / 2, identical effective privileges; data, triggers, runtime grants, unrelated role unchanged | **VERIFIED** |
+| Restore duration budget | ≤ 110 % | 98.9 % (7 pairs), 90.6 % (15 pairs) | **MET** |
+| Backup duration budget | ≤ 110 % | 112.9 % (7 pairs), 90.7 % (15 pairs); noise > effect; fixed overhead ≤ 0.5 s | **NOT VERIFIED** |
+| PostgreSQL versions | oldest + current supported | 14.24 only (the project declares and CI pins 14; no other major installed) | 14 **VERIFIED**; others **NOT VERIFIED** |

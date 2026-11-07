@@ -35,7 +35,7 @@ same, and its order event log and receipts had no protection at all.
 | `weespas_app` | yes | nothing | SELECT/INSERT/UPDATE/DELETE on tables except UPDATE/DELETE on `notification_audit`, `payment_ledger`; USAGE/SELECT on sequences | the API (`PE.weespas.main`) |
 | `weespas_worker` | yes | nothing | same as `weespas_app` | Celery workers and beat |
 | `weespas_authority` | yes | nothing | SELECT only | the session authority process (`AUTHORITY_DATABASE_URL`) |
-| `weespas_backup` | yes, INHERIT | nothing | member of `pg_read_all_data` only | `pg_backup` |
+| `weespas_backup` | yes, NOINHERIT, **BYPASSRLS** | nothing | member of **no** role; SELECT on this database's tables / views / sequences / large objects, USAGE on `public`, CONNECT on this database — nothing else (§1.1) | `pg_backup` |
 
 All roles: NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS. PUBLIC loses CONNECT,
 TEMPORARY and CREATE on the database and every privilege on the schema. No runtime role has TRUNCATE,
@@ -46,6 +46,54 @@ new *append-only* table must be added to `RoleModel.append_only`; `audit` checks
 
 Commerce: `commerce_owner`, `commerce_migrator`, `commerce_app` (append-only: `order_events`,
 `receipts`), `commerce_backup`. PostGIS and pg_trgm are created by provisioning (superuser).
+
+### 1.1 The backup credentials (least privilege, per database)
+
+Until the backup-credential hardening the backup roles were members of PostgreSQL's predefined
+`pg_read_all_data`: SELECT on every table of **every database of the cluster** the login can connect
+to (measured: `weespas_backup` read the `postgres` database and an unprovisioned tenant database, and
+all of Commerce once CONNECT was granted). Yet it could not take a complete backup: `pg_dump` failed on
+any RLS-protected table and on any large object it did not own.
+
+Now `weespas_backup` / `commerce_backup`:
+
+| Boundary | Effective privilege (asserted by `backup_self_check`, `audit`, the tests) |
+|---|---|
+| memberships | none, direct or indirect (`pg_read_all_data`, `pg_write_all_data`, `pg_read_server_files`, `pg_write_server_files`, `pg_execute_server_program`, `pg_maintain`, owner, migrator: all 0) |
+| attributes | NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT, **BYPASSRLS** |
+| its database | CONNECT only (no CREATE, no TEMPORARY); schema `public`: USAGE only (no CREATE) |
+| tables, views | SELECT only — no INSERT / UPDATE / DELETE / TRUNCATE / REFERENCES / TRIGGER (MAINTAIN on PG ≥ 17), no grant option |
+| sequences | SELECT only (reads `last_value` / `is_called`); no USAGE (`nextval`) or UPDATE (`setval`) |
+| large objects | SELECT on each (none exist today); cannot write, unlink or create one (`lo_create`, `lo_creat`, `lo_from_bytea` are EXECUTE-restricted to the owner role in each provisioned database) |
+| future objects | default privileges `FOR ROLE <svc>_owner IN SCHEMA public`: SELECT on new tables and sequences — the role every migration creates objects as (migrator → `SET ROLE` owner) |
+| other databases | no privilege at all; the provisioned databases also refuse its connection (CONNECT revoked from PUBLIC). Databases with PostgreSQL's default PUBLIC CONNECT (e.g. `postgres`) accept the connection but every read is `permission denied` |
+| owns | nothing (databases, schemas, relations, functions, types, large objects) |
+
+**Why BYPASSRLS.** Neither schema uses row-level security today. If a table ever does, `pg_dump`
+(which runs with `row_security=off`) fails unless the role bypasses RLS — the alternative,
+`--enable-row-security`, dumps only the rows the policies show it, silently. BYPASSRLS is a
+cluster-wide *attribute* but grants **no access**: it only stops RLS from filtering rows of tables the
+role may already SELECT, i.e. its own database's. Measured: with BYPASSRLS, the other service's
+RLS-protected table is still `permission denied`. A narrower per-table policy (`CREATE POLICY … TO
+<backup> USING (true)` + `--enable-row-security`) was rejected: a RESTRICTIVE policy or a forgotten
+policy on a new table would make the backup silently partial. Only provisioning (a superuser) can set
+the attribute; it is the single elevated attribute any model role holds.
+
+**Large objects** (PostgreSQL < 18 has no default privileges for them): provisioning reassigns any
+large object to the owner role and `apply_grants` (run by every `db_migrate`) grants the backup SELECT
+on each. A large object created at run time — no code does — would be unreadable until the next
+migration; `pg_backup` then refuses with that finding rather than produce a failing dump.
+
+**Fail closed.** `pg_backup` runs `backup_self_check` before every dump and refuses (status `failed`,
+the findings in `latest.json`, the `backup-stale` alert) a credential that is a superuser, writes, owns,
+holds a grant option, belongs to any role — e.g. an installation not yet upgraded, still in
+`pg_read_all_data` — or cannot read every table, sequence and large object of the database.
+`python -m PE.ops.db backup-check --service <svc>` runs the same check by hand, with
+`BACKUP_DATABASE_URL`.
+
+**Recommended in hosting (defence in depth, not verified here):** a `pg_hba.conf` line allowing each
+backup role only into its own database (`host weespas weespas_backup <backup-host>/32 scram-sha-256`,
+then `host all weespas_backup 0.0.0.0/0 reject`).
 
 ### Service → credential map
 
@@ -132,6 +180,26 @@ A failed migration rolls back (each Alembic revision is transactional DDL); `db_
 the running release is unaffected. If a migration committed but the release is bad: Alembic
 `downgrade` (same credential) if the revision supports it, else restore (§3.2) — never edit by hand.
 
+### 2.3a Upgrading the backup credential of an existing installation (one time)
+
+From any release with the `pg_read_all_data` backup role (≤ `c3493b4`):
+
+1. Deploy this release's `ops/` to the hosts that run provisioning and backups.
+2. `python -m PE.ops.db provision --service weespas` (and `--service commerce`) as the superuser. In one
+   transaction it revokes `pg_read_all_data` from the backup role, sets NOINHERIT + BYPASSRLS, grants
+   SELECT on every existing table / sequence / large object, installs the default privileges, and
+   restricts large-object creation. Idempotent (two consecutive runs: identical effective privileges,
+   tested); no row, trigger, runtime grant or unrelated role is touched.
+3. Verify: `python -m PE.ops.db audit --service weespas` → `OK`, and with the backup credential
+   `BACKUP_DATABASE_URL=… python -m PE.ops.db backup-check --service weespas` → `OK`.
+4. Run `pg_backup` once by hand; `latest.json` must say `ok`.
+
+**Detecting a failed or skipped upgrade:** `backup-check` / `audit` report `weespas_backup is a member
+of pg_read_all_data … run provision`; the new `pg_backup` refuses to dump with that finding, so the
+probe's `backup-stale` alert fires within its threshold. **Rollback:** not needed for data (nothing is
+rewritten); to return to the old role, run the previous release's `provision` — not recommended.
+Never grant `pg_read_all_data` back to fix a failing backup: run `provision`.
+
 ### 2.4 Credential rotation (no downtime)
 
 Runtime / worker / authority / backup roles: `ALTER ROLE weespas_app PASSWORD '<SCRAM verifier>'`
@@ -140,7 +208,10 @@ update the secret store, roll the processes (each reconnects with the new value)
 zero-error rotation create `weespas_app_v2` with identical grants (add it to the model's `readwrite`),
 switch processes over, then retire the old one. Migrator: rotate freely (only jobs use it). Backup
 passphrase: new backups use the new passphrase; keep the old one until every backup encrypted with it
-has aged out of retention. Never put any of these in a repository, a CI variable visible to forks,
+has aged out of retention. Revoking a leaked backup credential: `ALTER ROLE weespas_backup PASSWORD NULL` (or `NOLOGIN`) stops new
+logins at once; then `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename =
+'weespas_backup'`, set a new password, update the backup host's PGPASSFILE. It never had write access,
+so no data needs checking — only what it could read: its own database. Never put any of these in a repository, a CI variable visible to forks,
 or a log.
 
 ### 2.5 Local development
@@ -176,6 +247,11 @@ export RESTORE_ADMIN_URL=postgresql://postgres@restore-host:5432/postgres
 python -m PE.ops.backup.pg_restore_drill --service weespas \
     --manifest /var/backups/pe/weespas/weespas-<ts>.manifest.json --target-db weespas_drill_<date> --report drill.json
 ```
+Identities: the backup is taken by `<svc>_backup` (read-only, its own database only); the restore
+runs as the TARGET cluster's superuser (`RESTORE_ADMIN_URL`), which provisions the role model first so
+the dump's owners and grants resolve. The backup credential has no restore or administrative
+privilege and must never be given one. The drill's data phase verifies row counts, the Alembic
+revision, every large object's length and SHA-256, and that no sequence is behind the backup.
 A real recovery is the drill pointed at the replacement server, followed by switching `DATABASE_URL`
 of the services to it. It never overwrites an existing database and refuses the source cluster.
 

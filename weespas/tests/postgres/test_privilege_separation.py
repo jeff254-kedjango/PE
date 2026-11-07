@@ -195,8 +195,11 @@ def test_an_installed_database_complies_with_the_model(separated):
     for role in (*separated.model.runtime, separated.model.backup):
         e = create_engine(separated.url(role))
         with e.connect() as c:
-            assert P.runtime_self_check(c, append_only=separated.model.append_only,
-                                        guards=separated.model.guards) == [], role
+            if role == separated.model.backup:     # its own, stricter check (it alone is BYPASSRLS)
+                assert P.backup_self_check(c) == [], role
+            else:
+                assert P.runtime_self_check(c, append_only=separated.model.append_only,
+                                            guards=separated.model.guards) == [], role
             # effective privilege paths to the owner / migrator / superuser: none
             for target in (separated.model.owner, separated.model.migrator, SUPERUSER):
                 assert c.execute(text("SELECT pg_has_role(current_user, :t, 'MEMBER')"),
@@ -312,8 +315,11 @@ def test_granting_itself_privileges_has_no_effect(separated, kind):
             except DBAPIError as exc:
                 assert exc.orig.pgcode == "42501", (stmt, str(exc.orig))
         with eng.connect() as c:
-            assert P.runtime_self_check(c, append_only=separated.model.append_only,
-                                        guards=separated.model.guards) == []
+            if kind == "backup":                   # its own, stricter check (it alone is BYPASSRLS)
+                assert P.backup_self_check(c) == []
+            else:
+                assert P.runtime_self_check(c, append_only=separated.model.append_only,
+                                            guards=separated.model.guards) == []
             for priv in ("UPDATE", "DELETE", "TRUNCATE", "TRIGGER"):
                 assert c.execute(text(f"SELECT has_table_privilege('payment_ledger', '{priv}')")).scalar() is False
             assert c.execute(text("SELECT has_schema_privilege('public', 'CREATE')")).scalar() is False

@@ -1129,9 +1129,14 @@ Commerce schema tool refuse to fall back to the runtime credential. Model, proce
 [`ops/README.md`](ops/README.md); proof: `weespas/tests/postgres/test_privilege_separation.py`,
 `commerce/tests/test_privilege_separation_postgres.py`.
 
-**Backups** are taken by a read-only backup role, encrypted (GPG AES-256) before they reach the backup
-directory, checksummed, and restorable only into a database that does not exist on a cluster that is
-not the source (`ops/backup/`). **Logs** are JSON in production with request ids, and credentials
+**Backups** are taken by a per-database backup role — member of no role (no longer `pg_read_all_data`,
+which read every database of the cluster), explicit SELECT on its own database's tables, sequences and
+large objects only, default privileges for future objects, BYPASSRLS so a dump is never silently
+partial, no write / administrative / grant capability; `pg_backup` refuses to dump with any other
+credential (ops/README.md §1.1; `weespas/tests/postgres/test_backup_credential.py`). They are encrypted
+(GPG AES-256) before they reach the backup directory, checksummed, and restorable only into a
+database that does not exist on a cluster that is not the source (`ops/backup/`). In each provisioned
+database only the owner role may create large objects (any role could, by PostgreSQL default). **Logs** are JSON in production with request ids, and credentials
 (bearer tokens, JWTs, URL passwords, `password/secret/token=` values) are redacted before output;
 `/metrics` is off unless `METRICS_TOKEN` is set, then bearer-only, and blocked at the gateway.
 

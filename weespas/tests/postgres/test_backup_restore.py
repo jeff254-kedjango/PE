@@ -1,6 +1,7 @@
 """Backup, restoration and point-in-time recovery on real PostgreSQL (ops/backup/, ops/README.md).
 
-  * a backup taken AS the backup role (pg_read_all_data only) of a provisioned, installed, seeded
+  * a backup taken AS the backup role (explicit SELECT on this database only — no pg_read_all_data:
+    tests/postgres/test_backup_credential.py) of a provisioned, installed, seeded
     Weespas database is encrypted (no clear-text row survives in it), checksummed, described by a
     manifest whose row counts and recovery point come from the dump's own snapshot, and reported in
     the status file the monitoring probe reads;

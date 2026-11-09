@@ -64,7 +64,9 @@ generation_id, created_at, finalized_at, producer {tool, …}, totals {buildings
 artifacts[]   {path, sha256, bytes}   — every file of the generation except the manifest and the
                                         .candidate / .failed markers (hidden files and DuckDB WAL
                                         files included: anything a reader could load is listed)
-validation    {parquet, database, provenance, evidence: passed; checksums: recorded}
+validation    {parquet, database, provenance, evidence: passed; checksums: recorded;
+               receipts: validation/receipts.json; incremental {mode, source_generation_id,
+               checks_reused, checks_computed, policy_fingerprint}}   — receipts: §13
 aois.<code>   aoi_code, generation_id, producer (seed_synthetic | join_insar | legacy-adopt), status,
               processing_mode {configured, processed: none|single_look|decomposition},
               flight_directions[], acquisition_range, reference {lon, lat, method, note},
@@ -126,7 +128,9 @@ lock is advisory `flock` (local filesystems; not reliable over NFS). Measured on
 cd InSAR-Final-main/backend
 python -m scripts.datasets status            # active generation, full validation, audit, protection; exit 1 if invalid
 python -m scripts.datasets list              # every generation: finalized / candidate / failed, active, previous
-python -m scripts.datasets validate <id>     # "…: valid" or ERROR + every problem, exit 1
+python -m scripts.datasets validate <id>     # "…: valid (incremental: N checks reused, M scanned…)" or ERROR, exit 1
+python -m scripts.datasets validate <id> --full   # no receipt reuse (§13)
+python -m scripts.datasets receipts <id>     # why this generation's receipts would / would not be reused (§13.7)
 python -m scripts.datasets activate <id>     # "[datasets] ACTIVE generation: <id> (previous: …)"
 python -m scripts.datasets rollback
 python -m scripts.datasets recover           # resolve an interrupted publication (idempotent; §10)
@@ -162,14 +166,20 @@ satellite data is reviewed and activated by an operator). The flag-triggered reb
 
 At startup `app/main.py` reads the pointer once and checks the manifest bytes against the pointer's
 SHA-256. It then **forks a validator** — `validate_generation` of that generation from disk
-(checksums of every artifact, Parquet, database identity and rows, §1 evidence) on its own
-short-lived DuckDB instance — while the server process opens the generation's DuckDB read-only,
-checks its identity (generation id, views over this generation's parquet/, registry = the manifest's
-AOIs) and precomputes every bundle. **Nothing is served until the validator reports success**; a
-failure, a crashed validator or a timeout (`INSAR_STARTUP_VALIDATION_TIMEOUT_S`, default 1800) refuses
-to start, and the bundles built meanwhile are discarded. The validator's memory dies with it, so the
-serving process holds none of it (`INSAR_STARTUP_VALIDATION=inprocess` validates in-process instead,
-where `fork` is unavailable or unwanted). Bundles carry `dataset.generation_id` and layer
+(checksums of every artifact, Parquet, database identity and rows, §1 evidence; per-AOI row
+statistics reused from the generation's own pinned receipts where every input hashes to the bound
+digest, §13) on its own
+short-lived DuckDB instance, admitted within the memory budget (§12). By default the server waits
+for it to finish — and for its memory to be gone — before it opens the generation's DuckDB
+read-only, checks its identity (generation id, views over this generation's parquet/, registry = the
+manifest's AOIs) and precomputes every bundle, returning freed heap to the OS after each AOI (Arrow
+pool + glibc `malloc_trim`). The startup peak is thus the larger of validation and bundles, not their
+sum (`INSAR_STARTUP_OVERLAP=1` overlaps them: faster, higher peak). **Nothing is served until the
+validator reports success**; a failure, a crashed validator, a rejected admission or a timeout
+(`INSAR_STARTUP_VALIDATION_TIMEOUT_S`, default 1800) refuses to start. Every byte of the validator is
+inside the API's process tree, hence in every memory measurement of the API
+(`INSAR_STARTUP_VALIDATION=inprocess` validates in the server process instead, where `fork` is
+unavailable or unwanted). Bundles carry `dataset.generation_id` and layer
 classifications in their header and `X-Dataset-Generation` in the response; ETags therefore change
 with the generation. An invalid active generation is a startup failure (fail closed); production
 refuses to start without one.
@@ -259,12 +269,21 @@ registry is therefore kept; `osm_footprints.py` remains a fallback ingester. PLA
 
 | Setting | Default | Effect |
 |---|---|---|
-| `INSAR_VALIDATION_THREADS` | min(8, CPUs) | worker threads of finalize / stand-alone validation |
+| `INSAR_VALIDATION_THREADS` | 2 | concurrent scans of a GROUPED validation plan (§12); per-AOI plans run one at a time |
+| `INSAR_HASH_THREADS` | 2 | SHA-256 worker threads |
+| `INSAR_VALIDATION_STREAM_ROWS` | 400,000 | above this many time-series rows, every scan runs per AOI (§12) |
+| `INSAR_VALIDATION_GEOMETRY_BATCH` | 25,000 | footprints per shapely batch |
+| `INSAR_MEMORY_BUDGET_MB` | detected | override the detected memory budget (§12) |
+| `INSAR_MEMORY_RESERVE_FRACTION` | 0.20 | share of the budget never handed out (safety headroom) |
+| `INSAR_MEMORY_RESERVE_MB` | 512 | absolute reserve for the API workers, the OS and unrelated work |
+| `INSAR_ADMISSION_WAIT_S` | 300 | how long a validation waits for room before it is rejected |
+| `INSAR_ADMISSION_DIR` | `$TMPDIR/insar-admission-<uid>` | host-wide reservation ledger |
 | `INSAR_STARTUP_VALIDATION` | `fork` | `inprocess` validates inside the server process |
 | `INSAR_STARTUP_VALIDATION_THREADS` | 2 | DuckDB + worker threads of the startup validator |
 | `INSAR_STARTUP_VALIDATION_TIMEOUT_S` | 1800 | refuse to start when validation takes longer |
 | `INSAR_BUNDLE_THREADS` | 1 | >1 builds AOI bundles concurrently (faster start, higher peak RSS) |
-| `INSAR_DUCKDB_THREADS` | DuckDB default | threads per query of the serving connection |
+| `INSAR_STARTUP_OVERLAP` | 0 | 1 = build bundles while the validator runs (faster start, higher peak) |
+| `INSAR_DUCKDB_THREADS` | 2 | DuckDB threads of the serving connection (0 = DuckDB default: one per hardware thread) |
 | `INSAR_DUCKDB_TEMP_DIR` | `$TMPDIR/insar-duckdb-<uid>` | DuckDB spill directory — never inside a (read-only) generation |
 
 ## 10. Publication state machine and recovery
@@ -324,3 +343,232 @@ write the data directory's pointer** — not strong immutability. Strong guarant
 anchor outside the writable data directory, e.g. signed manifests with a key the serving host does
 not hold, append-only / object-lock storage (WORM), or `chattr +i` (root), plus shipping
 `publications.log` off-host. None of these exists here (recommended next step).
+
+## 12. Memory: validation plans, budget and admission
+
+**Measured problem** (dev/bench/RESULTS.md, memory amendment): the first optimized implementation
+(`aa139db`) ran every scan over the whole dataset, concurrently — its peak working memory grew with
+the dataset (whole-workload PSS 1,053 MiB at 100× vs 348 MiB for `7d30e6f`).
+
+**Validation plan** (`plan_validation`, from the Parquet footers, before any row is read). WHAT is
+checked never changes; HOW:
+
+| | grouped | per AOI |
+|---|---|---|
+| when | time series ≤ `INSAR_VALIDATION_STREAM_ROWS` | above it |
+| each scan | one query over every AOI | the same SQL once per AOI (`WHERE aoi_code = $aoi`: DuckDB reads only that partition) |
+| concurrency | ≤ `INSAR_VALIDATION_THREADS` scans | one scan at a time |
+| memory follows | the dataset (small by definition) | the largest AOI |
+
+Both plans: footprints in batches of `INSAR_VALIDATION_GEOMETRY_BATCH`, packed coherence 50,000 rows
+at a time, ≤ 4 DuckDB threads, DuckDB's external file cache off (it kept every Parquet byte read in
+memory), Arrow buffers returned between scans, the environmental and coherence orphan checks as
+ANTI JOINs (a LEFT JOIN materialised every row first), `MemoryError` propagated as a resource failure
+(never reported as a defect of the data). Identical results: `tests/test_memory_admission.py`
+compares every statistic of both plans; every evidence and integrity test passes under either.
+
+**Budget** (`memory_budget`): detected = `INSAR_MEMORY_BUDGET_MB`, else the cgroup v2 headroom
+(memory.max − memory.current, capped by MemAvailable), else MemAvailable. Usable = detected ×
+(1 − 0.20) − 512 MiB. The 20 % is never handed out (headroom during concurrent processing); the
+512 MiB stands for the API's own workers (measured ~0.7 GiB for two 1× workers is ALREADY excluded
+from MemAvailable while they run), the OS and unrelated workloads. Deployment assumption: one host
+(or container) per data directory; on a shared host set `INSAR_MEMORY_BUDGET_MB` to the share.
+
+**Admission** (`admitted`): every finalize and every validation (CLI, `activate`, API startup's
+validator) reserves its plan's estimated working memory in a host-wide ledger (flock-ed JSON;
+reservations of dead processes are pruned by pid + start time). Room → admitted. No room → it waits
+(backpressure, `INSAR_ADMISSION_WAIT_S`), then `MemoryAdmissionRejected`: nothing is changed — a
+rejected finalize leaves the candidate a CANDIDATE (retry later), a rejected `activate` keeps the
+active generation, a rejected API start refuses to serve (fail closed) and an already running API
+keeps serving. Running validations' memory is counted twice (MemAvailable and the ledger): the
+policy errs towards waiting. The estimate = 96 MiB fixed + the largest single scan's working set
+(bytes per row × the rows of one unit: time series 16, environment 72, footprints 384 per batch
+row) × concurrent scans — calibrated in RESULTS.md against measured increments.
+
+**Boundary of the guarantee**: admission bounds what InSAR validations start; it cannot stop other
+processes from consuming memory meanwhile, and the estimate is a model checked against
+measurements at 1×–100×, not a hard limit. DuckDB is not given a memory_limit: on the concurrent
+plan at 50× a 256 / 512 MB limit left the peak unchanged, DuckDB's own memory accounting reports
+~0 MB held after each scan, and lowering its allocator flush thresholds did not lower the per-AOI
+peak at 100× — the retained memory is allocator retention, not DuckDB buffers.
+
+## 13. Incremental validation: content-verified receipts
+
+**Problem** (dev/bench/RESULTS.md, incremental milestone): the memory-bounded validator re-scans
+every row of every partition on every finalize, stand-alone validation and API start — although a
+new generation usually carries most partitions over byte for byte, and the API validates the same
+generation again on every start. Profiled at 100×: the nine per-AOI row scans are ~97 % of
+validation time (footprints 2.7 s, time-series values 1.6 s, time-series grid 1.5 s, environment
+1.4 s, buildings 1.0 s, …); the generation-wide work (footers, AOI sets of the views, identity,
+catalog, rules) is ~0.15 s; SHA-256 of every artifact ~1.1–1.8 s on two threads.
+
+**Principle.** Nothing is checked less. What is reused is the exact *statistics* of a per-AOI check
+— only when the bytes it would read are proven identical, in this run, to the bytes those
+statistics were computed from, by a trusted generation, under the same validation policy. Every
+rule (errors of the row checks, every evidence rule of §1, counts, totals) is re-evaluated from the
+statistics on every validation, so a receipt is never a verdict.
+
+### 13.1 Validation layers
+
+| Layer | What | Every run? |
+|---|---|---|
+| 1 identity & integrity | size + SHA-256 of every artifact against the manifest (streamed, 1 MiB buffers, `INSAR_HASH_THREADS` threads, one job per file); the manifest against the pointer's pin (API, `status`) | **always** — receipts are consulted only after the current bytes are hashed |
+| 2 per-AOI checks (receipt-able) | `buildings`, `geometry`, `ts_values`, `env`, `coh`, `packed` (artifact-local: one input file) and `ts`, `env_orphans`, `coh_orphans` (cross-artifact within ONE AOI: every input is bound) | scanned unless a receipt applies (13.3) |
+| 3 generation-wide | manifest self-consistency (identity, artifact list, provenance entries, totals = Σ AOI counts); Parquet structure from footers (partitions = buildings partitions, one file each, schemas, `aoi_code` statistics = partition, rows > 0); `aoi_registry` ↔ partitions; DB identity (generation id, registry = AOIs) and catalog (views read this generation); AOI set of every view (a query over each view — implied,
+and not repeated, only when every check scans every view over all AOIs at once, grouped, with
+nothing reused: each such scan reports rows of AOIs outside the generation); DB counts ↔ Parquet footers; manifest counts ↔ DB; every evidence rule per AOI; provenance entries (finalize) | **always** |
+| 4 publication & serving | pointer identity and pin, finalized state, audit / intent (§10), serving-connection identity | **always** (unchanged) |
+
+**Why per-AOI statistics are an exact decomposition.** Each relation is hive-partitioned by
+`aoi_code`; the partition value overrides the column (and Layer 3 checks that every file's own
+`aoi_code` statistics equal its partition); `WHERE aoi_code = c` reads only partition `c`; every
+join (time-series grid, orphans) is on `aoi_code` as well as `building_id`. So a check's statistics
+for AOI `c` are a pure function of the bytes of its input partitions of `c`, the view SQL, the
+check's SQL / code and the engine — no statistic pairs rows of two AOIs. The grouped plan and the
+per-AOI plan already produce identical statistics (§12, tested); receipts add no new decomposition.
+The generation-wide key is `(aoi_code, building_id)` (ids repeat across AOIs by design — the API
+looks buildings up by both): per-partition uniqueness + one file per partition + partition = row
+AOI ⇒ global uniqueness. Orphan checks are referential integrity *within* an AOI; there are no
+cross-AOI references. Nothing approximate is used anywhere: every statistic is an exact count.
+
+### 13.2 Receipts: schema and protection
+
+`generations/<id>/validation/receipts.json` — an artifact like any other: listed in the manifest
+with size and SHA-256, sealed 0444, verified by Layer 1, and therefore pinned through the manifest
+by the pointer. Written by `finalize` (only for a passing candidate) BEFORE the manifest that lists
+it.
+
+```text
+format "weespas-insar-validation-receipts", format_version 1, generation_id (THIS generation),
+created_at, outcome "passed", policy {fingerprint, components}, accounting {…}, receipts[]:
+  check, aoi, scope (artifact | aoi-cross-artifact), check_fingerprint,
+  inputs[] {path (logical, relative to the generation), table, aoi, sha256, bytes, rows, schema_sha256},
+  present (the scan returned a row for this AOI), stats {key: exact value}  — the check's statistics,
+  origin {generation_id, computed_at}   where the statistics were computed (preserved on reuse),
+  reused_from {generation_id, manifest_sha256} | null   the trusted generation they were taken from
+```
+
+A new generation always gets its own receipts, bound to the digests hashed in ITS finalize; reuse
+copies statistics and origin, never finalization or publication (its manifest, `finalized_at`,
+publication records are its own). Receipts hold no lineage chain (`origin` + `reused_from` only):
+the store has one entry per (check, AOI) and stays the same size across generations.
+
+**Policy fingerprint** (`validation_policy()`, cached per process, ~3–5 ms). Per check: SHA-256
+over the check's SQL text (or the code digest of its Python implementation — bytecode, constants,
+names and defaults, recursively, with the Python version; comments and formatting do not count, any
+behavioural edit does), the code digests of the shared runner and normalisation code, the view SQL (`init_db.sql` minus INSTALL/LOAD), the expected Arrow schemas of
+its input tables (`scripts/schemas.py`), the receipt format, `VALIDATION_RULES_VERSION`, the dataset
+schema version, the nullable-statistics set, the toolchain that defines the statistics (DuckDB,
+pyarrow, numpy, shapely, GEOS versions) and the operator epoch `INSAR_VALIDATION_RECEIPT_EPOCH`. The
+plan (grouped / per AOI, batch sizes, threads) is not part of it: it never changes a statistic.
+Where the view SQL cannot be read the policy has no fingerprint and nothing is reused.
+
+### 13.3 Trust and reuse rules
+
+A **receipt source** is trusted only when ALL hold (`load_receipt_source`): its manifest's SHA-256 is
+the pin we were given — the active pointer's (API: the pointer it read; CLI: the pointer now), or,
+for a candidate, the base's pin read from the pointer when the candidate was created; it has no
+`.candidate` / `.failed` marker and its manifest records parquet / database / provenance / evidence
+`passed`; that exact `(generation_id, manifest_sha256)` has a `commit` in `publications.log`; the
+receipts file is listed in that manifest and its size and SHA-256 match; format, version and
+generation id are the expected ones. Then each receipt on its own: well-formed, complete (exactly
+the check's statistic keys, or none with `present: false`), current check fingerprint, input tables
+in the check's order, and input digests equal to the SOURCE manifest's entries.
+
+| Operation | Source |
+|---|---|
+| `finalize` of a candidate | the base generation (created with `base="active"`), else the active generation |
+| `validate_generation` of the ACTIVE generation (API start, `status`, `validate` of it) | its own receipts (pinned by the pointer) |
+| `validate_generation` of any other generation (`activate` before publishing, `validate <id>`) | the ACTIVE generation's receipts — never its own (they are not pinned) |
+
+A (check, AOI) **reuses** a receipt only if: the receipt exists in the trusted source; each input's
+logical path is the receipt's (identical bytes under another name are NOT reused); size, rows and
+schema digest match (when validating a finalized generation, also its manifest digest) — used only
+to schedule work early, never as proof; and **the SHA-256 of each input's current bytes, computed in
+this run, equals the receipt's**. Otherwise it is scanned. Checks that cannot apply start at once,
+concurrently with hashing; the rest wait for exactly their inputs' digests, then reuse or scan.
+
+**Never used as evidence:** modification times, path equality alone, size alone, in-memory
+"validated" flags, unpinned or unpublished generations' files.
+
+**Full-validation fallback** is automatic for: no trusted source (and why: `no-active-generation`,
+`source-manifest-not-pinned`, `source-not-published`, `source-not-finalized`, `source-not-validated`,
+`source-has-no-receipts`, `source-receipts-checksum-mismatch`, `receipt-format-unsupported`, …), and
+per check: `no-receipt`, `input-changed`, `input-identity-differs`, `input-schema-differs`,
+`input-not-hashed`, `validation-policy-changed`, `receipt-incomplete`, `receipt-malformed`,
+`receipt-inputs-differ`, `receipt-contradicts-source-manifest`, `receipt-duplicated`. Forced:
+`validate <id> --full`, `validate_generation(receipts=False)`, `Candidate.receipts = False`, or
+`INSAR_VALIDATION_RECEIPTS=off` (everywhere: CLI, finalize, API start). Receipts are still written.
+
+**Invalidation.** Automatic when anything in the fingerprint changes (a validator code / SQL change,
+a schema change, a DuckDB / pyarrow / numpy / shapely / GEOS / Python upgrade — only the affected checks
+when the change is check-specific). `VALIDATION_RULES_VERSION` (code) invalidates every receipt for
+semantic changes the fingerprint could not see. `INSAR_VALIDATION_RECEIPT_EPOCH` (deployment) does
+the same without a code change (e.g. after a suspected compromise); new receipts are then bound to
+the new epoch. Sealed receipts are never edited or deleted: an obsolete receipt simply no longer
+applies, and the next finalize writes current ones.
+
+**Migration.** Generations finalized before receipts (no `validation/receipts.json`) are valid and
+are validated in full; the first candidate finalized after the upgrade computes receipts for every
+check and becomes a source once published. Older validators (`aa139db`, `7d30e6f`) accept
+generations that carry receipts (an extra listed, checksummed artifact).
+
+**Trust boundary — what changes.** Receipts are protected by exactly the §11 boundary. One thing is
+new and is accepted deliberately: someone who can rewrite the pointer AND a generation's manifest
+AND its receipts (i.e. the data directory's owner) could previously publish only data that passes a
+full scan; with receipts they could also publish data whose receipts lie. Such an actor can already
+publish arbitrary well-formed but false data, so this does not lower the bar against data-directory
+writers, but it does remove the scan as a second line against them. Mitigations: run with
+`INSAR_VALIDATION_RECEIPTS=off` where that second line is wanted; the §11 recommendations (an
+external trust anchor) would cover receipts too. No signing key was introduced.
+
+### 13.4 Interaction with memory admission and concurrency
+
+The plan and its admission reservation are those of the FULL validation (§12) — a receipt that turns
+out not to apply is scanned under a reservation that already covers it; reuse never borrows memory.
+Hash jobs: `INSAR_HASH_THREADS` (default 2) threads, one 1 MiB buffer each; the receipt store is
+read once per validation (tens of KiB) and nothing is cached across validations (no growth). Scans
+that do run follow the plan unchanged (grouped / per AOI, workers, batches).
+
+### 13.5 Recovery
+
+Receipts are written into the candidate before its manifest. A crash, a failed write or a failed
+fsync there leaves an unfinished (or `.failed`) candidate without a manifest: never a source, never
+publishable; the active generation is untouched; the next candidate reuses from the active
+generation as before. Receipts take no part in publication (§10): pointer, intent and audit log are
+unchanged, so rollback (`rollback` re-activates the previous generation, validated against the
+current active generation's receipts, or in full) and `recover` behave exactly as before.
+
+### 13.6 API startup sequence
+
+1. read `active.json` once; manifest bytes ↔ its pin; 2. fork the validator with that pin —
+`validate_generation(trusted_manifest_sha256=…)`: Layer 1 hashes every artifact, Layer 3 runs, Layer
+2 reuses the generation's own receipts where every input hashes to its bound digest; 3. wait for
+it (default: no overlap with bundle building, so the startup peak is the larger of the two); 4.
+open the DuckDB read-only, load `spatial`, check its identity; 5. build every bundle; 6. `finish`:
+the validator's verdict (a failure discards every bundle and refuses to start), serving identity,
+audit. Nothing is served before step 6. `scripts.postprocess` no longer imports statsmodels at
+module level (the API imports it for three numpy helpers): ~0.7 s and the pandas / scipy import
+less per process.
+
+### 13.7 Observability and operations
+
+* `GET /health/dataset` → `startup_validation.receipts`: mode (incremental | full), source relation
+  and trust (with the rejection reason), checks reused / computed (artifact-local vs cross-artifact),
+  rejections by reason, artifacts (total, unchanged vs source, eligible, reused, fully validated),
+  bytes hashed / semantically processed, timings (hash wall / busy, receipt load / match / wait,
+  semantic wall / busy, generation-wide scan); `startup_validation.ms` and `validator_peak_rss_mib`;
+  `startup_ms`: resolve, validation, connect, load_spatial, bundles, finish, lifespan_to_ready.
+* `Candidate.validation_report` (and the finalize log line: "checks reused N / computed M"),
+  `validate_generation(report=…)["receipts"]`, `status` → `validation`, the manifest's
+  `validation.incremental` summary. All labels are bounded enumerations; no data values, no paths
+  outside the generation.
+
+| Task | Procedure |
+|---|---|
+| Why was a receipt rejected? | `python -m scripts.datasets receipts <id>`: pin, published, source trust and reason, per-check valid / rejected-by-reason, policy match, where statistics were computed. `validate <id>` prints the rejections of an actual run; `/health/dataset` those of the API's start. |
+| Force full validation | `python -m scripts.datasets validate <id> --full`; for every operation and the API: `INSAR_VALIDATION_RECEIPTS=off` |
+| Invalidate obsolete receipts | set `INSAR_VALIDATION_RECEIPT_EPOCH` to a new value (all processes), or bump `VALIDATION_RULES_VERSION` in code; the next finalize writes receipts under the new policy |
+| Interrupted receipt generation | nothing to repair: the candidate is unfinished / failed; `list` shows it; create a new candidate (its finalize reuses from the active generation) |
+| Roll back | `python -m scripts.datasets rollback` (validates the previous generation — incrementally against the active one's receipts, or in full), restart the API |
+| Is the API serving a fully verified generation? | `GET /health/dataset`: `data_ready`, `serving_active_generation`, `manifest_valid`, `startup_validation.receipts.bytes.hashed ≥ …data_artifacts` (every artifact hashed), `checks.computed + checks.reused = checks.total`, `source_trusted` |

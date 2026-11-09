@@ -174,8 +174,16 @@ class Sampler(threading.Thread):
             dt = now - prev_t
             srv = sum(cpu[p] - prev.get(p, cpu[p]) for p in pids) / dt
             cl = (ccpu - prev.get("clients", ccpu)) / dt
-            rss = {p: common.proc_status(p).get("VmRSS", 0) / 1024 for p in pids}
-            self.rows.append({"t": round(time.time(), 1), "server_rss_mib": round(sum(rss.values()), 1),
+            sm = {p: common.smaps(p) or {} for p in pids}
+            rss = {p: v.get("Rss", 0) / 1024 for p, v in sm.items()}
+            pss = {p: v.get("Pss", 0) / 1024 for p, v in sm.items()}
+            self.rows.append({"t": round(time.time(), 1),
+                              "server_pss_mib": round(sum(pss.values()), 1),          # unique memory of the tree
+                              "server_rss_mib": round(sum(rss.values()), 1),          # NOT unique (shared pages)
+                              "server_pss_anon_mib": round(sum(v.get("Pss_Anon", 0) for v in sm.values()) / 1024, 1),
+                              "server_swap_mib": round(sum(v.get("Swap", 0) for v in sm.values()) / 1024, 1),
+                              "processes": len(pids),
+                              "worker_pss_mib": sorted(round(v, 1) for p, v in pss.items() if p != self.root),
                               "worker_rss_mib": sorted(round(v, 1) for p, v in rss.items() if p != self.root),
                               "server_cores": round(srv, 2), "client_cores": round(cl, 2),
                               "foreign_cores": round(max(0.0, (host - prev_host) / dt - srv - cl), 2),
@@ -186,7 +194,7 @@ class Sampler(threading.Thread):
             prev_host, prev_t = host, now
 
 
-def _slope_mib_per_min(rows, key="server_rss_mib"):
+def _slope_mib_per_min(rows, key="server_pss_mib"):
     rows = rows[len(rows) // 10:]
     if len(rows) < 3:
         return None
@@ -251,11 +259,19 @@ def run_phase(base, ctx, port, server_pid, label, conc, total, seconds, procs, w
         "endpoints": {k: {**common.summ(v["lat"]), "shed": v["shed"], "errors": v["errors"],
                           "share": round((len(v["lat"]) + v["shed"] + v["errors"]) / max(1, len(recs)), 3)}
                       for k, v in sorted(per.items())},
+        "offered_rps": rate, "achieved_rps": round(len(recs) / wall, 2),
+        "sustained": (None if not rate else len(recs) / wall >= 0.95 * rate),
         "resources": {
-            "server_rss_mib": {"start": rows[0]["server_rss_mib"] if rows else None,
-                               "end": rows[-1]["server_rss_mib"] if rows else None,
-                               "peak": max((r["server_rss_mib"] for r in rows), default=None),
+            "server_pss_mib": {"start": rows[0]["server_pss_mib"] if rows else None,
+                               "end": rows[-1]["server_pss_mib"] if rows else None,
+                               "peak": max((r["server_pss_mib"] for r in rows), default=None),
+                               "median": common.summ([r["server_pss_mib"] for r in rows]).get("median"),
+                               "first_minute_median": common.summ([r["server_pss_mib"] for r in rows[:60]]).get("median"),
+                               "last_minute_median": common.summ([r["server_pss_mib"] for r in rows[-60:]]).get("median"),
                                "slope_mib_per_min": _slope_mib_per_min(rows)},
+            "server_rss_sum_mib_not_unique": {"peak": max((r["server_rss_mib"] for r in rows), default=None)},
+            "server_swap_mib_peak": max((r["server_swap_mib"] for r in rows), default=None),
+            "worker_pss_mib_peak": max((max(r["worker_pss_mib"] or [0]) for r in rows), default=None),
             "worker_rss_mib_peak": max((max(r["worker_rss_mib"] or [0]) for r in rows), default=None),
             "server_cores": common.summ([r["server_cores"] for r in rows]),
             "server_cpu_ms_per_request": round(srv_cpu_s * 1000 / max(1, len(recs)), 2),
@@ -338,7 +354,7 @@ def main() -> int:
             agg = res["aggregate_ms"]
             print(f"    {res['requests']} req, {res['throughput_rps']} rps, p50/95/99 {agg.get('p50')}/"
                   f"{agg.get('p95')}/{agg.get('p99')} ms, errors {res['unexpected_errors']}, shed {res['shed_503']}, "
-                  f"rss {res['resources']['server_rss_mib']}", flush=True)
+                  f"offered {rate} achieved {res['achieved_rps']}, PSS {res['resources']['server_pss_mib']}", flush=True)
             out["phases"].append(res)
             a.out.write_text(json.dumps(out, indent=1))
     finally:

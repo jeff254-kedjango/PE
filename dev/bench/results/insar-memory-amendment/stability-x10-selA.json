@@ -1,0 +1,201 @@
+{
+ "cmd": "stability",
+ "boundary": {
+  "method": "fresh process per run; process-tree PSS sampling (20 ms) via /proc/<pid>/smaps_rollup",
+  "cgroup_v2": "unavailable: cgroup2 root owned by root, no systemd user session, sudo requires a password",
+  "unique_memory": "sum of PSS over the tree",
+  "rss_sum": "reported, NOT unique (shared pages counted per process)",
+  "kernel_memory": "not available per process without a cgroup",
+  "limitations": [
+   "peaks shorter than the sampling interval can be missed",
+   "PSS of a page shared with processes outside the tree is divided among them as well"
+  ]
+ },
+ "variant": "selA",
+ "scale": 10,
+ "warmup": 5,
+ "cycles": [
+  {
+   "cycle": 1,
+   "warmup": true,
+   "seconds": 1.517,
+   "peak_mib": 437.9,
+   "settled_pss_mib": 269.8
+  },
+  {
+   "cycle": 2,
+   "warmup": true,
+   "seconds": 0.424,
+   "peak_mib": 459.0,
+   "settled_pss_mib": 308.6
+  },
+  {
+   "cycle": 3,
+   "warmup": true,
+   "seconds": 0.443,
+   "peak_mib": 464.4,
+   "settled_pss_mib": 321.7
+  },
+  {
+   "cycle": 4,
+   "warmup": true,
+   "seconds": 0.474,
+   "peak_mib": 473.2,
+   "settled_pss_mib": 329.5
+  },
+  {
+   "cycle": 5,
+   "warmup": true,
+   "seconds": 0.392,
+   "peak_mib": 477.5,
+   "settled_pss_mib": 339.8
+  },
+  {
+   "cycle": 6,
+   "warmup": false,
+   "seconds": 0.456,
+   "peak_mib": 493.0,
+   "settled_pss_mib": 345.1
+  },
+  {
+   "cycle": 7,
+   "warmup": false,
+   "seconds": 0.384,
+   "peak_mib": 492.3,
+   "settled_pss_mib": 359.7
+  },
+  {
+   "cycle": 8,
+   "warmup": false,
+   "seconds": 0.389,
+   "peak_mib": 493.7,
+   "settled_pss_mib": 364.8
+  },
+  {
+   "cycle": 9,
+   "warmup": false,
+   "seconds": 0.4,
+   "peak_mib": 518.6,
+   "settled_pss_mib": 367.2
+  },
+  {
+   "cycle": 10,
+   "warmup": false,
+   "seconds": 0.419,
+   "peak_mib": 516.7,
+   "settled_pss_mib": 379.2
+  },
+  {
+   "cycle": 11,
+   "warmup": false,
+   "seconds": 0.434,
+   "peak_mib": 504.7,
+   "settled_pss_mib": 382.3
+  },
+  {
+   "cycle": 12,
+   "warmup": false,
+   "seconds": 0.384,
+   "peak_mib": 513.1,
+   "settled_pss_mib": 382.8
+  },
+  {
+   "cycle": 13,
+   "warmup": false,
+   "seconds": 0.424,
+   "peak_mib": 523.3,
+   "settled_pss_mib": 391.9
+  },
+  {
+   "cycle": 14,
+   "warmup": false,
+   "seconds": 0.43,
+   "peak_mib": 545.9,
+   "settled_pss_mib": 390.6
+  },
+  {
+   "cycle": 15,
+   "warmup": false,
+   "seconds": 0.513,
+   "peak_mib": 554.5,
+   "settled_pss_mib": 397.1
+  },
+  {
+   "cycle": 16,
+   "warmup": false,
+   "seconds": 0.385,
+   "peak_mib": 552.8,
+   "settled_pss_mib": 405.3
+  },
+  {
+   "cycle": 17,
+   "warmup": false,
+   "seconds": 0.419,
+   "peak_mib": 562.5,
+   "settled_pss_mib": 415.9
+  },
+  {
+   "cycle": 18,
+   "warmup": false,
+   "seconds": 0.474,
+   "peak_mib": 556.5,
+   "settled_pss_mib": 420.2
+  },
+  {
+   "cycle": 19,
+   "warmup": false,
+   "seconds": 0.4,
+   "peak_mib": 554.0,
+   "settled_pss_mib": 429.0
+  },
+  {
+   "cycle": 20,
+   "warmup": false,
+   "seconds": 0.396,
+   "peak_mib": 560.4,
+   "settled_pss_mib": 434.7
+  },
+  {
+   "cycle": 21,
+   "warmup": false,
+   "seconds": 0.408,
+   "peak_mib": 564.0,
+   "settled_pss_mib": 429.1
+  },
+  {
+   "cycle": 22,
+   "warmup": false,
+   "seconds": 0.524,
+   "peak_mib": 568.2,
+   "settled_pss_mib": 425.6
+  },
+  {
+   "cycle": 23,
+   "warmup": false,
+   "seconds": 0.394,
+   "peak_mib": 572.6,
+   "settled_pss_mib": 436.9
+  },
+  {
+   "cycle": 24,
+   "warmup": false,
+   "seconds": 0.393,
+   "peak_mib": 573.4,
+   "settled_pss_mib": 438.8
+  },
+  {
+   "cycle": 25,
+   "warmup": false,
+   "seconds": 0.383,
+   "peak_mib": 569.0,
+   "settled_pss_mib": 436.1
+  }
+ ],
+ "median_settled_cycles_6_10_mib": 364.8,
+ "median_settled_cycles_16_20_mib": 420.2,
+ "growth_pct": 15.19,
+ "settled_slope_mib_per_cycle": 4.875,
+ "peak_tree_pss_mib": 573.4,
+ "oom_kills_during": 0,
+ "lock_wait_s": 0.0
+}

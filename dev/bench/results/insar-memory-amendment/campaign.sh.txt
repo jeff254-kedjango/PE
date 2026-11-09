@@ -1,0 +1,45 @@
+#!/bin/bash
+# Memory-amendment campaign. Every step takes the host benchmark locks itself.
+set -u
+cd /home/marion/.cache/claude-hfi/-home-marion-myprojects-PE/oak
+PY=$PWD/InSAR-Final-main/backend/.venv/bin/python
+export BENCH_WORK=/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-oak/3d2b126c-7d06-4237-9ddb-68cf176b1a99/scratchpad/work
+R=/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-oak/3d2b126c-7d06-4237-9ddb-68cf176b1a99/scratchpad/official; F=/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-oak/3d2b126c-7d06-4237-9ddb-68cf176b1a99/scratchpad/fixtures
+H=/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-oak/3d2b126c-7d06-4237-9ddb-68cf176b1a99/scratchpad/tree-7d30e6f/InSAR-Final-main/backend; A=/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-oak/3d2b126c-7d06-4237-9ddb-68cf176b1a99/scratchpad/tree-aa139db/InSAR-Final-main/backend; C=$PWD/InSAR-Final-main/backend
+STAGE=${1:-all}
+if [ $STAGE = all ] || [ $STAGE = mem ]; then
+  echo "== memory generation $(date)"
+  $PY dev/bench/insar_memory_bench.py generation --fixtures $F --scales 1,10,50,100 --rounds 3      --reps 1:2:34,10:1:10,50:1:3,100:1:3 --variant hist=$H --variant selA=$A --variant cand=$C --out $R/memory-generation.json
+fi
+if [ $STAGE = all ] || [ $STAGE = startup ]; then
+  echo "== startup $(date)"
+  $PY dev/bench/insar_memory_bench.py startup --fixtures $F --scale 1 --rounds 3 --reps 10 --discard 1      --variant hist=$H --variant selA=$A --variant cand=$C --out $R/startup-x1.json
+  for k in 10 50 100; do
+    $PY dev/bench/insar_memory_bench.py startup --fixtures $F --scale $k --rounds 3 --reps 1 --discard 0        --variant hist=$H --variant selA=$A --variant cand=$C --out $R/startup-x$k.json
+  done
+fi
+if [ $STAGE = all ] || [ $STAGE = stab ]; then
+  echo "== stability / concurrency $(date)"
+  for k in 1 10; do $PY dev/bench/insar_memory_bench.py stability --fixtures $F --scale $k --variant cand=$C --out $R/stability-x$k.json; done
+  $PY dev/bench/insar_memory_bench.py stability --fixtures $F --scale 10 --variant selA=$A --out $R/stability-x10-selA.json
+  $PY dev/bench/insar_memory_bench.py concurrent --fixtures $F --scale 10 --n 2 --variant cand=$C --out $R/concurrent-x10-n2.json
+  $PY dev/bench/insar_memory_bench.py concurrent --fixtures $F --scale 100 --n 2 --variant cand=$C --out $R/concurrent-x100-n2.json
+  $PY dev/bench/insar_memory_bench.py concurrent --fixtures $F --scale 10 --n 4 --variant cand=$C      --env INSAR_MEMORY_BUDGET_MB=910 --env INSAR_ADMISSION_WAIT_S=600 --out $R/concurrent-x10-n4-admission.json
+fi
+if [ $STAGE = all ] || [ $STAGE = load ]; then
+  for v in cand selA hist; do
+    case $v in cand) T=$C;; selA) T=$A;; hist) T=$H;; esac
+    D=/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-oak/3d2b126c-7d06-4237-9ddb-68cf176b1a99/scratchpad/load-data-$v
+    if [ ! -f $D/active.json ]; then
+      (cd $T && $PY /tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-oak/3d2b126c-7d06-4237-9ddb-68cf176b1a99/scratchpad/prep_load.py $F/x1/parquet $D)
+    fi
+    echo "== load $v $(date)"
+    EXTRA=""; [ $v = cand ] && EXTRA="--phase capacity-c32:60s:32"
+    $PY dev/bench/insar_load_bench.py --tree $T --variant $v --data $D --workers 2 --client-procs 2 --warmup 300        --phase sustained-normal:300s:16:18.6 --phase elevated:600s:32:37.1 $EXTRA --out $R/load-$v.json
+  done
+fi
+if [ $STAGE = all ] || [ $STAGE = scale ]; then
+  echo "== scale tests $(date)"
+  (cd InSAR-Final-main/backend && INSAR_SCALE_TEST_FACTORS=10,50,100 $PY -m pytest tests/test_scale_generation.py -q -p no:cacheprovider -W ignore::DeprecationWarning --basetemp=/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-oak/3d2b126c-7d06-4237-9ddb-68cf176b1a99/scratchpad/pytest-scale > $R/scale-tests.txt 2>&1; tail -3 $R/scale-tests.txt)
+fi
+echo "== done $(date)"

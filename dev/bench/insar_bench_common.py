@@ -110,16 +110,17 @@ def pct(xs, p: float) -> float:
 
 
 def summ(xs) -> dict:
-    """n, median, min, max always; P95 with ≥ 20 samples, P99 with ≥ 100 (else not meaningful)."""
+    """n, median, min, max always; P95 only with ≥ 100 observations, P99 only with ≥ 1,000
+    (otherwise the percentile is NOT VERIFIED and absent)."""
     xs = [x for x in xs if x is not None and not (isinstance(x, float) and math.isnan(x))]
     if not xs:
         return {"n": 0}
     out = {"n": len(xs), "median": round(statistics.median(xs), 3), "min": round(min(xs), 3),
            "max": round(max(xs), 3)}
-    if len(xs) >= 20:
-        out["p50"] = round(pct(xs, 50), 3)
-        out["p95"] = round(pct(xs, 95), 3)
+    out["p50"] = round(pct(xs, 50), 3)
     if len(xs) >= 100:
+        out["p95"] = round(pct(xs, 95), 3)
+    if len(xs) >= 1000:
         out["p99"] = round(pct(xs, 99), 3)
     return out
 
@@ -222,3 +223,19 @@ def open_fds(pid: int) -> int:
         return len(os.listdir(f"/proc/{pid}/fd"))
     except OSError:
         return 0
+
+
+_SMAPS_FIELDS = ("Rss", "Pss", "Pss_Anon", "Pss_File", "Pss_Shmem", "Swap")
+
+
+def smaps(pid: int) -> dict | None:
+    """kB from /proc/<pid>/smaps_rollup: Rss, Pss (+ anon / file / shmem split), Swap."""
+    try:
+        out = {}
+        for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()[1:]:
+            k, _, v = line.partition(":")
+            if k in _SMAPS_FIELDS:
+                out[k] = int(v.split()[0])
+        return out
+    except (OSError, ValueError, IndexError):
+        return None

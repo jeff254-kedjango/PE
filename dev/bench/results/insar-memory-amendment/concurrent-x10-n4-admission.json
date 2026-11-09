@@ -1,0 +1,109 @@
+{
+ "cmd": "concurrent",
+ "boundary": {
+  "method": "fresh process per run; process-tree PSS sampling (20 ms) via /proc/<pid>/smaps_rollup",
+  "cgroup_v2": "unavailable: cgroup2 root owned by root, no systemd user session, sudo requires a password",
+  "unique_memory": "sum of PSS over the tree",
+  "rss_sum": "reported, NOT unique (shared pages counted per process)",
+  "kernel_memory": "not available per process without a cgroup",
+  "limitations": [
+   "peaks shorter than the sampling interval can be missed",
+   "PSS of a page shared with processes outside the tree is divided among them as well"
+  ]
+ },
+ "variant": "cand",
+ "scale": 10,
+ "n": 4,
+ "env": [
+  "INSAR_MEMORY_BUDGET_MB=910",
+  "INSAR_ADMISSION_WAIT_S=600"
+ ],
+ "stages": {
+  "validate": {
+   "entry_mib": 59.1,
+   "peak_mib": 406.3,
+   "increment_mib": 347.1,
+   "after_mib": 10.3,
+   "seconds": 3.8549,
+   "samples": 122
+  }
+ },
+ "peak_tree_pss_mib": 406.3,
+ "peak_tree_rss_sum_mib_not_unique": 598.9,
+ "peak_tree_pss_anon_mib": 315.9,
+ "peak_tree_pss_file_mib": 90.5,
+ "peak_tree_swap_mib": 0.0,
+ "max_processes": 5,
+ "returncode": 0,
+ "wall_s": 4.16,
+ "oom_kills_during": 0,
+ "host_swap_used_delta_mib": 0.0,
+ "per_process_peak_mib": [
+  {
+   "pid": 21232,
+   "rss": 229.0,
+   "pss": 179.2
+  },
+  {
+   "pid": 21230,
+   "rss": 222.2,
+   "pss": 172.1
+  },
+  {
+   "pid": 21229,
+   "rss": 228.6,
+   "pss": 169.5
+  },
+  {
+   "pid": 21231,
+   "rss": 228.0,
+   "pss": 168.6
+  },
+  {
+   "pid": 21226,
+   "rss": 14.7,
+   "pss": 10.3
+  }
+ ],
+ "workload": {
+  "outcomes": [
+   {
+    "outcome": "ok",
+    "start": 249168.338329298,
+    "admitted_at": 249168.591395894,
+    "end": 249170.308725164,
+    "waited_s": 0.001,
+    "reserved_mib": 105.3,
+    "reserved_by_others_at_admission_mib": 105.3
+   },
+   {
+    "outcome": "ok",
+    "start": 249168.349208598,
+    "admitted_at": 249170.599733459,
+    "end": 249172.20994263,
+    "waited_s": 2.008,
+    "reserved_mib": 105.3,
+    "reserved_by_others_at_admission_mib": 0.0
+   },
+   {
+    "outcome": "ok",
+    "start": 249168.342360898,
+    "admitted_at": 249168.576918594,
+    "end": 249170.346224763,
+    "waited_s": 0.001,
+    "reserved_mib": 105.3,
+    "reserved_by_others_at_admission_mib": 0.0
+   },
+   {
+    "outcome": "ok",
+    "start": 249168.355012398,
+    "admitted_at": 249170.610654658,
+    "end": 249172.172754731,
+    "waited_s": 2.018,
+    "reserved_mib": 105.3,
+    "reserved_by_others_at_admission_mib": 105.3
+   }
+  ]
+ },
+ "lock_wait_s": 0.0
+}

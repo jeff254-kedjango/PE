@@ -1,0 +1,450 @@
+{
+ "cmd": "startup",
+ "boundary": {
+  "method": "fresh process per run; process-tree PSS sampling (20 ms) via /proc/<pid>/smaps_rollup",
+  "cgroup_v2": "unavailable: cgroup2 root owned by root, no systemd user session, sudo requires a password",
+  "unique_memory": "sum of PSS over the tree",
+  "rss_sum": "reported, NOT unique (shared pages counted per process)",
+  "kernel_memory": "not available per process without a cgroup",
+  "limitations": [
+   "peaks shorter than the sampling interval can be missed",
+   "PSS of a page shared with processes outside the tree is divided among them as well"
+  ]
+ },
+ "env": {
+  "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+  "nproc": 8,
+  "ram_gib": 7.6,
+  "os": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+  "python": "3.10.12",
+  "versions": {
+   "duckdb": "1.5.6",
+   "pyarrow": "25.0.1",
+   "shapely": "2.1.2",
+   "numpy": "2.2.6",
+   "fastapi": "0.162.0",
+   "uvicorn": "0.54.0",
+   "httpx": "0.28.1"
+  },
+  "loadavg": [
+   2.04541015625,
+   2.56201171875,
+   4.3994140625
+  ],
+  "cpu_probe_ms": 19.7
+ },
+ "scale": 100,
+ "variants": {
+  "hist": "/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-oak/3d2b126c-7d06-4237-9ddb-68cf176b1a99/scratchpad/tree-7d30e6f/InSAR-Final-main/backend",
+  "selA": "/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-oak/3d2b126c-7d06-4237-9ddb-68cf176b1a99/scratchpad/tree-aa139db/InSAR-Final-main/backend",
+  "cand": "/home/marion/.cache/claude-hfi/-home-marion-myprojects-PE/oak/InSAR-Final-main/backend"
+ },
+ "rounds": [
+  {
+   "hist": {
+    "runs": [
+     {
+      "stages": {
+       "startup": {
+        "entry_mib": 10.0,
+        "peak_mib": 1748.6,
+        "increment_mib": 1738.7,
+        "after_mib": 254.8,
+        "seconds": 27.1719,
+        "samples": 777
+       }
+      },
+      "peak_tree_pss_mib": 1748.6,
+      "peak_tree_rss_sum_mib_not_unique": 1783.3,
+      "peak_tree_pss_anon_mib": 1640.6,
+      "peak_tree_pss_file_mib": 108.2,
+      "peak_tree_swap_mib": 0.0,
+      "max_processes": 1,
+      "returncode": 0,
+      "wall_s": 27.57,
+      "oom_kills_during": 0,
+      "host_swap_used_delta_mib": 69.0,
+      "per_process_peak_mib": [
+       {
+        "pid": 1527,
+        "rss": 1783.3,
+        "pss": 1748.6
+       }
+      ],
+      "workload": {
+       "startup_ms": 27023.6,
+       "import_ms": 1359.5,
+       "lifespan_ms": 25664.1,
+       "bundles": 5
+      }
+     }
+    ],
+    "round_median_peak_tree_pss_mib": 1748.6,
+    "round_median_startup_ms": 27023.6
+   },
+   "selA": {
+    "runs": [
+     {
+      "stages": {
+       "startup": {
+        "entry_mib": 10.2,
+        "peak_mib": 2167.4,
+        "increment_mib": 2157.2,
+        "after_mib": 267.0,
+        "seconds": 18.6029,
+        "samples": 399
+       }
+      },
+      "peak_tree_pss_mib": 2167.4,
+      "peak_tree_rss_sum_mib_not_unique": 2311.7,
+      "peak_tree_pss_anon_mib": 2054.8,
+      "peak_tree_pss_file_mib": 112.6,
+      "peak_tree_swap_mib": 0.0,
+      "max_processes": 2,
+      "returncode": 0,
+      "wall_s": 19.07,
+      "oom_kills_during": 0,
+      "host_swap_used_delta_mib": 13.6,
+      "per_process_peak_mib": [
+       {
+        "pid": 1886,
+        "rss": 1823.6,
+        "pss": 1787.9
+       },
+       {
+        "pid": 1956,
+        "rss": 994.8,
+        "pss": 931.2
+       }
+      ],
+      "workload": {
+       "startup_ms": 18502.3,
+       "import_ms": 3504.5,
+       "lifespan_ms": 14997.8,
+       "bundles": 5
+      }
+     }
+    ],
+    "round_median_peak_tree_pss_mib": 2167.4,
+    "round_median_startup_ms": 18502.3
+   },
+   "cand": {
+    "runs": [
+     {
+      "stages": {
+       "startup": {
+        "entry_mib": 10.2,
+        "peak_mib": 1470.7,
+        "increment_mib": 1460.5,
+        "after_mib": 232.0,
+        "seconds": 21.41,
+        "samples": 626
+       }
+      },
+      "peak_tree_pss_mib": 1470.7,
+      "peak_tree_rss_sum_mib_not_unique": 1506.4,
+      "peak_tree_pss_anon_mib": 1370.4,
+      "peak_tree_pss_file_mib": 101.0,
+      "peak_tree_swap_mib": 0.0,
+      "max_processes": 2,
+      "returncode": 0,
+      "wall_s": 21.8,
+      "oom_kills_during": 0,
+      "host_swap_used_delta_mib": 0.0,
+      "per_process_peak_mib": [
+       {
+        "pid": 2206,
+        "rss": 1506.4,
+        "pss": 1470.7
+       },
+       {
+        "pid": 2237,
+        "rss": 338.2,
+        "pss": 277.3
+       }
+      ],
+      "workload": {
+       "startup_ms": 21249.4,
+       "import_ms": 1448.3,
+       "lifespan_ms": 19801.0,
+       "bundles": 5
+      }
+     }
+    ],
+    "round_median_peak_tree_pss_mib": 1470.7,
+    "round_median_startup_ms": 21249.4
+   }
+  },
+  {
+   "selA": {
+    "runs": [
+     {
+      "stages": {
+       "startup": {
+        "entry_mib": 9.8,
+        "peak_mib": 2181.7,
+        "increment_mib": 2171.9,
+        "after_mib": 256.1,
+        "seconds": 15.6412,
+        "samples": 333
+       }
+      },
+      "peak_tree_pss_mib": 2181.7,
+      "peak_tree_rss_sum_mib_not_unique": 2326.0,
+      "peak_tree_pss_anon_mib": 2069.0,
+      "peak_tree_pss_file_mib": 113.2,
+      "peak_tree_swap_mib": 0.0,
+      "max_processes": 2,
+      "returncode": 0,
+      "wall_s": 16.08,
+      "oom_kills_during": 0,
+      "host_swap_used_delta_mib": 0.0,
+      "per_process_peak_mib": [
+       {
+        "pid": 2511,
+        "rss": 1776.9,
+        "pss": 1741.2
+       },
+       {
+        "pid": 2570,
+        "rss": 932.5,
+        "pss": 868.6
+       }
+      ],
+      "workload": {
+       "startup_ms": 15559.8,
+       "import_ms": 1465.7,
+       "lifespan_ms": 14094.1,
+       "bundles": 5
+      }
+     }
+    ],
+    "round_median_peak_tree_pss_mib": 2181.7,
+    "round_median_startup_ms": 15559.8
+   },
+   "cand": {
+    "runs": [
+     {
+      "stages": {
+       "startup": {
+        "entry_mib": 9.7,
+        "peak_mib": 1461.0,
+        "increment_mib": 1451.3,
+        "after_mib": 234.5,
+        "seconds": 20.6373,
+        "samples": 602
+       }
+      },
+      "peak_tree_pss_mib": 1461.0,
+      "peak_tree_rss_sum_mib_not_unique": 1496.7,
+      "peak_tree_pss_anon_mib": 1360.3,
+      "peak_tree_pss_file_mib": 104.2,
+      "peak_tree_swap_mib": 0.0,
+      "max_processes": 2,
+      "returncode": 0,
+      "wall_s": 21.16,
+      "oom_kills_during": 0,
+      "host_swap_used_delta_mib": 0.0,
+      "per_process_peak_mib": [
+       {
+        "pid": 2789,
+        "rss": 1496.7,
+        "pss": 1461.0
+       },
+       {
+        "pid": 2827,
+        "rss": 352.8,
+        "pss": 292.0
+       }
+      ],
+      "workload": {
+       "startup_ms": 20545.0,
+       "import_ms": 1480.6,
+       "lifespan_ms": 19064.4,
+       "bundles": 5
+      }
+     }
+    ],
+    "round_median_peak_tree_pss_mib": 1461.0,
+    "round_median_startup_ms": 20545.0
+   },
+   "hist": {
+    "runs": [
+     {
+      "stages": {
+       "startup": {
+        "entry_mib": 10.2,
+        "peak_mib": 1702.6,
+        "increment_mib": 1692.4,
+        "after_mib": 244.1,
+        "seconds": 25.8876,
+        "samples": 727
+       }
+      },
+      "peak_tree_pss_mib": 1702.6,
+      "peak_tree_rss_sum_mib_not_unique": 1737.3,
+      "peak_tree_pss_anon_mib": 1594.2,
+      "peak_tree_pss_file_mib": 108.5,
+      "peak_tree_swap_mib": 0.0,
+      "max_processes": 1,
+      "returncode": 0,
+      "wall_s": 26.29,
+      "oom_kills_during": 0,
+      "host_swap_used_delta_mib": 0.0,
+      "per_process_peak_mib": [
+       {
+        "pid": 3084,
+        "rss": 1737.3,
+        "pss": 1702.6
+       }
+      ],
+      "workload": {
+       "startup_ms": 25783.3,
+       "import_ms": 1573.3,
+       "lifespan_ms": 24210.0,
+       "bundles": 5
+      }
+     }
+    ],
+    "round_median_peak_tree_pss_mib": 1702.6,
+    "round_median_startup_ms": 25783.3
+   }
+  },
+  {
+   "cand": {
+    "runs": [
+     {
+      "stages": {
+       "startup": {
+        "entry_mib": 8.5,
+        "peak_mib": 1453.8,
+        "increment_mib": 1445.3,
+        "after_mib": 234.6,
+        "seconds": 20.3814,
+        "samples": 594
+       }
+      },
+      "peak_tree_pss_mib": 1453.8,
+      "peak_tree_rss_sum_mib_not_unique": 1489.5,
+      "peak_tree_pss_anon_mib": 1353.1,
+      "peak_tree_pss_file_mib": 101.3,
+      "peak_tree_swap_mib": 0.0,
+      "max_processes": 2,
+      "returncode": 0,
+      "wall_s": 20.8,
+      "oom_kills_during": 0,
+      "host_swap_used_delta_mib": 0.0,
+      "per_process_peak_mib": [
+       {
+        "pid": 3443,
+        "rss": 1489.5,
+        "pss": 1453.8
+       },
+       {
+        "pid": 3491,
+        "rss": 351.1,
+        "pss": 290.4
+       }
+      ],
+      "workload": {
+       "startup_ms": 20283.4,
+       "import_ms": 1423.7,
+       "lifespan_ms": 18859.7,
+       "bundles": 5
+      }
+     }
+    ],
+    "round_median_peak_tree_pss_mib": 1453.8,
+    "round_median_startup_ms": 20283.4
+   },
+   "hist": {
+    "runs": [
+     {
+      "stages": {
+       "startup": {
+        "entry_mib": 7.9,
+        "peak_mib": 1813.1,
+        "increment_mib": 1805.2,
+        "after_mib": 249.2,
+        "seconds": 25.4306,
+        "samples": 702
+       }
+      },
+      "peak_tree_pss_mib": 1813.1,
+      "peak_tree_rss_sum_mib_not_unique": 1847.8,
+      "peak_tree_pss_anon_mib": 1705.0,
+      "peak_tree_pss_file_mib": 108.3,
+      "peak_tree_swap_mib": 0.0,
+      "max_processes": 1,
+      "returncode": 0,
+      "wall_s": 25.84,
+      "oom_kills_during": 0,
+      "host_swap_used_delta_mib": 0.0,
+      "per_process_peak_mib": [
+       {
+        "pid": 3751,
+        "rss": 1847.8,
+        "pss": 1813.1
+       }
+      ],
+      "workload": {
+       "startup_ms": 25302.3,
+       "import_ms": 1437.4,
+       "lifespan_ms": 23864.8,
+       "bundles": 5
+      }
+     }
+    ],
+    "round_median_peak_tree_pss_mib": 1813.1,
+    "round_median_startup_ms": 25302.3
+   },
+   "selA": {
+    "runs": [
+     {
+      "stages": {
+       "startup": {
+        "entry_mib": 9.8,
+        "peak_mib": 2148.5,
+        "increment_mib": 2138.8,
+        "after_mib": 236.6,
+        "seconds": 15.8182,
+        "samples": 340
+       }
+      },
+      "peak_tree_pss_mib": 2148.5,
+      "peak_tree_rss_sum_mib_not_unique": 2293.0,
+      "peak_tree_pss_anon_mib": 2035.9,
+      "peak_tree_pss_file_mib": 112.7,
+      "peak_tree_swap_mib": 0.0,
+      "max_processes": 2,
+      "returncode": 0,
+      "wall_s": 16.27,
+      "oom_kills_during": 0,
+      "host_swap_used_delta_mib": 0.0,
+      "per_process_peak_mib": [
+       {
+        "pid": 4106,
+        "rss": 1796.5,
+        "pss": 1760.7
+       },
+       {
+        "pid": 4163,
+        "rss": 920.9,
+        "pss": 856.9
+       }
+      ],
+      "workload": {
+       "startup_ms": 15728.8,
+       "import_ms": 1602.8,
+       "lifespan_ms": 14126.0,
+       "bundles": 5
+      }
+     }
+    ],
+    "round_median_peak_tree_pss_mib": 2148.5,
+    "round_median_startup_ms": 15728.8
+   }
+  }
+ ],
+ "lock_wait_s": 0.0
+}

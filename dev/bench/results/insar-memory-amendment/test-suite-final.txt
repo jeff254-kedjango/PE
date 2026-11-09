@@ -1,0 +1,4 @@
+    return self._jws.encode(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+424 passed, 2 warnings in 223.03s (0:03:43)

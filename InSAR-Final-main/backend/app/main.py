@@ -496,8 +496,13 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
     return bytes(out)
 
 
+_STARTUP: dict[str, float] = {}      # phase → ms of the last startup (GET /health/dataset)
+
+
 def _load_dataset() -> duckdb.DuckDBPyConnection:
     """Resolve, validate and open the dataset this process will serve — exactly once."""
+    _STARTUP.clear()
+    t_phase = time.perf_counter()
     if DB_PATH is not None:
         if config.is_production():
             raise RuntimeError("an explicit unversioned DB_PATH is refused in production")
@@ -531,14 +536,32 @@ def _load_dataset() -> duckdb.DuckDBPyConnection:
     except (datasets.DatasetError, OSError, ValueError) as e:
         raise RuntimeError(f"active dataset generation {ptr['generation_id']} failed validation; "
                            f"refusing to serve it: {e}") from None
-    # Full validation from disk starts NOW, in a separate process (_StartupValidation), while this
-    # one opens its serving connection and builds the bundles; nothing is served before it passed.
-    validation = _StartupValidation(gen_dir).start()
+    # Full validation from disk in a separate process (_StartupValidation): it completes before this
+    # process opens its serving connection (unless INSAR_STARTUP_OVERLAP=1); nothing is served
+    # before it passed.
+    _STARTUP["resolve_ms"] = (time.perf_counter() - t_phase) * 1000
+    t_phase = time.perf_counter()
+    validation = _StartupValidation(gen_dir, ptr["manifest_sha256"]).start()
+    if os.getenv("INSAR_STARTUP_OVERLAP", "0") != "1":
+        # Default: the validator finishes (and its memory is gone) before this process opens its
+        # connection and builds the bundles — the startup peak is the larger of the two, not their
+        # sum (dev/bench/RESULTS.md, memory amendment). INSAR_STARTUP_OVERLAP=1 overlaps them
+        # (faster start, higher peak).
+        try:
+            validation.result()
+        except datasets.DatasetError as e:
+            raise RuntimeError(f"active dataset generation {ptr['generation_id']} failed validation; "
+                               f"refusing to serve it: {e}") from None
+        _STARTUP["validation_ms"] = (time.perf_counter() - t_phase) * 1000
     try:
         # DuckDB may spill only outside the (sealed, read-only) generation directory.
+        t_phase = time.perf_counter()
         con = datasets.connect_generation_db(gen_dir / "demo.duckdb", read_only=True,
                                              threads=_serving_threads())
+        _STARTUP["connect_ms"] = (time.perf_counter() - t_phase) * 1000
+        t_phase = time.perf_counter()
         datasets.load_spatial(con)                   # serving needs it (ST_AsGeoJSON, ST_Intersects)
+        _STARTUP["load_spatial_ms"] = (time.perf_counter() - t_phase) * 1000
     except Exception as e:
         validation.cancel()
         raise RuntimeError(f"active dataset generation {ptr['generation_id']}: database unopenable "
@@ -551,6 +574,7 @@ def _load_dataset() -> duckdb.DuckDBPyConnection:
                      for code, e in manifest["aois"].items()}
 
     def finish() -> None:
+        t_finish = time.perf_counter()
         try:
             validation.result()
         except datasets.DatasetError as e:
@@ -576,16 +600,45 @@ def _load_dataset() -> duckdb.DuckDBPyConnection:
                       "data_dir": str(data_dir), "startup_validation": validation.report,
                       "audit_at_startup": {"consistent": audit["consistent"], "problems": audit["problems"][:5],
                                            "pending_intent": audit["pending_intent"]}}
+        _STARTUP["finish_ms"] = (time.perf_counter() - t_finish) * 1000
         print(f"[startup] serving dataset generation {db_gen} "
               "(" + ", ".join(f"{c}={p['status']}" for c, p in sorted(db.provenance.items())) + ")")
     return con, finish
 
 
 def _serving_threads() -> int | None:
-    """DuckDB threads per query of the serving connection (INSAR_DUCKDB_THREADS; unset = DuckDB's
-    default, one per hardware thread)."""
-    v = os.getenv("INSAR_DUCKDB_THREADS")
-    return max(1, int(v)) if v else None
+    """DuckDB threads of the serving connection (INSAR_DUCKDB_THREADS, default 2; 0 = DuckDB's
+    default, one per hardware thread). Requests already run concurrently in the threadpool: more
+    DuckDB threads per query bought no throughput under load and kept more memory per worker
+    (dev/bench/RESULTS.md, memory amendment)."""
+    v = int(os.getenv("INSAR_DUCKDB_THREADS", "2"))
+    return max(1, v) if v else None
+
+
+def _return_freed_memory() -> None:
+    """Give freed heap back to the OS: Arrow's pool, and glibc's arenas (malloc_trim). Building
+    the bundles otherwise leaves ~100 MiB per AOI resident at 10× (measured)."""
+    try:
+        pa.default_memory_pool().release_unused()
+    except Exception:  # noqa: BLE001  # nosec B110: releasing memory is best effort; failing to must not fail the caller
+        pass
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):      # not glibc: nothing to trim
+        pass
+
+
+def _receipt_summary(rep: dict) -> dict | None:
+    """The startup validation's reuse accounting, bounded (counts, labels, timings — no paths)."""
+    r = rep.get("receipts")
+    if not r:
+        return None
+    src = r.get("source") or {}
+    return {"mode": r.get("mode"), "source_relation": src.get("relation"), "source_trusted": src.get("trusted"),
+            "source_rejected_reason": src.get("reason"), "checks": r.get("checks"), "rejections": r.get("rejections"),
+            "artifacts": r.get("artifacts"), "bytes": r.get("bytes"), "timings_ms": r.get("timings_ms"),
+            "policy_fingerprint": r.get("policy_fingerprint")}
 
 
 class _StartupValidation:
@@ -597,8 +650,12 @@ class _StartupValidation:
     short-lived DuckDB instance. Either way a failure, a crashed validator or a timeout
     (INSAR_STARTUP_VALIDATION_TIMEOUT_S) refuses to serve."""
 
-    def __init__(self, gen_dir: Path):
+    def __init__(self, gen_dir: Path, manifest_sha256: str | None = None):
         self.gen_dir = gen_dir
+        # The active pointer's pin of this generation's manifest: makes the generation's own
+        # validation receipts usable (docs/DATASETS.md §13) — every artifact is still hashed, every
+        # generation-wide check still runs; a manifest that does not match it fails validation.
+        self.manifest_sha256 = manifest_sha256
         self.threads = max(1, int(os.getenv("INSAR_STARTUP_VALIDATION_THREADS", "2")))
         self.mode = os.getenv("INSAR_STARTUP_VALIDATION", "fork")
         if self.mode != "inprocess" and not hasattr(os, "fork"):
@@ -609,11 +666,13 @@ class _StartupValidation:
     def _validate(self) -> dict:
         engine = duckdb.connect(":memory:", config={"threads": self.threads, "autoload_known_extensions": False,
                                                      "temp_directory": datasets.duckdb_temp_dir()})
+        rep: dict = {}
         try:
-            datasets.validate_generation(self.gen_dir, engine=engine, threads=self.threads)
-            return {"ok": True}
+            datasets.validate_generation(self.gen_dir, engine=engine, threads=self.threads, report=rep,
+                                         trusted_manifest_sha256=self.manifest_sha256)
+            return {"ok": True, "receipts": _receipt_summary(rep)}
         except datasets.DatasetError as e:
-            return {"ok": False, "error": str(e)}
+            return {"ok": False, "error": str(e), "receipts": _receipt_summary(rep)}
         except Exception as e:  # noqa: BLE001 — any validator failure refuses to serve
             return {"ok": False, "error": f"validator failed: {type(e).__name__}: {e}"}
         finally:
@@ -625,6 +684,7 @@ class _StartupValidation:
             out = self._validate()
             pa.default_memory_pool().release_unused()
             self.error = None if out["ok"] else out["error"]
+            self.report["receipts"] = out.get("receipts")
             self.report["ms"] = round((time.perf_counter() - self.t0) * 1000, 1)
             return self
         r, w = os.pipe()
@@ -669,6 +729,7 @@ class _StartupValidation:
             except ValueError:
                 out = {"ok": False, "error": f"validator exited abnormally (status {status})"}
             self.error = None if out.get("ok") else out.get("error", "validation failed")
+            self.report["receipts"] = out.get("receipts")
         if self.error:
             raise datasets.DatasetError(self.error)
 
@@ -721,6 +782,7 @@ async def lifespan(_app: FastAPI):
             "(set INSAR_JWT_PUBLIC_KEY or INSAR_JWT_PUBLIC_KEY_PATH). Refusing to start "
             "with the data API unauthenticated."
         )
+    t_ready = time.perf_counter()
     con, finish = _load_dataset()
     try:
         db.aoi_codes = {row[0] for row in con.execute("SELECT aoi_code FROM aoi_registry").fetchall()}
@@ -735,8 +797,10 @@ async def lifespan(_app: FastAPI):
                 return _build_bundle(cur, code, db.provenance.get(code))
             finally:
                 cur.close()
+                _return_freed_memory()
         codes = sorted(db.aoi_codes)
         workers = max(1, min(len(codes), int(os.getenv("INSAR_BUNDLE_THREADS", "1"))))
+        t_phase = time.perf_counter()
         try:
             if workers == 1:        # in this thread: its allocator arena is reused
                 payloads = [build(code) for code in codes]
@@ -747,6 +811,7 @@ async def lifespan(_app: FastAPI):
             if finish:
                 finish()            # a failed validation explains a failed build better
             raise
+        _STARTUP["bundles_ms"] = (time.perf_counter() - t_phase) * 1000
         if finish:
             finish()                # ← the generation passed validation, or startup stops here
     except BaseException:
@@ -760,6 +825,8 @@ async def lifespan(_app: FastAPI):
         print(f"[startup] bundle '{code}': {len(payload) / 1024:.1f} KiB  etag={db.bundle_etags[code]}  "
               f"provenance={db.provenance.get(code, {}).get('status', 'synthetic')}")
     db.dataset["cache_generation_id"] = db.dataset.get("generation_id")
+    _STARTUP["lifespan_to_ready_ms"] = (time.perf_counter() - t_ready) * 1000
+    db.dataset["startup_ms"] = {k: round(v, 1) for k, v in _STARTUP.items()}
     try:
         yield
     finally:
@@ -928,6 +995,10 @@ def _dataset_state() -> dict:
         "pointer_error": pointer_error,
         "publication_pending": pending,           # an interrupted publication awaits `recover`
         "audit_at_startup": db.dataset.get("audit_at_startup"),
+        # How the served generation was verified at startup: checks reused through receipts vs
+        # scanned, rejection reasons, bytes hashed (docs/DATASETS.md §13), and the startup phases.
+        "startup_validation": db.dataset.get("startup_validation"),
+        "startup_ms": db.dataset.get("startup_ms"),
         "provenance": {c: p["status"] for c, p in sorted(db.provenance.items())},
     }
 

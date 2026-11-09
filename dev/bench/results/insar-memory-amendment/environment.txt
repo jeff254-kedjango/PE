@@ -1,0 +1,33 @@
+date: 2026-11-07T22:33:07+03:00
+historical_baseline: 7d30e6fd4ab79b52d553d4c161a9df730bee11f8
+selected_A_baseline: aa139dbf37818940423acd9fbc818821c275516a
+HEAD: aa139dbf37818940423acd9fbc818821c275516a
+branch: hfi/1ff1a178-9975-4dca-a304-2bc5822d4089/oak
+worktree_status_begin: 0 changed paths
+uname: Linux DESKTOP-NI0GDQV 6.6.87.2-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Thu Jun  5 18:30:46 UTC 2025 x86_64 x86_64 x86_64 GNU/Linux
+model name	: Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz
+nproc: 8
+MemTotal:        8020184 kB
+MemAvailable:    3988664 kB
+SwapTotal:       2097152 kB
+SwapFree:        1444092 kB
+PRETTY_NAME="Ubuntu 22.04.5 LTS"
+cgroup: 0::/
+cgroup root controllers: cpuset cpu io memory hugetlb pids rdma
+cgroup subtree_control:
+dr-xr-xr-x 2 root root 0 Nov  5 07:26 /sys/fs/cgroup
+uid=1001(marion) gid=1001(marion) groups=1001(marion),27(sudo)
+data seg size               (kbytes, -d) unlimited
+max locked memory           (kbytes, -l) 65536
+max memory size             (kbytes, -m) unlimited
+virtual memory              (kbytes, -v) unlimited
+python 3.10.12
+duckdb 1.5.6
+pyarrow 25.0.1
+shapely 2.1.2
+numpy 2.2.6
+fastapi 0.162.0
+uvicorn 0.54.0
+httpx 0.28.1
+starlette 1.7.0
+pydantic 2.14.2

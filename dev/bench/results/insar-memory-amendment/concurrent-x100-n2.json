@@ -1,0 +1,76 @@
+{
+ "cmd": "concurrent",
+ "boundary": {
+  "method": "fresh process per run; process-tree PSS sampling (20 ms) via /proc/<pid>/smaps_rollup",
+  "cgroup_v2": "unavailable: cgroup2 root owned by root, no systemd user session, sudo requires a password",
+  "unique_memory": "sum of PSS over the tree",
+  "rss_sum": "reported, NOT unique (shared pages counted per process)",
+  "kernel_memory": "not available per process without a cgroup",
+  "limitations": [
+   "peaks shorter than the sampling interval can be missed",
+   "PSS of a page shared with processes outside the tree is divided among them as well"
+  ]
+ },
+ "variant": "cand",
+ "scale": 100,
+ "n": 2,
+ "env": [],
+ "stages": {
+  "validate": {
+   "entry_mib": 36.6,
+   "peak_mib": 554.0,
+   "increment_mib": 517.4,
+   "after_mib": 10.5,
+   "seconds": 11.9746,
+   "samples": 322
+  }
+ },
+ "peak_tree_pss_mib": 554.0,
+ "peak_tree_rss_sum_mib_not_unique": 655.7,
+ "peak_tree_pss_anon_mib": 468.1,
+ "peak_tree_pss_file_mib": 92.2,
+ "peak_tree_swap_mib": 0.0,
+ "max_processes": 3,
+ "returncode": 0,
+ "wall_s": 12.46,
+ "oom_kills_during": 0,
+ "host_swap_used_delta_mib": 0.0,
+ "per_process_peak_mib": [
+  {
+   "pid": 4134,
+   "rss": 348.9,
+   "pss": 300.7
+  },
+  {
+   "pid": 4133,
+   "rss": 305.0,
+   "pss": 255.0
+  },
+  {
+   "pid": 4129,
+   "rss": 14.8,
+   "pss": 10.5
+  }
+ ],
+ "workload": {
+  "outcomes": [
+   {
+    "outcome": "ok",
+    "start": 247286.543818879,
+    "end": 247298.482354373,
+    "waited_s": 0.001,
+    "reserved_mib": 188.7,
+    "reserved_by_others_at_admission_mib": 0.0
+   },
+   {
+    "outcome": "ok",
+    "start": 247286.544532179,
+    "end": 247298.519190074,
+    "waited_s": 0.002,
+    "reserved_mib": 188.7,
+    "reserved_by_others_at_admission_mib": 188.7
+   }
+  ]
+ },
+ "lock_wait_s": 0.0
+}

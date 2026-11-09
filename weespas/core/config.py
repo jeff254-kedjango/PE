@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     # The session authority's pool (core/database.py authority_engine). Empty = DATABASE_URL. In
     # the separated model the authority process connects as the read-only weespas_authority role.
     authority_database_url: str = ""
+    # TLS of the database links (ops/db/connection_security.py; ops/README.md §1.3), applied to the
+    # request pool, the authority pool and the workers. Production with a REMOTE database host
+    # requires DATABASE_SSLMODE=verify-full and DATABASE_SSLROOTCERT=<CA file> (or sslmode= /
+    # sslrootcert= in the URL); anything weaker is refused at start-up — never a silent unencrypted
+    # or unverified fallback. A unix-socket / loopback link (development, co-located DB) needs neither.
+    database_sslmode: str = ""
+    database_sslrootcert: str = ""
     # ---- Monitoring (ops/README.md) ----
     # GET /metrics (Prometheus text) needs `Authorization: Bearer <METRICS_TOKEN>`; empty = the route
     # answers 404 (off). The gateway also refuses /metrics from the internet (deploy/insar-gateway.conf).
@@ -574,6 +581,15 @@ class Settings(BaseSettings):
                 "application never changes the schema at start-up there. Install or upgrade the "
                 "schema with the migration credential (python -m PE.weespas.scripts.db_migrate; "
                 "ops/README.md), or set APP_ENV=development for a local stack. Refusing to start.")
+        from PE.ops.db.connection_security import link_policy
+        production = (self.app_env or "").strip().lower() not in {"development", "test"}
+        for label, url in (("DATABASE_URL", self.database_url), ("AUTHORITY_DATABASE_URL", self.authority_database_url)):
+            if url and url.startswith("postgresql"):
+                pol = link_policy(url, sslmode=self.database_sslmode, sslrootcert=self.database_sslrootcert,
+                                  production=production, label=label)
+                if pol.findings:
+                    raise ValueError("insecure database connection: " + "; ".join(pol.findings)
+                                     + ". Refusing to start.")
 
         # SECRET_KEY signs every HS256 access token (an admin token included), keys the
         # one-time-code HMACs and derives the queued-SMS Fernet key. A guessable value is

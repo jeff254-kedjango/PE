@@ -114,11 +114,78 @@ Legacy top-level scripts that ALTER the schema directly (`weespas/add_*.py`, `mi
 `DATABASE_URL`; under this model they fail with *permission denied* — by design. Schema changes go
 through Alembic.
 
+### 1.2 Safety gates of the privileged commands (2026-11 remediation)
+
+* **Target confirmation.** `provision` and `retire-legacy` (superuser) require `--database NAME` and
+  refuse — before any change — when the connection reached another database, a system database
+  (`postgres`, `template0/1`), or (with `--system-identifier`) another cluster. The target's identity
+  (database, server address/port, version, cluster id; never a credential) is printed first. Nothing is
+  inferred from names: the local development database called `commercial` is *not* assumed to be the
+  production Weespas database. `adopt-legacy` has the same requirement.
+* **Legacy roles must be ordinary login roles.** `--legacy-role` is refused, before any statement that
+  changes anything, for a superuser (e.g. `postgres`, which owns every object of the inspected
+  development databases), a role with CREATEROLE / CREATEDB / REPLICATION / BYPASSRLS, a role that can
+  `SET ROLE` to such a role, a member of `pg_read_all_data` / `pg_write_all_data` / server-file roles,
+  a role of the model, the provisioning role itself, a reserved `pg_*` name or a role that does not
+  exist. A database owned by a superuser is provisioned **without** `--legacy-role`: ownership moves to
+  `<svc>_owner` either way; the previous release must then be stopped before provisioning (it can no
+  longer run DDL), or given a dedicated ordinary login role first.
+* **Audit coverage.** `audit` additionally reports PUBLIC holding CONNECT / TEMPORARY / CREATE on the
+  database or USAGE on the schema, any login role of the model that INHERITs, any membership in a model
+  role other than migrator → owner, default privileges naming PUBLIC or a role outside the model (or
+  granting more than the model), a missing required extension, and a guard trigger whose events /
+  level (`tgtype`) differ from the model. `provision` / `grant` reset default-privilege drift.
+
+### 1.3 Connection security
+
+Application-enforced (both services, `ops/db/connection_security.py`):
+
+| Link | Requirement | Enforcement |
+|---|---|---|
+| production, remote host | `sslmode=verify-full` + explicit CA (`DATABASE_SSLROOTCERT=/etc/pe/db-ca.crt`, or `sslrootcert=` in the URL; `system` = the OS trust store, libpq ≥ 16) | settings refuse to load otherwise → the process does not start; preflight `connection-tls` also checks that the live session IS encrypted (`pg_stat_ssl`) |
+| production, unix socket / loopback | TLS not applicable (never on a network) | preflight reports `NOT APPLICABLE` (not `PASS`) |
+| development / test | any | — |
+
+`DATABASE_SSLMODE` / `DATABASE_SSLROOTCERT` apply to every pool (request, authority, workers). There is
+no fallback: `prefer` / `require` / `verify-ca` are refused for remote production links.
+
+Host / server-dependent (cannot be enforced by the application; checked by
+`python -m PE.ops.db server-check --service weespas --status-file /var/lib/pe/server-check.json` run
+with the provisioning credential, and fed to the preflight):
+
+```conf
+# postgresql.conf
+listen_addresses = '10.20.0.5'          # the private interface only; never '*'
+ssl = on
+ssl_cert_file = '/etc/postgresql/tls/server.crt'   # CN/SAN = the host name clients use (verify-full)
+ssl_key_file  = '/etc/postgresql/tls/server.key'
+ssl_min_protocol_version = 'TLSv1.2'
+password_encryption = 'scram-sha-256'
+log_connections = on                     # PostgreSQL 18: 'receipt,authentication,authorization'
+log_disconnections = on
+log_statement = 'ddl'                    # never 'all' / 'mod': they write tokens and payloads to the log
+# pg_hba.conf — first match wins; nothing else is accepted
+local   all        postgres                         peer
+hostssl weespas    weespas_app,weespas_worker,weespas_authority  10.20.1.0/24  scram-sha-256   # app subnet
+hostssl weespas    weespas_migrator,weespas_backup  10.20.9.0/28   scram-sha-256                # ops subnet
+hostssl commerce   commerce_app                     10.20.1.0/24   scram-sha-256
+hostssl commerce   commerce_migrator,commerce_backup 10.20.9.0/28  scram-sha-256
+host    all        all                              0.0.0.0/0      reject
+host    all        all                              ::/0           reject
+```
+plus a host firewall admitting TCP 5432 only from the same approved subnets. Observed on the local
+Windows development instance (2026-11; evidence only, not changed): `listen_addresses='*'`,
+`ssl=off`, loopback-only SCRAM rules, Windows Firewall default-deny with no 5432 rule, disconnection
+logging off. These are development-environment weaknesses; a production host must be inspected on its
+own before any claim is made about it.
+
 ### Start-up is verify-only in production
 
 `DATABASE_SCHEMA_STARTUP` (both services) is `verify` when `APP_ENV` / `COMMERCE_ENV` is production
 and `create` otherwise; `create` is **refused** in production. `verify` changes nothing and refuses to
-start (exit at start-up, reason in the log) unless every table/column exists, the schema is at this
+start (exit at start-up, reason in the log) unless every model table and column exists with a
+compatible type family (`ops/db/schema_compare.py`; Weespas and Commerce alike — Commerce also requires
+`postgis` and `pg_trgm`), the schema is at this
 release's Alembic head (a *newer* revision is accepted with a warning: expand/contract rolling
 deploys), the guards are present and enabled, and the connection is a restricted runtime role. The
 Celery worker runs the same check at `worker_init` and exits on failure.
@@ -133,12 +200,12 @@ from environment variables, never the command line (process lists are readable).
 ```bash
 # 1. superuser, once (creates roles, takes PUBLIC's defaults away, PostGIS for commerce)
 export PE_DB_ADMIN_URL=postgresql://postgres@db:5432/weespas
-python -m PE.ops.db provision --service weespas --passwords-from-env   # PE_DB_PASSWORD_WEESPAS_APP=… etc.
+python -m PE.ops.db provision --service weespas --database weespas --passwords-from-env   # PE_DB_PASSWORD_WEESPAS_APP=… etc.
 # 2. the migration job
 export ALEMBIC_DATABASE_URL=postgresql://weespas_migrator:…@db:5432/weespas
 python -m PE.weespas.scripts.db_migrate install        # create_all + stamp head, as the owner; grants; audit
 # commerce
-python -m PE.ops.db provision --service commerce       # PE_DB_ADMIN_URL → the commerce database
+python -m PE.ops.db provision --service commerce --database commerce   # PE_DB_ADMIN_URL → the commerce database; postgis + pg_trgm
 COMMERCE_MIGRATION_DATABASE_URL=postgresql://commerce_migrator:…@db/commerce \
   python -m PE.commerce.scripts.db_migrate apply
 ```
@@ -151,19 +218,46 @@ with `\password <role>` in psql.
 The previous release connects as one role (`OLD`) that owns everything.
 
 1. **Back up** (§3) and keep the dump until step 6 is done.
-2. `python -m PE.ops.db provision --service weespas --legacy-role OLD` (superuser). Ownership of
+2. `python -m PE.ops.db provision --service weespas --database <name> --legacy-role OLD` (superuser;
+   `OLD` must be an ordinary login role — §1.2; a superuser-owned database is provisioned without it). Ownership of
    every object moves to `weespas_owner`; `OLD` keeps **DML only** so the running release keeps
    serving. Its start-up DDL would now fail: do not restart old instances after this point.
 3. `python -m PE.weespas.scripts.db_migrate upgrade --legacy-role OLD` (migration job). Brings the
    schema to this release's head (installs any missing guard, e.g. on pre-`af132e7` installs).
 4. Deploy this release with the new runtime credentials (§2.4). Start-up verifies them.
-5. `python -m PE.ops.db retire-legacy --service weespas --legacy-role OLD`; `OLD` can no longer connect.
+5. `python -m PE.ops.db retire-legacy --service weespas --database <name> --legacy-role OLD`; `OLD` can no longer connect.
 6. `python -m PE.ops.db audit --service weespas` → `OK`. Optionally `DROP ROLE OLD` (after
    `REASSIGN OWNED BY OLD TO postgres` in each database if it created extensions).
 
 Rollback before step 4: `ALTER … OWNER TO OLD` is not needed — restore from step 1's backup into a new
 database, or re-run step 2's grants for `OLD`. After step 4 the previous release cannot boot (its
 start-up DDL is refused): roll forward.
+
+### 2.2a A legacy database that predates Alembic (`adopt-legacy`, one time)
+
+The first revision (`25fdd2cab350`) is empty: it *assumes* the 17 legacy tables built by the initial
+import's `create_all`. A database older than that — no `alembic_version`, fewer tables, `users` without
+the `pending_*` / `notify_*` columns of `add_profile_fields.py` (the inspected `commercial` development
+database has this shape) — cannot be stamped and upgraded: the chain fails inside (`user_sessions`
+missing for `b2c3d4e5f6a7`, `users.pending_*` for `c9d0e1f2a3b4`) and rolls back. Instead:
+
+```bash
+python -m PE.ops.backup.pg_backup …                                    # 1. a verified backup first
+python -m PE.ops.db provision --service weespas --database <name>      # 2. superuser: roles, ownership
+python -m PE.weespas.scripts.db_migrate adopt-legacy --database <name> --dry-run   # 3. read the plan
+python -m PE.weespas.scripts.db_migrate adopt-legacy --database <name>             # 4. migrator → owner
+python -m PE.ops.db audit --service weespas --database <name>          # 5. → OK
+```
+Step 4 is ONE transaction: create the missing baseline tables and add the missing baseline columns
+(models' types and defaults; additive only), stamp `25fdd2cab350`, `upgrade head`, then verify — every
+pre-existing row and non-secret value unchanged (SHA-256 fingerprints per table, before vs. after), the
+legacy OTP values cleared exactly as counted, the schema complete against the models — and only then
+commit. Any failure (including a lock not obtained within `MIGRATION_LOCK_TIMEOUT`, default `30s`)
+leaves the database exactly as it was. It refuses databases that are already under Alembic, that hold
+tables / columns of post-baseline revisions without a stamp (an unknown intermediate state), that lack
+the core legacy tables, or whose columns have incompatible types. Which physical database is the
+production Weespas database (`commercial`, `weespas`, or another) is an operator decision; the tool
+never infers it from the name.
 
 ### 2.3 Every deployment that changes the schema
 
@@ -172,12 +266,15 @@ release still running (expand / contract: add columns/tables first, remove them 
 ```bash
 python -m PE.ops.backup.pg_backup --service weespas --dest …         # recovery point before the change
 python -m PE.weespas.scripts.db_migrate upgrade                      # migration job, its own credential
-python -m PE.ops.preflight --service weespas --backup-status …/latest.json   # in the NEW release's env
+python -m PE.ops.preflight --service weespas --expect-database weespas --backup-status …/latest.json \
+    --restore-drill-status …/drill.json --server-check-status …/server-check.json   # in the NEW release's env
 # roll the release; each instance's start-up verifies again; then:
 python -m PE.ops.db audit --service weespas
 ```
-A failed migration rolls back (each Alembic revision is transactional DDL); `db_migrate` exits 2 and
-the running release is unaffected. If a migration committed but the release is bad: Alembic
+A failed migration rolls back: `db_migrate upgrade` runs the whole chain in one transaction on one
+connection, after checking the baseline contract (refusal up front if it is not met); lock waits are
+bounded by `MIGRATION_LOCK_TIMEOUT` (default `30s`); `db_migrate` exits 2 and the running release is
+unaffected. If a migration committed but the release is bad: Alembic
 `downgrade` (same credential) if the revision supports it, else restore (§3.2) — never edit by hand.
 
 ### 2.3a Upgrading the backup credential of an existing installation (one time)
@@ -247,6 +344,24 @@ export RESTORE_ADMIN_URL=postgresql://postgres@restore-host:5432/postgres
 python -m PE.ops.backup.pg_restore_drill --service weespas \
     --manifest /var/backups/pe/weespas/weespas-<ts>.manifest.json --target-db weespas_drill_<date> --report drill.json
 ```
+Status semantics (`latest.json`): `status` is `ok` only when a verified local set was written AND the
+off-host copy succeeded (or none is required); `local` (`ok`/`failed`) and `offsite` (`ok` /
+`not configured` / `failed: …`) are reported separately; `--require-offsite` turns "not configured"
+into a failure (recommended in production). After encryption the file is decrypted again (streamed)
+and compared with the dump's SHA-256; the set is re-verified from disk. A failure leaves no clear text
+and no unverified artifact. Pruning runs only after a fully successful run and only counts COMPLETE
+sets (`--keep-min` ≥ 1), so it can never remove the only valid recovery copy.
+`python -m PE.ops.backup.pg_backup --verify-manifest <set>.manifest.json` re-verifies any set
+(encrypted and, with `BACKUP_PASSPHRASE_FILE`, decrypted checksums, media included).
+
+Versions: `pg_dump` must be ≥ the server's major (checked); `PG_BIN` is used when set, otherwise the
+server's own `/usr/lib/postgresql/<major>/bin`, otherwise `PATH`. The manifest records the server and
+`pg_dump` majors; the drill refuses — before creating anything — a target older than the source, a
+`pg_restore` that cannot read the archive, or a `pg_restore` NEWER than the target server (PostgreSQL
+18 client tools against a 14 server send `SET transaction_timeout`, which 14 rejects mid-restore).
+The drill's `--status-file` records its outcome for the preflight; `--target-db` must be a plain
+lower-case identifier.
+
 Identities: the backup is taken by `<svc>_backup` (read-only, its own database only); the restore
 runs as the TARGET cluster's superuser (`RESTORE_ADMIN_URL`), which provisions the role model first so
 the dump's owners and grants resolve. The backup credential has no restore or administrative
@@ -261,12 +376,43 @@ of the services to it. It never overwrites an existing database and refuses the 
 (`test_point_in_time_recovery_replays_archived_wal_to_a_chosen_instant`); archive storage needs the
 hosting environment.
 
+### 3.2a Scheduling
+
+The target is a successful recovery point at least every 60 minutes (RPO ≤ 60 min — a proposed
+target, not yet verified on any production host). On a Linux host with systemd:
+
+```ini
+# /etc/systemd/system/pe-backup-weespas.service
+[Service]
+Type=oneshot
+User=pebackup
+EnvironmentFile=/etc/pe/backup-weespas.env      # BACKUP_DATABASE_URL (no password), PGPASSFILE,
+                                                # BACKUP_PASSPHRASE_FILE, BACKUP_OFFSITE_CMD, PG_BIN
+ExecStart=/opt/pe/venv/bin/python -m PE.ops.backup.pg_backup --service weespas \
+          --dest /var/backups/pe/weespas --media /srv/pe/uploads --require-offsite
+TimeoutStartSec=50min
+# /etc/systemd/system/pe-backup-weespas.timer
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=120
+Persistent=true
+[Install]
+WantedBy=timers.target
+```
+Without systemd (e.g. the inspected WSL environment, which does not run it): a crontab entry
+`7 * * * * flock -n /run/lock/pe-backup-weespas /opt/pe/bin/backup-weespas.sh` (the wrapper loads the
+same environment file). On a Windows-hosted PostgreSQL, a Task Scheduler task (hourly, "run whether
+user is logged on or not", stop if running longer than 50 min) invoking the same command. The probe's
+`backup_status` check (`max_age_s: 5400`) alerts when a run is missed or fails, whatever the scheduler.
+The monthly restore drill: a separate timer on the isolated restore host with
+`--status-file /var/backups/pe/weespas/drill.json --drop-after`.
+
 ### 3.3 Objectives and retention (proposed; see the report for measured values)
 
 | | Proposed target | Mechanism |
 |---|---|---|
 | RPO | ≤ 1 h | hourly `pg_backup` (recovery point = the dump's snapshot); ≤ minutes with WAL archiving |
-| RTO | ≤ 4 h | restore drill procedure; measured locally at test scale only |
+| RTO | not agreed — no target is claimed | restore drill procedure; drill durations measured on the 657-row synthetic dataset only (DATABASE_REMEDIATION_REPORT.md) |
 | Backup age alert | > 1 h 30 min since the last good recovery point | probe `backup_status` (`max_age_s: 5400`) |
 | Retention (proposal, needs business / legal sign-off) | hourly 72 h, daily 35 days, monthly 12 months | local `--keep-days 3`; daily / monthly tiers by the off-host bucket's lifecycle rules |
 

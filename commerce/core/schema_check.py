@@ -3,8 +3,10 @@ production default; config.py). READ-ONLY — production start-up runs this inst
 create_tables(), whose DDL (create_all, ~60 additive ALTER / CREATE INDEX statements) needs the
 OWNER of the tables; the runtime credential is not (ops/db/privileges.py, ops/README.md).
 
-Refuses to start (fail closed, with the reason) when a model table or column is missing (the
-migration process has not run for this release: scripts/db_migrate.py), PostGIS is not installed,
+Refuses to start (fail closed, with the reason) when a model table or column is missing or stored
+with a type of a different family than the model reads (ops/db/schema_compare.py; the migration
+process has not run for this release: scripts/db_migrate.py), a required extension — PostGIS (the
+geography columns) or pg_trgm (the search indexes) — is not installed,
 or the connected role is not a restricted runtime role: elevated attributes, owns an object, can
 SET ROLE an owner, may CREATE in the schema or the database, holds TRUNCATE / TRIGGER / REFERENCES,
 or may UPDATE / DELETE the append-only order event log or receipts. Findings name roles, tables and
@@ -17,6 +19,7 @@ import logging
 from sqlalchemy import text
 
 from PE.ops.db.privileges import COMMERCE, runtime_self_check
+from PE.ops.db.schema_compare import compare
 
 logger = logging.getLogger(__name__)
 
@@ -31,23 +34,22 @@ class DatabaseNotReady(RuntimeError):
               "PE.commerce.scripts.db_migrate) and connect with the runtime role (ops/README.md).")
 
 
-def schema_findings(conn) -> list[str]:
+def schema_findings(conn, *, stats: dict | None = None) -> list[str]:
     import PE.commerce.models  # noqa: F401  (registers every table)
     from PE.commerce.core.database import Base
-    have: dict[str, set[str]] = {}
-    for table, column in conn.execute(text(
-            "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'")):
-        have.setdefault(table, set()).add(column)
-    out = []
-    for t in Base.metadata.sorted_tables:
-        if t.name not in have:
-            out.append(f"missing table {t.name}")
-            continue
-        missing = sorted(c.name for c in t.columns if c.name not in have[t.name])
-        if missing:
-            out.append(f"table {t.name} lacks column(s) {', '.join(missing)}")
-    if not conn.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'postgis'")).scalar():
+    cmp = compare(conn, Base.metadata, COMMERCE.schema)
+    if stats is not None:
+        stats.update(tables_checked=cmp.tables_checked, columns_checked=cmp.columns_checked)
+    out = [f"missing table {t}" for t in sorted(cmp.missing_tables)]
+    out += [f"table {t} lacks column(s) {', '.join(sorted(c))}" for t, c in sorted(cmp.missing_columns.items())]
+    out += cmp.incompatible
+    have = {r[0] for r in conn.execute(text("SELECT extname FROM pg_extension"))}
+    if "postgis" not in have:
         out.append("the PostGIS extension is not installed")
+    for ext in COMMERCE.extensions:
+        if ext != "postgis" and ext not in have:
+            out.append(f"the {ext} extension is not installed (provision creates it: python -m PE.ops.db "
+                       "provision --service commerce)")
     return out
 
 

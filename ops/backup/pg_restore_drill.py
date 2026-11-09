@@ -5,9 +5,12 @@
     python -m PE.ops.backup.pg_restore_drill --manifest /backups/weespas-<ts>.manifest.json \\
         --service weespas --target-db weespas_drill_<date> [--report drill.json]
 
-Refusals (nothing is touched): the target database already exists (a drill never overwrites), or
-the target cluster IS the backup's source cluster (same system_identifier) unless --allow-same-cluster
-(for single-host development only). Then, timed phase by phase:
+Refusals (nothing is touched): the target database name is not a plain identifier, the target
+database already exists (a drill never overwrites), the target cluster IS the backup's source cluster
+(same system_identifier) unless --allow-same-cluster (for single-host development only), or the
+PostgreSQL versions are an unsupported combination — a target older than the source, a pg_restore
+that cannot read the archive or is newer than the target server (pg_backup.check_restore_tools).
+Then, timed phase by phase:
 
   artifacts   SHA-256 of the encrypted file against the manifest → decrypt → SHA-256 of the clear
               dump → `pg_restore --list` (any mismatch stops the drill)
@@ -21,6 +24,9 @@ the target cluster IS the backup's source cluster (same system_identifier) unles
   app         the service started as in production against the restored database, as its RUNTIME
               role, with /health/ready 200 and the service's integrity checks clean (app_check.py)
 
+--status-file PATH writes {ok, finished_at, rto_seconds, recovery_point, backup, failed} for the
+deployment preflight (ops/preflight.py --restore-drill-status), which requires a recent passing drill.
+
 RTO of the drill = artifacts start → app check passed. RPO of the backup = the manifest's recovery
 point (the snapshot's own timestamp — not the time the job started). Exit 0 only if every phase passed.
 """
@@ -29,6 +35,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess  # nosec B404: runs pg_restore / gpg / the app check with fixed argument vectors
 import sys
 import tempfile
@@ -39,12 +46,16 @@ from pathlib import Path
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
 
-from PE.ops.backup.pg_backup import decrypt, libpq_env, pg_tool, run, sha256
+from PE.ops.backup.pg_backup import (IncompatibleTools, check_restore_tools, decrypt, libpq_env, pg_tool, run,
+                                    sha256, tool_major, verify_set)
 from PE.ops.db import privileges as P
 
 
 class DrillFailed(RuntimeError):
     pass
+
+
+_DB_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
 
 def _url_for(admin_url: str, db: str, user: str | None = None, password: str | None = None) -> str:
@@ -107,6 +118,9 @@ def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, pas
           prefix: str = "", allow_same_cluster: bool = False, runtime_password: str | None = None,
           app_env: dict | None = None, keep: bool = True) -> dict:
     model = P.MODELS[service].with_prefix(prefix) if prefix else P.MODELS[service]
+    if not _DB_NAME.match(target_db or ""):
+        return {"service": service, "target_db": target_db, "ok": False, "phases": {},
+                "failed": "the target database name must be a plain lower-case identifier"}
     manifest = json.loads(manifest_path.read_text())
     enc = manifest_path.parent / manifest["file"]
     report: dict = {"service": service, "target_db": target_db, "backup": manifest["file"],
@@ -133,17 +147,32 @@ def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, pas
             if c.execute(text("SELECT 1 FROM pg_database WHERE datname = :d"), {"d": target_db}).scalar():
                 raise DrillFailed(f"target database {target_db} already exists: a drill never overwrites")
             sysid = c.execute(text("SELECT system_identifier::text FROM pg_control_system()")).scalar()
+            target_major = int(c.execute(text("SELECT current_setting('server_version_num')::int")).scalar()) // 10000
         if sysid == manifest.get("source_system_identifier") and not allow_same_cluster:
             raise DrillFailed("the target cluster is the backup's SOURCE cluster; restore drills run on an "
                               "isolated cluster (--allow-same-cluster for single-host development only)")
+        restore_tool = pg_tool("pg_restore", target_major)
+        try:
+            restore_major = tool_major(restore_tool)
+            check_restore_tools(restore_major, target_major, dump_major=manifest.get("pg_dump_major"),
+                                source_major=manifest.get("server_major"))
+        except IncompatibleTools as exc:
+            raise DrillFailed(str(exc)) from exc
+        report["versions"] = {"target_server_major": target_major, "pg_restore_major": restore_major,
+                              "source_server_major": manifest.get("server_major"),
+                              "pg_dump_major": manifest.get("pg_dump_major")}
 
         def artifacts():
             if sha256(enc) != manifest["sha256"]:
                 raise DrillFailed("encrypted file checksum does not match the manifest")
+            if manifest.get("media"):
+                v = verify_set(manifest_path, passphrase_file)   # the media archive too
+                if not v["ok"]:
+                    raise DrillFailed("backup set verification: " + "; ".join(v["errors"]))
             decrypt(enc, clear, passphrase_file)
             if sha256(clear) != manifest["sha256_plain"]:
                 raise DrillFailed("decrypted dump checksum does not match the manifest")
-            toc = run([pg_tool("pg_restore"), "--list", str(clear)]).stdout
+            toc = run([restore_tool, "--list", str(clear)]).stdout
             return {"toc_entries": sum(1 for line in toc.splitlines() if line and not line.startswith(";"))}
 
         def provision():
@@ -158,7 +187,7 @@ def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, pas
 
         def restore():
             env = libpq_env(_url_for(admin_url, target_db))
-            run([pg_tool("pg_restore"), "--single-transaction", "--exit-on-error", "--no-password",
+            run([restore_tool, "--single-transaction", "--exit-on-error", "--no-password",
                  "--dbname", env["PGDATABASE"], str(clear)], env=env)
 
         def model_check():
@@ -222,6 +251,17 @@ def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, pas
     return report
 
 
+def write_drill_status(path: Path, report: dict) -> None:
+    import time as _time
+    st = {"ok": bool(report.get("ok")), "finished_at": _time.time(), "service": report.get("service"),
+          "backup": report.get("backup"), "recovery_point": report.get("recovery_point"),
+          "rto_seconds": report.get("rto_seconds"), "failed": report.get("failed"),
+          "phases": {k: {"ok": v.get("ok"), "seconds": v.get("seconds")} for k, v in report.get("phases", {}).items()}}
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(st, indent=2, default=str))
+    tmp.replace(path)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--manifest", required=True, type=Path)
@@ -234,6 +274,7 @@ def main(argv=None) -> int:
     ap.add_argument("--allow-same-cluster", action="store_true")
     ap.add_argument("--drop-after", action="store_true")
     ap.add_argument("--report", type=Path)
+    ap.add_argument("--status-file", type=Path, help="write the drill outcome for ops/preflight.py")
     a = ap.parse_args(argv)
     admin_url = os.environ.get(a.admin_url_env, "")
     pf = os.environ.get(a.passphrase_file_env, "")
@@ -246,6 +287,8 @@ def main(argv=None) -> int:
     text_out = json.dumps(report, indent=2, default=str)
     if a.report:
         a.report.write_text(text_out)
+    if a.status_file:
+        write_drill_status(a.status_file, report)
     print(text_out)
     return 0 if report.get("ok") else 1
 

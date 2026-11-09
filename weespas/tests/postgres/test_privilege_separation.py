@@ -26,6 +26,7 @@ model the credentials the processes run with cannot switch them off or otherwise
 from __future__ import annotations
 
 import json
+import re
 import os
 import secrets
 import subprocess
@@ -452,8 +453,10 @@ def test_production_refuses_create_mode():
     with pytest.raises(ValidationError, match="DATABASE_SCHEMA_STARTUP=create is refused"):
         Settings(database_url="postgresql://x/y", secret_key=secrets.token_urlsafe(48), app_env="production",
                  database_schema_startup="create", _env_file=None)
-    assert Settings(database_url="postgresql://x/y", secret_key=secrets.token_urlsafe(48), app_env="production",
-                    _env_file=None).schema_startup_mode == "verify"
+    # (a loopback host: a REMOTE production URL without verify-full TLS is refused on its own grounds,
+    # tests/test_db_readiness_unit.py)
+    assert Settings(database_url="postgresql://127.0.0.1/y", secret_key=secrets.token_urlsafe(48),
+                    app_env="production", _env_file=None).schema_startup_mode == "verify"
     assert Settings(database_url="sqlite://", secret_key="k", app_env="test",
                     _env_file=None).schema_startup_mode == "create"
 
@@ -707,25 +710,90 @@ def test_a_password_is_stored_as_a_scram_verifier_that_postgresql_accepts(fresh_
 
 # ---- deployment preflight (ops/preflight.py) ------------------------------------------------------
 
+def _status_of(stdout: str, check: str) -> str | None:
+    for ln in stdout.splitlines():
+        m = re.match(r"^(PASS|FAIL|BLOCKED|NOT VERIFIED|NOT APPLICABLE)\s+(\S+)\s", ln)
+        if m and m.group(2) == check:
+            return m.group(1)
+    return None
+
+
 def test_the_preflight_passes_a_correct_serving_environment_and_names_each_defect(separated, store, tmp_path):
+    import time as _t
     base = {"AUTHORITY_DATABASE_URL": separated.url(separated.authority), "REDIS_URL": store.url(),
             "METRICS_TOKEN": secrets.token_urlsafe(32)}
     status = tmp_path / "latest.json"
-    import time as _t
-    status.write_text(json.dumps({"status": "ok", "recovery_point_epoch": _t.time() - 60}))
-    r = _run(["-m", "PE.ops.preflight", "--service", "weespas", "--backup-status", str(status)], _env(separated, **base))
-    assert r.returncode == 0 and "preflight weespas: OK" in r.stdout, r.stdout + r.stderr[-2000:]
+    status.write_text(json.dumps({"status": "ok", "local": "ok", "offsite": "ok",
+                                  "recovery_point_epoch": _t.time() - 60}))
+    drill = tmp_path / "drill.json"
+    drill.write_text(json.dumps({"ok": True, "finished_at": _t.time() - 86400, "rto_seconds": 12.5}))
+    # The host-level check needs the provisioning credential and a hardened server; THIS test cluster
+    # is deliberately not one (trust auth, no TLS: test_the_server_check_reports_this_test_cluster).
+    # Here the preflight's classification of a passing server-check status is what is under test.
+    server = tmp_path / "server.json"
+    server.write_text(json.dumps({"ok": True, "findings": [], "not_verified": [], "finished_at": _t.time()}))
+    full = ["--expect-database", separated.name, "--backup-status", str(status),
+            "--restore-drill-status", str(drill), "--server-check-status", str(server)]
+    r = _run(["-m", "PE.ops.preflight", "--service", "weespas", *full], _env(separated, **base))
+    assert r.returncode == 0 and "preflight weespas: PRODUCTION READY" in r.stdout, r.stdout + r.stderr[-2000:]
+    for check in ("schema", "integrity-guards", "runtime-privileges", "authority-privileges", "database-identity",
+                  "backup", "backup-offsite", "restore-drill", "password-encryption"):
+        assert _status_of(r.stdout, check) == "PASS", (check, r.stdout)
+    assert _status_of(r.stdout, "connection-tls") == "NOT APPLICABLE"          # a loopback link
+    # Missing evidence is NEVER a pass: without the status files / identity the verdict is NOT READY.
+    r = _run(["-m", "PE.ops.preflight", "--service", "weespas"], _env(separated, **base))
+    assert r.returncode == 1 and "NOT READY" in r.stdout and "PRODUCTION READY" not in r.stdout
+    for check in ("database-identity", "backup", "backup-offsite", "restore-drill", "server-hardening"):
+        assert _status_of(r.stdout, check) == "NOT VERIFIED", (check, r.stdout)
     cases = {
         "no-migration-credential": {"ALEMBIC_DATABASE_URL": separated.url(separated.model.migrator)},
-        "database": {"DATABASE_URL": separated.admin_url},
-        "database-authority": {"AUTHORITY_DATABASE_URL": separated.url(separated.model.migrator)},
+        "runtime-privileges": {"DATABASE_URL": separated.admin_url},
+        "authority-privileges": {"AUTHORITY_DATABASE_URL": separated.url(separated.model.migrator)},
         "metrics": {"METRICS_TOKEN": ""},
         "environment": {"APP_ENV": "development"},
     }
     for check, override in cases.items():
-        r = _run(["-m", "PE.ops.preflight", "--service", "weespas"], _env(separated, **{**base, **override}))
-        assert r.returncode == 1 and f"FAIL  {check} " in r.stdout, (check, r.stdout, r.stderr[-1500:])
+        r = _run(["-m", "PE.ops.preflight", "--service", "weespas", *full], _env(separated, **{**base, **override}))
+        assert r.returncode == 1 and _status_of(r.stdout, check) == "FAIL", (check, r.stdout, r.stderr[-1500:])
         assert "postgresql+psycopg2://" not in r.stdout
-    status.write_text(json.dumps({"status": "ok", "recovery_point_epoch": _t.time() - 7200}))
-    r = _run(["-m", "PE.ops.preflight", "--service", "weespas", "--backup-status", str(status)], _env(separated, **base))
-    assert r.returncode == 1 and "FAIL  backup" in r.stdout
+    r = _run(["-m", "PE.ops.preflight", "--service", "weespas", *full, "--expect-database", "commercial"],
+             _env(separated, **base))
+    assert r.returncode == 1 and _status_of(r.stdout, "database-identity") == "FAIL"
+    # Settings that do not load (a remote production URL without verified TLS): config FAIL, the
+    # database checks BLOCKED — not skipped, not passed.
+    r = _run(["-m", "PE.ops.preflight", "--service", "weespas", *full],
+             _env(separated, **{**base, "DATABASE_URL": "postgresql+psycopg2://weespas_app@db.example.invalid/weespas"}))
+    assert r.returncode == 1 and _status_of(r.stdout, "config") == "FAIL" and "verify-full" in r.stdout
+    assert _status_of(r.stdout, "schema") == "BLOCKED" and _status_of(r.stdout, "runtime-privileges") == "BLOCKED"
+    status.write_text(json.dumps({"status": "ok", "local": "ok", "offsite": "ok", "recovery_point_epoch": _t.time() - 7200}))
+    r = _run(["-m", "PE.ops.preflight", "--service", "weespas", *full], _env(separated, **base))
+    assert r.returncode == 1 and _status_of(r.stdout, "backup") == "FAIL"
+    status.write_text(json.dumps({"status": "ok", "local": "ok", "offsite": "not configured",
+                                  "recovery_point_epoch": _t.time() - 60}))
+    r = _run(["-m", "PE.ops.preflight", "--service", "weespas", *full], _env(separated, **base))
+    assert r.returncode == 1 and _status_of(r.stdout, "backup-offsite") == "NOT VERIFIED"
+    drill.write_text(json.dumps({"ok": False, "failed": "data", "finished_at": _t.time()}))
+    r = _run(["-m", "PE.ops.preflight", "--service", "weespas", *full], _env(separated, **base))
+    assert _status_of(r.stdout, "restore-drill") == "FAIL"
+
+
+def test_the_server_check_reports_this_test_cluster(separated, tmp_path):
+    """The host-level check on a real server: the throwaway test cluster runs with ssl off, trust
+    authentication and default logging — exactly what production must not — and every one of those
+    is reported (exit 1), and fed to the preflight as server-hardening FAIL."""
+    out = tmp_path / "server.json"
+    env = {**os.environ, "PYTHONPATH": _import_root(), "PE_DB_ADMIN_URL": separated.admin_url}
+    r = subprocess.run([sys.executable, "-m", "PE.ops.db", "server-check", "--service", "weespas",
+                        "--status-file", str(out)], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 1, r.stdout + r.stderr
+    st = json.loads(out.read_text())
+    text_ = " ".join(st["findings"])
+    for expect in ("ssl is 'off'", "uses trust", "log_connections is off", "log_disconnections is off"):
+        assert expect in text_, (expect, st["findings"])
+    from PE.ops import preflight
+    import argparse
+    res = preflight.Results()
+    preflight.operational_checks(res, argparse.Namespace(
+        backup_status=None, backup_max_age_s=3600, require_offsite=False, restore_drill_status=None,
+        drill_max_age_s=86400, server_check_status=out, server_check_max_age_s=86400))
+    assert res.status("server-hardening") == "FAIL"

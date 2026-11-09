@@ -5,6 +5,8 @@
     python -m PE.weespas.scripts.db_migrate install    # empty, provisioned database
     python -m PE.weespas.scripts.db_migrate upgrade    # every deployment onto an existing one
     python -m PE.weespas.scripts.db_migrate status     # revision vs. this release; privilege audit
+    python -m PE.weespas.scripts.db_migrate adopt-legacy --database NAME [--dry-run]
+                                                       # a PRE-ALEMBIC legacy database (once)
 
 Every command connects with ALEMBIC_DATABASE_URL (outside development / test there is NO fallback
 to DATABASE_URL, the runtime credential: missing → refusal, exit 2), switches to the owner role
@@ -13,7 +15,20 @@ re-applies the runtime grants and audits the result (ops/db/privileges.py). Exit
 and compliant, 1 done but the audit found deviations (listed), 2 refused / failed.
 
 `install` = what the fresh-install procedure always was (create_all, then `alembic stamp head`:
-tests/postgres/test_fresh_install.py), now as the owner role instead of the application.
+tests/postgres/test_fresh_install.py), now as the owner role instead of the application. It is for an
+EMPTY database only.
+
+`upgrade` = an existing database ALREADY under Alembic. It first checks the baseline contract every
+revision relies on (scripts/legacy_adoption.py baseline_contract_findings) and refuses up front when it
+is not met, then runs the whole chain in ONE transaction on one connection (lock waits bounded by
+MIGRATION_LOCK_TIMEOUT, default 30s).
+
+`adopt-legacy` = a legacy database that predates Alembic (no alembic_version; e.g. the 9-table
+`commercial` shape). One transaction: plan (refuses unknown shapes), bring it to the baseline contract
+(additive only), stamp 25fdd2cab350, upgrade to head, then VERIFY — every pre-existing row and non-
+secret value unchanged (fingerprints), the legacy OTP secrets scrubbed exactly as counted, the schema
+complete against the models — and only then COMMIT; on any failure everything rolls back. Requires
+--database NAME (the database the operator means; checked before anything). --dry-run prints the plan.
 """
 from __future__ import annotations
 
@@ -72,14 +87,107 @@ def _install(conn) -> None:
     Base.metadata.create_all(bind=conn)
 
 
+def _lock_timeout() -> str:
+    """MIGRATION_LOCK_TIMEOUT (default 30s; the same rule as migrations/env.py): a schema change that
+    cannot get its lock fails and rolls back instead of queueing the application behind it."""
+    import re
+    value = os.environ.get("MIGRATION_LOCK_TIMEOUT", "").strip() or "30s"
+    if not re.fullmatch(r"[1-9][0-9]{0,6}(ms|s|min)", value):
+        _refuse(f"MIGRATION_LOCK_TIMEOUT must look like 500ms / 30s / 2min, got {value!r}")
+    return value
+
+
+def _require_owner(conn) -> None:
+    """Outside development / test, schema changes run as the role that owns the schema (the same rule
+    migrations/env.py applies to its own connection): objects created by anyone else escape the model."""
+    if _local_stack():
+        return
+    me, owner = conn.execute(text("SELECT current_user, pg_get_userbyid(nspowner) FROM pg_namespace "
+                                  "WHERE nspname = 'public'")).one()
+    if me != owner:
+        _refuse(f"running as {me}, but schema public is owned by {owner}: provision the database first "
+                "(python -m PE.ops.db provision --database NAME), then migrate as the migrator "
+                "(ALEMBIC_SET_ROLE = the owner role). Refusing.")
+
+
+def _alembic_on(conn, *cmd_args) -> None:
+    """Run an Alembic command on OUR connection and transaction (migrations/env.py joins it)."""
+    from alembic import command
+    cfg = _alembic_cfg()
+    cfg.attributes["connection"] = conn
+    getattr(command, cmd_args[0])(cfg, *cmd_args[1:])
+
+
+def _upgrade(conn) -> None:
+    from PE.weespas.scripts import legacy_adoption as LA
+    if not conn.execute(text("SELECT to_regclass('public.alembic_version')")).scalar():
+        _refuse("the database is not under Alembic (no alembic_version). An EMPTY database: `install`. "
+                "A pre-Alembic legacy database: `adopt-legacy --database NAME`.")
+    gaps = LA.baseline_contract_findings(conn)
+    if gaps:
+        _refuse("the database does not satisfy the baseline schema the migration history assumes; nothing "
+                "was changed: " + "; ".join(gaps))
+    _alembic_on(conn, "upgrade", "head")
+
+
+def _adopt_legacy(conn, *, dry_run: bool) -> dict:
+    """Plan → adopt → stamp baseline → upgrade head → verify, all inside the caller's transaction."""
+    import time as _time
+
+    from PE.weespas.core.schema_check import expected_head, schema_findings
+    from PE.weespas.scripts import legacy_adoption as LA
+    report: dict = {}
+    t0 = _time.monotonic()
+    p = LA.plan(conn)
+    report["plan"] = p.summary()
+    if p.blockers:
+        raise LA.AdoptionRefused(p.blockers)
+    if dry_run:
+        return report
+    from PE.weespas.core.database import _SCHEMA_LOCK_KEY
+    conn.exec_driver_sql(f"SET LOCAL lock_timeout = '{_lock_timeout()}'")
+    conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _SCHEMA_LOCK_KEY})
+    before = LA.fingerprint(conn)
+    scrub_before = LA.otp_scrub_counts(conn)
+    report["applied"] = LA.apply(conn, p, log=lambda m: print(f"  {m}"))
+    _alembic_on(conn, "stamp", LA.BASELINE_REVISION)
+    _alembic_on(conn, "upgrade", "head")
+    after = LA.refingerprint(conn, before)
+    diffs = LA.fingerprint_differences(before, after)
+    scrub_after = LA.otp_scrub_counts(conn)
+    rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    stats: dict = {}
+    remaining = [f for f in schema_findings(conn, stats=stats)]
+    report.update({
+        "rows_preserved": {t: v["rows"] for t, v in after.items()},
+        "rows_total": sum(v["rows"] for v in after.values()),
+        "otp_scrub": {"before": scrub_before, "after": scrub_after},
+        "revision": rev, "schema_checked": stats, "seconds": round(_time.monotonic() - t0, 3)})
+    problems = list(diffs)
+    if any(scrub_after.values()):
+        problems.append(f"legacy OTP values remain after the scrub: {scrub_after}")
+    if rev != expected_head():
+        problems.append(f"reached {rev}, expected {expected_head()}")
+    problems += remaining
+    if problems:
+        raise RuntimeError("legacy adoption verification failed; rolled back: " + "; ".join(problems))
+    return report
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m PE.weespas.scripts.db_migrate", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("install", "upgrade", "status"))
+    ap.add_argument("command", choices=("install", "upgrade", "status", "adopt-legacy"))
     ap.add_argument("--prefix", default="", help="role-name prefix (ops/db/privileges.py with_prefix)")
     ap.add_argument("--legacy-role", action="append", default=[],
                     help="previous application role kept on READWRITE grants during the cut-over")
+    ap.add_argument("--database", default=None,
+                    help="the database this run is meant for (required by adopt-legacy; checked against "
+                         "current_database() before anything else)")
+    ap.add_argument("--dry-run", action="store_true", help="adopt-legacy: print the plan, change nothing")
     a = ap.parse_args(argv)
+    if a.command == "adopt-legacy" and not a.database:
+        _refuse("adopt-legacy changes a legacy database's schema: confirm the target with --database NAME")
 
     model = P.WEESPAS.with_prefix(a.prefix) if a.prefix else P.WEESPAS
     url = _migration_url()
@@ -95,6 +203,11 @@ def main(argv=None) -> int:
 
     engine = create_engine(url, poolclass=NullPool)
     try:
+        if a.database:
+            with engine.connect() as conn:
+                ident = P.confirm_target(conn, a.database)
+                print("target: database={database} server={server_addr}:{server_port} "
+                      "version={server_version} cluster={system_identifier} as={user}".format(**ident))
         if a.command == "install":
             with engine.begin() as conn:
                 _set_role(conn, role)
@@ -102,8 +215,24 @@ def main(argv=None) -> int:
             command.stamp(_alembic_cfg(), "head")
             print(f"installed the schema and stamped {expected_head()}")
         elif a.command == "upgrade":
-            command.upgrade(_alembic_cfg(), "head")
+            with engine.begin() as conn:
+                _set_role(conn, role)
+                _require_owner(conn)
+                _upgrade(conn)
             print(f"upgraded to {expected_head()}")
+        elif a.command == "adopt-legacy":
+            import json as _json
+            with engine.begin() as conn:
+                _set_role(conn, role)
+                _require_owner(conn)
+                report = _adopt_legacy(conn, dry_run=a.dry_run)
+                if a.dry_run:
+                    conn.rollback()
+            print(_json.dumps(report, indent=2, default=str))
+            if a.dry_run:
+                print("dry run: nothing was changed")
+                return 0
+            print(f"adopted the legacy database and upgraded it to {expected_head()}")
         with engine.begin() as conn:
             _set_role(conn, role)
             if a.command != "status" and role:
@@ -111,9 +240,15 @@ def main(argv=None) -> int:
             rev = (conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
                    if conn.execute(text("SELECT to_regclass('alembic_version')")).scalar() else None)
             findings = P.audit(conn, model) if role else []
-    except SQLAlchemyError as exc:
+    except P.TargetMismatch as exc:
+        print(f"error: {a.command} refused: {exc}", file=sys.stderr)
+        return 2
+    except (SQLAlchemyError, RuntimeError) as exc:
+        # RuntimeError: a refused adoption / failed verification, or a migration precondition
+        # (c9d0e1f2a3b4). Everything ran in one transaction: it has been rolled back.
         detail = getattr(exc, "orig", None) or exc
-        print(f"error: {a.command} failed: {type(detail).__name__}: {str(detail).strip()}", file=sys.stderr)
+        print(f"error: {a.command} failed (rolled back, nothing changed): {type(detail).__name__}: "
+              f"{str(detail).strip()}", file=sys.stderr)
         return 2
     finally:
         engine.dispose()

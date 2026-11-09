@@ -108,7 +108,9 @@ def main() -> int:
                    "DATABASE_URL": f"postgresql+psycopg2://{prefix}weespas_app@127.0.0.1:{port}/{db}",
                    "ALEMBIC_DATABASE_URL": f"postgresql+psycopg2://{prefix}weespas_migrator@127.0.0.1:{port}/{db}"}
             _sh([*psql, "-d", "postgres", "-c", f"CREATE DATABASE {db}"])
-            _sh([sys.executable, "-m", "PE.ops.db", "provision", "--service", "weespas", "--prefix", prefix], env=env)
+            _sh([sys.executable, "-m", "PE.ops.db", "provision", "--service", "weespas", "--prefix", prefix,
+                 # the previous release's CLI predates the --database confirmation
+                 *(["--database", db] if v == "post" else [])], env=env)
             _sh([sys.executable, "-m", "PE.weespas.scripts.db_migrate", "install", "--prefix", prefix], env=env,
                 cwd=str(roots[v] / "PE" / "weespas"))
             _sh([*psql, "-d", db, "-c",

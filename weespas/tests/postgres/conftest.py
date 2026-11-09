@@ -90,6 +90,24 @@ class PgCluster:
         eng.dispose()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _client_tools_match_the_test_clusters():
+    """Every cluster of this suite is built from _pg_bin(); the backup / restore tools that talk to
+    them in-process must be of that same major version. A PG_BIN inherited from the developer's shell
+    (e.g. PostgreSQL 18 client tools beside a PostgreSQL 14 server) would make pg_restore send settings
+    the server rejects — which the tools now REFUSE up front (pg_backup.check_restore_tools; proven in
+    test_backup_hardening.py). The subprocess helpers already pin PG_BIN the same way."""
+    bin_dir = _pg_bin()
+    saved = os.environ.get("PG_BIN")
+    if bin_dir is not None:
+        os.environ["PG_BIN"] = str(bin_dir)
+    yield
+    if saved is None:
+        os.environ.pop("PG_BIN", None)
+    else:
+        os.environ["PG_BIN"] = saved
+
+
 @pytest.fixture(scope="session")
 def pg_cluster():
     if _pg_bin() is None:

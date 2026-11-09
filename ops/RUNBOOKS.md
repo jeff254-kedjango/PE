@@ -103,3 +103,17 @@ event chains; unexpected UPDATE/DELETE on append-only tables in the PostgreSQL l
 the owner/migrator credentials, revoke the session of whoever ran it), preserve evidence (PostgreSQL
 log, `pg_stat_statements` if enabled), compare against the last good backup (restore it into an
 isolated database and diff the protected tables), restore the guard, and report.
+
+## database remediation checks (2026-11)
+
+| Symptom | Meaning | Action |
+|---|---|---|
+| `provision refused: unsafe --legacy-role … has SUPERUSER` | the role given as the previous application role is a superuser (e.g. `postgres`) or otherwise privileged; NOTHING was changed | provision without `--legacy-role` (stop the previous release first), or create a dedicated ordinary login role for the cut-over (ops/README.md §1.2) |
+| `refused: connected to database 'X', but the operation was confirmed for 'Y'` | the admin URL points at a different database than `--database`; nothing changed | fix `PE_DB_ADMIN_URL`; never "fix" it by changing `--database` without checking which database is meant |
+| `upgrade failed … lacks baseline column(s)` / `c9d0e1f2a3b4: users lacks the baseline column(s)` | a pre-Alembic legacy database; the upgrade rolled back | `db_migrate adopt-legacy --database <name>` (ops/README.md §2.2a) |
+| `adopt-legacy … unknown intermediate state` | tables / columns of later revisions exist without a stamp | inspect; do not stamp by hand. Restore from the pre-change backup if the state came from a failed manual attempt |
+| `canceling statement due to lock timeout` (db_migrate) | a long transaction held a table the migration needs; rolled back | find it in `pg_stat_activity`, let it finish (or end it), re-run; raise `MIGRATION_LOCK_TIMEOUT` only with a maintenance window |
+| `insecure database connection: … production requires sslmode=verify-full` at start-up | a remote production database link without verified TLS | set `DATABASE_SSLMODE=verify-full` and `DATABASE_SSLROOTCERT`; enable `ssl` on the server (§1.3) |
+| preflight `NOT READY — NOT VERIFIED: …` | evidence missing (backup / drill / server-check status, `--expect-database`) | supply it; NOT VERIFIED is never treated as a pass |
+| backup `offsite: failed: …` (status failed, local ok) | the local set is valid; the off-host copy is not | fix the transfer (credentials / bucket / network), re-run; until then the only copy is on the database host |
+| drill `incompatible PostgreSQL versions: pg_restore N is newer than the target server` | client tools of the wrong major; nothing was restored | set `PG_BIN` to the target server's major (`/usr/lib/postgresql/<major>/bin`) |

@@ -52,7 +52,7 @@ with its own credential; Alembic refuses to fall back to `DATABASE_URL` outside 
 
 | Situation | Procedure | Proven by |
 |---|---|---|
-| fresh install | `python -m PE.ops.db provision --service weespas` (superuser), then `python -m PE.weespas.scripts.db_migrate install` (migrator: create_all + `alembic stamp head` as `weespas_owner`, grants, audit). (`alembic upgrade head` on an EMPTY database does not work: the baseline revision assumes the legacy tables exist.) | `test_privilege_separation.py`, `tests/postgres/test_fresh_install.py` |
+| fresh install | `python -m PE.ops.db provision --service weespas --database <name>` (superuser), then `python -m PE.weespas.scripts.db_migrate install` (migrator: create_all + `alembic stamp head` as `weespas_owner`, grants, audit). (`alembic upgrade head` on an EMPTY database does not work: the baseline revision assumes the legacy tables exist.) | `test_privilege_separation.py`, `tests/postgres/test_fresh_install.py` |
 | an existing single-role database | `provision --legacy-role OLD`, `db_migrate upgrade --legacy-role OLD`, deploy, `retire-legacy` (ops/README.md §2.2) | `test_a_previous_release_database_moves_into_the_model` |
 | every deployment onto an existing database | back up, `db_migrate upgrade`, `python -m PE.ops.preflight`, roll the release | `test_migration_upgrade.py`, `test_append_only_lifecycle.py`, `test_migrations_refuse_the_runtime_credential` |
 | rollback | `alembic downgrade <revision>` with the migration credential. Downgrading below `e8f9a0b1c2d3` deliberately keeps the append-only guards (it logs that it does) | `test_append_only_lifecycle.py` |

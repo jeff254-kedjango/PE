@@ -4,6 +4,9 @@ of `create_all` (which needs the right to create tables and replace the guard fu
 the runtime credential no longer has: ops/db/privileges.py).
 
 The application refuses to start (fail closed, with the reason) when:
+  * a table OR COLUMN of this release's models is missing, or a column is stored with a type of
+    a different family than the model reads (ops/db/schema_compare.py: 100 % of the registered
+    model tables and columns are compared, not just table existence);
   * a table of this release is missing, or the database is not migrated to this release's Alembic
     head (an OLDER known revision: run the migration first). A revision this release does not know
     is a NEWER one, migrated ahead during a rolling deployment (expand / contract): accepted with
@@ -28,6 +31,7 @@ from pathlib import Path
 from sqlalchemy import text
 
 from PE.ops.db.privileges import WEESPAS, runtime_self_check
+from PE.ops.db.schema_compare import compare
 
 logger = logging.getLogger(__name__)
 
@@ -64,12 +68,14 @@ def _metadata():
     return Base.metadata
 
 
-def schema_findings(conn) -> list[str]:
-    out = []
-    missing = [t.name for t in _metadata().sorted_tables
-               if not conn.execute(text("SELECT to_regclass(:t)"), {"t": t.name}).scalar()]
-    if missing:
-        out.append(f"missing table(s): {', '.join(sorted(missing))}")
+def schema_findings(conn, *, stats: dict | None = None) -> list[str]:
+    """Every deviation of the connected database's schema from this release: model tables and
+    columns (all of them, with type families), then the Alembic revision. `stats` (optional) receives
+    how many tables / columns were compared — evidence that the check covered the whole model."""
+    cmp = compare(conn, _metadata(), WEESPAS.schema)
+    if stats is not None:
+        stats.update(tables_checked=cmp.tables_checked, columns_checked=cmp.columns_checked)
+    out = cmp.findings()
     if not conn.execute(text("SELECT to_regclass('alembic_version')")).scalar():
         return out + ["the schema is not stamped by Alembic (no alembic_version table)"]
     revs = [r[0] for r in conn.execute(text("SELECT version_num FROM alembic_version"))]

@@ -23,6 +23,18 @@ Same convention as c3d4e5f6a7b8 (properties.verification_status). Additive; the 
 data change is clearing short-lived secrets. On SQLite (tests) and on a fresh database
 the ORM `create_all` path supplies the column.
 
+LEGACY-SCHEMA PRECONDITION (added 2026-11-09; docs/production-readiness/DATABASE_REMEDIATION_REPORT.md
+finding B1). The scrub below reads the five users.pending_* columns. No revision adds them: they belong
+to the baseline contract of 25fdd2cab350 (the initial import's create_all built them; older databases
+got them from the hand-run add_profile_fields.py). A pre-repository database that never ran that
+script — the observed `commercial` development database is one — lacks them, and this revision used
+to fail there with UndefinedColumn in the middle of the chain. It now checks first and refuses with
+the remedy (`python -m PE.weespas.scripts.db_migrate adopt-legacy`, which brings such a database to
+the baseline contract and runs the whole chain in one transaction). The DDL and the data change are
+byte-for-byte what they were, so every database this revision already upgraded is unaffected: on a
+database that HAS the columns (the only kind on which it could ever have succeeded) the check passes
+and the revision does exactly what it always did. The rows it scrubs are now counted in the log.
+
 Revision ID: c9d0e1f2a3b4
 Revises: b8c9d0e1f2a3
 Create Date: 2026-10-19
@@ -30,8 +42,14 @@ Create Date: 2026-10-19
 """
 from typing import Sequence, Union
 
+import logging
+
 from alembic import op
 import sqlalchemy as sa
+
+log = logging.getLogger("alembic.runtime.migration")
+_PENDING = ("pending_phone", "pending_email", "pending_contact_otp_hash",
+            "pending_contact_expires_at", "pending_contact_kind")
 
 
 revision: str = 'c9d0e1f2a3b4'
@@ -41,6 +59,20 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    bind = op.get_bind()
+    have = {c["name"] for c in sa.inspect(bind).get_columns("users")}
+    missing = [c for c in _PENDING if c not in have]
+    if missing:
+        raise RuntimeError(
+            "c9d0e1f2a3b4: users lacks the baseline column(s) " + ", ".join(missing) + ". This database "
+            "predates the baseline schema that revision 25fdd2cab350 assumes (a pre-repository legacy "
+            "database). Nothing has been changed (the upgrade rolls back). Adopt it first: python -m "
+            "PE.weespas.scripts.db_migrate adopt-legacy --database <name> (docs/production-readiness/"
+            "DATABASE_REMEDIATION_REPORT.md, finding B1).")
+    otp_rows = bind.execute(sa.text(
+        "SELECT count(*) FROM users WHERE otp_code IS NOT NULL OR otp_expires_at IS NOT NULL")).scalar()
+    pending_rows = bind.execute(sa.text(
+        "SELECT count(*) FROM users WHERE pending_contact_otp_hash IS NOT NULL")).scalar()
     op.add_column(
         'users',
         sa.Column('phone_verified_at', sa.DateTime(timezone=True), nullable=True),
@@ -55,6 +87,8 @@ def upgrade() -> None:
         "pending_contact_kind = NULL "
         "WHERE pending_contact_otp_hash IS NOT NULL"
     )
+    log.info("c9d0e1f2a3b4: scrubbed legacy plaintext login codes on %d user row(s) and pending "
+             "contact-change codes on %d user row(s)", otp_rows, pending_rows)
 
 
 def downgrade() -> None:

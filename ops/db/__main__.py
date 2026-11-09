@@ -6,6 +6,16 @@
     python -m PE.ops.db self-check    --service weespas      # as a RUNTIME credential
     python -m PE.ops.db backup-check  --service weespas      # as the BACKUP credential (BACKUP_DATABASE_URL)
     python -m PE.ops.db retire-legacy --service weespas --legacy-role OLD
+    python -m PE.ops.db server-check  --service weespas      # superuser: TLS / SCRAM / pg_hba / logging
+
+Superuser commands (provision, retire-legacy) change ownership and grants: they REQUIRE
+`--database NAME`, the name of the database the operator intends to change, and refuse before any
+change when the connection reached a different one (a mis-set URL). `--system-identifier ID`
+additionally pins the cluster (SELECT system_identifier FROM pg_control_system()). The identity of
+the target (database, server address, version, cluster id; never a credential) is printed first.
+(`grant` — the migrator, limited to what the owner role owns — and the read-only commands accept
+--database too, and then check it the same way.) A --legacy-role that is a superuser (e.g. `postgres`) or otherwise privileged is refused before any
+change (ops/db/privileges.py legacy_role_findings).
 
 The connection URL is read from the environment variable named by --url-env (never from the
 command line, where it would be visible in the process list) and is never printed.
@@ -22,11 +32,15 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
+from PE.ops.db import connection_security as CS
 from PE.ops.db import privileges as P
 
 _DEFAULT_URL_ENV = {"provision": "PE_DB_ADMIN_URL", "retire-legacy": "PE_DB_ADMIN_URL",
                     "grant": "PE_DB_MIGRATION_URL", "audit": "PE_DB_ADMIN_URL",
-                    "self-check": "DATABASE_URL", "backup-check": "BACKUP_DATABASE_URL"}
+                    "self-check": "DATABASE_URL", "backup-check": "BACKUP_DATABASE_URL",
+                    "server-check": "PE_DB_ADMIN_URL"}
+# Commands that change ownership / grants: the target database must be confirmed by name.
+_PRIVILEGED = ("provision", "retire-legacy")
 
 
 def _engine(url_env: str):
@@ -50,13 +64,29 @@ def main(argv=None) -> int:
     ap.add_argument("--set-role", default=None,
                     help="SET ROLE before running (grant: defaults to the owner role)")
     ap.add_argument("--passwords-from-env", action="store_true")
+    ap.add_argument("--database", default=None,
+                    help="the database this operation is meant for (required by provision and "
+                         "retire-legacy; checked against current_database() before any change)")
+    ap.add_argument("--status-file", default=None,
+                    help="server-check: write {ok, findings, not_verified, finished_at} for ops/preflight.py")
+    ap.add_argument("--system-identifier", default=None,
+                    help="optionally pin the cluster (pg_control_system().system_identifier)")
     a = ap.parse_args(argv)
+    if a.command in _PRIVILEGED and not a.database:
+        print(f"error: {a.command} changes ownership and grants: confirm the target with --database NAME",
+              file=sys.stderr)
+        return 2
 
     model = P.MODELS[a.service].with_prefix(a.prefix) if a.prefix else P.MODELS[a.service]
     engine = _engine(a.url_env or _DEFAULT_URL_ENV[a.command])
     findings: list[str] = []
+    not_verified: list[str] = []
     try:
         with engine.begin() as conn:
+            if a.command in _PRIVILEGED or a.database:
+                ident = P.confirm_target(conn, a.database, expected_system_identifier=a.system_identifier)
+                print("target: database={database} server={server_addr}:{server_port} "
+                      "version={server_version} cluster={system_identifier} as={user}".format(**ident))
             role = a.set_role or (model.owner if a.command == "grant" else None)
             if role:
                 conn.execute(text(f"SET ROLE {conn.dialect.identifier_preparer.quote(role)}"))
@@ -83,9 +113,14 @@ def main(argv=None) -> int:
                 findings = P.audit(conn, model)
             elif a.command == "backup-check":
                 findings = P.backup_self_check(conn, schema=model.schema)
+            elif a.command == "server-check":
+                findings, not_verified, _settings = CS.server_findings(conn)
             else:
                 findings = P.runtime_self_check(conn, append_only=model.append_only, guards=model.guards,
                                                 schema=model.schema)
+    except (P.UnsafeLegacyRole, P.TargetMismatch) as exc:
+        print(f"error: {a.command} refused: {exc}", file=sys.stderr)
+        return 2
     except (SQLAlchemyError, PermissionError, ValueError, RuntimeError) as exc:
         # The driver's message names host / role / database at most; never the password.
         detail = getattr(exc, "orig", None) or exc
@@ -95,8 +130,20 @@ def main(argv=None) -> int:
         engine.dispose()
     for f in findings:
         print(f"FINDING {f}")
-    print(f"{a.command} {a.service}: {'OK' if not findings else f'{len(findings)} finding(s)'}")
-    return 1 if findings else 0
+    for f in not_verified:
+        print(f"NOT VERIFIED {f}")
+    if a.command == "server-check" and a.status_file:
+        import json
+        import time
+        from pathlib import Path
+        tmp = Path(a.status_file + ".tmp")
+        tmp.write_text(json.dumps({"ok": not findings and not not_verified, "findings": findings,
+                                   "not_verified": not_verified, "finished_at": time.time()}, indent=2))
+        tmp.replace(a.status_file)
+    verdict = (f"{len(findings)} finding(s)" if findings else
+               f"NOT VERIFIED ({len(not_verified)} check(s) could not run)" if not_verified else "OK")
+    print(f"{a.command} {a.service}: {verdict}")
+    return 1 if (findings or not_verified) else 0
 
 
 if __name__ == "__main__":

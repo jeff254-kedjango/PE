@@ -70,11 +70,31 @@ _LO_CREATE_FUNCTIONS = ("pg_catalog.lo_create(oid)", "pg_catalog.lo_creat(intege
 
 @dataclass(frozen=True)
 class Guard:
-    """A database trigger that enforces an invariant (it must exist, be enabled, and call its
-    function, which the owner role must own)."""
+    """A database trigger that enforces an invariant (it must exist, be enabled, fire on the right
+    events at the right level, and call its function, which the owner role must own).
+
+    `tgtype` is pg_trigger.tgtype: ROW 1 | BEFORE 2 | INSERT 4 | DELETE 8 | UPDATE 16 | TRUNCATE 32.
+    A trigger with the right name that no longer fires on every event it must (re-created as
+    `BEFORE DELETE` only, say) protects nothing against the rest: it is reported. None = unchecked."""
     table: str
     trigger: str
     function: str
+    tgtype: Optional[int] = None
+
+
+# FOR EACH STATEMENT, BEFORE UPDATE OR DELETE OR TRUNCATE (the append-only guards: e8f9a0b1c2d3).
+APPEND_ONLY_TGTYPE = 2 | 8 | 16 | 32
+# FOR EACH ROW, BEFORE UPDATE (the revocation invariants: d7e8f9a0b1c2).
+ROW_BEFORE_UPDATE_TGTYPE = 1 | 2 | 16
+
+
+class UnsafeLegacyRole(ValueError):
+    """A --legacy-role that must never be treated as an ordinary application role (a superuser such
+    as `postgres`, a role with administrative attributes, or one that can become such a role)."""
+
+
+class TargetMismatch(RuntimeError):
+    """The connection reached a database other than the one the operator confirmed."""
 
 
 @dataclass(frozen=True)
@@ -130,10 +150,12 @@ WEESPAS = RoleModel(
     backup="weespas_backup",
     append_only=("notification_audit", "payment_ledger"),
     guards=(
-        Guard("notification_audit", "trg_notification_audit_no_update", "notification_audit_append_only"),
-        Guard("payment_ledger", "trg_payment_ledger_no_update", "payment_ledger_append_only"),
-        Guard("auth_sessions", "pe_auth_sessions_guard", "pe_auth_sessions_guard"),
-        Guard("users", "pe_users_auth_epoch_guard", "pe_users_auth_epoch_guard"),
+        Guard("notification_audit", "trg_notification_audit_no_update", "notification_audit_append_only",
+              APPEND_ONLY_TGTYPE),
+        Guard("payment_ledger", "trg_payment_ledger_no_update", "payment_ledger_append_only",
+              APPEND_ONLY_TGTYPE),
+        Guard("auth_sessions", "pe_auth_sessions_guard", "pe_auth_sessions_guard", ROW_BEFORE_UPDATE_TGTYPE),
+        Guard("users", "pe_users_auth_epoch_guard", "pe_users_auth_epoch_guard", ROW_BEFORE_UPDATE_TGTYPE),
     ),
 )
 
@@ -185,6 +207,108 @@ def scram_sha256_verifier(password: str, *, iterations: int = 4096) -> str:
 
 def _role_exists(conn, role: str) -> bool:
     return bool(_scalar(conn, "SELECT 1 FROM pg_roles WHERE rolname = :r", r=role))
+
+
+# ---- safety gates (run BEFORE any change) ----------------------------------------------------
+
+_SYSTEM_DATABASES = ("postgres", "template0", "template1")
+
+
+def target_identity(conn) -> dict:
+    """What the connection actually reached — printed before a privileged operation, so the operator
+    sees the database, server and cluster the change is about to be made on. Never a credential."""
+    row = conn.execute(text("""
+        SELECT current_database(), current_user, current_setting('server_version'),
+               current_setting('server_version_num')::int,
+               COALESCE(host(inet_server_addr()), 'unix-socket'), inet_server_port(),
+               (SELECT system_identifier::text FROM pg_control_system())""")).one()
+    return {"database": row[0], "user": row[1], "server_version": row[2], "server_version_num": row[3],
+            "server_addr": row[4], "server_port": row[5], "system_identifier": row[6]}
+
+
+def confirm_target(conn, expected_database: Optional[str], *, expected_system_identifier: Optional[str] = None,
+                   allow_system_database: bool = False) -> dict:
+    """Refuse (TargetMismatch) unless the connection reached exactly the database the operator named.
+
+    A privileged operation (provisioning transfers ownership of every object and rewrites every
+    grant) must never run against whatever database an environment URL happens to point at: a
+    mis-set PE_DB_ADMIN_URL would otherwise silently re-own the wrong database. The operator states
+    the database name (and, optionally, the cluster's system identifier) explicitly; nothing is
+    inferred from naming conventions."""
+    ident = target_identity(conn)
+    if not expected_database:
+        raise TargetMismatch("the target database must be confirmed explicitly (--database NAME)")
+    if ident["database"] != expected_database:
+        raise TargetMismatch(f"connected to database {ident['database']!r}, but the operation was confirmed "
+                             f"for {expected_database!r}: refusing (check the connection URL)")
+    if ident["database"] in _SYSTEM_DATABASES and not allow_system_database:
+        raise TargetMismatch(f"{ident['database']!r} is a system database; application roles are never "
+                             "provisioned there")
+    if expected_system_identifier and ident["system_identifier"] != str(expected_system_identifier):
+        raise TargetMismatch(f"connected to cluster {ident['system_identifier']}, but the operation was "
+                             f"confirmed for cluster {expected_system_identifier}: refusing")
+    return ident
+
+
+def legacy_role_findings(conn, model: "RoleModel", legacy_roles: Sequence[str]) -> list[str]:
+    """Why each of `legacy_roles` must NOT be treated as an ordinary previous-release application
+    role. Empty = all safe.
+
+    A legacy role keeps READWRITE grants during the cut-over and is later retired. That is only
+    meaningful for an ordinary login role. A superuser (the observed development databases are
+    owned by `postgres`, a superuser) bypasses every grant and trigger, so handing it "readwrite
+    grants" would record a privilege model that does not bind it, and `retire_legacy` would then
+    claim to have retired a role that still holds everything. The same applies to a role with
+    CREATEROLE / CREATEDB / REPLICATION / BYPASSRLS, to one that can SET ROLE to such a role
+    (membership is enough: SET ROLE needs no INHERIT), and to PostgreSQL's reserved pg_* roles."""
+    out: list[str] = []
+    me = _scalar(conn, "SELECT current_user")
+    for r in legacy_roles:
+        if not _ROLE_NAME.match(r or ""):
+            out.append(f"invalid legacy role name {r!r}")
+            continue
+        if r in model.all_roles:
+            out.append(f"{r} is part of the {model.service} role model; it cannot also be a legacy role")
+            continue
+        if r.startswith("pg_"):
+            out.append(f"{r} is a reserved PostgreSQL role name")
+            continue
+        if r == me:
+            out.append(f"{r} is the role running this operation (the provisioning superuser), not an "
+                       "application role")
+            continue
+        row = conn.execute(text("""SELECT oid, rolsuper, rolcreaterole, rolcreatedb, rolreplication,
+                                          rolbypassrls FROM pg_roles WHERE rolname = :r"""), {"r": r}).first()
+        if row is None:
+            out.append(f"legacy role {r} does not exist")
+            continue
+        oid, *attrs = row
+        if int(oid) == 10:
+            out.append(f"{r} is the cluster's bootstrap superuser")
+        named = [n for n, v in zip(("SUPERUSER", "CREATEROLE", "CREATEDB", "REPLICATION", "BYPASSRLS"), attrs) if v]
+        if named:
+            out.append(f"{r} has {', '.join(named)}: it is not an ordinary application role and cannot be "
+                       "constrained by grants (provision without --legacy-role, or create a dedicated "
+                       "previous-release login role)")
+        for (reach, sup, crole, rep, bypass) in _rows(conn, """
+                WITH RECURSIVE up(oid) AS (
+                    SELECT m.roleid FROM pg_auth_members m WHERE m.member = :o
+                    UNION SELECT m.roleid FROM pg_auth_members m JOIN up ON m.member = up.oid)
+                SELECT rolname, rolsuper, rolcreaterole, rolreplication, rolbypassrls
+                  FROM pg_roles WHERE oid IN (SELECT oid FROM up) ORDER BY 1""", o=int(oid)):
+            if sup or crole or rep or bypass:
+                out.append(f"{r} can SET ROLE {reach}, which has administrative attributes")
+            elif reach in _DANGEROUS_PREDEFINED or reach in _CLUSTER_WIDE_DATA:
+                out.append(f"{r} is a member of {reach} (cluster-wide data / server access)")
+            elif reach in model.all_roles:
+                out.append(f"{r} is a member of {reach}, a role of the {model.service} model")
+    return out
+
+
+def require_safe_legacy_roles(conn, model: "RoleModel", legacy_roles: Sequence[str]) -> None:
+    findings = legacy_role_findings(conn, model, legacy_roles)
+    if findings:
+        raise UnsafeLegacyRole("unsafe --legacy-role, nothing was changed: " + "; ".join(findings))
 
 
 def _schema_objects_not_owned_by(conn, schema: str, owner: str) -> list[tuple[str, str]]:
@@ -245,11 +369,9 @@ def provision(conn, model: RoleModel, *, legacy_roles: Sequence[str] = (),
     if int(_scalar(conn, "SHOW server_version_num")) < 140000:
         raise RuntimeError("PostgreSQL 14 or newer is required (the supported range; CI runs 14)")
     me = _scalar(conn, "SELECT current_user")
-    for r in legacy_roles:
-        if not _ROLE_NAME.match(r):
-            raise ValueError(f"invalid legacy role name {r!r}")
-        if r in model.all_roles:
-            raise ValueError(f"{r} is part of the role model; it cannot also be a legacy role")
+    # Before ANY change: a superuser (e.g. `postgres`) or otherwise privileged role given as a
+    # legacy role is refused here, so nothing below runs (UnsafeLegacyRole).
+    require_safe_legacy_roles(conn, model, legacy_roles)
     if me in model.all_roles:
         raise ValueError(f"connected as {me}, one of the roles being provisioned")
     db = _scalar(conn, "SELECT current_database()")
@@ -339,6 +461,8 @@ def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) ->
     drift (e.g. a hand-granted TRUNCATE, or INSERT to the backup role) because it REVOKEs ALL before
     granting. Run as the owner role (the migration tools do, after every migration) or a superuser.
     One transaction."""
+    if legacy_roles:
+        require_safe_legacy_roles(conn, model, legacy_roles)
     s, q = model.schema, (lambda n: _q(conn, n))
     rw = [q(r) for r in (*model.readwrite, *legacy_roles)]
     ro = [q(r) for r in model.readonly]
@@ -389,6 +513,10 @@ def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) ->
     # (A new append-only table still needs its entry in RoleModel.append_only; audit() checks it.)
     mrw = [q(r) for r in model.readwrite]
     dp = f"ALTER DEFAULT PRIVILEGES FOR ROLE {owner} IN SCHEMA {q(s)}"
+    # Reset drift first (a hand-added TRUNCATE in the defaults, a default grant to PUBLIC), then grant
+    # exactly the model: default privileges must never hand a future table more than this.
+    for kind in ("TABLES", "SEQUENCES"):
+        conn.execute(text(f"{dp} REVOKE ALL ON {kind} FROM {', '.join(['PUBLIC', *mrw, *ro])}"))
     if mrw:
         conn.execute(text(f"{dp} GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {', '.join(mrw)}"))
         conn.execute(text(f"{dp} GRANT USAGE, SELECT ON SEQUENCES TO {', '.join(mrw)}"))
@@ -403,9 +531,11 @@ def retire_legacy(conn, model: RoleModel, legacy_roles: Iterable[str], *, log=pr
     """After the cut-over: the previous application role(s) lose every grant and the right to
     connect (the roles themselves are left for the operator to drop)."""
     db, s, q = _scalar(conn, "SELECT current_database()"), model.schema, (lambda n: _q(conn, n))
+    # A role that no longer exists is already retired; every other one must pass the same gate as
+    # provisioning (retiring `postgres` would report success while it keeps every privilege).
+    require_safe_legacy_roles(conn, model, [r for r in legacy_roles if _role_exists(conn, r)
+                                            or not _ROLE_NAME.match(r or "")])
     for r in legacy_roles:
-        if r in model.all_roles:
-            raise ValueError(f"{r} is part of the role model")
         if not _role_exists(conn, r):
             continue
         conn.execute(text(f"REVOKE ALL ON ALL TABLES IN SCHEMA {q(s)} FROM {q(r)}"))
@@ -462,7 +592,7 @@ def _guard_findings(conn, guards: Sequence[Guard], schema: str, owner: Optional[
     out = []
     for g in guards:
         row = conn.execute(text("""
-            SELECT t.tgenabled, p.proname, pg_get_userbyid(p.proowner)
+            SELECT t.tgenabled, p.proname, pg_get_userbyid(p.proowner), t.tgtype
               FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
               JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
              WHERE n.nspname = :s AND c.relname = :t AND t.tgname = :g AND NOT t.tgisinternal"""),
@@ -470,9 +600,12 @@ def _guard_findings(conn, guards: Sequence[Guard], schema: str, owner: Optional[
         if row is None:
             out.append(f"guard {g.trigger} on {g.table} is MISSING")
             continue
-        enabled, fn, fowner = row
+        enabled, fn, fowner, tgtype = row
         if enabled not in ("O", "A"):
             out.append(f"guard {g.trigger} on {g.table} is DISABLED (tgenabled={enabled})")
+        if g.tgtype is not None and int(tgtype) != g.tgtype:
+            out.append(f"guard {g.trigger} on {g.table} fires on the wrong events / level "
+                       f"(tgtype={int(tgtype)}, expected {g.tgtype})")
         if fn != g.function:
             out.append(f"guard {g.trigger} on {g.table} calls {fn}, expected {g.function}")
         if owner and fowner != owner:
@@ -532,6 +665,8 @@ def runtime_self_check(conn, *, append_only: Sequence[str] = (), guards: Sequenc
         out.append(f"{me} may CREATE in schema {schema}")
     if _scalar(conn, "SELECT has_database_privilege(current_user, current_database(), 'CREATE')"):
         out.append(f"{me} may CREATE schemas in this database")
+    if _scalar(conn, "SELECT has_database_privilege(current_user, current_database(), 'TEMPORARY')"):
+        out.append(f"{me} may create TEMPORARY tables in this database")
     out += _table_privilege_findings(conn, me, schema, allowed={"SELECT", "INSERT", "UPDATE", "DELETE"},
                                      required=set(), append_only=append_only)
     out += _guard_findings(conn, guards, schema, owner=None)
@@ -775,6 +910,74 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
         for role in model.runtime:
             if _scalar(conn, "SELECT has_function_privilege(:r, CAST(:f AS regprocedure), 'EXECUTE')", r=role, f=fn):
                 out.append(f"{role} may EXECUTE SECURITY DEFINER function {fn}")
+    out += _public_findings(conn, s)
+    out += _inherit_and_membership_findings(conn, model)
+    out += _default_privilege_grantee_findings(conn, model)
+    out += extension_findings(conn, model)
     if schema_installed:
         out += _guard_findings(conn, model.guards, s, owner=model.owner)
     return out
+
+
+def _public_findings(conn, schema: str) -> list[str]:
+    """PUBLIC (every role of the cluster, present and future) must hold nothing on this database
+    or its schema: not CONNECT (any login of the cluster could open a session), not TEMPORARY, not
+    USAGE or CREATE on the schema. Effective privileges, so an unset ACL (= the built-in defaults,
+    which DO grant CONNECT and TEMPORARY) is reported too."""
+    out = []
+    for priv in ("CONNECT", "TEMPORARY", "CREATE"):
+        if _scalar(conn, f"SELECT has_database_privilege('public', current_database(), '{priv}')"):
+            out.append(f"PUBLIC has {priv} on the database")
+    if _scalar(conn, "SELECT has_schema_privilege('public', :s, 'USAGE')", s=schema):
+        out.append(f"PUBLIC has USAGE on schema {schema}")
+    return out
+
+
+def _inherit_and_membership_findings(conn, model: RoleModel) -> list[str]:
+    """Every role of the model is NOINHERIT except the NOLOGIN owner, and nobody outside the model
+    is a member of a model role: a login role made a member of weespas_app (or of the owner through
+    an intermediate group) would silently share its credential's reach."""
+    out = []
+    for role in (model.migrator, *model.runtime, model.backup):
+        if _scalar(conn, "SELECT rolinherit FROM pg_roles WHERE rolname = :r", r=role):
+            out.append(f"{role} INHERITs (every login role of the model is NOINHERIT)")
+    for granted, member in _rows(conn, """
+            SELECT g.rolname, u.rolname FROM pg_auth_members m
+              JOIN pg_roles g ON g.oid = m.roleid JOIN pg_roles u ON u.oid = m.member
+             WHERE g.rolname = ANY(:roles) ORDER BY 1, 2""", roles=list(model.all_roles)):
+        if (granted, member) != (model.owner, model.migrator):
+            out.append(f"unexpected membership: {member} is a member of {granted}")
+    return out
+
+
+def _default_privilege_grantee_findings(conn, model: RoleModel) -> list[str]:
+    """The owner's default privileges in the schema may name only the model's runtime and backup
+    roles (audit() checks WHAT they grant those); a grant to PUBLIC or to any other role would hand
+    every table a future migration creates to it."""
+    allowed = {*model.readwrite, *model.readonly, model.backup}
+    out = []
+    for objtype, grantee, priv in _rows(conn, """
+            SELECT d.defaclobjtype, CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END,
+                   a.privilege_type
+              FROM pg_default_acl d, aclexplode(d.defaclacl) a
+             WHERE d.defaclrole = (SELECT oid FROM pg_roles WHERE rolname = :o)
+               AND (d.defaclnamespace = 0 OR d.defaclnamespace = (SELECT oid FROM pg_namespace WHERE nspname = :s))
+             ORDER BY 1, 2, 3""", o=model.owner, s=model.schema):
+        if grantee == model.owner:
+            continue                      # the owner's own entry (its implicit full rights) is not a grant
+        if objtype in ("r", "S") and grantee in allowed:
+            continue
+        kind = {"r": "tables", "S": "sequences", "f": "functions", "T": "types", "n": "schemas"}.get(objtype, objtype)
+        if objtype == "f" and grantee == "PUBLIC" and priv == "EXECUTE":
+            continue                      # PostgreSQL's built-in default for functions
+        if objtype == "T" and grantee == "PUBLIC" and priv == "USAGE":
+            continue                      # built-in default for types
+        out.append(f"default privileges grant {priv} on new {kind} to {grantee} (outside the model)")
+    return out
+
+
+def extension_findings(conn, model: RoleModel) -> list[str]:
+    """Every extension the model requires is installed in this database (provision creates them
+    with the superuser credential; the owner role cannot)."""
+    have = {r[0] for r in _rows(conn, "SELECT extname FROM pg_extension")}
+    return [f"required extension {e} is not installed" for e in model.extensions if e not in have]

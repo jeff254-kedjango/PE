@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     # "create" otherwise. "create" is refused in production: the schema is installed / upgraded by
     # the migration process with its own credential (python -m PE.commerce.scripts.db_migrate).
     database_schema_startup: str = ""
+    # TLS of the database link (ops/db/connection_security.py; ops/README.md §1.3). Production with a
+    # REMOTE database host requires DATABASE_SSLMODE=verify-full and DATABASE_SSLROOTCERT=<CA file>
+    # (or sslmode= / sslrootcert= in the URL): refused at start-up otherwise — never a silent
+    # unencrypted or unverified fallback. A unix-socket / loopback link needs neither.
+    database_sslmode: str = ""
+    database_sslrootcert: str = ""
     # Bounded connections to commerce's PostgreSQL (core/database.py). Without them a database
     # host that stops answering blocks a NEW connection for the kernel's SYN retries (~130 s) and a
     # query on an ESTABLISHED one until TCP retransmission gives up (~15 min) — every request
@@ -466,6 +472,12 @@ class Settings(BaseSettings):
                 "application never changes the schema at start-up there. Install / upgrade it with "
                 "the migration credential (python -m PE.commerce.scripts.db_migrate; ops/README.md). "
                 "Refusing to start.")
+        from PE.ops.db.connection_security import link_policy
+        if self.database_url.startswith("postgresql"):
+            pol = link_policy(self.database_url, sslmode=self.database_sslmode,
+                              sslrootcert=self.database_sslrootcert, production=self.is_production())
+            if pol.findings:
+                raise ValueError("insecure database connection: " + "; ".join(pol.findings) + ". Refusing to start.")
         return self
 
     @property

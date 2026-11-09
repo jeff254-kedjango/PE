@@ -165,7 +165,7 @@ fi
 # then the migration process installs the schema as the owner (python -m PE.weespas.scripts.db_migrate,
 # which also audits the result). On SQLite: create_all, as before (one role, nothing to separate).
 if [ -n "${PG_ADMIN_URL:-}" ]; then
-  ( cd "$RUN_DIR/cwd" && PE_DB_ADMIN_URL="$PG_ADMIN_URL" "$PY" -m PE.ops.db provision --service weespas \
+  ( cd "$RUN_DIR/cwd" && PE_DB_ADMIN_URL="$PG_ADMIN_URL" "$PY" -m PE.ops.db provision --service weespas --database weespas_e2e \
     && ALEMBIC_DATABASE_URL="postgresql+psycopg2://weespas_migrator@127.0.0.1:$PG_PORT/weespas_e2e" \
        ALEMBIC_SET_ROLE=weespas_owner "$PY" -m PE.weespas.scripts.db_migrate install ) \
     >"$RUN_DIR/schema.log" 2>&1 || { cat "$RUN_DIR/schema.log" >&2; echo "schema install failed" >&2; exit 2; }
@@ -190,7 +190,7 @@ if [ "$DOWNSTREAM" = "1" ]; then
   ( cd "$RUN_DIR/ccwd" && env -u ALEMBIC_DATABASE_URL \
       DATABASE_URL="postgresql+psycopg2://commerce_app@127.0.0.1:$PG_PORT/commerce_e2e" \
       PE_DB_ADMIN_URL="postgresql+psycopg2://weespas_e2e@127.0.0.1:$PG_PORT/commerce_e2e" \
-      "$COMMERCE_PY" -m PE.ops.db provision --service commerce \
+      "$COMMERCE_PY" -m PE.ops.db provision --service commerce --database commerce_e2e \
     && env COMMERCE_ENV=development DATABASE_URL="postgresql+psycopg2://commerce_app@127.0.0.1:$PG_PORT/commerce_e2e" \
       COMMERCE_MIGRATION_DATABASE_URL="postgresql+psycopg2://commerce_migrator@127.0.0.1:$PG_PORT/commerce_e2e" \
       COMMERCE_MIGRATION_SET_ROLE=commerce_owner "$COMMERCE_PY" -m PE.commerce.scripts.db_migrate apply ) \

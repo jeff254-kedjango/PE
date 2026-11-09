@@ -17,6 +17,14 @@ def _connect_timeout(seconds: float) -> int:
     return max(1, int(round(seconds)))
 
 
+def _tls_args() -> dict:
+    """DATABASE_SSLMODE / DATABASE_SSLROOTCERT as libpq arguments for every pooled connection (empty =
+    the URL's own). config.py refuses a production remote link without verify-full before any engine
+    exists, so nothing here can open a weaker connection in production."""
+    from PE.ops.db.connection_security import connect_args_for
+    return connect_args_for(settings.database_sslmode, settings.database_sslrootcert)
+
+
 def _liveness_args(tcp_user_timeout_ms: int, keepalive_idle_s: int) -> dict:
     """libpq settings bounding how long an ESTABLISHED connection can block on a primary that has
     vanished without a reset (config.py db_tcp_user_timeout_ms). Both are needed: tcp_user_timeout
@@ -35,7 +43,8 @@ def make_request_engine(url: str):
         # Bounded connect: an unreachable primary is a prompt 503, not a request that hangs for
         # the kernel's SYN retries (and holds a threadpool thread all that time).
         kwargs["connect_args"] = {"connect_timeout": _connect_timeout(settings.db_connect_timeout_s),
-                                  **_liveness_args(settings.db_tcp_user_timeout_ms, keepalive_idle_s=2)}
+                                  **_liveness_args(settings.db_tcp_user_timeout_ms, keepalive_idle_s=2),
+                                  **_tls_args()}
     return create_engine(url, **kwargs)
 
 
@@ -87,6 +96,7 @@ def make_authority_engine(url: str):
             "connect_timeout": _connect_timeout(settings.authority_db_connect_timeout_s),
             "options": f"-c statement_timeout={int(settings.authority_db_statement_timeout_ms)}",
             **_liveness_args(settings.authority_db_tcp_user_timeout_ms, keepalive_idle_s=1),
+            **_tls_args(),
         }
         # Tells session_authority.decide the decision is already bounded on this pool, so it
         # adds no per-request SET of its own (it does on the request pool).

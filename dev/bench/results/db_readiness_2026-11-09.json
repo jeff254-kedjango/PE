@@ -1,0 +1,618 @@
+{
+  "host": {
+    "python": "3.10.12",
+    "pg_bin": "/usr/lib/postgresql/14/bin"
+  },
+  "server": {
+    "server_version": "14.24 (Ubuntu 14.24-0ubuntu0.22.04.1)",
+    "shared_buffers": "128MB",
+    "work_mem": "4MB",
+    "fsync": "on",
+    "synchronous_commit": "on",
+    "max_connections": "100"
+  },
+  "dataset": {
+    "tables": 9,
+    "rows": 657,
+    "shape": "synthetic legacy fixture, adopted to e8f9a0b1c2d3"
+  },
+  "adopt_initial_s": 2.271,
+  "runtime": {
+    "rounds": {
+      "old": [
+        {
+          "engine_config": {
+            "connect_args": {
+              "connect_timeout": 2,
+              "keepalives": 1,
+              "keepalives_count": 3,
+              "keepalives_idle": 2,
+              "keepalives_interval": 1,
+              "tcp_user_timeout": 5000
+            },
+            "max_overflow": 20,
+            "pool_pre_ping": true,
+            "pool_size": 10,
+            "pool_timeout": 30.0
+          },
+          "pk": {
+            "p50_ms": 2.7691,
+            "p95_ms": 5.0724,
+            "mean_ms": 3.0208,
+            "n": 200,
+            "warmup": 30
+          },
+          "page": {
+            "p50_ms": 3.6517,
+            "p95_ms": 5.9903,
+            "mean_ms": 3.7097,
+            "n": 200,
+            "warmup": 30
+          },
+          "pool_checkout": {
+            "p50_ms": 0.4978,
+            "p95_ms": 0.6689,
+            "mean_ms": 0.5134,
+            "n": 200,
+            "warmup": 30
+          },
+          "connect": {
+            "p50_ms": 4.4325,
+            "p95_ms": 8.3783,
+            "mean_ms": 4.8248,
+            "n": 200,
+            "warmup": 30
+          }
+        },
+        {
+          "engine_config": {
+            "connect_args": {
+              "connect_timeout": 2,
+              "keepalives": 1,
+              "keepalives_count": 3,
+              "keepalives_idle": 2,
+              "keepalives_interval": 1,
+              "tcp_user_timeout": 5000
+            },
+            "max_overflow": 20,
+            "pool_pre_ping": true,
+            "pool_size": 10,
+            "pool_timeout": 30.0
+          },
+          "pk": {
+            "p50_ms": 2.2116,
+            "p95_ms": 3.2617,
+            "mean_ms": 2.3149,
+            "n": 200,
+            "warmup": 30
+          },
+          "page": {
+            "p50_ms": 3.2887,
+            "p95_ms": 6.308,
+            "mean_ms": 3.7454,
+            "n": 200,
+            "warmup": 30
+          },
+          "pool_checkout": {
+            "p50_ms": 1.2667,
+            "p95_ms": 1.4941,
+            "mean_ms": 1.2782,
+            "n": 200,
+            "warmup": 30
+          },
+          "connect": {
+            "p50_ms": 4.7098,
+            "p95_ms": 8.9699,
+            "mean_ms": 5.51,
+            "n": 200,
+            "warmup": 30
+          }
+        },
+        {
+          "engine_config": {
+            "connect_args": {
+              "connect_timeout": 2,
+              "keepalives": 1,
+              "keepalives_count": 3,
+              "keepalives_idle": 2,
+              "keepalives_interval": 1,
+              "tcp_user_timeout": 5000
+            },
+            "max_overflow": 20,
+            "pool_pre_ping": true,
+            "pool_size": 10,
+            "pool_timeout": 30.0
+          },
+          "pk": {
+            "p50_ms": 2.8397,
+            "p95_ms": 4.3323,
+            "mean_ms": 2.8766,
+            "n": 200,
+            "warmup": 30
+          },
+          "page": {
+            "p50_ms": 5.7122,
+            "p95_ms": 7.0237,
+            "mean_ms": 5.7026,
+            "n": 200,
+            "warmup": 30
+          },
+          "pool_checkout": {
+            "p50_ms": 0.7508,
+            "p95_ms": 1.362,
+            "mean_ms": 0.8376,
+            "n": 200,
+            "warmup": 30
+          },
+          "connect": {
+            "p50_ms": 4.6022,
+            "p95_ms": 9.9379,
+            "mean_ms": 5.5821,
+            "n": 200,
+            "warmup": 30
+          }
+        },
+        {
+          "engine_config": {
+            "connect_args": {
+              "connect_timeout": 2,
+              "keepalives": 1,
+              "keepalives_count": 3,
+              "keepalives_idle": 2,
+              "keepalives_interval": 1,
+              "tcp_user_timeout": 5000
+            },
+            "max_overflow": 20,
+            "pool_pre_ping": true,
+            "pool_size": 10,
+            "pool_timeout": 30.0
+          },
+          "pk": {
+            "p50_ms": 3.9175,
+            "p95_ms": 5.7694,
+            "mean_ms": 4.0631,
+            "n": 200,
+            "warmup": 30
+          },
+          "page": {
+            "p50_ms": 2.553,
+            "p95_ms": 3.5754,
+            "mean_ms": 2.6995,
+            "n": 200,
+            "warmup": 30
+          },
+          "pool_checkout": {
+            "p50_ms": 0.637,
+            "p95_ms": 1.3592,
+            "mean_ms": 0.766,
+            "n": 200,
+            "warmup": 30
+          },
+          "connect": {
+            "p50_ms": 4.448,
+            "p95_ms": 9.0598,
+            "mean_ms": 5.0192,
+            "n": 200,
+            "warmup": 30
+          }
+        }
+      ],
+      "new": [
+        {
+          "engine_config": {
+            "connect_args": {
+              "connect_timeout": 2,
+              "keepalives": 1,
+              "keepalives_count": 3,
+              "keepalives_idle": 2,
+              "keepalives_interval": 1,
+              "tcp_user_timeout": 5000
+            },
+            "max_overflow": 20,
+            "pool_pre_ping": true,
+            "pool_size": 10,
+            "pool_timeout": 30.0
+          },
+          "pk": {
+            "p50_ms": 2.2476,
+            "p95_ms": 3.3003,
+            "mean_ms": 2.3105,
+            "n": 200,
+            "warmup": 30
+          },
+          "page": {
+            "p50_ms": 2.8274,
+            "p95_ms": 5.5579,
+            "mean_ms": 3.3265,
+            "n": 200,
+            "warmup": 30
+          },
+          "pool_checkout": {
+            "p50_ms": 0.4855,
+            "p95_ms": 0.7324,
+            "mean_ms": 0.5014,
+            "n": 200,
+            "warmup": 30
+          },
+          "connect": {
+            "p50_ms": 5.8178,
+            "p95_ms": 10.0437,
+            "mean_ms": 6.6603,
+            "n": 200,
+            "warmup": 30
+          }
+        },
+        {
+          "engine_config": {
+            "connect_args": {
+              "connect_timeout": 2,
+              "keepalives": 1,
+              "keepalives_count": 3,
+              "keepalives_idle": 2,
+              "keepalives_interval": 1,
+              "tcp_user_timeout": 5000
+            },
+            "max_overflow": 20,
+            "pool_pre_ping": true,
+            "pool_size": 10,
+            "pool_timeout": 30.0
+          },
+          "pk": {
+            "p50_ms": 2.8691,
+            "p95_ms": 5.8856,
+            "mean_ms": 3.5603,
+            "n": 200,
+            "warmup": 30
+          },
+          "page": {
+            "p50_ms": 2.5897,
+            "p95_ms": 3.249,
+            "mean_ms": 2.6396,
+            "n": 200,
+            "warmup": 30
+          },
+          "pool_checkout": {
+            "p50_ms": 0.6566,
+            "p95_ms": 1.3884,
+            "mean_ms": 0.7898,
+            "n": 200,
+            "warmup": 30
+          },
+          "connect": {
+            "p50_ms": 4.163,
+            "p95_ms": 6.946,
+            "mean_ms": 4.5235,
+            "n": 200,
+            "warmup": 30
+          }
+        },
+        {
+          "engine_config": {
+            "connect_args": {
+              "connect_timeout": 2,
+              "keepalives": 1,
+              "keepalives_count": 3,
+              "keepalives_idle": 2,
+              "keepalives_interval": 1,
+              "tcp_user_timeout": 5000
+            },
+            "max_overflow": 20,
+            "pool_pre_ping": true,
+            "pool_size": 10,
+            "pool_timeout": 30.0
+          },
+          "pk": {
+            "p50_ms": 3.0281,
+            "p95_ms": 3.8874,
+            "mean_ms": 3.0669,
+            "n": 200,
+            "warmup": 30
+          },
+          "page": {
+            "p50_ms": 5.3948,
+            "p95_ms": 7.0862,
+            "mean_ms": 4.931,
+            "n": 200,
+            "warmup": 30
+          },
+          "pool_checkout": {
+            "p50_ms": 0.5606,
+            "p95_ms": 0.8723,
+            "mean_ms": 0.5375,
+            "n": 200,
+            "warmup": 30
+          },
+          "connect": {
+            "p50_ms": 4.573,
+            "p95_ms": 6.1904,
+            "mean_ms": 4.8512,
+            "n": 200,
+            "warmup": 30
+          }
+        },
+        {
+          "engine_config": {
+            "connect_args": {
+              "connect_timeout": 2,
+              "keepalives": 1,
+              "keepalives_count": 3,
+              "keepalives_idle": 2,
+              "keepalives_interval": 1,
+              "tcp_user_timeout": 5000
+            },
+            "max_overflow": 20,
+            "pool_pre_ping": true,
+            "pool_size": 10,
+            "pool_timeout": 30.0
+          },
+          "pk": {
+            "p50_ms": 2.5963,
+            "p95_ms": 5.1366,
+            "mean_ms": 2.8917,
+            "n": 200,
+            "warmup": 30
+          },
+          "page": {
+            "p50_ms": 2.6095,
+            "p95_ms": 5.2865,
+            "mean_ms": 2.9314,
+            "n": 200,
+            "warmup": 30
+          },
+          "pool_checkout": {
+            "p50_ms": 0.4849,
+            "p95_ms": 0.6611,
+            "mean_ms": 0.5048,
+            "n": 200,
+            "warmup": 30
+          },
+          "connect": {
+            "p50_ms": 4.2325,
+            "p95_ms": 5.6508,
+            "mean_ms": 4.4447,
+            "n": 200,
+            "warmup": 30
+          }
+        }
+      ]
+    },
+    "pooled": {
+      "old": {
+        "pk": {
+          "n": 800,
+          "p50_ms": 2.8316,
+          "p95_ms": 5.1384
+        },
+        "page": {
+          "n": 800,
+          "p50_ms": 3.4676,
+          "p95_ms": 6.3881
+        },
+        "pool_checkout": {
+          "n": 800,
+          "p50_ms": 0.6953,
+          "p95_ms": 1.3994
+        },
+        "connect": {
+          "n": 800,
+          "p50_ms": 4.5757,
+          "p95_ms": 9.1613
+        }
+      },
+      "new": {
+        "pk": {
+          "n": 800,
+          "p50_ms": 2.7184,
+          "p95_ms": 5.3623
+        },
+        "page": {
+          "n": 800,
+          "p50_ms": 2.8193,
+          "p95_ms": 6.2449
+        },
+        "pool_checkout": {
+          "n": 800,
+          "p50_ms": 0.5438,
+          "p95_ms": 1.1804
+        },
+        "connect": {
+          "n": 800,
+          "p50_ms": 4.5916,
+          "p95_ms": 8.607
+        }
+      }
+    },
+    "p95_change_pct": {
+      "pk": 4.36,
+      "page": -2.24,
+      "pool_checkout": -15.65,
+      "connect": -6.05
+    },
+    "p50_change_pct": {
+      "pk": -4.0,
+      "page": -18.7,
+      "pool_checkout": -21.79,
+      "connect": 0.35
+    },
+    "engine_config_identical": true,
+    "engine_config": {
+      "connect_args": {
+        "connect_timeout": 2,
+        "keepalives": 1,
+        "keepalives_count": 3,
+        "keepalives_idle": 2,
+        "keepalives_interval": 1,
+        "tcp_user_timeout": 5000
+      },
+      "max_overflow": 20,
+      "pool_pre_ping": true,
+      "pool_size": 10,
+      "pool_timeout": 30.0
+    }
+  },
+  "verify": {
+    "old": [
+      {
+        "verify": {
+          "p50_ms": 57.6328,
+          "p95_ms": 89.4807,
+          "mean_ms": 61.8429,
+          "n": 200,
+          "warmup": 30
+        }
+      }
+    ],
+    "new": [
+      {
+        "verify": {
+          "p50_ms": 45.9021,
+          "p95_ms": 55.1082,
+          "mean_ms": 42.0379,
+          "n": 200,
+          "warmup": 30
+        }
+      }
+    ]
+  },
+  "migrate": {
+    "runs_s": [
+      2.274,
+      2.155,
+      2.44,
+      2.661,
+      2.603
+    ],
+    "median_s": 2.44,
+    "max_s": 2.661,
+    "runs_failed": 0,
+    "lock_wait_instrumented": false
+  },
+  "backup": {
+    "runs": [
+      {
+        "elapsed_s": 1.276,
+        "dump_s": 0.425,
+        "encrypt_s": 0.287,
+        "verify_s": 0.147,
+        "bytes_plain": 147012,
+        "bytes_encrypted": 29723,
+        "throughput_MBps": 0.346
+      },
+      {
+        "elapsed_s": 1.15,
+        "dump_s": 0.446,
+        "encrypt_s": 0.147,
+        "verify_s": 0.145,
+        "bytes_plain": 147012,
+        "bytes_encrypted": 29723,
+        "throughput_MBps": 0.33
+      },
+      {
+        "elapsed_s": 1.283,
+        "dump_s": 0.564,
+        "encrypt_s": 0.171,
+        "verify_s": 0.142,
+        "bytes_plain": 147012,
+        "bytes_encrypted": 29722,
+        "throughput_MBps": 0.261
+      },
+      {
+        "elapsed_s": 1.272,
+        "dump_s": 0.574,
+        "encrypt_s": 0.163,
+        "verify_s": 0.189,
+        "bytes_plain": 147012,
+        "bytes_encrypted": 29720,
+        "throughput_MBps": 0.256
+      },
+      {
+        "elapsed_s": 1.234,
+        "dump_s": 0.571,
+        "encrypt_s": 0.142,
+        "verify_s": 0.136,
+        "bytes_plain": 147012,
+        "bytes_encrypted": 29723,
+        "throughput_MBps": 0.257
+      }
+    ],
+    "median_s": 1.272,
+    "max_s": 1.283
+  },
+  "restore_drill": {
+    "runs": [
+      {
+        "ok": true,
+        "failed": null,
+        "rto_s": 5.746,
+        "phases_s": {
+          "artifacts": 0.16,
+          "provision": 0.531,
+          "restore": 1.952,
+          "model": 0.551,
+          "data": 0.138,
+          "app": 2.341
+        },
+        "phase_errors": {}
+      },
+      {
+        "ok": true,
+        "failed": null,
+        "rto_s": 4.825,
+        "phases_s": {
+          "artifacts": 0.154,
+          "provision": 0.314,
+          "restore": 1.404,
+          "model": 0.458,
+          "data": 0.126,
+          "app": 2.321
+        },
+        "phase_errors": {}
+      },
+      {
+        "ok": true,
+        "failed": null,
+        "rto_s": 4.938,
+        "phases_s": {
+          "artifacts": 0.151,
+          "provision": 0.439,
+          "restore": 1.59,
+          "model": 0.376,
+          "data": 0.065,
+          "app": 2.271
+        },
+        "phase_errors": {}
+      },
+      {
+        "ok": true,
+        "failed": null,
+        "rto_s": 4.947,
+        "phases_s": {
+          "artifacts": 0.167,
+          "provision": 0.323,
+          "restore": 1.542,
+          "model": 0.527,
+          "data": 0.081,
+          "app": 2.243
+        },
+        "phase_errors": {}
+      },
+      {
+        "ok": true,
+        "failed": null,
+        "rto_s": 5.522,
+        "phases_s": {
+          "artifacts": 0.15,
+          "provision": 0.54,
+          "restore": 1.721,
+          "model": 0.367,
+          "data": 0.078,
+          "app": 2.613
+        },
+        "phase_errors": {}
+      }
+    ],
+    "passed": 5,
+    "median_s": 4.947,
+    "max_s": 5.746
+  }
+}

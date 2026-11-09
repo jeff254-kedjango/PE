@@ -109,6 +109,20 @@ def _db_url() -> str:
         "python -m PE.weespas.scripts.db_migrate. Refusing to migrate.")
 
 
+# Lock acquisition is BOUNDED: a migration that cannot get its lock (a long transaction holds the
+# table) fails after this long and rolls back, instead of queueing every later query on that table
+# behind its own pending ACCESS EXCLUSIVE request for as long as the blocker lives.
+_LOCK_TIMEOUT_DEFAULT = "30s"
+
+
+def _lock_timeout() -> str:
+    import re
+    value = os.environ.get("MIGRATION_LOCK_TIMEOUT", "").strip() or _LOCK_TIMEOUT_DEFAULT
+    if not re.fullmatch(r"[1-9][0-9]{0,6}(ms|s|min)", value):
+        raise SystemExit(f"MIGRATION_LOCK_TIMEOUT must look like 500ms / 30s / 2min, got {value!r}")
+    return value
+
+
 def _assume_owner(connection) -> None:
     """SET ROLE to the owner role (ALEMBIC_SET_ROLE), so everything a migration creates is owned
     by it and inherits its default privileges. Outside development / test, refuse to migrate as
@@ -146,6 +160,22 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    supplied = config.attributes.get("connection")
+    if supplied is not None:
+        # The caller (scripts/db_migrate.py) already holds the connection, has SET ROLE and opened
+        # the transaction: the migrations join it, and the caller decides whether it commits (legacy
+        # adoption verifies the result first). Alembic's begin_transaction() is a no-op inside it.
+        if supplied.dialect.name == "postgresql":
+            supplied.exec_driver_sql(f"SET LOCAL lock_timeout = '{_lock_timeout()}'")
+        context.configure(
+            connection=supplied,
+            target_metadata=target_metadata,
+            include_object=include_object,
+            compare_type=True,
+        )
+        with context.begin_transaction():
+            context.run_migrations()
+        return
     section = config.get_section(config.config_ini_section) or {}
     section["sqlalchemy.url"] = _db_url()
     connectable = engine_from_config(
@@ -155,6 +185,9 @@ def run_migrations_online() -> None:
     )
     with connectable.connect() as connection:
         _assume_owner(connection)
+        if connection.dialect.name == "postgresql":
+            connection.exec_driver_sql(f"SET lock_timeout = '{_lock_timeout()}'")
+            connection.commit()
         context.configure(
             connection=connection,
             target_metadata=target_metadata,

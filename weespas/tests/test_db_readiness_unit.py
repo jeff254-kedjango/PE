@@ -54,9 +54,10 @@ def test_role_model_rejects_bad_or_duplicate_names():
 
 @pytest.fixture
 def ca_file(tmp_path):
-    p = tmp_path / "root.crt"
-    p.write_text("-----BEGIN CERTIFICATE-----\nsynthetic\n-----END CERTIFICATE-----\n")
-    return str(p)
+    # A REAL (throwaway) CA certificate: since G2 a CA file must hold a certificate the TLS library
+    # loads — the former placeholder body ("synthetic") was accepted only because of that defect.
+    from .tls_certs import TestCA
+    return str(TestCA(tmp_path / "pki").cert_path)
 
 
 @pytest.mark.parametrize("url, sslmode, expect", [
@@ -214,6 +215,9 @@ def test_verify_set_detects_tampering_and_a_wrong_passphrase(tmp_path):
     man = _fake_set(tmp_path, "weespas-20260101T000000Z", b"PGDMP synthetic dump", pf)
     v = pg_backup.verify_set(man, str(pf))
     assert v["ok"] and len(v["checks"]) == 2
+    # Since C1 this set is NOT "verified": it records no pg_dump version, so no compatible pg_restore
+    # can be selected and the archive was not listed — the state says so instead of passing.
+    assert v["state"] == "incomplete" and v["complete"] is False and v["not_verified"]
     other = tmp_path / "other"
     other.write_text("wrong-passphrase")
     other.chmod(0o600)

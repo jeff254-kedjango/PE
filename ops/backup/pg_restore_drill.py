@@ -12,8 +12,10 @@ PostgreSQL versions are an unsupported combination — a target older than the s
 that cannot read the archive or is newer than the target server (pg_backup.check_restore_tools).
 Then, timed phase by phase:
 
-  artifacts   SHA-256 of the encrypted file against the manifest → decrypt → SHA-256 of the clear
-              dump → `pg_restore --list` (any mismatch stops the drill)
+  artifacts   pg_backup.verify_set, complete: manifest structure, safe artifact paths (no traversal,
+              no symlinks), sizes, encrypted + decrypted SHA-256, media archive structure, and
+              `pg_restore --list` with the drill's own target-checked pg_restore. Anything short of
+              "verified" stops the drill BEFORE the target database is created.
   provision   CREATE DATABASE, then the service's privilege model (ops/db/privileges.py provision):
               the dump's owners and grants name these roles
   restore     pg_restore --single-transaction --exit-on-error (all or nothing)
@@ -36,6 +38,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess  # nosec B404: runs pg_restore / gpg / the app check with fixed argument vectors
 import sys
 import tempfile
@@ -46,8 +49,8 @@ from pathlib import Path
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
 
-from PE.ops.backup.pg_backup import (IncompatibleTools, check_restore_tools, decrypt, libpq_env, pg_tool, run,
-                                    sha256, tool_major, verify_set)
+from PE.ops.backup.pg_backup import (IncompatibleTools, check_restore_tools, libpq_env, manifest_errors, pg_tool,
+                                    run, tool_major, verify_set)
 from PE.ops.db import privileges as P
 
 
@@ -121,10 +124,18 @@ def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, pas
     if not _DB_NAME.match(target_db or ""):
         return {"service": service, "target_db": target_db, "ok": False, "phases": {},
                 "failed": "the target database name must be a plain lower-case identifier"}
-    manifest = json.loads(manifest_path.read_text())
-    enc = manifest_path.parent / manifest["file"]
+    # The manifest is validated BEFORE any of its values is used (as a path, a checksum or a version).
+    try:
+        manifest = json.loads(manifest_path.read_text())
+    except (OSError, ValueError) as exc:
+        return {"service": service, "target_db": target_db, "ok": False, "phases": {},
+                "failed": f"manifest unreadable ({type(exc).__name__})"}
+    bad = manifest_errors(manifest)
+    if bad:
+        return {"service": service, "target_db": target_db, "ok": False, "phases": {},
+                "failed": "malformed manifest: " + "; ".join(bad)}
     report: dict = {"service": service, "target_db": target_db, "backup": manifest["file"],
-                    "recovery_point": manifest["recovery_point"], "phases": {}}
+                    "recovery_point": manifest.get("recovery_point"), "phases": {}}
     t_start = time.monotonic()
 
     def phase(name, fn):
@@ -163,17 +174,17 @@ def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, pas
                               "pg_dump_major": manifest.get("pg_dump_major")}
 
         def artifacts():
-            if sha256(enc) != manifest["sha256"]:
-                raise DrillFailed("encrypted file checksum does not match the manifest")
-            if manifest.get("media"):
-                v = verify_set(manifest_path, passphrase_file)   # the media archive too
-                if not v["ok"]:
-                    raise DrillFailed("backup set verification: " + "; ".join(v["errors"]))
-            decrypt(enc, clear, passphrase_file)
-            if sha256(clear) != manifest["sha256_plain"]:
-                raise DrillFailed("decrypted dump checksum does not match the manifest")
-            toc = run([restore_tool, "--list", str(clear)]).stdout
-            return {"toc_entries": sum(1 for line in toc.splitlines() if line and not line.startswith(";"))}
+            # The SAME complete verification as `pg_backup --verify-manifest` (one implementation):
+            # safe artifact paths, sizes, both checksums, decryption, the media archive's structure,
+            # and `pg_restore --list` — with THIS drill's pg_restore, already checked against the target
+            # server above. Only a "verified" set proceeds; the verified clear-text dump is kept (in the
+            # drill's private work directory) so exactly those bytes are restored. Runs before the
+            # target database is created: an invalid archive never gets that far.
+            v = verify_set(manifest_path, passphrase_file, pg_restore=restore_tool, work_root=work,
+                           keep_dump_as=clear)
+            if not v["complete"]:
+                raise DrillFailed(f"backup set {v['state']}: " + "; ".join(v["errors"] + v["not_verified"]))
+            return {"toc_entries": v["toc_entries"], "checks": len(v["checks"])}
 
         def provision():
             nonlocal created
@@ -242,7 +253,7 @@ def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, pas
         report["failed"] = str(exc)
     finally:
         clear.unlink(missing_ok=True)
-        work.rmdir() if work.exists() and not any(work.iterdir()) else None
+        shutil.rmtree(work, ignore_errors=True)          # nothing decrypted outlives the drill
         report["rto_seconds"] = round(time.monotonic() - t_start, 3)
         if created and not keep:
             with admin.connect() as c:

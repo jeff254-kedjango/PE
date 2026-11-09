@@ -14,6 +14,11 @@ Status vocabulary: **PASS** (verified here, evidence named) · **FAIL** · **BLO
 outside this environment) · **NOT VERIFIED** (not established; never counted as passing) ·
 **NOT APPLICABLE**.
 
+> **Follow-up (§10, same date):** corrections on top of the committed `3a5916a` — pg_hba `samehost`
+> classification, CA-file usability, complete backup-set verification (real `pg_restore --list`),
+> manifest path safety, bounded tool timeouts, and **real TLS handshakes**. Rows of §5 that §10
+> supersedes are marked there.
+
 Companion documents: [`ops/README.md`](../../ops/README.md) (procedures; §1.2, §1.3, §2.2a, §3.2, §3.2a
 are new), [`ops/RUNBOOKS.md`](../../ops/RUNBOOKS.md) (new "database remediation checks" table),
 [`REPORT.md`](REPORT.md) (the earlier baseline report).
@@ -416,9 +421,9 @@ VERIFIED on any host (no scheduler exists in the inspected environment).
 | Integrity protection | 100 % guards present, enabled, effective | **PASS** (PG 14) | guard findings incl. shape; matrices; Commerce constraints |
 | Commerce extensions | postgis + pg_trgm installed and verified | **PASS** (PG 14 / PostGIS 3.2) | `test_db_readiness_postgres.py` |
 | Connection security (policy) | verified TLS required for remote production links | **PASS** (application-enforced, unit) | settings refuse; preflight `connection-tls` |
-| Connection security (live TLS) | a `verify-full` handshake against a TLS server | **NOT VERIFIED** | no TLS test server (§9) |
+| Connection security (live TLS) | a `verify-full` handshake against a TLS server | ~~NOT VERIFIED~~ → **PASS (PG 14), §10** | superseded: `tests/postgres/test_tls_connections.py` (real handshakes) |
 | Server hardening | ssl, SCRAM, pg_hba, listen_addresses, logging | **BLOCKED** (host-dependent) | `server-check` implemented and proven to detect the test cluster's weaknesses; production host not available |
-| Backup integrity | 100 % manifest checksums verified | **PASS** (PG 14) | `verify_set`, post-encryption decrypt check, tamper tests |
+| Backup integrity | 100 % manifest checksums verified | **PASS** (PG 14); *archive readability was NOT actually checked by `verify_set` at that point — corrected in §10 (C1)* | `verify_set`, post-encryption decrypt check, tamper tests |
 | Restoration | exact row counts and schema state recovered | **PASS** (PG 14) | drill data + model + app phases; 5/5 timed drills |
 | Version compatibility | client / server majors checked | **PASS** | real PG 18 `pg_restore` vs PG 14 target refused |
 | Failure handling | every induced failure reported, fail closed | **PASS** | §2 tests (offsite, gpg, passphrase, prune, lock, chain, versions, extension, privileges) |
@@ -508,3 +513,303 @@ TLS: create a test CA and server certificate (`openssl req -x509 …`), start a 
 `-c ssl=on -c ssl_cert_file=… -c ssl_key_file=…` and a `hostssl … scram-sha-256` rule, then run the
 preflight with `DATABASE_SSLMODE=verify-full DATABASE_SSLROOTCERT=<ca>` (expect `connection-tls PASS`)
 and with a wrong CA (expect the connection to fail, never to fall back).
+
+---
+
+## 10. Follow-up: connection auditing and backup-set verification (baseline `3a5916a`)
+
+Work tree on top of the committed `3a5916a` ("feat: harden PostgreSQL production readiness"),
+2026-11-09, same host and constraints as §1: the Windows PostgreSQL instance was not contacted;
+every test used disposable `initdb` clusters (PostgreSQL **14.24**) and synthetic data; nothing was
+committed, staged or pushed. Client tools for every PostgreSQL-14 test: `/usr/lib/postgresql/14/bin`
+(the harness pins `PG_BIN`; CI scripts run with `PG_BIN` unset). The PostgreSQL 18 **client** tools are
+used only where a test deliberately needs a newer client.
+
+### 10.1 Baseline evidence of the defects (executed, not inferred)
+
+`ops/…` probed directly on an untouched `git archive 3a5916a` and on this tree (no server needed;
+script and output kept outside the repository). Same inputs for both:
+
+| Probe | `3a5916a` | this tree |
+|---|---|---|
+| `host … samehost scram-sha-256` reported as clear-text network access | **no** (defect G1) | yes |
+| `hostnossl … samehost` reported | **no** (G1) | yes |
+| genuine `::1` loopback rule, as `pg_hba_file_rules` reports it (address `::1` + netmask `ffff:…:ffff`) | **flagged** as non-loopback — false positive (G1b) | not flagged |
+| CA "file" containing arbitrary text accepted for a remote production link | **yes** (G2) | refused |
+| CA path that is a directory | refused (`isfile`) | refused |
+| non-archive bytes with matching encrypted + clear-text checksums: `verify_set(…, passphrase)` | **`ok: true`** (C1) | `state: failed` (`pg_restore cannot read the database archive`) |
+| same set, no passphrase | `ok: true` — indistinguishable from a full check (C1) | `state: incomplete` |
+| manifest `"file": "../<other dir>/secret.dump.gpg"` | **read the file outside the set directory** and reported `encrypted SHA-256 matches` (D1) | refused before anything is read |
+
+### 10.2 Defects, root causes, corrections
+
+**G1 — `samehost` treated as loopback (HIGH).** `_addr_is_loopback()` returned `True` for the keyword
+`samehost`, so a `host`/`hostnossl` rule with it escaped the "non-loopback rule accepts unencrypted
+connections" audit. `samehost` matches *every* address of the server, including its network
+interfaces. **Correction** (`ops/db/connection_security.py`): a new `_hba_network()` returns an IP
+network only for explicit addresses; the keywords `samehost` / `samenet` / `all` and host names are
+never loopback (what they match depends on the host's interfaces at connection time, which the audit
+cannot reliably observe — classified conservatively). `hostssl` rules are still not reported as
+clear text, `reject` rules are ignored, `all` / `samenet` remain "open to every address".
+**G1b (found while fixing G1).** `pg_hba_file_rules` reports `::1/128` as address `::1` + netmask
+`ffff:…:ffff`, a form `ipaddress` rejects for IPv6, so the old code classified a genuine IPv6 loopback
+rule as non-loopback. Netmasks are now converted to prefix lengths (non-contiguous or family-mismatched
+masks → not loopback). Proven on a real server's `pg_hba_file_rules` (§10.3).
+
+**G2 — CA readability not established (MEDIUM).** `link_policy()` checked only `os.path.isfile()`.
+**Correction:** `ca_file_problem()` requires (after symlinks) a regular file that this process actually
+**opens and reads** (so permission bits, ACLs, MAC policy — or a privileged process bypassing them — are
+all accounted for by the real outcome), non-empty, ≤ 4 MiB, containing a PEM certificate that Python's
+TLS library loads (`load_verify_locations` + `get_ca_certs`). `sslrootcert=system` is accepted only
+when the process's own libpq (psycopg2 `libpq_version()`, here 16) is ≥ 16; unknown → refused. Messages
+name the path and reason only — never contents or credentials (tested). Loopback / unix-socket and
+non-production behaviour unchanged; `verify-full` still required.
+
+**C1 — "complete" verification never ran `pg_restore` (HIGH).** `verify_set()`'s docstring claimed the
+archive was checked by `pg_restore`; the code compared hashes only, and returned `ok` without a
+passphrase too. **Correction** (`ops/backup/pg_backup.py`) — one implementation used by the backup run,
+`--verify-manifest`, retention and the restore drill:
+* `manifest_errors()` validates the manifest's structure (types, 64-hex digests, non-negative integer
+  sizes, version ranges, artifact names and suffixes `.dump.gpg` / `.media.tar.gz.gpg`, distinct files)
+  **before** any value is used;
+* every artifact: existence, recorded size, SHA-256;
+* with the passphrase: the **database** dump is decrypted by `private_decrypt()` into a fresh
+  `mkdtemp` directory (0700) as a file created `O_CREAT|O_EXCL` 0600, its SHA-256 compared, then
+  `pg_restore --list` run on it (`archive_toc_entries`; the TOC count must equal the one recorded at
+  dump time); the file and directory are removed in a `finally` — success, failure, timeout,
+  exception; the **media** archive is streamed through `gpg` into a hashing reader and Python's
+  `tarfile` (`r|gz`) — checksum, structure, member names, file count — and is never handed to
+  `pg_restore`;
+* `select_list_tool()` chooses `pg_restore` by the recorded `pg_dump_major` (PG_BIN, else
+  `/usr/lib/postgresql/<major>/bin`, else PATH) and refuses one older than the archive's `pg_dump`, or
+  one that is unavailable — a **failure**, never a pass;
+* explicit **states**: `verified` (everything above passed; CLI exit 0), `incomplete` (nothing failed
+  but something could not be checked: no passphrase, or no `pg_dump_major` in the manifest; exit 3),
+  `failed` (exit 1). An unsafe passphrase file yields a `failed` JSON result, not a traceback;
+* the backup run now requires `verified` for the set it just wrote (replacing its two separate
+  streamed decrypt checks — the duplicate implementation `decrypted_sha256()` was removed) and records
+  `decrypt_verified`, `archive_verified`, `verified_with_pg_restore_major`, `verify_seconds`;
+* the restore drill's artifacts phase **is** `verify_set(…, pg_restore=<the drill's target-checked
+  tool>, keep_dump_as=…)`: it runs before `CREATE DATABASE`, only a `verified` set proceeds, and the
+  drill restores exactly the bytes that were verified. The drill validates the manifest first and keeps
+  its stricter `check_restore_tools` (a listing is proof of readability, not of restorability into
+  every server version: the PG 18 client lists a PG 14 archive, and the drill still refuses it for a
+  PG 14 target — tested). The drill's private work directory is now removed in full.
+
+**C2 — tool timeouts did not bound the wait (MEDIUM, found during verification).** A timed-out `gpg` was
+killed, but a grandchild holding the pipe kept `communicate()` waiting until it exited: the induced
+1-second decryption timeout took **30.2 s** (measured in the first CI run's `--durations`). Tools now run
+in their own session (`start_new_session=True`) and the whole process group is killed on timeout or
+exception; `pg_restore --list` uses the same bounded `Popen` path. The same test now takes **1.2 s** and
+asserts the bound (< 15 s).
+
+**C3 — the drill leaked its private work directory (LOW, found during verification).** `3a5916a`
+removed the drill's work directory only when it was empty (`work.rmdir() if … not any(work.iterdir())`);
+the restored application, run with that directory as its working directory in the `app` phase, creates
+`uploads/` there, so every successful drill left a `pe-drill-*` directory behind (several were found in
+`/tmp`; the decrypted dump itself was always removed). It is now removed with `shutil.rmtree` in the
+drill's `finally`. Regression: `test_a_valid_set_still_restores_through_the_drill` records the drill's
+own `mkdtemp` and asserts it no longer exists. (Pre-existing `/tmp/pe-drill-*` directories were left
+in place: not all can be attributed to this work's runs.)
+
+**D1 — manifest artifact paths (HIGH).** Names from the manifest were joined to the set directory and
+followed. **Correction:** `safe_artifact()` — names must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$`
+without `..` (no absolute paths, separators, hidden or empty names); `lstat` — symlinks are refused,
+never followed; the artifact must be a regular file and its resolved path must lie directly in the set
+directory. Applied identically to database and media artifacts, and to `_valid_sets()` (retention),
+where a traversing or symlinked artifact no longer counts as a recovery copy.
+
+### 10.3 Real TLS handshakes — **PASS** (PostgreSQL 14.24, libpq 16)
+
+`weespas/tests/postgres/test_tls_connections.py` (7 tests): a throwaway CA and a server certificate for
+`pe-db.test` generated with `cryptography` (pinned dependency; `weespas/tests/tls_certs.py`); a
+disposable cluster with `ssl=on`, `ssl_min_protocol_version=TLSv1.2`, `pg_hba` = `hostssl` + SCRAM for
+127.0.0.1/32 and ::1/128, `hostnossl … reject`; a second disposable cluster without TLS. The application
+connects through its production path (`Settings()` with `APP_ENV=production`, then
+`make_request_engine`) to `pe-db.test` — remote for the policy — with libpq `hostaddr=127.0.0.1` (no
+DNS); the password is generated per run and passed only via `PGPASSWORD` (asserted absent from all
+output).
+
+| Case | Result |
+|---|---|
+| right CA, matching host name, `verify-full` | **connected; `pg_stat_ssl.ssl = true`, TLS 1.2/1.3, cipher recorded** |
+| unrelated CA | refused: `certificate verify failed` |
+| host names the certificate does not carry (`other-db.test`, …) | refused: `does not match host name` |
+| CA path a directory / not a certificate / absent | refused at settings load, before connecting |
+| `verify-full` against the server **without** TLS | refused: `server does not support SSL` (control: the same server accepts a deliberate `sslmode=disable` connection — so this is a refusal to fall back, not an outage) |
+| `prefer` / `require` / `verify-ca` / `disable` for the remote production URL | refused at settings load |
+| non-TLS client against the TLS server | rejected by the server (`no encryption`) |
+| `server_findings()` on the TLS cluster's real `pg_hba_file_rules` (incl. `::1` + netmask) | no clear-text / open-rule finding; `ssl=on` |
+
+Not covered (NOT VERIFIED): client-certificate authentication, certificate revocation (CRL), and TLS on
+a PostgreSQL 18 server.
+
+### 10.4 Tests (exact commands, actual results)
+
+New tests — all passed, none skipped (counts from the CI JUnit reports of the final runs):
+
+| File | Tests | Server |
+|---|---|---|
+| `weespas/tests/test_connection_security_unit.py` | 38 | none |
+| `weespas/tests/test_backup_verification_unit.py` | 38 | none (stand-in `pg_restore` where the subject is verify_set's *reaction* to the tool: version, exit, hang) |
+| `weespas/tests/postgres/test_backup_verification.py` | 9 | PG 14, **real** `pg_restore`, real backups, real drill |
+| `weespas/tests/postgres/test_tls_connections.py` | 7 | PG 14 with TLS, real handshakes |
+
+Requirement → test map (C = backup verification, D = paths): C.1 valid set →
+`test_a_real_backup_set_is_completely_verified`; C.2 media not given to pg_restore →
+`test_only_the_decrypted_dump_reaches_the_real_pg_restore` (wrapper around the real binary) and
+`test_the_media_archive_is_checked_as_a_gzip_tar`; C.3 malformed archive with matching checksums →
+`test_an_archive_real_pg_restore_cannot_read_fails_despite_matching_checksums` (truncated real dump,
+random bytes, empty); C.4/C.5 corruption / wrong passphrase →
+`test_a_corrupted_ciphertext_and_a_wrong_passphrase_fail`; C.6 → `test_a_missing_artifact_or_wrong_size_fails`;
+C.7 → `test_incompatible_or_unavailable_pg_restore_is_a_failure`; C.8 →
+`test_without_a_passphrase_verification_is_incomplete_never_verified`,
+`test_the_cli_exit_status_distinguishes_verified_incomplete_and_failed`; C.9/C.10 plaintext removal →
+success tests above plus `test_plaintext_is_removed_after_a_pg_restore_timeout`,
+`…_after_a_decryption_timeout`, `…_after_an_unexpected_exception` (ValueError, KeyboardInterrupt);
+C.11 → `test_the_drill_refuses_an_invalid_archive_before_creating_its_target` (no database, no role
+created), `test_the_drill_refuses_a_malformed_manifest_before_touching_the_target`; D →
+`test_unsafe_database_artifact_names_are_refused_before_anything_is_read` (15 names; asserts nothing is
+opened), `test_unsafe_media_artifact_names_are_refused`, `test_symlinked_artifacts_are_refused_not_followed`
+(byte-identical target outside the set; asserts it is never read), `test_a_directory_in_place_of_an_artifact_is_refused`,
+`test_ordinary_artifact_names_are_accepted`, `test_retention_does_not_count_a_set_whose_manifest_escapes_its_directory`.
+G1 → `test_a_non_tls_rule_using_samehost_is_flagged[host|hostnossl]`,
+`test_a_hostssl_rule_using_samehost_is_not_reported_as_clear_text`, `test_explicit_loopback_rules_stay_loopback`
+(6), `test_everything_else_is_not_loopback` (14), `test_reject_all_and_samenet_handling_is_preserved`.
+G2 → `test_a_valid_readable_ca_file_is_accepted`, `test_unusable_ca_files_are_rejected` (missing,
+directory, empty, text, bad PEM, FIFO), `test_an_unreadable_ca_file_is_rejected_deterministically`
+(denial injected at the open, so it holds under a privileged user; plus a real `chmod 000` when the user
+is not root — here uid 1001), `test_missing_ca_configuration_is_rejected_for_remote_production`,
+`test_system_trust_store_depends_on_the_linked_libpq`, `test_loopback_and_non_production_behaviour_is_unchanged`.
+
+Existing tests changed (no assertion removed or weakened): `test_db_readiness_unit.py` — the `ca_file`
+fixture now holds a real test CA (its placeholder body was accepted only because of G2), and
+`test_verify_set_detects_tampering_and_a_wrong_passphrase` gained assertions that its set (no
+`pg_dump_major`) is `incomplete`, not verified; `test_backup_hardening.py` — the check count is 5
+(adds the archive listing and media tar) with new assertions on `state`, `toc_entries`, `media_files`.
+One existing assertion (`test_backup_restore.py`: drill errors contain "checksum does not match" /
+"gpg failed") failed on the first full run because the shared verifier worded its errors differently;
+the **messages** were made to carry both phrasings — the test is unchanged.
+
+A test-ordering defect in a NEW test was found and fixed before the final runs:
+`test_the_drill_refuses_an_invalid_archive_before_creating_its_target` asserted that the owner role did
+not exist on the module-shared target cluster, which is false after a successful drill in the same module
+(roles are cluster-wide). It now asserts that the cluster's databases and roles are unchanged by the
+refused drill (a stronger statement); verified in both test orders.
+
+Final runs (all on the final code, sequentially, `PG_BIN` unset as in CI):
+
+| Command | Result |
+|---|---|
+| `ci/test-backend.sh weespas-postgres` (PG 14, `WEESPAS_REQUIRE_PG_TESTS=1`, skip guard) | **522 passed, 0 skipped** (§3.1: 506 → +16) |
+| `ci/test-backend.sh weespas` (SQLite + private Redis; not PostgreSQL evidence) | **892 passed, 0 skipped** (§3.1: 816 → +76) |
+| `ci/test-backend.sh commerce` (PG 14 + PostGIS 3.2) | **1022 passed** + **1018 passed** (PostgreSQL pass; 4 deselected by the script's design), 0 skipped |
+| `git diff --check` | clean |
+| `ruff check --select E9,F63,F7,F82,F401,F841` on every changed / new Python file | clean |
+
+Earlier run of the same chain (before C2 and the message wording): weespas-postgres 521 passed /
+**1 failed** (the wording, above) → fixed; then 522 passed. Weespas 892, Commerce 1022 + 1018 passed.
+
+### 10.5 Performance (old = `3a5916a`, new = this tree; same disposable PG 14.24 cluster, same data)
+
+Harness: `dev/bench/db_verification_bench.py`; raw results
+[`dev/bench/results/db_verification_2026-11-09.json`](../../dev/bench/results/db_verification_2026-11-09.json)
+(final code) and `…_run1_before_C2.json` (the same benchmark one revision earlier, kept for transparency).
+Server PostgreSQL 14.24 (`shared_buffers=128MB`, `work_mem=4MB`, `fsync=on`, `synchronous_commit=on`,
+`max_connections=100`), client `pg_restore` 14.24, Python 3.10.12, WSL2 / i7-8665U. Dataset: the
+657-row synthetic legacy fixture adopted to `e8f9a0b1c2d3`. Protocol: **10 rounds per workload,
+alternating the trees in ABBA order**, each round a fresh process with its own warm-up; percentiles
+over the pooled samples.
+
+| Workload | Samples per tree | Old P50 / P95 (ms) | New P50 / P95 (ms) | Change P50 / P95 |
+|---|---|---|---|---|
+| **Readiness / start-up verification** (`verify_database` as `weespas_app`; 30 warm-up + 200 per round) | 2 000 | 23.74 / 32.57 | 23.71 / 28.32 | −0.1 % / **−13.1 %** |
+| Production `Settings()` with a remote `verify-full` URL + real CA file (30 + 200 per round) | 2 000 | 1.83 / 2.68 | 2.68 / 3.96 | **+46.7 % / +47.8 %** (+0.85 / +1.28 ms) |
+| Backup verification **with** passphrase (1 + 10 per round) — old: checksums + decryption; new: complete | 100 | 378.9 / 500.0 | 406.3 / 550.2 | +7.2 % / +10.0 % (+27 / +50 ms) |
+| Backup verification, new, **no** passphrase (state `incomplete`) | 100 | — | 1.54 / 2.86 | — |
+| Whole `pg_backup` run (dump + encrypt + verify + manifest), 10 runs each | 10 | median 1 588, max 2 066 | median 1 609, max 1 708 | +1.3 % (median) |
+
+Backup set measured: dump 147 015 B (29 749 B encrypted, 354 TOC entries), media 20 files
+(401 971 B encrypted). States observed: old `verified` (its own, checksum-based notion); new
+`verified` with the passphrase, `incomplete` without — exactly as specified.
+
+**Readiness target (≤ 5 % P95): PASS.** The code path is unchanged by this work (the CA check runs in
+`Settings`, not in `verify_database`); −13.1 % is noise — two old-side rounds had P95 44–46 ms against
+26–32 ms for the rest; per-round P95 ranges overlap fully (old 26.4–46.4, new 25.8–30.9). The earlier
+run gave −0.6 % P95 for the same workload.
+
+**Settings (+0.85 ms P50 / +1.28 ms P95, once per process start).** Investigated with a
+micro-profile of the same call (2 000 iterations): `stat` 0.001 ms, open + read 0.03 ms,
+`ssl.SSLContext()` 0.22 / 0.47 ms, context + `load_verify_locations` + `get_ca_certs` 0.52 / 0.99 ms;
+the whole `ca_file_problem` 0.62 / 1.31 ms. ~85 % is the TLS library parsing the certificate — the part
+that detects an unloadable CA. `settings = Settings()` runs once per process (and in the preflight),
+never per request; the cost was kept rather than weaken the check. Unaffected: loopback links and
+`check_files=False` callers (0.011 ms).
+
+**Verification (+27 ms P50).** Added work: `pg_restore --list` (measured alone on a 110 KB archive:
+11.3 / 26.7 ms), the tar walk of the media archive, and the private temp file. Each `gpg` invocation
+is dominated by the deliberately expensive key derivation (`--s2k-count 65011712`; ~160–250 ms, very
+noisy here: two back-to-back identical decrypts measured 157 and 194 ms P50) and both trees make two.
+The private-file write is not separable from that noise. The earlier run (`…_run1_before_C2.json`)
+measured +8.6 % P50 / **+33.8 % P95** for the same comparison — per-round P95 there spanned 526–850 ms
+(old) and 579–1 085 ms (new); the final run's +10.0 % P95 is the figure on the final code, and both are
+reported. The whole backup run is unchanged (+1.3 %) because the two former stand-alone streamed
+decrypt checks were replaced by the one complete verification.
+
+These are **verification-performance** figures for a 657-row database. They are not an RTO and no
+recovery objective has been measured.
+
+### 10.6 Status of this follow-up
+
+| Requirement | Status | Evidence |
+|---|---|---|
+| `samehost` cannot bypass the non-TLS host-rule audit | **PASS** | G1 unit tests; §10.1 probe |
+| explicit IPv4 / IPv6 loopback rules keep their classification (incl. as the server reports them) | **PASS** | unit tests; `test_server_check_on_the_tls_cluster` (real `pg_hba_file_rules`) |
+| unreadable / invalid / missing CA refused for remote production | **PASS** | G2 unit tests; `test_an_unusable_ca_is_refused_before_any_connection` |
+| complete verification = decrypted dump listed by a compatible `pg_restore` | **PASS** | §10.4 C.1–C.3 |
+| incomplete verification never reported as complete | **PASS** | C.8 (state + exit 3) |
+| incompatible / unavailable `pg_restore` → failure | **PASS** | C.7 |
+| temporary plaintext private and removed on every path | **PASS** | C.9 / C.10 (modes 0600 / 0700 observed by the tool itself); drill work directory: C3 |
+| manifest paths cannot escape the set or follow symlinks | **PASS** | D tests (nothing outside the set opened) |
+| drill rejects invalid artifacts before creating the target | **PASS** | C.11 (PG 14, real drill) |
+| real TLS handshake (right CA ok; wrong CA, host mismatch, no fallback refused) | **PASS (PG 14)** | §10.3 |
+| existing suites pass without weakened assertions | **PASS** | §10.4 final runs |
+| readiness / start-up verification P95 regression ≤ 5 % | **PASS** (−13.1 % P95, noise; earlier run −0.6 %) | §10.5, `dev/bench/results/db_verification_2026-11-09.json` |
+| verification time measured incl. decryption and `pg_restore --list` | **PASS** (measured: P50 406 ms / P95 550 ms) | §10.5 |
+| PostgreSQL 18 **server** | **NOT VERIFIED** | no PG 18 server binaries on this host (§9) |
+| production TLS (real certificates, the production host's `pg_hba`, CA distribution) | **NOT VERIFIED** / operator | §6 items 3–4 |
+| production recovery objectives (RTO / RPO) | **NOT VERIFIED** | §10.5 times are verification performance only |
+
+### 10.7 Limitations and operator-dependent work
+
+* `samehost` / `samenet` are classified without knowing the host's interfaces. A `host … samehost` rule
+  on a host whose only interface is loopback is therefore reported too (a conservative false
+  positive); the remedy is to write the explicit loopback networks.
+* The CA check proves the file is a loadable certificate readable by *the process that runs the
+  check* — the services check at their own start-up, so that is the service user. A preflight or
+  `server-check` run as another user proves it for that user only.
+* `pg_restore --list` proves archive readability by that client; restorability into a given server is
+  proven only by a restore drill against that server (unchanged requirement: monthly drill, §3.2a).
+* Verification decrypts the dump to `$TMPDIR` (or the drill's work directory). On a host where `/tmp`
+  is a shared or persistent disk, point `TMPDIR` at a private tmpfs for the backup / verification user.
+* Old manifests without `pg_dump_major` (written before `3a5916a`, which introduced it) can only be
+  `incomplete`; re-verify by restoring them in a drill, or take a new backup.
+* Operator-dependent (unchanged from §6): server certificate and `ssl=on` on the production host,
+  `pg_hba` (`hostssl` + SCRAM, explicit networks, final `reject`), CA distribution to the services
+  (readable by the service user), the backup schedule and the monthly drill.
+
+### 10.8 Files changed by this follow-up
+
+Modified: `ops/db/connection_security.py` (G1, G1b, G2), `ops/backup/pg_backup.py` (C1, C2, D1;
+`decrypted_sha256` removed), `ops/backup/pg_restore_drill.py` (manifest validation first; artifacts
+phase = complete `verify_set`; work directory removed in full — C3), `ops/README.md`, `ops/RUNBOOKS.md`,
+`weespas/tests/test_db_readiness_unit.py`, `weespas/tests/postgres/test_backup_hardening.py`, this report.
+
+New: `weespas/tests/tls_certs.py`, `weespas/tests/test_connection_security_unit.py`,
+`weespas/tests/test_backup_verification_unit.py`, `weespas/tests/postgres/test_backup_verification.py`,
+`weespas/tests/postgres/test_tls_connections.py`, `dev/bench/db_verification_bench.py`,
+`dev/bench/results/db_verification_2026-11-09.json`,
+`dev/bench/results/db_verification_2026-11-09_run1_before_C2.json`.
+
+Not touched: Alembic migrations, the services' application code (only their shared `ops/` dependency),
+InSAR, Commerce, authentication and frontend code.

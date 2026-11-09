@@ -142,7 +142,7 @@ Application-enforced (both services, `ops/db/connection_security.py`):
 
 | Link | Requirement | Enforcement |
 |---|---|---|
-| production, remote host | `sslmode=verify-full` + explicit CA (`DATABASE_SSLROOTCERT=/etc/pe/db-ca.crt`, or `sslrootcert=` in the URL; `system` = the OS trust store, libpq ≥ 16) | settings refuse to load otherwise → the process does not start; preflight `connection-tls` also checks that the live session IS encrypted (`pg_stat_ssl`) |
+| production, remote host | `sslmode=verify-full` + explicit CA (`DATABASE_SSLROOTCERT=/etc/pe/db-ca.crt`, or `sslrootcert=` in the URL; `system` = the OS trust store, accepted only when the process's libpq is ≥ 16). The CA file must be a regular file (symlinks to one are fine) that the **service's own user can open and read**, holding a PEM certificate the TLS library loads | settings refuse to load otherwise → the process does not start; preflight `connection-tls` also checks that the live session IS encrypted (`pg_stat_ssl`). Real handshakes (right CA, wrong CA, host-name mismatch, no-TLS server) are tested: `tests/postgres/test_tls_connections.py` |
 | production, unix socket / loopback | TLS not applicable (never on a network) | preflight reports `NOT APPLICABLE` (not `PASS`) |
 | development / test | any | — |
 
@@ -173,7 +173,10 @@ hostssl commerce   commerce_migrator,commerce_backup 10.20.9.0/28  scram-sha-256
 host    all        all                              0.0.0.0/0      reject
 host    all        all                              ::/0           reject
 ```
-plus a host firewall admitting TCP 5432 only from the same approved subnets. Observed on the local
+plus a host firewall admitting TCP 5432 only from the same approved subnets. `server-check` treats
+`samehost`, `samenet`, `all` and host names as NON-loopback (`samehost` matches every address of the
+server, including its network interfaces): a `host` / `hostnossl` rule using them is reported as
+accepting unencrypted network connections — use `hostssl`, or explicit `127.0.0.1/32` / `::1/128`. Observed on the local
 Windows development instance (2026-11; evidence only, not changed): `listen_addresses='*'`,
 `ssl=off`, loopback-only SCRAM rules, Windows Firewall default-deny with no 5432 rule, disconnection
 logging off. These are development-environment weaknesses; a production host must be inspected on its
@@ -347,12 +350,27 @@ python -m PE.ops.backup.pg_restore_drill --service weespas \
 Status semantics (`latest.json`): `status` is `ok` only when a verified local set was written AND the
 off-host copy succeeded (or none is required); `local` (`ok`/`failed`) and `offsite` (`ok` /
 `not configured` / `failed: …`) are reported separately; `--require-offsite` turns "not configured"
-into a failure (recommended in production). After encryption the file is decrypted again (streamed)
-and compared with the dump's SHA-256; the set is re-verified from disk. A failure leaves no clear text
+into a failure (recommended in production). After writing, the set is verified COMPLETELY from disk
+(below) and the run fails unless the result is `verified`; the manifest then records
+`decrypt_verified`, `archive_verified` and the `pg_restore` major used. A failure leaves no clear text
 and no unverified artifact. Pruning runs only after a fully successful run and only counts COMPLETE
 sets (`--keep-min` ≥ 1), so it can never remove the only valid recovery copy.
-`python -m PE.ops.backup.pg_backup --verify-manifest <set>.manifest.json` re-verifies any set
-(encrypted and, with `BACKUP_PASSPHRASE_FILE`, decrypted checksums, media included).
+
+**Verifying a set** (`pg_backup.verify_set`, one implementation used by the backup run, the CLI and
+the restore drill): `python -m PE.ops.backup.pg_backup --verify-manifest <set>.manifest.json`
+
+| Exit | State | Meaning |
+|---|---|---|
+| 0 | `verified` | manifest well-formed; every artifact a plain regular file inside the set directory (no absolute path, `..`, separator, hidden name or symlink — symlinks are refused, never followed) with its recorded size and SHA-256; each decrypts with `BACKUP_PASSPHRASE_FILE` to its recorded clear-text SHA-256; the database dump is **listed by a compatible `pg_restore --list`** (not older than the recorded `pg_dump`; TOC count equal to the one recorded at dump time); the media archive is a readable gzip tar with the recorded file count (it is never given to `pg_restore`) |
+| 3 | `incomplete` | nothing failed, but not everything could be checked — no passphrase (ciphertext checksums only), or a manifest without `pg_dump_major`. **Not** a verified backup |
+| 1 | `failed` | anything checked was wrong, or `pg_restore` is incompatible / unavailable |
+
+The decrypted dump exists only during verification, in a fresh private directory (0700, file 0600,
+created exclusively; `--verify-manifest` uses `$TMPDIR`) and is removed on success, failure, timeout
+(default 1 h per tool invocation) and exception. A successful `pg_restore --list` proves the archive is
+READABLE by that client, not that it restores into every server version: the restore drill keeps its
+stricter source / target / client check, and runs this same complete verification (with its own,
+target-checked `pg_restore`) before it creates the target database.
 
 Versions: `pg_dump` must be ≥ the server's major (checked); `PG_BIN` is used when set, otherwise the
 server's own `/usr/lib/postgresql/<major>/bin`, otherwise `PATH`. The manifest records the server and

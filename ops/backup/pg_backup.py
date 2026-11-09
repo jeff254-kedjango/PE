@@ -21,9 +21,11 @@ sequences and large objects only, BYPASSRLS, member of no role, owns nothing). O
      describe the same instant; `pg_restore --list` must then read the archive (structural check);
   3. encrypts it (gpg symmetric, AES-256, passphrase from BACKUP_PASSPHRASE_FILE: a regular file
      owned by this user, mode 0600) and deletes the clear-text dump; SHA-256 of both forms go into
-     `<name>.manifest.json`. The encrypted file is then decrypted AGAIN, streamed, and its SHA-256 compared with the dump's
-     (an independent proof that the ciphertext restores to exactly what was dumped), and the written
-     set is re-verified from disk against its manifest (verify_set);
+     `<name>.manifest.json`. The written set is then verified COMPLETELY from disk (verify_set):
+     every artifact a plain regular file inside the set directory with its recorded size and SHA-256,
+     decrypted (into a private 0700 directory, file 0600, removed afterwards) to its recorded
+     clear-text SHA-256, and the dump listed by a compatible `pg_restore --list`; the media archive
+     streamed through a gzip-tar reader. Anything less than "verified" fails the run;
   4. optionally (--media DIR) archives and encrypts the uploaded-media directory the same way;
   5. optionally ships the files off-host: BACKUP_OFFSITE_CMD, a command template run once per file
      with {file} substituted (e.g. `aws s3 cp {file} s3://pe-backups/weespas/`). A failed transfer
@@ -40,6 +42,7 @@ server's own /usr/lib/postgresql/<major>/bin, else PATH); the server and pg_dump
 in the manifest so a restore can refuse an unsupported target (pg_restore_drill).
 
     python -m PE.ops.backup.pg_backup --verify-manifest DEST/<set>.manifest.json   # any set, any time
+        # exit 0 verified · 3 incomplete (no BACKUP_PASSPHRASE_FILE: ciphertext checksums only) · 1 failed
 
 Credentials never appear on a command line: the password reaches pg_dump through PGPASSFILE /
 PGPASSWORD in its environment, the passphrase as a file descriptor path. Exit status: 0 ok, 1 failed.
@@ -50,6 +53,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess  # nosec B404: runs pg_dump / pg_restore / gpg with fixed argument vectors
@@ -173,60 +177,386 @@ def check_passphrase_file(pf: str) -> None:
         raise RuntimeError("the passphrase file is empty")
 
 
-def decrypted_sha256(src: Path, passphrase_file: str) -> tuple[str, int]:
-    """SHA-256 and size of the DECRYPTED content, streamed (no clear text touches the disk): proves
-    the ciphertext decrypts with the passphrase to exactly the bytes that were dumped."""
-    h, n = hashlib.sha256(), 0
-    proc = subprocess.Popen(["gpg", "--batch", "--quiet", "--pinentry-mode", "loopback", "--passphrase-file",  # nosec B603 B607
-                             passphrase_file, "--decrypt", str(src)], stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE)
-    assert proc.stdout is not None
-    for chunk in iter(lambda: proc.stdout.read(1 << 20), b""):
-        h.update(chunk)
-        n += len(chunk)
-    err = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
-    if proc.wait() != 0:
-        raise RuntimeError(f"gpg could not decrypt {src.name}: {err.strip()[-400:]}")
-    return h.hexdigest(), n
+# ---- backup-set verification -------------------------------------------------------------------
+#
+# One implementation, used by the backup run itself (after writing a set), by `--verify-manifest`
+# (any set, any time), by _valid_sets (retention) for the structural part, and by the restore drill
+# (before it creates anything). Verification STATES — never collapsed into a bare ok:
+#
+#   "verified"    every artifact exists inside the set directory as a regular file with its recorded
+#                 size and SHA-256; each decrypts with the passphrase to its recorded clear-text
+#                 SHA-256; the database dump is a custom-format archive that a compatible pg_restore
+#                 actually lists; the media archive (if any) is a readable gzip tar with the recorded
+#                 number of files. Exit 0.
+#   "incomplete"  nothing failed, but not everything could be checked (no passphrase given: checksums
+#                 of the ciphertext only; or the manifest predates the version metadata needed to pick
+#                 a compatible pg_restore). Exit 3 — never reported as verified.
+#   "failed"      anything checked was wrong (malformed manifest, unsafe or missing artifact, size,
+#                 checksum, decryption, archive unreadable, incompatible or unavailable pg_restore).
+#                 Exit 1.
+#
+# A successful `pg_restore --list` proves the archive is READABLE by that pg_restore — not that it can
+# be restored into every server version: the restore drill keeps its stricter source / target / client
+# checks (check_restore_tools).
+
+VERIFIED, INCOMPLETE, FAILED = "verified", "incomplete", "failed"
+_ARTIFACT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$")
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+DB_SUFFIX = ".dump.gpg"
+MEDIA_SUFFIX = ".media.tar.gz.gpg"
+VERIFY_TIMEOUT_S = 3600
 
 
-def verify_set(manifest_path: Path, passphrase_file: str | None = None) -> dict:
-    """Independent verification of one backup set against its manifest: every artifact exists with
-    the recorded size and SHA-256; with the passphrase, each decrypts to the recorded clear-text
-    SHA-256, and the database archive is readable by pg_restore. Returns {"ok", "checks", "errors"}."""
-    out: dict = {"manifest": manifest_path.name, "checks": [], "errors": []}
+class UnsafeArtifact(ValueError):
+    """A manifest names an artifact that is not a plain regular file inside its backup-set directory."""
+
+
+def _is_int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def manifest_errors(m) -> list[str]:
+    """Structural validation of a manifest BEFORE any of its values is used (as a path, a size, a
+    checksum or a version). Empty = well-formed."""
+    if not isinstance(m, dict):
+        return ["the manifest is not a JSON object"]
+    errs = []
+
+    def artifact(entry: dict, kind: str, suffix: str):
+        name = entry.get("file")
+        if not isinstance(name, str) or not name:
+            errs.append(f"{kind} artifact: missing file name")
+        elif not _ARTIFACT_NAME.match(name) or ".." in name or not name.endswith(suffix):
+            errs.append(f"{kind} artifact: invalid file name {name[:80]!r} (a plain name ending in {suffix} "
+                        "inside the backup-set directory is required)")
+        for key in ("sha256", "sha256_plain"):
+            if not isinstance(entry.get(key), str) or not _SHA256_HEX.match(entry[key]):
+                errs.append(f"{kind} artifact: {key} is not a SHA-256 hex digest")
+        size = entry.get("bytes")
+        if kind == "database" and size is None:
+            errs.append("database artifact: recorded size (bytes) missing")
+        if size is not None and (not _is_int(size) or size < 0):
+            errs.append(f"{kind} artifact: recorded size is not a non-negative integer")
+    artifact(m, "database", DB_SUFFIX)
+    media = m.get("media")
+    if media is not None:
+        if not isinstance(media, dict):
+            errs.append("media: not an object")
+        else:
+            artifact(media, "media", MEDIA_SUFFIX)
+            if "files" in media and (not _is_int(media["files"]) or media["files"] < 0):
+                errs.append("media artifact: files is not a non-negative integer")
+            if media.get("file") == m.get("file"):
+                errs.append("media and database artifacts name the same file")
+    for key in ("pg_dump_major", "server_major"):
+        v = m.get(key)
+        if v is not None and (not _is_int(v) or not 9 <= v <= 99):
+            errs.append(f"{key} is not a PostgreSQL major version")
+    return errs
+
+
+def safe_artifact(set_dir: Path, name: str) -> Path:
+    """The artifact `name` of the set in `set_dir`, refusing anything but a plain regular file directly
+    inside it: no absolute path, separator, traversal or hidden name (manifest_errors), no symlink (it
+    is never followed — lstat), and the resolved path must still be inside the set directory."""
+    if not isinstance(name, str) or not _ARTIFACT_NAME.match(name) or ".." in name:
+        raise UnsafeArtifact(f"invalid artifact name {str(name)[:80]!r}")
+    base = set_dir.resolve()
+    p = base / name
+    try:
+        st = os.lstat(p)
+    except FileNotFoundError:
+        raise UnsafeArtifact(f"artifact {name} missing") from None
+    import stat as _stat
+    if _stat.S_ISLNK(st.st_mode):
+        raise UnsafeArtifact(f"artifact {name} is a symbolic link (not followed)")
+    if not _stat.S_ISREG(st.st_mode):
+        raise UnsafeArtifact(f"artifact {name} is not a regular file")
+    if p.resolve().parent != base:
+        raise UnsafeArtifact(f"artifact {name} resolves outside the backup-set directory")
+    return p
+
+
+def _kill_group(proc) -> None:
+    """Kill the child AND everything it started: the tools run in their own session (process group),
+    so a grandchild holding a pipe open cannot keep the caller waiting past its timeout."""
+    import signal
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, AttributeError):
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+class _Watchdog:
+    """Kills a child (and its process group) that outlives `timeout` seconds: a hung gpg / pg_restore
+    is a failure, and the wait for it is bounded."""
+
+    def __init__(self, proc, timeout: float):
+        import threading
+        self.fired = False
+        self._proc = proc
+        self._t = threading.Timer(timeout, self._kill)
+        self._t.daemon = True
+        self._t.start()
+
+    def _kill(self):
+        self.fired = True
+        _kill_group(self._proc)
+
+    def cancel(self):
+        self._t.cancel()
+
+
+def _gpg_decrypt_cmd(src: Path, passphrase_file: str) -> list[str]:
+    return ["gpg", "--batch", "--quiet", "--pinentry-mode", "loopback", "--passphrase-file", passphrase_file,
+            "--decrypt", str(src)]
+
+
+class _HashingReader:
+    """A file-like reader that hashes everything read through it (streamed media verification)."""
+
+    def __init__(self, raw):
+        self.raw, self.h, self.n = raw, hashlib.sha256(), 0
+
+    def read(self, size=-1):
+        b = self.raw.read(size)
+        self.h.update(b)
+        self.n += len(b)
+        return b
+
+    def drain(self):
+        while self.read(1 << 20):
+            pass
+
+
+def private_decrypt(src: Path, passphrase_file: str, *, work_root: Path | None = None,
+                    timeout: float = VERIFY_TIMEOUT_S):
+    """Context manager: decrypt `src` into a file that only this user can read, inside a fresh private
+    directory (0700, the file 0600, created exclusively), yield (path, sha256, size), and REMOVE both on
+    exit — success, failure, timeout or exception alike. Nothing decrypted is ever printed."""
+    import contextlib
+    import tempfile
+
+    @contextlib.contextmanager
+    def _cm():
+        d = Path(tempfile.mkdtemp(prefix="pe-verify-", dir=str(work_root) if work_root else None))
+        os.chmod(d, 0o700)
+        out = d / "plain"
+        try:
+            fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                proc = subprocess.Popen(_gpg_decrypt_cmd(src, passphrase_file), stdout=fd,  # nosec B603 B607
+                                        stderr=subprocess.PIPE, start_new_session=True)
+                dog = _Watchdog(proc, timeout)
+                try:
+                    _o, err = proc.communicate()
+                finally:
+                    dog.cancel()
+            finally:
+                os.close(fd)
+            if dog.fired:
+                raise RuntimeError(f"decrypting {src.name} timed out after {timeout:.0f}s")
+            if proc.returncode != 0:
+                raise RuntimeError(f"gpg failed to decrypt {src.name} (wrong passphrase or damaged file): "
+                                   f"{err.decode(errors='replace').strip()[-300:]}")
+            yield out, sha256(out), out.stat().st_size
+        finally:
+            try:
+                out.unlink(missing_ok=True)
+            finally:
+                try:
+                    d.rmdir()
+                except OSError:                              # a stray file: remove the whole directory
+                    shutil.rmtree(d, ignore_errors=True)
+    return _cm()
+
+
+def archive_toc_entries(dump: Path, pg_restore: str, *, timeout: float = VERIFY_TIMEOUT_S) -> int:
+    """`pg_restore --list` on the clear-text dump: the number of TOC entries. Raises RuntimeError if
+    pg_restore cannot read it as an archive (or lists nothing)."""
+    try:
+        proc = subprocess.Popen([pg_restore, "--list", str(dump)], stdout=subprocess.PIPE,  # nosec B603
+                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+    except OSError as exc:
+        raise RuntimeError(f"pg_restore could not be run ({type(exc).__name__})") from None
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        proc.communicate()
+        raise RuntimeError(f"pg_restore --list timed out after {timeout:.0f}s") from None
+    except BaseException:
+        _kill_group(proc)
+        proc.wait()
+        raise
+    if proc.returncode != 0:
+        raise RuntimeError("pg_restore cannot read the database archive: "
+                           f"{stderr.strip().replace(str(dump), '<archive>')[-400:]}")
+    n = sum(1 for line in stdout.splitlines() if line.strip() and not line.startswith(";"))
+    if n == 0:
+        raise RuntimeError("pg_restore lists no entries in the database archive")
+    return n
+
+
+def select_list_tool(m: dict, pg_restore: str | None = None) -> tuple[str, int]:
+    """A pg_restore that can READ this manifest's archive: not older than the pg_dump that wrote it
+    (selected by the recorded version: PG_BIN, else /usr/lib/postgresql/<pg_dump_major>/bin, else PATH).
+    Raises IncompatibleTools — never a silent best effort."""
+    dump_major = m.get("pg_dump_major")
+    try:
+        tool = pg_restore or pg_tool("pg_restore", dump_major)
+    except RuntimeError as exc:
+        raise IncompatibleTools(f"no pg_restore available: {exc}") from None
+    try:
+        major = tool_major(tool)
+    except IncompatibleTools:
+        raise
+    except (OSError, RuntimeError) as exc:            # missing / not executable / failing binary
+        raise IncompatibleTools(f"pg_restore at {tool} is unavailable ({type(exc).__name__})") from None
+    if dump_major and major < dump_major:
+        raise IncompatibleTools(f"pg_restore {major} cannot read an archive written by pg_dump {dump_major}")
+    return tool, major
+
+
+def verify_set(manifest_path: Path, passphrase_file: str | None = None, *, pg_restore: str | None = None,
+               work_root: Path | None = None, keep_dump_as: Path | None = None,
+               timeout: float = VERIFY_TIMEOUT_S) -> dict:
+    """Verify one backup set against its manifest (states: see the block comment above).
+
+    Returns {"state", "ok", "complete", "checks", "errors", "not_verified", ...}: `ok` = nothing
+    failed; `complete` = state "verified". `pg_restore`: a specific client (the restore drill passes
+    the one it checked against its target). `keep_dump_as`: after a COMPLETE verification, move the
+    verified clear-text dump there (the drill restores exactly the bytes it verified); otherwise the
+    decrypted dump never outlives this call."""
+    out: dict = {"manifest": manifest_path.name, "checks": [], "errors": [], "not_verified": []}
+
+    def done():
+        out["ok"] = not out["errors"]
+        out["state"] = FAILED if out["errors"] else (INCOMPLETE if out["not_verified"] else VERIFIED)
+        out["complete"] = out["state"] == VERIFIED
+        return out
+
     try:
         m = json.loads(manifest_path.read_text())
     except (OSError, ValueError) as exc:
         out["errors"].append(f"manifest unreadable: {type(exc).__name__}")
-        out["ok"] = False
-        return out
-    arts = [{"file": m.get("file"), "sha256": m.get("sha256"), "bytes": m.get("bytes"),
-             "sha256_plain": m.get("sha256_plain"), "kind": "database"}]
+        return done()
+    errs = manifest_errors(m)
+    if errs:
+        out["errors"] += [f"malformed manifest: {e}" for e in errs]
+        return done()
+    set_dir = manifest_path.parent
+    arts = [{**{k: m.get(k) for k in ("file", "sha256", "sha256_plain", "bytes")}, "kind": "database"}]
     if m.get("media"):
         arts.append({**m["media"], "kind": "media"})
+    present = {}
     for a in arts:
-        f = manifest_path.parent / str(a.get("file"))
-        if not a.get("file") or not f.is_file():
-            out["errors"].append(f"{a['kind']} artifact {a.get('file')} missing")
+        try:
+            f = safe_artifact(set_dir, a["file"])
+        except UnsafeArtifact as exc:
+            out["errors"].append(f"{a['kind']} {exc}")
             continue
-        if a.get("bytes") is not None and f.stat().st_size != a["bytes"]:
-            out["errors"].append(f"{f.name}: size {f.stat().st_size} != manifest {a['bytes']}")
-        if sha256(f) != a.get("sha256"):
-            out["errors"].append(f"{f.name}: SHA-256 does not match the manifest")
+        size = f.stat().st_size
+        if a.get("bytes") is not None and size != a["bytes"]:
+            out["errors"].append(f"{f.name}: size {size} != manifest {a['bytes']}")
+            continue
+        if sha256(f) != a["sha256"]:
+            out["errors"].append(f"{f.name}: SHA-256 does not match the manifest (the encrypted file checksum "
+                                 "does not match its record)")
+            continue
+        out["checks"].append(f"{f.name}: encrypted SHA-256 matches")
+        present[a["kind"]] = (f, a)
+    if out["errors"]:
+        return done()
+    if not passphrase_file:
+        out["not_verified"].append("decryption, clear-text checksums and archive readability (no passphrase "
+                                   "given): checksums of the encrypted files only")
+        return done()
+
+    tool = None
+    if "database" in present:
+        if m.get("pg_dump_major") is None:
+            out["not_verified"].append("archive readability: the manifest records no pg_dump version, so a "
+                                       "compatible pg_restore cannot be selected")
         else:
-            out["checks"].append(f"{f.name}: encrypted SHA-256 matches")
-        if passphrase_file:
             try:
-                plain, _n = decrypted_sha256(f, passphrase_file)
-                if plain != a.get("sha256_plain"):
+                tool, major = select_list_tool(m, pg_restore)
+                out["pg_restore"] = {"major": major, "pg_dump_major": m["pg_dump_major"]}
+            except IncompatibleTools as exc:
+                out["errors"].append(str(exc))
+    # The database dump: decrypt privately, checksum, list with pg_restore.
+    if "database" in present and not out["errors"]:
+        f, a = present["database"]
+        try:
+            with private_decrypt(f, passphrase_file, work_root=work_root, timeout=timeout) as (plain, sha, _n):
+                if sha != a["sha256_plain"]:
                     out["errors"].append(f"{f.name}: decrypted SHA-256 does not match the manifest")
                 else:
                     out["checks"].append(f"{f.name}: decrypts to the recorded clear-text SHA-256")
-            except RuntimeError as exc:
-                out["errors"].append(str(exc))
-    out["ok"] = not out["errors"]
-    return out
+                    if tool:
+                        out["toc_entries"] = archive_toc_entries(plain, tool, timeout=timeout)
+                        rec = m.get("toc_entries")
+                        if _is_int(rec) and rec != out["toc_entries"]:
+                            out["errors"].append(f"{f.name}: pg_restore lists {out['toc_entries']} entries, the "
+                                                 f"manifest records {rec}")
+                        else:
+                            out["checks"].append(f"{f.name}: pg_restore {out['pg_restore']['major']} lists "
+                                                 f"{out['toc_entries']} archive entries")
+                    if keep_dump_as is not None and tool and not out["errors"] and not out["not_verified"]:
+                        os.replace(plain, keep_dump_as)
+        except RuntimeError as exc:
+            out["errors"].append(f"{f.name}: {exc}")
+    # The media archive: streamed (no clear text on disk), checksum + gzip tar structure.
+    if "media" in present and not out["errors"]:
+        f, a = present["media"]
+        try:
+            out.update(_verify_media(f, a, passphrase_file, timeout))
+            out["checks"].append(f"{f.name}: decrypts to the recorded clear-text SHA-256, a gzip tar of "
+                                 f"{out['media_files']} file(s)")
+        except RuntimeError as exc:
+            out["errors"].append(f"{f.name}: {exc}")
+    return done()
+
+
+def _verify_media(f: Path, a: dict, passphrase_file: str, timeout: float) -> dict:
+    import tarfile as _tar
+    proc = subprocess.Popen(_gpg_decrypt_cmd(f, passphrase_file), stdout=subprocess.PIPE,  # nosec B603 B607
+                            stderr=subprocess.PIPE, start_new_session=True)
+    dog = _Watchdog(proc, timeout)
+    reader = _HashingReader(proc.stdout)
+    files, bad = 0, None
+    try:
+        try:
+            with _tar.open(fileobj=reader, mode="r|gz") as tf:
+                for member in tf:
+                    if member.name.startswith("/") or ".." in Path(member.name).parts:
+                        bad = "contains an absolute or traversing member name"
+                    if member.isfile():
+                        files += 1
+        except (_tar.TarError, EOFError, OSError, ValueError) as exc:
+            bad = f"is not a readable gzip tar archive ({type(exc).__name__})"
+        reader.drain()
+        err = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
+        rc = proc.wait()
+    finally:
+        dog.cancel()
+        if proc.poll() is None:
+            _kill_group(proc)
+            proc.wait()
+    if dog.fired:
+        raise RuntimeError(f"decrypting timed out after {timeout:.0f}s")
+    if rc != 0:
+        raise RuntimeError(f"gpg failed to decrypt (wrong passphrase or damaged file): {err.strip()[-300:]}")
+    if reader.h.hexdigest() != a["sha256_plain"]:
+        raise RuntimeError("decrypted SHA-256 does not match the manifest")
+    if bad:
+        raise RuntimeError(f"the media archive {bad}")
+    if "files" in a and files != a["files"]:
+        raise RuntimeError(f"the media archive holds {files} file(s), the manifest records {a['files']}")
+    return {"media_files": files}
 
 
 def encrypt(src: Path, dst: Path, passphrase_file: str) -> None:
@@ -364,8 +694,13 @@ def _valid_sets(dest: Path, service: str) -> list[tuple[str, Path]]:
     for m in sorted(dest.glob(f"{service}-*.manifest.json")):
         try:
             man = json.loads(m.read_text())
-            files = [(man["file"], man["bytes"])] + ([(man["media"]["file"], None)] if man.get("media") else [])
-            if all((dest / f).is_file() and (b is None or (dest / f).stat().st_size == b) for f, b in files):
+            if manifest_errors(man):
+                continue                         # a malformed manifest never counts as a recovery copy
+            files = [(man["file"], man["bytes"])] + (
+                [(man["media"]["file"], man["media"].get("bytes"))] if man.get("media") else [])
+            # the same artifact rules as verify_set: plain names, regular files, no symlinks, inside dest
+            if all((b is None or safe_artifact(dest, f).stat().st_size == b) and safe_artifact(dest, f)
+                   for f, b in files):
                 out.append((m.name[: -len(".manifest.json")], m))
         except (OSError, ValueError, KeyError, TypeError):
             continue
@@ -414,17 +749,24 @@ def main(argv=None) -> int:
     ap.add_argument("--require-offsite", action="store_true",
                     help="an unconfigured BACKUP_OFFSITE_CMD makes the run FAIL (production: set it)")
     ap.add_argument("--verify-manifest", type=Path,
-                    help="verify an existing backup set against its manifest (checksums, decryption) and exit")
+                    help="verify an existing backup set against its manifest and exit: 0 verified (checksums, "
+                         "decryption, pg_restore --list), 3 incomplete (no BACKUP_PASSPHRASE_FILE), 1 failed")
     a = ap.parse_args(argv)
 
     if a.verify_manifest:
+        # Exit status: 0 = VERIFIED (complete), 1 = FAILED, 3 = INCOMPLETE (e.g. no passphrase: only the
+        # ciphertext checksums were checked — never reported as verified).
         pf = os.environ.get(a.passphrase_file_env, "") or None
-        if pf:
-            check_passphrase_file(pf)
-        res = verify_set(a.verify_manifest, pf)
-        res["decryption_checked"] = bool(pf)
+        try:
+            if pf:
+                check_passphrase_file(pf)
+            res = verify_set(a.verify_manifest, pf)
+        except RuntimeError as exc:
+            res = {"manifest": a.verify_manifest.name, "state": FAILED, "ok": False, "complete": False,
+                   "checks": [], "errors": [str(exc)], "not_verified": []}
+        res["decryption_checked"] = bool(pf) and res["state"] != FAILED
         print(json.dumps(res, indent=2))
-        return 0 if res["ok"] else 1
+        return {VERIFIED: 0, INCOMPLETE: 3}.get(res["state"], 1)
     if not a.service or not a.dest:
         ap.error("--service and --dest are required")
 
@@ -463,11 +805,6 @@ def main(argv=None) -> int:
             written.append(enc)
             enc_s = time.monotonic() - t0
             clear.unlink()                                   # no clear text survives a successful run
-            t0 = time.monotonic()
-            dec_sha, _n = decrypted_sha256(enc, pf)          # independent check: decrypts to the dump
-            if dec_sha != plain_sha:
-                raise RuntimeError("the encrypted dump does not decrypt to the bytes that were dumped")
-            verify_s = time.monotonic() - t0
             files = [enc]
             media = None
             if a.media:
@@ -477,8 +814,6 @@ def main(argv=None) -> int:
                 encrypt(tarp, menc, pf)
                 written.append(menc)
                 tarp.unlink()
-                if decrypted_sha256(menc, pf)[0] != msha:
-                    raise RuntimeError("the encrypted media archive does not decrypt to the archived bytes")
                 files.append(menc)
                 media = {"file": menc.name, "files": n, "sha256_plain": msha, "sha256": sha256(menc),
                          "bytes": menc.stat().st_size}
@@ -486,16 +821,28 @@ def main(argv=None) -> int:
                         "format": "pg_dump custom + gpg AES256",
                         "sha256_plain": plain_sha, "sha256": sha256(enc), "bytes_plain": plain_size,
                         "bytes": enc.stat().st_size, "encrypt_seconds": round(enc_s, 3),
-                        "verify_seconds": round(verify_s, 3), "decrypt_verified": True, "media": media,
+                        "decrypt_verified": False, "archive_verified": False, "media": media,
                         "created_at": datetime.now(timezone.utc).isoformat()}
             mpath = a.dest / f"{stem}.manifest.json"
             mpath.write_text(json.dumps(manifest, indent=2, default=str))
             written.append(mpath)
+            # COMPLETE verification of the set as written, re-read from disk exactly as a restore would:
+            # artifacts, sizes, both checksums, decryption, and pg_restore --list of the decrypted dump
+            # (in a private temporary directory, removed afterwards). Anything less is a failed run.
+            t0 = time.monotonic()
+            check = verify_set(mpath, pf)
+            verify_s = time.monotonic() - t0
+            if not check["complete"]:
+                raise RuntimeError(f"the written backup set is {check['state']}: "
+                                   + "; ".join(check["errors"] + check["not_verified"]))
+            manifest.update({"decrypt_verified": True, "archive_verified": True,
+                             "verify_seconds": round(verify_s, 3),
+                             "verified_with_pg_restore_major": check["pg_restore"]["major"]})
+            tmp = a.dest / f".{stem}.manifest.json.tmp"
+            tmp.write_text(json.dumps(manifest, indent=2, default=str))
+            tmp.replace(mpath)
         finally:
             os.umask(old_umask)
-        check = verify_set(mpath)                            # re-read from disk, as a restore would
-        if not check["ok"]:
-            raise RuntimeError("the written backup set fails verification: " + "; ".join(check["errors"]))
         status["local"] = "ok"
         status.update({"file": enc.name, "manifest": mpath.name, "recovery_point": meta["recovery_point"],
                        "recovery_point_epoch": meta["recovery_point_epoch"], "bytes": manifest["bytes"],

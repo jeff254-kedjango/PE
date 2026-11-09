@@ -1,0 +1,216 @@
+{
+  "protocol": {
+    "rounds": 10,
+    "order": "ABBA",
+    "fresh_process_per_round": true
+  },
+  "server": {
+    "server_version": "14.24 (Ubuntu 14.24-0ubuntu0.22.04.1)",
+    "shared_buffers": "128MB",
+    "work_mem": "4MB",
+    "fsync": "on",
+    "synchronous_commit": "on",
+    "max_connections": "100"
+  },
+  "client": {
+    "pg_bin": "/usr/lib/postgresql/14/bin",
+    "pg_restore": "pg_restore (PostgreSQL) 14.24 (Ubuntu 14.24-0ubuntu0.22.04.1)",
+    "python": "3.10.12"
+  },
+  "dataset": {
+    "rows": 657,
+    "tables": 30,
+    "shape": "synthetic legacy fixture adopted to e8f9a0b1c2d3"
+  },
+  "readiness": {
+    "old": {
+      "n": 2000,
+      "p50_ms": 23.7379,
+      "p95_ms": 32.5727,
+      "mean_ms": 24.8744,
+      "max_ms": 95.0696
+    },
+    "new": {
+      "n": 2000,
+      "p50_ms": 23.7147,
+      "p95_ms": 28.3208,
+      "mean_ms": 24.3192,
+      "max_ms": 60.9995
+    },
+    "per_round_p95_ms": {
+      "old": [
+        32.0241,
+        26.3615,
+        46.3732,
+        29.5514,
+        28.4604,
+        44.2477,
+        29.326,
+        28.1182,
+        28.2475,
+        27.1843
+      ],
+      "new": [
+        25.8421,
+        30.9228,
+        27.1425,
+        29.239,
+        30.0283,
+        27.7743,
+        29.1801,
+        28.9516,
+        27.4844,
+        28.659
+      ]
+    },
+    "p50_change_pct": -0.1,
+    "p95_change_pct": -13.05
+  },
+  "settings": {
+    "old": {
+      "n": 2000,
+      "p50_ms": 1.8286,
+      "p95_ms": 2.6804,
+      "mean_ms": 1.939,
+      "max_ms": 7.8368
+    },
+    "new": {
+      "n": 2000,
+      "p50_ms": 2.6831,
+      "p95_ms": 3.9624,
+      "mean_ms": 2.8822,
+      "max_ms": 12.9258
+    },
+    "per_round_p95_ms": {
+      "old": [
+        2.3219,
+        2.3575,
+        2.5972,
+        2.2934,
+        2.8294,
+        3.2171,
+        2.3324,
+        3.2308,
+        2.3614,
+        2.2643
+      ],
+      "new": [
+        3.5051,
+        4.685,
+        5.0399,
+        3.5204,
+        4.5302,
+        3.6205,
+        4.7206,
+        4.0455,
+        3.5474,
+        3.329
+      ]
+    },
+    "p50_change_pct": 46.73,
+    "p95_change_pct": 47.83
+  },
+  "backup_set": {
+    "dump_plain_bytes": 147015,
+    "dump_encrypted_bytes": 29749,
+    "media_encrypted_bytes": 401971,
+    "media_files": 20,
+    "toc_entries": 354
+  },
+  "verify_with_passphrase": {
+    "old": {
+      "n": 100,
+      "p50_ms": 378.9365,
+      "p95_ms": 500.0084,
+      "mean_ms": 389.333,
+      "max_ms": 542.8578
+    },
+    "new": {
+      "n": 100,
+      "p50_ms": 406.3233,
+      "p95_ms": 550.1854,
+      "mean_ms": 422.4313,
+      "max_ms": 674.4094
+    },
+    "per_round_p95_ms": {
+      "old": [
+        442.3708,
+        478.573,
+        542.8578,
+        487.7631,
+        455.2921,
+        539.7874,
+        521.4504,
+        373.8135,
+        357.5116,
+        412.3878
+      ],
+      "new": [
+        674.4094,
+        444.7454,
+        464.3903,
+        462.7274,
+        620.0687,
+        442.8031,
+        424.5396,
+        639.1228,
+        505.7929,
+        508.5116
+      ]
+    },
+    "p50_change_pct": 7.23,
+    "p95_change_pct": 10.04
+  },
+  "verify_checksum_only_new": {
+    "n": 100,
+    "p50_ms": 1.5399,
+    "p95_ms": 2.864,
+    "mean_ms": 1.7634,
+    "max_ms": 5.512
+  },
+  "verify_states": {
+    "old:verify": [
+      "verified"
+    ],
+    "new:verify": [
+      "verified"
+    ],
+    "new:verify-checksum-only": [
+      "incomplete"
+    ]
+  },
+  "backup_run": {
+    "old": {
+      "runs_ms": [
+        2065.8,
+        1705.4,
+        1588.4,
+        1587.5,
+        1533.6,
+        1657.9,
+        1579.9,
+        1504.4,
+        1528.8,
+        1623.2
+      ],
+      "median_ms": 1588.0,
+      "max_ms": 2065.8
+    },
+    "new": {
+      "runs_ms": [
+        1707.9,
+        1514.3,
+        1653.1,
+        1547.5,
+        1612.7,
+        1560.3,
+        1524.0,
+        1695.7,
+        1605.0,
+        1622.0
+      ],
+      "median_ms": 1608.8,
+      "max_ms": 1707.9
+    }
+  }
+}

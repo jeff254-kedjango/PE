@@ -5,13 +5,15 @@ Two layers, kept apart on purpose:
   * APPLICATION-ENFORCED (this module, called by the services' settings validation, the start-up
     verification and the deployment preflight). A production connection that leaves the host must
     use TLS with full certificate verification — `sslmode=verify-full` and an explicit CA file
-    (`sslrootcert`) — so a man in the middle can neither read the traffic nor impersonate the
-    server. Anything weaker (`disable`, `allow`, `prefer`, `require`, `verify-ca`) is refused: there
+    (`sslrootcert`: a regular file this process can actually read, holding a loadable PEM
+    certificate; or `system`, the OS trust store, only with libpq ≥ 16) — so a man in the middle can
+    neither read the traffic nor impersonate the server. Anything weaker (`disable`, `allow`, `prefer`, `require`, `verify-ca`) is refused: there
     is no silent fallback to an unencrypted or unauthenticated link. A loopback / unix-socket
     connection never crosses a network: TLS is NOT APPLICABLE there (reported as such, not as a pass).
   * SERVER / HOST-DEPENDENT (`server_findings`, run with the provisioning credential; and the
     deployment guidance in ops/README.md): `ssl = on`, `password_encryption = scram-sha-256`, no
-    `trust` / `password` / `md5` rule in pg_hba for TCP, every non-loopback TCP rule `hostssl`,
+    `trust` / `password` / `md5` rule in pg_hba for TCP, every non-loopback TCP rule `hostssl` (the
+    `samehost` / `samenet` / `all` keywords and host names count as non-loopback),
     connection and disconnection logging on, statement logging that would capture payloads off.
     `listen_addresses` and the firewall are the host's job; this module reports what it can see.
 
@@ -89,10 +91,79 @@ def link_policy(url: str, *, sslmode: str = "", sslrootcert: str = "", productio
         pol.findings.append(f"{label}: no CA certificate configured (DATABASE_SSLROOTCERT or sslrootcert=): "
                             "the server certificate cannot be verified against an explicit trust anchor")
     elif root == "system":
-        pass                                      # libpq ≥ 16: the operating system's trust store
-    elif check_files and not os.path.isfile(root):
-        pol.findings.append(f"{label}: the CA certificate file {root} does not exist or is not a file")
+        # The operating system's trust store: only libpq ≥ 16 knows the value; an older libpq would
+        # treat "system" as a FILE NAME and fail at connect time — refuse it up front instead.
+        major = libpq_major()
+        if major is None:
+            pol.findings.append(f"{label}: sslrootcert=system needs libpq 16 or newer, and the libpq version of "
+                                "this process cannot be established")
+        elif major < SYSTEM_TRUST_MIN_LIBPQ:
+            pol.findings.append(f"{label}: sslrootcert=system needs libpq {SYSTEM_TRUST_MIN_LIBPQ} or newer; this "
+                                f"process uses libpq {major} (configure an explicit CA file)")
+    elif check_files:
+        problem = ca_file_problem(root)
+        if problem:
+            pol.findings.append(f"{label}: the CA certificate file {root} {problem}")
     return pol
+
+
+# sslrootcert=system (the OS trust store) exists since libpq 16.
+SYSTEM_TRUST_MIN_LIBPQ = 16
+_CA_READ_LIMIT = 4 * 1024 * 1024        # a CA bundle is kilobytes; refuse to slurp something huge
+
+
+def libpq_major() -> Optional[int]:
+    """Major version of the libpq THIS process links (psycopg2), or None if it cannot be established."""
+    try:
+        from psycopg2.extensions import libpq_version
+        return int(libpq_version()) // 10000
+    except Exception:                    # noqa: BLE001 — "unknown" is reported, never assumed
+        return None
+
+
+def _read_ca(path: str) -> bytes:
+    """Open and read the file AS this process (the real readability test: permission bits, ACLs,
+    mandatory access control, or a privileged user bypassing them all included). Separate so tests
+    can inject a failure deterministically."""
+    with open(path, "rb") as f:
+        return f.read(_CA_READ_LIMIT + 1)
+
+
+def ca_file_problem(path: str) -> Optional[str]:
+    """Why `path` is not a usable CA trust anchor for libpq, or None. It must be (after symlinks — a
+    CA bundle in /etc/ssl is commonly one) a regular file, actually readable by this process, and
+    contain at least one PEM certificate that the TLS library loads. The message names the reason
+    only: never the file's contents."""
+    import stat
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return "does not exist"
+    except OSError as exc:
+        return f"cannot be examined ({type(exc).__name__})"
+    if stat.S_ISDIR(st.st_mode):
+        return "is a directory, not a certificate file"
+    if not stat.S_ISREG(st.st_mode):
+        return "is not a regular file"
+    try:
+        data = _read_ca(path)
+    except OSError as exc:
+        return f"is not readable by this process ({type(exc).__name__})"
+    if not data.strip():
+        return "is empty"
+    if len(data) > _CA_READ_LIMIT:
+        return "is too large to be a CA certificate bundle"
+    if b"-----BEGIN CERTIFICATE-----" not in data:
+        return "contains no PEM certificate"
+    import ssl
+    try:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.load_verify_locations(cadata=data.decode("ascii", errors="strict"))
+    except (ssl.SSLError, ValueError, UnicodeDecodeError) as exc:
+        return f"does not contain a certificate the TLS library can load ({type(exc).__name__})"
+    if not ctx.get_ca_certs():
+        return "contains no usable certificate"
+    return None
 
 
 def connect_args_for(sslmode: str, sslrootcert: str) -> dict:
@@ -127,27 +198,53 @@ def session_findings(conn, *, expect_tls: bool) -> tuple[list[str], dict]:
     return out, info
 
 
-def _addr_is_loopback(addr: Optional[str], mask: Optional[str]) -> bool:
-    if not addr:
-        return False
-    if addr in ("samehost",):
-        return True
+# pg_hba address keywords. None of them is loopback-only:
+#   samehost  ANY address of the server itself — every interface, not only 127.0.0.1 / ::1: a client
+#             on the network that connects to the server's LAN address matches it;
+#   samenet   any address of any subnet the server is directly connected to;
+#   all       every address.
+# Which concrete addresses samehost / samenet match depends on the host's interfaces at connection
+# time, which this audit cannot reliably observe, so they are classified conservatively: NOT loopback.
+_HBA_KEYWORDS = ("samehost", "samenet", "all")
+
+
+def _hba_network(addr: Optional[str], mask: Optional[str]):
+    """The IP network of a pg_hba rule, from pg_hba_file_rules' address / netmask columns, or None.
+    The view reports `::1/128` as address '::1' + netmask 'ffff:…:ffff' — a form `ipaddress` does not
+    accept for IPv6 — so a netmask is converted to its prefix length first."""
+    if not addr or addr in _HBA_KEYWORDS:
+        return None
     try:
-        net = ipaddress.ip_network(f"{addr}/{mask}" if mask and "/" not in addr else addr, strict=False)
+        if "/" in addr or not mask:
+            return ipaddress.ip_network(addr, strict=False)
+        host = ipaddress.ip_address(addr)
+        m = ipaddress.ip_address(mask)
+        if m.version != host.version:
+            return None
+        bits = bin(int(m))[2:].zfill(m.max_prefixlen)
+        if "01" in bits:                  # not a contiguous mask
+            return None
+        return ipaddress.ip_network(f"{addr}/{bits.count('1')}", strict=False)
     except ValueError:
+        return None
+
+
+def _addr_is_loopback(addr: Optional[str], mask: Optional[str]) -> bool:
+    """True only for an explicit network that lies entirely inside 127.0.0.0/8 or ::1/128. Host
+    names and the samehost / samenet / all keywords are never loopback (see _HBA_KEYWORDS)."""
+    net = _hba_network(addr, mask)
+    if net is None:
         return False
-    return net.subnet_of(ipaddress.ip_network("127.0.0.0/8")) if net.version == 4 else \
-        net.subnet_of(ipaddress.ip_network("::1/128"))
+    if net.version == 4:
+        return net.subnet_of(ipaddress.ip_network("127.0.0.0/8"))
+    return net.subnet_of(ipaddress.ip_network("::1/128"))
 
 
 def _addr_is_world(addr: Optional[str], mask: Optional[str]) -> bool:
     if addr in ("all", "samenet"):
         return True
-    try:
-        net = ipaddress.ip_network(f"{addr}/{mask}" if mask and "/" not in (addr or "") else addr, strict=False)
-    except (ValueError, TypeError):
-        return False
-    return net.prefixlen == 0
+    net = _hba_network(addr, mask)
+    return net is not None and net.prefixlen == 0
 
 
 def hba_findings(rules) -> list[str]:

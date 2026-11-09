@@ -84,7 +84,9 @@ def test_the_manifest_records_versions_and_every_artifact_verifies(source, passp
     assert m["media"]["files"] == 1 and (dest / m["media"]["file"]).is_file()
     # Independent re-verification of the set, with and without the passphrase.
     v = pg_backup.verify_set(dest / st["manifest"], str(passphrase))
-    assert v["ok"] and len(v["checks"]) == 4, v
+    assert v["ok"] and len(v["checks"]) == 5, v
+    # since C1: complete = the decrypted dump was LISTED by a compatible pg_restore, the media checked as a tar
+    assert v["state"] == "verified" and v["complete"] and v["toc_entries"] == m["toc_entries"] and v["media_files"] == 1
     # The CLI form, as an operator runs it on any set.
     e = {**os.environ, "PYTHONPATH": _import_root(), "BACKUP_PASSPHRASE_FILE": str(passphrase)}
     rv = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_backup", "--verify-manifest",

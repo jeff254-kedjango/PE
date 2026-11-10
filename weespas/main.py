@@ -211,7 +211,11 @@ app.include_router(internal_auth_router)
 #
 # `mimetypes.add_type` is idempotent and process-local — it cannot leak to other services.
 mimetypes.add_type("image/webp", ".webp")
-_uploads_dir = Path("uploads")
+# The SAME root the upload endpoints write to (routers/media.py, routers/me.py: UPLOAD_DIR, default
+# "uploads"). Serving a different directory than the one written to would make a recovered
+# deployment (UPLOAD_DIR = the restored media root, ops/RUNBOOKS.md) serve the process directory's
+# uploads/ instead — silently. Unset, the behaviour is unchanged.
+_uploads_dir = Path(os.getenv("UPLOAD_DIR", "uploads"))
 _uploads_dir.mkdir(exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=str(_uploads_dir)), name="uploads")
 

@@ -1,0 +1,650 @@
+{
+  "command": "dbonly",
+  "workload": null,
+  "run_dir": "/tmp/pe-elm-dr.bk9b6c/drbench-dbonly--97b3817a",
+  "started": "2026-11-10T17:49:13+0300",
+  "initial_free_bytes": 975591215104,
+  "peak_estimate_bytes": 2147483648,
+  "reserve_bytes": 10737418240,
+  "dbonly": {
+    "iterations": 30,
+    "baseline_root": "/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-elm/f8a42eb8-974b-46d1-8ce1-0cc483eab1ec/scratchpad/baseline/root",
+    "candidate_root": "/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-elm/f8a42eb8-974b-46d1-8ce1-0cc483eab1ec/scratchpad/root",
+    "database_fixture": {
+      "bulk_rows": 200000,
+      "table": "contact_submissions + the _seed rows"
+    },
+    "fixed_set": {
+      "manifest": "weespas-20261110T144925Z.manifest.json",
+      "dump_bytes": 4842563
+    },
+    "first_in_pair": [
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate"
+    ],
+    "observations": {
+      "backup": {
+        "baseline": [
+          2.6613,
+          2.6225,
+          3.1181,
+          2.8871,
+          2.9671,
+          2.4154,
+          2.6861,
+          2.7548,
+          2.5003,
+          2.468,
+          2.5186,
+          2.7849,
+          2.4522,
+          2.4384,
+          2.5573,
+          2.4901,
+          2.3967,
+          2.9477,
+          2.4612,
+          2.8251,
+          2.5931,
+          2.5725,
+          3.1362,
+          2.6813,
+          4.2382,
+          2.6618,
+          2.7297,
+          3.3714,
+          2.6299,
+          4.2181
+        ],
+        "candidate": [
+          2.9976,
+          3.5901,
+          3.0152,
+          3.3281,
+          2.7616,
+          2.659,
+          2.6405,
+          2.6456,
+          2.7915,
+          2.6359,
+          2.8781,
+          2.5622,
+          2.8013,
+          2.775,
+          2.7219,
+          2.6033,
+          2.5477,
+          4.0866,
+          2.5622,
+          2.9385,
+          2.873,
+          2.8026,
+          2.9275,
+          2.9474,
+          3.2878,
+          2.5299,
+          3.5469,
+          2.7994,
+          2.5988,
+          7.1696
+        ]
+      },
+      "verify": {
+        "baseline": [
+          0.3866,
+          0.2936,
+          0.6158,
+          0.2955,
+          0.5106,
+          0.2993,
+          0.3017,
+          0.29,
+          0.3361,
+          0.2989,
+          0.6286,
+          0.3045,
+          0.4766,
+          0.2975,
+          0.442,
+          0.3046,
+          0.5616,
+          0.3027,
+          0.3941,
+          0.3041,
+          0.3185,
+          0.2973,
+          0.382,
+          0.2959,
+          0.6265,
+          0.3653,
+          0.4265,
+          0.3069,
+          0.5515,
+          0.438
+        ],
+        "candidate": [
+          0.3049,
+          0.4358,
+          0.2967,
+          0.4036,
+          0.3462,
+          0.5283,
+          0.3074,
+          0.3639,
+          0.4039,
+          0.3854,
+          0.3275,
+          0.4656,
+          0.3014,
+          0.4491,
+          0.3112,
+          0.3668,
+          0.3041,
+          0.3528,
+          0.3506,
+          0.7534,
+          0.3138,
+          0.3484,
+          0.3066,
+          0.3425,
+          0.3031,
+          0.3906,
+          0.2984,
+          0.426,
+          0.3207,
+          0.8597
+        ]
+      },
+      "restore": {
+        "baseline": [
+          7.4127,
+          6.0619,
+          6.1683,
+          5.8747,
+          6.1065,
+          6.6923,
+          5.4583,
+          5.977,
+          6.8453,
+          6.1308,
+          5.7429,
+          6.1316,
+          6.0014,
+          6.0088,
+          6.1773,
+          6.2188,
+          6.307,
+          6.6386,
+          5.7816,
+          6.965,
+          5.8937,
+          7.3409,
+          6.1385,
+          6.4317,
+          6.2541,
+          7.0209,
+          5.6843,
+          6.2502,
+          6.4216,
+          6.6782
+        ],
+        "candidate": [
+          6.27,
+          5.8443,
+          6.0376,
+          6.0498,
+          6.1206,
+          5.9662,
+          5.1523,
+          6.099,
+          6.5511,
+          6.1521,
+          5.915,
+          5.4921,
+          6.3436,
+          5.7612,
+          6.1536,
+          5.6524,
+          9.0515,
+          5.5784,
+          7.0626,
+          6.1574,
+          6.3489,
+          5.719,
+          6.0561,
+          6.0779,
+          6.4932,
+          7.2868,
+          5.9589,
+          5.64,
+          5.8271,
+          6.8367
+        ]
+      }
+    },
+    "results": {
+      "backup": {
+        "baseline": {
+          "n": 30,
+          "median": 2.662,
+          "min": 2.397,
+          "max": 4.238,
+          "p95": 4.218
+        },
+        "candidate": {
+          "n": 30,
+          "median": 2.8,
+          "min": 2.53,
+          "max": 7.17,
+          "p95": 4.087
+        },
+        "median_delta_seconds": 0.1388,
+        "median_delta_percent": 5.22,
+        "max_baseline": 4.2382,
+        "max_candidate": 7.1696,
+        "p95_comparison": "NOT VERIFIED (fewer than 100 observations per side)",
+        "status": "FAIL"
+      },
+      "verify": {
+        "baseline": {
+          "n": 30,
+          "median": 0.327,
+          "min": 0.29,
+          "max": 0.629,
+          "p95": 0.626
+        },
+        "candidate": {
+          "n": 30,
+          "median": 0.35,
+          "min": 0.297,
+          "max": 0.86,
+          "p95": 0.753
+        },
+        "median_delta_seconds": 0.0222,
+        "median_delta_percent": 6.78,
+        "max_baseline": 0.6286,
+        "max_candidate": 0.8597,
+        "p95_comparison": "NOT VERIFIED (fewer than 100 observations per side)",
+        "status": "FAIL"
+      },
+      "restore": {
+        "baseline": {
+          "n": 30,
+          "median": 6.173,
+          "min": 5.458,
+          "max": 7.413,
+          "p95": 7.341
+        },
+        "candidate": {
+          "n": 30,
+          "median": 6.067,
+          "min": 5.152,
+          "max": 9.052,
+          "p95": 7.287
+        },
+        "median_delta_seconds": -0.1058,
+        "median_delta_percent": -1.71,
+        "max_baseline": 7.4127,
+        "max_candidate": 9.0515,
+        "p95_comparison": "NOT VERIFIED (fewer than 100 observations per side)",
+        "status": "PASS"
+      }
+    }
+  },
+  "cleanup_errors": [],
+  "run_dir_removed": true,
+  "min_free_bytes": 975142641664,
+  "reserve_maintained": true,
+  "space_checks": [
+    {
+      "step": "dbonly backup 0 baseline",
+      "free": 975227273216,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 0 candidate",
+      "free": 975227273216,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 1 candidate",
+      "free": 975143092224,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 1 baseline",
+      "free": 975142903808,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 2 baseline",
+      "free": 975142838272,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 2 candidate",
+      "free": 975142838272,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 3 candidate",
+      "free": 975142805504,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 3 baseline",
+      "free": 975142805504,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 4 baseline",
+      "free": 975142805504,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 4 candidate",
+      "free": 975142805504,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 5 candidate",
+      "free": 975142780928,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 5 baseline",
+      "free": 975142780928,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 6 baseline",
+      "free": 975142780928,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 6 candidate",
+      "free": 975142776832,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 7 candidate",
+      "free": 975142785024,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 7 baseline",
+      "free": 975142785024,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 8 baseline",
+      "free": 975142768640,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 8 candidate",
+      "free": 975142768640,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 9 candidate",
+      "free": 975142768640,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 9 baseline",
+      "free": 975142768640,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 10 baseline",
+      "free": 975142785024,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 10 candidate",
+      "free": 975142785024,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 11 candidate",
+      "free": 975142768640,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 11 baseline",
+      "free": 975142768640,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 12 baseline",
+      "free": 975142760448,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 12 candidate",
+      "free": 975142760448,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 13 candidate",
+      "free": 975142785024,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 13 baseline",
+      "free": 975142785024,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 14 baseline",
+      "free": 975142752256,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 14 candidate",
+      "free": 975142752256,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 15 candidate",
+      "free": 975142744064,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 15 baseline",
+      "free": 975142801408,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 16 baseline",
+      "free": 975142768640,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 16 candidate",
+      "free": 975142768640,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 17 candidate",
+      "free": 975142752256,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 17 baseline",
+      "free": 975142752256,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 18 baseline",
+      "free": 975142744064,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 18 candidate",
+      "free": 975142744064,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 19 candidate",
+      "free": 975142744064,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 19 baseline",
+      "free": 975142744064,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 20 baseline",
+      "free": 975142768640,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 20 candidate",
+      "free": 975142768640,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 21 candidate",
+      "free": 975142752256,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 21 baseline",
+      "free": 975142752256,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 22 baseline",
+      "free": 975142752256,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 22 candidate",
+      "free": 975142801408,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 23 candidate",
+      "free": 975142768640,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 23 baseline",
+      "free": 975142768640,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 24 baseline",
+      "free": 975142752256,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 24 candidate",
+      "free": 975142752256,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 25 candidate",
+      "free": 975142744064,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 25 baseline",
+      "free": 975142744064,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 26 baseline",
+      "free": 975142744064,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 26 candidate",
+      "free": 975142744064,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 27 candidate",
+      "free": 975142744064,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 27 baseline",
+      "free": 975142744064,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 28 baseline",
+      "free": 975142711296,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 28 candidate",
+      "free": 975142711296,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 29 candidate",
+      "free": 975142641664,
+      "need": 268435456
+    },
+    {
+      "step": "dbonly backup 29 baseline",
+      "free": 975142641664,
+      "need": 268435456
+    }
+  ],
+  "owned_paths_log": [
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-dbonly--97b3817a/import-uploads-a21356f0"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-dbonly--97b3817a/dbonly-baseline-sets-d032d71b"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-dbonly--97b3817a/dbonly-candidate-sets-30997394"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-dbonly--97b3817a/dbonly-candidate-sets-30997394"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-dbonly--97b3817a/dbonly-baseline-sets-d032d71b"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-dbonly--97b3817a/import-uploads-a21356f0"
+    }
+  ],
+  "status": "PASS",
+  "finished": "2026-11-10T18:00:06+0300"
+}

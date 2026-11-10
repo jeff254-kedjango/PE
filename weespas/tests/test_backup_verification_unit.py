@@ -111,8 +111,27 @@ def _edit(man: Path, **changes) -> dict:
 
 # ---- complete verification ----------------------------------------------------------------------
 
+def _media_v2(d: Path, pf: Path, man: Path) -> None:
+    """Replace the set's media artifact by a current-format one (with its authenticated inventory),
+    bound to this set — what pg_backup --media writes since the media-recovery change."""
+    from .media_fixture import build_archive
+    m = json.loads(man.read_text())
+    m["set_id"] = STEM
+    binding = {"set_id": STEM, "service": None, "database_sha256_plain": m["sha256_plain"]}
+    clear = d / ".media.plain"
+    meta = build_archive(clear, {"avatars/0.jpg": b"synthetic media 0", "avatars/1.jpg": b"synthetic media 1"},
+                         binding=binding)
+    out = d / f"{STEM}.media.tar.gz.gpg"
+    out.unlink(missing_ok=True)
+    B.encrypt(clear, out, str(pf))
+    clear.unlink()
+    m["media"] = {"file": out.name, **meta, "sha256": B.sha256(out), "bytes": out.stat().st_size}
+    man.write_text(json.dumps(m))
+
+
 def test_a_complete_set_is_verified_and_only_the_dump_reaches_pg_restore(tmp_path, pf, fake_pg_restore):
     man = make_set(tmp_path / "set", pf, media=_media_tar(2))
+    _media_v2(tmp_path / "set", pf, man)
     work = tmp_path / "work"
     work.mkdir()
     v = B.verify_set(man, str(pf), work_root=work)
@@ -379,3 +398,12 @@ def test_retention_does_not_count_a_set_whose_manifest_escapes_its_directory(tmp
     _edit(man, file=f"{STEM}.dump.gpg")
     (dest / f"{STEM}.dump.gpg").symlink_to(outside)
     assert B._valid_sets(dest, "weespas") == []
+
+
+def test_a_legacy_media_archive_is_incomplete_never_verified(tmp_path, pf, fake_pg_restore):
+    """A media archive without the authenticated inventory (written before format 2) is checked as an
+    archive only: the set is INCOMPLETE (code legacy-media), never reported as per-file verified."""
+    man = make_set(tmp_path / "set", pf, media=_media_tar(2))
+    v = B.verify_set(man, str(pf), work_root=tmp_path)
+    assert v["state"] == "incomplete" and not v["complete"] and v["ok"]
+    assert v["not_verified_codes"] == ["legacy-media"] and v["media"]["state"] == "archive-only"

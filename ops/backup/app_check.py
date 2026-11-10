@@ -11,14 +11,28 @@ with the restored database as DATABASE_URL and the service's RUNTIME role as the
        commerce  every order's event chain is intact — seq 0..n-1, each prev_hash the previous
                  row_hash, each row_hash recomputed from the event's content — and every receipt
                  binds to its order's settle_ok event (chain_tip_hash)
+  3. with --media-root ROOT (weespas, a database + media recovery; UPLOAD_DIR must be ROOT):
+       mount       the app's /uploads StaticFiles mount serves from ROOT (real path) — not the
+                   process directory, not the original uploads — so it cannot fall back elsewhere
+       references  every "/uploads/…" value of the restored database (ops/backup/media_refs.py)
+                   resolves BENEATH ROOT to a regular file (component-wise, O_NOFOLLOW), with the
+                   database's recorded size and — --media-inventory — the inventory's size and SHA-256;
+                   none escapes ROOT; external URLs are counted, never treated as local paths
+       served      representative referenced files (up to 3 per domain, ≤ 16 MiB) are fetched through
+                   GET /uploads/<path> — the runtime storage path — and their bytes' SHA-256 compared;
+                   a missing file answers 404, a traversal attempt is not served
 
 Prints one JSON object; exit 0 only if every check passed.
 """
 from __future__ import annotations
 
+import argparse
+import hashlib
 import json
+import os
 import sys
 import textwrap
+import uuid
 
 
 def weespas_checks(conn) -> dict:
@@ -56,11 +70,92 @@ def commerce_checks(conn) -> dict:
     return {"order_event_chain_breaks": broken, "receipts_not_bound_to_settle_ok": unbound}
 
 
-def main() -> int:
-    service = sys.argv[1]
+def uploads_mount_root(app) -> str | None:
+    """Real path of the directory the app's /uploads StaticFiles mount serves, or None."""
+    from starlette.routing import Mount
+    from starlette.staticfiles import StaticFiles
+    for r in app.routes:
+        if isinstance(r, Mount) and r.path == "/uploads" and isinstance(r.app, StaticFiles):
+            return os.path.realpath(str(r.app.directory)) if r.app.directory is not None else None
+    return None
+
+
+SERVED_PER_DOMAIN = 3
+SERVED_MAX_BYTES = 16 << 20
+
+
+def media_checks(app, conn, client, media_root: str, inventory: dict | None, *, schema: str | None) -> dict:
+    """Section 3 of the module docstring. Returns the result with "ok"."""
+    from urllib.parse import quote
+
+    from sqlalchemy import inspect, text
+
+    from PE.ops.backup import media_refs as MR
+    out: dict = {"media_root": os.path.realpath(media_root)}
+    out["mount_root"] = uploads_mount_root(app)
+    out["mount_is_restored_root"] = out["mount_root"] == out["media_root"]
+    tables = set(inspect(conn).get_table_names(schema=schema))
+
+    def rows(col):
+        yield from conn.execute(text(MR.select_sql(col, schema)))
+
+    tally = MR.collect(rows, tables)
+    out.update(MR.check_against_root(tally, media_root, inventory))
+    # Through the application: GET /uploads/<path> for representative referenced files.
+    by_domain: dict[str, list[str]] = {}
+    for rel in sorted(tally.paths):
+        size = inventory[rel][0] if inventory and rel in inventory else None
+        if size is None:
+            try:
+                size = os.stat(os.path.join(media_root, rel), follow_symlinks=False).st_size
+            except OSError:
+                continue
+        lst = by_domain.setdefault(tally.path_domain[rel], [])
+        if len(lst) < SERVED_PER_DOMAIN and size <= SERVED_MAX_BYTES:
+            lst.append(rel)
+    served, served_bytes, served_bad = 0, 0, []
+    for dom, rels in sorted(by_domain.items()):
+        for rel in rels:
+            r = client.get("/uploads/" + quote(rel))
+            got = hashlib.sha256(r.content).hexdigest() if r.status_code == 200 else None
+            if inventory and rel in inventory:
+                want = inventory[rel][1]
+            else:
+                h = hashlib.sha256()
+                with open(os.path.join(media_root, rel), "rb") as f:
+                    for chunk in iter(lambda: f.read(1 << 20), b""):
+                        h.update(chunk)
+                want = h.hexdigest()
+            if r.status_code != 200 or got != want:
+                served_bad.append(f"{dom}:{rel}: HTTP {r.status_code}")
+            else:
+                served += 1
+                served_bytes += len(r.content)
+    out["served_files_checked"], out["served_bytes_checked"] = served, served_bytes
+    out["served_failures"] = served_bad[:10]
+    # Expected failure behaviour: a missing file is a 404 (no fallback), a traversal is not served.
+    out["missing_file_status"] = client.get(f"/uploads/recovery-check-{uuid.uuid4().hex}.missing").status_code
+    out["traversal_status"] = client.get("/uploads/..%2f..%2fetc%2fpasswd").status_code
+    out["ok"] = bool(out["ok"] and out["mount_is_restored_root"] and not served_bad
+                     and out["missing_file_status"] == 404 and out["traversal_status"] != 200
+                     and (served > 0 or not tally.paths))
+    return out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("service")
+    ap.add_argument("--media-root", help="the restored media root (UPLOAD_DIR must be the same directory)")
+    ap.add_argument("--media-inventory", help="JSON {relative path: [size, sha256]} of the verified inventory")
+    a = ap.parse_args(argv)
+    service = a.service
     from fastapi.testclient import TestClient
     out: dict = {"service": service}
     try:
+        if a.media_root and service != "weespas":
+            raise RuntimeError(f"{service} has no local media to check")
+        if a.media_root and os.path.realpath(os.environ.get("UPLOAD_DIR", "")) != os.path.realpath(a.media_root):
+            raise RuntimeError("UPLOAD_DIR is not the restored media root")
         if service == "weespas":
             import PE.weespas.main as m
             from PE.weespas.core.database import engine
@@ -73,12 +168,20 @@ def main() -> int:
             r = c.get("/health/ready")
             out["ready_status"] = r.status_code
             out["ready"] = r.json()
-        with engine.connect() as conn:
-            out["integrity"] = checks(conn)
+            with engine.connect() as conn:
+                out["integrity"] = checks(conn)
+                if a.media_root:
+                    inv = None
+                    if a.media_inventory:
+                        with open(a.media_inventory) as f:
+                            inv = json.load(f)
+                    schema = "public" if engine.dialect.name == "postgresql" else None
+                    out["media"] = media_checks(m.app, conn, c, a.media_root, inv, schema=schema)
     except Exception as exc:
         out["error"] = f"{type(exc).__name__}: {str(exc)[:1500]}"
     out["ok"] = (out.get("ready_status") == 200 and "error" not in out
-                 and all(v == 0 for v in out.get("integrity", {"x": 1}).values()))
+                 and all(v == 0 for v in out.get("integrity", {"x": 1}).values())
+                 and (not a.media_root or bool(out.get("media", {}).get("ok"))))
     print(json.dumps(out, default=str))
     return 0 if out["ok"] else 1
 

@@ -76,14 +76,68 @@ threshold (5400 s = the 1 h RPO + a dump's run time + margin).
 
 ## restore (a real recovery)
 
-1. Decide the recovery point (the newest good backup, or a PITR target time before the incident).
-2. Provision a clean server; `RESTORE_ADMIN_URL` = its superuser.
-3. `python -m PE.ops.backup.pg_restore_drill --manifest … --service weespas --target-db weespas` — it
-   verifies checksums, restores, re-provisions the roles, audits, checks the data and starts the
-   application. It refuses an existing database, so a mistake cannot overwrite anything.
-4. Point the services' `DATABASE_URL` at the new server, run `ops/preflight.py`, roll the processes.
-5. Record the incident: recovery point, RTO actually taken, data lost (writes after the recovery
-   point), customers affected.
+1. Decide the recovery point: the newest set whose `latest.json` / manifest shows a media artifact with
+   `reference_check.state: passed` (database + media), or a PITR target before the incident (database
+   only — the media then comes from the nearest set; see "consistent-media-backup").
+2. Check the set before anything else: `BACKUP_PASSPHRASE_FILE=… python -m PE.ops.backup.pg_backup
+   --verify-manifest <set>.manifest.json` → exit 0, `media.state: verified`. Exit 3 (`incomplete`) is
+   NOT good enough (no passphrase, or a legacy media archive).
+3. Estimate the space (ops/README.md §3.4.9): retained archive + restored media + 10 GiB free on the
+   restore host's `$TMPDIR` and media filesystem(s).
+4. Provision a clean server; `RESTORE_ADMIN_URL` = its superuser. Restore database AND media:
+   ```bash
+   python -m PE.ops.backup.pg_restore_drill --manifest <set>.manifest.json --service weespas \
+       --target-db weespas --media-dest /srv/pe/uploads-restored-<date>/uploads --media-reserve-gib 10 \
+       --report /var/log/pe/restore-<date>.json
+   ```
+   It verifies both artifacts before creating anything, restores the database, extracts the media into
+   a new directory (never into or over an existing one), checks every file, starts the application on
+   both and proves it serves the restored files. Required: `ok: true`, `full_recovery: true`,
+   `media_restore.missing/unexpected/mismatched = 0`, `media_references.missing = path_escapes = 0`.
+5. Point the services at the recovery: `DATABASE_URL` → the new server; `UPLOAD_DIR` →
+   `/srv/pe/uploads-restored-<date>/uploads` for EVERY Weespas API instance and Celery `media` worker
+   (the static `/uploads` mount and the upload endpoints both read it). Confirm on one instance: a
+   referenced image (`SELECT url FROM property_images LIMIT 1`) is served by `GET <api>/uploads/…` with
+   status 200, and a made-up name answers 404. Run `ops/preflight.py`, roll the processes.
+6. Record the incident: recovery point, RTO actually taken (the report's `rto_seconds` + switch-over),
+   data lost (database writes AND uploads after the recovery point), customers affected.
+
+## consistent-media-backup
+
+A database + media set is consistent only if no upload, deletion or media-worker write happens while it
+is taken (ops/README.md §3.4.3). Weespas has no write-freeze switch; these are the writers to stop:
+
+| Writer | What it writes |
+|---|---|
+| Weespas API — `POST/DELETE /api/v1/properties/{id}/images…`, `…/videos…`, `POST /api/v1/media/trade`, `POST /api/v1/me/avatar` | files under `UPLOAD_DIR` + their rows (or, for trade media, only files) |
+| Celery `media` queue workers (`process_property_image(s)`, `process_property_video`, `process_avatar_image`) | `.webp` / `.jpg` derivatives + `thumbnail_url` / `avatar` rows |
+
+1. Announce the window. Stop the Celery `media` consumers and wait for in-flight tasks:
+   `celery -A PE.weespas.core.celery_app control cancel_consumer media`, then repeat
+   `celery -A PE.weespas.core.celery_app inspect active` until no `media` task is listed.
+2. Stop (or scale to zero) the Weespas API instances — the only way today to stop the upload / delete
+   endpoints (reads stop too: this is a maintenance window).
+3. Confirm quiescence: `find "$UPLOAD_DIR" -newermt '-2 minutes' -print -quit` prints nothing, and no
+   Weespas API / media worker process is running on any host that mounts `UPLOAD_DIR`.
+4. `python -m PE.ops.backup.pg_backup --service weespas --dest … --media "$UPLOAD_DIR"` → `status: ok`,
+   manifest `media.reference_check.state: passed`, `source_change_check: passed`.
+5. Restart the API instances, then the media consumers
+   (`celery -A PE.weespas.core.celery_app control add_consumer media`).
+
+The backup does not TRUST step 3: any write it can observe still fails the run (step 4 is then simply
+repeated). Without the window the run usually still succeeds when traffic is low, and fails — never
+publishes — when it is not.
+
+## media-backup-failed
+
+`latest.json` `status: failed` with a media cause (the database-only timer keeps producing sets).
+
+| `error` contains | Cause | Fix |
+|---|---|---|
+| `SourceChanged` | a file was added / removed / modified during the archive | quiesce (consistent-media-backup) and re-run |
+| `not one recovery point` | a database reference has no file (deleted after the snapshot), or another size | quiesce and re-run; if it persists without traffic, the reference is genuinely dangling: list it with `python -m PE.weespas.scripts.audit_media_urls --list` and the report's `examples`, repair the row or restore the file |
+| `UnsupportedSource` | a symlink / FIFO / socket / device / non-UTF-8 name in `UPLOAD_DIR` | the application never creates these: investigate, move them out |
+| `gpg failed to encrypt` | passphrase file, disk full in `--dest` | `df`, passphrase file mode 600 |
 
 ## start-up refused (`DatabaseNotReady`)
 

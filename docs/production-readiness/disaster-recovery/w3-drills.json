@@ -1,0 +1,924 @@
+{
+  "command": "drills",
+  "workload": "W3",
+  "run_dir": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76",
+  "started": "2026-11-10T17:22:35+0300",
+  "initial_free_bytes": 975591673856,
+  "peak_estimate_bytes": 6442450944,
+  "reserve_bytes": 10737418240,
+  "drills": {
+    "workload": "W3",
+    "fixture": {
+      "workload": "W3",
+      "definition": {
+        "files": 50000,
+        "total": 1073741824,
+        "big": [],
+        "zero": 500,
+        "sigma": 1.0,
+        "seed": 303
+      },
+      "files": 50000,
+      "total_bytes": 1073741824,
+      "largest_file": 974213,
+      "zero_byte_files": 500,
+      "unicode_names": 1000,
+      "names_with_spaces": 2325,
+      "max_depth": 41,
+      "empty_dirs": 3,
+      "histogram": {
+        "0": 500,
+        "<4KiB": 6133,
+        "<64KiB": 40679,
+        "<1MiB": 2688,
+        "<16MiB": 0,
+        "<128MiB": 0,
+        ">=128MiB": 0
+      },
+      "by_category": {
+        "avatars": 12528,
+        "trade/images": 12430,
+        "videos": 4957,
+        "images": 17538,
+        "trade/videos": 2547
+      },
+      "inventory_sha256": "e555682225a9963ab5112e0383496fe5cf4d05921537c83987370d459bc7a670",
+      "generation_seconds": 29.172,
+      "algorithm": "fixture_plan(): log-normal sizes (seeded), contents random.Random(f'{seed}/{index}')"
+    },
+    "reference_rows": {
+      "property_images": 35076,
+      "property_videos": 4957,
+      "avatars": 12529,
+      "category_icons": 1
+    },
+    "reference_seed_seconds": 4.033,
+    "backup": {
+      "seconds": 68.865,
+      "peak_rss_tree": 274149376,
+      "cpu_util": 1.33,
+      "status": {
+        "status": "ok",
+        "dump_seconds": 0.668,
+        "encrypt_seconds": 0.2,
+        "verify_seconds": 29.061,
+        "media_seconds": 37.373,
+        "media_files": 50000,
+        "media_content_bytes": 1073741824
+      },
+      "reference_check": {
+        "state": "passed",
+        "references": 51297,
+        "local_files_referenced": 33757,
+        "missing": 0,
+        "size_mismatch": 0,
+        "external": 1,
+        "unreferenced_archive_files": 16243
+      },
+      "set_allocated_bytes": 1146482688
+    },
+    "drills": [
+      {
+        "run": 0,
+        "kind": "functional",
+        "ok": true,
+        "full_recovery": true,
+        "rto_seconds": 106.404,
+        "wall_seconds": 110.93,
+        "peak_rss_tree": 297123840,
+        "phases": {
+          "artifacts": 29.396,
+          "provision": 0.107,
+          "restore": 0.579,
+          "model": 0.264,
+          "data": 0.074,
+          "media": 69.141,
+          "app": 6.618
+        },
+        "artifacts_media_state": "verified",
+        "media_restore": {
+          "files": 50000,
+          "expected_files": 50000,
+          "bytes": 1073741824,
+          "sha256_verified": 50000,
+          "missing": 0,
+          "unexpected": 0,
+          "mismatched": 0,
+          "archive_matches_verified_artifact": true
+        },
+        "media_references": {
+          "references": 51297,
+          "local_files_referenced": 33757,
+          "resolved": 33757,
+          "missing": 0,
+          "path_escapes": 0,
+          "sha256_checked": 33757,
+          "sha256_mismatch": 0,
+          "served_files_checked": 9,
+          "missing_file_status": 404,
+          "mount_is_restored_root": true
+        },
+        "ready_status": 200,
+        "integrity": {
+          "ledger_rows_without_paid_intent": 0,
+          "audit_rows_with_dangling_prev_hash": 0,
+          "sessions_without_user": 0
+        },
+        "dest_removed": true,
+        "failed": null
+      },
+      {
+        "run": 1,
+        "kind": "functional",
+        "ok": true,
+        "full_recovery": true,
+        "rto_seconds": 99.701,
+        "wall_seconds": 104.908,
+        "peak_rss_tree": 282263552,
+        "phases": {
+          "artifacts": 35.922,
+          "provision": 0.094,
+          "restore": 0.453,
+          "model": 0.221,
+          "data": 0.07,
+          "media": 54.898,
+          "app": 7.749
+        },
+        "artifacts_media_state": "verified",
+        "media_restore": {
+          "files": 50000,
+          "expected_files": 50000,
+          "bytes": 1073741824,
+          "sha256_verified": 50000,
+          "missing": 0,
+          "unexpected": 0,
+          "mismatched": 0,
+          "archive_matches_verified_artifact": true
+        },
+        "media_references": {
+          "references": 51297,
+          "local_files_referenced": 33757,
+          "resolved": 33757,
+          "missing": 0,
+          "path_escapes": 0,
+          "sha256_checked": 33757,
+          "sha256_mismatch": 0,
+          "served_files_checked": 9,
+          "missing_file_status": 404,
+          "mount_is_restored_root": true
+        },
+        "ready_status": 200,
+        "integrity": {
+          "ledger_rows_without_paid_intent": 0,
+          "audit_rows_with_dangling_prev_hash": 0,
+          "sessions_without_user": 0
+        },
+        "dest_removed": true,
+        "failed": null
+      },
+      {
+        "run": 2,
+        "kind": "functional",
+        "ok": true,
+        "full_recovery": true,
+        "rto_seconds": 95.324,
+        "wall_seconds": 100.0,
+        "peak_rss_tree": 295604224,
+        "phases": {
+          "artifacts": 33.442,
+          "provision": 0.096,
+          "restore": 0.479,
+          "model": 0.285,
+          "data": 0.068,
+          "media": 54.15,
+          "app": 6.594
+        },
+        "artifacts_media_state": "verified",
+        "media_restore": {
+          "files": 50000,
+          "expected_files": 50000,
+          "bytes": 1073741824,
+          "sha256_verified": 50000,
+          "missing": 0,
+          "unexpected": 0,
+          "mismatched": 0,
+          "archive_matches_verified_artifact": true
+        },
+        "media_references": {
+          "references": 51297,
+          "local_files_referenced": 33757,
+          "resolved": 33757,
+          "missing": 0,
+          "path_escapes": 0,
+          "sha256_checked": 33757,
+          "sha256_mismatch": 0,
+          "served_files_checked": 9,
+          "missing_file_status": 404,
+          "mount_is_restored_root": true
+        },
+        "ready_status": 200,
+        "integrity": {
+          "ledger_rows_without_paid_intent": 0,
+          "audit_rows_with_dangling_prev_hash": 0,
+          "sessions_without_user": 0
+        },
+        "dest_removed": true,
+        "failed": null
+      },
+      {
+        "run": 3,
+        "kind": "performance",
+        "ok": true,
+        "full_recovery": true,
+        "rto_seconds": 94.79,
+        "wall_seconds": 99.615,
+        "peak_rss_tree": 283381760,
+        "phases": {
+          "artifacts": 33.716,
+          "provision": 0.106,
+          "restore": 0.508,
+          "model": 0.285,
+          "data": 0.077,
+          "media": 53.202,
+          "app": 6.672
+        },
+        "artifacts_media_state": "verified",
+        "media_restore": {
+          "files": 50000,
+          "expected_files": 50000,
+          "bytes": 1073741824,
+          "sha256_verified": 50000,
+          "missing": 0,
+          "unexpected": 0,
+          "mismatched": 0,
+          "archive_matches_verified_artifact": true
+        },
+        "media_references": {
+          "references": 51297,
+          "local_files_referenced": 33757,
+          "resolved": 33757,
+          "missing": 0,
+          "path_escapes": 0,
+          "sha256_checked": 33757,
+          "sha256_mismatch": 0,
+          "served_files_checked": 9,
+          "missing_file_status": 404,
+          "mount_is_restored_root": true
+        },
+        "ready_status": 200,
+        "integrity": {
+          "ledger_rows_without_paid_intent": 0,
+          "audit_rows_with_dangling_prev_hash": 0,
+          "sessions_without_user": 0
+        },
+        "dest_removed": true,
+        "failed": null
+      },
+      {
+        "run": 4,
+        "kind": "performance",
+        "ok": true,
+        "full_recovery": true,
+        "rto_seconds": 107.049,
+        "wall_seconds": 111.978,
+        "peak_rss_tree": 295968768,
+        "phases": {
+          "artifacts": 35.863,
+          "provision": 0.18,
+          "restore": 1.035,
+          "model": 0.41,
+          "data": 0.096,
+          "media": 62.253,
+          "app": 6.755
+        },
+        "artifacts_media_state": "verified",
+        "media_restore": {
+          "files": 50000,
+          "expected_files": 50000,
+          "bytes": 1073741824,
+          "sha256_verified": 50000,
+          "missing": 0,
+          "unexpected": 0,
+          "mismatched": 0,
+          "archive_matches_verified_artifact": true
+        },
+        "media_references": {
+          "references": 51297,
+          "local_files_referenced": 33757,
+          "resolved": 33757,
+          "missing": 0,
+          "path_escapes": 0,
+          "sha256_checked": 33757,
+          "sha256_mismatch": 0,
+          "served_files_checked": 9,
+          "missing_file_status": 404,
+          "mount_is_restored_root": true
+        },
+        "ready_status": 200,
+        "integrity": {
+          "ledger_rows_without_paid_intent": 0,
+          "audit_rows_with_dangling_prev_hash": 0,
+          "sessions_without_user": 0
+        },
+        "dest_removed": true,
+        "failed": null
+      },
+      {
+        "run": 5,
+        "kind": "performance",
+        "ok": true,
+        "full_recovery": true,
+        "rto_seconds": 110.662,
+        "wall_seconds": 115.357,
+        "peak_rss_tree": 297902080,
+        "phases": {
+          "artifacts": 38.569,
+          "provision": 0.323,
+          "restore": 1.165,
+          "model": 0.614,
+          "data": 0.167,
+          "media": 63.351,
+          "app": 6.21
+        },
+        "artifacts_media_state": "verified",
+        "media_restore": {
+          "files": 50000,
+          "expected_files": 50000,
+          "bytes": 1073741824,
+          "sha256_verified": 50000,
+          "missing": 0,
+          "unexpected": 0,
+          "mismatched": 0,
+          "archive_matches_verified_artifact": true
+        },
+        "media_references": {
+          "references": 51297,
+          "local_files_referenced": 33757,
+          "resolved": 33757,
+          "missing": 0,
+          "path_escapes": 0,
+          "sha256_checked": 33757,
+          "sha256_mismatch": 0,
+          "served_files_checked": 9,
+          "missing_file_status": 404,
+          "mount_is_restored_root": true
+        },
+        "ready_status": 200,
+        "integrity": {
+          "ledger_rows_without_paid_intent": 0,
+          "audit_rows_with_dangling_prev_hash": 0,
+          "sessions_without_user": 0
+        },
+        "dest_removed": true,
+        "failed": null
+      },
+      {
+        "run": 6,
+        "kind": "performance",
+        "ok": true,
+        "full_recovery": true,
+        "rto_seconds": 110.857,
+        "wall_seconds": 115.255,
+        "peak_rss_tree": 298516480,
+        "phases": {
+          "artifacts": 38.707,
+          "provision": 0.147,
+          "restore": 0.993,
+          "model": 0.603,
+          "data": 0.165,
+          "media": 63.62,
+          "app": 6.368
+        },
+        "artifacts_media_state": "verified",
+        "media_restore": {
+          "files": 50000,
+          "expected_files": 50000,
+          "bytes": 1073741824,
+          "sha256_verified": 50000,
+          "missing": 0,
+          "unexpected": 0,
+          "mismatched": 0,
+          "archive_matches_verified_artifact": true
+        },
+        "media_references": {
+          "references": 51297,
+          "local_files_referenced": 33757,
+          "resolved": 33757,
+          "missing": 0,
+          "path_escapes": 0,
+          "sha256_checked": 33757,
+          "sha256_mismatch": 0,
+          "served_files_checked": 9,
+          "missing_file_status": 404,
+          "mount_is_restored_root": true
+        },
+        "ready_status": 200,
+        "integrity": {
+          "ledger_rows_without_paid_intent": 0,
+          "audit_rows_with_dangling_prev_hash": 0,
+          "sessions_without_user": 0
+        },
+        "dest_removed": true,
+        "failed": null
+      },
+      {
+        "run": 7,
+        "kind": "performance",
+        "ok": true,
+        "full_recovery": true,
+        "rto_seconds": 107.836,
+        "wall_seconds": 112.569,
+        "peak_rss_tree": 295628800,
+        "phases": {
+          "artifacts": 35.54,
+          "provision": 0.272,
+          "restore": 1.141,
+          "model": 0.606,
+          "data": 0.189,
+          "media": 63.216,
+          "app": 6.635
+        },
+        "artifacts_media_state": "verified",
+        "media_restore": {
+          "files": 50000,
+          "expected_files": 50000,
+          "bytes": 1073741824,
+          "sha256_verified": 50000,
+          "missing": 0,
+          "unexpected": 0,
+          "mismatched": 0,
+          "archive_matches_verified_artifact": true
+        },
+        "media_references": {
+          "references": 51297,
+          "local_files_referenced": 33757,
+          "resolved": 33757,
+          "missing": 0,
+          "path_escapes": 0,
+          "sha256_checked": 33757,
+          "sha256_mismatch": 0,
+          "served_files_checked": 9,
+          "missing_file_status": 404,
+          "mount_is_restored_root": true
+        },
+        "ready_status": 200,
+        "integrity": {
+          "ledger_rows_without_paid_intent": 0,
+          "audit_rows_with_dangling_prev_hash": 0,
+          "sessions_without_user": 0
+        },
+        "dest_removed": true,
+        "failed": null
+      },
+      {
+        "run": 8,
+        "kind": "performance",
+        "ok": true,
+        "full_recovery": true,
+        "rto_seconds": 114.667,
+        "wall_seconds": 119.543,
+        "peak_rss_tree": 297099264,
+        "phases": {
+          "artifacts": 35.595,
+          "provision": 0.255,
+          "restore": 1.153,
+          "model": 0.437,
+          "data": 0.094,
+          "media": 69.083,
+          "app": 7.777
+        },
+        "artifacts_media_state": "verified",
+        "media_restore": {
+          "files": 50000,
+          "expected_files": 50000,
+          "bytes": 1073741824,
+          "sha256_verified": 50000,
+          "missing": 0,
+          "unexpected": 0,
+          "mismatched": 0,
+          "archive_matches_verified_artifact": true
+        },
+        "media_references": {
+          "references": 51297,
+          "local_files_referenced": 33757,
+          "resolved": 33757,
+          "missing": 0,
+          "path_escapes": 0,
+          "sha256_checked": 33757,
+          "sha256_mismatch": 0,
+          "served_files_checked": 9,
+          "missing_file_status": 404,
+          "mount_is_restored_root": true
+        },
+        "ready_status": 200,
+        "integrity": {
+          "ledger_rows_without_paid_intent": 0,
+          "audit_rows_with_dangling_prev_hash": 0,
+          "sessions_without_user": 0
+        },
+        "dest_removed": true,
+        "failed": null
+      },
+      {
+        "run": 9,
+        "kind": "performance",
+        "ok": true,
+        "full_recovery": true,
+        "rto_seconds": 126.626,
+        "wall_seconds": 131.427,
+        "peak_rss_tree": 295215104,
+        "phases": {
+          "artifacts": 49.291,
+          "provision": 0.229,
+          "restore": 1.214,
+          "model": 0.496,
+          "data": 0.159,
+          "media": 68.208,
+          "app": 6.776
+        },
+        "artifacts_media_state": "verified",
+        "media_restore": {
+          "files": 50000,
+          "expected_files": 50000,
+          "bytes": 1073741824,
+          "sha256_verified": 50000,
+          "missing": 0,
+          "unexpected": 0,
+          "mismatched": 0,
+          "archive_matches_verified_artifact": true
+        },
+        "media_references": {
+          "references": 51297,
+          "local_files_referenced": 33757,
+          "resolved": 33757,
+          "missing": 0,
+          "path_escapes": 0,
+          "sha256_checked": 33757,
+          "sha256_mismatch": 0,
+          "served_files_checked": 9,
+          "missing_file_status": 404,
+          "mount_is_restored_root": true
+        },
+        "ready_status": 200,
+        "integrity": {
+          "ledger_rows_without_paid_intent": 0,
+          "audit_rows_with_dangling_prev_hash": 0,
+          "sessions_without_user": 0
+        },
+        "dest_removed": true,
+        "failed": null
+      },
+      {
+        "run": 10,
+        "kind": "performance",
+        "ok": true,
+        "full_recovery": true,
+        "rto_seconds": 117.256,
+        "wall_seconds": 120.804,
+        "peak_rss_tree": 297123840,
+        "phases": {
+          "artifacts": 40.667,
+          "provision": 0.235,
+          "restore": 1.024,
+          "model": 0.492,
+          "data": 0.169,
+          "media": 68.957,
+          "app": 5.505
+        },
+        "artifacts_media_state": "verified",
+        "media_restore": {
+          "files": 50000,
+          "expected_files": 50000,
+          "bytes": 1073741824,
+          "sha256_verified": 50000,
+          "missing": 0,
+          "unexpected": 0,
+          "mismatched": 0,
+          "archive_matches_verified_artifact": true
+        },
+        "media_references": {
+          "references": 51297,
+          "local_files_referenced": 33757,
+          "resolved": 33757,
+          "missing": 0,
+          "path_escapes": 0,
+          "sha256_checked": 33757,
+          "sha256_mismatch": 0,
+          "served_files_checked": 9,
+          "missing_file_status": 404,
+          "mount_is_restored_root": true
+        },
+        "ready_status": 200,
+        "integrity": {
+          "ledger_rows_without_paid_intent": 0,
+          "audit_rows_with_dangling_prev_hash": 0,
+          "sessions_without_user": 0
+        },
+        "dest_removed": true,
+        "failed": null
+      },
+      {
+        "run": 11,
+        "kind": "performance",
+        "ok": true,
+        "full_recovery": true,
+        "rto_seconds": 107.458,
+        "wall_seconds": 112.126,
+        "peak_rss_tree": 297435136,
+        "phases": {
+          "artifacts": 34.097,
+          "provision": 0.111,
+          "restore": 0.673,
+          "model": 0.427,
+          "data": 0.072,
+          "media": 65.505,
+          "app": 6.355
+        },
+        "artifacts_media_state": "verified",
+        "media_restore": {
+          "files": 50000,
+          "expected_files": 50000,
+          "bytes": 1073741824,
+          "sha256_verified": 50000,
+          "missing": 0,
+          "unexpected": 0,
+          "mismatched": 0,
+          "archive_matches_verified_artifact": true
+        },
+        "media_references": {
+          "references": 51297,
+          "local_files_referenced": 33757,
+          "resolved": 33757,
+          "missing": 0,
+          "path_escapes": 0,
+          "sha256_checked": 33757,
+          "sha256_mismatch": 0,
+          "served_files_checked": 9,
+          "missing_file_status": 404,
+          "mount_is_restored_root": true
+        },
+        "ready_status": 200,
+        "integrity": {
+          "ledger_rows_without_paid_intent": 0,
+          "audit_rows_with_dangling_prev_hash": 0,
+          "sessions_without_user": 0
+        },
+        "dest_removed": true,
+        "failed": null
+      },
+      {
+        "run": 12,
+        "kind": "performance",
+        "ok": true,
+        "full_recovery": true,
+        "rto_seconds": 109.637,
+        "wall_seconds": 114.453,
+        "peak_rss_tree": 296325120,
+        "phases": {
+          "artifacts": 39.209,
+          "provision": 0.126,
+          "restore": 0.973,
+          "model": 0.407,
+          "data": 0.082,
+          "media": 62.075,
+          "app": 6.515
+        },
+        "artifacts_media_state": "verified",
+        "media_restore": {
+          "files": 50000,
+          "expected_files": 50000,
+          "bytes": 1073741824,
+          "sha256_verified": 50000,
+          "missing": 0,
+          "unexpected": 0,
+          "mismatched": 0,
+          "archive_matches_verified_artifact": true
+        },
+        "media_references": {
+          "references": 51297,
+          "local_files_referenced": 33757,
+          "resolved": 33757,
+          "missing": 0,
+          "path_escapes": 0,
+          "sha256_checked": 33757,
+          "sha256_mismatch": 0,
+          "served_files_checked": 9,
+          "missing_file_status": 404,
+          "mount_is_restored_root": true
+        },
+        "ready_status": 200,
+        "integrity": {
+          "ledger_rows_without_paid_intent": 0,
+          "audit_rows_with_dangling_prev_hash": 0,
+          "sessions_without_user": 0
+        },
+        "dest_removed": true,
+        "failed": null
+      }
+    ],
+    "rto": {
+      "n": 13,
+      "median": 107.836,
+      "min": 94.79,
+      "max": 126.626,
+      "p95": "NOT VERIFIED (fewer than 20 observations)"
+    },
+    "rto_performance_only": {
+      "n": 10,
+      "median": 110.15,
+      "min": 94.79,
+      "max": 126.626,
+      "p95": "NOT VERIFIED (fewer than 20 observations)"
+    },
+    "phase_medians": {
+      "artifacts": 35.863,
+      "provision": 0.147,
+      "restore": 0.993,
+      "model": 0.427,
+      "data": 0.094,
+      "media": 63.351,
+      "app": 6.618
+    }
+  },
+  "cleanup_errors": [],
+  "run_dir_removed": true,
+  "min_free_bytes": 970367606784,
+  "reserve_maintained": true,
+  "space_checks": [
+    {
+      "step": "W3: generate fixture",
+      "free": 975492947968,
+      "need": 1073741824
+    },
+    {
+      "step": "W3: full backup",
+      "free": 974084886528,
+      "need": 1073741824
+    },
+    {
+      "step": "W3: drill 0",
+      "free": 972938186752,
+      "need": 2352283648
+    },
+    {
+      "step": "W3: drill 1",
+      "free": 972921049088,
+      "need": 2352283648
+    },
+    {
+      "step": "W3: drill 2",
+      "free": 972921024512,
+      "need": 2352283648
+    },
+    {
+      "step": "W3: drill 3",
+      "free": 972920975360,
+      "need": 2352283648
+    },
+    {
+      "step": "W3: drill 4",
+      "free": 972920967168,
+      "need": 2352283648
+    },
+    {
+      "step": "W3: drill 5",
+      "free": 972921139200,
+      "need": 2352283648
+    },
+    {
+      "step": "W3: drill 6",
+      "free": 972920938496,
+      "need": 2352283648
+    },
+    {
+      "step": "W3: drill 7",
+      "free": 972920922112,
+      "need": 2352283648
+    },
+    {
+      "step": "W3: drill 8",
+      "free": 972920922112,
+      "need": 2352283648
+    },
+    {
+      "step": "W3: drill 9",
+      "free": 972920913920,
+      "need": 2352283648
+    },
+    {
+      "step": "W3: drill 10",
+      "free": 972920905728,
+      "need": 2352283648
+    },
+    {
+      "step": "W3: drill 11",
+      "free": 972920905728,
+      "need": 2352283648
+    },
+    {
+      "step": "W3: drill 12",
+      "free": 972920889344,
+      "need": 2352283648
+    }
+  ],
+  "owned_paths_log": [
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/import-uploads-0d418a2c"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-fixture-30af694f"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-backups-f50946ec"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-219e8cee"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-219e8cee"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-43de85c4"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-43de85c4"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-caf5ec78"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-caf5ec78"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-a9b0f657"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-a9b0f657"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-dd2069b3"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-dd2069b3"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-31ba5eec"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-31ba5eec"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-2a09ea73"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-2a09ea73"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-15b36bb7"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-15b36bb7"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-15396605"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-15396605"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-66477aab"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-66477aab"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-a18ba633"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-a18ba633"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-1a75c5d5"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-1a75c5d5"
+    },
+    {
+      "created": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-b6db344a"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-b6db344a"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-backups-f50946ec"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/W3-drill-fixture-30af694f"
+    },
+    {
+      "removed": "/tmp/pe-elm-dr.bk9b6c/drbench-drills-w3-07691b76/import-uploads-0d418a2c"
+    }
+  ],
+  "status": "PASS",
+  "finished": "2026-11-10T17:49:08+0300"
+}

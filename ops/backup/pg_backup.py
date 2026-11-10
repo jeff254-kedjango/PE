@@ -26,7 +26,15 @@ sequences and large objects only, BYPASSRLS, member of no role, owns nothing). O
      decrypted (into a private 0700 directory, file 0600, removed afterwards) to its recorded
      clear-text SHA-256, and the dump listed by a compatible `pg_restore --list`; the media archive
      streamed through a gzip-tar reader. Anything less than "verified" fails the run;
-  4. optionally (--media DIR) archives and encrypts the uploaded-media directory the same way;
+  4. optionally (--media DIR) archives the uploaded-media directory (ops/backup/media_archive.py):
+     one streamed pass — walk, read each file ONCE (O_NOFOLLOW, fstat before / after: a file that
+     changes, grows or shrinks while read fails the run), tar + gzip + gpg, no clear-text archive on
+     disk — with an authenticated per-file inventory (path, size, SHA-256) as the archive's last
+     member, bound to this set (set_id, service, the dump's clear-text SHA-256). The whole tree is then
+     re-stat-ed: anything added, removed or modified during the run fails it (SourceChanged). For
+     weespas, every "/uploads/…" reference in the database SNAPSHOT (media_refs.COLUMNS, read in the
+     dump's own transaction) must be a file of that inventory with its recorded size — otherwise the
+     two artifacts are not one recovery point and the run fails (quiesce uploads: ops/RUNBOOKS.md);
   5. optionally ships the files off-host: BACKUP_OFFSITE_CMD, a command template run once per file
      with {file} substituted (e.g. `aws s3 cp {file} s3://pe-backups/weespas/`). A failed transfer
      makes the run "failed" (offsite: "failed: …"); with --require-offsite an unconfigured one does too;
@@ -69,7 +77,20 @@ GPG_ARGS = ["--batch", "--yes", "--quiet", "--pinentry-mode", "loopback", "--sym
             "--s2k-count", "65011712"]
 
 
-MANIFEST_VERSION = 2
+# The media artifact: the same cipher and key derivation; gpg's own compression layer is off — the
+# payload is a gzip stream of already-compressed media (ops/README.md, "Uploaded media").
+MEDIA_GPG_ARGS = GPG_ARGS + ["--compress-algo", "none"]
+# media_archive.ARCHIVE_FORMAT / DEFAULT_COMPRESS_LEVEL, repeated here so that a database-only run never
+# imports the media code (measured: ~10-15 ms per invocation; tests assert the values agree).
+MEDIA_ARCHIVE_FORMAT = "weespas-media-archive/2"
+MEDIA_DEFAULT_COMPRESS_LEVEL = 0
+
+
+def _media():
+    from PE.ops.backup import media_archive
+    return media_archive
+
+MANIFEST_VERSION = 2          # additive fields since: set_id; the media entry carries its own "format"
 
 
 class IncompatibleTools(RuntimeError):
@@ -248,6 +269,16 @@ def manifest_errors(m) -> list[str]:
                 errs.append("media artifact: files is not a non-negative integer")
             if media.get("file") == m.get("file"):
                 errs.append("media and database artifacts name the same file")
+            if "format" in media:
+                if media["format"] != MEDIA_ARCHIVE_FORMAT:
+                    errs.append(f"media artifact: unknown format {str(media['format'])[:40]!r}")
+                for key in ("files", "dirs", "content_bytes", "bytes_plain", "bytes"):
+                    if not _is_int(media.get(key)) or media[key] < 0:
+                        errs.append(f"media artifact: {key} is not a non-negative integer")
+                if not isinstance(media.get("inventory_sha256"), str) or not _SHA256_HEX.match(media["inventory_sha256"]):
+                    errs.append("media artifact: inventory_sha256 is not a SHA-256 hex digest")
+                if not isinstance(m.get("set_id"), str) or not m["set_id"]:
+                    errs.append("media artifact: the manifest names no set_id to bind the inventory to")
     for key in ("pg_dump_major", "server_major"):
         v = m.get(key)
         if v is not None and (not _is_int(v) or not 9 <= v <= 99):
@@ -423,17 +454,29 @@ def select_list_tool(m: dict, pg_restore: str | None = None) -> tuple[str, int]:
 
 def verify_set(manifest_path: Path, passphrase_file: str | None = None, *, pg_restore: str | None = None,
                work_root: Path | None = None, keep_dump_as: Path | None = None,
-               timeout: float = VERIFY_TIMEOUT_S) -> dict:
+               keep_media_as: Path | None = None, timeout: float = VERIFY_TIMEOUT_S) -> dict:
     """Verify one backup set against its manifest (states: see the block comment above).
 
     Returns {"state", "ok", "complete", "checks", "errors", "not_verified", ...}: `ok` = nothing
     failed; `complete` = state "verified". `pg_restore`: a specific client (the restore drill passes
     the one it checked against its target). `keep_dump_as`: after a COMPLETE verification, move the
     verified clear-text dump there (the drill restores exactly the bytes it verified); otherwise the
-    decrypted dump never outlives this call."""
-    out: dict = {"manifest": manifest_path.name, "checks": [], "errors": [], "not_verified": []}
+    decrypted dump never outlives this call. `keep_media_as`: the same for the media archive (format 2
+    only) — decrypted ONCE, verified completely while being written there (0600 in a 0700 directory
+    under work_root), kept only if the whole set verified.
+
+    Media verification states (out["media"]["state"]): "verified" (format 2: every member validated
+    and hashed, inventory authenticated, bound to this set and matched file by file), "archive-only"
+    (a legacy archive without inventory: the archive checksum, gzip-tar structure and file count only
+    — reported in not_verified with code "legacy-media", so the set is INCOMPLETE, never "verified")."""
+    out: dict = {"manifest": manifest_path.name, "checks": [], "errors": [], "not_verified": [],
+                 "not_verified_codes": []}
 
     def done():
+        if out["errors"]:                     # nothing decrypted is handed on from a failed verification
+            for kept in (keep_dump_as, keep_media_as):
+                if kept is not None:
+                    Path(kept).unlink(missing_ok=True)
         out["ok"] = not out["errors"]
         out["state"] = FAILED if out["errors"] else (INCOMPLETE if out["not_verified"] else VERIFIED)
         out["complete"] = out["state"] == VERIFIED
@@ -474,6 +517,9 @@ def verify_set(manifest_path: Path, passphrase_file: str | None = None, *, pg_re
     if not passphrase_file:
         out["not_verified"].append("decryption, clear-text checksums and archive readability (no passphrase "
                                    "given): checksums of the encrypted files only")
+        out["not_verified_codes"].append("no-passphrase")
+        if "media" in present:
+            out["media"] = {"state": "checksum-only"}
         return done()
 
     tool = None
@@ -481,6 +527,7 @@ def verify_set(manifest_path: Path, passphrase_file: str | None = None, *, pg_re
         if m.get("pg_dump_major") is None:
             out["not_verified"].append("archive readability: the manifest records no pg_dump version, so a "
                                        "compatible pg_restore cannot be selected")
+            out["not_verified_codes"].append("no-pg-dump-version")
         else:
             try:
                 tool, major = select_list_tool(m, pg_restore)
@@ -509,15 +556,35 @@ def verify_set(manifest_path: Path, passphrase_file: str | None = None, *, pg_re
                         os.replace(plain, keep_dump_as)
         except RuntimeError as exc:
             out["errors"].append(f"{f.name}: {exc}")
-    # The media archive: streamed (no clear text on disk), checksum + gzip tar structure.
+    # The media archive (never merged into the database path when the set has none).
     if "media" in present and not out["errors"]:
         f, a = present["media"]
-        try:
-            out.update(_verify_media(f, a, passphrase_file, timeout))
-            out["checks"].append(f"{f.name}: decrypts to the recorded clear-text SHA-256, a gzip tar of "
-                                 f"{out['media_files']} file(s)")
-        except RuntimeError as exc:
-            out["errors"].append(f"{f.name}: {exc}")
+        if a.get("format") == MEDIA_ARCHIVE_FORMAT:
+            MA = _media()
+            try:
+                r = MA.verify_encrypted(f, a, _gpg_decrypt_cmd(f, passphrase_file), binding=MA.binding_for(m),
+                                        keep_as=keep_media_as if not out["not_verified"] else None,
+                                        work_root=work_root, timeout=timeout)
+                out["media"] = r
+                out["media_files"] = r["files"]
+                out["checks"].append(f"{f.name}: decrypts to the recorded clear-text SHA-256; {r['files']} file(s), "
+                                     f"{r['dirs']} dir(s), {r['content_bytes']} bytes, every member validated and "
+                                     f"its SHA-256 matched against the authenticated inventory of this set")
+            except (MA.MediaError, OSError) as exc:
+                out["errors"].append(f"{f.name}: {exc}")
+                out["media"] = {"state": FAILED}
+        else:
+            try:
+                out.update(_verify_media(f, a, passphrase_file, timeout))
+                out["media"] = {"state": "archive-only", "files": out["media_files"]}
+                out["checks"].append(f"{f.name}: decrypts to the recorded clear-text SHA-256, a gzip tar of "
+                                     f"{out['media_files']} file(s)")
+                out["not_verified"].append("per-file media content: a legacy media archive (no authenticated "
+                                           "inventory) — the archive checksum and structure only")
+                out["not_verified_codes"].append("legacy-media")
+            except RuntimeError as exc:
+                out["errors"].append(f"{f.name}: {exc}")
+                out["media"] = {"state": FAILED}
     return done()
 
 
@@ -614,7 +681,25 @@ def _sequences(cur, schema: str) -> dict:
     return out
 
 
-def snapshot_and_dump(url: str, dump: Path) -> dict:
+def _media_references(cur):
+    """media_refs.Tally of every uploaded-media reference, read through the CURRENT transaction (the
+    dump's snapshot). Only the columns whose table exists in this database are read."""
+    from PE.ops.backup import media_refs as MR
+    cur.execute("SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = 'public' AND c.relkind IN ('r','p')")
+    tables = {r[0] for r in cur.fetchall()}
+
+    def rows(col):
+        cur.execute(MR.select_sql(col))
+        while True:
+            batch = cur.fetchmany(5000)
+            if not batch:
+                return
+            yield from batch
+    return MR.collect(rows, tables)
+
+
+def snapshot_and_dump(url: str, dump: Path, *, media_refs: bool = False) -> dict:
     import psycopg2
     env = libpq_env(url)
     conn = psycopg2.connect(host=env["PGHOST"], port=env["PGPORT"], dbname=env["PGDATABASE"],
@@ -646,6 +731,7 @@ def snapshot_and_dump(url: str, dump: Path) -> dict:
             counts[t] = cur.fetchone()[0]
         large_objects = _large_objects(conn)
         sequences = _sequences(cur, "public")
+        refs = _media_references(cur) if media_refs else None      # in the SAME snapshot as the dump
         t0 = time.monotonic()
         run([dump_tool, "--format=custom", "--compress=6", f"--snapshot={snap}",
              "--no-password", "--file", str(dump)], env=env)
@@ -661,7 +747,8 @@ def snapshot_and_dump(url: str, dump: Path) -> dict:
             "alembic_revision": revision, "row_counts": counts, "large_objects": large_objects,
             "sequences": sequences, "dump_seconds": round(dump_s, 3),
             "server_version_num": int(version_num), "server_major": server_major, "pg_dump_major": dump_major,
-            "toc_entries": sum(1 for line in toc.splitlines() if line and not line.startswith(";"))}
+            "toc_entries": sum(1 for line in toc.splitlines() if line and not line.startswith(";")),
+            **({"_media_refs": refs} if media_refs else {})}
 
 
 def archive_dir(src: Path, out: Path) -> int:
@@ -737,13 +824,58 @@ def _positive_int(v: str) -> int:
     return n
 
 
+def _fsync(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _backup_media(a, stem: str, pf: str, db_sha_plain: str, refs, written: list) -> dict:
+    """The media artifact of the set `stem` (see the module docstring, step 4). Raises on any
+    source change, unsupported entry, encryption failure or reference inconsistency."""
+    from PE.ops.backup import media_refs as MR
+    src = Path(os.path.realpath(a.media))
+    if not src.is_dir():
+        raise RuntimeError(f"--media {a.media}: not a directory")
+    menc = a.dest / f"{stem}{MEDIA_SUFFIX}"
+    written.append(menc)                             # removed again if anything below fails
+    t0 = time.monotonic()
+    MA = _media()
+    res = MA.write_encrypted_archive(
+        src, menc, ["gpg", *MEDIA_GPG_ARGS, "--passphrase-file", pf, "--output", str(menc)],
+        binding={"set_id": stem, "service": a.service, "database_sha256_plain": db_sha_plain},
+        compress_level=a.media_compress_level)
+    media = {"file": menc.name, **res["summary"], "sha256": sha256(menc), "bytes": menc.stat().st_size,
+             "media_seconds": round(time.monotonic() - t0, 3), "source_dir": str(src),
+             "encryption": "gpg AES256, S2K SHA512 iterated, gpg compression off"}
+    if refs is None:
+        media["reference_check"] = {"state": "not applicable", "reason": f"{a.service} stores no uploaded-media "
+                                    "references in its database"}
+    else:
+        rc = MR.against_inventory(refs, res["inventory"])
+        bad = rc["missing"] or rc["size_mismatch"] or rc["path_escapes"] or rc["size_conflicts"]
+        media["reference_check"] = {"state": "failed" if bad else "passed", **rc}
+        if bad:
+            raise RuntimeError(
+                f"the database snapshot and the media archive are not one recovery point: {rc['missing']} "
+                f"referenced file(s) missing from the archive, {rc['size_mismatch']} with another size, "
+                f"{rc['path_escapes']} reference(s) escaping the media root (e.g. {rc['examples'][:3]}); "
+                "quiesce uploads and deletions (ops/RUNBOOKS.md, 'Consistent database + media backup') and retry")
+    return media
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--service", choices=("weespas", "commerce"))
     ap.add_argument("--dest", type=Path)
     ap.add_argument("--url-env", default="BACKUP_DATABASE_URL")
     ap.add_argument("--passphrase-file-env", default="BACKUP_PASSPHRASE_FILE")
-    ap.add_argument("--media", type=Path, help="also archive this directory (uploaded media)")
+    ap.add_argument("--media", type=Path, help="also archive this directory (uploaded media: UPLOAD_DIR)")
+    ap.add_argument("--media-compress-level", type=int, choices=range(0, 10), default=MEDIA_DEFAULT_COMPRESS_LEVEL,
+                    metavar="0-9", help="gzip level of the media archive (default %(default)s: media is "
+                                        "already compressed; see ops/README.md)")
     ap.add_argument("--keep-days", type=float, default=3.0)
     ap.add_argument("--keep-min", type=_positive_int, default=3)
     ap.add_argument("--require-offsite", action="store_true",
@@ -796,7 +928,9 @@ def main(argv=None) -> int:
         check_credential(url, MODELS[a.service].schema)
         old_umask = os.umask(0o077)
         try:
-            meta = snapshot_and_dump(url, clear)
+            want_refs = bool(a.media) and a.service == "weespas"
+            meta = snapshot_and_dump(url, clear, media_refs=want_refs)
+            refs = meta.pop("_media_refs", None)
             enc = a.dest / f"{stem}.dump.gpg"
             plain_sha = sha256(clear)
             plain_size = clear.stat().st_size
@@ -808,29 +942,27 @@ def main(argv=None) -> int:
             files = [enc]
             media = None
             if a.media:
-                n = archive_dir(a.media, tarp)
-                menc = a.dest / f"{stem}.media.tar.gz.gpg"
-                msha = sha256(tarp)
-                encrypt(tarp, menc, pf)
-                written.append(menc)
-                tarp.unlink()
-                files.append(menc)
-                media = {"file": menc.name, "files": n, "sha256_plain": msha, "sha256": sha256(menc),
-                         "bytes": menc.stat().st_size}
-            manifest = {**meta, "manifest_version": MANIFEST_VERSION, "service": a.service, "file": enc.name,
-                        "format": "pg_dump custom + gpg AES256",
+                media = _backup_media(a, stem, pf, plain_sha, refs, written)
+                files.append(a.dest / media["file"])
+            manifest = {**meta, "manifest_version": MANIFEST_VERSION, "set_id": stem, "service": a.service,
+                        "file": enc.name, "format": "pg_dump custom + gpg AES256",
                         "sha256_plain": plain_sha, "sha256": sha256(enc), "bytes_plain": plain_size,
                         "bytes": enc.stat().st_size, "encrypt_seconds": round(enc_s, 3),
                         "decrypt_verified": False, "archive_verified": False, "media": media,
                         "created_at": datetime.now(timezone.utc).isoformat()}
+            # The manifest is published ONLY after the set it describes verified completely: until then
+            # it exists under a hidden name that no reader (verify, retention, drill, probe) treats as a
+            # set, so a crash or failure can never leave an apparently complete, unverified manifest.
             mpath = a.dest / f"{stem}.manifest.json"
-            mpath.write_text(json.dumps(manifest, indent=2, default=str))
-            written.append(mpath)
+            pending = a.dest / f".{stem}.manifest.json.pending"
+            written.append(pending)
+            pending.write_text(json.dumps(manifest, indent=2, default=str))
             # COMPLETE verification of the set as written, re-read from disk exactly as a restore would:
             # artifacts, sizes, both checksums, decryption, and pg_restore --list of the decrypted dump
-            # (in a private temporary directory, removed afterwards). Anything less is a failed run.
+            # (in a private temporary directory, removed afterwards); the media archive member by member
+            # against its inventory. Anything less is a failed run.
             t0 = time.monotonic()
-            check = verify_set(mpath, pf)
+            check = verify_set(pending, pf)
             verify_s = time.monotonic() - t0
             if not check["complete"]:
                 raise RuntimeError(f"the written backup set is {check['state']}: "
@@ -838,9 +970,14 @@ def main(argv=None) -> int:
             manifest.update({"decrypt_verified": True, "archive_verified": True,
                              "verify_seconds": round(verify_s, 3),
                              "verified_with_pg_restore_major": check["pg_restore"]["major"]})
-            tmp = a.dest / f".{stem}.manifest.json.tmp"
-            tmp.write_text(json.dumps(manifest, indent=2, default=str))
-            tmp.replace(mpath)
+            if media is not None:
+                manifest["media"]["verified"] = check["media"]["state"]
+            pending.write_text(json.dumps(manifest, indent=2, default=str))
+            for f in files + [pending]:
+                _fsync(f)
+            pending.replace(mpath)
+            written.append(mpath)
+            _fsync(a.dest)
         finally:
             os.umask(old_umask)
         status["local"] = "ok"
@@ -848,6 +985,9 @@ def main(argv=None) -> int:
                        "recovery_point_epoch": meta["recovery_point_epoch"], "bytes": manifest["bytes"],
                        "dump_seconds": meta["dump_seconds"], "encrypt_seconds": manifest["encrypt_seconds"],
                        "verify_seconds": manifest["verify_seconds"]})
+        if media is not None:
+            status.update({"media_file": media["file"], "media_files": media["files"],
+                           "media_content_bytes": media["content_bytes"], "media_seconds": media["media_seconds"]})
         try:
             off = offsite(files + [mpath])
         except RuntimeError as exc:

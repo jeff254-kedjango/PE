@@ -813,3 +813,33 @@ New: `weespas/tests/tls_certs.py`, `weespas/tests/test_connection_security_unit.
 
 Not touched: Alembic migrations, the services' application code (only their shared `ops/` dependency),
 InSAR, Commerce, authentication and frontend code.
+
+---
+
+## 11. Follow-up: database + uploaded-media disaster recovery (baseline `541f829`)
+
+The restore drill of §10 restored PostgreSQL only: the media archive was verified (checksum, gzip-tar
+structure, file count) but never extracted, and nothing proved that a recovered application could read
+a recovered file. That gap is closed; the full implementation and acceptance report is
+[DISASTER_RECOVERY_REPORT.md](DISASTER_RECOVERY_REPORT.md), operator documentation is
+[ops/README.md §3.4](../../ops/README.md) and [ops/RUNBOOKS.md](../../ops/RUNBOOKS.md) ("restore",
+"consistent-media-backup", "media-backup-failed").
+
+In short: the media artifact now carries an authenticated per-file inventory bound to its set; the
+backup detects any source change and checks every database reference against the archive in the
+dump's own snapshot; the manifest is published only after complete verification; the drill decrypts
+the media once (preflight), restores it into a new directory with fd-relative, no-follow extraction,
+re-verifies every file from disk and publishes atomically; the application check proves that the app
+serves the restored root and that every database media reference resolves beneath it. `weespas/main.py`
+now serves `/uploads` from `UPLOAD_DIR` (the directory the upload endpoints already wrote to).
+
+Unchanged and re-tested: encryption parameters of the dump, SHA-256 and `pg_restore --list`
+verification, TLS / CA validation and connection security (`ops/db/connection_security.py` not
+modified), database-only backup and drill behaviour (same phases, same CLI; a Weespas drill without
+media now additionally reports `full_recovery: false`).
+
+Outstanding risks added by this follow-up: no atomic cross-resource snapshot exists (an executable
+quiescence procedure is documented; the backup fails rather than publishes when it observes an
+inconsistency, so under steady upload traffic media backups fail until writes are quiesced);
+commerce-side references to Weespas media are not checked; remote object storage is unsupported;
+`routers/media.py` delete endpoints assume the last component of `UPLOAD_DIR` is `uploads`.

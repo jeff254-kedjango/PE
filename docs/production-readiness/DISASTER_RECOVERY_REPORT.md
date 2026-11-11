@@ -1,5 +1,9 @@
 # Weespas disaster recovery: database + uploaded media — implementation and acceptance report
 
+> **Follow-up (2026-11-11):** benchmark lock enforcement, resource-safety fixes, Commerce reference boundary,
+> bounded archive inflation and re-measured performance (with interleaved native references) are in
+> [DISASTER_RECOVERY_FOLLOWUP_REPORT.md](DISASTER_RECOVERY_FOLLOWUP_REPORT.md). The throughput targets remain FAILED.
+
 Baseline: `541f829` (Harden database backup verification and connection security). Working tree on
 branch `hfi/af7fc6a6-…/elm`, uncommitted (as instructed). Every number below is a measurement on the
 host described in §5.1 unless it is explicitly labelled **PROJECTION** or **PROPOSED**. Machine-readable

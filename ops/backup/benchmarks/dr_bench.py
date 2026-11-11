@@ -1,17 +1,30 @@
 """Disaster-recovery benchmarks: database + uploaded-media backup, verification, restoration and full
 recovery drills (docs/production-readiness/DISASTER_RECOVERY_REPORT.md reports the results).
 
-    python -m PE.ops.backup.benchmarks.dr_bench env                       --out env.json
+    python -m PE.ops.backup.benchmarks.dr_bench env                       --out env.json   # light
+    python -m PE.ops.backup.benchmarks.dr_bench plan                      --out plan.json  # light
+    python -m PE.ops.backup.benchmarks.dr_bench probe   --work DIR --out probe.json     # 1 GiB write
     python -m PE.ops.backup.benchmarks.dr_bench media   --workload W1 --work DIR --out w1-media.json
     python -m PE.ops.backup.benchmarks.dr_bench drills  --workload W1 --work DIR --out w1-drills.json
     python -m PE.ops.backup.benchmarks.dr_bench dbonly  --baseline-root ROOT --work DIR --out dbonly.json
 
-Every run is meant to be started through a disk guard that takes the SHARED host-wide benchmark
-lock (/tmp/weespas-disaster-recovery-benchmark.lock, flock -n) and refuses to start without the
-workload's peak storage + a 10 GiB reserve (ops/README.md, "Disk safety for recovery drills and
-benchmarks"). Inside, every disk-heavy step re-checks free space against the same reserve and stops
-(the result is then NOT VERIFIED) rather than eat into it. Everything is created under --work, in
-directories this run creates and records; only those are ever removed (identity-checked).
+Disk-heavy commands (probe, media, drills, dbonly — HEAVY_COMMANDS) run only while holding the
+SHARED host-wide lock /tmp/weespas-disaster-recovery-benchmark.lock (bench_lock.py: exclusive,
+non-blocking flock, the same path for every worktree and process). It is taken FIRST — before the
+run directory, any fixture, database, restore destination or report exists — and held until the
+report is published. If another process holds it the command refuses at once: no run directory, no
+report written or overwritten, a JSON diagnostic on stdout and stderr, exit status 75 (69 if flock
+is unavailable: fail closed). `env` and `plan` only read system information and write their small
+report: they take no lock.
+
+Then, still before creating anything, the storage preflight: free bytes on EVERY filesystem the run
+uses (the --work directory, $TMPDIR for the PostgreSQL clusters, the report's directory), each
+compared with what the run will put there (PEAK_ESTIMATE + PG_ESTIMATE) plus the 10 GiB reserve;
+below it the run is refused with a NOT VERIFIED report, exit 74. During the run a sampler thread
+measures all of them every 2 s; every disk-heavy step re-checks, and once any filesystem fell below
+the reserve no further step starts (the result is NOT VERIFIED). Everything is created under a run
+directory this process created; only directories it recorded (device + inode) are ever removed, the
+run directory itself only if it is still that inode, and every cleanup failure is reported.
 
 Fixtures are deterministic (WORKLOADS, make_fixture): sizes from a seeded log-normal, contents from
 random.Random(f"{seed}/{index}") — incompressible like real JPEG / WebP / MP4 — names spread over the
@@ -28,6 +41,7 @@ import os
 import platform
 import random
 import shutil
+import signal
 import statistics
 import subprocess  # nosec B404
 import sys
@@ -35,6 +49,8 @@ import threading
 import time
 import uuid
 from pathlib import Path
+
+from PE.ops.backup.benchmarks import bench_lock
 
 GiB, MiB = 1 << 30, 1 << 20
 RESERVE = 10 * GiB
@@ -53,7 +69,11 @@ WORKLOADS = {
 # Peak temporary storage per workload (the guard's figure; see ops/README.md for the arithmetic):
 # fixture + encrypted archive + retained clear-text archive + restored tree (+ native-copy reference,
 # never at the same time as the restored tree) + PostgreSQL clusters / dumps / logs.
-PEAK_ESTIMATE = {"W0": 1 * GiB, "W1": 6 * GiB, "W2": 22 * GiB, "W3": 6 * GiB, "dbonly": 2 * GiB}
+PEAK_ESTIMATE = {"W0": 1 * GiB, "W1": 6 * GiB, "W2": 22 * GiB, "W3": 6 * GiB, "dbonly": 2 * GiB, "probe": 1 * GiB}
+# PostgreSQL clusters (initdb data, WAL, logs) of drills / dbonly, created under $TMPDIR.
+PG_ESTIMATE = {"drills": 2 * GiB, "dbonly": 2 * GiB}
+HEAVY_COMMANDS = ("probe", "media", "drills", "dbonly")
+EXIT_NO_SPACE = 74
 
 
 def free_bytes(p: Path) -> int:
@@ -61,25 +81,91 @@ def free_bytes(p: Path) -> int:
     return st.f_bavail * st.f_frsize
 
 
+def _mount_point(p: Path) -> str:
+    p = Path(os.path.realpath(p))
+    dev = os.stat(p).st_dev
+    while p.parent != p and os.stat(p.parent).st_dev == dev:
+        p = p.parent
+    return str(p)
+
+
 class SpaceGuard:
-    """Re-checks free space before each disk-heavy step and tracks the minimum seen."""
+    """Free space on every filesystem a run uses. `path` (the run's work directory) is the one the
+    per-step needs refer to; `others` are watched too (PostgreSQL clusters in $TMPDIR, the report's
+    directory). start() runs a sampler thread (every `interval` s); once any filesystem fell below
+    the reserve, every later check() raises SpaceExhausted — no new step starts."""
 
-    def __init__(self, path: Path):
-        self.path = path
-        self.initial = self.min = free_bytes(path)
+    def __init__(self, path: Path, others=(), interval: float = 2.0, reserve: int = RESERVE):
+        self.path, self.reserve, self.interval = path, reserve, interval
+        self.paths: dict[int, Path] = {}
+        for q in (path, *others):
+            self.paths.setdefault(os.stat(q).st_dev, Path(q))
+        self.fs = {dev: {"path": str(q), "mount": _mount_point(q), "initial_free": free_bytes(q),
+                         "min_free": free_bytes(q), "samples": 0} for dev, q in self.paths.items()}
+        self.initial = self.fs[os.stat(path).st_dev]["initial_free"]
         self.events: list[dict] = []
+        self.breach: str | None = None
+        self._stop = threading.Event()
+        self._t = None
 
-    def check(self, step: str, need: int) -> None:
-        f = free_bytes(self.path)
-        self.min = min(self.min, f)
-        self.events.append({"step": step, "free": f, "need": need})
-        if f < need + RESERVE:
-            raise SpaceExhausted(f"{step}: {f} bytes free, {need} needed + {RESERVE} reserve")
+    @property
+    def min(self) -> int:
+        return min(v["min_free"] for v in self.fs.values())
 
     def sample(self) -> int:
-        f = free_bytes(self.path)
-        self.min = min(self.min, f)
-        return f
+        for dev, q in self.paths.items():
+            f = free_bytes(q)
+            rec = self.fs[dev]
+            rec["min_free"] = min(rec["min_free"], f)
+            rec["samples"] += 1
+            if f < self.reserve and self.breach is None:
+                self.breach = f"{rec['mount']}: {f} bytes free, below the {self.reserve}-byte reserve"
+        return free_bytes(self.path)
+
+    def check(self, step: str, need: int) -> None:
+        f = self.sample()
+        self.events.append({"step": step, "free": f, "need": need})
+        if self.breach:
+            raise SpaceExhausted(f"{step}: not started — {self.breach}")
+        if f < need + self.reserve:
+            raise SpaceExhausted(f"{step}: {f} bytes free, {need} needed + {self.reserve} reserve")
+
+    def start(self) -> "SpaceGuard":
+        def loop():
+            while not self._stop.wait(self.interval):
+                try:
+                    self.sample()
+                except OSError:
+                    pass
+        self._t = threading.Thread(target=loop, daemon=True)
+        self._t.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._t is not None:
+            self._t.join(timeout=10)
+        self.sample()
+
+    def report(self) -> dict:
+        return {"filesystems": list(self.fs.values()), "min_free_bytes": self.min,
+                "reserve_bytes": self.reserve, "reserve_maintained": self.min >= self.reserve,
+                "breach": self.breach}
+
+
+def preflight(needs: dict[str, int], reserve: int = RESERVE) -> dict:
+    """{path: bytes it will receive} → per filesystem: free, need (summed over paths on the same
+    filesystem), ok. Nothing is created."""
+    per: dict[int, dict] = {}
+    for q, need in needs.items():
+        dev = os.stat(q).st_dev
+        rec = per.setdefault(dev, {"mount": _mount_point(Path(q)), "paths": [], "need": 0, "free": free_bytes(Path(q))})
+        rec["paths"].append(str(q))
+        rec["need"] += int(need)
+    for rec in per.values():
+        rec["required_with_reserve"] = rec["need"] + reserve
+        rec["ok"] = rec["free"] >= rec["required_with_reserve"]
+    return {"filesystems": list(per.values()), "reserve_bytes": reserve, "ok": all(r["ok"] for r in per.values())}
 
 
 class SpaceExhausted(RuntimeError):
@@ -166,6 +252,22 @@ def _children_map() -> dict[int, list[int]]:
     return kids
 
 
+def _children_of(pid: int) -> list[int]:
+    """Direct children of pid (/proc/<pid>/task/<tid>/children): reads only this process's own
+    entries — scanning all of /proc every 20 ms cost 1.27 ms CPU per sample on this host."""
+    out: list[int] = []
+    try:
+        for t in os.listdir(f"/proc/{pid}/task"):
+            try:
+                with open(f"/proc/{pid}/task/{t}/children") as f:
+                    out.extend(int(c) for c in f.read().split())
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return out
+
+
 def _rss(pid: int) -> int:
     try:
         with open(f"/proc/{pid}/status") as f:
@@ -188,12 +290,11 @@ def run_measured(argv: list[str], *, env=None, cwd=None, interval: float = 0.02,
     def sampler():
         n = 0
         while not stop.is_set():
-            kids = _children_map()
-            tree, todo = [], [proc.pid]
+            tree, todo = [], [proc.pid]                       # only the measured process tree
             while todo:
                 p = todo.pop()
                 tree.append(p)
-                todo.extend(kids.get(p, []))
+                todo.extend(_children_of(p))
             peak[0] = max(peak[0], sum(_rss(p) for p in tree))
             n += 1
             if guard is not None and n % 25 == 0:
@@ -373,7 +474,9 @@ def native_copy_sha(root: Path, dest: Path) -> dict:
 
 # ---- environment ---------------------------------------------------------------------------------
 
-def environment(work: Path) -> dict:
+def environment(work: Path, *, probe: bool = False) -> dict:
+    """System facts (light: reads only). probe=True adds the 1 GiB sequential write / read and the
+    in-memory SHA-256 measurement on `work` — disk-heavy, so only the locked `probe` command uses it."""
     def sh(cmd):
         try:
             return subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout.strip()  # nosec B603
@@ -387,35 +490,39 @@ def environment(work: Path) -> dict:
     pg = sh([os.path.join(os.environ.get("PG_BIN", "/usr/lib/postgresql/14/bin"), "postgres"), "--version"])
     gpg = (sh(["gpg", "--version"]) or "").splitlines()[:2]
     st = os.statvfs(work)
-    # Sequential throughput on the benchmark filesystem (1 GiB, fsync'd write; read back — page cache
-    # may serve it: reported as warm/mixed, never as cold).
-    probe = work / f"seq-probe-{uuid.uuid4().hex[:8]}"
-    blk = os.urandom(CHUNK)
-    t0 = time.monotonic()
-    with open(probe, "xb") as f:
-        for _ in range(1024):
-            f.write(blk)
-        f.flush()
-        os.fsync(f.fileno())
-    wr = 1024 / (time.monotonic() - t0)
-    t0 = time.monotonic()
-    with open(probe, "rb") as f:
-        while f.read(CHUNK):
-            pass
-    rd = 1024 / (time.monotonic() - t0)
-    probe.unlink()
-    h = hashlib.sha256()
-    t0 = time.monotonic()
-    for _ in range(512):
-        h.update(blk)
-    sha = 512 / (time.monotonic() - t0)
+    measured = {}
+    if probe:
+        # Sequential throughput on the benchmark filesystem (1 GiB, fsync'd write; read back — page
+        # cache may serve it: reported as warm/mixed, never as cold).
+        target = work / f"seq-probe-{uuid.uuid4().hex[:8]}"
+        blk = os.urandom(CHUNK)
+        t0 = time.monotonic()
+        try:
+            with open(target, "xb") as f:
+                for _ in range(1024):
+                    f.write(blk)
+                f.flush()
+                os.fsync(f.fileno())
+            wr = 1024 / (time.monotonic() - t0)
+            t0 = time.monotonic()
+            with open(target, "rb") as f:
+                while f.read(CHUNK):
+                    pass
+            rd = 1024 / (time.monotonic() - t0)
+        finally:
+            target.unlink(missing_ok=True)
+        h = hashlib.sha256()
+        t0 = time.monotonic()
+        for _ in range(512):
+            h.update(blk)
+        measured = {"sequential_write_fsync_mib_s": round(wr, 1), "sequential_read_mib_s_warm_or_mixed": round(rd, 1),
+                    "sha256_in_memory_mib_s": round(512 / (time.monotonic() - t0), 1)}
     return {"cpu_model": cpu, "logical_cpus": os.cpu_count(), "memory": mem, "kernel": rel,
             "os": sh(["sh", "-c", ". /etc/os-release; echo $PRETTY_NAME"]),
             "wsl": "microsoft" in rel.lower(), "container": os.path.exists("/.dockerenv"),
             "filesystem": fs, "fs_total_bytes": st.f_blocks * st.f_frsize, "fs_free_bytes": st.f_bavail * st.f_frsize,
             "python": sys.version.split()[0], "postgresql": pg, "gpg": gpg,
-            "sequential_write_fsync_mib_s": round(wr, 1), "sequential_read_mib_s_warm_or_mixed": round(rd, 1),
-            "sha256_in_memory_mib_s": round(sha, 1),
+            **measured,
             "cache_state": "warm/mixed: page cache cannot be dropped without root on this host; no run is cold-cache",
             "compression": "gzip (zlib) level 0 = stored deflate blocks, for already-compressed media (default)",
             "encryption": "gpg symmetric AES256, S2K mode 3 SHA512 65011712 iterations, MDC; media: gpg compression off"}
@@ -451,7 +558,10 @@ def _backup_child(src: Path, out_dir: Path, pf: str, stem: str) -> None:
 
 def bench_media(name: str, work: Path, iters: dict, pf: str, guard: SpaceGuard, owned: Owned) -> dict:
     w = WORKLOADS[name]
-    out: dict = {"workload": name, "iterations": iters}
+    out: dict = {"workload": name, "iterations": iters,
+                 "measurement_hygiene": "os.sync() OUTSIDE the timed region before every native copy, backup, "
+                                        "verify and restore iteration, so a restore's mandatory syncfs flushes only "
+                                        "its own writes (not earlier iterations' dirty pages)"}
     fx = owned.mkdir(f"{name}-fixture")
     root = fx / "uploads"
     root.mkdir()
@@ -463,18 +573,42 @@ def bench_media(name: str, work: Path, iters: dict, pf: str, guard: SpaceGuard, 
         reads.append(native_read_sha(root))
     for i in range(3):
         guard.check(f"{name}: native copy {i}", w["total"] + 4096 * w["files"])
+        os.sync()
         d = owned.mkdir(f"{name}-native-copy")
         copies.append(native_copy_sha(root, d / "uploads"))
         owned.remove(d)
-    out["native_read_sha256"] = {"runs": reads, "median_mib_s": statistics.median(r["mib_s"] for r in reads),
-                                 "median_files_s": statistics.median(r["files_s"] for r in reads)}
-    out["native_copy_sha256"] = {"runs": copies, "median_mib_s": statistics.median(r["mib_s"] for r in copies),
-                                 "median_files_s": statistics.median(r["files_s"] for r in copies)}
+    out["native_read_sha256_initial"] = {"runs": reads}
+    out["native_copy_sha256_initial"] = {"runs": copies}
+    out["method"] = ("native references INTERLEAVED with the candidate: a native read+SHA-256 immediately before "
+                     "every backup and every verify iteration, a native copy+SHA-256 (fresh destination) immediately "
+                     "before every restore iteration — both sides of each pair run in the same thermal state of the "
+                     "host (measured: identical work costs up to 65 % more CPU time after minutes of sustained load). "
+                     "Acceptance ratios = median(candidate) / median(the interleaved natives); the 3+3 initial natives "
+                     "are kept for reference only.")
+
+    def native_read(tag):
+        r = native_read_sha(root)
+        r["paired_with"] = tag
+        reads_paired.append(r)
+
+    def native_copy(tag):
+        guard.check(f"{name}: native copy before {tag}", w["total"] + 4096 * w["files"])
+        os.sync()
+        d = owned.mkdir(f"{name}-native-copy")
+        r = native_copy_sha(root, d / "uploads")
+        owned.remove(d)
+        r["paired_with"] = tag
+        copies_paired.append(r)
+
+    reads_paired: list = []
+    copies_paired: list = []
     me = [sys.executable, "-m", "PE.ops.backup.benchmarks.dr_bench"]
     # Backup creation: a fresh set directory each time; the first set is kept for verify / restore.
     keep_dir, backups = None, []
     for i in range(iters["backup"]):
         guard.check(f"{name}: backup {i}", w["total"])
+        native_read(f"backup {i}")
+        os.sync()
         d = owned.mkdir(f"{name}-set")
         stem = f"weespas-bench-{name.lower()}-{i}"
         r = run_measured(me + ["_backup_child", str(root), str(d), pf, stem], env=_py_env(), guard=guard)
@@ -500,6 +634,8 @@ def bench_media(name: str, work: Path, iters: dict, pf: str, guard: SpaceGuard, 
     verifies = []
     for i in range(iters["verify"]):
         guard.check(f"{name}: verify {i}", 0)
+        native_read(f"verify {i}")
+        os.sync()
         r = run_measured(me[:2] + ["PE.ops.backup.media_archive", "verify", "--manifest", str(manifest)],
                          env=env, guard=guard)
         res = json.loads(r["stdout"])
@@ -516,7 +652,9 @@ def bench_media(name: str, work: Path, iters: dict, pf: str, guard: SpaceGuard, 
     restores = []
     for i in range(iters["restore"]):
         # retained clear-text archive + restored tree, on this filesystem
+        native_copy(f"restore {i}")
         guard.check(f"{name}: restore {i}", w["total"] * 2 + 4096 * w["files"])
+        os.sync()
         parent = owned.mkdir(f"{name}-restore")
         dest = parent / "uploads"
         r = run_measured(me[:2] + ["PE.ops.backup.media_archive", "restore", "--manifest", str(manifest),
@@ -543,6 +681,17 @@ def bench_media(name: str, work: Path, iters: dict, pf: str, guard: SpaceGuard, 
                       "median_mib_s": statistics.median(r["mib_s"] for r in restores),
                       "median_files_s": statistics.median(r["files_s"] for r in restores),
                       "peak_rss_tree_max": max(r["peak_rss_tree"] for r in restores)}
+    out["native_read_sha256"] = {"runs": reads_paired, "median_mib_s": statistics.median(r["mib_s"] for r in reads_paired),
+                                 "median_files_s": statistics.median(r["files_s"] for r in reads_paired),
+                                 "interleaved": True}
+    out["native_copy_sha256"] = {"runs": copies_paired, "median_mib_s": statistics.median(r["mib_s"] for r in copies_paired),
+                                 "median_files_s": statistics.median(r["files_s"] for r in copies_paired),
+                                 "interleaved": True}
+    out["per_pair_ratios"] = {
+        "backup": [round(b["mib_s"] / r["mib_s"], 3) for b, r in zip(out["backup"]["runs"], reads_paired[:len(out["backup"]["runs"])])],
+        "verify": [round(v["mib_s"] / r["mib_s"], 3) for v, r in zip(out["verify"]["runs"], reads_paired[len(out["backup"]["runs"]):])],
+        "restore": [round(x["mib_s"] / c["mib_s"], 3) for x, c in zip(out["restore"]["runs"], copies_paired)],
+        "restore_files_s": [round(x["files_s"] / c["files_s"], 3) for x, c in zip(out["restore"]["runs"], copies_paired)]}
     owned.remove(keep_dir)
     owned.remove(fx)
     return out
@@ -770,14 +919,49 @@ def bench_dbonly(baseline_root: str, candidate_root: str, work: Path, n: int, pf
 
 # ---- CLI ----------------------------------------------------------------------------------------------
 
-def main(argv=None) -> int:
+def _write_report(out: Path, result: dict) -> None:
+    """Publish the report atomically (a reader never sees a partial file); written only by a run that
+    got past the lock."""
+    tmp = out.with_name(f".{out.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(result, indent=2, default=str))
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, out)
+
+
+def _refuse(code: int, kind: str, message: str) -> int:
+    diag = {"status": "NOT STARTED", "refused": kind, "error": message, "lock_path": bench_lock.LOCK_PATH,
+            "exit_status": code}
+    text = json.dumps(diag)
+    print(text)
+    print(text, file=sys.stderr)
+    return code
+
+
+def _on_sigterm(signum, frame):
+    raise SystemExit(128 + signum)              # unwind: finally blocks clean up and release the lock
+
+
+def _needs(a, work: Path) -> dict:
+    """Bytes each filesystem will receive (preflight)."""
+    peak = PEAK_ESTIMATE.get(a.workload) if a.command in ("media", "drills") else PEAK_ESTIMATE[a.command]
+    needs = {str(work): peak, str(a.out.parent): 1 << 20}
+    if a.command in PG_ESTIMATE:
+        tmp = os.environ.get("TMPDIR", "/tmp")
+        needs[tmp] = needs.get(tmp, 0) + PG_ESTIMATE[a.command]
+    return needs
+
+
+def main(argv=None, *, lock_path: str | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
     if argv and argv[0] == "_backup_child":
         _backup_child(Path(argv[1]), Path(argv[2]), argv[3], argv[4])
         return 0
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("env", "media", "drills", "dbonly", "plan"))
+    ap.add_argument("command", choices=("env", "plan", *HEAVY_COMMANDS))
     ap.add_argument("--workload", choices=sorted(WORKLOADS))
     ap.add_argument("--work", type=Path, help="parent directory for this run's (owned) temporary data")
     ap.add_argument("--out", type=Path, required=True)
@@ -791,28 +975,69 @@ def main(argv=None) -> int:
     ap.add_argument("--iterations", type=int, default=30)
     ap.add_argument("--bulk-rows", type=int, default=200_000)
     a = ap.parse_args(argv)
+    if a.command in ("media", "drills") and not a.workload:
+        ap.error(f"{a.command} needs --workload")
+    if a.command == "dbonly" and not a.baseline_root:
+        ap.error("dbonly needs --baseline-root")
     if a.command == "plan":
-        a.out.write_text(json.dumps({w: {k: v for k, v in make_plan_summary(w).items()} for w in WORKLOADS}, indent=2))
+        _write_report(a.out, {w: make_plan_summary(w) for w in WORKLOADS})
         return 0
     work = a.work or Path(os.environ.get("TMPDIR", "/tmp"))
+    if a.command == "env":
+        _write_report(a.out, {"command": "env", "environment": environment(work), "status": "PASS",
+                              "lock": "not taken (light command)"})
+        return 0
+
+    # ---- disk-heavy: the shared lock FIRST, before anything is created --------------------------
+    purpose = f"dr_bench {a.command}{' ' + a.workload if a.workload else ''}"
+    try:
+        lock = bench_lock.acquire_benchmark_lock(purpose, lock_path or bench_lock.LOCK_PATH)
+    except bench_lock.LockHeld as exc:
+        return _refuse(bench_lock.EXIT_LOCK_HELD, "lock held", str(exc))
+    except (bench_lock.LockUnavailable, bench_lock.LockUnsafe) as exc:
+        return _refuse(bench_lock.EXIT_LOCK_UNAVAILABLE, "lock unavailable", str(exc))
+    old_term = signal.signal(signal.SIGTERM, _on_sigterm)
+    try:
+        return _heavy(a, work, lock)
+    finally:
+        signal.signal(signal.SIGTERM, old_term)
+        lock.release()
+
+
+def _heavy(a, work: Path, lock) -> int:
+    result: dict = {"command": a.command, "workload": a.workload, "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                    "lock": {"path": lock.path, "acquired": True, "pid": os.getpid()},
+                    "peak_estimate_bytes": PEAK_ESTIMATE.get(a.workload or a.command), "reserve_bytes": RESERVE}
+    pf_check = preflight(_needs(a, work))
+    result["preflight"] = pf_check
+    if not pf_check["ok"]:
+        result.update(status="NOT VERIFIED", error="not started: free space below the workload's peak estimate "
+                                                   "+ the 10 GiB reserve on " +
+                                                   ", ".join(f["mount"] for f in pf_check["filesystems"] if not f["ok"]))
+        _write_report(a.out, result)
+        print(json.dumps({"status": result["status"], "out": str(a.out), "error": result["error"]}))
+        return EXIT_NO_SPACE
     run_dir = work / f"drbench-{a.command}-{(a.workload or '').lower()}-{uuid.uuid4().hex[:8]}"
     run_dir.mkdir(mode=0o700)
-    guard = SpaceGuard(run_dir)
+    st = run_dir.lstat()
+    run_ident = (st.st_dev, st.st_ino)
+    result["run_dir"] = str(run_dir)
+    guard = SpaceGuard(run_dir, others=[Path(os.environ.get("TMPDIR", "/tmp")), a.out.parent]).start()
     owned = Owned(run_dir)
-    result: dict = {"command": a.command, "workload": a.workload, "run_dir": str(run_dir),
-                    "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "initial_free_bytes": guard.initial,
-                    "peak_estimate_bytes": PEAK_ESTIMATE.get(a.workload or a.command), "reserve_bytes": RESERVE}
+    result["initial_free_bytes"] = guard.initial
     pf = a.passphrase_file
+    own_pf = None
     if not pf:
-        p = run_dir / "passphrase"
-        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        own_pf = run_dir / "passphrase"
+        fd = os.open(own_pf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.write(fd, os.urandom(24).hex().encode())
         os.close(fd)
-        pf = str(p)
+        pf = str(own_pf)
     status = "PASS"
     try:
-        if a.command == "env":
-            result["environment"] = environment(run_dir)
+        if a.command == "probe":
+            guard.check("throughput probe", PEAK_ESTIMATE["probe"])
+            result["environment"] = environment(run_dir, probe=True)
         elif a.command == "media":
             result["media"] = bench_media(a.workload, run_dir, {"backup": a.backup_iters, "verify": a.verify_iters,
                                                                  "restore": a.restore_iters}, pf, guard, owned)
@@ -825,29 +1050,53 @@ def main(argv=None) -> int:
     except SpaceExhausted as exc:
         status = "NOT VERIFIED"
         result["error"] = f"stopped to preserve the {RESERVE}-byte reserve: {exc}"
-    except Exception as exc:  # noqa: BLE001 - recorded, run marked failed
-        status = "FAILED"
+    except BaseException as exc:  # noqa: BLE001 - recorded (incl. SIGTERM / Ctrl-C), run marked failed
+        status = "FAILED" if isinstance(exc, Exception) else "INTERRUPTED"
         import traceback
         result["error"] = f"{type(exc).__name__}: {exc}"
         result["traceback"] = traceback.format_exc()[-4000:]
     finally:
+        guard.stop()
         result["cleanup_errors"] = owned.remove_all()
-        (run_dir / "models-only.sqlite3").unlink(missing_ok=True)
-        try:
-            Path(pf).unlink() if not a.passphrase_file else None
-            run_dir.rmdir()
-            result["run_dir_removed"] = True
-        except OSError as exc:
-            result["run_dir_removed"] = f"no: {exc} (left: {os.listdir(run_dir) if run_dir.exists() else []})"
+        for name in ("models-only.sqlite3",) + (("passphrase",) if own_pf else ()):
+            try:
+                os.unlink(run_dir / name)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                result["cleanup_errors"].append(f"{run_dir / name}: {exc}")
+        result["run_dir_removed"] = remove_run_dir(run_dir, run_ident)
+        if result["run_dir_removed"] is not True:
+            result["cleanup_errors"].append(f"{run_dir}: {result['run_dir_removed']}")
+        if result["cleanup_errors"] and status == "PASS":
+            status = "FAILED"                               # a cleanup failure is never a success
+            result["error"] = "cleanup failed: " + "; ".join(result["cleanup_errors"])[:1500]
+        result["space"] = guard.report()
         result["min_free_bytes"] = guard.min
         result["reserve_maintained"] = guard.min >= RESERVE
         result["space_checks"] = guard.events
         result["owned_paths_log"] = owned.log
         result["status"] = status
         result["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-        a.out.write_text(json.dumps(result, indent=2, default=str))
+        _write_report(a.out, result)                        # still under the lock
     print(json.dumps({"status": status, "out": str(a.out), "error": result.get("error")}))
     return 0 if status == "PASS" else 1
+
+
+def remove_run_dir(run_dir: Path, ident: tuple[int, int]):
+    """rmdir (never recursive) of the run directory, only if it is still the inode this run created.
+    True, or the reason it was left."""
+    try:
+        st = os.lstat(run_dir)
+    except FileNotFoundError:
+        return "already gone"
+    if (st.st_dev, st.st_ino) != ident or not os.path.isdir(run_dir) or os.path.islink(run_dir):
+        return "left: the path is no longer the directory this run created"
+    try:
+        os.rmdir(run_dir)
+        return True
+    except OSError as exc:
+        return f"left: {exc.strerror or exc} (remaining: {sorted(os.listdir(run_dir))[:10]})"
 
 
 def make_plan_summary(name: str) -> dict:

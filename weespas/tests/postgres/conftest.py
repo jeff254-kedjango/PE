@@ -91,6 +91,24 @@ class PgCluster:
 
 
 @pytest.fixture(scope="session", autouse=True)
+def _shared_benchmark_lock():
+    """This suite initdb's several throwaway clusters and writes dumps, encrypted archives and media
+    trees: it is disk-heavy, so it runs only while holding the SHARED host-wide lock that also
+    serializes the disaster-recovery benchmarks (ops/backup/benchmarks/bench_lock.py). Taken before
+    any cluster starts (pg_cluster depends on it), non-blocking: if another run holds it the session
+    stops at once with exit status 75 — no cluster, database or file of this session is created."""
+    from PE.ops.backup.benchmarks import bench_lock
+    try:
+        lock = bench_lock.acquire_benchmark_lock("weespas/tests/postgres")
+    except bench_lock.LockHeld as exc:
+        pytest.exit(str(exc), returncode=bench_lock.EXIT_LOCK_HELD)
+    except bench_lock.LockError as exc:
+        pytest.exit(f"benchmark lock unavailable (fail closed): {exc}", returncode=bench_lock.EXIT_LOCK_UNAVAILABLE)
+    yield lock
+    lock.release()
+
+
+@pytest.fixture(scope="session", autouse=True)
 def _client_tools_match_the_test_clusters():
     """Every cluster of this suite is built from _pg_bin(); the backup / restore tools that talk to
     them in-process must be of that same major version. A PG_BIN inherited from the developer's shell
@@ -109,7 +127,7 @@ def _client_tools_match_the_test_clusters():
 
 
 @pytest.fixture(scope="session")
-def pg_cluster():
+def pg_cluster(_shared_benchmark_lock):
     if _pg_bin() is None:
         _require_or_skip("PostgreSQL (initdb / pg_ctl) not installed")
     cluster = PgCluster()

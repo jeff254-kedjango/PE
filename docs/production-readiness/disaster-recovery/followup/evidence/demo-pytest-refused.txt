@@ -1,0 +1,2 @@
+
+! _pytest.outcomes.Exit: another process holds the shared benchmark lock /tmp/weespas-disaster-recovery-benchmark.lock: refusing to start weespas/tests/postgres (disk-heavy runs are never concurrent; retry when it is released) !

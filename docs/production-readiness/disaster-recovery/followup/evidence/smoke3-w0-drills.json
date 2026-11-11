@@ -1,0 +1,243 @@
+{
+  "command": "drills",
+  "workload": "W0",
+  "started": "2026-11-10T22:54:11+0300",
+  "lock": {
+    "path": "/tmp/weespas-disaster-recovery-benchmark.lock",
+    "acquired": true,
+    "pid": 11512
+  },
+  "peak_estimate_bytes": 1073741824,
+  "reserve_bytes": 10737418240,
+  "preflight": {
+    "filesystems": [
+      {
+        "mount": "/",
+        "paths": [
+          "/tmp/pe-elm2.txdn1q",
+          "/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-elm/7cf131f2-2d2d-4ff6-907b-f9d53b4516e7/scratchpad/evidence"
+        ],
+        "need": 3222274048,
+        "free": 974605971456,
+        "required_with_reserve": 13959692288,
+        "ok": true
+      }
+    ],
+    "reserve_bytes": 10737418240,
+    "ok": true
+  },
+  "run_dir": "/tmp/pe-elm2.txdn1q/drbench-drills-w0-22fc9b0c",
+  "initial_free_bytes": 974605967360,
+  "drills": {
+    "workload": "W0",
+    "fixture": {
+      "workload": "W0",
+      "definition": {
+        "files": 300,
+        "total": 33554432,
+        "big": [
+          8388608
+        ],
+        "zero": 5,
+        "sigma": 1.2,
+        "seed": 1
+      },
+      "files": 300,
+      "total_bytes": 33554432,
+      "largest_file": 8388608,
+      "zero_byte_files": 5,
+      "unicode_names": 6,
+      "names_with_spaces": 14,
+      "max_depth": 41,
+      "empty_dirs": 3,
+      "histogram": {
+        "0": 5,
+        "<4KiB": 12,
+        "<64KiB": 177,
+        "<1MiB": 104,
+        "<16MiB": 2,
+        "<128MiB": 0,
+        ">=128MiB": 0
+      },
+      "by_category": {
+        "videos": 31,
+        "images": 97,
+        "avatars": 81,
+        "trade/images": 71,
+        "trade/videos": 20
+      },
+      "inventory_sha256": "bb10c1306d4a5f1073e022856d82807fc5366c3444b10ec85df4f682ca35b632",
+      "generation_seconds": 0.342,
+      "algorithm": "fixture_plan(): log-normal sizes (seeded), contents random.Random(f'{seed}/{index}')"
+    },
+    "reference_rows": {
+      "property_images": 194,
+      "property_videos": 31,
+      "avatars": 82,
+      "category_icons": 1
+    },
+    "reference_seed_seconds": 0.041,
+    "backup": {
+      "seconds": 2.185,
+      "peak_rss_tree": 85123072,
+      "cpu_util": 1.184,
+      "status": {
+        "status": "ok",
+        "dump_seconds": 0.275,
+        "encrypt_seconds": 0.134,
+        "verify_seconds": 0.688,
+        "media_seconds": 0.627,
+        "media_files": 300,
+        "media_content_bytes": 33554432
+      },
+      "reference_check": {
+        "state": "passed",
+        "references": 301,
+        "local_files_referenced": 202,
+        "missing": 0,
+        "size_mismatch": 0,
+        "external": 1,
+        "unreferenced_archive_files": 98
+      },
+      "set_allocated_bytes": 34226176
+    },
+    "drills": [
+      {
+        "run": 0,
+        "kind": "functional",
+        "ok": true,
+        "full_recovery": true,
+        "rto_seconds": 4.819,
+        "wall_seconds": 5.13,
+        "peak_rss_tree": 191778816,
+        "phases": {
+          "artifacts": 0.72,
+          "provision": 0.146,
+          "restore": 0.305,
+          "model": 0.257,
+          "data": 0.084,
+          "media": 0.697,
+          "app": 2.545
+        },
+        "artifacts_media_state": "verified",
+        "media_restore": {
+          "files": 300,
+          "expected_files": 300,
+          "bytes": 33554432,
+          "sha256_verified": 300,
+          "missing": 0,
+          "unexpected": 0,
+          "mismatched": 0,
+          "archive_matches_verified_artifact": true
+        },
+        "media_references": {
+          "references": 301,
+          "local_files_referenced": 202,
+          "resolved": 202,
+          "missing": 0,
+          "path_escapes": 0,
+          "sha256_checked": 202,
+          "sha256_mismatch": 0,
+          "served_files_checked": 9,
+          "missing_file_status": 404,
+          "mount_is_restored_root": true
+        },
+        "ready_status": 200,
+        "integrity": {
+          "ledger_rows_without_paid_intent": 0,
+          "audit_rows_with_dangling_prev_hash": 0,
+          "sessions_without_user": 0
+        },
+        "dest_removed": true,
+        "failed": null
+      }
+    ],
+    "rto": {
+      "n": 1,
+      "median": 4.819,
+      "min": 4.819,
+      "max": 4.819,
+      "p95": "NOT VERIFIED (fewer than 20 observations)"
+    },
+    "rto_performance_only": {
+      "n": 0,
+      "median": null,
+      "min": null,
+      "max": null,
+      "p95": "NOT VERIFIED (fewer than 20 observations)"
+    },
+    "phase_medians": {
+      "artifacts": 0.72,
+      "provision": 0.146,
+      "restore": 0.305,
+      "model": 0.257,
+      "data": 0.084,
+      "media": 0.697,
+      "app": 2.545
+    }
+  },
+  "cleanup_errors": [],
+  "run_dir_removed": true,
+  "space": {
+    "filesystems": [
+      {
+        "path": "/tmp/pe-elm2.txdn1q/drbench-drills-w0-22fc9b0c",
+        "mount": "/",
+        "initial_free": 974605967360,
+        "min_free": 974352654336,
+        "samples": 25
+      }
+    ],
+    "min_free_bytes": 974352654336,
+    "reserve_bytes": 10737418240,
+    "reserve_maintained": true,
+    "breach": null
+  },
+  "min_free_bytes": 974352654336,
+  "reserve_maintained": true,
+  "space_checks": [
+    {
+      "step": "W0: generate fixture",
+      "free": 974507208704,
+      "need": 33554432
+    },
+    {
+      "step": "W0: full backup",
+      "free": 974470148096,
+      "need": 33554432
+    },
+    {
+      "step": "W0: drill 0",
+      "free": 974435921920,
+      "need": 68337664
+    }
+  ],
+  "owned_paths_log": [
+    {
+      "created": "/tmp/pe-elm2.txdn1q/drbench-drills-w0-22fc9b0c/import-uploads-98fb8b53"
+    },
+    {
+      "created": "/tmp/pe-elm2.txdn1q/drbench-drills-w0-22fc9b0c/W0-drill-fixture-64e9c4ce"
+    },
+    {
+      "created": "/tmp/pe-elm2.txdn1q/drbench-drills-w0-22fc9b0c/W0-backups-bf613a18"
+    },
+    {
+      "created": "/tmp/pe-elm2.txdn1q/drbench-drills-w0-22fc9b0c/W0-drill-a5406ffa"
+    },
+    {
+      "removed": "/tmp/pe-elm2.txdn1q/drbench-drills-w0-22fc9b0c/W0-drill-a5406ffa"
+    },
+    {
+      "removed": "/tmp/pe-elm2.txdn1q/drbench-drills-w0-22fc9b0c/W0-backups-bf613a18"
+    },
+    {
+      "removed": "/tmp/pe-elm2.txdn1q/drbench-drills-w0-22fc9b0c/W0-drill-fixture-64e9c4ce"
+    },
+    {
+      "removed": "/tmp/pe-elm2.txdn1q/drbench-drills-w0-22fc9b0c/import-uploads-98fb8b53"
+    }
+  ],
+  "status": "PASS",
+  "finished": "2026-11-10T22:54:24+0300"
+}

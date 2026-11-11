@@ -1,0 +1,603 @@
+{
+  "criteria": [
+    {
+      "id": "W1-backup",
+      "criterion": "W1: median backup throughput \u2265 50 % of native read+SHA-256",
+      "measured": "66.0 MiB/s = 23.8% of 277.20000000000005 MiB/s",
+      "threshold": "\u2265 50 %",
+      "status": "FAIL"
+    },
+    {
+      "id": "W1-verify",
+      "criterion": "W1: median verification throughput \u2265 60 % of native read+SHA-256",
+      "measured": "87.3 MiB/s = 31.5% of 277.20000000000005 MiB/s",
+      "threshold": "\u2265 60 %",
+      "status": "FAIL"
+    },
+    {
+      "id": "W1-restore",
+      "criterion": "W1: median restoration throughput \u2265 60 % of native copy+SHA-256",
+      "measured": "56.0 MiB/s = 55.2% of 101.5 MiB/s",
+      "threshold": "\u2265 60 %",
+      "status": "FAIL"
+    },
+    {
+      "id": "W1-restore-integrity",
+      "criterion": "W1: every restored file passes per-file verification (all runs)",
+      "measured": "5 runs, sha256_verified = files in each: True",
+      "threshold": "100 %",
+      "status": "PASS"
+    },
+    {
+      "id": "W2-backup",
+      "criterion": "W2: median backup throughput \u2265 50 % of native read+SHA-256",
+      "measured": "29.9 MiB/s = 19.1% of 156.35 MiB/s",
+      "threshold": "\u2265 50 %",
+      "status": "FAIL"
+    },
+    {
+      "id": "W2-verify",
+      "criterion": "W2: median verification throughput \u2265 60 % of native read+SHA-256",
+      "measured": "86.8 MiB/s = 55.5% of 156.35 MiB/s",
+      "threshold": "\u2265 60 %",
+      "status": "FAIL"
+    },
+    {
+      "id": "W2-restore",
+      "criterion": "W2: median restoration throughput \u2265 60 % of native copy+SHA-256",
+      "measured": "34.1 MiB/s = 95.5% of 35.7 MiB/s",
+      "threshold": "\u2265 60 %",
+      "status": "PASS"
+    },
+    {
+      "id": "W2-restore-integrity",
+      "criterion": "W2: every restored file passes per-file verification (all runs)",
+      "measured": "5 runs, sha256_verified = files in each: True",
+      "threshold": "100 %",
+      "status": "PASS"
+    },
+    {
+      "id": "W3-backup",
+      "criterion": "W3: median backup throughput \u2265 50 % of native read+SHA-256",
+      "measured": "26.7 MiB/s = 15.5% of 172.4 MiB/s",
+      "threshold": "\u2265 50 %",
+      "status": "FAIL"
+    },
+    {
+      "id": "W3-verify",
+      "criterion": "W3: median verification throughput \u2265 60 % of native read+SHA-256",
+      "measured": "31.5 MiB/s = 18.3% of 172.4 MiB/s",
+      "threshold": "\u2265 60 %",
+      "status": "FAIL"
+    },
+    {
+      "id": "W3-restore",
+      "criterion": "W3: median restoration throughput \u2265 60 % of native copy+SHA-256",
+      "measured": "16.4 MiB/s = 44.0% of 37.3 MiB/s",
+      "threshold": "\u2265 60 %",
+      "status": "FAIL"
+    },
+    {
+      "id": "W3-restore-integrity",
+      "criterion": "W3: every restored file passes per-file verification (all runs)",
+      "measured": "5 runs, sha256_verified = files in each: True",
+      "threshold": "100 %",
+      "status": "PASS"
+    },
+    {
+      "id": "W3-files-per-second",
+      "criterion": "W3: median restore files/s \u2265 60 % of native copy+SHA-256 files/s",
+      "measured": "801.4 files/s = 44.0% of 1822.3 files/s",
+      "threshold": "\u2265 60 %",
+      "status": "FAIL"
+    },
+    {
+      "id": "W2-rss",
+      "criterion": "W2: peak process-tree RSS of verify + restore \u2264 256 MiB",
+      "measured": "85.7 MiB",
+      "threshold": "\u2264 256 MiB",
+      "status": "PASS"
+    },
+    {
+      "id": "W1-W2-rss-growth",
+      "criterion": "1 GiB \u2192 5 GiB at 10 000 files: peak RSS growth \u2264 32 MiB",
+      "measured": "-23.3 MiB (109.0 \u2192 85.7)",
+      "threshold": "\u2264 32 MiB",
+      "status": "PASS"
+    },
+    {
+      "id": "W1-drills",
+      "criterion": "W1: 3 functional + 10 performance independent full drills pass (fresh DB + media dir)",
+      "measured": "13/13 passed",
+      "threshold": "13/13 (3 consecutive functional)",
+      "status": "PASS"
+    },
+    {
+      "id": "W2-drills",
+      "criterion": "W2: 3 functional + 10 performance full drills pass",
+      "measured": null,
+      "threshold": "13/13",
+      "status": "NOT VERIFIED",
+      "note": "not run: None"
+    },
+    {
+      "id": "W3-drills",
+      "criterion": "W3: 3 functional + 10 performance full drills pass",
+      "measured": null,
+      "threshold": "13/13",
+      "status": "NOT VERIFIED",
+      "note": "not run: None"
+    },
+    {
+      "id": "dbonly-backup",
+      "criterion": "database-only backup: median regression \u2264 5 %",
+      "measured": null,
+      "threshold": "\u2264 +5 %",
+      "status": "NOT VERIFIED",
+      "note": "not run: None"
+    },
+    {
+      "id": "dbonly-verify",
+      "criterion": "database-only verify: median regression \u2264 5 %",
+      "measured": null,
+      "threshold": "\u2264 +5 %",
+      "status": "NOT VERIFIED",
+      "note": "not run: None"
+    },
+    {
+      "id": "dbonly-restore",
+      "criterion": "database-only restore: median regression \u2264 5 %",
+      "measured": null,
+      "threshold": "\u2264 +5 %",
+      "status": "NOT VERIFIED",
+      "note": "not run: None"
+    }
+  ],
+  "workloads": {
+    "W1": {
+      "native_read_sha256_mib_s": 277.20000000000005,
+      "native_read_sha256_files_s": 2706.8999999999996,
+      "native_copy_sha256_mib_s": 101.5,
+      "native_copy_sha256_files_s": 990.9,
+      "backup_mib_s": 66.0,
+      "backup_files_s": 644.3,
+      "backup_seconds": {
+        "n": 5,
+        "median": 15.52,
+        "min": 14.996,
+        "max": 17.217,
+        "p95": "NOT VERIFIED (fewer than 20 observations)"
+      },
+      "verify_mib_s": 87.3,
+      "verify_seconds": {
+        "n": 5,
+        "median": 11.728,
+        "min": 11.38,
+        "max": 11.857,
+        "p95": "NOT VERIFIED (fewer than 20 observations)"
+      },
+      "restore_mib_s": 56.0,
+      "restore_files_s": 547.3,
+      "restore_seconds": {
+        "n": 5,
+        "median": 18.271,
+        "min": 15.669,
+        "max": 20.853,
+        "p95": "NOT VERIFIED (fewer than 20 observations)"
+      },
+      "peak_rss": {
+        "backup": 82227200,
+        "verify": 110223360,
+        "verify_plus_restore": 114294784
+      },
+      "encrypted_bytes": 1089112521,
+      "compression_ratio": 1.0143,
+      "cpu_util": {
+        "backup": 1.668,
+        "verify": 2.33,
+        "restore": 1.773
+      },
+      "fixture": {
+        "files": 10000,
+        "total_bytes": 1073741824,
+        "largest_file": 134217728,
+        "zero_byte_files": 100,
+        "unicode_names": 200,
+        "names_with_spaces": 466,
+        "max_depth": 41,
+        "histogram": {
+          "0": 100,
+          "<4KiB": 1229,
+          "<64KiB": 5901,
+          "<1MiB": 2676,
+          "<16MiB": 93,
+          "<128MiB": 0,
+          ">=128MiB": 1
+        },
+        "by_category": {
+          "videos": 986,
+          "trade/videos": 495,
+          "images": 3521,
+          "avatars": 2493,
+          "trade/images": 2505
+        },
+        "inventory_sha256": "6e36cf8a1f360405d0f81fa3a0d693820afc590ef1f29fdcf4a5fef0cc839349"
+      },
+      "per_pair_ratios": {
+        "backup": [
+          0.247,
+          0.208,
+          0.262,
+          0.261,
+          0.235
+        ],
+        "verify": [
+          0.317,
+          0.345,
+          0.312,
+          0.304,
+          0.288
+        ],
+        "restore": [
+          0.591,
+          0.586,
+          0.517,
+          0.531,
+          0.602
+        ],
+        "restore_files_s": [
+          0.591,
+          0.586,
+          0.518,
+          0.531,
+          0.602
+        ]
+      },
+      "native_interleaved": true,
+      "lock": {
+        "path": "/tmp/weespas-disaster-recovery-benchmark.lock",
+        "acquired": true,
+        "pid": 11761
+      },
+      "space": {
+        "filesystems": [
+          {
+            "path": "/tmp/pe-elm2.txdn1q/drbench-media-w1-ec5b9d44",
+            "mount": "/",
+            "initial_free": 974605885440,
+            "min_free": 970146000896,
+            "samples": 932
+          }
+        ],
+        "min_free_bytes": 970146000896,
+        "reserve_bytes": 10737418240,
+        "reserve_maintained": true,
+        "breach": null
+      },
+      "min_free_bytes": 970146000896,
+      "initial_free_bytes": 974605885440,
+      "reserve_maintained": true,
+      "cleanup_errors": [],
+      "allocated": {
+        "fixture": 1140629504,
+        "set": 1089122304,
+        "restored": 1140633600
+      }
+    },
+    "W2": {
+      "native_read_sha256_mib_s": 156.35,
+      "native_read_sha256_files_s": 305.4,
+      "native_copy_sha256_mib_s": 35.7,
+      "native_copy_sha256_files_s": 69.8,
+      "backup_mib_s": 29.9,
+      "backup_files_s": 58.3,
+      "backup_seconds": {
+        "n": 5,
+        "median": 171.422,
+        "min": 157.887,
+        "max": 177.698,
+        "p95": "NOT VERIFIED (fewer than 20 observations)"
+      },
+      "verify_mib_s": 86.8,
+      "verify_seconds": {
+        "n": 5,
+        "median": 58.954,
+        "min": 52.27,
+        "max": 61.396,
+        "p95": "NOT VERIFIED (fewer than 20 observations)"
+      },
+      "restore_mib_s": 34.1,
+      "restore_files_s": 66.7,
+      "restore_seconds": {
+        "n": 5,
+        "median": 149.931,
+        "min": 146.845,
+        "max": 161.311,
+        "p95": "NOT VERIFIED (fewer than 20 observations)"
+      },
+      "peak_rss": {
+        "backup": 91123712,
+        "verify": 52686848,
+        "verify_plus_restore": 89899008
+      },
+      "encrypted_bytes": 5385463004,
+      "compression_ratio": 1.0031,
+      "cpu_util": {
+        "backup": 0.853,
+        "verify": 1.934,
+        "restore": 0.591
+      },
+      "fixture": {
+        "files": 10000,
+        "total_bytes": 5368709120,
+        "largest_file": 1073741824,
+        "zero_byte_files": 100,
+        "unicode_names": 200,
+        "names_with_spaces": 466,
+        "max_depth": 41,
+        "histogram": {
+          "0": 100,
+          "<4KiB": 172,
+          "<64KiB": 3283,
+          "<1MiB": 5506,
+          "<16MiB": 930,
+          "<128MiB": 8,
+          ">=128MiB": 1
+        },
+        "by_category": {
+          "videos": 1050,
+          "avatars": 2423,
+          "trade/videos": 506,
+          "trade/images": 2557,
+          "images": 3464
+        },
+        "inventory_sha256": "062e25c63be435ceb31397dba6d81ac74080765eab5c84b47bb799399a8b3373"
+      },
+      "per_pair_ratios": {
+        "backup": [
+          0.191,
+          0.191,
+          0.18,
+          0.173,
+          0.191
+        ],
+        "verify": [
+          0.439,
+          0.837,
+          0.56,
+          0.757,
+          0.668
+        ],
+        "restore": [
+          1.024,
+          0.947,
+          0.906,
+          0.793,
+          0.793
+        ],
+        "restore_files_s": [
+          1.024,
+          0.946,
+          0.908,
+          0.795,
+          0.792
+        ]
+      },
+      "native_interleaved": true,
+      "lock": {
+        "path": "/tmp/weespas-disaster-recovery-benchmark.lock",
+        "acquired": true,
+        "pid": 26159
+      },
+      "space": {
+        "filesystems": [
+          {
+            "path": "/tmp/pe-elm2.txdn1q/drbench-media-w2-126844b2",
+            "mount": "/",
+            "initial_free": 974604824576,
+            "min_free": 952964292608,
+            "samples": 7649
+          }
+        ],
+        "min_free_bytes": 952964292608,
+        "reserve_bytes": 10737418240,
+        "reserve_maintained": true,
+        "breach": null
+      },
+      "min_free_bytes": 952964292608,
+      "initial_free_bytes": 974604824576,
+      "reserve_maintained": true,
+      "cleanup_errors": [],
+      "allocated": {
+        "fixture": 5435015168,
+        "set": 5385474048,
+        "restored": 5435019264
+      }
+    },
+    "W3": {
+      "native_read_sha256_mib_s": 172.4,
+      "native_read_sha256_files_s": 8416.85,
+      "native_copy_sha256_mib_s": 37.3,
+      "native_copy_sha256_files_s": 1822.3,
+      "backup_mib_s": 26.7,
+      "backup_files_s": 1301.6,
+      "backup_seconds": {
+        "n": 5,
+        "median": 38.413,
+        "min": 35.812,
+        "max": 43.247,
+        "p95": "NOT VERIFIED (fewer than 20 observations)"
+      },
+      "verify_mib_s": 31.5,
+      "verify_seconds": {
+        "n": 5,
+        "median": 32.466,
+        "min": 31.41,
+        "max": 34.748,
+        "p95": "NOT VERIFIED (fewer than 20 observations)"
+      },
+      "restore_mib_s": 16.4,
+      "restore_files_s": 801.4,
+      "restore_seconds": {
+        "n": 5,
+        "median": 62.389,
+        "min": 56.881,
+        "max": 72.995,
+        "p95": "NOT VERIFIED (fewer than 20 observations)"
+      },
+      "peak_rss": {
+        "backup": 239599616,
+        "verify": 169791488,
+        "verify_plus_restore": 185262080
+      },
+      "encrypted_bytes": 1145624234,
+      "compression_ratio": 1.0669,
+      "cpu_util": {
+        "backup": 1.369,
+        "verify": 1.506,
+        "restore": 1.321
+      },
+      "fixture": {
+        "files": 50000,
+        "total_bytes": 1073741824,
+        "largest_file": 974213,
+        "zero_byte_files": 500,
+        "unicode_names": 1000,
+        "names_with_spaces": 2325,
+        "max_depth": 41,
+        "histogram": {
+          "0": 500,
+          "<4KiB": 6133,
+          "<64KiB": 40679,
+          "<1MiB": 2688,
+          "<16MiB": 0,
+          "<128MiB": 0,
+          ">=128MiB": 0
+        },
+        "by_category": {
+          "avatars": 12528,
+          "trade/images": 12430,
+          "videos": 4957,
+          "images": 17538,
+          "trade/videos": 2547
+        },
+        "inventory_sha256": "e555682225a9963ab5112e0383496fe5cf4d05921537c83987370d459bc7a670"
+      },
+      "per_pair_ratios": {
+        "backup": [
+          0.188,
+          0.133,
+          0.159,
+          0.204,
+          0.154
+        ],
+        "verify": [
+          0.177,
+          0.207,
+          0.183,
+          0.149,
+          0.171
+        ],
+        "restore": [
+          0.48,
+          0.449,
+          0.469,
+          0.435,
+          0.399
+        ],
+        "restore_files_s": [
+          0.479,
+          0.45,
+          0.47,
+          0.436,
+          0.4
+        ]
+      },
+      "native_interleaved": true,
+      "lock": {
+        "path": "/tmp/weespas-disaster-recovery-benchmark.lock",
+        "acquired": true,
+        "pid": 15701
+      },
+      "space": {
+        "filesystems": [
+          {
+            "path": "/tmp/pe-elm2.txdn1q/drbench-media-w3-4608a8a2",
+            "mount": "/",
+            "initial_free": 974605238272,
+            "min_free": 969555181568,
+            "samples": 2439
+          }
+        ],
+        "min_free_bytes": 969555181568,
+        "reserve_bytes": 10737418240,
+        "reserve_maintained": true,
+        "breach": null
+      },
+      "min_free_bytes": 969555181568,
+      "initial_free_bytes": 974605238272,
+      "reserve_maintained": true,
+      "cleanup_errors": [],
+      "allocated": {
+        "fixture": 1379348480,
+        "set": 1145634816,
+        "restored": 1379315712
+      }
+    }
+  },
+  "drills": {
+    "W1": {
+      "gib": 1.0,
+      "files": 10000,
+      "rto": {
+        "n": 13,
+        "median": 39.895,
+        "min": 33.834,
+        "max": 56.51,
+        "p95": "NOT VERIFIED (fewer than 20 observations)"
+      },
+      "rto_performance": {
+        "n": 10,
+        "median": 37.837,
+        "min": 33.834,
+        "max": 56.51,
+        "p95": "NOT VERIFIED (fewer than 20 observations)"
+      },
+      "phase_medians": {
+        "artifacts": 14.931,
+        "provision": 0.108,
+        "restore": 0.373,
+        "model": 0.24,
+        "data": 0.063,
+        "media": 17.602,
+        "app": 4.396
+      },
+      "backup_seconds": 49.301,
+      "backup_reference_check": {
+        "state": "passed",
+        "references": 10281,
+        "local_files_referenced": 6758,
+        "missing": 0,
+        "size_mismatch": 0,
+        "external": 1,
+        "unreferenced_archive_files": 3242
+      },
+      "references_per_run": {
+        "references": 10281,
+        "local_files_referenced": 6758,
+        "resolved": 6758,
+        "missing": 0,
+        "path_escapes": 0,
+        "sha256_checked": 6758,
+        "sha256_mismatch": 0,
+        "served_files_checked": 9,
+        "missing_file_status": 404,
+        "mount_is_restored_root": true
+      },
+      "min_free_bytes": 969995358208,
+      "reserve_maintained": true,
+      "cleanup_errors": [],
+      "media_phase_median": 16.3465
+    }
+  }
+}

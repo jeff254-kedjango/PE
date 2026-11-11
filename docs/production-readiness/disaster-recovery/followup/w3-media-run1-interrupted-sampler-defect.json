@@ -1,0 +1,80 @@
+{
+  "command": "media",
+  "workload": "W3",
+  "started": "2026-11-10T22:28:03+0300",
+  "lock": {
+    "path": "/tmp/weespas-disaster-recovery-benchmark.lock",
+    "acquired": true,
+    "pid": 30830
+  },
+  "peak_estimate_bytes": 6442450944,
+  "reserve_bytes": 10737418240,
+  "preflight": {
+    "filesystems": [
+      {
+        "mount": "/",
+        "paths": [
+          "/tmp/pe-elm2.txdn1q",
+          "/home/marion/.cache/claude-hfi/-home-marion-myprojects-PE/elm/docs/production-readiness/disaster-recovery/followup"
+        ],
+        "need": 6443499520,
+        "free": 974113701888,
+        "required_with_reserve": 17180917760,
+        "ok": true
+      }
+    ],
+    "reserve_bytes": 10737418240,
+    "ok": true
+  },
+  "run_dir": "/tmp/pe-elm2.txdn1q/drbench-media-w3-7b2a6fd4",
+  "initial_free_bytes": 974113697792,
+  "error": "SystemExit: 143",
+  "traceback": "Traceback (most recent call last):\n  File \"/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-elm/7cf131f2-2d2d-4ff6-907b-f9d53b4516e7/scratchpad/root/PE/ops/backup/benchmarks/dr_bench.py\", line 992, in _heavy\n    result[\"media\"] = bench_media(a.workload, run_dir, {\"backup\": a.backup_iters, \"verify\": a.verify_iters,\n  File \"/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-elm/7cf131f2-2d2d-4ff6-907b-f9d53b4516e7/scratchpad/root/PE/ops/backup/benchmarks/dr_bench.py\", line 563, in bench_media\n    copies.append(native_copy_sha(root, d / \"uploads\"))\n  File \"/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-elm/7cf131f2-2d2d-4ff6-907b-f9d53b4516e7/scratchpad/root/PE/ops/backup/benchmarks/dr_bench.py\", line 453, in native_copy_sha\n    g.write(c)\n  File \"/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-elm/7cf131f2-2d2d-4ff6-907b-f9d53b4516e7/scratchpad/root/PE/ops/backup/benchmarks/dr_bench.py\", line 894, in _on_sigterm\n    raise SystemExit(128 + signum)              # unwind: finally blocks clean up and release the lock\nSystemExit: 143\n",
+  "cleanup_errors": [],
+  "run_dir_removed": true,
+  "space": {
+    "filesystems": [
+      {
+        "path": "/tmp/pe-elm2.txdn1q/drbench-media-w3-7b2a6fd4",
+        "mount": "/",
+        "initial_free": 974113697792,
+        "min_free": 971871264768,
+        "samples": 44
+      }
+    ],
+    "min_free_bytes": 971871264768,
+    "reserve_bytes": 10737418240,
+    "reserve_maintained": true,
+    "breach": null
+  },
+  "min_free_bytes": 971871264768,
+  "reserve_maintained": true,
+  "space_checks": [
+    {
+      "step": "W3: generate fixture",
+      "free": 974113685504,
+      "need": 1073741824
+    },
+    {
+      "step": "W3: native copy 0",
+      "free": 972734160896,
+      "need": 1278541824
+    }
+  ],
+  "owned_paths_log": [
+    {
+      "created": "/tmp/pe-elm2.txdn1q/drbench-media-w3-7b2a6fd4/W3-fixture-656f4120"
+    },
+    {
+      "created": "/tmp/pe-elm2.txdn1q/drbench-media-w3-7b2a6fd4/W3-native-copy-a615443d"
+    },
+    {
+      "removed": "/tmp/pe-elm2.txdn1q/drbench-media-w3-7b2a6fd4/W3-native-copy-a615443d"
+    },
+    {
+      "removed": "/tmp/pe-elm2.txdn1q/drbench-media-w3-7b2a6fd4/W3-fixture-656f4120"
+    }
+  ],
+  "status": "INTERRUPTED",
+  "finished": "2026-11-10T22:29:34+0300"
+}

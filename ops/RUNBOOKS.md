@@ -110,15 +110,21 @@ is taken (ops/README.md §3.4.3). Weespas has no write-freeze switch; these are 
 | Writer | What it writes |
 |---|---|
 | Weespas API — `POST/DELETE /api/v1/properties/{id}/images…`, `…/videos…`, `POST /api/v1/media/trade`, `POST /api/v1/me/avatar` | files under `UPLOAD_DIR` + their rows (or, for trade media, only files) |
-| Celery `media` queue workers (`process_property_image(s)`, `process_property_video`, `process_avatar_image`) | `.webp` / `.jpg` derivatives + `thumbnail_url` / `avatar` rows |
+| Celery `media` queue workers (`process_property_image(s)`, `process_property_video`, `process_avatar_image` — all routed to the `media` queue, weespas/core/celery_app.py) | `.webp` / `.jpg` derivatives + `thumbnail_url` / `avatar` rows; `process_avatar_image` can also delete a source file |
+| Operator scripts: `python -m PE.weespas.scripts.backfill_avatar_downscale` (rewrites avatar files in place), `commerce/scripts/seed_trade_videos.py` (dev seed: renders MP4s into `uploads/trade/videos/`) | files only — never run them during the window |
+
+Not writers (verified in code): the Commerce service stores `/uploads/trade/…` URLs in its own
+database and never creates or deletes files under `UPLOAD_DIR`; the `/uploads` static mount only reads.
 
 1. Announce the window. Stop the Celery `media` consumers and wait for in-flight tasks:
    `celery -A PE.weespas.core.celery_app control cancel_consumer media`, then repeat
    `celery -A PE.weespas.core.celery_app inspect active` until no `media` task is listed.
 2. Stop (or scale to zero) the Weespas API instances — the only way today to stop the upload / delete
    endpoints (reads stop too: this is a maintenance window).
-3. Confirm quiescence: `find "$UPLOAD_DIR" -newermt '-2 minutes' -print -quit` prints nothing, and no
-   Weespas API / media worker process is running on any host that mounts `UPLOAD_DIR`.
+3. Confirm quiescence, on EVERY host that mounts `UPLOAD_DIR`:
+   `pgrep -af 'PE.weespas.main|uvicorn.*weespas|celery.*-Q[ =]?[a-z,]*media|backfill_avatar_downscale|seed_trade_videos'`
+   prints nothing, and `find "$UPLOAD_DIR" -newermt '-2 minutes' -print -quit` prints nothing (no file
+   changed in the last two minutes).
 4. `python -m PE.ops.backup.pg_backup --service weespas --dest … --media "$UPLOAD_DIR"` → `status: ok`,
    manifest `media.reference_check.state: passed`, `source_change_check: passed`.
 5. Restart the API instances, then the media consumers

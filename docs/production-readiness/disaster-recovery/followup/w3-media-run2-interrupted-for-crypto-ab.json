@@ -1,0 +1,80 @@
+{
+  "command": "media",
+  "workload": "W3",
+  "started": "2026-11-10T22:45:26+0300",
+  "lock": {
+    "path": "/tmp/weespas-disaster-recovery-benchmark.lock",
+    "acquired": true,
+    "pid": 6608
+  },
+  "peak_estimate_bytes": 6442450944,
+  "reserve_bytes": 10737418240,
+  "preflight": {
+    "filesystems": [
+      {
+        "mount": "/",
+        "paths": [
+          "/tmp/pe-elm2.txdn1q",
+          "/home/marion/.cache/claude-hfi/-home-marion-myprojects-PE/elm/docs/production-readiness/disaster-recovery/followup"
+        ],
+        "need": 6443499520,
+        "free": 974112432128,
+        "required_with_reserve": 17180917760,
+        "ok": true
+      }
+    ],
+    "reserve_bytes": 10737418240,
+    "ok": true
+  },
+  "run_dir": "/tmp/pe-elm2.txdn1q/drbench-media-w3-70aa7dce",
+  "initial_free_bytes": 974112428032,
+  "error": "SystemExit: 143",
+  "traceback": "Traceback (most recent call last):\n  File \"/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-elm/7cf131f2-2d2d-4ff6-907b-f9d53b4516e7/scratchpad/root/PE/ops/backup/benchmarks/dr_bench.py\", line 1042, in _heavy\n    result[\"media\"] = bench_media(a.workload, run_dir, {\"backup\": a.backup_iters, \"verify\": a.verify_iters,\n  File \"/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-elm/7cf131f2-2d2d-4ff6-907b-f9d53b4516e7/scratchpad/root/PE/ops/backup/benchmarks/dr_bench.py\", line 578, in bench_media\n    copies.append(native_copy_sha(root, d / \"uploads\"))\n  File \"/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-elm/7cf131f2-2d2d-4ff6-907b-f9d53b4516e7/scratchpad/root/PE/ops/backup/benchmarks/dr_bench.py\", line 462, in native_copy_sha\n    with open(os.path.join(dirpath, fn), \"rb\") as f, open(out_dir / fn, \"xb\") as g:\n  File \"/usr/lib/python3.10/pathlib.py\", line 855, in __truediv__\n    return self._make_child((key,))\n  File \"/usr/lib/python3.10/pathlib.py\", line 615, in _make_child\n    def _make_child(self, args):\n  File \"/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-elm/7cf131f2-2d2d-4ff6-907b-f9d53b4516e7/scratchpad/root/PE/ops/backup/benchmarks/dr_bench.py\", line 944, in _on_sigterm\n    raise SystemExit(128 + signum)              # unwind: finally blocks clean up and release the lock\nSystemExit: 143\n",
+  "cleanup_errors": [],
+  "run_dir_removed": true,
+  "space": {
+    "filesystems": [
+      {
+        "path": "/tmp/pe-elm2.txdn1q/drbench-media-w3-70aa7dce",
+        "mount": "/",
+        "initial_free": 974112428032,
+        "min_free": 972244295680,
+        "samples": 33
+      }
+    ],
+    "min_free_bytes": 972244295680,
+    "reserve_bytes": 10737418240,
+    "reserve_maintained": true,
+    "breach": null
+  },
+  "min_free_bytes": 972244295680,
+  "reserve_maintained": true,
+  "space_checks": [
+    {
+      "step": "W3: generate fixture",
+      "free": 974112415744,
+      "need": 1073741824
+    },
+    {
+      "step": "W3: native copy 0",
+      "free": 972732981248,
+      "need": 1278541824
+    }
+  ],
+  "owned_paths_log": [
+    {
+      "created": "/tmp/pe-elm2.txdn1q/drbench-media-w3-70aa7dce/W3-fixture-6a2c372a"
+    },
+    {
+      "created": "/tmp/pe-elm2.txdn1q/drbench-media-w3-70aa7dce/W3-native-copy-f18ecae6"
+    },
+    {
+      "removed": "/tmp/pe-elm2.txdn1q/drbench-media-w3-70aa7dce/W3-native-copy-f18ecae6"
+    },
+    {
+      "removed": "/tmp/pe-elm2.txdn1q/drbench-media-w3-70aa7dce/W3-fixture-6a2c372a"
+    }
+  ],
+  "status": "INTERRUPTED",
+  "finished": "2026-11-10T22:46:34+0300"
+}

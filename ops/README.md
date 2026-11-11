@@ -501,7 +501,10 @@ counts; `external` = http(s) URLs, never treated as local paths) and `verified`.
 Encryption: the same gpg symmetric AES256 / S2K SHA512 parameters as the dump; for the media artifact
 only, gpg's own compression layer is off (`--compress-algo none`: the payload is a gzip stream of
 already-compressed media). Compression: gzip level **0** by default (stored deflate blocks: a valid
-gzip/tar). Measured on this hardware, deflate of incompressible data runs at 22 MiB/s (level 1) and
+gzip/tar). An in-process OpenPGP implementation was built, proven gpg-compatible and measured in the
+2026-11 follow-up: on the 1 GiB / 10 000-file workload it was no faster (verify 86.8 vs 85.4 MiB/s) and
+slower for backup (64.1 vs 73.5 MiB/s) — gpg runs in its own process, outside the Python GIL — so it was
+removed; gpg remains the only encryption implementation (DISASTER_RECOVERY_FOLLOWUP_REPORT.md). Measured on this hardware, deflate of incompressible data runs at 22 MiB/s (level 1) and
 reduces it by 0.03 % — JPEG / WebP / AVIF / MP4 / WebM do not compress; `--media-compress-level`
 trades that throughput for size when the media is compressible.
 
@@ -515,7 +518,11 @@ over-long or non-UTF-8 names, links, devices, FIFOs, sparse members, duplicates 
 Unicode NFC normalisation are refused); that every file's size and SHA-256 equals its inventory
 entry, with nothing missing and nothing extra; that the inventory's own SHA-256, file count and byte
 total equal the manifest's and that it names this set. A wrong passphrase, a damaged or modified
-ciphertext (gpg's integrity check), a truncated stream or any of the above is `failed`.
+ciphertext (gpg's integrity check), a truncated stream, data after the gzip member, or any of the above
+is `failed`. Reading runs in three threads (read; SHA-256 of the clear-text archive + the tee of the
+retained copy; inflate) and inflation is BOUNDED (`max_length` = 1 MiB per call): a decompression bomb
+cannot grow memory (before the 2026-11 follow-up, tarfile's `r|gz` inflated each 1 MiB block without a
+bound — one hostile block could expand to ~1 GiB).
 
 The inventory is authenticated by the encryption: changing it means producing a new ciphertext, which
 needs the passphrase; the binding to `set_id` and the dump's SHA-256 means a genuine media artifact of
@@ -606,7 +613,7 @@ Make the restored tree readable by the service user: run the restore as that use
 | `media_restore.archive_matches_verified_artifact`, `archive_sha256` | true; = the manifest's `media.sha256_plain` |
 | `media_references.resolved` / `local_files_referenced` | equal; `missing` = `path_escapes` = `sha256_mismatch` = 0 |
 | `media_references.mount_is_restored_root` | true (`mount_root` is the destination) |
-| `media_references.by_domain`, `unreferenced_domains` | per media domain; `trade/*` is restored and inventory-verified but its references live in the commerce database (not checked) |
+| `media_references.by_domain`, `unreferenced_domains` | per media domain; `trade/*` is restored and inventory-verified but its references live in the separate commerce database — check them with §3.4.11 |
 | `phases.<name>.seconds`, `rto_seconds` | measured durations (`rto_seconds`: artifacts start → app check passed) |
 | `cleanup_errors` | absent; present = the drill failed (`failed: cleanup`) |
 
@@ -636,8 +643,8 @@ remove it is reported and fails the drill.
 
 Remote object storage (S3, GCS, Cloudinary …) — `routers/media.py` mentions it as a future option; no
 integration exists and none is claimed. Media referenced by absolute http(s) URLs (seed photos, a
-`MEDIA_ORIGINS` CDN) is outside the local backup and reported as `external`. Cross-service reference
-checks for commerce (`listing.media_urls`, seller `avatar_url` / `banner_url`). Non-UTF-8 file names,
+`MEDIA_ORIGINS` CDN) is outside the local backup and reported as `external`. Commerce media recovery as
+part of a Weespas set: the commerce database is a separate set (§3.4.11). Non-UTF-8 file names,
 links and special files in `UPLOAD_DIR` (the backup fails). A platform without `renameat2`. Legacy
 (pre-inventory) media archives are not restored by the drill.
 
@@ -664,12 +671,57 @@ benchmarks) and refuses to start below it. Watch free space during long runs (`w
 drill creates only: the target database, the provisioned roles (prefix), `<dest>` and its
 `.<name>.restore-<id>` / `.<name>.*.lock` siblings, and a `pe-drill-*` work directory in `$TMPDIR` —
 anything else (repository, worktrees, other databases, existing uploads, caches) is never its to
-delete. Disk-heavy benchmarks on a shared host take the lock
-`flock -n /tmp/weespas-disaster-recovery-benchmark.lock` and never run concurrently.
+delete.
+
+**The shared benchmark lock (implemented and enforced).** `/tmp/weespas-disaster-recovery-benchmark.lock`
+is one host-wide lock for every worktree, user and process (`ops/backup/benchmarks/bench_lock.py`:
+exclusive, NON-blocking `flock`; opened `O_NOFOLLOW`, must be a singly linked regular file still named
+by the path; never unlinked; released when the descriptor closes — also when the holder crashes or is
+killed). Who takes it, before creating anything:
+
+| Entry point | Lock | Refusal |
+|---|---|---|
+| `dr_bench probe` / `media` / `drills` / `dbonly` (`HEAVY_COMMANDS`) | taken first — before the run directory, fixtures, databases, restore destinations or the report — held until the report is published | at once (< 1 s, never waits): no run directory, the `--out` report not created or overwritten, JSON diagnostic on stdout + stderr, **exit 75**; no `flock` available: **exit 69** (fail closed) |
+| `pytest weespas/tests/postgres` (and `ci/test-backend.sh weespas-postgres`) | session fixture `_shared_benchmark_lock`, before any test cluster starts | the session stops with **exit 75**; no cluster or database is created |
+| `dr_bench env` / `plan` | none — they only read system facts and write their small report | — |
+| ordinary unit tests (`weespas/tests/*.py`) | none | — |
+
+After the lock, the runner's storage preflight measures free bytes on every filesystem the run uses —
+`--work`, `$TMPDIR` (PostgreSQL clusters) and the report's directory — against what it will put there
+(`PEAK_ESTIMATE` + `PG_ESTIMATE`) plus 10 GiB, and refuses with a `NOT VERIFIED` report and **exit 74**
+before creating anything. During the run a sampler thread measures all of them every 2 s; after a
+breach no further step starts (`NOT VERIFIED`). The report's `space` section lists each filesystem's
+mount point, initial and minimum free bytes and sample count. Cleanup removes only directories this
+run recorded (device + inode, owner checked, symlinks never followed); the run directory itself is
+`rmdir`-ed (never recursive) only if it is still that inode; any cleanup failure makes the run `FAILED`.
+To run the benchmarks on a shared host just start them; on exit 75, retry later.
+
+#### 3.4.11 Commerce media references (a separate recovery set)
+
+Commerce has its OWN database and backup set (`pg_backup --service commerce`); a Weespas set never
+contains it. Its `listings.media_urls` (JSON array of URLs in a Text column), `shops.avatar_url` and
+`shops.banner_url` hold `/uploads/trade/…` URLs that point INTO the Weespas media root (uploaded through
+Weespas `POST /api/v1/media/trade`). A Weespas drill restores and inventory-verifies those files
+(`trade/images`, `trade/videos`) but cannot check those references; Commerce never writes or deletes
+files there. After restoring BOTH — the commerce drill and the Weespas database + media drill — check
+the cross-set references (read-only SELECTs; the URL comes from the environment):
+
+```bash
+export COMMERCE_CHECK_DATABASE_URL=postgresql://postgres@restore-host:5432/commerce_drill_<date>
+python -m PE.ops.backup.media_refs check --service commerce --media-root /srv/pe-recovery/<date>/uploads
+# exit 0: every local reference resolves beneath the root (O_NOFOLLOW, component by component);
+#      1: findings (missing, escaping, malformed media_urls JSON, missing tables); 2: could not run
+```
+
+The two sets are taken at different times, so a commerce reference to a Weespas upload made after the
+Weespas set's recovery point is reported missing: that is a real data-loss finding of the pair of sets,
+not a tool error. Consistent pairs need both backups inside one quiescence window (ops/RUNBOOKS.md).
+Commerce media recovery is therefore NOT claimed as part of a Weespas recovery.
 
 #### 3.4.10 Performance figures
 
-docs/production-readiness/DISASTER_RECOVERY_REPORT.md has the measured backup / verify / restore
+docs/production-readiness/DISASTER_RECOVERY_REPORT.md and DISASTER_RECOVERY_FOLLOWUP_REPORT.md (re-measured with
+interleaved native references; the backup / verify / restore throughput targets are still FAILED) have the measured backup / verify / restore
 throughputs and full-drill durations for the synthetic workloads (1 GiB / 10 000 files, 5 GiB /
 10 000 files, 1 GiB / 50 000 files) and projections to 10 and 100 GiB. They are measurements on one
 WSL2 laptop with synthetic media — inputs for an RTO decision, not a production RTO: none has been

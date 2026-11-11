@@ -70,6 +70,7 @@ DEFAULT_DIR_MODE, DEFAULT_FILE_MODE = 0o750, 0o640
 DEFAULT_COMPRESS_LEVEL = 0           # see ops/README.md: uploaded media is already compressed
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 _DRIVE = re.compile(r"^[A-Za-z]:")
+_BAD_CHAR = re.compile(r"[\x00-\x1f\x7f\\]")
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
@@ -118,10 +119,9 @@ def check_relpath(p) -> str | None:
         return "not valid UTF-8"
     if len(b) > MAX_PATH_BYTES:
         return "path too long"
-    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in p):
-        return "control character in path"
-    if "\\" in p:
-        return "backslash (alternate path separator) in path"
+    bad = _BAD_CHAR.search(p)
+    if bad:
+        return "backslash (alternate path separator) in path" if bad.group() == "\\" else "control character in path"
     if p.startswith("/"):
         return "absolute path"
     if _DRIVE.match(p):
@@ -228,55 +228,123 @@ def _read_exact(fd: int, n: int) -> bytes:
     return b"".join(out) if len(out) != 1 else out[0]
 
 
+_EOF = None
+
+
+def _qput(q: queue.Queue, item, stop: threading.Event) -> bool:
+    while not stop.is_set():
+        try:
+            q.put(item, timeout=0.2)
+            return True
+        except queue.Full:
+            continue
+    return False
+
+
+def _qget(q: queue.Queue, stop: threading.Event):
+    while True:
+        try:
+            return q.get(timeout=0.2)
+        except queue.Empty:
+            if stop.is_set():
+                return _EOF
+
+
 class _Prefetch:
-    """A reader thread: pulls CHUNK blocks from `raw_read`, hashes them (SHA-256 of the whole
-    stream), optionally tees them to `tee_fd`, and hands them to the consumer through a bounded
-    queue. read() never returns more than one block; memory is bounded by QUEUE_DEPTH × CHUNK."""
+    """The reading pipeline, three threads joined by bounded queues (≤ QUEUE_DEPTH blocks each):
+
+        read     raw_read(CHUNK) — os.read of the retained archive, or the decryptor
+        hash     SHA-256 + byte count of the RAW (gzip) stream — what the manifest's sha256_plain
+                 records; optionally tees the raw bytes to `tee_fd` (the retained artifact)
+        inflate  gzip decoding with max_length=CHUNK (a decompression bomb cannot grow memory); the
+                 gzip trailer (CRC-32, ISIZE) is checked by zlib; data after the gzip member, or a
+                 stream that ends before it, is an error
+
+    read() returns the inflated tar stream, at most one block at a time. Any thread's failure is
+    surfaced to the consumer (OSError from read()); close() stops all three."""
 
     def __init__(self, raw_read, *, tee_fd: int | None = None):
         self.h = hashlib.sha256()
         self.n = 0
         self.err: BaseException | None = None
-        self._q: queue.Queue = queue.Queue(QUEUE_DEPTH)
+        self._stop = threading.Event()
+        self._q1: queue.Queue = queue.Queue(QUEUE_DEPTH)
+        self._q2: queue.Queue = queue.Queue(QUEUE_DEPTH)
+        self._q3: queue.Queue = queue.Queue(QUEUE_DEPTH)
+        self._raw, self._tee = raw_read, tee_fd
         self._buf = b""
         self._eof = False
-        self._stop = threading.Event()
-        self._raw, self._tee = raw_read, tee_fd
-        self._t = threading.Thread(target=self._run, daemon=True)
-        self._t.start()
+        self._threads = [threading.Thread(target=self._guard, args=(fn,), daemon=True)
+                         for fn in (self._read_loop, self._hash_loop, self._inflate_loop)]
+        for t in self._threads:
+            t.start()
 
-    def _put(self, item) -> bool:
-        while not self._stop.is_set():
-            try:
-                self._q.put(item, timeout=0.2)
-                return True
-            except queue.Full:
-                continue
-        return False
-
-    def _run(self):
+    def _guard(self, fn):
         try:
-            while not self._stop.is_set():
-                b = self._raw(CHUNK)
-                if not b:
-                    break
-                self.h.update(b)
-                self.n += len(b)
-                if self._tee is not None:
-                    _write_all(self._tee, b)
-                if not self._put(b):
-                    return
+            fn()
         except BaseException as exc:  # surfaced to the consumer
-            self.err = exc
-        self._put(None)
+            if self.err is None:
+                self.err = exc
+            self._stop.set()
+
+    def _read_loop(self):
+        while not self._stop.is_set():
+            b = self._raw(CHUNK)
+            if not b:
+                break
+            if not _qput(self._q1, b, self._stop):
+                return
+        _qput(self._q1, _EOF, self._stop)
+
+    def _hash_loop(self):
+        while True:
+            b = _qget(self._q1, self._stop)
+            if b is _EOF:
+                break
+            self.h.update(b)
+            self.n += len(b)
+            if self._tee is not None:
+                _write_all(self._tee, b)
+            if not _qput(self._q2, b, self._stop):
+                return
+        if not self._stop.is_set():
+            _qput(self._q2, _EOF, self._stop)
+
+    def _inflate_loop(self):
+        d = zlib.decompressobj(31)
+        while True:
+            b = _qget(self._q2, self._stop)
+            if b is _EOF:
+                break
+            if d.eof:
+                if b:
+                    raise zlib.error("data after the end of the gzip stream")
+                continue
+            data = b
+            while data:
+                out = d.decompress(data, CHUNK)
+                if out and not _qput(self._q3, out, self._stop):
+                    return
+                if d.eof:
+                    if d.unused_data or d.unconsumed_tail:
+                        raise zlib.error("data after the end of the gzip stream")
+                    break
+                data = d.unconsumed_tail
+        if self._stop.is_set():
+            return
+        if not d.eof:
+            raise EOFError("the gzip stream ended before its trailer (truncated archive)")
+        _qput(self._q3, _EOF, self._stop)
 
     def read(self, size: int = -1) -> bytes:
         if not self._buf and not self._eof:
-            item = self._q.get()
-            if item is None:
+            item = _qget(self._q3, self._stop)
+            if item is _EOF:
                 self._eof = True
+                for t in self._threads:
+                    t.join(timeout=30)
                 if self.err is not None:
-                    raise OSError(f"reading the archive failed: {type(self.err).__name__}: {self.err}")
+                    self._raise_err()
             else:
                 self._buf = item
         if size is None or size < 0 or size >= len(self._buf):
@@ -285,17 +353,78 @@ class _Prefetch:
             out, self._buf = self._buf[:size], self._buf[size:]
         return out
 
+    def _raise_err(self):
+        e = self.err
+        if isinstance(e, MediaError):
+            raise e
+        if isinstance(e, (zlib.error, EOFError)):
+            raise UnsafeMember(f"the media archive is not a readable gzip stream ({type(e).__name__}: {e})")
+        raise MediaError(f"reading the media archive failed: {type(e).__name__}: {e}")
+
     def drain(self) -> None:
         while self.read(CHUNK):
             pass
 
     def close(self) -> None:
-        self._stop.set()
+        if not self._eof or self.err is not None:
+            self._stop.set()
+        for q in (self._q1, self._q2, self._q3):
+            try:
+                while True:
+                    q.get_nowait()
+            except queue.Empty:
+                pass
+        for t in self._threads:
+            t.join(timeout=30)
+
+
+class _FileHasher:
+    """Per-file SHA-256 in its own thread: feed(chunk) in order, end(rel) after a file's last chunk;
+    results[rel] = (size, digest bytes). Bounded queue."""
+
+    def __init__(self):
+        self.results: dict[str, tuple[int, bytes]] = {}
+        self.err: BaseException | None = None
+        self._stop = threading.Event()
+        self._q: queue.Queue = queue.Queue(QUEUE_DEPTH * 4)
+        self._t = threading.Thread(target=self._run, daemon=True)
+        self._t.start()
+
+    def _run(self):
+        h, n = hashlib.sha256(), 0
         try:
             while True:
-                self._q.get_nowait()
-        except queue.Empty:
-            pass
+                item = _qget(self._q, self._stop)
+                if item is _EOF:
+                    return
+                rel, b = item
+                if b is None:
+                    self.results[rel] = (n, h.digest())
+                    h, n = hashlib.sha256(), 0
+                else:
+                    h.update(b)
+                    n += len(b)
+        except BaseException as exc:
+            self.err = exc
+            self._stop.set()
+
+    def feed(self, b) -> None:
+        if not _qput(self._q, ("", b), self._stop) and self.err:
+            raise MediaError(f"hashing failed: {self.err}")
+
+    def end(self, rel: str) -> None:
+        if not _qput(self._q, (rel, None), self._stop) and self.err:
+            raise MediaError(f"hashing failed: {self.err}")
+
+    def finish(self) -> dict:
+        _qput(self._q, _EOF, self._stop)
+        self._t.join()
+        if self.err is not None:
+            raise MediaError(f"hashing failed: {type(self.err).__name__}: {self.err}")
+        return self.results
+
+    def abort(self) -> None:
+        self._stop.set()
         self._t.join(timeout=30)
 
 
@@ -690,7 +819,7 @@ def _scan(fileobj, on_dir, on_file):
     paths = _PathSet()
     inventory = None
     try:
-        tf = tarfile.open(fileobj=fileobj, mode="r|gz", bufsize=CHUNK, errorlevel=2)
+        tf = tarfile.open(fileobj=fileobj, mode="r|", bufsize=CHUNK, errorlevel=2)   # inflated by _Prefetch
         for m in tf:
             tf.members = []                                  # bounded memory: keep no TarInfo list
             if inventory is not None:
@@ -758,26 +887,31 @@ def verify_stream(raw_read, meta: dict, *, binding: dict, tee_fd: int | None = N
     members file by file; the stream's SHA-256 and size compared with the manifest. Raises MediaError
     on any problem; returns the result summary."""
     pf = _Prefetch(raw_read, tee_fd=tee_fd)
-    observed: dict[str, tuple[int, bytes]] = {}
+    hasher = _FileHasher()
     observed_dirs: set[str] = set()
 
     def on_file(rel, m, f):
-        h, n = hashlib.sha256(), 0
+        n = 0
         while True:
             b = f.read(CHUNK)
             if not b:
                 break
-            h.update(b)
+            hasher.feed(b)
             n += len(b)
         if n != m.size:
             raise UnsafeMember(f"member {rel[:120]!r} is truncated")
-        observed[rel] = (n, h.digest())
+        hasher.end(rel)
 
     try:
-        raw_inv = _scan(pf, observed_dirs.add, on_file)
-        pf.drain()
-    finally:
-        pf.close()
+        try:
+            raw_inv = _scan(pf, observed_dirs.add, on_file)
+            pf.drain()
+        finally:
+            pf.close()
+        observed = hasher.finish()
+    except BaseException:
+        hasher.abort()
+        raise
     if pf.err is not None:
         raise MediaError(f"reading the media archive failed: {type(pf.err).__name__}: {pf.err}")
     inv = parse_inventory(raw_inv, binding=binding)

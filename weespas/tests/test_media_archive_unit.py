@@ -439,7 +439,13 @@ def test_a_source_change_during_archiving_fails_the_archive(tmp_path, change):
         MA.create_archive(src, io.BytesIO(), binding=BINDING, on_file=mutate)
 
 
-def test_a_change_while_a_file_is_being_read_is_detected(tmp_path, monkeypatch):
+@pytest.mark.parametrize("offset", [0, 4 << 20])
+def test_a_change_while_a_file_is_being_read_never_yields_a_silently_wrong_archive(tmp_path, monkeypatch, offset):
+    """A same-size rewrite during the read. offset 0 rewrites bytes ALREADY archived: the archive would
+    differ from the file, so the run MUST fail — by the timestamps, or, when the rewrite lands in the
+    same coarse timestamp tick as the file's creation, by the re-hash of recently modified files.
+    offset 4 MiB rewrites bytes not yet read: the run either fails, or (same tick: nothing observable)
+    the archive holds exactly the file's final content — never a mixture that matches neither."""
     src = tmp_path / "src"
     write_tree(src, {"videos/big.mp4": os.urandom(5 << 20)})
     real = MA._read_exact
@@ -450,12 +456,21 @@ def test_a_change_while_a_file_is_being_read_is_detected(tmp_path, monkeypatch):
         if not done[0]:
             done[0] = True
             with open(src / "videos/big.mp4", "r+b") as f:             # same size, new bytes
-                f.seek(4 << 20)
+                f.seek(offset)
                 f.write(b"X" * 1000)
         return b
     monkeypatch.setattr(MA, "_read_exact", during)
-    with pytest.raises(MA.SourceChanged):
-        MA.create_archive(src, io.BytesIO(), binding=BINDING)
+    out = io.BytesIO()
+    if offset == 0:
+        with pytest.raises(MA.SourceChanged):
+            MA.create_archive(src, out, binding=BINDING)
+        return
+    try:
+        r = MA.create_archive(src, out, binding=BINDING)
+    except MA.SourceChanged:
+        return
+    final = hashlib.sha256((src / "videos/big.mp4").read_bytes()).hexdigest()
+    assert r["inventory"]["videos/big.mp4"][1] == final
 
 
 @pytest.mark.parametrize("kind", ["symlink", "fifo", "socket"])

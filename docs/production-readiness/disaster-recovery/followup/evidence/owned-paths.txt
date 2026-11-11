@@ -1,0 +1,3 @@
+/tmp/pe-elm2.txdn1q created 2026-11-10T21:46:18+03:00 by this task (elm, follow-up) as TMPDIR
+/tmp/claude-1001/-home-marion--cache-claude-hfi--home-marion-myprojects-PE-elm/7cf131f2-2d2d-4ff6-907b-f9d53b4516e7/scratchpad/baseline extracted from 541f829 2026-11-10T22:18:59+03:00
+/tmp/pe-elm2.txdn1q removed 2026-11-11T00:55:20+03:00 (only pytest's own tmp left inside; no process using it)

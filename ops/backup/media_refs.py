@@ -16,15 +16,23 @@ A value is classified as:
                 it could resolve outside the media root — always a finding
 
 Media domains WITHOUT a Weespas database reference: uploads/trade/images and uploads/trade/videos
-(the commerce seller console's media) are referenced from the COMMERCE database (listing.media_urls,
-seller avatar_url / banner_url), not from Weespas. They are backed up and restored with the media root
-and verified against the inventory file by file, but their references are not checked here.
+(the commerce seller console's media, uploaded through Weespas POST /api/v1/media/trade) are referenced
+from the separate COMMERCE database — listings.media_urls (a JSON array of URLs in a Text column),
+shops.avatar_url, shops.banner_url — which has its OWN backup set (pg_backup --service commerce) and
+is not in a Weespas set. A Weespas drill therefore restores and inventory-verifies those files but
+cannot check those references. COMMERCE_COLUMNS + the CLI below check them ACROSS sets, against a
+restored commerce database and a restored Weespas media root:
+
+    COMMERCE_CHECK_DATABASE_URL=postgresql://…/commerce_drill \
+        python -m PE.ops.backup.media_refs check --service commerce --media-root /srv/pe-recovery/<d>/uploads
+        # exit 0: every local reference resolves beneath the root; 1: findings; 2: could not run
 
 Standard library only (used by pg_backup with psycopg2 and by app_check with SQLAlchemy).
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import stat
 from typing import Iterable, NamedTuple
@@ -40,6 +48,7 @@ class Column(NamedTuple):
     url_col: str
     size_col: str | None      # the recorded byte size of the file the URL names, when the app records one
     domain: str
+    kind: str = "url"         # "url": one URL per value; "json-array": a JSON array of URLs
 
 
 COLUMNS: tuple[Column, ...] = (
@@ -53,11 +62,20 @@ COLUMNS: tuple[Column, ...] = (
     Column("property_categories", "id", "icon_url", None, "category_icons"),
 )
 
+# The commerce database (commerce/models/listing.py, seller.py). Not part of a Weespas backup set.
+COMMERCE_COLUMNS: tuple[Column, ...] = (
+    Column("listings", "id", "media_urls", None, "commerce_listing_media", "json-array"),
+    Column("shops", "id", "avatar_url", None, "commerce_shop_avatars"),
+    Column("shops", "id", "banner_url", None, "commerce_shop_banners"),
+)
+SERVICE_COLUMNS = {"weespas": COLUMNS, "commerce": COMMERCE_COLUMNS}
+
 UNREFERENCED_DOMAINS = {
-    "trade/images": "referenced from the commerce database (listing.media_urls, seller avatar/banner), "
-                    "not from Weespas: restored and inventory-verified, references not checked",
-    "trade/videos": "referenced from the commerce database (listing.media_urls): restored and "
-                    "inventory-verified, references not checked",
+    "trade/images": "referenced from the separate commerce database (listings.media_urls, shops.avatar_url / "
+                    "banner_url): restored and inventory-verified here; references checked across sets with "
+                    "`python -m PE.ops.backup.media_refs check --service commerce`",
+    "trade/videos": "referenced from the separate commerce database (listings.media_urls): restored and "
+                    "inventory-verified here; references checked across sets with `media_refs check`",
 }
 
 
@@ -83,6 +101,10 @@ def select_sql(col: Column, schema: str | None = "public") -> str:
             f'WHERE "{col.url_col}" IS NOT NULL AND "{col.url_col}" <> \'\' ORDER BY 1')
 
 
+def _domain_counts() -> dict:
+    return {"references": 0, "local": 0, "external": 0, "unrecognised": 0, "escape": 0, "malformed": 0}
+
+
 class Tally:
     """Aggregates references: per domain counts, the distinct local paths (path → expected size or
     None) and findings. Memory: O(distinct local paths)."""
@@ -94,10 +116,28 @@ class Tally:
         self.findings: list[str] = []
         self.escapes = 0
         self.size_conflicts = 0
+        self.malformed = 0
 
     def add(self, col: Column, row_id: str, value, size) -> None:
-        d = self.domains.setdefault(col.domain, {"references": 0, "local": 0, "external": 0,
-                                                 "unrecognised": 0, "escape": 0})
+        if col.kind == "json-array":
+            try:
+                items = json.loads(value)
+            except (TypeError, ValueError):
+                items = None
+            if not isinstance(items, list):
+                self.malformed += 1
+                d = self.domains.setdefault(col.domain, _domain_counts())
+                d["malformed"] += 1
+                if len(self.findings) < 50:
+                    self.findings.append(f"{col.table}.{col.url_col} id={row_id}: not a JSON array of URLs")
+                return
+            for item in items:
+                self._add_one(col, row_id, item, None)
+            return
+        self._add_one(col, row_id, value, size)
+
+    def _add_one(self, col: Column, row_id: str, value, size) -> None:
+        d = self.domains.setdefault(col.domain, _domain_counts())
         d["references"] += 1
         kind, rel = classify(value)
         d[kind] += 1
@@ -118,12 +158,12 @@ class Tally:
         self.path_domain.setdefault(rel, col.domain)
 
 
-def collect(rows_for: "callable", existing_tables: Iterable[str]) -> Tally:
+def collect(rows_for: "callable", existing_tables: Iterable[str], columns: tuple = COLUMNS) -> Tally:
     """Tally every reference: rows_for(column) yields (id, value, size) for each column whose table
     exists (a missing table is simply not part of this database's schema)."""
     t = Tally()
     have = set(existing_tables)
-    for col in COLUMNS:
+    for col in columns:
         if col.table not in have:
             continue
         for row_id, value, size in rows_for(col):
@@ -138,7 +178,7 @@ def against_inventory(t: Tally, inventory: dict) -> dict:
     wrong_size = [p for p, s in t.paths.items() if p in inventory and s is not None and inventory[p][0] != s]
     return {"references": sum(d["references"] for d in t.domains.values()),
             "local_files_referenced": len(t.paths), "missing": len(missing), "size_mismatch": len(wrong_size),
-            "path_escapes": t.escapes, "size_conflicts": t.size_conflicts,
+            "path_escapes": t.escapes, "size_conflicts": t.size_conflicts, "malformed": t.malformed,
             "external": sum(d["external"] for d in t.domains.values()),
             "unrecognised": sum(d["unrecognised"] for d in t.domains.values()),
             "unreferenced_archive_files": len(inventory) - (len(t.paths) - len(missing)),
@@ -223,4 +263,62 @@ def check_against_root(t: Tally, media_root: str, inventory: dict | None = None)
             "unrecognised": sum(d["unrecognised"] for d in t.domains.values()),
             "by_domain": by_domain, "unreferenced_domains": UNREFERENCED_DOMAINS,
             "findings": t.findings + examples,
-            "ok": not (missing or t.escapes or bad_size or bad_sha or not_in_inv or t.size_conflicts)}
+            "malformed": t.malformed,
+            "ok": not (missing or t.escapes or bad_size or bad_sha or not_in_inv or t.size_conflicts or t.malformed)}
+
+
+def main(argv=None) -> int:
+    """`check`: the reference check of a restored database (any service in SERVICE_COLUMNS) against a
+    restored media root — read-only SELECTs; the URL comes from an environment variable (credentials
+    never on the command line)."""
+    import argparse
+    import sys
+    ap = argparse.ArgumentParser(description=main.__doc__)
+    ap.add_argument("command", choices=("check",))
+    ap.add_argument("--service", required=True, choices=sorted(SERVICE_COLUMNS))
+    ap.add_argument("--media-root", required=True)
+    ap.add_argument("--database-url-env", default=None,
+                    help="environment variable holding the restored database URL "
+                         "(default: <SERVICE>_CHECK_DATABASE_URL)")
+    ap.add_argument("--inventory", help="JSON {relative path: [size, sha256]} to also compare sizes and SHA-256")
+    a = ap.parse_args(argv)
+    env = a.database_url_env or f"{a.service.upper()}_CHECK_DATABASE_URL"
+    url = os.environ.get(env, "")
+    out: dict = {"service": a.service, "media_root": os.path.realpath(a.media_root), "ok": False}
+    if not url:
+        out["error"] = f"{env} is not set"
+        print(json.dumps(out))
+        return 2
+    try:
+        from sqlalchemy import create_engine, inspect, text
+        from sqlalchemy.pool import NullPool
+        eng = create_engine(url.replace("postgresql://", "postgresql+psycopg2://", 1), poolclass=NullPool)
+        try:
+            with eng.connect() as c:
+                schema = "public" if eng.dialect.name == "postgresql" else None
+                tables = set(inspect(c).get_table_names(schema=schema))
+                cols = SERVICE_COLUMNS[a.service]
+                out["tables_missing"] = sorted({col.table for col in cols} - tables)
+                tally = collect(lambda col: c.execute(text(select_sql(col, schema))), tables, cols)
+        finally:
+            eng.dispose()
+        inv = None
+        if a.inventory:
+            with open(a.inventory) as f:
+                inv = json.load(f)
+        out.update(check_against_root(tally, a.media_root, inv))
+        out.pop("unreferenced_domains", None)
+        if out["tables_missing"]:
+            out["ok"] = False
+            out.setdefault("findings", []).append(f"tables missing in the restored database: {out['tables_missing']}")
+    except Exception as exc:  # noqa: BLE001 - reported, exit 2
+        out["error"] = f"{type(exc).__name__}: {str(exc)[:500]}"
+        print(json.dumps(out, default=str))
+        return 2
+    print(json.dumps(out, default=str))
+    return 0 if out["ok"] else 1
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())

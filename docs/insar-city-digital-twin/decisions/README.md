@@ -1,0 +1,38 @@
+# Architecture decision records
+
+Each record has these sections:
+
+- Problem
+- Decision
+- Alternatives considered
+- Reasons for selection
+- Trade-offs
+- Dependencies
+- Risks
+- Evidence
+- Status
+
+Status vocabulary:
+
+| Status | Meaning |
+|---|---|
+| **Agreed** | Settled |
+| **Recommended — awaiting validation** | Proposed and justified; becomes agreed when its named benchmark or test passes |
+| **OPEN** | Unresolved; must not be treated as settled |
+
+| ADR | Title | Status |
+|---|---|---|
+| [ADR-0001](ADR-0001-postgis-operational-duckdb-analytical.md) | PostGIS for operational spatial data; DuckDB + GeoParquet for batch analytics | Recommended — awaiting validation (M2 benchmarks P-01–P-05) |
+| [ADR-0002](ADR-0002-crs-and-spatial-indexing.md) | CRS roles and spatial indexing | Recommended — awaiting validation |
+| [ADR-0003](ADR-0003-permanent-weespas-identity.md) | Permanent Weespas asset identity with external cross-references | Recommended — awaiting validation (M5) |
+| [ADR-0004](ADR-0004-provenance-and-confidence-envelope.md) | Provenance, confidence and bi-temporal assertions | Recommended — awaiting validation |
+| [ADR-0005](ADR-0005-object-storage-cog-stac.md) | S3-compatible object storage, COG rasters and a STAC catalogue | Recommended — provider open (Q-02) |
+| [ADR-0006](ADR-0006-job-orchestration.md) | Retain Celery + Redis for pipeline orchestration | Recommended — awaiting validation (P-11) |
+| [ADR-0007](ADR-0007-frontend-maplibre-deckgl-extend.md) | Extend the MapLibre GL + deck.gl client; defer CesiumJS to an M6 benchmark | Recommended — awaiting validation (M6 benchmark) |
+| [ADR-0008](ADR-0008-licensing-strategy.md) | Licensing and share-alike strategy for open sources | OPEN — needs legal review (Q-08) |
+| [ADR-0009](ADR-0009-coverage-state-model.md) | Explicit coverage states per layer, admin unit and dimension | Recommended — awaiting validation |
+| [ADR-0010](ADR-0010-vector-tile-delivery.md) | MVT from PostGIS plus PMTiles for static layers | Recommended — server implementation open (Q-03) |
+| [ADR-0011](ADR-0011-3d-tiles-citymodel.md) | OGC 3D Tiles 1.1 for delivery; CityJSON for exchange | Recommended — awaiting validation (M6) |
+| [ADR-0012](ADR-0012-authoritative-boundary-source.md) | County boundary source | OPEN — external dependency (Q-01, R-01) |
+
+The **agreed** baseline from the Milestone 1 brief, §15, is that M1 is documentation-only and existing services, pipelines and frontends are retained. It is recorded here and is not a separate ADR.

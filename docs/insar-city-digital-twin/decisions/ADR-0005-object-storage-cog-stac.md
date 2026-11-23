@@ -1,0 +1,29 @@
+# ADR-0005: S3-compatible object storage, COG rasters and a STAC catalogue
+
+- **Decision ID:** ADR-0005
+- **Status:** Recommended — provider open (Q-02)
+- **Date:** 2026-11-24 (Milestone 1)
+
+## Problem
+No object storage exists. Media sits on local disk (`weespas/main.py:218-220`). HyP3 products expire after 14 days (DS-RS-002), and rasters and generations are gitignored local files.
+
+## Decision
+S3-compatible object storage for raw data, COG, GeoParquet, tiles, 3D Tiles and evidence. A static STAC catalogue indexes the rasters and generations. Server-side encryption. Backups extended from `ops/backup`.
+
+## Alternatives considered
+(a) Local or NFS disks. (b) Rasters in PostGIS. (c) A STAC API server from day one.
+
+## Reasons for selection
+(a) has no durability or range-read delivery. (b) bloats the DB. (c) is premature; a static catalogue is enough until search load exists.
+
+## Trade-offs
+Provider and data-residency choice is open (counsel).
+
+## Dependencies
+ADR-0001; 06 §1.
+
+## Risks
+Cross-border transfer rules.
+
+## Evidence
+01 §2.3.

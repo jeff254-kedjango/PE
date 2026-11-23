@@ -74,6 +74,7 @@ Read these before changing behaviour in the areas they cover.
 | `billing_architecture.md` | The no-wallet / zero-float settlement rule. |
 | `SECURITY.md` | Cross-service trust boundary, data-API access control, shipped controls. |
 | `analysis_one.md` … `analysis_three.md` | Design analyses feeding the above. |
+| `docs/insar-city-digital-twin/` | County-wide digital twin architecture package (Milestone 1): current-state audit, target architecture, data catalogue, specifications, ADRs. **Proposed, not implemented.** |
 
 ---
 

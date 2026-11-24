@@ -17,7 +17,7 @@ import os
 import sys
 
 PR = ["static", "secrets", "dependencies", "weespas", "weespas-postgres", "commerce", "insar",
-      "mobility", "weespas-frontend", "insar-frontend", "browser-e2e"]
+      "mobility", "twin", "weespas-frontend", "insar-frontend", "browser-e2e"]
 TIERS = {
     "pr": PR,
     "release": PR + ["cross-service"],

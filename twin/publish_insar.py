@@ -1,0 +1,480 @@
+"""The publication boundary between the InSAR analytical store (DuckDB / Parquet generations) and the
+twin operational database (ADR-0001; docs/insar-city-digital-twin/08-m2-spatial-foundation.md §6).
+
+    export TWIN_DATABASE_URL=postgresql+psycopg2://twin_worker@db:5432/twin
+    python -m PE.twin.publish_insar --data-dir InSAR-Final-main/backend/data --expect-origin simulated
+    python -m PE.twin.publish_insar --data-dir … --generation gen-… --aoi huruma --expect-origin satellite_derived --activate
+
+ONE downstream path for every source. Whether an AOI's deformation was simulated (seed_synthetic)
+or derived from Sentinel-1 (join_insar) is read from the generation's validated manifest — never
+from configuration, never from the caller — and the caller must STATE which origin it expects
+(`--expect-origin`). A mismatch refuses the whole run: a missing real dataset is reported, it is
+never replaced by simulated data, and simulated data is never published where real data was
+expected. Nothing is inferred to fill a gap: every satellite / simulation attribute the producer
+did not record is NULL and listed in `missing_metadata`.
+
+What is checked before anything is written:
+  * the generation: the active pointer's manifest SHA-256 (or the named generation's manifest),
+    finalized (not a candidate or failed), and every Parquet file read here matches the manifest's
+    SHA-256 for it;
+  * each AOI entry, with the InSAR system's OWN validator (scripts/provenance.validate_aoi_entry):
+    status derived from its layers, measured layers with hashed lineage, the no-safety disclosure;
+  * the twin database: schema_check.ready (a ready twin schema, a runtime credential);
+  * history: a generation already registered with a DIFFERENT manifest hash is refused
+    (generations are immutable); the same one is a no-op per AOI (idempotent).
+
+What is written (one transaction): dataset_generation (manifest verbatim), per AOI the processing
+run(s), simulation_run or satellite_product + hashed inputs, one provenance record per layer, and
+building-level summary observations (latest velocity with its σ, mean coherence) at the building
+centroid. Unmeasured buildings get NO observation (no observation ≠ low risk; the fraction is
+recorded in the provenance quality). Time series stay in the analytical store.
+
+Exit status: 0 published (or already published), 1 refused (recorded as a publication_event when the
+database is reachable), 2 usage / configuration / connection error.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable, Optional
+
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
+from sqlalchemy.exc import SQLAlchemyError
+
+INSAR_BACKEND = Path(__file__).resolve().parents[1] / "InSAR-Final-main" / "backend"
+SOURCE_SYSTEM = "insar"
+ORIGINS = ("simulated", "satellite_derived")
+
+# InSAR layer classification → twin origin (derived handled separately: it inherits a basis).
+_ORIGIN = {"measured": "satellite_derived", "synthetic": "simulated", "external": "external_reference",
+           "unavailable": "unavailable", "derived": "derived"}
+_DEFORMATION = ("velocity", "displacement_time_series", "coherence", "horizontal_drift")
+_FOOTPRINT_SOURCE = {"open_buildings": "footprints.google_open_buildings", "osm": "footprints.osm"}
+# Fields of satellite_product / simulation_run the InSAR manifest may or may not carry.
+_SAT_FIELDS = ("provider", "platform", "sensor_mode", "product_type", "acquisition_start", "acquisition_end",
+               "orbit_direction", "relative_orbit", "polarisation", "processing_software",
+               "processing_software_version", "processing_parameters", "spatial_resolution_m", "crs", "units",
+               "quality", "checksum_sha256", "licence")
+_SIM_FIELDS = ("generator_version", "random_seed", "seed_derivation", "scenario", "crs", "units")
+
+
+class Refused(RuntimeError):
+    """The publication was refused; nothing was written except (where possible) the refusal itself."""
+
+
+def _insar_provenance():
+    """The InSAR system's own manifest validator (pure Python; scripts/provenance.py)."""
+    if str(INSAR_BACKEND) not in sys.path:
+        sys.path.insert(0, str(INSAR_BACKEND))
+    from scripts import provenance  # noqa: WPS433 — the InSAR package, by design the single validator
+    return provenance
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+# ---- reading a generation -------------------------------------------------------------------------
+
+class Generation:
+    """A finalized InSAR generation, its manifest pinned by SHA-256."""
+
+    def __init__(self, data_dir: Path, generation_id: Optional[str]):
+        self.data_dir = Path(data_dir)
+        pointer = None
+        if generation_id in (None, "active"):
+            try:
+                pointer = json.loads((self.data_dir / "active.json").read_text())
+            except (OSError, ValueError) as exc:
+                raise Refused(f"no readable active generation pointer under {self.data_dir}") from exc
+            generation_id = pointer.get("generation_id")
+        if not isinstance(generation_id, str) or not generation_id.startswith("gen-") or "/" in generation_id:
+            raise Refused(f"invalid generation id {generation_id!r}")
+        self.id = generation_id
+        self.dir = self.data_dir / "generations" / generation_id
+        for marker in (".candidate", ".failed"):
+            if (self.dir / marker).exists():
+                raise Refused(f"generation {generation_id} is {marker[1:]}: only finalized generations are published")
+        try:
+            raw = (self.dir / "manifest.json").read_bytes()
+        except OSError as exc:
+            raise Refused(f"generation {generation_id} has no readable manifest") from exc
+        self.manifest_sha256 = hashlib.sha256(raw).hexdigest()
+        if pointer is not None and pointer.get("manifest_sha256") != self.manifest_sha256:
+            raise Refused(f"manifest of {generation_id} does not match the active pointer's SHA-256")
+        self.manifest = json.loads(raw)
+        if self.manifest.get("generation_id") != generation_id:
+            raise Refused(f"manifest names generation {self.manifest.get('generation_id')!r}, not {generation_id}")
+        self.artifacts = {a["path"]: a for a in self.manifest.get("artifacts", []) if isinstance(a, dict)}
+
+    def parquet(self, table: str, code: str, columns: list[str]):
+        """A Parquet partition of the generation, after checking its bytes against the manifest."""
+        import pyarrow.parquet as pq
+        rel = f"parquet/{table}/aoi={code}/data.parquet"
+        art = self.artifacts.get(rel)
+        path = self.dir / rel
+        if art is None or not path.is_file():
+            raise Refused(f"{self.id}: {rel} is not an artifact of the manifest")
+        if _sha256(path) != art.get("sha256"):
+            raise Refused(f"{self.id}: {rel} does not match its manifest SHA-256 (tampered or corrupt)")
+        return pq.read_table(path, columns=columns)
+
+
+def deformation_origin(entry: dict) -> str:
+    return _ORIGIN.get((entry.get("layers", {}).get("velocity") or {}).get("classification"), "unknown")
+
+
+# ---- mapping one AOI entry to twin records ------------------------------------------------------
+
+def _layer_source(name: str, lay: dict, deform_source: str) -> str:
+    cls = lay["classification"]
+    if cls == "synthetic":
+        return "insar.simulation.seed_synthetic"
+    if name in _DEFORMATION:
+        return deform_source
+    if cls == "derived":
+        return "insar.postprocess"
+    if name in ("footprints", "building_heights") and cls == "external":
+        code = lay.get("source_code") or ""
+        if code not in _FOOTPRINT_SOURCE:
+            raise Refused(f"footprints source_code {code!r} has no data_source mapping")
+        return _FOOTPRINT_SOURCE[code]
+    if name in ("environment_static", "environmental_index") and cls == "external":
+        return "env.soilgrids_osm"
+    if cls == "unavailable":
+        return deform_source
+    raise Refused(f"layer {name} with classification {cls!r} has no data_source mapping")
+
+
+def _daterange(dr) -> Optional[str]:
+    if not dr or len(dr) != 2:
+        return None
+    return f"[{dr[0]},{dr[1]}]"
+
+
+def satellite_products(entry: dict) -> list[dict]:
+    """One record per processed stack the manifest names. Only what it RECORDS is filled in; the
+    rest is NULL and listed (join_insar records stack names, hashed MintPy products, the date range
+    and quality, but no per-product platform, SLC ids, polarisation, software versions or licence)."""
+    lay = entry["layers"]["velocity"]
+    stacks = [s for s in str(lay.get("source_id") or "").split(",") if s]
+    dirs = entry.get("flight_directions") or []
+    out = []
+    for ref in stacks or ["UNRECORDED"]:
+        rec = {f: None for f in _SAT_FIELDS}
+        rec["product_ref"] = ref
+        # join_insar produces from MintPy SBAS run directories only (scripts/join_insar.run_join).
+        rec["product_type"] = "mintpy_sbas_stack"
+        rec["processing_software"] = "MintPy"
+        rec["quality"] = lay.get("quality")
+        if len(stacks) == 1 and len(dirs) == 1:
+            rec["orbit_direction"] = dirs[0]
+        rec["missing_metadata"] = sorted(f for f in _SAT_FIELDS if rec[f] is None)
+        out.append(rec)
+    return out
+
+
+def simulation_attrs(entry: dict) -> dict:
+    sim = entry.get("simulation") or {}
+    rec = {"generator": sim.get("generator") or f"InSAR producer {entry.get('producer', 'UNRECORDED')}",
+           "generator_version": sim.get("generator_version"), "random_seed": sim.get("random_seed"),
+           "seed_derivation": sim.get("seed_derivation"), "scenario": sim.get("scenario"),
+           "parameters": sim.get("parameters") or {}, "crs": sim.get("crs"), "units": sim.get("units")}
+    rec["missing_metadata"] = sorted(f for f in _SIM_FIELDS if rec[f] is None)
+    return rec
+
+
+# ---- writing --------------------------------------------------------------------------------------
+
+def _x(conn: Connection, sql: str, **kw):
+    return conn.execute(text(sql), kw)
+
+
+def _register_generation(conn: Connection, gen: Generation) -> tuple[str, bool]:
+    row = _x(conn, """SELECT generation_uid::text, manifest_sha256 FROM dataset_generation
+                       WHERE source_system = :s AND external_generation_id = :g""", s=SOURCE_SYSTEM, g=gen.id).first()
+    if row is not None:
+        if row[1] != gen.manifest_sha256:
+            raise Refused(f"generation {gen.id} is already registered with manifest {row[1][:12]}…, not "
+                          f"{gen.manifest_sha256[:12]}…: registered generations are immutable")
+        return row[0], False
+    origins = set()
+    for e in gen.manifest.get("aois", {}).values():
+        for lay in (e.get("layers") or {}).values():
+            origins.add(_ORIGIN.get((lay or {}).get("classification"), "unavailable"))
+    uid = _x(conn, """INSERT INTO dataset_generation (source_system, external_generation_id, manifest_sha256,
+                          manifest_schema_version, created_at, producer, origin_summary, manifest)
+                      VALUES (:s, :g, :h, :v, :c, CAST(:p AS jsonb), CAST(:o AS data_origin[]), CAST(:m AS jsonb))
+                      RETURNING generation_uid::text""",
+             s=SOURCE_SYSTEM, g=gen.id, h=gen.manifest_sha256, v=int(gen.manifest.get("schema_version") or 0),
+             c=gen.manifest.get("created_at") or datetime.now(timezone.utc).isoformat(),
+             p=json.dumps(gen.manifest.get("producer") or {}), o="{" + ",".join(sorted(origins)) + "}",
+             m=json.dumps(gen.manifest)).scalar()
+    _x(conn, """INSERT INTO publication_event (generation_uid, source_system, scope, action, reason)
+                VALUES (CAST(:u AS uuid), :s, 'generation', 'registered', :r)""",
+       u=uid, s=SOURCE_SYSTEM, r=f"manifest sha256 {gen.manifest_sha256}")
+    return uid, True
+
+
+def _run(conn: Connection, gen_uid: str, scope: str, kind: str, tool: str, *, tool_version=None,
+         config_id=None, parameters=None) -> str:
+    missing = [f for f, v in (("tool_version", tool_version), ("config_id", config_id)) if v is None]
+    return _x(conn, """INSERT INTO processing_run (generation_uid, scope, run_kind, tool, tool_version, config_id,
+                           parameters, missing_metadata)
+                       VALUES (CAST(:g AS uuid), :s, :k, :t, :tv, :c, CAST(:p AS jsonb), CAST(:m AS text[]))
+                       RETURNING run_uid::text""",
+              g=gen_uid, s=scope, k=kind, t=tool, tv=tool_version, c=config_id,
+              p=json.dumps(parameters or {}), m="{" + ",".join(missing) + "}").scalar()
+
+
+def _observations(gen: Generation, code: str, prov_uids: dict, method: dict) -> tuple[list[tuple], dict]:
+    """Building-level summary observations of one AOI, and the measured fraction."""
+    b = gen.parquet("buildings", code, ["building_id", "centroid_lon", "centroid_lat", "velocity_sigma_mm_yr"])
+    s = gen.parquet("subsidence", code, ["building_id", "observation_date", "velocity_mm_yr", "coherence"])
+    per: dict[int, dict] = {}
+    for bid, d, v, c in zip(*(s.column(n).to_pylist() for n in ("building_id", "observation_date",
+                                                                    "velocity_mm_yr", "coherence"))):
+        r = per.setdefault(bid, {"first": d, "last": d, "v": None, "coh": []})
+        if d <= r["first"]:
+            r["first"] = d
+        if d >= r["last"]:
+            r["last"], r["v"] = d, v
+        if c is not None and math.isfinite(c):
+            r["coh"].append(c)
+    rows, measured = [], 0
+    for bid, lon, lat, sig in zip(*(b.column(n).to_pylist() for n in ("building_id", "centroid_lon",
+                                                                        "centroid_lat", "velocity_sigma_mm_yr"))):
+        r = per.get(bid)
+        if r is None or lon is None or lat is None:
+            continue
+        rng = f"[{r['first'].isoformat()}T00:00:00Z,{r['last'].isoformat()}T00:00:00Z]"
+        subject = f"insar:{code}:building:{bid}"
+        ok_sig = sig is not None and math.isfinite(sig) and sig >= 0
+        if r["v"] is not None and math.isfinite(r["v"]):
+            measured += 1
+            rows.append((prov_uids["velocity"][0], prov_uids["velocity"][1], f"{bid}:vertical_velocity", subject,
+                         "vertical_velocity", float(r["v"]), "mm/yr", float(sig) if ok_sig else None,
+                         "1sigma" if ok_sig else "unknown", rng, lon, lat, method["velocity"]))
+        if r["coh"]:
+            rows.append((prov_uids["coherence"][0], prov_uids["coherence"][1], f"{bid}:coherence_mean", subject,
+                         "coherence_mean", float(sum(r["coh"]) / len(r["coh"])), "1", None, "unknown", rng,
+                         lon, lat, method["coherence"]))
+    n = b.num_rows
+    return rows, {"buildings": n, "buildings_with_velocity": measured,
+                  "velocity_observed_fraction": round(measured / n, 6) if n else 0.0}
+
+
+def _insert_observations(conn: Connection, rows: list[tuple], page: int = 2000) -> int:
+    from psycopg2.extras import execute_values
+    cur = conn.connection.cursor()
+    try:
+        for i in range(0, len(rows), page):
+            execute_values(cur, """
+                INSERT INTO observation (provenance_uid, origin_class, source_record_key, subject_ref, quantity,
+                    value, unit, uncertainty, uncertainty_kind, observed_range, geom, position_accuracy_m,
+                    position_accuracy_basis, method)
+                VALUES %s""", rows[i:i + page],
+                template="(%s::uuid, %s::data_origin, %s, %s, %s, %s, %s, %s, %s, %s::tstzrange, "
+                         "ST_SetSRID(ST_MakePoint(%s, %s), 4326), NULL, 'not_assessed', %s)",
+                page_size=page)
+    finally:
+        cur.close()
+    return len(rows)
+
+
+def publish_aoi(conn: Connection, gen: Generation, gen_uid: str, code: str, entry: dict) -> dict:
+    scope = f"aoi:{code}"
+    if _x(conn, "SELECT 1 FROM provenance WHERE generation_uid = CAST(:g AS uuid) AND scope = :s",
+          g=gen_uid, s=scope).first():
+        return {"aoi": code, "status": "already published", "observations": 0}
+    layers = entry["layers"]
+    origin = deformation_origin(entry)
+    deform_source = ("insar.sentinel1.hyp3_mintpy" if origin == "satellite_derived"
+                     else "insar.simulation.seed_synthetic")
+    run_uid, run_kind = None, None
+    if origin == "simulated":
+        sim = simulation_attrs(entry)
+        run_uid = _run(conn, gen_uid, scope, "simulation", sim["generator"], tool_version=sim["generator_version"],
+                       parameters={"producer": entry.get("producer")})
+        _x(conn, """INSERT INTO simulation_run (run_uid, generator, generator_version, random_seed, seed_derivation,
+                        scenario, parameters, crs, units, missing_metadata)
+                    VALUES (CAST(:r AS uuid), :g, :gv, :rs, :sd, :sc, CAST(:p AS jsonb), :crs, CAST(:u AS jsonb),
+                        CAST(:m AS text[]))""",
+           r=run_uid, g=sim["generator"], gv=sim["generator_version"], rs=sim["random_seed"],
+           sd=sim["seed_derivation"], sc=sim["scenario"], p=json.dumps(sim["parameters"]), crs=sim["crs"],
+           u=None if sim["units"] is None else json.dumps(sim["units"]), m="{" + ",".join(sim["missing_metadata"]) + "}")
+        run_kind = "simulation"
+    elif origin == "satellite_derived":
+        vel = layers["velocity"]
+        run_uid = _run(conn, gen_uid, scope, "satellite_processing", "scripts.join_insar",
+                       config_id=vel.get("config_id") or None,
+                       parameters={"processing_mode": entry.get("processing_mode"),
+                                   "flight_directions": entry.get("flight_directions"),
+                                   "reference": entry.get("reference")})
+        inputs = {i["path"]: i for name in _DEFORMATION + ("footprints",)
+                  for i in (layers.get(name) or {}).get("inputs") or []}
+        for p, i in sorted(inputs.items()):
+            _x(conn, """INSERT INTO processing_input (run_uid, input_path, sha256, bytes, role)
+                        VALUES (CAST(:r AS uuid), :p, :h, :b, :role)""",
+               r=run_uid, p=p, h=i["sha256"], b=i.get("bytes"),
+               role="footprints" if p in {x["path"] for x in layers["footprints"].get("inputs") or []}
+               else "mintpy_product")
+        for prod in satellite_products(entry):
+            _x(conn, """INSERT INTO satellite_product (run_uid, product_ref, product_type, processing_software,
+                            orbit_direction, quality, missing_metadata)
+                        VALUES (CAST(:r AS uuid), :ref, :pt, :ps, :od, CAST(:q AS jsonb), CAST(:m AS text[]))""",
+               r=run_uid, ref=prod["product_ref"], pt=prod["product_type"], ps=prod["processing_software"],
+               od=prod["orbit_direction"], q=None if prod["quality"] is None else json.dumps(prod["quality"]),
+               m="{" + ",".join(prod["missing_metadata"]) + "}")
+        run_kind = "satellite_processing"
+    else:
+        raise Refused(f"{code}: deformation origin {origin!r} cannot be published")
+
+    base = {_ORIGIN[(layers[n] or {}).get("classification")] for n in layers
+            if (layers[n] or {}).get("classification") not in ("derived", "unavailable")}
+    prov_uids: dict[str, tuple[str, str]] = {}
+    observed = _daterange(entry.get("acquisition_range")) or _daterange(
+        (entry.get("simulation") or {}).get("parameters", {}).get("epochs"))
+    for name, lay in sorted(layers.items()):
+        cls = lay["classification"]
+        o = _ORIGIN[cls]
+        basis = sorted(base) if o == "derived" else [o]
+        own_run = o in ("simulated", "satellite_derived")
+        lims = list(lay.get("limitations") or []) + list(entry.get("limitations") or [])
+        uid = _x(conn, """INSERT INTO provenance (generation_uid, scope, layer, origin_class, basis_origins, source_id,
+                              source_classification, source_ref, run_uid, run_kind, method, limitations,
+                              observed_range, crs, quality)
+                          VALUES (CAST(:g AS uuid), :s, :l, CAST(:o AS data_origin), CAST(:b AS data_origin[]), :src,
+                              :sc, :ref, CAST(:r AS uuid), :rk, :m, CAST(:lim AS text[]), CAST(:dr AS daterange),
+                              :crs, CAST(:q AS jsonb))
+                          RETURNING provenance_uid::text""",
+                 g=gen_uid, s=scope, l=name, o=o, b="{" + ",".join(basis) + "}",
+                 src=_layer_source(name, lay, deform_source), sc=cls, ref=str(lay.get("source_id") or ""),
+                 r=run_uid if own_run else None, rk=run_kind if own_run else None,
+                 m=lay.get("method") or "UNRECORDED", lim=_text_array(lims),
+                 dr=observed if o in ("simulated", "satellite_derived") else None,
+                 crs="EPSG:4326" if name in _DEFORMATION else None,
+                 q=json.dumps(lay.get("quality") or {})).scalar()
+        prov_uids[name] = (uid, o)
+    rows, quality = _observations(gen, code, prov_uids, {n: layers[n].get("method") or "UNRECORDED"
+                                                         for n in ("velocity", "coherence")})
+    n = _insert_observations(conn, rows)
+    return {"aoi": code, "status": "published", "deformation_origin": origin, "observations": n, **quality}
+
+
+def _text_array(items: Iterable[str]) -> str:
+    return "{" + ",".join('"' + str(i).replace("\\", "\\\\").replace('"', '\\"') + '"' for i in items) + "}"
+
+
+def activate(conn: Connection, gen_uid: str, codes: list[str], reason: str) -> None:
+    for code in codes:
+        ev = _x(conn, """INSERT INTO publication_event (generation_uid, source_system, scope, action, reason)
+                         VALUES (CAST(:g AS uuid), :s, :sc, 'activated', :r) RETURNING event_uid::text""",
+                g=gen_uid, s=SOURCE_SYSTEM, sc=f"aoi:{code}", r=reason).scalar()
+        _x(conn, """INSERT INTO active_publication (source_system, scope, generation_uid, event_uid, activated_at)
+                    VALUES (:s, :sc, CAST(:g AS uuid), CAST(:e AS uuid), clock_timestamp())
+                    ON CONFLICT (source_system, scope) DO UPDATE
+                       SET generation_uid = EXCLUDED.generation_uid, event_uid = EXCLUDED.event_uid,
+                           activated_at = EXCLUDED.activated_at""",
+           s=SOURCE_SYSTEM, sc=f"aoi:{code}", g=gen_uid, e=ev)
+
+
+def plan(gen: Generation, expect_origin: str, aois: Optional[list[str]]) -> list[str]:
+    """Validate the selected AOIs and the stated expectation; returns the AOI codes. Raises Refused."""
+    if expect_origin not in ORIGINS:
+        raise Refused(f"--expect-origin must be one of {ORIGINS}")
+    entries = gen.manifest.get("aois") or {}
+    codes = sorted(entries) if not aois else list(dict.fromkeys(aois))
+    unknown = [c for c in codes if c not in entries]
+    if unknown:
+        raise Refused(f"generation {gen.id} has no AOI {unknown}")
+    prov = _insar_provenance()
+    problems = []
+    for c in codes:
+        errs = prov.validate_aoi_entry(c, entries[c])
+        problems += errs
+        if not errs and deformation_origin(entries[c]) != expect_origin:
+            problems.append(f"{c}: deformation is {deformation_origin(entries[c])} "
+                            f"(InSAR status {entries[c].get('status')!r}), but {expect_origin} was expected — "
+                            "refusing: a missing real dataset is never replaced by simulated data, and simulated "
+                            "data is never published as real")
+    if problems:
+        raise Refused("; ".join(problems))
+    return codes
+
+
+def publish(engine, data_dir: Path, *, expect_origin: str, generation: Optional[str] = None,
+            aois: Optional[list[str]] = None, activate_it: bool = False, check_ready: bool = True) -> dict:
+    """Plan, check readiness, write — or refuse. The refusal is recorded when the database is reachable."""
+    from PE.twin import schema_check
+    gen_id = generation
+    try:
+        gen = Generation(data_dir, generation)
+        gen_id = gen.id
+        codes = plan(gen, expect_origin, aois)
+        with engine.begin() as conn:
+            if check_ready:
+                found = schema_check.ready(conn)
+                if found:
+                    raise Refused("twin database not ready: " + "; ".join(found[:10]))
+            gen_uid, new = _register_generation(conn, gen)
+            results = [publish_aoi(conn, gen, gen_uid, c, gen.manifest["aois"][c]) for c in codes]
+            if activate_it:
+                activate(conn, gen_uid, codes, f"publish_insar --expect-origin {expect_origin}")
+        return {"generation": gen.id, "generation_uid": gen_uid, "registered": new, "expect_origin": expect_origin,
+                "activated": activate_it, "aois": results}
+    except Refused as exc:
+        try:
+            with engine.begin() as conn:
+                _x(conn, """INSERT INTO publication_event (generation_uid, source_system, scope, action, reason)
+                            VALUES (NULL, :s, :sc, 'refused', :r)""",
+                   s=SOURCE_SYSTEM, sc=f"generation:{gen_id or 'unresolved'}", r=str(exc)[:4000])
+        except SQLAlchemyError:
+            pass                                       # the refusal itself is still raised and printed
+        raise
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m PE.twin.publish_insar", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--data-dir", type=Path, required=True, help="the InSAR data directory (INSAR_DATA_DIR)")
+    ap.add_argument("--generation", default="active", help="generation id, or 'active' (default)")
+    ap.add_argument("--aoi", action="append", help="AOI code (repeatable; default: every AOI of the generation)")
+    ap.add_argument("--expect-origin", required=True, choices=ORIGINS,
+                    help="the deformation origin the operator expects: a mismatch refuses the run")
+    ap.add_argument("--activate", action="store_true", help="also make it the active publication per AOI")
+    a = ap.parse_args(argv)
+    from PE.twin import db
+    try:
+        eng = db.runtime_engine(verify=False, application_name="twin-publish-insar")
+    except db.ConfigurationError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    try:
+        out = publish(eng, a.data_dir, expect_origin=a.expect_origin, generation=a.generation, aois=a.aoi,
+                      activate_it=a.activate)
+    except Refused as exc:
+        print(f"REFUSED: {exc}", file=sys.stderr)
+        return 1
+    except SQLAlchemyError as exc:
+        detail = getattr(exc, "orig", None) or exc
+        print(f"error: {type(detail).__name__}: {str(detail).strip()}", file=sys.stderr)
+        return 2
+    finally:
+        eng.dispose()
+    print(json.dumps(out, indent=2, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

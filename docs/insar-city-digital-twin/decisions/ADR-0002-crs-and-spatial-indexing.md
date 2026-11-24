@@ -27,3 +27,12 @@ Survey-grade partner data may arrive in Arc 1960. The transform must then be doc
 
 ## Evidence
 01 §3.
+
+**M2 measurement (2026-11-24)** — [08 §8](../08-m2-spatial-foundation.md#8-crs-validation-measured),
+`dev/bench/results/twin-m2/crs-validation.json`. EPSG:32737 planar distance error measured at 7 locations
+against an independent geodesic reference: −0.33 m/km (Mombasa) to +1.42 m/km (western Nakuru,
+35.55°E; area +0.29 %). 0 transformation failures; round trips ≤ 0.7 mm. Arc 1960 mislabelled as
+WGS 84: 276–310 m. Consequence recorded in 08 §8: EPSG:32737 for grids / matching / buffers; lengths
+and areas shown to users from `geography`; datum declared and transformed on ingest. **H3 is not
+available** in the M2 environment and is not a dependency: GiST only (verified in query plans).
+Status remains *recommended*; the measurement supports it with the western-Nakuru caveat quantified.

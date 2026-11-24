@@ -70,8 +70,9 @@ from PE.ops.backup.pg_backup import (IncompatibleTools, check_restore_tools, lib
 from PE.ops.db import privileges as P
 
 # Does a COMPLETE recovery of the service need its local uploaded media? weespas stores uploads under
-# UPLOAD_DIR (routers/media.py, routers/me.py); commerce stores none (its media URLs point at weespas).
-MEDIA_REQUIRED = {"weespas": True, "commerce": False}
+# UPLOAD_DIR (routers/media.py, routers/me.py); commerce stores none (its media URLs point at weespas);
+# the twin spatial core stores none in M2 (evidence files arrive with object storage, M13).
+MEDIA_REQUIRED = {"weespas": True, "commerce": False, "twin": False}
 
 
 class DrillFailed(RuntimeError):

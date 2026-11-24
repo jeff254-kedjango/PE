@@ -572,3 +572,37 @@ less per process.
 | Interrupted receipt generation | nothing to repair: the candidate is unfinished / failed; `list` shows it; create a new candidate (its finalize reuses from the active generation) |
 | Roll back | `python -m scripts.datasets rollback` (validates the previous generation — incrementally against the active one's receipts, or in full), restart the API |
 | Is the API serving a fully verified generation? | `GET /health/dataset`: `data_ready`, `serving_active_generation`, `manifest_valid`, `startup_validation.receipts.bytes.hashed ≥ …data_artifacts` (every artifact hashed), `checks.computed + checks.reused = checks.total`, `source_trusted` |
+
+## 14. Simulated data identity and the twin publication boundary (M2)
+
+The two producers share ONE downstream path: `scripts/seed_synthetic.py` (simulated) and
+`scripts/join_insar.py` (Sentinel-1 via HyP3 + MintPy) both write a `datasets.Candidate`, are
+validated by the same `Candidate.finalize` / `provenance.validate_aoi_entry`, published by the same
+`activate`, served by the same API. Which source an AOI's deformation came from is read from the layer
+classifications of the validated manifest (§1), never from configuration. Switching source is
+running the other producer: a NEW generation; the previous one stays on disk (`rollback`).
+
+Since M2, every AOI entry the seeder writes also carries a `simulation` block (additive; validation
+ignores unknown keys, so older generations stay valid):
+
+| Key | Meaning |
+|---|---|
+| `classification` | always `simulated` |
+| `generator`, `generator_version` | `scripts.seed_synthetic`; SHA-256 over `seed_synthetic.py`, `phenomena.py`, `aois.py`, `postprocess.py`, `schemas.py` (`generator_version()`) |
+| `random_seed`, `seed_derivation` | `zlib.crc32(aoi_code)`; both `random.Random` and numpy's `default_rng` are seeded with it |
+| `scenario`, `parameters` | the AOI's phenomenon; months, start date, epochs, building count, tile size, centre, footprint input |
+| `crs`, `units`, `coverage_bbox` | `EPSG:4326`; per-column units; the AOI's display box |
+
+Same `generator_version` + seed + parameters ⇒ byte-identical Parquet (tests/test_source_switching.py).
+Generations written before M2 (and `adopt-legacy` ones) have no `simulation` block: the twin records
+their simulation identity as explicitly missing, never invented.
+
+A real join whose inputs are absent FAILS (exit 1, candidate marked `.failed`, active generation
+unchanged) — it never falls back to synthetic data (tests/test_source_switching.py). A flag-triggered
+rebuild of an AOI whose active entry records measured layers but no longer validates is refused
+(`scripts/pipeline/tasks.rebuild_aoi`) instead of being routed to the seeder, which would skip it.
+
+Generations reach the operational twin database only through `twin/publish_insar.py`, which re-checks
+the manifest pin and the Parquet checksums, re-runs `validate_aoi_entry`, and requires the operator to
+state the expected deformation origin (`--expect-origin simulated | satellite_derived`); a mismatch
+refuses the run. See docs/insar-city-digital-twin/08-m2-spatial-foundation.md.

@@ -12,12 +12,15 @@
 #   commerce           commerce/tests incl. the PostGIS suites (proximity, schema install/upgrade)
 #   insar              InSAR backend tests on a freshly seeded synthetic demo.duckdb
 #   mobility           mobility/tests against a real Redis (GEO + Pub/Sub dispatch spine)
+#   twin               twin/tests: the digital-twin spatial core on real PostgreSQL + PostGIS —
+#                      provisioning, privileges, migrations, PostGIS capability, CRS accuracy, the
+#                      InSAR publication boundary (generations built by the InSAR seeder), backup + drill
 #
 # Every suite: its own throwaway services, no skips (ci/pytest_pe_guard.py), a JUnit report and logs
 # in $PE_REPORTS. Exit status is the suite's.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-suite="${1:?usage: ci/test-backend.sh <weespas|weespas-postgres|commerce|insar|mobility> [pytest args…]}"
+suite="${1:?usage: ci/test-backend.sh <weespas|weespas-postgres|commerce|insar|mobility|twin> [pytest args…]}"
 shift
 pe_forbid_live_providers
 pe_dev_keys
@@ -97,6 +100,18 @@ case "$suite" in
     pe_start_redis dispatch
     export REDIS_URL="redis://127.0.0.1:$PE_REDIS_PORT_dispatch/15"
     pe_pytest "$suite" mobility "$dir" tests "$@"
+    pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"
+    ;;
+  twin)
+    # Throwaway clusters started by twin/tests/conftest.py with these binaries (never a developer's
+    # database). The publication tests read dataset generations built by the InSAR system's OWN seeder
+    # and join helpers, in the insar virtualenv (twin/tests/insar_fixture_builder.py).
+    pe_pg_setup
+    pe_step "lock-insar" pe_setup_venv insar
+    [ ${#_PE_FAILED[@]} -eq 0 ] || pe_finish
+    export TWIN_REQUIRE_PG_TESTS=1 TWIN_INSAR_PYTHON="$(pe_venv insar)/bin/python"
+    export TWIN_PG_KEEP_LOG="$PE_REPORTS/twin-cluster.log"
+    pe_pytest "$suite" twin "$dir" tests "$@"
     pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"
     ;;
   *) pe_die "unknown suite '$suite'" ;;

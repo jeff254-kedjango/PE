@@ -106,9 +106,19 @@ then `host all weespas_backup 0.0.0.0/0 reject`).
 | Weespas migrations | `ALEMBIC_DATABASE_URL`, `ALEMBIC_SET_ROLE` | `weespas_migrator` → `weespas_owner` |
 | Commerce API (`PE.commerce.main`) + expiry sweeper | `DATABASE_URL` | `commerce_app` |
 | Commerce schema | `COMMERCE_MIGRATION_DATABASE_URL`, `COMMERCE_MIGRATION_SET_ROLE` | `commerce_migrator` → `commerce_owner` |
+| Twin publication / ingestion workers (`PE.twin.publish_insar`) | `TWIN_DATABASE_URL` | `twin_worker` |
+| Twin read-only spatial API (future) and readiness checks | `TWIN_DATABASE_URL` | `twin_api` |
+| Twin schema (`PE.twin.migrate`) | `TWIN_MIGRATION_DATABASE_URL` (SET ROLE automatic) | `twin_migrator` → `twin_owner` |
 | Backups | `BACKUP_DATABASE_URL` | `*_backup` |
 | Provisioning / restore drills | `PE_DB_ADMIN_URL` / `RESTORE_ADMIN_URL` | a superuser (never stored with any service) |
-| InSAR (DuckDB), Mobility (Redis) | — | no PostgreSQL access |
+| InSAR (DuckDB), Mobility (Redis) | — | no PostgreSQL access (InSAR results reach the twin database only through `PE.twin.publish_insar`) |
+
+The **twin** database (`docs/insar-city-digital-twin/08-m2-spatial-foundation.md`) is a separate
+database with its own role set (`ops/db/privileges.py` `TWIN`): `twin_worker` (readwrite; the lineage
+tables are append-only), `twin_api` (read-only), `twin_backup`, and `twin_migrator` → `twin_owner`.
+It never shares a credential or a database with Weespas or commerce, and its processes never read
+`DATABASE_URL`. Its `migration_only` tables (`twin_schema_migrations`, `twin_database_identity`,
+`data_source`) are readable but not writable by the runtime roles.
 
 Legacy top-level scripts that ALTER the schema directly (`weespas/add_*.py`, `migrate_*.py`) run on
 `DATABASE_URL`; under this model they fail with *permission denied* — by design. Schema changes go
@@ -211,6 +221,13 @@ python -m PE.weespas.scripts.db_migrate install        # create_all + stamp head
 python -m PE.ops.db provision --service commerce --database commerce   # PE_DB_ADMIN_URL → the commerce database; postgis + pg_trgm
 COMMERCE_MIGRATION_DATABASE_URL=postgresql://commerce_migrator:…@db/commerce \
   python -m PE.commerce.scripts.db_migrate apply
+# twin (spatial core; PostgreSQL ≥ 14 + PostGIS ≥ 3 on the server). A DEDICATED, EMPTY database:
+createdb -h db -U postgres twin
+PE_DB_ADMIN_URL=postgresql://postgres@db:5432/twin \
+  python -m PE.ops.db provision --service twin --database twin --passwords-from-env   # creates postgis
+TWIN_MIGRATION_DATABASE_URL=postgresql://twin_migrator@db:5432/twin \
+  python -m PE.twin.migrate apply --database twin         # refuses a populated non-twin database, edited migrations
+TWIN_DATABASE_URL=postgresql://twin_api@db:5432/twin python -m PE.twin.schema_check --role runtime   # READY
 ```
 Passwords: `--passwords-from-env` reads `PE_DB_PASSWORD_<ROLE>` and stores a client-computed
 SCRAM-SHA-256 verifier — the clear text never reaches the server or its logs. Alternatively set them
@@ -328,6 +345,7 @@ production model instead.
 |---|---|---|---|
 | Weespas (identity, sessions, listings, payments ledger, audit chain) | PostgreSQL | `pg_backup --service weespas` | critical |
 | Commerce (shops, listings, orders + event chain, receipts) | PostgreSQL + PostGIS | `pg_backup --service commerce` | critical |
+| Twin spatial core (generations, provenance, lineage, observations, identity) | PostgreSQL + PostGIS | `pg_backup --service twin` (as `twin_backup`); drill: `pg_restore_drill --service twin` | the analytical InSAR generations it references stay in the InSAR store (row below) |
 | Uploaded media (Weespas `UPLOAD_DIR`: `images/`, `videos/`, `avatars/`, `trade/images/`, `trade/videos/`) | local disk | `pg_backup --service weespas --media <UPLOAD_DIR>` — the SAME set as the database, §3.4 | remote object storage is NOT supported by this tool (§3.4.8) |
 | InSAR risk data | DuckDB file | not by this tool | rebuildable from the pipeline; copy the file for faster recovery |
 | Redis (OTP codes, rate limits, Celery queues) | memory | not backed up | ephemeral by design: losing it signs nobody in or out (SECURITY.md §11.12) |

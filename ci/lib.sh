@@ -170,6 +170,7 @@ pe_service_dir() {
     commerce) echo "$PE_REPO_ROOT/commerce" ;;
     insar) echo "$PE_REPO_ROOT/InSAR-Final-main/backend" ;;
     mobility) echo "$PE_REPO_ROOT/mobility" ;;
+    twin) echo "$PE_REPO_ROOT/twin" ;;
     tools) echo "$PE_REPO_ROOT/ci" ;;
     *) pe_die "unknown service '$1'" ;;
   esac

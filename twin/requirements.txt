@@ -1,0 +1,9 @@
+# Digital-twin spatial core (twin/): migrations, readiness checks, the InSAR publication boundary,
+# CRS validation and benchmarks. No web framework: the twin API is a later milestone.
+# Versions are locked in ci/constraints/twin.txt (the same pins the other services already prove).
+SQLAlchemy>=2.0
+psycopg2-binary>=2.9
+# Reads InSAR dataset-generation Parquet at the publication boundary (twin/publish_insar.py).
+pyarrow>=15
+# --- dev/test only ---
+pytest>=8.0

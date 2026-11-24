@@ -177,8 +177,10 @@ def test_rebuild_aoi_insar_provenance_rejoins(eager, monkeypatch):
 
 def test_rebuild_aoi_synthetic_provenance_reseeds(monkeypatch):
     """A synthetic/partial AOI must re-SEED via scripts.reseed_one."""
+    import scripts.datasets as datasets
     import scripts.provenance as provenance
     monkeypatch.setattr(provenance, "get_provenance", lambda aoi: "synthetic")
+    monkeypatch.setattr(datasets, "load_active_manifest", lambda *a, **k: None)   # hermetic: no data dir
     seen = {}
     monkeypatch.setattr(tasks, "_run_module",
                         lambda module, args, **k: seen.update(module=module, args=args) or "seeded")
@@ -186,3 +188,17 @@ def test_rebuild_aoi_synthetic_provenance_reseeds(monkeypatch):
     assert out == "seeded"
     assert seen["module"] == "scripts.reseed_one"
     assert seen["args"] == ["--aoi", "kilimani"]
+
+
+def test_rebuild_aoi_refuses_measured_aoi_whose_provenance_does_not_validate(monkeypatch):
+    """get_provenance reads 'synthetic' for a measured AOI whose entry no longer validates. That AOI
+    must NOT be routed to the seeder (which would skip it while the task reported success): the
+    rebuild fails loudly and nothing is re-seeded or re-joined."""
+    import scripts.datasets as datasets
+    import scripts.provenance as provenance
+    monkeypatch.setattr(provenance, "get_provenance", lambda aoi: "synthetic")
+    monkeypatch.setattr(datasets, "load_active_manifest", lambda *a, **k: {
+        "aois": {"huruma": {"status": "insar", "layers": {"velocity": {"classification": "measured"}}}}})
+    monkeypatch.setattr(tasks, "_run_module", lambda *a, **k: pytest.fail("a measured AOI must not re-seed"))
+    with pytest.raises(RuntimeError, match="MEASURED InSAR layers but its provenance does not validate"):
+        tasks.rebuild_aoi.run("huruma", "ASCENDING/57")

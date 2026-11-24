@@ -117,7 +117,7 @@ def main(argv=None) -> int:
                 findings, not_verified, _settings = CS.server_findings(conn)
             else:
                 findings = P.runtime_self_check(conn, append_only=model.append_only, guards=model.guards,
-                                                schema=model.schema)
+                                                schema=model.schema, migration_only=model.migration_only)
     except (P.UnsafeLegacyRole, P.TargetMismatch) as exc:
         print(f"error: {a.command} refused: {exc}", file=sys.stderr)
         return 2

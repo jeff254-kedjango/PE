@@ -74,7 +74,7 @@ for check in "${checks[@]}"; do
     sast)
       pe_step lock-tools pe_setup_venv tools
       tools="$(pe_venv tools)/bin"
-      py_targets=(weespas commerce mobility InSAR-Final-main/backend dev ops)
+      py_targets=(weespas commerce mobility InSAR-Final-main/backend twin dev ops)
       bandit_run() {
         local rc=0
         "$tools/bandit" -q -r "${py_targets[@]}" -x '*/.venv/*,*/node_modules/*,*/tests/*,*/e2e/*' \
@@ -99,13 +99,15 @@ for check in "${checks[@]}"; do
       pe_step config-weespas-keys "$W" $CC settings PE.weespas.core.config weespas deploy/weespas.env.prod.example weespas/.env.example
       pe_step config-commerce-keys "$C" $CC settings PE.commerce.core.config commerce commerce/.env.example
       pe_step config-insar-keys python3 $CC referenced deploy/insar.env.prod.example InSAR-Final-main/backend/app InSAR-Final-main/backend/scripts
+      pe_step config-twin-keys python3 $CC referenced deploy/twin.env.prod.example twin
       pe_step config-frontend-keys bash -c "python3 $CC referenced deploy/weespas-frontend.env.prod.example weespas-frontend/src weespas-frontend/vite.config.ts \
         && python3 $CC referenced weespas-frontend/.env.example weespas-frontend/src weespas-frontend/vite.config.ts \
         && python3 $CC referenced InSAR-Final-main/frontend/.env.example InSAR-Final-main/frontend/src InSAR-Final-main/frontend/vite.config.ts"
       pe_step config-dev-keys python3 $CC referenced dev/dev.env.example dev weespas/core/config.py commerce/core/config.py InSAR-Final-main/backend/app
       pe_step config-production-pins bash -c "python3 $CC production deploy/weespas.env.prod.example \
           APP_ENV=production DEBUG=false COOKIE_SECURE=true SMS_PROVIDER=africastalking INSAR_JWT_ALGORITHM=RS256 \
-        && python3 $CC production deploy/insar.env.prod.example INSAR_ENV=production INSAR_JWT_ALGORITHM=RS256"
+        && python3 $CC production deploy/insar.env.prod.example INSAR_ENV=production INSAR_JWT_ALGORITHM=RS256 \
+        && python3 $CC production deploy/twin.env.prod.example TWIN_ENV=production TWIN_DATABASE_SSLMODE=verify-full"
       pe_step config-weespas-boot-guard "$W" $CC weespas-boot-guard deploy/weespas.env.prod.example
       pe_step config-media-origins "$W" -m PE.weespas.scripts.check_media_origins \
         --frontend deploy/weespas-frontend.env.prod.example --weespas deploy/weespas.env.prod.example --commerce commerce/.env.example

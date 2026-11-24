@@ -27,3 +27,9 @@ Publication lag between the lake and PostGIS; schema drift (the existing drift b
 
 ## Evidence
 01 §2.3; `dev/bench/RESULTS.md:692` (AOI-scale InSAR geospatial P95 150 ms; not county evidence).
+
+**M2 (2026-11-24):** implemented as a separate `twin` database (PostgreSQL 14.24 / PostGIS 3.2.0) with
+its own role model and versioned migrations; the publication boundary (`twin/publish_insar.py`)
+moves only building-level summaries from the DuckDB / Parquet generations, which remain the analytical
+store. Database-layer benchmarks on simulated data: [08 §10](../08-m2-spatial-foundation.md#10-performance-measured-database-layer-simulated-data).
+The API-level targets (P-01…P-05) are not yet measurable (no API).

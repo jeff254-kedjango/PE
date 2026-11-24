@@ -1,0 +1,149 @@
+"""Readiness of a twin database: schema version, PostGIS capability, required SRIDs and indexes,
+identity marker and — for a runtime credential — the effective privileges of the session.
+
+    python -m PE.twin.schema_check --role runtime      # TWIN_DATABASE_URL (twin_worker / twin_api)
+    python -m PE.twin.schema_check --role migration    # TWIN_MIGRATION_DATABASE_URL (as twin_owner)
+
+Every reader and writer of the twin database calls `ready()` before its first statement and
+refuses to work on any finding (fail closed): a runtime pointed at the Weespas or commerce database
+— or at a twin database of another release — finds no matching identity marker / schema version
+and stops before reading or writing anything. Exit status: 0 ready, 1 findings, 2 error.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import Optional
+
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
+from sqlalchemy.exc import SQLAlchemyError
+
+from PE.ops.db import privileges as P
+
+MIN_POSTGIS_MAJOR = 3
+REQUIRED_SRIDS = (4326, 3857, 32736, 32737, 4210, 21037)
+# Tables each schema version must provide (cumulative).
+TABLES_BY_VERSION = {
+    0: ("twin_database_identity", "twin_schema_migrations"),
+    1: ("data_source", "dataset_generation", "publication_event", "active_publication", "processing_run",
+        "processing_input", "simulation_run", "satellite_product", "provenance", "admin_unit",
+        "admin_boundary_version", "coverage_record"),
+    2: ("asset", "asset_geometry_version", "asset_xref", "asset_lineage", "attribute_assertion", "observation",
+        "field_observation_detail", "observation_review"),
+}
+# The spatial indexes queries depend on: (version, index, table, access method).
+SPATIAL_INDEXES = (
+    (1, "ix_admin_boundary_geom", "admin_boundary_version", "gist"),
+    (2, "ix_asset_geometry_geom", "asset_geometry_version", "gist"),
+    (2, "ix_observation_geom", "observation", "gist"),
+)
+
+
+def _scalar(conn: Connection, sql: str, **kw):
+    return conn.execute(text(sql), kw).scalar()
+
+
+def postgis_facts(conn: Connection) -> dict:
+    """Server, PostGIS, GEOS and PROJ versions as the database reports them (None if absent)."""
+    out = {"server_version": _scalar(conn, "SHOW server_version"),
+           "server_version_num": int(_scalar(conn, "SHOW server_version_num"))}
+    if not _scalar(conn, "SELECT 1 FROM pg_extension WHERE extname = 'postgis'"):
+        return {**out, "postgis": None}
+    out["postgis_extension"] = _scalar(conn, "SELECT extversion FROM pg_extension WHERE extname = 'postgis'")
+    out["postgis"] = _scalar(conn, "SELECT postgis_lib_version()")
+    out["geos"] = _scalar(conn, "SELECT postgis_geos_version()")
+    out["proj"] = _scalar(conn, "SELECT postgis_proj_version()")
+    out["full"] = _scalar(conn, "SELECT postgis_full_version()")
+    return out
+
+
+def findings(conn: Connection, model: P.RoleModel = P.TWIN, *, expected_version: Optional[int] = None) -> list[str]:
+    """Everything that makes this database not a ready twin database at `expected_version`
+    (default: the latest migration of this release). Reads catalogs only."""
+    from PE.twin import migrate as M
+    want = M.latest_version() if expected_version is None else expected_version
+    out: list[str] = []
+    facts = postgis_facts(conn)
+    if facts["server_version_num"] < 140000:
+        out.append(f"PostgreSQL {facts['server_version']} is older than the required 14")
+    if not facts.get("postgis"):
+        return out + ["PostGIS is not installed"]
+    if int(str(facts["postgis"]).split(".")[0]) < MIN_POSTGIS_MAJOR:
+        out.append(f"PostGIS {facts['postgis']} is older than the required {MIN_POSTGIS_MAJOR}")
+    if not facts.get("proj"):
+        out.append("PostGIS reports no PROJ library: coordinate transformations are unavailable")
+    have_srids = {r[0] for r in conn.execute(text("SELECT srid FROM spatial_ref_sys WHERE srid = ANY(:s)"),
+                                             {"s": list(REQUIRED_SRIDS)})}
+    out += [f"spatial_ref_sys lacks SRID {s}" for s in REQUIRED_SRIDS if s not in have_srids]
+
+    marker = M.database_identity(conn)
+    if marker is None:
+        return out + ["no twin identity marker: this is not a twin database (or its schema is not installed)"]
+    if marker["purpose"] != M.PURPOSE:
+        out.append(f"identity marker purpose {marker['purpose']!r} is not {M.PURPOSE!r}")
+    versions = sorted(M.applied(conn))
+    if versions != list(range(0, want + 1)):
+        out.append(f"schema versions applied {versions}, this release expects 0..{want}")
+    out += M.drift(conn, M.migrations())
+    present = set(M.own_tables(conn, model.schema))
+    for v in range(0, want + 1):
+        out += [f"table {t} (schema version {v}) is missing" for t in TABLES_BY_VERSION.get(v, ()) if t not in present]
+    for v, idx, table, method in SPATIAL_INDEXES:
+        if v > want:
+            continue
+        am = _scalar(conn, """SELECT a.amname FROM pg_class i JOIN pg_index x ON x.indexrelid = i.oid
+                               JOIN pg_class t ON t.oid = x.indrelid JOIN pg_am a ON a.oid = i.relam
+                              WHERE i.relname = :i AND t.relname = :t""", i=idx, t=table)
+        if am != method:
+            out.append(f"spatial index {idx} on {table} is {'missing' if am is None else am}, expected {method}")
+    # A transformation round trip proves the PROJ grids and pipelines the schema relies on work.
+    try:
+        err = _scalar(conn, """SELECT ST_Distance(p, ST_Transform(ST_Transform(p, 32737), 4326))
+                                 FROM (SELECT ST_SetSRID(ST_MakePoint(36.8219, -1.2921), 4326) AS p) x""")
+        if err is None or float(err) > 1e-9:
+            out.append(f"EPSG:4326 → 32737 → 4326 round trip error {err} degrees exceeds 1e-9")
+    except SQLAlchemyError as exc:                    # pragma: no cover — reported, not raised
+        out.append(f"coordinate transformation failed: {type(exc).__name__}")
+    return out
+
+
+def ready(conn: Connection, model: P.RoleModel = P.TWIN) -> list[str]:
+    """What a RUNTIME session (twin_worker / twin_api) must see before it touches anything: a ready
+    schema at this release AND a connected role with no more than runtime privileges."""
+    return findings(conn, model) + P.runtime_self_check(
+        conn, append_only=model.append_only, guards=model.guards, schema=model.schema,
+        migration_only=model.migration_only)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m PE.twin.schema_check", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--role", choices=("runtime", "migration"), default="runtime")
+    ap.add_argument("--prefix", default="")
+    a = ap.parse_args(argv)
+    model = P.TWIN.with_prefix(a.prefix) if a.prefix else P.TWIN
+    from PE.twin import db
+    try:
+        if a.role == "runtime":
+            eng = db.runtime_engine(verify=False)
+        else:
+            eng = db.migration_engine(model)
+        with eng.connect() as conn:
+            found = ready(conn, model) if a.role == "runtime" else findings(conn, model)
+            facts = postgis_facts(conn)
+        eng.dispose()
+    except (db.ConfigurationError, SQLAlchemyError) as exc:
+        detail = getattr(exc, "orig", None) or exc
+        print(f"error: {type(detail).__name__}: {str(detail).strip()}", file=sys.stderr)
+        return 2
+    print(f"PostgreSQL {facts['server_version']}; PostGIS {facts.get('postgis')}; "
+          f"GEOS {facts.get('geos')}; PROJ {facts.get('proj')}")
+    for f in found:
+        print(f"FINDING {f}")
+    print("twin schema: " + (f"{len(found)} finding(s)" if found else "READY"))
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

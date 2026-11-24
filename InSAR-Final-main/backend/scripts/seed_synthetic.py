@@ -27,6 +27,7 @@ Run:
 
 from __future__ import annotations
 
+import hashlib
 import random
 import zlib
 from datetime import date
@@ -131,6 +132,44 @@ def _seed_one_aoi(aoi, dates) -> str:
     return sources.pop() if len(sources) == 1 else "mixed"
 
 
+# The files whose bytes define what this generator produces (its version for provenance).
+_GENERATOR_FILES = ("seed_synthetic.py", "phenomena.py", "aois.py", "postprocess.py", "schemas.py")
+
+
+def generator_version() -> str:
+    """Content hash of the generator's source: two generations with the same value, seed and
+    parameters were produced by the same code (docs/DATASETS.md, "Simulated data")."""
+    h = hashlib.sha256()
+    here = Path(__file__).resolve().parent
+    for name in _GENERATOR_FILES:
+        h.update(name.encode() + b"\0" + (here / name).read_bytes() + b"\0")
+    return f"sha256:{h.hexdigest()}"
+
+
+def simulation_record(aoi, dates, footprint_source: str) -> dict:
+    """What generated this AOI's synthetic data and how to generate it again. Recorded in the AOI's
+    manifest entry (additive: validation ignores it); the twin publication boundary maps it to its
+    simulation_run record (twin/publish_insar.py)."""
+    return {
+        "classification": "simulated",
+        "generator": "scripts.seed_synthetic",
+        "generator_version": generator_version(),
+        "generator_version_basis": "SHA-256 over " + ", ".join(_GENERATOR_FILES) + " (name + bytes)",
+        "random_seed": zlib.crc32(aoi.code.encode("utf-8")),
+        "seed_derivation": "zlib.crc32(aoi_code, UTF-8); random.Random and numpy default_rng both seeded with it",
+        "scenario": aoi.phenomenon,
+        "parameters": {"n_months": N_MONTHS, "start_date": START_DATE.isoformat(),
+                       "epochs": [dates[0].isoformat(), dates[-1].isoformat()],
+                       "n_synthetic_buildings": aoi.n_synthetic_buildings, "side_m": aoi.side_m,
+                       "center_lon": aoi.center_lon, "center_lat": aoi.center_lat,
+                       "footprint_input": footprint_source},
+        "crs": "EPSG:4326",
+        "units": {"velocity_mm_yr": "mm/yr", "displacement_mm": "mm", "coherence": "1",
+                  "height_m": "m", "centroid_lon": "degree", "centroid_lat": "degree"},
+        "coverage_bbox": list(aois.bbox(aoi)),
+    }
+
+
 def _measured_aois(manifest) -> set[str]:
     """AOIs of the active generation whose data include any MEASURED layer."""
     out = set()
@@ -176,6 +215,7 @@ def seed(aoi_codes=None, *, publish: bool = False, replace_measured: bool = Fals
             note = (f"replaced measured InSAR of generation {active['generation_id']} by explicit "
                     "--replace-measured" if code in measured else "")
             entries[code] = datasets.seeded_entry(aoi, actual, producer_note=note)
+            entries[code]["simulation"] = simulation_record(aoi, dates, actual)
         cand.finalize(producer={"tool": "seed_synthetic", "seed": "zlib.crc32(aoi_code)",
                                 "seeded": sorted(to_seed), "carried": sorted(carry)},
                       aoi_entries=entries)

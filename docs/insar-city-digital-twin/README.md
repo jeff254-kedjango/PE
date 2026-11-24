@@ -4,7 +4,9 @@ Milestone 1 is the architecture, data-readiness and specification baseline for a
 intelligence and digital twin platform. It covers the **complete administrative territories of
 Nairobi, Mombasa and Nakuru counties**.
 
-> **Status: PROPOSED architecture.** Nothing here is implemented.
+> **Status:** documents 01–07 are the PROPOSED architecture (Milestone 1). Milestone 2 implemented
+> the spatial-core foundation described in [08](08-m2-spatial-foundation.md); everything else remains
+> proposed.
 >
 > - Statements about existing code are sourced to repository paths in
 >   [01-current-state-audit.md](01-current-state-audit.md), as of baseline commit `694fd0e`.
@@ -23,6 +25,7 @@ Nairobi, Mombasa and Nakuru counties**.
 | 5 | [05-performance-and-quality-specification.md](05-performance-and-quality-specification.md) | Reference environments, test protocol, performance budgets P-01–P-13, capacity estimates, data-quality metrics |
 | 6 | [06-security-privacy-governance.md](06-security-privacy-governance.md) | Classification, access categories, controls, retention, evidence states, professional governance |
 | 7 | [07-milestone-dependencies-and-risk-register.md](07-milestone-dependencies-and-risk-register.md) | Milestones 2–16, open questions, risk register |
+| 8 | [08-m2-spatial-foundation.md](08-m2-spatial-foundation.md) | **Milestone 2 (implemented):** the `twin` PostGIS database, roles, migrations, the source-neutral provenance / observation contract, the InSAR publication boundary, CRS and performance measurements, verification evidence |
 | — | [decisions/](decisions/README.md) | Architecture decision records ADR-0001 to ADR-0012 |
 | — | Diagrams: [system context](diagrams/01-system-context.md) · [containers](diagrams/02-container-architecture.md) · [data lifecycle](diagrams/03-data-lifecycle.md) · [identity ERD](diagrams/04-asset-identity-erd.md) · [trust boundaries](diagrams/05-security-trust-boundaries.md) | Mermaid |
 

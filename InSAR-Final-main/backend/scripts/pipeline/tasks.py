@@ -264,6 +264,16 @@ def rebuild_aoi(aoi: str, track: str = "ASCENDING/57") -> str:
         # Real data: re-join (gate + join). The seeder would refuse this AOI.
         sig = chain(mintpy_gate.si(aoi, track), join.si(aoi, track, True, True))
         return f"insar rebuild (re-join) enqueued for {aoi}: {sig.apply_async().id}"
+    # get_provenance is never optimistic: an AOI whose active entry RECORDS measured layers but no
+    # longer validates reads 'synthetic' here. Re-seeding would be skipped by the seeder's guard and
+    # the task would still report success — the flag silently never applied. Fail loudly instead.
+    from scripts import datasets
+    entry = (((datasets.load_active_manifest() or {}).get("aois") or {}).get(aoi)) or {}
+    if any((lay or {}).get("classification") == "measured" for lay in (entry.get("layers") or {}).values()):
+        raise RuntimeError(
+            f"{aoi}: the active generation records MEASURED InSAR layers but its provenance does not "
+            "validate; refusing to re-seed (synthetic data never replaces measured data) and refusing "
+            "to re-join without valid lineage. Inspect: python -m scripts.datasets status")
     # synthetic / partial: re-seed just this AOI and rebuild the DB views.
     return _run_module(
         "scripts.reseed_one", ["--aoi", aoi], stage="reseed",

@@ -27,3 +27,6 @@ Cross-border transfer rules.
 
 ## Evidence
 01 §2.3.
+
+**M2 (2026-11-24):** no object-storage provider was introduced (not approved; Q-02 open). The twin
+database stores no files; evidence files arrive with M13.

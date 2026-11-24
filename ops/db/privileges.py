@@ -21,6 +21,9 @@ The model, per database (role names are those of `WEESPAS` / `COMMERCE` below):
                      database; no TEMP. One role per process kind (API, workers), so each credential
                      can be rotated and attributed on its own.
     readonly roles   LOGIN. SELECT only (the session authority process).
+    migration-only   (RoleModel.migration_only) reference / bookkeeping tables the readwrite roles may
+                     only READ: schema-version records, the database identity marker, the curated
+                     data-source catalogue. Only a migration (the owner role) writes them.
     <svc>_backup     LOGIN, NOINHERIT, BYPASSRLS, member of NO role. Explicit SELECT on the tables and
                      sequences of ITS OWN database's schema, SELECT on its large objects, USAGE on the
                      schema, CONNECT on the database — and the owner's default privileges give it
@@ -110,6 +113,8 @@ class RoleModel:
     schema: str = "public"
     # Extensions a superuser must create (provision does): the owner role cannot.
     extensions: tuple[str, ...] = ()
+    # Tables the readwrite roles may only SELECT (written by migrations, i.e. the owner role).
+    migration_only: tuple[str, ...] = ()
 
     def __post_init__(self):
         for name in (self.owner, self.migrator, self.backup, *self.readwrite, *self.readonly):
@@ -173,7 +178,46 @@ COMMERCE = RoleModel(
     extensions=("postgis", "pg_trgm"),
 )
 
-MODELS = {"weespas": WEESPAS, "commerce": COMMERCE}
+# The digital-twin spatial core (docs/insar-city-digital-twin/08-m2-spatial-foundation.md): its own
+# database, never the Weespas or commerce one. twin_worker publishes and ingests (append-only
+# lineage); twin_api — the future read-only spatial API — only reads.
+_TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publication_event", "processing_run",
+                     "processing_input", "simulation_run", "satellite_product", "provenance",
+                     "admin_boundary_version", "coverage_record", "observation", "field_observation_detail",
+                     "observation_review", "asset_lineage")
+# Row guard on the mutable identity tables: BEFORE UPDATE OR DELETE, FOR EACH ROW.
+ROW_BEFORE_UPDATE_DELETE_TGTYPE = 1 | 2 | 8 | 16
+# Deferred lineage checks: CONSTRAINT TRIGGER AFTER INSERT, FOR EACH ROW.
+ROW_AFTER_INSERT_TGTYPE = 1 | 4
+
+TWIN = RoleModel(
+    service="twin",
+    owner="twin_owner",
+    migrator="twin_migrator",
+    readwrite=("twin_worker",),
+    readonly=("twin_api",),
+    backup="twin_backup",
+    append_only=_TWIN_APPEND_ONLY,
+    migration_only=("twin_schema_migrations", "twin_database_identity", "data_source"),
+    guards=(
+        *(Guard(t, f"trg_{t}_append_only", "twin_meta_append_only" if t == "twin_schema_migrations"
+                else "twin_append_only", APPEND_ONLY_TGTYPE) for t in _TWIN_APPEND_ONLY),
+        Guard("twin_database_identity", "trg_twin_database_identity_append_only", "twin_meta_append_only",
+              APPEND_ONLY_TGTYPE),
+        Guard("asset", "trg_asset_guard", "twin_restrict_update", ROW_BEFORE_UPDATE_DELETE_TGTYPE),
+        Guard("asset_geometry_version", "trg_asset_geometry_version_guard", "twin_restrict_update",
+              ROW_BEFORE_UPDATE_DELETE_TGTYPE),
+        Guard("asset_xref", "trg_asset_xref_guard", "twin_restrict_update", ROW_BEFORE_UPDATE_DELETE_TGTYPE),
+        Guard("attribute_assertion", "trg_attribute_assertion_guard", "twin_restrict_update",
+              ROW_BEFORE_UPDATE_DELETE_TGTYPE),
+        Guard("provenance", "trg_provenance_lineage", "twin_check_provenance_lineage", ROW_AFTER_INSERT_TGTYPE),
+        Guard("observation", "trg_observation_field_detail", "twin_check_field_detail", ROW_AFTER_INSERT_TGTYPE),
+    ),
+    # PostGIS is not a trusted extension: the provisioning superuser creates it.
+    extensions=("postgis",),
+)
+
+MODELS = {"weespas": WEESPAS, "commerce": COMMERCE, "twin": TWIN}
 
 
 # ---- helpers ---------------------------------------------------------------------------------
@@ -494,6 +538,9 @@ def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) ->
     for t in model.append_only:
         if rw and _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
             conn.execute(text(f"REVOKE UPDATE, DELETE, TRUNCATE ON {q(s)}.{q(t)} FROM {', '.join(rw)}"))
+    for t in model.migration_only:
+        if rw and _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
+            conn.execute(text(f"REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON {q(s)}.{q(t)} FROM {', '.join(rw)}"))
     for sq in seqs:
         conn.execute(text(f"REVOKE ALL ON SEQUENCE {sq} FROM PUBLIC"))
         conn.execute(text(f"REVOKE ALL ON SEQUENCE {sq} FROM {', '.join(everyone)}"))
@@ -622,7 +669,8 @@ _TABLES_OF_SCHEMA = """
 
 
 def _table_privilege_findings(conn, role: str, schema: str, *, allowed: set[str],
-                              required: set[str], append_only: Sequence[str]) -> list[str]:
+                              required: set[str], append_only: Sequence[str],
+                              select_only: Sequence[str] = ()) -> list[str]:
     out = []
     checks = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
     # Only the constant privilege names above are interpolated; role and schema are bound parameters.
@@ -632,17 +680,20 @@ def _table_privilege_findings(conn, role: str, schema: str, *, allowed: set[str]
     for name, *flags in rows:
         have = {p for p, f in zip(checks, flags) if f}
         allow = allowed - ({"UPDATE", "DELETE"} if name in append_only else set())
+        need = required - ({"UPDATE", "DELETE"} if name in append_only else set())
+        if name in select_only:                      # written by migrations only
+            allow, need = allow & {"SELECT"}, need & {"SELECT"}
         extra = have - allow
         if extra:
             out.append(f"{role} has {', '.join(sorted(extra))} on {name}")
-        missing = (required - ({"UPDATE", "DELETE"} if name in append_only else set())) - have
+        missing = need - have
         if missing:
             out.append(f"{role} lacks {', '.join(sorted(missing))} on {name} (a workflow needs it)")
     return out
 
 
 def runtime_self_check(conn, *, append_only: Sequence[str] = (), guards: Sequence[Guard] = (),
-                       schema: str = "public") -> list[str]:
+                       schema: str = "public", migration_only: Sequence[str] = ()) -> list[str]:
     """What the CONNECTED role can do that a runtime credential must not — independent of role
     names, read from effective privileges. Empty list = safe. The services call it at start-up in
     production and refuse to serve on any finding (fail closed)."""
@@ -668,7 +719,7 @@ def runtime_self_check(conn, *, append_only: Sequence[str] = (), guards: Sequenc
     if _scalar(conn, "SELECT has_database_privilege(current_user, current_database(), 'TEMPORARY')"):
         out.append(f"{me} may create TEMPORARY tables in this database")
     out += _table_privilege_findings(conn, me, schema, allowed={"SELECT", "INSERT", "UPDATE", "DELETE"},
-                                     required=set(), append_only=append_only)
+                                     required=set(), append_only=append_only, select_only=migration_only)
     out += _guard_findings(conn, guards, schema, owner=None)
     return out
 
@@ -867,13 +918,16 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
     for role in model.readwrite:
         out += _table_privilege_findings(conn, role, s, allowed={"SELECT", "INSERT", "UPDATE", "DELETE"},
                                          required={"SELECT", "INSERT", "UPDATE", "DELETE"},
-                                         append_only=model.append_only)
+                                         append_only=model.append_only, select_only=model.migration_only)
     for role in model.readonly:
         out += _table_privilege_findings(conn, role, s, allowed={"SELECT"}, required={"SELECT"},
                                          append_only=())
     for t in (model.append_only if schema_installed else ()):
         if not _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
             out.append(f"append-only table {t} does not exist")
+    for t in (model.migration_only if schema_installed else ()):
+        if not _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
+            out.append(f"migration-only table {t} does not exist")
     # Default privileges: what the next migration's tables will grant.
     acl = {(r[0], r[1]) for r in _rows(conn, """
         SELECT d.defaclobjtype, pg_get_userbyid(a.grantee) || ':' || a.privilege_type

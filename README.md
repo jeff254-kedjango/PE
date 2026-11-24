@@ -26,7 +26,9 @@ seller is found because they are *next door* — no following required, no cold-
 | `weespas-frontend/` | Shared React frontend for Weespas + commerce (`/trade`, `/trade/sell`). | React, TypeScript, Vite |
 
 Supporting directories: `dev/` (per-service local run scripts), `deploy/` (gateway config
-and production env templates), `uploads/` (runtime media mount point).
+and production env templates), `uploads/` (runtime media mount point), `twin/` (the digital-twin
+spatial-core database: migrations, readiness checks and the InSAR publication boundary — no server;
+`docs/insar-city-digital-twin/08-m2-spatial-foundation.md`).
 
 ### Why services, not modules
 

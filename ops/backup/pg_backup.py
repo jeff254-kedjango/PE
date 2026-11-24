@@ -868,7 +868,7 @@ def _backup_media(a, stem: str, pf: str, db_sha_plain: str, refs, written: list)
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--service", choices=("weespas", "commerce"))
+    ap.add_argument("--service", choices=("weespas", "commerce", "twin"))
     ap.add_argument("--dest", type=Path)
     ap.add_argument("--url-env", default="BACKUP_DATABASE_URL")
     ap.add_argument("--passphrase-file-env", default="BACKUP_PASSPHRASE_FILE")

@@ -1,6 +1,9 @@
 # 07 — Milestone dependencies and risk register
 
 > Status: **PROPOSED** roadmap for Milestones 2–16. This document does not commit to dates.
+> Milestone 2 progress and its verified scope: [08-m2-spatial-foundation.md](08-m2-spatial-foundation.md)
+> (database, roles, migrations, provenance contract, publication boundary; boundaries, tiles and the
+> twin API are not yet delivered — see its §1).
 > Decision IDs refer to [decisions/](decisions/README.md).
 
 ## 1. Dependency graph

@@ -11,6 +11,10 @@ with the restored database as DATABASE_URL and the service's RUNTIME role as the
        commerce  every order's event chain is intact — seq 0..n-1, each prev_hash the previous
                  row_hash, each row_hash recomputed from the event's content — and every receipt
                  binds to its order's settle_ok event (chain_tip_hash)
+     twin      (no HTTP service yet) the restored database is READY for its runtime role
+                 (PE.twin.schema_check.ready: schema version, checksums, PostGIS, SRIDs, GiST indexes,
+                 guards, runtime privileges) and its lineage is whole: every observation's provenance,
+                 every provenance's generation, every satellite-derived run's hashed inputs
   3. with --media-root ROOT (weespas, a database + media recovery; UPLOAD_DIR must be ROOT):
        mount       the app's /uploads StaticFiles mount serves from ROOT (real path) — not the
                    process directory, not the original uploads — so it cannot fall back elsewhere
@@ -48,6 +52,44 @@ def weespas_checks(conn) -> dict:
         "sessions_without_user": q("""
             SELECT count(*) FROM auth_sessions s LEFT JOIN users u ON u.id = s.user_id WHERE u.id IS NULL"""),
     }
+
+
+def twin_checks(conn) -> dict:
+    from sqlalchemy import text
+    q = lambda sql: conn.execute(text(textwrap.dedent(sql))).scalar()  # noqa: E731
+    return {
+        "observations_without_provenance": q("""
+            SELECT count(*) FROM observation o LEFT JOIN provenance p ON p.provenance_uid = o.provenance_uid
+             WHERE p.provenance_uid IS NULL OR p.origin_class <> o.origin_class"""),
+        "provenance_without_generation": q("""
+            SELECT count(*) FROM provenance p LEFT JOIN dataset_generation g ON g.generation_uid = p.generation_uid
+             WHERE g.generation_uid IS NULL"""),
+        "satellite_runs_without_hashed_inputs": q("""
+            SELECT count(*) FROM processing_run r WHERE r.run_kind = 'satellite_processing'
+               AND NOT EXISTS (SELECT 1 FROM processing_input i WHERE i.run_uid = r.run_uid)"""),
+        "simulated_provenance_without_simulation_run": q("""
+            SELECT count(*) FROM provenance p WHERE p.origin_class = 'simulated'
+               AND NOT EXISTS (SELECT 1 FROM simulation_run s WHERE s.run_uid = p.run_uid)"""),
+    }
+
+
+def _twin_main(out: dict) -> None:
+    """The twin has no HTTP service in M2: readiness is its runtime gate (schema_check.ready) as the
+    restored database's RUNTIME role, the same gate every twin process passes before its first statement."""
+    from PE.twin import db, schema_check
+    env = dict(os.environ)
+    # ALWAYS the restored database the drill passes as DATABASE_URL — never an inherited
+    # TWIN_DATABASE_URL, which could name the backup's source database.
+    env["TWIN_DATABASE_URL"] = env.get("DATABASE_URL", "")
+    eng = db.runtime_engine(env, verify=False, application_name="twin-restore-check")
+    try:
+        with eng.connect() as conn:
+            found = schema_check.ready(conn)
+            out["ready"] = {"findings": found}
+            out["ready_status"] = 200 if not found else 503
+            out["integrity"] = twin_checks(conn)
+    finally:
+        eng.dispose()
 
 
 def commerce_checks(conn) -> dict:
@@ -142,6 +184,10 @@ def media_checks(app, conn, client, media_root: str, inventory: dict | None, *, 
     return out
 
 
+class _Done(Exception):
+    """The service's checks completed without the HTTP start-up path (twin)."""
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("service")
@@ -149,13 +195,16 @@ def main(argv=None) -> int:
     ap.add_argument("--media-inventory", help="JSON {relative path: [size, sha256]} of the verified inventory")
     a = ap.parse_args(argv)
     service = a.service
-    from fastapi.testclient import TestClient
     out: dict = {"service": service}
     try:
         if a.media_root and service != "weespas":
             raise RuntimeError(f"{service} has no local media to check")
         if a.media_root and os.path.realpath(os.environ.get("UPLOAD_DIR", "")) != os.path.realpath(a.media_root):
             raise RuntimeError("UPLOAD_DIR is not the restored media root")
+        if service == "twin":
+            _twin_main(out)
+            raise _Done()
+        from fastapi.testclient import TestClient
         if service == "weespas":
             import PE.weespas.main as m
             from PE.weespas.core.database import engine
@@ -177,6 +226,8 @@ def main(argv=None) -> int:
                             inv = json.load(f)
                     schema = "public" if engine.dialect.name == "postgresql" else None
                     out["media"] = media_checks(m.app, conn, c, a.media_root, inv, schema=schema)
+    except _Done:
+        pass
     except Exception as exc:
         out["error"] = f"{type(exc).__name__}: {str(exc)[:1500]}"
     out["ok"] = (out.get("ready_status") == 200 and "error" not in out

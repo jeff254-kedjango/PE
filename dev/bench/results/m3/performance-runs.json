@@ -1,0 +1,25 @@
+{
+  "workload": "PYTHONPATH=dev python3 -m m3qa validate --out OUT \u2014 full real M3 inventory (824 files, 1.80 GB hashed)",
+  "page_cache": "warm (cold-cache NOT MEASURED)",
+  "runs": [
+    {
+      "run": "real",
+      "wall_s": 94.99000000000001,
+      "peak_rss_mib": 409.390625
+    },
+    {
+      "run": "real2",
+      "wall_s": 93.4,
+      "peak_rss_mib": 409.0625
+    },
+    {
+      "run": "real3",
+      "wall_s": 96.94,
+      "peak_rss_mib": 409.46875
+    }
+  ],
+  "wall_s_median": 94.99000000000001,
+  "wall_s_max": 96.94,
+  "deterministic": "acceptance.json (minus generated_utc) and ingest-bundle.json byte-identical across the 3 runs",
+  "measured_with": "/usr/bin/time -v"
+}

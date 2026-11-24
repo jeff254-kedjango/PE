@@ -4,6 +4,8 @@
 > Milestone 2 progress and its verified scope: [08-m2-spatial-foundation.md](08-m2-spatial-foundation.md)
 > (database, roles, migrations, provenance contract, publication boundary; boundaries, tiles and the
 > twin API are not yet delivered — see its §1).
+> Milestone 3 acceptance: [09-m3-environmental-acceptance.md](09-m3-environmental-acceptance.md) — PARTIALLY ACCEPTED
+> (blockers and remediation in its §8).
 > Decision IDs refer to [decisions/](decisions/README.md).
 
 ## 1. Dependency graph

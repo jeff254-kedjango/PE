@@ -210,6 +210,40 @@ def insar_fixtures(tmp_path_factory):
     subprocess.run(["chmod", "-R", "u+w", str(out)], check=False)   # sealed generations are read-only
 
 
+def m3_python() -> Path | None:
+    """A Python with the GDAL bindings (the M3 validator's runtime; the twin virtualenv has no GDAL)."""
+    p = Path(os.environ.get("TWIN_M3_PYTHON", "/usr/bin/python3"))
+    if not p.exists():
+        return None
+    ok = subprocess.run([str(p), "-c", "from osgeo import gdal, ogr"], capture_output=True).returncode == 0
+    return p if ok else None
+
+
+def build_m3_bundle(out: Path, method: str = "geodesic") -> dict:
+    py = m3_python()
+    if py is None:
+        require_or_skip("no Python with GDAL bindings (TWIN_M3_PYTHON) to build the synthetic M3 bundle")
+    env = {**os.environ, "PYTHONPATH": str(REPO / "dev")}
+    r = subprocess.run([str(py), str(REPO / "dev/m3qa/tests/make_bundle.py"), str(out), "--extent-method", method],
+                       cwd=str(REPO), env=env, capture_output=True, text=True, timeout=900)
+    bundle = out / "qa" / "ingest-bundle.json"
+    if not bundle.is_file():
+        pytest.fail(f"synthetic M3 bundle not built:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
+    return json.loads(bundle.read_text())
+
+
+@pytest.fixture(scope="session")
+def m3_bundle(tmp_path_factory):
+    """SYNTHETIC M3 ingest bundle (dev/m3qa/tests/fixtures.py), geodesic extents: every extent gate passes."""
+    return build_m3_bundle(tmp_path_factory.mktemp("m3-bundle"))
+
+
+@pytest.fixture(scope="session")
+def m3_bundle_failing_extents(tmp_path_factory):
+    """The same, with extents buffered in EPSG:6933 (the real artifact's construction): extent gates FAIL."""
+    return build_m3_bundle(tmp_path_factory.mktemp("m3-bundle-6933"), "epsg6933")
+
+
 def writable_copy(src_data_dir: str | Path, dst: Path) -> Path:
     """A writable copy of an InSAR data directory (sealed generations are 0444 / 0555)."""
     shutil.copytree(src_data_dir, dst)

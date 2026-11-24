@@ -14,7 +14,8 @@
 #   mobility           mobility/tests against a real Redis (GEO + Pub/Sub dispatch spine)
 #   twin               twin/tests: the digital-twin spatial core on real PostgreSQL + PostGIS —
 #                      provisioning, privileges, migrations, PostGIS capability, CRS accuracy, the
-#                      InSAR publication boundary (generations built by the InSAR seeder), backup + drill
+#                      InSAR publication boundary (generations built by the InSAR seeder), backup + drill,
+#                      M3 ingestion (synthetic validator bundle); plus the dev/m3qa validator's offline tests
 #
 # Every suite: its own throwaway services, no skips (ci/pytest_pe_guard.py), a JUnit report and logs
 # in $PE_REPORTS. Exit status is the suite's.
@@ -109,7 +110,9 @@ case "$suite" in
     pe_pg_setup
     pe_step "lock-insar" pe_setup_venv insar
     [ ${#_PE_FAILED[@]} -eq 0 ] || pe_finish
-    export TWIN_REQUIRE_PG_TESTS=1 TWIN_INSAR_PYTHON="$(pe_venv insar)/bin/python"
+    export TWIN_REQUIRE_PG_TESTS=1 TWIN_INSAR_PYTHON="$(pe_venv insar)/bin/python" TWIN_M3_PYTHON=/usr/bin/python3
+    # dev/m3qa runs on the system Python's GDAL bindings (no virtualenv); stdlib unittest, synthetic fixtures only
+    pe_step m3qa-unittest env PYTHONPATH="$PE_REPO_ROOT/dev" /usr/bin/python3 -m unittest discover -s "$PE_REPO_ROOT/dev/m3qa/tests" -t "$PE_REPO_ROOT/dev"
     export TWIN_PG_KEEP_LOG="$PE_REPORTS/twin-cluster.log"
     pe_pytest "$suite" twin "$dir" tests "$@"
     pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"

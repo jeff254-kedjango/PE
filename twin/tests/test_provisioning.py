@@ -89,7 +89,7 @@ def test_stepwise_upgrade_preserves_data(new_twin):
         c.execute(text("INSERT INTO admin_unit (code, level, name) VALUES ('TEST-X', 'country', 'test fixture')"))
         c.execute(text("INSERT INTO publication_event (source_system, scope, action, reason) "
                        "VALUES ('test', 'upgrade', 'refused', 'written before the upgrade')"))
-    assert db.migrate() == [2]
+    assert db.migrate() == list(range(2, M.latest_version() + 1))     # 1 → latest, every step applied once
     with db.superuser().connect() as c:
         assert schema_check.findings(c, db.model) == []
         assert c.execute(text("SELECT name FROM admin_unit WHERE code = 'TEST-X'")).scalar() == "test fixture"

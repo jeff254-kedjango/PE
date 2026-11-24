@@ -27,3 +27,9 @@ Reporting denominators change when the source changes; versioned boundaries abso
 
 ## Evidence
 03 §2.A.
+
+**M3 (2026-11-24)** — [09 §5.1](../09-m3-environmental-acceptance.md#51-boundaries): geoBoundaries
+(KEN-ADM1-32016919) and OCHA COD-AB both have 47 valid counties. National area-weighted IoU is 98.21 %; the
+symmetric difference is 6.67 % for Nairobi, 9.93 % for Mombasa and 2.45 % for Nakuru. Their code systems are
+not equivalent (only 2 of 47 digits agree), so they are kept side by side in `admin_unit_source_code`.
+geoBoundaries remains the operational baseline; the decision is still **OPEN**.

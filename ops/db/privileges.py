@@ -184,7 +184,9 @@ COMMERCE = RoleModel(
 _TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publication_event", "processing_run",
                      "processing_input", "simulation_run", "satellite_product", "provenance",
                      "admin_boundary_version", "coverage_record", "observation", "field_observation_detail",
-                     "observation_review", "asset_lineage")
+                     "observation_review", "asset_lineage",
+                     # 0003 (M3 environmental foundation)
+                     "admin_unit_source_code", "hydro_catchment", "processing_extent")
 # Row guard on the mutable identity tables: BEFORE UPDATE OR DELETE, FOR EACH ROW.
 ROW_BEFORE_UPDATE_DELETE_TGTYPE = 1 | 2 | 8 | 16
 # Deferred lineage checks: CONSTRAINT TRIGGER AFTER INSERT, FOR EACH ROW.

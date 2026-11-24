@@ -1,0 +1,326 @@
+{
+  "runs": [
+    {
+      "ingest_s": 3.70476810701075,
+      "reingest_noop_s": 0.13459171101567335,
+      "reingest": {
+        "registered": false,
+        "status": "already ingested"
+      },
+      "result": {
+        "registered": true,
+        "gates": {
+          "boundaries_geoboundaries": "PASS_WITH_LIMITATIONS",
+          "boundaries_ocha": "FAIL",
+          "chirps_v3_monthly": "PASS",
+          "dem_glo30": "FAIL",
+          "hydrobasins_l12": "FAIL",
+          "hydrorivers": "FAIL",
+          "processing_extents": "FAIL",
+          "soilgrids_2": "FAIL",
+          "worldcover_2021": "PASS"
+        },
+        "catchments": 0,
+        "extents": 0,
+        "coverage_records": 72,
+        "input_files": 825
+      },
+      "verify": {
+        "boundary_rows_without_source_and_version": 0,
+        "catchments_without_provenance": 0,
+        "extents_not_containing_their_catchments": 0,
+        "m3_layers_without_hashed_inputs": 0,
+        "coverage_validated_without_accepted_gate": 0
+      },
+      "counts": {
+        "admin_units": 48,
+        "boundary_versions": 47,
+        "source_codes": 94,
+        "catchments": 0,
+        "extents": 0,
+        "coverage_records": 72,
+        "provenance": 9,
+        "processing_inputs": 825,
+        "db_bytes": 22195547
+      }
+    },
+    {
+      "ingest_s": 3.8270657190005295,
+      "reingest_noop_s": 0.12302150999312289,
+      "reingest": {
+        "registered": false,
+        "status": "already ingested"
+      },
+      "result": {
+        "registered": true,
+        "gates": {
+          "boundaries_geoboundaries": "PASS_WITH_LIMITATIONS",
+          "boundaries_ocha": "FAIL",
+          "chirps_v3_monthly": "PASS",
+          "dem_glo30": "FAIL",
+          "hydrobasins_l12": "FAIL",
+          "hydrorivers": "FAIL",
+          "processing_extents": "FAIL",
+          "soilgrids_2": "FAIL",
+          "worldcover_2021": "PASS"
+        },
+        "catchments": 0,
+        "extents": 0,
+        "coverage_records": 72,
+        "input_files": 825
+      },
+      "verify": {
+        "boundary_rows_without_source_and_version": 0,
+        "catchments_without_provenance": 0,
+        "extents_not_containing_their_catchments": 0,
+        "m3_layers_without_hashed_inputs": 0,
+        "coverage_validated_without_accepted_gate": 0
+      },
+      "counts": {
+        "admin_units": 48,
+        "boundary_versions": 47,
+        "source_codes": 94,
+        "catchments": 0,
+        "extents": 0,
+        "coverage_records": 72,
+        "provenance": 9,
+        "processing_inputs": 825,
+        "db_bytes": 22195547
+      }
+    },
+    {
+      "ingest_s": 3.660526805993868,
+      "reingest_noop_s": 0.13480261201038957,
+      "reingest": {
+        "registered": false,
+        "status": "already ingested"
+      },
+      "result": {
+        "registered": true,
+        "gates": {
+          "boundaries_geoboundaries": "PASS_WITH_LIMITATIONS",
+          "boundaries_ocha": "FAIL",
+          "chirps_v3_monthly": "PASS",
+          "dem_glo30": "FAIL",
+          "hydrobasins_l12": "FAIL",
+          "hydrorivers": "FAIL",
+          "processing_extents": "FAIL",
+          "soilgrids_2": "FAIL",
+          "worldcover_2021": "PASS"
+        },
+        "catchments": 0,
+        "extents": 0,
+        "coverage_records": 72,
+        "input_files": 825
+      },
+      "verify": {
+        "boundary_rows_without_source_and_version": 0,
+        "catchments_without_provenance": 0,
+        "extents_not_containing_their_catchments": 0,
+        "m3_layers_without_hashed_inputs": 0,
+        "coverage_validated_without_accepted_gate": 0
+      },
+      "counts": {
+        "admin_units": 48,
+        "boundary_versions": 47,
+        "source_codes": 94,
+        "catchments": 0,
+        "extents": 0,
+        "coverage_records": 72,
+        "provenance": 9,
+        "processing_inputs": 825,
+        "db_bytes": 22195547
+      }
+    }
+  ],
+  "load_bundle_s": 1.1092378959874623,
+  "areas_km2": {
+    "KE-30": 704.8644571496106,
+    "KE-28": 226.48882810811688,
+    "KE-31": 7445.588671722975
+  },
+  "coverage_KE30": [
+    [
+      "chirps_v3_monthly:county_geoboundaries",
+      "geographic",
+      "validated",
+      1.0
+    ],
+    [
+      "chirps_v3_monthly:county_geoboundaries",
+      "quality",
+      "validated",
+      1.0
+    ],
+    [
+      "chirps_v3_monthly:county_ocha",
+      "geographic",
+      "validated",
+      0.9999999999999918
+    ],
+    [
+      "chirps_v3_monthly:county_ocha",
+      "quality",
+      "validated",
+      1.0
+    ],
+    [
+      "chirps_v3_monthly:processing_extent",
+      "geographic",
+      "validated",
+      0.9999999999999996
+    ],
+    [
+      "chirps_v3_monthly:processing_extent",
+      "quality",
+      "validated",
+      1.0
+    ],
+    [
+      "dem_glo30:county_geoboundaries",
+      "geographic",
+      "processed_awaiting_qc",
+      1.0
+    ],
+    [
+      "dem_glo30:county_geoboundaries",
+      "quality",
+      "processed_awaiting_qc",
+      1.0
+    ],
+    [
+      "dem_glo30:county_ocha",
+      "geographic",
+      "processed_awaiting_qc",
+      0.9999999999999918
+    ],
+    [
+      "dem_glo30:county_ocha",
+      "quality",
+      "processed_awaiting_qc",
+      1.0
+    ],
+    [
+      "dem_glo30:processing_extent",
+      "geographic",
+      "processed_awaiting_qc",
+      0.9999999999999996
+    ],
+    [
+      "dem_glo30:processing_extent",
+      "quality",
+      "processed_awaiting_qc",
+      1.0
+    ],
+    [
+      "soilgrids_2:county_geoboundaries",
+      "geographic",
+      "processed_awaiting_qc",
+      1.0
+    ],
+    [
+      "soilgrids_2:county_geoboundaries",
+      "quality",
+      "processed_awaiting_qc",
+      0.7807688924078472
+    ],
+    [
+      "soilgrids_2:county_ocha",
+      "geographic",
+      "processed_awaiting_qc",
+      0.9999999999999918
+    ],
+    [
+      "soilgrids_2:county_ocha",
+      "quality",
+      "processed_awaiting_qc",
+      0.7810967063770147
+    ],
+    [
+      "soilgrids_2:processing_extent",
+      "geographic",
+      "processed_awaiting_qc",
+      0.9999999999991869
+    ],
+    [
+      "soilgrids_2:processing_extent",
+      "quality",
+      "processed_awaiting_qc",
+      0.9605228655338788
+    ],
+    [
+      "worldcover_2021:county_geoboundaries",
+      "geographic",
+      "validated",
+      1.0
+    ],
+    [
+      "worldcover_2021:county_geoboundaries",
+      "quality",
+      "validated",
+      1.0
+    ],
+    [
+      "worldcover_2021:county_ocha",
+      "geographic",
+      "validated",
+      0.9999999999999918
+    ],
+    [
+      "worldcover_2021:county_ocha",
+      "quality",
+      "validated",
+      1.0
+    ],
+    [
+      "worldcover_2021:processing_extent",
+      "geographic",
+      "validated",
+      0.9999999999999996
+    ],
+    [
+      "worldcover_2021:processing_extent",
+      "quality",
+      "validated",
+      1.0
+    ]
+  ],
+  "schema_ready_as_api": [],
+  "spatial_queries": {
+    "identify_county_point": {
+      "n": 600,
+      "median_ms": 1.5577999874949455,
+      "p95_ms": 3.0266009853221476,
+      "max_ms": 5.606699996860698
+    },
+    "county_area_geodesic": {
+      "n": 600,
+      "median_ms": 4.506501005380414,
+      "p95_ms": 9.223500004736707,
+      "max_ms": 14.703100983751938
+    },
+    "coverage_lookup": {
+      "n": 600,
+      "median_ms": 1.197150515508838,
+      "p95_ms": 2.421199984382838,
+      "max_ms": 4.210499988403171
+    }
+  },
+  "ingest_s": {
+    "median": 3.70476810701075,
+    "max": 3.8270657190005295
+  },
+  "peak_rss_mb": 125.5859375,
+  "environment": {
+    "postgres": {
+      "server_version": "14.24 (Ubuntu 14.24-0ubuntu0.22.04.1)",
+      "server_version_num": 140024,
+      "postgis_extension": "3.2.0",
+      "postgis": "3.2.0",
+      "geos": "3.10.2-CAPI-1.16.0",
+      "proj": "8.2.1",
+      "full": "POSTGIS=\"3.2.0 c3e3cc0\" [EXTENSION] PGSQL=\"140\" GEOS=\"3.10.2-CAPI-1.16.0\" PROJ=\"8.2.1\" LIBXML=\"2.9.12\" LIBJSON=\"0.15\" LIBPROTOBUF=\"1.3.3\" WAGYU=\"0.5.0 (Internal)\""
+    }
+  },
+  "note": "REAL M3 bundle ingested into 3 fresh disposable twin databases on a throwaway PostgreSQL 14.24 / PostGIS 3.2.0 cluster (no live database)"
+}

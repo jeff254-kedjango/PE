@@ -31,12 +31,15 @@ TABLES_BY_VERSION = {
         "admin_boundary_version", "coverage_record"),
     2: ("asset", "asset_geometry_version", "asset_xref", "asset_lineage", "attribute_assertion", "observation",
         "field_observation_detail", "observation_review"),
+    3: ("admin_unit_source_code", "hydro_catchment", "processing_extent"),
 }
 # The spatial indexes queries depend on: (version, index, table, access method).
 SPATIAL_INDEXES = (
     (1, "ix_admin_boundary_geom", "admin_boundary_version", "gist"),
     (2, "ix_asset_geometry_geom", "asset_geometry_version", "gist"),
     (2, "ix_observation_geom", "observation", "gist"),
+    (3, "ix_hydro_catchment_geom", "hydro_catchment", "gist"),
+    (3, "ix_processing_extent_geom", "processing_extent", "gist"),
 )
 
 

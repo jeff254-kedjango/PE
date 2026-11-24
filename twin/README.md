@@ -10,6 +10,7 @@ tiles and 3D come later (docs/insar-city-digital-twin/07).
 | `schema_check.py` | Readiness (versions, PostGIS, SRIDs, GiST indexes, privileges); every twin process passes it before its first statement |
 | `db.py` | Engines for the runtime and migration credentials (timeouts, TLS policy; never `DATABASE_URL`) |
 | `publish_insar.py` | The publication boundary: a validated InSAR generation → the twin, with a mandatory `--expect-origin` |
+| `ingest_m3.py` | M3 integration: ingests the validator's bundle (`dev/m3qa`) — boundaries of both sources with a code crosswalk, catchments, processing extents, coverage, lineage — only for layers whose QA gate passed |
 | `crs_validation.py` | CRS accuracy at representative locations, against an independent geodesic reference |
 | `tests/` | 105 tests on throwaway clusters: `ci/test-backend.sh twin` |
 

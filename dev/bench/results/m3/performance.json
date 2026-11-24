@@ -1,0 +1,103 @@
+{
+  "datasets": {
+    "chirps_v3_monthly_m3_extent": {
+      "bytes_read": 19228000,
+      "files": 550,
+      "seconds": 0.738198764011031
+    },
+    "copernicus_dem_glo30_public": {
+      "bytes_read": 206735036,
+      "files": 11,
+      "seconds": 3.936201834003441
+    },
+    "esa_worldcover_2021_v200": {
+      "bytes_read": 574002616,
+      "files": 6,
+      "seconds": 14.090076648019021
+    },
+    "hydrobasins": {
+      "bytes_read": 549296874,
+      "files": 1,
+      "seconds": 39.065848474012455
+    },
+    "hydrorivers": {
+      "bytes_read": 116303789,
+      "files": 1,
+      "seconds": 19.821986159018707
+    },
+    "inventory_hashing": {
+      "bytes": 1797402236,
+      "files": 824,
+      "mb_per_s": 319.46677727509945
+    },
+    "soilgrids_2": {
+      "bytes_read": 132505128,
+      "files": 252,
+      "seconds": 1.3330718150245957
+    }
+  },
+  "environment": {
+    "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+    "gdal": "3.4.1",
+    "kernel": "6.6.87.2-microsoft-standard-WSL2",
+    "logical_cpus": 8,
+    "mem_total_gib": 7.65,
+    "proj": "8.2.1",
+    "python": "3.10.12"
+  },
+  "gdal_warnings_suppressed": 1131,
+  "output_bytes": 10688617,
+  "peak_rss_mb": 409.390625,
+  "phases": {
+    "boundaries": {
+      "peak_rss_mb": 114.08984375,
+      "seconds": 3.703207692975411
+    },
+    "candidate_coverage": {
+      "peak_rss_mb": 409.390625,
+      "seconds": 0.05738130601821467
+    },
+    "extents": {
+      "peak_rss_mb": 409.390625,
+      "seconds": 2.116688810987398
+    },
+    "extents_load": {
+      "peak_rss_mb": 114.08984375,
+      "seconds": 0.03502400100114755
+    },
+    "hydrobasins": {
+      "peak_rss_mb": 364.80078125,
+      "seconds": 39.100136381021
+    },
+    "hydrorivers": {
+      "peak_rss_mb": 409.390625,
+      "seconds": 19.88320516399108
+    },
+    "inventory": {
+      "peak_rss_mb": 91.58984375,
+      "seconds": 5.626257138006622
+    },
+    "outputs": {
+      "peak_rss_mb": 409.390625,
+      "seconds": 3.970089217007626
+    },
+    "rasters_chirps": {
+      "peak_rss_mb": 364.80078125,
+      "seconds": 0.7383740639779717
+    },
+    "rasters_dem": {
+      "peak_rss_mb": 237.53125,
+      "seconds": 3.9826363359752577
+    },
+    "rasters_soilgrids": {
+      "peak_rss_mb": 364.80078125,
+      "seconds": 1.3331844150088727
+    },
+    "rasters_worldcover": {
+      "peak_rss_mb": 364.80078125,
+      "seconds": 14.101126847992418
+    }
+  },
+  "temporary_extraction_bytes": 0,
+  "total_seconds": 94.64829987401026
+}

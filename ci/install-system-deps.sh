@@ -16,6 +16,8 @@ missing=()
 [ -x "/usr/lib/postgresql/$PG/bin/initdb" ] || missing+=("postgresql-$PG")
 [ -f "/usr/share/postgresql/$PG/extension/postgis.control" ] || missing+=("postgresql-$PG-postgis-3")
 command -v redis-server >/dev/null || missing+=("redis-server")
+# The M3 validator (dev/m3qa) and the twin suite's synthetic M3 bundle need the system Python's GDAL bindings.
+/usr/bin/python3 -c "from osgeo import gdal, ogr, osr" >/dev/null 2>&1 || missing+=("python3-gdal")
 command -v tc >/dev/null || missing+=("iproute2")
 command -v gpg >/dev/null || missing+=("gnupg")          # encrypted backups (ops/backup, test_backup_restore.py)
 
@@ -31,7 +33,7 @@ sudo apt-get update -qq
 sudo apt-get install -y -qq postgresql-common >/dev/null
 sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
 sudo apt-get install -y -qq --no-install-recommends \
-  "postgresql-$PG" "postgresql-$PG-postgis-3" "postgresql-client-$PG" redis-server iproute2 gnupg >/dev/null
+  "postgresql-$PG" "postgresql-$PG-postgis-3" "postgresql-client-$PG" redis-server iproute2 gnupg python3-gdal >/dev/null
 for other in $(ls /usr/lib/postgresql | grep -vx "$PG" || true); do
   sudo apt-get purge -y -qq "postgresql-$other" "postgresql-client-$other" >/dev/null || true
   sudo rm -rf "/usr/lib/postgresql/$other"

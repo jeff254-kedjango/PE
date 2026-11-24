@@ -26,6 +26,7 @@ Nairobi, Mombasa and Nakuru counties**.
 | 6 | [06-security-privacy-governance.md](06-security-privacy-governance.md) | Classification, access categories, controls, retention, evidence states, professional governance |
 | 7 | [07-milestone-dependencies-and-risk-register.md](07-milestone-dependencies-and-risk-register.md) | Milestones 2–16, open questions, risk register |
 | 8 | [08-m2-spatial-foundation.md](08-m2-spatial-foundation.md) | **Milestone 2 (implemented):** the `twin` PostGIS database, roles, migrations, the source-neutral provenance / observation contract, the InSAR publication boundary, CRS and performance measurements, verification evidence |
+| 9 | [09-m3-environmental-acceptance.md](09-m3-environmental-acceptance.md) | **Milestone 3 (QA, integration, acceptance):** inventory, coverage and quality per county, boundaries, hydrology, processing extents, twin integration, performance; decision **PARTIALLY ACCEPTED** with the path to acceptance |
 | — | [decisions/](decisions/README.md) | Architecture decision records ADR-0001 to ADR-0012 |
 | — | Diagrams: [system context](diagrams/01-system-context.md) · [containers](diagrams/02-container-architecture.md) · [data lifecycle](diagrams/03-data-lifecycle.md) · [identity ERD](diagrams/04-asset-identity-erd.md) · [trust boundaries](diagrams/05-security-trust-boundaries.md) | Mermaid |
 

@@ -1,0 +1,630 @@
+{
+ "accepted_layers": [
+  "boundaries_geoboundaries",
+  "boundaries_ocha",
+  "chirps_v3_monthly",
+  "dem_glo30",
+  "hydrobasins_l12",
+  "hydrorivers",
+  "processing_extents",
+  "slope_dsm_glo30",
+  "soilgrids_2",
+  "worldcover_2021"
+ ],
+ "all_reingests_no_op": true,
+ "all_verifications_zero": true,
+ "bundle": "/tmp/claude-1002/-home-christinendungu--cache-claude-hfi--home-christinendungu-src-PE-elm/93985fe8-fd6e-4707-8195-090755947761/scratchpad/bundle-all/qa/ingest-bundle.json",
+ "bundle_format": "pe-m3-ingest-bundle/2",
+ "bundle_sha256": "ff43fbc18cc4237f69b8e3e12f323e177da05176399665ce79920f6b94c2b916",
+ "decision_in_bundle": "ACCEPTED",
+ "environment": {
+  "cluster": "throwaway initdb cluster (fsync off), loopback only",
+  "cpu_count": 8,
+  "loadavg_end": [
+   2.75927734375,
+   3.21240234375,
+   2.64990234375
+  ],
+  "postgres": {
+   "postgis": "POSTGIS=\"3.2.0 c3e3cc0\" [EXTENSION] PGSQL=\"140\" GEOS=\"3.10.2-CAPI-1.16.0\" PROJ=\"8.2.1\" LIBXML=\"2.9.12\" LIBJSON=\"0.15\" LIBPROTOBUF=\"1.3.3\" WAGYU=\"0.5.0 (Internal)\"",
+   "server_version": "14.24 (Ubuntu 14.24-0ubuntu0.22.04.1)"
+  },
+  "python": "3.10.12"
+ },
+ "identical_logical_results": true,
+ "ingest_s": {
+  "median": 0.8403861039842013,
+  "values": [
+   0.8403861039842013,
+   0.8612686069973279,
+   0.7792787060025148
+  ]
+ },
+ "layer_gates": {
+  "boundaries_geoboundaries": "PASS_WITH_LIMITATIONS",
+  "boundaries_ocha": "PASS",
+  "chirps_v3_monthly": "PASS",
+  "dem_glo30": "PASS_WITH_LIMITATIONS",
+  "hydrobasins_l12": "PASS_WITH_LIMITATIONS",
+  "hydrorivers": "PASS_WITH_LIMITATIONS",
+  "processing_extents": "PASS_WITH_LIMITATIONS",
+  "slope_dsm_glo30": "PASS_WITH_LIMITATIONS",
+  "soilgrids_2": "PASS",
+  "worldcover_2021": "PASS"
+ },
+ "load_bundle_s": 0.017286300018895417,
+ "peak_rss_mib": 49.671875,
+ "query_note": "category reconstructions of the baseline workload (its SQL was not committed); 600 timed after 20 warm-up",
+ "reingest_s": {
+  "median": 0.10041850098059513,
+  "values": [
+   0.11134460099856369,
+   0.09550500000477768,
+   0.10041850098059513
+  ]
+ },
+ "runs": [
+  {
+   "counts": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "catchments": 39,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 19262811,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 83,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "source_codes": 94
+   },
+   "counts_after_reingest": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "catchments": 39,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 19262811,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 83,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "source_codes": 94
+   },
+   "database": "twin_m3bench_1_a3ced3",
+   "fingerprint": {
+    "admin_boundary_version": {
+     "rows": 94,
+     "sha256": "bc4c8d63f9047fffdfed1cb9c680e6090879a569c0660ef3c4688e1e133ab2df"
+    },
+    "admin_unit": {
+     "rows": 48,
+     "sha256": "baa49bcf6ad75746f1e776f2217653962b3d56d4aae11970257bfc5923084c2a"
+    },
+    "admin_unit_source_code": {
+     "rows": 94,
+     "sha256": "57e1a442676dfc2357a855cc82c03d45ea1939b2e69416a2bb0190163a4255a4"
+    },
+    "coverage_record": {
+     "rows": 78,
+     "sha256": "c0612ee1dded9e53cba94bc22c551211218036cfbcfc23749d1039b2f4be93ca"
+    },
+    "hydro_catchment": {
+     "rows": 39,
+     "sha256": "2b437eb97166e4f7bc9802fc4dfca9998d7dd157117445721f0c684bf0730cf8"
+    },
+    "processing_extent": {
+     "rows": 3,
+     "sha256": "35b8c9111e7939061f66430060e0934f5ec30b23b56e1b0d7ccfdaaf7b7877b3"
+    },
+    "processing_input": {
+     "rows": 83,
+     "sha256": "48e31026b5df144371bb068e1cfcbe99380d74132ad03b02d4ef118fe9294326"
+    },
+    "provenance": {
+     "rows": 10,
+     "sha256": "8f010a3f5e93bd04dbd3f82b06ca1fcf52e9719b1237c84bf5acb73e55b02b4b"
+    }
+   },
+   "ingest_result": {
+    "accepted_layers": [
+     "boundaries_geoboundaries",
+     "boundaries_ocha",
+     "chirps_v3_monthly",
+     "dem_glo30",
+     "hydrobasins_l12",
+     "hydrorivers",
+     "processing_extents",
+     "slope_dsm_glo30",
+     "soilgrids_2",
+     "worldcover_2021"
+    ],
+    "admin_units": 47,
+    "catchments": 39,
+    "coverage_records": 78,
+    "extents": 3,
+    "gates": {
+     "boundaries_geoboundaries": "PASS_WITH_LIMITATIONS",
+     "boundaries_ocha": "PASS",
+     "chirps_v3_monthly": "PASS",
+     "dem_glo30": "PASS_WITH_LIMITATIONS",
+     "hydrobasins_l12": "PASS_WITH_LIMITATIONS",
+     "hydrorivers": "PASS_WITH_LIMITATIONS",
+     "processing_extents": "PASS_WITH_LIMITATIONS",
+     "slope_dsm_glo30": "PASS_WITH_LIMITATIONS",
+     "soilgrids_2": "PASS",
+     "worldcover_2021": "PASS"
+    },
+    "generation_uid": "b3f8a1a7-7b33-438f-bbfa-36ee609dd0a7",
+    "input_files": 83,
+    "registered": true
+   },
+   "ingest_s": 0.8403861039842013,
+   "migrate_s": 0.5262948030140251,
+   "migrations": [
+    [
+     0,
+     "bootstrap",
+     "93c015ff4cef39f3c75d63eac2c8e131461b7c9b00a175764ff7c9037df1cc13"
+    ],
+    [
+     1,
+     "foundation",
+     "8023b493f78362f077ad232c0e969dd333a2c9f9ca48a48062b9418b0516aeb2"
+    ],
+    [
+     2,
+     "assets_observations",
+     "5b22a1b3b7248df4f76187767bb0cacf1fd2eeb99058152643786691a4466183"
+    ],
+    [
+     3,
+     "environmental_foundation",
+     "3b68c178293e72cb21aa0648f3211ceafeb5b4ef568c35ecf32896023b090e1a"
+    ],
+    [
+     4,
+     "m3_remediation",
+     "8edc53158301a50bf985b9ec46922247a8fc080356183744da449c7343dd7561"
+    ]
+   ],
+   "migrations_applied": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ],
+   "privilege_audit_findings": [],
+   "queries": {
+    "county_area_geodesic": {
+     "max_ms": 1.8084000039380044,
+     "median_ms": 0.7476999890059233,
+     "n": 600,
+     "p95_ms": 1.1676999856717885
+    },
+    "coverage_lookup": {
+     "max_ms": 3.770199982682243,
+     "median_ms": 0.724049998098053,
+     "n": 600,
+     "p95_ms": 1.1882999970111996
+    },
+    "identify_county_point": {
+     "max_ms": 3.431499993894249,
+     "median_ms": 0.861399996210821,
+     "n": 600,
+     "p95_ms": 1.4785999956075102
+    },
+    "status": "MEASURED"
+   },
+   "reingest_changed_nothing": true,
+   "reingest_result": {
+    "generation_uid": "b3f8a1a7-7b33-438f-bbfa-36ee609dd0a7",
+    "registered": false,
+    "status": "already ingested"
+   },
+   "reingest_s": 0.11134460099856369,
+   "run": 1,
+   "schema_findings": [],
+   "verify": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "unaccepted_gates_marked_reviewed": 0
+   },
+   "verify_after_reingest": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "unaccepted_gates_marked_reviewed": 0
+   }
+  },
+  {
+   "counts": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "catchments": 39,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 19262811,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 83,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "source_codes": 94
+   },
+   "counts_after_reingest": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "catchments": 39,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 19262811,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 83,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "source_codes": 94
+   },
+   "database": "twin_m3bench_2_de03ee",
+   "fingerprint": {
+    "admin_boundary_version": {
+     "rows": 94,
+     "sha256": "bc4c8d63f9047fffdfed1cb9c680e6090879a569c0660ef3c4688e1e133ab2df"
+    },
+    "admin_unit": {
+     "rows": 48,
+     "sha256": "baa49bcf6ad75746f1e776f2217653962b3d56d4aae11970257bfc5923084c2a"
+    },
+    "admin_unit_source_code": {
+     "rows": 94,
+     "sha256": "57e1a442676dfc2357a855cc82c03d45ea1939b2e69416a2bb0190163a4255a4"
+    },
+    "coverage_record": {
+     "rows": 78,
+     "sha256": "c0612ee1dded9e53cba94bc22c551211218036cfbcfc23749d1039b2f4be93ca"
+    },
+    "hydro_catchment": {
+     "rows": 39,
+     "sha256": "2b437eb97166e4f7bc9802fc4dfca9998d7dd157117445721f0c684bf0730cf8"
+    },
+    "processing_extent": {
+     "rows": 3,
+     "sha256": "35b8c9111e7939061f66430060e0934f5ec30b23b56e1b0d7ccfdaaf7b7877b3"
+    },
+    "processing_input": {
+     "rows": 83,
+     "sha256": "48e31026b5df144371bb068e1cfcbe99380d74132ad03b02d4ef118fe9294326"
+    },
+    "provenance": {
+     "rows": 10,
+     "sha256": "8f010a3f5e93bd04dbd3f82b06ca1fcf52e9719b1237c84bf5acb73e55b02b4b"
+    }
+   },
+   "ingest_result": {
+    "accepted_layers": [
+     "boundaries_geoboundaries",
+     "boundaries_ocha",
+     "chirps_v3_monthly",
+     "dem_glo30",
+     "hydrobasins_l12",
+     "hydrorivers",
+     "processing_extents",
+     "slope_dsm_glo30",
+     "soilgrids_2",
+     "worldcover_2021"
+    ],
+    "admin_units": 47,
+    "catchments": 39,
+    "coverage_records": 78,
+    "extents": 3,
+    "gates": {
+     "boundaries_geoboundaries": "PASS_WITH_LIMITATIONS",
+     "boundaries_ocha": "PASS",
+     "chirps_v3_monthly": "PASS",
+     "dem_glo30": "PASS_WITH_LIMITATIONS",
+     "hydrobasins_l12": "PASS_WITH_LIMITATIONS",
+     "hydrorivers": "PASS_WITH_LIMITATIONS",
+     "processing_extents": "PASS_WITH_LIMITATIONS",
+     "slope_dsm_glo30": "PASS_WITH_LIMITATIONS",
+     "soilgrids_2": "PASS",
+     "worldcover_2021": "PASS"
+    },
+    "generation_uid": "438cf14f-1bf3-46a5-9c14-69844925813f",
+    "input_files": 83,
+    "registered": true
+   },
+   "ingest_s": 0.8612686069973279,
+   "migrate_s": 0.4639459030004218,
+   "migrations": [
+    [
+     0,
+     "bootstrap",
+     "93c015ff4cef39f3c75d63eac2c8e131461b7c9b00a175764ff7c9037df1cc13"
+    ],
+    [
+     1,
+     "foundation",
+     "8023b493f78362f077ad232c0e969dd333a2c9f9ca48a48062b9418b0516aeb2"
+    ],
+    [
+     2,
+     "assets_observations",
+     "5b22a1b3b7248df4f76187767bb0cacf1fd2eeb99058152643786691a4466183"
+    ],
+    [
+     3,
+     "environmental_foundation",
+     "3b68c178293e72cb21aa0648f3211ceafeb5b4ef568c35ecf32896023b090e1a"
+    ],
+    [
+     4,
+     "m3_remediation",
+     "8edc53158301a50bf985b9ec46922247a8fc080356183744da449c7343dd7561"
+    ]
+   ],
+   "migrations_applied": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ],
+   "privilege_audit_findings": [],
+   "queries": {
+    "status": "measured on run 1 only"
+   },
+   "reingest_changed_nothing": true,
+   "reingest_result": {
+    "generation_uid": "438cf14f-1bf3-46a5-9c14-69844925813f",
+    "registered": false,
+    "status": "already ingested"
+   },
+   "reingest_s": 0.09550500000477768,
+   "run": 2,
+   "schema_findings": [],
+   "verify": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "unaccepted_gates_marked_reviewed": 0
+   },
+   "verify_after_reingest": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "unaccepted_gates_marked_reviewed": 0
+   }
+  },
+  {
+   "counts": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "catchments": 39,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 19262811,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 83,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "source_codes": 94
+   },
+   "counts_after_reingest": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "catchments": 39,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 19262811,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 83,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "source_codes": 94
+   },
+   "database": "twin_m3bench_3_91c751",
+   "fingerprint": {
+    "admin_boundary_version": {
+     "rows": 94,
+     "sha256": "bc4c8d63f9047fffdfed1cb9c680e6090879a569c0660ef3c4688e1e133ab2df"
+    },
+    "admin_unit": {
+     "rows": 48,
+     "sha256": "baa49bcf6ad75746f1e776f2217653962b3d56d4aae11970257bfc5923084c2a"
+    },
+    "admin_unit_source_code": {
+     "rows": 94,
+     "sha256": "57e1a442676dfc2357a855cc82c03d45ea1939b2e69416a2bb0190163a4255a4"
+    },
+    "coverage_record": {
+     "rows": 78,
+     "sha256": "c0612ee1dded9e53cba94bc22c551211218036cfbcfc23749d1039b2f4be93ca"
+    },
+    "hydro_catchment": {
+     "rows": 39,
+     "sha256": "2b437eb97166e4f7bc9802fc4dfca9998d7dd157117445721f0c684bf0730cf8"
+    },
+    "processing_extent": {
+     "rows": 3,
+     "sha256": "35b8c9111e7939061f66430060e0934f5ec30b23b56e1b0d7ccfdaaf7b7877b3"
+    },
+    "processing_input": {
+     "rows": 83,
+     "sha256": "48e31026b5df144371bb068e1cfcbe99380d74132ad03b02d4ef118fe9294326"
+    },
+    "provenance": {
+     "rows": 10,
+     "sha256": "8f010a3f5e93bd04dbd3f82b06ca1fcf52e9719b1237c84bf5acb73e55b02b4b"
+    }
+   },
+   "ingest_result": {
+    "accepted_layers": [
+     "boundaries_geoboundaries",
+     "boundaries_ocha",
+     "chirps_v3_monthly",
+     "dem_glo30",
+     "hydrobasins_l12",
+     "hydrorivers",
+     "processing_extents",
+     "slope_dsm_glo30",
+     "soilgrids_2",
+     "worldcover_2021"
+    ],
+    "admin_units": 47,
+    "catchments": 39,
+    "coverage_records": 78,
+    "extents": 3,
+    "gates": {
+     "boundaries_geoboundaries": "PASS_WITH_LIMITATIONS",
+     "boundaries_ocha": "PASS",
+     "chirps_v3_monthly": "PASS",
+     "dem_glo30": "PASS_WITH_LIMITATIONS",
+     "hydrobasins_l12": "PASS_WITH_LIMITATIONS",
+     "hydrorivers": "PASS_WITH_LIMITATIONS",
+     "processing_extents": "PASS_WITH_LIMITATIONS",
+     "slope_dsm_glo30": "PASS_WITH_LIMITATIONS",
+     "soilgrids_2": "PASS",
+     "worldcover_2021": "PASS"
+    },
+    "generation_uid": "afd99b0a-6852-4b17-859c-931b30d7a6be",
+    "input_files": 83,
+    "registered": true
+   },
+   "ingest_s": 0.7792787060025148,
+   "migrate_s": 0.39109160299994983,
+   "migrations": [
+    [
+     0,
+     "bootstrap",
+     "93c015ff4cef39f3c75d63eac2c8e131461b7c9b00a175764ff7c9037df1cc13"
+    ],
+    [
+     1,
+     "foundation",
+     "8023b493f78362f077ad232c0e969dd333a2c9f9ca48a48062b9418b0516aeb2"
+    ],
+    [
+     2,
+     "assets_observations",
+     "5b22a1b3b7248df4f76187767bb0cacf1fd2eeb99058152643786691a4466183"
+    ],
+    [
+     3,
+     "environmental_foundation",
+     "3b68c178293e72cb21aa0648f3211ceafeb5b4ef568c35ecf32896023b090e1a"
+    ],
+    [
+     4,
+     "m3_remediation",
+     "8edc53158301a50bf985b9ec46922247a8fc080356183744da449c7343dd7561"
+    ]
+   ],
+   "migrations_applied": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ],
+   "privilege_audit_findings": [],
+   "queries": {
+    "status": "measured on run 1 only"
+   },
+   "reingest_changed_nothing": true,
+   "reingest_result": {
+    "generation_uid": "afd99b0a-6852-4b17-859c-931b30d7a6be",
+    "registered": false,
+    "status": "already ingested"
+   },
+   "reingest_s": 0.10041850098059513,
+   "run": 3,
+   "schema_findings": [],
+   "verify": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "unaccepted_gates_marked_reviewed": 0
+   },
+   "verify_after_reingest": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "unaccepted_gates_marked_reviewed": 0
+   }
+  }
+ ],
+ "schema_and_privileges_clean": true
+}

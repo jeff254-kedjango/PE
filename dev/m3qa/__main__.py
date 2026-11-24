@@ -40,12 +40,16 @@ def _rss_mb() -> float:
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
 
 
-def run(data_root: Path, work_root: Path, out: Path, *, verify_hashes: bool = True, phases=None) -> int:
+def run(data_root: Path, work_root: Path, out: Path, *, verify_hashes: bool = True, phases=None,
+        derived_root: Path = None, approvals=None) -> int:
+    from . import approvals as A, derived, slope
     out.mkdir(parents=True, exist_ok=True)
+    derived_root = derived_root or derived.default_root()
+    approvals = approvals or A.Approvals.load()
     report = Report()
     perf = {"phases": {}, "datasets": {}}
     t_all = time.monotonic()
-    phases = set(phases or ("inventory", "boundaries", "rasters", "hydrology", "extents", "outputs"))
+    phases = set(phases or ("inventory", "boundaries", "rasters", "hydrology", "extents", "slope", "outputs"))
 
     def phase(name, fn, *a, **k):
         t = time.monotonic()
@@ -65,14 +69,17 @@ def run(data_root: Path, work_root: Path, out: Path, *, verify_hashes: bool = Tr
         perf["datasets"]["inventory_hashing"] = {"files": inv["files"], "bytes": inv["hashed_bytes"],
                                                  "mb_per_s": inv["hashed_bytes"] / 1e6 / max(1e-9, perf["phases"]["inventory"]["seconds"])}
     b = phase("boundaries", boundaries.run, data_root, report)
-    ext_feats = phase("extents_load", geo.extents, data_root)
-    ebc = {f["county"]: f["geom"] for f in ext_feats[0]} if ext_feats else None
+    corrected = phase("extents_load", lambda: extents.load_corrected(derived_root))
+    ebc = corrected[0] if corrected else None
+    orig = phase("extents_original_load", geo.extents, data_root)
+    original = {f["county"]: f["geom"] for f in orig[0]} if orig else {}
     rast = {}
     if b and ebc and "rasters" in phases:
         rp = perf["datasets"]
         rast["dem_glo30"] = phase("rasters_dem", rasters.dem, data_root, report, b["targets"], ebc, rp)
         rast["worldcover_2021"] = phase("rasters_worldcover", rasters.worldcover, data_root, report, b["targets"], ebc, rp)
-        rast["soilgrids_2"] = phase("rasters_soilgrids", rasters.soilgrids, data_root, report, b["targets"], ebc, rp)
+        rast["soilgrids_2"] = phase("rasters_soilgrids_native", rasters.soilgrids_native, data_root, report, b["targets"], ebc, rp, approvals)
+        phase("rasters_soilgrids_wcs_historical", rasters.soilgrids_historical, data_root, report, b["targets"], ebc, rp)
         rast["chirps_v3_monthly"] = phase("rasters_chirps", rasters.chirps, data_root, report, b["targets"], ebc, rp)
         report.sections["rasters"] = rast
     h = hr = ex = None
@@ -80,22 +87,27 @@ def run(data_root: Path, work_root: Path, out: Path, *, verify_hashes: bool = Tr
         h = phase("hydrobasins", hydrology.hydrobasins, data_root, report, b["targets"], ebc, work_root, perf["datasets"])
         if h:
             hr = phase("hydrorivers", hydrology.hydrorivers, data_root, report, ebc, h["basins"], h["selection"], perf["datasets"])
+            phase("catchment_associations", hydrology.associations, report, b["targets"], ebc, h["basins"], h["selection"], derived_root)
             report.sections["hydrology"] = {"levels": h["levels"], "ocha_sensitivity": h["ocha_sensitivity"],
-                                            "selection_counts": {c: len(s["closure"]) for c, s in h["selection"].items()},
+                                            "selection_counts": {c: {"geoboundaries_only": len(s["closure"]), "union_policy": len(s["union_closure"])}
+                                                                 for c, s in h["selection"].items()},
                                             "rivers": hr}
     if b and h and "extents" in phases:
-        ex = phase("extents", extents.run, data_root, report, b["targets"], h["basins"], h["selection"], out)
-        if ex:
-            report.sections["extents_buffer"] = {c: report.sections["extents"][c]["candidate_buffer_m"] for c in spec.COUNTIES}
-            phase("candidate_coverage", _candidate_coverage, data_root, report, ex["candidate"])
-    _slope_gap(report)
-    meta = {"tool": "dev/m3qa", "format": "pe-m3-acceptance/1", "data_root": "$PE_M3_DATA_ROOT",
+        sel = {c: {"closure": s["union_closure"]} for c, s in h["selection"].items()}
+        ex = phase("extents", extents.validate_corrected, data_root, derived_root, report, b["targets"], h["basins"], sel, original)
+    sl = None
+    if ebc and inv and "slope" in phases:
+        sl = phase("slope", slope.checks, data_root, derived_root, report, ebc, inv["manifest"])
+    report.apply_approvals(approvals)
+    meta = {"tool": "dev/m3qa", "format": "pe-m3-acceptance/2", "data_root": "$PE_M3_DATA_ROOT", "derived_root": "$PE_M3_DERIVED_ROOT",
             "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "gdal": gdal.__version__, "proj": ".".join(map(str, (osr.GetPROJVersionMajor(), osr.GetPROJVersionMinor(),
                                                                   osr.GetPROJVersionMicro()))),
             "python": platform.python_version(), "hashes_verified": verify_hashes,
+            "owner_decisions": {"file": approvals.path, "approved_ids": sorted(approvals.by_id)},
             "pixel_inclusion_rule": "pixel centre inside the zone polygon (GDAL ALL_TOUCHED=FALSE), in the raster CRS",
-            "area_method": "EPSG:6933 equal-area; distances in a local azimuthal-equidistant CRS"}
+            "area_method": "EPSG:6933 equal-area; distances: exact geodesic (AEQD centred on each measured point)",
+            "processing_extents": "corrected (derived area, ADR-0012 union policy, 2 km ground buffer); the EPSG:6933 artifact is superseded"}
     gates = render.gates(report)
     meta["m3_decision"] = render.decision(gates)
     meta["gates"] = gates
@@ -110,15 +122,23 @@ def run(data_root: Path, work_root: Path, out: Path, *, verify_hashes: bool = Tr
                 z = {}
                 for c in spec.COUNTIES:
                     if layer == "soilgrids_2":
-                        z[c] = {k: {"coverage_pct": v["coverage_pct"], "nodata_pct": v["nodata_pct"]}
-                                for k, v in res["counties"][c]["depths"]["0-5cm"]["zones"].items()}
+                        if c not in res["counties"]:
+                            continue
+                        worst = {zz: max(v["nodata_pct_county"][zz] if zz != "processing_extent" else v["nodata_pct_extent"]
+                                         for v in res["counties"][c]["layers"].values()) for zz in rasters.ZONES}
+                        z[c] = {k: {"coverage_pct": res["counties"][c]["coverage_pct"][k], "nodata_pct": worst[k]} for k in rasters.ZONES}
                     elif layer == "chirps_v3_monthly":
                         z[c] = {k: {"coverage_pct": res["coverage_pct"][c][k], "nodata_pct": res["worst_month_nodata_pct"][c][k]}
                                 for k in rasters.ZONES}
                     else:
                         z[c] = {k: {"coverage_pct": v["coverage_pct"], "nodata_pct": v["nodata_pct"]} for k, v in res["counties"][c].items()}
                 cov[layer] = {"zones": z}
-            doc = bundle.build(data_root, report, inv["manifest"], b, h, ex, cov, b["crosswalk"])
+            if sl:
+                cov["slope_dsm_glo30"] = {"zones": {c: {"processing_extent": {"coverage_pct": 100.0 * (r["extent_pixels"] - r["extent_nodata_pixels"])
+                                                                              / max(1, r["extent_pixels"]),
+                                                                              "nodata_pct": 100.0 * r["extent_nodata_pixels"] / max(1, r["extent_pixels"])}}
+                                                    for c, r in sl["per_county"].items()}}
+            doc = bundle.build(data_root, derived_root, report, inv["manifest"], b, h, ex, cov, b["crosswalk"], gates, approvals, sl)
             doc["acceptance"] = {"decision": meta["m3_decision"], "gates": gates}
             (out / "ingest-bundle.json").write_text(json.dumps(doc, sort_keys=True, ensure_ascii=False) + "\n")
         phase("outputs", outputs)
@@ -135,7 +155,7 @@ def run(data_root: Path, work_root: Path, out: Path, *, verify_hashes: bool = Tr
     (out / "acceptance.md").write_text(render.markdown(report, meta, perf))
     print(f"M3 decision: {meta['m3_decision']}")
     for g, s in gates.items():
-        print(f"  {s:<22} {g}")
+        print(f"  {s['status']:<22} {g}")
     print(f"checks: {json.dumps(report.to_dict(meta)['summary'])}; {perf['total_seconds']:.0f} s; peak RSS {perf['peak_rss_mb']:.0f} MiB")
     return 0 if meta["m3_decision"] == "ACCEPTED" else 1
 
@@ -143,7 +163,7 @@ def run(data_root: Path, work_root: Path, out: Path, *, verify_hashes: bool = Tr
 def _raster_metas(root: Path, manifest: dict) -> dict:
     out = {}
     for rel, rec in manifest["files"].items():
-        if rec.get("dataset_id") in ("copernicus_dem_glo30_public", "esa_worldcover_2021_v200", "soilgrids_2",
+        if rec.get("dataset_id") in ("copernicus_dem_glo30_public", "esa_worldcover_2021_v200", "soilgrids_2_native",
                                      "chirps_v3_monthly_m3_extent"):
             m = rasters.raster_meta(root / rel)
             env = rasters.footprint_wgs84(root / rel).GetEnvelope()
@@ -151,36 +171,6 @@ def _raster_metas(root: Path, manifest: dict) -> dict:
             m.pop("metadata", None)
             out[rel] = m
     return out
-
-
-def _candidate_coverage(root: Path, report: Report, candidates: dict) -> None:
-    """Would the corrected (geodesic 2 km) extents still be covered by the acquired rasters?"""
-    sets = {
-        "copernicus_dem_glo30_public": sorted((root / spec.DATASETS["copernicus_dem_glo30_public"]["dir"]).glob("*.tif")),
-        "esa_worldcover_2021_v200": sorted((root / spec.DATASETS["esa_worldcover_2021_v200"]["dir"]).glob("*.tif")),
-        "chirps_v3_monthly_m3_extent": sorted((root / spec.DATASETS["chirps_v3_monthly_m3_extent"]["dir"]).glob("*.tif"))[:1],
-    }
-    meas = {}
-    for ds, files in sets.items():
-        fps = [rasters.footprint_wgs84(f) for f in files]
-        meas[ds] = {c: rasters.coverage_pct(g, fps) for c, g in candidates.items()}
-    for c, g in candidates.items():
-        f = sorted((root / spec.DATASETS["soilgrids_2"]["dir"] / spec.COUNTY_SLUG[c]).glob("*.tif"))[0]
-        meas.setdefault("soilgrids_2", {})[c] = rasters.coverage_pct(g, [rasters.footprint_wgs84(f)])
-    report.add(id="extents.candidate_raster_coverage", requirement="coverage of the CANDIDATE (geodesic 2 km) extents by the acquired rasters",
-               threshold="reported (100 % means no re-acquisition needed)", authority="INFORMATIONAL (correction impact)",
-               measured=meas, status="INFORMATIONAL", dataset="all rasters", scope="3 candidate extents",
-               method="file footprints ∩ candidate extent, EPSG:6933")
-
-
-def _slope_gap(report: Report) -> None:
-    report.add(id="outputs.slope_derivatives", requirement="slope derivatives (07 M3 key output)", threshold="delivered",
-               authority="APPROVED (07 M3 row: key outputs include slope derivatives)", measured="not produced",
-               status="NOT_VERIFIED", dataset="copernicus_dem_glo30_public", scope="3 processing extents",
-               method="none",
-               note="Not produced in this QA/integration pass: derived rasters need the ADR-0005 storage decision (object storage / "
-                    "COG location, OPEN) and must be computed from the DSM with the DSM caveat. Path: gdaldem slope on the "
-                    "accepted DEM tiles per processing extent, in a metric CRS, published as COG + STAC item.")
 
 
 def _cpu() -> str:
@@ -200,22 +190,37 @@ def _mem_gib() -> float:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python3 -m m3qa", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("validate",))
+    ap.add_argument("command", choices=("validate", "build-extents", "fetch-licences", "remediate-manifest",
+                                        "acquire-soilgrids", "build-slope"))
     ap.add_argument("--data-root", type=Path, default=None)
     ap.add_argument("--work-root", type=Path, default=None)
-    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--out", type=Path, default=None, help="validate: output directory (outside the data root)")
+    ap.add_argument("--derived-root", type=Path, default=None,
+                    help="derived-products area (default $PE_M3_DERIVED_ROOT or ~/.local/share/pe-m3-derived)")
+    ap.add_argument("--evidence", type=Path, default=None, help="remediation commands: where to write their evidence JSON")
     ap.add_argument("--skip-hashes", action="store_true", help="skip SHA-256 recomputation (reported as NOT VERIFIED)")
     a = ap.parse_args(argv)
     root = (a.data_root or default_root("PE_M3_DATA_ROOT", "pe-m3-inputs")).expanduser().resolve()
     work = (a.work_root or default_root("PE_M3_WORK_ROOT", "pe-m3-work")).expanduser().resolve()
-    out = a.out.expanduser().resolve()
     if not (root / "manifest.json").is_file():
         print(f"error: {root} has no manifest.json", file=sys.stderr)
         return 2
+    from . import derived
+    droot = (a.derived_root or derived.default_root()).expanduser().resolve()
+    if droot == root or root in droot.parents:
+        print("error: the derived area must not be inside the data root", file=sys.stderr)
+        return 2
+    if a.command != "validate":
+        from . import remediate
+        return remediate.dispatch(a.command, root, work, droot, a.evidence)
+    if a.out is None:
+        print("error: validate needs --out", file=sys.stderr)
+        return 2
+    out = a.out.expanduser().resolve()
     if out == root or root in out.parents:
         print("error: --out must not be inside the data root (the data root is read-only source material)", file=sys.stderr)
         return 2
-    return run(root, work, out, verify_hashes=not a.skip_hashes)
+    return run(root, work, out, verify_hashes=not a.skip_hashes, derived_root=droot)
 
 
 if __name__ == "__main__":

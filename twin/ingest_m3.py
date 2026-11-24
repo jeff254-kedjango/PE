@@ -5,13 +5,19 @@
     python -m PE.twin.ingest_m3 BUNDLE.json --verify-only   # post-ingestion verification only
 
 BUNDLE.json is written by the M3 validator (`PYTHONPATH=dev python3 -m m3qa validate --out DIR`,
-DIR/ingest-bundle.json). It carries the QA gate of every layer; this module ingests ONLY what passed:
+DIR/ingest-bundle.json). It carries the gate of every layer — inventory, technical QA and licence checks
+together, plus the layers it depends on. This module re-derives acceptance from the bundle and ingests ONLY
+accepted layers:
 
-  layer gate PASS / PASS_WITH_LIMITATIONS → its records are ingested and its coverage is 'validated' /
-                                            'validated_with_limitations';
-  anything else (FAIL, NOT_VERIFIED, BLOCKED) → no feature records; provenance is still registered (so
-                                            the gap is traceable) and coverage is 'processed_awaiting_qc'
-                                            with the failing checks as limitations.
+  ACCEPTED  = gate PASS, or gate PASS_WITH_LIMITATIONS with the owner approval reference(s) recorded in the
+              bundle — AND every layer it depends on is ACCEPTED (an extent needs its boundaries and catchments);
+  accepted  → records ingested; provenance review_state 'auto_checked' (PASS) or 'reviewed' (owner-approved
+              limitation); coverage 'validated' / 'validated_with_limitations';
+  otherwise → no geographic or operational record; provenance and hashed inputs are still registered (the gap
+              stays traceable) with review_state 'unreviewed', the gate and the failing checks as limitations.
+
+Administrative units, boundary versions, the code crosswalk and coverage records all hang on the operational
+boundary layer (geoBoundaries): without its acceptance none of them is written.
 
 Everything is written in ONE transaction (all or nothing), as the runtime role, after the readiness
 gate (schema_check.ready). Re-ingesting the same bundle is a no-op (generation keyed by the bundle's
@@ -33,16 +39,37 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.exc import SQLAlchemyError
 
 SOURCE_SYSTEM = "m3_environmental"
-BUNDLE_FORMAT = "pe-m3-ingest-bundle/1"
+BUNDLE_FORMAT = "pe-m3-ingest-bundle/2"
 ACCEPTED = ("PASS", "PASS_WITH_LIMITATIONS")
 COUNTRY_CODE = "KE"
-COVERAGE_LAYERS = ("dem_glo30", "worldcover_2021", "soilgrids_2", "chirps_v3_monthly")
+COVERAGE_LAYERS = ("dem_glo30", "worldcover_2021", "soilgrids_2", "chirps_v3_monthly", "slope_dsm_glo30")
+DERIVED_LAYERS = ("processing_extents", "slope_dsm_glo30")
+OPERATIONAL_BOUNDARY = "boundaries_geoboundaries"
 # accepted QA gate → coverage state (ADR-0009); anything else is 'processed_awaiting_qc'
 COVERAGE_STATE = dict(zip(ACCEPTED, ("validated", "validated_with_limitations")))
 
 
 class Refused(RuntimeError):
     pass
+
+
+def accepted(layers: dict, name: str, _seen=None) -> bool:
+    """A layer is accepted when its gate is PASS, or PASS_WITH_LIMITATIONS with recorded owner approvals, and every
+    layer it depends on is accepted. Missing fields never mean acceptance."""
+    _seen = set() if _seen is None else _seen
+    lay = layers.get(name)
+    if not lay or name in _seen:
+        return False
+    _seen.add(name)
+    g = lay.get("gate")
+    own = g == "PASS" or (g == "PASS_WITH_LIMITATIONS" and bool(lay.get("approvals")))
+    return own and all(accepted(layers, d, _seen) for d in (lay.get("dependencies") or {}))
+
+
+def review_state(layers: dict, name: str) -> str:
+    if not accepted(layers, name):
+        return "unreviewed"
+    return "reviewed" if layers[name]["gate"] == "PASS_WITH_LIMITATIONS" else "auto_checked"
 
 
 def load_bundle(path: Path) -> dict:
@@ -104,37 +131,46 @@ def _register(conn, doc: dict) -> (str, bool):
 def _layer_provenance(conn, gen_uid: str, doc: dict) -> Dict[str, str]:
     out = {}
     for name, lay in sorted(doc["layers"].items()):
+        kind = "derivation" if name in DERIVED_LAYERS else "ingest"
         run = _x(conn, """INSERT INTO processing_run (generation_uid, scope, run_kind, tool, tool_version, config_id, parameters)
-                          VALUES (CAST(:g AS uuid), :s, 'ingest', 'dev/m3qa', :tv, :c, CAST(:p AS jsonb)) RETURNING run_uid::text""",
-                 g=gen_uid, s=f"m3:{name}", tv=doc["format"], c=f"sha256:{doc['bundle_sha256']}",
-                 p=json.dumps({"gate_checks": lay["gate_checks"]})).scalar()
+                          VALUES (CAST(:g AS uuid), :s, :k, 'dev/m3qa', :tv, :c, CAST(:p AS jsonb)) RETURNING run_uid::text""",
+                 g=gen_uid, s=f"m3:{name}", k=kind, tv=doc["format"], c=f"sha256:{doc['bundle_sha256']}",
+                 p=json.dumps({"gate_checks": lay["gate_checks"], "dependencies": lay.get("dependencies") or {}})).scalar()
         rows = [(run, p, f["sha256"], f.get("bytes")) for p in lay["inputs"] for f in [doc["files"][p]]]
         for r in rows:
             _x(conn, "INSERT INTO processing_input (run_uid, input_path, sha256, bytes, role) VALUES "
                      "(CAST(:r AS uuid), :p, :h, :b, 'source_file')", r=r[0], p=r[1], h=r[2], b=r[3])
-        origin = "derived" if name == "processing_extents" else "external_reference"
-        basis = "{external_reference}" if origin == "derived" else "{external_reference}"
+        origin = "derived" if name in DERIVED_LAYERS else "external_reference"
+        basis = "{external_reference}"
         lims = list(lay.get("limitations") or []) or ["none recorded"]
-        if lay["gate"] not in ACCEPTED:
-            lims.append(f"M3 QA gate {lay['gate']}: not accepted for use (see acceptance checks {', '.join(lay['gate_checks'])})")
+        ok = accepted(doc["layers"], name)
+        if not ok:
+            lims.append(f"M3 gate {lay['gate']}: not accepted for use (failing checks: {', '.join(lay.get('failing_checks') or []) or '—'}; "
+                        f"dependencies: {json.dumps(lay.get('dependencies') or {}, sort_keys=True)})")
+        lims += [f"approved limitation: {x}" for x in lay.get("approved_limitations") or []] if ok else []
         out[name] = _x(conn, """
             INSERT INTO provenance (generation_uid, scope, layer, origin_class, basis_origins, source_id, source_classification, source_ref,
                                     run_uid, run_kind, method, limitations, spatial_resolution_m, crs, quality, review_state)
             VALUES (CAST(:g AS uuid), :s, :l, CAST(:o AS data_origin), CAST(:b AS data_origin[]), :src, :sc, :ref, CAST(:r AS uuid),
-                    'ingest', :m, CAST(:lim AS text[]), :res, :crs, CAST(:q AS jsonb), :rs)
+                    :rk, :m, CAST(:lim AS text[]), :res, :crs, CAST(:q AS jsonb), :rs)
             RETURNING provenance_uid::text""",
             g=gen_uid, s=f"m3:{name}", l=name, o=origin, b=basis if origin == "derived" else "{external_reference}",
-            src=lay["source_id"], sc=f"m3_gate:{lay['gate']}", ref=lay["dataset"], r=run,
-            m="M3 acquisition + dev/m3qa validation", lim=_arr(lims), res=lay.get("resolution_m"), crs=lay.get("crs"),
-            q=json.dumps({"m3_gate": lay["gate"], "gate_checks": lay["gate_checks"], "units": lay.get("units"),
+            src=lay["source_id"], sc=f"m3_gate:{lay['gate']}", ref=lay["dataset"], r=run, rk=kind,
+            m="M3 acquisition / derivation + dev/m3qa validation", lim=_arr(lims), res=lay.get("resolution_m"), crs=lay.get("crs"),
+            q=json.dumps({"m3_gate": lay["gate"], "own_gate": lay.get("own_gate"), "gate_checks": lay["gate_checks"],
+                          "failing_checks": lay.get("failing_checks") or [], "dependencies": lay.get("dependencies") or {},
+                          "accepted": ok, "approvals": lay.get("approvals") or [], "units": lay.get("units"),
                           "nodata": lay.get("nodata"), "uncertainty": lay.get("uncertainty")}),
-            rs="auto_checked" if lay["gate"] in ACCEPTED else "unreviewed").scalar()
+            rs=review_state(doc["layers"], name)).scalar()
     return out
 
 
 def _admin_units(conn, doc: dict, prov: Dict[str, str], gates: Dict[str, str]) -> Dict[str, str]:
     """Kenya + 47 counties keyed by the geoBoundaries (ISO 3166-2) code; OCHA PCODEs as crosswalk rows;
-    one boundary version per source (only for accepted boundary layers)."""
+    one boundary version per source. Nothing is written unless the operational boundary layer is accepted;
+    a source's codes and geometries need that source's own acceptance too."""
+    if not accepted(doc["layers"], OPERATIONAL_BOUNDARY):
+        return {}
     _x(conn, "INSERT INTO admin_unit (code, level, name) VALUES (:c, 'country', 'Kenya') ON CONFLICT (code) DO NOTHING", c=COUNTRY_CODE)
     country = _x(conn, "SELECT admin_unit_uid::text FROM admin_unit WHERE code = :c", c=COUNTRY_CODE).scalar()
     units = {}
@@ -148,6 +184,8 @@ def _admin_units(conn, doc: dict, prov: Dict[str, str], gates: Dict[str, str]) -
     for b in sorted(doc["boundaries"], key=lambda b: (b["source"], b["code"])):
         layer = "boundaries_geoboundaries" if b["source"] == "geoboundaries" else "boundaries_ocha"
         lay = versions[b["source"]]
+        if not accepted(doc["layers"], layer):
+            continue
         if b["source"] == "geoboundaries":
             unit, method, iou = units[b["code"]], "source of the operational code", None
         else:
@@ -161,8 +199,6 @@ def _admin_units(conn, doc: dict, prov: Dict[str, str], gates: Dict[str, str]) -
                     VALUES (CAST(:u AS uuid), :s, :v, :c, :n, :m, :i, CAST(:p AS uuid))
                     ON CONFLICT (source_id, source_version, source_code) DO NOTHING""",
            u=unit, s=lay["source_id"], v=ver, c=b["code"], n=b["name"], m=method, i=iou, p=prov[layer])
-        if gates[layer] not in ACCEPTED:
-            continue
         exists = _x(conn, """SELECT 1 FROM admin_boundary_version v JOIN provenance p ON p.provenance_uid = v.provenance_uid
                               WHERE v.admin_unit_uid = CAST(:u AS uuid) AND p.source_id = :s
                                 AND ST_OrderingEquals(v.geom, ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(:g), 4326)))""",
@@ -179,7 +215,7 @@ def _admin_units(conn, doc: dict, prov: Dict[str, str], gates: Dict[str, str]) -
 
 def _catchments_and_extents(conn, gen_uid, doc, prov, gates, units) -> Dict[str, int]:
     n = {"catchments": 0, "extents": 0}
-    if gates["hydrobasins_l12"] in ACCEPTED:
+    if accepted(doc["layers"], "hydrobasins_l12") and units:
         for c in doc["catchments"]:
             _x(conn, """INSERT INTO hydro_catchment (generation_uid, level, hybas_id, next_down, main_bas, pfaf_id, sub_area_km2, up_area_km2,
                             geom, provenance_uid)
@@ -189,8 +225,8 @@ def _catchments_and_extents(conn, gen_uid, doc, prov, gates, units) -> Dict[str,
                sa=c["sub_area_km2"], ua=c["up_area_km2"], geom=_gj(c["geometry"]), p=prov["hydrobasins_l12"])
             n["catchments"] += 1
     for e in doc["extents"]:
-        gate = e.get("gate")
-        if gates["processing_extents"] not in ACCEPTED or gate not in ACCEPTED:
+        gate = doc["layers"]["processing_extents"]["gate"]
+        if not accepted(doc["layers"], "processing_extents") or e.get("gate") != gate or e["iso"] not in units:
             continue
         bm = e.get("buffer_ground_m") or {}
         _x(conn, """INSERT INTO processing_extent (generation_uid, admin_unit_uid, geom, boundary_source_id, hydrobasins_level, basin_ids,
@@ -199,25 +235,29 @@ def _catchments_and_extents(conn, gen_uid, doc, prov, gates, units) -> Dict[str,
                             'm3.geoboundaries_ken_adm1', 12, CAST(:b AS bigint[]), :bm, :meth, :mn, :mx, 'PROVISIONAL', :q,
                             CAST(:a AS jsonb), CAST(:p AS uuid))""",
            g=gen_uid, u=units[e["iso"]], geom=_gj(e["geometry"]), b="{" + ",".join(map(str, e["basin_ids"])) + "}",
-           bm=e["buffer_m"], meth=e.get("buffer_crs") or "UNRECORDED", mn=bm.get("min_m"), mx=bm.get("max_m"), q=gate,
-           a=json.dumps({"attributes": e.get("attributes"), "status": e.get("status")}), p=prov["processing_extents"])
+           bm=e["buffer_m"], meth=e.get("buffer_method") or "UNRECORDED", mn=bm.get("min_m"), mx=bm.get("max_m"), q=gate,
+           a=json.dumps({"attributes": e.get("attributes"), "status": e.get("status"), "boundary_policy": e.get("boundary_policy"),
+                         "buffer_ground_m": bm, "approvals": doc["layers"]["processing_extents"].get("approvals") or [],
+                         "dependencies": doc["layers"]["processing_extents"].get("dependencies") or {}}), p=prov["processing_extents"])
         n["extents"] += 1
     return n
 
 
 def _coverage(conn, gen_uid, doc, gates, units) -> int:
     n = 0
+    if not units:
+        return 0
     cty = doc["counties_operational_codes"]
-    failing = {name: lay["gate_checks"] for name, lay in doc["layers"].items()}
     for c in doc["coverage"]:
         layer = c["layer"]
-        if layer not in COVERAGE_LAYERS:
+        if layer not in COVERAGE_LAYERS or cty.get(c["county"]) not in units:
             continue
         gate = gates[layer]
-        state = COVERAGE_STATE.get(gate, "processed_awaiting_qc")
+        ok = accepted(doc["layers"], layer)
+        state = COVERAGE_STATE[gate] if ok else "processed_awaiting_qc"
         lims = list(doc["layers"][layer].get("limitations") or [])
-        if gate not in ACCEPTED:
-            lims.append(f"QA gate {gate}: {', '.join(failing[layer])}")
+        if not ok:
+            lims.append(f"M3 gate {gate} (not accepted): {', '.join(doc['layers'][layer].get('failing_checks') or []) or 'dependency not accepted'}")
         scope = f"{layer}:{c['zone']}"
         for dim, frac in (("geographic", c.get("coverage_pct")), ("quality", None if c.get("nodata_pct") is None
                                                                     else 100.0 - c["nodata_pct"])):
@@ -249,7 +289,9 @@ def ingest(engine, doc: dict, *, check_ready: bool = True) -> dict:
         n = _catchments_and_extents(conn, gen_uid, doc, prov, gates, units)
         n["coverage_records"] = _coverage(conn, gen_uid, doc, gates, units)
         n["input_files"] = sum(len(v["inputs"]) for v in doc["layers"].values())
-        return {"generation_uid": gen_uid, "registered": True, "gates": gates, **n}
+        n["admin_units"] = len(units)
+        return {"generation_uid": gen_uid, "registered": True, "gates": gates,
+                "accepted_layers": sorted(k for k in doc["layers"] if accepted(doc["layers"], k)), **n}
 
 
 VERIFY = {
@@ -267,7 +309,26 @@ VERIFY = {
     "coverage_validated_without_accepted_gate": """
         SELECT count(*) FROM coverage_record c JOIN dataset_generation g USING (generation_uid)
           JOIN provenance p ON p.generation_uid = g.generation_uid AND p.layer = split_part(c.layer, ':', 1)
-         WHERE c.state IN ('validated', 'validated_with_limitations') AND p.review_state <> 'auto_checked'""",
+         WHERE c.state IN ('validated', 'validated_with_limitations') AND p.review_state NOT IN ('auto_checked', 'reviewed')""",
+    "accepted_records_from_unaccepted_layers": """
+        SELECT (SELECT count(*) FROM admin_boundary_version b JOIN provenance p USING (provenance_uid) WHERE p.scope LIKE 'm3:%'
+                   AND p.review_state = 'unreviewed')
+             + (SELECT count(*) FROM hydro_catchment c JOIN provenance p USING (provenance_uid) WHERE p.review_state = 'unreviewed')
+             + (SELECT count(*) FROM processing_extent e JOIN provenance p USING (provenance_uid) WHERE p.review_state = 'unreviewed')
+             + (SELECT count(*) FROM admin_unit_source_code s JOIN provenance p USING (provenance_uid) WHERE p.review_state = 'unreviewed')""",
+    "limitations_accepted_without_owner_approval": """
+        SELECT count(*) FROM provenance p WHERE p.scope LIKE 'm3:%' AND p.source_classification = 'm3_gate:PASS_WITH_LIMITATIONS'
+           AND (p.review_state = 'auto_checked'
+                OR (p.review_state = 'reviewed' AND jsonb_array_length(COALESCE(p.quality -> 'approvals', '[]'::jsonb)) = 0))""",
+    "unaccepted_gates_marked_reviewed": """
+        SELECT count(*) FROM provenance p WHERE p.scope LIKE 'm3:%' AND p.review_state IN ('auto_checked', 'reviewed')
+           AND (p.source_classification NOT IN ('m3_gate:PASS', 'm3_gate:PASS_WITH_LIMITATIONS')
+                OR (p.quality ->> 'accepted')::boolean IS NOT TRUE)""",
+    "extents_with_unaccepted_dependencies": """
+        SELECT count(*) FROM processing_extent e JOIN provenance pe ON pe.provenance_uid = e.provenance_uid
+          JOIN provenance d ON d.generation_uid = pe.generation_uid
+                           AND d.layer IN (SELECT jsonb_object_keys(pe.quality -> 'dependencies'))
+         WHERE d.review_state NOT IN ('auto_checked', 'reviewed')""",
 }
 
 

@@ -33,3 +33,9 @@ Reporting denominators change when the source changes; versioned boundaries abso
 symmetric difference is 6.67 % for Nairobi, 9.93 % for Mombasa and 2.45 % for Nakuru. Their code systems are
 not equivalent (only 2 of 47 digits agree), so they are kept side by side in `admin_unit_source_code`.
 geoBoundaries remains the operational baseline; the decision is still **OPEN**.
+
+**M3 remediation (2026-11-24)** — [09 §R](../09-m3-environmental-acceptance.md): the corrected processing extents
+apply this ADR's interim text literally — "the processing extent is the union of sources": core = geoBoundaries
+county ∪ COD-AB county ∪ the Level-12 upstream closure of the basins intersecting either. geoBoundaries remains the
+operational code baseline. Neither source is claimed to be legally authoritative; the validator records this as a
+limitation that needs the owner's explicit acceptance (`boundary_authority_adr0012`). Status remains **OPEN**.

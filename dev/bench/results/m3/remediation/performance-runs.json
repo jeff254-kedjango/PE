@@ -1,0 +1,228 @@
+{
+ "deterministic": "acceptance.json (minus generated_utc) and ingest-bundle.json byte-identical across the 3 runs",
+ "measured_with": "/usr/bin/time -v",
+ "other": {
+  "extent_buffer_measurement_in_validate_s": 34.58505242501269,
+  "extents_and_hydrology_build": {
+   "features": {
+    "extents": 3,
+    "level12_africa": 230028,
+    "selected_catchments": 183
+   },
+   "geometry_ops": "3 unions (county pair + catchments), 3 AEQD buffers (128 seg/quadrant), 183 validity tests + 1 rounding repair",
+   "level12_features_scanned": null,
+   "median_s": 16.11,
+   "outputs_identical_across_runs": true,
+   "runs": [
+    {
+     "peak_rss_mib": 167.3,
+     "wall_s": 15.68
+    },
+    {
+     "peak_rss_mib": 167.5,
+     "wall_s": 16.37
+    },
+    {
+     "peak_rss_mib": 167.4,
+     "wall_s": 16.11
+    }
+   ]
+  },
+  "slope_generation": {
+   "input": "11 DEM tiles (3600x3600) via VRT",
+   "median_s": 40.84,
+   "output_pixels": 54685695,
+   "outputs_identical_across_runs": true,
+   "per_county": {
+    "Mombasa": {
+     "bounds_epsg32737": [
+      457170.0,
+      9528120.0,
+      587220.0,
+      9611130.0
+     ],
+     "pixels": 11994945,
+     "seconds": {
+      "cog": 3.3842664120020345,
+      "slope": 1.625911303999601,
+      "total": 8.202390420017764,
+      "warp": 3.164374004001729
+     },
+     "size": [
+      4335,
+      2767
+     ],
+     "slope_mpix_per_s": 7.377367369605878
+    },
+    "Nairobi": {
+     "bounds_epsg32737": [
+      229410.0,
+      9795120.0,
+      309270.0,
+      9886440.0
+     ],
+     "pixels": 8103128,
+     "seconds": {
+      "cog": 2.3371721019793767,
+      "slope": 1.1305600010091439,
+      "total": 5.551553805009462,
+      "warp": 2.069803402002435
+     },
+     "size": [
+      2662,
+      3044
+     ],
+     "slope_mpix_per_s": 7.167357763203284
+    },
+    "Nakuru": {
+     "bounds_epsg32737": [
+      79860.0,
+      9862830.0,
+      246120.0,
+      10050060.0
+     ],
+     "pixels": 34587622,
+     "seconds": {
+      "cog": 10.053388011001516,
+      "slope": 4.884145387011813,
+      "total": 24.061237277986947,
+      "warp": 9.061181981000118
+     },
+     "size": [
+      5542,
+      6241
+     ],
+     "slope_mpix_per_s": 7.081611880755496
+    }
+   },
+   "runs": [
+    {
+     "peak_rss_mib": 1001.8,
+     "wall_s": 41.29
+    },
+    {
+     "peak_rss_mib": 996.3,
+     "wall_s": 40.45
+    },
+    {
+     "peak_rss_mib": 996.6,
+     "wall_s": 40.84
+    }
+   ],
+   "throughput_mpix_per_s": 1.3390228942213516
+  },
+  "soilgrids_acquisition": {
+   "host_network_rx_bytes": 1899201244,
+   "output_bytes": 41937095,
+   "outputs": 252,
+   "peak_rss_mib": 738.2,
+   "repeat": "NOT_VERIFIED \u2014 a single run (77 min, provider-limited \u224890\u2013580 KB/s); repeating re-downloads \u22481.9 GB from ISRIC. A first attempt was stopped and restarted after a VRT double-download defect was fixed",
+   "runs": 1,
+   "throughput_outputs_per_min": 3.277679120395129,
+   "vrt_bytes": 444939718,
+   "wall_s": 4613.020202593005
+  }
+ },
+ "page_cache": "warm (cold-cache NOT MEASURED)",
+ "validate": [
+  {
+   "loadavg_before": [
+    "1.42",
+    "1.58",
+    "1.82"
+   ],
+   "peak_rss_mib": 1410.8,
+   "run": "real1",
+   "wall_s": 220.54
+  },
+  {
+   "loadavg_before": [
+    "2.89",
+    "2.27",
+    "2.05"
+   ],
+   "peak_rss_mib": 1410.8,
+   "run": "real2",
+   "wall_s": 220.08
+  },
+  {
+   "loadavg_before": [
+    "2.68",
+    "2.62",
+    "2.25"
+   ],
+   "peak_rss_mib": 1409.9,
+   "run": "real3",
+   "wall_s": 212.95
+  }
+ ],
+ "validate_files_hashed": {
+  "bytes": 1848703246,
+  "files": 1095,
+  "mb_per_s": 77.88471057229381
+ },
+ "validate_median_s": 220.08,
+ "validate_phases": {
+  "boundaries": {
+   "peak_rss_mb": 118.85546875,
+   "seconds": 6.571281582000665
+  },
+  "catchment_associations": {
+   "peak_rss_mb": 446.63671875,
+   "seconds": 0.9172398980008438
+  },
+  "extents": {
+   "peak_rss_mb": 446.63671875,
+   "seconds": 34.58505242501269
+  },
+  "extents_load": {
+   "peak_rss_mb": 126.48046875,
+   "seconds": 0.19230070000048727
+  },
+  "extents_original_load": {
+   "peak_rss_mb": 126.48046875,
+   "seconds": 0.03516020000097342
+  },
+  "hydrobasins": {
+   "peak_rss_mb": 372.65234375,
+   "seconds": 59.23332807098632
+  },
+  "hydrorivers": {
+   "peak_rss_mb": 446.63671875,
+   "seconds": 31.536869735020446
+  },
+  "inventory": {
+   "peak_rss_mb": 92.10546875,
+   "seconds": 23.736407729011262
+  },
+  "outputs": {
+   "peak_rss_mb": 1410.81640625,
+   "seconds": 8.610821895999834
+  },
+  "rasters_chirps": {
+   "peak_rss_mb": 372.65234375,
+   "seconds": 1.2145676979853306
+  },
+  "rasters_dem": {
+   "peak_rss_mb": 245.07421875,
+   "seconds": 6.429218983015744
+  },
+  "rasters_soilgrids_native": {
+   "peak_rss_mb": 372.65234375,
+   "seconds": 2.8806103929819074
+  },
+  "rasters_soilgrids_wcs_historical": {
+   "peak_rss_mb": 372.65234375,
+   "seconds": 2.4629570939869154
+  },
+  "rasters_worldcover": {
+   "peak_rss_mb": 372.65234375,
+   "seconds": 21.36346054900787
+  },
+  "slope": {
+   "peak_rss_mb": 1410.81640625,
+   "seconds": 20.24143906199606
+  }
+ },
+ "workload": "PYTHONPATH=dev python3 -m m3qa validate --out OUT \u2014 full real M3 inventory after remediation"
+}

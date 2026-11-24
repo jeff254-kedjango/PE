@@ -1,4 +1,6 @@
-"""Offline tests of the M3 validation framework on a SYNTHETIC data root (tests/fixtures.py).
+"""Offline tests of the M3 validation framework on a SYNTHETIC data root (tests/fixtures.py), after the synthetic
+root has been through the remediation path (fixtures.remediate: corrected extents, native SoilGrids, licence
+evidence, manifest corrections, slope). Remediation-specific tests: test_remediation.py.
 
     cd dev && python3 -m unittest discover -s m3qa/tests -v
 
@@ -18,7 +20,7 @@ import numpy as np
 from osgeo import gdal, ogr
 
 from m3qa import __main__ as cli
-from m3qa import boundaries, geo, hydrology, inventory, rasters, render, spec
+from m3qa import approvals, boundaries, extents, geo, hydrology, inventory, rasters, render, spec
 from m3qa.report import Report
 from m3qa.tests import fixtures as F
 
@@ -40,6 +42,10 @@ class Fixture(unittest.TestCase):
         cls.info = F.build(cls.root, cls.work, extent_method=cls.extent_method)
         monkey(spec, "CHIRPS_GRID", {**spec.CHIRPS_GRID, "size": cls.info["chirps_size"]})
         monkey(hydrology, "RIVERS_MEMBER", "rivers.shp")      # GDAL 3.4 cannot write a FileGDB fixture
+        cls.droot = cls.tmp / "derived"
+        cls.remediation = F.remediate(cls.root, cls.droot)
+        cls.none = approvals.Approvals({"approvals": []})
+        cls.all = approvals.Approvals.load(F.approve_all(cls.tmp / "approve-all.json"))
 
     @classmethod
     def tearDownClass(cls):
@@ -52,7 +58,12 @@ class Fixture(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d, True)
         shutil.copytree(self.root, d / "data")
         shutil.copytree(self.work, d / "work")
+        shutil.copytree(self.droot, d / "derived")
         return d
+
+    @classmethod
+    def corrected(cls, droot=None):
+        return extents.load_corrected(droot or cls.droot)[0]
 
     @staticmethod
     def by_id(report):
@@ -70,9 +81,12 @@ class TestInventory(Fixture):
     def test_valid_fixture_passes_inventory(self):
         r = Report()
         inventory.run(self.root, r)
-        bad = {c.id: c.measured for c in r.checks if c.status in ("FAIL", "BLOCKED")
-               and c.id not in ("inventory.ocha_codab_ken.manifest_record",)}
+        bad = {c.id: c.measured for c in r.checks if c.status in ("FAIL", "BLOCKED", "NOT_VERIFIED")}
         self.assertEqual(bad, {})
+        c = self.by_id(r)
+        self.assertEqual(c["inventory.ocha_codab_ken.relationships"].status, "PASS")            # registered by remediation
+        self.assertEqual(c["inventory.hydrobasins_africa_v1c.relationships"].status, "PASS")
+        self.assertEqual(c["licence.hydrobasins_africa_v1c"].status, "PASS_WITH_LIMITATIONS")   # needs the owner (before approvals)
 
     def test_wrong_hash_missing_file_duplicate_item_and_unrecorded_file_are_detected(self):
         d = self.copy() / "data"
@@ -112,13 +126,20 @@ class TestInventory(Fixture):
 
     def test_metadata_label_and_unregistered_ocha_are_reported_not_repaired(self):
         d = self.copy() / "data"
-        self.rewrite_manifest(d, lambda m: [r.update(source_version="GLO-30 Public; 10 arc-second; DSM")
-                                            for r in m["files"].values() if r["dataset_id"] == "copernicus_dem_glo30_public"])
+        def mutate(m):
+            for r in m["files"].values():
+                if r["dataset_id"] == "copernicus_dem_glo30_public":
+                    r["source_version"] = "GLO-30 Public; 10 arc-second; DSM"
+            for k in [k for k, r in m["files"].items() if r["dataset_id"] == "ocha_codab_ken"]:
+                del m["files"][k]
+            del m["datasets"]["ocha_codab_ken"]
+        self.rewrite_manifest(d, mutate)
         before = (d / "manifest.json").read_bytes()
         r = Report(); inventory.run(d, r); c = self.by_id(r)
         self.assertEqual(c["inventory.copernicus_dem_glo30_public.metadata.resolution_label"].status, "FAIL")
         self.assertEqual(c["inventory.ocha_codab_ken.manifest_record"].status, "FAIL")
-        self.assertEqual(c["inventory.ocha_codab_ken.sha256"].status, "PASS")
+        self.assertEqual(c["inventory.ocha_codab_ken.count"].status, "FAIL")
+        self.assertEqual(c["inventory.ocha_codab_ken.source_metadata_sha256"].status, "PASS")
         self.assertEqual((d / "manifest.json").read_bytes(), before)                                  # read-only
 
 
@@ -129,8 +150,11 @@ class TestBoundaries(Fixture):
         r = Report(); out = boundaries.run(self.root, r); c = self.by_id(r)
         for k in ("boundaries.geoboundaries.count", "boundaries.ocha.count", "boundaries.geoboundaries.geometry",
                   "boundaries.ocha.geometry", "boundaries.crosswalk.one_to_one", "boundaries.targets.nakuru",
-                  "boundaries.ocha.containment", "boundaries.ocha.siblings"):
+                  "boundaries.ocha.containment", "boundaries.ocha.siblings", "boundaries.geoboundaries.siblings"):
             self.assertEqual(c[k].status, "PASS", k)
+        self.assertEqual(c["boundaries.geoboundaries.siblings"].measured["enclosed_gap_km2"], 0)
+        self.assertEqual(c["boundaries.authority"].status, "PASS_WITH_LIMITATIONS")             # ADR-0012: owner decision
+        self.assertEqual(c["boundaries.authority"].approval_id, "boundary_authority_adr0012")
         self.assertEqual(c["boundaries.crosswalk.codes"].measured["matched_counties_with_equal_code_digits"], 0)
         d = c["boundaries.discrepancy.nairobi"].measured
         self.assertAlmostEqual(d["iou"], (0.1 - 0.002) / (0.1 + 0.002), places=3)       # 0.002° shift of a 0.1° square
@@ -159,8 +183,7 @@ class TestRasters(Fixture):
     def setUp(self):
         self.r = Report()
         self.b = boundaries.run(self.root, self.r)
-        ex, _ = geo.extents(self.root)
-        self.ebc = {f["county"]: f["geom"] for f in ex}
+        self.ebc = self.corrected()
 
     def test_pixel_centre_rule_and_streaming_statistics(self):
         tmp = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, tmp, True)
@@ -208,15 +231,19 @@ class TestRasters(Fixture):
         self.assertEqual(c["rasters.esa_worldcover_2021_v200.classes"].status, "FAIL")
         self.assertEqual(c["rasters.esa_worldcover_2021_v200.nodata.nairobi.processing_extent"].status, "FAIL")
 
-    def test_soilgrids_structure_crs_fill_and_lattice(self):
-        rasters.soilgrids(self.root, self.r, self.b["targets"], self.ebc, {})
+    def original(self):
+        ex, _ = geo.extents(self.root)
+        return {f["county"]: f["geom"] for f in ex}
+
+    def test_historical_wcs_soilgrids_structure_crs_fill_and_lattice(self):
+        rasters.soilgrids(self.root, self.r, self.b["targets"], self.original(), {})     # the WCS subsets cover the ORIGINAL extents
         c = self.by_id(self.r)
         for k in ("crs", "grid_consistency", "resolution", "native_lattice", "nodata", "values", "texture_closure", "coverage"):
             self.assertEqual(c[f"rasters.soilgrids_2.{k}"].status, "PASS", k)
         r2 = Report(); inventory.run(self.root, r2)
         self.assertEqual(self.by_id(r2)["inventory.soilgrids_2.combinations"].status, "PASS")
 
-    def test_soilgrids_missing_combination_resampled_grid_and_implausible_values_fail(self):
+    def test_historical_wcs_soilgrids_missing_combination_resampled_grid_and_implausible_values_fail(self):
         d = self.copy() / "data"
         cd = d / "soil/soilgrids_2/nairobi"
         (cd / "silt_5-15cm_uncertainty.tif").unlink()
@@ -231,7 +258,7 @@ class TestRasters(Fixture):
                 a[a > 0] = 140                                   # pH 14.0: implausible
             F._raster(f, a, tuple(gt), geo.IGH.ExportToWkt(), dtype=gdal.GDT_Int16)
         r = Report(); bnd = boundaries.run(d2, r)
-        rasters.soilgrids(d2, r, bnd["targets"], self.ebc, {})
+        rasters.soilgrids(d2, r, bnd["targets"], self.original(), {})
         c = self.by_id(r)
         self.assertEqual(c["rasters.soilgrids_2.resolution"].status, "FAIL")
         self.assertEqual(c["rasters.soilgrids_2.native_lattice"].status, "FAIL")
@@ -259,7 +286,7 @@ class TestRasters(Fixture):
 class TestHydrology(Fixture):
     def _run(self, root, work):
         r = Report(); b = boundaries.run(root, r)
-        ex, _ = geo.extents(root); ebc = {f["county"]: f["geom"] for f in ex}
+        ebc = self.corrected()
         h = hydrology.hydrobasins(root, r, b["targets"], ebc, work, {})
         hr = hydrology.hydrorivers(root, r, ebc, h["basins"], h["selection"], {})
         return r, h, hr
@@ -270,6 +297,7 @@ class TestHydrology(Fixture):
         for cty in spec.COUNTIES:
             self.assertEqual(c[f"hydrology.hydrobasins.selection.{cty.lower()}"].status, "PASS")
             self.assertEqual(c[f"hydrology.hydrobasins.closure.{cty.lower()}"].status, "PASS")
+            self.assertEqual(c[f"hydrology.hydrobasins.union_selection.{cty.lower()}"].status, "PASS")
             self.assertEqual(c[f"hydrology.hydrorivers.relationship.{cty.lower()}"].status, "PASS")
             self.assertEqual(sorted(h["selection"][cty]["closure"]), self.info["selected"][cty])
         for k in ("archive", "schema", "identifiers"):
@@ -299,40 +327,6 @@ class TestHydrology(Fixture):
         self.assertEqual(self.by_id(r)["hydrology.hydrorivers.network"].measured["dangling_next_down"], 1)
 
 
-# ---- 7. processing extents ----------------------------------------------------------------------------
-
-class TestExtentsGeodesic(Fixture):
-    def test_correct_geodesic_buffer_passes(self):
-        from m3qa import extents
-        r = Report(); b = boundaries.run(self.root, r); ex, _ = geo.extents(self.root)
-        h = hydrology.hydrobasins(self.root, r, b["targets"], {f["county"]: f["geom"] for f in ex}, self.work, {})
-        out = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, out, True)
-        extents.run(self.root, r, b["targets"], h["basins"], h["selection"], out)
-        c = self.by_id(r)
-        for cty in spec.COUNTIES:
-            self.assertEqual(c[f"extents.contains_core.{cty.lower()}"].status, "PASS")
-            self.assertEqual(c[f"extents.buffer.{cty.lower()}"].status, "PASS", c[f"extents.buffer.{cty.lower()}"].measured)
-        self.assertEqual(c["extents.identity"].status, "PASS")
-        self.assertTrue((out / "candidate_m3_processing_extents_level12_geodesic2km.geojson").is_file())
-
-
-class TestExtentsEqualArea(Fixture):
-    extent_method = "epsg6933"
-
-    def test_equal_area_buffer_is_not_two_km_on_the_ground(self):
-        from m3qa import extents
-        r = Report(); b = boundaries.run(self.root, r); ex, _ = geo.extents(self.root)
-        h = hydrology.hydrobasins(self.root, r, b["targets"], {f["county"]: f["geom"] for f in ex}, self.work, {})
-        out = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, out, True)
-        before = (self.root / spec.EXTENTS).read_bytes()
-        extents.run(self.root, r, b["targets"], h["basins"], h["selection"], out)
-        m = self.by_id(r)["extents.buffer.nairobi"]
-        self.assertEqual(m.status, "FAIL")
-        self.assertLess(m.measured["min_m"], 1800)                       # north-south ≈ 1.73 km
-        self.assertGreater(m.measured["max_m"], 2250)                    # east-west ≈ 2.31 km
-        self.assertEqual((self.root / spec.EXTENTS).read_bytes(), before)   # never overwritten
-
-
 # ---- 9. end to end, decision and failure handling --------------------------------------------------------
 
 class TestEndToEnd(Fixture):
@@ -340,7 +334,7 @@ class TestEndToEnd(Fixture):
         outs = []
         for _ in range(2):
             o = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, o, True)
-            cli.run(self.root, self.work, o)
+            cli.run(self.root, self.work, o, derived_root=self.droot, approvals=self.none)
             outs.append(o)
         a = [json.loads((o / "acceptance.json").read_text()) for o in outs]
         for d in a:
@@ -348,35 +342,56 @@ class TestEndToEnd(Fixture):
         self.assertEqual(a[0], a[1])
         self.assertEqual((outs[0] / "ingest-bundle.json").read_bytes(), (outs[1] / "ingest-bundle.json").read_bytes())
         bundle = json.loads((outs[0] / "ingest-bundle.json").read_text())
+        self.assertEqual(bundle["format"], "pe-m3-ingest-bundle/2")
         self.assertEqual(len([x for x in bundle["boundaries"] if x["source"] == "ocha"]), 47)
         self.assertEqual({e["county"] for e in bundle["extents"]}, set(spec.COUNTIES))
         cat = json.loads((outs[0] / "stac/catalog.json").read_text())
         self.assertEqual(len(cat["links"]), 4)
         item = json.loads(next((outs[0] / "stac/dem_glo30").glob("elevation*.json")).read_text())
         self.assertTrue(item["assets"]["data"]["file:checksum"].startswith("1220"))
-        self.assertIn(a[0]["meta"]["m3_decision"], ("PARTIALLY_ACCEPTED", "INCOMPLETE"))   # slope derivatives + OCHA record outstanding
+        self.assertEqual(a[0]["meta"]["m3_decision"], "INCOMPLETE")        # owner decisions outstanding
+        awaiting = sorted(c["id"] for c in a[0]["checks"] if c["status"] == "NOT_VERIFIED")
+        self.assertTrue(all("AWAITING OWNER APPROVAL" in c["note"] for c in a[0]["checks"] if c["id"] in awaiting))
+
+    def test_with_every_owner_decision_approved_the_synthetic_root_is_accepted(self):
+        o = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, o, True)
+        self.assertEqual(cli.run(self.root, self.work, o, derived_root=self.droot, approvals=self.all), 0)
+        acc = json.loads((o / "acceptance.json").read_text())
+        self.assertEqual(acc["meta"]["m3_decision"], "ACCEPTED")
+        pwl = [c for c in acc["checks"] if c["status"] == "PASS_WITH_LIMITATIONS"]
+        self.assertTrue(pwl and all(c["approval_ref"].startswith(c["approval_id"]) for c in pwl))
 
     def test_missing_source_blocks_and_never_passes(self):
         d = self.copy()
         (d / "data/hydrology/hydrobasins/hybas_af_lev01-12_v1c.zip").unlink()
         o = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, o, True)
-        self.assertEqual(cli.run(d / "data", d / "work", o), 1)
+        self.assertEqual(cli.run(d / "data", d / "work", o, derived_root=d / "derived", approvals=self.all), 1)
         acc = json.loads((o / "acceptance.json").read_text())
-        self.assertEqual(acc["meta"]["m3_decision"], "BLOCKED")
+        self.assertEqual(acc["meta"]["m3_decision"], "INCOMPLETE")
+        self.assertEqual(acc["meta"]["gates"]["phases_ran"]["status"], "BLOCKED")
+        self.assertEqual(acc["meta"]["gates"]["processing_extents"]["status"], "BLOCKED")     # depends on hydrobasins
         self.assertIn("hydrobasins", {e["phase"] for e in acc["errors"]})
 
     def test_cli_refuses_output_inside_the_data_root_and_a_missing_manifest(self):
         self.assertEqual(cli.main(["validate", "--data-root", str(self.root), "--out", str(self.root / "out")]), 2)
+        self.assertEqual(cli.main(["validate", "--data-root", str(self.root), "--derived-root", str(self.root / "d"),
+                                   "--out", str(self.tmp / "o")]), 2)
         empty = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, empty, True)
         self.assertEqual(cli.main(["validate", "--data-root", str(empty), "--out", str(empty.parent / "x-out")]), 2)
 
-    def test_decision_rule(self):
-        self.assertEqual(render.decision({"a": "PASS", "b": "PASS"}), "ACCEPTED")
-        self.assertEqual(render.decision({"a": "PASS", "b": "PASS_WITH_LIMITATIONS"}), "ACCEPTED_WITH_LIMITATIONS")
-        self.assertEqual(render.decision({"a": "PASS", "b": "FAIL"}), "PARTIALLY_ACCEPTED")
-        self.assertEqual(render.decision({"a": "PASS", "b": "NOT_VERIFIED"}), "PARTIALLY_ACCEPTED")
-        self.assertEqual(render.decision({"a": "FAIL", "b": "BLOCKED"}), "BLOCKED")
-        self.assertEqual(render.decision({"a": "FAIL"}), "INCOMPLETE")
+    def test_decision_rule_and_gate_dependencies(self):
+        g = lambda *s: {f"g{i}": {"status": x} for i, x in enumerate(s)}
+        self.assertEqual(render.decision(g("PASS", "PASS")), "ACCEPTED")
+        self.assertEqual(render.decision(g("PASS", "PASS_WITH_LIMITATIONS")), "ACCEPTED")   # only ever an APPROVED limitation
+        for bad in ("FAIL", "NOT_VERIFIED", "BLOCKED"):
+            self.assertEqual(render.decision(g("PASS", bad)), "INCOMPLETE")
+        r = Report()
+        r.add(id="extents.x", requirement="", threshold="", authority="", measured=1, status="PASS", dataset="", scope="", method="")
+        r.add(id="hydrology.hydrobasins.x", requirement="", threshold="", authority="", measured=1, status="FAIL", dataset="", scope="", method="")
+        gates = render.gates(r)
+        self.assertEqual(gates["processing_extents"]["own_status"], "PASS")
+        self.assertEqual(gates["processing_extents"]["status"], "FAIL")                 # a dependency fails → the gate fails
+        self.assertEqual(gates["boundaries"]["status"], "NOT_VERIFIED")                 # no evidence is never PASS
 
 
 if __name__ == "__main__":

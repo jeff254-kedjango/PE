@@ -219,12 +219,12 @@ def m3_python() -> Path | None:
     return p if ok else None
 
 
-def build_m3_bundle(out: Path, method: str = "geodesic") -> dict:
+def build_m3_bundle(out: Path, *args: str) -> dict:
     py = m3_python()
     if py is None:
         require_or_skip("no Python with GDAL bindings (TWIN_M3_PYTHON) to build the synthetic M3 bundle")
     env = {**os.environ, "PYTHONPATH": str(REPO / "dev")}
-    r = subprocess.run([str(py), str(REPO / "dev/m3qa/tests/make_bundle.py"), str(out), "--extent-method", method],
+    r = subprocess.run([str(py), str(REPO / "dev/m3qa/tests/make_bundle.py"), str(out), *args],
                        cwd=str(REPO), env=env, capture_output=True, text=True, timeout=900)
     bundle = out / "qa" / "ingest-bundle.json"
     if not bundle.is_file():
@@ -234,14 +234,21 @@ def build_m3_bundle(out: Path, method: str = "geodesic") -> dict:
 
 @pytest.fixture(scope="session")
 def m3_bundle(tmp_path_factory):
-    """SYNTHETIC M3 ingest bundle (dev/m3qa/tests/fixtures.py), geodesic extents: every extent gate passes."""
-    return build_m3_bundle(tmp_path_factory.mktemp("m3-bundle"))
+    """SYNTHETIC M3 ingest bundle after the remediation path, with a SYNTHETIC approve-all owner-decisions file:
+    every gate is PASS or an approved PASS_WITH_LIMITATIONS."""
+    return build_m3_bundle(tmp_path_factory.mktemp("m3-bundle"), "--approve", "all")
+
+
+@pytest.fixture(scope="session")
+def m3_bundle_unapproved(tmp_path_factory):
+    """The same data without owner approvals (the real project's state): limitation gates are NOT_VERIFIED."""
+    return build_m3_bundle(tmp_path_factory.mktemp("m3-bundle-unapproved"), "--approve", "none")
 
 
 @pytest.fixture(scope="session")
 def m3_bundle_failing_extents(tmp_path_factory):
-    """The same, with extents buffered in EPSG:6933 (the real artifact's construction): extent gates FAIL."""
-    return build_m3_bundle(tmp_path_factory.mktemp("m3-bundle-6933"), "epsg6933")
+    """Approve-all, but the derived extents are an EPSG:6933 buffer: the extent gate FAILS (and slope depends on it)."""
+    return build_m3_bundle(tmp_path_factory.mktemp("m3-bundle-6933"), "--approve", "all", "--break-extents")
 
 
 def writable_copy(src_data_dir: str | Path, dst: Path) -> Path:

@@ -1,106 +1,105 @@
-# dev/m3qa — M3 environmental and geographic foundation: validation and acceptance
+# dev/m3qa — M3 environmental and geographic foundation: validation, remediation and acceptance
 
-`dev/m3qa` validates the acquired M3 inputs. It reads the data root and the work root and **never
-modifies either**. It writes structured acceptance results and the inputs for database integration.
+`dev/m3qa` validates the acquired M3 inputs and the products derived from them, and writes the structured
+acceptance results and the database ingestion bundle.
 
 - Results and decision: `docs/insar-city-digital-twin/09-m3-environmental-acceptance.md`.
-- Evidence: `dev/bench/results/m3/`.
+- Evidence: `dev/bench/results/m3/` (original acceptance run) and `dev/bench/results/m3/remediation/` (remediation).
+
+## Three areas, three rules
+
+| Area | Default | Written by | Rule |
+|---|---|---|---|
+| Acquired inputs (data root) | `$PE_M3_DATA_ROOT` or `~/.local/share/pe-m3-inputs` | the acquisition tooling; `fetch-licences`, `acquire-soilgrids`, `remediate-manifest` | originals are never modified; new inputs go to NEW paths (`soil/soilgrids_2_native/`, `licences/`); manifest changes keep the original and an exact change record (`manifest-history/`) |
+| Derived products | `$PE_M3_DERIVED_ROOT` or `~/.local/share/pe-m3-derived` | `build-extents`, `build-slope` | every product registered with checksums, inputs, parameters and software in `derived-manifest.json` |
+| Validation output (`--out`) | anywhere outside the data root | `validate` | read-only against both areas above |
 
 ## Environment
 
 | Need | Version used | Notes |
 |---|---|---|
-| System Python with the GDAL bindings (`python3-gdal`) and numpy | Python 3.10.12, GDAL 3.4.1, PROJ 8.2.1, numpy 1.21.5 | No virtualenv and no new dependency. `ci/install-system-deps.sh` checks and installs `python3-gdal` |
-| Disk | ~15 MB output | Archives are read through `/vsizip/`; nothing is extracted |
-| Memory | peak ≈ 409 MiB measured (full real run) | Rasters are read in bounded row blocks |
-| For database integration | the twin virtualenv (`ci/constraints/twin.txt`) and a twin database at schema version 3 | `python -m PE.twin.migrate apply` |
+| System Python with the GDAL bindings (`python3-gdal`) and numpy | Python 3.10.12, GDAL 3.4.1, PROJ 8.2.1, GEOS 3.10.2, numpy 1.21.5 | no virtualenv, no new dependency |
+| Network | only for `fetch-licences` and `acquire-soilgrids` | ISRIC files.isric.org, provider licence pages |
+| For database integration | the twin virtualenv (`ci/constraints/twin.txt`) and a twin database at schema version 4 | `python -m PE.twin.migrate apply` |
 
 ## Commands
 
 ```bash
-# 1. validate (read-only; data root defaults to $PE_M3_DATA_ROOT or ~/.local/share/pe-m3-inputs,
-#    work root to $PE_M3_WORK_ROOT or ~/.local/share/pe-m3-work)
-PYTHONPATH=dev python3 -m m3qa validate --out /path/outside/the/data/root/m3-qa-YYYYMMDD
-#    --skip-hashes   skip SHA-256 recomputation (those checks then report NOT_VERIFIED, never PASS)
-#    exit status 0 = every mandatory gate passes (ACCEPTED), 1 = otherwise, 2 = usage
+cd dev        # (or PYTHONPATH=dev from the repository root)
 
-# 2. integrate into the twin database (runtime credential; schema version 3)
+# remediation (each writes only to its own area and records what it did; --evidence FILE keeps a JSON record)
+python3 -m m3qa build-extents      [--evidence F]   # corrected extents + repaired catchments → derived area
+python3 -m m3qa fetch-licences     [--evidence F]   # provider licence / documentation evidence → data root licences/
+python3 -m m3qa acquire-soilgrids  [--evidence F]   # SoilGrids native-lattice windows → data root soil/soilgrids_2_native/ (resumable)
+python3 -m m3qa remediate-manifest [--evidence F]   # reviewed manifest corrections (original preserved; change record)
+python3 -m m3qa build-slope        [--evidence F]   # metric DEM + slope COGs + static STAC → derived area
+
+# validation (read-only)
+python3 -m m3qa validate --out /path/outside/the/data/root/m3-qa-YYYYMMDD [--skip-hashes]
+#    exit 0 = ACCEPTED (every gate PASS or owner-approved), 1 = INCOMPLETE, 2 = usage
+#    owner approvals are read from dev/m3qa/owner-decisions.json (or $PE_M3_OWNER_DECISIONS)
+
+# database integration (runtime credential; schema version 4)
 export TWIN_DATABASE_URL=postgresql+psycopg2://twin_worker@db:5432/twin
-python -m PE.twin.ingest_m3 /path/.../m3-qa-YYYYMMDD/ingest-bundle.json
+python -m PE.twin.ingest_m3 /path/.../ingest-bundle.json
 python -m PE.twin.ingest_m3 /path/.../ingest-bundle.json --verify-only
 
-# 3. tests (offline, synthetic fixtures)
+# 3 independent disposable databases (throwaway cluster; never a live database)
+.ci-work/venvs/twin/bin/python dev/bench/m3_ingest_bench.py /path/.../ingest-bundle.json --out RESULT.json --runs 3
+
+# tests (offline, synthetic fixtures)
 cd dev && python3 -m unittest discover -s m3qa/tests -t .
-ci/test-backend.sh twin            # includes the m3qa tests and the twin M3 ingestion tests
+ci/test-backend.sh twin            # the m3qa tests + the twin suite incl. the M3 ingestion tests
 ```
 
-## Outputs (`--out`)
+Order for a fresh remediation: `build-extents` → `fetch-licences` → `acquire-soilgrids` → `remediate-manifest`
+→ `build-slope` → `validate` → ingestion. Every command is idempotent or resumable.
+
+## Outputs of `validate` (`--out`)
 
 | File | Content |
 |---|---|
-| `acceptance.json` | `meta` (decision, gates, versions, methods), `summary`, `checks[]`, `sections` (per-dataset and per-county measurements), `errors` |
+| `acceptance.json` | `meta` (decision, gates with dependencies and approvals, versions, methods), `summary`, `checks[]`, `sections` (per-dataset and per-county measurements, the SoilGrids completeness matrix, catchment associations, slope per county), `errors` |
 | `acceptance.md` | the same, human-readable |
-| `ingest-bundle.json` | input of `twin.ingest_m3`: boundaries (both sources), crosswalk, extents, selected catchments, layer provenance and gates, hashed files, coverage; authenticated by its own SHA-256 |
-| `stac/` | static STAC 1.0 catalogue: one collection per raster dataset, one item per file (`file:checksum`, `proj:*`, `raster:bands`); hrefs are local `file://` URIs |
-| `candidate_m3_processing_extents_level12_geodesic2km.geojson` | **proposed** corrected extents (geodesic 2 km), for review — not accepted |
+| `ingest-bundle.json` | input of `twin.ingest_m3` (format `pe-m3-ingest-bundle/2`): boundaries (both sources), crosswalk, corrected extents, union-policy catchments, layer gates (inventory + technical + licence + dependencies) with approval references, hashed files (inputs and derived products), coverage; authenticated by its own SHA-256 |
+| `stac/` | static STAC 1.0 catalogue of the acquired rasters (the derived rasters have theirs in the derived area) |
 | `performance.json` | per-phase seconds and peak RSS, per-dataset bytes read, hashing throughput, environment |
-
-Running twice on the same data gives identical `acceptance.json` (apart from `generated_utc`) and an
-identical `ingest-bundle.json`.
 
 ## Reading a check
 
-Each check records:
+Each check records `id`, `requirement`, `threshold`, **`authority`** (`APPROVED` — 05 / 07 / ADRs / M3 brief;
+`PRODUCT` — a documented property of the source; `PROPOSED` — the specification is silent, **not** approved;
+`INFORMATIONAL` — measured, no pass/fail), `measured`, `status`, `scope`, `method`, and for limitations
+`approval_id` / `approval_ref`.
 
-- `id`, `requirement` and `threshold`;
-- **`authority`**, one of:
-  - `APPROVED` — 05 §6.4 / §6.5, 07, or the M3 brief;
-  - `PRODUCT` — a documented property of the source;
-  - `PROPOSED` — the specification is silent, and the target is **not** approved;
-  - `INFORMATIONAL` — measured, no pass/fail;
-- `measured`, `status`, `scope` and `method`.
+`status` is `PASS`, `PASS_WITH_LIMITATIONS`, `FAIL`, `NOT_VERIFIED` or `BLOCKED`. **A `PASS_WITH_LIMITATIONS`
+stands only with an explicit owner approval** (`owner-decisions.json`); without it the check is reported
+`NOT_VERIFIED` ("AWAITING OWNER APPROVAL"). The committed register contains no approvals: tooling never adds one.
 
-`status` is one of `PASS`, `PASS_WITH_LIMITATIONS`, `FAIL`, `NOT_VERIFIED` or `BLOCKED` (a phase
-could not run).
-
-A **gate** takes the worst status of its checks; informational checks don't count. The **decision**
-is:
-
-| Decision | When |
-|---|---|
-| `ACCEPTED` | every gate PASS |
-| `ACCEPTED_WITH_LIMITATIONS` | every gate PASS or PASS_WITH_LIMITATIONS |
-| `BLOCKED` | any gate BLOCKED |
-| `PARTIALLY_ACCEPTED` | otherwise, when some gates pass |
-| `INCOMPLETE` | otherwise |
-
-A missing piece of evidence is never PASS.
+A **gate** takes the worst status of its own checks and of the gates it depends on (extents depend on boundaries
+and hydrobasins; slope on the DEM and the extents). The **decision** is `ACCEPTED` only when every gate is PASS or
+an owner-approved PASS_WITH_LIMITATIONS; otherwise `INCOMPLETE`. A missing piece of evidence is never PASS.
 
 ## Methods
 
-- **Pixels in a zone.** A pixel belongs to a zone when its centre lies inside the polygon (GDAL
-  rasterisation `ALL_TOUCHED=FALSE`, in the raster CRS). Zones are each target county per boundary
-  source, plus its processing extent.
-- **Coverage.** area(zone ∩ footprint) / area(zone) in EPSG:6933. Areas use EPSG:6933; distances use
-  a local azimuthal-equidistant CRS. EPSG:6933 is never used for distances.
-- **SoilGrids.** The custom IGH WKT is accepted without an EPSG code. Transformations use the
-  equivalent `+proj=igh`, because PROJ 8 via GDAL 3.4 cannot instantiate the WKT1 form. Fill is
-  inferred (pH 0 and bulk density 0) because the files declare no NoData.
-- **DEM.** Zero is valid elevation, never NoData. Only non-finite values and the documented fill
-  value count as NoData.
-- **HydroBASINS.** The selection is reproduced independently: exact county intersection with
-  area > 0, then recursive NEXT_DOWN reversal over the full Level-12 graph.
+- **Pixels in a zone.** Pixel centre inside the polygon (GDAL rasterisation `ALL_TOUCHED=FALSE`, raster CRS). Zones:
+  each target county per boundary source, and its **corrected** processing extent.
+- **Coverage.** area(zone ∩ footprint) / area(zone) in EPSG:6933.
+- **Ground distance.** Each sample's distance is measured in an azimuthal-equidistant CRS centred on that sample, so
+  the radial distance is the geodesic distance (agrees with Vincenty to < 0.1 mm); boundary edges are densified in
+  lon/lat first. EPSG:6933 is never used for distances.
+- **Processing extents.** ADR-0012 union policy: geoBoundaries ∪ OCHA county ∪ the Level-12 upstream closure of the
+  basins intersecting either; buffered 2 km in a local AEQD CRS (128 segments / quadrant).
+- **SoilGrids.** Native IGH lattice windows copied with integer source windows from ISRIC's VRTs (no resampling),
+  verified cell-for-cell; NoData, data type and version as declared by each source VRT; units and the uncertainty
+  definition from the ISRIC FAQ (stored as evidence).
+- **Slope.** Copernicus DSM mosaic → EPSG:32737 30 m (bilinear, exact transform) → Horn (1981) degrees; edge and
+  NoData-neighbour cells NoData; labelled as a surface-model slope.
+- **DEM.** Zero is valid elevation, never NoData.
 
 ## Limitations and recovery
 
-- **Read-only.** A failing check never repairs data or the manifest. Corrections go through the
-  acquisition tooling, or a reviewed manifest annotation, and are then re-validated.
-- **Interrupted run.** Nothing to recover: rerun into a new `--out`.
-- **A source becomes unavailable.** Its phase is `BLOCKED` and the decision is `BLOCKED`. Restore the
-  file, verified against its manifest SHA-256, and rerun.
-- **Performance figures** in `performance.json` depend on the page cache; the first run after boot is
-  slower.
-- **Not checked:**
-  - DEM vertical accuracy (no benchmarks).
-  - Licence texts, which were not acquired.
-  - Whether the WCS resampling of SoilGrids was nearest-neighbour or another method.
+- **Interrupted run.** `acquire-soilgrids` resumes from its acquisition record; the others are rerun.
+- **A source becomes unavailable.** Its phase is `BLOCKED` and the decision `INCOMPLETE`.
+- **Performance figures** depend on the page cache and on concurrent load (record `/proc/loadavg`).
+- **Not checked:** DEM vertical accuracy (no benchmarks — owner decision requested).

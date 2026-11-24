@@ -1,0 +1,35 @@
+{
+ "m3qa_offline_unittest": {
+  "tests": 49,
+  "passed": 49,
+  "failed": 0,
+  "skipped": 0,
+  "seconds": 87.5,
+  "command": "cd dev && python3 -m unittest discover -s m3qa/tests -t ."
+ },
+ "ci_test_backend_twin": {
+  "tests": 120,
+  "passed": 120,
+  "failed": 0,
+  "errors": 0,
+  "skipped": 0,
+  "pytest_seconds": 306,
+  "wall": "6m45s",
+  "floor": 120,
+  "m3qa_step": "passed (97 s)",
+  "command": "ci/test-backend.sh twin"
+ },
+ "baseline_before_changes": {
+  "twin": {
+   "tests": 115,
+   "passed": 115,
+   "skipped": 0
+  },
+  "m3qa_unittest": "21 tests passed",
+  "wall": "4m11s"
+ },
+ "not_run": [
+  "real-data tests are the 3 validate runs + 3 disposable-DB runs recorded here; no other infrastructure needed",
+  "cold-cache timing (needs root)"
+ ]
+}

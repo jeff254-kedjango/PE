@@ -268,7 +268,8 @@ def dem(root, report, targets, extents_by_county, perf) -> dict:
                threshold="documented", authority="PRODUCT",
                measured={"declared_nodata": declared, "counted_as_nodata": "non-finite or a documented fill value " + str(p["documented_nodata_candidates"]),
                          "documented_fill_found": sum(r[k]["nodata_pixels"] for r in out["counties"].values() for k in ZONES)},
-               status="PASS_WITH_LIMITATIONS", dataset="copernicus_dem_glo30_public", scope="11 tiles",
+               status=gate(declared == ["None"] and all(r[k]["nonfinite_pixels"] == 0 for r in out["counties"].values() for k in ZONES)),
+               dataset="copernicus_dem_glo30_public", scope="11 tiles",
                method="band metadata + value scan",
                note="No NoData is declared in the files. Zero is a valid elevation (sea level; ocean pixels are 0) and is NOT "
                     "treated as NoData; it is reported as zero_valued_pixels. The −32767 fill value is the Copernicus DEM handbook "
@@ -285,9 +286,11 @@ def dem(root, report, targets, extents_by_county, perf) -> dict:
                dataset="copernicus_dem_glo30_public", scope="11 tiles", method="product file names (Copernicus_DSM_COG_10_…)")
     report.add(id="rasters.copernicus_dem_glo30_public.vertical_accuracy",
                requirement="vertical accuracy vs surveyed / GNSS benchmarks", threshold="reported",
-               authority="APPROVED (05 §6.5: reported where obtainable)", measured=None, status="NOT_VERIFIED",
+               authority="APPROVED (05 §6.5: reported where obtainable)", measured=None, status="PASS_WITH_LIMITATIONS",
+               approval_id="dem_vertical_accuracy_not_obtainable",
                dataset="copernicus_dem_glo30_public", scope="3 counties", method="none available",
-               note="No surveyed or GNSS benchmarks in hand (risk R-03).")
+               note="No surveyed or GNSS benchmarks in hand (risk R-03): vertical accuracy is NOT VERIFIED. The product's own accuracy "
+                    "statement is not a substitute for independent benchmarks.")
     return out
 
 
@@ -510,17 +513,37 @@ def chirps(root, report, targets, extents_by_county, perf) -> dict:
                measured={"files_with_invalid": len(bad_vals), "cells": sum(bad_vals.values())}, status=gate(not bad_vals),
                dataset="chirps_v3_monthly_m3_extent", scope="550 × 8740 cells", method="value scan")
     thr = spec.THRESHOLDS["chirps_nodata_pct"]["value"]
-    cov = {c: {k: coverage_pct(g, [footprint_wgs84(files[0])]) for k, g in _zones(targets, extents_by_county, c).items()}
-           for c in spec.COUNTIES}
-    report.add(id="rasters.chirps_v3_monthly_m3_extent.coverage", requirement=f"full coverage and NoData ≤ {thr} % (worst month) per zone",
-               threshold={"coverage_pct_min": 99.999, "nodata_pct_max": thr},
-               authority=spec.THRESHOLDS["coverage_pct"]["authority"] + "; NoData " + spec.THRESHOLDS["chirps_nodata_pct"]["authority"],
-               measured={"coverage_pct": cov, "worst_month_nodata_pct": nod_pct},
-               status=gate(all(v >= 99.999 for d in cov.values() for v in d.values())
-                           and all(v <= thr for d in nod_pct.values() for v in d.values())),
+    fp0 = footprint_wgs84(files[0])
+    cov = {c: {k: coverage_pct(g, [fp0]) for k, g in _zones(targets, extents_by_county, c).items()} for c in spec.COUNTIES}
+    gaps = {}
+    g0 = gdal.Open(str(files[0])).GetGeoTransform()
+    for c in spec.COUNTIES:
+        for k, g in _zones(targets, extents_by_county, c).items():
+            d = g.Difference(fp0)
+            if d.IsEmpty() or geo.surface_area(geo.to_equal_area(d)) == 0:
+                continue
+            e, px, n = d.GetEnvelope(), g0[1], 0
+            for i in range(math.floor((e[0] - g0[0]) / px) - 1, math.ceil((e[1] - g0[0]) / px) + 1):
+                for j in range(math.floor((g0[3] - e[3]) / px) - 1, math.ceil((g0[3] - e[2]) / px) + 1):
+                    pt = ogr.Geometry(ogr.wkbPoint)
+                    pt.AddPoint_2D(g0[0] + (i + 0.5) * px, g0[3] - (j + 0.5) * px)
+                    n += int(g.Contains(pt) and not fp0.Contains(pt))
+            gaps[f"{c}/{k}"] = {"uncovered_km2": geo.surface_area(geo.to_equal_area(d)) / 1e6, "uncovered_bounds": list(e),
+                                "product_cell_centres_in_zone_outside_crop": n}
+    report.add(id="rasters.chirps_v3_monthly_m3_extent.coverage", requirement="full coverage per zone; NoData (worst month) reported",
+               threshold={"coverage_pct_min": 99.999, "nodata_pct": "0 passes; > 0 needs an approved threshold (none exists)"},
+               authority=spec.THRESHOLDS["coverage_pct"]["authority"] + "; NoData: no approved threshold",
+               measured={"coverage_pct": cov, "worst_month_nodata_pct": nod_pct, "uncovered": gaps},
+               status=(gate(all(v >= 99.999 for d in cov.values() for v in d.values())) if all(v == 0 for d in nod_pct.values() for v in d.values())
+                       else "FAIL" if not all(v >= 99.999 for d in cov.values() for v in d.values()) else "NOT_VERIFIED"),
                dataset="chirps_v3_monthly_m3_extent", scope="3 counties × 3 zones",
                method="0.05° pixel-centre masks; crop footprint ∩ zone (EPSG:6933)",
-               note="At 0.05° (~5.5 km) Mombasa county holds only a few cell centres: county-level means are coarse.")
+               note="At 0.05° (~5.5 km) Mombasa county holds only a few cell centres: county-level means are coarse. No CHIRPS NoData "
+                    "threshold is approved: the check passes only with 0 % NoData, otherwise it is NOT VERIFIED."
+                    + (" Footprint shortfall against the corrected extents: " + "; ".join(
+                        f"{k} {v['uncovered_km2']:.3f} km² ({v['product_cell_centres_in_zone_outside_crop']} CHIRPS cell centres in it)"
+                        for k, v in gaps.items()) + ". Remedy: a supplementary crop of the missing edge row for all months, or owner "
+                        "acceptance." if gaps else ""))
     summary = {}
     for c in spec.COUNTIES:
         summary[c] = {}
@@ -530,3 +553,258 @@ def chirps(root, report, targets, extents_by_county, perf) -> dict:
                              "monthly_mean_mm": {"min": min(vals), "max": max(vals), "mean": sum(vals) / len(vals)} if vals else None}
     perf["chirps_v3_monthly_m3_extent"] = {"seconds": time.monotonic() - t0, "files": len(files), "bytes_read": nbytes}
     return {"counties": summary, "worst_month_nodata_pct": nod_pct, "coverage_pct": cov, "files": len(files)}
+
+
+# ---- remediation: SoilGrids 2.0 NATIVE-lattice layers (soil/soilgrids_2_native) ---------------------------------
+
+def soilgrids_historical(root, report, targets, extents_by_county, perf) -> dict:
+    """The superseded WCS subsets, still measured so their defect stays on record — under 'historical.' ids, which
+    no gate reads."""
+    from .report import Report
+    r = Report()
+    out = soilgrids(root, r, targets, extents_by_county, perf)
+    for c in r.checks:
+        c.id = "historical." + c.id
+        c.dataset = "soilgrids_2 (WCS subsets, superseded)"
+        report.checks.append(c)
+    perf["soilgrids_2_wcs_historical"] = perf.pop("soilgrids_2", {})
+    return out
+
+
+def _igh_roundtrip_m(bounds) -> float:
+    to = osr.CoordinateTransformation(geo.IGH, geo.WGS84)
+    back = osr.CoordinateTransformation(geo.WGS84, geo.IGH)
+    worst = 0.0
+    for x, y in ((bounds[0], bounds[1]), (bounds[2], bounds[3]), (bounds[0], bounds[3]), (bounds[2], bounds[1])):
+        lon, lat, _ = to.TransformPoint(x, y)
+        x2, y2, _ = back.TransformPoint(lon, lat)
+        worst = max(worst, math.hypot(x2 - x, y2 - y))
+    return worst
+
+
+def soilgrids_native(root, report, targets, extents_by_county, perf, approvals=None) -> dict:
+    """Native-lattice SoilGrids: completeness matrix, per-file identity / grid / CRS / NoData / units against the
+    provider's VRT (acquisition record), coverage of county and corrected-extent zones, definitional value bounds,
+    texture closure, mean vs uncertainty."""
+    import json as _json
+    from . import soil_native
+    from .approvals import Approvals
+    approvals = approvals or Approvals.load()
+    t0 = time.monotonic()
+    ds_id = "soilgrids_2_native"
+    base = root / spec.DATASETS[ds_id]["dir"]
+    rec_path = root / soil_native.RECORD
+    rec = _json.loads(rec_path.read_text()) if rec_path.exists() else {"layers": {}}
+    want = {(c, p, d, s) for c in spec.COUNTIES for p in spec.SOIL_PROPERTIES for d in spec.SOIL_DEPTHS for s in spec.SOIL_STATS}
+    have = {}
+    for f in sorted(base.glob("*/*.tif")) if base.is_dir() else []:
+        m = _SOIL_NAME.match(f.name)
+        cty = next((c for c in spec.COUNTIES if spec.COUNTY_SLUG[c] == f.parent.name), None)
+        key = (cty, m["prop"], m["depth"], m["stat"]) if m and cty else ("?", f.parent.name, f.name, "?")
+        have.setdefault(key, []).append(f)
+    missing = sorted(want - set(have))
+    unexpected = sorted(k for k in have if k not in want)
+    dups = sorted(k for k, v in have.items() if len(v) > 1)
+    matrix = {"expected": len(want), "present": len(set(have) & want), "missing": [list(k) for k in missing],
+              "unexpected": [list(map(str, k)) for k in unexpected], "duplicates": [list(k) for k in dups]}
+    report.add(id=f"rasters.{ds_id}.completeness", requirement="3 counties × 7 properties × 6 depths × {mean, uncertainty} = 252, "
+               "no missing / duplicate / unexpected combination", threshold="252 / 0 / 0 / 0",
+               authority=spec.THRESHOLDS["missing_soil_combinations"]["authority"],
+               measured={k: (v if isinstance(v, int) else len(v)) for k, v in matrix.items()},
+               status=gate(not missing and not unexpected and not dups and len(want) > 0), dataset=ds_id,
+               scope="Nairobi, Mombasa, Nakuru", method="file-name matrix (machine-readable list in sections.rasters.soilgrids_2_native.matrix)")
+    report.add(id=f"rasters.{ds_id}.depths", requirement="the six GlobalSoilMap depth intervals documented by ISRIC",
+               threshold=sorted(spec.SOIL_DEPTH_TOPS_BOTTOMS), authority="PRODUCT (SoilGrids FAQ: depth intervals 0-5 … 100-200 cm)",
+               measured=sorted({k[2] for k in have if k in want}),
+               status=gate(set(spec.SOIL_DEPTHS) <= set(spec.SOIL_DEPTH_TOPS_BOTTOMS) and {k[2] for k in have if k in want} == set(spec.SOIL_DEPTHS)),
+               dataset=ds_id, scope="all files", method="file names vs documented intervals")
+    bad = {k: [] for k in ("identity", "lattice", "crs", "nodata_declaration", "dtype", "scale", "version", "stat_source", "county_grid")}
+    per_file, out = {}, {"counties": {}, "bytes_read": 0, "matrix": matrix}
+    roundtrip = 0.0
+    county_grid = {}
+    for (cty, p, d, st), fl in sorted(have.items()):
+        if (cty, p, d, st) not in want:
+            continue
+        f = fl[0]
+        rel = f.relative_to(root).as_posix()
+        lay = rec["layers"].get(f"{p}_{d}_{st}")
+        o = (lay or {}).get("outputs", {}).get(cty)
+        meta = raster_meta(f)
+        gt = meta["geotransform"]
+        key = f"{cty}/{p}_{d}_{st}"
+        if not lay or not o or o.get("sha256") != _sha(f) or not o.get("identical_to_source_window"):
+            bad["identity"].append(key)
+            continue
+        sgt = lay["source"]["geotransform"]
+        fx, fy = (gt[0] - sgt[0]) / 250.0, (sgt[3] - gt[3]) / 250.0
+        if not (gt[1] == 250.0 and gt[5] == -250.0 and gt[2] == gt[4] == 0.0 and fx.is_integer() and fy.is_integer()
+                and [int(fx), int(fy)] == o["src_window"][:2]):
+            bad["lattice"].append(key)
+        wkt = meta["wkt"]
+        if not (("Interrupted Goode Homolosine" in wkt or "Interrupted_Goode_Homolosine" in wkt) and "WGS" in wkt):
+            bad["crs"].append(key)
+        if meta["nodata"] != lay["source"]["nodata"] or meta["nodata"] is None:
+            bad["nodata_declaration"].append(key)
+        if meta["data_type"] != lay["source"]["data_type"]:
+            bad["dtype"].append(key)
+        if meta["scale"] not in (None, 1.0) or meta["offset"] not in (None, 0.0):
+            bad["scale"].append(key)
+        md = meta["metadata"]
+        smd = lay["source"]["metadata"]
+        if any(md.get(k) != smd.get(k) for k in ("Code_version", "Outputs_version")) or not lay.get("vrt_sha256") \
+                or not (lay.get("vrt_http") or {}).get("last_modified"):
+            bad["version"].append(key)
+        if not lay["vrt_url"].endswith(f"/{p}/{p}_{d}_{st}.vrt"):
+            bad["stat_source"].append(key)
+        bounds = (gt[0], gt[3], meta["size"][0], meta["size"][1])
+        county_grid.setdefault(cty, set()).add(bounds)
+        roundtrip = max(roundtrip, _igh_roundtrip_m(o["bounds_igh"]))
+        per_file[key] = {"path": rel, "geotransform": gt, "size": meta["size"], "nodata": meta["nodata"], "data_type": meta["data_type"],
+                         "source_vrt": lay["vrt_url"], "source_vrt_sha256": lay["vrt_sha256"], "src_window": o["src_window"],
+                         "outputs_version": md.get("Outputs_version")}
+    bad["county_grid"] = [c for c, g in county_grid.items() if len(g) != 1]
+    checks = (("identity", "every output matches its acquisition record (SHA-256) and was verified cell-for-cell identical to the source VRT window",
+               "PRODUCT (acquisition record)"),
+              ("lattice", "pixel exactly 250 m, no rotation, origin on the SOURCE lattice: (origin − VRT origin) / 250 integral and equal to the recorded source window",
+               "APPROVED (05 §6.5 declared vs actual resolution exact; 0 misaligned) + PRODUCT (native lattice)"),
+              ("crs", "native WGS84 Interrupted Goode Homolosine (custom CRS; no EPSG code is required or invented)", "PRODUCT (SoilGrids 2.0)"),
+              ("nodata_declaration", "declared NoData equals the provider's declaration in the source VRT", "PRODUCT (source VRT <NoDataValue>)"),
+              ("dtype", "data type equals the source VRT band", "PRODUCT (source VRT)"),
+              ("scale", "no scale / offset declared: stored integers are in the documented mapped units", "PRODUCT (SoilGrids FAQ: integer mapped units)"),
+              ("version", "source identity: VRT URL, SHA-256 and HTTP Last-Modified recorded; Code_version / Outputs_version equal to the "
+                          "source VRT's (ISRIC's uncertainty VRTs declare none)", "PRODUCT (source VRT metadata)"),
+              ("stat_source", "mean files come from the provider's _mean layer, uncertainty files from its _uncertainty layer",
+               "PRODUCT (SoilGrids layer naming)"),
+              ("county_grid", "all 84 layers of a county share one window (identical bounds and size)", "APPROVED (05 §6.5 grid alignment)"))
+    for k, req, auth in checks:
+        report.add(id=f"rasters.{ds_id}.{k}", requirement=req, threshold=0, authority=auth,
+                   measured={"files_checked": len(per_file), "failing": len(bad[k])},
+                   status=gate(not bad[k] and len(per_file) == len(want)), dataset=ds_id, scope="252 files",
+                   method="per-file metadata vs acquisition record / source VRT", note=", ".join(map(str, bad[k][:6])))
+    report.add(id=f"rasters.{ds_id}.coordinate_operation", requirement="IGH ↔ WGS84 transformation reproducible (window corners round trip)",
+               threshold="≤ 0.001 m", authority="PRODUCT (numerical consistency)",
+               measured={"max_roundtrip_m": roundtrip, "operation": "+proj=igh +datum=WGS84 +units=m (PROJ); the file WKT names the "
+                                                              "same Interrupted Goode Homolosine method on WGS 84"},
+               status=gate(roundtrip <= 0.001 and len(per_file) > 0), dataset=ds_id, scope="window corners", method="PROJ forward + inverse")
+    # values, per county, inside the zones
+    nod_thr = approvals.threshold("soilgrids_nodata_threshold")
+    phys_bad, tex_bad, unc_same = {}, {}, []
+    nod = {}
+    cov = {}
+    for cty in spec.COUNTIES:
+        cdir = base / spec.COUNTY_SLUG[cty]
+        files = sorted(cdir.glob("*.tif")) if cdir.is_dir() else []
+        if not files:
+            continue
+        ref = raster_meta(files[0])
+        gt, wkt = ref["geotransform"], ref["wkt"]
+        zones = _zones(targets, extents_by_county, cty)
+        fp = footprint_wgs84(files[0])
+        masks = {k: geo.mask_for_window(geo.transformed(g, geo.IGH), gt, ref["size"][0], ref["size"][1], wkt) for k, g in zones.items()}
+        cov[cty] = {k: coverage_pct(g, [fp]) for k, g in zones.items()}
+        res = {"window": {"geotransform": gt, "size": ref["size"]}, "zone_cells": {k: int(m.sum()) for k, m in masks.items()},
+               "coverage_pct": cov[cty], "layers": {}}
+        for d in spec.SOIL_DEPTHS:
+            tex = {}
+            for p in spec.SOIL_PROPERTIES:
+                arrs = {}
+                for st in spec.SOIL_STATS:
+                    f = cdir / f"{p}_{d}_{st}.tif"
+                    if not f.exists():
+                        continue
+                    ds = gdal.Open(str(f))
+                    b = ds.GetRasterBand(1)
+                    a = b.ReadAsArray()
+                    nv = b.GetNoDataValue()
+                    ds = None
+                    out["bytes_read"] += a.nbytes
+                    valid = a != nv
+                    arrs[st] = (a, valid)
+                    m = masks["processing_extent"]
+                    v = a[m & valid].astype(np.int64)
+                    key = f"{cty}/{p}_{d}_{st}"
+                    nod.setdefault(key, 100.0 * float((m & ~valid).sum()) / max(1, int(m.sum())))
+                    if st == "mean":
+                        lo, hi = spec.SOIL_NATIVE_UNITS[p]["bounds"]
+                        n_bad = int(((v < lo) | ((v > hi) if hi is not None else False)).sum())
+                    else:
+                        n_bad = int((v < 0).sum())
+                    if n_bad:
+                        phys_bad[key] = n_bad
+                    u = spec.SOIL_NATIVE_UNITS[p]
+                    res["layers"][f"{p}_{d}_{st}"] = {
+                        "nodata_value": nv, "nodata_pct_extent": nod[key],
+                        "nodata_pct_county": {z: 100.0 * float((masks[z] & ~valid).sum()) / max(1, int(masks[z].sum()))
+                                              for z in ("county_geoboundaries", "county_ocha")},
+                        "valid_cells_extent": int(v.size), "min": int(v.min()) if v.size else None, "max": int(v.max()) if v.size else None,
+                        "mean": float(v.mean()) if v.size else None,
+                        "unit": u["mapped"] if st == "mean" else "ratio (Q0.95−Q0.05)/Q0.50 × 10",
+                        "conventional": (f"/{u['factor']} → {u['conventional']}" if st == "mean" else "/10 → ratio"),
+                        "out_of_bounds": n_bad}
+                if "mean" in arrs and "uncertainty" in arrs and np.array_equal(arrs["mean"][0], arrs["uncertainty"][0]):
+                    unc_same.append(f"{cty}/{p}_{d}")
+                if p in ("clay", "sand", "silt") and "mean" in arrs:
+                    tex[p] = arrs["mean"]
+            if len(tex) == 3:
+                allv = tex["clay"][1] & tex["sand"][1] & tex["silt"][1] & masks["processing_extent"]
+                ssum = tex["clay"][0].astype(np.int32) + tex["sand"][0] + tex["silt"][0]
+                dev = np.abs(ssum[allv] - 1000)
+                tex_bad[f"{cty}/{d}"] = {"cells": int(allv.sum()), "outside_tolerance": int((dev > spec.SOIL_TEXTURE_CLOSURE_G_KG).sum()),
+                                         "max_abs_deviation": int(dev.max()) if dev.size else None,
+                                         "nodata_masks_identical": bool(np.array_equal(tex["clay"][1], tex["sand"][1])
+                                                                        and np.array_equal(tex["clay"][1], tex["silt"][1]))}
+        out["counties"][cty] = res
+    report.add(id=f"rasters.{ds_id}.coverage", requirement="full geographic coverage of both county geometries and the corrected processing extent",
+               threshold=99.999, authority=spec.THRESHOLDS["coverage_pct"]["authority"], measured=cov,
+               status=gate(len(cov) == len(spec.COUNTIES) and all(v >= 99.999 for d in cov.values() for v in d.values())),
+               dataset=ds_id, scope="3 counties × 3 zones", method="window footprint (IGH → WGS84, densified) ∩ zone, EPSG:6933")
+    worst = max(nod.values()) if nod else None
+    if not nod:
+        st_nod = "NOT_VERIFIED"
+    elif worst == 0:
+        st_nod = "PASS"
+    elif nod_thr is None:
+        st_nod = "NOT_VERIFIED"
+    else:
+        st_nod = gate(worst <= float(nod_thr))
+    by_cty = {c: max((v for k, v in nod.items() if k.startswith(c + "/")), default=None) for c in spec.COUNTIES}
+    report.add(id=f"rasters.{ds_id}.nodata", requirement="NoData share inside each corrected processing extent (declared provider NoData)",
+               threshold=nod_thr if nod_thr is not None else "no approved threshold (05 §6.5 covers DEM and land cover only)",
+               authority="APPROVED by owner decision 'soilgrids_nodata_threshold'" if nod_thr is not None else
+               "NONE — threshold gap; owner decision 'soilgrids_nodata_threshold' requested",
+               measured={"worst_layer_pct": worst, "worst_by_county_pct": by_cty}, status=st_nod, dataset=ds_id,
+               scope="3 extents × 84 layers", method="declared NoData within the pixel-centre mask of the extent",
+               note="SoilGrids masks non-soil cells (e.g. built-up, water) with NoData; per-layer values in sections.")
+    report.add(id=f"rasters.{ds_id}.physical_bounds", requirement="mean values within the definitional range of the quantity in its "
+               "mapped unit (fractions 0–1000 g/kg; pH×10 0–140; bulk density > 0; SOC 0–10000 dg/kg; CEC ≥ 0); uncertainty ≥ 0",
+               threshold=0, authority="PRODUCT (ISRIC mapped units) + definition of the quantity", measured={"layers_with_violations": len(phys_bad),
+                                                                                                          "cells": sum(phys_bad.values())},
+               status=gate(not phys_bad and len(nod) > 0), dataset=ds_id, scope="processing extents", method="valid cells vs bounds",
+               note=str(dict(list(phys_bad.items())[:6])) if phys_bad else "")
+    report.add(id=f"rasters.{ds_id}.texture_closure", requirement="clay + sand + silt = 1000 g/kg within integer rounding (|Σ − 1000| ≤ 1)",
+               threshold=spec.SOIL_TEXTURE_CLOSURE_G_KG, authority="PRODUCT (README: texture modelled as compositional data summing to 100 %; "
+                                                                    "three integer-rounded means ⇒ ≤ 1 g/kg)",
+               measured={"cells_outside": sum(v["outside_tolerance"] for v in tex_bad.values()),
+                         "max_abs_deviation": max((v["max_abs_deviation"] or 0 for v in tex_bad.values()), default=None),
+                         "nodata_masks_identical": all(v["nodata_masks_identical"] for v in tex_bad.values())},
+               status=gate(bool(tex_bad) and all(v["outside_tolerance"] == 0 for v in tex_bad.values())), dataset=ds_id,
+               scope="3 extents × 6 depths", method="per-cell integer sum of the three texture means")
+    report.add(id=f"rasters.{ds_id}.mean_vs_uncertainty", requirement="mean and uncertainty layers are distinct products with their documented "
+               "semantics (uncertainty = (Q0.95 − Q0.05) / Q0.50 × 10, dimensionless)", threshold="0 identical pairs",
+               authority="PRODUCT (SoilGrids FAQ 'Uncertainty layer')", measured={"identical_pairs": len(unc_same)},
+               status=gate(not unc_same and len(nod) > 0), dataset=ds_id, scope="252 files", method="array comparison per pair")
+    out["per_file"] = per_file
+    out["texture"] = tex_bad
+    out["units"] = spec.SOIL_NATIVE_UNITS
+    out["uncertainty_semantics"] = "(Q0.95 − Q0.05) / Q0.50 × 10 (SoilGrids FAQ); dimensionless ratio; not a standard deviation"
+    perf[ds_id] = {"seconds": time.monotonic() - t0, "files": len(per_file), "bytes_read": out["bytes_read"]}
+    return out
+
+
+def _sha(path: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()

@@ -1,0 +1,80 @@
+{
+ "command": "build-slope",
+ "outputs": [
+  "slope/m3_slope_dsm_glo30_nairobi_epsg32737_30m.tif",
+  "slope/m3_slope_dsm_glo30_mombasa_epsg32737_30m.tif",
+  "slope/m3_slope_dsm_glo30_nakuru_epsg32737_30m.tif",
+  "slope/m3_dem_glo30_dsm_nairobi_epsg32737_30m.tif",
+  "slope/m3_dem_glo30_dsm_mombasa_epsg32737_30m.tif",
+  "slope/m3_dem_glo30_dsm_nakuru_epsg32737_30m.tif"
+ ],
+ "per_county": {
+  "Mombasa": {
+   "bounds_epsg32737": [
+    457170.0,
+    9528120.0,
+    587220.0,
+    9611130.0
+   ],
+   "pixels": 11994945,
+   "seconds": {
+    "cog": 3.3842664120020345,
+    "slope": 1.625911303999601,
+    "total": 8.202390420017764,
+    "warp": 3.164374004001729
+   },
+   "size": [
+    4335,
+    2767
+   ],
+   "slope_mpix_per_s": 7.377367369605878
+  },
+  "Nairobi": {
+   "bounds_epsg32737": [
+    229410.0,
+    9795120.0,
+    309270.0,
+    9886440.0
+   ],
+   "pixels": 8103128,
+   "seconds": {
+    "cog": 2.3371721019793767,
+    "slope": 1.1305600010091439,
+    "total": 5.551553805009462,
+    "warp": 2.069803402002435
+   },
+   "size": [
+    2662,
+    3044
+   ],
+   "slope_mpix_per_s": 7.167357763203284
+  },
+  "Nakuru": {
+   "bounds_epsg32737": [
+    79860.0,
+    9862830.0,
+    246120.0,
+    10050060.0
+   ],
+   "pixels": 34587622,
+   "seconds": {
+    "cog": 10.053388011001516,
+    "slope": 4.884145387011813,
+    "total": 24.061237277986947,
+    "warp": 9.061181981000118
+   },
+   "size": [
+    5542,
+    6241
+   ],
+   "slope_mpix_per_s": 7.081611880755496
+  }
+ },
+ "seconds": 40.96056248698733,
+ "seconds_total": 40.957778687006794,
+ "stac_items": 6,
+ "summary": {
+  "counties": 3,
+  "pixels": 54685695
+ }
+}

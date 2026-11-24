@@ -22,6 +22,8 @@ class Check:
     method: str
     evidence: str = ""
     note: str = ""
+    approval_id: str = ""        # the owner approval a PASS_WITH_LIMITATIONS needs (see approvals.py)
+    approval_ref: str = ""       # set when that approval exists
 
     def __post_init__(self):
         if self.status not in STATUSES:
@@ -53,6 +55,20 @@ class Report:
             raise ValueError(f"duplicate check id {c.id}")
         self.checks.append(c)
         return c
+
+    def apply_approvals(self, approvals) -> None:
+        """PASS_WITH_LIMITATIONS stands only with an explicit owner approval; otherwise NOT_VERIFIED."""
+        for c in self.checks:
+            if c.status != "PASS_WITH_LIMITATIONS":
+                continue
+            ref = approvals.ref(c.approval_id) if c.approval_id else None
+            if ref:
+                c.approval_ref = ref
+            else:
+                c.status = "NOT_VERIFIED"
+                c.note = (f"AWAITING OWNER APPROVAL '{c.approval_id}': the technical check passes with a documented limitation "
+                          "that has not been approved. " if c.approval_id else
+                          "Limitation without an approval route: not accepted. ") + c.note
 
     def error(self, phase: str, exc: BaseException) -> None:
         self.errors.append({"phase": phase, "error": f"{type(exc).__name__}: {exc}"})

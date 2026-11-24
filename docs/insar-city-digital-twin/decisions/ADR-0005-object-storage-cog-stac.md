@@ -30,3 +30,8 @@ Cross-border transfer rules.
 
 **M2 (2026-11-24):** no object-storage provider was introduced (not approved; Q-02 open). The twin
 database stores no files; evidence files arrive with M13.
+
+**M3 remediation (2026-11-24):** the slope derivatives and the metric DEM they are computed from are COGs
+indexed by a static STAC 1.0 catalogue, as decided here. Because no object-storage provider is approved (Q-02
+still open), the assets stay in the M3 derived-products area with local `file://` hrefs — the convention the M3
+source-raster catalogue already used; no storage was introduced. Moving them is a re-href once a provider exists.

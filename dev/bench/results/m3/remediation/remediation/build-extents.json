@@ -1,0 +1,73 @@
+{
+ "command": "build-extents",
+ "path": "/home/christinendungu/.local/share/pe-m3-derived/extents/m3_processing_extents_level12_geodesic2km_v2.geojson",
+ "per_county": {
+  "Mombasa": {
+   "aeqd_centre_lonlat": [
+    39.256857,
+    -3.857984
+   ],
+   "core_area_km2": 5185.331039689621,
+   "distance_m": 2000.0,
+   "extent_area_km2": 6041.765189444194,
+   "max_chord_sag_m": 0.03764943479778182,
+   "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+   "segments_per_quadrant": 128
+  },
+  "Nairobi": {
+   "aeqd_centre_lonlat": [
+    36.896067,
+    -1.453142
+   ],
+   "core_area_km2": 4078.762504235091,
+   "distance_m": 2000.0,
+   "extent_area_km2": 4722.340317100782,
+   "max_chord_sag_m": 0.03764943479778182,
+   "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+   "segments_per_quadrant": 128
+  },
+  "Nakuru": {
+   "aeqd_centre_lonlat": [
+    36.065032,
+    -0.451036
+   ],
+   "core_area_km2": 13818.108791398601,
+   "distance_m": 2000.0,
+   "extent_area_km2": 15872.955072537317,
+   "max_chord_sag_m": 0.03764943479778182,
+   "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+   "segments_per_quadrant": 128
+  }
+ },
+ "repairs": {},
+ "rounding_repairs": {
+  "1121141580": [
+   {
+    "area_km2_before": 119.57720134387172,
+    "precision": 9,
+    "repair": "MakeValid after rounding"
+   }
+  ]
+ },
+ "seconds": 16.300696634018095,
+ "selection": {
+  "Mombasa": {
+   "closure": 42,
+   "seeds": 10,
+   "seeds_geoboundaries": 10,
+   "seeds_ocha": 9
+  },
+  "Nairobi": {
+   "closure": 33,
+   "seeds": 17,
+   "seeds_geoboundaries": 16,
+   "seeds_ocha": 17
+  },
+  "Nakuru": {
+   "closure": 108,
+   "seeds": 95,
+   "seeds_geoboundaries": 94,
+   "seeds_ocha": 95
+  }
+ }
+}

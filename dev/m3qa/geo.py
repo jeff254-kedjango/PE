@@ -213,3 +213,216 @@ def geodesic_buffer_distance_stats(extent: ogr.Geometry, core: ogr.Geometry, sam
         return ds[min(len(ds) - 1, max(0, int(math.ceil(f * len(ds))) - 1))]
     return {"samples": len(ds), "min_m": ds[0], "p01_m": q(0.01), "p05_m": q(0.05), "median_m": q(0.5),
             "p95_m": q(0.95), "max_m": ds[-1]}
+
+
+# ---- remediation: exact ground distances and geodesic buffers ------------------------------------------
+
+def aeqd_at(lon: float, lat: float) -> osr.SpatialReference:
+    """Azimuthal equidistant CRS centred on (lon, lat). On the ellipsoid PROJ computes the radial distance
+    from the centre geodesically, so |(x, y)| of any point IS its geodesic distance from the centre."""
+    s = osr.SpatialReference()
+    s.ImportFromProj4(f"+proj=aeqd +lat_0={lat:.10f} +lon_0={lon:.10f} +datum=WGS84 +units=m +no_defs")
+    s.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    return s
+
+
+def vincenty_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Geodesic distance on WGS84 (Vincenty inverse). Independent reference for the AEQD measurement."""
+    a, f = 6378137.0, 1 / 298.257223563
+    b = a * (1 - f)
+    L = math.radians(lon2 - lon1)
+    U1, U2 = math.atan((1 - f) * math.tan(math.radians(lat1))), math.atan((1 - f) * math.tan(math.radians(lat2)))
+    sU1, cU1, sU2, cU2 = math.sin(U1), math.cos(U1), math.sin(U2), math.cos(U2)
+    lam = L
+    for _ in range(200):
+        sl, cl = math.sin(lam), math.cos(lam)
+        ss = math.hypot(cU2 * sl, cU1 * sU2 - sU1 * cU2 * cl)
+        if ss == 0:
+            return 0.0
+        cs = sU1 * sU2 + cU1 * cU2 * cl
+        sig = math.atan2(ss, cs)
+        sa = cU1 * cU2 * sl / ss
+        c2a = 1 - sa * sa
+        c2sm = cs - 2 * sU1 * sU2 / c2a if c2a else 0.0
+        C = f / 16 * c2a * (4 + f * (4 - 3 * c2a))
+        prev, lam = lam, L + (1 - C) * f * sa * (sig + C * ss * (c2sm + C * cs * (-1 + 2 * c2sm * c2sm)))
+        if abs(lam - prev) < 1e-13:
+            break
+    u2 = c2a * (a * a - b * b) / (b * b)
+    A = 1 + u2 / 16384 * (4096 + u2 * (-768 + u2 * (320 - 175 * u2)))
+    B = u2 / 1024 * (256 + u2 * (-128 + u2 * (74 - 47 * u2)))
+    ds = B * ss * (c2sm + B / 4 * (cs * (-1 + 2 * c2sm * c2sm) - B / 6 * c2sm * (-3 + 4 * ss * ss) * (-3 + 4 * c2sm * c2sm)))
+    return b * A * (sig - ds)
+
+
+def polygonal(g: ogr.Geometry) -> ogr.Geometry:
+    """The polygonal part of a geometry (MakeValid may return a collection with stray lines/points)."""
+    return multipolygon([g.GetGeometryRef(i) for i in range(g.GetGeometryCount())]
+                        if ogr.GT_Flatten(g.GetGeometryType()) == ogr.wkbGeometryCollection else [g])
+
+
+def repair(g: ogr.Geometry) -> Tuple[ogr.Geometry, dict]:
+    """GEOS MakeValid (keeps every part of the input, unlike buffer(0)); returns the repaired multipolygon and
+    a before/after record. Valid input is returned unchanged."""
+    if g.IsValid():
+        return geo_multi(g), {"repaired": False}
+    fixed = polygonal(g.MakeValid())
+    b0 = g.Buffer(0)
+    rec = {"repaired": True, "method": "GEOS MakeValid (polygonal parts kept)", "valid_after": fixed.IsValid(),
+           "area_km2_after": area_km2(fixed), "area_km2_buffer0_alternative": area_km2(b0),
+           "vertices_before": _vertices(g), "vertices_after": _vertices(fixed)}
+    return fixed, rec
+
+
+def geo_multi(g: ogr.Geometry) -> ogr.Geometry:
+    return g.Clone() if ogr.GT_Flatten(g.GetGeometryType()) == ogr.wkbMultiPolygon else multipolygon([g])
+
+
+def _vertices(g: ogr.Geometry) -> int:
+    n = g.GetPointCount()
+    return n + sum(_vertices(g.GetGeometryRef(i)) for i in range(g.GetGeometryCount()))
+
+
+def geodesic_buffer(core: ogr.Geometry, distance_m: float, segments: int) -> Tuple[ogr.Geometry, dict]:
+    """Buffer `core` (EPSG:4326) by `distance_m` on the ground: built in an azimuthal-equidistant CRS centred on
+    the core's centroid, `segments` per quadrant. Returns the buffer and its construction parameters."""
+    a = aeqd_for(core)
+    out = make_valid(transformed(transformed(core, a).Buffer(distance_m, segments), WGS84, a))
+    c = core.Centroid()
+    return geo_multi(out), {"method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+                            "aeqd_centre_lonlat": [round(c.GetX(), 6), round(c.GetY(), 6)], "distance_m": distance_m,
+                            "segments_per_quadrant": segments,
+                            "max_chord_sag_m": distance_m * (1 - math.cos(math.pi / (4 * segments)))}
+
+
+def _rings(g: ogr.Geometry):
+    t = ogr.GT_Flatten(g.GetGeometryType())
+    if t == ogr.wkbLinearRing or t == ogr.wkbLineString:
+        yield g
+    for i in range(g.GetGeometryCount()):
+        yield from _rings(g.GetGeometryRef(i))
+
+
+def _chunks(g: ogr.Geometry, size: int = 64, densify_deg: float = 0.0005):
+    """Boundary of `g` as short linestrings (≤ `size` segments) with their envelopes, for local queries. Edges are
+    first densified in lon/lat (≤ `densify_deg`, ≈ 55 m): an EPSG:4326 edge is a straight line in lon/lat, which a
+    projection of its end points alone would not represent for long edges."""
+    out = []
+    for r in _rings(g):
+        r = r.Clone()
+        r.Segmentize(densify_deg)
+        pts = [r.GetPoint_2D(i) for i in range(r.GetPointCount())]
+        for i in range(0, max(1, len(pts) - 1), size):
+            seg = pts[i:i + size + 1]
+            if len(seg) < 2:
+                continue
+            ls = ogr.Geometry(ogr.wkbLineString)
+            for x, y in seg:
+                ls.AddPoint_2D(x, y)
+            out.append((ls, ls.GetEnvelope()))
+    return out
+
+
+def ground_distance_to_boundary(lon: float, lat: float, chunks, search_deg: float) -> Tuple[float, float]:
+    """Exact ground distance (m) from (lon, lat) to the nearest boundary chunk within `search_deg`, measured in an
+    AEQD centred on the point (radial distance = geodesic distance), and the azimuth (deg) of that nearest point."""
+    s = aeqd_at(lon, lat)
+    t = osr.CoordinateTransformation(WGS84, s)
+    best, az = math.inf, float("nan")
+    o = ogr.Geometry(ogr.wkbPoint)
+    o.AddPoint_2D(0.0, 0.0)
+    for ls, e in chunks:
+        if e[0] > lon + search_deg or e[1] < lon - search_deg or e[2] > lat + search_deg or e[3] < lat - search_deg:
+            continue
+        h = ls.Clone()
+        h.Transform(t)
+        d = h.Distance(o)
+        if d < best:
+            best = d
+            # nearest point on the chunk: project the origin onto each segment
+            for i in range(h.GetPointCount() - 1):
+                (x1, y1), (x2, y2) = h.GetPoint_2D(i), h.GetPoint_2D(i + 1)
+                dx, dy = x2 - x1, y2 - y1
+                tt = 0.0 if dx == dy == 0 else max(0.0, min(1.0, -(x1 * dx + y1 * dy) / (dx * dx + dy * dy)))
+                px, py = x1 + tt * dx, y1 + tt * dy
+                if abs(math.hypot(px, py) - d) < 1e-6:
+                    az = (math.degrees(math.atan2(px, py)) + 360.0) % 360.0
+                    break
+    return best, az
+
+
+def measure_ground_buffer(extent: ogr.Geometry, core: ogr.Geometry, *, spacing_m: float = 250.0,
+                          search_m: float = 6000.0) -> dict:
+    """For a buffer EXTENT of a CORE, the ground distance from points sampled every `spacing_m` along every ring
+    of the extent (outer and inner) to the core boundary — measured exactly per sample (AEQD centred on the
+    sample), independent of the projection the buffer was built in. Distances are summarised overall and per
+    45° sector of the direction from the sample to its nearest core point; samples inside the core score 0."""
+    loc = aeqd_for(extent)
+    to_loc = osr.CoordinateTransformation(WGS84, loc)
+    back = osr.CoordinateTransformation(loc, WGS84)
+    chunks = _chunks(core)
+    search_deg = search_m / 110000.0 * 1.2
+    samples = []
+    for ring in _rings(extent):
+        r = ring.Clone()
+        r.Transform(to_loc)
+        ls = ogr.Geometry(ogr.wkbLineString)
+        for i in range(r.GetPointCount()):
+            ls.AddPoint_2D(*r.GetPoint_2D(i))
+        ls.Segmentize(spacing_m)
+        n = ls.GetPointCount()
+        acc, last = 0.0, None
+        for i in range(n):
+            p = ls.GetPoint_2D(i)
+            if last is not None:
+                acc += math.hypot(p[0] - last[0], p[1] - last[1])
+            if last is None or acc >= spacing_m * 0.999:
+                x, y, _ = back.TransformPoint(p[0], p[1])
+                samples.append((x, y))
+                acc = 0.0
+            last = p
+    pts_in_core = 0
+    ds, sectors, worst = [], {}, []
+    for x, y in samples:
+        pt = ogr.Geometry(ogr.wkbPoint)
+        pt.AddPoint_2D(x, y)
+        if core.Contains(pt):
+            pts_in_core += 1
+            d, az = 0.0, float("nan")
+        else:
+            d, az = ground_distance_to_boundary(x, y, chunks, search_deg)
+        ds.append(d)
+        key = "unknown" if math.isnan(az) else ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[int(((az + 22.5) % 360) // 45)]
+        s = sectors.setdefault(key, {"n": 0, "min_m": math.inf, "max_m": -math.inf})
+        s["n"] += 1
+        s["min_m"] = min(s["min_m"], d)
+        s["max_m"] = max(s["max_m"], d)
+        worst.append((d, round(x, 7), round(y, 7)))
+    srt = sorted(ds)
+
+    def q(f):
+        return srt[min(len(srt) - 1, max(0, int(math.ceil(f * len(srt))) - 1))] if srt else None
+    worst.sort()
+    return {"samples": len(ds), "spacing_m": spacing_m, "samples_inside_core": pts_in_core,
+            "min_m": srt[0] if srt else None, "p01_m": q(0.01), "median_m": q(0.5), "p99_m": q(0.99),
+            "max_m": srt[-1] if srt else None, "sectors": dict(sorted(sectors.items())),
+            "closest_samples": [{"d_m": d, "lon": x, "lat": y} for d, x, y in worst[:3]],
+            "farthest_samples": [{"d_m": d, "lon": x, "lat": y} for d, x, y in worst[-3:]],
+            "method": "every extent ring sampled at a fixed ground spacing; each sample's distance to the core boundary "
+                      "measured in an azimuthal-equidistant CRS centred on that sample (radial distance = geodesic)"}
+
+
+def export_valid(g: ogr.Geometry, precision: int = 9, rec: list = None) -> dict:
+    """GeoJSON geometry at `precision` decimals that is still VALID after the rounding (rounding can create
+    self-intersections): an invalid rounded geometry is repaired (MakeValid, polygonal parts) and re-rounded."""
+    import json
+    cur = g
+    for _ in range(4):
+        gj = json.loads(cur.ExportToJson([f"COORDINATE_PRECISION={precision}"]))
+        back = ogr.CreateGeometryFromJson(json.dumps(gj))
+        if back.IsValid() and not back.IsEmpty():
+            return gj
+        if rec is not None:
+            rec.append({"precision": precision, "area_km2_before": area_km2(g), "repair": "MakeValid after rounding"})
+        cur = polygonal(back.MakeValid())
+    raise ValueError("geometry cannot be exported valid at this precision")

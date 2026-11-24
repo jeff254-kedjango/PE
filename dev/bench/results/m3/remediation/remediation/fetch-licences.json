@@ -1,0 +1,29 @@
+{
+ "command": "fetch-licences",
+ "errors": {},
+ "fetched": [
+  "copernicus_dem/cdse_cop_dem_collection.html",
+  "copernicus_dem/cdse_ccm_cop_dem_licences.pdf",
+  "copernicus_dem/aws_copernicus_dem_readme.html",
+  "copernicus_dem/aws_registry_copernicus_dem.html",
+  "soilgrids/soilgrids_README.md",
+  "soilgrids/soilgrids_checksum.sha256.txt",
+  "soilgrids/soilgrids_docs_index.html",
+  "soilgrids/soilgrids_faq_layers.html",
+  "hydrosheds/HydroSHEDS_TechDoc_v1_4.pdf",
+  "hydrosheds/HydroBASINS_TechDoc_v1c.pdf",
+  "hydrosheds/HydroRIVERS_TechDoc_v10.pdf",
+  "hydrosheds/hydrosheds_hydrobasins.html",
+  "hydrosheds/hydrosheds_hydrorivers.html",
+  "chirps/chc_chirps3.html",
+  "ocha/hdx_cod_ab_ken_package.json"
+ ],
+ "kept": [],
+ "seconds": 18.1575595579925,
+ "status": "OK",
+ "summary": {
+  "errors": 0,
+  "fetched": 15,
+  "kept": 0
+ }
+}

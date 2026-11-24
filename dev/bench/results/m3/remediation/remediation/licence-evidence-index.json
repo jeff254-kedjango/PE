@@ -1,0 +1,170 @@
+{
+ "files": {
+  "chirps/chc_chirps3.html": {
+   "bytes": 49029,
+   "content_type": "text/html; charset=utf-8",
+   "etag": "W/\"1795524248-0\"",
+   "final_url": "https://www.chc.ucsb.edu/data/chirps3",
+   "http_status": 200,
+   "last_modified": "Tue, 24 Nov 2026 12:44:08 GMT",
+   "retrieved_utc": "2026-11-24T13:17:59+00:00",
+   "sha256": "b54a46c402bdff7290800c51741755d88a2869ec45708d51965f4ccedf6d7113",
+   "url": "https://www.chc.ucsb.edu/data/chirps3"
+  },
+  "copernicus_dem/aws_copernicus_dem_readme.html": {
+   "bytes": 8536,
+   "content_type": "text/html",
+   "etag": "\"022cee281269bfa9eafa36401ef3e104\"",
+   "final_url": "https://copernicus-dem-30m.s3.amazonaws.com/readme.html",
+   "http_status": 200,
+   "last_modified": "Wed, 22 Nov 2023 10:39:04 GMT",
+   "retrieved_utc": "2026-11-24T13:17:50+00:00",
+   "sha256": "922461d55070e3c7e0cf2903ec54190d69e3773da2dc9e776a3f03566cfd56d2",
+   "url": "https://copernicus-dem-30m.s3.amazonaws.com/readme.html"
+  },
+  "copernicus_dem/aws_registry_copernicus_dem.html": {
+   "bytes": 10002,
+   "content_type": "text/html",
+   "etag": "\"131a88a4577e656bc855562868bf6377\"",
+   "final_url": "https://registry.opendata.aws/copernicus-dem/",
+   "http_status": 200,
+   "last_modified": "Mon, 23 Nov 2026 20:22:18 GMT",
+   "retrieved_utc": "2026-11-24T13:17:52+00:00",
+   "sha256": "04b2d63198acecd854a2a04100feb63d71aeecd83773c692b7f5093a0a4defca",
+   "url": "https://registry.opendata.aws/copernicus-dem/"
+  },
+  "copernicus_dem/cdse_ccm_cop_dem_licences.pdf": {
+   "bytes": 499914,
+   "content_type": "application/pdf",
+   "etag": "\"7a0ca-636bb431b8d6e\"",
+   "final_url": "https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf",
+   "http_status": 200,
+   "last_modified": "Wed, 04 Jun 2025 09:02:52 GMT",
+   "retrieved_utc": "2026-11-24T13:17:49+00:00",
+   "sha256": "bb4a01dcd7f61acefa81c9ccd76af975e12096158169acf0d7b5c44c26c8701f",
+   "url": "https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf"
+  },
+  "copernicus_dem/cdse_cop_dem_collection.html": {
+   "bytes": 114311,
+   "content_type": "text/html; charset=UTF-8",
+   "etag": "\"1795525501\"",
+   "final_url": "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM",
+   "http_status": 200,
+   "last_modified": "Tue, 24 Nov 2026 13:05:01 GMT",
+   "retrieved_utc": "2026-11-24T13:17:43+00:00",
+   "sha256": "476aaa8b75d9f3cec2959f152bc578bdebdbcc597f9543b7622428d9cd2bc4f9",
+   "url": "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM"
+  },
+  "hydrosheds/HydroBASINS_TechDoc_v1c.pdf": {
+   "bytes": 269329,
+   "content_type": "application/pdf",
+   "etag": null,
+   "final_url": "https://data.hydrosheds.org/file/technical-documentation/HydroBASINS_TechDoc_v1c.pdf",
+   "http_status": 200,
+   "last_modified": "Sat, 21 Nov 2026 11:27:08 GMT",
+   "retrieved_utc": "2026-11-24T13:17:56+00:00",
+   "sha256": "5b042271b41cd855a3c72fc9156baae6bc73ad72297ccd0e8f9ae99a1241b570",
+   "url": "https://data.hydrosheds.org/file/technical-documentation/HydroBASINS_TechDoc_v1c.pdf"
+  },
+  "hydrosheds/HydroRIVERS_TechDoc_v10.pdf": {
+   "bytes": 534461,
+   "content_type": "application/pdf",
+   "etag": null,
+   "final_url": "https://data.hydrosheds.org/file/technical-documentation/HydroRIVERS_TechDoc_v10.pdf",
+   "http_status": 200,
+   "last_modified": "Tue, 17 Nov 2026 11:11:32 GMT",
+   "retrieved_utc": "2026-11-24T13:17:58+00:00",
+   "sha256": "4afcdb2b54b93793a0196c2795ffe8ba6e7364a2ef31ecc2f783a7dd3b5df573",
+   "url": "https://data.hydrosheds.org/file/technical-documentation/HydroRIVERS_TechDoc_v10.pdf"
+  },
+  "hydrosheds/HydroSHEDS_TechDoc_v1_4.pdf": {
+   "bytes": 475736,
+   "content_type": "application/pdf",
+   "etag": null,
+   "final_url": "https://data.hydrosheds.org/file/technical-documentation/HydroSHEDS_TechDoc_v1_4.pdf",
+   "http_status": 200,
+   "last_modified": "Sat, 14 Nov 2026 12:51:40 GMT",
+   "retrieved_utc": "2026-11-24T13:17:55+00:00",
+   "sha256": "66d20ae9365c9c4a410a5af4bd27954ae6a736dce8f45f2fd1475f0fdfa407e4",
+   "url": "https://data.hydrosheds.org/file/technical-documentation/HydroSHEDS_TechDoc_v1_4.pdf"
+  },
+  "hydrosheds/hydrosheds_hydrobasins.html": {
+   "bytes": 47551,
+   "content_type": "text/html; charset=utf-8",
+   "etag": null,
+   "final_url": "https://www.hydrosheds.org/products/hydrobasins",
+   "http_status": 200,
+   "last_modified": "Sun, 22 Nov 2026 12:16:54 GMT",
+   "retrieved_utc": "2026-11-24T13:17:59+00:00",
+   "sha256": "2f445a22939d08afb849d8e74d7a3a820ba39fd5e396045f44e2c8ebbfb50fd2",
+   "url": "https://www.hydrosheds.org/products/hydrobasins"
+  },
+  "hydrosheds/hydrosheds_hydrorivers.html": {
+   "bytes": 31468,
+   "content_type": "text/html; charset=utf-8",
+   "etag": null,
+   "final_url": "https://www.hydrosheds.org/products/hydrorivers",
+   "http_status": 200,
+   "last_modified": "Mon, 23 Nov 2026 08:49:09 GMT",
+   "retrieved_utc": "2026-11-24T13:17:59+00:00",
+   "sha256": "ea8ca5f29c27452ff1fa972bef481576756f091b7070b004a84112595eb4bd9f",
+   "url": "https://www.hydrosheds.org/products/hydrorivers"
+  },
+  "ocha/hdx_cod_ab_ken_package.json": {
+   "bytes": 16871,
+   "content_type": "application/json;charset=utf-8",
+   "etag": null,
+   "final_url": "https://data.humdata.org/api/3/action/package_show?id=2c0b7571-4bef-4347-9b81-b2174c13f9ef",
+   "http_status": 200,
+   "last_modified": null,
+   "retrieved_utc": "2026-11-24T13:18:01+00:00",
+   "sha256": "2a32eef8ac3e216383ee9084b9229ef30ac8025ceb376378505c356335010cd0",
+   "url": "https://data.humdata.org/api/3/action/package_show?id=2c0b7571-4bef-4347-9b81-b2174c13f9ef"
+  },
+  "soilgrids/soilgrids_README.md": {
+   "bytes": 3580,
+   "content_type": "text/markdown; charset=utf-8",
+   "etag": "\"10770755106-1590655054-3580\"",
+   "final_url": "https://files.isric.org/soilgrids/latest/data/README.md",
+   "http_status": 200,
+   "last_modified": "Thu, 28 May 2020 08:37:34 GMT",
+   "retrieved_utc": "2026-11-24T13:17:52+00:00",
+   "sha256": "188c8f27aac6560b5525d5bf1c24dd02719f15fd767abf79c66fe1104f3ae3b6",
+   "url": "https://files.isric.org/soilgrids/latest/data/README.md"
+  },
+  "soilgrids/soilgrids_checksum.sha256.txt": {
+   "bytes": 76,
+   "content_type": "text/plain; charset=utf-8",
+   "etag": "\"13575302075-1675089256-76\"",
+   "final_url": "https://files.isric.org/soilgrids/latest/data/checksum.sha256.txt",
+   "http_status": 200,
+   "last_modified": "Mon, 30 Jan 2023 14:34:16 GMT",
+   "retrieved_utc": "2026-11-24T13:17:53+00:00",
+   "sha256": "5e60265dbe5848d1024f2974cf4b3ce1d47ad72c6fef54d5a505efa6222b68e9",
+   "url": "https://files.isric.org/soilgrids/latest/data/checksum.sha256.txt"
+  },
+  "soilgrids/soilgrids_docs_index.html": {
+   "bytes": 34690,
+   "content_type": "text/html",
+   "etag": "\"6b058b22-8782\"",
+   "final_url": "https://docs.isric.org/globaldata/soilgrids/index.html",
+   "http_status": 200,
+   "last_modified": "Tue, 24 Nov 2026 13:03:30 GMT",
+   "retrieved_utc": "2026-11-24T13:17:53+00:00",
+   "sha256": "d1d189825a9de0d055153720f4eeb5adb058450ec375c5d5cd5ce9e8cec8c051",
+   "url": "https://docs.isric.org/globaldata/soilgrids/index.html"
+  },
+  "soilgrids/soilgrids_faq_layers.html": {
+   "bytes": 47346,
+   "content_type": "text/html",
+   "etag": "\"6b058b22-b8f2\"",
+   "final_url": "https://docs.isric.org/globaldata/soilgrids/SoilGrids_faqs_01.html",
+   "http_status": 200,
+   "last_modified": "Tue, 24 Nov 2026 13:03:30 GMT",
+   "retrieved_utc": "2026-11-24T13:17:54+00:00",
+   "sha256": "1b0a5c1e951092827eed732dff02deed6ed9aad6f2ff0b54543444dc46259772",
+   "url": "https://docs.isric.org/globaldata/soilgrids/SoilGrids_faqs_01.html"
+  }
+ },
+ "format": "pe-m3-licence-evidence/1"
+}

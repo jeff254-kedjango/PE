@@ -98,7 +98,7 @@ def hydrobasins(root: Path, report: Report, targets: Dict, extents_by_county: Di
                     region_invalid += inr
             region_n += inr
             if full and inr:
-                l12[hid] = {"env": e, "geom": geo.make_valid(g.Clone()), "next_down": nd[hid],
+                l12[hid] = {"env": e, "geom": geo.repair(g.Clone())[0], "source_valid": bool(v), "next_down": nd[hid],
                             **{k: f.GetField(k) for k in ("SUB_AREA", "UP_AREA", "PFAF_ID", "MAIN_BAS", "ORDER", "COAST", "ENDO")}}
         dangling = sum(1 for d in nd.values() if d != 0 and d not in ids)
         levels[f"{lv:02d}"] = {"features": len(ids), "duplicate_ids": dup, "null": null, "empty": empty,
@@ -119,12 +119,13 @@ def hydrobasins(root: Path, report: Report, targets: Dict, extents_by_county: Di
                dataset="hydrobasins_africa_v1c", scope="levels 01–12 (Africa)", method="full attribute scan")
     inval = {k: v.get("invalid_all", v.get("invalid_in_region")) for k, v in levels.items()}
     report.add(id="hydrology.hydrobasins.geometry", requirement="no null/empty geometry; invalid geometries counted (full scan at L12, study region at L01–11)",
-               threshold="0 null/empty; invalid reported, made valid (buffer 0) before use", authority="PRODUCT",
+               threshold="0 null/empty; invalid reported", authority="PRODUCT",
                measured={"null": sum(v["null"] for v in levels.values()), "empty": sum(v["empty"] for v in levels.values()),
                          "invalid": inval},
-               status=gate(all(v["null"] == v["empty"] == 0 for v in levels.values()),
-                           limitations=any(inval.values())), dataset="hydrobasins_africa_v1c",
-               scope="L12 all 230k features; L01–11 study region", method="GEOS IsValid")
+               status=gate(all(v["null"] == v["empty"] == 0 for v in levels.values())), dataset="hydrobasins_africa_v1c",
+               scope="L12 all 230k features; L01–11 study region", method="GEOS IsValid",
+               note="Invalid source polygons are counted, never modified; the polygons M3 uses are checked (and repaired in a derived "
+                    "copy where needed) by hydrology.hydrobasins.selected_geometry / repaired_derivative.")
 
     # independent reproduction of the selection
     up = defaultdict(list)
@@ -162,6 +163,19 @@ def hydrobasins(root: Path, report: Report, targets: Dict, extents_by_county: Di
                    authority="APPROVED (07 M3 row)", measured={"inflows_from_outside": len(leaks)}, status=gate(not leaks),
                    dataset="hydrobasins_africa_v1c", scope=f"{county}, Level 12", method="NEXT_DOWN reverse adjacency")
         os_, oc = select_upstream(targets["ocha"][county], l12, full_up, region_ids)
+        useeds = seeds | os_
+        uclos = upstream_closure(useeds, full_up)
+        sel[county].update({"union_seeds": sorted(useeds), "union_closure": sorted(uclos)})
+        uleaks = [u for b in uclos for u in full_up.get(b, ()) if u not in uclos]
+        report.add(id=f"hydrology.hydrobasins.union_selection.{county.lower()}",
+                   requirement=f"{county}: ADR-0012 union-policy selection (basins intersecting either county source, recursive upstream) "
+                               "is reproducible, inside the loaded region and upstream-closed",
+                   threshold="0 outside region / 0 inflows", authority="APPROVED (ADR-0012 'processing extent is the union of sources'; 07 M3 row)",
+                   measured={"seeds_geoboundaries": len(seeds), "seeds_ocha": len(os_), "seeds_union": len(useeds), "closure": len(uclos),
+                             "closure_outside_region": len(uclos - set(l12)), "inflows_from_outside": len(uleaks),
+                             "added_vs_geoboundaries_only": len(uclos - closure)},
+                   status=gate(bool(uclos) and not (uclos - set(l12)) and not uleaks), dataset="hydrobasins_africa_v1c",
+                   scope=f"{county}, Level 12", method="exact intersection (area > 0) with each county source; union of seeds; NEXT_DOWN reversal")
         sens[county] = {"ocha_seeds": len(os_), "ocha_closure": len(oc), "added_by_ocha": sorted(oc - closure),
                         "removed_by_ocha": sorted(closure - oc),
                         "added_sub_area_km2": sum(l12[i]["SUB_AREA"] for i in oc - closure if i in l12)}
@@ -171,9 +185,68 @@ def hydrobasins(root: Path, report: Report, targets: Dict, extents_by_county: Di
                    measured={k: (len(v) if isinstance(v, list) else v) for k, v in sens[county].items()},
                    status="INFORMATIONAL", dataset="hydrobasins_africa_v1c", scope=county, method="same method, OCHA county")
     perf["hydrobasins"] = {"seconds": time.monotonic() - t0, "files": 1, "bytes_read": arch.stat().st_size}
+    keep = {i for s in sel.values() for i in s["closure"]} | {i for s in sel.values() for i in s["union_closure"]}
+    sel_invalid = sorted(i for i in keep if i in l12 and not l12[i]["source_valid"])
+    report.add(id="hydrology.hydrobasins.selected_geometry",
+               requirement="selected (union-policy) Level-12 geometries are valid as used: invalid source polygons repaired in a derived copy",
+               threshold="0 invalid after repair", authority="PRODUCT (geometry validity for overlay)",
+               measured={"selected": len(keep), "invalid_in_source": len(sel_invalid),
+                         "invalid_after_repair": sum(1 for i in keep if i in l12 and not l12[i]["geom"].IsValid())},
+               status=gate(all(l12[i]["geom"].IsValid() for i in keep if i in l12)), dataset="hydrobasins_africa_v1c",
+               scope="selected basins", method="GEOS IsValid before / after MakeValid", note=", ".join(map(str, sel_invalid[:10])))
     return {"levels": levels, "selection": sel, "ocha_sensitivity": sens,
-            "basins": {hid: {k: v for k, v in f.items() if k not in ("env",)} for hid, f in l12.items()
-                       if any(hid in set(s["closure"]) for s in sel.values())}}
+            "basins": {hid: {k: v for k, v in f.items() if k not in ("env",)} for hid, f in l12.items() if hid in keep}}
+
+
+def associations(report: Report, targets: Dict, extents: Dict, basins: Dict, selection: Dict, derived_root: Path) -> Dict:
+    """Catchment ↔ county associations (02 §4.5: natural_unit ↔ admin unit as intersection area fractions), the
+    catchments' containment in the corrected extents, and the repaired-catchment derivative's integrity."""
+    from . import derived
+    out = {}
+    for county in spec.COUNTIES:
+        ext_ea = geo.to_equal_area(extents[county])
+        gb, oc = geo.to_equal_area(targets["geoboundaries"][county]), geo.to_equal_area(targets["ocha"][county])
+        rows, outside = [], 0.0
+        for i in selection[county]["union_closure"]:
+            b = geo.to_equal_area(basins[i]["geom"])
+            a = b.GetArea()
+            o = geo.surface_area(b.Difference(ext_ea)) / 1e6
+            outside = max(outside, o)
+            rows.append({"hybas_id": i, "area_km2": a / 1e6, "frac_in_county_geoboundaries": geo.surface_area(b.Intersection(gb)) / a,
+                         "frac_in_county_ocha": geo.surface_area(b.Intersection(oc)) / a, "outside_extent_km2": o,
+                         "seed": i in set(selection[county]["union_seeds"])})
+        # seeds: the selection's own predicate (intersection area > 0 in EPSG:4326 with either county source)
+        seeds_ok = all(any(geo.surface_area(basins[r["hybas_id"]]["geom"].Intersection(targets[s][county])) > 0
+                           for s in ("geoboundaries", "ocha")) for r in rows if r["seed"])
+        report.add(id=f"hydrology.hydrobasins.associations.{county.lower()}",
+                   requirement=f"{county}: every selected catchment lies inside the corrected extent; every seed intersects a county source; "
+                               "area fractions recorded", threshold="0 km² outside (< 0.001 numerical); seeds 100 %",
+                   authority="APPROVED (07 M3 row: processing extent ⊇ upstream catchments; 02 §4.5)",
+                   measured={"catchments": len(rows), "seeds": sum(r["seed"] for r in rows), "max_outside_km2": outside,
+                             "fully_in_county_gb": sum(1 for r in rows if r["frac_in_county_geoboundaries"] > 0.999999),
+                             "upstream_only": sum(1 for r in rows if r["frac_in_county_geoboundaries"] == 0 and r["frac_in_county_ocha"] == 0)},
+                   status=gate(bool(rows) and outside < 1e-3 and seeds_ok), dataset="hydrobasins_africa_v1c", scope=county,
+                   method="EPSG:6933 overlays per catchment")
+        out[county] = rows
+    v = derived.verify(derived_root, spec.CATCHMENTS_PRODUCT)
+    ok, detail = False, {}
+    if v["registered"] and not v["missing"] and not v["mismatched"]:
+        doc = json.loads((derived_root / spec.DERIVED_CATCHMENTS).read_text())
+        ids = {f["properties"]["hybas_id"] for f in doc["features"]}
+        want = {i for s in selection.values() for i in s["union_closure"]}
+        invalid = [f["properties"]["hybas_id"] for f in doc["features"]
+                   if not ogr.CreateGeometryFromJson(json.dumps(f["geometry"])).IsValid()]
+        src_invalid = {i for i in want if i in basins and not basins[i]["source_valid"]}
+        recorded = {int(k) for k in v["record"].get("repairs", {})}
+        detail = {"features": len(ids), "expected": len(want), "invalid": len(invalid), "repairs_recorded": len(recorded),
+                  "invalid_in_source": len(src_invalid), "coordinate_rounding_repairs": sorted(v["record"].get("rounding_repairs", {}))}
+        ok = ids == want and not invalid and recorded == src_invalid
+    report.add(id="hydrology.hydrobasins.repaired_derivative", requirement="the selected-catchment derivative is registered, intact, complete, "
+               "valid, and records exactly the repairs of the invalid source polygons (the source archive is unchanged)",
+               threshold="all", authority="APPROVED (M3 remediation C3)", measured={k: v[k] for k in ("registered", "files", "missing", "mismatched")} | detail,
+               status=gate(ok), dataset="hydrobasins_africa_v1c", scope=spec.DERIVED_CATCHMENTS, method="derived manifest + feature comparison")
+    report.sections["catchment_associations"] = out
+    return out
 
 
 def _recorded_selection(work: Path) -> Dict[str, list]:
@@ -241,7 +314,7 @@ def hydrorivers(root: Path, report: Report, extents_by_county: Dict, basins: Dic
                dataset="hydrorivers_africa_v10", scope="study-region bbox", method="GEOS IsValid")
     rel = {}
     for county in spec.COUNTIES:
-        sel = set(selection[county]["closure"])
+        sel = set(selection[county].get("union_closure") or selection[county]["closure"])
         inset = {i: r for i, r in reaches.items() if r["basin"] in sel}
         ext = extents_by_county[county]
         length_in = sum(r["geom"].Intersection(ext).Length() for r in inset.values())
@@ -257,6 +330,22 @@ def hydrorivers(root: Path, report: Report, extents_by_county: Dict, basins: Dic
         rel[county] = {"reaches": len(inset), "length_inside_extent_pct": 100 * length_in / length_all,
                        "length_in_own_basin_pct": 100 * in_own / length_all, "inflows_from_outside": len(inflow),
                        "outlet_reaches": len(outlets), "selected_basins_with_river": basins_with_river, "selected_basins": len(sel)}
+        without = sorted(sel - {r["basin"] for r in inset.values()})
+        small = [b for b in without if b in basins and (basins[b].get("UP_AREA") or 0) < 10.0]
+        unexplained = [b for b in without if b not in small]
+        rel[county].update({"basins_without_reach": len(without), "explained_by_upland_lt_10km2": len(small),
+                            "not_explained_by_upland_threshold": unexplained,
+                            "outflow_reaches_next_down_outside_selection": len(outlets)})
+        report.add(id=f"hydrology.hydrorivers.omissions.{county.lower()}",
+                   requirement=f"{county}: selected catchments without a mapped reach are consistent with the product's selection rule "
+                               "(streams start where upstream area > 10 km² or discharge > 0.1 m³/s)",
+                   threshold="every omission explained by HydroBASINS UP_AREA < 10 km², or listed for review",
+                   authority="PRODUCT (HydroRIVERS Technical Documentation v1.0 §2)",
+                   measured={"without_reach": len(without), "explained": len(small), "for_review": unexplained},
+                   status="PASS" if not unexplained else "NOT_VERIFIED", dataset="hydrorivers_africa_v10", scope=county,
+                   method="HYBAS_L12 join; HydroBASINS UP_AREA of the catchment",
+                   note="An omission is not a missing-data failure. A catchment with UP_AREA ≥ 10 km² but no reach attributed to it may still "
+                        "be crossed by a reach attributed to a neighbouring catchment (reaches are attributed by location); listed for review." if unexplained else "")
         report.add(id=f"hydrology.hydrorivers.relationship.{county.lower()}",
                    requirement=f"{county}: reaches of the selected catchments lie in the processing extent and their basins; no reach outside drains in",
                    threshold={"inside_extent_pct": 99.9, "inflows_from_outside": 0},
@@ -269,3 +358,44 @@ def hydrorivers(root: Path, report: Report, extents_by_county: Dict, basins: Dic
                         "basins without a reach are expected.")
     perf["hydrorivers"] = {"seconds": time.monotonic() - t0, "files": 1, "bytes_read": arch.stat().st_size}
     return {"relationship": rel, "reaches_in_region": len(reaches), "reaches_total": len(ids)}
+
+
+# ---- remediation: Level-12 selection under the ADR-0012 union policy, repaired derivatives ----------------
+
+def load_l12(arch: Path, region) -> Dict:
+    """Level-12 basins whose envelope meets `region` (raw source geometry, validity flag, attributes) and the
+    FULL Africa-wide reverse NEXT_DOWN index (upstream tracing must see basins outside the region too)."""
+    ds = ogr.Open(f"/vsizip/{arch}/hybas_af_lev{spec.HYDROBASINS_LEVEL:02d}_v1c.shp", 0)
+    feats, full_up, total = {}, defaultdict(list), 0
+    for f in ds.GetLayer(0):
+        total += 1
+        hid, nd = f.GetFieldAsInteger64("HYBAS_ID"), f.GetFieldAsInteger64("NEXT_DOWN")
+        full_up[nd].append(hid)
+        g = f.GetGeometryRef()
+        if g is None or g.IsEmpty():
+            continue
+        e = g.GetEnvelope()
+        if _hit(e, region):
+            feats[hid] = {"env": e, "geom": g.Clone(), "next_down": nd, "valid": g.IsValid(),
+                          **{k: f.GetField(k) for k in ("SUB_AREA", "UP_AREA", "PFAF_ID", "MAIN_BAS", "ORDER", "COAST", "ENDO")}}
+    ds = None
+    return {"feats": feats, "full_up": full_up, "total": total}
+
+
+def union_policy_selection(targets: Dict, l12: Dict) -> Dict[str, dict]:
+    """ADR-0012 interim policy: the processing extent is the union of the boundary sources. Seeds are the basins
+    intersecting EITHER county geometry (area > 0); the closure follows NEXT_DOWN upstream recursively.
+    Selection geometry tests use the repaired basin geometry (invalid source polygons are repaired first)."""
+    feats = {h: {**f, "geom": geo.repair(f["geom"])[0] if not f["valid"] else f["geom"]} for h, f in l12["feats"].items()}
+    out = {}
+    for county in spec.COUNTIES:
+        s_gb, _ = select_upstream(targets["geoboundaries"][county], feats, l12["full_up"], list(feats))
+        s_oc, _ = select_upstream(targets["ocha"][county], feats, l12["full_up"], list(feats))
+        seeds = s_gb | s_oc
+        closure = upstream_closure(seeds, l12["full_up"])
+        outside = sorted(closure - set(feats))
+        if outside:
+            raise RuntimeError(f"{county}: {len(outside)} upstream basins lie outside the loaded region; enlarge it")
+        out[county] = {"seeds_geoboundaries": sorted(s_gb), "seeds_ocha": sorted(s_oc), "seeds": sorted(seeds),
+                       "closure": sorted(closure)}
+    return out

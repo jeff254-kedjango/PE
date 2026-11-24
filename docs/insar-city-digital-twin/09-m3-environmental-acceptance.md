@@ -1,5 +1,7 @@
 # 09 — Milestone 3: environmental and geographic foundation — quality assurance, integration and acceptance
 
+> **Current status: INCOMPLETE after remediation — see §R.** §1–§10 are the original assessment.
+
 > Assessment date: **2026-11-24**. The data assessed is the acquired M3 inventory under
 > `$PE_M3_DATA_ROOT` (default `~/.local/share/pe-m3-inputs`); it was read-only throughout.
 >
@@ -7,6 +9,283 @@
 > - Machine-readable evidence: `dev/bench/results/m3/` (see §10).
 > - Every number below comes from those outputs. Synthetic test results (§9) are kept separate from
 >   real-data results.
+
+## R. Remediation (2026-11-24) — final disposition
+
+> This section supersedes the decision in §1. §1–§10 below are the **original** assessment, kept unchanged as the
+> historical record. Remediation evidence: `dev/bench/results/m3/remediation/` (machine-readable
+> `m3-remediation-acceptance.json`, human-readable `m3-remediation-acceptance.md`, every file with its SHA-256).
+
+### R.1 Decision: **M3 is INCOMPLETE**
+
+All technical defects found in the original assessment are fixed and verified on the real data. M3 is still
+incomplete because of the following:
+
+- **Seven owner decisions are outstanding.** They are listed in `dev/m3qa/owner-decisions.json` and in R.9; none
+  has been approved, and the tooling never records an approval.
+- **One coverage failure remains (CHIRPS, Nakuru).** The existing CHIRPS crop does not cover a 0.167 km² sliver
+  on the northern edge of Nakuru's corrected extent.
+- **The SoilGrids NoData threshold is undefined.** No NoData threshold has been set, so that check cannot pass.
+
+| Gate | Status | Blocker |
+|---|---|---|
+| inventory_and_integrity | **PASS** | — (all datasets registered, related, hashed; dataset provenance complete) |
+| worldcover_2021 | **PASS** | — |
+| chirps_v3 | **FAIL** | Nakuru corrected extent covered 99.998947 %: 0.167 km² sliver at lat 0.44999911–0.45142°, lon 35.984–35.999° beyond the crop's north edge; **0 CHIRPS cell centres** fall in it |
+| soilgrids_2 (native) | NOT_VERIFIED | every grid / value check PASS; NoData inside extents 1.71–3.93 % but **no approved threshold** (`soilgrids_nodata_threshold`) |
+| dem_glo30 | NOT_VERIFIED | licence needs owner approval; vertical accuracy unverifiable without benchmarks (R-03) |
+| boundaries | NOT_VERIFIED | ADR-0012 authority (`boundary_authority_adr0012`); geoBoundaries licence is an aggregator claim only |
+| hydrobasins / hydrorivers | NOT_VERIFIED | HydroSHEDS licence restrictions need approval; 4 Nakuru catchments listed for review (below) |
+| processing_extents | NOT_VERIFIED | buffer measured 1,999.889–2,000.032 m; the ±1 m tolerance is PROPOSED (`buffer_tolerance_1m`); inherits boundaries / hydrobasins |
+| slope_derivatives | NOT_VERIFIED | own checks all PASS; inherits DEM and extent decisions |
+| licensing_legal_review | NOT_VERIFIED | ADR-0008 legal review (Q-08) |
+
+**PASS_WITH_LIMITATIONS rule.** A limitation stands only when the project owner has explicitly approved it in
+`dev/m3qa/owner-decisions.json`. Without an approval, the check reports NOT_VERIFIED ("AWAITING OWNER APPROVAL"),
+and ingestion treats the layer as not accepted.
+
+### R.2 Original findings and their disposition
+
+| Finding (§1) | Remediation | Result (real data) |
+|---|---|---|
+| HydroBASINS / HydroRIVERS `items` empty | `remediate-manifest` (hash-verified first) | relationships PASS |
+| OCHA unregistered | registered as `ocha_codab_ken` (SHA-256 = its acquisition record; ZIP CRC ok); role: ADR-0012 cross-check + extent union | PASS |
+| DEM label "10 arc-second" | label → "1 arc-second" (raster pixel 1/3600°; CDSE: "GLO-30: 1.0″"); previous value kept in `source_version_correction`; rasters untouched | PASS |
+| Licence evidence missing | 15 provider documents + index in `licences/`; every cited clause re-found by the validator | see R.4 |
+| SoilGrids resampled | 252 new native-lattice outputs (`soil/soilgrids_2_native/`); the 252 WCS files are kept unchanged and are reported as `historical.*` | PASS (except the threshold gap) |
+| Extents 1,733–2,307 m | new derived extents (local AEQD, 128 segments/quadrant, ADR-0012 union) | 1,999.889–2,000.032 m |
+| Slope not produced | DSM slope COGs + STAC | own checks PASS |
+| DEM vertical accuracy | none possible (no benchmarks) | NOT_VERIFIED → owner decision |
+| Boundary authority | none possible | owner decision |
+
+The manifest is preserved as `manifest-history/manifest.bf85d989….json` (byte-for-byte, SHA-256
+`bf85d989cbfdd6662f5f048f21c5a3e7e79ca775b7a37239f291408f7a50c73e`). The change record holds 313 JSON-pointer
+operations, each with its old and new value. The new manifest SHA-256 is `7c5e9887…c542bd`. A second run applies
+0 operations.
+
+The CHIRPS 550 files and every other original input are unchanged; their hashes are re-verified each run.
+
+### R.3 Inventory
+
+The manifest now has 14 registered datasets. All counts, relationships, sizes, SHA-256 and dataset-level provenance
+checks are PASS.
+
+New since the original assessment:
+
+- `ocha_codab_ken`: 2 files.
+- `soilgrids_2_native`: 252 files, plus its acquisition record.
+- `licence_evidence`: 16 files.
+
+The superseded `soilgrids_2` and the EPSG:6933 extent artifact stay registered and are marked superseded.
+
+### R.4 Licences (source terms recorded — no legal conclusion)
+
+| Source | Licensor / evidence | Status |
+|---|---|---|
+| SoilGrids 2.0 | ISRIC; CC-BY 4.0 (README, its SHA-256 equals ISRIC's published checksum) | PASS |
+| CHIRPS v3 | CHC page: public domain / CC BY 4.0 (retrieval via third-party mirror) | PASS |
+| OCHA COD-AB | HDX metadata: CC BY-IGO 3.0, source IEBC | PASS |
+| WorldCover | tile metadata "CC-BY 4.0 - https://creativecommons.org/licenses/by/4.0/" | PASS |
+| Copernicus DEM GLO-30 | ESA "Copernicus WorldDEM-30" general-public licence (custom): reproduce / distribute / modify; mandatory notices; indemnity. The licence names WorldDEM-30, not GLO-30 Public; the old spacedata.copernicus.eu page timed out | owner approval |
+| HydroBASINS, HydroRIVERS | WWF HydroSHEDS v1 License Agreement: no stand-alone redistribution; distribution only within derivative works under an EULA; indemnity; termination at WWF's discretion | owner approval |
+| geoBoundaries | only the aggregator's "Public Domain" declaration (RCMRD terms not obtained) | owner approval / RCMRD terms |
+
+### R.5 SoilGrids native grid
+
+**Method.** For each county, the corrected extent is projected into the native IGH, its envelope is widened by
+one cell, and it is snapped outward to the source lattice. An integer `srcWin` copy is then taken from ISRIC's
+global VRTs at `files.isric.org`, so no resampling occurs.
+
+**Per-output verification.** Every output was compared cell-for-cell with a second read of the source window. Its
+geotransform, the provider NoData (Int16 −32768 / UInt16 65535) and the data type were checked against the VRT.
+The record also keeps the VRT's SHA-256, ETag / Last-Modified and Outputs_version.
+
+**Real results:**
+
+- **Completeness:** 252 / 0 missing / 0 duplicate / 0 unexpected.
+- **Lattice, CRS, NoData declaration, scale, version, stat source:** PASS for all 252 files.
+- **Coverage:** 100 % for both county geometries and the corrected extents.
+- **Physical bounds:** 0 violations.
+- **Texture closure:** |Σ−1000| ≤ 1 g/kg in every cell.
+- **Mean vs uncertainty:** distinct in every pair.
+- **NoData inside extents:** worst 3.93 % (Nairobi), 3.91 % (Mombasa), 1.71 % (Nakuru).
+
+The thresholds come from ISRIC documentation (mapped units, conversion factors, uncertainty =
+(Q0.95−Q0.05)/Q0.50 × 10) or from the definition of the quantity. None is invented.
+
+The historical WCS subsets still fail the native-lattice and resolution checks (`historical.*`).
+
+### R.6 Processing extents and hydrology
+
+**Corrected extents (derived area).** Each extent is built as:
+
+- geoBoundaries county ∪ OCHA county ∪ the Level-12 upstream closure of the basins intersecting either county;
+- buffered 2 km in a local AEQD CRS.
+
+Resulting closures: Nairobi 33 (17 seeds), Mombasa 42 (10), Nakuru 108 (95). That is +1 basin for Nakuru compared
+with geoBoundaries only. The extents are reproducible byte-for-byte.
+
+**Buffer measurement.** The ground distance from every ring, sampled every 250 m, was measured exactly: each
+sample uses an AEQD centred on that sample, which agrees with Vincenty to < 0.1 mm.
+
+| County | Samples | Min (m) | Median (m) | Max (m) | Directions |
+|---|---|---|---|---|---|
+| Nairobi | 1,021 | 1,999.943 | 1,999.997 | 2,000.004 | 8/8 |
+| Mombasa | 1,321 | 1,999.945 | 1,999.996 | 2,000.032 | 8/8 |
+| Nakuru | 3,004 | 1,999.889 | 1,999.980 | 2,000.002 | 8/8 |
+
+The original artifact, measured against the same core, gives 1,733.8–2,307.0 m. In Nakuru it gives a 0 m minimum,
+because it misses the OCHA-only area.
+
+**Proposed tolerance: ±1 m.** It is derived from chord sag (0.04 m), AEQD scale error (≤ 0.2 m) and rounding. It
+needs owner approval.
+
+**Other extent and hydrology checks:**
+
+- Containment of the core: 0 km² outside.
+- In-memory rebuild: symmetric difference ≤ 2×10⁻⁵ km².
+- Catchment ↔ county area fractions are recorded per basin.
+- HydroBASINS: 0 of the 183 selected source polygons are invalid. One polygon (1121141580) needed a recorded
+  repair after 9-decimal rounding. The 801 invalid polygons Africa-wide are reported only; the source archive is
+  unchanged.
+- HydroRIVERS: no unexplained inflows. Nakuru has 4 catchments with UP_AREA 386–3,253 km² and no reach attributed
+  to them. All 4 are crossed by reaches attributed to neighbouring catchments, which is consistent with attribution
+  by location. They are listed for analyst review rather than auto-explained.
+
+**Raster coverage on the corrected extents:**
+
+- DEM, WorldCover and SoilGrids native: 100 %.
+- CHIRPS: Nakuru 99.998947 % (the sliver above).
+
+**CHIRPS remedy (owner decision).** Either a supplementary crop of the missing northern edge row for 550 months
+from the third-party mirror, or acceptance of a shortfall that contains no CHIRPS cell centre.
+
+### R.7 Slope derivatives (derived area, ADR-0002 / ADR-0005)
+
+**Method:**
+
+- the 11 GLO-30 DSM tiles mosaicked as a VRT, so there are no tile seams;
+- warped to EPSG:32737 at 30 m, target-aligned, bilinear, exact transform, NoData −9999;
+- slope by Horn (1981) in degrees, computed in row blocks with a halo;
+- output as Float32 COGs plus a static STAC (local hrefs, because no storage provider is approved, Q-02);
+- named `m3_slope_dsm_glo30_<county>_epsg32737_30m.tif` and labelled as the slope of a **surface model**, not
+  bare earth.
+
+| County | Pixels | Extent pixels | NoData in extent | Range (°) | gdaldem max diff (°) |
+|---|---|---|---|---|---|
+| Nairobi | 8,103,128 | 5,250,007 | 0 | 0–50.86 | 0.00052 |
+| Mombasa | 11,994,945 | 6,708,026 | 0 | 0–75.67 | 0.00024 |
+| Nakuru | 34,587,622 | 17,670,111 | 0 | 0–69.45 | 0.00074 |
+
+**Analytic tests** cover a flat surface, inclined planes (within 1e-4°), NoData neighbourhoods, edges, exact block
+seams, geographic → metric conversion and non-finite input.
+
+**Known limitation.** The UTM scale factor (−0.04 % … +0.1 %) is carried into tan(slope); this is the planar error
+ADR-0002 accepts.
+
+### R.8 Database (disposable throwaway cluster; PostgreSQL 14 / PostGIS 3.2; migrations 0000–0004)
+
+**Migration `0004_m3_remediation.sql`** is reference data only:
+
+- 2 new data sources;
+- licence text updated from the stored evidence;
+- `licence_verified` stays false.
+
+**Ingestion now re-derives acceptance from the bundle.** A layer is accepted when its gate is PASS, or
+PASS_WITH_LIMITATIONS with recorded owner approvals, and every layer it depends on is also accepted.
+Consequences:
+
+- Without the operational boundary layer, nothing geographic is written.
+- An extent needs both boundary sources and HydroBASINS to be accepted.
+- Coverage is never marked `validated` unless its gate is accepted.
+- Failed or unapproved layers keep their provenance with review state `unreviewed`.
+
+**Real bundle, 3 independent databases:**
+
+- Logical results: identical (per-table fingerprints).
+- Verifier: all 9 counts 0, both after ingestion and after re-ingestion.
+- Re-ingestion: no-op, 0.07–0.12 s.
+- Schema and privilege audits: clean.
+- Ingestion time: 0.68 / 1.06 / 1.10 s.
+- Accepted layers: `boundaries_ocha` and `worldcover_2021` only, which yields **0 admin units, boundaries,
+  catchments, extents and coverage records**.
+- Records written: 10 provenance records (2 auto_checked, 8 unreviewed) and 835 hashed inputs.
+
+**Synthetic approve-all bundle (test evidence only).** It ingests all 10 layers: 48 admin units, 94 boundary
+versions, 94 codes, 39 catchments, 3 extents and 78 coverage records. The verifier counts are 0, and the 3 runs are
+identical.
+
+### R.9 Owner decisions required
+
+1. `boundary_authority_adr0012` — accept the interim boundary policy as a limitation.
+2. `licence:geoboundaries_ken_adm1` — accept the aggregator licence, or supply RCMRD's terms.
+3. `licence:copernicus_dem_glo30_public` — accept the custom ESA licence, including the naming identification.
+4. `licence:hydrosheds_v1` — accept the WWF licence restrictions.
+5. `dem_vertical_accuracy_not_obtainable` — accept the limitation, or supply benchmarks.
+6. `buffer_tolerance_1m` — approve the extent tolerance.
+7. `soilgrids_nodata_threshold` — set the threshold (measured worst 3.93 %).
+8. `adr0008_legal_review` — legal review.
+
+**Not an approval item: CHIRPS remedy choice (R.6).** The Nakuru coverage shortfall needs either a re-crop or an
+acceptance decision.
+
+### R.10 Tests and performance
+
+**Tests:**
+
+- m3qa offline: **49 tests, 49 passed** (87 s), up from 21. They cover inventory/licensing, SoilGrids,
+  extents/hydrology, slope, and end-to-end runs.
+- `ci/test-backend.sh twin`: **120 passed, 0 failed, 0 skipped** (floor raised 115 → 120); the m3qa step passed.
+- Baseline before the changes: 115/115.
+
+**Performance:** same host (i7-8665U, 8 CPUs, 7.6 GiB, WSL2), warm cache.
+
+| Workload | Baseline (committed) | Remediated | Change |
+|---|---|---|---|
+| Full real-data QA, 3 runs | 93.4 / 95.0 / 96.9 s; 409 MiB | 220.5 / 220.1 / 213.0 s; 1,411 MiB | +131.7 % median, +1,001 MiB — **not like-for-like** (R.10 note) |
+| DB ingestion, 3 DBs | 3.66 / 3.70 / 3.83 s | 0.68 / 1.06 / 1.10 s | −71.5 % — not like-for-like (far fewer accepted rows) |
+| Re-ingestion | 0.12–0.13 s | 0.07–0.12 s | — |
+| Spatial queries (600 each) | identify 1.56/3.03 ms; area 4.51/9.22 ms; coverage 1.20/2.42 ms (median/P95) | **NOT VERIFIED** on real data (no accepted boundaries); synthetic: 0.86/1.48, 0.75/1.17, 0.72/1.19 ms | not comparable |
+| SoilGrids acquisition | — | 1 run: 76.9 min, 252 outputs (41.9 MB), 445 MB VRT XML, 1.90 GB host rx, 738 MiB | repeat NOT VERIFIED (provider-limited) |
+| Extents + catchments build, 3 runs | — | 15.7 / 16.4 / 16.1 s, 167 MiB; byte-identical | new |
+| Slope, 3 runs | — | 41.3 / 40.5 / 40.8 s; 54.7 Mpx (1.34 Mpx/s); ~1,000 MiB; byte-identical | new |
+
+**Why the QA comparison is not like-for-like.** The added work, measured per phase, is:
+
+- slope validation: 38 s;
+- exact buffer measurement: 35 s;
+- extra hydrology: 54 + 31 s;
+- the 252 native SoilGrids files;
+- licence evidence.
+
+Peak RSS comes from the full-array slope reads (Nakuru: 34.6 Mpx).
+
+**Approved performance targets.** None exist. The proposed targets in §7 (≤ 10 min, ≤ 1.5 GiB) are still met but
+are not approved.
+
+**Concurrency caveat.** Another session ran tests on this host during part of the work. All timed runs waited for
+the shared benchmark lock, and the load average was recorded.
+
+**Baseline figures.** The brief quoted 205/229 s and 619/653 MB. The committed evidence says 93.4–96.9 s and
+409 MiB, and the committed values are used here.
+
+### R.11 Reproduce
+
+```bash
+cd dev
+python3 -m m3qa build-extents      --evidence /tmp/be.json   # derived extents + catchments (byte-identical rebuild)
+python3 -m m3qa fetch-licences                               # keeps existing evidence
+python3 -m m3qa acquire-soilgrids                            # resumes; already-recorded outputs are skipped
+python3 -m m3qa remediate-manifest                           # idempotent (0 operations now)
+python3 -m m3qa build-slope                                  # byte-identical rebuild
+/usr/bin/time -v python3 -m m3qa validate --out /tmp/m3-qa   # QA + bundle (exit 1 = INCOMPLETE)
+cd .. && .ci-work/venvs/twin/bin/python dev/bench/m3_ingest_bench.py /tmp/m3-qa/ingest-bundle.json --out /tmp/db.json --runs 3
+python -m PE.twin.ingest_m3 /tmp/m3-qa/ingest-bundle.json --verify-only   # against a disposable DB only
+(cd dev && python3 -m unittest discover -s m3qa/tests -t .); ci/test-backend.sh twin
+python3 dev/bench/m3_remediation_report.py dev/bench/results/m3/remediation
+```
+
+The bundle, derived geometries and STAC are not committed, because the HydroSHEDS redistribution terms apply.
 
 ## 1. Decision
 

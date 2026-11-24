@@ -3,44 +3,62 @@ from __future__ import annotations
 
 import json
 
-# Mandatory M3 gates → check-id prefixes. A gate's status is the worst of its checks (INFORMATIONAL ignored).
+# Mandatory M3 gates → check-id prefixes and the gates they depend on. A gate's status is the worst of its own
+# checks (INFORMATIONAL ignored) and of its dependencies: a layer is only as accepted as its inventory, licence and
+# inputs. PASS_WITH_LIMITATIONS here always carries an owner approval (unapproved ones are already NOT_VERIFIED).
 GATES = {
-    "inventory_and_integrity": ["inventory"],
-    "boundaries": ["boundaries"],
-    "dem_glo30": ["rasters.copernicus_dem_glo30_public"],
-    "worldcover_2021": ["rasters.esa_worldcover_2021_v200"],
-    "soilgrids_2": ["rasters.soilgrids_2"],
-    "chirps_v3": ["rasters.chirps_v3_monthly_m3_extent"],
-    "hydrobasins": ["hydrology.hydrobasins"],
-    "hydrorivers": ["hydrology.hydrorivers"],
-    "processing_extents": ["extents"],
-    "slope_derivatives": ["outputs.slope_derivatives"],
-    "phases_ran": ["phase"],
+    "inventory_and_integrity": {"checks": ["inventory", "phase.inventory"], "depends": []},
+    "licensing_legal_review": {"checks": ["licensing"], "depends": []},
+    "boundaries": {"checks": ["boundaries", "phase.boundaries", "licence.geoboundaries_ken_adm1", "licence.ocha_codab_ken"], "depends": []},
+    "dem_glo30": {"checks": ["rasters.copernicus_dem_glo30_public", "phase.rasters_dem", "licence.copernicus_dem_glo30_public"], "depends": []},
+    "worldcover_2021": {"checks": ["rasters.esa_worldcover_2021_v200", "phase.rasters_worldcover", "licence.esa_worldcover_2021_v200"], "depends": []},
+    "soilgrids_2": {"checks": ["rasters.soilgrids_2_native", "phase.rasters_soilgrids_native", "licence.soilgrids_2"], "depends": []},
+    "chirps_v3": {"checks": ["rasters.chirps_v3_monthly_m3_extent", "phase.rasters_chirps", "licence.chirps_v3_monthly_m3_extent"], "depends": []},
+    "hydrobasins": {"checks": ["hydrology.hydrobasins", "phase.hydrobasins", "phase.catchment_associations", "licence.hydrobasins_africa_v1c"], "depends": []},
+    "hydrorivers": {"checks": ["hydrology.hydrorivers", "phase.hydrorivers", "licence.hydrorivers_africa_v10"], "depends": ["hydrobasins"]},
+    "processing_extents": {"checks": ["extents", "phase.extents", "phase.extents_load"], "depends": ["boundaries", "hydrobasins"]},
+    "slope_derivatives": {"checks": ["slope", "phase.slope"], "depends": ["dem_glo30", "processing_extents"]},
+    "phases_ran": {"checks": ["phase"], "depends": []},
 }
 ORDER = ("BLOCKED", "FAIL", "NOT_VERIFIED", "PASS_WITH_LIMITATIONS", "PASS")
 
 
+def worst(statuses) -> str:
+    sts = list(statuses)
+    return next((s for s in ORDER if s in sts), "NOT_VERIFIED")
+
+
 def gates(report) -> dict:
+    """{gate: {status, own_status, depends, failing_checks, approvals}}."""
     out = {}
-    for g, prefixes in GATES.items():
-        sts = [report.status_of(p) for p in prefixes]
+    for g, cfg in GATES.items():
         if g == "phases_ran":
-            out[g] = "BLOCKED" if any(c.id.startswith("phase.") for c in report.checks) else "PASS"
+            blocked = [c.id for c in report.checks if c.id.startswith("phase.")]
+            out[g] = {"status": "BLOCKED" if blocked else "PASS", "own_status": "BLOCKED" if blocked else "PASS",
+                      "depends": [], "failing_checks": blocked, "approvals": []}
             continue
-        out[g] = next(s for s in ORDER if s in sts)
+        sel = [c for c in report.checks if any(c.id == p or c.id.startswith(p + ".") for p in cfg["checks"]) and c.status != "INFORMATIONAL"]
+        own = worst(c.status for c in sel) if sel else "NOT_VERIFIED"
+        out[g] = {"status": own, "own_status": own, "depends": cfg["depends"],
+                  "failing_checks": sorted(c.id for c in sel if c.status not in ("PASS", "PASS_WITH_LIMITATIONS")),
+                  "approvals": sorted({c.approval_ref for c in sel if c.approval_ref})}
+    for g, cfg in GATES.items():                 # dependencies (acyclic, listed before use is not required)
+        seen, stack = set(), list(cfg["depends"])
+        while stack:
+            d = stack.pop()
+            if d in seen:
+                continue
+            seen.add(d)
+            stack += GATES[d]["depends"]
+        if seen:
+            out[g]["status"] = worst([out[g]["own_status"]] + [out[d]["own_status"] for d in seen])
+            out[g]["depends_on_status"] = {d: out[d]["own_status"] for d in sorted(seen)}
     return out
 
 
 def decision(g: dict) -> str:
-    """ACCEPTED only when every mandatory gate passes (limitations allowed and named)."""
-    vals = set(g.values())
-    if "BLOCKED" in vals:
-        return "BLOCKED"
-    if vals <= {"PASS"}:
-        return "ACCEPTED"
-    if vals <= {"PASS", "PASS_WITH_LIMITATIONS"}:
-        return "ACCEPTED_WITH_LIMITATIONS"
-    return "PARTIALLY_ACCEPTED" if vals & {"PASS", "PASS_WITH_LIMITATIONS"} else "INCOMPLETE"
+    """ACCEPTED only when every mandatory gate is PASS or an owner-APPROVED PASS_WITH_LIMITATIONS; INCOMPLETE otherwise."""
+    return "ACCEPTED" if all(v["status"] in ("PASS", "PASS_WITH_LIMITATIONS") for v in g.values()) else "INCOMPLETE"
 
 
 def _fmt(v, n=220) -> str:
@@ -53,13 +71,17 @@ def markdown(report, meta: dict, perf: dict) -> str:
          f"Generated {meta['generated_utc']} — GDAL {meta['gdal']}, PROJ {meta['proj']}, Python {meta['python']}; "
          f"hashes verified: {meta['hashes_verified']}.", "",
          f"## Decision: **{meta['m3_decision']}**", "",
-         "| Gate | Status |", "|---|---|"]
-    L += [f"| {g} | {s} |" for g, s in meta["gates"].items()]
+         "| Gate | Status | Own checks | Depends on | Not passing | Approvals |", "|---|---|---|---|---|---|"]
+    L += [f"| {g} | **{s['status']}** | {s['own_status']} | {', '.join(s['depends']) or '—'} | "
+          f"{', '.join('`' + x + '`' for x in s['failing_checks'][:8]) or '—'}{' …' if len(s['failing_checks']) > 8 else ''} | "
+          f"{'; '.join(s['approvals']) or '—'} |" for g, s in meta["gates"].items()]
     L += ["", f"Pixel inclusion rule: {meta['pixel_inclusion_rule']}. Areas: {meta['area_method']}.", "",
           "## Checks", "", "| Status | Check | Requirement | Threshold | Measured | Authority |", "|---|---|---|---|---|---|"]
     for c in sorted(report.checks, key=lambda c: (ORDER.index(c.status) if c.status in ORDER else 9, c.id)):
         L.append(f"| {c.status} | `{c.id}` | {c.requirement} | {_fmt(c.threshold, 80)} | {_fmt(c.measured)} | {c.authority} |")
     notes = [c for c in report.checks if c.note]
+    L += ["", f"Owner decisions file: `{meta.get('owner_decisions', {}).get('file')}`; approved ids: "
+              f"{meta.get('owner_decisions', {}).get('approved_ids') or 'none'}."]
     if notes:
         L += ["", "## Notes", ""] + [f"- `{c.id}`: {c.note}" for c in sorted(notes, key=lambda c: c.id)]
     if report.errors:

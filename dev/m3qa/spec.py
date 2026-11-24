@@ -30,11 +30,21 @@ DATASETS = {
     "hydrobasins_africa_v1c": {"dir": "hydrology/hydrobasins", "pattern": r"^hybas_af_lev01-12_v1c\.zip$", "count": 1},
     "hydrorivers_africa_v10": {"dir": "hydrology/hydrorivers", "pattern": r"^HydroRIVERS_v10_af\.gdb\.zip$", "count": 1},
     "m3_processing_extents_level12_buffer2km": {"dir": "geography", "pattern": r"^m3_processing_extents_level12_buffer2km\.geojson$", "count": 1},
+    # registered by the M3 remediation (dev/m3qa/manifest_fix.py)
+    "ocha_codab_ken": {"dir": "boundaries/ocha_codab", "pattern": r"^(ken_admin_boundaries\.geojson\.zip|source_metadata\.json)$", "count": 2},
+    "soilgrids_2_native": {"dir": "soil/soilgrids_2_native", "pattern": r"^(nairobi|mombasa|nakuru)/[a-z0-9]+_\d+-\d+cm_(mean|uncertainty)\.tif$", "count": 252},
+    "soilgrids_2_native_provenance": {"dir": "soil/soilgrids_2_native/_provenance", "pattern": r"^acquisition-record\.json$", "count": 1},
+    "licence_evidence": {"dir": "licences", "pattern": r"^.+$", "count": 16},
 }
+# dataset-level provenance (A1): acquired datasets need the full block, derived ones provider + licence; records exempt
+PROVENANCE_KEYS_ACQUIRED = ("provider", "licence", "licence_ref", "source_versions", "acquisition", "retrieval_host")
+PROVENANCE_KEYS_DERIVED = ("provider", "licence")
+DERIVED_DATASETS = {"m3_processing_extents_level12_buffer2km"}
+RECORD_DATASETS = {"licence_evidence", "soilgrids_2_native_provenance"}
+# historical inputs kept unchanged but superseded (checked for integrity; not used for acceptance)
+SUPERSEDED_DATASETS = {"soilgrids_2": "soilgrids_2_native", "m3_processing_extents_level12_buffer2km": "derived corrected extents"}
 # Acquired inputs that exist on disk but have NO manifest record (reported, never added by the validator).
-UNMANIFESTED_EXPECTED = {
-    "ocha_codab_ken": {"dir": "boundaries/ocha_codab", "files": ("ken_admin_boundaries.geojson.zip", "source_metadata.json")},
-}
+UNMANIFESTED_EXPECTED = {}
 OCHA_ARCHIVE = "boundaries/ocha_codab/ken_admin_boundaries.geojson.zip"
 OCHA_METADATA = "boundaries/ocha_codab/source_metadata.json"
 GEOBOUNDARIES_ARCHIVE = "boundaries/geoboundaries/geoBoundaries-KEN-ADM1-all.zip"
@@ -113,3 +123,40 @@ THRESHOLDS = {
     "implausible_cells": {"value": 0, "authority": "PROPOSED (no approved threshold; any implausible value is reported)"},
     "texture_sum_tolerance": {"value": (990, 1010), "authority": "PROPOSED (clay+sand+silt mean, g/kg)"},
 }
+
+# ---- remediation (M3 outstanding remediation) --------------------------------------------------------
+# Corrected processing extents: built and registered in the DERIVED area (dev/m3qa/derived.py), never in the
+# acquired-inputs data root; the original EPSG:6933 artifact is preserved unchanged as historical input.
+DERIVED_EXTENTS = "extents/m3_processing_extents_level12_geodesic2km_v2.geojson"
+DERIVED_CATCHMENTS = "hydrology/m3_selected_catchments_level12_repaired.geojson"
+EXTENTS_PRODUCT = "m3_processing_extents_level12_geodesic2km_v2"
+CATCHMENTS_PRODUCT = "m3_selected_catchments_level12_repaired"
+BUFFER_SEGMENTS = 128            # segments per quadrant: chord sag 2000·(1 − cos(π/512)) = 0.038 m
+BOUNDARY_POLICY = ("ADR-0012 interim decision: geoBoundaries ADM1 (operational baseline) cross-checked with OCHA COD-AB; "
+                   "'the processing extent is the union of sources' — core = geoBoundaries county ∪ OCHA county ∪ the "
+                   "Level-12 upstream closure of the basins intersecting either")
+# No approved numerical tolerance exists for the 2 km buffer (02 §4.5 / 05 are silent). PROPOSED, derived from the
+# construction and measurement precision: chord sag ≤ 0.04 m + local-AEQD scale error ≤ 0.2 m at 150 km from the
+# centre ((ρ/R)²/6 · 2000 m) + 1e-7° coordinate rounding ≤ 0.02 m, rounded up to 1 m. It needs owner approval.
+BUFFER_TOLERANCE = {"value_m": 1.0, "authority": "PROPOSED (no approved tolerance; derived from geometry precision; "
+                                                 "owner approval id 'buffer_tolerance_1m' required)",
+                    "approval_id": "buffer_tolerance_1m"}
+
+# SoilGrids 2.0 native layers: documented mapped units and conversion factors (ISRIC SoilGrids FAQ "Properties"
+# table, stored as licences/soilgrids/soilgrids_faq_layers.html) and DEFINITIONAL bounds of each quantity in its
+# mapped unit (a mass fraction cannot exceed 1000 g/kg, pH lies on 0–14, densities and CEC are positive) — not
+# empirical plausibility ranges. Uncertainty = (Q0.95 − Q0.05) / Q0.50 × 10 (same FAQ): a ratio, ≥ 0.
+SOIL_NATIVE_UNITS = {
+    "clay":  {"mapped": "g/kg", "factor": 10, "conventional": "g/100g (%)", "bounds": (0, 1000)},
+    "sand":  {"mapped": "g/kg", "factor": 10, "conventional": "g/100g (%)", "bounds": (0, 1000)},
+    "silt":  {"mapped": "g/kg", "factor": 10, "conventional": "g/100g (%)", "bounds": (0, 1000)},
+    "soc":   {"mapped": "dg/kg", "factor": 10, "conventional": "g/kg", "bounds": (0, 10000)},
+    "phh2o": {"mapped": "pH x 10", "factor": 10, "conventional": "pH", "bounds": (0, 140)},
+    "bdod":  {"mapped": "cg/cm3", "factor": 100, "conventional": "kg/dm3", "bounds": (1, None)},
+    "cec":   {"mapped": "mmol(c)/kg", "factor": 10, "conventional": "cmol(c)/kg", "bounds": (0, None)},
+}
+SOIL_DEPTH_TOPS_BOTTOMS = {"0-5cm": (0, 5), "5-15cm": (5, 15), "15-30cm": (15, 30), "30-60cm": (30, 60),
+                           "60-100cm": (60, 100), "100-200cm": (100, 200)}       # FAQ: GlobalSoilMap standard intervals
+# README: "Texture fractions modelled … as compositional data with the sum of the fractions constrained to 100%";
+# each of the three means is stored as an integer (rounding error < 0.5 g/kg each) ⇒ |clay+sand+silt − 1000| ≤ 1.
+SOIL_TEXTURE_CLOSURE_G_KG = 1

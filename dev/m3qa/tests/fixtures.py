@@ -37,6 +37,7 @@ def patch_spec(monkey):
     ds["copernicus_dem_glo30_public"]["count"] = 2
     ds["esa_worldcover_2021_v200"]["count"] = 2
     ds["soilgrids_2"]["count"] = 3 * 5 * 2 * 2
+    ds["soilgrids_2_native"]["count"] = 3 * 5 * 2 * 2
     monkey(spec, "DATASETS", ds)
     monkey(spec, "EXPECTED_SELECTED_BASINS", {})
 
@@ -143,7 +144,10 @@ def build(root: Path, work: Path, *, extent_method="geodesic") -> dict:
     _zip(ocd / "ken_admin_boundaries.geojson.zip", [tmp / "ken_admin1.geojson", tmp / "ken_admin0.geojson"])
     arch = ocd / "ken_admin_boundaries.geojson.zip"
     (ocd / "source_metadata.json").write_text(json.dumps({"provider": "synthetic", "licence": "CC BY-IGO", "local_sha256": sha(arch),
-                                                         "resource_size_bytes": arch.stat().st_size}))
+                                                         "resource_size_bytes": arch.stat().st_size,
+                                                         "resource_url": "synthetic://hdx/ken_admin_boundaries.geojson.zip",
+                                                         "resource_last_modified": "2026-01-01T00:00:00", "original_boundary_source_date": "2018-07-03",
+                                                         "boundary_accuracy_review": "2025-01-28"}))
     for rel in ("boundaries/geoboundaries/geoBoundaries-KEN-ADM1-all.zip", "boundaries/geoboundaries/geoBoundaries-KEN-ADM1-metadata.json"):
         rec(rel, "geoboundaries_ken_adm1")
 
@@ -204,6 +208,7 @@ def build(root: Path, work: Path, *, extent_method="geodesic") -> dict:
                    ("level", ogr.OFTString)], geom_type=ogr.wkbMultiPolygon)
     rec("geography/m3_processing_extents_level12_buffer2km.geojson", "m3_processing_extents_level12_buffer2km")
     region = geo.union([g for _, g in ext_feats]).GetEnvelope()
+    region = (region[0] - 0.1, region[1] + 0.1, region[2] - 0.1, region[3] + 0.1)     # also covers the corrected (union) extents
 
     # DEM (2 tiles of 1° at the patched grid), WorldCover (1 tile of 1°): region lies in lon 36..37 and lat -2..0
     wkt = geo.WGS84.ExportToWkt()
@@ -221,7 +226,7 @@ def build(root: Path, work: Path, *, extent_method="geodesic") -> dict:
     for top, tag in ((0, "S01E036"), (-1, "S02E036")):
         name = f"ESA_WorldCover_10m_2021_v200_{tag}_Map.tif"
         _raster(wd / name, arr, (36.0, 1 / 240, 0, float(top), 0, -1 / 240), wkt, nodata=0, dtype=gdal.GDT_Byte,
-                md={"license": "CC-BY 4.0 (fixture)", "legend": "10  Tree cover\n", "AREA_OR_POINT": "Area"})
+                md={"license": "CC-BY 4.0", "legend": "10  Tree cover\n", "AREA_OR_POINT": "Area"})
         rec(f"landcover/worldcover_2021_v200/{name}", "esa_worldcover_2021_v200")
 
     # SoilGrids: per-county IGH grids on the native 250 m lattice, with an inferred-fill corner
@@ -274,3 +279,114 @@ def build(root: Path, work: Path, *, extent_method="geodesic") -> dict:
         f.unlink()
     tmp.rmdir()
     return {"selected": selected, "chirps_size": (cw, ch)}
+
+
+# ---- the M3 remediation path, run on the synthetic root ----------------------------------------------------------
+
+SOURCE_GT = (-19949750.0, 250.0, 0.0, 8361000.0, 0.0, -250.0)      # a provider-like global lattice origin (multiple of 250 m)
+
+
+def _soil_values(prop, k, stat, idx):
+    if stat == "uncertainty":
+        return 12 + 10 * k + idx
+    return {"clay": 300 + k, "sand": 390 - 2 * k, "silt": 310 + k, "phh2o": 65 + k, "bdod": 130 + k, "soc": 200, "cec": 150}[prop]
+
+
+def write_native_soil(root: Path, ext: dict) -> dict:
+    """Native-lattice SoilGrids outputs exactly as soil_native.acquire writes them, with a consistent acquisition record."""
+    from m3qa import soil_native
+    rec = {"format": "pe-m3-soilgrids-native/1", "status": "OK", "retrieved_utc": "2026-01-01T00:00:00+00:00", "layers": {},
+           "provider": "SYNTHETIC FIXTURE"}
+    for p in spec.SOIL_PROPERTIES:
+        for di, d in enumerate(spec.SOIL_DEPTHS):
+            for st in spec.SOIL_STATS:
+                name = f"{p}_{d}_{st}"
+                fake = f"synthetic VRT {name}".encode()
+                lay = {"layer": name, "vrt_url": f"{soil_native.BASE_URL}/{p}/{name}.vrt", "vrt_sha256": hashlib.sha256(fake).hexdigest(),
+                       "vrt_bytes": len(fake), "vrt_http": {"etag": "fixture", "last_modified": "Tue, 02 Jun 2020 15:55:55 GMT",
+                                                            "content_length": len(fake)},
+                       "source": {"geotransform": list(SOURCE_GT), "size": [159246, 58034], "wkt": geo.IGH.ExportToWkt(), "data_type": "Int16",
+                                  "nodata": -32768.0, "scale": None, "offset": None, "unit": "",
+                                  "metadata": {"Code_version": "v2.0.0", "Outputs_version": "RUNFIX"} if st == "mean" else {}},
+                       "outputs": {}}
+                for cty in spec.COUNTIES:
+                    win = soil_native.lattice_window(ext[cty], SOURCE_GT)
+                    k = di + 3 * spec.COUNTIES.index(cty)
+                    a = np.full((win[3], win[2]), _soil_values(p, k, st, spec.SOIL_PROPERTIES.index(p)), dtype=np.int16)
+                    a[:3, :3] = -32768
+                    gt = (SOURCE_GT[0] + win[0] * 250.0, 250.0, 0.0, SOURCE_GT[3] - win[1] * 250.0, 0.0, -250.0)
+                    rel = f"{soil_native.OUT_DIR}/{spec.COUNTY_SLUG[cty]}/{name}.tif"
+                    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                    _raster(root / rel, a, gt, geo.IGH.ExportToWkt(), nodata=-32768, dtype=gdal.GDT_Int16, md=lay["source"]["metadata"] or None)
+                    lay["outputs"][cty] = {"path": rel, "src_window": list(win), "bounds_igh": soil_native.window_bounds(SOURCE_GT, win),
+                                           "geotransform": list(gt), "bytes": (root / rel).stat().st_size, "sha256": sha(root / rel),
+                                           "cells": int(a.size), "nodata_cells": 9, "identical_to_source_window": True}
+                rec["layers"][name] = lay
+    out = root / soil_native.RECORD
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(rec, indent=1, sort_keys=True))
+    return rec
+
+
+def _pdf(phrases) -> bytes:
+    import zlib
+    body = zlib.compress(("BT " + " ".join(f"({x}) Tj" for x in phrases) + " ET").encode("latin-1"))
+    return b"%PDF-1.5\n1 0 obj << /Length " + str(len(body)).encode() + b" >>\nstream\n" + body + b"\nendstream\nendobj\n%%EOF\n"
+
+
+def write_licence_evidence(root: Path, *, skip=()) -> None:
+    """Synthetic provider documents that contain the cited phrases, and their index (what licences.fetch writes)."""
+    from m3qa import licences as L
+    phrases = {}
+    for t in L.TERMS.values():
+        for rel, ph in t.get("must_contain", {}).items():
+            phrases.setdefault(rel, []).extend(ph)
+    idx = {"format": "pe-m3-licence-evidence/1", "files": {}}
+    readme = None
+    for rel, url in L.DOCUMENTS.items():
+        if rel in skip or rel.endswith("checksum.sha256.txt"):
+            continue
+        ph = phrases.get(rel, []) + [f"SYNTHETIC FIXTURE DOCUMENT {rel}"]
+        data = _pdf(ph) if rel.endswith(".pdf") else (("<html><body>" + " ".join(ph) + "</body></html>") if rel.endswith(".html")
+                                                     else " ".join(ph)).encode("utf-8")
+        p = root / "licences" / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        if rel.endswith("README.md"):
+            readme = hashlib.sha256(data).hexdigest()
+        idx["files"][rel] = {"url": url, "retrieved_utc": "2026-01-01T00:00:00+00:00", "bytes": len(data),
+                             "sha256": hashlib.sha256(data).hexdigest()}
+    rel = "soilgrids/soilgrids_checksum.sha256.txt"
+    if rel not in skip:
+        data = f"{readme}  README.md\n".encode()
+        (root / "licences" / rel).write_bytes(data)
+        idx["files"][rel] = {"url": L.DOCUMENTS[rel], "retrieved_utc": "2026-01-01T00:00:00+00:00", "bytes": len(data),
+                             "sha256": hashlib.sha256(data).hexdigest()}
+    (root / L.INDEX).write_text(json.dumps(idx, indent=1, sort_keys=True))
+
+
+def remediate(root: Path, droot: Path, *, slope_=True) -> dict:
+    """The remediation commands in order, on the synthetic root: corrected extents → native SoilGrids → licence
+    evidence → manifest corrections → slope."""
+    from m3qa import boundaries, extents, manifest_fix, slope
+    targets = boundaries.targets_only(root)
+    built = extents.build_corrected(root, droot, targets)
+    ext, _ = extents.load_corrected(droot)
+    write_native_soil(root, ext)
+    write_licence_evidence(root)
+    fix = manifest_fix.apply(root)
+    out = {"extents": built, "manifest": fix}
+    if slope_:
+        out["slope"] = slope.build(root, droot)
+    return out
+
+
+def approve_all(path: Path, threshold_nodata=100.0) -> Path:
+    """A SYNTHETIC owner-decisions file approving every requested decision (tests only — never real approvals)."""
+    from m3qa import approvals
+    req = json.loads(approvals.DEFAULT.read_text())["requested"]
+    doc = {"format": "pe-m3-owner-decisions/1", "approvals": [
+        {"id": r["id"], "decision": "APPROVED", "approved_by": "SYNTHETIC TEST", "date": "2026-01-01", "reference": "fixture",
+         **({"value": threshold_nodata} if r["id"] == "soilgrids_nodata_threshold" else {})} for r in req]}
+    path.write_text(json.dumps(doc))
+    return path

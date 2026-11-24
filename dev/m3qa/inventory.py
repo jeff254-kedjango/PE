@@ -125,10 +125,25 @@ def run(root: Path, report: Report, *, verify_hashes: bool = True, perf=None) ->
                    threshold=0, authority="PROPOSED (duplicate acquisitions)", measured=len(dups),
                    status=gate(not dups), dataset=ds_id, scope=cfg["dir"], method="SHA-256 grouping",
                    note=str(dups[:3]) if dups else "")
+        if ds_id not in spec.RECORD_DATASETS:
+            prov = ds.get("provenance") if isinstance(ds, dict) else None
+            need = spec.PROVENANCE_KEYS_DERIVED if ds_id in spec.DERIVED_DATASETS else spec.PROVENANCE_KEYS_ACQUIRED
+            miss = [k for k in need if not (isinstance(prov, dict) and prov.get(k))]
+            report.add(id=f"inventory.{ds_id}.dataset_provenance",
+                       requirement="dataset-level provenance: provider, retrieval host, source versions, acquisition, licence and its evidence reference",
+                       threshold="all present", authority="APPROVED (M3 remediation A1; ADR-0004 provenance)",
+                       measured={"missing": miss}, status=gate(not miss), dataset=ds_id, scope="manifest dataset record",
+                       method="keys of datasets[<id>].provenance")
         section[ds_id] = {"items": len(items), "records": len(recs), "on_disk": len(on_disk),
                           "bytes": sum(r.get("bytes", 0) for r in recs.values()),
                           "source_versions": sorted({str(r.get("source_version")) for r in recs.values()})[:6]}
 
+    dangling = sorted({str(r.get("dataset_id")) for r in files.values() if isinstance(r, dict) and r.get("dataset_id") not in datasets})
+    unknown = sorted(set(datasets) - set(spec.DATASETS))
+    report.add(id="inventory.manifest.dataset_references", requirement="every file record names a registered dataset; every "
+               "registered dataset is known to the validator", threshold="0 / 0", authority="PRODUCT (manifest integrity)",
+               measured={"file_records_with_unregistered_dataset": dangling, "datasets_unknown_to_validator": unknown},
+               status=gate(not dangling and not unknown), dataset="manifest", scope="manifest.json", method="set comparison")
     _chirps(manifest, report, section)
     _soil_combinations(manifest, report)
     _metadata_consistency(manifest, report)
@@ -219,7 +234,7 @@ def _sources(root: Path, manifest, report, section):
                                                         "resource_size_bytes")}
         arch = root / spec.OCHA_ARCHIVE
         actual = sha256_file(arch) if arch.exists() else None
-        report.add(id="inventory.ocha_codab_ken.sha256", requirement="OCHA archive matches the SHA-256 and size in its source_metadata.json",
+        report.add(id="inventory.ocha_codab_ken.source_metadata_sha256", requirement="OCHA archive matches the SHA-256 and size in its source_metadata.json",
                    threshold="equal", authority="PRODUCT (acquisition metadata)",
                    measured={"recorded": oc.get("local_sha256"), "actual": actual,
                              "size_recorded": oc.get("resource_size_bytes"), "size_actual": arch.stat().st_size if arch.exists() else None},
@@ -227,7 +242,7 @@ def _sources(root: Path, manifest, report, section):
                    dataset="ocha_codab_ken", scope=spec.OCHA_ARCHIVE, method="streaming SHA-256")
     except (OSError, ValueError) as exc:
         report.error("sources.ocha", exc)
-    has_ocha_record = any("ocha" in p for p in manifest.get("files", {}))
+    has_ocha_record = spec.OCHA_ARCHIVE in manifest.get("files", {})
     report.add(id="inventory.ocha_codab_ken.manifest_record", requirement="the OCHA reference boundary has a manifest record",
                threshold="present", authority="PRODUCT (every acquired input is recorded)", measured=has_ocha_record,
                status=gate(has_ocha_record), dataset="ocha_codab_ken", scope=spec.OCHA_ARCHIVE,
@@ -250,15 +265,25 @@ def _sources(root: Path, manifest, report, section):
     except Exception as exc:  # noqa: BLE001
         report.error("sources.worldcover_licence", exc)
     licences_dir = root / "licences"
-    out["licences_directory_files"] = sorted(p.name for p in licences_dir.iterdir()) if licences_dir.is_dir() else None
-    report.add(id="inventory.sources.licences_recorded", requirement="licence and attribution recorded for every M3 source",
-               threshold="100 % recorded (verified where evidence exists)", authority="APPROVED (M3 brief §5.A; ADR-0008)",
-               measured={k: (v.get("licence") if isinstance(v, dict) else v) for k, v in out.items()},
-               status="PASS_WITH_LIMITATIONS" if all(isinstance(v, dict) and v.get("licence") for k, v in out.items()
-                                                     if k in spec.SOURCES) else "FAIL",
-               dataset="all", scope="sources", method="acquired metadata files, raster metadata, manifest",
-               note="Licences for Copernicus DEM, SoilGrids, HydroBASINS and HydroRIVERS are recorded as NOT VERIFIED "
-                    "(no licence text acquired; licences/ directory is empty). ADR-0008 remains OPEN.")
+    out["licences_directory_files"] = sorted(p.relative_to(licences_dir).as_posix() for p in licences_dir.rglob("*")
+                                             if p.is_file()) if licences_dir.is_dir() else None
+    from . import licences
+    wc = out.get("esa_worldcover_2021_v200", {}).get("licence")
+    for src in licences.TERMS:
+        a = licences.assess(root, src, raster_licences=(wc or "").split("; ") if wc else [])
+        out.setdefault(src, {})["licence_assessment"] = a
+        report.add(id=f"licence.{src}", requirement="licence, attribution and usage conditions documented from the original "
+                   "provider's own terms, stored with checksums, cited phrases present", threshold="evidence complete; standard "
+                   "open licence, or owner approval of material conditions", authority="APPROVED (M3 remediation A4; ADR-0008)",
+                   measured={k: a[k] for k in ("licence", "licence_class", "licensor", "retrieval_host", "problems")}
+                   | {"evidence_files": len([e for e in a["evidence"] if e.get("file")])},
+                   status=a["status"], approval_id=a.get("approval_id") or "", dataset=src, scope="licence",
+                   method="stored provider documents (licences/licence-evidence.json): SHA-256 + phrase check",
+                   note="; ".join(a["limitations"] + a["problems"]) + (f" Attribution: {a['attribution']}" if a.get("attribution") else ""))
+    report.add(id="licensing.adr0008_legal_review", requirement="legal review of the M3 source licences (ADR-0008, Q-08)",
+               threshold="completed", authority="APPROVED (ADR-0008 OPEN; R-05)", measured="not performed (outside tooling)",
+               status="PASS_WITH_LIMITATIONS", approval_id="adr0008_legal_review", dataset="all", scope="licences",
+               method="owner / counsel decision", note="The tooling records the source terms; it draws no legal conclusion.")
     section["sources"] = out
 
 
@@ -276,7 +301,8 @@ def _unexpected(root: Path, known: set, report, section):
                 "acquisition lock file" if rel.endswith(".lock") and "/" not in rel else
                 "provenance copy" if "/_provenance/" in rel else
                 "incomplete download (.part) — not an accepted source" if rel.endswith(".part") else
-                "documentation" if rel.endswith(".md") else "unclassified")
+                "documentation" if rel.endswith(".md") else
+                "manifest history (preserved original / change record)" if rel.startswith("manifest-history/") else "unclassified")
         other.append({"path": rel, "bytes": p.stat().st_size, "kind": kind})
     empty_dirs = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_dir() and not any(p.iterdir()))
     unclassified = [o for o in other if o["kind"] == "unclassified"]

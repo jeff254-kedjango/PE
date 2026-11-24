@@ -160,17 +160,61 @@ def run(root, report: Report) -> Dict:
                    status=gate(min(contained) >= 99.5) if same else "INFORMATIONAL", dataset=f"boundaries.{name}",
                    scope="47 counties", method="area(county ∩ ADM0) / area(county), EPSG:6933",
                    note="" if same else "geoBoundaries ADM0 not acquired: measured against the OCHA parent, informational only")
+        # gaps a source can show on its own: holes enclosed inside the union of its counties
+        enclosed = sum(geo.surface_area(_ring_polygon(u, i, j)) for i, j in _interior_rings(u)) / 1e6
+        own_area = geo.surface_area(u) / 1e6
         report.add(id=f"boundaries.{name}.siblings",
                    requirement="gaps and overlaps between sibling counties ≤ 0.1 % of the parent area", threshold=0.1,
                    authority=spec.THRESHOLDS["sibling_gap_overlap_pct"]["authority"],
                    measured={"overlap_km2": overlap, "overlap_pct": 100 * overlap / a0_area,
-                             "gap_km2_vs_ocha_adm0": gap, "gap_pct": 100 * gap / a0_area},
+                             "enclosed_gap_km2": enclosed, "enclosed_gap_pct": 100 * enclosed / own_area,
+                             "gap_km2_vs_ocha_adm0": gap, "gap_pct_vs_ocha_adm0": 100 * gap / a0_area},
                    status=(gate(100 * overlap / a0_area <= 0.1 and 100 * gap / a0_area <= 0.1) if same
-                           else gate(100 * overlap / a0_area <= 0.1, limitations=True)),
-                   dataset=f"boundaries.{name}", scope="47 counties", method="pairwise intersections; ADM0 − ∪ counties",
-                   note="" if same else "overlaps measured within geoBoundaries; gaps only against the OCHA parent (no geoBoundaries ADM0)")
+                           else gate(100 * overlap / a0_area <= 0.1 and 100 * enclosed / own_area <= 0.1)),
+                   dataset=f"boundaries.{name}", scope="47 counties",
+                   method="pairwise intersections; gaps: OCHA — ADM0 − ∪ counties; geoBoundaries — holes enclosed by ∪ counties "
+                          "(no geoBoundaries ADM0 acquired; the gap against the OCHA outline is reported, not gated)")
     for c in cross:
         c.pop("_", None)
     report.sections["boundaries"] = {"crosswalk": cross, "national_area_weighted_iou_pct": 100 * inter_sum / union_sum,
                                      "ocha_admin0_area_km2": a0_area}
+    authority(report)
     return {"targets": targets, "crosswalk": cross, "raw": b}
+
+
+def _interior_rings(g):
+    t = ogr.GT_Flatten(g.GetGeometryType())
+    polys = [g] if t == ogr.wkbPolygon else [g.GetGeometryRef(i) for i in range(g.GetGeometryCount())]
+    for i, p in enumerate(polys):
+        for j in range(1, p.GetGeometryCount()):
+            yield i, j
+
+
+def _ring_polygon(g, i, j):
+    t = ogr.GT_Flatten(g.GetGeometryType())
+    p = g if t == ogr.wkbPolygon else g.GetGeometryRef(i)
+    out = ogr.Geometry(ogr.wkbPolygon)
+    out.AddGeometry(p.GetGeometryRef(j).Clone())
+    return out
+
+
+def authority(report: Report) -> None:
+    """ADR-0012: neither source is established as the legally authoritative boundary. The interim operational policy
+    (geoBoundaries baseline cross-checked with COD-AB) is a residual limitation the project owner must accept."""
+    report.add(id="boundaries.authority", requirement="county boundaries traceable to an authoritative source (ADR-0012)",
+               threshold="authoritative source, or owner acceptance of the interim policy", authority="APPROVED (ADR-0012; R-01)",
+               measured={"geoboundaries": "aggregator release of RCMRD data (KEN-ADM1-32016919)",
+                         "ocha": "HDX caveat: 'not an official administrative layer from the National authorities'",
+                         "survey_of_kenya": "not acquired (incomplete .part download only)"},
+               status="PASS_WITH_LIMITATIONS", approval_id="boundary_authority_adr0012", dataset="boundaries", scope="Kenya ADM1",
+               method="source metadata review",
+               note="Interim policy ADR-0012: geoBoundaries operational baseline, cross-checked with OCHA COD-AB; processing extents use "
+                    "the union of both. No legal authority is claimed for either.")
+
+
+def targets_only(root) -> Dict:
+    """The target-county geometries of both sources (same crosswalk logic as `run`; checks discarded)."""
+    b = run(root, Report())
+    if any(len(b["targets"][s]) != len(spec.COUNTIES) for s in ("geoboundaries", "ocha")):
+        raise RuntimeError("target counties not resolved in both boundary sources")
+    return b["targets"]

@@ -1,0 +1,1787 @@
+{
+ "format": "pe-m3-derived-manifest/1",
+ "history": [
+  {
+   "record": {
+    "created_utc": "2026-11-24T13:12:40+00:00",
+    "description": "Level-12 HydroBASINS v1c catchments selected for the M3 processing extents, with invalid source geometries repaired (source archive unchanged)",
+    "files": {
+     "hydrology/m3_selected_catchments_level12_repaired.geojson": {
+      "bytes": 422752,
+      "sha256": "ba9d3c4598d332ec242b706f09b757269996eb44a70b83532a83b134804b4a2e"
+     }
+    },
+    "inputs": {
+     "hydrology/hydrobasins/hybas_af_lev01-12_v1c.zip": "6b331a6e89d56c3a542dcee39a7e6e8700d0cf7c94083c5946c7db0d262a48d6"
+    },
+    "kind": "vector",
+    "parameters": {
+     "level": 12,
+     "repair": "GEOS MakeValid on invalid source polygons; valid polygons unchanged",
+     "selection": "union policy (see extents product)"
+    },
+    "product_id": "m3_selected_catchments_level12_repaired",
+    "repairs": {},
+    "selected": 183,
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    },
+    "source_level12_features": 230028
+   },
+   "replaced_utc": "2026-11-24T13:41:54+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T13:12:40+00:00",
+    "description": "Corrected M3 processing extents: county (geoBoundaries \u222a OCHA) \u222a Level-12 upstream catchments, buffered 2 km on the ground (local AEQD); supersedes the EPSG:6933 artifact (preserved unchanged)",
+    "files": {
+     "extents/m3_processing_extents_level12_geodesic2km_v2.geojson": {
+      "bytes": 1259587,
+      "sha256": "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2"
+     }
+    },
+    "inputs": {
+     "boundaries/geoboundaries/geoBoundaries-KEN-ADM1-all.zip": "61801055936be31ac8655631f998c8b468a9202045466ef0d86e72ebd91edce2",
+     "boundaries/ocha_codab/ken_admin_boundaries.geojson.zip": "ee7c9f02eb91f902ac53aa3be63d9cd195fbfc60eb56a6cc9c240b4a39767d18",
+     "hydrology/hydrobasins/hybas_af_lev01-12_v1c.zip": "6b331a6e89d56c3a542dcee39a7e6e8700d0cf7c94083c5946c7db0d262a48d6"
+    },
+    "kind": "vector",
+    "parameters": {
+     "boundary_policy": "ADR-0012 interim decision: geoBoundaries ADM1 (operational baseline) cross-checked with OCHA COD-AB; 'the processing extent is the union of sources' \u2014 core = geoBoundaries county \u222a OCHA county \u222a the Level-12 upstream closure of the basins intersecting either",
+     "buffer_m": 2000.0,
+     "hydrobasins_level": 12,
+     "per_county": {
+      "Mombasa": {
+       "aeqd_centre_lonlat": [
+        39.256857,
+        -3.857984
+       ],
+       "core_area_km2": 5185.331039689621,
+       "distance_m": 2000.0,
+       "extent_area_km2": 6041.765189444194,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      },
+      "Nairobi": {
+       "aeqd_centre_lonlat": [
+        36.896067,
+        -1.453142
+       ],
+       "core_area_km2": 4078.762504235091,
+       "distance_m": 2000.0,
+       "extent_area_km2": 4722.340317100782,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      },
+      "Nakuru": {
+       "aeqd_centre_lonlat": [
+        36.065032,
+        -0.451036
+       ],
+       "core_area_km2": 13818.108791398601,
+       "distance_m": 2000.0,
+       "extent_area_km2": 15872.955072537317,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      }
+     },
+     "segments_per_quadrant": 128,
+     "selection": {
+      "Mombasa": {
+       "closure": 42,
+       "seeds": 10,
+       "seeds_geoboundaries": 10,
+       "seeds_ocha": 9
+      },
+      "Nairobi": {
+       "closure": 33,
+       "seeds": 17,
+       "seeds_geoboundaries": 16,
+       "seeds_ocha": 17
+      },
+      "Nakuru": {
+       "closure": 108,
+       "seeds": 95,
+       "seeds_geoboundaries": 94,
+       "seeds_ocha": 95
+      }
+     }
+    },
+    "product_id": "m3_processing_extents_level12_geodesic2km_v2",
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    }
+   },
+   "replaced_utc": "2026-11-24T13:41:54+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T13:41:54+00:00",
+    "description": "Level-12 HydroBASINS v1c catchments selected for the M3 processing extents, with invalid source geometries repaired (source archive unchanged)",
+    "files": {
+     "hydrology/m3_selected_catchments_level12_repaired.geojson": {
+      "bytes": 422701,
+      "sha256": "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+     }
+    },
+    "inputs": {
+     "hydrology/hydrobasins/hybas_af_lev01-12_v1c.zip": "6b331a6e89d56c3a542dcee39a7e6e8700d0cf7c94083c5946c7db0d262a48d6"
+    },
+    "kind": "vector",
+    "parameters": {
+     "level": 12,
+     "repair": "GEOS MakeValid on invalid source polygons; valid polygons unchanged",
+     "selection": "union policy (see extents product)"
+    },
+    "product_id": "m3_selected_catchments_level12_repaired",
+    "repairs": {},
+    "selected": 183,
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    },
+    "source_level12_features": 230028
+   },
+   "replaced_utc": "2026-11-24T13:42:30+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T13:41:54+00:00",
+    "description": "Corrected M3 processing extents: county (geoBoundaries \u222a OCHA) \u222a Level-12 upstream catchments, buffered 2 km on the ground (local AEQD); supersedes the EPSG:6933 artifact (preserved unchanged)",
+    "files": {
+     "extents/m3_processing_extents_level12_geodesic2km_v2.geojson": {
+      "bytes": 1259587,
+      "sha256": "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2"
+     }
+    },
+    "inputs": {
+     "boundaries/geoboundaries/geoBoundaries-KEN-ADM1-all.zip": "61801055936be31ac8655631f998c8b468a9202045466ef0d86e72ebd91edce2",
+     "boundaries/ocha_codab/ken_admin_boundaries.geojson.zip": "ee7c9f02eb91f902ac53aa3be63d9cd195fbfc60eb56a6cc9c240b4a39767d18",
+     "hydrology/hydrobasins/hybas_af_lev01-12_v1c.zip": "6b331a6e89d56c3a542dcee39a7e6e8700d0cf7c94083c5946c7db0d262a48d6"
+    },
+    "kind": "vector",
+    "parameters": {
+     "boundary_policy": "ADR-0012 interim decision: geoBoundaries ADM1 (operational baseline) cross-checked with OCHA COD-AB; 'the processing extent is the union of sources' \u2014 core = geoBoundaries county \u222a OCHA county \u222a the Level-12 upstream closure of the basins intersecting either",
+     "buffer_m": 2000.0,
+     "hydrobasins_level": 12,
+     "per_county": {
+      "Mombasa": {
+       "aeqd_centre_lonlat": [
+        39.256857,
+        -3.857984
+       ],
+       "core_area_km2": 5185.331039689621,
+       "distance_m": 2000.0,
+       "extent_area_km2": 6041.765189444194,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      },
+      "Nairobi": {
+       "aeqd_centre_lonlat": [
+        36.896067,
+        -1.453142
+       ],
+       "core_area_km2": 4078.762504235091,
+       "distance_m": 2000.0,
+       "extent_area_km2": 4722.340317100782,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      },
+      "Nakuru": {
+       "aeqd_centre_lonlat": [
+        36.065032,
+        -0.451036
+       ],
+       "core_area_km2": 13818.108791398601,
+       "distance_m": 2000.0,
+       "extent_area_km2": 15872.955072537317,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      }
+     },
+     "segments_per_quadrant": 128,
+     "selection": {
+      "Mombasa": {
+       "closure": 42,
+       "seeds": 10,
+       "seeds_geoboundaries": 10,
+       "seeds_ocha": 9
+      },
+      "Nairobi": {
+       "closure": 33,
+       "seeds": 17,
+       "seeds_geoboundaries": 16,
+       "seeds_ocha": 17
+      },
+      "Nakuru": {
+       "closure": 108,
+       "seeds": 95,
+       "seeds_geoboundaries": 94,
+       "seeds_ocha": 95
+      }
+     }
+    },
+    "product_id": "m3_processing_extents_level12_geodesic2km_v2",
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    }
+   },
+   "replaced_utc": "2026-11-24T13:42:30+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T13:42:30+00:00",
+    "description": "Level-12 HydroBASINS v1c catchments selected for the M3 processing extents, with invalid source geometries repaired (source archive unchanged)",
+    "files": {
+     "hydrology/m3_selected_catchments_level12_repaired.geojson": {
+      "bytes": 422701,
+      "sha256": "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+     }
+    },
+    "inputs": {
+     "hydrology/hydrobasins/hybas_af_lev01-12_v1c.zip": "6b331a6e89d56c3a542dcee39a7e6e8700d0cf7c94083c5946c7db0d262a48d6"
+    },
+    "kind": "vector",
+    "parameters": {
+     "level": 12,
+     "repair": "GEOS MakeValid on invalid source polygons; valid polygons unchanged",
+     "selection": "union policy (see extents product)"
+    },
+    "product_id": "m3_selected_catchments_level12_repaired",
+    "repairs": {},
+    "rounding_repairs": {
+     "1121141580": [
+      {
+       "area_km2_before": 119.57720134387172,
+       "precision": 9,
+       "repair": "MakeValid after rounding"
+      }
+     ]
+    },
+    "selected": 183,
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    },
+    "source_level12_features": 230028
+   },
+   "replaced_utc": "2026-11-24T15:14:52+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T13:42:30+00:00",
+    "description": "Corrected M3 processing extents: county (geoBoundaries \u222a OCHA) \u222a Level-12 upstream catchments, buffered 2 km on the ground (local AEQD); supersedes the EPSG:6933 artifact (preserved unchanged)",
+    "files": {
+     "extents/m3_processing_extents_level12_geodesic2km_v2.geojson": {
+      "bytes": 1259587,
+      "sha256": "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2"
+     }
+    },
+    "inputs": {
+     "boundaries/geoboundaries/geoBoundaries-KEN-ADM1-all.zip": "61801055936be31ac8655631f998c8b468a9202045466ef0d86e72ebd91edce2",
+     "boundaries/ocha_codab/ken_admin_boundaries.geojson.zip": "ee7c9f02eb91f902ac53aa3be63d9cd195fbfc60eb56a6cc9c240b4a39767d18",
+     "hydrology/hydrobasins/hybas_af_lev01-12_v1c.zip": "6b331a6e89d56c3a542dcee39a7e6e8700d0cf7c94083c5946c7db0d262a48d6"
+    },
+    "kind": "vector",
+    "parameters": {
+     "boundary_policy": "ADR-0012 interim decision: geoBoundaries ADM1 (operational baseline) cross-checked with OCHA COD-AB; 'the processing extent is the union of sources' \u2014 core = geoBoundaries county \u222a OCHA county \u222a the Level-12 upstream closure of the basins intersecting either",
+     "buffer_m": 2000.0,
+     "hydrobasins_level": 12,
+     "per_county": {
+      "Mombasa": {
+       "aeqd_centre_lonlat": [
+        39.256857,
+        -3.857984
+       ],
+       "core_area_km2": 5185.331039689621,
+       "distance_m": 2000.0,
+       "extent_area_km2": 6041.765189444194,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      },
+      "Nairobi": {
+       "aeqd_centre_lonlat": [
+        36.896067,
+        -1.453142
+       ],
+       "core_area_km2": 4078.762504235091,
+       "distance_m": 2000.0,
+       "extent_area_km2": 4722.340317100782,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      },
+      "Nakuru": {
+       "aeqd_centre_lonlat": [
+        36.065032,
+        -0.451036
+       ],
+       "core_area_km2": 13818.108791398601,
+       "distance_m": 2000.0,
+       "extent_area_km2": 15872.955072537317,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      }
+     },
+     "segments_per_quadrant": 128,
+     "selection": {
+      "Mombasa": {
+       "closure": 42,
+       "seeds": 10,
+       "seeds_geoboundaries": 10,
+       "seeds_ocha": 9
+      },
+      "Nairobi": {
+       "closure": 33,
+       "seeds": 17,
+       "seeds_geoboundaries": 16,
+       "seeds_ocha": 17
+      },
+      "Nakuru": {
+       "closure": 108,
+       "seeds": 95,
+       "seeds_geoboundaries": 94,
+       "seeds_ocha": 95
+      }
+     }
+    },
+    "product_id": "m3_processing_extents_level12_geodesic2km_v2",
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    }
+   },
+   "replaced_utc": "2026-11-24T15:14:52+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T15:14:52+00:00",
+    "description": "Level-12 HydroBASINS v1c catchments selected for the M3 processing extents, with invalid source geometries repaired (source archive unchanged)",
+    "files": {
+     "hydrology/m3_selected_catchments_level12_repaired.geojson": {
+      "bytes": 422701,
+      "sha256": "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+     }
+    },
+    "inputs": {
+     "hydrology/hydrobasins/hybas_af_lev01-12_v1c.zip": "6b331a6e89d56c3a542dcee39a7e6e8700d0cf7c94083c5946c7db0d262a48d6"
+    },
+    "kind": "vector",
+    "parameters": {
+     "level": 12,
+     "repair": "GEOS MakeValid on invalid source polygons; valid polygons unchanged",
+     "selection": "union policy (see extents product)"
+    },
+    "product_id": "m3_selected_catchments_level12_repaired",
+    "repairs": {},
+    "rounding_repairs": {
+     "1121141580": [
+      {
+       "area_km2_before": 119.57720134387172,
+       "precision": 9,
+       "repair": "MakeValid after rounding"
+      }
+     ]
+    },
+    "selected": 183,
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    },
+    "source_level12_features": 230028
+   },
+   "replaced_utc": "2026-11-24T15:15:08+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T15:14:52+00:00",
+    "description": "Corrected M3 processing extents: county (geoBoundaries \u222a OCHA) \u222a Level-12 upstream catchments, buffered 2 km on the ground (local AEQD); supersedes the EPSG:6933 artifact (preserved unchanged)",
+    "files": {
+     "extents/m3_processing_extents_level12_geodesic2km_v2.geojson": {
+      "bytes": 1259587,
+      "sha256": "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2"
+     }
+    },
+    "inputs": {
+     "boundaries/geoboundaries/geoBoundaries-KEN-ADM1-all.zip": "61801055936be31ac8655631f998c8b468a9202045466ef0d86e72ebd91edce2",
+     "boundaries/ocha_codab/ken_admin_boundaries.geojson.zip": "ee7c9f02eb91f902ac53aa3be63d9cd195fbfc60eb56a6cc9c240b4a39767d18",
+     "hydrology/hydrobasins/hybas_af_lev01-12_v1c.zip": "6b331a6e89d56c3a542dcee39a7e6e8700d0cf7c94083c5946c7db0d262a48d6"
+    },
+    "kind": "vector",
+    "parameters": {
+     "boundary_policy": "ADR-0012 interim decision: geoBoundaries ADM1 (operational baseline) cross-checked with OCHA COD-AB; 'the processing extent is the union of sources' \u2014 core = geoBoundaries county \u222a OCHA county \u222a the Level-12 upstream closure of the basins intersecting either",
+     "buffer_m": 2000.0,
+     "hydrobasins_level": 12,
+     "per_county": {
+      "Mombasa": {
+       "aeqd_centre_lonlat": [
+        39.256857,
+        -3.857984
+       ],
+       "core_area_km2": 5185.331039689621,
+       "distance_m": 2000.0,
+       "extent_area_km2": 6041.765189444194,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      },
+      "Nairobi": {
+       "aeqd_centre_lonlat": [
+        36.896067,
+        -1.453142
+       ],
+       "core_area_km2": 4078.762504235091,
+       "distance_m": 2000.0,
+       "extent_area_km2": 4722.340317100782,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      },
+      "Nakuru": {
+       "aeqd_centre_lonlat": [
+        36.065032,
+        -0.451036
+       ],
+       "core_area_km2": 13818.108791398601,
+       "distance_m": 2000.0,
+       "extent_area_km2": 15872.955072537317,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      }
+     },
+     "segments_per_quadrant": 128,
+     "selection": {
+      "Mombasa": {
+       "closure": 42,
+       "seeds": 10,
+       "seeds_geoboundaries": 10,
+       "seeds_ocha": 9
+      },
+      "Nairobi": {
+       "closure": 33,
+       "seeds": 17,
+       "seeds_geoboundaries": 16,
+       "seeds_ocha": 17
+      },
+      "Nakuru": {
+       "closure": 108,
+       "seeds": 95,
+       "seeds_geoboundaries": 94,
+       "seeds_ocha": 95
+      }
+     }
+    },
+    "product_id": "m3_processing_extents_level12_geodesic2km_v2",
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    }
+   },
+   "replaced_utc": "2026-11-24T15:15:08+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T15:15:08+00:00",
+    "description": "Level-12 HydroBASINS v1c catchments selected for the M3 processing extents, with invalid source geometries repaired (source archive unchanged)",
+    "files": {
+     "hydrology/m3_selected_catchments_level12_repaired.geojson": {
+      "bytes": 422701,
+      "sha256": "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+     }
+    },
+    "inputs": {
+     "hydrology/hydrobasins/hybas_af_lev01-12_v1c.zip": "6b331a6e89d56c3a542dcee39a7e6e8700d0cf7c94083c5946c7db0d262a48d6"
+    },
+    "kind": "vector",
+    "parameters": {
+     "level": 12,
+     "repair": "GEOS MakeValid on invalid source polygons; valid polygons unchanged",
+     "selection": "union policy (see extents product)"
+    },
+    "product_id": "m3_selected_catchments_level12_repaired",
+    "repairs": {},
+    "rounding_repairs": {
+     "1121141580": [
+      {
+       "area_km2_before": 119.57720134387172,
+       "precision": 9,
+       "repair": "MakeValid after rounding"
+      }
+     ]
+    },
+    "selected": 183,
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    },
+    "source_level12_features": 230028
+   },
+   "replaced_utc": "2026-11-24T15:15:24+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T15:15:08+00:00",
+    "description": "Corrected M3 processing extents: county (geoBoundaries \u222a OCHA) \u222a Level-12 upstream catchments, buffered 2 km on the ground (local AEQD); supersedes the EPSG:6933 artifact (preserved unchanged)",
+    "files": {
+     "extents/m3_processing_extents_level12_geodesic2km_v2.geojson": {
+      "bytes": 1259587,
+      "sha256": "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2"
+     }
+    },
+    "inputs": {
+     "boundaries/geoboundaries/geoBoundaries-KEN-ADM1-all.zip": "61801055936be31ac8655631f998c8b468a9202045466ef0d86e72ebd91edce2",
+     "boundaries/ocha_codab/ken_admin_boundaries.geojson.zip": "ee7c9f02eb91f902ac53aa3be63d9cd195fbfc60eb56a6cc9c240b4a39767d18",
+     "hydrology/hydrobasins/hybas_af_lev01-12_v1c.zip": "6b331a6e89d56c3a542dcee39a7e6e8700d0cf7c94083c5946c7db0d262a48d6"
+    },
+    "kind": "vector",
+    "parameters": {
+     "boundary_policy": "ADR-0012 interim decision: geoBoundaries ADM1 (operational baseline) cross-checked with OCHA COD-AB; 'the processing extent is the union of sources' \u2014 core = geoBoundaries county \u222a OCHA county \u222a the Level-12 upstream closure of the basins intersecting either",
+     "buffer_m": 2000.0,
+     "hydrobasins_level": 12,
+     "per_county": {
+      "Mombasa": {
+       "aeqd_centre_lonlat": [
+        39.256857,
+        -3.857984
+       ],
+       "core_area_km2": 5185.331039689621,
+       "distance_m": 2000.0,
+       "extent_area_km2": 6041.765189444194,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      },
+      "Nairobi": {
+       "aeqd_centre_lonlat": [
+        36.896067,
+        -1.453142
+       ],
+       "core_area_km2": 4078.762504235091,
+       "distance_m": 2000.0,
+       "extent_area_km2": 4722.340317100782,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      },
+      "Nakuru": {
+       "aeqd_centre_lonlat": [
+        36.065032,
+        -0.451036
+       ],
+       "core_area_km2": 13818.108791398601,
+       "distance_m": 2000.0,
+       "extent_area_km2": 15872.955072537317,
+       "max_chord_sag_m": 0.03764943479778182,
+       "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+       "segments_per_quadrant": 128
+      }
+     },
+     "segments_per_quadrant": 128,
+     "selection": {
+      "Mombasa": {
+       "closure": 42,
+       "seeds": 10,
+       "seeds_geoboundaries": 10,
+       "seeds_ocha": 9
+      },
+      "Nairobi": {
+       "closure": 33,
+       "seeds": 17,
+       "seeds_geoboundaries": 16,
+       "seeds_ocha": 17
+      },
+      "Nakuru": {
+       "closure": 108,
+       "seeds": 95,
+       "seeds_geoboundaries": 94,
+       "seeds_ocha": 95
+      }
+     }
+    },
+    "product_id": "m3_processing_extents_level12_geodesic2km_v2",
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    }
+   },
+   "replaced_utc": "2026-11-24T15:15:24+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T13:27:12+00:00",
+    "description": "Copernicus DEM GLO-30 (DSM) resampled to EPSG:32737 30 m per county processing extent (input of slope)",
+    "files": {
+     "slope/m3_dem_glo30_dsm_mombasa_epsg32737_30m.tif": {
+      "bytes": 37029347,
+      "sha256": "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12"
+     },
+     "slope/m3_dem_glo30_dsm_nairobi_epsg32737_30m.tif": {
+      "bytes": 23328691,
+      "sha256": "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a"
+     },
+     "slope/m3_dem_glo30_dsm_nakuru_epsg32737_30m.tif": {
+      "bytes": 101941689,
+      "sha256": "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82"
+     }
+    },
+    "inputs": {
+     "derived:extents/m3_processing_extents_level12_geodesic2km_v2.geojson": "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E035_00_DEM.tif": "88bdd65e9420ac76b9ac5c900962a92883358d1222f71213e5ed873dc525c1c5",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E036_00_DEM.tif": "6a32b59f188c4337d8ec305f583acab41edd828f07b6683a202ca5f062a3b55f",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E035_00_DEM.tif": "6bf148af75fcaa4fb5944ddb1082a14a33f0051c3000ef07607e45339657985d",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E036_00_DEM.tif": "7dafec3ed79d8d318ca76e0432bf1627c26f8bbe207303075998560ea9404d6f",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E035_00_DEM.tif": "3cd8460c865f64f4bbf9df68893a0c0b8fbfa3873ebd92595534874c0ddcb43c",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E036_00_DEM.tif": "e7984d6826564293fff54b518250b9e3f8b0fd68b119d618ae6f66a515d145ed",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E037_00_DEM.tif": "4d65f18cdbe9b3f74b8f4400abbd3072b1984ac375c3472c9da74039f948ef53",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E038_00_DEM.tif": "9c464c1f3027a80c268ad728bac78f9e958637409abdfb3193c712f80fbde5a8",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E039_00_DEM.tif": "e75d9985d6e026a1e8b9c3dd89095c6968cb12093df8b529990dda07b805d0f0",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E038_00_DEM.tif": "8430f76453ce8503e7714b12b03a0557e5fbf8bffb873eca2af40da663afdab8",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E039_00_DEM.tif": "ab7cddb7743683dbee74aef80d8d8aee923639faf1d54c41c3f938574a89a0fc"
+    },
+    "kind": "raster",
+    "parameters": {
+     "cog": [
+      "COMPRESS=DEFLATE",
+      "PREDICTOR=YES",
+      "BLOCKSIZE=512",
+      "OVERVIEWS=AUTO",
+      "RESAMPLING=AVERAGE",
+      "NUM_THREADS=ALL_CPUS"
+     ],
+     "dst_crs": "EPSG:32737",
+     "grid": "multiples of 30 m (target-aligned)",
+     "margin_cells": 3,
+     "nodata": -9999.0,
+     "resampling": "bilinear",
+     "resolution_m": 30.0,
+     "warp_error_threshold": 0
+    },
+    "per_county": {
+     "Mombasa": {
+      "bounds_epsg32737": [
+       457170.0,
+       9528120.0,
+       587220.0,
+       9611130.0
+      ],
+      "pixels": 11994945,
+      "seconds": {
+       "cog": 2.666452223988017,
+       "slope": 6.5243635780061595,
+       "total": 12.431584168982226,
+       "warp": 3.229214257997228
+      },
+      "size": [
+       4335,
+       2767
+      ],
+      "slope_mpix_per_s": 1.838485065491345
+     },
+     "Nairobi": {
+      "bounds_epsg32737": [
+       229410.0,
+       9795120.0,
+       309270.0,
+       9886440.0
+      ],
+      "pixels": 8103128,
+      "seconds": {
+       "cog": 1.6689565620035864,
+       "slope": 2.5694053169863764,
+       "total": 5.75695672997972,
+       "warp": 1.507343851000769
+      },
+      "size": [
+       2662,
+       3044
+      ],
+      "slope_mpix_per_s": 3.153697840675467
+     },
+     "Nakuru": {
+      "bounds_epsg32737": [
+       79860.0,
+       9862830.0,
+       246120.0,
+       10050060.0
+      ],
+      "pixels": 34587622,
+      "seconds": {
+       "cog": 8.646499864000361,
+       "slope": 7.183533453004202,
+       "total": 25.0996599989885,
+       "warp": 9.22728236898547
+      },
+      "size": [
+       5542,
+       6241
+      ],
+      "slope_mpix_per_s": 4.814848044667381
+     }
+    },
+    "product_id": "m3_dem_glo30_dsm_epsg32737_30m",
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    }
+   },
+   "replaced_utc": "2026-11-24T15:16:04+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T13:27:13+00:00",
+    "description": "Slope (degrees) of the Copernicus DEM GLO-30 DIGITAL SURFACE MODEL per county processing extent, EPSG:32737 30 m \u2014 not bare-earth terrain slope",
+    "files": {
+     "slope/m3_slope_dsm_glo30_mombasa_epsg32737_30m.tif": {
+      "bytes": 49003828,
+      "sha256": "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08"
+     },
+     "slope/m3_slope_dsm_glo30_nairobi_epsg32737_30m.tif": {
+      "bytes": 34658575,
+      "sha256": "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab"
+     },
+     "slope/m3_slope_dsm_glo30_nakuru_epsg32737_30m.tif": {
+      "bytes": 146785008,
+      "sha256": "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+     }
+    },
+    "inputs": {
+     "derived:extents/m3_processing_extents_level12_geodesic2km_v2.geojson": "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+     "derived:slope/m3_dem_glo30_dsm_mombasa_epsg32737_30m.tif": "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+     "derived:slope/m3_dem_glo30_dsm_nairobi_epsg32737_30m.tif": "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+     "derived:slope/m3_dem_glo30_dsm_nakuru_epsg32737_30m.tif": "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E035_00_DEM.tif": "88bdd65e9420ac76b9ac5c900962a92883358d1222f71213e5ed873dc525c1c5",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E036_00_DEM.tif": "6a32b59f188c4337d8ec305f583acab41edd828f07b6683a202ca5f062a3b55f",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E035_00_DEM.tif": "6bf148af75fcaa4fb5944ddb1082a14a33f0051c3000ef07607e45339657985d",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E036_00_DEM.tif": "7dafec3ed79d8d318ca76e0432bf1627c26f8bbe207303075998560ea9404d6f",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E035_00_DEM.tif": "3cd8460c865f64f4bbf9df68893a0c0b8fbfa3873ebd92595534874c0ddcb43c",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E036_00_DEM.tif": "e7984d6826564293fff54b518250b9e3f8b0fd68b119d618ae6f66a515d145ed",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E037_00_DEM.tif": "4d65f18cdbe9b3f74b8f4400abbd3072b1984ac375c3472c9da74039f948ef53",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E038_00_DEM.tif": "9c464c1f3027a80c268ad728bac78f9e958637409abdfb3193c712f80fbde5a8",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E039_00_DEM.tif": "e75d9985d6e026a1e8b9c3dd89095c6968cb12093df8b529990dda07b805d0f0",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E038_00_DEM.tif": "8430f76453ce8503e7714b12b03a0557e5fbf8bffb873eca2af40da663afdab8",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E039_00_DEM.tif": "ab7cddb7743683dbee74aef80d8d8aee923639faf1d54c41c3f938574a89a0fc"
+    },
+    "kind": "raster",
+    "parameters": {
+     "algorithm": "Horn (1981) 3x3; slope = atan(|\u2207z|) in degrees; horizontal spacing from the geotransform; z scale 1",
+     "block_rows": 1024,
+     "cog": [
+      "COMPRESS=DEFLATE",
+      "PREDICTOR=YES",
+      "BLOCKSIZE=512",
+      "OVERVIEWS=AUTO",
+      "RESAMPLING=AVERAGE",
+      "NUM_THREADS=ALL_CPUS"
+     ],
+     "dst_crs": "EPSG:32737",
+     "edges": "raster-edge and NoData-neighbour cells are NoData",
+     "grid": "multiples of 30 m (target-aligned)",
+     "margin_cells": 3,
+     "nodata": -9999.0,
+     "resampling": "bilinear",
+     "resolution_m": 30.0,
+     "surface": "DSM (not bare earth)",
+     "warp_error_threshold": 0
+    },
+    "per_county": {
+     "Mombasa": {
+      "bounds_epsg32737": [
+       457170.0,
+       9528120.0,
+       587220.0,
+       9611130.0
+      ],
+      "pixels": 11994945,
+      "seconds": {
+       "cog": 2.666452223988017,
+       "slope": 6.5243635780061595,
+       "total": 12.431584168982226,
+       "warp": 3.229214257997228
+      },
+      "size": [
+       4335,
+       2767
+      ],
+      "slope_mpix_per_s": 1.838485065491345
+     },
+     "Nairobi": {
+      "bounds_epsg32737": [
+       229410.0,
+       9795120.0,
+       309270.0,
+       9886440.0
+      ],
+      "pixels": 8103128,
+      "seconds": {
+       "cog": 1.6689565620035864,
+       "slope": 2.5694053169863764,
+       "total": 5.75695672997972,
+       "warp": 1.507343851000769
+      },
+      "size": [
+       2662,
+       3044
+      ],
+      "slope_mpix_per_s": 3.153697840675467
+     },
+     "Nakuru": {
+      "bounds_epsg32737": [
+       79860.0,
+       9862830.0,
+       246120.0,
+       10050060.0
+      ],
+      "pixels": 34587622,
+      "seconds": {
+       "cog": 8.646499864000361,
+       "slope": 7.183533453004202,
+       "total": 25.0996599989885,
+       "warp": 9.22728236898547
+      },
+      "size": [
+       5542,
+       6241
+      ],
+      "slope_mpix_per_s": 4.814848044667381
+     }
+    },
+    "product_id": "m3_slope_dsm_glo30_epsg32737_30m",
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    }
+   },
+   "replaced_utc": "2026-11-24T15:16:05+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T15:16:04+00:00",
+    "description": "Copernicus DEM GLO-30 (DSM) resampled to EPSG:32737 30 m per county processing extent (input of slope)",
+    "files": {
+     "slope/m3_dem_glo30_dsm_mombasa_epsg32737_30m.tif": {
+      "bytes": 37029347,
+      "sha256": "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12"
+     },
+     "slope/m3_dem_glo30_dsm_nairobi_epsg32737_30m.tif": {
+      "bytes": 23328691,
+      "sha256": "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a"
+     },
+     "slope/m3_dem_glo30_dsm_nakuru_epsg32737_30m.tif": {
+      "bytes": 101941689,
+      "sha256": "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82"
+     }
+    },
+    "inputs": {
+     "derived:extents/m3_processing_extents_level12_geodesic2km_v2.geojson": "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E035_00_DEM.tif": "88bdd65e9420ac76b9ac5c900962a92883358d1222f71213e5ed873dc525c1c5",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E036_00_DEM.tif": "6a32b59f188c4337d8ec305f583acab41edd828f07b6683a202ca5f062a3b55f",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E035_00_DEM.tif": "6bf148af75fcaa4fb5944ddb1082a14a33f0051c3000ef07607e45339657985d",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E036_00_DEM.tif": "7dafec3ed79d8d318ca76e0432bf1627c26f8bbe207303075998560ea9404d6f",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E035_00_DEM.tif": "3cd8460c865f64f4bbf9df68893a0c0b8fbfa3873ebd92595534874c0ddcb43c",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E036_00_DEM.tif": "e7984d6826564293fff54b518250b9e3f8b0fd68b119d618ae6f66a515d145ed",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E037_00_DEM.tif": "4d65f18cdbe9b3f74b8f4400abbd3072b1984ac375c3472c9da74039f948ef53",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E038_00_DEM.tif": "9c464c1f3027a80c268ad728bac78f9e958637409abdfb3193c712f80fbde5a8",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E039_00_DEM.tif": "e75d9985d6e026a1e8b9c3dd89095c6968cb12093df8b529990dda07b805d0f0",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E038_00_DEM.tif": "8430f76453ce8503e7714b12b03a0557e5fbf8bffb873eca2af40da663afdab8",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E039_00_DEM.tif": "ab7cddb7743683dbee74aef80d8d8aee923639faf1d54c41c3f938574a89a0fc"
+    },
+    "kind": "raster",
+    "parameters": {
+     "cog": [
+      "COMPRESS=DEFLATE",
+      "PREDICTOR=YES",
+      "BLOCKSIZE=512",
+      "OVERVIEWS=AUTO",
+      "RESAMPLING=AVERAGE",
+      "NUM_THREADS=ALL_CPUS"
+     ],
+     "dst_crs": "EPSG:32737",
+     "grid": "multiples of 30 m (target-aligned)",
+     "margin_cells": 3,
+     "nodata": -9999.0,
+     "resampling": "bilinear",
+     "resolution_m": 30.0,
+     "warp_error_threshold": 0
+    },
+    "per_county": {
+     "Mombasa": {
+      "bounds_epsg32737": [
+       457170.0,
+       9528120.0,
+       587220.0,
+       9611130.0
+      ],
+      "pixels": 11994945,
+      "seconds": {
+       "cog": 3.3842664120020345,
+       "slope": 1.625911303999601,
+       "total": 8.202390420017764,
+       "warp": 3.164374004001729
+      },
+      "size": [
+       4335,
+       2767
+      ],
+      "slope_mpix_per_s": 7.377367369605878
+     },
+     "Nairobi": {
+      "bounds_epsg32737": [
+       229410.0,
+       9795120.0,
+       309270.0,
+       9886440.0
+      ],
+      "pixels": 8103128,
+      "seconds": {
+       "cog": 2.3371721019793767,
+       "slope": 1.1305600010091439,
+       "total": 5.551553805009462,
+       "warp": 2.069803402002435
+      },
+      "size": [
+       2662,
+       3044
+      ],
+      "slope_mpix_per_s": 7.167357763203284
+     },
+     "Nakuru": {
+      "bounds_epsg32737": [
+       79860.0,
+       9862830.0,
+       246120.0,
+       10050060.0
+      ],
+      "pixels": 34587622,
+      "seconds": {
+       "cog": 10.053388011001516,
+       "slope": 4.884145387011813,
+       "total": 24.061237277986947,
+       "warp": 9.061181981000118
+      },
+      "size": [
+       5542,
+       6241
+      ],
+      "slope_mpix_per_s": 7.081611880755496
+     }
+    },
+    "product_id": "m3_dem_glo30_dsm_epsg32737_30m",
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    }
+   },
+   "replaced_utc": "2026-11-24T15:16:47+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T15:16:05+00:00",
+    "description": "Slope (degrees) of the Copernicus DEM GLO-30 DIGITAL SURFACE MODEL per county processing extent, EPSG:32737 30 m \u2014 not bare-earth terrain slope",
+    "files": {
+     "slope/m3_slope_dsm_glo30_mombasa_epsg32737_30m.tif": {
+      "bytes": 49003828,
+      "sha256": "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08"
+     },
+     "slope/m3_slope_dsm_glo30_nairobi_epsg32737_30m.tif": {
+      "bytes": 34658575,
+      "sha256": "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab"
+     },
+     "slope/m3_slope_dsm_glo30_nakuru_epsg32737_30m.tif": {
+      "bytes": 146785008,
+      "sha256": "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+     }
+    },
+    "inputs": {
+     "derived:extents/m3_processing_extents_level12_geodesic2km_v2.geojson": "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+     "derived:slope/m3_dem_glo30_dsm_mombasa_epsg32737_30m.tif": "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+     "derived:slope/m3_dem_glo30_dsm_nairobi_epsg32737_30m.tif": "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+     "derived:slope/m3_dem_glo30_dsm_nakuru_epsg32737_30m.tif": "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E035_00_DEM.tif": "88bdd65e9420ac76b9ac5c900962a92883358d1222f71213e5ed873dc525c1c5",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E036_00_DEM.tif": "6a32b59f188c4337d8ec305f583acab41edd828f07b6683a202ca5f062a3b55f",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E035_00_DEM.tif": "6bf148af75fcaa4fb5944ddb1082a14a33f0051c3000ef07607e45339657985d",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E036_00_DEM.tif": "7dafec3ed79d8d318ca76e0432bf1627c26f8bbe207303075998560ea9404d6f",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E035_00_DEM.tif": "3cd8460c865f64f4bbf9df68893a0c0b8fbfa3873ebd92595534874c0ddcb43c",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E036_00_DEM.tif": "e7984d6826564293fff54b518250b9e3f8b0fd68b119d618ae6f66a515d145ed",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E037_00_DEM.tif": "4d65f18cdbe9b3f74b8f4400abbd3072b1984ac375c3472c9da74039f948ef53",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E038_00_DEM.tif": "9c464c1f3027a80c268ad728bac78f9e958637409abdfb3193c712f80fbde5a8",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E039_00_DEM.tif": "e75d9985d6e026a1e8b9c3dd89095c6968cb12093df8b529990dda07b805d0f0",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E038_00_DEM.tif": "8430f76453ce8503e7714b12b03a0557e5fbf8bffb873eca2af40da663afdab8",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E039_00_DEM.tif": "ab7cddb7743683dbee74aef80d8d8aee923639faf1d54c41c3f938574a89a0fc"
+    },
+    "kind": "raster",
+    "parameters": {
+     "algorithm": "Horn (1981) 3x3; slope = atan(|\u2207z|) in degrees; horizontal spacing from the geotransform; z scale 1",
+     "block_rows": 1024,
+     "cog": [
+      "COMPRESS=DEFLATE",
+      "PREDICTOR=YES",
+      "BLOCKSIZE=512",
+      "OVERVIEWS=AUTO",
+      "RESAMPLING=AVERAGE",
+      "NUM_THREADS=ALL_CPUS"
+     ],
+     "dst_crs": "EPSG:32737",
+     "edges": "raster-edge and NoData-neighbour cells are NoData",
+     "grid": "multiples of 30 m (target-aligned)",
+     "margin_cells": 3,
+     "nodata": -9999.0,
+     "resampling": "bilinear",
+     "resolution_m": 30.0,
+     "surface": "DSM (not bare earth)",
+     "warp_error_threshold": 0
+    },
+    "per_county": {
+     "Mombasa": {
+      "bounds_epsg32737": [
+       457170.0,
+       9528120.0,
+       587220.0,
+       9611130.0
+      ],
+      "pixels": 11994945,
+      "seconds": {
+       "cog": 3.3842664120020345,
+       "slope": 1.625911303999601,
+       "total": 8.202390420017764,
+       "warp": 3.164374004001729
+      },
+      "size": [
+       4335,
+       2767
+      ],
+      "slope_mpix_per_s": 7.377367369605878
+     },
+     "Nairobi": {
+      "bounds_epsg32737": [
+       229410.0,
+       9795120.0,
+       309270.0,
+       9886440.0
+      ],
+      "pixels": 8103128,
+      "seconds": {
+       "cog": 2.3371721019793767,
+       "slope": 1.1305600010091439,
+       "total": 5.551553805009462,
+       "warp": 2.069803402002435
+      },
+      "size": [
+       2662,
+       3044
+      ],
+      "slope_mpix_per_s": 7.167357763203284
+     },
+     "Nakuru": {
+      "bounds_epsg32737": [
+       79860.0,
+       9862830.0,
+       246120.0,
+       10050060.0
+      ],
+      "pixels": 34587622,
+      "seconds": {
+       "cog": 10.053388011001516,
+       "slope": 4.884145387011813,
+       "total": 24.061237277986947,
+       "warp": 9.061181981000118
+      },
+      "size": [
+       5542,
+       6241
+      ],
+      "slope_mpix_per_s": 7.081611880755496
+     }
+    },
+    "product_id": "m3_slope_dsm_glo30_epsg32737_30m",
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    }
+   },
+   "replaced_utc": "2026-11-24T15:16:48+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T15:16:47+00:00",
+    "description": "Copernicus DEM GLO-30 (DSM) resampled to EPSG:32737 30 m per county processing extent (input of slope)",
+    "files": {
+     "slope/m3_dem_glo30_dsm_mombasa_epsg32737_30m.tif": {
+      "bytes": 37029347,
+      "sha256": "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12"
+     },
+     "slope/m3_dem_glo30_dsm_nairobi_epsg32737_30m.tif": {
+      "bytes": 23328691,
+      "sha256": "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a"
+     },
+     "slope/m3_dem_glo30_dsm_nakuru_epsg32737_30m.tif": {
+      "bytes": 101941689,
+      "sha256": "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82"
+     }
+    },
+    "inputs": {
+     "derived:extents/m3_processing_extents_level12_geodesic2km_v2.geojson": "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E035_00_DEM.tif": "88bdd65e9420ac76b9ac5c900962a92883358d1222f71213e5ed873dc525c1c5",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E036_00_DEM.tif": "6a32b59f188c4337d8ec305f583acab41edd828f07b6683a202ca5f062a3b55f",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E035_00_DEM.tif": "6bf148af75fcaa4fb5944ddb1082a14a33f0051c3000ef07607e45339657985d",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E036_00_DEM.tif": "7dafec3ed79d8d318ca76e0432bf1627c26f8bbe207303075998560ea9404d6f",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E035_00_DEM.tif": "3cd8460c865f64f4bbf9df68893a0c0b8fbfa3873ebd92595534874c0ddcb43c",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E036_00_DEM.tif": "e7984d6826564293fff54b518250b9e3f8b0fd68b119d618ae6f66a515d145ed",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E037_00_DEM.tif": "4d65f18cdbe9b3f74b8f4400abbd3072b1984ac375c3472c9da74039f948ef53",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E038_00_DEM.tif": "9c464c1f3027a80c268ad728bac78f9e958637409abdfb3193c712f80fbde5a8",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E039_00_DEM.tif": "e75d9985d6e026a1e8b9c3dd89095c6968cb12093df8b529990dda07b805d0f0",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E038_00_DEM.tif": "8430f76453ce8503e7714b12b03a0557e5fbf8bffb873eca2af40da663afdab8",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E039_00_DEM.tif": "ab7cddb7743683dbee74aef80d8d8aee923639faf1d54c41c3f938574a89a0fc"
+    },
+    "kind": "raster",
+    "parameters": {
+     "cog": [
+      "COMPRESS=DEFLATE",
+      "PREDICTOR=YES",
+      "BLOCKSIZE=512",
+      "OVERVIEWS=AUTO",
+      "RESAMPLING=AVERAGE",
+      "NUM_THREADS=ALL_CPUS"
+     ],
+     "dst_crs": "EPSG:32737",
+     "grid": "multiples of 30 m (target-aligned)",
+     "margin_cells": 3,
+     "nodata": -9999.0,
+     "resampling": "bilinear",
+     "resolution_m": 30.0,
+     "warp_error_threshold": 0
+    },
+    "per_county": {
+     "Mombasa": {
+      "bounds_epsg32737": [
+       457170.0,
+       9528120.0,
+       587220.0,
+       9611130.0
+      ],
+      "pixels": 11994945,
+      "seconds": {
+       "cog": 3.0316239169915207,
+       "slope": 1.7435889109910931,
+       "total": 7.695512945996597,
+       "warp": 2.8955754170019645
+      },
+      "size": [
+       4335,
+       2767
+      ],
+      "slope_mpix_per_s": 6.879457035077045
+     },
+     "Nairobi": {
+      "bounds_epsg32737": [
+       229410.0,
+       9795120.0,
+       309270.0,
+       9886440.0
+      ],
+      "pixels": 8103128,
+      "seconds": {
+       "cog": 1.9373186999873724,
+       "slope": 1.8070378999982495,
+       "total": 5.821616400004132,
+       "warp": 2.0630307999963406
+      },
+      "size": [
+       2662,
+       3044
+      ],
+      "slope_mpix_per_s": 4.484204786190621
+     },
+     "Nakuru": {
+      "bounds_epsg32737": [
+       79860.0,
+       9862830.0,
+       246120.0,
+       10050060.0
+      ],
+      "pixels": 34587622,
+      "seconds": {
+       "cog": 9.50910744498833,
+       "slope": 5.175545250007417,
+       "total": 23.859717334999004,
+       "warp": 9.123102736019064
+      },
+      "size": [
+       5542,
+       6241
+      ],
+      "slope_mpix_per_s": 6.682894328853648
+     }
+    },
+    "product_id": "m3_dem_glo30_dsm_epsg32737_30m",
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    }
+   },
+   "replaced_utc": "2026-11-24T15:17:31+00:00"
+  },
+  {
+   "record": {
+    "created_utc": "2026-11-24T15:16:48+00:00",
+    "description": "Slope (degrees) of the Copernicus DEM GLO-30 DIGITAL SURFACE MODEL per county processing extent, EPSG:32737 30 m \u2014 not bare-earth terrain slope",
+    "files": {
+     "slope/m3_slope_dsm_glo30_mombasa_epsg32737_30m.tif": {
+      "bytes": 49003828,
+      "sha256": "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08"
+     },
+     "slope/m3_slope_dsm_glo30_nairobi_epsg32737_30m.tif": {
+      "bytes": 34658575,
+      "sha256": "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab"
+     },
+     "slope/m3_slope_dsm_glo30_nakuru_epsg32737_30m.tif": {
+      "bytes": 146785008,
+      "sha256": "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+     }
+    },
+    "inputs": {
+     "derived:extents/m3_processing_extents_level12_geodesic2km_v2.geojson": "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+     "derived:slope/m3_dem_glo30_dsm_mombasa_epsg32737_30m.tif": "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+     "derived:slope/m3_dem_glo30_dsm_nairobi_epsg32737_30m.tif": "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+     "derived:slope/m3_dem_glo30_dsm_nakuru_epsg32737_30m.tif": "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E035_00_DEM.tif": "88bdd65e9420ac76b9ac5c900962a92883358d1222f71213e5ed873dc525c1c5",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E036_00_DEM.tif": "6a32b59f188c4337d8ec305f583acab41edd828f07b6683a202ca5f062a3b55f",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E035_00_DEM.tif": "6bf148af75fcaa4fb5944ddb1082a14a33f0051c3000ef07607e45339657985d",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E036_00_DEM.tif": "7dafec3ed79d8d318ca76e0432bf1627c26f8bbe207303075998560ea9404d6f",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E035_00_DEM.tif": "3cd8460c865f64f4bbf9df68893a0c0b8fbfa3873ebd92595534874c0ddcb43c",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E036_00_DEM.tif": "e7984d6826564293fff54b518250b9e3f8b0fd68b119d618ae6f66a515d145ed",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E037_00_DEM.tif": "4d65f18cdbe9b3f74b8f4400abbd3072b1984ac375c3472c9da74039f948ef53",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E038_00_DEM.tif": "9c464c1f3027a80c268ad728bac78f9e958637409abdfb3193c712f80fbde5a8",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E039_00_DEM.tif": "e75d9985d6e026a1e8b9c3dd89095c6968cb12093df8b529990dda07b805d0f0",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E038_00_DEM.tif": "8430f76453ce8503e7714b12b03a0557e5fbf8bffb873eca2af40da663afdab8",
+     "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E039_00_DEM.tif": "ab7cddb7743683dbee74aef80d8d8aee923639faf1d54c41c3f938574a89a0fc"
+    },
+    "kind": "raster",
+    "parameters": {
+     "algorithm": "Horn (1981) 3x3; slope = atan(|\u2207z|) in degrees; horizontal spacing from the geotransform; z scale 1",
+     "block_rows": 1024,
+     "cog": [
+      "COMPRESS=DEFLATE",
+      "PREDICTOR=YES",
+      "BLOCKSIZE=512",
+      "OVERVIEWS=AUTO",
+      "RESAMPLING=AVERAGE",
+      "NUM_THREADS=ALL_CPUS"
+     ],
+     "dst_crs": "EPSG:32737",
+     "edges": "raster-edge and NoData-neighbour cells are NoData",
+     "grid": "multiples of 30 m (target-aligned)",
+     "margin_cells": 3,
+     "nodata": -9999.0,
+     "resampling": "bilinear",
+     "resolution_m": 30.0,
+     "surface": "DSM (not bare earth)",
+     "warp_error_threshold": 0
+    },
+    "per_county": {
+     "Mombasa": {
+      "bounds_epsg32737": [
+       457170.0,
+       9528120.0,
+       587220.0,
+       9611130.0
+      ],
+      "pixels": 11994945,
+      "seconds": {
+       "cog": 3.0316239169915207,
+       "slope": 1.7435889109910931,
+       "total": 7.695512945996597,
+       "warp": 2.8955754170019645
+      },
+      "size": [
+       4335,
+       2767
+      ],
+      "slope_mpix_per_s": 6.879457035077045
+     },
+     "Nairobi": {
+      "bounds_epsg32737": [
+       229410.0,
+       9795120.0,
+       309270.0,
+       9886440.0
+      ],
+      "pixels": 8103128,
+      "seconds": {
+       "cog": 1.9373186999873724,
+       "slope": 1.8070378999982495,
+       "total": 5.821616400004132,
+       "warp": 2.0630307999963406
+      },
+      "size": [
+       2662,
+       3044
+      ],
+      "slope_mpix_per_s": 4.484204786190621
+     },
+     "Nakuru": {
+      "bounds_epsg32737": [
+       79860.0,
+       9862830.0,
+       246120.0,
+       10050060.0
+      ],
+      "pixels": 34587622,
+      "seconds": {
+       "cog": 9.50910744498833,
+       "slope": 5.175545250007417,
+       "total": 23.859717334999004,
+       "warp": 9.123102736019064
+      },
+      "size": [
+       5542,
+       6241
+      ],
+      "slope_mpix_per_s": 6.682894328853648
+     }
+    },
+    "product_id": "m3_slope_dsm_glo30_epsg32737_30m",
+    "software": {
+     "gdal": "3.4.1",
+     "geos": "3.10.2",
+     "numpy": "1.21.5",
+     "proj": "8.2.1",
+     "python": "3.10.12"
+    }
+   },
+   "replaced_utc": "2026-11-24T15:17:31+00:00"
+  }
+ ],
+ "products": {
+  "m3_dem_glo30_dsm_epsg32737_30m": {
+   "created_utc": "2026-11-24T15:17:31+00:00",
+   "description": "Copernicus DEM GLO-30 (DSM) resampled to EPSG:32737 30 m per county processing extent (input of slope)",
+   "files": {
+    "slope/m3_dem_glo30_dsm_mombasa_epsg32737_30m.tif": {
+     "bytes": 37029347,
+     "sha256": "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12"
+    },
+    "slope/m3_dem_glo30_dsm_nairobi_epsg32737_30m.tif": {
+     "bytes": 23328691,
+     "sha256": "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a"
+    },
+    "slope/m3_dem_glo30_dsm_nakuru_epsg32737_30m.tif": {
+     "bytes": 101941689,
+     "sha256": "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82"
+    }
+   },
+   "inputs": {
+    "derived:extents/m3_processing_extents_level12_geodesic2km_v2.geojson": "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E035_00_DEM.tif": "88bdd65e9420ac76b9ac5c900962a92883358d1222f71213e5ed873dc525c1c5",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E036_00_DEM.tif": "6a32b59f188c4337d8ec305f583acab41edd828f07b6683a202ca5f062a3b55f",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E035_00_DEM.tif": "6bf148af75fcaa4fb5944ddb1082a14a33f0051c3000ef07607e45339657985d",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E036_00_DEM.tif": "7dafec3ed79d8d318ca76e0432bf1627c26f8bbe207303075998560ea9404d6f",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E035_00_DEM.tif": "3cd8460c865f64f4bbf9df68893a0c0b8fbfa3873ebd92595534874c0ddcb43c",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E036_00_DEM.tif": "e7984d6826564293fff54b518250b9e3f8b0fd68b119d618ae6f66a515d145ed",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E037_00_DEM.tif": "4d65f18cdbe9b3f74b8f4400abbd3072b1984ac375c3472c9da74039f948ef53",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E038_00_DEM.tif": "9c464c1f3027a80c268ad728bac78f9e958637409abdfb3193c712f80fbde5a8",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E039_00_DEM.tif": "e75d9985d6e026a1e8b9c3dd89095c6968cb12093df8b529990dda07b805d0f0",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E038_00_DEM.tif": "8430f76453ce8503e7714b12b03a0557e5fbf8bffb873eca2af40da663afdab8",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E039_00_DEM.tif": "ab7cddb7743683dbee74aef80d8d8aee923639faf1d54c41c3f938574a89a0fc"
+   },
+   "kind": "raster",
+   "parameters": {
+    "cog": [
+     "COMPRESS=DEFLATE",
+     "PREDICTOR=YES",
+     "BLOCKSIZE=512",
+     "OVERVIEWS=AUTO",
+     "RESAMPLING=AVERAGE",
+     "NUM_THREADS=ALL_CPUS"
+    ],
+    "dst_crs": "EPSG:32737",
+    "grid": "multiples of 30 m (target-aligned)",
+    "margin_cells": 3,
+    "nodata": -9999.0,
+    "resampling": "bilinear",
+    "resolution_m": 30.0,
+    "warp_error_threshold": 0
+   },
+   "per_county": {
+    "Mombasa": {
+     "bounds_epsg32737": [
+      457170.0,
+      9528120.0,
+      587220.0,
+      9611130.0
+     ],
+     "pixels": 11994945,
+     "seconds": {
+      "cog": 3.4784688759827986,
+      "slope": 1.6092756889993325,
+      "total": 8.059101143997395,
+      "warp": 2.949477679008851
+     },
+     "size": [
+      4335,
+      2767
+     ],
+     "slope_mpix_per_s": 7.4536296558724535
+    },
+    "Nairobi": {
+     "bounds_epsg32737": [
+      229410.0,
+      9795120.0,
+      309270.0,
+      9886440.0
+     ],
+     "pixels": 8103128,
+     "seconds": {
+      "cog": 2.203999183984706,
+      "slope": 1.321022689982783,
+      "total": 5.552318156987894,
+      "warp": 2.011263982974924
+     },
+     "size": [
+      2662,
+      3044
+     ],
+     "slope_mpix_per_s": 6.133980938741944
+    },
+    "Nakuru": {
+     "bounds_epsg32737": [
+      79860.0,
+      9862830.0,
+      246120.0,
+      10050060.0
+     ],
+     "pixels": 34587622,
+     "seconds": {
+      "cog": 8.901351325999713,
+      "slope": 5.387405990011757,
+      "total": 23.97340646799421,
+      "warp": 9.147898151015397
+     },
+     "size": [
+      5542,
+      6241
+     ],
+     "slope_mpix_per_s": 6.420088269591229
+    }
+   },
+   "product_id": "m3_dem_glo30_dsm_epsg32737_30m",
+   "software": {
+    "gdal": "3.4.1",
+    "geos": "3.10.2",
+    "numpy": "1.21.5",
+    "proj": "8.2.1",
+    "python": "3.10.12"
+   }
+  },
+  "m3_processing_extents_level12_geodesic2km_v2": {
+   "created_utc": "2026-11-24T15:15:24+00:00",
+   "description": "Corrected M3 processing extents: county (geoBoundaries \u222a OCHA) \u222a Level-12 upstream catchments, buffered 2 km on the ground (local AEQD); supersedes the EPSG:6933 artifact (preserved unchanged)",
+   "files": {
+    "extents/m3_processing_extents_level12_geodesic2km_v2.geojson": {
+     "bytes": 1259587,
+     "sha256": "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2"
+    }
+   },
+   "inputs": {
+    "boundaries/geoboundaries/geoBoundaries-KEN-ADM1-all.zip": "61801055936be31ac8655631f998c8b468a9202045466ef0d86e72ebd91edce2",
+    "boundaries/ocha_codab/ken_admin_boundaries.geojson.zip": "ee7c9f02eb91f902ac53aa3be63d9cd195fbfc60eb56a6cc9c240b4a39767d18",
+    "hydrology/hydrobasins/hybas_af_lev01-12_v1c.zip": "6b331a6e89d56c3a542dcee39a7e6e8700d0cf7c94083c5946c7db0d262a48d6"
+   },
+   "kind": "vector",
+   "parameters": {
+    "boundary_policy": "ADR-0012 interim decision: geoBoundaries ADM1 (operational baseline) cross-checked with OCHA COD-AB; 'the processing extent is the union of sources' \u2014 core = geoBoundaries county \u222a OCHA county \u222a the Level-12 upstream closure of the basins intersecting either",
+    "buffer_m": 2000.0,
+    "hydrobasins_level": 12,
+    "per_county": {
+     "Mombasa": {
+      "aeqd_centre_lonlat": [
+       39.256857,
+       -3.857984
+      ],
+      "core_area_km2": 5185.331039689621,
+      "distance_m": 2000.0,
+      "extent_area_km2": 6041.765189444194,
+      "max_chord_sag_m": 0.03764943479778182,
+      "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+      "segments_per_quadrant": 128
+     },
+     "Nairobi": {
+      "aeqd_centre_lonlat": [
+       36.896067,
+       -1.453142
+      ],
+      "core_area_km2": 4078.762504235091,
+      "distance_m": 2000.0,
+      "extent_area_km2": 4722.340317100782,
+      "max_chord_sag_m": 0.03764943479778182,
+      "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+      "segments_per_quadrant": 128
+     },
+     "Nakuru": {
+      "aeqd_centre_lonlat": [
+       36.065032,
+       -0.451036
+      ],
+      "core_area_km2": 13818.108791398601,
+      "distance_m": 2000.0,
+      "extent_area_km2": 15872.955072537317,
+      "max_chord_sag_m": 0.03764943479778182,
+      "method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
+      "segments_per_quadrant": 128
+     }
+    },
+    "segments_per_quadrant": 128,
+    "selection": {
+     "Mombasa": {
+      "closure": 42,
+      "seeds": 10,
+      "seeds_geoboundaries": 10,
+      "seeds_ocha": 9
+     },
+     "Nairobi": {
+      "closure": 33,
+      "seeds": 17,
+      "seeds_geoboundaries": 16,
+      "seeds_ocha": 17
+     },
+     "Nakuru": {
+      "closure": 108,
+      "seeds": 95,
+      "seeds_geoboundaries": 94,
+      "seeds_ocha": 95
+     }
+    }
+   },
+   "product_id": "m3_processing_extents_level12_geodesic2km_v2",
+   "software": {
+    "gdal": "3.4.1",
+    "geos": "3.10.2",
+    "numpy": "1.21.5",
+    "proj": "8.2.1",
+    "python": "3.10.12"
+   }
+  },
+  "m3_selected_catchments_level12_repaired": {
+   "created_utc": "2026-11-24T15:15:24+00:00",
+   "description": "Level-12 HydroBASINS v1c catchments selected for the M3 processing extents, with invalid source geometries repaired (source archive unchanged)",
+   "files": {
+    "hydrology/m3_selected_catchments_level12_repaired.geojson": {
+     "bytes": 422701,
+     "sha256": "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+    }
+   },
+   "inputs": {
+    "hydrology/hydrobasins/hybas_af_lev01-12_v1c.zip": "6b331a6e89d56c3a542dcee39a7e6e8700d0cf7c94083c5946c7db0d262a48d6"
+   },
+   "kind": "vector",
+   "parameters": {
+    "level": 12,
+    "repair": "GEOS MakeValid on invalid source polygons; valid polygons unchanged",
+    "selection": "union policy (see extents product)"
+   },
+   "product_id": "m3_selected_catchments_level12_repaired",
+   "repairs": {},
+   "rounding_repairs": {
+    "1121141580": [
+     {
+      "area_km2_before": 119.57720134387172,
+      "precision": 9,
+      "repair": "MakeValid after rounding"
+     }
+    ]
+   },
+   "selected": 183,
+   "software": {
+    "gdal": "3.4.1",
+    "geos": "3.10.2",
+    "numpy": "1.21.5",
+    "proj": "8.2.1",
+    "python": "3.10.12"
+   },
+   "source_level12_features": 230028
+  },
+  "m3_slope_dsm_glo30_epsg32737_30m": {
+   "created_utc": "2026-11-24T15:17:31+00:00",
+   "description": "Slope (degrees) of the Copernicus DEM GLO-30 DIGITAL SURFACE MODEL per county processing extent, EPSG:32737 30 m \u2014 not bare-earth terrain slope",
+   "files": {
+    "slope/m3_slope_dsm_glo30_mombasa_epsg32737_30m.tif": {
+     "bytes": 49003828,
+     "sha256": "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08"
+    },
+    "slope/m3_slope_dsm_glo30_nairobi_epsg32737_30m.tif": {
+     "bytes": 34658575,
+     "sha256": "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab"
+    },
+    "slope/m3_slope_dsm_glo30_nakuru_epsg32737_30m.tif": {
+     "bytes": 146785008,
+     "sha256": "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+    }
+   },
+   "inputs": {
+    "derived:extents/m3_processing_extents_level12_geodesic2km_v2.geojson": "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+    "derived:slope/m3_dem_glo30_dsm_mombasa_epsg32737_30m.tif": "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+    "derived:slope/m3_dem_glo30_dsm_nairobi_epsg32737_30m.tif": "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+    "derived:slope/m3_dem_glo30_dsm_nakuru_epsg32737_30m.tif": "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E035_00_DEM.tif": "88bdd65e9420ac76b9ac5c900962a92883358d1222f71213e5ed873dc525c1c5",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_N00_00_E036_00_DEM.tif": "6a32b59f188c4337d8ec305f583acab41edd828f07b6683a202ca5f062a3b55f",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E035_00_DEM.tif": "6bf148af75fcaa4fb5944ddb1082a14a33f0051c3000ef07607e45339657985d",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S01_00_E036_00_DEM.tif": "7dafec3ed79d8d318ca76e0432bf1627c26f8bbe207303075998560ea9404d6f",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E035_00_DEM.tif": "3cd8460c865f64f4bbf9df68893a0c0b8fbfa3873ebd92595534874c0ddcb43c",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E036_00_DEM.tif": "e7984d6826564293fff54b518250b9e3f8b0fd68b119d618ae6f66a515d145ed",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S02_00_E037_00_DEM.tif": "4d65f18cdbe9b3f74b8f4400abbd3072b1984ac375c3472c9da74039f948ef53",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E038_00_DEM.tif": "9c464c1f3027a80c268ad728bac78f9e958637409abdfb3193c712f80fbde5a8",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S04_00_E039_00_DEM.tif": "e75d9985d6e026a1e8b9c3dd89095c6968cb12093df8b529990dda07b805d0f0",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E038_00_DEM.tif": "8430f76453ce8503e7714b12b03a0557e5fbf8bffb873eca2af40da663afdab8",
+    "elevation/copernicus_glo30/Copernicus_DSM_COG_10_S05_00_E039_00_DEM.tif": "ab7cddb7743683dbee74aef80d8d8aee923639faf1d54c41c3f938574a89a0fc"
+   },
+   "kind": "raster",
+   "parameters": {
+    "algorithm": "Horn (1981) 3x3; slope = atan(|\u2207z|) in degrees; horizontal spacing from the geotransform; z scale 1",
+    "block_rows": 1024,
+    "cog": [
+     "COMPRESS=DEFLATE",
+     "PREDICTOR=YES",
+     "BLOCKSIZE=512",
+     "OVERVIEWS=AUTO",
+     "RESAMPLING=AVERAGE",
+     "NUM_THREADS=ALL_CPUS"
+    ],
+    "dst_crs": "EPSG:32737",
+    "edges": "raster-edge and NoData-neighbour cells are NoData",
+    "grid": "multiples of 30 m (target-aligned)",
+    "margin_cells": 3,
+    "nodata": -9999.0,
+    "resampling": "bilinear",
+    "resolution_m": 30.0,
+    "surface": "DSM (not bare earth)",
+    "warp_error_threshold": 0
+   },
+   "per_county": {
+    "Mombasa": {
+     "bounds_epsg32737": [
+      457170.0,
+      9528120.0,
+      587220.0,
+      9611130.0
+     ],
+     "pixels": 11994945,
+     "seconds": {
+      "cog": 3.4784688759827986,
+      "slope": 1.6092756889993325,
+      "total": 8.059101143997395,
+      "warp": 2.949477679008851
+     },
+     "size": [
+      4335,
+      2767
+     ],
+     "slope_mpix_per_s": 7.4536296558724535
+    },
+    "Nairobi": {
+     "bounds_epsg32737": [
+      229410.0,
+      9795120.0,
+      309270.0,
+      9886440.0
+     ],
+     "pixels": 8103128,
+     "seconds": {
+      "cog": 2.203999183984706,
+      "slope": 1.321022689982783,
+      "total": 5.552318156987894,
+      "warp": 2.011263982974924
+     },
+     "size": [
+      2662,
+      3044
+     ],
+     "slope_mpix_per_s": 6.133980938741944
+    },
+    "Nakuru": {
+     "bounds_epsg32737": [
+      79860.0,
+      9862830.0,
+      246120.0,
+      10050060.0
+     ],
+     "pixels": 34587622,
+     "seconds": {
+      "cog": 8.901351325999713,
+      "slope": 5.387405990011757,
+      "total": 23.97340646799421,
+      "warp": 9.147898151015397
+     },
+     "size": [
+      5542,
+      6241
+     ],
+     "slope_mpix_per_s": 6.420088269591229
+    }
+   },
+   "product_id": "m3_slope_dsm_glo30_epsg32737_30m",
+   "software": {
+    "gdal": "3.4.1",
+    "geos": "3.10.2",
+    "numpy": "1.21.5",
+    "proj": "8.2.1",
+    "python": "3.10.12"
+   }
+  }
+ }
+}

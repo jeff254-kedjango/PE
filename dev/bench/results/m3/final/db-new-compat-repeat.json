@@ -1,0 +1,1325 @@
+{
+ "accepted_layers": [
+  "boundaries_geoboundaries",
+  "boundaries_ocha",
+  "chirps_v3_monthly",
+  "dem_glo30",
+  "hydrobasins_l12",
+  "hydrorivers",
+  "processing_extents",
+  "slope_dsm_glo30",
+  "soilgrids_2",
+  "worldcover_2021"
+ ],
+ "all_reingests_no_op": true,
+ "all_verifications_zero": true,
+ "bundle": "/tmp/claude-1002/-home-christinendungu--cache-claude-hfi--home-christinendungu-src-PE-oak/3f7bdc5c-73b6-4666-8884-0c7e4fd77473/scratchpad/final-bundle.json",
+ "bundle_format": "pe-m3-ingest-bundle/2",
+ "bundle_sha256": "d1e778f88efeedf17c027199634a3b1da1fdeef6abb2f2fca000412e5da4421b",
+ "code": "/home/christinendungu/.cache/claude-hfi/-home-christinendungu-src-PE/oak",
+ "compat_v2": true,
+ "decision_in_bundle": "ACCEPTED_WITH_LIMITATIONS",
+ "environment": {
+  "cluster": "throwaway initdb cluster (fsync off), loopback only",
+  "cpu_count": 8,
+  "loadavg_end": [
+   1.15234375,
+   1.16357421875,
+   1.45751953125
+  ],
+  "postgres": {
+   "postgis": "POSTGIS=\"3.2.0 c3e3cc0\" [EXTENSION] PGSQL=\"140\" GEOS=\"3.10.2-CAPI-1.16.0\" PROJ=\"8.2.1\" LIBXML=\"2.9.12\" LIBJSON=\"0.15\" LIBPROTOBUF=\"1.3.3\" WAGYU=\"0.5.0 (Internal)\"",
+   "server_version": "14.24 (Ubuntu 14.24-0ubuntu0.22.04.1)"
+  },
+  "python": "3.10.12"
+ },
+ "identical_logical_results": true,
+ "ingest_s": {
+  "max": 2.0874885139928665,
+  "median": 1.8173553149972577,
+  "n": 5,
+  "p95": 2.0874885139928665,
+  "values": [
+   1.722313698992366,
+   1.8045177109888755,
+   2.0874885139928665,
+   1.8173553149972577,
+   1.864855952997459
+  ]
+ },
+ "layer_gates": {
+  "boundaries_geoboundaries": "PASS_WITH_LIMITATIONS",
+  "boundaries_ocha": "PASS",
+  "chirps_v3_monthly": "PASS",
+  "dem_glo30": "PASS_WITH_LIMITATIONS",
+  "hydrobasins_l12": "PASS_WITH_LIMITATIONS",
+  "hydrorivers": "PASS_WITH_LIMITATIONS",
+  "processing_extents": "PASS_WITH_LIMITATIONS",
+  "slope_dsm_glo30": "PASS_WITH_LIMITATIONS",
+  "soilgrids_2": "PASS",
+  "worldcover_2021": "PASS"
+ },
+ "load_bundle_s": 2.409185497992439,
+ "peak_rss_mib": 234.734375,
+ "query_note": "category reconstructions of the baseline workload (its SQL was not committed); 600 timed after 20 warm-up",
+ "reingest_s": {
+  "max": 0.08332549600163475,
+  "median": 0.06868370098527521,
+  "n": 5,
+  "p95": 0.08332549600163475,
+  "values": [
+   0.059267899981932715,
+   0.06868370098527521,
+   0.08332549600163475,
+   0.06354709799052216,
+   0.07493479899130762
+  ]
+ },
+ "runs": [
+  {
+   "counts": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "boundary_versions_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    },
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 25357659,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 837,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "raster_assets": 0,
+    "raster_assets_by_layer": {},
+    "rivers": 0,
+    "source_codes": 94,
+    "source_codes_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    }
+   },
+   "counts_after_reingest": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "boundary_versions_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    },
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 25357659,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 837,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "raster_assets": 0,
+    "raster_assets_by_layer": {},
+    "rivers": 0,
+    "source_codes": 94,
+    "source_codes_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    }
+   },
+   "database": "twin_m3bench_1_22d7b1",
+   "db_bytes_change_on_reingest": 0,
+   "fingerprint": {
+    "admin_boundary_version": {
+     "rows": 94,
+     "sha256": "809da8f81a4ac92f8d8ea704c68c211ae15762f55c30894081148a4b2cd77da0"
+    },
+    "admin_unit": {
+     "rows": 48,
+     "sha256": "56cce359cb4c2e554ebaaff7cc496da43d41eacf0514f5ad942cedbaa7d4ed29"
+    },
+    "admin_unit_source_code": {
+     "rows": 94,
+     "sha256": "4f0890fc561091398bf7b3248a87c8fc4c592d1e0373c81a9c887c9f35b38f6f"
+    },
+    "coverage_record": {
+     "rows": 78,
+     "sha256": "765f015d874100f96541f79a142f2580938c610a4c61735aa5b80422f3cdcae2"
+    },
+    "hydro_catchment": {
+     "rows": 183,
+     "sha256": "69e063be0ef67a172b21de5bd7c48b987f0c0194ab5723bc22bc8b983eca40ba"
+    },
+    "hydro_catchment_river_status": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "hydro_river": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "processing_extent": {
+     "rows": 3,
+     "sha256": "520c76d822c2962db752f6230554a705a4964391f1b3668144e16452ef26a9e5"
+    },
+    "processing_input": {
+     "rows": 837,
+     "sha256": "770ad520c0a229d06c6da2c82470d6b3ecbb7a45eb5d650bf81a7df898402b2d"
+    },
+    "provenance": {
+     "rows": 10,
+     "sha256": "0a5558c5e3fce90946ae4a155c055b498c9c23cbc1e75b3b40add43cd08e009f"
+    },
+    "raster_asset": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   },
+   "ingest_result": {
+    "accepted_layers": [
+     "boundaries_geoboundaries",
+     "boundaries_ocha",
+     "chirps_v3_monthly",
+     "dem_glo30",
+     "hydrobasins_l12",
+     "hydrorivers",
+     "processing_extents",
+     "slope_dsm_glo30",
+     "soilgrids_2",
+     "worldcover_2021"
+    ],
+    "admin_units": 47,
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_records": 78,
+    "extents": 3,
+    "gates": {
+     "boundaries_geoboundaries": "PASS_WITH_LIMITATIONS",
+     "boundaries_ocha": "PASS",
+     "chirps_v3_monthly": "PASS",
+     "dem_glo30": "PASS_WITH_LIMITATIONS",
+     "hydrobasins_l12": "PASS_WITH_LIMITATIONS",
+     "hydrorivers": "PASS_WITH_LIMITATIONS",
+     "processing_extents": "PASS_WITH_LIMITATIONS",
+     "slope_dsm_glo30": "PASS_WITH_LIMITATIONS",
+     "soilgrids_2": "PASS",
+     "worldcover_2021": "PASS"
+    },
+    "generation_uid": "0fd01484-b87d-4fdc-9f61-fd7488ca2366",
+    "input_files": 837,
+    "raster_assets": 0,
+    "registered": true,
+    "rivers": 0,
+    "timings_s": {
+     "admin_units_boundaries": 1.3728528990177438,
+     "admin_units_boundaries.boundary_versions": 1.014859699003864,
+     "catchments_extents": 0.21498849999625236,
+     "coverage": 0.005422899994300678,
+     "provenance_and_inputs": 0.05240149999735877,
+     "raster_assets": 1.7999846022576094e-06,
+     "rivers": 8.400005754083395e-06
+    }
+   },
+   "ingest_s": 1.722313698992366,
+   "migrate_s": 0.4186272989900317,
+   "migrations": [
+    [
+     0,
+     "bootstrap",
+     "93c015ff4cef39f3c75d63eac2c8e131461b7c9b00a175764ff7c9037df1cc13"
+    ],
+    [
+     1,
+     "foundation",
+     "8023b493f78362f077ad232c0e969dd333a2c9f9ca48a48062b9418b0516aeb2"
+    ],
+    [
+     2,
+     "assets_observations",
+     "5b22a1b3b7248df4f76187767bb0cacf1fd2eeb99058152643786691a4466183"
+    ],
+    [
+     3,
+     "environmental_foundation",
+     "3b68c178293e72cb21aa0648f3211ceafeb5b4ef568c35ecf32896023b090e1a"
+    ],
+    [
+     4,
+     "m3_remediation",
+     "8edc53158301a50bf985b9ec46922247a8fc080356183744da449c7343dd7561"
+    ],
+    [
+     5,
+     "m3_integration",
+     "4295f819ac50fff29175b0b302f94861779c1eff95d978b29e1a4a173730b587"
+    ]
+   ],
+   "migrations_applied": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "privilege_audit_findings": [],
+   "queries": {
+    "county_area_geodesic": {
+     "max_ms": 18.070000020088628,
+     "median_ms": 7.195500002126209,
+     "n": 600,
+     "p95_ms": 14.232000015908852
+    },
+    "county_area_geodesic_stored": {
+     "max_ms": 3.000400000018999,
+     "median_ms": 0.6898000137880445,
+     "n": 600,
+     "p95_ms": 1.5406000020448118
+    },
+    "coverage_lookup": {
+     "max_ms": 2.0788999972864985,
+     "median_ms": 0.6735999922966585,
+     "n": 600,
+     "p95_ms": 0.9420999849680811
+    },
+    "identify_county_point": {
+     "max_ms": 2.0089000172447413,
+     "median_ms": 0.8274999854620546,
+     "n": 600,
+     "p95_ms": 1.30969999008812
+    },
+    "status": "MEASURED"
+   },
+   "reingest_changed_nothing": true,
+   "reingest_result": {
+    "generation_uid": "0fd01484-b87d-4fdc-9f61-fd7488ca2366",
+    "registered": false,
+    "status": "already ingested"
+   },
+   "reingest_s": 0.059267899981932715,
+   "run": 1,
+   "schema_findings": [],
+   "verify": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "raster_assets_not_in_hashed_inputs": 0,
+    "rivers_without_provenance": 0,
+    "unaccepted_gates_marked_reviewed": 0,
+    "unattributed_catchments_without_owner_approval": 0,
+    "unattributed_status_for_catchments_with_attributed_reaches": 0
+   },
+   "verify_after_reingest": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "raster_assets_not_in_hashed_inputs": 0,
+    "rivers_without_provenance": 0,
+    "unaccepted_gates_marked_reviewed": 0,
+    "unattributed_catchments_without_owner_approval": 0,
+    "unattributed_status_for_catchments_with_attributed_reaches": 0
+   }
+  },
+  {
+   "counts": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "boundary_versions_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    },
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 25374043,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 837,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "raster_assets": 0,
+    "raster_assets_by_layer": {},
+    "rivers": 0,
+    "source_codes": 94,
+    "source_codes_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    }
+   },
+   "counts_after_reingest": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "boundary_versions_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    },
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 25374043,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 837,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "raster_assets": 0,
+    "raster_assets_by_layer": {},
+    "rivers": 0,
+    "source_codes": 94,
+    "source_codes_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    }
+   },
+   "database": "twin_m3bench_2_113a33",
+   "db_bytes_change_on_reingest": 0,
+   "fingerprint": {
+    "admin_boundary_version": {
+     "rows": 94,
+     "sha256": "809da8f81a4ac92f8d8ea704c68c211ae15762f55c30894081148a4b2cd77da0"
+    },
+    "admin_unit": {
+     "rows": 48,
+     "sha256": "56cce359cb4c2e554ebaaff7cc496da43d41eacf0514f5ad942cedbaa7d4ed29"
+    },
+    "admin_unit_source_code": {
+     "rows": 94,
+     "sha256": "4f0890fc561091398bf7b3248a87c8fc4c592d1e0373c81a9c887c9f35b38f6f"
+    },
+    "coverage_record": {
+     "rows": 78,
+     "sha256": "765f015d874100f96541f79a142f2580938c610a4c61735aa5b80422f3cdcae2"
+    },
+    "hydro_catchment": {
+     "rows": 183,
+     "sha256": "69e063be0ef67a172b21de5bd7c48b987f0c0194ab5723bc22bc8b983eca40ba"
+    },
+    "hydro_catchment_river_status": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "hydro_river": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "processing_extent": {
+     "rows": 3,
+     "sha256": "520c76d822c2962db752f6230554a705a4964391f1b3668144e16452ef26a9e5"
+    },
+    "processing_input": {
+     "rows": 837,
+     "sha256": "770ad520c0a229d06c6da2c82470d6b3ecbb7a45eb5d650bf81a7df898402b2d"
+    },
+    "provenance": {
+     "rows": 10,
+     "sha256": "0a5558c5e3fce90946ae4a155c055b498c9c23cbc1e75b3b40add43cd08e009f"
+    },
+    "raster_asset": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   },
+   "ingest_result": {
+    "accepted_layers": [
+     "boundaries_geoboundaries",
+     "boundaries_ocha",
+     "chirps_v3_monthly",
+     "dem_glo30",
+     "hydrobasins_l12",
+     "hydrorivers",
+     "processing_extents",
+     "slope_dsm_glo30",
+     "soilgrids_2",
+     "worldcover_2021"
+    ],
+    "admin_units": 47,
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_records": 78,
+    "extents": 3,
+    "gates": {
+     "boundaries_geoboundaries": "PASS_WITH_LIMITATIONS",
+     "boundaries_ocha": "PASS",
+     "chirps_v3_monthly": "PASS",
+     "dem_glo30": "PASS_WITH_LIMITATIONS",
+     "hydrobasins_l12": "PASS_WITH_LIMITATIONS",
+     "hydrorivers": "PASS_WITH_LIMITATIONS",
+     "processing_extents": "PASS_WITH_LIMITATIONS",
+     "slope_dsm_glo30": "PASS_WITH_LIMITATIONS",
+     "soilgrids_2": "PASS",
+     "worldcover_2021": "PASS"
+    },
+    "generation_uid": "48d3a32f-a9f6-45a9-a120-1b2b0fc65e5b",
+    "input_files": 837,
+    "raster_assets": 0,
+    "registered": true,
+    "rivers": 0,
+    "timings_s": {
+     "admin_units_boundaries": 1.4384540089813527,
+     "admin_units_boundaries.boundary_versions": 1.076844607014209,
+     "catchments_extents": 0.22498900201753713,
+     "coverage": 0.006893400015542284,
+     "provenance_and_inputs": 0.05846709999605082,
+     "raster_assets": 2.9999937396496534e-06,
+     "rivers": 1.0099989594891667e-05
+    }
+   },
+   "ingest_s": 1.8045177109888755,
+   "migrate_s": 0.4108261009969283,
+   "migrations": [
+    [
+     0,
+     "bootstrap",
+     "93c015ff4cef39f3c75d63eac2c8e131461b7c9b00a175764ff7c9037df1cc13"
+    ],
+    [
+     1,
+     "foundation",
+     "8023b493f78362f077ad232c0e969dd333a2c9f9ca48a48062b9418b0516aeb2"
+    ],
+    [
+     2,
+     "assets_observations",
+     "5b22a1b3b7248df4f76187767bb0cacf1fd2eeb99058152643786691a4466183"
+    ],
+    [
+     3,
+     "environmental_foundation",
+     "3b68c178293e72cb21aa0648f3211ceafeb5b4ef568c35ecf32896023b090e1a"
+    ],
+    [
+     4,
+     "m3_remediation",
+     "8edc53158301a50bf985b9ec46922247a8fc080356183744da449c7343dd7561"
+    ],
+    [
+     5,
+     "m3_integration",
+     "4295f819ac50fff29175b0b302f94861779c1eff95d978b29e1a4a173730b587"
+    ]
+   ],
+   "migrations_applied": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "privilege_audit_findings": [],
+   "queries": {
+    "status": "measured on run 1 only"
+   },
+   "reingest_changed_nothing": true,
+   "reingest_result": {
+    "generation_uid": "48d3a32f-a9f6-45a9-a120-1b2b0fc65e5b",
+    "registered": false,
+    "status": "already ingested"
+   },
+   "reingest_s": 0.06868370098527521,
+   "run": 2,
+   "schema_findings": [],
+   "verify": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "raster_assets_not_in_hashed_inputs": 0,
+    "rivers_without_provenance": 0,
+    "unaccepted_gates_marked_reviewed": 0,
+    "unattributed_catchments_without_owner_approval": 0,
+    "unattributed_status_for_catchments_with_attributed_reaches": 0
+   },
+   "verify_after_reingest": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "raster_assets_not_in_hashed_inputs": 0,
+    "rivers_without_provenance": 0,
+    "unaccepted_gates_marked_reviewed": 0,
+    "unattributed_catchments_without_owner_approval": 0,
+    "unattributed_status_for_catchments_with_attributed_reaches": 0
+   }
+  },
+  {
+   "counts": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "boundary_versions_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    },
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 25390427,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 837,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "raster_assets": 0,
+    "raster_assets_by_layer": {},
+    "rivers": 0,
+    "source_codes": 94,
+    "source_codes_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    }
+   },
+   "counts_after_reingest": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "boundary_versions_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    },
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 25390427,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 837,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "raster_assets": 0,
+    "raster_assets_by_layer": {},
+    "rivers": 0,
+    "source_codes": 94,
+    "source_codes_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    }
+   },
+   "database": "twin_m3bench_3_1ab3e3",
+   "db_bytes_change_on_reingest": 0,
+   "fingerprint": {
+    "admin_boundary_version": {
+     "rows": 94,
+     "sha256": "809da8f81a4ac92f8d8ea704c68c211ae15762f55c30894081148a4b2cd77da0"
+    },
+    "admin_unit": {
+     "rows": 48,
+     "sha256": "56cce359cb4c2e554ebaaff7cc496da43d41eacf0514f5ad942cedbaa7d4ed29"
+    },
+    "admin_unit_source_code": {
+     "rows": 94,
+     "sha256": "4f0890fc561091398bf7b3248a87c8fc4c592d1e0373c81a9c887c9f35b38f6f"
+    },
+    "coverage_record": {
+     "rows": 78,
+     "sha256": "765f015d874100f96541f79a142f2580938c610a4c61735aa5b80422f3cdcae2"
+    },
+    "hydro_catchment": {
+     "rows": 183,
+     "sha256": "69e063be0ef67a172b21de5bd7c48b987f0c0194ab5723bc22bc8b983eca40ba"
+    },
+    "hydro_catchment_river_status": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "hydro_river": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "processing_extent": {
+     "rows": 3,
+     "sha256": "520c76d822c2962db752f6230554a705a4964391f1b3668144e16452ef26a9e5"
+    },
+    "processing_input": {
+     "rows": 837,
+     "sha256": "770ad520c0a229d06c6da2c82470d6b3ecbb7a45eb5d650bf81a7df898402b2d"
+    },
+    "provenance": {
+     "rows": 10,
+     "sha256": "0a5558c5e3fce90946ae4a155c055b498c9c23cbc1e75b3b40add43cd08e009f"
+    },
+    "raster_asset": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   },
+   "ingest_result": {
+    "accepted_layers": [
+     "boundaries_geoboundaries",
+     "boundaries_ocha",
+     "chirps_v3_monthly",
+     "dem_glo30",
+     "hydrobasins_l12",
+     "hydrorivers",
+     "processing_extents",
+     "slope_dsm_glo30",
+     "soilgrids_2",
+     "worldcover_2021"
+    ],
+    "admin_units": 47,
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_records": 78,
+    "extents": 3,
+    "gates": {
+     "boundaries_geoboundaries": "PASS_WITH_LIMITATIONS",
+     "boundaries_ocha": "PASS",
+     "chirps_v3_monthly": "PASS",
+     "dem_glo30": "PASS_WITH_LIMITATIONS",
+     "hydrobasins_l12": "PASS_WITH_LIMITATIONS",
+     "hydrorivers": "PASS_WITH_LIMITATIONS",
+     "processing_extents": "PASS_WITH_LIMITATIONS",
+     "slope_dsm_glo30": "PASS_WITH_LIMITATIONS",
+     "soilgrids_2": "PASS",
+     "worldcover_2021": "PASS"
+    },
+    "generation_uid": "e7047d18-47cc-4099-8ade-e20ec3b4ad41",
+    "input_files": 837,
+    "raster_assets": 0,
+    "registered": true,
+    "rivers": 0,
+    "timings_s": {
+     "admin_units_boundaries": 1.6208273110096343,
+     "admin_units_boundaries.boundary_versions": 1.182821808004519,
+     "catchments_extents": 0.2714421019772999,
+     "coverage": 0.007580899982713163,
+     "provenance_and_inputs": 0.08213150000665337,
+     "raster_assets": 2.300017513334751e-06,
+     "rivers": 8.000002708286047e-06
+    }
+   },
+   "ingest_s": 2.0874885139928665,
+   "migrate_s": 0.7367905050050467,
+   "migrations": [
+    [
+     0,
+     "bootstrap",
+     "93c015ff4cef39f3c75d63eac2c8e131461b7c9b00a175764ff7c9037df1cc13"
+    ],
+    [
+     1,
+     "foundation",
+     "8023b493f78362f077ad232c0e969dd333a2c9f9ca48a48062b9418b0516aeb2"
+    ],
+    [
+     2,
+     "assets_observations",
+     "5b22a1b3b7248df4f76187767bb0cacf1fd2eeb99058152643786691a4466183"
+    ],
+    [
+     3,
+     "environmental_foundation",
+     "3b68c178293e72cb21aa0648f3211ceafeb5b4ef568c35ecf32896023b090e1a"
+    ],
+    [
+     4,
+     "m3_remediation",
+     "8edc53158301a50bf985b9ec46922247a8fc080356183744da449c7343dd7561"
+    ],
+    [
+     5,
+     "m3_integration",
+     "4295f819ac50fff29175b0b302f94861779c1eff95d978b29e1a4a173730b587"
+    ]
+   ],
+   "migrations_applied": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "privilege_audit_findings": [],
+   "queries": {
+    "status": "measured on run 1 only"
+   },
+   "reingest_changed_nothing": true,
+   "reingest_result": {
+    "generation_uid": "e7047d18-47cc-4099-8ade-e20ec3b4ad41",
+    "registered": false,
+    "status": "already ingested"
+   },
+   "reingest_s": 0.08332549600163475,
+   "run": 3,
+   "schema_findings": [],
+   "verify": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "raster_assets_not_in_hashed_inputs": 0,
+    "rivers_without_provenance": 0,
+    "unaccepted_gates_marked_reviewed": 0,
+    "unattributed_catchments_without_owner_approval": 0,
+    "unattributed_status_for_catchments_with_attributed_reaches": 0
+   },
+   "verify_after_reingest": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "raster_assets_not_in_hashed_inputs": 0,
+    "rivers_without_provenance": 0,
+    "unaccepted_gates_marked_reviewed": 0,
+    "unattributed_catchments_without_owner_approval": 0,
+    "unattributed_status_for_catchments_with_attributed_reaches": 0
+   }
+  },
+  {
+   "counts": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "boundary_versions_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    },
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 25365851,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 837,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "raster_assets": 0,
+    "raster_assets_by_layer": {},
+    "rivers": 0,
+    "source_codes": 94,
+    "source_codes_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    }
+   },
+   "counts_after_reingest": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "boundary_versions_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    },
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 25365851,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 837,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "raster_assets": 0,
+    "raster_assets_by_layer": {},
+    "rivers": 0,
+    "source_codes": 94,
+    "source_codes_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    }
+   },
+   "database": "twin_m3bench_4_1048d9",
+   "db_bytes_change_on_reingest": 0,
+   "fingerprint": {
+    "admin_boundary_version": {
+     "rows": 94,
+     "sha256": "809da8f81a4ac92f8d8ea704c68c211ae15762f55c30894081148a4b2cd77da0"
+    },
+    "admin_unit": {
+     "rows": 48,
+     "sha256": "56cce359cb4c2e554ebaaff7cc496da43d41eacf0514f5ad942cedbaa7d4ed29"
+    },
+    "admin_unit_source_code": {
+     "rows": 94,
+     "sha256": "4f0890fc561091398bf7b3248a87c8fc4c592d1e0373c81a9c887c9f35b38f6f"
+    },
+    "coverage_record": {
+     "rows": 78,
+     "sha256": "765f015d874100f96541f79a142f2580938c610a4c61735aa5b80422f3cdcae2"
+    },
+    "hydro_catchment": {
+     "rows": 183,
+     "sha256": "69e063be0ef67a172b21de5bd7c48b987f0c0194ab5723bc22bc8b983eca40ba"
+    },
+    "hydro_catchment_river_status": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "hydro_river": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "processing_extent": {
+     "rows": 3,
+     "sha256": "520c76d822c2962db752f6230554a705a4964391f1b3668144e16452ef26a9e5"
+    },
+    "processing_input": {
+     "rows": 837,
+     "sha256": "770ad520c0a229d06c6da2c82470d6b3ecbb7a45eb5d650bf81a7df898402b2d"
+    },
+    "provenance": {
+     "rows": 10,
+     "sha256": "0a5558c5e3fce90946ae4a155c055b498c9c23cbc1e75b3b40add43cd08e009f"
+    },
+    "raster_asset": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   },
+   "ingest_result": {
+    "accepted_layers": [
+     "boundaries_geoboundaries",
+     "boundaries_ocha",
+     "chirps_v3_monthly",
+     "dem_glo30",
+     "hydrobasins_l12",
+     "hydrorivers",
+     "processing_extents",
+     "slope_dsm_glo30",
+     "soilgrids_2",
+     "worldcover_2021"
+    ],
+    "admin_units": 47,
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_records": 78,
+    "extents": 3,
+    "gates": {
+     "boundaries_geoboundaries": "PASS_WITH_LIMITATIONS",
+     "boundaries_ocha": "PASS",
+     "chirps_v3_monthly": "PASS",
+     "dem_glo30": "PASS_WITH_LIMITATIONS",
+     "hydrobasins_l12": "PASS_WITH_LIMITATIONS",
+     "hydrorivers": "PASS_WITH_LIMITATIONS",
+     "processing_extents": "PASS_WITH_LIMITATIONS",
+     "slope_dsm_glo30": "PASS_WITH_LIMITATIONS",
+     "soilgrids_2": "PASS",
+     "worldcover_2021": "PASS"
+    },
+    "generation_uid": "74cdb2ee-d8b0-43a4-afd6-a28ba0bc7c36",
+    "input_files": 837,
+    "raster_assets": 0,
+    "registered": true,
+    "rivers": 0,
+    "timings_s": {
+     "admin_units_boundaries": 1.4492480320041068,
+     "admin_units_boundaries.boundary_versions": 1.0475570510025136,
+     "catchments_extents": 0.2160265900020022,
+     "coverage": 0.005423798982519656,
+     "provenance_and_inputs": 0.06409199698828161,
+     "raster_assets": 1.600012183189392e-06,
+     "rivers": 6.799993570894003e-06
+    }
+   },
+   "ingest_s": 1.8173553149972577,
+   "migrate_s": 0.457463178987382,
+   "migrations": [
+    [
+     0,
+     "bootstrap",
+     "93c015ff4cef39f3c75d63eac2c8e131461b7c9b00a175764ff7c9037df1cc13"
+    ],
+    [
+     1,
+     "foundation",
+     "8023b493f78362f077ad232c0e969dd333a2c9f9ca48a48062b9418b0516aeb2"
+    ],
+    [
+     2,
+     "assets_observations",
+     "5b22a1b3b7248df4f76187767bb0cacf1fd2eeb99058152643786691a4466183"
+    ],
+    [
+     3,
+     "environmental_foundation",
+     "3b68c178293e72cb21aa0648f3211ceafeb5b4ef568c35ecf32896023b090e1a"
+    ],
+    [
+     4,
+     "m3_remediation",
+     "8edc53158301a50bf985b9ec46922247a8fc080356183744da449c7343dd7561"
+    ],
+    [
+     5,
+     "m3_integration",
+     "4295f819ac50fff29175b0b302f94861779c1eff95d978b29e1a4a173730b587"
+    ]
+   ],
+   "migrations_applied": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "privilege_audit_findings": [],
+   "queries": {
+    "status": "measured on run 1 only"
+   },
+   "reingest_changed_nothing": true,
+   "reingest_result": {
+    "generation_uid": "74cdb2ee-d8b0-43a4-afd6-a28ba0bc7c36",
+    "registered": false,
+    "status": "already ingested"
+   },
+   "reingest_s": 0.06354709799052216,
+   "run": 4,
+   "schema_findings": [],
+   "verify": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "raster_assets_not_in_hashed_inputs": 0,
+    "rivers_without_provenance": 0,
+    "unaccepted_gates_marked_reviewed": 0,
+    "unattributed_catchments_without_owner_approval": 0,
+    "unattributed_status_for_catchments_with_attributed_reaches": 0
+   },
+   "verify_after_reingest": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "raster_assets_not_in_hashed_inputs": 0,
+    "rivers_without_provenance": 0,
+    "unaccepted_gates_marked_reviewed": 0,
+    "unattributed_catchments_without_owner_approval": 0,
+    "unattributed_status_for_catchments_with_attributed_reaches": 0
+   }
+  },
+  {
+   "counts": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "boundary_versions_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    },
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 25374043,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 837,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "raster_assets": 0,
+    "raster_assets_by_layer": {},
+    "rivers": 0,
+    "source_codes": 94,
+    "source_codes_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    }
+   },
+   "counts_after_reingest": {
+    "admin_units": 48,
+    "boundary_versions": 94,
+    "boundary_versions_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    },
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_by_state": {
+     "validated": 54,
+     "validated_with_limitations": 24
+    },
+    "coverage_records": 78,
+    "db_bytes": 25374043,
+    "extents": 3,
+    "generations": 1,
+    "processing_inputs": 837,
+    "provenance": 10,
+    "provenance_by_review_state": {
+     "auto_checked": 4,
+     "reviewed": 6
+    },
+    "raster_assets": 0,
+    "raster_assets_by_layer": {},
+    "rivers": 0,
+    "source_codes": 94,
+    "source_codes_by_source": {
+     "m3.geoboundaries_ken_adm1": 47,
+     "m3.ocha_codab_ken": 47
+    }
+   },
+   "database": "twin_m3bench_5_ad2888",
+   "db_bytes_change_on_reingest": 0,
+   "fingerprint": {
+    "admin_boundary_version": {
+     "rows": 94,
+     "sha256": "809da8f81a4ac92f8d8ea704c68c211ae15762f55c30894081148a4b2cd77da0"
+    },
+    "admin_unit": {
+     "rows": 48,
+     "sha256": "56cce359cb4c2e554ebaaff7cc496da43d41eacf0514f5ad942cedbaa7d4ed29"
+    },
+    "admin_unit_source_code": {
+     "rows": 94,
+     "sha256": "4f0890fc561091398bf7b3248a87c8fc4c592d1e0373c81a9c887c9f35b38f6f"
+    },
+    "coverage_record": {
+     "rows": 78,
+     "sha256": "765f015d874100f96541f79a142f2580938c610a4c61735aa5b80422f3cdcae2"
+    },
+    "hydro_catchment": {
+     "rows": 183,
+     "sha256": "69e063be0ef67a172b21de5bd7c48b987f0c0194ab5723bc22bc8b983eca40ba"
+    },
+    "hydro_catchment_river_status": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "hydro_river": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "processing_extent": {
+     "rows": 3,
+     "sha256": "520c76d822c2962db752f6230554a705a4964391f1b3668144e16452ef26a9e5"
+    },
+    "processing_input": {
+     "rows": 837,
+     "sha256": "770ad520c0a229d06c6da2c82470d6b3ecbb7a45eb5d650bf81a7df898402b2d"
+    },
+    "provenance": {
+     "rows": 10,
+     "sha256": "0a5558c5e3fce90946ae4a155c055b498c9c23cbc1e75b3b40add43cd08e009f"
+    },
+    "raster_asset": {
+     "rows": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   },
+   "ingest_result": {
+    "accepted_layers": [
+     "boundaries_geoboundaries",
+     "boundaries_ocha",
+     "chirps_v3_monthly",
+     "dem_glo30",
+     "hydrobasins_l12",
+     "hydrorivers",
+     "processing_extents",
+     "slope_dsm_glo30",
+     "soilgrids_2",
+     "worldcover_2021"
+    ],
+    "admin_units": 47,
+    "catchment_river_status": 0,
+    "catchments": 183,
+    "coverage_records": 78,
+    "extents": 3,
+    "gates": {
+     "boundaries_geoboundaries": "PASS_WITH_LIMITATIONS",
+     "boundaries_ocha": "PASS",
+     "chirps_v3_monthly": "PASS",
+     "dem_glo30": "PASS_WITH_LIMITATIONS",
+     "hydrobasins_l12": "PASS_WITH_LIMITATIONS",
+     "hydrorivers": "PASS_WITH_LIMITATIONS",
+     "processing_extents": "PASS_WITH_LIMITATIONS",
+     "slope_dsm_glo30": "PASS_WITH_LIMITATIONS",
+     "soilgrids_2": "PASS",
+     "worldcover_2021": "PASS"
+    },
+    "generation_uid": "4a1728c8-ee78-442b-948d-c1bf32e8f6b8",
+    "input_files": 837,
+    "raster_assets": 0,
+    "registered": true,
+    "rivers": 0,
+    "timings_s": {
+     "admin_units_boundaries": 1.4775061609980185,
+     "admin_units_boundaries.boundary_versions": 1.100386078003794,
+     "catchments_extents": 0.24314159899950027,
+     "coverage": 0.005452600016724318,
+     "provenance_and_inputs": 0.056091997015755624,
+     "raster_assets": 1.8999853637069464e-06,
+     "rivers": 6.999995093792677e-06
+    }
+   },
+   "ingest_s": 1.864855952997459,
+   "migrate_s": 0.41384208100498654,
+   "migrations": [
+    [
+     0,
+     "bootstrap",
+     "93c015ff4cef39f3c75d63eac2c8e131461b7c9b00a175764ff7c9037df1cc13"
+    ],
+    [
+     1,
+     "foundation",
+     "8023b493f78362f077ad232c0e969dd333a2c9f9ca48a48062b9418b0516aeb2"
+    ],
+    [
+     2,
+     "assets_observations",
+     "5b22a1b3b7248df4f76187767bb0cacf1fd2eeb99058152643786691a4466183"
+    ],
+    [
+     3,
+     "environmental_foundation",
+     "3b68c178293e72cb21aa0648f3211ceafeb5b4ef568c35ecf32896023b090e1a"
+    ],
+    [
+     4,
+     "m3_remediation",
+     "8edc53158301a50bf985b9ec46922247a8fc080356183744da449c7343dd7561"
+    ],
+    [
+     5,
+     "m3_integration",
+     "4295f819ac50fff29175b0b302f94861779c1eff95d978b29e1a4a173730b587"
+    ]
+   ],
+   "migrations_applied": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "privilege_audit_findings": [],
+   "queries": {
+    "status": "measured on run 1 only"
+   },
+   "reingest_changed_nothing": true,
+   "reingest_result": {
+    "generation_uid": "4a1728c8-ee78-442b-948d-c1bf32e8f6b8",
+    "registered": false,
+    "status": "already ingested"
+   },
+   "reingest_s": 0.07493479899130762,
+   "run": 5,
+   "schema_findings": [],
+   "verify": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "raster_assets_not_in_hashed_inputs": 0,
+    "rivers_without_provenance": 0,
+    "unaccepted_gates_marked_reviewed": 0,
+    "unattributed_catchments_without_owner_approval": 0,
+    "unattributed_status_for_catchments_with_attributed_reaches": 0
+   },
+   "verify_after_reingest": {
+    "accepted_records_from_unaccepted_layers": 0,
+    "boundary_rows_without_source_and_version": 0,
+    "catchments_without_provenance": 0,
+    "coverage_validated_without_accepted_gate": 0,
+    "extents_not_containing_their_catchments": 0,
+    "extents_with_unaccepted_dependencies": 0,
+    "limitations_accepted_without_owner_approval": 0,
+    "m3_layers_without_hashed_inputs": 0,
+    "raster_assets_not_in_hashed_inputs": 0,
+    "rivers_without_provenance": 0,
+    "unaccepted_gates_marked_reviewed": 0,
+    "unattributed_catchments_without_owner_approval": 0,
+    "unattributed_status_for_catchments_with_attributed_reaches": 0
+   }
+  }
+ ],
+ "schema_and_privileges_clean": true
+}

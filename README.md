@@ -77,6 +77,103 @@ Read these before changing behaviour in the areas they cover.
 | `SECURITY.md` | Cross-service trust boundary, data-API access control, shipped controls. |
 | `analysis_one.md` … `analysis_three.md` | Design analyses feeding the above. |
 | `docs/insar-city-digital-twin/` | County-wide digital twin architecture package (Milestone 1): current-state audit, target architecture, data catalogue, specifications, ADRs. **Proposed, not implemented.** |
+| `docs/insar-city-digital-twin/09-m3-environmental-acceptance.md` | M3 environmental and geographic foundation: acceptance decision, evidence and limitations |
+| `docs/insar-city-digital-twin/geospatial-data-quality-framework.md` | Weespas Geospatial Data Quality Framework (initial, provisional edition) |
+
+---
+
+## M3 — environmental and geographic foundation (digital twin)
+
+**Status: technical ACCEPTED WITH LIMITATIONS (2026-11-24; every gate PASS or owner-approved limitation — `09-m3-environmental-acceptance.md` §F).**
+**External distribution: NOT CLEARED — pending the owner's legal review.**
+
+### Scope
+
+Nairobi, Nakuru and Mombasa. The M3 layers are:
+
+- county boundaries;
+- HydroBASINS Level-12 catchments and HydroRIVERS reaches;
+- corrected processing extents;
+- the Copernicus GLO-30 surface model and its slope;
+- ESA WorldCover 2021;
+- SoilGrids 2.0 at its native 250 m grid;
+- CHIRPS v3 monthly rainfall, 1981.01–2026.10.
+
+Rasters stay files (COG, static STAC). The twin database (PostGIS) holds:
+
+- boundaries, catchments, rivers and extents;
+- a register of every raster file;
+- coverage states and provenance.
+
+Code and commands: `dev/m3qa/README.md`.
+
+### Boundaries
+
+- **geoBoundaries Kenya ADM1** is the operational baseline and supplies the operational county codes.
+- **OCHA COD-AB Kenya ADM1** is kept as an independent cross-check. Both sources and their own identifiers are
+  retained, and the codes are not interchangeable.
+- **Processing extents** cover the union of both county geometries plus every upstream HydroBASINS L12 catchment,
+  buffered 2 km on the ground (owner-approved tolerance ±1 m).
+- **Neither source is a legally authoritative surveyed or cadastral boundary** (ADR-0012).
+
+### Licensing
+
+The owner has authorised internal engineering and private database integration of the acquired sources. That
+authorisation is **not** legal approval, and it does not allow publication, customer export or commercial
+redistribution. Every source's licence status is recorded:
+
+- `docs/insar-city-digital-twin/03-data-source-catalogue.md` §M3;
+- `data_source.internal_use`, `distribution_clearance` and `legal_review` in the database.
+
+The legal review (ADR-0008) is **pending**. Notable terms:
+
+- **HydroSHEDS:** no stand-alone redistribution; distribution only inside derivative works under an end-user
+  licence; indemnity.
+- **Copernicus DEM:** custom ESA licence with mandatory notices; its identification with GLO-30 Public is still open.
+- **geoBoundaries:** licence known only from the aggregator's declaration.
+
+### Known limitations — read before using these layers
+
+- **Copernicus GLO-30:**
+  - It is a **Digital Surface Model** (buildings and canopy included), not bare earth. Its slope is a
+    **surface-model slope**.
+  - Vertical accuracy is **not** independently verified against survey or GNSS benchmarks in these counties.
+  - It is not validated for cadastral survey, engineering design or site-level flood depth.
+- **CHIRPS:** cells are ≈ 5.5 km, coarse for urban storms (Mombasa holds 8 cell centres). Files were retrieved
+  from a third-party mirror of the CHC files. The crops were re-cut for the corrected extents; the original crops
+  are kept as history.
+- **SoilGrids:** modelled global predictions, not field data. Not for local or farm-level decisions. NoData is the
+  provider's own masking (1.7–3.9 % of the extents).
+- **HydroBASINS:** catchments are coarse for urban drainage.
+- **HydroRIVERS:** only streams above its extraction thresholds (upstream area > 10 km² or discharge > 0.1 m³/s).
+  **It is not a complete stream inventory.** Four Nakuru catchments (`1120044500`, `1120047610`, `1122079580`,
+  `1122080990`) have **no reach attributed to them** in the acquired version; neighbouring catchments' reaches cross
+  them and keep their source attribution. That does **not** mean no watercourse exists.
+
+### Data quality and fitness for purpose
+
+The **Weespas Geospatial Data Quality Framework** (provisional, informed by ISO 19157-1:2023 and ISO 19131:2022;
+no conformity is claimed) defines:
+
+- how quality is measured, evidenced and disclosed;
+- how each threshold's authority is recorded;
+- how technical readiness is kept separate from legal distribution clearance.
+
+M3 acceptance means technical correctness for **regional environmental context**. **Every downstream product (M4
+onwards) must establish its own fitness for purpose and its own thresholds.** M3 thresholds do not carry over
+automatically.
+
+### Future work that must not be overlooked
+
+- Survey / GNSS control for DEM vertical accuracy.
+- An authoritative boundary source (ADR-0012).
+- Completion of the legal review (ADR-0008).
+- Field validation of the soil estimates.
+- A local stream network for urban drainage.
+- Product specifications (ISO 19131) and customer quality declarations.
+- Temporal update requirements.
+
+Full register: framework §10.
 
 ---
 

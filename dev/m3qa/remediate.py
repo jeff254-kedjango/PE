@@ -40,6 +40,12 @@ def dispatch(command: str, root: Path, work: Path, droot: Path, evidence) -> int
     elif command == "acquire-soilgrids":
         from . import soil_native
         doc = soil_native.acquire(root, droot)
+    elif command == "recrop-chirps":
+        from . import chirps_recrop
+        doc = chirps_recrop.recrop(root, droot)
+    elif command == "verify-soilgrids":
+        from . import soil_native
+        doc = soil_native.verify_masks(root)
     elif command == "build-slope":
         from . import slope
         doc = slope.build(root, droot)

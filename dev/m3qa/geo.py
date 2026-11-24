@@ -32,9 +32,38 @@ def srs_epsg(code: int) -> osr.SpatialReference:
     return s
 
 
-WGS84 = srs_epsg(4326)
-EQUAL_AREA = srs_epsg(6933)
-_TO_EA = osr.CoordinateTransformation(WGS84, EQUAL_AREA)
+# PROJ objects are not safe to share between threads: the common SRS objects and the equal-area transformation are
+# created once PER THREAD (the QA phases run concurrently). `geo.WGS84` etc. still work: module __getattr__ below.
+import threading
+_TLS = threading.local()
+
+
+def _igh() -> osr.SpatialReference:
+    s = osr.SpatialReference()
+    s.ImportFromProj4("+proj=igh +datum=WGS84 +units=m +no_defs")
+    s.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    return s
+
+
+def _tl(name: str):
+    v = getattr(_TLS, name, None)
+    if v is None:
+        if name == "WGS84":
+            v = srs_epsg(4326)
+        elif name == "EQUAL_AREA":
+            v = srs_epsg(6933)
+        elif name == "IGH":
+            v = _igh()
+        elif name == "_TO_EA":
+            v = osr.CoordinateTransformation(_tl("WGS84"), _tl("EQUAL_AREA"))
+        setattr(_TLS, name, v)
+    return v
+
+
+def __getattr__(name: str):
+    if name in ("WGS84", "EQUAL_AREA", "IGH"):
+        return _tl(name)
+    raise AttributeError(name)
 
 
 def surface_area(g) -> float:
@@ -51,7 +80,7 @@ def surface_area(g) -> float:
 
 def to_equal_area(g: ogr.Geometry) -> ogr.Geometry:
     h = g.Clone()
-    h.Transform(_TO_EA)
+    h.Transform(_tl("_TO_EA"))
     return h
 
 
@@ -67,9 +96,6 @@ def aeqd_for(g: ogr.Geometry) -> osr.SpatialReference:
     return s
 
 
-IGH = osr.SpatialReference()
-IGH.ImportFromProj4("+proj=igh +datum=WGS84 +units=m +no_defs")
-IGH.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
 
 
 def raster_srs(wkt: str) -> osr.SpatialReference:
@@ -77,13 +103,14 @@ def raster_srs(wkt: str) -> osr.SpatialReference:
     instantiated by PROJ 8 through GDAL 3.4 ('Unsupported SRS'); it is the same CRS as +proj=igh on
     WGS84 (ISRIC's definition, also used at acquisition), which is used instead."""
     if "Interrupted_Goode_Homolosine" in wkt:
-        return IGH
+        return _tl("IGH")
     s = osr.SpatialReference(wkt=wkt)
     s.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
     return s
 
 
-def transformed(g: ogr.Geometry, dst: osr.SpatialReference, src: osr.SpatialReference = WGS84) -> ogr.Geometry:
+def transformed(g: ogr.Geometry, dst: osr.SpatialReference, src: osr.SpatialReference = None) -> ogr.Geometry:
+    src = src if src is not None else _tl("WGS84")
     h = g.Clone()
     h.Transform(osr.CoordinateTransformation(src, dst))
     return h
@@ -287,7 +314,7 @@ def geodesic_buffer(core: ogr.Geometry, distance_m: float, segments: int) -> Tup
     """Buffer `core` (EPSG:4326) by `distance_m` on the ground: built in an azimuthal-equidistant CRS centred on
     the core's centroid, `segments` per quadrant. Returns the buffer and its construction parameters."""
     a = aeqd_for(core)
-    out = make_valid(transformed(transformed(core, a).Buffer(distance_m, segments), WGS84, a))
+    out = make_valid(transformed(transformed(core, a).Buffer(distance_m, segments), _tl("WGS84"), a))
     c = core.Centroid()
     return geo_multi(out), {"method": "buffer in a local azimuthal-equidistant CRS centred on the core centroid",
                             "aeqd_centre_lonlat": [round(c.GetX(), 6), round(c.GetY(), 6)], "distance_m": distance_m,
@@ -327,7 +354,7 @@ def ground_distance_to_boundary(lon: float, lat: float, chunks, search_deg: floa
     """Exact ground distance (m) from (lon, lat) to the nearest boundary chunk within `search_deg`, measured in an
     AEQD centred on the point (radial distance = geodesic distance), and the azimuth (deg) of that nearest point."""
     s = aeqd_at(lon, lat)
-    t = osr.CoordinateTransformation(WGS84, s)
+    t = osr.CoordinateTransformation(_tl("WGS84"), s)
     best, az = math.inf, float("nan")
     o = ogr.Geometry(ogr.wkbPoint)
     o.AddPoint_2D(0.0, 0.0)
@@ -358,8 +385,8 @@ def measure_ground_buffer(extent: ogr.Geometry, core: ogr.Geometry, *, spacing_m
     sample), independent of the projection the buffer was built in. Distances are summarised overall and per
     45° sector of the direction from the sample to its nearest core point; samples inside the core score 0."""
     loc = aeqd_for(extent)
-    to_loc = osr.CoordinateTransformation(WGS84, loc)
-    back = osr.CoordinateTransformation(loc, WGS84)
+    to_loc = osr.CoordinateTransformation(_tl("WGS84"), loc)
+    back = osr.CoordinateTransformation(loc, _tl("WGS84"))
     chunks = _chunks(core)
     search_deg = search_m / 110000.0 * 1.2
     samples = []
@@ -381,16 +408,21 @@ def measure_ground_buffer(extent: ogr.Geometry, core: ogr.Geometry, *, spacing_m
                 samples.append((x, y))
                 acc = 0.0
             last = p
-    pts_in_core = 0
-    ds, sectors, worst = [], {}, []
+    # sequential on purpose: per-sample PROJ transformations created from several threads serialise on PROJ's
+    # database / context locks and were measured ~12× slower than this loop (M3 final remediation, perf evidence)
+    measured = []
     for x, y in samples:
         pt = ogr.Geometry(ogr.wkbPoint)
         pt.AddPoint_2D(x, y)
         if core.Contains(pt):
-            pts_in_core += 1
-            d, az = 0.0, float("nan")
+            measured.append((x, y, 0.0, float("nan"), True))
         else:
-            d, az = ground_distance_to_boundary(x, y, chunks, search_deg)
+            d_, az_ = ground_distance_to_boundary(x, y, chunks, search_deg)
+            measured.append((x, y, d_, az_, False))
+    pts_in_core = 0
+    ds, sectors, worst = [], {}, []
+    for x, y, d, az, inside in measured:
+        pts_in_core += inside
         ds.append(d)
         key = "unknown" if math.isnan(az) else ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[int(((az + 22.5) % 360) // 45)]
         s = sectors.setdefault(key, {"n": 0, "min_m": math.inf, "max_m": -math.inf})
@@ -404,6 +436,7 @@ def measure_ground_buffer(extent: ogr.Geometry, core: ogr.Geometry, *, spacing_m
         return srt[min(len(srt) - 1, max(0, int(math.ceil(f * len(srt))) - 1))] if srt else None
     worst.sort()
     return {"samples": len(ds), "spacing_m": spacing_m, "samples_inside_core": pts_in_core,
+            "mean_m": (sum(ds) / len(ds)) if ds else None,
             "min_m": srt[0] if srt else None, "p01_m": q(0.01), "median_m": q(0.5), "p99_m": q(0.99),
             "max_m": srt[-1] if srt else None, "sectors": dict(sorted(sectors.items())),
             "closest_samples": [{"d_m": d, "lon": x, "lat": y} for d, x, y in worst[:3]],

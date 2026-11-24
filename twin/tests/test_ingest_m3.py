@@ -62,20 +62,28 @@ def _expected_coverage(doc):
 
 # ---- schema ----------------------------------------------------------------------------------------------
 
-def test_migrations_0003_0004_are_ready_audited_and_register_the_m3_sources(twin):
+def test_migrations_0003_to_0005_are_ready_audited_and_register_the_m3_sources(twin):
     with twin.superuser().connect() as c:
         assert schema_check.findings(c, twin.model) == []
         assert P.audit(c, twin.model) == []
         rows = dict(c.execute(text("SELECT source_id, licence_verified FROM data_source WHERE source_id LIKE 'm3.%'")).all())
     assert len(rows) == 11 and {"m3.soilgrids_2_native", "m3.slope_dsm_glo30"} <= set(rows)
     assert not any(rows.values())                     # ADR-0008 legal review pending: nothing is marked verified
+    with twin.superuser().connect() as c:
+        st = c.execute(text("""SELECT DISTINCT internal_use, distribution_clearance, legal_review FROM data_source
+                                WHERE source_id LIKE 'm3.%'""")).all()
+        other = c.execute(text("SELECT DISTINCT internal_use FROM data_source WHERE source_id NOT LIKE 'm3.%'")).all()
+    # internal engineering use is authorised (owner decision); distribution clearance and legal review stay PENDING
+    assert st == [("authorized_internal_engineering", "pending_legal_review", "pending")]
+    assert other == [("not_authorized",)]             # nothing outside M3 is touched by the M3 authorisation
 
 
 # ---- acceptance gates ------------------------------------------------------------------------------------
 
 def test_accepted_bundle_ingests_the_records_its_gates_allow(twin, m3_bundle):
     doc = m3_bundle
-    assert doc["acceptance"]["decision"] == "ACCEPTED"                 # synthetic approvals only
+    assert doc["acceptance"]["decision"] == "ACCEPTED_WITH_LIMITATIONS"   # synthetic copy of the owner's technical decisions
+    assert doc["format"] == I.BUNDLE_FORMAT and doc["distribution_clearance"].startswith("NOT_CLEARED")
     acc = {k for k in doc["layers"] if I.accepted(doc["layers"], k)}
     assert acc == set(doc["layers"])
     out = _ingest(twin, doc)
@@ -100,6 +108,16 @@ def test_accepted_bundle_ingests_the_records_its_gates_allow(twin, m3_bundle):
     assert all(r[0].startswith("geodesic") and 1999 < r[1] <= r[2] < 2001 and r[3] == "PASS_WITH_LIMITATIONS" for r in e)
     assert _verify(twin) == ZERO
     assert set(dict(_q(twin, "SELECT DISTINCT state::text, 1 FROM coverage_record"))) <= {"validated", "validated_with_limitations"}
+    # format-3 sections: rivers (source attribution kept), raster register, stored geodesic area
+    assert out["rivers"] == len(doc["rivers"]) == _q(twin, "SELECT count(*) FROM hydro_river")[0][0] > 0
+    src = {r["hyriv_id"]: r["hybas_l12"] for r in doc["rivers"]}
+    assert dict(_q(twin, "SELECT hyriv_id, hybas_l12 FROM hydro_river")) == src             # never reassigned
+    assert out["raster_assets"] == len(doc["raster_assets"]) == _q(twin, "SELECT count(*) FROM raster_asset")[0][0] > 0
+    layers = dict(_q(twin, "SELECT layer, count(*) FROM raster_asset GROUP BY 1"))
+    assert set(layers) == {"dem_glo30", "worldcover_2021", "soilgrids_2", "chirps_v3_monthly", "slope_dsm_glo30"}
+    assert _q(twin, "SELECT max(abs(geodesic_area_m2 - ST_Area(geom::geography))) FROM admin_boundary_version")[0][0] == 0
+    q = _q(twin, "SELECT quality -> 'distribution' ->> 'clearance', quality ->> 'internal_use' FROM provenance WHERE layer = 'hydrobasins_l12'")[0]
+    assert q[0] == "PENDING_LEGAL_REVIEW" and "not a legal approval" in q[1]
 
 
 def test_unapproved_limitations_are_never_accepted(twin, m3_bundle_unapproved):
@@ -265,6 +283,76 @@ def test_spatial_relationships_use_gist(twin, m3_bundle):
 
 
 def test_unready_database_is_refused(new_twin, m3_bundle):
-    db = new_twin(target=3)                                                        # migration 0004 missing
+    db = new_twin(target=4)                                                        # migration 0005 missing
     with pytest.raises(I.Refused, match="not ready"):
         _ingest(db, m3_bundle)
+
+
+# ---- format-3 integration, security of the new tables, equivalence of the optimised lookups -------------------------
+
+def test_unattributed_catchments_are_recorded_without_inventing_or_reassigning_reaches(twin, m3_bundle):
+    doc = copy.deepcopy(m3_bundle)
+    sel = sorted({c["hybas_id"] for c in doc["catchments"]})
+    gone = sel[0]                                                                   # a catchment whose reaches are absent
+    crossing = next(r for r in doc["rivers"] if r["hybas_l12"] != gone)
+    doc["rivers"] = [r for r in doc["rivers"] if r["hybas_l12"] != gone]
+    doc["catchment_river_status"] = [{"county": "Nairobi", "hybas_id": gone, "attributed_reaches": 0, "up_area_km2": 30.0,
+                                      "explained_by_upland_lt_10km2": False,
+                                      "geometric_crossings_by_other_basins_reaches": [{"hyriv_id": crossing["hyriv_id"],
+                                                                                       "attributed_hybas_l12": crossing["hybas_l12"]}]}]
+    doc["layers"]["hydrorivers"]["approvals"] = sorted(set(doc["layers"]["hydrorivers"]["approvals"])
+                                                       | {"hydrorivers_unattributed_catchments — Project owner (synthetic)"})
+    _ingest(twin, _resign(doc))
+    row = _q(twin, "SELECT attributed_reaches, geometric_crossings, disposition, approval_ref FROM hydro_catchment_river_status")[0]
+    assert row[0] == 0 and row[1][0]["attributed_hybas_l12"] == crossing["hybas_l12"]
+    assert "does not establish the absence of a physical watercourse" in row[2] and row[3].startswith("hydrorivers_unattributed")
+    assert _q(twin, "SELECT count(*) FROM hydro_river WHERE hybas_l12 = :b", b=gone)[0][0] == 0
+    assert _verify(twin) == ZERO
+
+
+def test_format_2_bundles_are_still_ingested_with_the_same_rules(twin, m3_bundle):
+    doc = {k: v for k, v in copy.deepcopy(m3_bundle).items() if k not in ("rivers", "catchment_river_status", "raster_assets")}
+    doc["format"] = "pe-m3-ingest-bundle/2"
+    out = _ingest(twin, _resign(doc))
+    assert out["registered"] and out["rivers"] == 0 and out["raster_assets"] == 0
+    assert out["catchments"] == len(doc["catchments"]) and out["extents"] == 3
+    assert _verify(twin) == ZERO
+
+
+def test_new_m3_tables_are_append_only_and_read_only_for_the_api(twin, m3_bundle):
+    _ingest(twin, m3_bundle)
+    for sql in ("UPDATE hydro_river SET hybas_l12 = 0", "DELETE FROM raster_asset", "UPDATE hydro_catchment_river_status SET disposition = 'x'",
+                "UPDATE admin_boundary_version SET valid_from = CURRENT_DATE", "TRUNCATE hydro_river"):
+        with twin.worker().connect() as c, pytest.raises(DBAPIError, match="permission denied|append-only"):
+            c.execute(text(sql))
+    for sql in ("INSERT INTO raster_asset (generation_uid, layer, dataset, storage_area, rel_path, sha256, bytes, crs, footprint, period, "
+                "attributes, provenance_uid) SELECT generation_uid, 'x', 'x', 'PE_M3_DATA_ROOT', 'x', repeat('a', 64), 1, 'x', footprint, "
+                "period, '{}', provenance_uid FROM raster_asset LIMIT 1",
+                "UPDATE data_source SET distribution_clearance = 'cleared'",
+                "INSERT INTO hydro_river SELECT * FROM hydro_river LIMIT 1"):
+        with twin.api().connect() as c, pytest.raises(DBAPIError, match="permission denied"):
+            c.execute(text(sql))
+    with twin.worker().connect() as c, pytest.raises(DBAPIError, match="permission denied"):
+        c.execute(text("UPDATE data_source SET distribution_clearance = 'cleared'"))     # clearance is never set by a runtime role
+    with twin.superuser().connect() as c:
+        assert P.audit(c, twin.model) == []
+
+
+def test_raster_paths_cannot_escape_their_storage_area(twin, m3_bundle):
+    doc = copy.deepcopy(m3_bundle)
+    doc["raster_assets"][0]["path"] = "../../etc/passwd"
+    with pytest.raises(DBAPIError, match="check constraint"):
+        _ingest(twin, _resign(doc))
+    assert _q(twin, "SELECT count(*) FROM dataset_generation")[0][0] == 0                  # nothing committed
+
+
+def test_stored_geodesic_area_answers_exactly_like_the_direct_query_and_cannot_be_written(twin, m3_bundle):
+    _ingest(twin, m3_bundle)
+    with twin.api().connect() as c:
+        rows = c.execute(text("""SELECT b.admin_unit_uid::text, b.geodesic_area_m2, ST_Area(b.geom::geography)
+                                   FROM admin_boundary_version b""")).all()
+    assert rows and all(r[1] == r[2] for r in rows)                                  # same expression, computed once
+    with twin.superuser().connect() as c, pytest.raises(DBAPIError, match="generated column|cannot insert|can only be updated"):
+        c.execute(text("""INSERT INTO admin_boundary_version (admin_unit_uid, version, geom, provenance_uid, legal_status, valid_from,
+                              geodesic_area_m2)
+                          SELECT admin_unit_uid, 99, geom, provenance_uid, legal_status, valid_from, 1.0 FROM admin_boundary_version LIMIT 1"""))

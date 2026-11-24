@@ -1,0 +1,24 @@
+{
+ "file": "manifest-history/change-2026-11-24T173531+0000.json (data root; 2.4 MB, not copied)",
+ "manifest_history": {
+  "change-2026-11-24T144210+0000.json": "ec5842b5cbba4fd1cb4b57622cb5d6d5c23a3d0bae97f37467a46485a10baf48",
+  "change-2026-11-24T173531+0000.json": "114b215b6761e50daebe5b1342383bcf8eefbfdd49da2103d63e56b10163269a",
+  "change-2026-11-24T185618+0000.json": "b52039c98bce71b5905f515bcbf0769cbdbc5fb72ccc48903a95c2a9c73e3610",
+  "manifest.67a9ff8ce367ec70c2f8ff1f6fb4e8eb2031cf8d68dc52d6186fe73e39ddfea2.json": "67a9ff8ce367ec70c2f8ff1f6fb4e8eb2031cf8d68dc52d6186fe73e39ddfea2",
+  "manifest.7c5e9887b259f2f9d2110bb28c4ae1efcc6b56f9b856fa814c3f5adcc9c542bd.json": "7c5e9887b259f2f9d2110bb28c4ae1efcc6b56f9b856fa814c3f5adcc9c542bd",
+  "manifest.bf85d989cbfdd6662f5f048f21c5a3e7e79ca775b7a37239f291408f7a50c73e.json": "bf85d989cbfdd6662f5f048f21c5a3e7e79ca775b7a37239f291408f7a50c73e"
+ },
+ "manifest_sha256_after": "67a9ff8ce367ec70c2f8ff1f6fb4e8eb2031cf8d68dc52d6186fe73e39ddfea2",
+ "manifest_sha256_before": "7c5e9887b259f2f9d2110bb28c4ae1efcc6b56f9b856fa814c3f5adcc9c542bd",
+ "operations": 566,
+ "operations_by_reason": {
+  "A1 dataset-level provenance and licence reference": 1,
+  "D": 4,
+  "D keep originals distinguishable": 1,
+  "D register the CHIRPS re-crop": 550,
+  "D same release and provenance": 10
+ },
+ "original_manifest_preserved": "manifest.bf85d989cbfdd6662f5f048f21c5a3e7e79ca775b7a37239f291408f7a50c73e.json",
+ "preserved_copy": "manifest-history/manifest.7c5e9887b259f2f9d2110bb28c4ae1efcc6b56f9b856fa814c3f5adcc9c542bd.json",
+ "sha256": "114b215b6761e50daebe5b1342383bcf8eefbfdd49da2103d63e56b10163269a"
+}

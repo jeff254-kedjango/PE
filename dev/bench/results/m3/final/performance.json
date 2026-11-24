@@ -1,0 +1,125 @@
+{
+  "datasets": {
+    "chirps_v3_monthly_m3_extent": {
+      "bytes_read": 20266400,
+      "files": 550,
+      "seconds": 0.9761142999923322
+    },
+    "copernicus_dem_glo30_public": {
+      "bytes_read": 206630140,
+      "files": 11,
+      "seconds": 7.28619774497929
+    },
+    "esa_worldcover_2021_v200": {
+      "bytes_read": 573795892,
+      "files": 6,
+      "seconds": 31.356992652988993
+    },
+    "hydrobasins": {
+      "bytes_read": 549296874,
+      "files": 1,
+      "seconds": 49.09090596399619
+    },
+    "hydrorivers": {
+      "bytes_read": 116303789,
+      "files": 1,
+      "seconds": 20.932297160004964
+    },
+    "inventory_hashing": {
+      "bytes": 1870195360,
+      "files": 1647,
+      "mb_per_s": 79.76214298795767
+    },
+    "soilgrids_2_native": {
+      "bytes_read": 133983696,
+      "files": 252,
+      "seconds": 3.676309853006387
+    },
+    "soilgrids_2_wcs_historical": {
+      "bytes_read": 132505128,
+      "files": 252,
+      "seconds": 1.8643294189823791
+    }
+  },
+  "environment": {
+    "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+    "gdal": "3.4.1",
+    "kernel": "6.6.87.2-microsoft-standard-WSL2",
+    "logical_cpus": 8,
+    "mem_total_gib": 7.65,
+    "proj": "8.2.1",
+    "python": "3.10.12"
+  },
+  "gdal_warnings_suppressed": 1,
+  "hydrology_process_exitcode": 0,
+  "hydrology_process_peak_rss_mb": 349.87890625,
+  "hydrology_wait_after_main_s": 53.54963150600088,
+  "output_bytes": 13964597,
+  "peak_rss_mb": 940.37109375,
+  "peak_rss_mb_children": 349.87890625,
+  "peak_rss_mb_sum_upper_bound": 1290.25,
+  "phases": {
+    "boundaries": {
+      "peak_rss_mb": 110.09375,
+      "seconds": 3.960696856986033
+    },
+    "catchment_associations": {
+      "peak_rss_mb": 349.87890625,
+      "seconds": 0.6970737160008866
+    },
+    "extents": {
+      "peak_rss_mb": 349.87890625,
+      "seconds": 24.92125543500879
+    },
+    "extents_load": {
+      "peak_rss_mb": 110.24609375,
+      "seconds": 0.127735585992923
+    },
+    "extents_original_load": {
+      "peak_rss_mb": 110.24609375,
+      "seconds": 0.02594993801903911
+    },
+    "hydrobasins": {
+      "peak_rss_mb": 135.66796875,
+      "seconds": 49.12121755699627
+    },
+    "hydrorivers": {
+      "peak_rss_mb": 349.87890625,
+      "seconds": 24.20541831300943
+    },
+    "inventory": {
+      "peak_rss_mb": 823.20703125,
+      "seconds": 23.447155378991738
+    },
+    "outputs": {
+      "peak_rss_mb": 940.37109375,
+      "seconds": 6.873558149993187
+    },
+    "rasters_chirps": {
+      "peak_rss_mb": 940.37109375,
+      "seconds": 0.9763332000002265
+    },
+    "rasters_dem": {
+      "peak_rss_mb": 526.84765625,
+      "seconds": 7.548658615996828
+    },
+    "rasters_soilgrids_native": {
+      "peak_rss_mb": 940.37109375,
+      "seconds": 3.677835253009107
+    },
+    "rasters_soilgrids_wcs_historical": {
+      "peak_rss_mb": 940.37109375,
+      "seconds": 1.8644845189992338
+    },
+    "rasters_worldcover": {
+      "peak_rss_mb": 940.37109375,
+      "seconds": 31.37624727599905
+    },
+    "slope": {
+      "peak_rss_mb": 940.37109375,
+      "seconds": 26.712320650025504
+    }
+  },
+  "temporary_extraction_bytes": 0,
+  "total_seconds": 110.0070338290243
+}

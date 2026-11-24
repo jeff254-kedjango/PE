@@ -1,0 +1,10 @@
+{
+ "m3qa_offline_unittest": {"command": "cd dev && python3 -m unittest discover -s m3qa/tests -t .", "tests": 58, "passed": 58, "failed": 0, "errors": 0, "skipped": 0, "seconds": 78.2,
+                           "floor_at_baseline_38915db": 49, "new_tests": 9, "categories": "inventory/provenance/licensing; SoilGrids native grid and provider mask; CHIRPS re-crop; extents and hydrology; slope (analytic, streamed validation); end-to-end decision and determinism"},
+ "ci_test_backend_twin": {"command": "ci/test-backend.sh twin", "tests": 126, "passed": 126, "failed": 0, "errors": 0, "skipped": 0, "pytest_seconds": 219, "wall": "4m58.8s",
+                          "floor_before": 120, "floor_now": 126, "includes": "provisioning, privileges (incl. new batched-readiness regression test), migrations 0000-0005, PostGIS, CRS, InSAR publication, backup/restore, M3 ingestion (20 tests)", "host_load_at_start": "0.63"},
+ "baseline_before_this_task": {"note": "38915db as committed: twin 120 tests, m3qa 49 tests (per the brief); the pre-38915db run in this session's first turn was twin 115 + m3qa 21 in 4m10.7s"},
+ "real_data_acceptance_runs": {"validate": "3 timed runs of the final code on the final inputs (perf-final.json): reports identical, bundles byte-identical",
+                               "database": "5 + 5 independent disposable databases (format-2 like-for-like) and 5 (format-3 full bundle); see db-*.json"},
+ "not_run": ["cold-cache timings (needs root to drop the page cache)", "any live or user-managed database (never touched)"]
+}

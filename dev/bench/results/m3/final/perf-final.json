@@ -1,0 +1,617 @@
+{
+ "baseline_first_capture": {
+  "be": {
+   "runs": [
+    {
+     "peak_rss_mib": 168.3,
+     "wall_s": 14.95
+    },
+    {
+     "peak_rss_mib": 167.4,
+     "wall_s": 14.3
+    },
+    {
+     "peak_rss_mib": 167.1,
+     "wall_s": 16.01
+    }
+   ],
+   "wall_s": {
+    "max": 16.01,
+    "median": 14.95,
+    "min": 14.3,
+    "n": 3,
+    "values": [
+     14.95,
+     14.3,
+     16.01
+    ]
+   }
+  },
+  "bs": {
+   "runs": [
+    {
+     "peak_rss_mib": 778.2,
+     "wall_s": 39.57
+    },
+    {
+     "peak_rss_mib": 812.4,
+     "wall_s": 43.1
+    },
+    {
+     "peak_rss_mib": 820.3,
+     "wall_s": 40.71
+    }
+   ],
+   "wall_s": {
+    "max": 43.1,
+    "median": 40.71,
+    "min": 39.57,
+    "n": 3,
+    "values": [
+     39.57,
+     43.1,
+     40.71
+    ]
+   }
+  },
+  "qa": {
+   "runs": [
+    {
+     "peak_rss_mib": 1399.7,
+     "wall_s": 237.57
+    },
+    {
+     "peak_rss_mib": 1410.8,
+     "wall_s": 187.43
+    },
+    {
+     "peak_rss_mib": 1410.9,
+     "wall_s": 162.47
+    }
+   ],
+   "wall_s": {
+    "max": 237.57,
+    "median": 187.43,
+    "min": 162.47,
+    "n": 3,
+    "values": [
+     237.57,
+     187.43,
+     162.47
+    ]
+   }
+  }
+ },
+ "method": "alternating runs (baseline 38915db code, then this code) on the same machine, same inputs, warm page cache, sequentially (no concurrent benchmark); /usr/bin/time -v",
+ "workloads": {
+  "be": {
+   "base": {
+    "peak_rss_mib": {
+     "max": 167.3,
+     "median": 167.1,
+     "min": 167.1,
+     "n": 3,
+     "values": [
+      167.3,
+      167.1,
+      167.1
+     ]
+    },
+    "runs": [
+     {
+      "env": {
+       "loadavg": "1.09 2.68 3.55 1/470 22068",
+       "utc": "2026-11-24T20:05:08Z"
+      },
+      "output_sha256": [
+       "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+       "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+      ],
+      "peak_rss_mib": 167.3,
+      "wall_s": 12.37
+     },
+     {
+      "env": {
+       "loadavg": "1.06 2.54 3.48 1/468 22313",
+       "utc": "2026-11-24T20:05:33Z"
+      },
+      "output_sha256": [
+       "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+       "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+      ],
+      "peak_rss_mib": 167.1,
+      "wall_s": 14.64
+     },
+     {
+      "env": {
+       "loadavg": "1.12 2.43 3.42 1/472 22609",
+       "utc": "2026-11-24T20:05:59Z"
+      },
+      "output_sha256": [
+       "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+       "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+      ],
+      "peak_rss_mib": 167.1,
+      "wall_s": 13.56
+     }
+    ],
+    "wall_s": {
+     "max": 14.64,
+     "median": 13.56,
+     "min": 12.37,
+     "n": 3,
+     "values": [
+      12.37,
+      14.64,
+      13.56
+     ]
+    }
+   },
+   "label": "processing-extents + catchments build",
+   "new": {
+    "peak_rss_mib": {
+     "max": 168.2,
+     "median": 168.2,
+     "min": 167.7,
+     "n": 3,
+     "values": [
+      168.2,
+      168.2,
+      167.7
+     ]
+    },
+    "runs": [
+     {
+      "env": {
+       "loadavg": "1.08 2.62 3.52 1/468 22191",
+       "utc": "2026-11-24T20:05:20Z"
+      },
+      "output_sha256": [
+       "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+       "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+      ],
+      "peak_rss_mib": 168.2,
+      "wall_s": 12.54
+     },
+     {
+      "env": {
+       "loadavg": "1.05 2.46 3.44 1/482 22479",
+       "utc": "2026-11-24T20:05:47Z"
+      },
+      "output_sha256": [
+       "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+       "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+      ],
+      "peak_rss_mib": 168.2,
+      "wall_s": 11.42
+     },
+     {
+      "env": {
+       "loadavg": "1.12 2.31 3.35 1/469 22882",
+       "utc": "2026-11-24T20:06:28Z"
+      },
+      "output_sha256": [
+       "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+       "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+      ],
+      "peak_rss_mib": 167.7,
+      "wall_s": 10.25
+     }
+    ],
+    "wall_s": {
+     "max": 12.54,
+     "median": 11.42,
+     "min": 10.25,
+     "n": 3,
+     "values": [
+      12.54,
+      11.42,
+      10.25
+     ]
+    }
+   },
+   "outputs_identical_base_vs_new_all_runs": true
+  },
+  "bs": {
+   "base": {
+    "peak_rss_mib": {
+     "max": 824.9,
+     "median": 823.4,
+     "min": 796.7,
+     "n": 3,
+     "values": [
+      796.7,
+      823.4,
+      824.9
+     ]
+    },
+    "runs": [
+     {
+      "env": {
+       "loadavg": "1.09 1.73 2.20 2/474 2906"
+      },
+      "output_sha256": [
+       "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+       "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+       "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+       "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+       "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+       "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+      ],
+      "peak_rss_mib": 796.7,
+      "wall_s": 34.47
+     },
+     {
+      "env": {
+       "loadavg": "1.09 1.72 2.13 1/465 4578"
+      },
+      "output_sha256": [
+       "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+       "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+       "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+       "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+       "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+       "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+      ],
+      "peak_rss_mib": 823.4,
+      "wall_s": 32.67
+     },
+     {
+      "env": {
+       "loadavg": "0.97 1.59 2.02 1/471 6358"
+      },
+      "output_sha256": [
+       "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+       "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+       "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+       "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+       "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+       "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+      ],
+      "peak_rss_mib": 824.9,
+      "wall_s": 30.57
+     }
+    ],
+    "wall_s": {
+     "max": 34.47,
+     "median": 32.67,
+     "min": 30.57,
+     "n": 3,
+     "values": [
+      34.47,
+      32.67,
+      30.57
+     ]
+    }
+   },
+   "label": "slope generation (adopted: sequential counties, uncompressed intermediates)",
+   "new": {
+    "peak_rss_mib": {
+     "max": 939.0,
+     "median": 878.7,
+     "min": 878.1,
+     "n": 3,
+     "values": [
+      939.0,
+      878.1,
+      878.7
+     ]
+    },
+    "runs": [
+     {
+      "env": {
+       "loadavg": "1.10 1.71 2.16 1/465 3722"
+      },
+      "output_sha256": [
+       "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+       "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+       "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+       "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+       "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+       "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+      ],
+      "peak_rss_mib": 939.0,
+      "wall_s": 27.18
+     },
+     {
+      "env": {
+       "loadavg": "1.18 1.68 2.09 1/465 5352"
+      },
+      "output_sha256": [
+       "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+       "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+       "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+       "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+       "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+       "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+      ],
+      "peak_rss_mib": 878.1,
+      "wall_s": 26.18
+     },
+     {
+      "env": {
+       "loadavg": "1.03 1.67 2.02 2/469 7393"
+      },
+      "output_sha256": [
+       "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+       "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+       "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+       "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+       "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+       "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+      ],
+      "peak_rss_mib": 878.7,
+      "wall_s": 27.55
+     }
+    ],
+    "wall_s": {
+     "max": 27.55,
+     "median": 27.18,
+     "min": 26.18,
+     "n": 3,
+     "values": [
+      27.18,
+      26.18,
+      27.55
+     ]
+    }
+   },
+   "outputs_identical_base_vs_new_all_runs": true,
+   "rejected_variant_three_concurrent_counties": {
+    "base": {
+     "peak_rss_mib": {
+      "max": 999.7,
+      "median": 817.1,
+      "min": 762.7,
+      "n": 3,
+      "values": [
+       999.7,
+       817.1,
+       762.7
+      ]
+     },
+     "runs": [
+      {
+       "env": {
+        "loadavg": "1.10 2.27 3.32 1/469 22988",
+        "utc": "2026-11-24T20:06:38Z"
+       },
+       "output_sha256": [
+        "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+        "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+        "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+        "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+        "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+        "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+       ],
+       "peak_rss_mib": 999.7,
+       "wall_s": 37.35
+      },
+      {
+       "env": {
+        "loadavg": "1.11 1.94 3.00 2/470 25024",
+        "utc": "2026-11-24T20:10:10Z"
+       },
+       "output_sha256": [
+        "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+        "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+        "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+        "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+        "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+        "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+       ],
+       "peak_rss_mib": 817.1,
+       "wall_s": 35.26
+      },
+      {
+       "env": {
+        "loadavg": "1.01 1.80 2.76 1/470 26891",
+        "utc": "2026-11-24T20:13:25Z"
+       },
+       "output_sha256": [
+        "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+        "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+        "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+        "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+        "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+        "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+       ],
+       "peak_rss_mib": 762.7,
+       "wall_s": 30.79
+      }
+     ],
+     "wall_s": {
+      "max": 37.35,
+      "median": 35.26,
+      "min": 30.79,
+      "n": 3,
+      "values": [
+       37.35,
+       35.26,
+       30.79
+      ]
+     }
+    },
+    "label": "slope generation",
+    "new": {
+     "peak_rss_mib": {
+      "max": 1529.6,
+      "median": 1345.4,
+      "min": 1291.7,
+      "n": 3,
+      "values": [
+       1529.6,
+       1345.4,
+       1291.7
+      ]
+     },
+     "runs": [
+      {
+       "env": {
+        "loadavg": "1.25 2.13 3.17 2/476 23949",
+        "utc": "2026-11-24T20:08:17Z"
+       },
+       "output_sha256": [
+        "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+        "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+        "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+        "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+        "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+        "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+       ],
+       "peak_rss_mib": 1529.6,
+       "wall_s": 34.34
+      },
+      {
+       "env": {
+        "loadavg": "1.14 1.84 2.88 1/468 25799",
+        "utc": "2026-11-24T20:11:32Z"
+       },
+       "output_sha256": [
+        "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+        "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+        "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+        "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+        "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+        "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+       ],
+       "peak_rss_mib": 1345.4,
+       "wall_s": 35.98
+      },
+      {
+       "env": {
+        "loadavg": "1.06 1.76 2.67 3/468 27781",
+        "utc": "2026-11-24T20:14:43Z"
+       },
+       "output_sha256": [
+        "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+        "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+        "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+        "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+        "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+        "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+       ],
+       "peak_rss_mib": 1291.7,
+       "wall_s": 28.99
+      }
+     ],
+     "wall_s": {
+      "max": 35.98,
+      "median": 34.34,
+      "min": 28.99,
+      "n": 3,
+      "values": [
+       34.34,
+       35.98,
+       28.99
+      ]
+     }
+    },
+    "outputs_identical_base_vs_new_all_runs": true
+   }
+  },
+  "qa": {
+   "base": {
+    "peak_rss_mib": {
+     "max": 1415.5,
+     "median": 1415.3,
+     "min": 1414.4,
+     "n": 3,
+     "values": [
+      1415.5,
+      1415.3,
+      1414.4
+     ]
+    },
+    "runs": [
+     {
+      "env": {
+       "loadavg": "1.19 2.21 3.09 2/509 21663",
+       "utc": "2026-11-24T19:04:09Z"
+      },
+      "peak_rss_mib": 1415.5,
+      "wall_s": 230.04
+     },
+     {
+      "env": {
+       "loadavg": "1.14 1.63 2.38 3/503 29833",
+       "utc": "2026-11-24T19:13:49Z"
+      },
+      "peak_rss_mib": 1415.3,
+      "wall_s": 282.66
+     },
+     {
+      "env": {
+       "loadavg": "5.09 3.65 3.69 12/529 11604",
+       "utc": "2026-11-24T19:55:35Z"
+      },
+      "peak_rss_mib": 1414.4,
+      "wall_s": 271.53
+     }
+    ],
+    "wall_s": {
+     "max": 282.66,
+     "median": 271.53,
+     "min": 230.04,
+     "n": 3,
+     "values": [
+      230.04,
+      282.66,
+      271.53
+     ]
+    }
+   },
+   "label": "full real-data QA (validate)",
+   "new": {
+    "peak_rss_mib": {
+     "max": 940.4,
+     "median": 887.1,
+     "min": 881.1,
+     "n": 3,
+     "values": [
+      940.4,
+      887.1,
+      881.1
+     ]
+    },
+    "runs": [
+     {
+      "env": {
+       "loadavg": "1.15 1.66 2.52 2/499 27330",
+       "utc": "2026-11-24T19:10:59Z"
+      },
+      "peak_rss_mib": 940.4,
+      "wall_s": 110.36
+     },
+     {
+      "env": {
+       "loadavg": "1.16 2.86 3.00 2/514 8490",
+       "utc": "2026-11-24T19:23:02Z"
+      },
+      "peak_rss_mib": 887.1,
+      "wall_s": 149.82
+     },
+     {
+      "env": {
+       "loadavg": "1.15 3.45 3.90 2/498 20010",
+       "utc": "2026-11-24T20:02:36Z"
+      },
+      "peak_rss_mib": 881.1,
+      "wall_s": 121.48
+     }
+    ],
+    "wall_s": {
+     "max": 149.82,
+     "median": 121.48,
+     "min": 110.36,
+     "n": 3,
+     "values": [
+      110.36,
+      149.82,
+      121.48
+     ]
+    }
+   }
+  }
+ }
+}

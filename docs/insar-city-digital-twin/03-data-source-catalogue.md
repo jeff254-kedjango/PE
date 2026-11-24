@@ -202,3 +202,163 @@ No dataset in this catalogue is labelled "commercially usable — confirmed".
    water companies about agreements (programme risk R-01).
 6. Decide the ODbL share-alike strategy before mixing OSM/Overture/Microsoft-derived data with
    proprietary layers (ADR-0008).
+
+## M3 — acquired-source licensing and provenance register (2026-11-24)
+
+> Added by the M3 final remediation. **Source terms as stated by the providers; no legal determination.**
+> - Generated from `dev/m3qa/licences.py`, whose cited phrases the validator re-finds in the stored evidence (`licences/licence-evidence.json`, each file with its SHA-256).
+> - **Internal engineering and private database integration** are authorised by the owner (`internal_engineering_use_authorized`, 2026-11-24).
+> - **External distribution** (publication, customer export, commercial redistribution) is **NOT cleared**: it awaits the owner-handled **legal review (ADR-0008), which is PENDING** for every source below.
+> - Acquisition status: **ACQUIRED** for all eight (`~/.local/share/pe-m3-inputs/manifest.json`; versions and checksums per file).
+
+### CHIRPS v3.0 monthly
+
+| Field | Record |
+|---|---|
+| Dataset / version | CHIRPS v3.0 monthly (final) |
+| Provider (original) | Climate Hazards Center (CHC) |
+| Licensor | Climate Hazards Center, UC Santa Barbara |
+| Retrieval source | BaobabTech data-geo mirror — a THIRD-PARTY mirror, not CHC (see the manifest provenance) |
+| Licence (as stated) | CC-BY 4.0 / public domain dedication (CHC statement) |
+| Licence documents | `licences/chirps/chc_chirps3.html` (https://www.chc.ucsb.edu/data/chirps3) |
+| Attribution | Credit the Climate Hazards Center; cite Funk et al. (2026), Sci Data 13, 718 |
+| Rights / modification & derivatives | unrestricted with credit |
+| Conditions / notices | credit CHC |
+| Redistribution / downstream restrictions | credit CHC; retrieved from a third-party mirror (provider terms are CHC's) |
+| Internal use (owner-authorised) | supporting wording: unrestricted with credit |
+| Open questions for legal review | — |
+| Legal review | **PENDING** (adr0008_legal_review) |
+| External distribution | **PENDING_LEGAL_REVIEW** |
+
+### Copernicus DEM GLO-30 Public
+
+| Field | Record |
+|---|---|
+| Dataset / version | Copernicus DEM GLO-30 Public (AWS readme/registry: 'comes from Copernicus DEM 2021 release') |
+| Provider (original) | Airbus Defence and Space GmbH (WorldDEM, from TanDEM-X data © DLR e.V.) under Copernicus |
+| Licensor | European Space Agency (ESA), Copernicus programme of the European Union |
+| Retrieval source | AWS Open Data bucket copernicus-dem-30m (managed by Sinergise) — a distribution host, not the licensor |
+| Licence (as stated) | Licence for the use of the Copernicus WorldDEM-30 by the general public (ESA; custom licence) |
+| Licence documents | `licences/copernicus_dem/cdse_ccm_cop_dem_licences.pdf` (https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf); `licences/copernicus_dem/cdse_cop_dem_collection.html` (https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM); `licences/copernicus_dem/aws_registry_copernicus_dem.html` (https://registry.opendata.aws/copernicus-dem/); `licences/copernicus_dem/aws_copernicus_dem_readme.html` (https://copernicus-dem-30m.s3.amazonaws.com/readme.html) |
+| Attribution | © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. Modified data: 'produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved' |
+| Rights / modification & derivatives | reproduction; distribution; communication to the general public; adaptation, modification and combination; free of charge, worldwide, without time limit |
+| Conditions / notices | distribution must carry the liability notice 'The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30'; no impression of official endorsement; subsequent users must be bound by the same obligations; provided 'as is'; the user indemnifies the licensor and provider |
+| Redistribution / downstream restrictions | mandatory copyright notice and liability disclaimer on distribution; subsequent users bound; no implied endorsement |
+| Internal use (owner-authorised) | supporting wording: Article 4: 'reproduction; distribution; communication to the General Public; adaptation, modification and combination with other data and information' |
+| Open questions for legal review | whether the 'Copernicus WorldDEM-30' licence text governs the acquired 'GLO-30 Public' tiles (identification via AWS registry → CDSE page); custom (non-standard) licence with mandatory notices and an indemnity; the licence names 'Copernicus WorldDEM-30', not 'GLO-30 Public'; the identification rests on the link chain AWS registry → CDSE COP-DEM collection page → this PDF; the former licence page on spacedata.copernicus.eu did not respond (connection timeout) on 2026-11-24 |
+| Legal review | **PENDING** (licence:copernicus_dem_glo30_public) |
+| External distribution | **PENDING_LEGAL_REVIEW** |
+
+### ESA WorldCover 2021 v200
+
+| Field | Record |
+|---|---|
+| Dataset / version | ESA WorldCover 2021 v200 |
+| Provider (original) | ESA WorldCover consortium |
+| Licensor | ESA (WorldCover project consortium) |
+| Retrieval source | as acquired (tile metadata carries the licence) |
+| Licence (as stated) | CC-BY 4.0 (stated in the 'license' metadata item of every acquired tile) |
+| Licence documents | `license` metadata item of every acquired tile |
+| Attribution | © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium (as required by the product) |
+| Rights / modification & derivatives | CC-BY 4.0 |
+| Conditions / notices | attribution |
+| Redistribution / downstream restrictions | CC-BY 4.0 attribution as required by the product |
+| Internal use (owner-authorised) | supporting wording: CC-BY 4.0 |
+| Open questions for legal review | — |
+| Legal review | **PENDING** (adr0008_legal_review) |
+| External distribution | **PENDING_LEGAL_REVIEW** |
+
+### geoBoundaries KEN ADM1
+
+| Field | Record |
+|---|---|
+| Dataset / version | geoBoundaries KEN ADM1 gbOpen KEN-ADM1-32016919 |
+| Provider (original) | RCMRD (per geoBoundaries metadata) |
+| Licensor | NOT ESTABLISHED — geoBoundaries (aggregator) declares the upstream source RCMRD GeoPortal / Africa GeoPortal |
+| Retrieval source | geoBoundaries (William & Mary geoLab) GitHub release |
+| Licence (as stated) | 'Public Domain' as declared in the geoBoundaries metadata |
+| Licence documents | `boundaries/geoboundaries/geoBoundaries-KEN-ADM1-metadata.json` (licenseSource rcmrd.africageoportal.com) |
+| Attribution | geoBoundaries (Runfola et al. 2020); RCMRD |
+| Rights / modification & derivatives | not established from the original provider |
+| Conditions / notices | — |
+| Redistribution / downstream restrictions | licence established only from the aggregator's declaration |
+| Internal use (owner-authorised) | supporting wording: geoBoundaries metadata: boundaryLicense 'Public Domain' (aggregator declaration) |
+| Open questions for legal review | RCMRD's own terms for the source data were not obtained; only the aggregator's declaration is available; RCMRD's own terms were not obtained |
+| Legal review | **PENDING** (licence:geoboundaries_ken_adm1) |
+| External distribution | **PENDING_LEGAL_REVIEW** |
+
+### OCHA COD-AB Kenya ADM1
+
+| Field | Record |
+|---|---|
+| Dataset / version | COD-AB Kenya (cod-ab-ken), resource ken_admin_boundaries.geojson.zip |
+| Provider (original) | OCHA; dataset source IEBC (per HDX) |
+| Licensor | UN OCHA (Field Information Services Section) on the Humanitarian Data Exchange |
+| Retrieval source | data.humdata.org (OCHA's own platform) |
+| Licence (as stated) | Creative Commons Attribution for Intergovernmental Organisations (CC BY-IGO 3.0) |
+| Licence documents | `licences/ocha/hdx_cod_ab_ken_package.json` (https://data.humdata.org/api/3/action/package_show?id=2c0b7571-4bef-4347-9b81-b2174c13f9ef) |
+| Attribution | OCHA / HDX; source IEBC |
+| Rights / modification & derivatives | share and adapt with attribution |
+| Conditions / notices | HDX caveat: 'not an official administrative layer from the National authorities' |
+| Redistribution / downstream restrictions | CC BY-IGO 3.0 attribution; HDX caveat: not an official administrative layer |
+| Internal use (owner-authorised) | supporting wording: share and adapt with attribution |
+| Open questions for legal review | — |
+| Legal review | **PENDING** (adr0008_legal_review) |
+| External distribution | **PENDING_LEGAL_REVIEW** |
+
+### HydroBASINS v1c (Africa, L1–12)
+
+| Field | Record |
+|---|---|
+| Dataset / version | HydroBASINS v1c, Africa, levels 01–12 (standard) |
+| Provider (original) | WWF with McGill University (HydroSHEDS) |
+| Licensor | World Wildlife Fund, Inc. (WWF) — HydroSHEDS version 1 License Agreement |
+| Retrieval source | data.hydrosheds.org (provider) |
+| Licence (as stated) | HydroSHEDS version 1 License Agreement (Appendix A, HydroSHEDS Technical Documentation v1.4); HydroBASINS is 'covered by the same License Agreement' |
+| Licence documents | `licences/hydrosheds/HydroSHEDS_TechDoc_v1_4.pdf` (https://data.hydrosheds.org/file/technical-documentation/HydroSHEDS_TechDoc_v1_4.pdf); `licences/hydrosheds/HydroBASINS_TechDoc_v1c.pdf` (https://data.hydrosheds.org/file/technical-documentation/HydroBASINS_TechDoc_v1c.pdf); `licences/hydrosheds/hydrosheds_hydrobasins.html` (https://www.hydrosheds.org/products/hydrobasins) |
+| Attribution | Exhibit B statement ('This product … incorporates data from the HydroSHEDS version 1 database which is © World Wildlife Fund, Inc. (2006-2022) …'); citation Lehner & Grill (2013) |
+| Rights / modification & derivatives | free for non-commercial and commercial use; development (integration into Derivative Works); distribution only incorporated into Derivative Works to End Users under an end-user licence at least as protective |
+| Conditions / notices | no licensing or distribution as a stand-alone product; no decompiling / reverse engineering; indemnification of WWF; terminates automatically on breach or at WWF's sole discretion; required attributions (Exhibit B) |
+| Redistribution / downstream restrictions | no stand-alone redistribution; distribution only incorporated in Derivative Works under an EULA at least as protective; Exhibit B attribution; indemnity; termination at WWF's discretion |
+| Internal use (owner-authorised) | supporting wording: 2.1.1 Development: 'use, reproduce, display, and perform the Licensed Materials to the extent necessary to integrate the Licensed Materials with Derivative Works' |
+| Open questions for legal review | whether storing the catchment polygons in the twin database and deriving processing extents is 'integration with Derivative Works' within 2.1.1; 2.1.2 forbids licensing or distributing the Licensed Materials 'as a stand-alone product': any export of catchment geometry needs legal review; custom licence with redistribution restrictions: raw catchment geometries may not be published stand-alone (relevant to M6 delivery and to committing derived geometry); termination at WWF's discretion |
+| Legal review | **PENDING** (licence:hydrosheds_v1) |
+| External distribution | **PENDING_LEGAL_REVIEW** |
+
+### HydroRIVERS v1.0 (Africa)
+
+| Field | Record |
+|---|---|
+| Dataset / version | HydroRIVERS v1.0, Africa |
+| Provider (original) | WWF with McGill University (HydroSHEDS) |
+| Licensor | World Wildlife Fund, Inc. (WWF) — HydroSHEDS version 1 License Agreement |
+| Retrieval source | data.hydrosheds.org (provider) |
+| Licence (as stated) | HydroSHEDS version 1 License Agreement (Appendix A, HydroSHEDS Technical Documentation v1.4); HydroRIVERS is 'covered by the same License Agreement' |
+| Licence documents | `licences/hydrosheds/HydroSHEDS_TechDoc_v1_4.pdf` (https://data.hydrosheds.org/file/technical-documentation/HydroSHEDS_TechDoc_v1_4.pdf); `licences/hydrosheds/HydroRIVERS_TechDoc_v10.pdf` (https://data.hydrosheds.org/file/technical-documentation/HydroRIVERS_TechDoc_v10.pdf); `licences/hydrosheds/hydrosheds_hydrorivers.html` (https://www.hydrosheds.org/products/hydrorivers) |
+| Attribution | Exhibit B statement; citation Lehner & Grill (2013) |
+| Rights / modification & derivatives | as HydroBASINS |
+| Conditions / notices | as HydroBASINS |
+| Redistribution / downstream restrictions | as HydroBASINS |
+| Internal use (owner-authorised) | supporting wording: as HydroBASINS (same HydroSHEDS v1 License Agreement, 2.1.1) |
+| Open questions for legal review | as HydroBASINS; reach geometries must not be exported stand-alone; custom licence with redistribution restrictions (as HydroBASINS) |
+| Legal review | **PENDING** (licence:hydrosheds_v1) |
+| External distribution | **PENDING_LEGAL_REVIEW** |
+
+### SoilGrids 2.0 (native 250 m)
+
+| Field | Record |
+|---|---|
+| Dataset / version | SoilGrids 2.0 (Code_version v2.0.0; per-layer Outputs_version recorded in each file) |
+| Provider (original) | ISRIC — World Soil Information |
+| Licensor | ISRIC — World Soil Information |
+| Retrieval source | files.isric.org (ISRIC's own WebDAV) — native VRTs; maps.isric.org WCS for the historical subsets |
+| Licence (as stated) | Creative Commons Attribution 4.0 International (CC-BY 4.0) |
+| Licence documents | `licences/soilgrids/soilgrids_README.md` (https://files.isric.org/soilgrids/latest/data/README.md); `licences/soilgrids/soilgrids_docs_index.html` (https://docs.isric.org/globaldata/soilgrids/index.html); `licences/soilgrids/soilgrids_faq_layers.html` (https://docs.isric.org/globaldata/soilgrids/SoilGrids_faqs_01.html) |
+| Attribution | ISRIC — World Soil Information, SoilGrids 2.0; Poggio, L., de Sousa, L. M., et al. (2021): SoilGrids 2.0: producing soil information for the globe with quantified spatial uncertainty, SOIL 7, 217–240 |
+| Rights / modification & derivatives | share and adapt for any purpose, including commercially, under CC-BY 4.0 |
+| Conditions / notices | attribution and indication of changes (CC-BY 4.0) |
+| Redistribution / downstream restrictions | CC-BY 4.0 attribution and indication of changes; ISRIC advises against local / farm-level use |
+| Internal use (owner-authorised) | supporting wording: share and adapt for any purpose, including commercially, under CC-BY 4.0 |
+| Open questions for legal review | — |
+| Legal review | **PENDING** (adr0008_legal_review) |
+| External distribution | **PENDING_LEGAL_REVIEW** |

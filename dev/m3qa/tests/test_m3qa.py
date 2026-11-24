@@ -44,6 +44,7 @@ class Fixture(unittest.TestCase):
         monkey(hydrology, "RIVERS_MEMBER", "rivers.shp")      # GDAL 3.4 cannot write a FileGDB fixture
         cls.droot = cls.tmp / "derived"
         cls.remediation = F.remediate(cls.root, cls.droot)
+        monkey(spec, "CHIRPS_GRID", {**spec.CHIRPS_GRID, "size": cls.remediation["chirps_v2_size"]})   # the corrected crops
         cls.none = approvals.Approvals({"approvals": []})
         cls.all = approvals.Approvals.load(F.approve_all(cls.tmp / "approve-all.json"))
 
@@ -271,10 +272,10 @@ class TestRasters(Fixture):
         for k in ("periods", "grid", "values", "coverage"):
             self.assertEqual(c[f"rasters.chirps_v3_monthly_m3_extent.{k}"].status, "PASS", k)
         d = self.copy() / "data"
-        f = d / "rainfall/chirps_v3/monthly_m3_extent/chirps-v3.0.2020.12.tif"
+        f = d / "rainfall/chirps_v3/monthly_m3_extent_v2/chirps-v3.0.2020.12.tif"
         ds = gdal.Open(str(f), gdal.GA_Update); b = ds.GetRasterBand(1); a = b.ReadAsArray(); a[3, 3] = -1.0; a[4, 4] = np.inf
         b.WriteArray(a); b.SetNoDataValue(0); ds = None
-        (d / "rainfall/chirps_v3/monthly_m3_extent/chirps-v3.0.2021.01.tif").unlink()
+        (d / "rainfall/chirps_v3/monthly_m3_extent_v2/chirps-v3.0.2021.01.tif").unlink()
         r = Report(); bnd = boundaries.run(d, r); rasters.chirps(d, r, bnd["targets"], self.ebc, {}); c = self.by_id(r)
         self.assertEqual(c["rasters.chirps_v3_monthly_m3_extent.periods"].measured["missing"], ["2021.01"])
         self.assertEqual(c["rasters.chirps_v3_monthly_m3_extent.values"].measured["cells"], 2)
@@ -342,7 +343,9 @@ class TestEndToEnd(Fixture):
         self.assertEqual(a[0], a[1])
         self.assertEqual((outs[0] / "ingest-bundle.json").read_bytes(), (outs[1] / "ingest-bundle.json").read_bytes())
         bundle = json.loads((outs[0] / "ingest-bundle.json").read_text())
-        self.assertEqual(bundle["format"], "pe-m3-ingest-bundle/2")
+        self.assertEqual(bundle["format"], "pe-m3-ingest-bundle/3")
+        self.assertEqual(bundle["distribution_clearance"], "NOT_CLEARED — PENDING OWNER LEGAL REVIEW")
+        self.assertTrue(bundle["raster_assets"] and all(a["sha256"] for a in bundle["raster_assets"]))
         self.assertEqual(len([x for x in bundle["boundaries"] if x["source"] == "ocha"]), 47)
         self.assertEqual({e["county"] for e in bundle["extents"]}, set(spec.COUNTIES))
         cat = json.loads((outs[0] / "stac/catalog.json").read_text())
@@ -357,7 +360,9 @@ class TestEndToEnd(Fixture):
         o = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, o, True)
         self.assertEqual(cli.run(self.root, self.work, o, derived_root=self.droot, approvals=self.all), 0)
         acc = json.loads((o / "acceptance.json").read_text())
-        self.assertEqual(acc["meta"]["m3_decision"], "ACCEPTED")
+        self.assertEqual(acc["meta"]["m3_decision"], "ACCEPTED_WITH_LIMITATIONS")       # approved limitations remain limitations
+        self.assertIn("PENDING", acc["meta"]["external_distribution"])                  # technical acceptance ≠ distribution clearance
+        self.assertNotIn("licensing_legal_review", acc["meta"]["gates"])
         pwl = [c for c in acc["checks"] if c["status"] == "PASS_WITH_LIMITATIONS"]
         self.assertTrue(pwl and all(c["approval_ref"].startswith(c["approval_id"]) for c in pwl))
 
@@ -382,7 +387,7 @@ class TestEndToEnd(Fixture):
     def test_decision_rule_and_gate_dependencies(self):
         g = lambda *s: {f"g{i}": {"status": x} for i, x in enumerate(s)}
         self.assertEqual(render.decision(g("PASS", "PASS")), "ACCEPTED")
-        self.assertEqual(render.decision(g("PASS", "PASS_WITH_LIMITATIONS")), "ACCEPTED")   # only ever an APPROVED limitation
+        self.assertEqual(render.decision(g("PASS", "PASS_WITH_LIMITATIONS")), "ACCEPTED_WITH_LIMITATIONS")   # only ever an APPROVED one
         for bad in ("FAIL", "NOT_VERIFIED", "BLOCKED"):
             self.assertEqual(render.decision(g("PASS", bad)), "INCOMPLETE")
         r = Report()

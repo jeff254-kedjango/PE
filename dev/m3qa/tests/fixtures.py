@@ -38,6 +38,7 @@ def patch_spec(monkey):
     ds["esa_worldcover_2021_v200"]["count"] = 2
     ds["soilgrids_2"]["count"] = 3 * 5 * 2 * 2
     ds["soilgrids_2_native"]["count"] = 3 * 5 * 2 * 2
+    ds["chirps_v3_monthly_m3_extent_v2"]["count"] = 3
     monkey(spec, "DATASETS", ds)
     monkey(spec, "EXPECTED_SELECTED_BASINS", {})
 
@@ -207,8 +208,7 @@ def build(root: Path, work: Path, *, extent_method="geodesic") -> dict:
                   [("county", ogr.OFTString), ("iso", ogr.OFTString), ("basins", ogr.OFTInteger), ("buffer_m", ogr.OFTInteger),
                    ("level", ogr.OFTString)], geom_type=ogr.wkbMultiPolygon)
     rec("geography/m3_processing_extents_level12_buffer2km.geojson", "m3_processing_extents_level12_buffer2km")
-    region = geo.union([g for _, g in ext_feats]).GetEnvelope()
-    region = (region[0] - 0.1, region[1] + 0.1, region[2] - 0.1, region[3] + 0.1)     # also covers the corrected (union) extents
+    region = geo.union([g for _, g in ext_feats]).GetEnvelope()      # the ORIGINAL extents (as the acquisition cropped)
 
     # DEM (2 tiles of 1° at the patched grid), WorldCover (1 tile of 1°): region lies in lon 36..37 and lat -2..0
     wkt = geo.WGS84.ExportToWkt()
@@ -251,23 +251,29 @@ def build(root: Path, work: Path, *, extent_method="geodesic") -> dict:
                     _raster(root / rel, a, (x0, 250.0, 0, y0, 0, -250.0), igh.ExportToWkt(), dtype=gdal.GDT_Int16)
                     rec(rel, "soilgrids_2", version=f"SoilGrids 2.0; 250 m; {prop}; {depth}; {stat}")
 
-    # CHIRPS: 3 months on a 0.05° window covering the region
+    # CHIRPS: 3 months, each cropped (gdal_translate -srcwin, as the acquisition did) from a local SOURCE raster on the
+    # 0.05° lattice that stands in for the mirror COG (outside the data root); the crop covers the ORIGINAL extents only,
+    # so the re-crop for the corrected extents must extend it
     cdir = root / "rainfall/chirps_v3/monthly_m3_extent"; cdir.mkdir(parents=True)
+    sdir = root.parent / "chirps-source"; sdir.mkdir(exist_ok=True)
     cp = spec.CHIRPS_GRID["pixel"]
     cx0 = -180 + math.floor((region[0] + 180) / cp) * cp
     cy0 = 60 - math.floor((60 - region[3]) / cp) * cp
     cw, ch = int(math.ceil((region[1] - cx0) / cp)) + 1, int(math.ceil((cy0 - region[2]) / cp)) + 1
+    m_ = 6
     for i, ym in enumerate(("2020.11", "2020.12", "2021.01")):
-        a = np.full((ch, cw), 50.0 + i, dtype=np.float32)
-        a[0, 0] = -9999.0
+        src = (50.0 + i + 0.25 * np.add.outer(np.arange(ch + 2 * m_), np.arange(cw + 2 * m_))).astype(np.float32)
+        src[m_, m_] = -9999.0
         name = f"chirps-v3.0.{ym}.tif"
-        _raster(cdir / name, a, (cx0, cp, 0, cy0, 0, -cp), wkt, nodata=-9999.0)
-        rec(f"rainfall/chirps_v3/monthly_m3_extent/{name}", "chirps_v3_monthly_m3_extent", url=f"https://mirror.example/{name}")
+        _raster(sdir / name, src, (cx0 - m_ * cp, cp, 0, cy0 + m_ * cp, 0, -cp), wkt)
+        gdal.Translate(str(cdir / name), str(sdir / name), srcWin=[m_, m_, cw, ch], outputType=gdal.GDT_Float32, noData=-9999)
+        rec(f"rainfall/chirps_v3/monthly_m3_extent/{name}", "chirps_v3_monthly_m3_extent", url=str(sdir / name))
         files[f"rainfall/chirps_v3/monthly_m3_extent/{name}"]["chirps"] = {
             "upstream_dataset": "CHIRPS v3.0 monthly (fixture)", "upstream_provider": "CHC (fixture)", "upstream_url": "https://chc.example",
-            "retrieval_provider": "BaobabTech data-geo mirror (fixture; third-party, not CHC)", "retrieval_url": f"https://mirror.example/{name}",
-            "mirror_published_source_sha256": "a" * 64, "mirror_published_source_bytes": 1,
-            "source_sha256_verification": "MIRROR_PUBLISHED_NOT_LOCALLY_VERIFIED: fixture", "extraction": {}}
+            "retrieval_provider": "BaobabTech data-geo mirror (fixture; third-party, not CHC)", "retrieval_url": str(sdir / name),
+            "mirror_published_source_sha256": sha(sdir / name), "mirror_published_source_bytes": (sdir / name).stat().st_size,
+            "source_sha256_verification": "MIRROR_PUBLISHED_NOT_LOCALLY_VERIFIED: fixture",
+            "extraction": {"source_window_px": [m_, m_, cw, ch]}}
 
     datasets = {}
     for rel, r in files.items():
@@ -373,20 +379,48 @@ def remediate(root: Path, droot: Path, *, slope_=True) -> dict:
     built = extents.build_corrected(root, droot, targets)
     ext, _ = extents.load_corrected(droot)
     write_native_soil(root, ext)
+    write_mask_record(root)
+    from m3qa import chirps_recrop
+    rc = chirps_recrop.recrop(root, droot, workers=2)
     write_licence_evidence(root)
     fix = manifest_fix.apply(root)
-    out = {"extents": built, "manifest": fix}
+    w = rc["window_px"]
+    out = {"extents": built, "manifest": fix, "recrop": rc, "chirps_v2_size": (w[2], w[3])}
     if slope_:
         out["slope"] = slope.build(root, droot)
     return out
 
 
-def approve_all(path: Path, threshold_nodata=100.0) -> Path:
-    """A SYNTHETIC owner-decisions file approving every requested decision (tests only — never real approvals)."""
+def approve_all(path: Path) -> Path:
+    """A SYNTHETIC copy of the owner's TECHNICAL decisions (same ids, values and scope; approver marked SYNTHETIC TEST)
+    so the fixture is judged under the same rules as the real data. Legal items are never approvals."""
     from m3qa import approvals
-    req = json.loads(approvals.DEFAULT.read_text())["requested"]
+    real = json.loads(approvals.DEFAULT.read_text())["approvals"]
     doc = {"format": "pe-m3-owner-decisions/1", "approvals": [
-        {"id": r["id"], "decision": "APPROVED", "approved_by": "SYNTHETIC TEST", "date": "2026-01-01", "reference": "fixture",
-         **({"value": threshold_nodata} if r["id"] == "soilgrids_nodata_threshold" else {})} for r in req]}
+        {**a, "approved_by": "SYNTHETIC TEST", "reference": "fixture copy of " + a.get("reference", "")} for a in real]}
     path.write_text(json.dumps(doc))
     return path
+
+
+def write_mask_record(root: Path) -> dict:
+    """The provider-mask verification record soil_native.verify_masks writes — here the 'provider grid' IS the source the
+    fixture outputs were written from, so every output is identical to it."""
+    from m3qa import soil_native
+    rec = json.loads((root / soil_native.RECORD).read_text())
+    layers = {}
+    for name, lay in rec["layers"].items():
+        outs = {}
+        for cty, o in lay["outputs"].items():
+            ds = gdal.Open(str(root / o["path"]))
+            a = ds.GetRasterBand(1).ReadAsArray()
+            nod = ds.GetRasterBand(1).GetNoDataValue()
+            ds = None
+            outs[cty] = {"path": o["path"], "sha256": sha(root / o["path"]), "src_window": o["src_window"], "cells": int(a.size),
+                         "identical_cells": int(a.size), "cell_for_cell_identical": True, "provider_nodata_cells": int((a == nod).sum()),
+                         "target_nodata_cells": int((a == nod).sum()), "target_nodata_where_provider_valid": 0,
+                         "target_valid_where_provider_nodata": 0, "valid_zero_cells_preserved": int(((a == 0) & (a != nod)).sum()),
+                         "declared_nodata_equal": True}
+        layers[name] = {"layer": name, "vrt_url": lay["vrt_url"], "provider_nodata": -32768.0, "outputs": outs}
+    doc = {"format": "pe-m3-soilgrids-provider-mask/1", "status": "OK", "layers": layers, "summary": {"outputs": 3 * len(layers)}}
+    (root / soil_native.MASK_RECORD).write_text(json.dumps(doc, indent=1, sort_keys=True))
+    return doc

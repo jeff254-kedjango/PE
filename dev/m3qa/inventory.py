@@ -145,6 +145,8 @@ def run(root: Path, report: Report, *, verify_hashes: bool = True, perf=None) ->
                measured={"file_records_with_unregistered_dataset": dangling, "datasets_unknown_to_validator": unknown},
                status=gate(not dangling and not unknown), dataset="manifest", scope="manifest.json", method="set comparison")
     _chirps(manifest, report, section)
+    if spec.CHIRPS_DATASET in datasets:
+        _chirps(manifest, report, section, spec.CHIRPS_DATASET)
     _soil_combinations(manifest, report)
     _metadata_consistency(manifest, report)
     _sources(root, manifest, report, section)
@@ -153,8 +155,7 @@ def run(root: Path, report: Report, *, verify_hashes: bool = True, perf=None) ->
     return {"manifest": manifest, "hashed_bytes": hashed_bytes, "files": hashed_files}
 
 
-def _chirps(manifest, report, section):
-    ds_id = "chirps_v3_monthly_m3_extent"
+def _chirps(manifest, report, section, ds_id="chirps_v3_monthly_m3_extent"):
     recs = {p: r for p, r in manifest.get("files", {}).items() if r.get("dataset_id") == ds_id}
     months = [re.search(r"(\d{4}\.\d{2})\.tif$", p).group(1) for p in recs if re.search(r"(\d{4}\.\d{2})\.tif$", p)]
     want = chirps_months()
@@ -185,7 +186,7 @@ def _chirps(manifest, report, section):
                method="provenance block fields",
                note="Only 1981.01 has a separately downloaded, locally SHA-256-verified complete source file (acquisition evidence); "
                     "all other full-source hashes are mirror-published.")
-    section["chirps_periods"] = {"first": min(months) if months else None, "last": max(months) if months else None,
+    section[f"chirps_periods:{ds_id}"] = {"first": min(months) if months else None, "last": max(months) if months else None,
                                  "count": len(months)}
 
 
@@ -272,18 +273,21 @@ def _sources(root: Path, manifest, report, section):
     for src in licences.TERMS:
         a = licences.assess(root, src, raster_licences=(wc or "").split("; ") if wc else [])
         out.setdefault(src, {})["licence_assessment"] = a
-        report.add(id=f"licence.{src}", requirement="licence, attribution and usage conditions documented from the original "
-                   "provider's own terms, stored with checksums, cited phrases present", threshold="evidence complete; standard "
-                   "open licence, or owner approval of material conditions", authority="APPROVED (M3 remediation A4; ADR-0008)",
+        report.add(id=f"licence.{src}", requirement="INTERNAL readiness: licence, attribution and usage conditions documented from the "
+                   "original provider's terms (stored, checksummed, cited phrases present) and internal engineering use authorised",
+                   threshold="evidence complete; standard open licence, or the owner's internal-engineering authorisation for "
+                             "material conditions (not a legal approval)", authority="APPROVED (M3 remediation A4; ADR-0008; owner brief §4)",
                    measured={k: a[k] for k in ("licence", "licence_class", "licensor", "retrieval_host", "problems")}
-                   | {"evidence_files": len([e for e in a["evidence"] if e.get("file")])},
-                   status=a["status"], approval_id=a.get("approval_id") or "", dataset=src, scope="licence",
+                   | {"evidence_files": len([e for e in a["evidence"] if e.get("file")]),
+                      "legal_review": "PENDING", "external_distribution": "PENDING_LEGAL_REVIEW"},
+                   status=a["status"], approval_id=a.get("approval_id") or "", dataset=src, scope="licence (internal use)",
                    method="stored provider documents (licences/licence-evidence.json): SHA-256 + phrase check",
                    note="; ".join(a["limitations"] + a["problems"]) + (f" Attribution: {a['attribution']}" if a.get("attribution") else ""))
-    report.add(id="licensing.adr0008_legal_review", requirement="legal review of the M3 source licences (ADR-0008, Q-08)",
-               threshold="completed", authority="APPROVED (ADR-0008 OPEN; R-05)", measured="not performed (outside tooling)",
-               status="PASS_WITH_LIMITATIONS", approval_id="adr0008_legal_review", dataset="all", scope="licences",
-               method="owner / counsel decision", note="The tooling records the source terms; it draws no legal conclusion.")
+    report.sections["distribution_clearance"] = {
+        "status": "NOT_CLEARED — PENDING_LEGAL_REVIEW",
+        "statement": "M3 technical acceptance is not approval for publication, customer export or commercial redistribution of third-party "
+                     "source data or derivatives. The owner-handled legal review (ADR-0008) is pending.",
+        "sources": {src: licences.distribution(src) for src in licences.TERMS}}
     section["sources"] = out
 
 

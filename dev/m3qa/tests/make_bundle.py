@@ -47,7 +47,8 @@ def main(out: Path, approve: str, broken: bool) -> int:
     info = F.build(out / "data", out / "work")
     monkey(spec, "CHIRPS_GRID", {**spec.CHIRPS_GRID, "size": info["chirps_size"]})
     monkey(hydrology, "RIVERS_MEMBER", "rivers.shp")
-    F.remediate(out / "data", out / "derived")
+    r = F.remediate(out / "data", out / "derived")
+    monkey(spec, "CHIRPS_GRID", {**spec.CHIRPS_GRID, "size": r["chirps_v2_size"]})
     if broken:
         break_extents(out / "derived", out / "data")
     ap = approvals.Approvals.load(F.approve_all(out / "approvals.json")) if approve == "all" else approvals.Approvals({"approvals": []})

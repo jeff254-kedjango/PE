@@ -35,14 +35,21 @@ DATASETS = {
     "soilgrids_2_native": {"dir": "soil/soilgrids_2_native", "pattern": r"^(nairobi|mombasa|nakuru)/[a-z0-9]+_\d+-\d+cm_(mean|uncertainty)\.tif$", "count": 252},
     "soilgrids_2_native_provenance": {"dir": "soil/soilgrids_2_native/_provenance", "pattern": r"^acquisition-record\.json$", "count": 1},
     "licence_evidence": {"dir": "licences", "pattern": r"^.+$", "count": 16},
+    # CHIRPS re-crop for the corrected extents (owner decision: correct the Nakuru gap); the original crops stay as history
+    "chirps_v3_monthly_m3_extent_v2": {"dir": "rainfall/chirps_v3/monthly_m3_extent_v2", "pattern": r"^chirps-v3\.0\.\d{4}\.\d{2}\.tif$", "count": 550},
+    "chirps_v3_monthly_m3_extent_v2_provenance": {"dir": "rainfall/chirps_v3/monthly_m3_extent_v2/_provenance", "pattern": r"^recrop-record\.json$", "count": 1},
+    "soilgrids_2_native_mask_verification": {"dir": "soil/soilgrids_2_native/_provenance", "pattern": r"^provider-mask-verification\.json$", "count": 1},
 }
+CHIRPS_DATASET = "chirps_v3_monthly_m3_extent_v2"      # the crops validated and integrated (corrected extents)
 # dataset-level provenance (A1): acquired datasets need the full block, derived ones provider + licence; records exempt
 PROVENANCE_KEYS_ACQUIRED = ("provider", "licence", "licence_ref", "source_versions", "acquisition", "retrieval_host")
 PROVENANCE_KEYS_DERIVED = ("provider", "licence")
 DERIVED_DATASETS = {"m3_processing_extents_level12_buffer2km"}
-RECORD_DATASETS = {"licence_evidence", "soilgrids_2_native_provenance"}
+RECORD_DATASETS = {"licence_evidence", "soilgrids_2_native_provenance", "chirps_v3_monthly_m3_extent_v2_provenance",
+                   "soilgrids_2_native_mask_verification"}
 # historical inputs kept unchanged but superseded (checked for integrity; not used for acceptance)
-SUPERSEDED_DATASETS = {"soilgrids_2": "soilgrids_2_native", "m3_processing_extents_level12_buffer2km": "derived corrected extents"}
+SUPERSEDED_DATASETS = {"soilgrids_2": "soilgrids_2_native", "m3_processing_extents_level12_buffer2km": "derived corrected extents",
+                       "chirps_v3_monthly_m3_extent": "chirps_v3_monthly_m3_extent_v2"}
 # Acquired inputs that exist on disk but have NO manifest record (reported, never added by the validator).
 UNMANIFESTED_EXPECTED = {}
 OCHA_ARCHIVE = "boundaries/ocha_codab/ken_admin_boundaries.geojson.zip"
@@ -74,7 +81,7 @@ SOURCES = {
 
 # ---- raster product specifications -----------------------------------------------------------------
 CHIRPS_FIRST, CHIRPS_LAST = (1981, 1), (2026, 10)
-CHIRPS_GRID = {"size": (92, 95), "pixel": 0.05000000074505806, "epsg": 4326, "nodata": -9999.0, "type": "Float32"}
+CHIRPS_GRID = {"size": (94, 98), "pixel": 0.05000000074505806, "epsg": 4326, "nodata": -9999.0, "type": "Float32"}
 DEM = {"size": (3600, 3600), "pixel": 1.0 / 3600.0, "epsg": 4326, "type": "Float32", "registration": "Point",
        "documented_nodata_candidates": (-32767.0,),    # Copernicus DEM handbook value — text NOT VERIFIED here
        "plausible_m": (-50.0, 5300.0)}                 # PROPOSED: region relief (coast to Aberdares/Mau)

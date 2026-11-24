@@ -39,3 +39,20 @@ apply this ADR's interim text literally — "the processing extent is the union 
 county ∪ COD-AB county ∪ the Level-12 upstream closure of the basins intersecting either. geoBoundaries remains the
 operational code baseline. Neither source is claimed to be legally authoritative; the validator records this as a
 limitation that needs the owner's explicit acceptance (`boundary_authority_adr0012`). Status remains **OPEN**.
+
+**M3 final remediation (2026-11-24) — OWNER DECISION (operational policy).** The project owner approved the interim
+operational boundary approach (`dev/m3qa/owner-decisions.json` → `boundary_authority_adr0012`, brief §3.1):
+
+- geoBoundaries Kenya ADM1 is the **operational baseline** and supplies the operational county identifiers;
+- OCHA COD-AB Kenya ADM1 is kept as an **independent cross-check**;
+- both sources and their source-specific identifiers are retained;
+- the processing extents keep the **union policy** above.
+
+**Limitations that stay in force:**
+
+- neither source is the legally authoritative surveyed or cadastral boundary, and none is claimed;
+- the approval does **not** cover either source's licence (geoBoundaries' licence is known only from the aggregator's
+  declaration — legal review pending, ADR-0008);
+- reporting denominators will change when an authoritative source arrives.
+
+The *authoritative source* question remains **OPEN** (target: Survey of Kenya / county agreements; framework F-10).

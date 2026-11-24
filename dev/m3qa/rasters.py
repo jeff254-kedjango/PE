@@ -95,13 +95,14 @@ def _window(gt, xs, ys, env):
 
 
 def zone_stats(path: Path, zones: Dict[str, ogr.Geometry], classify: Callable, make_acc: Callable,
-               zone_srs: osr.SpatialReference = geo.WGS84) -> Dict[str, dict]:
+               zone_srs: osr.SpatialReference = None) -> Dict[str, dict]:
     """One pass over the window covering every zone; per-zone accumulators. `classify(vals)` →
     (nodata_mask, invalid_mask, nonfinite_count)."""
     ds = gdal.Open(str(path))
     band = ds.GetRasterBand(1)
     gt, wkt = ds.GetGeoTransform(), ds.GetProjection()
     rsrs = geo.raster_srs(wkt)
+    zone_srs = zone_srs if zone_srs is not None else geo.WGS84
     tz = {k: geo.transformed(g, rsrs, zone_srs) for k, g in zones.items()}
     accs = {k: make_acc() for k in zones}
     envs = [g.GetEnvelope() for g in tz.values()]
@@ -284,13 +285,30 @@ def dem(root, report, targets, extents_by_county, perf) -> dict:
                authority="APPROVED (07 M3 row: DEM (DSM labelled); 02 §7.2)",
                measured=sorted({"DSM" if "DSM" in n else "?" for n in metas}), status=gate(all("DSM" in n for n in metas)),
                dataset="copernicus_dem_glo30_public", scope="11 tiles", method="product file names (Copernicus_DSM_COG_10_…)")
+    from . import licences as _lic
+    ev = root / "licences/copernicus_dem/cdse_cop_dem_collection.html"
+    spec_txt = {}
+    if ev.exists():
+        t = _lic.text_of(ev)
+        for k, ph in (("absolute_vertical", "Absolute vertical accuracy < 4m (90% linear error)"),
+                      ("relative_vertical", "Relative vertical accuracy < 2m for slopes below or equal 20%; < 4m for slopes above 20%"),
+                      ("absolute_horizontal", "Absolute horizontal accuracy < 6m (90% circular error)")):
+            spec_txt[k] = ph if ph in t else None
+    report.add(id="rasters.copernicus_dem_glo30_public.provider_accuracy_specification",
+               requirement="provider-published accuracy specification recorded with its source (PROVIDER-REPORTED, not measured locally)",
+               threshold="recorded", authority="INFORMATIONAL (provider specification; CDSE COP-DEM collection page, stored evidence)",
+               measured=spec_txt, status="INFORMATIONAL", dataset="copernicus_dem_glo30_public", scope="product-wide (global)",
+               method="phrase found in licences/copernicus_dem/cdse_cop_dem_collection.html",
+               note="These are global provider specifications. They are not an independent measurement in Nairobi, Mombasa or Nakuru.")
     report.add(id="rasters.copernicus_dem_glo30_public.vertical_accuracy",
                requirement="vertical accuracy vs surveyed / GNSS benchmarks", threshold="reported",
                authority="APPROVED (05 §6.5: reported where obtainable)", measured=None, status="PASS_WITH_LIMITATIONS",
                approval_id="dem_vertical_accuracy_not_obtainable",
                dataset="copernicus_dem_glo30_public", scope="3 counties", method="none available",
-               note="No surveyed or GNSS benchmarks in hand (risk R-03): vertical accuracy is NOT VERIFIED. The product's own accuracy "
-                    "statement is not a substitute for independent benchmarks.")
+               note="No surveyed or GNSS benchmarks in hand (risk R-03): local vertical accuracy is NOT independently verified. Owner-approved "
+                    "limitation: regional environmental and geographic use only; a Digital SURFACE Model (not bare-earth DTM); not validated "
+                    "for cadastral survey, engineering design or precise site-level flood depth. The provider's specification "
+                    "(provider_accuracy_specification) is not a substitute for independent benchmarks.")
     return out
 
 
@@ -459,7 +477,7 @@ def soilgrids(root, report, targets, extents_by_county, perf) -> dict:
 def chirps(root, report, targets, extents_by_county, perf) -> dict:
     t0 = time.monotonic()
     p = spec.CHIRPS_GRID
-    files = sorted((root / spec.DATASETS["chirps_v3_monthly_m3_extent"]["dir"]).glob("chirps-v3.0.*.tif"))
+    files = sorted((root / spec.DATASETS[spec.CHIRPS_DATASET]["dir"]).glob("chirps-v3.0.*.tif"))
     ref, bad_grid, bad_vals, nodata_bad = None, [], {}, []
     months = []
     series = {c: {k: [] for k in ZONES} for c in spec.COUNTIES}
@@ -502,7 +520,7 @@ def chirps(root, report, targets, extents_by_county, perf) -> dict:
                measured={"files": len(files), "missing": sorted(set(want) - set(months))[:12],
                          "unexpected": sorted(set(months) - set(want))[:12], "duplicates": len(months) - len(set(months))},
                status=gate(months == want), dataset="chirps_v3_monthly_m3_extent", scope="raster files", method="file names, ordered")
-    report.add(id="rasters.chirps_v3_monthly_m3_extent.grid", requirement="identical 92 × 95 EPSG:4326 Float32 grid at the native 0.05° (float32) cell size, NoData −9999",
+    report.add(id="rasters.chirps_v3_monthly_m3_extent.grid", requirement=f"identical {p['size'][0]} × {p['size'][1]} EPSG:4326 Float32 grid at the native 0.05° (float32) cell size, NoData −9999",
                threshold={"misaligned": 0, "nodata_mismatch": 0}, authority=spec.THRESHOLDS["misaligned_tiles"]["authority"],
                measured={"misaligned": len(bad_grid), "nodata_not_-9999": len(nodata_bad), "geotransform": list(ref[2]) if ref else None},
                status=gate(not bad_grid and not nodata_bad and ref is not None), dataset="chirps_v3_monthly_m3_extent",
@@ -511,7 +529,7 @@ def chirps(root, report, targets, extents_by_county, perf) -> dict:
     report.add(id="rasters.chirps_v3_monthly_m3_extent.values", requirement="valid rainfall finite and ≥ 0 mm/month",
                threshold=0, authority=spec.THRESHOLDS["implausible_cells"]["authority"],
                measured={"files_with_invalid": len(bad_vals), "cells": sum(bad_vals.values())}, status=gate(not bad_vals),
-               dataset="chirps_v3_monthly_m3_extent", scope="550 × 8740 cells", method="value scan")
+               dataset="chirps_v3_monthly_m3_extent", scope=f"{len(files)} files × {p['size'][0] * p['size'][1]} cells", method="value scan")
     thr = spec.THRESHOLDS["chirps_nodata_pct"]["value"]
     fp0 = footprint_wgs84(files[0])
     cov = {c: {k: coverage_pct(g, [fp0]) for k, g in _zones(targets, extents_by_county, c).items()} for c in spec.COUNTIES}
@@ -687,7 +705,7 @@ def soilgrids_native(root, report, targets, extents_by_county, perf, approvals=N
                                                               "same Interrupted Goode Homolosine method on WGS 84"},
                status=gate(roundtrip <= 0.001 and len(per_file) > 0), dataset=ds_id, scope="window corners", method="PROJ forward + inverse")
     # values, per county, inside the zones
-    nod_thr = approvals.threshold("soilgrids_nodata_threshold")
+    masks_by_county = {}
     phys_bad, tex_bad, unc_same = {}, {}, []
     nod = {}
     cov = {}
@@ -701,6 +719,7 @@ def soilgrids_native(root, report, targets, extents_by_county, perf, approvals=N
         zones = _zones(targets, extents_by_county, cty)
         fp = footprint_wgs84(files[0])
         masks = {k: geo.mask_for_window(geo.transformed(g, geo.IGH), gt, ref["size"][0], ref["size"][1], wkt) for k, g in zones.items()}
+        masks_by_county[cty] = (masks["processing_extent"], gt, wkt)
         cov[cty] = {k: coverage_pct(g, [fp]) for k, g in zones.items()}
         res = {"window": {"geotransform": gt, "size": ref["size"]}, "zone_cells": {k: int(m.sum()) for k, m in masks.items()},
                "coverage_pct": cov[cty], "layers": {}}
@@ -758,23 +777,38 @@ def soilgrids_native(root, report, targets, extents_by_county, perf, approvals=N
                threshold=99.999, authority=spec.THRESHOLDS["coverage_pct"]["authority"], measured=cov,
                status=gate(len(cov) == len(spec.COUNTIES) and all(v >= 99.999 for d in cov.values() for v in d.values())),
                dataset=ds_id, scope="3 counties × 3 zones", method="window footprint (IGH → WGS84, densified) ∩ zone, EPSG:6933")
-    worst = max(nod.values()) if nod else None
-    if not nod:
-        st_nod = "NOT_VERIFIED"
-    elif worst == 0:
-        st_nod = "PASS"
-    elif nod_thr is None:
-        st_nod = "NOT_VERIFIED"
-    else:
-        st_nod = gate(worst <= float(nod_thr))
-    by_cty = {c: max((v for k, v in nod.items() if k.startswith(c + "/")), default=None) for c in spec.COUNTIES}
-    report.add(id=f"rasters.{ds_id}.nodata", requirement="NoData share inside each corrected processing extent (declared provider NoData)",
-               threshold=nod_thr if nod_thr is not None else "no approved threshold (05 §6.5 covers DEM and land cover only)",
-               authority="APPROVED by owner decision 'soilgrids_nodata_threshold'" if nod_thr is not None else
-               "NONE — threshold gap; owner decision 'soilgrids_nodata_threshold' requested",
-               measured={"worst_layer_pct": worst, "worst_by_county_pct": by_cty}, status=st_nod, dataset=ds_id,
-               scope="3 extents × 84 layers", method="declared NoData within the pixel-centre mask of the extent",
-               note="SoilGrids masks non-soil cells (e.g. built-up, water) with NoData; per-layer values in sections.")
+    # NoData: the PROVIDER's valid-data mask is the reference (owner decision soilgrids_provider_mask_policy) — no threshold
+    mrec_path = root / soil_native.MASK_RECORD
+    mrec = _json.loads(mrec_path.read_text()) if mrec_path.exists() else {"layers": {}}
+    unverified, extra_missing, extra_valid, mismatched, zeros = [], 0, 0, [], 0
+    for (cty, p, d, st) in sorted(want):
+        o = (mrec["layers"].get(f"{p}_{d}_{st}") or {}).get("outputs", {}).get(cty)
+        f = base / spec.COUNTY_SLUG[cty] / f"{p}_{d}_{st}.tif"
+        if not o or not f.exists() or o.get("sha256") != _sha(f):
+            unverified.append(f"{cty}/{p}_{d}_{st}")
+            continue
+        extra_missing += o["target_nodata_where_provider_valid"]
+        extra_valid += o["target_valid_where_provider_nodata"]
+        zeros += o["valid_zero_cells_preserved"]
+        if not o["cell_for_cell_identical"] or not o["declared_nodata_equal"]:
+            mismatched.append(f"{cty}/{p}_{d}_{st}")
+    st_nod = ("FAIL" if extra_missing or extra_valid or mismatched else
+              "NOT_VERIFIED" if unverified or not want else "PASS")
+    by_c = {c: max((v for k, v in nod.items() if k.startswith(c + "/")), default=None) for c in spec.COUNTIES}
+    report.add(id=f"rasters.{ds_id}.nodata", requirement="every target NoData cell is NoData in the provider's source grid; no cell missing "
+               "where the provider holds a value; valid zeros preserved (provider mask is the reference — no NoData threshold)",
+               threshold={"target_nodata_where_provider_valid": 0, "target_valid_where_provider_nodata": 0, "unverified_outputs": 0},
+               authority="OWNER-APPROVED method (soilgrids_provider_mask_policy, M3 final remediation brief §3.3)",
+               measured={"outputs_verified": len(want) - len(unverified), "outputs_unverified": len(unverified),
+                         "target_nodata_where_provider_valid": extra_missing, "target_valid_where_provider_nodata": extra_valid,
+                         "outputs_not_cell_identical": len(mismatched), "valid_zero_cells_preserved": zeros,
+                         "worst_layer_nodata_pct_in_extent_by_county": by_c},
+               status=st_nod, dataset=ds_id, scope="252 outputs", method="provider-mask verification record (independent re-read of "
+               "every provider source window) + current file SHA-256",
+               note=("unverified: " + ", ".join(unverified[:6])) if unverified else
+                    "All NoData is provider masking (SoilGrids masks non-soil cells such as built-up land and water); per-layer shares "
+                    "and their spatial structure in sections.rasters.soilgrids_2.nodata_breakdown.")
+    out["nodata_breakdown"] = _nodata_breakdown(base, masks_by_county)
     report.add(id=f"rasters.{ds_id}.physical_bounds", requirement="mean values within the definitional range of the quantity in its "
                "mapped unit (fractions 0–1000 g/kg; pH×10 0–140; bulk density > 0; SOC 0–10000 dg/kg; CEC ≥ 0); uncertainty ≥ 0",
                threshold=0, authority="PRODUCT (ISRIC mapped units) + definition of the quantity", measured={"layers_with_violations": len(phys_bad),
@@ -808,3 +842,47 @@ def _sha(path: Path) -> str:
         for b in iter(lambda: f.read(1 << 20), b""):
             h.update(b)
     return h.hexdigest()
+
+
+def _components(mask: np.ndarray, gt, wkt) -> dict:
+    """Connected regions (8-connected) of a boolean mask via GDAL polygonization: count, largest, singletons."""
+    if not mask.any():
+        return {"regions": 0, "largest_cells": 0, "single_cells": 0, "cells": 0}
+    drv = gdal.GetDriverByName("MEM")
+    ds = drv.Create("", mask.shape[1], mask.shape[0], 1, gdal.GDT_Byte)
+    ds.SetGeoTransform(gt)
+    ds.GetRasterBand(1).WriteArray(mask.astype(np.uint8))
+    vm = ogr.GetDriverByName("Memory").CreateDataSource("c")
+    lyr = vm.CreateLayer("c")
+    lyr.CreateField(ogr.FieldDefn("v", ogr.OFTInteger))
+    b = ds.GetRasterBand(1)
+    gdal.Polygonize(b, b, lyr, 0, ["8CONNECTED=8"])
+    cell = abs(gt[1] * gt[5])
+    sizes = sorted((int(round(f.GetGeometryRef().GetArea() / cell)) for f in lyr), reverse=True)
+    return {"regions": len(sizes), "largest_cells": sizes[0], "single_cells": sum(1 for x in sizes if x == 1), "cells": int(mask.sum()),
+            "largest_share_pct": 100.0 * sizes[0] / max(1, int(mask.sum()))}
+
+
+def _nodata_breakdown(base: Path, masks_by_county: dict) -> dict:
+    """NoData share inside each corrected extent by county / property / depth / statistic, and the spatial structure of the
+    missing cells per county (same mask in every layer is reported once, differences are listed)."""
+    out = {}
+    for cty, (ext_mask, gt, wkt) in masks_by_county.items():
+        cdir = base / spec.COUNTY_SLUG[cty]
+        per, masks = {}, {}
+        for f in sorted(cdir.glob("*.tif")):
+            ds = gdal.Open(str(f))
+            b = ds.GetRasterBand(1)
+            a = b.ReadAsArray()
+            m = (a == b.GetNoDataValue()) & ext_mask
+            ds = None
+            per[f.stem] = 100.0 * float(m.sum()) / max(1, int(ext_mask.sum()))
+            masks[f.stem] = m
+        ref = next(iter(masks.values()))
+        distinct = sorted(k for k, m in masks.items() if not np.array_equal(m, ref))
+        union = np.logical_or.reduce(list(masks.values()))
+        rows, cols = np.nonzero(union)
+        out[cty] = {"extent_cells": int(ext_mask.sum()), "nodata_pct_by_layer": per,
+                    "layers_with_a_different_mask": distinct, "union_mask": _components(union, gt, wkt),
+                    "union_mask_bbox_px": [int(cols.min()), int(rows.min()), int(cols.max()), int(rows.max())] if rows.size else None}
+    return out

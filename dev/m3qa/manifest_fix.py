@@ -218,13 +218,71 @@ def apply(root: Path, *, dry_run: bool = False) -> dict:
                "SUPERSEDED by soilgrids_2_native — WCS subsets resampled off the native lattice; retained unchanged as historical input",
                "B keep originals distinguishable")
 
+    # D — CHIRPS re-crop for the corrected extents (original crops retained unchanged)
+    from . import chirps_recrop
+    cr_p = root / chirps_recrop.RECORD
+    cr = json.loads(cr_p.read_text()) if cr_p.exists() else None
+    mf = m["files"]
+    if cr and cr.get("status") == "OK":
+        citems = []
+        for cm in sorted(cr["months"].values(), key=lambda x: x["month"]):
+            orig = cm["original_crop"]
+            if derived.sha256_file(root / cm["path"]) != cm["sha256"]:
+                raise RuntimeError(f"{cm['path']}: does not match its re-crop record")
+            if mf[orig]["sha256"] != cm["original_crop_sha256"]:
+                raise RuntimeError(f"{orig}: the original crop no longer matches the one the re-crop was verified against")
+            _verify(root, m, orig)
+            citems.append(cm["path"])
+            if cm["path"] not in mf:
+                c = copy.deepcopy(mf[orig]["chirps"])
+                x0, y0, w, h = cm["source_window_px"]
+                g = cm["geotransform"]
+                c["extraction"] = {**c["extraction"], "source_window_px": cm["source_window_px"],
+                                   "command": f"gdal_translate -of GTiff -ot Float32 -srcwin {x0} {y0} {w} {h} -a_nodata -9999 /vsicurl/<retrieval_url>",
+                                   "output_bounds_wgs84": [g[0], g[3] + h * g[5], g[0] + w * g[1], g[3]],
+                                   "processing_bounds_source": "union envelope of the three CORRECTED processing extents plus one cell",
+                                   "recrop": {"previous_crop": orig, "previous_crop_sha256": cm["original_crop_sha256"],
+                                              "previous_window_px": cm["previous_window_px"],
+                                              "overlap_bit_identical": cm["overlap_bit_identical_to_original"], "record": chirps_recrop.RECORD}}
+                c["cell_statistics"] = {"cells": cm["cells"], "cells_valid": cm["cells_valid"], "cells_nodata": cm["cells_nodata"]}
+                ch.set(["files", cm["path"]], {
+                    "dataset_id": chirps_recrop.NEW_DS, "source_url": cm["retrieval_url"],
+                    "source_version": f"CHIRPS v3.0 monthly final {cm['month']}; re-cropped to the corrected M3 processing extents",
+                    "bytes": (root / cm["path"]).stat().st_size, "sha256": cm["sha256"], "verified_utc": _now(),
+                    "validation": f"GDAL: GTiff Float32 {w}x{h}, EPSG:4326, source-grid geotransform, NoData -9999; overlap with "
+                                  f"{orig} bit-identical; remote size equals the mirror-published size",
+                    "derived_subset": True, "immutable_original": True, "chirps": c}, "D register the CHIRPS re-crop")
+        ch.set(["datasets", chirps_recrop.NEW_DS, "items"], citems, "D")
+        ch.set(["datasets", chirps_recrop.NEW_DS, "recrop_record"], chirps_recrop.RECORD, "D")
+        for k in ("citation", "crs", "licence", "licence_statement", "mirror_manifest", "nodata", "pixel_size_deg", "retrieval_provider",
+                  "upstream_dataset", "upstream_provider"):
+            if k in D[chirps_recrop.OLD_DS]:
+                ch.set(["datasets", chirps_recrop.NEW_DS, k], D[chirps_recrop.OLD_DS][k], "D same release and provenance")
+        cr_rel = chirps_recrop.RECORD
+        if cr_rel not in mf or mf[cr_rel]["sha256"] != derived.sha256_file(root / cr_rel):
+            ch.set(["files", cr_rel], _file_record(root, cr_rel, "chirps_v3_monthly_m3_extent_v2_provenance", "local re-crop record",
+                                                   cr["format"], "re-crop record of the corrected CHIRPS crops"), "D")
+        ch.set(["datasets", "chirps_v3_monthly_m3_extent_v2_provenance", "items"], [cr_rel], "D")
+        ch.set(["datasets", chirps_recrop.OLD_DS, "status"],
+               "SUPERSEDED by chirps_v3_monthly_m3_extent_v2 — cropped for the superseded extents (0.167 km² of the corrected Nakuru extent "
+               "uncovered); retained unchanged as historical input", "D keep originals distinguishable")
+
+    # E — SoilGrids provider-mask verification record
+    mrel = soil_native.MASK_RECORD
+    mr = json.loads((root / mrel).read_text()) if (root / mrel).exists() else None
+    if mr and mr.get("status") == "OK":
+        if mrel not in mf or mf[mrel]["sha256"] != derived.sha256_file(root / mrel):
+            ch.set(["files", mrel], _file_record(root, mrel, "soilgrids_2_native_mask_verification", "local verification record",
+                                                 mr["format"], "independent provider-mask verification of the native outputs"), "E")
+        ch.set(["datasets", "soilgrids_2_native_mask_verification", "items"], [mrel], "E")
+
     # C — superseded extent artifact
     ch.set(["datasets", "m3_processing_extents_level12_buffer2km", "superseded_by"],
            {"product": spec.EXTENTS_PRODUCT, "area": "PE_M3_DERIVED_ROOT", "path": spec.DERIVED_EXTENTS,
             "reason": "built with Buffer(2000) in EPSG:6933 (equal-area): 1,733–2,307 m on the ground"}, "C")
 
     # A1 — dataset-level provenance for every registered dataset
-    keys = {"chirps_v3_monthly_m3_extent": "chirps_v3_monthly_m3_extent", "copernicus_dem_glo30_public": "copernicus_dem_glo30_public",
+    keys = {"chirps_v3_monthly_m3_extent": "chirps_v3_monthly_m3_extent", "chirps_v3_monthly_m3_extent_v2": "chirps_v3_monthly_m3_extent", "copernicus_dem_glo30_public": "copernicus_dem_glo30_public",
             "esa_worldcover_2021_v200": "esa_worldcover_2021_v200", "soilgrids_2": "soilgrids_2", "soilgrids_2_native": "soilgrids_2",
             "geoboundaries_ken_adm1": "geoboundaries_ken_adm1", "ocha_codab_ken": "ocha_codab_ken",
             "hydrobasins_africa_v1c": "hydrobasins_africa_v1c", "hydrorivers_africa_v10": "hydrorivers_africa_v10"}

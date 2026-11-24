@@ -202,3 +202,77 @@ def acquire(root: Path, droot: Path, workers: int = 8) -> dict:
     doc["status"] = "OK" if not errors and len(outs) == len(jobs) * len(spec.COUNTIES) else "INCOMPLETE"
     _write_record(rec_path, doc)
     return doc
+
+
+# ---- provider valid-data mask verification (owner decision: the provider mask is the NoData acceptance reference) ----
+
+MASK_RECORD = f"{OUT_DIR}/_provenance/provider-mask-verification.json"
+
+
+def _verify_layer(root: Path, prop: str, depth: str, stat: str) -> dict:
+    url = layer_url(prop, depth, stat)
+    data = _download(url)
+    src, mem = open_vrt(url, data)
+    b = src.GetRasterBand(1)
+    snod = b.GetNoDataValue()
+    gt = src.GetGeoTransform()
+    out = {"layer": f"{prop}_{depth}_{stat}", "vrt_url": url, "vrt_sha256": hashlib.sha256(data).hexdigest(), "provider_nodata": snod,
+           "outputs": {}}
+    for cty in spec.COUNTIES:
+        rel = f"{OUT_DIR}/{spec.COUNTY_SLUG[cty]}/{prop}_{depth}_{stat}.tif"
+        ds = gdal.Open(str(root / rel))
+        g = ds.GetGeoTransform()
+        t = ds.GetRasterBand(1).ReadAsArray()
+        tnod = ds.GetRasterBand(1).GetNoDataValue()
+        ds = None
+        xoff, yoff = (g[0] - gt[0]) / LATTICE_M, (gt[3] - g[3]) / LATTICE_M
+        if not (xoff.is_integer() and yoff.is_integer()):
+            raise RuntimeError(f"{rel}: not on the provider lattice")
+        s = b.ReadAsArray(int(xoff), int(yoff), t.shape[1], t.shape[0])
+        smask, tmask = s == snod, t == tnod
+        out["outputs"][cty] = {
+            "path": rel, "sha256": _sha(root / rel), "src_window": [int(xoff), int(yoff), t.shape[1], t.shape[0]],
+            "cells": int(t.size), "identical_cells": int((s == t).sum()), "cell_for_cell_identical": bool(np.array_equal(s, t)),
+            "provider_nodata_cells": int(smask.sum()), "target_nodata_cells": int(tmask.sum()),
+            "target_nodata_where_provider_valid": int((tmask & ~smask).sum()),
+            "target_valid_where_provider_nodata": int((~tmask & smask).sum()),
+            "valid_zero_cells_preserved": int(((t == 0) & ~tmask & (s == 0)).sum()),
+            "declared_nodata_equal": tnod == snod}
+    src = None
+    gdal.Unlink(mem)
+    return out
+
+
+def verify_masks(root: Path, workers: int = 8) -> dict:
+    """Second, independent pass over every native output against the provider's source grid (network)."""
+    for k, v in GDAL_HTTP.items():
+        gdal.SetConfigOption(k, v)
+    path = root / MASK_RECORD
+    prev = json.loads(path.read_text()) if path.exists() else {}
+    layers = dict(prev.get("layers", {}))
+    todo = [(p, d, s) for p in spec.SOIL_PROPERTIES for d in spec.SOIL_DEPTHS for s in spec.SOIL_STATS
+            if not (f"{p}_{d}_{s}" in layers and all(
+                (root / o["path"]).is_file() and _sha(root / o["path"]) == o["sha256"] for o in layers[f"{p}_{d}_{s}"]["outputs"].values()))]
+    t0, errors = time.monotonic(), {}
+    with cf.ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = {pool.submit(_verify_layer, root, p, d, s): f"{p}_{d}_{s}" for p, d, s in todo}
+        for f in cf.as_completed(futs):
+            try:
+                layers[futs[f]] = f.result()
+                _write_record(path, {"status": "IN_PROGRESS", "layers": dict(sorted(layers.items()))})
+            except Exception as exc:     # noqa: BLE001
+                errors[futs[f]] = f"{type(exc).__name__}: {exc}"
+    outs = [o for L in layers.values() for o in L["outputs"].values()]
+    doc = {"format": "pe-m3-soilgrids-provider-mask/1", "command": "verify-soilgrids",
+           "verified_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+           "method": "each output re-read against a fresh download of its provider VRT: cell-for-cell equality, provider vs target "
+                     "NoData masks, valid zeros", "software": derived.software(), "layers": dict(sorted(layers.items())),
+           "errors": errors,
+           "summary": {"outputs": len(outs), "cell_for_cell_identical": sum(o["cell_for_cell_identical"] for o in outs),
+                       "target_nodata_where_provider_valid": sum(o["target_nodata_where_provider_valid"] for o in outs),
+                       "target_valid_where_provider_nodata": sum(o["target_valid_where_provider_nodata"] for o in outs),
+                       "valid_zero_cells_preserved": sum(o["valid_zero_cells_preserved"] for o in outs),
+                       "seconds": time.monotonic() - t0}}
+    doc["status"] = "OK" if not errors and len(outs) == 3 * len(spec.SOIL_PROPERTIES) * len(spec.SOIL_DEPTHS) * len(spec.SOIL_STATS) else "INCOMPLETE"
+    _write_record(path, doc)
+    return doc

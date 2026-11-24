@@ -35,3 +35,14 @@ database stores no files; evidence files arrive with M13.
 indexed by a static STAC 1.0 catalogue, as decided here. Because no object-storage provider is approved (Q-02
 still open), the assets stay in the M3 derived-products area with local `file://` hrefs — the convention the M3
 source-raster catalogue already used; no storage was introduced. Moving them is a re-href once a provider exists.
+
+**M3 final integration (2026-11-24) — clarification.** Migration 0005 adds `raster_asset`, a **register** of each
+integrated raster file:
+
+- storage area and relative path (it cannot be absolute and cannot contain `..`);
+- SHA-256, size, CRS, a WGS84 footprint, the period covered and provenance.
+
+Pixels are still not stored in the database (ADR-0001). The register is the database-side link to the COG / static
+STAC assets, so that queries can answer which files cover a place and time. Storage stays the M3 data and derived
+areas until an object-storage provider is approved (Q-02 open); re-homing the assets later changes only the
+storage-area mapping.

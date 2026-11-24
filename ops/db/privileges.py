@@ -186,7 +186,9 @@ _TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publicatio
                      "admin_boundary_version", "coverage_record", "observation", "field_observation_detail",
                      "observation_review", "asset_lineage",
                      # 0003 (M3 environmental foundation)
-                     "admin_unit_source_code", "hydro_catchment", "processing_extent")
+                     "admin_unit_source_code", "hydro_catchment", "processing_extent",
+                     # 0005 (M3 final integration)
+                     "hydro_river", "hydro_catchment_river_status", "raster_asset")
 # Row guard on the mutable identity tables: BEFORE UPDATE OR DELETE, FOR EACH ROW.
 ROW_BEFORE_UPDATE_DELETE_TGTYPE = 1 | 2 | 8 | 16
 # Deferred lineage checks: CONSTRAINT TRIGGER AFTER INSERT, FOR EACH ROW.
@@ -638,14 +640,18 @@ def _owned_anything(conn, role: str) -> list[str]:
 
 
 def _guard_findings(conn, guards: Sequence[Guard], schema: str, owner: Optional[str]) -> list[str]:
+    """Every guard must exist, be enabled, fire on its declared events / level, call its function (owned by `owner`).
+    One catalog read for all guards of the schema (the checks per guard are unchanged)."""
     out = []
-    for g in guards:
-        row = conn.execute(text("""
-            SELECT t.tgenabled, p.proname, pg_get_userbyid(p.proowner), t.tgtype
+    if not guards:
+        return out
+    found = {(t, g): (enabled, fn, fowner, tgtype) for t, g, enabled, fn, fowner, tgtype in conn.execute(text("""
+            SELECT c.relname, t.tgname, t.tgenabled, p.proname, pg_get_userbyid(p.proowner), t.tgtype
               FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
               JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
-             WHERE n.nspname = :s AND c.relname = :t AND t.tgname = :g AND NOT t.tgisinternal"""),
-            {"s": schema, "t": g.table, "g": g.trigger}).first()
+             WHERE n.nspname = :s AND NOT t.tgisinternal"""), {"s": schema})}
+    for g in guards:
+        row = found.get((g.table, g.trigger))
         if row is None:
             out.append(f"guard {g.trigger} on {g.table} is MISSING")
             continue

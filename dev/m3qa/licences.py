@@ -9,12 +9,22 @@ retrieval host or mirror), licence, attribution, redistribution / derivative con
 the validator re-finds in the stored evidence (`must_contain`) — a term is never asserted without its text.
 This is a record of the source terms, NOT a legal conclusion: ADR-0008 (legal review) remains OPEN.
 
-Licence gate per source (inventory.licence.<source>):
+TWO SEPARATE STATES (owner decision, M3 final remediation brief §4):
+
+  * INTERNAL technical readiness — the check `licence.<source>` below. It establishes that the source's terms are
+    documented from the provider's own evidence and that the owner has authorised internal engineering and private
+    database integration (`internal_engineering_use_authorized`). It is NOT a legal approval.
+  * EXTERNAL distribution clearance — `distribution(source)`: publication, customer export or commercial
+    redistribution. Every source is PENDING_LEGAL_REVIEW until the owner records the outcome of the legal review;
+    nothing in this tooling can clear it.
+
+Licence-evidence (internal readiness) status per source (licence.<source>):
   PASS                   original-provider document stored, checksum-verified, phrases found, and the licence
                          is a standard attribution-only open licence;
-  PASS_WITH_LIMITATIONS  evidence complete, but the terms carry material conditions (custom licence,
-                         redistribution limits, indemnity, naming ambiguity) — needs the owner approval named
-                         in `approval_id`; without it the check reports NOT_VERIFIED;
+  PASS_WITH_LIMITATIONS  the terms carry material conditions (custom licence, redistribution limits, indemnity,
+                         naming ambiguity, aggregator-only declaration): usable INTERNALLY only under the owner's
+                         internal-engineering authorisation (`internal_engineering_use_authorized`); the legal
+                         question stays open in `legal_review_id`;
   NOT_VERIFIED           only a third-party / aggregator statement is available;
   BLOCKED                the evidence could not be obtained.
 """
@@ -85,7 +95,7 @@ TERMS: Dict[str, dict] = {
                              "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS"],
                          "copernicus_dem/cdse_cop_dem_collection.html": ["GLO-30: 1.0\" (DGED)", "Digital Surface Model (DSM)"],
                          "copernicus_dem/aws_registry_copernicus_dem.html": ["Copernicus DEM 2021 release"]},
-        "approval_id": "licence:copernicus_dem_glo30_public",
+        "approval_id": "internal_engineering_use_authorized", "legal_review_id": "licence:copernicus_dem_glo30_public",
     },
     "soilgrids_2": {
         "licensor": "ISRIC — World Soil Information", "original_provider": "ISRIC — World Soil Information",
@@ -124,7 +134,7 @@ TERMS: Dict[str, dict] = {
                              "In no event shall Licensee license or distribute the Licensed Materials as a stand-alone product",
                              "REQUIRED ATTRIBUTIONS"],
                          "hydrosheds/hydrosheds_hydrobasins.html": ["distributed under the same license agreement as the HydroSHEDS core products"]},
-        "approval_id": "licence:hydrosheds_v1",
+        "approval_id": "internal_engineering_use_authorized", "legal_review_id": "licence:hydrosheds_v1",
     },
     "hydrorivers_africa_v10": {
         "licensor": "World Wildlife Fund, Inc. (WWF) — HydroSHEDS version 1 License Agreement",
@@ -139,7 +149,7 @@ TERMS: Dict[str, dict] = {
         "must_contain": {"hydrosheds/HydroRIVERS_TechDoc_v10.pdf": ["HydroRIVERS data are covered by the same License Agreement",
                                                                     "accumulated upstream catchment area exceeds 10 km2"],
                          "hydrosheds/hydrosheds_hydrorivers.html": ["distributed under the same license agreement as the HydroSHEDS core products"]},
-        "approval_id": "licence:hydrosheds_v1",
+        "approval_id": "internal_engineering_use_authorized", "legal_review_id": "licence:hydrosheds_v1",
     },
     "chirps_v3_monthly_m3_extent": {
         "licensor": "Climate Hazards Center, UC Santa Barbara", "original_provider": "Climate Hazards Center (CHC)",
@@ -175,7 +185,7 @@ TERMS: Dict[str, dict] = {
         "licence_class": "aggregator-declared", "rights": "not established from the original provider",
         "attribution": "geoBoundaries (Runfola et al. 2020); RCMRD", "conditions": [],
         "limitations": ["only the aggregator's declaration is available; RCMRD's own terms were not obtained"],
-        "evidence": [], "aggregator_only": True, "approval_id": "licence:geoboundaries_ken_adm1",
+        "evidence": [], "aggregator_only": True, "approval_id": "internal_engineering_use_authorized", "legal_review_id": "licence:geoboundaries_ken_adm1",
     },
 }
 
@@ -297,3 +307,46 @@ def assess(root: Path, source: str, raster_licences=None) -> dict:
         status = "PASS_WITH_LIMITATIONS"
     res["status"] = status
     return res
+
+
+# ---- internal use vs external distribution (recorded source wording; no legal determination) -------------------
+
+INTERNAL_USE = {
+    "copernicus_dem_glo30_public": {"supporting_clause": "Article 4: 'reproduction; distribution; communication to the General Public; "
+                                    "adaptation, modification and combination with other data and information'",
+                                    "open_questions": ["whether the 'Copernicus WorldDEM-30' licence text governs the acquired 'GLO-30 Public' tiles "
+                                                       "(identification via AWS registry → CDSE page)"]},
+    "hydrobasins_africa_v1c": {"supporting_clause": "2.1.1 Development: 'use, reproduce, display, and perform the Licensed Materials to the extent "
+                                                    "necessary to integrate the Licensed Materials with Derivative Works'",
+                               "open_questions": ["whether storing the catchment polygons in the twin database and deriving processing extents is "
+                                                  "'integration with Derivative Works' within 2.1.1",
+                                                  "2.1.2 forbids licensing or distributing the Licensed Materials 'as a stand-alone product': any "
+                                                  "export of catchment geometry needs legal review"]},
+    "hydrorivers_africa_v10": {"supporting_clause": "as HydroBASINS (same HydroSHEDS v1 License Agreement, 2.1.1)",
+                               "open_questions": ["as HydroBASINS; reach geometries must not be exported stand-alone"]},
+    "geoboundaries_ken_adm1": {"supporting_clause": "geoBoundaries metadata: boundaryLicense 'Public Domain' (aggregator declaration)",
+                               "open_questions": ["RCMRD's own terms for the source data were not obtained"]},
+}
+DISTRIBUTION_NOTES = {
+    "copernicus_dem_glo30_public": ["mandatory copyright notice and liability disclaimer on distribution; subsequent users bound; no implied endorsement"],
+    "hydrobasins_africa_v1c": ["no stand-alone redistribution; distribution only incorporated in Derivative Works under an EULA at least as "
+                               "protective; Exhibit B attribution; indemnity; termination at WWF's discretion"],
+    "hydrorivers_africa_v10": ["as HydroBASINS"],
+    "soilgrids_2": ["CC-BY 4.0 attribution and indication of changes; ISRIC advises against local / farm-level use"],
+    "chirps_v3_monthly_m3_extent": ["credit CHC; retrieved from a third-party mirror (provider terms are CHC's)"],
+    "ocha_codab_ken": ["CC BY-IGO 3.0 attribution; HDX caveat: not an official administrative layer"],
+    "esa_worldcover_2021_v200": ["CC-BY 4.0 attribution as required by the product"],
+    "geoboundaries_ken_adm1": ["licence established only from the aggregator's declaration"],
+}
+
+
+def distribution(source: str) -> dict:
+    """External distribution clearance: always PENDING_LEGAL_REVIEW here — only the owner's recorded legal review clears it."""
+    t = TERMS[source]
+    return {"source": source, "clearance": "PENDING_LEGAL_REVIEW", "legal_review": "pending (owner-handled, ADR-0008)",
+            "licence_as_stated": t.get("licence"), "attribution": t.get("attribution"),
+            "conditions": t.get("conditions", []), "restrictions": DISTRIBUTION_NOTES.get(source, []),
+            "internal_use": INTERNAL_USE.get(source, {"supporting_clause": t.get("rights"), "open_questions": []}),
+            "legal_review_id": t.get("legal_review_id", "adr0008_legal_review"),
+            "authorised": "internal engineering and private database integration only (internal_engineering_use_authorized); "
+                          "no publication, customer export or commercial redistribution"}

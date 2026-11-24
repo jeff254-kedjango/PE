@@ -1,0 +1,39 @@
+{
+ "already_applied": 24,
+ "command": "remediate-manifest",
+ "manifest_sha256_after": "43ee4c02aaf57c2fa004874068c85493f5a11289ad599f3106802247a0f87712",
+ "manifest_sha256_before": "67a9ff8ce367ec70c2f8ff1f6fb4e8eb2031cf8d68dc52d6186fe73e39ddfea2",
+ "operations": [
+  {
+   "new": {
+    "bytes": 172830,
+    "dataset_id": "soilgrids_2_native_mask_verification",
+    "immutable_original": true,
+    "sha256": "2e8168063c3756fb130a00ee4a26881bec53d8154ad9644a8b336c1f5f814c20",
+    "source_url": "local verification record",
+    "source_version": "pe-m3-soilgrids-provider-mask/1",
+    "validation": "independent provider-mask verification of the native outputs",
+    "verified_utc": "2026-11-24T18:56:18+00:00"
+   },
+   "old": null,
+   "op": "add",
+   "path": "/files/soil~1soilgrids_2_native~1_provenance~1provider-mask-verification.json",
+   "reason": "E"
+  },
+  {
+   "new": [
+    "soil/soilgrids_2_native/_provenance/provider-mask-verification.json"
+   ],
+   "old": null,
+   "op": "add",
+   "path": "/datasets/soilgrids_2_native_mask_verification/items",
+   "reason": "E"
+  }
+ ],
+ "preserved_copy": "manifest-history/manifest.67a9ff8ce367ec70c2f8ff1f6fb4e8eb2031cf8d68dc52d6186fe73e39ddfea2.json",
+ "soilgrids_native_registered": true,
+ "summary": {
+  "already_applied": 24,
+  "operations": 2
+ }
+}

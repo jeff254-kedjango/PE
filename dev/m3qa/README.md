@@ -10,7 +10,7 @@ acceptance results and the database ingestion bundle.
 
 | Area | Default | Written by | Rule |
 |---|---|---|---|
-| Acquired inputs (data root) | `$PE_M3_DATA_ROOT` or `~/.local/share/pe-m3-inputs` | the acquisition tooling; `fetch-licences`, `acquire-soilgrids`, `remediate-manifest` | originals are never modified; new inputs go to NEW paths (`soil/soilgrids_2_native/`, `licences/`); manifest changes keep the original and an exact change record (`manifest-history/`) |
+| Acquired inputs (data root) | `$PE_M3_DATA_ROOT` or `~/.local/share/pe-m3-inputs` | the acquisition tooling; `fetch-licences`, `acquire-soilgrids`, `verify-soilgrids`, `recrop-chirps`, `remediate-manifest` | originals are never modified; new inputs go to NEW paths (`soil/soilgrids_2_native/`, `rainfall/chirps_v3/monthly_m3_extent_v2/`, `licences/`); manifest changes keep every previous manifest byte-for-byte and an exact change record (`manifest-history/`) |
 | Derived products | `$PE_M3_DERIVED_ROOT` or `~/.local/share/pe-m3-derived` | `build-extents`, `build-slope` | every product registered with checksums, inputs, parameters and software in `derived-manifest.json` |
 | Validation output (`--out`) | anywhere outside the data root | `validate` | read-only against both areas above |
 
@@ -20,7 +20,7 @@ acceptance results and the database ingestion bundle.
 |---|---|---|
 | System Python with the GDAL bindings (`python3-gdal`) and numpy | Python 3.10.12, GDAL 3.4.1, PROJ 8.2.1, GEOS 3.10.2, numpy 1.21.5 | no virtualenv, no new dependency |
 | Network | only for `fetch-licences` and `acquire-soilgrids` | ISRIC files.isric.org, provider licence pages |
-| For database integration | the twin virtualenv (`ci/constraints/twin.txt`) and a twin database at schema version 4 | `python -m PE.twin.migrate apply` |
+| For database integration | the twin virtualenv (`ci/constraints/twin.txt`) and a twin database at schema version 5 | `python -m PE.twin.migrate apply` |
 
 ## Commands
 
@@ -31,6 +31,8 @@ cd dev        # (or PYTHONPATH=dev from the repository root)
 python3 -m m3qa build-extents      [--evidence F]   # corrected extents + repaired catchments → derived area
 python3 -m m3qa fetch-licences     [--evidence F]   # provider licence / documentation evidence → data root licences/
 python3 -m m3qa acquire-soilgrids  [--evidence F]   # SoilGrids native-lattice windows → data root soil/soilgrids_2_native/ (resumable)
+python3 -m m3qa verify-soilgrids   [--evidence F]   # independent provider-mask pass: every output vs a fresh read of its ISRIC grid (resumable)
+python3 -m m3qa recrop-chirps      [--evidence F]   # CHIRPS re-crop of all 550 months for the corrected extents (same mirror URLs; resumable)
 python3 -m m3qa remediate-manifest [--evidence F]   # reviewed manifest corrections (original preserved; change record)
 python3 -m m3qa build-slope        [--evidence F]   # metric DEM + slope COGs + static STAC → derived area
 
@@ -39,21 +41,57 @@ python3 -m m3qa validate --out /path/outside/the/data/root/m3-qa-YYYYMMDD [--ski
 #    exit 0 = ACCEPTED (every gate PASS or owner-approved), 1 = INCOMPLETE, 2 = usage
 #    owner approvals are read from dev/m3qa/owner-decisions.json (or $PE_M3_OWNER_DECISIONS)
 
-# database integration (runtime credential; schema version 4)
+# database integration (runtime credential; schema version 5)
 export TWIN_DATABASE_URL=postgresql+psycopg2://twin_worker@db:5432/twin
 python -m PE.twin.ingest_m3 /path/.../ingest-bundle.json
 python -m PE.twin.ingest_m3 /path/.../ingest-bundle.json --verify-only
 
 # 3 independent disposable databases (throwaway cluster; never a live database)
-.ci-work/venvs/twin/bin/python dev/bench/m3_ingest_bench.py /path/.../ingest-bundle.json --out RESULT.json --runs 3
+.ci-work/venvs/twin/bin/python dev/bench/m3_ingest_bench.py /path/.../ingest-bundle.json --out RESULT.json --runs 5
+#   --compat-v2: the same bundle as format 2 (like-for-like with the 38915db ingester)
 
 # tests (offline, synthetic fixtures)
 cd dev && python3 -m unittest discover -s m3qa/tests -t .
 ci/test-backend.sh twin            # the m3qa tests + the twin suite incl. the M3 ingestion tests
 ```
 
-Order for a fresh remediation: `build-extents` → `fetch-licences` → `acquire-soilgrids` → `remediate-manifest`
-→ `build-slope` → `validate` → ingestion. Every command is idempotent or resumable.
+Order for a fresh remediation: `build-extents` → `fetch-licences` → `acquire-soilgrids` → `verify-soilgrids` →
+`recrop-chirps` → `remediate-manifest` → `build-slope` → `validate` → ingestion. Every command is idempotent or
+resumable; network commands keep incremental records and skip what is already recorded with a matching SHA-256.
+
+## Acceptance rules applied (owner decisions, M3 final remediation brief §3–§4)
+
+| Topic | Rule | Where |
+|---|---|---|
+| Boundaries | geoBoundaries operational baseline + identifiers; OCHA COD-AB cross-check; both kept; ADR-0012 union policy for extents; no legal-authority claim | `boundaries.authority` (approved limitation `boundary_authority_adr0012`) |
+| Buffer | \|ground distance − 2000 m\| ≤ 1.0 m at every sample (250 m spacing, every ring, 8 directions, edges densified ≤ 0.0005°, exact per-sample geodesic) | `extents.buffer.*` (threshold `buffer_tolerance_1m`) |
+| SoilGrids NoData | no threshold; the provider's mask is the reference: a target NoData cell must be NoData in the provider grid (else FAIL); unverifiable output → NOT_VERIFIED; zeros are values | `rasters.soilgrids_2_native.nodata` + `verify-soilgrids` record; per-layer shares and missing-cell regions in `sections.rasters.soilgrids_2.nodata_breakdown` |
+| DEM | GLO-30 DSM for regional use; provider accuracy reported as provider-reported; vertical accuracy NOT independently verified (approved limitation) | `rasters.copernicus_dem_glo30_public.*` |
+| CHIRPS | re-cropped (94 × 98 cells) so all three corrected extents are covered 100 %; overlap with the original crops bit-identical; 550 continuous months | `rasters.chirps_v3_monthly_m3_extent.*`, `inventory.chirps_v3_monthly_m3_extent_v2.*` |
+| HydroRIVERS | attribution never reassigned; catchments 1120044500, 1120047610, 1122079580, 1122080990 have no attributed reach (approved limitation); crossings by other basins' reaches recorded separately | `hydrology.hydrorivers.omissions.*`; DB `hydro_catchment_river_status` |
+| Licences | INTERNAL readiness = provider terms documented + owner's internal-engineering authorisation; EXTERNAL distribution is always PENDING LEGAL REVIEW and never part of the technical decision | `licence.*`; `sections.distribution_clearance`; `meta.external_distribution` |
+
+The technical decision is `ACCEPTED` (every gate PASS), `ACCEPTED_WITH_LIMITATIONS` (only owner-approved
+limitations) or `INCOMPLETE`.
+
+## Database integration (twin schema 5)
+
+Migration `0005_m3_integration.sql` adds, all append-only and guarded, written by `twin_worker` and read by
+`twin_api`:
+
+- `hydro_river`;
+- `hydro_catchment_river_status`;
+- `raster_asset`;
+- the stored `admin_boundary_version.geodesic_area_m2`;
+- the licensing states on `data_source`.
+
+`twin/ingest_m3.py` accepts format-3 bundles (format 2 still accepted with the same rules). It writes in
+**set-based batches** inside one transaction, after the readiness gate. Verification checks (`VERIFY`) include:
+
+- no accepted record from an unaccepted layer;
+- no limitation accepted without owner approval;
+- no "unattributed" status for a catchment that has an attributed reach;
+- every raster asset in the hashed inputs.
 
 ## Outputs of `validate` (`--out`)
 
@@ -102,4 +140,8 @@ an owner-approved PASS_WITH_LIMITATIONS; otherwise `INCOMPLETE`. A missing piece
 - **Interrupted run.** `acquire-soilgrids` resumes from its acquisition record; the others are rerun.
 - **A source becomes unavailable.** Its phase is `BLOCKED` and the decision `INCOMPLETE`.
 - **Performance figures** depend on the page cache and on concurrent load (record `/proc/loadavg`).
-- **Not checked:** DEM vertical accuracy (no benchmarks — owner decision requested).
+- **Not checked:** DEM vertical accuracy (no benchmarks — owner-approved limitation).
+- **Concurrency:** `validate` runs its independent phase chains (inventory, rasters, hydrology → extents, slope) in
+  threads of one process; PROJ objects are per thread; checks are sorted by id, so the report does not depend on
+  scheduling. `build-slope` writes uncompressed intermediates (the final COGs are encoded from pixel values, so they
+  are byte-identical); counties run sequentially by default (`PE_M3_SLOPE_WORKERS` > 1 measured slower).

@@ -56,11 +56,17 @@ FINGERPRINT = {
                             md5(quality::text), run_kind FROM provenance""",
     "processing_input": """SELECT r.scope, i.input_path, i.sha256, i.bytes, i.role FROM processing_input i JOIN processing_run r USING (run_uid)""",
 }
+FINGERPRINT_V5 = {
+    "hydro_river": "SELECT hyriv_id, next_down, hybas_l12, basin_selected, md5(ST_AsBinary(geom)) FROM hydro_river",
+    "hydro_catchment_river_status": "SELECT hybas_id, county_code, attributed_reaches, geometric_crossings::text, disposition FROM hydro_catchment_river_status",
+    "raster_asset": "SELECT layer, dataset, storage_area, rel_path, sha256, bytes, crs, md5(ST_AsBinary(footprint)), period::text FROM raster_asset",
+}
 
 
 def fingerprint(conn) -> dict:
     out = {}
-    for t, q in FINGERPRINT.items():
+    extra = {t: q for t, q in FINGERPRINT_V5.items() if conn.execute(text(f"SELECT to_regclass('{t}') IS NOT NULL")).scalar()}
+    for t, q in {**FINGERPRINT, **extra}.items():
         rows = sorted(json.dumps([str(x) for x in r]) for r in conn.execute(text(q)).all())
         out[t] = {"rows": len(rows), "sha256": hashlib.sha256("\n".join(rows).encode()).hexdigest()}
     return out
@@ -70,11 +76,25 @@ def counts(conn) -> dict:
     q = {"admin_units": "admin_unit", "boundary_versions": "admin_boundary_version", "source_codes": "admin_unit_source_code",
          "catchments": "hydro_catchment", "extents": "processing_extent", "coverage_records": "coverage_record",
          "provenance": "provenance", "processing_inputs": "processing_input", "generations": "dataset_generation"}
+    for k, t in (("rivers", "hydro_river"), ("catchment_river_status", "hydro_catchment_river_status"), ("raster_assets", "raster_asset")):
+        if conn.execute(text(f"SELECT to_regclass('{t}') IS NOT NULL")).scalar():
+            q[k] = t
     out = {k: int(conn.execute(text(f"SELECT count(*) FROM {t}")).scalar()) for k, t in q.items()}
+    if "raster_assets" in q:
+        out["raster_assets_by_layer"] = dict(conn.execute(text("SELECT layer, count(*) FROM raster_asset GROUP BY 1 ORDER BY 1")).all())
+    out["boundary_versions_by_source"] = dict(conn.execute(text("""SELECT p.source_id, count(*) FROM admin_boundary_version b
+                                                                   JOIN provenance p USING (provenance_uid) GROUP BY 1 ORDER BY 1""")).all())
+    out["source_codes_by_source"] = dict(conn.execute(text("SELECT source_id, count(*) FROM admin_unit_source_code GROUP BY 1 ORDER BY 1")).all())
     out["provenance_by_review_state"] = dict(conn.execute(text("SELECT review_state, count(*) FROM provenance GROUP BY 1 ORDER BY 1")).all())
     out["coverage_by_state"] = dict(conn.execute(text("SELECT state::text, count(*) FROM coverage_record GROUP BY 1 ORDER BY 1")).all())
     out["db_bytes"] = int(conn.execute(text("SELECT pg_database_size(current_database())")).scalar())
     return out
+
+
+def _summary(xs):
+    ys = sorted(xs)
+    return {"values": xs, "n": len(xs), "median": statistics.median(ys), "max": ys[-1],
+            "p95": ys[max(0, int(round(0.95 * len(ys))) - 1)]}
 
 
 def _stats(xs):
@@ -92,18 +112,24 @@ def queries(db: TwinDB, n: int, warm: int) -> dict:
                 return {"status": "NOT_VERIFIED", "reason": "no accepted boundary records: the gates withheld them (no owner approvals)"}
             rnd = random.Random(20261124)
             res = {}
-            work = {
-                "identify_county_point": (lambda: {"x": rnd.uniform(33.9, 41.9), "y": rnd.uniform(-4.7, 5.0)},
-                                          """SELECT u.code FROM admin_boundary_version b JOIN admin_unit u USING (admin_unit_uid)
-                                              WHERE ST_Intersects(b.geom, ST_SetSRID(ST_MakePoint(:x, :y), 4326))"""),
+            has_area = bool(c.execute(text("""SELECT 1 FROM information_schema.columns WHERE table_name = 'admin_boundary_version'
+                                                AND column_name = 'geodesic_area_m2'""")).scalar())
+            pt = lambda: {"x": rnd.uniform(33.9, 41.9), "y": rnd.uniform(-4.7, 5.0)}
+            work = {   # the baseline SQL, unchanged (same categories, same random stream, same role)
+                "identify_county_point": (pt, """SELECT u.code FROM admin_boundary_version b JOIN admin_unit u USING (admin_unit_uid)
+                                                  WHERE ST_Intersects(b.geom, ST_SetSRID(ST_MakePoint(:x, :y), 4326))"""),
                 "county_area_geodesic": (lambda: {"u": rnd.choice(units)},
                                          "SELECT ST_Area(geom::geography) FROM admin_boundary_version WHERE admin_unit_uid = CAST(:u AS uuid)"),
             }
-            if cov:
+            if has_area:
+                work["county_area_geodesic_stored"] = (lambda: {"u": rnd.choice(units)},
+                     "SELECT geodesic_area_m2 FROM admin_boundary_version WHERE admin_unit_uid = CAST(:u AS uuid)")
+            if cov:   # the baseline coverage lookup, unchanged
                 work["coverage_lookup"] = (lambda: dict(zip(("u", "l", "d"), rnd.choice(cov))),
                                            """SELECT state, fraction FROM coverage_record WHERE admin_unit_uid = CAST(:u AS uuid)
                                                 AND layer = :l AND dimension = CAST(:d AS coverage_dimension)""")
             for name, (args, sql) in work.items():
+                rnd.seed(f"20261124:{name.split('_stored')[0]}")    # same parameter stream as the baseline category
                 st = text(sql)
                 for _ in range(warm):
                     c.execute(st, args()).all()
@@ -126,7 +152,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("bundle", type=Path)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--runs", type=int, default=3)
+    ap.add_argument("--runs", type=int, default=5)
+    ap.add_argument("--compat-v2", action="store_true",
+                    help="ingest the bundle as format 2 (format-3 sections removed, re-authenticated): the logical workload a "
+                         "format-2 ingester can also process — for like-for-like comparisons with the 38915db baseline")
     ap.add_argument("--queries", type=int, default=600)
     ap.add_argument("--warmup", type=int, default=20)
     a = ap.parse_args(argv)
@@ -135,7 +164,17 @@ def main(argv=None) -> int:
     cl = Cluster().start()
     try:
         t = time.perf_counter()
-        doc = I.load_bundle(a.bundle)
+        if a.compat_v2:
+            raw = json.loads(a.bundle.read_text())
+            doc = {k: v for k, v in raw.items() if k not in ("rivers", "catchment_river_status", "raster_assets", "bundle_sha256")}
+            doc["format"] = "pe-m3-ingest-bundle/2"
+            body = {k: v for k, v in doc.items() if k != "acceptance"}
+            doc["bundle_sha256"] = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            tmpb = Path(tempfile.mkdtemp(prefix="m3-compat-")) / "bundle-v2.json"
+            tmpb.write_text(json.dumps(doc, sort_keys=True, ensure_ascii=False))
+            doc = I.load_bundle(tmpb)
+        else:
+            doc = I.load_bundle(a.bundle)
         load_s = time.perf_counter() - t
         runs = []
         env = None
@@ -166,10 +205,14 @@ def main(argv=None) -> int:
                          "schema_findings": ready, "privilege_audit_findings": audit,
                          "ingest_s": ingest_s, "ingest_result": first, "verify": v1, "counts": c1,
                          "reingest_s": reingest_s, "reingest_result": second, "verify_after_reingest": v2, "counts_after_reingest": c2,
-                         "reingest_changed_nothing": c1 == c2 and f1 == f2, "fingerprint": f1, "queries": q})
+                         "reingest_changed_nothing": {k: v for k, v in c1.items() if k != "db_bytes"} == {k: v for k, v in c2.items() if k != "db_bytes"}
+                                                     and f1 == f2,
+                         "db_bytes_change_on_reingest": c2["db_bytes"] - c1["db_bytes"],
+                         "fingerprint": f1, "queries": q})
             cl.admin(f'DROP DATABASE "{name}" WITH (FORCE)')
         fps = {json.dumps(r["fingerprint"], sort_keys=True) for r in runs}
-        out = {"bundle": str(a.bundle), "bundle_sha256": doc["bundle_sha256"], "bundle_format": doc["format"],
+        out = {"bundle": str(a.bundle), "bundle_sha256": doc["bundle_sha256"], "bundle_format": doc["format"], "compat_v2": a.compat_v2,
+               "code": str(REPO),
                "decision_in_bundle": (doc.get("acceptance") or {}).get("decision"), "load_bundle_s": load_s,
                "accepted_layers": sorted(k for k in doc["layers"] if I.accepted(doc["layers"], k)),
                "layer_gates": {k: v["gate"] for k, v in doc["layers"].items()},
@@ -177,8 +220,8 @@ def main(argv=None) -> int:
                "all_verifications_zero": all(not any(r["verify"].values()) and not any(r["verify_after_reingest"].values()) for r in runs),
                "all_reingests_no_op": all(r["reingest_changed_nothing"] and r["reingest_result"].get("registered") is False for r in runs),
                "schema_and_privileges_clean": all(not r["schema_findings"] and not r["privilege_audit_findings"] for r in runs),
-               "ingest_s": {"values": [r["ingest_s"] for r in runs], "median": statistics.median(r["ingest_s"] for r in runs)},
-               "reingest_s": {"values": [r["reingest_s"] for r in runs], "median": statistics.median(r["reingest_s"] for r in runs)},
+               "ingest_s": _summary([r["ingest_s"] for r in runs]),
+               "reingest_s": _summary([r["reingest_s"] for r in runs]),
                "peak_rss_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
                "environment": {"postgres": env, "python": platform.python_version(), "cpu_count": os.cpu_count(),
                                "loadavg_end": os.getloadavg(), "cluster": "throwaway initdb cluster (fsync off), loopback only"},

@@ -27,3 +27,20 @@ R-05.
 
 ## Evidence
 03 §4.
+
+**M3 final remediation (2026-11-24) — owner authorisation, legal review still OPEN.** The owner authorised internal
+engineering and private database integration of the acquired M3 sources (`internal_engineering_use_authorized`). This
+authorisation is **not** legal approval, and it does not permit publication, customer export or commercial
+redistribution.
+
+**How the states are recorded.** Migration 0005 keeps three states separate in `data_source`:
+
+- `internal_use` = `authorized_internal_engineering`;
+- `distribution_clearance` = `pending_legal_review`;
+- `legal_review` = `pending`.
+
+The validator excludes legal clearance from its technical gates and reports it as a separate, always-pending status.
+
+**Terms and open questions.** Source terms and the exact open questions (for example HydroSHEDS 2.1.1 / 2.1.2, and
+the identification of the Copernicus licence) are listed in 03 §M3. Status remains **OPEN — needs legal review
+(Q-08)**.

@@ -32,6 +32,7 @@ TABLES_BY_VERSION = {
     2: ("asset", "asset_geometry_version", "asset_xref", "asset_lineage", "attribute_assertion", "observation",
         "field_observation_detail", "observation_review"),
     3: ("admin_unit_source_code", "hydro_catchment", "processing_extent"),
+    5: ("hydro_river", "hydro_catchment_river_status", "raster_asset"),
 }
 # The spatial indexes queries depend on: (version, index, table, access method).
 SPATIAL_INDEXES = (
@@ -40,6 +41,8 @@ SPATIAL_INDEXES = (
     (2, "ix_observation_geom", "observation", "gist"),
     (3, "ix_hydro_catchment_geom", "hydro_catchment", "gist"),
     (3, "ix_processing_extent_geom", "processing_extent", "gist"),
+    (5, "ix_hydro_river_geom", "hydro_river", "gist"),
+    (5, "ix_raster_asset_footprint", "raster_asset", "gist"),
 )
 
 
@@ -92,12 +95,15 @@ def findings(conn: Connection, model: P.RoleModel = P.TWIN, *, expected_version:
     present = set(M.own_tables(conn, model.schema))
     for v in range(0, want + 1):
         out += [f"table {t} (schema version {v}) is missing" for t in TABLES_BY_VERSION.get(v, ()) if t not in present]
+    # one catalog read for all required indexes (each is still checked individually)
+    ams = {(i, t): am for i, t, am in conn.execute(text("""
+               SELECT i.relname, t.relname, a.amname FROM pg_class i JOIN pg_index x ON x.indexrelid = i.oid
+                 JOIN pg_class t ON t.oid = x.indrelid JOIN pg_am a ON a.oid = i.relam
+                WHERE i.relname = ANY(:i)"""), {"i": [s_[1] for s_ in SPATIAL_INDEXES]})}
     for v, idx, table, method in SPATIAL_INDEXES:
         if v > want:
             continue
-        am = _scalar(conn, """SELECT a.amname FROM pg_class i JOIN pg_index x ON x.indexrelid = i.oid
-                               JOIN pg_class t ON t.oid = x.indrelid JOIN pg_am a ON a.oid = i.relam
-                              WHERE i.relname = :i AND t.relname = :t""", i=idx, t=table)
+        am = ams.get((idx, table))
         if am != method:
             out.append(f"spatial index {idx} on {table} is {'missing' if am is None else am}, expected {method}")
     # A transformation round trip proves the PROJ grids and pipelines the schema relies on work.

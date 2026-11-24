@@ -87,7 +87,7 @@ def load_corrected(derived_root: Path) -> Dict[str, ogr.Geometry]:
 
 
 def validate_corrected(root: Path, derived_root: Path, report: Report, targets: Dict, basins: Dict, union_sel: Dict,
-                       original: Dict) -> Dict:
+                       original: Dict, approvals=None) -> Dict:
     """Checks of the corrected (derived) processing extents. `basins` are the validator's OWN Level-12 basins (repaired
     where invalid) and `union_sel` its OWN reproduction of the ADR-0012 union-policy selection."""
     from . import derived
@@ -135,16 +135,22 @@ def validate_corrected(root: Path, derived_root: Path, report: Report, targets: 
                    measured={"symmetric_difference_km2": sym}, status=gate(sym < 1e-3), dataset=ds, scope=county,
                    method="in-memory rebuild (same core, AEQD buffer) vs stored geometry")
         m = geo.measure_ground_buffer(g, core)
-        tol = spec.BUFFER_TOLERANCE["value_m"]
-        within = m["samples"] > 0 and m["samples_inside_core"] == 0 and m["min_m"] >= spec.BUFFER_M - tol and m["max_m"] <= spec.BUFFER_M + tol
+        from .approvals import Approvals
+        appr = (approvals or Approvals.load()).threshold(spec.BUFFER_TOLERANCE["approval_id"])
+        tol = float(appr) if appr is not None else spec.BUFFER_TOLERANCE["value_m"]
+        m["max_abs_error_m"] = max(abs(m["min_m"] - spec.BUFFER_M), abs(m["max_m"] - spec.BUFFER_M)) if m["samples"] else None
+        within = m["samples"] > 0 and m["samples_inside_core"] == 0 and m["max_abs_error_m"] <= tol
         report.add(id=f"extents.buffer.{county.lower()}", requirement=f"{county}: every point of every extent ring lies 2 km (ground distance) from "
-                   "the core, in every direction", threshold={"distance_m": spec.BUFFER_M, "tolerance_m": tol},
-                   authority=f"APPROVED 2 km (02 §4.5, provisional); tolerance {spec.BUFFER_TOLERANCE['authority']}",
-                   measured={k: m[k] for k in ("samples", "spacing_m", "samples_inside_core", "min_m", "p01_m", "median_m", "p99_m", "max_m")}
+                   "the core, in every direction: |distance − 2000 m| ≤ tolerance at every sample", threshold={"distance_m": spec.BUFFER_M, "tolerance_m": tol},
+                   authority=("OWNER-APPROVED tolerance (buffer_tolerance_1m, M3 final remediation brief §3.2); 2 km (02 §4.5)" if appr is not None
+                              else f"APPROVED 2 km (02 §4.5); tolerance {spec.BUFFER_TOLERANCE['authority']}"),
+                   measured={k: m[k] for k in ("samples", "spacing_m", "samples_inside_core", "min_m", "p01_m", "median_m", "mean_m", "p99_m",
+                                               "max_m", "max_abs_error_m")}
                    | {"sectors": {k: {"n": s["n"], "min_m": s["min_m"], "max_m": s["max_m"]} for k, s in m["sectors"].items()}},
-                   status="PASS_WITH_LIMITATIONS" if within else "FAIL", approval_id=spec.BUFFER_TOLERANCE["approval_id"],
+                   status=("PASS" if within and appr is not None else "PASS_WITH_LIMITATIONS" if within else "FAIL"),
+                   approval_id="" if appr is not None else spec.BUFFER_TOLERANCE["approval_id"],
                    dataset=ds, scope=county, method=m["method"],
-                   note="The measured deviation is within the PROPOSED ±1 m tolerance; no tolerance is approved." if within else "")
+                   note="" if within else f"maximum absolute error {m['max_abs_error_m']} m exceeds {tol} m or samples fall inside the core")
         results[county] = {"buffer": m, "area_km2": geo.area_km2(g), "core_area_km2": geo.area_km2(core)}
         if county in original:
             o = original[county]

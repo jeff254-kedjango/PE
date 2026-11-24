@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
 
+_LOCK = threading.Lock()
 STATUSES = ("PASS", "PASS_WITH_LIMITATIONS", "FAIL", "NOT_VERIFIED", "BLOCKED", "INFORMATIONAL")
 
 
@@ -51,9 +53,10 @@ class Report:
 
     def add(self, **kw) -> Check:
         c = Check(**kw)
-        if any(x.id == c.id for x in self.checks):
-            raise ValueError(f"duplicate check id {c.id}")
-        self.checks.append(c)
+        with _LOCK:                     # phases run concurrently; the order of checks is irrelevant (output is sorted by id)
+            if any(x.id == c.id for x in self.checks):
+                raise ValueError(f"duplicate check id {c.id}")
+            self.checks.append(c)
         return c
 
     def apply_approvals(self, approvals) -> None:

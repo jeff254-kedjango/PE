@@ -100,6 +100,8 @@ def hydrobasins(root: Path, report: Report, targets: Dict, extents_by_county: Di
             if full and inr:
                 l12[hid] = {"env": e, "geom": geo.repair(g.Clone())[0], "source_valid": bool(v), "next_down": nd[hid],
                             **{k: f.GetField(k) for k in ("SUB_AREA", "UP_AREA", "PFAF_ID", "MAIN_BAS", "ORDER", "COAST", "ENDO")}}
+        if full:
+            l12_nd = dict(nd)                  # file order: the reverse index below is built from it (no second read)
         dangling = sum(1 for d in nd.values() if d != 0 and d not in ids)
         levels[f"{lv:02d}"] = {"features": len(ids), "duplicate_ids": dup, "null": null, "empty": empty,
                                "invalid_" + ("all" if full else "in_region"): invalid if full else region_invalid,
@@ -132,11 +134,9 @@ def hydrobasins(root: Path, report: Report, targets: Dict, extents_by_county: Di
     for hid, f in l12.items():
         up[f["next_down"]].append(hid)
     # upstream tracing must see basins outside the region bbox too: rebuild the full up-index from attributes
-    ds = ogr.Open(f"/vsizip/{arch}/hybas_af_lev12_v1c.shp", 0)
     full_up = defaultdict(list)
-    for f in ds.GetLayer(0):
-        full_up[f.GetFieldAsInteger64("NEXT_DOWN")].append(f.GetFieldAsInteger64("HYBAS_ID"))
-    ds = None
+    for hid, down in l12_nd.items():
+        full_up[down].append(hid)
     recorded = _recorded_selection(work)
     sel, sens = {}, {}
     region_ids = list(l12)
@@ -261,7 +261,10 @@ def _recorded_selection(work: Path) -> Dict[str, list]:
     return {}
 
 
-def hydrorivers(root: Path, report: Report, extents_by_county: Dict, basins: Dict, selection: Dict, perf) -> Dict:
+APPROVED_UNATTRIBUTED = {1120044500, 1120047610, 1122079580, 1122080990}     # owner decision, brief §3.6
+
+
+def hydrorivers(root: Path, report: Report, extents_by_county: Dict, basins: Dict, selection: Dict, perf, approvals=None) -> Dict:
     t0 = time.monotonic()
     arch = root / spec.HYDRORIVERS_ARCHIVE
     with zipfile.ZipFile(arch) as z:
@@ -297,7 +300,8 @@ def hydrorivers(root: Path, report: Report, extents_by_county: Dict, basins: Dic
         g = f.GetGeometryRef()
         if g is not None and _hit(g.GetEnvelope(), region):
             reaches[rid] = {"geom": g.Clone(), "next_down": nd[rid], "basin": f.GetFieldAsInteger64("HYBAS_L12"),
-                            "length_km": f.GetField("LENGTH_KM"), "upland_skm": f.GetField("UPLAND_SKM")}
+                            "length_km": f.GetField("LENGTH_KM"), "upland_skm": f.GetField("UPLAND_SKM"),
+                            "main_riv": f.GetFieldAsInteger64("MAIN_RIV"), "ord_stra": f.GetField("ORD_STRA")}
     ds = None
     dangling = sum(1 for d in nd.values() if d != 0 and d not in ids)
     null = sum(1 for r in reaches.values() if r["geom"] is None or r["geom"].IsEmpty())
@@ -312,7 +316,7 @@ def hydrorivers(root: Path, report: Report, extents_by_county: Dict, basins: Dic
                                                            "invalid": invalid, "types": types},
                status=gate(null == 0 and invalid == 0 and set(types) <= {"LINESTRING", "MULTILINESTRING"}),
                dataset="hydrorivers_africa_v10", scope="study-region bbox", method="GEOS IsValid")
-    rel = {}
+    rel, dispositions = {}, {}
     for county in spec.COUNTIES:
         sel = set(selection[county].get("union_closure") or selection[county]["closure"])
         inset = {i: r for i, r in reaches.items() if r["basin"] in sel}
@@ -333,19 +337,42 @@ def hydrorivers(root: Path, report: Report, extents_by_county: Dict, basins: Dic
         without = sorted(sel - {r["basin"] for r in inset.values()})
         small = [b for b in without if b in basins and (basins[b].get("UP_AREA") or 0) < 10.0]
         unexplained = [b for b in without if b not in small]
+        crossings = {}
+        for b in without:
+            if b not in basins:
+                continue
+            bg, be = basins[b]["geom"], basins[b]["geom"].GetEnvelope()
+            crossings[b] = sorted((i, r["basin"]) for i, r in reaches.items()
+                                  if _hit(r["geom"].GetEnvelope(), be) and r["geom"].Intersects(bg))
+        dispositions[county] = {str(b): {"attributed_reaches": 0, "up_area_km2": (basins.get(b) or {}).get("UP_AREA"),
+                                         "explained_by_upland_lt_10km2": b in small,
+                                         "geometric_crossings_by_other_basins_reaches": [{"hyriv_id": i, "attributed_hybas_l12": h}
+                                                                                         for i, h in crossings.get(b, [])]}
+                                for b in without}
         rel[county].update({"basins_without_reach": len(without), "explained_by_upland_lt_10km2": len(small),
                             "not_explained_by_upland_threshold": unexplained,
                             "outflow_reaches_next_down_outside_selection": len(outlets)})
+        from .approvals import Approvals
+        approved = APPROVED_UNATTRIBUTED if (approvals or Approvals.load()).get("hydrorivers_unattributed_catchments") else set()
+        st = ("PASS" if not unexplained else
+              "PASS_WITH_LIMITATIONS" if set(unexplained) <= APPROVED_UNATTRIBUTED else "NOT_VERIFIED")
         report.add(id=f"hydrology.hydrorivers.omissions.{county.lower()}",
-                   requirement=f"{county}: selected catchments without a mapped reach are consistent with the product's selection rule "
-                               "(streams start where upstream area > 10 km² or discharge > 0.1 m³/s)",
-                   threshold="every omission explained by HydroBASINS UP_AREA < 10 km², or listed for review",
-                   authority="PRODUCT (HydroRIVERS Technical Documentation v1.0 §2)",
-                   measured={"without_reach": len(without), "explained": len(small), "for_review": unexplained},
-                   status="PASS" if not unexplained else "NOT_VERIFIED", dataset="hydrorivers_africa_v10", scope=county,
-                   method="HYBAS_L12 join; HydroBASINS UP_AREA of the catchment",
-                   note="An omission is not a missing-data failure. A catchment with UP_AREA ≥ 10 km² but no reach attributed to it may still "
-                        "be crossed by a reach attributed to a neighbouring catchment (reaches are attributed by location); listed for review." if unexplained else "")
+                   requirement=f"{county}: every selected catchment without an attributed HydroRIVERS reach is explained by the product's "
+                               "selection rule (streams start where upstream area > 10 km² or discharge > 0.1 m³/s) or is an owner-approved, "
+                               "listed data-source limitation; no reach is reassigned and no geometry invented",
+                   threshold="explained by UP_AREA < 10 km², or one of the owner-approved catchments",
+                   authority="PRODUCT (HydroRIVERS Technical Documentation v1.0 §2) + OWNER-APPROVED limitation "
+                             "(hydrorivers_unattributed_catchments, M3 final remediation brief §3.6)",
+                   measured={"without_reach": len(without), "explained": len(small), "unattributed_listed": unexplained,
+                             "geometric_crossings": {str(b): len(c) for b, c in crossings.items()}},
+                   status=st, approval_id="hydrorivers_unattributed_catchments" if st == "PASS_WITH_LIMITATIONS" else "",
+                   dataset="hydrorivers_africa_v10", scope=county,
+                   method="HYBAS_L12 join (source attribution); geometric intersection recorded separately",
+                   note=("No HydroRIVERS reach is attributed to these catchments in the acquired version; each is crossed by reaches attributed "
+                         "to other catchments (kept with their source attribution). Absence of an attributed reach does not establish that no "
+                         "physical watercourse exists: HydroRIVERS omits streams below its extraction thresholds and is not a complete stream "
+                         "inventory." if unexplained else "") + ("" if set(unexplained) <= approved or not unexplained else
+                                                                " Not all are owner-approved."))
         report.add(id=f"hydrology.hydrorivers.relationship.{county.lower()}",
                    requirement=f"{county}: reaches of the selected catchments lie in the processing extent and their basins; no reach outside drains in",
                    threshold={"inside_extent_pct": 99.9, "inflows_from_outside": 0},
@@ -357,26 +384,44 @@ def hydrorivers(root: Path, report: Report, extents_by_county: Dict, basins: Dic
                         "border near confluences. HydroRIVERS only maps rivers with upland ≥ 10 km² or discharge ≥ 0.1 m³/s, so "
                         "basins without a reach are expected.")
     perf["hydrorivers"] = {"seconds": time.monotonic() - t0, "files": 1, "bytes_read": arch.stat().st_size}
-    return {"relationship": rel, "reaches_in_region": len(reaches), "reaches_total": len(ids)}
+    allsel = {b for c in spec.COUNTIES for b in (selection[c].get("union_closure") or selection[c]["closure"])}
+    exts = list(extents_by_county.values())
+    keep = {i: r for i, r in reaches.items()
+            if r["basin"] in allsel or any(_hit(r["geom"].GetEnvelope(), e.GetEnvelope()) and r["geom"].Intersects(e) for e in exts)}
+    return {"relationship": rel, "reaches_in_region": len(reaches), "reaches_total": len(ids), "dispositions": dispositions,
+            "reaches": keep}
 
 
 # ---- remediation: Level-12 selection under the ADR-0012 union policy, repaired derivatives ----------------
 
 def load_l12(arch: Path, region) -> Dict:
     """Level-12 basins whose envelope meets `region` (raw source geometry, validity flag, attributes) and the
-    FULL Africa-wide reverse NEXT_DOWN index (upstream tracing must see basins outside the region too)."""
-    ds = ogr.Open(f"/vsizip/{arch}/hybas_af_lev{spec.HYDROBASINS_LEVEL:02d}_v1c.shp", 0)
-    feats, full_up, total = {}, defaultdict(list), 0
-    for f in ds.GetLayer(0):
+    FULL Africa-wide reverse NEXT_DOWN index (upstream tracing must see basins outside the region too).
+    Two passes: the reverse index from attributes only (geometry decoding skipped), then the region's features
+    through OGR's rectangle filter, re-tested with the same envelope rule. Any basin a closure needs that is
+    not loaded makes union_policy_selection fail loudly (never a silent difference)."""
+    path = f"/vsizip/{arch}/hybas_af_lev{spec.HYDROBASINS_LEVEL:02d}_v1c.shp"
+    ds = ogr.Open(path, 0)
+    lyr = ds.GetLayer(0)
+    defn = lyr.GetLayerDefn()
+    keep = {"HYBAS_ID", "NEXT_DOWN"}
+    lyr.SetIgnoredFields(["OGR_GEOMETRY"] + [defn.GetFieldDefn(i).GetName() for i in range(defn.GetFieldCount())
+                                             if defn.GetFieldDefn(i).GetName() not in keep])
+    full_up, total = defaultdict(list), 0
+    for f in lyr:
         total += 1
-        hid, nd = f.GetFieldAsInteger64("HYBAS_ID"), f.GetFieldAsInteger64("NEXT_DOWN")
-        full_up[nd].append(hid)
+        full_up[f.GetFieldAsInteger64("NEXT_DOWN")].append(f.GetFieldAsInteger64("HYBAS_ID"))
+    lyr.SetIgnoredFields([])
+    lyr.SetSpatialFilterRect(region[0], region[2], region[1], region[3])
+    feats = {}
+    for f in lyr:
         g = f.GetGeometryRef()
         if g is None or g.IsEmpty():
             continue
         e = g.GetEnvelope()
         if _hit(e, region):
-            feats[hid] = {"env": e, "geom": g.Clone(), "next_down": nd, "valid": g.IsValid(),
+            hid = f.GetFieldAsInteger64("HYBAS_ID")
+            feats[hid] = {"env": e, "geom": g.Clone(), "next_down": f.GetFieldAsInteger64("NEXT_DOWN"), "valid": g.IsValid(),
                           **{k: f.GetField(k) for k in ("SUB_AREA", "UP_AREA", "PFAF_ID", "MAIN_BAS", "ORDER", "COAST", "ENDO")}}
     ds = None
     return {"feats": feats, "full_up": full_up, "total": total}

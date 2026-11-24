@@ -116,7 +116,10 @@ class TestInventoryProvenanceLicensing(Fixture):
         self.assertEqual(a["status"], "FAIL")                                                   # cited phrase not found
         self.assertTrue(any("cited phrase not found" in x for x in a["problems"]))
         g = licences.assess(d, "geoboundaries_ken_adm1")                                        # aggregator claim only
-        self.assertEqual((g["status"], g["approval_id"]), ("PASS_WITH_LIMITATIONS", "licence:geoboundaries_ken_adm1"))
+        self.assertEqual((g["status"], g["approval_id"]), ("PASS_WITH_LIMITATIONS", "internal_engineering_use_authorized"))
+        dist = licences.distribution("geoboundaries_ken_adm1")                                  # legal question stays open
+        self.assertEqual((dist["clearance"], dist["legal_review_id"]), ("PENDING_LEGAL_REVIEW", "licence:geoboundaries_ken_adm1"))
+        self.assertTrue(all(licences.distribution(k)["clearance"] == "PENDING_LEGAL_REVIEW" for k in licences.TERMS))
         self.assertNotEqual(licences.assess(d, "hydrobasins_africa_v1c")["status"], "PASS")     # custom terms: never auto PASS
 
     def test_limitations_need_an_explicit_owner_approval(self):
@@ -137,7 +140,13 @@ class TestInventoryProvenanceLicensing(Fixture):
         self.assertEqual(c["c"].status, "NOT_VERIFIED")
         self.assertEqual(sorted(ap.by_id), ["x"])
         real = approvals.Approvals.load()                                                       # the committed register
-        self.assertEqual(real.by_id, {}, "no approval may be recorded by tooling")
+        doc = real.doc
+        self.assertTrue(real.by_id and all(a["approved_by"] == "Project owner" and "M3 final remediation brief" in a["reference"]
+                                           for a in real.by_id.values()), "approvals are transcribed owner decisions with a citation")
+        self.assertFalse({a.get("kind") for a in real.by_id.values()} & {"legal", "licence"}, "no legal approval is recorded")
+        self.assertFalse([i for i in real.by_id if i.startswith("licence:") or i in ("adr0008_legal_review", "external_distribution")])
+        self.assertTrue({"adr0008_legal_review", "external_distribution"} <= {x["id"] for x in doc["pending_legal_review"]})
+        self.assertEqual(real.threshold("buffer_tolerance_1m"), 1.0)
 
     def test_unregistered_ocha_cannot_pass_its_layer_gate_and_failed_provenance_is_not_accepted(self):
         from m3qa import bundle
@@ -251,33 +260,73 @@ class TestSoilGridsNative(Fixture):
         self.assertEqual(c["rasters.soilgrids_2_native.texture_closure"].measured["max_abs_deviation"], 2)
         self.assertEqual(out["counties"]["Nairobi"]["layers"]["phh2o_0-5cm_mean"]["conventional"], "/10 → pH")
 
-    def test_nodata_inside_the_extent_needs_an_approved_threshold(self):
+    def _mask_rec(self, d, fn):
+        p = d / soil_native.MASK_RECORD
+        rec = json.loads(p.read_text())
+        fn(rec)
+        p.write_text(json.dumps(rec))
+
+    def test_provider_masking_alone_passes_without_any_threshold(self):
         d = self.copy() / "data"
         rels = set()
         for f in sorted((d / soil_native.OUT_DIR / "nairobi").glob("*.tif")):
             self._rewrite(f, fn_arr=lambda a: np.where(np.arange(a.shape[1])[None, :] % 7 == 0, -32768, a).astype(np.int16))
             rels.add(f.relative_to(d).as_posix())
         self._resync(d, rels)
-        c, _ = self._run(d, self.none)
-        self.assertEqual(c["rasters.soilgrids_2_native.nodata"].status, "NOT_VERIFIED")           # the threshold gap is reported
-        self.assertGreater(c["rasters.soilgrids_2_native.nodata"].measured["worst_layer_pct"], 10)
-        ap = approvals.Approvals({"approvals": [{"id": "soilgrids_nodata_threshold", "decision": "APPROVED", "approved_by": "t",
-                                                 "date": "2026-01-01", "value": 5.0}]})
-        c, _ = self._run(d, ap)
-        self.assertEqual(c["rasters.soilgrids_2_native.nodata"].status, "FAIL")                   # an approved 5 % threshold is applied
+        F.write_mask_record(d)                       # the provider grid has the same NoData (provider masking, ~14 % of cells)
+        c, out = self._run(d, self.none)
+        m = c["rasters.soilgrids_2_native.nodata"]
+        self.assertEqual(m.status, "PASS")
+        self.assertGreater(m.measured["worst_layer_nodata_pct_in_extent_by_county"]["Nairobi"], 10)
+        br = out["nodata_breakdown"]["Nairobi"]
+        self.assertEqual(len(br["nodata_pct_by_layer"]), 2 * len(spec.SOIL_PROPERTIES) * len(spec.SOIL_DEPTHS))
+        self.assertGreater(br["union_mask"]["regions"], 1)                # column stripes: several separate regions
+
+    def test_a_missing_cell_where_the_provider_holds_a_value_fails(self):
+        d = self.copy() / "data"
+        def bad(rec):
+            o = rec["layers"]["clay_0-5cm_mean"]["outputs"]["Mombasa"]
+            o["target_nodata_where_provider_valid"] = 3
+            o["cell_for_cell_identical"] = False
+        self._mask_rec(d, bad)
+        c, _ = self._run(d, self.all)
+        self.assertEqual(c["rasters.soilgrids_2_native.nodata"].status, "FAIL")
+        self.assertEqual(c["rasters.soilgrids_2_native.nodata"].measured["target_nodata_where_provider_valid"], 3)
+
+    def test_an_output_without_an_established_provider_mask_is_not_verified(self):
+        d = self.copy() / "data"
+        self._mask_rec(d, lambda rec: rec["layers"].pop("sand_5-15cm_uncertainty"))
+        c, _ = self._run(d, self.all)
+        self.assertEqual(c["rasters.soilgrids_2_native.nodata"].status, "NOT_VERIFIED")
+        self.assertEqual(c["rasters.soilgrids_2_native.nodata"].measured["outputs_unverified"], 3)
+        (d / soil_native.MASK_RECORD).unlink()
+        c, _ = self._run(d, self.all)
+        self.assertEqual(c["rasters.soilgrids_2_native.nodata"].status, "NOT_VERIFIED")
+
+    def test_valid_zeros_are_preserved_never_treated_as_nodata(self):
+        d = self.copy() / "data"
+        rel = f"{soil_native.OUT_DIR}/nakuru/soc_0-5cm_mean.tif" if "soc" in spec.SOIL_PROPERTIES else f"{soil_native.OUT_DIR}/nakuru/clay_0-5cm_mean.tif"
+        self._rewrite(d / rel, fn_arr=lambda a: np.where(a == -32768, a, 0).astype(np.int16))       # all valid cells are zero
+        self._resync(d, {rel})
+        F.write_mask_record(d)
+        c, out = self._run(d, self.all)
+        self.assertEqual(c["rasters.soilgrids_2_native.nodata"].status, "PASS")
+        self.assertGreater(c["rasters.soilgrids_2_native.nodata"].measured["valid_zero_cells_preserved"], 0)
+        layer = Path(rel).stem
+        self.assertLess(out["nodata_breakdown"]["Nakuru"]["nodata_pct_by_layer"][layer], 1.0)    # zeros are not counted as NoData
 
 
 # ---- 3. processing extents and hydrology ----------------------------------------------------------------------
 
 class TestExtentsAndHydrology(Fixture):
-    def _validate(self, d):
+    def _validate(self, d, ap=None):
         r = Report(); b = boundaries.run(d / "data", r)
         ebc = self.corrected(d / "derived")
         h = hydrology.hydrobasins(d / "data", r, b["targets"], ebc, d / "work", {})
         hydrology.associations(r, b["targets"], ebc, h["basins"], h["selection"], d / "derived")
         sel = {c: {"closure": s["union_closure"]} for c, s in h["selection"].items()}
         orig = {f["county"]: f["geom"] for f in geo.extents(d / "data")[0]}
-        extents.validate_corrected(d / "data", d / "derived", r, b["targets"], h["basins"], sel, orig)
+        extents.validate_corrected(d / "data", d / "derived", r, b["targets"], h["basins"], sel, orig, ap or self.all)
         return r
 
     def test_ground_distance_measurement_is_exact_against_an_independent_geodesic(self):
@@ -295,15 +344,20 @@ class TestExtentsAndHydrology(Fixture):
         c = self.by_id(r)
         for cty in spec.COUNTIES:
             k = f"extents.buffer.{cty.lower()}"
-            self.assertEqual(c[k].status, "PASS_WITH_LIMITATIONS")
-            self.assertLessEqual(abs(c[k].measured["min_m"] - 2000), 1.0)
+            self.assertEqual(c[k].status, "PASS")                                       # owner-approved ±1 m tolerance applied
+            self.assertLessEqual(c[k].measured["max_abs_error_m"], 1.0)
+            self.assertIsNotNone(c[k].measured["mean_m"])
             self.assertEqual(c[k].measured["samples_inside_core"], 0)
             self.assertEqual(len(c[k].measured["sectors"]), 8, "every direction sampled")
             for x in ("selection", "contains_core", "reproducible"):
                 self.assertEqual(c[f"extents.{x}.{cty.lower()}"].status, "PASS", x)
             self.assertEqual(c[f"extents.original_artifact.{cty.lower()}"].status, "INFORMATIONAL")
-        r.apply_approvals(self.none)
-        self.assertEqual(self.by_id(r)["extents.buffer.nairobi"].status, "NOT_VERIFIED")
+        r2 = self._validate(d, approvals.Approvals({"approvals": []}))                          # no tolerance approved → never PASS
+        r2.apply_approvals(self.none)
+        self.assertEqual(self.by_id(r2)["extents.buffer.nairobi"].status, "NOT_VERIFIED")
+        tight = approvals.Approvals({"approvals": [{"id": "buffer_tolerance_1m", "decision": "APPROVED", "approved_by": "t",
+                                                    "date": "2026-01-01", "value": 0.001}]})
+        self.assertEqual(self.by_id(self._validate(d, tight))["extents.buffer.nakuru"].status, "FAIL")   # the threshold is applied
 
     def test_a_2000_unit_buffer_in_epsg6933_is_rejected(self):
         from m3qa.tests.make_bundle import break_extents
@@ -379,12 +433,27 @@ class TestExtentsAndHydrology(Fixture):
         ds = None
         arch.unlink(); F._zip(arch, sorted(x.glob("rivers.*")))
         r2 = Report()
-        hydrology.hydrorivers(tmp / "data", r2, ebc, h["basins"], h["selection"], {})
+        out2 = hydrology.hydrorivers(tmp / "data", r2, ebc, h["basins"], h["selection"], {}, self.all)
         c = self.by_id(r2)["hydrology.hydrorivers.omissions.nairobi"]
         self.assertEqual(c.measured["without_reach"], 2)
         self.assertEqual(c.measured["explained"], 1)
-        self.assertEqual(c.measured["for_review"], [big])
-        self.assertEqual(c.status, "NOT_VERIFIED")                           # listed for review, not a missing-data FAIL
+        self.assertEqual(c.measured["unattributed_listed"], [big])
+        self.assertEqual(c.status, "NOT_VERIFIED")                           # not one of the owner-approved catchments
+        self.assertEqual(c.measured["geometric_crossings"][str(big)], 0)     # its reaches were removed: nothing crosses it
+        disp = out2["dispositions"]["Nairobi"][str(big)]
+        self.assertEqual(disp["attributed_reaches"], 0)
+        self.assertFalse(disp["explained_by_upland_lt_10km2"])
+        self.assertTrue(all(r["basin"] != big for r in out2["reaches"].values()))           # no reach reassigned to it
+
+    def test_the_owner_approved_unattributed_catchments_are_an_approved_limitation_not_a_failure(self):
+        from m3qa import hydrology as H
+        r = Report()
+        kw = dict(requirement="", threshold="", authority="", dataset="", scope="", method="")
+        st = "PASS_WITH_LIMITATIONS" if {1120044500, 1122080990} <= H.APPROVED_UNATTRIBUTED else "FAIL"
+        r.add(id="hydrology.hydrorivers.omissions.nakuru", measured=1, status=st, approval_id="hydrorivers_unattributed_catchments", **kw)
+        r.apply_approvals(self.all)
+        self.assertEqual(self.by_id(r)["hydrology.hydrorivers.omissions.nakuru"].status, "PASS_WITH_LIMITATIONS")
+        self.assertEqual(H.APPROVED_UNATTRIBUTED, {1120044500, 1120047610, 1122079580, 1122080990})
 
     def test_raster_coverage_is_recalculated_on_the_corrected_extents(self):
         r = Report(); b = boundaries.run(self.root, r)
@@ -493,3 +562,84 @@ class TestSlope(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---- CHIRPS re-crop and performance-path equivalence -------------------------------------------------------------
+
+class TestChirpsRecropAndEquivalence(Fixture):
+    def test_recrop_extends_coverage_and_keeps_the_original_pixels(self):
+        from m3qa import chirps_recrop as C
+        rec = json.loads((self.root / C.RECORD).read_text())
+        self.assertEqual(rec["status"], "OK")
+        self.assertEqual(rec["summary"]["overlap_bit_identical"], rec["summary"]["months"])
+        m0 = next(iter(rec["months"].values()))
+        w, o = m0["source_window_px"], m0["previous_window_px"]
+        self.assertTrue(w[2] * w[3] > o[2] * o[3], "the corrected window is larger than the original")
+        orig = rasters.footprint_wgs84(self.root / m0["original_crop"])
+        new = rasters.footprint_wgs84(self.root / m0["path"])
+        ext = self.corrected()
+        self.assertTrue(any(rasters.coverage_pct(g, [orig]) < 99.999 for g in ext.values()), "the original crop had a gap")
+        self.assertTrue(all(rasters.coverage_pct(g, [new]) >= 99.999 for g in ext.values()))
+        r = Report(); b = boundaries.run(self.root, r)
+        rasters.chirps(self.root, r, b["targets"], ext, {})
+        c = self.by_id(r)
+        for k in ("periods", "grid", "values", "coverage"):
+            self.assertEqual(c[f"rasters.chirps_v3_monthly_m3_extent.{k}"].status, "PASS", k)
+
+    def test_recrop_refuses_a_source_that_is_not_the_recorded_file(self):
+        from m3qa import chirps_recrop as C
+        d = self.copy()
+        shutil.rmtree(d / "data" / C.OUT_DIR)
+        m = json.loads((d / "data/manifest.json").read_text())
+        rel = next(p for p, r in sorted(m["files"].items()) if r["dataset_id"] == C.OLD_DS)
+        src = Path(m["files"][rel]["chirps"]["retrieval_url"])
+        changed = d / "changed-source.tif"
+        ds = gdal.Open(str(src)); a = ds.ReadAsArray(); gt = ds.GetGeoTransform(); wkt = ds.GetProjection(); ds = None
+        a[8, 8] += 1.0                                                           # a cell inside the original crop differs
+        F._raster(changed, a.astype(np.float32), gt, wkt)
+        m["files"][rel]["chirps"]["retrieval_url"] = str(changed)
+        m["files"][rel]["chirps"]["mirror_published_source_bytes"] = changed.stat().st_size
+        (d / "data/manifest.json").write_text(json.dumps(m))
+        out = C.recrop(d / "data", d / "derived", workers=1)
+        self.assertEqual(out["status"], "INCOMPLETE")
+        self.assertIn(rel, out["errors"])
+        self.assertIn("overlap identical False", out["errors"][rel])
+        m["files"][rel]["chirps"]["mirror_published_source_bytes"] = 1                   # size ≠ the published size
+        (d / "data/manifest.json").write_text(json.dumps(m))
+        out = C.recrop(d / "data", d / "derived", workers=1)
+        self.assertIn("mirror-published", out["errors"][rel])
+
+    def test_recrop_is_resumable_and_never_touches_the_original_crops(self):
+        from m3qa import chirps_recrop as C
+        d = self.copy()
+        before = {p.name: _sha(p) for p in (d / "data/rainfall/chirps_v3/monthly_m3_extent").glob("*.tif")}
+        out = C.recrop(d / "data", d / "derived", workers=1)
+        self.assertEqual(out["status"], "OK")
+        self.assertEqual({p.name: _sha(p) for p in (d / "data/rainfall/chirps_v3/monthly_m3_extent").glob("*.tif")}, before)
+        self.assertTrue(all(m.get("resumed") for m in out["months"].values()))
+
+    def test_streamed_slope_validation_equals_the_whole_array_result(self):
+        rec = derived.load(self.droot)["products"][slope.SLOPE_PRODUCT]
+        rel = sorted(rec["files"])[0]
+        sp = self.droot / rel
+        dp = self.droot / rel.replace("m3_slope_dsm_glo30_", "m3_dem_glo30_dsm_")
+        cty = next(c for c in spec.COUNTIES if spec.COUNTY_SLUG[c] in rel)
+        ext = self.corrected()[cty]
+        a = slope.validate_file(sp, dp, ext, block_rows=7)
+        b = slope.validate_file(sp, dp, ext, block_rows=100000)
+        for k in a:
+            if k == "mean_deg":
+                self.assertAlmostEqual(a[k], b[k], places=9)
+            else:
+                self.assertEqual(a[k], b[k], k)
+        arr = gdal.Open(str(sp)).ReadAsArray()
+        v = arr[arr != slope.NODATA]
+        self.assertEqual(a["max_deg"], float(v.max()))
+        self.assertEqual(a["extent_nodata_pixels"], 0)
+
+    def test_buffer_measurement_is_deterministic(self):
+        ext = self.corrected()["Nairobi"]
+        core = ext.Buffer(-0.018)
+        a, b = geo.measure_ground_buffer(ext, core), geo.measure_ground_buffer(ext, core)
+        self.assertEqual(a, b)
+        self.assertEqual(a["samples"], sum(s["n"] for s in a["sectors"].values()))

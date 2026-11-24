@@ -4,9 +4,9 @@
 > Milestone 2 progress and its verified scope: [08-m2-spatial-foundation.md](08-m2-spatial-foundation.md)
 > (database, roles, migrations, provenance contract, publication boundary; boundaries, tiles and the
 > twin API are not yet delivered — see its §1).
-> Milestone 3 acceptance: [09-m3-environmental-acceptance.md](09-m3-environmental-acceptance.md) — **INCOMPLETE**
-> after remediation (technical blockers fixed; outstanding owner decisions and one CHIRPS coverage shortfall in its
-> §R; original findings in its §1–§10).
+> Milestone 3 acceptance: [09-m3-environmental-acceptance.md](09-m3-environmental-acceptance.md) — **technical ACCEPTED WITH LIMITATIONS** (§F)
+> (final remediation 2026-11-24; earlier assessments in §R and §1–§10). External distribution of M3 source data:
+> **not cleared — legal review pending** (ADR-0008). Quality framework: [geospatial-data-quality-framework.md](geospatial-data-quality-framework.md).
 > Decision IDs refer to [decisions/](decisions/README.md).
 
 ## 1. Dependency graph

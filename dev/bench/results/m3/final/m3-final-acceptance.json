@@ -1,0 +1,2017 @@
+{
+ "database": {
+  "accepted_layers": [
+   "boundaries_geoboundaries",
+   "boundaries_ocha",
+   "chirps_v3_monthly",
+   "dem_glo30",
+   "hydrobasins_l12",
+   "hydrorivers",
+   "processing_extents",
+   "slope_dsm_glo30",
+   "soilgrids_2",
+   "worldcover_2021"
+  ],
+  "all_reingests_no_op": true,
+  "all_verifications_zero": true,
+  "bundle_format": "pe-m3-ingest-bundle/3",
+  "bundle_sha256": "05efc86b07be4ac67fa4420456257ce702916c87669aa48293e2c23cb6ce34fa",
+  "environment": {
+   "cluster": "throwaway initdb cluster (fsync off), loopback only",
+   "cpu_count": 8,
+   "loadavg_end": [
+    1.12890625,
+    1.173828125,
+    1.48828125
+   ],
+   "postgres": {
+    "postgis": "POSTGIS=\"3.2.0 c3e3cc0\" [EXTENSION] PGSQL=\"140\" GEOS=\"3.10.2-CAPI-1.16.0\" PROJ=\"8.2.1\" LIBXML=\"2.9.12\" LIBJSON=\"0.15\" LIBPROTOBUF=\"1.3.3\" WAGYU=\"0.5.0 (Internal)\"",
+    "server_version": "14.24 (Ubuntu 14.24-0ubuntu0.22.04.1)"
+   },
+   "python": "3.10.12"
+  },
+  "identical_logical_results": true,
+  "ingest_s": {
+   "max": 2.691942026023753,
+   "median": 1.9554078279761598,
+   "n": 5,
+   "p95": 2.691942026023753,
+   "values": [
+    2.691942026023753,
+    1.8074750340019818,
+    1.9554078279761598,
+    2.0101530560059473,
+    1.85270796000259
+   ]
+  },
+  "layer_gates": {
+   "boundaries_geoboundaries": "PASS_WITH_LIMITATIONS",
+   "boundaries_ocha": "PASS",
+   "chirps_v3_monthly": "PASS",
+   "dem_glo30": "PASS_WITH_LIMITATIONS",
+   "hydrobasins_l12": "PASS_WITH_LIMITATIONS",
+   "hydrorivers": "PASS_WITH_LIMITATIONS",
+   "processing_extents": "PASS_WITH_LIMITATIONS",
+   "slope_dsm_glo30": "PASS_WITH_LIMITATIONS",
+   "soilgrids_2": "PASS",
+   "worldcover_2021": "PASS"
+  },
+  "reingest_s": {
+   "max": 0.20305279400781728,
+   "median": 0.0583361980097834,
+   "n": 5,
+   "p95": 0.20305279400781728,
+   "values": [
+    0.20305279400781728,
+    0.060745497001335025,
+    0.0540978979843203,
+    0.05797619902295992,
+    0.0583361980097834
+   ]
+  },
+  "runs": [
+   {
+    "counts": {
+     "admin_units": 48,
+     "boundary_versions": 94,
+     "boundary_versions_by_source": {
+      "m3.geoboundaries_ken_adm1": 47,
+      "m3.ocha_codab_ken": 47
+     },
+     "catchment_river_status": 5,
+     "catchments": 183,
+     "coverage_by_state": {
+      "validated": 54,
+      "validated_with_limitations": 24
+     },
+     "coverage_records": 78,
+     "db_bytes": 26676571,
+     "extents": 3,
+     "generations": 1,
+     "processing_inputs": 837,
+     "provenance": 10,
+     "provenance_by_review_state": {
+      "auto_checked": 4,
+      "reviewed": 6
+     },
+     "raster_assets": 825,
+     "raster_assets_by_layer": {
+      "chirps_v3_monthly": 550,
+      "dem_glo30": 11,
+      "slope_dsm_glo30": 6,
+      "soilgrids_2": 252,
+      "worldcover_2021": 6
+     },
+     "rivers": 1152,
+     "source_codes": 94,
+     "source_codes_by_source": {
+      "m3.geoboundaries_ken_adm1": 47,
+      "m3.ocha_codab_ken": 47
+     }
+    },
+    "database": "twin_m3bench_1_1a0d04",
+    "ingest_s": 2.691942026023753,
+    "migrations_applied": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "privilege_audit_findings": [],
+    "reingest_changed_nothing": true,
+    "reingest_s": 0.20305279400781728,
+    "run": 1,
+    "schema_findings": [],
+    "verify": {
+     "accepted_records_from_unaccepted_layers": 0,
+     "boundary_rows_without_source_and_version": 0,
+     "catchments_without_provenance": 0,
+     "coverage_validated_without_accepted_gate": 0,
+     "extents_not_containing_their_catchments": 0,
+     "extents_with_unaccepted_dependencies": 0,
+     "limitations_accepted_without_owner_approval": 0,
+     "m3_layers_without_hashed_inputs": 0,
+     "raster_assets_not_in_hashed_inputs": 0,
+     "rivers_without_provenance": 0,
+     "unaccepted_gates_marked_reviewed": 0,
+     "unattributed_catchments_without_owner_approval": 0,
+     "unattributed_status_for_catchments_with_attributed_reaches": 0
+    },
+    "verify_after_reingest": {
+     "accepted_records_from_unaccepted_layers": 0,
+     "boundary_rows_without_source_and_version": 0,
+     "catchments_without_provenance": 0,
+     "coverage_validated_without_accepted_gate": 0,
+     "extents_not_containing_their_catchments": 0,
+     "extents_with_unaccepted_dependencies": 0,
+     "limitations_accepted_without_owner_approval": 0,
+     "m3_layers_without_hashed_inputs": 0,
+     "raster_assets_not_in_hashed_inputs": 0,
+     "rivers_without_provenance": 0,
+     "unaccepted_gates_marked_reviewed": 0,
+     "unattributed_catchments_without_owner_approval": 0,
+     "unattributed_status_for_catchments_with_attributed_reaches": 0
+    }
+   },
+   {
+    "counts": {
+     "admin_units": 48,
+     "boundary_versions": 94,
+     "boundary_versions_by_source": {
+      "m3.geoboundaries_ken_adm1": 47,
+      "m3.ocha_codab_ken": 47
+     },
+     "catchment_river_status": 5,
+     "catchments": 183,
+     "coverage_by_state": {
+      "validated": 54,
+      "validated_with_limitations": 24
+     },
+     "coverage_records": 78,
+     "db_bytes": 26684763,
+     "extents": 3,
+     "generations": 1,
+     "processing_inputs": 837,
+     "provenance": 10,
+     "provenance_by_review_state": {
+      "auto_checked": 4,
+      "reviewed": 6
+     },
+     "raster_assets": 825,
+     "raster_assets_by_layer": {
+      "chirps_v3_monthly": 550,
+      "dem_glo30": 11,
+      "slope_dsm_glo30": 6,
+      "soilgrids_2": 252,
+      "worldcover_2021": 6
+     },
+     "rivers": 1152,
+     "source_codes": 94,
+     "source_codes_by_source": {
+      "m3.geoboundaries_ken_adm1": 47,
+      "m3.ocha_codab_ken": 47
+     }
+    },
+    "database": "twin_m3bench_2_5426c9",
+    "ingest_s": 1.8074750340019818,
+    "migrations_applied": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "privilege_audit_findings": [],
+    "reingest_changed_nothing": true,
+    "reingest_s": 0.060745497001335025,
+    "run": 2,
+    "schema_findings": [],
+    "verify": {
+     "accepted_records_from_unaccepted_layers": 0,
+     "boundary_rows_without_source_and_version": 0,
+     "catchments_without_provenance": 0,
+     "coverage_validated_without_accepted_gate": 0,
+     "extents_not_containing_their_catchments": 0,
+     "extents_with_unaccepted_dependencies": 0,
+     "limitations_accepted_without_owner_approval": 0,
+     "m3_layers_without_hashed_inputs": 0,
+     "raster_assets_not_in_hashed_inputs": 0,
+     "rivers_without_provenance": 0,
+     "unaccepted_gates_marked_reviewed": 0,
+     "unattributed_catchments_without_owner_approval": 0,
+     "unattributed_status_for_catchments_with_attributed_reaches": 0
+    },
+    "verify_after_reingest": {
+     "accepted_records_from_unaccepted_layers": 0,
+     "boundary_rows_without_source_and_version": 0,
+     "catchments_without_provenance": 0,
+     "coverage_validated_without_accepted_gate": 0,
+     "extents_not_containing_their_catchments": 0,
+     "extents_with_unaccepted_dependencies": 0,
+     "limitations_accepted_without_owner_approval": 0,
+     "m3_layers_without_hashed_inputs": 0,
+     "raster_assets_not_in_hashed_inputs": 0,
+     "rivers_without_provenance": 0,
+     "unaccepted_gates_marked_reviewed": 0,
+     "unattributed_catchments_without_owner_approval": 0,
+     "unattributed_status_for_catchments_with_attributed_reaches": 0
+    }
+   },
+   {
+    "counts": {
+     "admin_units": 48,
+     "boundary_versions": 94,
+     "boundary_versions_by_source": {
+      "m3.geoboundaries_ken_adm1": 47,
+      "m3.ocha_codab_ken": 47
+     },
+     "catchment_river_status": 5,
+     "catchments": 183,
+     "coverage_by_state": {
+      "validated": 54,
+      "validated_with_limitations": 24
+     },
+     "coverage_records": 78,
+     "db_bytes": 26701147,
+     "extents": 3,
+     "generations": 1,
+     "processing_inputs": 837,
+     "provenance": 10,
+     "provenance_by_review_state": {
+      "auto_checked": 4,
+      "reviewed": 6
+     },
+     "raster_assets": 825,
+     "raster_assets_by_layer": {
+      "chirps_v3_monthly": 550,
+      "dem_glo30": 11,
+      "slope_dsm_glo30": 6,
+      "soilgrids_2": 252,
+      "worldcover_2021": 6
+     },
+     "rivers": 1152,
+     "source_codes": 94,
+     "source_codes_by_source": {
+      "m3.geoboundaries_ken_adm1": 47,
+      "m3.ocha_codab_ken": 47
+     }
+    },
+    "database": "twin_m3bench_3_9ba799",
+    "ingest_s": 1.9554078279761598,
+    "migrations_applied": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "privilege_audit_findings": [],
+    "reingest_changed_nothing": true,
+    "reingest_s": 0.0540978979843203,
+    "run": 3,
+    "schema_findings": [],
+    "verify": {
+     "accepted_records_from_unaccepted_layers": 0,
+     "boundary_rows_without_source_and_version": 0,
+     "catchments_without_provenance": 0,
+     "coverage_validated_without_accepted_gate": 0,
+     "extents_not_containing_their_catchments": 0,
+     "extents_with_unaccepted_dependencies": 0,
+     "limitations_accepted_without_owner_approval": 0,
+     "m3_layers_without_hashed_inputs": 0,
+     "raster_assets_not_in_hashed_inputs": 0,
+     "rivers_without_provenance": 0,
+     "unaccepted_gates_marked_reviewed": 0,
+     "unattributed_catchments_without_owner_approval": 0,
+     "unattributed_status_for_catchments_with_attributed_reaches": 0
+    },
+    "verify_after_reingest": {
+     "accepted_records_from_unaccepted_layers": 0,
+     "boundary_rows_without_source_and_version": 0,
+     "catchments_without_provenance": 0,
+     "coverage_validated_without_accepted_gate": 0,
+     "extents_not_containing_their_catchments": 0,
+     "extents_with_unaccepted_dependencies": 0,
+     "limitations_accepted_without_owner_approval": 0,
+     "m3_layers_without_hashed_inputs": 0,
+     "raster_assets_not_in_hashed_inputs": 0,
+     "rivers_without_provenance": 0,
+     "unaccepted_gates_marked_reviewed": 0,
+     "unattributed_catchments_without_owner_approval": 0,
+     "unattributed_status_for_catchments_with_attributed_reaches": 0
+    }
+   },
+   {
+    "counts": {
+     "admin_units": 48,
+     "boundary_versions": 94,
+     "boundary_versions_by_source": {
+      "m3.geoboundaries_ken_adm1": 47,
+      "m3.ocha_codab_ken": 47
+     },
+     "catchment_river_status": 5,
+     "catchments": 183,
+     "coverage_by_state": {
+      "validated": 54,
+      "validated_with_limitations": 24
+     },
+     "coverage_records": 78,
+     "db_bytes": 26701147,
+     "extents": 3,
+     "generations": 1,
+     "processing_inputs": 837,
+     "provenance": 10,
+     "provenance_by_review_state": {
+      "auto_checked": 4,
+      "reviewed": 6
+     },
+     "raster_assets": 825,
+     "raster_assets_by_layer": {
+      "chirps_v3_monthly": 550,
+      "dem_glo30": 11,
+      "slope_dsm_glo30": 6,
+      "soilgrids_2": 252,
+      "worldcover_2021": 6
+     },
+     "rivers": 1152,
+     "source_codes": 94,
+     "source_codes_by_source": {
+      "m3.geoboundaries_ken_adm1": 47,
+      "m3.ocha_codab_ken": 47
+     }
+    },
+    "database": "twin_m3bench_4_72563b",
+    "ingest_s": 2.0101530560059473,
+    "migrations_applied": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "privilege_audit_findings": [],
+    "reingest_changed_nothing": true,
+    "reingest_s": 0.05797619902295992,
+    "run": 4,
+    "schema_findings": [],
+    "verify": {
+     "accepted_records_from_unaccepted_layers": 0,
+     "boundary_rows_without_source_and_version": 0,
+     "catchments_without_provenance": 0,
+     "coverage_validated_without_accepted_gate": 0,
+     "extents_not_containing_their_catchments": 0,
+     "extents_with_unaccepted_dependencies": 0,
+     "limitations_accepted_without_owner_approval": 0,
+     "m3_layers_without_hashed_inputs": 0,
+     "raster_assets_not_in_hashed_inputs": 0,
+     "rivers_without_provenance": 0,
+     "unaccepted_gates_marked_reviewed": 0,
+     "unattributed_catchments_without_owner_approval": 0,
+     "unattributed_status_for_catchments_with_attributed_reaches": 0
+    },
+    "verify_after_reingest": {
+     "accepted_records_from_unaccepted_layers": 0,
+     "boundary_rows_without_source_and_version": 0,
+     "catchments_without_provenance": 0,
+     "coverage_validated_without_accepted_gate": 0,
+     "extents_not_containing_their_catchments": 0,
+     "extents_with_unaccepted_dependencies": 0,
+     "limitations_accepted_without_owner_approval": 0,
+     "m3_layers_without_hashed_inputs": 0,
+     "raster_assets_not_in_hashed_inputs": 0,
+     "rivers_without_provenance": 0,
+     "unaccepted_gates_marked_reviewed": 0,
+     "unattributed_catchments_without_owner_approval": 0,
+     "unattributed_status_for_catchments_with_attributed_reaches": 0
+    }
+   },
+   {
+    "counts": {
+     "admin_units": 48,
+     "boundary_versions": 94,
+     "boundary_versions_by_source": {
+      "m3.geoboundaries_ken_adm1": 47,
+      "m3.ocha_codab_ken": 47
+     },
+     "catchment_river_status": 5,
+     "catchments": 183,
+     "coverage_by_state": {
+      "validated": 54,
+      "validated_with_limitations": 24
+     },
+     "coverage_records": 78,
+     "db_bytes": 26676571,
+     "extents": 3,
+     "generations": 1,
+     "processing_inputs": 837,
+     "provenance": 10,
+     "provenance_by_review_state": {
+      "auto_checked": 4,
+      "reviewed": 6
+     },
+     "raster_assets": 825,
+     "raster_assets_by_layer": {
+      "chirps_v3_monthly": 550,
+      "dem_glo30": 11,
+      "slope_dsm_glo30": 6,
+      "soilgrids_2": 252,
+      "worldcover_2021": 6
+     },
+     "rivers": 1152,
+     "source_codes": 94,
+     "source_codes_by_source": {
+      "m3.geoboundaries_ken_adm1": 47,
+      "m3.ocha_codab_ken": 47
+     }
+    },
+    "database": "twin_m3bench_5_7d26de",
+    "ingest_s": 1.85270796000259,
+    "migrations_applied": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "privilege_audit_findings": [],
+    "reingest_changed_nothing": true,
+    "reingest_s": 0.0583361980097834,
+    "run": 5,
+    "schema_findings": [],
+    "verify": {
+     "accepted_records_from_unaccepted_layers": 0,
+     "boundary_rows_without_source_and_version": 0,
+     "catchments_without_provenance": 0,
+     "coverage_validated_without_accepted_gate": 0,
+     "extents_not_containing_their_catchments": 0,
+     "extents_with_unaccepted_dependencies": 0,
+     "limitations_accepted_without_owner_approval": 0,
+     "m3_layers_without_hashed_inputs": 0,
+     "raster_assets_not_in_hashed_inputs": 0,
+     "rivers_without_provenance": 0,
+     "unaccepted_gates_marked_reviewed": 0,
+     "unattributed_catchments_without_owner_approval": 0,
+     "unattributed_status_for_catchments_with_attributed_reaches": 0
+    },
+    "verify_after_reingest": {
+     "accepted_records_from_unaccepted_layers": 0,
+     "boundary_rows_without_source_and_version": 0,
+     "catchments_without_provenance": 0,
+     "coverage_validated_without_accepted_gate": 0,
+     "extents_not_containing_their_catchments": 0,
+     "extents_with_unaccepted_dependencies": 0,
+     "limitations_accepted_without_owner_approval": 0,
+     "m3_layers_without_hashed_inputs": 0,
+     "raster_assets_not_in_hashed_inputs": 0,
+     "rivers_without_provenance": 0,
+     "unaccepted_gates_marked_reviewed": 0,
+     "unattributed_catchments_without_owner_approval": 0,
+     "unattributed_status_for_catchments_with_attributed_reaches": 0
+    }
+   }
+  ],
+  "schema_and_privileges_clean": true
+ },
+ "db_like_for_like": {
+  "base": {
+   "code": "/tmp/claude-1002/-home-christinendungu--cache-claude-hfi--home-christinendungu-src-PE-oak/3f7bdc5c-73b6-4666-8884-0c7e4fd77473/scratchpad/base",
+   "ingest_s": {
+    "max": 4.109305648016743,
+    "median": 3.54167515100562,
+    "n": 5,
+    "p95": 4.109305648016743,
+    "values": [
+     2.8955230260035023,
+     3.6970236450142693,
+     4.109305648016743,
+     3.54167515100562,
+     3.459549718972994
+    ]
+   },
+   "queries": {
+    "county_area_geodesic": {
+     "max_ms": 29.317898995941505,
+     "median_ms": 7.218299506348558,
+     "n": 600,
+     "p95_ms": 15.19459899282083
+    },
+    "coverage_lookup": {
+     "max_ms": 4.960999998729676,
+     "median_ms": 0.6236999906832352,
+     "n": 600,
+     "p95_ms": 1.7828999843914062
+    },
+    "identify_county_point": {
+     "max_ms": 2.1976999996695668,
+     "median_ms": 0.70334950578399,
+     "n": 600,
+     "p95_ms": 1.1155989777762443
+    },
+    "status": "MEASURED"
+   },
+   "reingest_s": {
+    "max": 0.1102098960254807,
+    "median": 0.08950599699164741,
+    "n": 5,
+    "p95": 0.1102098960254807,
+    "values": [
+     0.07417569297831506,
+     0.1102098960254807,
+     0.08577509800670668,
+     0.08950599699164741,
+     0.09421380699495785
+    ]
+   }
+  },
+  "identical_logical_results_base_vs_new": true,
+  "new": {
+   "code": "/home/christinendungu/.cache/claude-hfi/-home-christinendungu-src-PE/oak",
+   "ingest_s": {
+    "max": 2.289860860997578,
+    "median": 1.991528073005611,
+    "n": 5,
+    "p95": 2.289860860997578,
+    "values": [
+     1.8720561010122765,
+     2.124287208978785,
+     1.991528073005611,
+     2.289860860997578,
+     1.896924347995082
+    ]
+   },
+   "queries": {
+    "county_area_geodesic": {
+     "max_ms": 19.016706006368622,
+     "median_ms": 7.095099994330667,
+     "n": 600,
+     "p95_ms": 14.717199985170737
+    },
+    "county_area_geodesic_stored": {
+     "max_ms": 1.6211000038310885,
+     "median_ms": 0.6330000032903627,
+     "n": 600,
+     "p95_ms": 0.9610999841243029
+    },
+    "coverage_lookup": {
+     "max_ms": 1.5814000216778368,
+     "median_ms": 0.7004000071901828,
+     "n": 600,
+     "p95_ms": 0.9920000156853348
+    },
+    "identify_county_point": {
+     "max_ms": 5.2524019847624,
+     "median_ms": 1.552600515424274,
+     "n": 600,
+     "p95_ms": 2.5241010007448494
+    },
+    "status": "MEASURED"
+   },
+   "reingest_s": {
+    "max": 0.07167250200291164,
+    "median": 0.06135100300889462,
+    "n": 5,
+    "p95": 0.07167250200291164,
+    "values": [
+     0.0606293159944471,
+     0.06135100300889462,
+     0.06396290200063959,
+     0.07167250200291164,
+     0.055566801980603486
+    ]
+   }
+  },
+  "per_table": {
+   "admin_boundary_version": "identical",
+   "admin_unit": "identical",
+   "admin_unit_source_code": "identical",
+   "coverage_record": "identical",
+   "hydro_catchment": "identical",
+   "processing_extent": "identical",
+   "processing_input": "identical",
+   "provenance": "same rows; provenance additionally records the licensing states (internal use / distribution clearance)"
+  }
+ },
+ "distribution_clearance": {
+  "sources": {
+   "chirps_v3_monthly_m3_extent": {
+    "attribution": "Credit the Climate Hazards Center; cite Funk et al. (2026), Sci Data 13, 718",
+    "authorised": "internal engineering and private database integration only (internal_engineering_use_authorized); no publication, customer export or commercial redistribution",
+    "clearance": "PENDING_LEGAL_REVIEW",
+    "conditions": [
+     "credit CHC"
+    ],
+    "internal_use": {
+     "open_questions": [],
+     "supporting_clause": "unrestricted with credit"
+    },
+    "legal_review": "pending (owner-handled, ADR-0008)",
+    "legal_review_id": "adr0008_legal_review",
+    "licence_as_stated": "CC-BY 4.0 / public domain dedication (CHC statement)",
+    "restrictions": [
+     "credit CHC; retrieved from a third-party mirror (provider terms are CHC's)"
+    ],
+    "source": "chirps_v3_monthly_m3_extent"
+   },
+   "copernicus_dem_glo30_public": {
+    "attribution": "\u00a9 DLR e.V. 2010-2014 and \u00a9 Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. Modified data: 'produced using Copernicus WorldDEM-30 \u00a9 DLR e.V. 2010-2014 and \u00a9 Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved'",
+    "authorised": "internal engineering and private database integration only (internal_engineering_use_authorized); no publication, customer export or commercial redistribution",
+    "clearance": "PENDING_LEGAL_REVIEW",
+    "conditions": [
+     "distribution must carry the liability notice 'The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30'",
+     "no impression of official endorsement",
+     "subsequent users must be bound by the same obligations",
+     "provided 'as is'; the user indemnifies the licensor and provider"
+    ],
+    "internal_use": {
+     "open_questions": [
+      "whether the 'Copernicus WorldDEM-30' licence text governs the acquired 'GLO-30 Public' tiles (identification via AWS registry \u2192 CDSE page)"
+     ],
+     "supporting_clause": "Article 4: 'reproduction; distribution; communication to the General Public; adaptation, modification and combination with other data and information'"
+    },
+    "legal_review": "pending (owner-handled, ADR-0008)",
+    "legal_review_id": "licence:copernicus_dem_glo30_public",
+    "licence_as_stated": "Licence for the use of the Copernicus WorldDEM-30 by the general public (ESA; custom licence)",
+    "restrictions": [
+     "mandatory copyright notice and liability disclaimer on distribution; subsequent users bound; no implied endorsement"
+    ],
+    "source": "copernicus_dem_glo30_public"
+   },
+   "esa_worldcover_2021_v200": {
+    "attribution": "\u00a9 ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium (as required by the product)",
+    "authorised": "internal engineering and private database integration only (internal_engineering_use_authorized); no publication, customer export or commercial redistribution",
+    "clearance": "PENDING_LEGAL_REVIEW",
+    "conditions": [
+     "attribution"
+    ],
+    "internal_use": {
+     "open_questions": [],
+     "supporting_clause": "CC-BY 4.0"
+    },
+    "legal_review": "pending (owner-handled, ADR-0008)",
+    "legal_review_id": "adr0008_legal_review",
+    "licence_as_stated": "CC-BY 4.0 (stated in the 'license' metadata item of every acquired tile)",
+    "restrictions": [
+     "CC-BY 4.0 attribution as required by the product"
+    ],
+    "source": "esa_worldcover_2021_v200"
+   },
+   "geoboundaries_ken_adm1": {
+    "attribution": "geoBoundaries (Runfola et al. 2020); RCMRD",
+    "authorised": "internal engineering and private database integration only (internal_engineering_use_authorized); no publication, customer export or commercial redistribution",
+    "clearance": "PENDING_LEGAL_REVIEW",
+    "conditions": [],
+    "internal_use": {
+     "open_questions": [
+      "RCMRD's own terms for the source data were not obtained"
+     ],
+     "supporting_clause": "geoBoundaries metadata: boundaryLicense 'Public Domain' (aggregator declaration)"
+    },
+    "legal_review": "pending (owner-handled, ADR-0008)",
+    "legal_review_id": "licence:geoboundaries_ken_adm1",
+    "licence_as_stated": "'Public Domain' as declared in the geoBoundaries metadata",
+    "restrictions": [
+     "licence established only from the aggregator's declaration"
+    ],
+    "source": "geoboundaries_ken_adm1"
+   },
+   "hydrobasins_africa_v1c": {
+    "attribution": "Exhibit B statement ('This product \u2026 incorporates data from the HydroSHEDS version 1 database which is \u00a9 World Wildlife Fund, Inc. (2006-2022) \u2026'); citation Lehner & Grill (2013)",
+    "authorised": "internal engineering and private database integration only (internal_engineering_use_authorized); no publication, customer export or commercial redistribution",
+    "clearance": "PENDING_LEGAL_REVIEW",
+    "conditions": [
+     "no licensing or distribution as a stand-alone product",
+     "no decompiling / reverse engineering",
+     "indemnification of WWF",
+     "terminates automatically on breach or at WWF's sole discretion",
+     "required attributions (Exhibit B)"
+    ],
+    "internal_use": {
+     "open_questions": [
+      "whether storing the catchment polygons in the twin database and deriving processing extents is 'integration with Derivative Works' within 2.1.1",
+      "2.1.2 forbids licensing or distributing the Licensed Materials 'as a stand-alone product': any export of catchment geometry needs legal review"
+     ],
+     "supporting_clause": "2.1.1 Development: 'use, reproduce, display, and perform the Licensed Materials to the extent necessary to integrate the Licensed Materials with Derivative Works'"
+    },
+    "legal_review": "pending (owner-handled, ADR-0008)",
+    "legal_review_id": "licence:hydrosheds_v1",
+    "licence_as_stated": "HydroSHEDS version 1 License Agreement (Appendix A, HydroSHEDS Technical Documentation v1.4); HydroBASINS is 'covered by the same License Agreement'",
+    "restrictions": [
+     "no stand-alone redistribution; distribution only incorporated in Derivative Works under an EULA at least as protective; Exhibit B attribution; indemnity; termination at WWF's discretion"
+    ],
+    "source": "hydrobasins_africa_v1c"
+   },
+   "hydrorivers_africa_v10": {
+    "attribution": "Exhibit B statement; citation Lehner & Grill (2013)",
+    "authorised": "internal engineering and private database integration only (internal_engineering_use_authorized); no publication, customer export or commercial redistribution",
+    "clearance": "PENDING_LEGAL_REVIEW",
+    "conditions": [
+     "as HydroBASINS"
+    ],
+    "internal_use": {
+     "open_questions": [
+      "as HydroBASINS; reach geometries must not be exported stand-alone"
+     ],
+     "supporting_clause": "as HydroBASINS (same HydroSHEDS v1 License Agreement, 2.1.1)"
+    },
+    "legal_review": "pending (owner-handled, ADR-0008)",
+    "legal_review_id": "licence:hydrosheds_v1",
+    "licence_as_stated": "HydroSHEDS version 1 License Agreement (Appendix A, HydroSHEDS Technical Documentation v1.4); HydroRIVERS is 'covered by the same License Agreement'",
+    "restrictions": [
+     "as HydroBASINS"
+    ],
+    "source": "hydrorivers_africa_v10"
+   },
+   "ocha_codab_ken": {
+    "attribution": "OCHA / HDX; source IEBC",
+    "authorised": "internal engineering and private database integration only (internal_engineering_use_authorized); no publication, customer export or commercial redistribution",
+    "clearance": "PENDING_LEGAL_REVIEW",
+    "conditions": [
+     "HDX caveat: 'not an official administrative layer from the National authorities'"
+    ],
+    "internal_use": {
+     "open_questions": [],
+     "supporting_clause": "share and adapt with attribution"
+    },
+    "legal_review": "pending (owner-handled, ADR-0008)",
+    "legal_review_id": "adr0008_legal_review",
+    "licence_as_stated": "Creative Commons Attribution for Intergovernmental Organisations (CC BY-IGO 3.0)",
+    "restrictions": [
+     "CC BY-IGO 3.0 attribution; HDX caveat: not an official administrative layer"
+    ],
+    "source": "ocha_codab_ken"
+   },
+   "soilgrids_2": {
+    "attribution": "ISRIC \u2014 World Soil Information, SoilGrids 2.0; Poggio, L., de Sousa, L. M., et al. (2021): SoilGrids 2.0: producing soil information for the globe with quantified spatial uncertainty, SOIL 7, 217\u2013240",
+    "authorised": "internal engineering and private database integration only (internal_engineering_use_authorized); no publication, customer export or commercial redistribution",
+    "clearance": "PENDING_LEGAL_REVIEW",
+    "conditions": [
+     "attribution and indication of changes (CC-BY 4.0)"
+    ],
+    "internal_use": {
+     "open_questions": [],
+     "supporting_clause": "share and adapt for any purpose, including commercially, under CC-BY 4.0"
+    },
+    "legal_review": "pending (owner-handled, ADR-0008)",
+    "legal_review_id": "adr0008_legal_review",
+    "licence_as_stated": "Creative Commons Attribution 4.0 International (CC-BY 4.0)",
+    "restrictions": [
+     "CC-BY 4.0 attribution and indication of changes; ISRIC advises against local / farm-level use"
+    ],
+    "source": "soilgrids_2"
+   }
+  },
+  "statement": "M3 technical acceptance is not approval for publication, customer export or commercial redistribution of third-party source data or derivatives. The owner-handled legal review (ADR-0008) is pending.",
+  "status": "NOT_CLEARED \u2014 PENDING_LEGAL_REVIEW"
+ },
+ "environment": {
+  "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+  "python": "3.10.12"
+ },
+ "evidence_files": {
+  "acceptance.json": "8c4af9ebc961d2f74931af379ec5c0dc5072899c867c75d373bc67ea7b80b9af",
+  "acceptance.md": "78c6fbeda867d9c3c90a5109c60408b32ad545344ab2bc3c1d3f6e8f486355df",
+  "db-base-compat-repeat.json": "fb715ae617c9c23d0cd46e2936c9a8efac6de04ce81642ed539278a54ab14c4f",
+  "db-base-compat.json": "e259f50793bac1b59dced3e0a6b9240305517d8118f31c97a19f947fb1883dc4",
+  "db-new-compat-repeat.json": "cee17b346827f5c3180db68f959deaafa886e0bb75ba6d792730043c21411559",
+  "db-new-compat.json": "8c37e045223a818f687f1ca9bf23ef19e8ea0846f7d670cb00e84c0c077dfa70",
+  "db-new-full.json": "5c5f3bb06fcc8dd0ac6315aa99cbc1f97f8d421373a76f52a6e2c7adb55bd9bf",
+  "perf-final.json": "e0b4585e7d2418f6f67f304f379cc3fbae37d5e5efaf18d73ef35c023bf257aa",
+  "performance.json": "ab25aeebb50db5bf94c0f124188afef340d3868d9a8446fbf771154ffd2d6c87",
+  "records/chirps-recrop-record.json": "0ffb4a3a855ce3e4c5e589e805a2d4f2d39b564683c2aa9baedcdb3952a73f17",
+  "records/manifest-change-2026-11-24T173531Z-summary.json": "c8966324a3df98e1e092fbf1a7cbb135075cea34920c4524a19800bf87b59ed2",
+  "records/manifest-change-2026-11-24T185618Z.json": "b52039c98bce71b5905f515bcbf0769cbdbc5fb72ccc48903a95c2a9c73e3610",
+  "records/owner-decisions.json": "6253b1ecea64fce12d0298134761df32798c8d1a5e418861593733140a0b769d",
+  "records/soilgrids-provider-mask-verification.json": "2e8168063c3756fb130a00ee4a26881bec53d8154ad9644a8b336c1f5f814c20",
+  "tests.json": "3ec5fbb3410e311fedebda7f38762aaa8d31570215619611097af44cccba2e87"
+ },
+ "external_distribution": "NOT_CLEARED \u2014 PENDING OWNER LEGAL REVIEW (no publication, customer export or commercial redistribution)",
+ "format": "pe-m3-final-acceptance/1",
+ "gates": {
+  "boundaries": {
+   "approvals": [
+    "boundary_authority_adr0012 \u2014 Project owner, 2026-11-24, M3 final remediation brief \u00a73.1",
+    "internal_engineering_use_authorized \u2014 Project owner, 2026-11-24, M3 final remediation brief \u00a74"
+   ],
+   "depends": [],
+   "failing_checks": [],
+   "not_passing": [],
+   "own_status": "PASS_WITH_LIMITATIONS",
+   "status": "PASS_WITH_LIMITATIONS"
+  },
+  "chirps_v3": {
+   "approvals": [],
+   "depends": [],
+   "failing_checks": [],
+   "not_passing": [],
+   "own_status": "PASS",
+   "status": "PASS"
+  },
+  "dem_glo30": {
+   "approvals": [
+    "dem_vertical_accuracy_not_obtainable \u2014 Project owner, 2026-11-24, M3 final remediation brief \u00a73.4",
+    "internal_engineering_use_authorized \u2014 Project owner, 2026-11-24, M3 final remediation brief \u00a74"
+   ],
+   "depends": [],
+   "failing_checks": [],
+   "not_passing": [],
+   "own_status": "PASS_WITH_LIMITATIONS",
+   "status": "PASS_WITH_LIMITATIONS"
+  },
+  "hydrobasins": {
+   "approvals": [
+    "internal_engineering_use_authorized \u2014 Project owner, 2026-11-24, M3 final remediation brief \u00a74"
+   ],
+   "depends": [],
+   "failing_checks": [],
+   "not_passing": [],
+   "own_status": "PASS_WITH_LIMITATIONS",
+   "status": "PASS_WITH_LIMITATIONS"
+  },
+  "hydrorivers": {
+   "approvals": [
+    "hydrorivers_unattributed_catchments \u2014 Project owner, 2026-11-24, M3 final remediation brief \u00a73.6",
+    "internal_engineering_use_authorized \u2014 Project owner, 2026-11-24, M3 final remediation brief \u00a74"
+   ],
+   "depends": [
+    "hydrobasins"
+   ],
+   "depends_on_status": {
+    "hydrobasins": "PASS_WITH_LIMITATIONS"
+   },
+   "failing_checks": [],
+   "not_passing": [],
+   "own_status": "PASS_WITH_LIMITATIONS",
+   "status": "PASS_WITH_LIMITATIONS"
+  },
+  "inventory_and_integrity": {
+   "approvals": [],
+   "depends": [],
+   "failing_checks": [],
+   "not_passing": [],
+   "own_status": "PASS",
+   "status": "PASS"
+  },
+  "phases_ran": {
+   "approvals": [],
+   "depends": [],
+   "failing_checks": [],
+   "not_passing": [],
+   "own_status": "PASS",
+   "status": "PASS"
+  },
+  "processing_extents": {
+   "approvals": [],
+   "depends": [
+    "boundaries",
+    "hydrobasins"
+   ],
+   "depends_on_status": {
+    "boundaries": "PASS_WITH_LIMITATIONS",
+    "hydrobasins": "PASS_WITH_LIMITATIONS"
+   },
+   "failing_checks": [],
+   "not_passing": [],
+   "own_status": "PASS",
+   "status": "PASS_WITH_LIMITATIONS"
+  },
+  "slope_derivatives": {
+   "approvals": [],
+   "depends": [
+    "dem_glo30",
+    "processing_extents"
+   ],
+   "depends_on_status": {
+    "boundaries": "PASS_WITH_LIMITATIONS",
+    "dem_glo30": "PASS_WITH_LIMITATIONS",
+    "hydrobasins": "PASS_WITH_LIMITATIONS",
+    "processing_extents": "PASS"
+   },
+   "failing_checks": [],
+   "not_passing": [],
+   "own_status": "PASS",
+   "status": "PASS_WITH_LIMITATIONS"
+  },
+  "soilgrids_2": {
+   "approvals": [],
+   "depends": [],
+   "failing_checks": [],
+   "not_passing": [],
+   "own_status": "PASS",
+   "status": "PASS"
+  },
+  "worldcover_2021": {
+   "approvals": [],
+   "depends": [],
+   "failing_checks": [],
+   "not_passing": [],
+   "own_status": "PASS",
+   "status": "PASS"
+  }
+ },
+ "generated_from": "acceptance.json 2026-11-24T19:12:42+00:00",
+ "milestone": "M3 \u2014 Environmental and Geographic Foundation (final)",
+ "owner_decisions": {
+  "approved_ids": [
+   "boundary_authority_adr0012",
+   "buffer_tolerance_1m",
+   "dem_vertical_accuracy_not_obtainable",
+   "hydrorivers_unattributed_catchments",
+   "internal_engineering_use_authorized",
+   "soilgrids_provider_mask_policy"
+  ],
+  "file": "/home/christinendungu/.cache/claude-hfi/-home-christinendungu-src-PE/oak/dev/m3qa/owner-decisions.json"
+ },
+ "performance": {
+  "baseline_first_capture": {
+   "be": {
+    "runs": [
+     {
+      "peak_rss_mib": 168.3,
+      "wall_s": 14.95
+     },
+     {
+      "peak_rss_mib": 167.4,
+      "wall_s": 14.3
+     },
+     {
+      "peak_rss_mib": 167.1,
+      "wall_s": 16.01
+     }
+    ],
+    "wall_s": {
+     "max": 16.01,
+     "median": 14.95,
+     "min": 14.3,
+     "n": 3,
+     "values": [
+      14.95,
+      14.3,
+      16.01
+     ]
+    }
+   },
+   "bs": {
+    "runs": [
+     {
+      "peak_rss_mib": 778.2,
+      "wall_s": 39.57
+     },
+     {
+      "peak_rss_mib": 812.4,
+      "wall_s": 43.1
+     },
+     {
+      "peak_rss_mib": 820.3,
+      "wall_s": 40.71
+     }
+    ],
+    "wall_s": {
+     "max": 43.1,
+     "median": 40.71,
+     "min": 39.57,
+     "n": 3,
+     "values": [
+      39.57,
+      43.1,
+      40.71
+     ]
+    }
+   },
+   "qa": {
+    "runs": [
+     {
+      "peak_rss_mib": 1399.7,
+      "wall_s": 237.57
+     },
+     {
+      "peak_rss_mib": 1410.8,
+      "wall_s": 187.43
+     },
+     {
+      "peak_rss_mib": 1410.9,
+      "wall_s": 162.47
+     }
+    ],
+    "wall_s": {
+     "max": 237.57,
+     "median": 187.43,
+     "min": 162.47,
+     "n": 3,
+     "values": [
+      237.57,
+      187.43,
+      162.47
+     ]
+    }
+   }
+  },
+  "method": "alternating runs (baseline 38915db code, then this code) on the same machine, same inputs, warm page cache, sequentially (no concurrent benchmark); /usr/bin/time -v",
+  "workloads": {
+   "be": {
+    "base": {
+     "peak_rss_mib": {
+      "max": 167.3,
+      "median": 167.1,
+      "min": 167.1,
+      "n": 3,
+      "values": [
+       167.3,
+       167.1,
+       167.1
+      ]
+     },
+     "runs": [
+      {
+       "env": {
+        "loadavg": "1.09 2.68 3.55 1/470 22068",
+        "utc": "2026-11-24T20:05:08Z"
+       },
+       "output_sha256": [
+        "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+        "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+       ],
+       "peak_rss_mib": 167.3,
+       "wall_s": 12.37
+      },
+      {
+       "env": {
+        "loadavg": "1.06 2.54 3.48 1/468 22313",
+        "utc": "2026-11-24T20:05:33Z"
+       },
+       "output_sha256": [
+        "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+        "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+       ],
+       "peak_rss_mib": 167.1,
+       "wall_s": 14.64
+      },
+      {
+       "env": {
+        "loadavg": "1.12 2.43 3.42 1/472 22609",
+        "utc": "2026-11-24T20:05:59Z"
+       },
+       "output_sha256": [
+        "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+        "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+       ],
+       "peak_rss_mib": 167.1,
+       "wall_s": 13.56
+      }
+     ],
+     "wall_s": {
+      "max": 14.64,
+      "median": 13.56,
+      "min": 12.37,
+      "n": 3,
+      "values": [
+       12.37,
+       14.64,
+       13.56
+      ]
+     }
+    },
+    "label": "processing-extents + catchments build",
+    "new": {
+     "peak_rss_mib": {
+      "max": 168.2,
+      "median": 168.2,
+      "min": 167.7,
+      "n": 3,
+      "values": [
+       168.2,
+       168.2,
+       167.7
+      ]
+     },
+     "runs": [
+      {
+       "env": {
+        "loadavg": "1.08 2.62 3.52 1/468 22191",
+        "utc": "2026-11-24T20:05:20Z"
+       },
+       "output_sha256": [
+        "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+        "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+       ],
+       "peak_rss_mib": 168.2,
+       "wall_s": 12.54
+      },
+      {
+       "env": {
+        "loadavg": "1.05 2.46 3.44 1/482 22479",
+        "utc": "2026-11-24T20:05:47Z"
+       },
+       "output_sha256": [
+        "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+        "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+       ],
+       "peak_rss_mib": 168.2,
+       "wall_s": 11.42
+      },
+      {
+       "env": {
+        "loadavg": "1.12 2.31 3.35 1/469 22882",
+        "utc": "2026-11-24T20:06:28Z"
+       },
+       "output_sha256": [
+        "074f860258f79175957d70cf7e47e9493a609ff3f0d594cb00278ad67b3a55c2",
+        "5b8a40cefb548d102629e3cd6ecc94cb881ee89848a601fa2b156e2245533f8c"
+       ],
+       "peak_rss_mib": 167.7,
+       "wall_s": 10.25
+      }
+     ],
+     "wall_s": {
+      "max": 12.54,
+      "median": 11.42,
+      "min": 10.25,
+      "n": 3,
+      "values": [
+       12.54,
+       11.42,
+       10.25
+      ]
+     }
+    },
+    "outputs_identical_base_vs_new_all_runs": true
+   },
+   "bs": {
+    "base": {
+     "peak_rss_mib": {
+      "max": 824.9,
+      "median": 823.4,
+      "min": 796.7,
+      "n": 3,
+      "values": [
+       796.7,
+       823.4,
+       824.9
+      ]
+     },
+     "runs": [
+      {
+       "env": {
+        "loadavg": "1.09 1.73 2.20 2/474 2906"
+       },
+       "output_sha256": [
+        "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+        "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+        "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+        "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+        "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+        "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+       ],
+       "peak_rss_mib": 796.7,
+       "wall_s": 34.47
+      },
+      {
+       "env": {
+        "loadavg": "1.09 1.72 2.13 1/465 4578"
+       },
+       "output_sha256": [
+        "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+        "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+        "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+        "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+        "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+        "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+       ],
+       "peak_rss_mib": 823.4,
+       "wall_s": 32.67
+      },
+      {
+       "env": {
+        "loadavg": "0.97 1.59 2.02 1/471 6358"
+       },
+       "output_sha256": [
+        "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+        "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+        "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+        "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+        "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+        "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+       ],
+       "peak_rss_mib": 824.9,
+       "wall_s": 30.57
+      }
+     ],
+     "wall_s": {
+      "max": 34.47,
+      "median": 32.67,
+      "min": 30.57,
+      "n": 3,
+      "values": [
+       34.47,
+       32.67,
+       30.57
+      ]
+     }
+    },
+    "label": "slope generation (adopted: sequential counties, uncompressed intermediates)",
+    "new": {
+     "peak_rss_mib": {
+      "max": 939.0,
+      "median": 878.7,
+      "min": 878.1,
+      "n": 3,
+      "values": [
+       939.0,
+       878.1,
+       878.7
+      ]
+     },
+     "runs": [
+      {
+       "env": {
+        "loadavg": "1.10 1.71 2.16 1/465 3722"
+       },
+       "output_sha256": [
+        "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+        "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+        "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+        "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+        "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+        "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+       ],
+       "peak_rss_mib": 939.0,
+       "wall_s": 27.18
+      },
+      {
+       "env": {
+        "loadavg": "1.18 1.68 2.09 1/465 5352"
+       },
+       "output_sha256": [
+        "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+        "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+        "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+        "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+        "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+        "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+       ],
+       "peak_rss_mib": 878.1,
+       "wall_s": 26.18
+      },
+      {
+       "env": {
+        "loadavg": "1.03 1.67 2.02 2/469 7393"
+       },
+       "output_sha256": [
+        "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+        "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+        "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+        "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+        "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+        "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+       ],
+       "peak_rss_mib": 878.7,
+       "wall_s": 27.55
+      }
+     ],
+     "wall_s": {
+      "max": 27.55,
+      "median": 27.18,
+      "min": 26.18,
+      "n": 3,
+      "values": [
+       27.18,
+       26.18,
+       27.55
+      ]
+     }
+    },
+    "outputs_identical_base_vs_new_all_runs": true,
+    "rejected_variant_three_concurrent_counties": {
+     "base": {
+      "peak_rss_mib": {
+       "max": 999.7,
+       "median": 817.1,
+       "min": 762.7,
+       "n": 3,
+       "values": [
+        999.7,
+        817.1,
+        762.7
+       ]
+      },
+      "runs": [
+       {
+        "env": {
+         "loadavg": "1.10 2.27 3.32 1/469 22988",
+         "utc": "2026-11-24T20:06:38Z"
+        },
+        "output_sha256": [
+         "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+         "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+         "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+         "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+         "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+         "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+        ],
+        "peak_rss_mib": 999.7,
+        "wall_s": 37.35
+       },
+       {
+        "env": {
+         "loadavg": "1.11 1.94 3.00 2/470 25024",
+         "utc": "2026-11-24T20:10:10Z"
+        },
+        "output_sha256": [
+         "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+         "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+         "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+         "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+         "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+         "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+        ],
+        "peak_rss_mib": 817.1,
+        "wall_s": 35.26
+       },
+       {
+        "env": {
+         "loadavg": "1.01 1.80 2.76 1/470 26891",
+         "utc": "2026-11-24T20:13:25Z"
+        },
+        "output_sha256": [
+         "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+         "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+         "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+         "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+         "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+         "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+        ],
+        "peak_rss_mib": 762.7,
+        "wall_s": 30.79
+       }
+      ],
+      "wall_s": {
+       "max": 37.35,
+       "median": 35.26,
+       "min": 30.79,
+       "n": 3,
+       "values": [
+        37.35,
+        35.26,
+        30.79
+       ]
+      }
+     },
+     "label": "slope generation",
+     "new": {
+      "peak_rss_mib": {
+       "max": 1529.6,
+       "median": 1345.4,
+       "min": 1291.7,
+       "n": 3,
+       "values": [
+        1529.6,
+        1345.4,
+        1291.7
+       ]
+      },
+      "runs": [
+       {
+        "env": {
+         "loadavg": "1.25 2.13 3.17 2/476 23949",
+         "utc": "2026-11-24T20:08:17Z"
+        },
+        "output_sha256": [
+         "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+         "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+         "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+         "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+         "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+         "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+        ],
+        "peak_rss_mib": 1529.6,
+        "wall_s": 34.34
+       },
+       {
+        "env": {
+         "loadavg": "1.14 1.84 2.88 1/468 25799",
+         "utc": "2026-11-24T20:11:32Z"
+        },
+        "output_sha256": [
+         "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+         "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+         "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+         "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+         "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+         "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+        ],
+        "peak_rss_mib": 1345.4,
+        "wall_s": 35.98
+       },
+       {
+        "env": {
+         "loadavg": "1.06 1.76 2.67 3/468 27781",
+         "utc": "2026-11-24T20:14:43Z"
+        },
+        "output_sha256": [
+         "d5b5ff674bf70f7e0ebaa8afd107c62f07c7b96d4efec60f779973a6a9eb8d12",
+         "ba915d2ac736d6797b476969c1c3e7e001d629cad4410afbad1d1d245a2dc37a",
+         "dfced402fc0f1a4cc35d28e1209368b960aa1a75e3c38f8c6604a1d99e25be82",
+         "ea252b41b6e3edbf004b25d358f1736c435f088a334c6f2c8dbecc74c5785a08",
+         "704967f4d71669dd526322d264fc2cd8ddacd6b711d451fc44d24b3edfdf37ab",
+         "e98256632ddf1b7673f2e10b8e88be54ab9b507ff0601a26b4347663bc6753c6"
+        ],
+        "peak_rss_mib": 1291.7,
+        "wall_s": 28.99
+       }
+      ],
+      "wall_s": {
+       "max": 35.98,
+       "median": 34.34,
+       "min": 28.99,
+       "n": 3,
+       "values": [
+        34.34,
+        35.98,
+        28.99
+       ]
+      }
+     },
+     "outputs_identical_base_vs_new_all_runs": true
+    }
+   },
+   "qa": {
+    "base": {
+     "peak_rss_mib": {
+      "max": 1415.5,
+      "median": 1415.3,
+      "min": 1414.4,
+      "n": 3,
+      "values": [
+       1415.5,
+       1415.3,
+       1414.4
+      ]
+     },
+     "runs": [
+      {
+       "env": {
+        "loadavg": "1.19 2.21 3.09 2/509 21663",
+        "utc": "2026-11-24T19:04:09Z"
+       },
+       "peak_rss_mib": 1415.5,
+       "wall_s": 230.04
+      },
+      {
+       "env": {
+        "loadavg": "1.14 1.63 2.38 3/503 29833",
+        "utc": "2026-11-24T19:13:49Z"
+       },
+       "peak_rss_mib": 1415.3,
+       "wall_s": 282.66
+      },
+      {
+       "env": {
+        "loadavg": "5.09 3.65 3.69 12/529 11604",
+        "utc": "2026-11-24T19:55:35Z"
+       },
+       "peak_rss_mib": 1414.4,
+       "wall_s": 271.53
+      }
+     ],
+     "wall_s": {
+      "max": 282.66,
+      "median": 271.53,
+      "min": 230.04,
+      "n": 3,
+      "values": [
+       230.04,
+       282.66,
+       271.53
+      ]
+     }
+    },
+    "label": "full real-data QA (validate)",
+    "new": {
+     "peak_rss_mib": {
+      "max": 940.4,
+      "median": 887.1,
+      "min": 881.1,
+      "n": 3,
+      "values": [
+       940.4,
+       887.1,
+       881.1
+      ]
+     },
+     "runs": [
+      {
+       "env": {
+        "loadavg": "1.15 1.66 2.52 2/499 27330",
+        "utc": "2026-11-24T19:10:59Z"
+       },
+       "peak_rss_mib": 940.4,
+       "wall_s": 110.36
+      },
+      {
+       "env": {
+        "loadavg": "1.16 2.86 3.00 2/514 8490",
+        "utc": "2026-11-24T19:23:02Z"
+       },
+       "peak_rss_mib": 887.1,
+       "wall_s": 149.82
+      },
+      {
+       "env": {
+        "loadavg": "1.15 3.45 3.90 2/498 20010",
+        "utc": "2026-11-24T20:02:36Z"
+       },
+       "peak_rss_mib": 881.1,
+       "wall_s": 121.48
+      }
+     ],
+     "wall_s": {
+      "max": 149.82,
+      "median": 121.48,
+      "min": 110.36,
+      "n": 3,
+      "values": [
+       110.36,
+       149.82,
+       121.48
+      ]
+     }
+    }
+   }
+  }
+ },
+ "performance_targets": [
+  {
+   "baseline": 220.08,
+   "condition": "current < baseline",
+   "current": 121.48,
+   "delta": -98.60000000000001,
+   "delta_pct": -44.801890221737544,
+   "like_for_like": true,
+   "note": "this code validates a SUPERSET of the baseline workload (+550 re-cropped CHIRPS files hashed and validated, provider-mask verification, rivers export, raster register); the committed baseline is reported alongside the re-measured one",
+   "status": "MET",
+   "target": "full QA median < 220.08 s (38915db committed)",
+   "unit": "s"
+  },
+  {
+   "baseline": 271.53,
+   "condition": "current < baseline",
+   "current": 121.48,
+   "delta": -150.04999999999995,
+   "delta_pct": -55.26092881081279,
+   "like_for_like": true,
+   "note": "same inputs; the new code does strictly more work (see above)",
+   "status": "MET",
+   "target": "full QA median < re-measured 38915db median (same session, alternating)",
+   "unit": "s"
+  },
+  {
+   "baseline": 1410.8,
+   "condition": "current <= baseline",
+   "current": 940.4,
+   "delta": -470.4,
+   "delta_pct": -33.34278423589453,
+   "like_for_like": true,
+   "note": "maximum of the runs",
+   "status": "MET",
+   "target": "full QA peak RSS \u2264 1410.8 MiB",
+   "unit": "MiB"
+  },
+  {
+   "baseline": 16.11,
+   "condition": "current < baseline",
+   "current": 11.42,
+   "delta": -4.6899999999999995,
+   "delta_pct": -29.112352576039726,
+   "like_for_like": true,
+   "note": "outputs byte-identical to the baseline's",
+   "status": "MET",
+   "target": "processing-extents build median < 16.11 s (committed)",
+   "unit": "s"
+  },
+  {
+   "baseline": 13.56,
+   "condition": "current < baseline",
+   "current": 11.42,
+   "delta": -2.1400000000000006,
+   "delta_pct": -15.781710914454282,
+   "like_for_like": true,
+   "note": "",
+   "status": "MET",
+   "target": "processing-extents build median < re-measured baseline",
+   "unit": "s"
+  },
+  {
+   "baseline": 40.84,
+   "condition": "current < baseline",
+   "current": 27.18,
+   "delta": -13.660000000000004,
+   "delta_pct": -33.44760039177278,
+   "like_for_like": true,
+   "note": "outputs byte-identical to the baseline's",
+   "status": "MET",
+   "target": "slope generation median < 40.84 s (committed)",
+   "unit": "s"
+  },
+  {
+   "baseline": 32.67,
+   "condition": "current < baseline",
+   "current": 27.18,
+   "delta": -5.490000000000002,
+   "delta_pct": -16.80440771349863,
+   "like_for_like": true,
+   "note": "",
+   "status": "MET",
+   "target": "slope generation median < re-measured baseline",
+   "unit": "s"
+  },
+  {
+   "baseline": 3.4492654019995825,
+   "condition": "current < baseline",
+   "current": 1.9044416940014344,
+   "delta": -1.5448237079981482,
+   "delta_pct": -44.787035149646485,
+   "like_for_like": true,
+   "note": "identical logical rows (per-table fingerprints; provenance additionally records licensing states)",
+   "per_pair": [
+    {
+     "baseline": 3.54167515100562,
+     "current": 1.991528073005611,
+     "delta_pct": -43.76875382147517,
+     "status": "MET"
+    },
+    {
+     "baseline": 3.356855652993545,
+     "current": 1.8173553149972577,
+     "delta_pct": -45.86138032546637,
+     "status": "MET"
+    }
+   ],
+   "status": "MET",
+   "target": "fresh ingestion median < re-measured 38915db ingester (same format-2 bundle, 5 DBs per pair)",
+   "unit": "s"
+  },
+  {
+   "baseline": 3.705,
+   "condition": "current < baseline",
+   "current": 1.991528073005611,
+   "delta": -1.713471926994389,
+   "delta_pct": -46.247555384463936,
+   "like_for_like": false,
+   "note": "the historical figure ingested a smaller record set (47 boundary versions, 72 coverage records, 825 inputs); reported, not claimed as like-for-like (the like-for-like comparison is the row above)",
+   "status": "NOT_VERIFIED",
+   "target": "fresh ingestion median < 3.705 s (historical)",
+   "unit": "s"
+  },
+  {
+   "baseline": 3.705,
+   "condition": "current < baseline",
+   "current": 1.9554078279761598,
+   "delta": -1.7495921720238403,
+   "delta_pct": -47.222460783369506,
+   "like_for_like": false,
+   "note": "superset workload (adds 1,152 rivers, 825 raster assets); informational",
+   "status": "NOT_VERIFIED",
+   "target": "fresh ingestion of the FULL format-3 bundle < 3.705 s (historical)",
+   "unit": "s"
+  },
+  {
+   "baseline": 0.0911197484965669,
+   "condition": "current < baseline",
+   "current": 0.06501735199708492,
+   "delta": -0.026102396499481983,
+   "delta_pct": -28.646256086259324,
+   "like_for_like": true,
+   "note": "no-op verified by fingerprints in every database",
+   "per_pair": [
+    {
+     "baseline": 0.08950599699164741,
+     "current": 0.06135100300889462,
+     "delta_pct": -31.45598611161236,
+     "status": "MET"
+    },
+    {
+     "baseline": 0.09273350000148639,
+     "current": 0.06868370098527521,
+     "delta_pct": -25.9343160948586,
+     "status": "MET"
+    }
+   ],
+   "status": "MET",
+   "target": "repeat ingestion median < re-measured 38915db (true no-op)",
+   "unit": "s"
+  },
+  {
+   "baseline": 0.135,
+   "condition": "current < baseline",
+   "current": 0.06135100300889462,
+   "delta": -0.07364899699110539,
+   "delta_pct": -54.55481258600398,
+   "like_for_like": false,
+   "note": "historical workload differs; informational (the no-op itself is verified in every database: True)",
+   "status": "NOT_VERIFIED",
+   "target": "repeat ingestion median < 0.135 s (historical) and a true no-op",
+   "unit": "s"
+  },
+  {
+   "baseline": 0.7904997546575032,
+   "condition": "current < baseline",
+   "current": 1.1900502504431643,
+   "delta": 0.39955049578566104,
+   "delta_pct": 50.54403792430938,
+   "like_for_like": true,
+   "note": "same SQL on both schemas",
+   "per_pair": [
+    {
+     "baseline": 0.70334950578399,
+     "current": 1.552600515424274,
+     "delta_pct": 120.74381266446821,
+     "status": "NOT_MET"
+    },
+    {
+     "baseline": 0.8776500035310164,
+     "current": 0.8274999854620546,
+     "delta_pct": -5.714124977746836,
+     "status": "MET"
+    }
+   ],
+   "status": "NOT_MET",
+   "target": "identify_county_point median < re-measured 38915db (same data, role, parameter stream; 600 samples after 20 warm-up)",
+   "unit": "ms"
+  },
+  {
+   "baseline": 1.2542494951048866,
+   "condition": "current <= baseline",
+   "current": 1.9169004954164848,
+   "delta": 0.6626510003115982,
+   "delta_pct": 52.83247096353696,
+   "like_for_like": true,
+   "note": "same SQL on both schemas",
+   "per_pair": [
+    {
+     "baseline": 1.1155989777762443,
+     "current": 2.5241010007448494,
+     "delta_pct": 126.25522710465485,
+     "status": "NOT_MET"
+    },
+    {
+     "baseline": 1.392900012433529,
+     "current": 1.30969999008812,
+     "delta_pct": -5.973151095034484,
+     "status": "MET"
+    }
+   ],
+   "status": "NOT_MET",
+   "target": "identify_county_point P95 \u2264 re-measured 38915db",
+   "unit": "ms"
+  },
+  {
+   "baseline": 1.558,
+   "condition": "current < baseline",
+   "current": 1.552600515424274,
+   "delta": -0.005399484575726143,
+   "delta_pct": -0.3465651203932056,
+   "like_for_like": false,
+   "note": "historical database held 47 boundary versions (now 94: both sources); informational",
+   "status": "NOT_VERIFIED",
+   "target": "identify_county_point median < 1.558 ms (historical)",
+   "unit": "ms"
+  },
+  {
+   "baseline": 3.027,
+   "condition": "current <= baseline",
+   "current": 2.5241010007448494,
+   "delta": -0.5028989992551507,
+   "delta_pct": -16.613775991250435,
+   "like_for_like": false,
+   "note": "informational",
+   "status": "NOT_VERIFIED",
+   "target": "identify_county_point P95 \u2264 3.027 ms (historical)",
+   "unit": "ms"
+  },
+  {
+   "baseline": 6.6781247514882125,
+   "condition": "current < baseline",
+   "current": 0.6614000085392036,
+   "delta": -6.016724742949009,
+   "delta_pct": -90.09602196497136,
+   "like_for_like": true,
+   "note": "new path county_area_geodesic_stored: same answer from the stored generated column (equality tested)",
+   "per_pair": [
+    {
+     "baseline": 7.218299506348558,
+     "current": 0.6330000032903627,
+     "delta_pct": -91.23062152334309,
+     "status": "MET"
+    },
+    {
+     "baseline": 6.137949996627867,
+     "current": 0.6898000137880445,
+     "delta_pct": -88.76171988747033,
+     "status": "MET"
+    }
+   ],
+   "status": "MET",
+   "target": "county_area_geodesic median < re-measured 38915db (same data, role, parameter stream; 600 samples after 20 warm-up)",
+   "unit": "ms"
+  },
+  {
+   "baseline": 13.7095494865207,
+   "condition": "current <= baseline",
+   "current": 1.2508499930845574,
+   "delta": -12.458699493436143,
+   "delta_pct": -90.87606785099393,
+   "like_for_like": true,
+   "note": "new path county_area_geodesic_stored: same answer from the stored generated column (equality tested)",
+   "per_pair": [
+    {
+     "baseline": 15.19459899282083,
+     "current": 0.9610999841243029,
+     "delta_pct": -93.67472623279888,
+     "status": "MET"
+    },
+    {
+     "baseline": 12.224499980220571,
+     "current": 1.5406000020448118,
+     "delta_pct": -87.3974395309622,
+     "status": "MET"
+    }
+   ],
+   "status": "MET",
+   "target": "county_area_geodesic P95 \u2264 re-measured 38915db",
+   "unit": "ms"
+  },
+  {
+   "baseline": 4.507,
+   "condition": "current < baseline",
+   "current": 0.6330000032903627,
+   "delta": -3.873999996709637,
+   "delta_pct": -85.95518075681468,
+   "like_for_like": false,
+   "note": "historical database held 47 boundary versions (now 94: both sources); informational",
+   "status": "NOT_VERIFIED",
+   "target": "county_area_geodesic median < 4.507 ms (historical)",
+   "unit": "ms"
+  },
+  {
+   "baseline": 9.224,
+   "condition": "current <= baseline",
+   "current": 0.9610999841243029,
+   "delta": -8.262900015875697,
+   "delta_pct": -89.58044249648414,
+   "like_for_like": false,
+   "note": "informational",
+   "status": "NOT_VERIFIED",
+   "target": "county_area_geodesic P95 \u2264 9.224 ms (historical)",
+   "unit": "ms"
+  },
+  {
+   "baseline": 0.5414999977801926,
+   "condition": "current < baseline",
+   "current": 0.6869999997434206,
+   "delta": 0.145500001963228,
+   "delta_pct": 26.869806566885675,
+   "like_for_like": true,
+   "note": "same SQL on both schemas",
+   "per_pair": [
+    {
+     "baseline": 0.6236999906832352,
+     "current": 0.7004000071901828,
+     "delta_pct": 12.297581794562184,
+     "status": "NOT_MET"
+    },
+    {
+     "baseline": 0.45930000487715006,
+     "current": 0.6735999922966585,
+     "delta_pct": 46.65795452730894,
+     "status": "NOT_MET"
+    }
+   ],
+   "status": "NOT_MET",
+   "target": "coverage_lookup median < re-measured 38915db (same data, role, parameter stream; 600 samples after 20 warm-up)",
+   "unit": "ms"
+  },
+  {
+   "baseline": 1.1824999819509685,
+   "condition": "current <= baseline",
+   "current": 0.967050000326708,
+   "delta": -0.21544998162426054,
+   "delta_pct": -18.2198718742301,
+   "like_for_like": true,
+   "note": "same SQL on both schemas",
+   "per_pair": [
+    {
+     "baseline": 1.7828999843914062,
+     "current": 0.9920000156853348,
+     "delta_pct": -44.360310484608895,
+     "status": "MET"
+    },
+    {
+     "baseline": 0.5820999795105308,
+     "current": 0.9420999849680811,
+     "delta_pct": 61.845046921366105,
+     "status": "NOT_MET"
+    }
+   ],
+   "status": "NOT_MET",
+   "target": "coverage_lookup P95 \u2264 re-measured 38915db",
+   "unit": "ms"
+  },
+  {
+   "baseline": 1.197,
+   "condition": "current < baseline",
+   "current": 0.7004000071901828,
+   "delta": -0.49659999280981726,
+   "delta_pct": -41.48705036005156,
+   "like_for_like": false,
+   "note": "historical database held 47 boundary versions (now 94: both sources); informational",
+   "status": "NOT_VERIFIED",
+   "target": "coverage_lookup median < 1.197 ms (historical)",
+   "unit": "ms"
+  },
+  {
+   "baseline": 2.421,
+   "condition": "current <= baseline",
+   "current": 0.9920000156853348,
+   "delta": -1.428999984314665,
+   "delta_pct": -59.02519555203078,
+   "like_for_like": false,
+   "note": "informational",
+   "status": "NOT_VERIFIED",
+   "target": "coverage_lookup P95 \u2264 2.421 ms (historical)",
+   "unit": "ms"
+  }
+ ],
+ "summary": {
+  "BLOCKED": 0,
+  "FAIL": 3,
+  "INFORMATIONAL": 15,
+  "NOT_VERIFIED": 0,
+  "PASS": 236,
+  "PASS_WITH_LIMITATIONS": 7
+ },
+ "technical_decision": "ACCEPTED_WITH_LIMITATIONS",
+ "tests": {
+  "baseline_before_this_task": {
+   "note": "38915db as committed: twin 120 tests, m3qa 49 tests (per the brief); the pre-38915db run in this session's first turn was twin 115 + m3qa 21 in 4m10.7s"
+  },
+  "ci_test_backend_twin": {
+   "command": "ci/test-backend.sh twin",
+   "errors": 0,
+   "failed": 0,
+   "floor_before": 120,
+   "floor_now": 126,
+   "host_load_at_start": "0.63",
+   "includes": "provisioning, privileges (incl. new batched-readiness regression test), migrations 0000-0005, PostGIS, CRS, InSAR publication, backup/restore, M3 ingestion (20 tests)",
+   "passed": 126,
+   "pytest_seconds": 219,
+   "skipped": 0,
+   "tests": 126,
+   "wall": "4m58.8s"
+  },
+  "m3qa_offline_unittest": {
+   "categories": "inventory/provenance/licensing; SoilGrids native grid and provider mask; CHIRPS re-crop; extents and hydrology; slope (analytic, streamed validation); end-to-end decision and determinism",
+   "command": "cd dev && python3 -m unittest discover -s m3qa/tests -t .",
+   "errors": 0,
+   "failed": 0,
+   "floor_at_baseline_38915db": 49,
+   "new_tests": 9,
+   "passed": 58,
+   "seconds": 78.2,
+   "skipped": 0,
+   "tests": 58
+  },
+  "not_run": [
+   "cold-cache timings (needs root to drop the page cache)",
+   "any live or user-managed database (never touched)"
+  ],
+  "real_data_acceptance_runs": {
+   "database": "5 + 5 independent disposable databases (format-2 like-for-like) and 5 (format-3 full bundle); see db-*.json",
+   "validate": "3 timed runs of the final code on the final inputs (perf-final.json): reports identical, bundles byte-identical"
+  }
+ }
+}

@@ -43,6 +43,11 @@ EPSG = 32737
 BLOCK_ROWS = 1024
 SLOPE_PRODUCT = "m3_slope_dsm_glo30_epsg32737_30m"
 DEM_PRODUCT = "m3_dem_glo30_dsm_epsg32737_30m"
+# intermediates are written once and read once (into the COG): uncompressed — compression there is pure overhead and
+# does not change the final COG, which is encoded from the pixel values
+INTERMEDIATE = ["TILED=YES", "COMPRESS=NONE", "BIGTIFF=IF_SAFER"]
+# counties built concurrently (1 = sequential); chosen from the alternating benchmark (M3 final evidence)
+COUNTY_WORKERS = 1        # sequential: 3 concurrent counties contended with GDAL's own threading (median 34.3 s vs 27.2 s)
 COG = ["COMPRESS=DEFLATE", "PREDICTOR=YES", "BLOCKSIZE=512", "OVERVIEWS=AUTO", "RESAMPLING=AVERAGE", "NUM_THREADS=ALL_CPUS"]
 
 
@@ -81,8 +86,7 @@ def slope_file(dem_path: Path, out_tif: Path, block_rows: int = BLOCK_ROWS) -> d
     nod = b.GetNoDataValue()
     nod = NODATA if nod is None else nod
     xs, ys = src.RasterXSize, src.RasterYSize
-    dst = gdal.GetDriverByName("GTiff").Create(str(out_tif), xs, ys, 1, gdal.GDT_Float32,
-                                               ["TILED=YES", "COMPRESS=DEFLATE", "PREDICTOR=3", "BIGTIFF=IF_SAFER"])
+    dst = gdal.GetDriverByName("GTiff").Create(str(out_tif), xs, ys, 1, gdal.GDT_Float32, INTERMEDIATE)
     dst.SetGeoTransform(gt)
     dst.SetProjection(src.GetProjection())
     ob = dst.GetRasterBand(1)
@@ -140,14 +144,14 @@ def build(root: Path, droot: Path) -> dict:
     outdir.mkdir(parents=True, exist_ok=True)
     per, slope_files, dem_files = {}, [], []
     gdal.SetConfigOption("GDAL_NUM_THREADS", "ALL_CPUS")
-    for county in spec.COUNTIES:
+    def one(county):
         t0 = time.monotonic()
         slug = spec.COUNTY_SLUG[county]
         bounds = grid_for(ext[county])
         tmp_dem = outdir / f".{slug}_dem.tif"
         gdal.Warp(str(tmp_dem), vrt, dstSRS=f"EPSG:{EPSG}", xRes=RES_M, yRes=RES_M, outputBounds=bounds,
                   resampleAlg="bilinear", dstNodata=NODATA, errorThreshold=0, multithread=True, warpMemoryLimit=512,
-                  outputType=gdal.GDT_Float32, creationOptions=["TILED=YES", "COMPRESS=DEFLATE", "PREDICTOR=3", "BIGTIFF=IF_SAFER"],
+                  outputType=gdal.GDT_Float32, creationOptions=INTERMEDIATE,
                   warpOptions=["INIT_DEST=NO_DATA"])
         t_warp = time.monotonic() - t0
         tmp_slope = outdir / f".{slug}_slope.tif"
@@ -176,8 +180,19 @@ def build(root: Path, droot: Path) -> dict:
         per[county] = {"bounds_epsg32737": list(bounds), "size": info["size"], "pixels": px,
                        "seconds": {"warp": t_warp, "slope": t_slope, "cog": t_cog, "total": time.monotonic() - t0},
                        "slope_mpix_per_s": px / 1e6 / max(1e-9, t_slope)}
-        slope_files.append(slope_cog)
-        dem_files.append(dem_cog)
+
+        return county, slope_cog, dem_cog
+
+    # the three counties are independent; COUNTY_WORKERS > 1 builds them concurrently (same output files, checked by
+    # SHA-256) — measured slower here because GDAL warp / COG already use every core
+    import concurrent.futures as cf
+    import os
+    workers = int(os.environ.get("PE_M3_SLOPE_WORKERS", str(COUNTY_WORKERS)))
+    with cf.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        done = dict((c, (sc, dc)) for c, sc, dc in pool.map(one, spec.COUNTIES))
+    for county in spec.COUNTIES:
+        slope_files.append(done[county][0])
+        dem_files.append(done[county][1])
     gdal.Unlink(vrt)
     params = {"dst_crs": f"EPSG:{EPSG}", "resolution_m": RES_M, "grid": "multiples of 30 m (target-aligned)",
               "margin_cells": MARGIN_CELLS, "resampling": "bilinear", "warp_error_threshold": 0, "nodata": NODATA,
@@ -254,40 +269,74 @@ def write_stac(droot: Path) -> int:
     return n
 
 
-def validate_file(slope_path: Path, dem_path: Path, extent_wgs84) -> dict:
+def validate_file(slope_path: Path, dem_path: Path, extent_wgs84, block_rows: int = 1024) -> dict:
     """Checks of one slope output against its DEM and the county extent; independent re-computation with GDAL's
-    own `gdaldem slope` (Horn) on the same metric DEM."""
+    own `gdaldem slope` (Horn) on the same metric DEM. Streamed in row blocks (bounded memory); the statistics are
+    the same full-raster statistics as a whole-array computation."""
+    import tempfile
     s = gdal.Open(str(slope_path))
     d = gdal.Open(str(dem_path))
     b = s.GetRasterBand(1)
     gt = s.GetGeoTransform()
     srs = osr.SpatialReference(wkt=s.GetProjection())
     srs.AutoIdentifyEPSG()
-    arr = b.ReadAsArray()
     nod = b.GetNoDataValue()
-    valid = arr != nod
-    mask = geo.mask_for_window(geo.transformed(extent_wgs84, geo.srs_epsg(EPSG)), gt, s.RasterXSize, s.RasterYSize, s.GetProjection())
-    ref = gdal.DEMProcessing("/vsimem/ref_slope.tif", d, "slope", alg="Horn", scale=1.0, computeEdges=False)
-    r = ref.GetRasterBand(1).ReadAsArray()
-    rn = ref.GetRasterBand(1).GetNoDataValue()
-    ref = None
-    gdal.Unlink("/vsimem/ref_slope.tif")
-    both = valid & (r != rn)
-    diff = float(np.abs(arr[both].astype(np.float64) - r[both]).max()) if both.any() else None
-    v = arr[valid]
+    xs, ys = s.RasterXSize, s.RasterYSize
+    ext_utm = geo.transformed(extent_wgs84, geo.srs_epsg(EPSG))
+    tmpdir = tempfile.mkdtemp(prefix="m3-slope-ref-")
+    ref_path = str(Path(tmpdir) / "ref.tif")
+    ref = gdal.DEMProcessing(ref_path, d, "slope", alg="Horn", scale=1.0, computeEdges=False,
+                             creationOptions=["TILED=YES", "COMPRESS=NONE"])
+    rb = ref.GetRasterBand(1)
+    rn = rb.GetNoDataValue()
+    n = n_valid = n_ext = n_ext_nod = nonfinite = oor = 0
+    vmin, vmax, vsum = math.inf, -math.inf, 0.0
+    diff = None
+    masks_equal = True
+    first = last = None
+    left_ok = right_ok = True
+    for r0 in range(0, ys, block_rows):
+        h = min(block_rows, ys - r0)
+        arr = b.ReadAsArray(0, r0, xs, h)
+        rr = rb.ReadAsArray(0, r0, xs, h)
+        valid = arr != nod
+        bgt = (gt[0], gt[1], 0.0, gt[3] + r0 * gt[5], 0.0, gt[5])
+        mask = geo.mask_for_window(ext_utm, bgt, xs, h, s.GetProjection())
+        n += arr.size
+        n_valid += int(valid.sum())
+        n_ext += int(mask.sum())
+        n_ext_nod += int((mask & ~valid).sum())
+        nonfinite += int((~np.isfinite(arr)).sum())
+        v = arr[valid].astype(np.float64)
+        if v.size:
+            vmin, vmax, vsum = min(vmin, float(v.min())), max(vmax, float(v.max())), vsum + float(v.sum())
+            oor += int(((v < 0) | (v >= 90)).sum())
+        both = valid & (rr != rn)
+        if both.any():
+            dd = float(np.abs(arr[both].astype(np.float64) - rr[both]).max())
+            diff = dd if diff is None else max(diff, dd)
+        masks_equal = masks_equal and bool(np.array_equal(~valid, rr == rn))
+        left_ok = left_ok and bool((arr[:, 0] == nod).all())
+        right_ok = right_ok and bool((arr[:, -1] == nod).all())
+        if r0 == 0:
+            first = bool((arr[0] == nod).all())
+        if r0 + h == ys:
+            last = bool((arr[-1] == nod).all())
+    ref = rb = None
+    import shutil
+    shutil.rmtree(tmpdir, ignore_errors=True)
     struct = s.GetMetadata("IMAGE_STRUCTURE")
     out = {"readable": True, "epsg": srs.GetAuthorityCode(None), "pixel_m": [gt[1], -gt[5]],
            "grid_aligned_30m": all(abs(x / RES_M - round(x / RES_M)) < 1e-9 for x in (gt[0], gt[3])),
-           "size": [s.RasterXSize, s.RasterYSize], "same_grid_as_dem": gt == d.GetGeoTransform(),
+           "size": [xs, ys], "same_grid_as_dem": gt == d.GetGeoTransform(),
            "data_type": gdal.GetDataTypeName(b.DataType), "nodata": nod, "unit": b.GetUnitType(),
-           "layout": struct.get("LAYOUT"), "pixels": int(arr.size), "valid_pct": 100 * float(valid.mean()),
-           "nodata_pct": 100 * float((~valid).mean()), "extent_pixels": int(mask.sum()),
-           "extent_nodata_pixels": int((mask & ~valid).sum()), "nonfinite": int((~np.isfinite(arr)).sum()),
-           "min_deg": float(v.min()) if v.size else None, "max_deg": float(v.max()) if v.size else None,
-           "mean_deg": float(v.mean()) if v.size else None, "out_of_range": int(((v < 0) | (v >= 90)).sum()),
-           "edge_rows_cols_nodata": bool((arr[0] == nod).all() and (arr[-1] == nod).all() and (arr[:, 0] == nod).all()
-                                         and (arr[:, -1] == nod).all()),
-           "gdaldem_max_abs_diff_deg": diff, "nodata_mask_equals_gdaldem": bool(np.array_equal(~valid, r == rn)),
+           "layout": struct.get("LAYOUT"), "pixels": int(n), "valid_pct": 100 * n_valid / n,
+           "nodata_pct": 100 * (n - n_valid) / n, "extent_pixels": int(n_ext),
+           "extent_nodata_pixels": int(n_ext_nod), "nonfinite": int(nonfinite),
+           "min_deg": vmin if n_valid else None, "max_deg": vmax if n_valid else None,
+           "mean_deg": (vsum / n_valid) if n_valid else None, "out_of_range": int(oor),
+           "edge_rows_cols_nodata": bool(first and last and left_ok and right_ok),
+           "gdaldem_max_abs_diff_deg": diff, "nodata_mask_equals_gdaldem": masks_equal,
            "surface_label": s.GetMetadataItem("PE_SURFACE")}
     s = d = None
     return out

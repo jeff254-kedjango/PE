@@ -170,3 +170,27 @@ def test_integrity_errors_do_not_leak_values_of_other_rows(seeded):
         import psycopg2.errors
         with pytest.raises(psycopg2.errors.UniqueViolation, match="observation_provenance_uid_source_record_key_key"):
             insert_observations(c, prov, points(1))
+
+
+def test_batched_readiness_checks_still_catch_every_guard_and_index_defect(twin, cluster):
+    """The readiness gate reads guards and spatial indexes in one catalog query each (M3 final remediation): every
+    defect class must still be reported for the new M3 tables, and the runtime role must still be refused."""
+    from PE.twin import schema_check
+    with twin.worker().connect() as c:
+        assert schema_check.ready(c, twin.model) == []
+    cluster.admin("ALTER TABLE hydro_river DISABLE TRIGGER trg_hydro_river_append_only", db=twin.name)
+    cluster.admin("DROP TRIGGER trg_raster_asset_append_only ON raster_asset", db=twin.name)
+    cluster.admin("DROP TRIGGER trg_hydro_catchment_river_status_append_only ON hydro_catchment_river_status", db=twin.name)
+    cluster.admin("""CREATE TRIGGER trg_hydro_catchment_river_status_append_only BEFORE UPDATE OR DELETE OR TRUNCATE
+                     ON hydro_catchment_river_status FOR EACH STATEMENT EXECUTE FUNCTION twin_meta_append_only()""", db=twin.name)
+    cluster.admin("DROP INDEX ix_hydro_river_geom", db=twin.name)
+    with twin.worker().connect() as c:
+        found = schema_check.ready(c, twin.model)
+    joined = "\n".join(found)
+    assert "trg_hydro_river_append_only on hydro_river is DISABLED" in joined
+    assert "trg_raster_asset_append_only on raster_asset is MISSING" in joined
+    assert "on hydro_catchment_river_status calls twin_meta_append_only, expected twin_append_only" in joined
+    assert "spatial index ix_hydro_river_geom on hydro_river is missing" in joined
+    with twin.superuser().connect() as c:
+        audit = P.audit(c, twin.model)
+    assert any("trg_hydro_river_append_only" in f for f in audit) and any("trg_raster_asset_append_only" in f for f in audit)

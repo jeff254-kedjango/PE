@@ -1,15 +1,32 @@
 {
   "format": "pe-m3-owner-decisions/1",
-  "description": "Explicit project-owner approvals of M3 limitations and thresholds. A check reported PASS_WITH_LIMITATIONS is only accepted when its approval_id is listed here with decision APPROVED; otherwise it is reported NOT_VERIFIED (awaiting owner approval). Entries must be added by the project owner, never by tooling. Shape of an entry: {\"id\": \"...\", \"decision\": \"APPROVED\", \"approved_by\": \"name / role\", \"date\": \"YYYY-MM-DD\", \"reference\": \"minutes / ticket / ADR\", \"value\": <threshold, for threshold decisions>}.",
-  "approvals": [],
-  "requested": [
-    {"id": "boundary_authority_adr0012", "kind": "limitation", "summary": "Accept geoBoundaries KEN ADM1 as the provisional operational county boundary (cross-checked with OCHA COD-AB); neither is legally authoritative (ADR-0012 OPEN)."},
-    {"id": "licence:geoboundaries_ken_adm1", "kind": "licence", "summary": "Accept the aggregator-declared 'Public Domain' licence of geoBoundaries KEN-ADM1 (RCMRD source terms not obtained), or provide RCMRD's terms."},
-    {"id": "licence:copernicus_dem_glo30_public", "kind": "licence", "summary": "Accept the ESA 'Copernicus WorldDEM-30' general-public licence (custom; mandatory notices; indemnity) as the licence of the acquired GLO-30 Public tiles."},
-    {"id": "licence:hydrosheds_v1", "kind": "licence", "summary": "Accept the WWF HydroSHEDS v1 License Agreement (no stand-alone redistribution; EULA for distribution; indemnity; termination at WWF's discretion) for HydroBASINS and HydroRIVERS."},
-    {"id": "dem_vertical_accuracy_not_obtainable", "kind": "limitation", "summary": "Accept that GLO-30 vertical accuracy is not verified against survey / GNSS benchmarks (05 §6.5 'where obtainable'; R-03), or supply benchmarks."},
-    {"id": "buffer_tolerance_1m", "kind": "threshold", "summary": "Approve ±1.0 m as the tolerance of the 2 km ground-distance processing-extent buffer (no tolerance is specified in 02 §4.5 / 05)."},
-    {"id": "soilgrids_nodata_threshold", "kind": "threshold", "summary": "Set the maximum SoilGrids NoData share inside a processing extent (05 §6.5 sets thresholds only for DEM and land cover)."},
-    {"id": "adr0008_legal_review", "kind": "licence", "summary": "Complete the ADR-0008 legal review of the M3 source licences (Q-08)."}
-  ]
+  "description": "Explicit project-owner decisions for M3. A check reported PASS_WITH_LIMITATIONS is only accepted when its approval_id is listed under 'approvals' with decision APPROVED; otherwise it is reported NOT_VERIFIED (awaiting owner approval). Threshold decisions carry a 'value'. Entries are transcribed from the owner's own written decisions and cite them; tooling never adds an approval. TECHNICAL decisions only: no entry here approves a licence, a legal-authority claim or external redistribution — those are listed under 'pending_legal_review' and remain PENDING.",
+  "approvals": [
+    {"id": "boundary_authority_adr0012", "decision": "APPROVED", "kind": "limitation", "approved_by": "Project owner", "date": "2026-11-24",
+     "reference": "M3 final remediation brief §3.1",
+     "scope": "geoBoundaries Kenya ADM1 is the operational county baseline and supplies the operational identifiers; OCHA COD-AB Kenya ADM1 is retained as an independent cross-check; both sources and their identifiers are retained; the ADR-0012 union policy defines the processing extents. Neither source is the legally authoritative surveyed or cadastral boundary. Not an approval of any source licence or legal-authority claim."},
+    {"id": "buffer_tolerance_1m", "decision": "APPROVED", "kind": "threshold", "approved_by": "Project owner", "date": "2026-11-24",
+     "reference": "M3 final remediation brief §3.2", "value": 1.0,
+     "scope": "Absolute deviation of the ground distance from 2,000 m must not exceed 1.0 m at every required validation sample."},
+    {"id": "soilgrids_provider_mask_policy", "decision": "APPROVED", "kind": "method", "approved_by": "Project owner", "date": "2026-11-24",
+     "reference": "M3 final remediation brief §3.3",
+     "scope": "No universal NoData threshold. The provider's valid-data mask is the acceptance reference: every target NoData cell must be NoData in the provider's source grid; a missing cell where the provider holds a value is a failure; valid zeros are preserved; an output whose provider mask cannot be established is NOT_VERIFIED."},
+    {"id": "dem_vertical_accuracy_not_obtainable", "decision": "APPROVED", "kind": "limitation", "approved_by": "Project owner", "date": "2026-11-24",
+     "reference": "M3 final remediation brief §3.4",
+     "scope": "Continued use of the Copernicus GLO-30 DSM for regional environmental and geographic applications. Vertical accuracy is NOT independently verified against survey or GNSS benchmarks in the study counties; provider specifications are reported as provider-reported only; DSM, not bare-earth DTM; slope is surface-model slope; not validated for cadastral surveys, engineering design or precise site-level flood depth."},
+    {"id": "hydrorivers_unattributed_catchments", "decision": "APPROVED", "kind": "limitation", "approved_by": "Project owner", "date": "2026-11-24",
+     "reference": "M3 final remediation brief §3.6",
+     "scope": "HydroBASINS L12 catchments 1120044500, 1120047610, 1122079580 and 1122080990 (Nakuru) have no HydroRIVERS reach attributed to them in the acquired version. They are preserved; no geometry is invented and no reach is reassigned; geometric crossings by neighbouring-basin reaches are recorded separately. Absence of an attributed reach does not establish the absence of a physical watercourse; HydroRIVERS is not a complete stream inventory."},
+    {"id": "internal_engineering_use_authorized", "decision": "APPROVED", "kind": "use_authorization", "approved_by": "Project owner", "date": "2026-11-24",
+     "reference": "M3 final remediation brief §4",
+     "scope": "Internal M3 engineering and PRIVATE database integration of the already-acquired source data, with each source's licence status and restrictions recorded. NOT legal approval of any licence; NOT approval of commercial redistribution, publication or customer export; does not override any source term that expressly prohibits a contemplated operation."}
+  ],
+  "pending_legal_review": [
+    {"id": "adr0008_legal_review", "summary": "Legal review of all M3 source licences (ADR-0008, Q-08). Owner-handled; PENDING."},
+    {"id": "licence:copernicus_dem_glo30_public", "summary": "ESA 'Copernicus WorldDEM-30' general-public licence (custom; mandatory notices; indemnity) and its identification with the acquired GLO-30 Public tiles. PENDING."},
+    {"id": "licence:hydrosheds_v1", "summary": "WWF HydroSHEDS v1 License Agreement (no stand-alone redistribution; distribution only within derivative works under an EULA; indemnity; termination at WWF's discretion). PENDING."},
+    {"id": "licence:geoboundaries_ken_adm1", "summary": "geoBoundaries' aggregator-declared 'Public Domain' for RCMRD-sourced data; RCMRD's own terms not obtained. PENDING."},
+    {"id": "external_distribution", "summary": "Any publication, customer export or commercial redistribution of third-party M3 source data or derivatives. NOT AUTHORIZED; PENDING legal review."}
+  ],
+  "requested": []
 }

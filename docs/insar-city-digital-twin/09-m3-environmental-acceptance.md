@@ -1,6 +1,6 @@
 # 09 — Milestone 3: environmental and geographic foundation — quality assurance, integration and acceptance
 
-> **Current status: INCOMPLETE after remediation — see §R.** §1–§10 are the original assessment.
+> **Current status (2026-11-24, final remediation): technical ACCEPTED WITH LIMITATIONS; external distribution NOT CLEARED (legal review pending) — see §F.** §R is the first remediation, §1–§10 the original assessment.
 
 > Assessment date: **2026-11-24**. The data assessed is the acquired M3 inventory under
 > `$PE_M3_DATA_ROOT` (default `~/.local/share/pe-m3-inputs`); it was read-only throughout.
@@ -9,6 +9,179 @@
 > - Machine-readable evidence: `dev/bench/results/m3/` (see §10).
 > - Every number below comes from those outputs. Synthetic test results (§9) are kept separate from
 >   real-data results.
+
+## F. Final remediation and integration (2026-11-24) — current status
+
+> This section supersedes §R and §1. §R (first remediation) and §1–§10 (original assessment) are kept unchanged as history.
+> Evidence: `dev/bench/results/m3/final/` — `m3-final-acceptance.json` / `.md` (every file with its SHA-256).
+> Owner decisions applied: the M3 final remediation brief (§3–§4), transcribed into `dev/m3qa/owner-decisions.json` with citations.
+
+### F.1 Decision: technical **ACCEPTED WITH LIMITATIONS** — external distribution **NOT CLEARED (legal review pending)**
+
+**Technical status.** Every mandatory technical gate is PASS, or PASS WITH LIMITATIONS backed by a recorded owner decision.
+
+**Distribution.** M3 technical acceptance is **not** approval to publish, export to customers, or commercially redistribute third-party source data or derivatives. The owner-handled legal review (ADR-0008) is **PENDING** for every source.
+
+| Gate | Status | Basis |
+|---|---|---|
+| boundaries | **PASS WITH LIMITATIONS** | boundary_authority_adr0012; internal_engineering_use_authorized |
+| chirps_v3 | **PASS** | all checks PASS |
+| dem_glo30 | **PASS WITH LIMITATIONS** | dem_vertical_accuracy_not_obtainable; internal_engineering_use_authorized |
+| hydrobasins | **PASS WITH LIMITATIONS** | internal_engineering_use_authorized |
+| hydrorivers | **PASS WITH LIMITATIONS** | hydrorivers_unattributed_catchments; internal_engineering_use_authorized |
+| inventory_and_integrity | **PASS** | all checks PASS |
+| phases_ran | **PASS** | all checks PASS |
+| processing_extents | **PASS WITH LIMITATIONS** | own checks all PASS; limitations inherited from boundaries, hydrobasins |
+| slope_derivatives | **PASS WITH LIMITATIONS** | own checks all PASS; limitations inherited from boundaries, dem_glo30, hydrobasins |
+| soilgrids_2 | **PASS** | all checks PASS |
+| worldcover_2021 | **PASS** | all checks PASS |
+
+Check totals: {"BLOCKED": 0, "FAIL": 3, "INFORMATIONAL": 15, "NOT_VERIFIED": 0, "PASS": 236, "PASS_WITH_LIMITATIONS": 7}. `historical.*` checks (superseded WCS SoilGrids) are recorded but gate nothing.
+
+### F.2 Technical remediation and verification
+
+**CHIRPS (owner decision: correct the gap).**
+
+- **Method.** All 550 months were re-cut from the same CHIRPS v3.0 release and the same mirror URLs (each month's manifest record), using the original method: GDAL `/vsicurl/` range reads, `gdal_translate -srcwin` over whole source pixels, Float32, NoData −9999.
+- **Grid.** The new window is 94 × 98 cells (srcwin 4303 1189 94 98) on the same 0.05° lattice.
+- **Verification.** Every month passed three checks: its remote size equals the mirror-published size; its geotransform lies on the lattice; and **its overlap with the original 92 × 95 crop is bit-identical**. No value was interpolated or synthesised.
+- **Coverage.** All three corrected extents are covered: {"Mombasa": {"county_geoboundaries": 100.0, "county_ocha": 100.0, "processing_extent": 100.0}, "Nairobi": {"county_geoboundaries": 100.0, "county_ocha": 100.0, "processing_extent": 100.0}, "Nakuru": {"county_geoboundaries": 100.0, "county_ocha": 100.0, "processing_extent": 100.0}}. Uncovered area: none.
+- **Periods.** 1981.01–2026.10, continuous (PASS).
+- **History.** The original crops are unchanged and registered as superseded history.
+
+**SoilGrids (owner decision: provider mask is the reference).**
+
+- **Provider-mask check.** 252 of 252 outputs were re-read against a fresh download of the provider's source grid. Cell-for-cell differences: 0. Target NoData where the provider holds a value: **0**. Target value where the provider has NoData: 0. Valid zero cells in the outputs: 0 (none occur in these windows; zero is never treated as NoData — only the provider-declared NoData value is).
+- **Spatial distribution.** NoData is provider masking only (non-soil cells such as built-up land and water). Its regions inside each extent are:
+  - Mombasa: 23 regions; largest 3591 cells (94.3 % of missing cells); 8 isolated cells; per-layer NoData 3.91–3.91 %; 0 layers whose mask differs from the first layer's.
+  - Nairobi: 95 regions; largest 2074 cells (69.4 % of missing cells); 27 isolated cells; per-layer NoData 3.93–3.93 %; 0 layers whose mask differs from the first layer's.
+  - Nakuru: 70 regions; largest 2187 cells (49.9 % of missing cells); 20 isolated cells; per-layer NoData 1.71–1.71 %; 0 layers whose mask differs from the first layer's.
+- **Detail.** Per county / property / depth / statistic shares are in `acceptance.json` `sections.rasters.soilgrids_2.nodata_breakdown`.
+- **Other checks.** Grid, CRS, lattice, NoData declaration, units, physical bounds, texture closure and mean vs uncertainty: lattice PASS, crs PASS, nodata_declaration PASS, scale PASS, physical_bounds PASS, texture_closure PASS, mean_vs_uncertainty PASS, coverage PASS.
+
+**Processing extents (owner-approved ±1.0 m).** Ground distance was measured exactly (AEQD centred on each sample) every 250 m along every ring, in 8 directions, with edges densified to ≤ 0.0005°.
+
+| County | Samples | Min m | Max m | Mean m | Max \|error\| m | Status |
+|---|---|---|---|---|---|---|
+| Nairobi | 1,021 | 1,999.943 | 2,000.004 | 1,999.995 | 0.057 | PASS |
+| Mombasa | 1,321 | 1,999.945 | 2,000.032 | 1,999.992 | 0.055 | PASS |
+| Nakuru | 3,004 | 1,999.889 | 2,000.002 | 1,999.976 | 0.111 | PASS |
+
+**HydroRIVERS (owner-approved limitation).**
+
+- Nakuru catchments with no attributed reach: [1120044500, 1120047610, 1122079580, 1122080990].
+- Geometric crossings by other basins' reaches: {"1120044500": 3, "1120047610": 4, "1122079580": 1, "1122080990": 1}. They are recorded separately; no attribution was changed and no geometry was invented.
+- Mombasa: 1 catchment without a reach is explained by the product rule (UP_AREA < 10 km²).
+- An absent attributed reach does not prove the absence of a watercourse. HydroRIVERS is not a complete stream inventory.
+
+**DEM / slope (owner-approved limitation).**
+
+- Provider specification (provider-reported, global): {"absolute_horizontal": "Absolute horizontal accuracy < 6m (90% circular error)", "absolute_vertical": "Absolute vertical accuracy < 4m (90% linear error)", "relative_vertical": "Relative vertical accuracy < 2m for slopes below or equal 20%; < 4m for slopes above 20%"}.
+- Local vertical accuracy is **not independently verified**. The DEM is a DSM; slope is surface-model slope.
+- Slope checks: grid PASS, encoding PASS, values PASS, coverage PASS, edges PASS, surface_label PASS, catalogue PASS, provenance PASS.
+
+**Licences.** Internal readiness is recorded per source; external distribution is PENDING LEGAL REVIEW for all (03 §M3).
+
+### F.3 Database (disposable; migrations 0000–0005)
+
+- **Runs.** 5 independent databases on a throwaway cluster (14.24 (Ubuntu 14.24-0ubuntu0.22.04.1), POSTGIS="3.2.0), each with migrations [0, 1, 2, 3, 4, 5], ingesting the same bundle `05efc86b07be4ac6…` (pe-m3-ingest-bundle/3).
+- **Results.** Identical logical results across all databases: **True**. Verifier: all 13 counts zero **True**. Repeat ingestion a no-op: **True**. Schema and privilege audits clean: **True**.
+- **Accepted layers.** boundaries_geoboundaries, boundaries_ocha, chirps_v3_monthly, dem_glo30, hydrobasins_l12, hydrorivers, processing_extents, slope_dsm_glo30, soilgrids_2, worldcover_2021.
+
+| Table / measure | Rows (each run) |
+|---|---|
+| admin_units | 48 |
+| boundary_versions | 94 |
+| boundary_versions_by_source | {"m3.geoboundaries_ken_adm1": 47, "m3.ocha_codab_ken": 47} |
+| catchment_river_status | 5 |
+| catchments | 183 |
+| coverage_by_state | {"validated": 54, "validated_with_limitations": 24} |
+| coverage_records | 78 |
+| db_bytes | 26,676,571 |
+| extents | 3 |
+| generations | 1 |
+| processing_inputs | 837 |
+| provenance | 10 |
+| provenance_by_review_state | {"auto_checked": 4, "reviewed": 6} |
+| raster_assets | 825 |
+| raster_assets_by_layer | {"chirps_v3_monthly": 550, "dem_glo30": 11, "slope_dsm_glo30": 6, "soilgrids_2": 252, "worldcover_2021": 6} |
+| rivers | 1,152 |
+| source_codes | 94 |
+| source_codes_by_source | {"m3.geoboundaries_ken_adm1": 47, "m3.ocha_codab_ken": 47} |
+
+### F.4 Performance (same machine; alternating baseline / new runs; warm cache)
+
+| Target | Baseline | Current | Δ % | Like-for-like | Status |
+|---|---|---|---|---|---|
+| full QA median < 220.08 s (38915db committed) | 220.080 | 121.480 | -44.8 | True | **MET** |
+| full QA median < re-measured 38915db median (same session, alternating) | 271.530 | 121.480 | -55.3 | True | **MET** |
+| full QA peak RSS ≤ 1410.8 MiB | 1,410.800 | 940.400 | -33.3 | True | **MET** |
+| processing-extents build median < 16.11 s (committed) | 16.110 | 11.420 | -29.1 | True | **MET** |
+| processing-extents build median < re-measured baseline | 13.560 | 11.420 | -15.8 | True | **MET** |
+| slope generation median < 40.84 s (committed) | 40.840 | 27.180 | -33.4 | True | **MET** |
+| slope generation median < re-measured baseline | 32.670 | 27.180 | -16.8 | True | **MET** |
+| fresh ingestion median < re-measured 38915db ingester (same format-2 bundle, 5 DBs per pair) | 3.449 | 1.904 | -44.8 | True | **MET** |
+| fresh ingestion median < 3.705 s (historical) | 3.705 | 1.992 | -46.2 | False | **NOT_VERIFIED** |
+| fresh ingestion of the FULL format-3 bundle < 3.705 s (historical) | 3.705 | 1.955 | -47.2 | False | **NOT_VERIFIED** |
+| repeat ingestion median < re-measured 38915db (true no-op) | 0.091 | 0.065 | -28.6 | True | **MET** |
+| repeat ingestion median < 0.135 s (historical) and a true no-op | 0.135 | 0.061 | -54.6 | False | **NOT_VERIFIED** |
+| identify_county_point median < re-measured 38915db (same data, role, parameter stream; 600 samples after 20 warm-up) | 0.790 | 1.190 | 50.5 | True | **NOT_MET** |
+| identify_county_point P95 ≤ re-measured 38915db | 1.254 | 1.917 | 52.8 | True | **NOT_MET** |
+| identify_county_point median < 1.558 ms (historical) | 1.558 | 1.553 | -0.3 | False | **NOT_VERIFIED** |
+| identify_county_point P95 ≤ 3.027 ms (historical) | 3.027 | 2.524 | -16.6 | False | **NOT_VERIFIED** |
+| county_area_geodesic median < re-measured 38915db (same data, role, parameter stream; 600 samples after 20 warm-up) | 6.678 | 0.661 | -90.1 | True | **MET** |
+| county_area_geodesic P95 ≤ re-measured 38915db | 13.710 | 1.251 | -90.9 | True | **MET** |
+| county_area_geodesic median < 4.507 ms (historical) | 4.507 | 0.633 | -86.0 | False | **NOT_VERIFIED** |
+| county_area_geodesic P95 ≤ 9.224 ms (historical) | 9.224 | 0.961 | -89.6 | False | **NOT_VERIFIED** |
+| coverage_lookup median < re-measured 38915db (same data, role, parameter stream; 600 samples after 20 warm-up) | 0.541 | 0.687 | 26.9 | True | **NOT_MET** |
+| coverage_lookup P95 ≤ re-measured 38915db | 1.182 | 0.967 | -18.2 | True | **NOT_MET** |
+| coverage_lookup median < 1.197 ms (historical) | 1.197 | 0.700 | -41.5 | False | **NOT_VERIFIED** |
+| coverage_lookup P95 ≤ 2.421 ms (historical) | 2.421 | 0.992 | -59.0 | False | **NOT_VERIFIED** |
+
+Notes on each comparison are in `m3-final-acceptance.json` → `performance_targets[].note`.
+
+**Measurement conditions — read before using these numbers.**
+
+- **Shared host.** Another session ran its own benchmarks and test suites on this host during the measurement window. Every timed run first waited for the 1-minute load to fall below 1.2 (up to 30 minutes) and recorded the load.
+- **Per-run times (seconds @ 1-min load at start).** processing-extents + catchments build: base 12.4s@1.09, 14.6s@1.06, 13.6s@1.12 / new 12.5s@1.08, 11.4s@1.05, 10.2s@1.12; slope generation (adopted: sequential counties, uncompressed intermediates): base 34.5s@1.09, 32.7s@1.09, 30.6s@0.97 / new 27.2s@1.10, 26.2s@1.18, 27.6s@1.03; full real-data QA (validate): base 230.0s@1.19, 282.7s@1.14, 271.5s@5.09 / new 110.4s@1.15, 149.8s@1.16, 121.5s@1.15.
+- **One contaminated baseline run.** Baseline QA run 3 started after the 30-minute idle wait expired (load 5.09), so its time is inflated. The new code is also faster than the 38915db committed 220.08 s and than each baseline run taken alone.
+- **Workloads.** The QA comparison is conservative: the new code validates a superset of the baseline workload (re-cropped CHIRPS, provider-mask record, river and raster-register export).
+- **Query latencies.** These are dominated by client–server round trips, and their run-to-run spread is about ±30 %. Point identify and coverage lookup are **not** improved: they are reported NOT_MET, not hidden.
+- **Measures tried and rejected.** These were removed rather than presented as improvements:
+  - threads in the QA hydrology chain (GIL-bound, about 2× slower);
+  - threaded per-sample buffer measurement (PROJ locks, about 12× slower);
+  - concurrent counties in the slope build (no gain, more memory);
+  - ST_Subdivide point-lookup tables (no query gain, +1.1 s ingest).
+
+### F.5 Tests
+
+- **baseline_before_this_task**: {"note": "38915db as committed: twin 120 tests, m3qa 49 tests (per the brief); the pre-38915db run in this session's first turn was twin 115 + m3qa 21 in 4m10.7s"}
+- **ci_test_backend_twin**: {"command": "ci/test-backend.sh twin", "errors": 0, "failed": 0, "floor_before": 120, "floor_now": 126, "host_load_at_start": "0.63", "includes": "provisioning, privileges (incl. new batched-readiness regression test), migrations 0000-0005, PostGIS, CRS, InSAR publication, backup/restore, M3 ingestion (20 tests)", "passed": 126, "pytest_seconds": 219, "skipped": 0, "tests": 126, "wall": "4m58.8s"}
+- **m3qa_offline_unittest**: {"categories": "inventory/provenance/licensing; SoilGrids native grid and provider mask; CHIRPS re-crop; extents and hydrology; slope (analytic, streamed validation); end-to-end decision and determinism", "command": "cd dev && python3 -m unittest discover -s m3qa/tests -t .", "errors": 0, "failed": 0, "floor_at_baseline_38915db": 49, "new_tests": 9, "passed": 58, "seconds": 78.2, "skipped": 0, "tests": 58}
+- **not_run**: ["cold-cache timings (needs root to drop the page cache)", "any live or user-managed database (never touched)"]
+- **real_data_acceptance_runs**: {"database": "5 + 5 independent disposable databases (format-2 like-for-like) and 5 (format-3 full bundle); see db-*.json", "validate": "3 timed runs of the final code on the final inputs (perf-final.json): reports identical, bundles byte-identical"}
+
+### F.6 Outstanding (owner / legal)
+
+- **Legal review (ADR-0008)** for every source; external distribution not cleared.
+- **Copernicus licence identification.** The licence names 'WorldDEM-30', not GLO-30 Public.
+- **HydroSHEDS terms.** Clause 2.1.1 (internal integration) and 2.1.2 (no stand-alone redistribution).
+- **geoBoundaries licence.** Known only from the aggregator; RCMRD's own terms were not obtained.
+- **Authoritative boundary source.** Survey of Kenya (ADR-0012, F-10).
+- **DEM vertical accuracy.** Benchmarks are needed (F-04).
+- **Framework register.** The rest of `geospatial-data-quality-framework.md` §10.
+
+### F.7 Reproduce
+
+```bash
+cd dev
+python3 -m m3qa build-extents && python3 -m m3qa fetch-licences && python3 -m m3qa acquire-soilgrids
+python3 -m m3qa verify-soilgrids && python3 -m m3qa recrop-chirps && python3 -m m3qa remediate-manifest && python3 -m m3qa build-slope
+/usr/bin/time -v python3 -m m3qa validate --out /tmp/m3-final     # exit 0 = ACCEPTED / ACCEPTED_WITH_LIMITATIONS
+cd .. && .ci-work/venvs/twin/bin/python dev/bench/m3_ingest_bench.py /tmp/m3-final/ingest-bundle.json --out /tmp/db.json --runs 5
+(cd dev && python3 -m unittest discover -s m3qa/tests -t .) && ci/test-backend.sh twin
+python3 dev/bench/m3_final_report.py dev/bench/results/m3/final <perf-scratch-dir>
+```
 
 ## R. Remediation (2026-11-24) — final disposition
 

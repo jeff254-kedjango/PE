@@ -5,5 +5,9 @@ SQLAlchemy>=2.0
 psycopg2-binary>=2.9
 # Reads InSAR dataset-generation Parquet at the publication boundary (twin/publish_insar.py).
 pyarrow>=15
+# M4 building inventory (twin/inventory): DuckDB batch over GeoParquet (ADR-0001). The same pin the InSAR and
+# Weespas locks already carry. Its `spatial` (core) and `h3` (community) extensions are DuckDB extension
+# binaries, installed on first use from extensions.duckdb.org and recorded per run (not pip packages).
+duckdb>=1.5
 # --- dev/test only ---
 pytest>=8.0

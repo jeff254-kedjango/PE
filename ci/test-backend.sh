@@ -16,6 +16,7 @@
 #                      provisioning, privileges, migrations, PostGIS capability, CRS accuracy, the
 #                      InSAR publication boundary (generations built by the InSAR seeder), backup + drill,
 #                      M3 ingestion (synthetic validator bundle); plus the dev/m3qa validator's offline tests
+#                      and the M4 building inventory (twin/inventory: DuckDB + spatial/h3 extensions, artificial fixtures)
 #
 # Every suite: its own throwaway services, no skips (ci/pytest_pe_guard.py), a JUnit report and logs
 # in $PE_REPORTS. Exit status is the suite's.

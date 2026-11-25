@@ -11,6 +11,7 @@ tiles and 3D come later (docs/insar-city-digital-twin/07).
 | `db.py` | Engines for the runtime and migration credentials (timeouts, TLS policy; never `DATABASE_URL`) |
 | `publish_insar.py` | The publication boundary: a validated InSAR generation → the twin, with a mandatory `--expect-origin` |
 | `ingest_m3.py` | M3 integration: ingests the validator's bundle (`dev/m3qa`) — boundaries of both sources with a code crosswalk, catchments, processing extents, coverage, lineage — only for layers whose QA gate passed |
+| `inventory/` | **M4 county-wide building inventory** (batch; DuckDB over GeoParquet, no database server): source ingestion with full accounting, cross-source match / duplicate / merge diagnostics, run-scoped candidates, the 05 §6.1 quality assessor and its reference-data contract — `inventory/README.md`, `docs/insar-city-digital-twin/10-m4-building-inventory.md` |
 | `crs_validation.py` | CRS accuracy at representative locations, against an independent geodesic reference |
 | `tests/` | 105 tests on throwaway clusters: `ci/test-backend.sh twin` |
 

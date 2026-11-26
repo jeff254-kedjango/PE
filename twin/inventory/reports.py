@@ -288,15 +288,21 @@ def geometry_report(con, cfg) -> dict:
     rejected = rows(con, "SELECT source_key, exclusion_reason, count(*) AS n FROM rejected_record GROUP BY ALL ORDER BY 1, 2")
     osm_rel = None
     if "osm" in cfg.sources:
-        from .ingest import OSM_AREA_REL_TOLERANCE, OSM_RELATION_REASONS
+        from .ingest import (OSM_AREA_PERIMETER_TOLERANCE_M, OSM_AREA_REL_TOLERANCE, OSM_RELATION_REASONS,
+                             OSM_RING_OVERLAP_REL_TOLERANCE, post_normalisation_summary)
         osm_rel = {
             "method": "role-aware multipolygon assembly: way members joined per role into closed rings; every inner ring a "
                       "hole of the smallest outer ring covering it; one outer → POLYGON, several → MULTIPOLYGON; the assembled "
-                      "geometry must be valid as built (never repaired), free of overlapping rings, and conserve area",
+                      "geometry must be valid as built (never repaired), free of overlapping rings, and conserve area — "
+                      "as assembled and after the footprint coordinate-grid normalisation, which must also keep the number "
+                      "of polygons and of holes",
             "exclusion_reasons": OSM_RELATION_REASONS,
             "area_conservation": {
                 "invariant": "area(assembled) = Σ area(outer rings) − Σ area(inner rings), planar m² in " + METRIC_CRS,
                 "relative_tolerance": OSM_AREA_REL_TOLERANCE, "tolerance_relative_to": "Σ area(outer rings)",
+                "perimeter_tolerance_m": OSM_AREA_PERIMETER_TOLERANCE_M,
+                "tolerance_m2": "relative_tolerance × Σ area(outer rings) + perimeter_tolerance_m × Σ perimeter(outer and "
+                                "inner rings), all in " + METRIC_CRS,
                 **rows(con, """SELECT count(*) FILTER (WHERE area_conserved IS NOT NULL) AS relations_assessed,
                                       count(*) FILTER (WHERE area_conserved) AS relations_conserved,
                                       count(*) FILTER (WHERE assembly_status = 'osm_relation_area_not_conserved')
@@ -304,6 +310,20 @@ def geometry_report(con, cfg) -> dict:
                                       max(abs(area_conservation_residual_m2) / nullif(outer_rings_area_m2, 0))
                                           FILTER (WHERE assembly_status = 'built') AS max_relative_residual_of_built_relations
                                FROM osm_relation""")[0]},
+            "ring_overlap": {
+                "rule": "two rings overlap when they share interior area (intersect and do not merely touch) and that area "
+                        "exceeds relative_tolerance × the smaller ring's area; a smaller shared area is still an invalid "
+                        "assembly (osm_relation_geometry_invalid)",
+                "relative_tolerance": OSM_RING_OVERLAP_REL_TOLERANCE,
+                **rows(con, """SELECT count(*) FILTER (WHERE inner_rings_max_shared_area_fraction IS NOT NULL)
+                                          AS relations_with_inner_rings_sharing_interior,
+                                      count(*) FILTER (WHERE outer_rings_max_shared_area_fraction IS NOT NULL)
+                                          AS relations_with_outer_rings_sharing_interior,
+                                      count(*) FILTER (WHERE assembly_status = 'osm_relation_geometry_invalid' AND coalesce(
+                                          inner_rings_max_shared_area_fraction, outer_rings_max_shared_area_fraction) IS NOT NULL)
+                                          AS of_which_within_tolerance_and_reported_invalid
+                               FROM osm_relation""")[0]},
+            "post_normalisation": post_normalisation_summary(con, float(p.coord_grid_deg)),
             "by_status": rows(con, """SELECT assembly_status, geometry_type, count(*) AS relations, sum(n_polygons) AS polygons,
                                              sum(n_holes) AS holes FROM osm_relation GROUP BY ALL ORDER BY 1, 2"""),
             "unbuildable": rows(con, """SELECT relation_id, source_element, relation_type, n_members, n_outer_members,

@@ -1540,14 +1540,15 @@ def test_r2_osm_area_conservation_holds_for_every_built_relation_within_toleranc
         assert stage["relation_assembly"]["area_conservation"]["relations_conserved"] == cons["relations_conserved"]
 
 
-def _stage_osm(tmp_path, pbf, name, threads=2):
+def _stage_osm(tmp_path, pbf, name, threads=2, grid=None, reach=0.03):
     """ingest.stage_osm on a written PBF, outside the pipeline: the same code path as a run, including the
-    reconciliation against the PBF. Returns (connection, stage result)."""
+    reconciliation against the PBF. Returns (connection, stage result). `grid`: the footprint coordinate grid
+    (None → the default the pipeline uses); `reach`: how far east / north of the origin the prefilter box goes."""
     con = connect(":memory:", tmp_path / f"tmp-{name}", "1GB", threads)
     ingest.clear_source(con, "osm")
     lon, lat = F.ORIGIN["nairobi"]
-    bboxes = [{"county_key": "nairobi", "w": lon - 0.01, "s": lat - 0.01, "e": lon + 0.03, "n": lat + 0.03}]
-    return con, ingest.stage_osm(con, pbf, raw.OSM_PBF, bboxes, lambda msg: None)
+    bboxes = [{"county_key": "nairobi", "w": lon - 0.01, "s": lat - 0.01, "e": lon + reach, "n": lat + reach}]
+    return con, ingest.stage_osm(con, pbf, raw.OSM_PBF, bboxes, lambda msg: None, coord_grid_deg=grid)
 
 
 def test_r2_osm_a_valid_assembly_that_does_not_conserve_area_is_excluded(fx2, tmp_path, monkeypatch):
@@ -1664,3 +1665,502 @@ def test_r2_r1_osm_outcomes_are_unchanged_except_the_more_specific_reason(qr):
     assert list(ingest.OSM_RELATION_REASONS)[-1] == "osm_relation_unbuildable"
     assert list(ingest.OSM_RELATION_REASONS).index("osm_relation_geometry_invalid") \
         < list(ingest.OSM_RELATION_REASONS).index("osm_relation_area_not_conserved")
+
+
+# =================================================================================================
+# M4 R2 hardening — post-normalisation OSM topology and area, perimeter-aware tolerance, relative ring overlap,
+# independent cardinality verification, quantisation boundaries
+# =================================================================================================
+# ---- hardening / Objective B: matching --------------------------------------------------------------
+def _kuhn_max_cardinality(pairs) -> int:
+    """Independent maximum-cardinality verifier (Kuhn's augmenting paths on plain dictionaries). It shares no code
+    with assignment.py — no solver, no component search, no quantisation — and ignores IoU and distance entirely."""
+    adj: dict = {}
+    for c, r, *_ in pairs:
+        adj.setdefault(str(c), []).append(str(r))
+    owner: dict = {}
+
+    def augment(c, seen) -> bool:
+        for r in adj[c]:
+            if r not in seen:
+                seen.add(r)
+                if r not in owner or augment(owner[r], seen):
+                    owner[r] = c
+                    return True
+        return False
+    return sum(augment(c, set()) for c in adj)
+
+
+def _graph(rng, nc, nr, density, values=None):
+    values = values or (lambda: (round(rng.uniform(0.5, 1.0), 6), round(rng.uniform(0.0, 5.0), 3)))
+    pairs = [(f"c{c:03d}", f"r{r:03d}", *values()) for c in range(nc) for r in range(nr) if rng.random() < density]
+    rng.shuffle(pairs)
+    return pairs
+
+
+def test_r3_matching_cardinality_is_confirmed_by_an_independent_verifier_on_small_graphs():
+    rng = random.Random(20261127)
+    for trial in range(300):
+        pairs = _graph(rng, rng.randint(1, 6), rng.randint(1, 6), rng.choice([0.2, 0.4, 0.7, 1.0]))
+        got = quality.one_to_one(pairs)
+        want = _kuhn_max_cardinality(pairs)
+        assert len(got) == want == assignment.solve(pairs)[1]["selected_pairs"], pairs
+        assert want == len(_brute_force(pairs))                     # the verifier itself against exhaustive enumeration
+        assert len({c for c, *_ in got}) == len(got) == len({r for _, r, *_ in got})
+
+
+def test_r3_matching_cardinality_is_confirmed_by_an_independent_verifier_on_dense_and_large_graphs():
+    rng = random.Random(40)
+    cases = {"complete 40 × 40": _graph(rng, 40, 40, 1.0), "40 × 40, half the pairs": _graph(rng, 40, 40, 0.5),
+             "40 × 40, sparse (deficient)": _graph(rng, 40, 40, 0.04), "60 candidates × 25 references": _graph(rng, 60, 25, 0.6),
+             "25 candidates × 60 references": _graph(rng, 25, 60, 0.6),
+             "40 × 40, every value equal": _graph(rng, 40, 40, 0.5, lambda: (0.75, 1.5)),
+             "300 × 300, 1 %": _graph(rng, 300, 300, 0.01)}
+    # a graph where every greedy choice is wrong: c_i's best pair is r_i, but only c_i–r_{i+1} + c_last–r_0 … match everyone
+    n = 40
+    cases["chain of 40"] = [(f"c{i:03d}", f"r{i:03d}", 0.9, 1.0) for i in range(n)] + \
+                           [(f"c{i:03d}", f"r{i + 1:03d}", 0.6, 1.0) for i in range(n)] + [("c999", "r000", 0.6, 1.0)]
+    for name, pairs in cases.items():
+        got, summary = assignment.solve(pairs)
+        want = _kuhn_max_cardinality(pairs)
+        assert len(got) == want == summary["selected_pairs"], name
+        assert len({c for c, *_ in got}) == len(got) == len({r for _, r, *_ in got}), name
+        assert set(got) <= set(pairs), name
+        assert len(got) >= len(quality.greedy_one_to_one(pairs)), name
+        shuffled = pairs[:]
+        rng.shuffle(shuffled)
+        assert assignment.solve(shuffled) == (got, summary), name     # the same pairs AND the same summary
+    assert _kuhn_max_cardinality(cases["complete 40 × 40"]) == 40
+    assert _kuhn_max_cardinality(cases["chain of 40"]) == 41 > len(quality.greedy_one_to_one(cases["chain of 40"]))
+    assert _kuhn_max_cardinality(cases["60 candidates × 25 references"]) == 25
+
+
+def test_r3_matching_quantisation_boundaries_decide_exactly_as_documented():
+    one = lambda pairs: _ids(quality.one_to_one(pairs))                                          # noqa: E731
+    # IoU: 0.7000000004 and 0.7000000006 lie either side of a half quantum (…000.4 → …000, …000.6 → …001)
+    assert round(0.7000000004 * 1e9) == 700_000_000 and round(0.7000000006 * 1e9) == 700_000_001
+    assert one([("c1", "r1", 0.7000000006, 4.0), ("c2", "r1", 0.7000000004, 0.1)]) == [("c1", "r1")]   # one quantum more wins
+    assert one([("c1", "r1", 0.7000000001, 4.0), ("c2", "r1", 0.7000000004, 0.1)]) == [("c2", "r1")]   # same quantum → distance
+    # distance: 1.0000004 m and 1.0000006 m lie either side of a half quantum
+    assert round(1.0000004 * 1e6) == 1_000_000 and round(1.0000006 * 1e6) == 1_000_001
+    assert one([("c2", "r1", 0.8, 1.0000004), ("c1", "r1", 0.8, 1.0000006)]) == [("c2", "r1")]         # one quantum less wins
+    assert one([("c2", "r1", 0.8, 1.0000001), ("c1", "r1", 0.8, 1.0000004)]) == [("c1", "r1")]         # same quantum → ids
+    # an exact half is rounded to the even quantum (both values below are exact binary fractions times the scale)
+    assert round(0.5000000005 * 1e9) in (500_000_000, 500_000_001)                                # not exactly representable
+    assert round(2.5) == 2 and round(3.5) == 4                                                    # the rule itself
+    assert one([("c1", "r1", 0.75, 0.0000025), ("c2", "r1", 0.75, 0.0000015)]) == _brute_force(
+        [("c1", "r1", 0.75, 0.0000025), ("c2", "r1", 0.75, 0.0000015)])
+    # the same boundaries inside the solver (components that are not stars), against exhaustive enumeration
+    rng = random.Random(7)
+    ious, dists = (0.7, 0.7000000004, 0.7000000006, 0.700000001), (1.0, 1.0000004, 1.0000006, 1.000001)
+    for trial in range(300):
+        pairs = _graph(rng, rng.randint(2, 5), rng.randint(2, 5), rng.choice([0.5, 0.8, 1.0]),
+                       lambda: (rng.choice(ious), rng.choice(dists)))
+        got, summary = assignment.solve(pairs)
+        assert _ids(got) == _brute_force(pairs), pairs
+        assert summary["total_iou_quanta"] == sum(round(p[2] * 1e9) for p in got)                 # recomputed here, not by a helper
+        assert summary["total_centroid_distance_quanta"] == sum(round(p[3] * 1e6) for p in got)
+    # totals that differ by ONE quantum over a whole assignment decide; the float sums would not be trusted for this
+    a = [("c1", "r1", 0.7000000006, 1.0), ("c2", "r2", 0.7, 1.0), ("c1", "r2", 0.7000000004, 1.0), ("c2", "r1", 0.7000000004, 1.0)]
+    assert one(a) == [("c1", "r1"), ("c2", "r2")]                                                 # 1 400 000 001 against 1 400 000 000
+
+
+def test_r3_matching_stars_duplicates_disconnected_components_and_every_input_order():
+    import itertools
+    # stars, both ways round, with every tie level
+    hub = [("c1", "hub", 0.8, 2.0), ("c2", "hub", 0.9, 3.0), ("c3", "hub", 0.9, 1.0), ("c4", "hub", 0.9, 1.0)]
+    assert _ids(quality.one_to_one(hub)) == [("c3", "hub")] == _brute_force(hub)                   # IoU, distance, then id
+    fan = [("fan", "r3", 0.9, 1.0), ("fan", "r1", 0.8, 0.1), ("fan", "r2", 0.9, 1.0)]
+    assert _ids(quality.one_to_one(fan)) == [("fan", "r2")] == _brute_force(fan)
+    # duplicates: the same pair twice is ONE eligible pair — alone, in a star and inside a contested component
+    lone = [("a", "x", 0.9, 1.0), ("a", "x", 0.9, 1.0)]
+    got, summary = assignment.solve(lone)
+    assert got == [("a", "x", 0.9, 1.0)] and (summary["eligible_pairs"], summary["connected_components"],
+                                              summary["contested_components"]) == (1, 1, 0)
+    assert summary["components_by_eligible_pair_count"] == {"1": 1} and summary["largest_component"]["eligible_pairs"] == 1
+    square = [("c1", "r1", 0.9, 1.0), ("c1", "r2", 0.8, 1.0), ("c2", "r1", 0.8, 1.0), ("c2", "r2", 0.6, 1.0)]
+    got, summary = assignment.solve(square + [square[1], square[2], square[1]])
+    assert (got, summary) == assignment.solve(square) and summary["eligible_pairs"] == 4
+    for bad in (lone[:1] + [("a", "x", 0.9, 1.5)], square + [("c1", "r2", 0.81, 1.0)], hub + [("c2", "hub", 0.9, 3.5)]):
+        with pytest.raises(ValueError, match="listed twice"):
+            assignment.solve(bad)
+    # a difference below the quantum is not a different measurement
+    assert assignment.solve(lone[:1] + [("a", "x", 0.9000000001, 1.0000001)])[1]["eligible_pairs"] == 1
+    # identifiers are strings: 1 and '1' are the same node; lists and generators are accepted; tuples come back
+    mixed = [[1, "x", 0.9, 1.0], ("1", "y", 0.8, 1.0), (2, "x", 0.7, 1.0)]
+    got, summary = assignment.solve(p for p in mixed)
+    assert got == [("1", "y", 0.8, 1.0), (2, "x", 0.7, 1.0)]         # two matches: candidate '1' cannot also keep x
+    assert summary["candidates_with_an_eligible_pair"] == 2 and summary["eligible_pairs"] == 3
+    assert all(type(p) is tuple for p in assignment.solve([list(p) for p in square])[0])
+    # disconnected components: the whole is the union of the parts, and the summary counts them
+    parts = [lone[:1], hub, fan, [(f"s{c}", f"t{r}", i, d) for c, r, i, d in square],
+             [(f"x{c}", f"y{r}", i, d) for c, r, i, d in COUNTEREXAMPLE]]
+    whole = [p for part in parts for p in part]
+    got, summary = assignment.solve(whole)
+    assert sorted(got) == sorted(p for part in parts for p in assignment.solve(part)[0])
+    assert (summary["connected_components"], summary["contested_components"]) == (5, 4)
+    assert summary["components_by_eligible_pair_count"] == {"1": 1, "3": 2, "4": 2}
+    assert summary["total_iou_quanta"] == sum(assignment.solve(part)[1]["total_iou_quanta"] for part in parts)
+    assert len(got) == _kuhn_max_cardinality(whole) == 7
+    # every one of the 720 orders of a six-pair graph gives the same pairs and the same summary
+    six = COUNTEREXAMPLE + [("C3", "R2", 0.9, 2.0), ("C3", "R3", 0.5, 0.0), ("C4", "R3", 0.5, 0.0)]
+    first = assignment.solve(six)
+    assert _ids(first[0]) == _brute_force(six)
+    assert all(assignment.solve(list(order)) == first for order in itertools.permutations(six))
+    # nothing at all
+    got, summary = assignment.solve(iter(()))
+    assert got == [] and summary["selected_pairs"] == summary["eligible_pairs"] == summary["connected_components"] == 0
+    assert summary["largest_component"] == {"eligible_pairs": 0, "candidates": 0, "references": 0}
+
+
+def test_r3_matching_summary_keeps_the_r2_fields_and_the_bulk_loader_is_exact(fxr, tmp_path):
+    keys = {"strategy", "candidates_with_an_eligible_pair", "references_with_an_eligible_pair", "eligible_pairs",
+            "connected_components", "contested_components", "components_by_eligible_pair_count", "largest_component",
+            "selected_pairs", "total_iou_quanta", "total_iou", "total_centroid_distance_quanta", "total_centroid_distance_m"}
+    assert set(assignment.solve(COUNTEREXAMPLE)[1]) == keys
+    # through the assessor: the R2 comparison fields are still reported next to the exact totals
+    refs = [{"id": "Ra", "ring": F.rect("nairobi", 601, 1000, 20, 10)}, {"id": "Rb", "ring": F.rect("nairobi", 596, 1000, 20, 10)}]
+    for b, x in zip(refs, (611, 606)):
+        b["h3_r9"] = _cell_xy(x, 1005)
+    rep, g = _assess_r(fxr, tmp_path, sorted({_cell_xy(x, 1005) for x in (606, 610, 611, 614)}), refs)
+    ms = rep["matching_summary"]
+    assert set(ms) == keys | {"greedy_r1_selected_pairs", "additional_pairs_over_greedy_r1", "scope"}
+    assert (ms["selected_pairs"], ms["greedy_r1_selected_pairs"], ms["additional_pairs_over_greedy_r1"]) == (2, 1, 1)
+    matches = rep["one_to_one_matches"]
+    assert ms["total_iou_quanta"] == sum(round(m["iou"] * 1e9) for m in matches)
+    assert ms["total_centroid_distance_quanta"] == sum(round(m["centroid_distance_m"] * 1e6) for m in matches)
+    assert g["counts"]["candidates_matched"] == g["counts"]["reference_matched"] == len(matches) == 2
+    # the bulk loader that replaced one INSERT per row: every value arrives bit for bit, in one statement
+    con = duckdb.connect()
+    try:
+        con.execute("CREATE TABLE m (cid VARCHAR, rid VARCHAR, iou DOUBLE, cd DOUBLE)")
+        quality.insert_rows(con, "m", {"cid": "VARCHAR", "rid": "VARCHAR", "iou": "DOUBLE", "cd": "DOUBLE"}, [])
+        assert con.execute("SELECT count(*) FROM m").fetchone()[0] == 0
+        rng = random.Random(3)
+        rows_in = [(f"c'{i}\"", f"r{i}é", rng.random(), rng.uniform(0, 5)) for i in range(5000)] + [("c", "r", 0.1 + 0.2, 5e-324)]
+        quality.insert_rows(con, "m", {"cid": "VARCHAR", "rid": "VARCHAR", "iou": "DOUBLE", "cd": "DOUBLE"}, rows_in)
+        assert sorted(con.execute("SELECT * FROM m").fetchall()) == sorted(rows_in)
+    finally:
+        con.close()
+
+
+# ---- hardening / Objective A: OSM after coordinate-grid normalisation -----------------------------
+REL_COLS = ("relation_id, assembly_status, n_polygons, n_holes, outer_rings_area_m2, inner_rings_area_m2, assembled_area_m2, "
+            "area_conservation_residual_m2, area_conserved, rings_perimeter_m, area_tolerance_m2, "
+            "inner_rings_max_shared_area_fraction, outer_rings_max_shared_area_fraction, normalised_n_polygons, normalised_n_holes, "
+            "normalised_area_m2, normalised_area_residual_m2, normalised_area_reference, normalisation_preserves_topology, "
+            "normalised_area_conserved")
+
+
+def _relations(con, table="osm_relation"):
+    cur = con.execute(f"SELECT {REL_COLS} FROM {table} ORDER BY relation_id")
+    names = [d[0] for d in cur.description]
+    return {r[0]: dict(zip(names, r)) for r in cur.fetchall()}
+
+
+@pytest.fixture(scope="module")
+def fx3(tmp_path_factory):
+    """The hardening fixture, written once: its PBF staged at the default grid (rows of osm_relation and of stg)."""
+    base = tmp_path_factory.mktemp("m4r3")
+    info = F.build_raw(base / "raw", F.r3_extra())
+    before = raw.snapshot(base / "raw")
+    con, res = _stage_osm(base, base / "raw" / raw.OSM_PBF, "default", reach=0.04)
+    try:
+        rel = _relations(con)
+        stg = {r[0]: r[1:] for r in con.execute("SELECT source_native_id, pre_reason, g0 IS NULL, source_members, source_tags, "
+                                                "source_locator FROM stg WHERE source_native_id LIKE 'relation/%'").fetchall()}
+        members = con.execute("SELECT count(*) FROM osm_relation_member").fetchone()[0]
+    finally:
+        con.close()
+    return {"base": base, "raw": base / "raw", "pbf": base / "raw" / raw.OSM_PBF, "info": info, "snapshot": before,
+            "result": res, "rel": rel, "stg": stg, "member_rows": members}
+
+
+def _evidence_kept(stg_row, reason, members):
+    """A refused relation keeps its reason, its members (ref, role, status), its tags and its locator; no geometry."""
+    pre_reason, no_geometry, source_members, tags, locator = stg_row
+    assert pre_reason == reason and no_geometry is True
+    assert [(m["ref"], m["role"], m["status"]) for m in json.loads(source_members)] == [(a, b, "ok") for a, b in members]
+    assert json.loads(tags)["type"] == "multipolygon" and locator.startswith("osm_element:relation/")
+
+
+def test_r3_osm_thin_and_tiny_rings_pass_with_the_area_and_perimeter_tolerance(fx3):
+    rel = fx3["rel"]
+    assert {rid: r["assembly_status"] for rid, r in rel.items() if rid >= 80} == {
+        rid: status for rid, (status, _) in F.R3_OSM_EXPECTED.items()}
+    assert (ingest.OSM_AREA_REL_TOLERANCE, ingest.OSM_AREA_PERIMETER_TOLERANCE_M) == (1e-9, 1e-6)
+    for rid, (status, built) in F.R3_OSM_EXPECTED.items():
+        r = rel[rid]
+        if r["outer_rings_area_m2"] is not None:            # every relation whose rings were assembled has its tolerance
+            assert r["area_tolerance_m2"] == pytest.approx(1e-9 * r["outer_rings_area_m2"] + 1e-6 * r["rings_perimeter_m"], rel=1e-12)
+            assert r["area_tolerance_m2"] == pytest.approx(
+                ingest.area_tolerance_m2(r["outer_rings_area_m2"], r["rings_perimeter_m"]), rel=1e-12)
+        if built:
+            assert (r["n_polygons"], r["n_holes"]) == built[:2] and r["assembled_area_m2"] == pytest.approx(built[2], rel=0.02), rid
+            assert r["area_conserved"] is True and abs(r["area_conservation_residual_m2"]) <= r["area_tolerance_m2"], rid
+            assert r["normalisation_preserves_topology"] is True and r["normalised_area_conserved"] is True, rid
+            assert (r["normalised_n_polygons"], r["normalised_n_holes"]) == built[:2], rid
+            assert abs(r["normalised_area_residual_m2"]) <= r["area_tolerance_m2"], rid
+            assert r["normalised_area_reference"] == "member_rings", rid       # OSM coordinates already lie on the default grid
+    # the perimeters are metric and include the inner rings: 2 × (100 + 0.4); 2 × (120 + 1) + 2 × (100 + 0.2); 4 × 2.5 + 4 × 0.5
+    assert rel[80]["rings_perimeter_m"] == pytest.approx(200.8, rel=0.01)
+    assert rel[81]["rings_perimeter_m"] == pytest.approx(242 + 200.4, rel=0.01)
+    assert rel[82]["rings_perimeter_m"] == pytest.approx(12.0, rel=0.01)
+    # for these rings the perimeter term IS the tolerance: the relative term is 0.02 %, 0.02 % and 0.05 % of it
+    for rid in (80, 81, 82):
+        assert 1e-9 * rel[rid]["outer_rings_area_m2"] < 1e-3 * rel[rid]["area_tolerance_m2"]
+    post = fx3["result"]["relation_assembly"]["post_normalisation"]
+    assert post["coord_grid_deg"] == Params().coord_grid_deg == 1e-7
+    assert post["relations_assessed"] == post["topology_preserved"] == post["area_conserved"] == 6      # 5 here + relation 31
+    assert post["area_conserved_only_against_normalised_rings"] == 0
+    assert post["relations_excluded_topology_changed"] == post["relations_excluded_area_not_conserved_after_normalisation"] == 0
+    cons = fx3["result"]["relation_assembly"]["area_conservation"]
+    assert (cons["relative_tolerance"], cons["perimeter_tolerance_m"]) == (1e-9, 1e-6)
+
+
+def test_r3_osm_perimeter_term_admits_a_legitimate_relation_the_relative_term_alone_would_refuse(fx3):
+    # relation 85: an island that touches its hole at one point. Normalisation puts a node on the hole's edge there;
+    # in the metric CRS the two halves of the edge are not exactly its chord, and the area moves by ≈ 1.8e-6 m².
+    r = fx3["rel"][85]
+    assert r["assembly_status"] == "built" and (r["n_polygons"], r["n_holes"]) == (2, 1)
+    assert r["area_conservation_residual_m2"] == 0.0                               # as assembled: exact
+    residual, relative_only = abs(r["normalised_area_residual_m2"]), 1e-9 * r["outer_rings_area_m2"]
+    assert residual > relative_only                                                # 1.07 × — R2's tolerance would refuse it
+    assert residual < 0.01 * r["area_tolerance_m2"]                                # under 1 % of the hardened tolerance
+    assert residual == pytest.approx(1.77e-6, rel=0.05)
+    # … and it is the only fixture relation that needs the perimeter term: the others stay inside the relative term
+    for rid, x in fx3["rel"].items():
+        if x["assembly_status"] == "built" and rid != 85:
+            assert abs(x["normalised_area_residual_m2"]) <= 0.06 * 1e-9 * x["outer_rings_area_m2"], rid
+
+
+def test_r3_osm_rings_that_only_touch_are_not_overlaps_and_an_island_touching_its_hole_is_built(fx3):
+    rel, stg = fx3["rel"], fx3["stg"]
+    # 83: two inner rings meeting at one point → two holes, built
+    assert (rel[83]["assembly_status"], rel[83]["n_polygons"], rel[83]["n_holes"]) == ("built", 1, 2)
+    # 84: two inner rings sharing an edge → they touch (no overlap reason), but the polygon is not valid
+    assert rel[84]["assembly_status"] == "osm_relation_geometry_invalid"
+    _evidence_kept(stg["relation/84"], "osm_relation_geometry_invalid", [(841, "outer"), (842, "inner"), (843, "inner")])
+    # 85: an island (outer) inside a hole, touching the hole's edge at one point → two polygons, built
+    assert (rel[85]["assembly_status"], rel[85]["n_polygons"], rel[85]["n_holes"]) == ("built", 2, 1)
+    # none of them shares interior area: no fraction is recorded at all
+    for rid in (83, 84, 85):
+        assert rel[rid]["inner_rings_max_shared_area_fraction"] is None and rel[rid]["outer_rings_max_shared_area_fraction"] is None
+    assert stg["relation/83"][0] is None and stg["relation/85"][0] is None and stg["relation/83"][1] is False
+
+
+def test_r3_osm_ring_overlap_is_measured_against_the_smaller_ring(fx3, fx2, q2):
+    rel, stg = fx3["rel"], fx3["stg"]
+    assert ingest.OSM_RING_OVERLAP_REL_TOLERANCE == 1e-9
+    # inner rings of 380 m sharing a corner of 1 × 1 grid unit (≈ 1.2e-4 m²): interiors intersect, by 8.5e-10 of the
+    # smaller ring → not called an overlap; the assembly is still invalid and is refused as such
+    assert rel[86]["assembly_status"] == "osm_relation_geometry_invalid"
+    assert 0 < rel[86]["inner_rings_max_shared_area_fraction"] < 1e-9
+    assert rel[86]["inner_rings_max_shared_area_fraction"] == pytest.approx(8.47e-10, rel=0.02)
+    # the same rings sharing 2 × 2 grid units → four times the area, 3.4e-9 of the smaller ring → an overlap
+    assert rel[87]["assembly_status"] == "osm_relation_inner_rings_overlap"
+    assert rel[87]["inner_rings_max_shared_area_fraction"] == pytest.approx(4 * rel[86]["inner_rings_max_shared_area_fraction"], rel=1e-3)
+    # the same for two outer rings
+    assert rel[88]["assembly_status"] == "osm_relation_geometry_invalid" and rel[89]["assembly_status"] == "osm_relation_outer_rings_overlap"
+    assert 0 < rel[88]["outer_rings_max_shared_area_fraction"] < 1e-9 < rel[89]["outer_rings_max_shared_area_fraction"]
+    assert rel[89]["outer_rings_max_shared_area_fraction"] == pytest.approx(4 * rel[88]["outer_rings_max_shared_area_fraction"], rel=1e-3)
+    for rid in (86, 87):
+        assert rel[rid]["outer_rings_max_shared_area_fraction"] is None
+        _evidence_kept(stg[f"relation/{rid}"], rel[rid]["assembly_status"],
+                       [(rid * 10 + 1, "outer"), (rid * 10 + 2, "inner"), (rid * 10 + 3, "inner")])
+    for rid in (88, 89):
+        _evidence_kept(stg[f"relation/{rid}"], rel[rid]["assembly_status"], [(rid * 10 + 2, "outer"), (rid * 10 + 3, "outer")])
+    # whichever name it gets, a relation whose rings share interior area is never built
+    assert all(r["assembly_status"] != "built" for r in rel.values()
+               if r["inner_rings_max_shared_area_fraction"] is not None or r["outer_rings_max_shared_area_fraction"] is not None)
+    # the R2 fixture's real overlaps, measured: half a ring, a quarter, a whole ring (nested or coincident)
+    frac = {r[0]: r[1:] for r in q2.execute("SELECT relation_id, inner_rings_max_shared_area_fraction, "
+                                            "outer_rings_max_shared_area_fraction, assembly_status FROM rel").fetchall()}
+    assert frac[63][0] == pytest.approx(0.25, rel=1e-3) and frac[65][0] == pytest.approx(1.0, rel=1e-6)      # 5 × 5 of 10 × 10; nested
+    assert frac[62][1] == pytest.approx(0.5, rel=1e-3) and frac[66][1] == pytest.approx(1.0, rel=1e-6)       # half; the same ring twice
+    assert frac[73][1] == pytest.approx(1.0, rel=1e-6)                                                       # nested outer, no hole
+    assert frac[60][:2] == (None, None) and frac[61][:2] == (None, None) and frac[60][2] == "built"          # islands in holes
+    overlap = _report(fx2, "geometry-validation")["osm_relations"]["ring_overlap"]
+    assert overlap["relative_tolerance"] == 1e-9 and overlap["relations_with_inner_rings_sharing_interior"] == 2
+    assert overlap["relations_with_outer_rings_sharing_interior"] == 3 and overlap["of_which_within_tolerance_and_reported_invalid"] == 0
+
+
+def test_r3_osm_post_normalisation_check_judges_the_geometry_the_footprint_stores(fx2, fxr, q2, qr):
+    for q, run in ((q2, fx2), (qr, fxr)):
+        rows_ = q.execute("""
+            SELECT r.relation_id, r.n_polygons, r.n_holes, r.normalised_n_polygons, r.normalised_n_holes, r.normalised_area_m2,
+                   ST_NumGeometries(f.geometry), list_sum(list_transform(ST_Dump(f.geometry), x -> ST_NumInteriorRings(x.geom))),
+                   f.area_utm37s_m2, r.normalisation_preserves_topology, r.normalised_area_conserved, r.normalised_area_reference,
+                   r.normalised_area_residual_m2, r.area_tolerance_m2
+            FROM rel r JOIN fp f ON f.source_native_id = r.source_element WHERE r.assembly_status = 'built'""").fetchall()
+        assert len(rows_) >= 4
+        for rid, n_p, n_h, norm_p, norm_h, norm_area, fp_p, fp_h, fp_area, topo, cons, ref, res, tol in rows_:
+            assert (n_p, n_h) == (norm_p, norm_h) == (fp_p, fp_h), rid          # the footprint has the relation's polygons and holes
+            assert norm_area == fp_area, rid                                    # the SAME geometry: equal to the last bit
+            assert topo is True and cons is True and ref == "member_rings" and abs(res) <= tol, rid
+        # a relation refused before the normalisation check has no normalisation evidence — NULL, never 'preserved'
+        assert q.execute("""SELECT count(*) FROM rel WHERE assembly_status NOT IN ('built', 'osm_relation_normalisation_changes_topology')
+                            AND NOT (assembly_status = 'osm_relation_area_not_conserved' AND area_conserved)
+                            AND (normalisation_preserves_topology IS NOT NULL OR normalised_area_m2 IS NOT NULL
+                                 OR normalised_area_conserved IS NOT NULL)""").fetchone()[0] == 0
+        assert q.execute("""SELECT count(*) FROM rel WHERE assembly_status = 'built' AND (normalisation_preserves_topology IS NOT TRUE
+                            OR normalised_area_conserved IS NOT TRUE OR area_conserved IS NOT TRUE)""").fetchone()[0] == 0
+        # the stage used the run's own grid, and the report says what was checked
+        stage = json.loads((run["run"] / "state.json").read_text())["stages"]["ingest:osm"]["result"]["relation_assembly"]
+        assert stage["post_normalisation"]["coord_grid_deg"] == run["manifest"]["parameters"]["coord_grid_deg"] == 1e-7
+        rep = _report(run, "geometry-validation")["osm_relations"]
+        assert rep["post_normalisation"]["relations_assessed"] == rep["post_normalisation"]["topology_preserved"] == len(rows_)
+        assert rep["post_normalisation"]["relations_excluded_topology_changed"] == 0
+        assert rep["area_conservation"]["perimeter_tolerance_m"] == 1e-6
+        assert "osm_relation_normalisation_changes_topology" in rep["exclusion_reasons"]
+    assert run["manifest"]["pipeline_version"] == "1.2.1"
+
+
+def test_r3_osm_normalisation_that_changes_polygons_or_holes_is_excluded_with_evidence(fx3, fx2, tmp_path):
+    # the same extracts on a COARSER footprint grid (1e-5° ≈ 1.1 m, 1e-4° ≈ 11 m): what the footprint would then be
+    reason = "osm_relation_normalisation_changes_topology"
+    con, res = _stage_osm(tmp_path, fx3["pbf"], "g5", grid=1e-5, reach=0.04)
+    try:
+        rel = _relations(con)
+        # the 0.4 m wide ring collapses to nothing; the thin and the tiny hole close: one polygon, NO hole
+        assert rel[80]["assembly_status"] == reason and rel[80]["normalised_n_polygons"] is None
+        for rid in (81, 82):
+            assert rel[rid]["assembly_status"] == reason
+            assert (rel[rid]["normalised_n_polygons"], rel[rid]["normalised_n_holes"]) == (1, 0), rid
+        for rid in (80, 81, 82):
+            assert rel[rid]["area_conserved"] is True and rel[rid]["normalisation_preserves_topology"] is False
+            assert rel[rid]["normalised_area_conserved"] is None and rel[rid]["n_polygons"] is None
+        # the evidence stays: reason, members, tags, locator, one member row each — and no geometry is staged
+        stg = {r[0]: r[1:] for r in con.execute("SELECT source_native_id, pre_reason, g0 IS NULL, source_members, source_tags, "
+                                                "source_locator FROM stg WHERE source_native_id LIKE 'relation/8_'").fetchall()}
+        _evidence_kept(stg["relation/80"], reason, [(801, "outer")])
+        _evidence_kept(stg["relation/81"], reason, [(811, "outer"), (812, "inner")])
+        _evidence_kept(stg["relation/82"], reason, [(821, "outer"), (822, "inner")])
+        assert con.execute("SELECT count(*) FROM osm_relation_member").fetchone()[0] == fx3["member_rows"]
+        assert con.execute("SELECT count(*) FROM occ WHERE source_native_id IN ('relation/80', 'relation/81', 'relation/82')").fetchone()[0] == 3
+        # the others keep their polygons and holes although every vertex moved: judged against their rings on the same grid
+        for rid in (31, 83, 85):
+            assert rel[rid]["assembly_status"] == "built" and rel[rid]["normalised_area_reference"] == "member_rings_normalised", rid
+            assert rel[rid]["normalised_area_conserved"] is True
+            assert abs(rel[rid]["normalised_area_m2"] - rel[rid]["assembled_area_m2"]) > 100 * rel[rid]["area_tolerance_m2"], rid
+        # what is staged for a built relation is still the SOURCE geometry, exactly as at the default grid
+        assert rel[83]["assembled_area_m2"] == fx3["rel"][83]["assembled_area_m2"]
+        post = res["relation_assembly"]["post_normalisation"]
+        assert (post["coord_grid_deg"], post["relations_assessed"], post["topology_preserved"]) == (1e-5, 6, 3)
+        assert (post["relations_excluded_topology_changed"], post["area_conserved_only_against_normalised_rings"]) == (3, 3)
+        assert res["reconciliation"]["status"] == "PASS"
+    finally:
+        con.close()
+    con, res = _stage_osm(tmp_path, fx2["raw"] / raw.OSM_PBF, "g4", grid=1e-4)
+    try:
+        rel = _relations(con)
+        # 11 m grid: islands vanish or merge (2 polygons → 1), holes close; nothing that changed is built
+        assert (rel[60]["normalised_n_polygons"], rel[60]["normalised_n_holes"]) == (1, 1)          # the 6 m island is gone
+        assert (rel[71]["normalised_n_polygons"], rel[71]["normalised_n_holes"]) == (1, 0)
+        assert (rel[31]["normalised_n_polygons"], rel[31]["normalised_n_holes"]) == (1, 0)          # the 5 m hole is gone
+        for rid in (31, 60, 61, 71, 72):
+            assert rel[rid]["assembly_status"] == reason and rel[rid]["area_conserved"] is True, rid
+        assert res["relation_assembly"]["status_counts"].get("built") is None
+        # refusals decided before the grid are untouched by it
+        assert {rid: r["assembly_status"] for rid, r in rel.items() if rid not in (31, 60, 61, 71, 72)} == {
+            32: "osm_relation_type_unsupported", **{rid: st for rid, (st, built) in F.R2_OSM_EXPECTED.items() if not built}}
+    finally:
+        con.close()
+    with pytest.raises(InventoryError, match="coord_grid_deg"):
+        _stage_osm(tmp_path, fx2["raw"] / raw.OSM_PBF, "bad", grid=0)
+    assert raw.snapshot(fx3["raw"]) == fx3["snapshot"]                                             # the raw extract is untouched
+
+
+def test_r3_osm_normalisation_that_keeps_polygons_and_holes_but_not_area_is_excluded(fx3, tmp_path, monkeypatch):
+    """Fault injection: a 'normalisation' that returns a valid geometry with the same polygons and holes but another
+    area (here: grown by 1e-6° ≈ 11 cm). Counting rings cannot see it; the post-normalisation area check does."""
+    monkeypatch.setattr(ingest, "reduce_precision_sql", lambda geom, grid: f"ST_Buffer({geom}, 1e-6)")
+    con, res = _stage_osm(tmp_path, fx3["pbf"], "grown", reach=0.04)
+    try:
+        rel = _relations(con)
+        for rid in (82, 83, 31):                            # relations with a hole: the hole shrank, its ring alone grew
+            r = rel[rid]
+            assert r["assembly_status"] == "osm_relation_area_not_conserved", rid
+            assert r["area_conserved"] is True                                  # as assembled it WAS conserved
+            assert r["normalisation_preserves_topology"] is True                # same polygons, same holes, valid
+            assert (r["normalised_n_polygons"], r["normalised_n_holes"]) == (
+                fx3["rel"][rid]["n_polygons"], fx3["rel"][rid]["n_holes"]), rid
+            assert r["normalised_area_conserved"] is False and r["normalised_area_reference"] == "member_rings_normalised"
+            assert abs(r["normalised_area_residual_m2"]) > 100 * r["area_tolerance_m2"], rid
+            assert r["n_polygons"] is None
+        reason, no_geometry = con.execute("SELECT pre_reason, g0 IS NULL FROM stg WHERE source_native_id = 'relation/83'").fetchone()
+        assert reason == "osm_relation_area_not_conserved" and no_geometry
+        # under the same fault relation 81's 0.2 m wide hole closed and relation 85's island grew into the edge it
+        # touched (2 polygons → 1): changes of topology, reported as that
+        assert rel[81]["assembly_status"] == "osm_relation_normalisation_changes_topology" and rel[81]["normalised_n_holes"] == 0
+        assert rel[85]["assembly_status"] == "osm_relation_normalisation_changes_topology" and rel[85]["normalised_n_polygons"] == 1
+        # relation 80 has one ring and no hole: the grown geometry IS its grown ring, so nothing contradicts the member ring
+        assert rel[80]["assembly_status"] == "built" and rel[80]["normalised_area_reference"] == "member_rings_normalised"
+        post = res["relation_assembly"]["post_normalisation"]
+        assert post["relations_excluded_area_not_conserved_after_normalisation"] == 3
+        assert (post["relations_assessed"], post["topology_preserved"], post["relations_excluded_topology_changed"]) == (6, 4, 2)
+    finally:
+        con.close()
+
+
+def test_r3_osm_area_tolerance_admits_sub_micrometre_noise_and_nothing_larger(fx3, tmp_path, monkeypatch):
+    """Fault injection into the assembly: relation 83's polygon grown by a 1e-12° (≈ 0.1 µm) and by a 1e-9° (≈ 0.1 mm)
+    buffer. The first is numerical noise (inside 1e-6 m × perimeter, far outside 1e-9 × area); the second is not."""
+    original = ingest._build_relation_parts
+    observed = {}
+    for name, grow in (("noise", 1e-12), ("error", 1e-9)):
+        def grown_parts(con, grow=grow):
+            original(con)
+            con.execute(f"UPDATE rel_part SET part = ST_Buffer(part, {grow!r}, 1, 'CAP_ROUND', 'JOIN_MITRE', 5.0) WHERE rel_id = 83")
+        monkeypatch.setattr(ingest, "_build_relation_parts", grown_parts)
+        con, _ = _stage_osm(tmp_path, fx3["pbf"], name, reach=0.04)
+        try:
+            observed[name] = _relations(con)[83]
+        finally:
+            con.close()
+    noise, error = observed["noise"], observed["error"]
+    tol = noise["area_tolerance_m2"]
+    assert tol == pytest.approx(1e-9 * noise["outer_rings_area_m2"] + 1e-6 * noise["rings_perimeter_m"], rel=1e-12)
+    # ≈ 1e-7 m × the outer perimeter (160 m) minus the same on the two holes' perimeters (80 m): about 1e-5 m²
+    assert 1e-9 * noise["outer_rings_area_m2"] < abs(noise["area_conservation_residual_m2"]) < tol
+    assert noise["area_conserved"] is True and noise["assembly_status"] == "built"
+    assert abs(error["area_conservation_residual_m2"]) > tol
+    assert error["area_conserved"] is False and error["assembly_status"] == "osm_relation_area_not_conserved"
+    assert error["normalisation_preserves_topology"] is None                   # refused before the normalisation check
+
+
+def test_r3_osm_pipeline_run_on_a_coarser_grid_excludes_and_accounts_for_every_changed_relation(fx3, tmp_path):
+    """End to end with Params.coord_grid_deg = 1e-5°: the run's own grid reaches the OSM stage, the relations it would
+    have changed are rejected records with their reason and members, and the accounting has no gap."""
+    cfg = _cfg(fx3["raw"], tmp_path / "out", fx3["info"], sources=("osm",), params=Params(coord_grid_deg=1e-5))
+    run_dir = pipeline.Run(cfg).execute()
+    con = duckdb.connect()
+    try:
+        con.execute("LOAD spatial")
+        _views_osm = {"fp": "inventory/source_footprints/source=osm/county=nairobi.parquet", "rej": "diagnostics/rejected_records.parquet",
+                      "rel": "diagnostics/osm_relations.parquet", "relm": "diagnostics/osm_relation_members.parquet"}
+        for name, glob in _views_osm.items():
+            con.execute(f"CREATE VIEW {name} AS SELECT * FROM read_parquet('{run_dir}/{glob}')")
+        rej = dict(con.execute("SELECT source_native_id, exclusion_reason FROM rej WHERE source_native_id IN "
+                               "('relation/80', 'relation/81', 'relation/82')").fetchall())
+        assert rej == {f"relation/{rid}": "osm_relation_normalisation_changes_topology" for rid in (80, 81, 82)}
+        members = json.loads(con.execute("SELECT source_members FROM rej WHERE source_native_id = 'relation/81'").fetchone()[0])
+        assert [(m["ref"], m["role"], m["status"]) for m in members] == [(811, "outer", "ok"), (812, "inner", "ok")]
+        assert con.execute("SELECT count(*) FROM fp WHERE source_native_id IN ('relation/80', 'relation/81', 'relation/82')").fetchone()[0] == 0
+        # the relations that survive the coarser grid are footprints with the polygons and holes of their rings
+        got = dict(con.execute("""SELECT f.source_native_id, (ST_NumGeometries(f.geometry) = r.n_polygons AND r.normalised_area_m2 = f.area_utm37s_m2)
+                                  FROM fp f JOIN rel r ON r.source_element = f.source_native_id""").fetchall())
+        assert got == {"relation/31": True, "relation/83": True, "relation/85": True}
+        assert con.execute("SELECT count(*) FROM relm").fetchone()[0] == fx3["member_rows"]
+    finally:
+        con.close()
+    acc = [r for r in json.loads((run_dir / "reports/source-accounting.json").read_text())["by_source"] if r["source_key"] == "osm"][0]
+    ways = [w for w in fx3["info"]["osm_ways"] if w[1].get("building") not in (None, "no")]
+    rels = [r for r in fx3["info"]["osm_relations"] if r[1].get("building") not in (None, "no")]
+    assert acc["rows_read"] == len(ways) + len(rels)
+    assert acc["rows_read"] == sum(acc[k] for k in ("outside_processing_extent", "exact_duplicate_in_source",
+                                                    "variant_of_footprint_in_source", "excluded_with_reason", "included"))
+    stage = json.loads((run_dir / "state.json").read_text())["stages"]["ingest:osm"]["result"]["relation_assembly"]
+    assert stage["post_normalisation"]["coord_grid_deg"] == 1e-5
+    assert stage["post_normalisation"]["relations_excluded_topology_changed"] == 3
+    assert raw.snapshot(fx3["raw"]) == fx3["snapshot"]

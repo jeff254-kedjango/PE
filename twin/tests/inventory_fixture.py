@@ -482,6 +482,84 @@ def r2_extra() -> dict:
     return {"osm": osm}
 
 
+# ---- M4 R2 hardening: OSM tolerance, touching-ring and sliver-overlap cases (build_raw(extra=r3_extra())) ----
+# Nairobi. Thin, small and touching cases at y = −300 m (inside the county); the four sliver cases need rings of
+# more than 350 m and sit north of the county box, inside the prefilter margin (they are refused at assembly, so
+# the extent never matters). All geometry is invented. R3_OSM_EXPECTED: status and, if built, (polygons, holes, m²).
+R3_OSM_EXPECTED = {
+    80: ("built", (1, 0, 100 * 0.4)),                              # a thin single outer ring: 100 m × 0.4 m
+    81: ("built", (1, 1, 120 * 1.0 - 100 * 0.2)),                  # a thin outer ring with a thin hole
+    82: ("built", (1, 1, 2.5 * 2.5 - 0.5 * 0.5)),                  # a tiny outer ring with a tiny hole
+    83: ("built", (1, 2, 40 * 40 - 2 * 10 * 10)),                  # two inner rings touching at ONE POINT
+    84: ("osm_relation_geometry_invalid", None),                   # two inner rings sharing an EDGE: they touch, they do not overlap
+    85: ("built", (2, 1, 40 * 40 - 20 * 20 + 50)),                 # an island touching its hole at one point
+    86: ("osm_relation_geometry_invalid", None),                   # inner rings sharing a 1 × 1 grid-unit sliver (< 1e-9 of the smaller)
+    87: ("osm_relation_inner_rings_overlap", None),                # … a 2 × 2 grid-unit sliver (> 1e-9 of the smaller)
+    88: ("osm_relation_geometry_invalid", None),                   # outer rings sharing a 1 × 1 grid-unit sliver
+    89: ("osm_relation_outer_rings_overlap", None),                # … a 2 × 2 grid-unit sliver
+}
+R3_SLIVER_SIDE_M = 380.0          # 1 grid unit² ≈ 1.23e-4 m² is 8.5e-10 of a 380 m square, 2 × 2 units 3.4e-9
+
+
+def r3_extra() -> dict:
+    N = "nairobi"
+    Y = -300
+    lon0, lat0 = ORIGIN[N]
+
+    def sq(x, y, w, h=None):
+        return rect(N, x, Y + y, w, w if h is None else h)
+
+    def pt(x, y):
+        return (round(lon0 + x / M_PER_DEG_LON, 9), round(lat0 + (Y + y) / M_PER_DEG_LAT, 9))
+
+    def units(x_m, y_m):
+        """The 1e-7° grid point nearest to (x_m, y_m) metres from the origin, in integer grid units."""
+        return round((lon0 + x_m / M_PER_DEG_LON) * 1e7), round((lat0 + y_m / M_PER_DEG_LAT) * 1e7)
+
+    def box(u0, v0, du, dv):
+        """A closed ring given in grid units (so that overlaps of exactly k units can be written)."""
+        pts = [(u0, v0), (u0 + du, v0), (u0 + du, v0 + dv), (u0, v0 + dv), (u0, v0)]
+        return [(u / 1e7, v / 1e7) for u, v in pts]
+
+    def osm(add_way, new_node, ways, rels):
+        mp = {"type": "multipolygon", "building": "yes"}
+        add_way(801, sq(0, 0, 100, 0.4), {})
+        rels.append((80, mp, [(801, "outer")]))
+        add_way(811, sq(200, 0, 120, 1.0), {})
+        add_way(812, sq(210, 0.4, 100, 0.2), {})
+        rels.append((81, mp, [(811, "outer"), (812, "inner")]))
+        add_way(821, sq(400, 0, 2.5), {})
+        add_way(822, sq(401, 1, 0.5), {})
+        rels.append((82, mp, [(821, "outer"), (822, "inner")]))
+        add_way(831, sq(500, 0, 40), {})
+        add_way(832, sq(505, 5, 10), {})
+        add_way(833, sq(515, 15, 10), {})
+        rels.append((83, mp, [(831, "outer"), (832, "inner"), (833, "inner")]))
+        add_way(841, sq(600, 0, 40), {})
+        add_way(842, sq(605, 5, 10), {})
+        add_way(843, sq(615, 5, 10), {})
+        rels.append((84, mp, [(841, "outer"), (842, "inner"), (843, "inner")]))
+        add_way(851, sq(700, 0, 40), {})
+        add_way(852, sq(710, 10, 20), {})
+        add_way(853, [pt(720, 10), pt(725, 15), pt(720, 20), pt(715, 15), pt(720, 10)], {})   # a diamond on the hole's edge
+        rels.append((85, mp, [(851, "outer"), (852, "inner"), (853, "outer")]))
+        side = round(R3_SLIVER_SIDE_M / M_PER_DEG_LAT * 1e7)                                   # ≈ 380 m in grid units
+        for rid, x_m, y_m, k, inner in ((86, 0, 1700, 1, True), (87, 900, 1700, 2, True),
+                                        (88, 1800, 1700, 1, False), (89, 0, 2550, 2, False)):
+            u, v = units(x_m, y_m)
+            a = box(u + 200, v + 200, side, side)
+            b = box(u + 200 + side - k, v + 200 + side - k, side, side)                        # shares a k × k unit corner with a
+            add_way(rid * 10 + 2, a, {})
+            add_way(rid * 10 + 3, b, {})
+            if inner:
+                add_way(rid * 10 + 1, box(u, v, 2 * side + 400, 2 * side + 400), {})
+                rels.append((rid, mp, [(rid * 10 + 1, "outer"), (rid * 10 + 2, "inner"), (rid * 10 + 3, "inner")]))
+            else:
+                rels.append((rid, mp, [(rid * 10 + 2, "outer"), (rid * 10 + 3, "outer")]))
+
+    return {"osm": osm}
+
+
 # ---- reference sample (contract pe-m4-reference-sample/1) -------------------------------------
 def write_reference(ref_dir: Path, cells: list[dict], buildings: list[dict], evidence_class: str = "artificial_test_fixture",
                     manifest_overrides: dict | None = None) -> Path:

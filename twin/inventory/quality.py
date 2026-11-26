@@ -139,6 +139,22 @@ def one_to_one(pairs: list[tuple]) -> list[tuple]:
     return assignment.max_cardinality_matching(pairs)
 
 
+def insert_rows(con, table: str, columns: dict, rows: list) -> None:
+    """Append `rows` (sequences in the order of `columns`: name → 'VARCHAR' | 'DOUBLE') to an existing table in ONE
+    statement, through an Arrow table. A parameterised INSERT per row (executemany) costs about a millisecond a
+    row in DuckDB — seconds for a minimum reference sample, minutes for a large one; this is the same data, bulk."""
+    if not rows:
+        return
+    import pyarrow as pa
+    kinds = {"VARCHAR": pa.string(), "DOUBLE": pa.float64()}
+    batch = pa.table({name: pa.array([r[k] for r in rows], type=kinds[kind]) for k, (name, kind) in enumerate(columns.items())})
+    con.register("pe_m4_insert_rows", batch)
+    try:
+        con.execute(f"INSERT INTO {table} ({', '.join(columns)}) SELECT {', '.join(columns)} FROM pe_m4_insert_rows")
+    finally:
+        con.unregister("pe_m4_insert_rows")
+
+
 # ------------------------------------------------------------------------------------------------
 # contract
 # ------------------------------------------------------------------------------------------------
@@ -327,7 +343,8 @@ def assess(run_dir: Path, ref_dir: Path | None, out_root: Path | None = None, me
 def _load_and_measure(con, run_dir: Path, buildings: Path, cells: list[dict], report: dict) -> list[str]:
     p = Params()
     con.execute("CREATE TABLE cell (h3_r9 VARCHAR, county VARCHAR, stratum VARCHAR)")
-    con.executemany("INSERT INTO cell VALUES (?, ?, ?)", [[c["h3_r9"], c["county"], c["stratum"]] for c in cells])
+    insert_rows(con, "cell", {"h3_r9": "VARCHAR", "county": "VARCHAR", "stratum": "VARCHAR"},
+                [(c["h3_r9"], c["county"], c["stratum"]) for c in cells])
     try:
         con.execute(f"CREATE TABLE ref_raw AS SELECT * EXCLUDE (geom), geom::GEOMETRY AS g0 FROM ST_Read({sql_str(buildings)})")
     except Exception as exc:   # a file GDAL cannot read is a contract violation, reported — not a crash
@@ -376,8 +393,7 @@ def _load_and_measure(con, run_dir: Path, buildings: Path, cells: list[dict], re
                                  "neighbourhood) and every reference building, not only the sampled cells")
     report["matching_summary"] = matching_summary
     con.execute("CREATE TABLE m11 (cid VARCHAR, rid VARCHAR, iou DOUBLE, cd DOUBLE)")
-    if m11:
-        con.executemany("INSERT INTO m11 VALUES (?, ?, ?, ?)", [list(p) for p in m11])
+    insert_rows(con, "m11", {"cid": "VARCHAR", "rid": "VARCHAR", "iou": "DOUBLE", "cd": "DOUBLE"}, m11)
     report["one_to_one_matches"] = [{"reference_building_id": r, "candidate_id": c, "iou": i, "centroid_distance_m": d}
                                     for c, r, i, d in sorted(m11, key=lambda p: (str(p[1]), str(p[0])))]
     # candidate pairs with IoU ≥ 0.5 between them, counted once (lower id, or the in-cell end), split by

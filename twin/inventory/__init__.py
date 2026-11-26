@@ -7,7 +7,7 @@ Nothing here mints a permanent identity (`wsp:` IDs belong to M5) or writes to a
 """
 
 PIPELINE_NAME = "pe-m4-building-inventory"
-PIPELINE_VERSION = "1.2.0"                    # 1.2.0: M4 remediation R2 (OSM ring-topology + area-conservation checks)
+PIPELINE_VERSION = "1.2.1"                    # 1.2.1: R2 hardening (post-normalisation OSM checks); 1.2.0: R2
 OUTPUT_SCHEMA = "pe-m4-inventory/2"           # /2: source_occurrences, variant bucket, OSM relation + shared-origin diagnostics
 MATCH_RULESET = "m4-rule-baseline/1"          # PROVISIONAL, uncalibrated (04 §3.3)
 REFERENCE_CONTRACT = "pe-m4-reference-sample/1"

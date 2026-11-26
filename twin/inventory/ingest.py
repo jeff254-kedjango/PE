@@ -351,27 +351,66 @@ OSM_RELATION_REASONS = {
     "osm_relation_inner_ring_outside_outer": "an inner ring is not covered by any outer ring of the relation (it lies "
                                              "outside every outer ring, or crosses one)",
     "osm_relation_inner_rings_overlap": "two inner rings of the same outer ring share interior area (they overlap, one "
-                                        "contains the other, or they coincide)",
+                                        "contains the other, or they coincide): the shared area exceeds "
+                                        "OSM_RING_OVERLAP_REL_TOLERANCE × the smaller ring's area. Rings that only touch "
+                                        "(a point or a line of boundary) do not overlap",
     "osm_relation_outer_rings_overlap": "two outer rings share interior area after their holes are taken out (they overlap, "
-                                        "coincide, or one lies inside the other without lying in one of its holes). An outer "
-                                        "ring inside a HOLE of another — an island — is legitimate and is not this",
+                                        "coincide, or one lies inside the other without lying in one of its holes), by more "
+                                        "than OSM_RING_OVERLAP_REL_TOLERANCE × the smaller one's area. An outer ring inside "
+                                        "a HOLE of another — an island — is legitimate and is not this",
     "osm_relation_geometry_invalid": "the assembled (multi)polygon is not valid for another reason (a self-intersecting ring, "
-                                     "a hole that coincides with or runs along its shell, polygons sharing a boundary "
-                                     "line): it is reported, never repaired, because repair would re-interpret roles",
-    "osm_relation_area_not_conserved": "the assembled geometry is valid but its area differs from Σ area(outer rings) − "
+                                     "a hole that coincides with or runs along its shell, rings sharing a boundary line, "
+                                     "interiors that intersect by no more than the overlap tolerance): it is reported, "
+                                     "never repaired, because repair would re-interpret roles",
+    "osm_relation_area_not_conserved": "the geometry is valid but its area differs from Σ area(outer rings) − "
                                        "Σ area(inner rings) by more than the tolerance, or an area could not be computed: "
-                                       "the geometry does not consist of exactly the member rings in their roles",
+                                       "it does not consist of exactly the member rings in their roles. Tested twice — on "
+                                       "the geometry as assembled, and on the geometry after the footprint coordinate-grid "
+                                       "normalisation (area_conserved / normalised_area_conserved say which)",
+    "osm_relation_normalisation_changes_topology": "the footprint coordinate-grid normalisation (ST_ReducePrecision on "
+                                                   "Params.coord_grid_deg) of the assembled geometry is empty, not a "
+                                                   "(multi)polygon, invalid, or has another number of polygons or of holes "
+                                                   "than the member rings: the footprint would not be the relation",
     "osm_relation_unbuildable": "no polygon resulted for another reason",
 }
-# Area conservation (R2). Every area is planar m² in METRIC_CRS (EPSG:32737), from the same vertices:
-#     | area(assembled) − (Σ area(outer rings) − Σ area(inner rings)) |  ≤  OSM_AREA_REL_TOLERANCE × Σ area(outer rings)
-# 1e-9 relative: the two sides are computed from identical coordinates, so they differ only by the rounding of
-# a handful of double-precision sums (measured ≤ 1e-15 relative on the fixtures), while a ring that was lost,
-# doubled, unioned or clipped changes the area by its own size — many orders of magnitude more.
+# Area conservation (R2, hardened). Every area and length is planar, in METRIC_CRS (EPSG:32737), from the same vertices:
+#     | area(geometry) − (Σ area(outer rings) − Σ area(inner rings)) |
+#         ≤  OSM_AREA_REL_TOLERANCE × Σ area(outer rings)  +  OSM_AREA_PERIMETER_TOLERANCE_M × Σ perimeter(all rings)
+# Relative term, 1e-9: the two sides come from identical coordinates and differ only by the rounding of a handful
+# of double-precision sums, while a ring that was lost, doubled, unioned or clipped changes the area by its own size.
+# Perimeter term, 1e-6 m: what the coordinate-grid normalisation does to a legitimate ring does not scale with its
+# area but with its boundary. It re-writes each coordinate on the grid (a move of up to one unit in the last place,
+# ≈ 1e-9 m here) and it inserts a node where another ring touches an edge; in the metric CRS the two halves of that
+# edge are not exactly its chord. Measured on the test fixtures after normalisation: ≤ 5 % of the relative term for
+# plain rings, but 1.8e-6 m² — 1.07 × the relative term — for an island that touches its hole at one point
+# (fixture relation 85), which a purely relative tolerance would therefore refuse. 1e-6 m is three orders of
+# magnitude above the coordinate rounding and four below the 1e-7° (≈ 1.1 cm) grid: what it admits is a boundary
+# displaced by less than a micrometre (relation 85 uses 0.7 % of it).
 OSM_AREA_REL_TOLERANCE = 1e-9
+OSM_AREA_PERIMETER_TOLERANCE_M = 1e-6
+# Two rings 'overlap' when they share interior area (they intersect and do not merely touch) AND that area exceeds
+# this fraction of the smaller ring's area. A smaller shared area still leaves the assembly invalid — it is then
+# reported as osm_relation_geometry_invalid — so the threshold only decides the NAME of the refusal, never a build.
+OSM_RING_OVERLAP_REL_TOLERANCE = 1e-9
 
 
-def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int = 4) -> dict:
+def area_tolerance_m2(outer_rings_area_m2: float, rings_perimeter_m: float) -> float:
+    """The area-conservation tolerance in m² (the Python twin of area_tolerance_sql)."""
+    return OSM_AREA_REL_TOLERANCE * outer_rings_area_m2 + OSM_AREA_PERIMETER_TOLERANCE_M * rings_perimeter_m
+
+
+def area_tolerance_sql(outer_area: str, perimeter: str) -> str:
+    return f"({OSM_AREA_REL_TOLERANCE!r} * {outer_area} + {OSM_AREA_PERIMETER_TOLERANCE_M!r} * {perimeter})"
+
+
+def reduce_precision_sql(geom: str, grid: float) -> str:
+    """The coordinate-grid normalisation of a VALID geometry — one expression, used by normalise_sql (every
+    footprint) and by the OSM relation check that predicts what it will do to an assembled relation."""
+    return f"TRY(ST_ReducePrecision({geom}, {grid}))"
+
+
+def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int = 4,
+              coord_grid_deg: float | None = None) -> dict:
     """OSM buildings: closed ways and multipolygon relations tagged building=* (not 'no').
 
     A record is an OSM element. Elements with no node inside the prefilter bbox are counted as outside
@@ -380,9 +419,14 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
     Multipolygon relations are assembled role-aware (see OSM_RELATION_REASONS for every refusal): the way
     members of each role are joined into rings (ST_LineMerge); each inner ring becomes a hole of the
     smallest outer ring that covers it; one outer → POLYGON, several → MULTIPOLYGON. The result must be
-    valid as assembled, free of overlapping rings, and must conserve area (OSM_AREA_REL_TOLERANCE).
+    valid as assembled, free of overlapping rings, and must conserve area (area_tolerance_m2) — and so must
+    its coordinate-grid normalisation, the geometry build_footprints will store: `coord_grid_deg` is that
+    grid (default Params.coord_grid_deg; the pipeline passes the run's value).
     Members, roles and per-member status are kept (osm_relation_member).
     """
+    grid = float(Params().coord_grid_deg if coord_grid_deg is None else coord_grid_deg)
+    if not (grid > 0 and grid < 1):
+        raise InventoryError(f"coord_grid_deg must be a positive fraction of a degree, got {coord_grid_deg!r}")
     src = f"ST_ReadOSM({sql_str(pbf)})"
     is_b = "tags['building'] IS NOT NULL AND tags['building'] <> 'no'"
     con.execute(f"""CREATE OR REPLACE TEMP TABLE osm_rel AS
@@ -435,7 +479,7 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
                NULL, NULL, NULL, {tags_json.replace('tags[', 'w.tags[')}, 'osm_element:way/' || w.id, NULL, NULL
         FROM osm_way w JOIN osm_line l USING (id) WHERE w.is_building""")
     way_in = con.execute("SELECT count(*) FROM stg WHERE source_key = 'osm'").fetchone()[0]
-    _assemble_relations(con)
+    _assemble_relations(con, grid)
     con.execute(f"""
         INSERT INTO stg ({STG_COLS})
         SELECT 'osm', 'osm:relation/' || r.id, {sql_str(relpath)}, NULL, 'relation/' || r.id, 1, a.geom,
@@ -460,11 +504,13 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
     # Independent reconciliation of the relation path: every member of every relation that entered staging
     # has exactly one member row with a status, and the per-kind element counts are re-read from the PBF by a
     # query that shares nothing with the staging joins.
+    # (one scan of the PBF for both element counts instead of one scan each)
     chk = con.execute(f"""
-        SELECT (SELECT count(*) FROM {src} WHERE kind = 'way' AND {is_b}),
-               (SELECT count(*) FROM {src} WHERE kind = 'relation' AND {is_b}),
+        SELECT c.ways, c.relations,
                (SELECT coalesce(sum(len(refs)), 0) FROM osm_rel WHERE id IN (SELECT relation_id FROM osm_relation)),
-               (SELECT count(*) FROM osm_relation_member)""").fetchone()
+               (SELECT count(*) FROM osm_relation_member)
+        FROM (SELECT count(*) FILTER (WHERE kind = 'way') AS ways, count(*) FILTER (WHERE kind = 'relation') AS relations
+              FROM {src} WHERE kind IN ('way', 'relation') AND {is_b}) c""").fetchone()
     recon = {"building_ways_in_pbf": chk[0], "building_relations_in_pbf": chk[1],
              "members_of_staged_relations_in_pbf": chk[2], "member_rows_classified": chk[3],
              "status": "PASS" if (chk[0], chk[1], chk[2]) == (n_way, n_rel, chk[3]) else "FAIL"}
@@ -478,10 +524,15 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
     cons = con.execute("""SELECT count(*) FILTER (WHERE area_conserved IS NOT NULL), count(*) FILTER (WHERE area_conserved),
                                  count(*) FILTER (WHERE assembly_status = 'built' AND area_conserved IS NOT TRUE),
                                  max(abs(area_conservation_residual_m2) / nullif(outer_rings_area_m2, 0))
-                                     FILTER (WHERE assembly_status = 'built')
+                                     FILTER (WHERE assembly_status = 'built'),
+                                 count(*) FILTER (WHERE assembly_status = 'built' AND (normalisation_preserves_topology IS NOT TRUE
+                                                                                      OR normalised_area_conserved IS NOT TRUE))
                           FROM osm_relation""").fetchone()
     if cons[2]:
         raise InventoryError(f"{cons[2]} OSM relations were built without passing the area-conservation check")
+    if cons[4]:
+        raise InventoryError(f"{cons[4]} OSM relations were built without passing the post-normalisation checks")
+    post = post_normalisation_summary(con, grid)
     for t in ("osm_rel", "osm_way", "osm_node", "osm_near", "osm_near_rel", "osm_line", "osm_rel_member", "osm_mem"):
         con.execute(f"DROP TABLE IF EXISTS {t}")
     log(f"osm: {n_way:,} building ways + {n_rel:,} building relations in the extract; "
@@ -492,22 +543,56 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
             "tags_retained": list(OSM_TAG_KEYS), "relation_tags_retained": list(OSM_RELATION_TAG_KEYS),
             "relation_assembly": {"method": "role-aware: ways of each role joined into rings (ST_LineMerge); every inner "
                                             "ring a hole of the smallest covering outer; validity required as assembled; "
-                                            "overlapping rings and non-conserved area refused",
+                                            "overlapping rings and non-conserved area refused; the coordinate-grid "
+                                            "normalisation must keep the polygons, the holes and the area",
                                   "supported_roles": list(OSM_RING_ROLES), "status_counts": rel_status,
                                   "exclusion_reasons": OSM_RELATION_REASONS,
                                   "area_conservation": {
                                       "invariant": "area(assembled) = Σ area(outer rings) − Σ area(inner rings)",
                                       "crs": METRIC_CRS, "unit": "m²", "relative_tolerance": OSM_AREA_REL_TOLERANCE,
                                       "tolerance_relative_to": "Σ area(outer rings)",
+                                      "perimeter_tolerance_m": OSM_AREA_PERIMETER_TOLERANCE_M,
+                                      "tolerance_m2": "relative_tolerance × Σ area(outer rings) + perimeter_tolerance_m × "
+                                                      "Σ perimeter(outer and inner rings)",
                                       "relations_assessed": cons[0], "relations_conserved": cons[1],
-                                      "max_relative_residual_of_built_relations": cons[3]}},
+                                      "max_relative_residual_of_built_relations": cons[3]},
+                                  "ring_overlap_relative_tolerance": OSM_RING_OVERLAP_REL_TOLERANCE,
+                                  "post_normalisation": post},
             "reconciliation": recon}
 
 
-def _assemble_relations(con) -> None:
+def post_normalisation_summary(con, grid: float) -> dict:
+    """What the coordinate-grid normalisation check found (reads osm_relation)."""
+    r = con.execute("""
+        SELECT count(*) FILTER (WHERE normalisation_preserves_topology IS NOT NULL),
+               count(*) FILTER (WHERE normalisation_preserves_topology),
+               count(*) FILTER (WHERE normalised_area_conserved),
+               count(*) FILTER (WHERE normalised_area_conserved AND normalised_area_reference = 'member_rings_normalised'),
+               count(*) FILTER (WHERE assembly_status = 'osm_relation_normalisation_changes_topology'),
+               count(*) FILTER (WHERE assembly_status = 'osm_relation_area_not_conserved' AND area_conserved),
+               max(abs(normalised_area_residual_m2)) FILTER (WHERE assembly_status = 'built'),
+               max(abs(normalised_area_residual_m2) / nullif(area_tolerance_m2, 0)) FILTER (
+                   WHERE assembly_status = 'built' AND normalised_area_reference = 'member_rings')
+        FROM osm_relation""").fetchone()
+    return {"operation": "ST_ReducePrecision of the assembled geometry on the footprint coordinate grid — the "
+                         "normalisation build_footprints applies (ingest.reduce_precision_sql)",
+            "coord_grid_deg": grid,
+            "checks": ["non-empty (multi)polygon", "valid", "same number of polygons", "same number of holes",
+                       "area conserved within area_conservation.tolerance_m2 against the member rings, or — when the grid "
+                       "moved the vertices — against the member rings normalised one by one on the same grid"],
+            "relations_assessed": r[0], "topology_preserved": r[1], "area_conserved": r[2],
+            "area_conserved_only_against_normalised_rings": r[3],
+            "relations_excluded_topology_changed": r[4], "relations_excluded_area_not_conserved_after_normalisation": r[5],
+            "max_abs_area_residual_m2_of_built_relations": r[6],
+            "max_residual_as_fraction_of_tolerance_built_relations_against_member_rings": r[7]}
+
+
+def _assemble_relations(con, grid: float) -> None:
     """osm_relation (one row per staged relation, with its geometry or exclusion reason) and
     osm_relation_member (one row per member, with role and status). Reads osm_rel / osm_rel_member /
-    osm_way / osm_line / osm_near_rel."""
+    osm_way / osm_line / osm_near_rel. `grid`: the footprint coordinate grid in degrees."""
+    # way_ref makes both joins plain equality joins (hash joins): a condition that also names the member type
+    # made them nested loops, the single largest cost of the assembly
     con.execute("""
         CREATE OR REPLACE TEMP TABLE osm_mem AS
         SELECT m.rel_id, m.idx, m.mtype, m.ref, m.role, w.id IS NOT NULL AS way_in_extract, l.nref, l.nfound, l.line,
@@ -517,102 +602,181 @@ def _assemble_relations(con) -> None:
                     WHEN l.id IS NULL OR l.nfound <> l.nref THEN 'member_way_missing_nodes'
                     WHEN l.nref < 2 OR l.line IS NULL THEN 'member_way_degenerate'
                     ELSE 'ok' END AS member_status
-        FROM osm_rel_member m JOIN osm_near_rel USING (rel_id)
-        LEFT JOIN (SELECT DISTINCT id FROM osm_way) w ON m.mtype = 'way' AND w.id = m.ref
-        LEFT JOIN osm_line l ON m.mtype = 'way' AND l.id = m.ref""")
+        FROM (SELECT x.rel_id, x.idx, x.mtype, x.ref, x.role, CASE WHEN x.mtype = 'way' THEN x.ref END AS way_ref
+              FROM osm_rel_member x JOIN osm_near_rel USING (rel_id)) m
+        LEFT JOIN (SELECT DISTINCT id FROM osm_way) w ON w.id = m.way_ref
+        LEFT JOIN osm_line l ON l.id = m.way_ref""")
+    # The members are aggregated per relation id first (integer key), then joined to the relation; a relation id is
+    # unique in an extract. Ordered lists are built as list_sort(list({key, value})) — the key is unique within the
+    # group, so the order is the same as list(value ORDER BY key), which DuckDB evaluates several times slower.
     con.execute("""
         CREATE OR REPLACE TEMP TABLE rel_pre AS
+        WITH m AS (
+            SELECT rel_id, count(idx) AS n_members,
+                   count(idx) FILTER (WHERE mtype = 'way' AND role = 'outer') AS n_outer_members,
+                   count(idx) FILTER (WHERE mtype = 'way' AND role = 'inner') AS n_inner_members,
+                   CASE WHEN bool_or(member_status = 'member_type_unsupported') THEN 'osm_relation_member_type_unsupported'
+                        WHEN bool_or(member_status = 'member_role_unsupported') THEN 'osm_relation_member_role_unsupported'
+                        WHEN bool_or(member_status = 'member_way_missing_from_extract') THEN 'osm_relation_member_missing'
+                        WHEN bool_or(member_status = 'member_way_missing_nodes') THEN 'osm_missing_nodes'
+                        WHEN bool_or(member_status = 'member_way_degenerate') THEN 'osm_relation_ring_not_closed'
+                        WHEN count(idx) FILTER (WHERE mtype = 'way' AND role = 'outer') = 0 THEN 'osm_relation_no_outer_member'
+                        END AS member_reason,
+                   to_json(list_sort(list({'idx': idx, 'type': mtype, 'ref': ref, 'role': role, 'status': member_status})))::VARCHAR
+                       AS members_json
+            FROM osm_mem GROUP BY rel_id)
         SELECT r.id AS relation_id, coalesce(r.tags['type'], '') AS relation_type,
-               count(m.idx) AS n_members,
-               count(m.idx) FILTER (WHERE m.mtype = 'way' AND m.role = 'outer') AS n_outer_members,
-               count(m.idx) FILTER (WHERE m.mtype = 'way' AND m.role = 'inner') AS n_inner_members,
+               m.n_members, m.n_outer_members, m.n_inner_members,
                CASE WHEN coalesce(r.tags['type'], '') <> 'multipolygon' THEN 'osm_relation_type_unsupported'
-                    WHEN bool_or(m.member_status = 'member_type_unsupported') THEN 'osm_relation_member_type_unsupported'
-                    WHEN bool_or(m.member_status = 'member_role_unsupported') THEN 'osm_relation_member_role_unsupported'
-                    WHEN bool_or(m.member_status = 'member_way_missing_from_extract') THEN 'osm_relation_member_missing'
-                    WHEN bool_or(m.member_status = 'member_way_missing_nodes') THEN 'osm_missing_nodes'
-                    WHEN bool_or(m.member_status = 'member_way_degenerate') THEN 'osm_relation_ring_not_closed'
-                    WHEN count(m.idx) FILTER (WHERE m.mtype = 'way' AND m.role = 'outer') = 0 THEN 'osm_relation_no_outer_member' END AS reason,
-               to_json(list({'idx': m.idx, 'type': m.mtype, 'ref': m.ref, 'role': m.role, 'status': m.member_status}
-                            ORDER BY m.idx))::VARCHAR AS members_json
-        FROM osm_rel r JOIN osm_near_rel n ON n.rel_id = r.id JOIN osm_mem m ON m.rel_id = r.id
-        GROUP BY r.id, r.tags""")
+                    ELSE m.member_reason END AS reason,
+               m.members_json
+        FROM osm_rel r JOIN m ON m.rel_id = r.id""")
     # rings: the way members of one role joined; each resulting component must be a closed ring
     con.execute("""
         CREATE OR REPLACE TEMP TABLE rel_ring AS
-        WITH merged AS (SELECT rel_id, role, ST_LineMerge(ST_Collect(list(line ORDER BY idx))) AS mg
+        WITH merged AS (SELECT rel_id, role,
+                               ST_LineMerge(ST_Collect(list_transform(list_sort(list({'k': idx, 'g': line})), x -> x.g))) AS mg
                         FROM osm_mem WHERE rel_id IN (SELECT relation_id FROM rel_pre WHERE reason IS NULL)
                         GROUP BY rel_id, role),
         d AS (SELECT rel_id, role, unnest(ST_Dump(mg)).geom AS ring FROM merged)
+        -- ring_no: by the ring's lower-left bbox corner, then its text. The text is only ever compared between rings
+        -- of one relation and role that share that corner, so it is only produced for those (same order, less work)
         SELECT rel_id, role, ring,
                ST_GeometryType(ring)::VARCHAR = 'LINESTRING' AND ST_IsClosed(ring) AND ST_NPoints(ring) >= 4 AS closed,
-               row_number() OVER (PARTITION BY rel_id, role ORDER BY ST_XMin(ring), ST_YMin(ring), ST_AsText(ring)) AS ring_no
-        FROM d""")
+               row_number() OVER (PARTITION BY rel_id, role ORDER BY x0, y0, CASE WHEN n_same > 1 THEN ST_AsText(ring) END) AS ring_no
+        FROM (SELECT *, count(*) OVER (PARTITION BY rel_id, role, x0, y0) AS n_same
+              FROM (SELECT *, ST_XMin(ring) AS x0, ST_YMin(ring) AS y0 FROM d))""")
     metric = f"'{STORAGE_CRS}', '{METRIC_CRS}', always_xy := true"
-    # each ring as a polygon of its own, with its planar area in the metric CRS (the conservation evidence)
+    # each ring as a polygon of its own; ONE transform to the metric CRS gives its planar area and its perimeter
+    # (the conservation evidence and the scale of its tolerance)
     con.execute(f"""
         CREATE OR REPLACE TEMP TABLE rel_poly AS
-        SELECT *, poly IS NOT NULL AND ST_IsValid(poly) AS poly_valid,
-               CASE WHEN poly IS NOT NULL THEN TRY(ST_Area(ST_Transform(poly, {metric}))) END AS ring_area_m2
-        FROM (SELECT *, CASE WHEN closed THEN TRY(ST_MakePolygon(ring)) END AS poly FROM rel_ring)""")
+        SELECT * EXCLUDE (pm), poly IS NOT NULL AND ST_IsValid(poly) AS poly_valid,
+               ST_Area(pm) AS ring_area_m2, ST_Perimeter(pm) AS ring_perimeter_m
+        FROM (SELECT *, CASE WHEN poly IS NOT NULL THEN TRY(ST_Transform(poly, {metric})) END AS pm
+              FROM (SELECT *, CASE WHEN closed THEN TRY(ST_MakePolygon(ring)) END AS poly FROM rel_ring))""")
+    # (the row carries the inner ring itself, so that neither the hole lists nor the overlap test join rel_poly again)
     con.execute("""
         CREATE OR REPLACE TEMP TABLE rel_hole AS
-        SELECT i.rel_id, i.ring_no AS inner_no, o.ring_no AS outer_no
+        SELECT i.rel_id, i.ring_no AS inner_no, o.ring_no AS outer_no, i.ring, i.poly, i.poly_valid, i.ring_area_m2
         FROM rel_poly i JOIN rel_poly o ON o.rel_id = i.rel_id AND o.role = 'outer' AND i.role = 'inner'
              AND o.poly IS NOT NULL AND i.poly IS NOT NULL AND ST_Covers(o.poly, i.poly)
         QUALIFY row_number() OVER (PARTITION BY i.rel_id, i.ring_no ORDER BY ST_Area(o.poly), o.ring_no) = 1""")
     _build_relation_parts(con)
-    # Ring-topology refusals that validity alone would report only as 'invalid'. Interiors intersect ⇔ the
-    # polygons intersect and do not merely touch (exact predicates, no area threshold).
-    con.execute("""
-        CREATE OR REPLACE TEMP TABLE rel_inner_overlap AS
-        SELECT DISTINCT ha.rel_id
-        FROM rel_hole ha JOIN rel_hole hb ON hb.rel_id = ha.rel_id AND hb.outer_no = ha.outer_no AND ha.inner_no < hb.inner_no
-        JOIN rel_poly a ON a.rel_id = ha.rel_id AND a.role = 'inner' AND a.ring_no = ha.inner_no
-        JOIN rel_poly b ON b.rel_id = hb.rel_id AND b.role = 'inner' AND b.ring_no = hb.inner_no
-        WHERE a.poly_valid AND b.poly_valid AND ST_Intersects(a.poly, b.poly) AND NOT ST_Touches(a.poly, b.poly)""")
-    # outer rings are compared as assembled parts (holes taken out), so an island inside a hole is not an overlap
-    con.execute("""
-        CREATE OR REPLACE TEMP TABLE rel_outer_overlap AS
-        SELECT DISTINCT a.rel_id
-        FROM rel_part a JOIN rel_part b ON b.rel_id = a.rel_id AND a.outer_no < b.outer_no
-        WHERE a.part IS NOT NULL AND b.part IS NOT NULL AND ST_IsValid(a.part) AND ST_IsValid(b.part)
-          AND ST_Intersects(a.part, b.part) AND NOT ST_Touches(a.part, b.part)""")
+    # Ring-topology refusals that validity alone would report only as 'invalid' (io, oo below). Interiors intersect
+    # ⇔ the polygons intersect and do not merely touch (exact predicates). For those pairs only — the others are
+    # never transformed or intersected — the shared area is measured in the metric CRS against the smaller ring.
+    # Outer rings are compared as assembled parts (holes taken out), so an island inside a hole is not an overlap;
+    # parts whose bounding boxes are apart are not examined at all.
+    tol = repr(OSM_RING_OVERLAP_REL_TOLERANCE)
+    # the assembled geometry and every refusal that does not depend on the coordinate grid (reason1)
     con.execute(f"""
-        CREATE OR REPLACE TABLE osm_relation AS
-        WITH rs AS (SELECT rel_id, count(*) FILTER (WHERE role = 'outer') AS n_outer_rings,
-                           count(*) FILTER (WHERE role = 'inner') AS n_inner_rings, bool_and(closed) AS all_closed,
-                           sum(ring_area_m2) FILTER (WHERE role = 'outer') AS outer_area,
-                           coalesce(sum(ring_area_m2) FILTER (WHERE role = 'inner'), 0) AS inner_area,
-                           bool_and(ring_area_m2 IS NOT NULL AND isfinite(ring_area_m2)) AS ring_areas_ok
-                    FROM rel_poly GROUP BY rel_id),
-        orphan AS (SELECT p.rel_id, count(*) AS n FROM rel_poly p ANTI JOIN rel_hole h ON h.rel_id = p.rel_id AND h.inner_no = p.ring_no
-                   WHERE p.role = 'inner' GROUP BY p.rel_id),
+        CREATE OR REPLACE TEMP TABLE rel_asm AS
+        WITH io AS MATERIALIZED (
+            SELECT rel_id, bool_or(NOT coalesce(shared <= {tol} * smaller, false)) AS overlap, max(shared / nullif(smaller, 0)) AS max_fraction
+            FROM (SELECT a.rel_id, least(a.ring_area_m2, b.ring_area_m2) AS smaller,
+                         ST_Area(ST_Intersection(ST_Transform(a.poly, {metric}), ST_Transform(b.poly, {metric}))) AS shared
+                  FROM rel_hole a JOIN rel_hole b ON b.rel_id = a.rel_id AND b.outer_no = a.outer_no AND a.inner_no < b.inner_no
+                  WHERE a.poly_valid AND b.poly_valid AND ST_Intersects(a.poly, b.poly) AND NOT ST_Touches(a.poly, b.poly))
+            GROUP BY rel_id),
+        oo AS MATERIALIZED (
+            SELECT rel_id, bool_or(NOT coalesce(shared <= {tol} * smaller, false)) AS overlap, max(shared / nullif(smaller, 0)) AS max_fraction
+            FROM (SELECT rel_id, least(ST_Area(am), ST_Area(bm)) AS smaller, ST_Area(ST_Intersection(am, bm)) AS shared
+                  FROM (SELECT a.rel_id, ST_Transform(a.part, {metric}) AS am, ST_Transform(b.part, {metric}) AS bm
+                        FROM rel_part a JOIN rel_part b ON b.rel_id = a.rel_id AND a.outer_no < b.outer_no
+                        WHERE a.part IS NOT NULL AND b.part IS NOT NULL AND ST_Intersects_Extent(a.part, b.part)
+                          AND ST_IsValid(a.part) AND ST_IsValid(b.part)
+                          AND ST_Intersects(a.part, b.part) AND NOT ST_Touches(a.part, b.part)))
+            GROUP BY rel_id),
+        rs AS MATERIALIZED (
+            SELECT rel_id, count(*) FILTER (WHERE role = 'outer') AS n_outer_rings,
+                   count(*) FILTER (WHERE role = 'inner') AS n_inner_rings, bool_and(closed) AS all_closed,
+                   sum(ring_area_m2) FILTER (WHERE role = 'outer') AS outer_area,
+                   coalesce(sum(ring_area_m2) FILTER (WHERE role = 'inner'), 0) AS inner_area,
+                   sum(ring_perimeter_m) AS perimeter,
+                   bool_and(ring_area_m2 IS NOT NULL AND isfinite(ring_area_m2)
+                            AND ring_perimeter_m IS NOT NULL AND isfinite(ring_perimeter_m)) AS ring_areas_ok
+            FROM rel_poly GROUP BY rel_id),
+        -- inner rings that no outer ring covers = the relation's inner rings − those that were given an outer ring
+        placed AS MATERIALIZED (SELECT rel_id, count(*) AS n FROM rel_hole GROUP BY rel_id),
         g0 AS (SELECT rel_id, count(*) AS n_parts, sum(n_holes)::INTEGER AS n_holes, bool_and(part IS NOT NULL) AS parts_ok,
-                      CASE WHEN count(*) = 1 THEN list(part)[1] ELSE ST_Collect(list(part ORDER BY outer_no)) END AS geom
+                      list_transform(list_sort(list({{'k': outer_no, 'g': part}})), x -> x.g) AS parts
                FROM rel_part GROUP BY rel_id),
-        g AS (SELECT *, CASE WHEN geom IS NOT NULL THEN TRY(ST_Area(ST_Transform(geom, {metric}))) END AS assembled_area FROM g0),
+        g1 AS (SELECT * EXCLUDE (parts), CASE WHEN n_parts = 1 THEN parts[1] ELSE ST_Collect(parts) END AS geom FROM g0),
+        g AS MATERIALIZED (
+            SELECT *, CASE WHEN geom IS NOT NULL THEN TRY(ST_Area(ST_Transform(geom, {metric}))) END AS assembled_area FROM g1),
         c AS (SELECT p.*, rs.n_outer_rings, rs.n_inner_rings, rs.all_closed,   -- NULL: rings were not assembled (excluded before)
-                     g.n_parts, g.n_holes, g.parts_ok, g.geom AS g_built, coalesce(o.n, 0) AS n_orphans,
-                     io.rel_id IS NOT NULL AS inner_overlap, oo.rel_id IS NOT NULL AS outer_overlap,
-                     rs.outer_area, rs.inner_area, g.assembled_area,
+                     g.n_parts, g.n_holes, g.parts_ok, g.geom AS g_built, rs.n_inner_rings - coalesce(o.n, 0) AS n_orphans,
+                     coalesce(io.overlap, false) AS inner_overlap, coalesce(oo.overlap, false) AS outer_overlap,
+                     io.max_fraction AS inner_fraction, oo.max_fraction AS outer_fraction,
+                     rs.outer_area, rs.inner_area, rs.perimeter, g.assembled_area,
+                     {area_tolerance_sql('rs.outer_area', 'rs.perimeter')} AS tolerance,
                      g.assembled_area - (rs.outer_area - rs.inner_area) AS residual,
                      CASE WHEN rs.rel_id IS NULL THEN NULL
                           ELSE coalesce(rs.ring_areas_ok AND isfinite(g.assembled_area)
                                         AND abs(g.assembled_area - (rs.outer_area - rs.inner_area))
-                                            <= {OSM_AREA_REL_TOLERANCE!r} * rs.outer_area, false) END AS conserved
-              FROM rel_pre p LEFT JOIN rs ON rs.rel_id = p.relation_id LEFT JOIN orphan o ON o.rel_id = p.relation_id
+                                            <= {area_tolerance_sql('rs.outer_area', 'rs.perimeter')}, false) END AS conserved
+              FROM rel_pre p LEFT JOIN rs ON rs.rel_id = p.relation_id LEFT JOIN placed o ON o.rel_id = p.relation_id
                    LEFT JOIN g ON g.rel_id = p.relation_id
-                   LEFT JOIN rel_inner_overlap io ON io.rel_id = p.relation_id
-                   LEFT JOIN rel_outer_overlap oo ON oo.rel_id = p.relation_id),
-        r AS (SELECT *, coalesce(reason,
-                                 CASE WHEN NOT all_closed OR NOT parts_ok THEN 'osm_relation_ring_not_closed'
-                                      WHEN n_orphans > 0 THEN 'osm_relation_inner_ring_outside_outer'
-                                      WHEN inner_overlap THEN 'osm_relation_inner_rings_overlap'
-                                      WHEN outer_overlap THEN 'osm_relation_outer_rings_overlap'
-                                      WHEN g_built IS NULL OR NOT ST_IsValid(g_built) THEN 'osm_relation_geometry_invalid'
-                                      WHEN NOT conserved THEN 'osm_relation_area_not_conserved' END) AS reason2
-              FROM c)
+                   LEFT JOIN io ON io.rel_id = p.relation_id
+                   LEFT JOIN oo ON oo.rel_id = p.relation_id)
+        SELECT *, coalesce(reason,
+                           CASE WHEN NOT all_closed OR NOT parts_ok THEN 'osm_relation_ring_not_closed'
+                                WHEN n_orphans > 0 THEN 'osm_relation_inner_ring_outside_outer'
+                                WHEN inner_overlap THEN 'osm_relation_inner_rings_overlap'
+                                WHEN outer_overlap THEN 'osm_relation_outer_rings_overlap'
+                                WHEN g_built IS NULL OR NOT ST_IsValid(g_built) THEN 'osm_relation_geometry_invalid'
+                                WHEN NOT conserved THEN 'osm_relation_area_not_conserved' END) AS reason1
+        FROM c""")
+    # The coordinate-grid normalisation of every relation that is still a candidate, evaluated ONCE: the geometry
+    # build_footprints will store. Its polygons, holes and metric area are compared with the member rings
+    # (as_assembled: the area is that of the rings as they are, within the tolerance).
+    polygonal = "gn IS NOT NULL AND NOT ST_IsEmpty(gn) AND ST_GeometryType(gn)::VARCHAR IN ('POLYGON', 'MULTIPOLYGON')"
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE rel_norm AS
+        SELECT *, coalesce(valid AND n_parts = asm_parts AND n_holes = asm_holes, false) AS topology,
+               coalesce(isfinite(area) AND abs(area - ring_area) <= tolerance, false) AS as_assembled
+        FROM (SELECT relation_id, asm_parts, asm_holes, ring_area, tolerance, polygonal AND ST_IsValid(gn) AS valid,
+                     CASE WHEN polygonal THEN ST_NumGeometries(gn) END AS n_parts,
+                     CASE WHEN polygonal THEN list_sum(list_transform(ST_Dump(gn), x -> ST_NumInteriorRings(x.geom))) END AS n_holes,
+                     CASE WHEN polygonal THEN TRY(ST_Area(ST_Transform(gn, {metric}))) END AS area
+              FROM (SELECT *, {polygonal} AS polygonal
+                    FROM (SELECT relation_id, n_parts AS asm_parts, n_holes AS asm_holes, outer_area - inner_area AS ring_area,
+                                 tolerance, {reduce_precision_sql('g_built', grid)} AS gn
+                          FROM rel_asm WHERE reason1 IS NULL)))""")
+    # Where the grid really moved the vertices, the area is no longer that of the rings as assembled. Those
+    # relations — none when the source coordinates already lie on the grid, as OSM's do on the default grid —
+    # are compared with their member rings normalised one by one on the same grid.
+    rings = "SELECT NULL::BIGINT AS rel_id, NULL::DOUBLE AS outer_area, NULL::DOUBLE AS inner_area, " \
+            "NULL::DOUBLE AS perimeter, NULL::BOOLEAN AS rings_ok WHERE false"
+    temp = ["rel_pre", "rel_ring", "rel_poly", "rel_hole", "rel_part", "rel_asm", "rel_norm"]
+    if con.execute("SELECT count(*) FROM rel_norm WHERE topology AND NOT as_assembled").fetchone()[0]:
+        con.execute(f"""
+            CREATE OR REPLACE TEMP TABLE rel_norm_ring AS
+            SELECT rel_id, sum(ST_Area(pm)) FILTER (WHERE role = 'outer') AS outer_area,
+                   coalesce(sum(ST_Area(pm)) FILTER (WHERE role = 'inner'), 0) AS inner_area,
+                   sum(ST_Perimeter(pm)) AS perimeter, bool_and(pm IS NOT NULL) AS rings_ok
+            FROM (SELECT rel_id, role, CASE WHEN {polygonal} AND ST_IsValid(gn) THEN TRY(ST_Transform(gn, {metric})) END AS pm
+                  FROM (SELECT rel_id, role, {reduce_precision_sql('poly', grid)} AS gn
+                        FROM rel_poly WHERE rel_id IN (SELECT relation_id FROM rel_norm WHERE topology AND NOT as_assembled)))
+            GROUP BY rel_id""")
+        rings = "SELECT * FROM rel_norm_ring"
+        temp.append("rel_norm_ring")
+    con.execute(f"""
+        CREATE OR REPLACE TABLE osm_relation AS
+        WITH nr AS ({rings}),
+        n AS (SELECT a.*, n.n_parts AS norm_parts, n.n_holes AS norm_holes, n.area AS norm_area,
+                     nr.rel_id IS NOT NULL AS rings_normalised, coalesce(n.topology, false) AS norm_topology,
+                     n.area - n.ring_area AS norm_residual, coalesce(n.as_assembled, false) AS norm_as_assembled,
+                     n.area - (nr.outer_area - nr.inner_area) AS norm_ring_residual,
+                     coalesce(nr.rings_ok AND isfinite(n.area) AND abs(n.area - (nr.outer_area - nr.inner_area))
+                                  <= {area_tolerance_sql('nr.outer_area', 'nr.perimeter')}, false) AS norm_as_normalised
+              FROM rel_asm a LEFT JOIN rel_norm n USING (relation_id) LEFT JOIN nr ON nr.rel_id = a.relation_id),
+        r AS (SELECT *, coalesce(reason1,
+                                 CASE WHEN NOT norm_topology THEN 'osm_relation_normalisation_changes_topology'
+                                      WHEN NOT (norm_as_assembled OR norm_as_normalised) THEN 'osm_relation_area_not_conserved' END)
+                            AS reason2
+              FROM n)
         SELECT relation_id, 'relation/' || relation_id AS source_element, relation_type, n_members, n_outer_members,
                n_inner_members, n_outer_rings, n_inner_rings,
                coalesce(reason2, 'built') AS assembly_status, reason2 AS reason,
@@ -620,6 +784,17 @@ def _assemble_relations(con) -> None:
                CASE WHEN reason2 IS NULL THEN ST_GeometryType(g_built)::VARCHAR END AS geometry_type,
                outer_area AS outer_rings_area_m2, inner_area AS inner_rings_area_m2, assembled_area AS assembled_area_m2,
                residual AS area_conservation_residual_m2, conserved AS area_conserved,
+               perimeter AS rings_perimeter_m, tolerance AS area_tolerance_m2,
+               inner_fraction AS inner_rings_max_shared_area_fraction, outer_fraction AS outer_rings_max_shared_area_fraction,
+               norm_parts AS normalised_n_polygons, norm_holes AS normalised_n_holes, norm_area AS normalised_area_m2,
+               CASE WHEN reason1 IS NULL AND norm_area IS NOT NULL
+                    THEN CASE WHEN rings_normalised AND NOT norm_as_assembled THEN norm_ring_residual ELSE norm_residual END
+                    END AS normalised_area_residual_m2,
+               CASE WHEN reason1 IS NULL AND norm_area IS NOT NULL
+                    THEN CASE WHEN rings_normalised AND NOT norm_as_assembled THEN 'member_rings_normalised' ELSE 'member_rings' END
+                    END AS normalised_area_reference,
+               CASE WHEN reason1 IS NULL THEN norm_topology END AS normalisation_preserves_topology,
+               CASE WHEN reason1 IS NULL AND norm_topology THEN norm_as_assembled OR norm_as_normalised END AS normalised_area_conserved,
                CASE WHEN reason2 IS NULL THEN g_built END AS geom, members_json
         FROM r""")
     con.execute("""
@@ -628,19 +803,19 @@ def _assemble_relations(con) -> None:
                mtype || '/' || ref AS member_element, role AS member_role, way_in_extract,
                nref AS way_node_refs, nfound AS way_nodes_found, member_status
         FROM osm_mem""")
-    for t in ("rel_pre", "rel_ring", "rel_poly", "rel_hole", "rel_part", "rel_inner_overlap", "rel_outer_overlap"):
-        con.execute(f"DROP TABLE {t}")
+    con.execute("; ".join(f"DROP TABLE {t}" for t in temp))
 
 
 def _build_relation_parts(con) -> None:
     """rel_part: one polygon per outer ring, with the inner rings assigned to it (rel_hole) as its holes — built
     from the rings exactly as they are, nothing repaired. A separate step so that the checks which follow
-    (validity, overlapping rings, area conservation) judge its output without sharing its logic."""
+    (validity, overlapping rings, area conservation, coordinate-grid normalisation) judge its output without
+    sharing its logic."""
     con.execute("""
         CREATE OR REPLACE TEMP TABLE rel_part AS
-        WITH holes AS (SELECT h.rel_id, h.outer_no, count(*) AS n, list(i.ring ORDER BY i.ring_no) AS hl
-                       FROM rel_hole h JOIN rel_poly i ON i.rel_id = h.rel_id AND i.role = 'inner' AND i.ring_no = h.inner_no
-                       GROUP BY h.rel_id, h.outer_no)
+        WITH holes AS (SELECT rel_id, outer_no, count(*) AS n,
+                              list_transform(list_sort(list({'k': inner_no, 'g': ring})), x -> x.g) AS hl
+                       FROM rel_hole GROUP BY rel_id, outer_no)
         SELECT o.rel_id, o.ring_no AS outer_no, coalesce(holes.n, 0) AS n_holes,
                TRY(ST_MakePolygon(o.ring, coalesce(holes.hl, []::GEOMETRY[]))) AS part
         FROM rel_poly o LEFT JOIN holes ON holes.rel_id = o.rel_id AND holes.outer_no = o.ring_no
@@ -657,7 +832,7 @@ def normalise_sql(src_geom: str, grid: float) -> str:
         g1 IS NOT NULL AND ST_GeometryType(g1)::VARCHAR IN ('POLYGON', 'MULTIPOLYGON') AS type_ok,
         ST_IsValid(g1) AS valid_in_source,
         CASE WHEN g1 IS NULL OR ST_GeometryType(g1)::VARCHAR NOT IN ('POLYGON', 'MULTIPOLYGON') OR ST_IsEmpty(g1) THEN NULL
-             WHEN ST_IsValid(g1) THEN TRY(ST_ReducePrecision(g1, {grid}))
+             WHEN ST_IsValid(g1) THEN {reduce_precision_sql('g1', grid)}
              ELSE TRY(ST_ReducePrecision(ST_CollectionExtract(ST_MakeValid(g1), 3), {grid})) END AS g"""
 
 

@@ -213,7 +213,8 @@ class Run:
             if "osm" in cfg.sources:
                 def _o():
                     ingest.clear_source(self.con, "osm")
-                    r = ingest.stage_osm(self.con, cfg.raw_root / raw.OSM_PBF, raw.OSM_PBF, bboxes, self.log.info)
+                    r = ingest.stage_osm(self.con, cfg.raw_root / raw.OSM_PBF, raw.OSM_PBF, bboxes, self.log.info,
+                                         coord_grid_deg=cfg.params.coord_grid_deg)
                     ingest.consolidate_occurrences(self.con, "osm")
                     return r
                 staged["osm"] = self.stage("ingest:osm", _o)

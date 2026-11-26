@@ -200,20 +200,22 @@ class Run:
                 def _g():
                     ingest.clear_source(self.con, "google")
                     r = ingest.stage_google(self.con, cfg.raw_root, src_files["google"], bboxes, self.log.info)
-                    ingest.dedupe_across_files(self.con, "google")
+                    ingest.consolidate_occurrences(self.con, "google")
                     return r
                 staged["google"] = self.stage("ingest:google", _g)
             if "microsoft" in cfg.sources:
                 def _m():
                     ingest.clear_source(self.con, "microsoft")
                     r = ingest.stage_microsoft(self.con, cfg.raw_root, src_files["microsoft"], bboxes, self.log.info)
-                    ingest.dedupe_across_files(self.con, "microsoft")
+                    ingest.consolidate_occurrences(self.con, "microsoft")
                     return r
                 staged["microsoft"] = self.stage("ingest:microsoft", _m)
             if "osm" in cfg.sources:
                 def _o():
                     ingest.clear_source(self.con, "osm")
-                    return ingest.stage_osm(self.con, cfg.raw_root / raw.OSM_PBF, raw.OSM_PBF, bboxes, self.log.info)
+                    r = ingest.stage_osm(self.con, cfg.raw_root / raw.OSM_PBF, raw.OSM_PBF, bboxes, self.log.info)
+                    ingest.consolidate_occurrences(self.con, "osm")
+                    return r
                 staged["osm"] = self.stage("ingest:osm", _o)
 
             def _fp():
@@ -227,8 +229,10 @@ class Run:
             def _match():
                 matching.build_pairs(self.con, cfg.params, sorted(COUNTIES))
                 matching.build_coverage_flags(self.con, cfg.params)
+                matching.build_shared_origin(self.con, cfg.params)
                 return {"pairs": self.con.execute("SELECT count(*) FROM match_pair").fetchone()[0],
-                        "coverage_flags": self.con.execute("SELECT count(*) FROM coverage_flag").fetchone()[0]}
+                        "coverage_flags": self.con.execute("SELECT count(*) FROM coverage_flag").fetchone()[0],
+                        "suspected_shared_origin_pairs": self.con.execute("SELECT count(*) FROM shared_origin_pair").fetchone()[0]}
             mt = self.stage("matching", _match)
 
             def _cand():
@@ -320,6 +324,11 @@ class Run:
                 **LICENSING_STATE,
                 "note": "These files hold records of this one source only. Recorded licence statements are not a legal "
                         "determination and no redistribution right is claimed (ADR-0008: OPEN)."})
+            emit("source_occurrences", f"SELECT * FROM source_occurrence WHERE source_key = {sql_str(s)}",
+                 "source_file, locator_value, occurrence_key", f"inventory/source_occurrences/source={s}/occurrences.parquet",
+                 source_key=s, licence_id=SOURCES[s]["licence_id"])
+            write_json(self.dir / f"inventory/source_occurrences/source={s}/LICENCE.json",
+                       json.loads((self.dir / f"inventory/source_footprints/source={s}/LICENCE.json").read_text()))
         for county in sorted(COUNTIES):
             w = f"WHERE county_key = {sql_str(county)}"
             emit("building_candidates", f"SELECT * EXCLUDE (geometry), {geo} FROM candidate {w}", "h3_r5, candidate_id",
@@ -329,6 +338,11 @@ class Run:
             emit("match_pairs", f"SELECT * FROM match_pair {w}", "pair_id",
                  f"diagnostics/match_pairs/county={county}.parquet", county_key=county)
         emit("coverage_flags", "SELECT * FROM coverage_flag", "footprint_id, other_source_key", "diagnostics/coverage_flags.parquet")
+        emit("shared_origin_pairs", "SELECT * FROM shared_origin_pair", "pair_id", "diagnostics/shared_origin_pairs.parquet")
+        if "osm" in self.cfg.sources:
+            emit("osm_relations", "SELECT * EXCLUDE (geom) FROM osm_relation", "relation_id", "diagnostics/osm_relations.parquet")
+            emit("osm_relation_members", "SELECT * FROM osm_relation_member", "relation_id, member_index",
+                 "diagnostics/osm_relation_members.parquet")
         emit("rejected_records", "SELECT * FROM rejected_record", "source_key, record_key", "diagnostics/rejected_records.parquet")
         emit("h3_r9_frame", "SELECT * FROM h3_frame", "county_key, h3_r9", "reference/h3_r9_frame.parquet")
         emit("county_boundaries",

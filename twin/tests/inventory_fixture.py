@@ -87,9 +87,13 @@ def _blob(kind: bytes, payload: bytes) -> bytes:
     return struct.pack(">I", len(head)) + head + blob
 
 
+MEMBER_TYPE = {"node": 0, "way": 1, "relation": 2}
+
+
 def write_pbf(path: Path, nodes: dict, ways: list, relations: list, timestamp: int = 1795478400,
               base_url: str = "https://example.invalid/fixture-updates") -> None:
-    """nodes {id: (lon, lat)}; ways [(id, tags, [node ids])]; relations [(id, tags, [(way id, role)])]."""
+    """nodes {id: (lon, lat)}; ways [(id, tags, [node ids])]; relations [(id, tags, [(way id, role)] or
+    [(member id, role, 'node' | 'way' | 'relation')])]."""
     strings = [b""]
 
     def sid(s: str) -> int:
@@ -111,8 +115,8 @@ def write_pbf(path: Path, nodes: dict, ways: list, relations: list, timestamp: i
     rmsgs = b""
     for rid, tags, members in relations:
         rmsgs += _f(4, _fv(1, rid) + _f(2, _packed([sid(k) for k in tags])) + _f(3, _packed([sid(v) for v in tags.values()]))
-                    + _f(8, _packed([sid(role) for _, role in members])) + _f(9, _packed(_delta([m for m, _ in members]), True))
-                    + _f(10, _packed([1 for _ in members])))
+                    + _f(8, _packed([sid(m[1]) for m in members])) + _f(9, _packed(_delta([m[0] for m in members]), True))
+                    + _f(10, _packed([MEMBER_TYPE[m[2] if len(m) > 2 else "way"] for m in members])))
     groups.append(rmsgs)
     table = _f(1, b"".join(_f(1, s) for s in strings))
     block = table + b"".join(_f(2, g) for g in groups if g)
@@ -123,8 +127,12 @@ def write_pbf(path: Path, nodes: dict, ways: list, relations: list, timestamp: i
 
 
 # ---- the raw directory --------------------------------------------------------------------------
-def build_raw(root: Path) -> dict:
-    """Write the fixture acquisition under `root`; returns what the tests need to know about it."""
+def build_raw(root: Path, extra: dict | None = None) -> dict:
+    """Write the fixture acquisition under `root`; returns what the tests need to know about it.
+
+    `extra` (remediation_extra()) appends records to the same files; without it the files are exactly
+    the baseline fixture."""
+    extra = extra or {}
     for d in ("boundaries", "google/buildings/tile=183", "google/buildings/tile=185", "openstreetmap",
               "microsoft/buildings/quadkey=300110102", "microsoft/buildings/quadkey=300111202"):
         (root / d).mkdir(parents=True, exist_ok=True)
@@ -171,17 +179,19 @@ def build_raw(root: Path) -> dict:
     rows_183.append(("G_badwkt", "6GCRPR00+BAD0", 0.70, "POLYGON((36.805 -1.295, 36.806"))    # unparseable
     rows_183.append(("G_line", "6GCRPR00+LINE", 0.70, "LINESTRING(36.805 -1.295, 36.806 -1.294)"))
     rows_183.append(("G_far", "6GCVPR00+FAR0", 0.70, "POLYGON((37.5 -1.0, 37.5001 -1.0, 37.5001 -0.9999, 37.5 -0.9999, 37.5 -1.0))"))
+    rows_183 += extra.get("google_183", [])
 
     def write_google(path: Path, rws):
         with gzip.open(path, "wt", newline="") as fh:
             w = csv.writer(fh)
             w.writerow(["latitude", "longitude", "area_in_meters", "confidence", "geometry", "full_plus_code"])
-            for _, pc, conf, text in rws:
+            for r in rws:
+                _, pc, conf, text = r[:4]
                 nums = [float(t) for t in text.replace("POLYGON((", "").replace("LINESTRING(", "").replace(")", "")
                         .replace(",", " ").split()[:2]]
-                w.writerow([f"{nums[1]:.8f}", f"{nums[0]:.8f}", "100.0", conf, text, pc])
+                w.writerow([f"{nums[1]:.8f}", f"{nums[0]:.8f}", r[4] if len(r) > 4 else "100.0", conf, text, pc])
     write_google(root / "google/buildings/tile=183/183_buildings.csv.gz", rows_183)
-    rows_185 = [("G_mombasa", "6G5XPR00+M0MM", 0.9, wkt(rect("mombasa", 0, 0, 10, 10)))]
+    rows_185 = [("G_mombasa", "6G5XPR00+M0MM", 0.9, wkt(rect("mombasa", 0, 0, 10, 10)))] + extra.get("google_185", [])
     write_google(root / "google/buildings/tile=185/185_buildings.csv.gz", rows_185)
 
     def tile_feat(tid, s, n):
@@ -197,8 +207,7 @@ def build_raw(root: Path) -> dict:
         f'183,"POLYGON ((0 0, 1 0, 1 1, 0 0))",0.70,0.75,0.80,1,1,1,{len(rows_183)},10\n'
         f'185,"POLYGON ((0 0, 1 0, 1 1, 0 0))",0.70,0.75,0.80,1,1,1,{len(rows_185)},10\n')
 
-    def feat(ring, height=None):
-        return json.dumps({"type": "Feature", "properties": {"height": height, "confidence": None}, "geometry": geojson_poly(ring)})
+    feat = ms_feature
     m = {"MA": rect(N, 0.5, 0, 10, 10), "MB": rect(N, 104, 0, 20, 10), "MC1": rect(N, 200, 0, 10, 10),
          "MC2": rect(N, 218, 0, 10, 10), "ME": rect(N, 400, 0, 10, 10), "MG": rect(N, 602.5, 0, 20, 10),
          "M_straddle": [(36.81995, -1.2900), (36.82005, -1.2900), (36.82005, -1.2899), (36.81995, -1.2899), (36.81995, -1.2900)],
@@ -208,12 +217,13 @@ def build_raw(root: Path) -> dict:
         json.dumps({"type": "Feature", "properties": {"height": None, "confidence": None},
                     "geometry": {"type": "Point", "coordinates": [36.805, -1.295]}}),
         feat([(37.6, -1.0), (37.6001, -1.0), (37.6001, -0.9999), (37.6, -0.9999), (37.6, -1.0)])]     # far outside
+    lines_102 += extra.get("ms_102", [])
     ms102 = root / "microsoft/buildings/quadkey=300110102/part-00174-fixture.c000.csv.gz"
     with gzip.open(ms102, "wt") as fh:
         fh.write("\n".join(lines_102) + "\n")
     ms202 = root / "microsoft/buildings/quadkey=300111202/part-00124-fixture.c000.csv.gz"
     with gzip.open(ms202, "wt") as fh:
-        fh.write(feat(rect("mombasa", 0, 0, 10, 10)) + "\n")
+        fh.write("\n".join([feat(rect("mombasa", 0, 0, 10, 10))] + extra.get("ms_202", [])) + "\n")
     (root / "microsoft/LICENSE").write_text("fixture licence text\n")
     url = "https://example.invalid/2026-11-12/global-buildings.geojsonl/RegionName={r}/quadkey={q}/{f}"
     (root / "microsoft/dataset-links-2026-11-12.csv").write_text(
@@ -250,6 +260,12 @@ def build_raw(root: Path) -> dict:
     add_way(22, rect(N, 905, 5, 5, 5), {})                                                 # relation inner
     rels.append((31, {"type": "multipolygon", "building": "yes"}, [(21, "outer"), (22, "inner")]))
     rels.append((32, {"type": "site", "building": "yes"}, [(11, "")]))                     # unsupported relation type
+    if "osm" in extra:
+        def new_node(x, y):
+            nid[0] += 1
+            nodes[nid[0]] = (x, y)
+            return nid[0]
+        extra["osm"](add_way, new_node, ways, rels)
     pbf = root / "openstreetmap/kenya-latest.osm.pbf"
     write_pbf(pbf, nodes, ways, rels)
     (root / "openstreetmap/kenya-latest.osm.pbf.md5").write_text(f"{hashlib.md5(pbf.read_bytes()).hexdigest()}  kenya-latest.osm.pbf\n")
@@ -268,7 +284,115 @@ def build_raw(root: Path) -> dict:
         "manifest_version": 1, "generated_utc": "2026-01-01T00:00:00+00:00", "coverage_target": ["Nairobi", "Nakuru", "Mombasa"],
         "sources": {"microsoft": "fixture", "google": "fixture"}, "files": files}, indent=2))
     return {"crosscheck": xcheck, "google_rows": {"183": len(rows_183), "185": len(rows_185)},
-            "ms_lines": {"300110102": len(lines_102), "300111202": 1}, "google": g, "microsoft": m}
+            "ms_lines": {"300110102": len(lines_102), "300111202": 1 + len(extra.get("ms_202", []))}, "google": g, "microsoft": m,
+            "osm_ways": ways, "osm_relations": rels, "osm_nodes": nodes,
+            "paths": {"google_183": "google/buildings/tile=183/183_buildings.csv.gz",
+                      "google_185": "google/buildings/tile=185/185_buildings.csv.gz",
+                      "ms_102": str(ms102.relative_to(root)), "ms_202": str(ms202.relative_to(root))}}
+
+
+def ms_feature(ring, height=None, confidence=None) -> str:
+    return json.dumps({"type": "Feature", "properties": {"height": height, "confidence": confidence},
+                       "geometry": geojson_poly(ring)})
+
+
+# ---- M4 remediation R1 cases (appended to the baseline files by build_raw(extra=…)) ------------------
+# Every case sits in Nairobi, away from the baseline cases (y = 0 m): A at y = 300, B (OSM) at y = 600,
+# C (quality) at y = 1000–1100, E (shared origin) at y = 1300. All geometry is invented.
+def remediation_extra() -> dict:
+    N = "nairobi"
+
+    def sq(x, y, w=10, h=10):
+        return rect(N, x, y, w, h)
+    g183 = [
+        # A1 — one full plus code, two different geometries: two footprints
+        ("A1a", "6GCRPR00+PCDG", 0.80, wkt(sq(0, 300))),
+        ("A1b", "6GCRPR00+PCDG", 0.80, wkt(sq(40, 300))),
+        # A2 — same geometry and plus code, conflicting confidence; plus a byte-identical copy of the first row
+        ("A2a", "6GCRPR00+CONF", 0.81, wkt(sq(80, 300))),
+        ("A2b", "6GCRPR00+CONF", 0.93, wkt(sq(80, 300))),
+        ("A2a_copy", "6GCRPR00+CONF", 0.81, wkt(sq(80, 300))),
+        # A3 — same geometry and plus code, conflicting provider area
+        ("A3a", "6GCRPR00+AREA", 0.88, wkt(sq(120, 300)), "100.0"),
+        ("A3b", "6GCRPR00+AREA", 0.88, wkt(sq(120, 300)), "101.5"),
+        # A4 — exact duplicate across two files (the same row is in tile 185)
+        ("A4", "6GCRPR00+XFIL", 0.90, wkt(sq(160, 300))),
+        # C1 — two overlapping candidates (IoU 0.6, centroids 4 m apart → separate candidates) over two adjacent
+        #      reference buildings: NOT a duplicate pair
+        ("C1a", "6GCRPR00+QOVA", 0.90, wkt(sq(0, 1000, 16, 10))),
+        ("C1b", "6GCRPR00+QOVB", 0.90, wkt(sq(4, 1000, 16, 10))),
+        # C2 — two candidates competing for ONE reference building (IoU 0.818 each): a genuine duplicate pair
+        ("C2c", "6GCRPR00+QDPC", 0.90, wkt(sq(600, 1000, 20, 10))),
+        ("C2d", "6GCRPR00+QDPD", 0.90, wkt(sq(604, 1000, 20, 10))),
+        # C3 — two isolated candidates for the even-count median (reference offsets 1 m and 3 m)
+        ("C3e", "6GCRPR00+QMDE", 0.90, wkt(sq(1200, 1000))),
+        ("C3f", "6GCRPR00+QMDF", 0.90, wkt(sq(1200, 1100))),
+        # E — Google footprints with a near-identical (E1) and a merely similar (E2) Microsoft footprint
+        ("E1", "6GCRPR00+SOR1", 0.90, wkt(sq(0, 1300))),
+        ("E2", "6GCRPR00+SOR2", 0.90, wkt(sq(200, 1300))),
+    ]
+    g185 = [("A4_in_185", "6GCRPR00+XFIL", 0.90, wkt(sq(160, 300)))]
+    f = ms_feature
+    ms102 = [
+        "",                                                     # a blank line: numbered, not a record
+        f(sq(200, 300), height=3.0), f(sq(200, 300), height=6.5),            # M1 — conflicting height
+        f(sq(240, 300), confidence=0.7), f(sq(240, 300), confidence=0.9),    # M2 — conflicting confidence
+        f(sq(280, 300)), f(sq(280, 300)),                                    # M3 — exact duplicate within the file
+        f(sq(320, 300)),                                                     # M4 — exact duplicate across files …
+        f(sq(0.05, 1300)),                                                   # E1' — 5 cm from E1: near-identical
+        f(sq(201, 1300)),                                                    # E2' — 1 m from E2: similar, not near-identical
+    ]
+    ms202 = [f(sq(320, 300))]                                                # … M4 in the second file
+
+    def osm(add_way, new_node, ways, rels):
+        mp = {"type": "multipolygon", "building": "yes"}
+        # B2 — two outer rings, one inner ring inside the first
+        add_way(421, sq(100, 600, 20, 20), {})
+        add_way(422, sq(130, 600, 20, 20), {})
+        add_way(423, sq(105, 605, 5, 5), {})
+        rels.append((42, mp, [(421, "outer"), (422, "outer"), (423, "inner")]))
+        # B3 — one outer ring, two inner rings
+        add_way(431, sq(200, 600, 30, 20), {})
+        add_way(432, sq(203, 603, 5, 5), {})
+        add_way(433, sq(215, 605, 5, 5), {})
+        rels.append((43, mp, [(431, "outer"), (432, "inner"), (433, "inner")]))
+        # B4 — the outer ring split over two open ways sharing their end nodes, plus one inner ring
+        c = sq(300, 600, 20, 20)
+        n = [new_node(*c[i]) for i in range(4)]
+        ways.append((441, {}, [n[0], n[1], n[2]]))
+        ways.append((442, {}, [n[2], n[3], n[0]]))
+        add_way(443, sq(305, 605, 5, 5), {})
+        rels.append((44, mp, [(442, "outer"), (441, "outer"), (443, "inner")]))
+        # B5 — a member way references a node missing from the extract
+        add_way(451, sq(400, 600, 20, 20), {}, drop_last_node=True)
+        add_way(452, sq(405, 605, 5, 5), {})
+        rels.append((45, mp, [(451, "outer"), (452, "inner")]))
+        # B6 — a member way that is not in the extract at all
+        add_way(461, sq(500, 600, 20, 20), {})
+        rels.append((46, mp, [(461, "outer"), (99999, "inner")]))
+        # B7 — an unsupported role, and an empty role
+        add_way(471, sq(600, 600, 20, 20), {})
+        add_way(472, sq(605, 605, 5, 5), {})
+        rels.append((47, mp, [(471, "outer"), (472, "outline")]))
+        add_way(481, sq(700, 600, 20, 20), {})
+        add_way(482, sq(705, 605, 5, 5), {})
+        rels.append((48, mp, [(481, "outer"), (482, "")]))
+        # B8 — a node member (only ways can form rings)
+        add_way(491, sq(800, 600, 20, 20), {})
+        rels.append((49, mp, [(491, "outer"), (new_node(*sq(810, 610)[0]), "label", "node")]))
+        # B9 — an inner ring outside every outer ring
+        add_way(501, sq(900, 600, 20, 20), {})
+        add_way(502, sq(930, 600, 5, 5), {})
+        rels.append((50, mp, [(501, "outer"), (502, "inner")]))
+        # B10 — a ring nested in another but tagged 'outer' (an even-odd assembly that ignores roles makes a hole)
+        add_way(511, sq(1000, 600, 20, 20), {})
+        add_way(512, sq(1005, 605, 5, 5), {})
+        rels.append((51, mp, [(511, "outer"), (512, "outer")]))
+        # B11 — an outer way that never closes
+        add_way(521, sq(1100, 600, 20, 20), {}, closed=False)
+        rels.append((52, mp, [(521, "outer")]))
+
+    return {"google_183": g183, "google_185": g185, "ms_102": ms102, "ms_202": ms202, "osm": osm}
 
 
 # ---- reference sample (contract pe-m4-reference-sample/1) -------------------------------------

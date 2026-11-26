@@ -44,16 +44,32 @@ TARGETS = {
     "merge_error_rate": ("<=", {"urban": 0.03}),
 }
 DEFINITIONS = {
-    "precision": "candidates in sampled cells with IoU ≥ 0.5 to a reference building ÷ all candidates in sampled cells",
-    "recall": "reference buildings in sampled cells with IoU ≥ 0.5 to a candidate ÷ all reference buildings in sampled cells",
+    "precision": "candidates in sampled cells that are matched ONE-TO-ONE to a reference building (match = IoU ≥ 0.5; "
+                 "see matching_strategy) ÷ all candidates in sampled cells",
+    "recall": "reference buildings in sampled cells matched one-to-one to a candidate ÷ all reference buildings in sampled cells",
     "false_positive_rate": "1 − precision",
-    "duplicate_rate": "pairs of candidates with IoU ≥ 0.5 between them (two polygons overlapping that much represent one "
-                      "structure), at least one in a sampled cell ÷ candidates in sampled cells",
-    "centroid_offset_median_m": "median centroid distance (m, EPSG:32737) of matched reference–candidate pairs",
-    "centroid_offset_p90_m": "P90 (nearest rank) of the same distances",
-    "iou_median": "median IoU of matched reference–candidate pairs",
+    "duplicate_rate": "pairs of candidates with IoU ≥ 0.5 between them that represent ONE structure — i.e. both have IoU ≥ 0.5 "
+                      "with the SAME reference building — at least one in a sampled cell ÷ candidates in sampled cells. "
+                      "Overlap between candidates alone never makes a duplicate: overlapping candidates associated with "
+                      "different reference buildings, or with none, are not counted (the latter are reported as "
+                      "overlapping_pairs_without_shared_reference)",
+    "centroid_offset_median_m": "median (conventional: the mean of the two middle values for an even count) of the centroid "
+                                "distances (m, EPSG:32737) of the one-to-one matched pairs whose reference is in a sampled cell",
+    "centroid_offset_p90_m": "P90 (nearest rank: the ⌈0.9·n⌉-th smallest value) of the same distances",
+    "iou_median": "median (conventional, as above) IoU of the same matched pairs",
     "merge_error_rate": f"candidates in sampled cells containing ≥ {MERGE_COVER_FRACTION:.0%} of each of ≥ 2 reference "
                         "buildings ÷ candidates in sampled cells",
+}
+MATCHING_STRATEGY = {
+    "eligible_pairs": "every candidate–reference pair with IoU ≥ 0.5 (05 §6.1), over all loaded candidates (sampled cells and "
+                      "their H3 ring-2 neighbourhood) and all reference buildings",
+    "assignment": "greedy one-to-one: eligible pairs are taken in a fixed order and a pair is accepted only when neither its "
+                  "candidate nor its reference is already matched. No candidate and no reference is matched more than once",
+    "order_and_tie_breaking": "IoU descending (rounded to 1e-9), then centroid distance ascending (rounded to 1e-6 m), then "
+                              "reference_building_id ascending, then candidate_id ascending (string order) — fully deterministic",
+    "attribution": "a candidate counts in the cell that holds its centroid, a reference building in the cell that holds its "
+                   "centroid; pairs whose ends lie outside the sampled cells still take part in the assignment, so a "
+                   "neighbouring candidate can be the better match for a reference near a cell edge",
 }
 THRESHOLD_STATUS = "PROVISIONAL (05 §6: confirmed or revised once the first representative reference sample exists)"
 
@@ -73,6 +89,26 @@ def nearest_rank(values: list[float], q: float) -> float | None:
         return None
     v = sorted(values)
     return v[max(1, math.ceil(q * len(v))) - 1]
+
+
+def median(values: list[float]) -> float | None:
+    """Conventional median: the middle value, or the mean of the two middle values for an even count."""
+    if not values:
+        return None
+    v, n = sorted(values), len(values)
+    return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
+
+
+def one_to_one(pairs: list[tuple]) -> list[tuple]:
+    """Greedy one-to-one assignment of (cid, rid, iou, cd) pairs that already satisfy IoU ≥ MATCH_IOU,
+    in the documented order (MATCHING_STRATEGY). Returns the accepted pairs."""
+    used_c, used_r, out = set(), set(), []
+    for cid, rid, iou, cd in sorted(pairs, key=lambda p: (-round(p[2], 9), round(p[3], 6), str(p[1]), str(p[0]))):
+        if cid not in used_c and rid not in used_r:
+            used_c.add(cid)
+            used_r.add(rid)
+            out.append((cid, rid, iou, cd))
+    return out
 
 
 # ------------------------------------------------------------------------------------------------
@@ -126,8 +162,23 @@ def read_reference(ref_dir: Path) -> tuple[dict, list[str]]:
 CELL_COLUMNS = ("h3_r9", "county", "stratum", "review_status", "reviewer_a", "reviewer_b", "disagreements", "adjudicator")
 
 
+def load_frame(frame_rows: list[dict]) -> dict:
+    """h3_r9 → [{'county', 'stratum', 'eligible'}] from the run's sampling frame. A cell can appear once per
+    county; 'eligible' = its centre lies in that county's baseline polygon (the cells the sample design draws)."""
+    frame: dict = {}
+    for r in frame_rows:
+        frame.setdefault(r["h3_r9"], []).append({"county": r["county_key"], "stratum": r["stratum_provisional"],
+                                                 "eligible": bool(r["centre_in_baseline"])})
+    return frame
+
+
 def read_cells(path: Path, frame: dict | None) -> tuple[list[dict], list[dict], list[str]]:
-    """(usable cells, unusable cells with reason, contract problems)."""
+    """(usable cells, unusable cells with reason, contract problems).
+
+    Frame validation (`frame` from load_frame): a cell unknown to the frame, or in the frame but not eligible
+    for sampling, is unusable (reported, never measured). A cell the frame knows whose declared county or
+    stratum differs from the frame's is a CONTRACT PROBLEM (→ BLOCKED): mislabelled evidence is neither
+    accepted nor silently re-labelled."""
     problems, usable, unusable, seen = [], [], [], set()
     with open(path, newline="") as fh:
         rd = csv.DictReader(fh)
@@ -147,6 +198,16 @@ def read_cells(path: Path, frame: dict | None) -> tuple[list[dict], list[dict], 
                 problems.append(f"cells line {i}: unknown stratum {stratum!r} (expected {STRATA})")
                 continue
             row = {"h3_r9": cell, "county": county, "stratum": stratum}
+            entries = (frame or {}).get(cell, [])
+            entry = next((e for e in entries if e["county"] == county), None)
+            if frame is not None and entries and entry is None:
+                problems.append(f"cells line {i}: cell {cell} is declared in county {county!r} but the run's sampling frame "
+                                f"places it in {sorted(e['county'] for e in entries)} — county mismatch")
+                continue
+            if entry is not None and entry["stratum"] != stratum:
+                problems.append(f"cells line {i}: cell {cell} is declared stratum {stratum!r} but the run's sampling frame "
+                                f"classifies it {entry['stratum']!r} — stratum mismatch")
+                continue
             why = None
             if r["review_status"].strip().lower() != "complete":
                 why = f"review_status is {r['review_status']!r}, not 'complete'"
@@ -156,8 +217,11 @@ def read_cells(path: Path, frame: dict | None) -> tuple[list[dict], list[dict], 
                 why = "disagreements recorded but no adjudicator"
             elif r["adjudicator"].strip() and r["adjudicator"].strip() in (r["reviewer_a"].strip(), r["reviewer_b"].strip()):
                 why = "the adjudicator must be a third person"
-            elif frame is not None and frame.get(cell) != county:
+            elif frame is not None and entry is None:
                 why = "cell is not in the run's H3 res-9 sampling frame for this county"
+            elif frame is not None and not entry["eligible"]:
+                why = ("cell is in the run's frame but not eligible for sampling: its centre lies outside the baseline "
+                       "county polygon")
             (unusable.append({**row, "reason": why}) if why else usable.append(row))
     return usable, unusable, problems
 
@@ -179,7 +243,9 @@ def assess(run_dir: Path, ref_dir: Path | None, out_root: Path | None = None, me
               "inventory": {"run_dir": str(run_dir), "processing_run_id": run["processing_run_id"],
                             "execution_id": run["execution_id"], "pipeline_version": run["pipeline_version"]},
               "specification": "docs/insar-city-digital-twin/05-performance-and-quality-specification.md §6.1",
-              "threshold_status": THRESHOLD_STATUS, "definitions": DEFINITIONS,
+              "threshold_status": THRESHOLD_STATUS, "definitions": DEFINITIONS, "matching_strategy": MATCHING_STRATEGY,
+              "statistics": {"median": "conventional median (mean of the two middle values for an even count)",
+                             "p90": "nearest rank (05 §6: percentiles are nearest-rank)"},
               "targets": {m: {"direction": d, "thresholds": t} for m, (d, t) in TARGETS.items()},
               "no_target": ["recall for peri_urban (05 §6.1 sets none)", "merge_error_rate outside urban",
                             "precision and recall of unstratified totals"],
@@ -188,8 +254,9 @@ def assess(run_dir: Path, ref_dir: Path | None, out_root: Path | None = None, me
               "reference": None, "evidence_class": None, "problems": [], "coverage": None, "results": [], "decision": None}
     con = connect(":memory:", out / ".tmp", memory_limit, threads)
     try:
-        frame_rows = rows(con, f"SELECT county_key, h3_r9, stratum_provisional FROM read_parquet({sql_str(run_dir / 'reference/h3_r9_frame.parquet')})")
-        frame = {r["h3_r9"]: r["county_key"] for r in frame_rows}
+        frame_rows = rows(con, f"SELECT county_key, h3_r9, stratum_provisional, centre_in_baseline "
+                               f"FROM read_parquet({sql_str(run_dir / 'reference/h3_r9_frame.parquet')})")
+        frame = load_frame(frame_rows)
         strata_exist = sorted({(r["county_key"], r["stratum_provisional"]) for r in frame_rows})
         if ref_dir is None:
             report["decision"] = {"status": "NOT_VERIFIED",
@@ -272,20 +339,40 @@ def _load_and_measure(con, run_dir: Path, buildings: Path, cells: list[dict], re
     con.execute("""CREATE TABLE cc AS
                    SELECT a.cid AS a, b.cid AS b, ST_Area(ST_Intersection(a.g, b.g)) AS inter, ST_Area(a.g) AS aa, ST_Area(b.g) AS ba
                    FROM cand a JOIN cand b ON ST_Intersects(a.g, b.g)""")
+    # one-to-one assignment (MATCHING_STRATEGY), computed once over every eligible pair
+    eligible = con.execute(f"SELECT cid, rid, iou, cd FROM crm WHERE iou >= {MATCH_IOU}").fetchall()
+    m11 = one_to_one(eligible)
+    con.execute("CREATE TABLE m11 (cid VARCHAR, rid VARCHAR, iou DOUBLE, cd DOUBLE)")
+    if m11:
+        con.executemany("INSERT INTO m11 VALUES (?, ?, ?, ?)", [list(p) for p in m11])
+    report["one_to_one_matches"] = [{"reference_building_id": r, "candidate_id": c, "iou": i, "centroid_distance_m": d}
+                                    for c, r, i, d in sorted(m11, key=lambda p: (str(p[1]), str(p[0])))]
+    # candidate pairs with IoU ≥ 0.5 between them, counted once (lower id, or the in-cell end), split by
+    # whether a common reference building (IoU ≥ 0.5 with both) supports 'one structure'
+    con.execute(f"""
+        CREATE TABLE cpair AS
+        SELECT cc.a, cc.b,
+               EXISTS (SELECT 1 FROM crm x JOIN crm y ON y.rid = x.rid
+                       WHERE x.cid = cc.a AND y.cid = cc.b AND x.iou >= {MATCH_IOU} AND y.iou >= {MATCH_IOU}) AS same_reference
+        FROM cc
+        WHERE cc.a <> cc.b AND cc.inter / (cc.aa + cc.ba - cc.inter) >= {MATCH_IOU}
+          AND (cc.a < cc.b OR cc.b NOT IN (SELECT cid FROM cand JOIN cell ON cell.h3_r9 = cand.cell))""")
     # per-candidate and per-reference facts, each attributed to its sampled cell
     con.execute(f"""
         CREATE TABLE cand_fact AS
         SELECT c.cid, s.county, s.stratum,
-               coalesce((SELECT max(iou) FROM crm m WHERE m.cid = c.cid), 0) >= {MATCH_IOU} AS matched,
+               c.cid IN (SELECT cid FROM m11) AS matched,
+               coalesce((SELECT max(iou) FROM crm m WHERE m.cid = c.cid), 0) >= {MATCH_IOU} AS match_eligible,
                (SELECT count(*) FROM crm m WHERE m.cid = c.cid AND m.ref_cover >= {MERGE_COVER_FRACTION}) >= 2 AS merge_error,
-               (SELECT count(*) FROM cc WHERE cc.a = c.cid AND cc.a <> cc.b AND cc.inter / (cc.aa + cc.ba - cc.inter) >= {MATCH_IOU}
-                    AND (cc.a < cc.b OR cc.b NOT IN (SELECT cid FROM cand JOIN cell ON cell.h3_r9 = cand.cell))) AS dup_pairs
+               (SELECT count(*) FROM cpair p WHERE p.a = c.cid AND p.same_reference) AS dup_pairs,
+               (SELECT count(*) FROM cpair p WHERE p.a = c.cid AND NOT p.same_reference) AS overlap_pairs_unsupported
         FROM cand c JOIN cell s ON s.h3_r9 = c.cell""")
     con.execute(f"""
         CREATE TABLE ref_fact AS
-        SELECT r.rid, s.county, s.stratum, b.cid, b.iou, b.cd, coalesce(b.iou, 0) >= {MATCH_IOU} AS matched
+        SELECT r.rid, s.county, s.stratum, b.cid, b.iou, b.cd, b.cid IS NOT NULL AS matched,
+               (SELECT count(*) FROM crm m WHERE m.rid = r.rid AND m.iou >= {MATCH_IOU}) AS eligible_candidates
         FROM ref r JOIN cell s ON s.h3_r9 = r.cell
-        LEFT JOIN (SELECT * FROM crm QUALIFY row_number() OVER (PARTITION BY rid ORDER BY iou DESC, cid) = 1) b ON b.rid = r.rid""")
+        LEFT JOIN m11 b ON b.rid = r.rid""")
     outside = con.execute("SELECT count(*) FROM ref r ANTI JOIN cell s ON s.h3_r9 = r.cell").fetchone()[0]
     mismatch = con.execute("SELECT count(*) FROM ref WHERE declared_cell <> cell").fetchone()[0]
     report["reference"]["buildings"] = {"features": n_raw, "centroid_in_a_usable_sampled_cell": n_ok - outside,
@@ -298,11 +385,14 @@ def _load_and_measure(con, run_dir: Path, buildings: Path, cells: list[dict], re
     for _, cexpr, sexpr in groups:
         cf = {(r["c"], r["s"]): r for r in rows(con, f"""
             SELECT {cexpr} AS c, {sexpr} AS s, count(*) AS n_cand, count(*) FILTER (WHERE matched) AS cand_matched,
-                   count(*) FILTER (WHERE merge_error) AS merge_errors, sum(dup_pairs) AS dup_pairs
+                   count(*) FILTER (WHERE match_eligible) AS cand_match_eligible,
+                   count(*) FILTER (WHERE merge_error) AS merge_errors, sum(dup_pairs) AS dup_pairs,
+                   sum(overlap_pairs_unsupported) AS overlap_unsupported
             FROM cand_fact GROUP BY ALL""")}
         rf = {(r["c"], r["s"]): r for r in rows(con, f"""
             SELECT {cexpr} AS c, {sexpr} AS s, count(*) AS n_ref, count(*) FILTER (WHERE matched) AS ref_matched,
-                   list(cd) FILTER (WHERE matched) AS offsets, list(iou) FILTER (WHERE matched) AS ious
+                   count(*) FILTER (WHERE eligible_candidates > 1) AS ref_contested,
+                   list(cd ORDER BY rid) FILTER (WHERE matched) AS offsets, list(iou ORDER BY rid) FILTER (WHERE matched) AS ious
             FROM ref_fact GROUP BY ALL""")}
         nc = {(r["c"], r["s"]): r["n"] for r in rows(con, f"SELECT {cexpr} AS c, {sexpr} AS s, count(*) AS n FROM cell GROUP BY ALL")}
         for key in sorted(set(cf) | set(rf) | set(nc)):
@@ -318,12 +408,16 @@ def _load_and_measure(con, run_dir: Path, buildings: Path, cells: list[dict], re
                     "recall": tp_r / n_ref if n_ref else None,
                     "false_positive_rate": 1 - tp_c / n_cand if n_cand else None,
                     "duplicate_rate": int(c.get("dup_pairs") or 0) / n_cand if n_cand else None,
-                    "centroid_offset_median_m": nearest_rank(offs, 0.5),
+                    "centroid_offset_median_m": median(offs),
                     "centroid_offset_p90_m": nearest_rank(offs, 0.9),
-                    "iou_median": nearest_rank(ious, 0.5),
+                    "iou_median": median(ious),
                     "merge_error_rate": int(c.get("merge_errors") or 0) / n_cand if n_cand else None},
                 "counts": {"candidates_matched": tp_c, "reference_matched": tp_r, "duplicate_pairs": int(c.get("dup_pairs") or 0),
-                           "merge_error_candidates": int(c.get("merge_errors") or 0)},
+                           "merge_error_candidates": int(c.get("merge_errors") or 0),
+                           "candidates_match_eligible": int(c.get("cand_match_eligible") or 0),
+                           "candidates_eligible_but_not_assigned": int(c.get("cand_match_eligible") or 0) - tp_c,
+                           "references_with_several_eligible_candidates": int(r.get("ref_contested") or 0),
+                           "overlapping_pairs_without_shared_reference": int(c.get("overlap_unsupported") or 0)},
                 "wilson_95": {"precision": wilson(tp_c, n_cand), "recall": wilson(tp_r, n_ref)}})
     report["_measured"] = results
     return []

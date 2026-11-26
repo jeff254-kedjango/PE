@@ -56,13 +56,14 @@ def accounting_report(con, raw_root: Path, ctx: dict) -> dict:
     by_source = rows(con, """
         SELECT source_key, sum(n) FILTER (WHERE bucket = 'rows_read') AS rows_read,
                sum(n) FILTER (WHERE bucket = 'outside_processing_extent') AS outside_processing_extent,
-               sum(n) FILTER (WHERE bucket = 'exact_duplicate_in_source') AS exact_duplicate_in_source,
+               coalesce(sum(n) FILTER (WHERE bucket = 'exact_duplicate_in_source'), 0) AS exact_duplicate_in_source,
+               coalesce(sum(n) FILTER (WHERE bucket = 'variant_of_footprint_in_source'), 0) AS variant_of_footprint_in_source,
                coalesce(sum(n) FILTER (WHERE bucket LIKE 'excluded:%'), 0) AS excluded_with_reason,
                coalesce(sum(n) FILTER (WHERE bucket = 'included'), 0) AS included
         FROM (SELECT * FROM accounting UNION ALL SELECT * FROM accounting_fp) GROUP BY 1 ORDER BY 1""")
     for r in by_source:
         r["unaccounted"] = r["rows_read"] - r["outside_processing_extent"] - r["exact_duplicate_in_source"] \
-            - r["excluded_with_reason"] - r["included"]
+            - r["variant_of_footprint_in_source"] - r["excluded_with_reason"] - r["included"]
     reasons = rows(con, """SELECT source_key, substr(bucket, 10) AS reason, sum(n) AS n FROM accounting_fp
                            WHERE bucket LIKE 'excluded:%' GROUP BY ALL ORDER BY 1, 2""")
     by_county = rows(con, """
@@ -73,18 +74,45 @@ def accounting_report(con, raw_root: Path, ctx: dict) -> dict:
                count(*) FILTER (WHERE status = 'included' AND county_relation = 'straddles_boundary') AS straddles_baseline_boundary,
                count(*) FILTER (WHERE status = 'included' AND county_relation = 'crosscheck_extent_only') AS crosscheck_extent_only
         FROM footprint GROUP BY ALL ORDER BY 1, 2""")
-    return {"rule": "rows_read = outside_processing_extent + exact_duplicate_in_source + excluded_with_reason + included, "
-                    "per file; a run with any unaccounted record fails",
+    occ_roles = rows(con, """SELECT source_key, occurrence_role, record_disposition, count(*) AS occurrences,
+                                    count(DISTINCT record_key) AS records
+                             FROM source_occurrence GROUP BY ALL ORDER BY 1, 2, 3""")
+    conflicts = rows(con, """
+        SELECT source_key, attr AS attribute, count(*) AS footprints
+        FROM (SELECT source_key, unnest(source_attribute_conflicts) AS attr FROM footprint
+              UNION ALL SELECT source_key, unnest(source_attribute_conflicts) FROM rejected_record) GROUP BY ALL ORDER BY 1, 2""")
+    multi_file = rows(con, """SELECT source_key, count(*) AS footprints FROM footprint WHERE source_file_count > 1
+                              GROUP BY 1 ORDER BY 1""")
+    from .ingest import OCCURRENCE_ROLES
+    return {"rule": "rows_read = outside_processing_extent + exact_duplicate_in_source + variant_of_footprint_in_source + "
+                    "excluded_with_reason + included, per file; a run with any unaccounted record fails. Independently, the "
+                    "same buckets are recomputed from inventory/source_occurrences (one row per accepted input row) and must "
+                    "agree (by_file[].occurrence_reconciliation)",
             "definitions": {
                 "rows_read": "records in the raw file (Google: CSV rows; Microsoft: GeoJSON lines; OSM: ways + relations "
                              "tagged building=*, value not 'no')",
                 "outside_processing_extent": "no intersection with any target county's processing extent (counted, not listed)",
-                "exact_duplicate_in_source": "surplus copies of a byte-identical record within one source (counted; the kept "
-                                             "record carries source_occurrences)",
+                "exact_duplicate_in_source": "surplus copies of a byte-identical record within one source, in the same or "
+                                             "another file (counted here; each copy is also listed in source_occurrences with "
+                                             "its own file, locator and duplicate_of)",
+                "variant_of_footprint_in_source": "a further, NOT byte-identical record with the same footprint key (Google: "
+                                                  "full plus code + WKT; Microsoft: geometry) — counted here, listed in "
+                                                  "source_occurrences with its own attribute values; disagreeing attributes "
+                                                  "are named on the footprint (source_attribute_conflicts) and set NULL there",
                 "excluded_with_reason": "individually listed: diagnostics/rejected_records.parquet (no usable geometry) or "
                                         "status='excluded' rows in source_footprints (below_min_area — geometry retained)",
                 "included": "source footprints in the inventory"},
             "by_source": by_source, "exclusion_reasons": reasons, "by_file": by_file, "by_county_and_source": by_county,
+            "source_occurrences": {
+                "dataset": "inventory/source_occurrences/source=<source>/occurrences.parquet",
+                "unit": "one row per input row / line / OSM element that passed the bbox prefilter, with source_file, "
+                        "source_file_sha256, source_tile_id, locator (csv_data_row | geojsonl_line | osm_element), "
+                        "record_sha256, its own attribute values, occurrence_role and record_disposition",
+                "roles": OCCURRENCE_ROLES, "by_role_and_disposition": occ_roles,
+                "attribute_conflicts": conflicts, "footprints_in_several_files": multi_file,
+                "attribute_policy": "a footprint attribute is the value every occurrence agrees on; otherwise it is NULL, the "
+                                    "attribute is listed in source_attribute_conflicts, every distinct value is in "
+                                    "source_attribute_values, and the candidate is flagged 'source_attribute_conflict'"},
             "staging": ctx["staged"], "provider_count_check": provider_count_check(con, raw_root, ctx["staged"])}
 
 
@@ -258,6 +286,22 @@ def geometry_report(con, cfg) -> dict:
                quantile_disc(abs(area_m2 / source_area_m2 - 1), 0.99) AS p99_abs_relative_difference
         FROM footprint WHERE source_key = 'google' AND source_area_m2 > 0 AND geometry_valid_in_source GROUP BY 1 ORDER BY 1""")
     rejected = rows(con, "SELECT source_key, exclusion_reason, count(*) AS n FROM rejected_record GROUP BY ALL ORDER BY 1, 2")
+    osm_rel = None
+    if "osm" in cfg.sources:
+        from .ingest import OSM_RELATION_REASONS
+        osm_rel = {
+            "method": "role-aware multipolygon assembly: way members joined per role into closed rings; every inner ring a "
+                      "hole of the smallest outer ring covering it; one outer → POLYGON, several → MULTIPOLYGON; the assembled "
+                      "geometry must be valid as built (never repaired)",
+            "exclusion_reasons": OSM_RELATION_REASONS,
+            "by_status": rows(con, """SELECT assembly_status, geometry_type, count(*) AS relations, sum(n_polygons) AS polygons,
+                                             sum(n_holes) AS holes FROM osm_relation GROUP BY ALL ORDER BY 1, 2"""),
+            "unbuildable": rows(con, """SELECT relation_id, source_element, relation_type, n_members, n_outer_members,
+                                               n_inner_members, assembly_status FROM osm_relation WHERE reason IS NOT NULL
+                                        ORDER BY relation_id LIMIT 1000"""),
+            "member_status": rows(con, """SELECT member_status, member_role, count(*) AS members FROM osm_relation_member
+                                          GROUP BY ALL ORDER BY 1, 2"""),
+            "datasets": ["diagnostics/osm_relations.parquet", "diagnostics/osm_relation_members.parquet"]}
     bad = sum(r["invalid_after_normalisation"] + r["empty_after_normalisation"] + r["without_source_geometry"]
               + r["centroid_outside_kenya_bbox"] for r in per_source)
     return {"status": "PASS" if bad == 0 else "FAIL",
@@ -273,7 +317,7 @@ def geometry_report(con, cfg) -> dict:
                                   "status='excluded'",
                       "clipping": "footprints are never clipped to a boundary: a footprint crossing a county boundary is kept "
                                   "whole with county_relation='straddles_boundary' and its area fraction inside"},
-            "per_source": per_source, "rejected_records": rejected,
+            "per_source": per_source, "rejected_records": rejected, "osm_relations": osm_rel,
             "crs_checks": {"utm37s_vs_geodesic_area": crs,
                            "note": "ratio ≠ 1 is the EPSG:32737 scale distortion (largest in western Nakuru, outside zone 37; "
                                    "ADR-0002 measured +0.29 % area there)",
@@ -326,6 +370,12 @@ def matching_report(con, cfg) -> dict:
                         "FROM candidate) GROUP BY ALL ORDER BY 1, 2")
     cov = rows(con, "SELECT county_key, source_key, other_source_key, count(*) AS flagged_footprints, sum(n_covered) AS covered_footprints "
                     "FROM coverage_flag GROUP BY ALL ORDER BY 1, 2, 3")
+    so = rows(con, """SELECT county_key, a_source_key || '~' || b_source_key AS sources, count(*) AS pairs,
+                             count(*) FILTER (WHERE identical_normalised_geometry) AS identical_normalised_geometry,
+                             min(iou) AS min_iou, max(hausdorff_m) AS max_hausdorff_m
+                      FROM shared_origin_pair GROUP BY ALL ORDER BY 1, 2""")
+    so_cand = rows(con, """SELECT county_key, source_corroboration, count(*) AS candidates FROM candidate
+                           GROUP BY ALL ORDER BY 1, 2""")
     feats = rows(con, """
         SELECT relation, match_band, count(*) AS pairs, quantile_disc(iou, 0.5) AS median_iou,
                quantile_disc(centroid_distance_m, 0.5) AS median_centroid_distance_m,
@@ -344,7 +394,15 @@ def matching_report(con, cfg) -> dict:
             "cross_source_agreement": agree, "candidates": cands, "candidate_review_reasons": reasons,
             "possible_merged_footprints": {
                 "definition": f"a footprint covering ≥ {cfg.params.containment_overlap:.0%} of each of ≥ 2 footprints of one "
-                              "other source; equally consistent with the other source splitting one building", "rows": cov}}
+                              "other source; equally consistent with the other source splitting one building", "rows": cov},
+            "shared_origin_diagnostic": {
+                "status": "DIAGNOSTIC — thresholds PROPOSED, not approved",
+                "definition": f"cross-source pairs with IoU ≥ {cfg.params.shared_origin_min_iou} and Hausdorff ≤ "
+                              f"{cfg.params.shared_origin_max_hausdorff_m} m (config.Params.shared_origin_*)",
+                "interpretation": ruleset(cfg.params)["suspected_shared_origin"]["interpretation"],
+                "effect": "none on footprints, matching or candidates' grouping; candidates holding such a pair carry "
+                          "source_corroboration = 'multi_source_qualified_suspected_shared_origin'",
+                "dataset": "diagnostics/shared_origin_pairs.parquet", "rows": so, "candidates_by_corroboration": so_cand}}
 
 
 # ------------------------------------------------------------------------------------------------
@@ -485,9 +543,11 @@ def render_markdown(summary, acc, cov, geom, match, lic, counties) -> str:
           "> Candidate inventory from unvalidated public sources. **Empirical quality: NOT_VERIFIED** — "
           "no independent reference sample exists. Source-to-source agreement below is not accuracy.", "",
           "## Source accounting", "",
-          _table(["source", "records read", "outside extent", "exact duplicates", "excluded (reason)", "included", "unaccounted"],
+          _table(["source", "records read", "outside extent", "exact duplicates", "same-key variants", "excluded (reason)",
+                  "included", "unaccounted"],
                  [[r["source_key"], r["rows_read"], r["outside_processing_extent"], r["exact_duplicate_in_source"],
-                   r["excluded_with_reason"], r["included"], r["unaccounted"]] for r in acc["by_source"]]), "",
+                   r["variant_of_footprint_in_source"], r["excluded_with_reason"], r["included"], r["unaccounted"]]
+                  for r in acc["by_source"]]), "",
           _table(["source", "exclusion reason", "records"], [[r["source_key"], r["reason"], r["n"]] for r in acc["exclusion_reasons"]])
           if acc["exclusion_reasons"] else "No individually excluded records.", "",
           "## Counties", ""]

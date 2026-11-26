@@ -46,7 +46,12 @@ def ruleset(params: Params) -> dict:
                                  f"(IoU < {params.match_iou} OR centroid distance > {params.match_centroid_m} m OR "
                                  f"Hausdorff > {params.conflict_hausdorff_m} m) (PROPOSED)",
             "likely_duplicate": f"same-source pair with IoU ≥ {params.match_iou} (05 §6.1 duplicate definition, "
-                                "without the reference check that both represent one structure)"}
+                                "without the reference check that both represent one structure)",
+            "suspected_shared_origin": {
+                "rule": f"cross-source pair with IoU ≥ {params.shared_origin_min_iou} AND Hausdorff ≤ "
+                        f"{params.shared_origin_max_hausdorff_m} m",
+                "threshold_status": "PROPOSED — not approved; a diagnostic / review safeguard, not a matching or quality threshold",
+                "interpretation": SHARED_ORIGIN_INTERPRETATION}}
 
 
 def build_pairs(con, params: Params, counties: list[str]) -> None:
@@ -115,6 +120,40 @@ def build_coverage_flags(con, params: Params) -> None:
         FROM d GROUP BY ALL HAVING count(*) >= 2""")
 
 
+SHARED_ORIGIN_INTERPRETATION = (
+    "geometric near-identity between footprints of two DIFFERENT sources. It is a review signal only: it does not prove "
+    "copying, derivation or any actual source lineage, and it does not prove the opposite either. Two such records are not "
+    "counted as independent corroboration of one building without qualification (candidate.source_corroboration)")
+
+
+def build_shared_origin(con, params: Params) -> None:
+    """Suspected shared-origin pairs: cross-source footprints that are identical or near-identical
+    (IoU ≥ shared_origin_min_iou AND Hausdorff ≤ shared_origin_max_hausdorff_m — both PROPOSED).
+
+    Diagnostic only: nothing is merged, deleted or re-labelled; the pair is reported with its evidence,
+    and candidates containing such a pair say so in `source_corroboration`. The thresholds are not
+    matching or quality thresholds and change neither."""
+    con.execute(f"""
+        CREATE OR REPLACE TABLE shared_origin_pair AS
+        SELECT p.pair_id, p.county_key, p.a_footprint_id, p.b_footprint_id, p.a_source_key, p.b_source_key,
+               fa.source_native_id AS a_source_native_id, fb.source_native_id AS b_source_native_id,
+               fa.source_file AS a_source_file, fb.source_file AS b_source_file,
+               fa.source_locator AS a_source_locator, fb.source_locator AS b_source_locator,
+               p.iou, p.hausdorff_m, p.centroid_distance_m, p.area_ratio,
+               fa.n_vertices AS a_n_vertices, fb.n_vertices AS b_n_vertices,
+               fa.geometry_sha256 = fb.geometry_sha256 AS identical_normalised_geometry,
+               fa.n_vertices = fb.n_vertices AS same_vertex_count,
+               'suspected_shared_origin' AS relationship,
+               {params.shared_origin_min_iou}::DOUBLE AS threshold_min_iou,
+               {params.shared_origin_max_hausdorff_m}::DOUBLE AS threshold_max_hausdorff_m,
+               'PROPOSED' AS threshold_status,
+               {sql_str(SHARED_ORIGIN_INTERPRETATION)} AS interpretation
+        FROM match_pair p JOIN footprint fa ON fa.footprint_id = p.a_footprint_id
+             JOIN footprint fb ON fb.footprint_id = p.b_footprint_id
+        WHERE p.relation = 'cross_source' AND p.iou >= {params.shared_origin_min_iou}
+          AND p.hausdorff_m <= {params.shared_origin_max_hausdorff_m}""")
+
+
 def build_candidates(con, params: Params, run_id: str, max_iter: int = 64) -> dict:
     """Connected components over 'likely_same' links by min-label propagation (bounded iterations)."""
     con.execute("""CREATE OR REPLACE TEMP TABLE edge AS
@@ -178,6 +217,12 @@ def build_candidates(con, params: Params, run_id: str, max_iter: int = 64) -> di
             GROUP BY candidate_id),
         cov AS (SELECT m.candidate_id, count(*) AS n_cov FROM coverage_flag c JOIN candidate_member m USING (footprint_id)
                 GROUP BY m.candidate_id),
+        so AS (SELECT ma.candidate_id, count(*) AS n_so
+               FROM shared_origin_pair s JOIN candidate_member ma ON ma.footprint_id = s.a_footprint_id
+                    JOIN candidate_member mb ON mb.footprint_id = s.b_footprint_id AND mb.candidate_id = ma.candidate_id
+               GROUP BY ma.candidate_id),
+        ac AS (SELECT m.candidate_id, count(*) AS n_ac FROM candidate_member m JOIN footprint f USING (footprint_id)
+               WHERE len(f.source_attribute_conflicts) > 0 GROUP BY m.candidate_id),
         det AS (SELECT m.candidate_id, max(f.source_confidence) AS detection_confidence
                 FROM candidate_member m JOIN footprint f USING (footprint_id) GROUP BY m.candidate_id),
         lic AS (SELECT m.candidate_id, list(DISTINCT f.licence_id ORDER BY f.licence_id) AS member_licence_ids
@@ -185,14 +230,15 @@ def build_candidates(con, params: Params, run_id: str, max_iter: int = 64) -> di
         st AS (
             SELECT mem.*, coalesce(i.n_pairs, 0) AS n_pairs, coalesce(i.n_same, 0) AS n_same, i.min_conf, i.min_iou, i.max_cd,
                    coalesce(e.n_review, 0) AS n_review, coalesce(e.n_conflict, 0) AS n_conflict, coalesce(e.n_dup, 0) AS n_dup,
-                   coalesce(c.n_cov, 0) AS n_cov,
+                   coalesce(c.n_cov, 0) AS n_cov, coalesce(so.n_so, 0) AS n_so, coalesce(ac.n_ac, 0) AS n_ac,
                    CASE WHEN mem.member_count = 1 THEN 'single_source'
                         WHEN coalesce(i.n_same, 0) = mem.member_count * (mem.member_count - 1) / 2 AND mem.max_members_per_source = 1
                              THEN 'multi_source_consistent'
                         WHEN coalesce(i.n_same, 0) = mem.member_count * (mem.member_count - 1) / 2 AND mem.n_sources = 1
                              THEN 'within_source_duplicate'
                         ELSE 'ambiguous' END AS candidate_status
-            FROM mem LEFT JOIN intra i USING (candidate_id) LEFT JOIN ext e USING (candidate_id) LEFT JOIN cov c USING (candidate_id))
+            FROM mem LEFT JOIN intra i USING (candidate_id) LEFT JOIN ext e USING (candidate_id) LEFT JOIN cov c USING (candidate_id)
+                 LEFT JOIN so USING (candidate_id) LEFT JOIN ac USING (candidate_id))
         SELECT st.candidate_id, f.county_key, f.county_relation,
                f.geometry, f.geometry_sha256, 'representative_member_geometry_unmodified' AS geometry_basis,
                f.footprint_id AS representative_footprint_id, f.source_key AS representative_source_key,
@@ -204,14 +250,19 @@ def build_candidates(con, params: Params, run_id: str, max_iter: int = 64) -> di
                             CASE WHEN st.n_review > 0 THEN 'review_band_link_to_other_candidate' END,
                             CASE WHEN st.n_conflict > 0 THEN 'conflicting_source_geometry' END,
                             CASE WHEN st.n_dup > 0 THEN 'likely_duplicate_of_other_candidate' END,
-                            CASE WHEN st.n_cov > 0 THEN 'possible_merged_footprint' END], x -> x IS NOT NULL) AS review_reasons,
+                            CASE WHEN st.n_cov > 0 THEN 'possible_merged_footprint' END,
+                            CASE WHEN st.n_ac > 0 THEN 'source_attribute_conflict' END], x -> x IS NOT NULL) AS review_reasons,
                (st.candidate_status IN ('ambiguous', 'within_source_duplicate') OR st.n_review > 0 OR st.n_conflict > 0
-                OR st.n_dup > 0 OR st.n_cov > 0) AS review_required,
+                OR st.n_dup > 0 OR st.n_cov > 0 OR st.n_ac > 0) AS review_required,
                det.detection_confidence,
                CASE WHEN det.detection_confidence IS NULL THEN NULL ELSE 'google source_model_confidence (max over members)' END
                    AS detection_confidence_basis,
                st.min_conf AS match_confidence, st.min_iou AS min_member_iou, st.max_cd AS max_member_centroid_distance_m,
                st.n_review AS review_links, st.n_conflict AS conflict_links,
+               st.n_so AS shared_origin_links,
+               CASE WHEN st.n_sources = 1 THEN 'single_source'
+                    WHEN st.n_so > 0 THEN 'multi_source_qualified_suspected_shared_origin'
+                    ELSE 'multi_source_no_shared_origin_signal' END AS source_corroboration,
                f.area_m2, f.centroid_lon, f.centroid_lat, f.h3_r5, f.h3_r9, f.h3_r12,
                NULL::DOUBLE AS height_m, 'unknown' AS height_status,
                NULL::VARCHAR AS stratum_provisional,

@@ -123,6 +123,9 @@ class Params:
     partial_iou: float = 0.2                 # PROPOSED: lower bound of the 'partial overlap' rule
     conflict_hausdorff_m: float = 5.0        # PROPOSED: material shape conflict (equals the 05 §6.1 P90 offset)
     representative_priority: tuple = ("google", "microsoft", "osm")   # PROPOSED (licence-driven, not a quality claim)
+    # ---- shared-origin diagnostic (no project document defines it; review safeguard only) ----
+    shared_origin_min_iou: float = 0.98          # PROPOSED: cross-source IoU at or above which a pair is 'near-identical'
+    shared_origin_max_hausdorff_m: float = 0.5   # PROPOSED: … and boundary Hausdorff distance at or below this (m)
     # ---- sampling frame (05 §6.1 names the strata but does not define them) ----
     stratum_urban_min_per_cell: int = 100    # PROPOSED: candidates per H3 res-9 cell (≈ 0.105 km²)
     stratum_peri_urban_min_per_cell: int = 10

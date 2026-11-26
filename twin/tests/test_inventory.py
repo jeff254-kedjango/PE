@@ -411,6 +411,12 @@ def _row(rep, county, stratum, metric):
     return r
 
 
+def _frame_stratum(run_dir, cell, county):
+    """The stratum the run's sampling frame gives a cell (reference cells must declare exactly this — R1 / D)."""
+    return duckdb.connect().execute(f"SELECT stratum_provisional FROM read_parquet('{run_dir}/reference/h3_r9_frame.parquet') "
+                                    "WHERE h3_r9 = ? AND county_key = ?", [cell, county]).fetchone()[0]
+
+
 @pytest.fixture()
 def nakuru_cell():
     lon, lat = F.ORIGIN["nakuru"]
@@ -432,12 +438,16 @@ def test_no_reference_data_is_not_verified(fx, tmp_path, capsys):
 def test_metrics_on_an_artificial_fixture_match_hand_calculation(fx, tmp_path, nakuru_cell):
     # Sampled cell: the Nakuru fixture cell. The inventory holds ONE candidate there (10×10 m at the origin).
     # Reference: R1 = the same square shifted 1 m east (IoU 90/110), R2 = a building the inventory missed.
-    rep = _assess(fx, tmp_path, [{"h3_r9": nakuru_cell, "county": "nakuru", "stratum": "urban"}],
+    # R1: the declared stratum must be the frame's (this cell holds one candidate → 'rural'; it used to be declared
+    # 'urban', which the corrected frame validation now BLOCKS).
+    stratum = _frame_stratum(fx["run"], nakuru_cell, "nakuru")
+    assert stratum == "rural"
+    rep = _assess(fx, tmp_path, [{"h3_r9": nakuru_cell, "county": "nakuru", "stratum": stratum}],
                   [{"id": "R1", "h3_r9": nakuru_cell, "ring": F.rect("nakuru", 1, 0, 10, 10)},
                    {"id": "R2", "h3_r9": nakuru_cell, "ring": F.rect("nakuru", 40, 0, 10, 10)}])
     assert rep["evidence_class"] == "artificial_test_fixture" and rep["decision"]["status"] == "NOT_VERIFIED"
     assert "ARTIFICIAL" in rep["decision"]["reason"]
-    v = {m: _row(rep, "nakuru", "urban", m) for m in ("precision", "recall", "duplicate_rate", "centroid_offset_median_m",
+    v = {m: _row(rep, "nakuru", stratum, m) for m in ("precision", "recall", "duplicate_rate", "centroid_offset_median_m",
                                                       "centroid_offset_p90_m", "iou_median", "merge_error_rate")}
     assert v["precision"]["value"] == 1.0 and v["recall"]["value"] == 0.5
     assert v["duplicate_rate"]["value"] == 0 and v["merge_error_rate"]["value"] == 0
@@ -445,9 +455,10 @@ def test_metrics_on_an_artificial_fixture_match_hand_calculation(fx, tmp_path, n
     assert v["centroid_offset_median_m"]["value"] == pytest.approx(1.0, abs=0.02)
     assert v["centroid_offset_p90_m"]["value"] == pytest.approx(1.0, abs=0.02)
     assert v["recall"]["meets_threshold"] is False and v["precision"]["meets_threshold"] is True
-    assert {r["status"] for r in v.values()} == {"NOT_VERIFIED"}             # a fixture never yields PASS or FAIL
+    assert {r["status"] for m, r in v.items() if m != "merge_error_rate"} == {"NOT_VERIFIED"}   # a fixture never yields PASS or FAIL
+    assert v["merge_error_rate"]["status"] == "INFORMATIONAL"     # 05 §6.1 sets a merge-error target for 'urban' only
     assert v["precision"]["wilson_95"] == quality.wilson(1, 1)
-    assert _row(rep, "nakuru", "urban", "false_positive_rate")["status"] == "INFORMATIONAL"
+    assert _row(rep, "nakuru", stratum, "false_positive_rate")["status"] == "INFORMATIONAL"
     md = (tmp_path / "qa").glob("*/quality-assessment.md").__next__().read_text()
     assert "ARTIFICIAL TEST FIXTURE" in md
 
@@ -461,11 +472,14 @@ def test_false_positive_merge_and_duplicate_cases(fx, tmp_path):
     con = duckdb.connect()
     n_cand = con.execute(f"SELECT count(*) FROM read_parquet('{fx['run']}/inventory/building_candidates/county=nairobi.parquet') "
                          f"WHERE h3_r9 IN ({', '.join(repr(c) for c in cells)})").fetchone()[0]
-    rep = _assess(fx, tmp_path, [{"h3_r9": c, "county": "nairobi", "stratum": "urban"} for c in cells],
+    strata = {c: _frame_stratum(fx["run"], c, "nairobi") for c in cells}       # R1: declared stratum = frame stratum
+    assert len(set(strata.values())) == 1
+    stratum = strata[cells[0]]
+    rep = _assess(fx, tmp_path, [{"h3_r9": c, "county": "nairobi", "stratum": strata[c]} for c in cells],
                   [{"id": 1, "h3_r9": cells[0], "ring": F.rect("nairobi", 200, 0, 10, 10)},
                    {"id": 2, "h3_r9": cells[0], "ring": F.rect("nairobi", 218, 0, 10, 10)},
                    {"id": 3, "h3_r9": cells[0], "ring": F.rect("nairobi", 300, 0, 10, 10)}])
-    g = [m for m in rep["measured_groups"] if (m["county"], m["stratum"]) == ("nairobi", "urban")][0]
+    g = [m for m in rep["measured_groups"] if (m["county"], m["stratum"]) == ("nairobi", stratum)][0]
     assert g["candidates_in_sampled_cells"] == n_cand and g["reference_buildings"] == 3
     assert g["counts"]["merge_error_candidates"] == 1            # only the 30×10 footprint covers two reference buildings
     assert g["counts"]["reference_matched"] == 3 and g["values"]["recall"] == 1.0
@@ -511,7 +525,8 @@ def test_incompletely_reviewed_cells_are_not_used(fx, tmp_path, nakuru_cell):
     mcell = _cell(lon0 + 5 / F.M_PER_DEG_LON, lat0 + 5 / F.M_PER_DEG_LAT)
     rep = _assess(fx, tmp_path,
                   [{"h3_r9": nakuru_cell, "county": "nakuru", "stratum": "rural"},
-                   {"h3_r9": mcell, "county": "mombasa", "stratum": "urban", "reviewer_b": "fixture-reviewer-1"},
+                   {"h3_r9": mcell, "county": "mombasa", "stratum": _frame_stratum(fx["run"], mcell, "mombasa"),
+                    "reviewer_b": "fixture-reviewer-1"},
                    {"h3_r9": "8928308280fffff", "county": "nairobi", "stratum": "urban"}],          # not in the frame
                   [{"id": "R1", "h3_r9": nakuru_cell, "ring": F.rect("nakuru", 0, 0, 10, 10)},
                    {"id": "R2", "h3_r9": mcell, "ring": F.rect("mombasa", 0, 0, 10, 10)}])
@@ -597,3 +612,552 @@ def test_sample_design_is_seeded_reproducible_and_hides_the_inventory(fx, tmp_pa
     assert {r["county_key"] for r in da["allocation"]} == {"nairobi", "nakuru", "mombasa"}
     with pytest.raises(InventoryError, match="refusing to overwrite"):
         quality.design_sample(fx["run"], "seed-1", tmp_path / "a")
+
+
+# =================================================================================================
+# M4 remediation R1 — every case below runs on ARTIFICIAL fixtures (inventory_fixture.remediation_extra)
+# in disposable temporary directories. Nothing here is evidence about a real building.
+# =================================================================================================
+def _views(con, r):
+    for name, glob in (("fp", "inventory/source_footprints/*/*.parquet"), ("cand", "inventory/building_candidates/*.parquet"),
+                       ("mem", "inventory/candidate_members/*.parquet"), ("pair", "diagnostics/match_pairs/*.parquet"),
+                       ("rej", "diagnostics/rejected_records.parquet"), ("occ", "inventory/source_occurrences/*/*.parquet"),
+                       ("rel", "diagnostics/osm_relations.parquet"), ("relm", "diagnostics/osm_relation_members.parquet"),
+                       ("so", "diagnostics/shared_origin_pairs.parquet")):
+        con.execute(f"CREATE VIEW {name} AS SELECT * FROM read_parquet('{r}/{glob}')")
+
+
+@pytest.fixture(scope="module")
+def fxr(tmp_path_factory):
+    base = tmp_path_factory.mktemp("m4r1")
+    info = F.build_raw(base / "raw", F.remediation_extra())
+    before = raw.snapshot(base / "raw")
+    run_dir = pipeline.Run(_cfg(base / "raw", base / "out", info)).execute()
+    return {"base": base, "raw": base / "raw", "info": info, "run": run_dir, "snapshot": before,
+            "manifest": json.loads((run_dir / "run-manifest.json").read_text())}
+
+
+@pytest.fixture()
+def qr(fxr):
+    con = duckdb.connect()
+    con.execute("LOAD spatial")
+    _views(con, fxr["run"])
+    yield con
+    con.close()
+
+
+def _raw_csv_rows(path):
+    """Google rows read independently of the pipeline: (1-based data row, record dict)."""
+    import csv
+    with gzip.open(path, "rt", newline="") as fh:
+        return list(enumerate(csv.DictReader(fh), start=1))
+
+
+def _raw_lines(path):
+    """Microsoft lines read independently of the pipeline: (1-based physical line, text)."""
+    with gzip.open(path, "rt") as fh:
+        return list(enumerate(fh.read().split("\n"), start=1))
+
+
+def _sha(text):
+    import hashlib
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+# ---- R1 / Objective A: source occurrences, attribute conflicts, provenance -----------------------
+def test_r1_google_plus_code_shared_by_different_geometries_is_never_a_key(qr):
+    got = qr.execute("SELECT footprint_id, source_native_id_unique, status, source_attribute_conflicts, source_occurrences "
+                     "FROM fp WHERE source_native_id = '6GCRPR00+PCDG' ORDER BY centroid_lon").fetchall()
+    assert len(got) == 2 and got[0][0] != got[1][0]                    # two footprints, two identities
+    assert all(r[1:] == (False, "included", [], 1) for r in got)       # kept as attribute, flagged non-unique, no conflict
+    assert qr.execute("SELECT count(*), count(DISTINCT record_key) FROM occ WHERE source_native_id = '6GCRPR00+PCDG' "
+                      "AND occurrence_role = 'primary'").fetchone() == (2, 2)
+
+
+def test_r1_google_same_geometry_and_plus_code_with_conflicting_attributes_is_explicit(fxr, qr):
+    path = fxr["raw"] / fxr["info"]["paths"]["google_183"]
+    raw_rows = {n: r for n, r in _raw_csv_rows(path) if r["full_plus_code"] == "6GCRPR00+CONF"}
+    assert sorted((n, r["confidence"]) for n, r in raw_rows.items()) == [(17, "0.81"), (18, "0.93"), (19, "0.81")]
+    fid, conf, area, conflicts, values, n, ndup, nvar, flags = qr.execute(
+        "SELECT footprint_id, source_confidence, source_area_m2, source_attribute_conflicts, source_attribute_values, "
+        "source_occurrences, exact_duplicate_occurrences, variant_occurrences, qa_flags FROM fp "
+        "WHERE source_native_id = '6GCRPR00+CONF'").fetchone()
+    # no value is chosen for the disagreeing attribute; the agreed one is kept; every distinct value is recorded
+    assert conf is None and area == 100.0 and conflicts == ["source_confidence"]
+    assert json.loads(values) == {"source_confidence": [0.81, 0.93]}
+    assert (n, ndup, nvar) == (3, 1, 1) and "source_attribute_conflict" in flags
+    occ = qr.execute("SELECT locator_value, occurrence_role, source_confidence, duplicate_of FROM occ "
+                     "WHERE record_key = ? ORDER BY locator_value", [fid]).fetchall()
+    first = f"{fxr['info']['paths']['google_183']}#csv_data_row:17"
+    assert occ == [(17, "primary", 0.81, None), (18, "variant_of_footprint_in_source", 0.93, None),
+                   (19, "exact_duplicate_in_source", 0.81, first)]
+    # provider area conflict on another key: the confidence there is agreed and kept
+    conf, area, conflicts, values = qr.execute("SELECT source_confidence, source_area_m2, source_attribute_conflicts, "
+                                               "source_attribute_values FROM fp WHERE source_native_id = '6GCRPR00+AREA'"
+                                               ).fetchone()
+    assert (conf, area, conflicts) == (0.88, None, ["source_area_m2"]) and json.loads(values) == {"source_area_m2": [100.0, 101.5]}
+    # the conflict reaches the candidate as a review reason
+    reasons, req = qr.execute("SELECT c.review_reasons, c.review_required FROM cand c JOIN mem m USING (candidate_id) "
+                              "WHERE m.footprint_id = ?", [fid]).fetchone()
+    assert "source_attribute_conflict" in reasons and req is True
+
+
+def test_r1_microsoft_identical_geometry_with_conflicting_height_or_confidence(fxr, qr):
+    path = fxr["raw"] / fxr["info"]["paths"]["ms_102"]
+    lines = dict(_raw_lines(path))
+
+    def props(t):
+        try:
+            return json.loads(t).get("properties") or {}
+        except (ValueError, AttributeError):
+            return {}
+    for prop, attr, vals in (("height", "source_height_m", [3.0, 6.5]), ("confidence", "source_confidence", [0.7, 0.9])):
+        nums = sorted(n for n, t in lines.items() if t and props(t).get(prop) in vals)
+        assert len(nums) == 2
+        occ = qr.execute(f"SELECT record_key, locator_value, {attr}, record_sha256, occurrence_role FROM occ "
+                         f"WHERE source_key = 'microsoft' AND locator_value IN ({nums[0]}, {nums[1]}) "
+                         f"AND source_file = ? ORDER BY locator_value", [fxr["info"]["paths"]["ms_102"]]).fetchall()
+        assert len({o[0] for o in occ}) == 1                                   # one footprint (identical geometry)
+        assert [o[2] for o in occ] == vals                                      # both original values, each on its line
+        assert [o[3] for o in occ] == [_sha(lines[n]) for n in nums]           # the line, byte for byte
+        assert [o[4] for o in occ] == ["primary", "variant_of_footprint_in_source"]
+        value, conflicts, values = qr.execute(f"SELECT {attr}, source_attribute_conflicts, source_attribute_values FROM fp "
+                                              "WHERE footprint_id = ?", [occ[0][0]]).fetchone()
+        assert value is None and conflicts == [attr, "source_properties"]
+        assert json.loads(values)[attr] == vals
+
+
+def test_r1_exact_duplicates_within_and_across_files_keep_all_provenance(fxr, qr):
+    paths = fxr["info"]["paths"]
+    sha = {k: raw.sha256_file(fxr["raw"] / p) for k, p in paths.items()}
+    # Google: the same row in tile 183 and tile 185 → one footprint, two files, two located occurrences
+    fid, src_file, src_sha, files, nfiles, flags = qr.execute(
+        "SELECT footprint_id, source_file, source_file_sha256, source_files, source_file_count, qa_flags FROM fp "
+        "WHERE source_native_id = '6GCRPR00+XFIL'").fetchone()
+    assert (src_file, src_sha, files, nfiles) == (paths["google_183"], sha["google_183"], [paths["google_183"], paths["google_185"]], 2)
+    assert "occurs_in_multiple_source_files" in flags and "exact_duplicate_rows_in_source" in flags
+    occ = qr.execute("SELECT source_file, source_file_sha256, source_locator, occurrence_role, duplicate_of FROM occ "
+                     "WHERE record_key = ? ORDER BY source_file", [fid]).fetchall()
+    assert occ == [(paths["google_183"], sha["google_183"], "csv_data_row:22", "primary", None),
+                   (paths["google_185"], sha["google_185"], "csv_data_row:2", "exact_duplicate_in_source",
+                    f"{paths['google_183']}#csv_data_row:22")]
+    # Microsoft: two identical lines in one file, and one line repeated in a second file
+    lines = dict(_raw_lines(fxr["raw"] / paths["ms_102"]))
+    target = F.ms_feature(F.rect("nairobi", 280, 300, 10, 10))
+    within = sorted(n for n, t in lines.items() if t == target)
+    assert len(within) == 2
+    occ = qr.execute("SELECT locator_value, occurrence_role, duplicate_of FROM occ WHERE source_file = ? AND locator_value IN (?, ?) "
+                     "ORDER BY 1", [paths["ms_102"], *within]).fetchall()
+    assert occ == [(within[0], "primary", None),
+                   (within[1], "exact_duplicate_in_source", f"{paths['ms_102']}#geojsonl_line:{within[0]}")]
+    fid = qr.execute("SELECT record_key FROM occ WHERE source_file = ? AND occurrence_role = 'exact_duplicate_in_source'",
+                     [paths["ms_202"]]).fetchone()[0]
+    assert qr.execute("SELECT source_files FROM fp WHERE footprint_id = ?", [fid]).fetchone()[0] == [paths["ms_102"], paths["ms_202"]]
+    # the surplus copy is accounted to ITS OWN file
+    by_file = {r["source_file"]: r for r in _report(fxr, "source-accounting")["by_file"]}
+    assert by_file[paths["google_185"]]["exact_duplicate_in_source"] == 1
+    assert by_file[paths["ms_202"]]["exact_duplicate_in_source"] == 1
+    assert by_file[paths["ms_102"]]["exact_duplicate_in_source"] == 1
+    assert by_file[paths["ms_102"]]["variant_of_footprint_in_source"] == 2
+
+
+def test_r1_every_contributing_locator_remains_discoverable(fxr, qr):
+    paths = fxr["info"]["paths"]
+    # every occurrence points at a real raw row / line whose content is what was recorded
+    g = {k: dict(_raw_csv_rows(fxr["raw"] / paths[k])) for k in ("google_183", "google_185")}
+    for f, n, h in qr.execute("SELECT source_file, locator_value, record_sha256 FROM occ WHERE source_key = 'google'").fetchall():
+        r = g["google_183" if f == paths["google_183"] else "google_185"][n]
+        text = json.dumps([r[c] for c in ("latitude", "longitude", "area_in_meters", "confidence", "geometry", "full_plus_code")],
+                          separators=(",", ":"))
+        assert h == _sha(text)
+    m = {paths[k]: dict(_raw_lines(fxr["raw"] / paths[k])) for k in ("ms_102", "ms_202")}
+    for f, n, h in qr.execute("SELECT source_file, locator_value, record_sha256 FROM occ WHERE source_key = 'microsoft'").fetchall():
+        assert h == _sha(m[f][n])
+    # every footprint and rejected record has exactly one primary occurrence, and every occurrence a record
+    assert qr.execute("SELECT count(*) FROM (SELECT footprint_id AS k FROM fp UNION ALL SELECT record_key FROM rej) r "
+                      "WHERE (SELECT count(*) FROM occ o WHERE o.record_key = r.k AND o.occurrence_role = 'primary') <> 1"
+                      ).fetchone()[0] == 0
+    assert qr.execute("SELECT count(*) FROM occ WHERE record_disposition <> 'outside_processing_extent' AND record_key NOT IN "
+                      "(SELECT footprint_id FROM fp UNION ALL SELECT record_key FROM rej)").fetchone()[0] == 0
+    # occurrence keys are unique; their file checksums are the raw files' own
+    assert qr.execute("SELECT count(*) - count(DISTINCT occurrence_key) FROM occ").fetchone()[0] == 0
+    for f, s in qr.execute("SELECT DISTINCT source_file, source_file_sha256 FROM occ").fetchall():
+        assert s == raw.sha256_file(fxr["raw"] / f)
+    # every OSM element staged is one occurrence with its element locator
+    assert qr.execute("SELECT count(*) FROM occ WHERE source_key = 'osm' AND source_locator <> 'osm_element:' || source_native_id"
+                      ).fetchone()[0] == 0
+
+
+def test_r1_no_attribute_difference_is_lost_silently(qr):
+    # For every record and every compared attribute: the occurrences disagree ⇔ the attribute is named as a conflict.
+    # Where they agree, the footprint carries exactly that value; where they disagree, it carries NULL.
+    from PE.twin.inventory.ingest import OCC_ATTRIBUTES
+    carried = ("source_confidence", "source_area_m2", "source_height_m")
+    occ = {}
+    for row in qr.execute(f"SELECT record_key, {', '.join(OCC_ATTRIBUTES)} FROM occ WHERE source_key <> 'osm' "
+                          "AND record_disposition <> 'outside_processing_extent'").fetchall():
+        occ.setdefault(row[0], []).append(dict(zip(OCC_ATTRIBUTES, row[1:])))
+    fp = {r[0]: (r[1], dict(zip(carried, r[2:]))) for r in qr.execute(
+        f"SELECT footprint_id, source_attribute_conflicts, {', '.join(carried)} FROM fp WHERE source_key <> 'osm'").fetchall()}
+    rej = dict(qr.execute("SELECT record_key, source_attribute_conflicts FROM rej WHERE source_key <> 'osm'").fetchall())
+    assert set(occ) == set(fp) | set(rej)
+    checked, losses = 0, []
+    for key, vals in occ.items():
+        conflicts = fp[key][0] if key in fp else rej[key]
+        for attr in OCC_ATTRIBUTES:
+            distinct = {v[attr] for v in vals}
+            checked += 1
+            if (len(distinct) > 1) != (attr in conflicts):
+                losses.append((key, attr, distinct, conflicts))
+            if key in fp and attr in carried:
+                expect = next(iter(distinct)) if len(distinct) == 1 else None
+                if fp[key][1][attr] != expect:
+                    losses.append((key, attr, distinct, fp[key][1][attr]))
+    assert checked > 200 and losses == []
+    assert qr.execute("SELECT count(*) FROM fp WHERE len(source_attribute_conflicts) > 0").fetchone()[0] == 4
+
+
+def test_r1_source_accounting_of_the_remediation_fixture_has_no_discrepancy(fxr):
+    acc = _report(fxr, "source-accounting")
+    by = {r["source_key"]: r for r in acc["by_source"]}
+    keys = ("rows_read", "outside_processing_extent", "exact_duplicate_in_source", "variant_of_footprint_in_source",
+            "excluded_with_reason", "included", "unaccounted")
+    assert {k: tuple(r[x] for x in keys) for k, r in by.items()} == {
+        "google": (32, 2, 3, 2, 3, 22, 0), "microsoft": (22, 1, 2, 2, 2, 15, 0), "osm": (21, 1, 0, 0, 11, 9, 0)}
+    assert all(r["unaccounted"] == 0 and r["occurrence_reconciliation"]["status"] == "PASS" for r in acc["by_file"])
+    # rows_read per file equals what the fixture wrote (independent of the pipeline)
+    info = fxr["info"]
+    rr = {r["source_file"]: r["rows_read"] for r in acc["by_file"]}
+    assert rr[info["paths"]["google_183"]] == info["google_rows"]["183"] and rr[info["paths"]["google_185"]] == info["google_rows"]["185"]
+    assert rr[info["paths"]["ms_102"]] == info["ms_lines"]["300110102"] - 1          # the blank line is not a record
+    assert rr[info["paths"]["ms_202"]] == info["ms_lines"]["300111202"]
+
+
+# ---- R1 / Objective B: role-aware OSM multipolygon assembly ---------------------------------------
+def _relation(q, rid):
+    return q.execute("SELECT f.geometry_type, ST_NumGeometries(f.geometry), "
+                     "list_sum(list_transform(ST_Dump(f.geometry), x -> ST_NumInteriorRings(x.geom))), f.area_m2, f.source_members "
+                     "FROM fp f WHERE f.source_native_id = ?", [f"relation/{rid}"]).fetchone()
+
+
+def test_r1_osm_single_outer_ring_with_one_hole(qr):
+    gtype, parts, holes, area, members = _relation(qr, 31)
+    assert (gtype, parts, holes) == ("POLYGON", 1, 1) and 370 < area < 380          # 20×20 − 5×5
+    assert [(m["type"], m["ref"], m["role"], m["status"]) for m in json.loads(members)] == [
+        ("way", 21, "outer", "ok"), ("way", 22, "inner", "ok")]
+    assert qr.execute("SELECT assembly_status, n_outer_rings, n_inner_rings, n_holes FROM rel WHERE relation_id = 31").fetchone() == (
+        "built", 1, 1, 1)
+    tags = json.loads(qr.execute("SELECT source_tags FROM fp WHERE source_native_id = 'relation/31'").fetchone()[0])
+    assert tags["type"] == "multipolygon" and tags["building"] == "yes"
+
+
+def test_r1_osm_multiple_outer_rings_with_a_hole_in_one(qr):
+    gtype, parts, holes, area, _ = _relation(qr, 42)
+    assert (gtype, parts, holes) == ("MULTIPOLYGON", 2, 1) and 770 < area < 780     # (400 − 25) + 400
+    # the hole belongs to the first outer ring (x = 100…120 m), not the second
+    lon = F.ORIGIN["nairobi"][0]
+    per_part = dict(qr.execute(f"""SELECT ST_XMin(d.geom) < {lon + 125 / F.M_PER_DEG_LON}, ST_NumInteriorRings(d.geom)
+                                   FROM (SELECT unnest(ST_Dump(geometry)) AS d FROM fp WHERE source_native_id = 'relation/42')"""
+                               ).fetchall())
+    assert per_part == {True: 1, False: 0}
+
+
+def test_r1_osm_multiple_inner_rings_and_an_outer_ring_split_over_two_ways(qr):
+    gtype, parts, holes, area, _ = _relation(qr, 43)
+    assert (gtype, parts, holes) == ("POLYGON", 1, 2) and 545 < area < 555          # 600 − 2 × 25
+    gtype, parts, holes, area, members = _relation(qr, 44)
+    assert (gtype, parts, holes) == ("POLYGON", 1, 1) and 370 < area < 380          # two open ways joined into one ring
+    assert [m["ref"] for m in json.loads(members)] == [442, 441, 443]
+    assert qr.execute("SELECT count(*) FROM fp WHERE source_native_id IN ('relation/42', 'relation/43', 'relation/44') "
+                      "AND (NOT ST_IsValid(geometry) OR status <> 'included')").fetchone()[0] == 0
+
+
+def test_r1_osm_incomplete_relation_members_and_missing_nodes_are_detected(qr):
+    got = dict(qr.execute("SELECT source_native_id, exclusion_reason FROM rej WHERE source_native_id IN "
+                          "('relation/45', 'relation/46')").fetchall())
+    assert got == {"relation/45": "osm_missing_nodes", "relation/46": "osm_relation_member_missing"}
+    m = {r[0]: r[1:] for r in qr.execute("SELECT member_element, member_status, way_node_refs, way_nodes_found, way_in_extract "
+                                         "FROM relm WHERE relation_id IN (45, 46)").fetchall()}
+    assert m["way/451"][0] == "member_way_missing_nodes" and m["way/451"][2] < m["way/451"][1]
+    assert m["way/452"][0] == "ok"
+    assert m["way/99999"] == ("member_way_missing_from_extract", None, None, False)
+    assert qr.execute("SELECT count(*) FROM fp WHERE source_native_id IN ('relation/45', 'relation/46')").fetchone()[0] == 0
+
+
+def test_r1_osm_unsupported_relation_roles_and_member_types_are_excluded_explicitly(qr):
+    got = dict(qr.execute("SELECT source_native_id, exclusion_reason FROM rej WHERE source_native_id IN "
+                          "('relation/32', 'relation/47', 'relation/48', 'relation/49')").fetchall())
+    assert got == {"relation/32": "osm_relation_type_unsupported", "relation/47": "osm_relation_member_role_unsupported",
+                   "relation/48": "osm_relation_member_role_unsupported", "relation/49": "osm_relation_member_type_unsupported"}
+    m = {r[0]: r[1:] for r in qr.execute("SELECT relation_id || ':' || member_element, member_role, member_status, member_type "
+                                         "FROM relm WHERE relation_id IN (47, 48, 49)").fetchall()}
+    assert m["47:way/472"] == ("outline", "member_role_unsupported", "way")       # the role as written is preserved
+    assert m["48:way/482"] == (None, "member_role_unsupported", "way")            # an empty role is not guessed to be 'outer'
+    assert [v for k, v in m.items() if k.startswith("49:node/")] == [("label", "member_type_unsupported", "node")]
+    # the excluded relation keeps its members on the rejected record
+    members = json.loads(qr.execute("SELECT source_members FROM rej WHERE source_native_id = 'relation/47'").fetchone()[0])
+    assert [(x["ref"], x["role"]) for x in members] == [(471, "outer"), (472, "outline")]
+
+
+def test_r1_osm_unbuildable_relations_are_reported_never_guessed(fxr, qr):
+    got = dict(qr.execute("SELECT source_native_id, exclusion_reason FROM rej WHERE source_native_id IN "
+                          "('relation/50', 'relation/51', 'relation/52')").fetchall())
+    assert got == {"relation/50": "osm_relation_inner_ring_outside_outer", "relation/51": "osm_relation_geometry_invalid",
+                   "relation/52": "osm_relation_ring_not_closed"}
+    # relation 51 (a small ring tagged 'outer' inside a big one): an assembly that drops roles (even-odd ST_BuildArea)
+    # silently makes a hole; the role-aware assembly refuses instead
+    a, b = (F.wkt(F.rect("nairobi", x, 600 + d, s, s)).replace("POLYGON((", "LINESTRING(").replace("))", ")")
+            for x, d, s in ((1000, 0, 20), (1005, 5, 5)))
+    holes = qr.execute(f"SELECT ST_NumInteriorRings(ST_BuildArea(ST_Collect([ST_GeomFromText('{a}'), ST_GeomFromText('{b}')])))"
+                       ).fetchone()[0]
+    assert holes == 1
+    assert qr.execute("SELECT count(*) FROM fp WHERE source_native_id = 'relation/51'").fetchone()[0] == 0
+    rep = _report(fxr, "geometry-validation")["osm_relations"]
+    unbuildable = {r["relation_id"]: r["assembly_status"] for r in rep["unbuildable"]}
+    assert set(unbuildable) == {32, 45, 46, 47, 48, 49, 50, 51, 52}
+    assert sum(r["relations"] for r in rep["by_status"] if r["assembly_status"] == "built") == 4
+    assert set(rep["exclusion_reasons"]) >= set(unbuildable.values())
+
+
+def test_r1_osm_element_accounting_reconciles_with_the_written_extract(fxr, qr):
+    info = fxr["info"]
+    ways = [w for w in info["osm_ways"] if w[1].get("building") not in (None, "no")]
+    rels = [r for r in info["osm_relations"] if r[1].get("building") not in (None, "no")]
+    state = json.loads((fxr["run"] / "state.json").read_text())
+    recon = state["stages"]["ingest:osm"]["result"]["reconciliation"]
+    assert recon["status"] == "PASS"
+    assert (recon["building_ways_in_pbf"], recon["building_relations_in_pbf"]) == (len(ways), len(rels))
+    assert recon["member_rows_classified"] == sum(len(r[2]) for r in rels)          # every relation here is near the extent
+    osm = [r for r in _report(fxr, "source-accounting")["by_source"] if r["source_key"] == "osm"][0]
+    assert osm["rows_read"] == len(ways) + len(rels)
+    assert qr.execute("SELECT count(*) FROM rel").fetchone()[0] == len(rels)
+    assert qr.execute("SELECT count(*) FROM relm").fetchone()[0] == sum(len(r[2]) for r in rels)
+
+
+# ---- R1 / Objective C: reference-aware quality measurement ----------------------------------------
+def _cell_xy(x, y, county="nairobi"):
+    lon, lat = F.ORIGIN[county]
+    return _cell(lon + x / F.M_PER_DEG_LON, lat + y / F.M_PER_DEG_LAT)
+
+
+def _assess_r(fxr, tmp_path, cells, buildings, name="ref"):
+    cl = [{"h3_r9": c, "county": "nairobi", "stratum": _frame_stratum(fxr["run"], c, "nairobi")} for c in cells]
+    ref = F.write_reference(tmp_path / name, cl, buildings)
+    rep = json.loads((quality.assess(fxr["run"], ref, tmp_path / f"qa-{name}") / "quality-assessment.json").read_text())
+    assert rep["decision"]["status"] == "NOT_VERIFIED" and not rep["problems"]          # an artificial fixture, never PASS/FAIL
+    st = cl[0]["stratum"]
+    return rep, [m for m in rep["measured_groups"] if (m["county"], m["stratum"]) == ("nairobi", st)][0]
+
+
+def test_r1_overlapping_candidates_of_two_different_reference_buildings_are_not_duplicates(fxr, qr, tmp_path):
+    # the two candidates overlap with IoU 0.6 (the pre-R1 definition counted that as one duplicate pair) …
+    iou, dup = qr.execute("SELECT iou, likely_duplicate FROM pair p JOIN fp a ON a.footprint_id = p.a_footprint_id "
+                          "JOIN fp b ON b.footprint_id = p.b_footprint_id "
+                          "WHERE a.source_native_id IN ('6GCRPR00+QOVA', '6GCRPR00+QOVB') "
+                          "AND b.source_native_id IN ('6GCRPR00+QOVA', '6GCRPR00+QOVB')").fetchone()
+    assert iou == pytest.approx(0.6, abs=1e-3) and dup is True
+    # … but each is the match of a DIFFERENT reference building
+    cell = _cell_xy(10, 1005)
+    rep, g = _assess_r(fxr, tmp_path, [cell], [{"id": "R1", "h3_r9": cell, "ring": F.rect("nairobi", 0, 1000, 10, 10)},
+                                               {"id": "R2", "h3_r9": cell, "ring": F.rect("nairobi", 10, 1000, 10, 10)}])
+    assert g["counts"]["duplicate_pairs"] == 0 and g["values"]["duplicate_rate"] == 0
+    assert g["counts"]["overlapping_pairs_without_shared_reference"] == 1          # reported, not counted
+    assert g["counts"]["candidates_matched"] == 2 and g["counts"]["reference_matched"] == 2
+    assert {m["reference_building_id"] for m in rep["one_to_one_matches"]} == {"R1", "R2"}
+    assert len({m["candidate_id"] for m in rep["one_to_one_matches"]}) == 2
+
+
+def test_r1_candidates_competing_for_one_reference_are_one_match_and_one_duplicate(fxr, tmp_path):
+    cell = _cell_xy(612, 1005)
+    rep, g = _assess_r(fxr, tmp_path, [cell], [{"id": "R3", "h3_r9": cell, "ring": F.rect("nairobi", 602, 1000, 20, 10)}])
+    assert g["candidates_in_sampled_cells"] == 2 and g["reference_buildings"] == 1
+    c = g["counts"]
+    # before R1 both candidates counted as matched (precision 2/2); one reference can be matched only once
+    assert c["candidates_match_eligible"] == 2 and c["candidates_matched"] == 1 and c["candidates_eligible_but_not_assigned"] == 1
+    assert c["references_with_several_eligible_candidates"] == 1
+    assert g["values"]["precision"] == 0.5 and g["values"]["recall"] == 1.0
+    # both candidates have IoU 0.818 with R3 and IoU 0.667 with each other: a duplicate pair representing one structure
+    assert c["duplicate_pairs"] == 1 and g["values"]["duplicate_rate"] == 0.5
+    # exactly one of the two is assigned, and the same one every time (the order is fixed: IoU, distance, ids)
+    (match,) = rep["one_to_one_matches"]
+    again, _ = _assess_r(fxr, tmp_path, [cell], [{"id": "R3", "h3_r9": cell, "ring": F.rect("nairobi", 602, 1000, 20, 10)}],
+                         name="ref-again")
+    assert again["one_to_one_matches"] == [match] and match["iou"] == pytest.approx(18 / 22, abs=2e-3)
+
+
+def test_r1_even_sized_offset_sample_uses_the_conventional_median_and_p90_stays_nearest_rank(fxr, tmp_path):
+    cells = sorted({_cell_xy(1205, 1005), _cell_xy(1205, 1105)})
+    rep, g = _assess_r(fxr, tmp_path, cells, [
+        {"id": "R4", "h3_r9": _cell_xy(1206, 1005), "ring": F.rect("nairobi", 1201, 1000, 10, 10)},     # 1 m offset
+        {"id": "R5", "h3_r9": _cell_xy(1208, 1105), "ring": F.rect("nairobi", 1203, 1100, 10, 10)}])    # 3 m offset
+    assert g["matched_pairs"] == 2
+    v = g["values"]
+    assert v["centroid_offset_median_m"] == pytest.approx(2.0, abs=0.03)     # (1 + 3) / 2 — nearest rank would give 1
+    assert v["centroid_offset_p90_m"] == pytest.approx(3.0, abs=0.03)        # ⌈0.9 × 2⌉ = 2nd smallest
+    assert v["iou_median"] == pytest.approx((90 / 110 + 70 / 130) / 2, abs=3e-3)
+    assert "two middle values" in rep["statistics"]["median"] and "nearest rank" in rep["statistics"]["p90"]
+
+
+def test_r1_statistics_and_one_to_one_assignment_units():
+    assert quality.median([1.0, 3.0]) == 2.0 and quality.median([5, 1, 3, 2]) == 2.5 and quality.median([3, 1, 2]) == 2
+    assert quality.median([]) is None
+    assert quality.nearest_rank([1.0, 3.0], 0.5) == 1.0 and quality.nearest_rank([1.0, 3.0], 0.9) == 3.0     # P90 unchanged
+    pairs = [("c1", "r1", 0.9, 1.0), ("c2", "r1", 0.8, 0.5), ("c1", "r2", 0.6, 2.0), ("c3", "r3", 0.7, 1.0),
+             ("c4", "r3", 0.7, 1.0), ("c5", "r4", 0.7, 2.0), ("c6", "r4", 0.7, 1.0)]
+    got = quality.one_to_one(pairs)
+    assert {(c, r) for c, r, _, _ in got} == {("c1", "r1"), ("c3", "r3"), ("c6", "r4")}
+    assert len({c for c, *_ in got}) == len(got) == len({r for _, r, *_ in got})      # no end used twice
+    import random
+    for seed in range(5):                                                               # input order never matters
+        shuffled = pairs[:]
+        random.Random(seed).shuffle(shuffled)
+        assert quality.one_to_one(shuffled) == got
+    assert quality.MATCH_IOU == 0.5 and quality.TARGETS["duplicate_rate"] == ("<=", {"*": 0.01})   # thresholds unchanged
+
+
+# ---- R1 / Objective D: reference cells validated against the frame's county AND stratum ------------
+def _cells_csv(tmp_path, rows):
+    import csv
+    p = tmp_path / "cells.csv"
+    with open(p, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=quality.CELL_COLUMNS)
+        w.writeheader()
+        for r in rows:
+            w.writerow({"review_status": "complete", "reviewer_a": "a", "reviewer_b": "b", "disagreements": "0",
+                        "adjudicator": "", **r})
+    return p
+
+
+def test_r1_reference_cells_are_checked_against_frame_county_stratum_and_eligibility(tmp_path):
+    frame = quality.load_frame([
+        {"h3_r9": "89aaaaaaaaaffff", "county_key": "nairobi", "stratum_provisional": "rural", "centre_in_baseline": True},
+        {"h3_r9": "89bbbbbbbbbffff", "county_key": "nairobi", "stratum_provisional": "rural", "centre_in_baseline": False}])
+    cases = {
+        "correct": ({"h3_r9": "89aaaaaaaaaffff", "county": "nairobi", "stratum": "rural"}, "usable", None),
+        "wrong stratum": ({"h3_r9": "89aaaaaaaaaffff", "county": "nairobi", "stratum": "urban"}, "problem", "stratum mismatch"),
+        "wrong county": ({"h3_r9": "89aaaaaaaaaffff", "county": "nakuru", "stratum": "rural"}, "problem", "county mismatch"),
+        "unknown cell": ({"h3_r9": "89ccccccccc0fff", "county": "nairobi", "stratum": "rural"}, "unusable", "sampling frame"),
+        "ineligible": ({"h3_r9": "89bbbbbbbbbffff", "county": "nairobi", "stratum": "rural"}, "unusable", "not eligible"),
+    }
+    for name, (row, outcome, needle) in cases.items():
+        usable, unusable, problems = quality.read_cells(_cells_csv(tmp_path, [row]), frame)
+        got = "usable" if usable else "unusable" if unusable else "problem" if problems else None
+        assert got == outcome, name
+        if needle:
+            assert needle in (" ".join(problems) + " ".join(u["reason"] for u in unusable)), name
+        assert not (usable and (unusable or problems)), name        # a mislabelled cell is never silently re-labelled
+
+
+def test_r1_stratum_mismatch_blocks_the_reference_contract(fx, tmp_path, nakuru_cell):
+    assert _frame_stratum(fx["run"], nakuru_cell, "nakuru") == "rural"
+    rep = _assess(fx, tmp_path, [{"h3_r9": nakuru_cell, "county": "nakuru", "stratum": "urban"}],
+                  [{"id": "R1", "h3_r9": nakuru_cell, "ring": F.rect("nakuru", 0, 0, 10, 10)}])
+    assert rep["decision"]["status"] == "BLOCKED" and "stratum mismatch" in " ".join(rep["problems"])
+    assert {r["status"] for r in rep["results"]} == {"BLOCKED"} and all(r["value"] is None for r in rep["results"])
+
+
+def test_r1_county_mismatch_blocks_the_reference_contract(fx, tmp_path, nakuru_cell):
+    rep = _assess(fx, tmp_path, [{"h3_r9": nakuru_cell, "county": "nairobi", "stratum": "rural"}],
+                  [{"id": "R1", "h3_r9": nakuru_cell, "ring": F.rect("nakuru", 0, 0, 10, 10)}])
+    assert rep["decision"]["status"] == "BLOCKED" and "county mismatch" in " ".join(rep["problems"])
+    assert "nakuru" in " ".join(rep["problems"])
+
+
+def test_r1_unknown_and_ineligible_cells_are_reported_and_not_measured(fx, tmp_path, nakuru_cell):
+    xonly = _cell(36.82305, -1.28995)                          # the crosscheck-only footprint's cell
+    fr = duckdb.connect().execute(f"SELECT county_key, centre_in_baseline FROM read_parquet('{fx['run']}/reference/"
+                                  "h3_r9_frame.parquet') WHERE h3_r9 = ?", [xonly]).fetchall()
+    assert fr == [("nairobi", False)]                          # in the frame, centre outside the baseline polygon
+    rep = _assess(fx, tmp_path, [{"h3_r9": nakuru_cell, "county": "nakuru", "stratum": "rural"},
+                                 {"h3_r9": xonly, "county": "nairobi", "stratum": _frame_stratum(fx["run"], xonly, "nairobi")},
+                                 {"h3_r9": "8928308280fffff", "county": "mombasa", "stratum": "rural"}],
+                  [{"id": "R1", "h3_r9": nakuru_cell, "ring": F.rect("nakuru", 0, 0, 10, 10)}])
+    assert rep["decision"]["status"] == "NOT_VERIFIED" and not rep["problems"]
+    reasons = {c["h3_r9"]: c["reason"] for c in rep["unusable_cells"]}
+    assert "not eligible" in reasons[xonly] and "sampling frame" in reasons["8928308280fffff"]
+    assert {m["county"] for m in rep["measured_groups"]} == {"nakuru", "all"}
+
+
+# ---- R1 / Objective E: shared-origin diagnostic ---------------------------------------------------
+def test_r1_near_identical_cross_source_footprints_are_reported_as_suspected_shared_origin(qr):
+    rows = qr.execute("SELECT a_source_key, b_source_key, a_source_native_id, iou, hausdorff_m, identical_normalised_geometry, "
+                      "relationship, threshold_status, interpretation, a_source_locator, b_source_locator FROM so "
+                      "ORDER BY a_source_native_id").fetchall()
+    by = {r[2]: r for r in rows}
+    near = by["6GCRPR00+SOR1"]                                  # 5 cm apart
+    assert near[:2] == ("google", "microsoft") and 0.98 <= near[3] < 1 and near[4] <= 0.5 and near[5] is False
+    ident = by["6GCRPR00+A0AA"]                                 # baseline Google GA and OSM way 11: the same polygon
+    assert ident[:2] == ("google", "osm") and ident[3] == 1.0 and ident[5] is True and ident[10] == "osm_element:way/11"
+    assert all(r[6] == "suspected_shared_origin" and r[7] == "PROPOSED" for r in rows)
+    assert all("does not prove copying" in r[8] for r in rows)
+    assert all(r[0] != r[1] for r in rows)                      # cross-source only
+
+
+def test_r1_similar_but_not_near_identical_control_is_not_flagged(qr):
+    band, iou = qr.execute("SELECT p.match_band, p.iou FROM pair p JOIN fp a ON a.footprint_id = p.a_footprint_id "
+                           "JOIN fp b ON b.footprint_id = p.b_footprint_id WHERE p.relation = 'cross_source' "
+                           "AND '6GCRPR00+SOR2' IN (a.source_native_id, b.source_native_id)").fetchone()
+    assert band == "likely_same" and 0.8 < iou < 0.98          # a good cross-source match, but not near-identical
+    assert qr.execute("SELECT count(*) FROM so WHERE '6GCRPR00+SOR2' IN (a_source_native_id, b_source_native_id)").fetchone()[0] == 0
+    corr = qr.execute("SELECT c.source_corroboration FROM cand c JOIN mem m USING (candidate_id) JOIN fp f USING (footprint_id) "
+                      "WHERE f.source_native_id = '6GCRPR00+SOR2'").fetchone()[0]
+    assert corr == "multi_source_no_shared_origin_signal"
+
+
+def test_r1_shared_origin_never_merges_deletes_or_regroups_and_cliques_are_unchanged(fx, fxr, qr):
+    # the flagged pair stays two footprints in one multi-source candidate, now qualified
+    st, n, corr, links, req = qr.execute(
+        "SELECT c.candidate_status, c.member_count, c.source_corroboration, c.shared_origin_links, c.review_required "
+        "FROM cand c JOIN mem m USING (candidate_id) JOIN fp f USING (footprint_id) WHERE f.source_native_id = '6GCRPR00+SOR1'"
+    ).fetchone()
+    assert (st, n, corr, links, req) == ("multi_source_consistent", 2, "multi_source_qualified_suspected_shared_origin", 1, False)
+    assert qr.execute("SELECT count(*) FROM so s WHERE NOT EXISTS (SELECT 1 FROM fp WHERE footprint_id = s.a_footprint_id "
+                      "AND status = 'included') OR NOT EXISTS (SELECT 1 FROM fp WHERE footprint_id = s.b_footprint_id "
+                      "AND status = 'included')").fetchone()[0] == 0
+    # full-clique regression: the baseline footprints are grouped exactly as in the baseline run
+    def groups(run):
+        con = duckdb.connect()
+        return {frozenset(r[0]) for r in con.execute(
+            f"SELECT list(footprint_id) FROM read_parquet('{run}/inventory/candidate_members/*.parquet') GROUP BY candidate_id"
+        ).fetchall()}
+    base = groups(fx["run"])
+    base_ids = set().union(*base)
+    assert {g for g in groups(fxr["run"]) if g & base_ids} == base
+    statuses = lambda run: sorted(r[0] for r in duckdb.connect().execute(   # noqa: E731
+        f"SELECT candidate_status FROM read_parquet('{run}/inventory/building_candidates/*.parquet') "
+        f"WHERE candidate_status IN ('ambiguous', 'within_source_duplicate')").fetchall())
+    assert statuses(fx["run"]) == ["ambiguous", "within_source_duplicate"]
+
+
+def test_r1_shared_origin_threshold_is_configurable_and_labelled_proposed(fxr):
+    p = fxr["manifest"]["parameters"]
+    assert (p["shared_origin_min_iou"], p["shared_origin_max_hausdorff_m"]) == (0.98, 0.5)
+    rs = fxr["manifest"]["match_ruleset"]["suspected_shared_origin"]
+    assert rs["threshold_status"].startswith("PROPOSED") and "not a matching or quality threshold" in rs["threshold_status"]
+    diag = _report(fxr, "matching-diagnostics")["shared_origin_diagnostic"]
+    assert "PROPOSED" in diag["status"] and sum(r["pairs"] for r in diag["rows"]) == 4
+    # the match thresholds are untouched by the diagnostic
+    assert (p["match_iou"], p["match_centroid_m"], p["band_likely_same"]) == (0.5, 3.0, 0.85)
+    stricter = pipeline.Run(_cfg(fxr["raw"], fxr["base"] / "out-strict", fxr["info"],
+                                 params=Params(shared_origin_min_iou=0.995))).execute()
+    m = json.loads((stricter / "run-manifest.json").read_text())
+    assert m["processing_run_id"] != fxr["manifest"]["processing_run_id"]
+    got = {r[0] for r in duckdb.connect().execute(f"SELECT a_source_native_id FROM read_parquet('{stricter}/diagnostics/"
+                                                  "shared_origin_pairs.parquet')").fetchall()}
+    assert "6GCRPR00+SOR1" not in got and "6GCRPR00+A0AA" in got          # IoU 0.990 < 0.995; identical still flagged
+    # footprints and candidate groupings are the same with either threshold: the diagnostic changes nothing else
+    def content(run):
+        con = duckdb.connect()
+        fps = con.execute(f"SELECT list(footprint_id ORDER BY footprint_id) FROM read_parquet('{run}/inventory/source_footprints/"
+                          "*/*.parquet')").fetchone()[0]
+        groups = {frozenset(r[0]) for r in con.execute(f"SELECT list(footprint_id) FROM read_parquet('{run}/inventory/"
+                                                       "candidate_members/*.parquet') GROUP BY candidate_id").fetchall()}
+        status = sorted(con.execute(f"SELECT candidate_status, review_required FROM read_parquet('{run}/inventory/"
+                                    "building_candidates/*.parquet')").fetchall())
+        return fps, groups, status
+    assert content(fxr["run"]) == content(stricter)
+
+
+def test_r1_raw_inputs_of_the_remediation_runs_are_unchanged(fxr):
+    assert raw.diff_snapshots(fxr["snapshot"], raw.snapshot(fxr["raw"])) == []
+    assert fxr["manifest"]["raw_directory_unchanged"]["status"] == "PASS"

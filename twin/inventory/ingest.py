@@ -15,7 +15,8 @@ from .config import COUNTIES, METRIC_CRS, SOURCES, STORAGE_CRS, Params
 from .engine import InventoryError, rows, sql_str
 
 # Individually excluded records keep their reason; these two classes are counted, not listed.
-COUNT_ONLY_REASONS = ("outside_processing_extent", "exact_duplicate_in_source")
+COUNT_ONLY_REASONS = ("outside_processing_extent", "exact_duplicate_in_source", "variant_of_footprint_in_source")
+# (exact duplicates and variants are counted in the accounting AND listed one by one in source_occurrences)
 
 
 # ------------------------------------------------------------------------------------------------
@@ -115,22 +116,53 @@ def bbox_predicate(bboxes: list[dict], lon: str, lat: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------------
-# staging: one row per distinct source record that may lie in the processing extent
+# staging: one row per accepted source OCCURRENCE (`occ`) and one row per source footprint (`stg`)
 # ------------------------------------------------------------------------------------------------
+# A source footprint is identified by the source's geometry key (Google: full plus code + WKT, the plus
+# code is never a key by itself; Microsoft: the GeoJSON geometry; OSM: the element). Every input row
+# that passes the bbox prefilter is kept in `occ` with its file, tile, row / line locator and record
+# hash, so that no occurrence — and no differing attribute value — is lost when several rows share a
+# footprint key. Attributes are carried onto the footprint only where every occurrence agrees; a
+# disagreement is recorded explicitly (source_attribute_conflicts / source_attribute_values).
 STG_DDL = """
 CREATE TABLE IF NOT EXISTS stg (
     source_key VARCHAR, footprint_id VARCHAR, source_file VARCHAR, source_tile_id VARCHAR,
     source_native_id VARCHAR, source_occurrences BIGINT, g0 GEOMETRY, raw_excerpt VARCHAR,
-    pre_reason VARCHAR, source_confidence DOUBLE, source_area_m2 DOUBLE, source_height_m DOUBLE, source_tags VARCHAR)"""
+    pre_reason VARCHAR, source_confidence DOUBLE, source_area_m2 DOUBLE, source_height_m DOUBLE, source_tags VARCHAR,
+    source_locator VARCHAR, source_record_sha256 VARCHAR, source_files VARCHAR[], source_file_count INTEGER,
+    exact_duplicate_occurrences BIGINT, variant_occurrences BIGINT,
+    source_attribute_conflicts VARCHAR[], source_attribute_values VARCHAR, source_members VARCHAR)"""
+OCC_DDL = """
+CREATE TABLE IF NOT EXISTS occ (
+    source_key VARCHAR, footprint_id VARCHAR, occurrence_key VARCHAR, source_file VARCHAR, source_tile_id VARCHAR,
+    locator_kind VARCHAR, locator_value BIGINT, source_locator VARCHAR, source_native_id VARCHAR, record_sha256 VARCHAR,
+    source_confidence DOUBLE, source_area_m2 DOUBLE, source_height_m DOUBLE, source_latitude DOUBLE, source_longitude DOUBLE,
+    source_properties VARCHAR, occurrence_role VARCHAR, duplicate_of VARCHAR)"""
 ACC_DDL = """
 CREATE TABLE IF NOT EXISTS accounting (source_key VARCHAR, source_file VARCHAR, bucket VARCHAR, n BIGINT)"""
+
+# Attributes compared between the occurrences of one footprint (column in `occ` == column in `footprint`
+# where the footprint carries it). NULL counts as a value: 'missing in one row, present in another' is a conflict.
+OCC_ATTRIBUTES = ("source_confidence", "source_area_m2", "source_height_m", "source_latitude", "source_longitude",
+                  "source_properties")
+OCCURRENCE_ROLES = {
+    "primary": "the first occurrence of the footprint key (by source file path, then row / line number); its file is the "
+               "footprint's source_file",
+    "exact_duplicate_in_source": "byte-identical to an earlier occurrence of the same footprint key (same record_sha256); "
+                                 "duplicate_of names the first such occurrence",
+    "variant_of_footprint_in_source": "same footprint key as an earlier occurrence but NOT byte-identical (another "
+                                      "attribute value or formatting); the values stay on this row and any attribute "
+                                      "disagreement is listed in the footprint's source_attribute_conflicts",
+}
 
 
 def clear_source(con, source_key: str) -> None:
     """Start (or restart after a failure) the staging of one source from a clean slate."""
     con.execute(STG_DDL)
+    con.execute(OCC_DDL)
     con.execute(ACC_DDL)
     con.execute("DELETE FROM stg WHERE source_key = ?", [source_key])
+    con.execute("DELETE FROM occ WHERE source_key = ?", [source_key])
     con.execute("DELETE FROM accounting WHERE source_key = ?", [source_key])
 
 
@@ -138,27 +170,75 @@ def _acc(con, source_key: str, source_file: str, bucket: str, n: int) -> None:
     con.execute("INSERT INTO accounting VALUES (?, ?, ?, ?)", [source_key, source_file, bucket, int(n or 0)])
 
 
-def dedupe_across_files(con, source_key: str) -> None:
-    """The same record delivered by two files of one source is kept once (first file by path); the
-    surplus is accounted to the later file as an exact duplicate."""
+STG_COLS = ("source_key, footprint_id, source_file, source_tile_id, source_native_id, source_occurrences, g0, raw_excerpt, "
+            "pre_reason, source_confidence, source_area_m2, source_height_m, source_tags, source_locator, source_record_sha256, "
+            "source_members")
+
+
+def consolidate_occurrences(con, source_key: str) -> None:
+    """Classify every occurrence of one source (all of its files together) and complete `stg`.
+
+    - roles: primary / exact_duplicate_in_source / variant_of_footprint_in_source (OCCURRENCE_ROLES), ordered by
+      (source_file, locator) — deterministic, independent of scan order;
+    - accounting: surplus occurrences are counted to THEIR OWN file under their role;
+    - stg keeps one row per footprint key (the primary's file); its attributes are the agreed value of all
+      occurrences, or NULL with the attribute named in source_attribute_conflicts and every distinct value in
+      source_attribute_values. Nothing is chosen arbitrarily.
+    """
     con.execute("""
-        INSERT INTO accounting
-        SELECT source_key, source_file, 'exact_duplicate_in_source', count(*)
-        FROM (SELECT source_key, source_file, row_number() OVER (PARTITION BY footprint_id ORDER BY source_file) AS k
-              FROM stg WHERE source_key = ?) WHERE k > 1 GROUP BY ALL""", [source_key])
+        CREATE OR REPLACE TEMP TABLE occ_roled AS
+        SELECT * EXCLUDE (k, kr, first_same) REPLACE (
+                   CASE WHEN k = 1 THEN 'primary' WHEN kr > 1 THEN 'exact_duplicate_in_source'
+                        ELSE 'variant_of_footprint_in_source' END AS occurrence_role,
+                   CASE WHEN k > 1 AND kr > 1 THEN first_same END AS duplicate_of)
+        FROM (SELECT *,
+                     row_number() OVER (PARTITION BY footprint_id ORDER BY source_file, locator_value, occurrence_key) AS k,
+                     row_number() OVER (PARTITION BY footprint_id, record_sha256
+                                        ORDER BY source_file, locator_value, occurrence_key) AS kr,
+                     first_value(occurrence_key) OVER (PARTITION BY footprint_id, record_sha256
+                                                       ORDER BY source_file, locator_value, occurrence_key) AS first_same
+              FROM occ WHERE source_key = ?)""", [source_key])
+    con.execute("DELETE FROM occ WHERE source_key = ?", [source_key])
+    con.execute("INSERT INTO occ SELECT * FROM occ_roled")
+    con.execute("DROP TABLE occ_roled")
+    for role in ("exact_duplicate_in_source", "variant_of_footprint_in_source"):
+        con.execute(f"""INSERT INTO accounting
+                        SELECT source_key, source_file, {sql_str(role)}, count(*) FROM occ
+                        WHERE source_key = ? AND occurrence_role = {sql_str(role)} GROUP BY ALL""", [source_key])
+    # one stg row per footprint key: the row staged from the primary occurrence's file
+    con.execute("""DELETE FROM stg WHERE source_key = ? AND NOT EXISTS (
+                       SELECT 1 FROM occ o WHERE o.occurrence_role = 'primary' AND o.footprint_id = stg.footprint_id
+                                                 AND o.source_file = stg.source_file)""", [source_key])
+    agreed = ", ".join(f"CASE WHEN count(DISTINCT coalesce({a}::VARCHAR, '<NULL>')) = 1 THEN min({a}) END AS {a}"
+                       for a in OCC_ATTRIBUTES)
+    conflicts = "list_filter([" + ", ".join(
+        f"CASE WHEN count(DISTINCT coalesce({a}::VARCHAR, '<NULL>')) > 1 THEN {sql_str(a)} END" for a in OCC_ATTRIBUTES) \
+        + "], x -> x IS NOT NULL)"
+    values = "to_json(map_from_entries(list_filter([" + ", ".join(
+        f"{{'key': {sql_str(a)}, 'value': CASE WHEN count(DISTINCT coalesce({a}::VARCHAR, '<NULL>')) > 1 "
+        f"THEN to_json(list(DISTINCT {a} ORDER BY {a} NULLS FIRST)) END}}" for a in OCC_ATTRIBUTES) \
+        + "], x -> x.value IS NOT NULL)))::VARCHAR"
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE occ_agg AS
+        SELECT footprint_id, count(*) AS n, list(DISTINCT source_file ORDER BY source_file) AS files,
+               count(*) FILTER (WHERE occurrence_role = 'exact_duplicate_in_source') AS n_dup,
+               count(*) FILTER (WHERE occurrence_role = 'variant_of_footprint_in_source') AS n_var,
+               {agreed}, {conflicts} AS conflicts, {values} AS vals
+        FROM occ WHERE source_key = ? GROUP BY footprint_id""", [source_key])
     con.execute("""
-        CREATE OR REPLACE TEMP TABLE stg_keep AS
-        SELECT * EXCLUDE (k, total) REPLACE (total AS source_occurrences)
-        FROM (SELECT *, row_number() OVER (PARTITION BY footprint_id ORDER BY source_file) AS k,
-                     sum(source_occurrences) OVER (PARTITION BY footprint_id) AS total
-              FROM stg WHERE source_key = ?) WHERE k = 1""", [source_key])
-    con.execute("DELETE FROM stg WHERE source_key = ?", [source_key])
-    con.execute("INSERT INTO stg SELECT * FROM stg_keep")
-    con.execute("DROP TABLE stg_keep")
+        UPDATE stg SET source_occurrences = a.n, source_files = a.files, source_file_count = len(a.files),
+                       exact_duplicate_occurrences = a.n_dup, variant_occurrences = a.n_var,
+                       source_confidence = a.source_confidence, source_area_m2 = a.source_area_m2,
+                       source_height_m = a.source_height_m,
+                       source_attribute_conflicts = a.conflicts,
+                       source_attribute_values = CASE WHEN len(a.conflicts) > 0 THEN a.vals END
+        FROM occ_agg a WHERE stg.footprint_id = a.footprint_id AND stg.source_key = ?""", [source_key])
+    con.execute("DROP TABLE occ_agg")
 
 
 def stage_google(con, raw_root: Path, files: list[dict], bboxes: list[dict], log) -> dict:
-    """Google Open Buildings V3: CSV with WKT geometry and a provider centroid (latitude/longitude)."""
+    """Google Open Buildings V3: CSV with WKT geometry and a provider centroid (latitude/longitude).
+    Locator: the 1-based CSV data row (header excluded), from the scan's ordinality."""
     prefix = SOURCES["google"]["id_prefix"]
     info = {"files": []}
     for f in files:
@@ -167,25 +247,38 @@ def stage_google(con, raw_root: Path, files: list[dict], bboxes: list[dict], log
         # One pass over the gzip: every row is counted; payload is kept only for rows that may be in the extent.
         con.execute(f"""
             CREATE OR REPLACE TEMP TABLE g_scan AS
-            SELECT keep, CASE WHEN keep THEN geometry END AS wkt, CASE WHEN keep THEN full_plus_code END AS plus_code,
-                   CASE WHEN keep THEN confidence END AS confidence, CASE WHEN keep THEN area_in_meters END AS area
-            FROM (SELECT *, ({inb} OR TRY_CAST(longitude AS DOUBLE) IS NULL OR TRY_CAST(latitude AS DOUBLE) IS NULL) AS keep
+            SELECT keep, rn,
+                   CASE WHEN keep THEN geometry END AS wkt, CASE WHEN keep THEN full_plus_code END AS plus_code,
+                   CASE WHEN keep THEN confidence END AS confidence, CASE WHEN keep THEN area_in_meters END AS area,
+                   CASE WHEN keep THEN latitude END AS lat, CASE WHEN keep THEN longitude END AS lon,
+                   CASE WHEN keep THEN sha256(json_array(latitude, longitude, area_in_meters, confidence, geometry,
+                                                         full_plus_code)::VARCHAR) END AS rec_sha
+            FROM (SELECT *, ordinality AS rn,
+                         ({inb} OR TRY_CAST(longitude AS DOUBLE) IS NULL OR TRY_CAST(latitude AS DOUBLE) IS NULL) AS keep
                   FROM read_csv({sql_str(path)}, header = true, auto_detect = false, delim = ',', quote = '"', escape = '"',
                        columns = {{'latitude': 'VARCHAR', 'longitude': 'VARCHAR', 'area_in_meters': 'VARCHAR',
-                                   'confidence': 'VARCHAR', 'geometry': 'VARCHAR', 'full_plus_code': 'VARCHAR'}}))""")
+                                   'confidence': 'VARCHAR', 'geometry': 'VARCHAR', 'full_plus_code': 'VARCHAR'}})
+                       WITH ORDINALITY)""")
         total, kept = con.execute("SELECT count(*), count(*) FILTER (WHERE keep) FROM g_scan").fetchone()
+        fid = f"'{prefix}:' || left(sha256(coalesce(plus_code, '') || '|' || coalesce(wkt, '')), 20)"
         con.execute(f"""
-            INSERT INTO stg
-            WITH d AS (SELECT wkt, plus_code, any_value(confidence) AS confidence, any_value(area) AS area, count(*) AS n
-                       FROM g_scan WHERE keep GROUP BY wkt, plus_code)
-            SELECT 'google', '{prefix}:' || left(sha256(coalesce(plus_code, '') || '|' || coalesce(wkt, '')), 20),
-                   {sql_str(f['path'])}, {sql_str(f['tile_id'])}, plus_code, n, TRY(ST_GeomFromText(wkt)), left(wkt, 300),
-                   NULL, TRY_CAST(confidence AS DOUBLE), TRY_CAST(area AS DOUBLE), NULL, NULL
-            FROM d""")
-        distinct = con.execute("SELECT count(*) FROM stg WHERE source_file = ?", [f["path"]]).fetchone()[0]
+            INSERT INTO occ
+            SELECT 'google', {fid}, {sql_str(f['path'])} || '#csv_data_row:' || rn, {sql_str(f['path'])}, {sql_str(f['tile_id'])},
+                   'csv_data_row', rn, 'csv_data_row:' || rn, plus_code, rec_sha,
+                   TRY_CAST(confidence AS DOUBLE), TRY_CAST(area AS DOUBLE), NULL, TRY_CAST(lat AS DOUBLE), TRY_CAST(lon AS DOUBLE),
+                   NULL, NULL, NULL
+            FROM g_scan WHERE keep""")
+        con.execute(f"""
+            INSERT INTO stg ({STG_COLS})
+            SELECT 'google', fid, {sql_str(f['path'])}, {sql_str(f['tile_id'])}, plus_code, NULL, TRY(ST_GeomFromText(wkt)),
+                   left(wkt, 300), NULL, NULL, NULL, NULL, NULL, 'csv_data_row:' || rn, rec_sha, NULL
+            FROM (SELECT {fid} AS fid, arg_min(wkt, rn) AS wkt, arg_min(plus_code, rn) AS plus_code, min(rn) AS rn,
+                         arg_min(rec_sha, rn) AS rec_sha
+                  FROM g_scan WHERE keep GROUP BY {fid})""")
         _acc(con, "google", f["path"], "rows_read", total)
         _acc(con, "google", f["path"], "outside_processing_extent", total - kept)
-        _acc(con, "google", f["path"], "exact_duplicate_in_source", kept - distinct)
+        _acc(con, "google", f["path"], "exact_duplicate_in_source", 0)        # surplus counted by consolidate_occurrences
+        _acc(con, "google", f["path"], "variant_of_footprint_in_source", 0)
         con.execute("DROP TABLE g_scan")
         info["files"].append({"path": f["path"], "tile_id": f["tile_id"], "rows_read": total, "kept_by_bbox_prefilter": kept})
         log(f"google tile {f['tile_id']}: {total:,} rows read, {kept:,} inside the prefilter bbox")
@@ -194,7 +287,8 @@ def stage_google(con, raw_root: Path, files: list[dict], bboxes: list[dict], log
 
 def stage_microsoft(con, raw_root: Path, files: list[dict], bboxes: list[dict], log) -> dict:
     """Microsoft Global ML Building Footprints: one GeoJSON Feature per line (the '.csv.gz' name is
-    the provider's; the content is newline-delimited GeoJSON, read as whole lines, never as CSV fields)."""
+    the provider's; the content is newline-delimited GeoJSON, read as whole lines, never as CSV fields).
+    Locator: the 1-based physical line number (blank lines are numbered but are not records)."""
     prefix = SOURCES["microsoft"]["id_prefix"]
     info = {"files": []}
     for f in files:
@@ -202,32 +296,39 @@ def stage_microsoft(con, raw_root: Path, files: list[dict], bboxes: list[dict], 
         inb = bbox_predicate(bboxes, "ST_XMin(g)", "ST_YMin(g)") + " OR " + bbox_predicate(bboxes, "ST_XMax(g)", "ST_YMax(g)")
         con.execute(f"""
             CREATE OR REPLACE TEMP TABLE m_scan AS
-            SELECT g IS NULL AS parse_failed, (g IS NULL OR {inb}) AS keep,
-                   CASE WHEN g IS NULL OR {inb} THEN gtext END AS gtext,
-                   CASE WHEN g IS NULL THEN left(line, 300) END AS excerpt,
-                   CASE WHEN g IS NULL OR {inb} THEN g END AS g, height, confidence
-            FROM (SELECT line, CASE WHEN ok THEN json_extract(line, '$.geometry')::VARCHAR END AS gtext,
+            SELECT ln, g IS NULL AS parse_failed, (g IS NULL OR {inb}) AS keep,
+                   CASE WHEN g IS NULL OR {inb} THEN coalesce(gtext, 'line:' || line) END AS idt,
+                   CASE WHEN g IS NULL OR {inb} THEN sha256(line) END AS rec_sha,
+                   CASE WHEN g IS NULL THEN left(line, 300) ELSE left(gtext, 300) END AS excerpt,
+                   CASE WHEN g IS NULL OR {inb} THEN g END AS g, height, confidence,
+                   CASE WHEN g IS NULL OR {inb} THEN props END AS props
+            FROM (SELECT ln, line, CASE WHEN ok THEN json_extract(line, '$.geometry')::VARCHAR END AS gtext,
                          CASE WHEN ok THEN TRY(ST_GeomFromGeoJSON(json_extract(line, '$.geometry'))) END AS g,
                          CASE WHEN ok THEN TRY_CAST(json_extract_string(line, '$.properties.height') AS DOUBLE) END AS height,
-                         CASE WHEN ok THEN TRY_CAST(json_extract_string(line, '$.properties.confidence') AS DOUBLE) END AS confidence
-                  FROM (SELECT line, json_valid(line) AS ok
+                         CASE WHEN ok THEN TRY_CAST(json_extract_string(line, '$.properties.confidence') AS DOUBLE) END AS confidence,
+                         CASE WHEN ok THEN json_extract(line, '$.properties')::VARCHAR END AS props
+                  FROM (SELECT line, ordinality AS ln, json_valid(line) AS ok
                         FROM read_csv({sql_str(path)}, header = false, auto_detect = false, delim = chr(1),
                                       quote = '', escape = '', columns = {{'line': 'VARCHAR'}}, max_line_size = 16777216)
+                             WITH ORDINALITY
                         WHERE length(trim(line)) > 0))""")
         total, kept = con.execute("SELECT count(*), count(*) FILTER (WHERE keep) FROM m_scan").fetchone()
+        fid = f"'{prefix}:' || left(sha256(idt), 20)"
         con.execute(f"""
-            INSERT INTO stg
-            WITH d AS (SELECT coalesce(gtext, excerpt) AS idt, any_value(g) AS g, any_value(excerpt) AS excerpt,
-                              any_value(height) AS height, any_value(confidence) AS confidence, count(*) AS n
-                       FROM m_scan WHERE keep GROUP BY coalesce(gtext, excerpt))
-            SELECT 'microsoft', '{prefix}:' || left(sha256(coalesce(idt, '')), 20), {sql_str(f['path'])}, {sql_str(f['tile_id'])},
-                   NULL, n, g, coalesce(excerpt, left(idt, 300)), NULL,
-                   confidence, NULL, CASE WHEN height >= 0 THEN height END, NULL
-            FROM d""")
-        distinct = con.execute("SELECT count(*) FROM stg WHERE source_file = ?", [f["path"]]).fetchone()[0]
+            INSERT INTO occ
+            SELECT 'microsoft', {fid}, {sql_str(f['path'])} || '#geojsonl_line:' || ln, {sql_str(f['path'])}, {sql_str(f['tile_id'])},
+                   'geojsonl_line', ln, 'geojsonl_line:' || ln, NULL, rec_sha,
+                   confidence, NULL, CASE WHEN height >= 0 THEN height END, NULL, NULL, props, NULL, NULL
+            FROM m_scan WHERE keep""")
+        con.execute(f"""
+            INSERT INTO stg ({STG_COLS})
+            SELECT 'microsoft', {fid}, {sql_str(f['path'])}, {sql_str(f['tile_id'])}, NULL, NULL, arg_min(g, ln),
+                   arg_min(excerpt, ln), NULL, NULL, NULL, NULL, NULL, 'geojsonl_line:' || min(ln), arg_min(rec_sha, ln), NULL
+            FROM m_scan WHERE keep GROUP BY {fid}""")
         _acc(con, "microsoft", f["path"], "rows_read", total)
         _acc(con, "microsoft", f["path"], "outside_processing_extent", total - kept)
-        _acc(con, "microsoft", f["path"], "exact_duplicate_in_source", kept - distinct)
+        _acc(con, "microsoft", f["path"], "exact_duplicate_in_source", 0)        # surplus counted by consolidate_occurrences
+        _acc(con, "microsoft", f["path"], "variant_of_footprint_in_source", 0)
         con.execute("DROP TABLE m_scan")
         info["files"].append({"path": f["path"], "tile_id": f["tile_id"], "rows_read": total, "kept_by_bbox_prefilter": kept})
         log(f"microsoft tile {f['tile_id']}: {total:,} lines read, {kept:,} inside the prefilter bbox")
@@ -235,6 +336,23 @@ def stage_microsoft(con, raw_root: Path, files: list[dict], bboxes: list[dict], 
 
 
 OSM_TAG_KEYS = ("building", "building:levels", "height", "building:part")
+OSM_RELATION_TAG_KEYS = OSM_TAG_KEYS + ("type",)
+OSM_RING_ROLES = ("outer", "inner")
+# relation exclusion reasons, in the order they are tested (the first that applies is recorded)
+OSM_RELATION_REASONS = {
+    "osm_relation_type_unsupported": "type is not 'multipolygon'",
+    "osm_relation_member_type_unsupported": "a member is a node or a relation (only way members can form rings)",
+    "osm_relation_member_role_unsupported": "a way member's role is neither 'outer' nor 'inner' (empty roles included): "
+                                            "the ring's meaning is unknown, so no polygon is guessed",
+    "osm_relation_member_missing": "a member way is not in the extract",
+    "osm_missing_nodes": "a member way references a node that is not in the extract",
+    "osm_relation_no_outer_member": "no way member has the role 'outer'",
+    "osm_relation_ring_not_closed": "the member ways of one role do not join into closed rings (≥ 4 points)",
+    "osm_relation_inner_ring_outside_outer": "an inner ring is not covered by any outer ring of the relation",
+    "osm_relation_geometry_invalid": "the assembled (multi)polygon is not valid (e.g. overlapping outers, a hole crossing "
+                                     "its shell): it is reported, never repaired, because repair would re-interpret roles",
+    "osm_relation_unbuildable": "no polygon resulted for another reason",
+}
 
 
 def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int = 4) -> dict:
@@ -242,6 +360,11 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
 
     A record is an OSM element. Elements with no node inside the prefilter bbox are counted as outside
     the extent; for the others ALL nodes are fetched, so a missing node is a real defect of the extract.
+
+    Multipolygon relations are assembled role-aware (see OSM_RELATION_REASONS for every refusal): the way
+    members of each role are joined into rings (ST_LineMerge); each inner ring becomes a hole of the
+    smallest outer ring that covers it; one outer → POLYGON, several → MULTIPOLYGON. The result must be
+    valid as assembled. Members, roles and per-member status are kept (osm_relation_member).
     """
     src = f"ST_ReadOSM({sql_str(pbf)})"
     is_b = "tags['building'] IS NOT NULL AND tags['building'] <> 'no'"
@@ -249,17 +372,23 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
                     SELECT id, tags, refs, ref_roles, ref_types FROM {src} WHERE kind = 'relation' AND {is_b}""")
     con.execute("""
         CREATE OR REPLACE TEMP TABLE osm_rel_member AS
-        SELECT r.id, r.m[1] AS way_id FROM (
-            SELECT id, unnest(list_filter(list_zip(refs, ref_types), x -> x[2] = 'way')) AS m FROM osm_rel) r""")
+        SELECT id AS rel_id, idx, ref_types[idx]::VARCHAR AS mtype, refs[idx] AS ref, ref_roles[idx] AS role
+        FROM (SELECT id, refs, ref_types, ref_roles, unnest(generate_series(1, len(refs))) AS idx FROM osm_rel)""")
     con.execute(f"""CREATE OR REPLACE TEMP TABLE osm_way AS
                     SELECT id, ({is_b}) AS is_building, tags, refs FROM {src}
-                    WHERE kind = 'way' AND (({is_b}) OR id IN (SELECT way_id FROM osm_rel_member))""")
+                    WHERE kind = 'way' AND (({is_b}) OR id IN (SELECT ref FROM osm_rel_member WHERE mtype = 'way'))""")
     con.execute(f"""CREATE OR REPLACE TEMP TABLE osm_node AS
                     SELECT id, lon, lat FROM {src} WHERE kind = 'node' AND {bbox_predicate(bboxes, 'lon', 'lat')}""")
-    # ways with at least one node in the bbox, then every node they reference
+    # ways with at least one node in the bbox; relations with such a member way; then EVERY member way of
+    # those relations (a member far from the bbox must not look 'missing'), then every node they reference
     con.execute("""CREATE OR REPLACE TEMP TABLE osm_near AS
                    SELECT DISTINCT w.id FROM (SELECT id, unnest(refs) AS node_ref FROM osm_way) w
                    JOIN osm_node n ON n.id = w.node_ref""")
+    con.execute("""CREATE OR REPLACE TEMP TABLE osm_near_rel AS
+                   SELECT DISTINCT m.rel_id FROM osm_rel_member m JOIN osm_near n ON m.mtype = 'way' AND n.id = m.ref""")
+    con.execute("""INSERT INTO osm_near
+                   SELECT DISTINCT m.ref FROM osm_rel_member m JOIN osm_near_rel USING (rel_id)
+                   WHERE m.mtype = 'way' AND m.ref IN (SELECT id FROM osm_way) AND m.ref NOT IN (SELECT id FROM osm_near)""")
     con.execute(f"""INSERT INTO osm_node
                     SELECT id, lon, lat FROM {src} WHERE kind = 'node' AND id IN (
                         SELECT node_ref FROM (SELECT unnest(w.refs) AS node_ref FROM osm_way w JOIN osm_near USING (id))
@@ -276,50 +405,170 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
                    CASE WHEN count(*) >= 2 THEN ST_MakeLine(list(ST_Point(lon, lat) ORDER BY idx)) END
             FROM j GROUP BY id""")
     tags_json = "json_object(" + ", ".join(f"{sql_str(k)}, tags[{sql_str(k)}]" for k in OSM_TAG_KEYS) + ")::VARCHAR"
+    rel_tags_json = "json_object(" + ", ".join(f"{sql_str(k)}, r.tags[{sql_str(k)}]" for k in OSM_RELATION_TAG_KEYS) + ")::VARCHAR"
     n_way = con.execute("SELECT count(*) FROM osm_way WHERE is_building").fetchone()[0]
     # ways
     con.execute(f"""
-        INSERT INTO stg
+        INSERT INTO stg ({STG_COLS})
         SELECT 'osm', 'osm:way/' || w.id, {sql_str(relpath)}, NULL, 'way/' || w.id, 1,
                CASE WHEN l.closed AND l.nref >= 4 AND l.nfound = l.nref THEN TRY(ST_MakePolygon(l.line)) END,
                'way/' || w.id || ' nodes=' || l.nref || ' found=' || l.nfound,
                CASE WHEN l.nfound <> l.nref THEN 'osm_missing_nodes'
                     WHEN NOT l.closed OR l.nref < 4 THEN 'osm_way_not_closed' END,
-               NULL, NULL, NULL, {tags_json.replace('tags[', 'w.tags[')}
+               NULL, NULL, NULL, {tags_json.replace('tags[', 'w.tags[')}, 'osm_element:way/' || w.id, NULL, NULL
         FROM osm_way w JOIN osm_line l USING (id) WHERE w.is_building""")
     way_in = con.execute("SELECT count(*) FROM stg WHERE source_key = 'osm'").fetchone()[0]
-    # relations: multipolygons are built from all member ways (even-odd rule gives the holes)
+    _assemble_relations(con)
     con.execute(f"""
-        INSERT INTO stg
-        WITH near_rel AS (SELECT DISTINCT m.id FROM osm_rel_member m JOIN osm_near n ON n.id = m.way_id),
-        agg AS (SELECT m.id, count(*) AS n_members, count(l.line) FILTER (WHERE l.nfound = l.nref) AS n_complete,
-                       list(l.line ORDER BY m.way_id) FILTER (WHERE l.line IS NOT NULL AND l.nfound = l.nref) AS lines
-                FROM osm_rel_member m JOIN near_rel USING (id) LEFT JOIN osm_line l ON l.id = m.way_id GROUP BY m.id)
-        SELECT 'osm', 'osm:relation/' || r.id, {sql_str(relpath)}, NULL, 'relation/' || r.id, 1,
-               CASE WHEN r.tags['type'] = 'multipolygon' AND a.n_complete = a.n_members
-                    THEN TRY(ST_CollectionExtract(ST_BuildArea(ST_Collect(a.lines)), 3)) END,
-               'relation/' || r.id || ' type=' || coalesce(r.tags['type'], 'NULL') || ' member_ways=' || a.n_members
-                   || ' complete=' || a.n_complete,
-               CASE WHEN coalesce(r.tags['type'], '') <> 'multipolygon' THEN 'osm_relation_type_unsupported'
-                    WHEN a.n_complete <> a.n_members THEN 'osm_missing_nodes' END,
-               NULL, NULL, NULL, {tags_json.replace('tags[', 'r.tags[')}
-        FROM osm_rel r JOIN agg a USING (id)""")
+        INSERT INTO stg ({STG_COLS})
+        SELECT 'osm', 'osm:relation/' || r.id, {sql_str(relpath)}, NULL, 'relation/' || r.id, 1, a.geom,
+               'relation/' || r.id || ' type=' || coalesce(r.tags['type'], 'NULL') || ' members=' || a.n_members
+                   || ' outer=' || a.n_outer_members || ' inner=' || a.n_inner_members || ' status=' || a.assembly_status,
+               a.reason, NULL, NULL, NULL, {rel_tags_json}, 'osm_element:relation/' || r.id, NULL, a.members_json
+        FROM osm_rel r JOIN osm_relation a ON a.relation_id = r.id""")
     con.execute("UPDATE stg SET pre_reason = 'osm_relation_unbuildable' "
                 "WHERE source_key = 'osm' AND source_native_id LIKE 'relation/%' AND pre_reason IS NULL "
                 "AND (g0 IS NULL OR ST_IsEmpty(g0))")
+    con.execute("UPDATE osm_relation SET assembly_status = 'osm_relation_unbuildable', reason = 'osm_relation_unbuildable' "
+                "WHERE reason IS NULL AND (geom IS NULL OR ST_IsEmpty(geom))")
     n_rel = con.execute("SELECT count(*) FROM osm_rel").fetchone()[0]
     in_all = con.execute("SELECT count(*) FROM stg WHERE source_key = 'osm'").fetchone()[0]
+    # every staged element is one occurrence (an OSM element cannot repeat in one extract)
+    con.execute("""
+        INSERT INTO occ
+        SELECT 'osm', footprint_id, source_file || '#osm_element:' || source_native_id, source_file, NULL,
+               'osm_element', CAST(split_part(source_native_id, '/', 2) AS BIGINT), source_locator, source_native_id, NULL,
+               NULL, NULL, NULL, NULL, NULL, source_tags, NULL, NULL
+        FROM stg WHERE source_key = 'osm'""")
+    # Independent reconciliation of the relation path: every member of every relation that entered staging
+    # has exactly one member row with a status, and the per-kind element counts are re-read from the PBF by a
+    # query that shares nothing with the staging joins.
+    chk = con.execute(f"""
+        SELECT (SELECT count(*) FROM {src} WHERE kind = 'way' AND {is_b}),
+               (SELECT count(*) FROM {src} WHERE kind = 'relation' AND {is_b}),
+               (SELECT coalesce(sum(len(refs)), 0) FROM osm_rel WHERE id IN (SELECT relation_id FROM osm_relation)),
+               (SELECT count(*) FROM osm_relation_member)""").fetchone()
+    recon = {"building_ways_in_pbf": chk[0], "building_relations_in_pbf": chk[1],
+             "members_of_staged_relations_in_pbf": chk[2], "member_rows_classified": chk[3],
+             "status": "PASS" if (chk[0], chk[1], chk[2]) == (n_way, n_rel, chk[3]) else "FAIL"}
+    if recon["status"] != "PASS":
+        raise InventoryError(f"OSM element / relation-member reconciliation failed: {recon}")
     _acc(con, "osm", relpath, "rows_read", n_way + n_rel)
     _acc(con, "osm", relpath, "outside_processing_extent", n_way + n_rel - in_all)
     _acc(con, "osm", relpath, "exact_duplicate_in_source", 0)
-    for t in ("osm_rel", "osm_way", "osm_node", "osm_near", "osm_line", "osm_rel_member"):
-        con.execute(f"DROP TABLE {t}")
+    _acc(con, "osm", relpath, "variant_of_footprint_in_source", 0)
+    rel_status = dict(con.execute("SELECT assembly_status, count(*) FROM osm_relation GROUP BY 1 ORDER BY 1").fetchall())
+    for t in ("osm_rel", "osm_way", "osm_node", "osm_near", "osm_near_rel", "osm_line", "osm_rel_member", "osm_mem"):
+        con.execute(f"DROP TABLE IF EXISTS {t}")
     log(f"osm: {n_way:,} building ways + {n_rel:,} building relations in the extract; "
-        f"{way_in:,} ways and {in_all - way_in:,} relations have a node inside the prefilter bbox")
+        f"{way_in:,} ways and {in_all - way_in:,} relations have a node inside the prefilter bbox; relations: {rel_status}")
     return {"files": [{"path": relpath, "building_ways": n_way, "building_relations": n_rel,
                        "kept_by_bbox_prefilter": in_all}],
             "record_definition": "one record = one OSM way or relation tagged building=* (value not 'no')",
-            "tags_retained": list(OSM_TAG_KEYS)}
+            "tags_retained": list(OSM_TAG_KEYS), "relation_tags_retained": list(OSM_RELATION_TAG_KEYS),
+            "relation_assembly": {"method": "role-aware: ways of each role joined into rings (ST_LineMerge); every inner "
+                                            "ring a hole of the smallest covering outer; validity required as assembled",
+                                  "supported_roles": list(OSM_RING_ROLES), "status_counts": rel_status,
+                                  "exclusion_reasons": OSM_RELATION_REASONS},
+            "reconciliation": recon}
+
+
+def _assemble_relations(con) -> None:
+    """osm_relation (one row per staged relation, with its geometry or exclusion reason) and
+    osm_relation_member (one row per member, with role and status). Reads osm_rel / osm_rel_member /
+    osm_way / osm_line / osm_near_rel."""
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE osm_mem AS
+        SELECT m.rel_id, m.idx, m.mtype, m.ref, m.role, w.id IS NOT NULL AS way_in_extract, l.nref, l.nfound, l.line,
+               CASE WHEN m.mtype <> 'way' THEN 'member_type_unsupported'
+                    WHEN m.role IS NULL OR m.role NOT IN ('outer', 'inner') THEN 'member_role_unsupported'
+                    WHEN w.id IS NULL THEN 'member_way_missing_from_extract'
+                    WHEN l.id IS NULL OR l.nfound <> l.nref THEN 'member_way_missing_nodes'
+                    WHEN l.nref < 2 OR l.line IS NULL THEN 'member_way_degenerate'
+                    ELSE 'ok' END AS member_status
+        FROM osm_rel_member m JOIN osm_near_rel USING (rel_id)
+        LEFT JOIN (SELECT DISTINCT id FROM osm_way) w ON m.mtype = 'way' AND w.id = m.ref
+        LEFT JOIN osm_line l ON m.mtype = 'way' AND l.id = m.ref""")
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE rel_pre AS
+        SELECT r.id AS relation_id, coalesce(r.tags['type'], '') AS relation_type,
+               count(m.idx) AS n_members,
+               count(m.idx) FILTER (WHERE m.mtype = 'way' AND m.role = 'outer') AS n_outer_members,
+               count(m.idx) FILTER (WHERE m.mtype = 'way' AND m.role = 'inner') AS n_inner_members,
+               CASE WHEN coalesce(r.tags['type'], '') <> 'multipolygon' THEN 'osm_relation_type_unsupported'
+                    WHEN bool_or(m.member_status = 'member_type_unsupported') THEN 'osm_relation_member_type_unsupported'
+                    WHEN bool_or(m.member_status = 'member_role_unsupported') THEN 'osm_relation_member_role_unsupported'
+                    WHEN bool_or(m.member_status = 'member_way_missing_from_extract') THEN 'osm_relation_member_missing'
+                    WHEN bool_or(m.member_status = 'member_way_missing_nodes') THEN 'osm_missing_nodes'
+                    WHEN bool_or(m.member_status = 'member_way_degenerate') THEN 'osm_relation_ring_not_closed'
+                    WHEN count(m.idx) FILTER (WHERE m.mtype = 'way' AND m.role = 'outer') = 0 THEN 'osm_relation_no_outer_member' END AS reason,
+               to_json(list({'idx': m.idx, 'type': m.mtype, 'ref': m.ref, 'role': m.role, 'status': m.member_status}
+                            ORDER BY m.idx))::VARCHAR AS members_json
+        FROM osm_rel r JOIN osm_near_rel n ON n.rel_id = r.id JOIN osm_mem m ON m.rel_id = r.id
+        GROUP BY r.id, r.tags""")
+    # rings: the way members of one role joined; each resulting component must be a closed ring
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE rel_ring AS
+        WITH merged AS (SELECT rel_id, role, ST_LineMerge(ST_Collect(list(line ORDER BY idx))) AS mg
+                        FROM osm_mem WHERE rel_id IN (SELECT relation_id FROM rel_pre WHERE reason IS NULL)
+                        GROUP BY rel_id, role),
+        d AS (SELECT rel_id, role, unnest(ST_Dump(mg)).geom AS ring FROM merged)
+        SELECT rel_id, role, ring,
+               ST_GeometryType(ring)::VARCHAR = 'LINESTRING' AND ST_IsClosed(ring) AND ST_NPoints(ring) >= 4 AS closed,
+               row_number() OVER (PARTITION BY rel_id, role ORDER BY ST_XMin(ring), ST_YMin(ring), ST_AsText(ring)) AS ring_no
+        FROM d""")
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE rel_poly AS
+        SELECT *, CASE WHEN closed THEN TRY(ST_MakePolygon(ring)) END AS poly FROM rel_ring""")
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE rel_hole AS
+        SELECT i.rel_id, i.ring_no AS inner_no, o.ring_no AS outer_no
+        FROM rel_poly i JOIN rel_poly o ON o.rel_id = i.rel_id AND o.role = 'outer' AND i.role = 'inner'
+             AND o.poly IS NOT NULL AND i.poly IS NOT NULL AND ST_Covers(o.poly, i.poly)
+        QUALIFY row_number() OVER (PARTITION BY i.rel_id, i.ring_no ORDER BY ST_Area(o.poly), o.ring_no) = 1""")
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE rel_part AS
+        WITH holes AS (SELECT h.rel_id, h.outer_no, count(*) AS n, list(i.ring ORDER BY i.ring_no) AS hl
+                       FROM rel_hole h JOIN rel_poly i ON i.rel_id = h.rel_id AND i.role = 'inner' AND i.ring_no = h.inner_no
+                       GROUP BY h.rel_id, h.outer_no)
+        SELECT o.rel_id, o.ring_no AS outer_no, coalesce(holes.n, 0) AS n_holes,
+               TRY(ST_MakePolygon(o.ring, coalesce(holes.hl, []::GEOMETRY[]))) AS part
+        FROM rel_poly o LEFT JOIN holes ON holes.rel_id = o.rel_id AND holes.outer_no = o.ring_no
+        WHERE o.role = 'outer'""")
+    con.execute("""
+        CREATE OR REPLACE TABLE osm_relation AS
+        WITH rs AS (SELECT rel_id, count(*) FILTER (WHERE role = 'outer') AS n_outer_rings,
+                           count(*) FILTER (WHERE role = 'inner') AS n_inner_rings, bool_and(closed) AS all_closed
+                    FROM rel_ring GROUP BY rel_id),
+        orphan AS (SELECT p.rel_id, count(*) AS n FROM rel_poly p ANTI JOIN rel_hole h ON h.rel_id = p.rel_id AND h.inner_no = p.ring_no
+                   WHERE p.role = 'inner' GROUP BY p.rel_id),
+        g AS (SELECT rel_id, count(*) AS n_parts, sum(n_holes)::INTEGER AS n_holes, bool_and(part IS NOT NULL) AS parts_ok,
+                     CASE WHEN count(*) = 1 THEN list(part)[1] ELSE ST_Collect(list(part ORDER BY outer_no)) END AS geom
+              FROM rel_part GROUP BY rel_id),
+        r AS (SELECT p.*, rs.n_outer_rings, rs.n_inner_rings,   -- NULL: rings were not assembled (excluded before)
+                     g.n_parts, g.n_holes, g.geom AS g_built,
+                     coalesce(p.reason,
+                              CASE WHEN NOT rs.all_closed OR NOT g.parts_ok THEN 'osm_relation_ring_not_closed'
+                                   WHEN coalesce(o.n, 0) > 0 THEN 'osm_relation_inner_ring_outside_outer'
+                                   WHEN g.geom IS NULL OR NOT ST_IsValid(g.geom) THEN 'osm_relation_geometry_invalid' END)
+                         AS reason2
+              FROM rel_pre p LEFT JOIN rs ON rs.rel_id = p.relation_id LEFT JOIN orphan o ON o.rel_id = p.relation_id
+                   LEFT JOIN g ON g.rel_id = p.relation_id)
+        SELECT relation_id, 'relation/' || relation_id AS source_element, relation_type, n_members, n_outer_members,
+               n_inner_members, n_outer_rings, n_inner_rings,
+               coalesce(reason2, 'built') AS assembly_status, reason2 AS reason,
+               CASE WHEN reason2 IS NULL THEN n_parts END AS n_polygons, CASE WHEN reason2 IS NULL THEN n_holes END AS n_holes,
+               CASE WHEN reason2 IS NULL THEN ST_GeometryType(g_built)::VARCHAR END AS geometry_type,
+               CASE WHEN reason2 IS NULL THEN g_built END AS geom, members_json
+        FROM r""")
+    con.execute("""
+        CREATE OR REPLACE TABLE osm_relation_member AS
+        SELECT rel_id AS relation_id, idx AS member_index, mtype AS member_type, ref AS member_ref,
+               mtype || '/' || ref AS member_element, role AS member_role, way_in_extract,
+               nref AS way_node_refs, nfound AS way_nodes_found, member_status
+        FROM osm_mem""")
+    for t in ("rel_pre", "rel_ring", "rel_poly", "rel_hole", "rel_part"):
+        con.execute(f"DROP TABLE {t}")
 
 
 # ------------------------------------------------------------------------------------------------
@@ -421,6 +670,9 @@ def build_footprints(con, params: Params, run_id: str, pipeline_version: str, fi
                n.source_native_id,
                (n.source_native_id IS NOT NULL AND u.source_native_id IS NULL) AS source_native_id_unique,
                n.source_occurrences,
+               n.source_locator, n.source_record_sha256, n.source_files, n.source_file_count,
+               n.exact_duplicate_occurrences, n.variant_occurrences,
+               n.source_attribute_conflicts, n.source_attribute_values, n.source_members,
                n.source_confidence,
                CASE WHEN n.source_key <> 'google' OR n.source_confidence IS NULL OR t.t80 IS NULL THEN NULL
                     WHEN n.source_confidence >= t.t90 THEN 'ge_provider_90pct_precision_threshold'
@@ -446,7 +698,11 @@ def build_footprints(con, params: Params, run_id: str, pipeline_version: str, fi
                list_filter([CASE WHEN NOT n.valid_in_source THEN 'repaired_invalid_source_geometry' END,
                             CASE WHEN n.geometry_type_ = 'MULTIPOLYGON' THEN 'multipart' END,
                             CASE WHEN n.area_m2 > {params.large_area_m2} THEN 'large_area' END,
-                            CASE WHEN n.source_occurrences > 1 THEN 'exact_duplicate_rows_in_source' END], x -> x IS NOT NULL) AS qa_flags,
+                            CASE WHEN n.exact_duplicate_occurrences > 0 THEN 'exact_duplicate_rows_in_source' END,
+                            CASE WHEN n.variant_occurrences > 0 THEN 'non_identical_rows_share_footprint_key' END,
+                            CASE WHEN len(n.source_attribute_conflicts) > 0 THEN 'source_attribute_conflict' END,
+                            CASE WHEN n.source_file_count > 1 THEN 'occurs_in_multiple_source_files' END],
+                           x -> x IS NOT NULL) AS qa_flags,
                {src_case(lambda k: SOURCES[k]['licence_id'])} AS licence_id,
                {sql_str(run_id)} AS processing_run_id, {sql_str(pipeline_version)} AS pipeline_version,
                n.g_utm
@@ -460,6 +716,7 @@ def build_footprints(con, params: Params, run_id: str, pipeline_version: str, fi
     con.execute("""
         CREATE OR REPLACE TABLE rejected_record AS
         SELECT footprint_id AS record_key, source_key, source_file, source_tile_id, source_native_id, source_occurrences,
+               source_locator, source_files, source_attribute_conflicts, source_attribute_values, source_members,
                CASE WHEN pre_reason IS NOT NULL THEN pre_reason
                     WHEN parse_failed THEN 'geometry_parse_error'
                     WHEN empty_in_source THEN 'empty_geometry'
@@ -478,27 +735,70 @@ def build_footprints(con, params: Params, run_id: str, pipeline_version: str, fi
         UNION ALL
         SELECT source_key, source_file, CASE WHEN status = 'included' THEN 'included' ELSE 'excluded:' || exclusion_reason END,
                count(*) FROM footprint GROUP BY ALL""")
+    # every accepted occurrence with its own file checksum and the disposition of the record it belongs to
+    con.execute(f"""
+        CREATE OR REPLACE TABLE source_occurrence AS
+        SELECT o.occurrence_key, o.source_key, o.footprint_id AS record_key, o.source_file, sf.sha256 AS source_file_sha256,
+               o.source_tile_id, o.locator_kind, o.locator_value, o.source_locator, o.source_native_id, o.record_sha256,
+               o.occurrence_role, o.duplicate_of,
+               o.source_confidence, o.source_area_m2, o.source_height_m, o.source_latitude, o.source_longitude,
+               o.source_properties,
+               CASE WHEN fp.status = 'included' THEN 'included'
+                    WHEN fp.status IS NOT NULL THEN 'excluded:' || fp.exclusion_reason
+                    WHEN r.record_key IS NOT NULL THEN 'excluded:' || r.exclusion_reason
+                    ELSE 'outside_processing_extent' END AS record_disposition,
+               fp.county_key, {sql_str(run_id)} AS processing_run_id
+        FROM occ o LEFT JOIN src_file sf ON sf.source_file = o.source_file
+        LEFT JOIN footprint fp ON fp.footprint_id = o.footprint_id
+        LEFT JOIN rejected_record r ON r.record_key = o.footprint_id""")
+    step('source occurrences resolved')
     for t in ("norm", "membership", "stg"):
         con.execute(f"DROP TABLE {t}")
 
 
 def reconcile(con) -> list[dict]:
-    """rows_read must equal the sum of every other bucket, per file. Anything else is a defect."""
+    """rows_read must equal the sum of every other bucket, per file. Anything else is a defect.
+
+    Second, independent check: the per-file buckets are recomputed from the occurrence table (one row per
+    accepted input row, with its role and its record's disposition) and must agree with the accounting:
+    rows_read = rows outside the bbox prefilter + occurrences, and occurrences by role / disposition =
+    the duplicate, variant, excluded, outside and included buckets."""
     out = rows(con, """
         SELECT source_key, source_file,
                sum(n) FILTER (WHERE bucket = 'rows_read') AS rows_read,
                sum(n) FILTER (WHERE bucket = 'outside_processing_extent') AS outside_processing_extent,
-               sum(n) FILTER (WHERE bucket = 'exact_duplicate_in_source') AS exact_duplicate_in_source,
+               coalesce(sum(n) FILTER (WHERE bucket = 'exact_duplicate_in_source'), 0) AS exact_duplicate_in_source,
+               coalesce(sum(n) FILTER (WHERE bucket = 'variant_of_footprint_in_source'), 0) AS variant_of_footprint_in_source,
                coalesce(sum(n) FILTER (WHERE bucket LIKE 'excluded:%'), 0) AS excluded_with_reason,
                coalesce(sum(n) FILTER (WHERE bucket = 'included'), 0) AS included,
                sum(n) FILTER (WHERE bucket <> 'rows_read') AS classified
         FROM (SELECT * FROM accounting UNION ALL SELECT * FROM accounting_fp) GROUP BY ALL ORDER BY 1, 2""")
+    occ = {(r["source_file"], r["bucket"]): r["n"] for r in rows(con, """
+        SELECT source_file, CASE WHEN occurrence_role = 'primary' THEN record_disposition ELSE occurrence_role END AS bucket,
+               count(*) AS n
+        FROM source_occurrence GROUP BY ALL""")}
+    prefilter = {r["source_file"]: r["n"] for r in rows(con, """
+        SELECT source_file, sum(n) AS n FROM accounting WHERE bucket = 'outside_processing_extent' GROUP BY 1""")}
     for r in out:
+        f = r["source_file"]
         r["unaccounted"] = int(r["rows_read"]) - int(r["classified"])
         r["reasons"] = {x["bucket"][9:]: x["n"] for x in rows(
             con, "SELECT bucket, sum(n) AS n FROM accounting_fp WHERE source_file = ? AND bucket LIKE 'excluded:%' "
-                 "GROUP BY 1 ORDER BY 1", [r["source_file"]])}
-    bad = [r for r in out if r["unaccounted"] != 0]
+                 "GROUP BY 1 ORDER BY 1", [f])}
+        n_occ = sum(n for (ff, _), n in occ.items() if ff == f)
+        expect = {"exact_duplicate_in_source": r["exact_duplicate_in_source"],
+                  "variant_of_footprint_in_source": r["variant_of_footprint_in_source"],
+                  "included": r["included"],
+                  "outside_processing_extent": int(r["outside_processing_extent"]) - int(prefilter.get(f, 0)),
+                  **{f"excluded:{k}": v for k, v in r["reasons"].items()}}
+        got = {b: occ.get((f, b), 0) for b in set(expect) | {b for (ff, b) in occ if ff == f}}
+        diffs = {b: {"accounting": expect.get(b, 0), "occurrences": got.get(b, 0)}
+                 for b in sorted(got) if int(expect.get(b, 0)) != int(got.get(b, 0))}
+        if int(r["rows_read"]) != int(prefilter.get(f, 0)) + n_occ:
+            diffs["rows_read"] = {"accounting": r["rows_read"], "prefilter_outside_plus_occurrences": prefilter.get(f, 0) + n_occ}
+        r["occurrences"] = n_occ
+        r["occurrence_reconciliation"] = {"status": "PASS" if not diffs else "FAIL", "differences": diffs}
+    bad = [r for r in out if r["unaccounted"] != 0 or r["occurrence_reconciliation"]["status"] != "PASS"]
     if bad:
         raise InventoryError("input records are not fully accounted for: " + json.dumps(bad, default=str))
     return out

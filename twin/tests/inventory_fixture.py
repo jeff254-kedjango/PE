@@ -395,6 +395,93 @@ def remediation_extra() -> dict:
     return {"google_183": g183, "google_185": g185, "ms_102": ms102, "ms_202": ms202, "osm": osm}
 
 
+# ---- M4 remediation R2 OSM ring-topology cases (build_raw(extra=r2_extra())) --------------------------
+# Nairobi, y = 1500 m, one case every 100 m. All geometry is invented. R2_OSM_EXPECTED gives, per relation,
+# the expected assembly status and — for a relation that must be built — (polygons, holes, area in m²).
+R2_OSM_EXPECTED = {
+    60: ("built", (2, 1, 40 * 40 - 20 * 20 + 6 * 6)),             # an island inside a hole
+    61: ("built", (2, 2, 60 * 60 - 40 * 40 + 20 * 20 - 6 * 6)),   # an island with its own hole, inside a hole
+    62: ("osm_relation_outer_rings_overlap", None),               # two outer rings overlapping by half
+    63: ("osm_relation_inner_rings_overlap", None),               # two inner rings overlapping
+    64: ("osm_relation_inner_ring_outside_outer", None),          # an inner ring crossing its outer ring
+    65: ("osm_relation_inner_rings_overlap", None),               # an inner ring nested in another inner ring
+    66: ("osm_relation_outer_rings_overlap", None),               # the same outer ring twice (two ways, equal geometry)
+    67: ("osm_relation_geometry_invalid", None),                  # an inner ring that coincides with the outer ring
+    68: ("osm_relation_geometry_invalid", None),                  # a self-intersecting (bow-tie) outer ring
+    69: ("osm_relation_geometry_invalid", None),                  # an inner ring running along the outer ring's edge
+    70: ("osm_relation_no_outer_member", None),                   # inner members only
+    71: ("built", (2, 2, 30 * 30 - 5 * 5 + 20 * 20 - 4 * 4)),     # two outers (one split over three ways), a hole in each
+    72: ("built", (2, 1, 40 * 40 - 20 * 20 + 6 * 6)),             # relation 60 again, members listed in another order
+    73: ("osm_relation_outer_rings_overlap", None),               # an 'island' that is not in a hole (nested outer)
+}
+
+
+def r2_extra() -> dict:
+    N = "nairobi"
+    Y = 1500
+
+    def sq(x, y, w, h=None):
+        return rect(N, x, Y + y, w, w if h is None else h)
+
+    def osm(add_way, new_node, ways, rels):
+        mp = {"type": "multipolygon", "building": "yes"}
+        add_way(601, sq(0, 0, 40), {})
+        add_way(602, sq(10, 10, 20), {})
+        add_way(603, sq(17, 17, 6), {})
+        rels.append((60, mp, [(601, "outer"), (602, "inner"), (603, "outer")]))
+        add_way(611, sq(100, 0, 60), {})
+        add_way(612, sq(110, 10, 40), {})
+        add_way(613, sq(120, 20, 20), {})
+        add_way(614, sq(127, 27, 6), {})
+        rels.append((61, mp, [(611, "outer"), (612, "inner"), (613, "outer"), (614, "inner")]))
+        add_way(621, sq(200, 0, 20), {})
+        add_way(622, sq(210, 0, 20), {})
+        rels.append((62, mp, [(621, "outer"), (622, "outer")]))
+        add_way(631, sq(300, 0, 40), {})
+        add_way(632, sq(305, 5, 10), {})
+        add_way(633, sq(310, 10, 10), {})
+        rels.append((63, mp, [(631, "outer"), (632, "inner"), (633, "inner")]))
+        add_way(641, sq(400, 0, 20), {})
+        add_way(642, sq(415, 5, 10), {})
+        rels.append((64, mp, [(641, "outer"), (642, "inner")]))
+        add_way(651, sq(500, 0, 40), {})
+        add_way(652, sq(505, 5, 30), {})
+        add_way(653, sq(515, 15, 10), {})
+        rels.append((65, mp, [(651, "outer"), (652, "inner"), (653, "inner")]))
+        add_way(661, sq(600, 0, 20), {})
+        add_way(662, sq(600, 0, 20), {})
+        rels.append((66, mp, [(661, "outer"), (662, "outer")]))
+        add_way(671, sq(700, 0, 20), {})
+        add_way(672, sq(700, 0, 20), {})
+        rels.append((67, mp, [(671, "outer"), (672, "inner")]))
+        c = sq(800, 0, 20)
+        add_way(681, [c[0], c[2], c[1], c[3], c[0]], {})
+        rels.append((68, mp, [(681, "outer")]))
+        add_way(691, sq(900, 0, 20), {})
+        add_way(692, sq(900, 5, 5), {})
+        rels.append((69, mp, [(691, "outer"), (692, "inner")]))
+        add_way(701, sq(1000, 0, 20), {})
+        rels.append((70, mp, [(701, "inner")]))
+        c = sq(1100, 0, 30)
+        n = [new_node(*c[i]) for i in range(4)]
+        ways.append((711, {}, [n[0], n[1]]))
+        ways.append((712, {}, [n[1], n[2], n[3]]))
+        ways.append((713, {}, [n[3], n[0]]))
+        add_way(714, sq(1105, 5, 5), {})
+        add_way(715, sq(1140, 0, 20), {})
+        add_way(716, sq(1145, 5, 4), {})
+        rels.append((71, mp, [(713, "outer"), (714, "inner"), (711, "outer"), (715, "outer"), (716, "inner"), (712, "outer")]))
+        add_way(721, sq(1200, 0, 40), {})
+        add_way(722, sq(1210, 10, 20), {})
+        add_way(723, sq(1217, 17, 6), {})
+        rels.append((72, mp, [(723, "outer"), (722, "inner"), (721, "outer")]))
+        add_way(731, sq(1300, 0, 40), {})
+        add_way(732, sq(1317, 17, 6), {})
+        rels.append((73, mp, [(731, "outer"), (732, "outer")]))
+
+    return {"osm": osm}
+
+
 # ---- reference sample (contract pe-m4-reference-sample/1) -------------------------------------
 def write_reference(ref_dir: Path, cells: list[dict], buildings: list[dict], evidence_class: str = "artificial_test_fixture",
                     manifest_overrides: dict | None = None) -> Path:

@@ -14,6 +14,7 @@ Design, schemas, contracts, evidence: `docs/insar-city-digital-twin/10-m4-buildi
 | `matching.py` | cross-source pairs and features (04 §3.3), rule-based confidence, duplicate / merge / conflict flags, run-scoped candidates, H3 frame |
 | `reports.py` | accounting, coverage (three dimensions kept apart), geometry validation, matching diagnostics, licensing, performance |
 | `quality.py` | reference-data contract `pe-m4-reference-sample/1`, the §6.1 metrics and statuses, the reviewers' sample design |
+| `assignment.py` | exact one-to-one candidate–reference assignment for the assessment (R2): maximum cardinality, then total IoU, then total distance, then ids |
 | `pipeline.py` | stages, resume, deterministic exports, run manifest, run comparison |
 
 ## Environment
@@ -123,13 +124,13 @@ fixture's own element list. Limitation: both counts use the same reader (`ST_Rea
 
 ### C. Reference quality measurement (`quality.py`)
 
-- **Matching** (`MATCHING_STRATEGY` in every report): pairs with IoU ≥ 0.5 are eligible; a greedy
-  one-to-one assignment takes them in the order IoU ↓ (rounded 1e-9), centroid distance ↑ (rounded
+- **Matching** (`MATCHING_STRATEGY` in every report): pairs with IoU ≥ 0.5 are eligible; R1 used a greedy
+  one-to-one assignment taking them in the order IoU ↓ (rounded 1e-9), centroid distance ↑ (rounded
   1e-6 m), `reference_building_id` ↑, `candidate_id` ↑, accepting a pair only if neither end is used.
-  Precision = one-to-one matched candidates ÷ candidates; recall = matched references ÷ references.
-  The accepted pairs are listed in `one_to_one_matches`; `candidates_eligible_but_not_assigned` and
-  `references_with_several_eligible_candidates` show competition. Greedy is deterministic but not a
-  maximum-cardinality assignment; with IoU ≥ 0.5 conflicts are rare and the order is documented.
+  **Superseded by R2 (below)**: greedy is deterministic but not a maximum-cardinality assignment. The
+  definitions are unchanged: precision = one-to-one matched candidates ÷ candidates; recall = matched
+  references ÷ references; the accepted pairs are listed in `one_to_one_matches`;
+  `candidates_eligible_but_not_assigned` and `references_with_several_eligible_candidates` show competition.
 - **Duplicate rate**: a candidate pair counts only when its IoU ≥ 0.5 **and** both candidates have
   IoU ≥ 0.5 with the *same* reference building (05 §6.1 "representing one structure"). Overlapping
   pairs without a shared reference are reported (`overlapping_pairs_without_shared_reference`), not
@@ -172,6 +173,186 @@ quality thresholds.
 | OSM | relations formerly built by even-odd `ST_BuildArea` are now role-aware; relations with unsupported/empty roles, node members or invalid assemblies are excluded with a reason instead of built |
 | assessment | one-to-one precision/recall, reference-aware duplicate rate, conventional medians (values not comparable with `/1`); stratum/county mismatches BLOCKED |
 | identity | `footprint_id` formula unchanged except for Microsoft lines without parseable geometry (keyed by the whole line, not its first 300 characters); every `processing_run_id` changes (code + parameters) |
+
+## Remediation R2 (pipeline 1.2.0, `pe-m4-inventory/2`, `pe-m4-quality-assessment/3`)
+
+Two changes on top of R1 (`6fb9604`); every R1 guarantee above is kept. Nothing here is an owner decision
+or an acceptance of M4: real-data reference QA and sign-off remain open.
+
+### A. Exact reference matching (`assignment.py`, used by `quality.py`)
+
+**Why greedy was insufficient.** Taking the best pair first can block two others:
+
+| candidate | reference | IoU | centroid distance |
+|---|---|---:|---:|
+| C1 | R1 | 0.95 | 1.0 m |
+| C1 | R2 | 0.90 | 2.0 m |
+| C2 | R1 | 0.94 | 1.5 m |
+
+Greedy accepts C1–R1 and must then refuse both other pairs: **one** match, C2 and R2 left over, although
+C1–R2 + C2–R1 matches everything. Precision and recall were under-counted whenever this shape occurred.
+
+**Objective.** Let E be the eligible pairs (IoU ≥ 0.5 — unchanged, `quality.MATCH_IOU`) between loaded
+candidates and reference buildings, and let a *matching* M ⊆ E use every candidate and every reference at
+most once. The selected M is the unique optimum of, in this order:
+
+1. maximise |M| (cardinality);
+2. maximise Σ IoU over M;
+3. minimise Σ centroid distance over M;
+4. identifiers: take the candidates in ascending `candidate_id` (string order, as in R1); of two tied
+   matchings, the one that gives the first candidate at which they differ the lower
+   `reference_building_id` wins, and matched beats unmatched.
+
+A match is never given up for a better IoU elsewhere, and IoU is never given up for distance.
+
+**Numeric policy.** Objectives 2 and 3 are **integer** sums: IoU in units of 1e-9 and distance in units of
+1e-6 m (the resolutions of the R1 ordering), quantised with `round()` — round-half-even on the stored
+double. Two totals are equal exactly when their integer sums are equal; there is no further tolerance, and
+no floating-point sum is ever compared (`0.1 + 0.2 ≠ 0.3` cannot flip a decision). The reported IoU and
+distance of a selected pair are the unquantised values.
+
+**Algorithm.** The graph is split into connected components (the optimum of the whole is the union of the
+optima of the parts). A pair whose ends have no other eligible pair is selected directly; a star (one
+candidate or one reference) is decided by the same objectives directly. Any other component is a
+minimum-cost maximum-flow problem solved by successive shortest augmenting paths (Dijkstra with node
+potentials) over sparse adjacency lists — no candidate × reference matrix exists anywhere. All four
+objectives are packed into one integer cost per pair by exact scaling (`assignment._edge_costs`: IoU
+quanta × a factor larger than any possible distance total, minus distance quanta, then a mixed-radix
+identifier term below everything). Python integers are unbounded, so the arithmetic is exact, and because
+no two matchings have the same total cost **the optimum is unique**: input order, heap order and path
+choices cannot change it. No dependency was added (the twin lock has no SciPy / NetworkX; neither is needed).
+Complexity per component with C candidates, R references, E pairs, K = |M| ≤ min(C, R):
+O(K · E · log(C + R)) integer operations, memory O(C + R + E).
+
+**How the metrics use it** (definitions unchanged; `quality.DEFINITIONS`):
+
+- *precision* = candidates in sampled cells that are in M ÷ candidates in sampled cells; *false-positive
+  rate* = 1 − precision; *recall* = reference buildings in sampled cells that are in M ÷ reference
+  buildings in sampled cells; Wilson intervals as before.
+- *centroid offset* median / P90 and *IoU* median are taken over the pairs of M whose reference is in a
+  sampled cell — conventional median, nearest-rank P90, unchanged.
+- `candidates_eligible_but_not_assigned` = candidates with at least one eligible pair that are not in M;
+  `references_with_several_eligible_candidates` counts references with ≥ 2 eligible pairs.
+- **Eligible ≠ selected ≠ overlapping ≠ duplicate.** *Duplicate rate* still counts candidate pairs with
+  IoU ≥ 0.5 between them **and** an eligible pair each with the *same* reference building; it is computed
+  from eligibility and never from M. *Merge error* is coverage-based (≥ 50 % of ≥ 2 references) and equally
+  independent of M. Overlapping candidates without a shared reference stay reported, not counted.
+- The assignment is an assessment device: it never merges, deletes, regroups or identifies a candidate.
+- Scope and reference-cell rules are unchanged: all loaded candidates (sampled cells + H3 ring-2) and all
+  reference buildings take part; each end is attributed to the cell holding its centroid.
+
+**Report.** `matching_strategy` (id `max-cardinality/max-total-iou/min-total-distance/ids@1`, objectives,
+numeric policy), `matching_summary` (eligible pairs, components and their sizes, selected pairs, the
+integer objective totals, and `greedy_r1_selected_pairs` — what R1 would have selected on the same pairs),
+and a *Matching* section in the Markdown report.
+
+**Compatibility.** `pe-m4-quality-assessment/3`: same fields plus `matching_summary` and new keys in
+`matching_strategy`. Values of precision, recall and the matched-pair statistics can differ from `/2`
+wherever greedy fell short (they never show fewer matches); every other field keeps its meaning.
+`quality.one_to_one` now returns the exact assignment ordered by candidate id; the R1 function is kept
+unchanged as `quality.greedy_one_to_one` for comparison.
+
+### B. OSM multipolygon ring topology and area conservation (`ingest._assemble_relations`)
+
+The R1 role-aware assembly is unchanged (members, order, roles, per-member status, smallest covering outer,
+validity as built, PBF reconciliation). R2 adds three refusals and the evidence for them.
+
+**Area-conservation invariant.** With every area planar m² in EPSG:32737 (`ST_Transform` of the same
+vertices, `ST_Area`):
+
+    | area(assembled) − (Σ area(outer rings) − Σ area(inner rings)) |  ≤  1e-9 × Σ area(outer rings)
+
+`ingest.OSM_AREA_REL_TOLERANCE = 1e-9`, the value Trajectory A's R1 used. *That file
+(`…/3781f3d9/A/.ci-work/m4-r1/PE/twin/inventory/ingest.py`) is not readable from this trajectory's
+sandbox, so the check was designed from the stated invariant and validated here rather than ported.* The
+tolerance was assessed for this assembly: both sides come from identical coordinates, so they differ only
+by the rounding of a few double-precision sums — measured relative residual 0 on every built fixture
+relation, ≤ 1.5e-16 on the excluded ones and ≤ 2.8e-16 over the 2 000 benchmark relations — while a lost,
+doubled, unioned or clipped ring changes the area by its own size. 1e-9 leaves ≥ 6 orders of magnitude on either side, so it was not adjusted. An area
+that cannot be computed (non-finite) counts as not conserved.
+
+**What the invariant can and cannot see — stated plainly.** In *this* assembly every ring is used once, in
+its role, unrepaired; a geometry that is valid as built therefore always conserves area, and no input file
+can make the invariant fail on its own. Conversely, overlapping outer rings are *not* visible to the
+invariant (the unrepaired parts still sum to Σ outer) — which is why overlap has its own exact test. The
+invariant guards the step between rings and geometry: an assembly that returns a valid, plausible polygon
+that is not the member rings (a dropped hole, a lost island, overlapping outers unioned by a "repair") is
+refused. The test suite demonstrates exactly that by fault injection into `_build_relation_parts`.
+`stage_osm` additionally fails the run if any relation is `built` without `area_conserved`.
+
+**Exclusion reasons** (first applicable wins; R2 additions in bold; `ingest.OSM_RELATION_REASONS`):
+`osm_relation_type_unsupported`, `osm_relation_member_type_unsupported`,
+`osm_relation_member_role_unsupported`, `osm_relation_member_missing`, `osm_missing_nodes`,
+`osm_relation_no_outer_member`, `osm_relation_ring_not_closed`, `osm_relation_inner_ring_outside_outer`
+(outside every outer ring, or crossing one), **`osm_relation_inner_rings_overlap`** (two inner rings of
+one outer share interior area: overlapping, nested, coincident), **`osm_relation_outer_rings_overlap`**
+(two outer rings share interior area after their holes are removed: overlapping, coincident, or nested
+without a hole between them), `osm_relation_geometry_invalid` (any other invalidity: self-intersecting
+ring, hole coinciding with or running along its shell), **`osm_relation_area_not_conserved`**,
+`osm_relation_unbuildable`. "Share interior area" is the exact predicate *intersects and not touches* —
+no area threshold. An **island** (an outer ring inside a *hole* of another outer) is legitimate and is
+built: outer rings are compared as assembled parts, holes removed, so an island never counts as overlap;
+an inner ring inside the island goes to the island (smallest covering outer).
+
+Nothing is repaired and nothing is deleted: an excluded relation stays in `rejected_records` (reason,
+locator, `source_members` with every member's type, ref, role and status), in `source_occurrences` (its
+tags), in `diagnostics/osm_relations.parquet` and `osm_relation_members.parquet`, and in the accounting.
+
+**Outputs (additive).** `diagnostics/osm_relations.parquet` gains `outer_rings_area_m2`,
+`inner_rings_area_m2`, `assembled_area_m2`, `area_conservation_residual_m2`, `area_conserved` (NULL for a
+relation refused before ring assembly); `reports/geometry-validation.json → osm_relations.area_conservation`
+and the `ingest:osm` stage result summarise them. `OUTPUT_SCHEMA` stays `pe-m4-inventory/2` (columns and
+reason values added, none changed). **One reason value changed**: a ring nested in another and tagged
+`outer` (R1 fixture relation 51) was `osm_relation_geometry_invalid` and is now
+`osm_relation_outer_rings_overlap` — excluded in both. `PIPELINE_VERSION` 1.2.0 changes every
+`processing_run_id`, as any code change must.
+
+### Performance (measured; `dev/bench/m4_r2_bench.py`, results in `dev/bench/results/m4-r2/`)
+
+Same machine, process and input objects for both sides; 3 warm-up + 20 measured repetitions; median and
+nearest-rank P95; peak memory = tracemalloc peak of the call (matching) / subprocess `ru_maxrss` (OSM).
+Inputs are seeded synthetic graphs — no real reference sample exists yet. Full table and raw numbers:
+`dev/bench/results/m4-r2/m4-r2-benchmark.md` / `.json` (regenerated by the command in the script). The run
+recorded there (2026-11-26, i7-8665U laptop under WSL2 — a noisy machine; repeat runs moved the dense rows
+by up to ±40 %):
+
+| workload | eligible pairs | matches greedy → exact | greedy median / P95 | exact median / P95 | peak memory greedy → exact |
+|---|---:|---:|---:|---:|---:|
+| small sparse (200 references) | 189 | 178 → 179 | 0.39 / 0.52 ms | 0.84 / 1.18 ms | 0.04 → 0.10 MB |
+| medium sparse (5 000) | 5 015 | 4 511 → 4 635 | 15.3 / 19.7 ms | 35.2 / 42.7 ms | 0.72 → 2.33 MB |
+| large sparse (100 000) | 100 179 | 90 196 → 92 685 | 553 / 752 ms | 1 335 / 1 559 ms | 17.6 → 53.2 MB |
+| dense, one complete 60 × 60 component | 3 600 | 60 → 60 | 12.7 / 33.4 ms | 119 / 167 ms | 0.52 → 1.85 MB |
+| dense, one 150 × 150 component, half the pairs | 11 191 | 149 → 150 | 30.1 / 47.3 ms | 1 025 / 2 330 ms | 1.61 → 6.90 MB |
+| 3 000 disconnected mixed components | 18 408 | 6 560 → 6 786 | 74.0 / 188 ms | 371 / 666 ms | 2.65 → 7.89 MB |
+
+Sparse graphs — the realistic shape — cost 2.2–2.4× greedy in time and ≈ 3× in memory (the adjacency lists),
+1.3 s for 100 000 reference buildings. The overhead was investigated: before the isolated-pair fast path the
+sparse rows were 3–3.5× (union-find over every edge); what remains is building the adjacency. Contested and
+dense components cost 5–34× because each augmentation is a Dijkstra search in pure Python; that is the price
+of exactness there and is not optimised further (see limitations).
+
+OSM, 2 000 valid multipolygon relations, R1 baseline code against R2, alternating blocks: the relation-assembly
+step (where all R2 checks live) 533 → 597 ms median (1.12×, ≈ +32 µs per relation), 758 → 798 ms P95; the
+whole `stage_osm` 826 → 850 ms median (1.03×, within run-to-run noise — the stage is dominated by reading the
+PBF); peak RSS unchanged (266 MB); built geometry byte-identical.
+
+### Known limitations (R2)
+
+- No real reference dataset exists: the matcher is proven on artificial fixtures, random graphs against
+  exhaustive enumeration, and synthetic benchmarks. Real contested-component sizes are unmeasured.
+- Maximum cardinality is taken over the whole assignment graph (sampled cells and their ring-2
+  neighbourhood), as the R1 assignment was — not separately per cell or stratum.
+- Dense components are slow in pure Python: one complete 300 × 300 component (90 000 pairs) took 10.5 s and
+  74 MB in a one-off measurement (greedy 0.37 s). With IoU ≥ 0.5 such a component needs hundreds of
+  mutually overlapping candidates and references; if one ever appears the result is still exact, only slow.
+- Identifier order is string order (`c10` before `c9`), inherited from R1.
+- The area invariant cannot detect overlapping outer rings by itself (see above) and adds no protection
+  against a wrong *source* ring — it checks the assembly, not OSM.
+- Both element counts of the OSM reconciliation still use the same reader (`ST_ReadOSM`) — R1 limitation.
+- `docs/insar-city-digital-twin/10-m4-building-inventory.md`, referenced at the top of this file, is not
+  in the repository; this README is the M4 methodology document until it exists.
+- `ci/baselines/test-floors.json` still holds 164 for `twin`; it was not raised here (a CI baseline change
+  is the owner's to make).
 
 ## Tests
 

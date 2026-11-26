@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import raw
-from .config import COUNTIES, LICENSING_STATE, SOURCES
+from .config import COUNTIES, LICENSING_STATE, METRIC_CRS, SOURCES
 from .engine import rows, sql_str, write_json
 
 
@@ -288,12 +288,22 @@ def geometry_report(con, cfg) -> dict:
     rejected = rows(con, "SELECT source_key, exclusion_reason, count(*) AS n FROM rejected_record GROUP BY ALL ORDER BY 1, 2")
     osm_rel = None
     if "osm" in cfg.sources:
-        from .ingest import OSM_RELATION_REASONS
+        from .ingest import OSM_AREA_REL_TOLERANCE, OSM_RELATION_REASONS
         osm_rel = {
             "method": "role-aware multipolygon assembly: way members joined per role into closed rings; every inner ring a "
                       "hole of the smallest outer ring covering it; one outer → POLYGON, several → MULTIPOLYGON; the assembled "
-                      "geometry must be valid as built (never repaired)",
+                      "geometry must be valid as built (never repaired), free of overlapping rings, and conserve area",
             "exclusion_reasons": OSM_RELATION_REASONS,
+            "area_conservation": {
+                "invariant": "area(assembled) = Σ area(outer rings) − Σ area(inner rings), planar m² in " + METRIC_CRS,
+                "relative_tolerance": OSM_AREA_REL_TOLERANCE, "tolerance_relative_to": "Σ area(outer rings)",
+                **rows(con, """SELECT count(*) FILTER (WHERE area_conserved IS NOT NULL) AS relations_assessed,
+                                      count(*) FILTER (WHERE area_conserved) AS relations_conserved,
+                                      count(*) FILTER (WHERE assembly_status = 'osm_relation_area_not_conserved')
+                                          AS relations_excluded_as_not_conserved,
+                                      max(abs(area_conservation_residual_m2) / nullif(outer_rings_area_m2, 0))
+                                          FILTER (WHERE assembly_status = 'built') AS max_relative_residual_of_built_relations
+                               FROM osm_relation""")[0]},
             "by_status": rows(con, """SELECT assembly_status, geometry_type, count(*) AS relations, sum(n_polygons) AS polygons,
                                              sum(n_holes) AS holes FROM osm_relation GROUP BY ALL ORDER BY 1, 2"""),
             "unbuildable": rows(con, """SELECT relation_id, source_element, relation_type, n_members, n_outer_members,

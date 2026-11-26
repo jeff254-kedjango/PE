@@ -6,14 +6,16 @@ known outcomes. No test result is evidence about a real building.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
+import random
 import shutil
 from pathlib import Path
 
 import duckdb
 import pytest
 
-from PE.twin.inventory import matching, pipeline, quality, raw
+from PE.twin.inventory import assignment, ingest, matching, pipeline, quality, raw
 from PE.twin.inventory.__main__ import main
 from PE.twin.inventory.config import Params, RunConfig
 from PE.twin.inventory.engine import InventoryError, connect
@@ -902,7 +904,8 @@ def test_r1_osm_unsupported_relation_roles_and_member_types_are_excluded_explici
 def test_r1_osm_unbuildable_relations_are_reported_never_guessed(fxr, qr):
     got = dict(qr.execute("SELECT source_native_id, exclusion_reason FROM rej WHERE source_native_id IN "
                           "('relation/50', 'relation/51', 'relation/52')").fetchall())
-    assert got == {"relation/50": "osm_relation_inner_ring_outside_outer", "relation/51": "osm_relation_geometry_invalid",
+    # R2: relation 51 is still refused, now with the specific reason (R1 reported it as osm_relation_geometry_invalid)
+    assert got == {"relation/50": "osm_relation_inner_ring_outside_outer", "relation/51": "osm_relation_outer_rings_overlap",
                    "relation/52": "osm_relation_ring_not_closed"}
     # relation 51 (a small ring tagged 'outer' inside a big one): an assembly that drops roles (even-odd ST_BuildArea)
     # silently makes a hole; the role-aware assembly refuses instead
@@ -1005,7 +1008,9 @@ def test_r1_statistics_and_one_to_one_assignment_units():
     pairs = [("c1", "r1", 0.9, 1.0), ("c2", "r1", 0.8, 0.5), ("c1", "r2", 0.6, 2.0), ("c3", "r3", 0.7, 1.0),
              ("c4", "r3", 0.7, 1.0), ("c5", "r4", 0.7, 2.0), ("c6", "r4", 0.7, 1.0)]
     got = quality.one_to_one(pairs)
-    assert {(c, r) for c, r, _, _ in got} == {("c1", "r1"), ("c3", "r3"), ("c6", "r4")}
+    # R2: c1–r2 and c2–r1 (two matches) replace the R1 greedy result c1–r1 (one match, c2 and r2 left over)
+    assert {(c, r) for c, r, _, _ in quality.greedy_one_to_one(pairs)} == {("c1", "r1"), ("c3", "r3"), ("c6", "r4")}
+    assert {(c, r) for c, r, _, _ in got} == {("c1", "r2"), ("c2", "r1"), ("c3", "r3"), ("c6", "r4")}
     assert len({c for c, *_ in got}) == len(got) == len({r for _, r, *_ in got})      # no end used twice
     import random
     for seed in range(5):                                                               # input order never matters
@@ -1161,3 +1166,501 @@ def test_r1_shared_origin_threshold_is_configurable_and_labelled_proposed(fxr):
 def test_r1_raw_inputs_of_the_remediation_runs_are_unchanged(fxr):
     assert raw.diff_snapshots(fxr["snapshot"], raw.snapshot(fxr["raw"])) == []
     assert fxr["manifest"]["raw_directory_unchanged"]["status"] == "PASS"
+
+
+# =================================================================================================
+# M4 remediation R2 — exact maximum-cardinality reference matching; OSM ring topology and area conservation
+# =================================================================================================
+# ---- R2 / Objective A: matching ---------------------------------------------------------------------
+COUNTEREXAMPLE = [("C1", "R1", 0.95, 1.0), ("C1", "R2", 0.90, 2.0), ("C2", "R1", 0.94, 1.5)]
+
+
+def _ids(pairs):
+    return sorted((c, r) for c, r, *_ in pairs)
+
+
+def _brute_force(pairs):
+    """Independent reference: enumerate EVERY one-to-one assignment and keep the best under the documented
+    lexicographic objectives (cardinality ↓, Σ IoU quanta ↓, Σ distance quanta ↑, identifier vector ↑)."""
+    edge = {(str(c), str(r)): (round(i * 1e9), round(d * 1e6)) for c, r, i, d in pairs}
+    cands = sorted({c for c, _ in edge})
+    best = [None, None]
+
+    def walk(k, used, cur):
+        if k == len(cands):
+            sel = [(c, r) for c, r in zip(cands, cur) if r is not None]
+            key = (-len(sel), -sum(edge[e][0] for e in sel), sum(edge[e][1] for e in sel),
+                   tuple((0, r) if r is not None else (1, "") for r in cur))
+            if best[0] is None or key < best[0]:
+                best[:] = [key, sel]
+            return
+        for r in sorted(r for c, r in edge if c == cands[k] and r not in used):
+            walk(k + 1, used | {r}, cur + [r])
+        walk(k + 1, used, cur + [None])
+    walk(0, frozenset(), [])
+    return sorted(best[1] or [])
+
+
+def test_r2_matching_resolves_the_greedy_counterexample_with_two_matches():
+    assert _ids(quality.greedy_one_to_one(COUNTEREXAMPLE)) == [("C1", "R1")]                 # the R1 shortfall
+    got, summary = assignment.solve(COUNTEREXAMPLE)
+    assert _ids(got) == [("C1", "R2"), ("C2", "R1")] == _ids(quality.one_to_one(COUNTEREXAMPLE))
+    assert got == [("C1", "R2", 0.90, 2.0), ("C2", "R1", 0.94, 1.5)]                         # the caller's own values
+    assert summary["selected_pairs"] == 2 and summary["eligible_pairs"] == 3 and summary["connected_components"] == 1
+    assert summary["total_iou_quanta"] == 1_840_000_000 and summary["total_centroid_distance_quanta"] == 3_500_000
+    assert _ids(got) == _brute_force(COUNTEREXAMPLE)
+
+
+def test_r2_matching_cardinality_takes_priority_over_a_locally_higher_iou_pair():
+    # the single best pair (c1–r1, 0.99) blocks both others; two matches of 0.51 each must win over it
+    pairs = [("c1", "r1", 0.99, 0.1), ("c1", "r2", 0.51, 4.0), ("c2", "r1", 0.51, 4.0)]
+    assert _ids(quality.one_to_one(pairs)) == [("c1", "r2"), ("c2", "r1")]
+    # a chain c1–r1–c2–r2–c3–r3 whose strongest links are the two that leave an end over
+    chain = [("c1", "r1", 0.6, 1.0), ("c2", "r1", 0.95, 1.0), ("c2", "r2", 0.6, 1.0), ("c3", "r2", 0.95, 1.0), ("c3", "r3", 0.6, 1.0)]
+    assert len(quality.greedy_one_to_one(chain)) == 2
+    assert _ids(quality.one_to_one(chain)) == [("c1", "r1"), ("c2", "r2"), ("c3", "r3")]
+
+
+def test_r2_matching_maximises_total_iou_among_maximum_cardinality_assignments():
+    # two perfect assignments exist: {c1–r1, c2–r2} = 0.90 + 0.60 and {c1–r2, c2–r1} = 0.80 + 0.80
+    pairs = [("c1", "r1", 0.90, 1.0), ("c1", "r2", 0.80, 1.0), ("c2", "r1", 0.80, 1.0), ("c2", "r2", 0.60, 1.0)]
+    assert _ids(quality.greedy_one_to_one(pairs)) == [("c1", "r1"), ("c2", "r2")]            # same cardinality, lower total
+    got, summary = assignment.solve(pairs)
+    assert _ids(got) == [("c1", "r2"), ("c2", "r1")] and summary["total_iou_quanta"] == 1_600_000_000
+    # a higher total is never bought with a lost match: 3 matches of 0.5 beat 2 matches of 1.0
+    pairs = [("a", "x", 1.0, 0.0), ("b", "y", 1.0, 0.0), ("a", "y", 0.5, 0.0), ("b", "z", 0.5, 0.0), ("c", "x", 0.5, 0.0)]
+    assert _ids(quality.one_to_one(pairs)) == [("a", "y"), ("b", "z"), ("c", "x")]
+
+
+def test_r2_matching_centroid_distance_breaks_equal_total_iou():
+    # both perfect assignments total IoU 1.5; distances 1 + 1 = 2 against 0.4 + 2.5 = 2.9
+    pairs = [("c1", "r1", 0.8, 1.0), ("c2", "r2", 0.7, 1.0), ("c1", "r2", 0.7, 0.4), ("c2", "r1", 0.8, 2.5)]
+    got, summary = assignment.solve(pairs)
+    assert _ids(got) == [("c1", "r1"), ("c2", "r2")] and summary["total_centroid_distance_quanta"] == 2_000_000
+    # distance never outranks IoU: a far pair with a higher IoU total still wins
+    pairs = [("c1", "r1", 0.8, 9.0), ("c1", "r2", 0.7999, 0.0)]
+    assert _ids(quality.one_to_one(pairs)) == [("c1", "r1")]
+    # … and one reference with two candidates of equal IoU goes to the nearer one
+    assert _ids(quality.one_to_one([("c5", "r4", 0.7, 2.0), ("c6", "r4", 0.7, 1.0)])) == [("c6", "r4")]
+
+
+def test_r2_matching_identifiers_are_the_final_stable_tie_break():
+    eq = lambda *ids: [(c, r, 0.75, 1.5) for c, r in ids]                                    # noqa: E731
+    # complete 2 × 2, everything equal: the first candidate takes the lower reference id
+    assert _ids(quality.one_to_one(eq(("c1", "r1"), ("c1", "r2"), ("c2", "r1"), ("c2", "r2")))) == [("c1", "r1"), ("c2", "r2")]
+    # one reference, two equal candidates: being matched beats being unmatched for the FIRST candidate
+    assert _ids(quality.one_to_one(eq(("c2", "r1"), ("c1", "r1")))) == [("c1", "r1")]
+    # one candidate, two equal references: the lower reference id
+    assert _ids(quality.one_to_one(eq(("c1", "r2"), ("c1", "r1")))) == [("c1", "r1")]
+    # identifiers are compared as strings (as R1 did): 'c10' sorts before 'c9'
+    assert _ids(quality.one_to_one(eq(("c9", "r1"), ("c10", "r1")))) == [("c10", "r1")]
+    # complete 4 × 4 with all values equal → the identity assignment, whatever the input order
+    full = eq(*[(f"c{i}", f"r{j}") for i in range(4) for j in range(4)])
+    for seed in range(10):
+        shuffled = full[:]
+        random.Random(seed).shuffle(shuffled)
+        assert _ids(quality.one_to_one(shuffled)) == [(f"c{i}", f"r{i}") for i in range(4)]
+    # a three-way tie in a cycle-free component: c1 gets r1 only if that keeps the cardinality
+    assert _ids(quality.one_to_one(eq(("c1", "r1"), ("c2", "r1"), ("c2", "r2")))) == [("c1", "r1"), ("c2", "r2")]
+    assert _ids(quality.one_to_one(eq(("c1", "r1"), ("c1", "r2"), ("c2", "r1")))) == [("c1", "r2"), ("c2", "r1")]
+
+
+def test_r2_matching_is_exact_on_random_graphs_one_to_one_and_order_independent():
+    rng = random.Random(20261126)
+    for trial in range(400):
+        nc, nr = rng.randint(1, 6), rng.randint(1, 6)
+        density, mode = rng.choice([0.25, 0.5, 0.8, 1.0]), rng.choice(["continuous", "coarse", "all_equal"])
+        pairs = []
+        for c in range(nc):
+            for r in range(nr):
+                if rng.random() < density:
+                    iou, cd = {"continuous": (rng.uniform(0.5, 1.0), rng.uniform(0.0, 5.0)),
+                               "coarse": (rng.choice([0.5, 0.6, 0.7, 0.8]), rng.choice([1.0, 2.0])),
+                               "all_equal": (0.7, 1.0)}[mode]
+                    pairs.append((f"c{c}", f"r{r}", iou, cd))
+        got = quality.one_to_one(pairs)
+        assert _ids(got) == _brute_force(pairs), pairs                                         # all four objectives, exactly
+        assert len({c for c, *_ in got}) == len(got) == len({r for _, r, *_ in got})           # no end used twice
+        assert set(got) <= set(pairs)                                                          # only eligible pairs, unaltered
+        assert len(got) >= len(quality.greedy_one_to_one(pairs))                               # never fewer than greedy
+        for _ in range(3):                                                                     # reordered and repeated input
+            shuffled = pairs[:]
+            rng.shuffle(shuffled)
+            assert quality.one_to_one(shuffled) == got
+        assert quality.one_to_one(pairs) == got
+
+
+def test_r2_matching_empty_isolated_and_disconnected_graphs():
+    got, summary = assignment.solve([])
+    assert got == [] == quality.one_to_one([])
+    assert (summary["eligible_pairs"], summary["connected_components"], summary["selected_pairs"], summary["total_iou_quanta"],
+            summary["largest_component"]["eligible_pairs"]) == (0, 0, 0, 0, 0)
+    assert quality.one_to_one([("c", "r", 0.5, 0.0)]) == [("c", "r", 0.5, 0.0)]
+    # five components: an isolated pair, a star on a reference, a star on a candidate, the counterexample, a 2 × 2
+    pairs = ([("i1", "j1", 0.7, 1.0)] + [(f"s{k}", "hub", 0.6 + k / 100, 1.0) for k in range(4)]
+             + [("fan", f"t{k}", 0.6 + k / 100, 1.0) for k in range(3)]
+             + [(f"x{c}", f"y{r}", i, d) for c, r, i, d in COUNTEREXAMPLE]
+             + [("p1", "q1", 0.9, 1.0), ("p1", "q2", 0.8, 1.0), ("p2", "q1", 0.8, 1.0), ("p2", "q2", 0.6, 1.0)])
+    got, summary = assignment.solve(pairs)
+    assert _ids(got) == sorted([("i1", "j1"), ("s3", "hub"), ("fan", "t2"), ("xC1", "yR2"), ("xC2", "yR1"), ("p1", "q2"), ("p2", "q1")])
+    assert summary["connected_components"] == 5 and summary["contested_components"] == 4
+    assert summary["components_by_eligible_pair_count"] == {"1": 1, "3": 2, "4": 2}
+    assert summary["largest_component"]["eligible_pairs"] == 4
+    assert (summary["candidates_with_an_eligible_pair"], summary["references_with_an_eligible_pair"]) == (10, 9)
+    # the optimum of the whole graph is the union of the optima of its components
+    assert _ids(got) == _brute_force(pairs)
+    # a candidate id and a reference id may be the same string without being the same node
+    assert _ids(quality.one_to_one([("a", "a", 0.9, 1.0), ("b", "a", 0.8, 1.0), ("a", "b", 0.7, 1.0)])) == [("a", "b"), ("b", "a")]
+
+
+def test_r2_matching_dense_contested_component_reaches_the_perfect_assignment():
+    n = 24
+    rng = random.Random(5)
+    perm = list(range(n))
+    rng.shuffle(perm)
+    # complete n × n; the planted pairs (c_i, r_perm[i]) have IoU 0.9, every other pair 0.6 → the planted
+    # assignment is the unique maximum: n · 0.9 against at most (n − 2) · 0.9 + 2 · 0.6 for any other
+    pairs = [(f"c{i:02d}", f"r{j:02d}", 0.9 if perm[i] == j else 0.6, 1.0) for i in range(n) for j in range(n)]
+    rng.shuffle(pairs)
+    got, summary = assignment.solve(pairs)
+    assert _ids(got) == [(f"c{i:02d}", f"r{perm[i]:02d}") for i in range(n)]
+    assert summary["selected_pairs"] == n and summary["total_iou_quanta"] == n * 900_000_000
+    assert summary["largest_component"] == {"eligible_pairs": n * n, "candidates": n, "references": n}
+
+
+def test_r2_matching_numeric_policy_quantisation_ties_and_input_validation():
+    assert (assignment.IOU_QUANTUM, assignment.DISTANCE_QUANTUM_M) == (1e-9, 1e-6)
+    # IoU differences below 1e-9 are a tie (decided by distance), at or above it they decide
+    below = [("c1", "r1", 0.9000000001, 2.0), ("c2", "r1", 0.9000000004, 1.0)]
+    assert _ids(quality.one_to_one(below)) == [("c2", "r1")]
+    assert _ids(quality.one_to_one([("c1", "r1", 0.9000000001, 2.0), ("c2", "r1", 0.9000000004, 2.0)])) == [("c1", "r1")]
+    assert _ids(quality.one_to_one([("c1", "r1", 0.900000001, 1.0), ("c2", "r1", 0.900000003, 2.0)])) == [("c2", "r1")]
+    # distance differences below 1e-6 m are a tie (decided by identifiers)
+    assert _ids(quality.one_to_one([("c2", "r1", 0.9, 1.0000001), ("c1", "r1", 0.9, 1.0000004)])) == [("c1", "r1")]
+    # floating-point sums cannot flip a comparison: 0.1 + 0.2 and 0.3 are the SAME total (float sums differ)
+    assert 0.1 + 0.2 != 0.3
+    pairs = [("c1", "r1", 0.6, 0.1), ("c2", "r2", 0.6, 0.2), ("c1", "r2", 0.6, 0.3), ("c2", "r1", 0.6, 0.0)]
+    assert _ids(quality.one_to_one(pairs)) == [("c1", "r1"), ("c2", "r2")]                    # equal totals → identifiers
+    # the same pair listed twice with the same measurements is one edge; with different ones it is an error
+    assert quality.one_to_one([("c", "r", 0.8, 1.0), ("c", "r", 0.8, 1.0)]) == [("c", "r", 0.8, 1.0)]
+    for bad in ([("c", "r", 0.8, 1.0), ("c", "r", 0.7, 1.0)], [("c", "r", float("nan"), 1.0)], [("c", "r", 0.8, float("inf"))],
+                [("c", "r", 0.8, -1.0)], [("c", "r", None, 1.0)]):
+        with pytest.raises(ValueError):
+            quality.one_to_one(bad)
+    # the eligibility threshold and the published strategy
+    assert quality.MATCH_IOU == 0.5 and quality.MATCHING_STRATEGY["id"] == assignment.STRATEGY_ID
+    assert [o[0] for o in quality.MATCHING_STRATEGY["objectives_in_order"]] == ["1", "2", "3", "4"]
+    assert "maximum cardinality" in quality.MATCHING_STRATEGY["objectives_in_order"][0]
+
+
+def test_r2_assessment_counts_follow_the_exact_assignment_and_duplicates_stay_eligibility_based(fxr, tmp_path):
+    # candidates C2c = x 600…620 and C2d = x 604…624 (both 10 m deep). Reference Ra = 601…621: IoU 19/21 with C2c and
+    # 17/23 with C2d. Reference Rb = 596…616: IoU 16/24 with C2c, 12/28 (< 0.5, not eligible) with C2d.
+    # Greedy takes C2c–Ra and strands C2d and Rb; the exact assignment is C2c–Rb, C2d–Ra.
+    refs = [{"id": "Ra", "ring": F.rect("nairobi", 601, 1000, 20, 10)}, {"id": "Rb", "ring": F.rect("nairobi", 596, 1000, 20, 10)}]
+    cells = sorted({_cell_xy(x, 1005) for x in (606, 610, 611, 614)})
+    for b, x in zip(refs, (611, 606)):
+        b["h3_r9"] = _cell_xy(x, 1005)
+    inventory = sorted((fxr["run"] / "inventory").rglob("*.parquet"))
+    before = [hashlib.sha256(f.read_bytes()).hexdigest() for f in inventory]
+    rep, g = _assess_r(fxr, tmp_path, cells, refs)
+    assert rep["schema"] == "pe-m4-quality-assessment/3" and rep["matching_strategy"]["id"] == assignment.STRATEGY_ID
+    ms = rep["matching_summary"]
+    assert (ms["eligible_pairs"], ms["selected_pairs"], ms["greedy_r1_selected_pairs"], ms["additional_pairs_over_greedy_r1"]) == (3, 2, 1, 1)
+    matches = {m["reference_building_id"]: m for m in rep["one_to_one_matches"]}
+    assert matches["Ra"]["iou"] == pytest.approx(17 / 23, abs=3e-3) and matches["Rb"]["iou"] == pytest.approx(16 / 24, abs=3e-3)
+    assert matches["Ra"]["candidate_id"] != matches["Rb"]["candidate_id"]
+    c, v = g["counts"], g["values"]
+    assert g["candidates_in_sampled_cells"] == 2 and g["reference_buildings"] == 2 and g["matched_pairs"] == 2
+    assert c["candidates_matched"] == 2 and c["reference_matched"] == 2
+    assert v["precision"] == 1.0 and v["recall"] == 1.0 and v["false_positive_rate"] == 0.0     # greedy: 0.5 and 0.5
+    assert c["candidates_match_eligible"] == 2 and c["candidates_eligible_but_not_assigned"] == 0
+    assert c["references_with_several_eligible_candidates"] == 1                                 # Ra: eligibility, not assignment
+    # the two candidates still form ONE duplicate pair (IoU ≥ 0.5 with each other and both eligible for Ra) although
+    # the assignment gives them different references: duplicate evidence does not come from the assignment
+    assert c["duplicate_pairs"] == 1 and v["duplicate_rate"] == 0.5
+    # merge error is coverage-based and equally untouched: each candidate holds ≥ 50 % of both (overlapping) references
+    assert c["merge_error_candidates"] == 2 and v["merge_error_rate"] == 1.0
+    # the statistics are those of the SELECTED pairs: conventional median of two values, nearest-rank P90
+    assert v["iou_median"] == pytest.approx((17 / 23 + 16 / 24) / 2, abs=3e-3)
+    assert v["centroid_offset_median_m"] == pytest.approx((3.0 + 4.0) / 2, abs=0.05)             # |614 − 611| and |610 − 606|
+    assert v["centroid_offset_p90_m"] == pytest.approx(4.0, abs=0.05)
+    md = next((tmp_path / "qa-ref").glob("*/quality-assessment.md")).read_text()
+    assert "## Matching" in md and "selected one-to-one pairs: 2" in md
+    # the assessment changed nothing in the inventory: every exported dataset is byte-identical
+    assert inventory and [hashlib.sha256(f.read_bytes()).hexdigest() for f in inventory] == before
+
+
+# ---- R2 / Objective B: OSM ring topology and area conservation ------------------------------------
+@pytest.fixture(scope="module")
+def fx2(tmp_path_factory):
+    base = tmp_path_factory.mktemp("m4r2")
+    info = F.build_raw(base / "raw", F.r2_extra())
+    before = raw.snapshot(base / "raw")
+    run_dir = pipeline.Run(_cfg(base / "raw", base / "out", info)).execute()
+    return {"base": base, "raw": base / "raw", "info": info, "run": run_dir, "snapshot": before,
+            "manifest": json.loads((run_dir / "run-manifest.json").read_text())}
+
+
+@pytest.fixture()
+def q2(fx2):
+    con = duckdb.connect()
+    con.execute("LOAD spatial")
+    _views(con, fx2["run"])
+    yield con
+    con.close()
+
+
+def _rel_status(q, ids):
+    return dict(q.execute(f"SELECT relation_id, assembly_status FROM rel WHERE relation_id IN ({', '.join(map(str, ids))})").fetchall())
+
+
+def _excluded_with_evidence(q, rid, reason, members):
+    """The relation is in rejected_records with the reason and its members (ref, role, status), its occurrence row keeps
+    its identity and tags, every member has its status row; it is not a footprint."""
+    row = q.execute("SELECT exclusion_reason, source_members, source_locator, raw_excerpt FROM rej WHERE source_native_id = ?",
+                    [f"relation/{rid}"]).fetchone()
+    assert row is not None and row[0] == reason, (rid, row)
+    assert [(m["ref"], m["role"], m["status"]) for m in json.loads(row[1])] == [(ref, role, "ok") for ref, role in members]
+    assert row[2] == f"osm_element:relation/{rid}" and f"status={reason}" in row[3]
+    assert q.execute("SELECT count(*) FROM fp WHERE source_native_id = ?", [f"relation/{rid}"]).fetchone()[0] == 0
+    assert q.execute("SELECT member_ref, member_role FROM relm WHERE relation_id = ? AND member_status = 'ok' ORDER BY member_index",
+                     [rid]).fetchall() == members
+    (occ,) = q.execute("SELECT source_native_id, source_properties, record_disposition FROM occ WHERE source_locator = ?",
+                       [f"osm_element:relation/{rid}"]).fetchall()
+    tags = json.loads(occ[1])
+    assert occ[0] == f"relation/{rid}" and tags["type"] == "multipolygon" and tags["building"] == "yes"
+    assert occ[2] == f"excluded:{reason}"
+
+
+def test_r2_osm_every_fixture_relation_has_its_expected_outcome(q2):
+    exp = F.R2_OSM_EXPECTED
+    assert _rel_status(q2, exp) == {rid: status for rid, (status, _) in exp.items()}
+    for rid, (status, built) in exp.items():
+        if built:
+            gtype, parts, holes, area, _ = _relation(q2, rid)
+            assert (parts, holes) == built[:2] and area == pytest.approx(built[2], rel=0.01), rid
+            assert gtype == ("POLYGON" if parts == 1 else "MULTIPOLYGON")
+    assert q2.execute("SELECT count(*) FROM fp WHERE source_native_id LIKE 'relation/%' AND (NOT ST_IsValid(geometry) "
+                      "OR ST_IsEmpty(geometry) OR status <> 'included')").fetchone()[0] == 0
+
+
+def test_r2_osm_island_inside_a_hole_is_built_with_its_nesting_intact(q2):
+    # relation 60: outer 40 × 40, inner 20 × 20, and an OUTER 6 × 6 inside that hole — a legitimate island
+    assert q2.execute("SELECT assembly_status, n_outer_rings, n_inner_rings, n_polygons, n_holes, geometry_type, area_conserved "
+                      "FROM rel WHERE relation_id = 60").fetchone() == ("built", 2, 1, 2, 1, "MULTIPOLYGON", True)
+    parts = q2.execute("""SELECT round(ST_Area_Spheroid(ST_FlipCoordinates(d.geom))), ST_NumInteriorRings(d.geom)
+                          FROM (SELECT unnest(ST_Dump(geometry)) AS d FROM fp WHERE source_native_id = 'relation/60')
+                          ORDER BY 1""").fetchall()
+    assert [p[1] for p in parts] == [0, 1] and parts[0][0] == pytest.approx(36, abs=1) and parts[1][0] == pytest.approx(1200, rel=0.01)
+    # the island lies inside the hole of the big part, touching nothing
+    assert q2.execute("""WITH d AS (SELECT unnest(ST_Dump(geometry)).geom AS g FROM fp WHERE source_native_id = 'relation/60')
+                         SELECT ST_Disjoint(a.g, b.g), ST_Within(a.g, ST_MakePolygon(ST_ExteriorRing(b.g)))
+                         FROM d a, d b WHERE ST_Area(a.g) < ST_Area(b.g)""").fetchone() == (True, True)
+    # relation 61: the island has a hole of its own — the inner ring goes to the SMALLEST outer ring covering it
+    per_part = sorted(q2.execute("""SELECT ST_NumInteriorRings(d.geom) FROM (SELECT unnest(ST_Dump(geometry)) AS d FROM fp
+                                    WHERE source_native_id = 'relation/61')""").fetchall())
+    assert per_part == [(1,), (1,)]
+    areas = q2.execute("SELECT outer_rings_area_m2, inner_rings_area_m2, assembled_area_m2 FROM rel WHERE relation_id = 61").fetchone()
+    assert areas[0] == pytest.approx(3600 + 400, rel=0.01) and areas[1] == pytest.approx(1600 + 36, rel=0.01)
+    assert areas[2] == pytest.approx(areas[0] - areas[1], rel=1e-12)
+    # the same 'island' WITHOUT a hole around it (relation 73) is two overlapping outer rings and is refused
+    _excluded_with_evidence(q2, 73, "osm_relation_outer_rings_overlap", [(731, "outer"), (732, "outer")])
+
+
+def test_r2_osm_overlapping_outer_rings_are_refused_with_a_dedicated_reason(q2):
+    _excluded_with_evidence(q2, 62, "osm_relation_outer_rings_overlap", [(621, "outer"), (622, "outer")])    # half overlap
+    _excluded_with_evidence(q2, 66, "osm_relation_outer_rings_overlap", [(661, "outer"), (662, "outer")])    # the same ring twice
+    # what a 'repairing' assembly would have produced instead: one plausible 30 × 20 polygon, 100 m² short of the rings
+    o, i, a, ok = q2.execute("SELECT outer_rings_area_m2, inner_rings_area_m2, assembled_area_m2, area_conserved "
+                             "FROM rel WHERE relation_id = 62").fetchone()
+    assert o == pytest.approx(800, rel=0.01) and i == 0
+    # NOTE: area alone does not see this overlap (the unrepaired parts still add up to Σ outer) — the overlap test does
+    assert ok is True and a == pytest.approx(o, rel=1e-12)
+
+
+def test_r2_osm_overlapping_and_nested_inner_rings_are_refused(q2):
+    _excluded_with_evidence(q2, 63, "osm_relation_inner_rings_overlap", [(631, "outer"), (632, "inner"), (633, "inner")])
+    _excluded_with_evidence(q2, 65, "osm_relation_inner_rings_overlap", [(651, "outer"), (652, "inner"), (653, "inner")])
+    # two inner rings that do NOT overlap stay legitimate (R1 relation 43 pattern, here relation 71's two holes)
+    assert _rel_status(q2, [71]) == {71: "built"}
+
+
+def test_r2_osm_inner_ring_crossing_coinciding_with_or_running_along_its_outer_is_refused(fx2, q2):
+    _excluded_with_evidence(q2, 64, "osm_relation_inner_ring_outside_outer", [(641, "outer"), (642, "inner")])   # crosses the shell
+    _excluded_with_evidence(q2, 67, "osm_relation_geometry_invalid", [(671, "outer"), (672, "inner")])           # hole = shell
+    _excluded_with_evidence(q2, 69, "osm_relation_geometry_invalid", [(691, "outer"), (692, "inner")])           # hole on the shell's edge
+    _excluded_with_evidence(q2, 68, "osm_relation_geometry_invalid", [(681, "outer")])                           # bow-tie ring
+    _excluded_with_evidence(q2, 70, "osm_relation_no_outer_member", [(701, "inner")])                            # no outer at all
+    # the crossing inner ring is the one area evidence does expose: the hole is not inside what was assembled
+    assert q2.execute("SELECT area_conserved, area_conservation_residual_m2 > 99 FROM rel WHERE relation_id = 64").fetchone() == (False, True)
+    rep = _report(fx2, "geometry-validation")["osm_relations"]
+    assert {"osm_relation_inner_rings_overlap", "osm_relation_outer_rings_overlap", "osm_relation_area_not_conserved"} \
+        <= set(rep["exclusion_reasons"])
+    assert {r["relation_id"]: r["assembly_status"] for r in rep["unbuildable"]} == {
+        32: "osm_relation_type_unsupported", **{rid: st for rid, (st, built) in F.R2_OSM_EXPECTED.items() if not built}}
+
+
+def test_r2_osm_outer_ring_split_over_three_ways_with_holes_in_two_outers(q2):
+    gtype, parts, holes, area, members = _relation(q2, 71)
+    assert (gtype, parts, holes) == ("MULTIPOLYGON", 2, 2)
+    assert [(m["ref"], m["role"]) for m in json.loads(members)] == [(713, "outer"), (714, "inner"), (711, "outer"),
+                                                                    (715, "outer"), (716, "inner"), (712, "outer")]
+    assert q2.execute("SELECT n_outer_members, n_inner_members, n_outer_rings, n_inner_rings FROM rel WHERE relation_id = 71"
+                      ).fetchone() == (4, 2, 2, 2)                                             # 3 open ways → 1 ring, + 1 closed
+    per_part = sorted(q2.execute("""SELECT round(ST_Area_Spheroid(ST_FlipCoordinates(d.geom))), ST_NumInteriorRings(d.geom)
+                                    FROM (SELECT unnest(ST_Dump(geometry)) AS d FROM fp WHERE source_native_id = 'relation/71')
+                                 """).fetchall())
+    assert [p[1] for p in per_part] == [1, 1]
+    assert per_part[0][0] == pytest.approx(400 - 16, rel=0.01) and per_part[1][0] == pytest.approx(900 - 25, rel=0.01)
+
+
+def test_r2_osm_area_conservation_holds_for_every_built_relation_within_tolerance(fx2, fxr, q2, qr):
+    assert ingest.OSM_AREA_REL_TOLERANCE == 1e-9
+    for q, run in ((q2, fx2), (qr, fxr)):
+        built = q.execute("SELECT relation_id, outer_rings_area_m2, inner_rings_area_m2, assembled_area_m2, "
+                          "area_conservation_residual_m2, area_conserved FROM rel WHERE assembly_status = 'built'").fetchall()
+        assert len(built) >= 4
+        for rid, o, i, a, res, ok in built:
+            assert ok is True and res == a - (o - i) and abs(res) <= 1e-9 * o, rid
+            assert abs(res) <= 1e-12 * o, rid               # measured: three orders of magnitude inside the tolerance
+            assert a > 0 and o > i >= 0
+        # the areas are metric (EPSG:32737 m²) and agree with the footprint's own metric area
+        for rid, a, fa in q.execute("SELECT r.relation_id, r.assembled_area_m2, f.area_utm37s_m2 FROM rel r JOIN fp f "
+                                    "ON f.source_native_id = r.source_element WHERE r.assembly_status = 'built'").fetchall():
+            assert a == pytest.approx(fa, rel=1e-3), rid    # the footprint is snapped to the coordinate grid, the ring is not
+        # a relation refused BEFORE ring assembly has no area evidence at all — NULL, never 'conserved'
+        assert q.execute("""SELECT count(*) FROM rel WHERE n_outer_rings IS NULL AND (area_conserved IS NOT NULL
+                            OR outer_rings_area_m2 IS NOT NULL OR assembled_area_m2 IS NOT NULL)""").fetchone()[0] == 0
+        assert q.execute("SELECT count(*) FROM rel WHERE assembly_status = 'built' AND area_conserved IS NOT TRUE").fetchone()[0] == 0
+        cons = _report(run, "geometry-validation")["osm_relations"]["area_conservation"]
+        assert cons["relative_tolerance"] == 1e-9 and cons["relations_excluded_as_not_conserved"] == 0
+        assert cons["max_relative_residual_of_built_relations"] <= 1e-12 and "EPSG:32737" in cons["invariant"]
+        stage = json.loads((run["run"] / "state.json").read_text())["stages"]["ingest:osm"]["result"]
+        assert stage["relation_assembly"]["area_conservation"]["relations_conserved"] == cons["relations_conserved"]
+
+
+def _stage_osm(tmp_path, pbf, name, threads=2):
+    """ingest.stage_osm on a written PBF, outside the pipeline: the same code path as a run, including the
+    reconciliation against the PBF. Returns (connection, stage result)."""
+    con = connect(":memory:", tmp_path / f"tmp-{name}", "1GB", threads)
+    ingest.clear_source(con, "osm")
+    lon, lat = F.ORIGIN["nairobi"]
+    bboxes = [{"county_key": "nairobi", "w": lon - 0.01, "s": lat - 0.01, "e": lon + 0.03, "n": lat + 0.03}]
+    return con, ingest.stage_osm(con, pbf, raw.OSM_PBF, bboxes, lambda msg: None)
+
+
+def test_r2_osm_a_valid_assembly_that_does_not_conserve_area_is_excluded(fx2, tmp_path, monkeypatch):
+    """Fault injection. With the role-aware assembly a VALID result always conserves area (each ring is used once,
+    in its role, unrepaired), so no input file can show the invariant failing; what it guards against is an
+    assembly step that returns a plausible, valid geometry that is NOT the member rings — which is injected here."""
+    pbf = fx2["raw"] / raw.OSM_PBF
+    con, _ = _stage_osm(tmp_path, pbf, "clean")
+    clean = dict(con.execute("SELECT relation_id, assembly_status FROM osm_relation").fetchall())
+    assert clean[60] == clean[31] == "built" and clean[62] == "osm_relation_outer_rings_overlap"
+    con.close()
+    original, injected = ingest._build_relation_parts, {}
+
+    def lossy_parts(con):
+        original(con)
+        # (a) relation 31: the hole is dropped — the shell alone is a perfectly valid polygon
+        con.execute("UPDATE rel_part SET part = ST_MakePolygon(ST_ExteriorRing(part)), n_holes = 0 WHERE rel_id = 31")
+        # (b) relation 62: the two overlapping outer rings are 'repaired' into their union — one valid polygon
+        con.execute("CREATE TEMP TABLE u AS SELECT ST_Union_Agg(part) AS g FROM rel_part WHERE rel_id = 62")
+        con.execute("DELETE FROM rel_part WHERE rel_id = 62 AND outer_no > 1")
+        con.execute("UPDATE rel_part SET part = (SELECT g FROM u) WHERE rel_id = 62")
+        con.execute("DROP TABLE u")
+        # (c) relation 60: the island is lost — the remaining polygon with its hole is valid
+        con.execute("DELETE FROM rel_part WHERE rel_id = 60 AND n_holes = 0")
+        injected.update(con.execute("SELECT rel_id, bool_and(ST_IsValid(part) AND NOT ST_IsEmpty(part)) FROM rel_part "
+                                    "WHERE rel_id IN (31, 60, 62) GROUP BY 1").fetchall())
+    monkeypatch.setattr(ingest, "_build_relation_parts", lossy_parts)
+    con, _ = _stage_osm(tmp_path, pbf, "lossy")
+    try:
+        assert injected == {31: True, 60: True, 62: True}                       # every injected geometry is VALID …
+        got = {r[0]: r[1:] for r in con.execute(
+            "SELECT relation_id, assembly_status, area_conserved, outer_rings_area_m2, inner_rings_area_m2, assembled_area_m2, "
+            "area_conservation_residual_m2, geom IS NULL FROM osm_relation WHERE relation_id IN (31, 60, 62)").fetchall()}
+        for rid in (31, 60, 62):                                                # … and is excluded all the same
+            assert got[rid][0] == "osm_relation_area_not_conserved" and got[rid][1] is False and got[rid][6] is True, rid
+        assert got[31][5] == pytest.approx(got[31][3], rel=1e-9)                # residual = the dropped hole (≈ +25 m²)
+        assert got[60][5] == pytest.approx(-36, rel=0.02)                       # the lost island
+        assert got[62][5] == pytest.approx(-200, rel=0.02)                      # the overlap the union swallowed
+        # nothing else changed, the record is rejected with its reason, and its member evidence is intact
+        after = dict(con.execute("SELECT relation_id, assembly_status FROM osm_relation").fetchall())
+        assert {k: v for k, v in after.items() if k not in (31, 60, 62)} == {k: v for k, v in clean.items() if k not in (31, 60, 62)}
+        for rid, members in ((31, [(21, "outer"), (22, "inner")]), (62, [(621, "outer"), (622, "outer")]),
+                             (60, [(601, "outer"), (602, "inner"), (603, "outer")])):
+            reason, g_null, mem, tags = con.execute("SELECT pre_reason, g0 IS NULL, source_members, source_tags FROM stg "
+                                                    "WHERE source_native_id = ?", [f"relation/{rid}"]).fetchone()
+            assert reason == "osm_relation_area_not_conserved" and g_null
+            assert [(m["ref"], m["role"], m["status"]) for m in json.loads(mem)] == [(a, b, "ok") for a, b in members]
+            assert json.loads(tags)["type"] == "multipolygon"
+            assert con.execute("SELECT count(*) FROM osm_relation_member WHERE relation_id = ?", [rid]).fetchone()[0] == len(members)
+    finally:
+        con.close()
+
+
+def test_r2_osm_assembly_is_deterministic_and_independent_of_member_order(fx2, tmp_path):
+    def outcome(pbf, name, threads):
+        con, res = _stage_osm(tmp_path, pbf, name, threads)
+        try:
+            return (con.execute("SELECT relation_id, assembly_status, n_polygons, n_holes, hex(ST_AsWKB(geom)), "
+                                "outer_rings_area_m2, inner_rings_area_m2, assembled_area_m2 FROM osm_relation ORDER BY 1").fetchall(),
+                    res["relation_assembly"]["status_counts"])
+        finally:
+            con.close()
+    pbf = fx2["raw"] / raw.OSM_PBF
+    first = outcome(pbf, "a", 2)
+    assert outcome(pbf, "b", 2) == first and outcome(pbf, "c", 1) == first and outcome(pbf, "d", 4) == first
+    # the same elements with every relation's member list reversed and the ways written in reverse order
+    info = fx2["info"]
+    rev = tmp_path / "reversed.osm.pbf"
+    F.write_pbf(rev, info["osm_nodes"], info["osm_ways"][::-1], [(rid, tags, m[::-1]) for rid, tags, m in info["osm_relations"]])
+    again = outcome(rev, "e", 2)
+    assert [r[:4] for r in again[0]] == [r[:4] for r in first[0]] and again[1] == first[1]
+    con = duckdb.connect()
+    con.execute("LOAD spatial")
+    try:
+        for a, b in zip(first[0], again[0]):                # the same polygon(s); only a ring's start vertex may differ
+            if a[4] is not None:
+                assert con.execute("SELECT ST_Equals(ST_GeomFromHEXWKB(?), ST_GeomFromHEXWKB(?))", [a[4], b[4]]).fetchone()[0], a[0]
+                assert b[7] == pytest.approx(a[7], rel=1e-12)
+    finally:
+        con.close()
+    # relations 60 and 72 are the same shape with the members listed in another order: the same structure results
+    shape = {r[0]: r[1:4] for r in first[0]}
+    assert shape[60] == shape[72] == ("built", 2, 1)
+
+
+def test_r2_osm_elements_and_members_reconcile_with_the_written_extract(fx2, q2):
+    info = fx2["info"]
+    ways = [w for w in info["osm_ways"] if w[1].get("building") not in (None, "no")]
+    rels = [r for r in info["osm_relations"] if r[1].get("building") not in (None, "no")]
+    recon = json.loads((fx2["run"] / "state.json").read_text())["stages"]["ingest:osm"]["result"]["reconciliation"]
+    assert recon["status"] == "PASS"
+    assert (recon["building_ways_in_pbf"], recon["building_relations_in_pbf"]) == (len(ways), len(rels))
+    assert recon["member_rows_classified"] == recon["members_of_staged_relations_in_pbf"] == sum(len(r[2]) for r in rels)
+    # every relation of the written file has one row, every member one row with the role and order as written
+    assert sorted(r[0] for r in q2.execute("SELECT relation_id FROM rel").fetchall()) == sorted(r[0] for r in rels)
+    written = sorted((r[0], k + 1, m[0], m[1] or None) for r in rels for k, m in enumerate(r[2]))   # '' is stored as NULL
+    assert q2.execute("SELECT relation_id, member_index, member_ref, member_role FROM relm ORDER BY 1, 2").fetchall() == written
+    # accounting: every OSM element is included, excluded with a reason, or outside the extent — none unaccounted
+    acc = [r for r in _report(fx2, "source-accounting")["by_source"] if r["source_key"] == "osm"][0]
+    assert acc["rows_read"] == len(ways) + len(rels)
+    n_rel_fp = q2.execute("SELECT count(*) FROM fp WHERE source_native_id LIKE 'relation/%'").fetchone()[0]
+    n_rel_rej = q2.execute("SELECT count(*) FROM rej WHERE source_native_id LIKE 'relation/%'").fetchone()[0]
+    assert n_rel_fp + n_rel_rej == len(rels) and n_rel_fp == sum(1 for s, _ in F.R2_OSM_EXPECTED.values() if s == "built") + 1
+    assert raw.snapshot(fx2["raw"]) == fx2["snapshot"]                                          # raw inputs untouched
+
+
+def test_r2_r1_osm_outcomes_are_unchanged_except_the_more_specific_reason(qr):
+    assert _rel_status(qr, [31, 32, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52]) == {
+        31: "built", 42: "built", 43: "built", 44: "built", 32: "osm_relation_type_unsupported", 45: "osm_missing_nodes",
+        46: "osm_relation_member_missing", 47: "osm_relation_member_role_unsupported", 48: "osm_relation_member_role_unsupported",
+        49: "osm_relation_member_type_unsupported", 50: "osm_relation_inner_ring_outside_outer",
+        51: "osm_relation_outer_rings_overlap",              # R1: osm_relation_geometry_invalid — still excluded
+        52: "osm_relation_ring_not_closed"}
+    assert list(ingest.OSM_RELATION_REASONS)[-1] == "osm_relation_unbuildable"
+    assert list(ingest.OSM_RELATION_REASONS).index("osm_relation_geometry_invalid") \
+        < list(ingest.OSM_RELATION_REASONS).index("osm_relation_area_not_conserved")

@@ -22,7 +22,7 @@ import json
 import math
 from pathlib import Path
 
-from . import ASSESSMENT_SCHEMA, REFERENCE_CONTRACT
+from . import ASSESSMENT_SCHEMA, REFERENCE_CONTRACT, assignment
 from .config import COUNTIES, METRIC_CRS, STORAGE_CRS, Params
 from .engine import InventoryError, connect, rows, sha256_file, sha256_json, sql_str, write_json
 from .ingest import normalise_sql
@@ -61,15 +61,35 @@ DEFINITIONS = {
                         "buildings ÷ candidates in sampled cells",
 }
 MATCHING_STRATEGY = {
+    "id": assignment.STRATEGY_ID,
     "eligible_pairs": "every candidate–reference pair with IoU ≥ 0.5 (05 §6.1), over all loaded candidates (sampled cells and "
-                      "their H3 ring-2 neighbourhood) and all reference buildings",
-    "assignment": "greedy one-to-one: eligible pairs are taken in a fixed order and a pair is accepted only when neither its "
-                  "candidate nor its reference is already matched. No candidate and no reference is matched more than once",
-    "order_and_tie_breaking": "IoU descending (rounded to 1e-9), then centroid distance ascending (rounded to 1e-6 m), then "
-                              "reference_building_id ascending, then candidate_id ascending (string order) — fully deterministic",
+                      "their H3 ring-2 neighbourhood) and all reference buildings. Eligibility is a property of a pair; it is "
+                      "not a match",
+    "assignment": "exact one-to-one assignment on the bipartite graph of eligible pairs (twin/inventory/assignment.py): "
+                  "minimum-cost maximum-flow by successive shortest augmenting paths, per connected component, on sparse "
+                  "adjacency lists. No candidate and no reference is matched more than once",
+    "objectives_in_order": [
+        "1. maximum cardinality: the largest possible number of one-to-one matches",
+        "2. maximum total IoU among the maximum-cardinality assignments",
+        "3. minimum total centroid distance among those",
+        "4. identifiers among those: candidates in ascending candidate_id (string order); the assignment that gives the "
+        "first candidate at which two tied assignments differ the lower reference_building_id wins, and being matched "
+        "beats being unmatched",
+    ],
+    "numeric_policy": f"objectives 2 and 3 are integer sums: IoU in units of {assignment.IOU_QUANTUM:g}, centroid distance in "
+                      f"units of {assignment.DISTANCE_QUANTUM_M:g} m (round-half-even of the stored double). Totals tie exactly "
+                      "when the integer sums are equal — no other tolerance — and all solver arithmetic is exact integer "
+                      "arithmetic, so the selected assignment is unique and independent of input order. Reported IoU and "
+                      "distances of selected pairs are the unquantised values",
+    "supersedes": "R1 greedy assignment (IoU descending, distance ascending, ids): deterministic but not maximum-cardinality "
+                  "— it could leave a candidate and a reference unmatched although an assignment matching both existed. "
+                  "matching_summary.greedy_r1_selected_pairs reports what it would have selected on the same pairs",
     "attribution": "a candidate counts in the cell that holds its centroid, a reference building in the cell that holds its "
                    "centroid; pairs whose ends lie outside the sampled cells still take part in the assignment, so a "
                    "neighbouring candidate can be the better match for a reference near a cell edge",
+    "not_identity": "the assignment is an assessment device only: it never merges, deletes, regroups or identifies an "
+                    "inventory candidate, and duplicate evidence (candidate–candidate IoU ≥ 0.5 AND a common eligible "
+                    "reference building) is computed from eligibility, never from the selected assignment",
 }
 THRESHOLD_STATUS = "PROVISIONAL (05 §6: confirmed or revised once the first representative reference sample exists)"
 
@@ -99,9 +119,10 @@ def median(values: list[float]) -> float | None:
     return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
 
 
-def one_to_one(pairs: list[tuple]) -> list[tuple]:
-    """Greedy one-to-one assignment of (cid, rid, iou, cd) pairs that already satisfy IoU ≥ MATCH_IOU,
-    in the documented order (MATCHING_STRATEGY). Returns the accepted pairs."""
+def greedy_one_to_one(pairs: list[tuple]) -> list[tuple]:
+    """SUPERSEDED R1 assignment, kept unchanged for comparison (matching_summary, dev/bench/m4_matching_bench.py):
+    eligible pairs in the order IoU ↓ (rounded 1e-9), centroid distance ↑ (rounded 1e-6 m), reference id ↑,
+    candidate id ↑, a pair accepted only when neither end is used. Deterministic, NOT maximum-cardinality."""
     used_c, used_r, out = set(), set(), []
     for cid, rid, iou, cd in sorted(pairs, key=lambda p: (-round(p[2], 9), round(p[3], 6), str(p[1]), str(p[0]))):
         if cid not in used_c and rid not in used_r:
@@ -109,6 +130,13 @@ def one_to_one(pairs: list[tuple]) -> list[tuple]:
             used_r.add(rid)
             out.append((cid, rid, iou, cd))
     return out
+
+
+def one_to_one(pairs: list[tuple]) -> list[tuple]:
+    """Exact one-to-one assignment of (cid, rid, iou, cd) pairs that already satisfy IoU ≥ MATCH_IOU: maximum
+    cardinality, then maximum total IoU, then minimum total centroid distance, then identifiers
+    (MATCHING_STRATEGY; assignment.solve). Returns the selected pairs ordered by candidate id, reference id."""
+    return assignment.max_cardinality_matching(pairs)
 
 
 # ------------------------------------------------------------------------------------------------
@@ -341,7 +369,12 @@ def _load_and_measure(con, run_dir: Path, buildings: Path, cells: list[dict], re
                    FROM cand a JOIN cand b ON ST_Intersects(a.g, b.g)""")
     # one-to-one assignment (MATCHING_STRATEGY), computed once over every eligible pair
     eligible = con.execute(f"SELECT cid, rid, iou, cd FROM crm WHERE iou >= {MATCH_IOU}").fetchall()
-    m11 = one_to_one(eligible)
+    m11, matching_summary = assignment.solve(eligible)
+    matching_summary["greedy_r1_selected_pairs"] = len(greedy_one_to_one(eligible))
+    matching_summary["additional_pairs_over_greedy_r1"] = len(m11) - matching_summary["greedy_r1_selected_pairs"]
+    matching_summary["scope"] = ("the whole assignment graph: every loaded candidate (sampled cells and their H3 ring-2 "
+                                 "neighbourhood) and every reference building, not only the sampled cells")
+    report["matching_summary"] = matching_summary
     con.execute("CREATE TABLE m11 (cid VARCHAR, rid VARCHAR, iou DOUBLE, cd DOUBLE)")
     if m11:
         con.executemany("INSERT INTO m11 VALUES (?, ?, ?, ?)", [list(p) for p in m11])
@@ -521,6 +554,17 @@ def _markdown(rep: dict) -> str:
     cov = rep.get("coverage") or {}
     if cov.get("missing_reference_coverage"):
         md += ["", "## Missing reference coverage", ""] + [f"- {m}" for m in cov["missing_reference_coverage"]]
+    ms = rep.get("matching_summary")
+    if ms:
+        md += ["", "## Matching", "",
+               f"Strategy `{rep['matching_strategy']['id']}`: maximum cardinality, then maximum total IoU, then minimum total "
+               "centroid distance, then identifiers (exact; see `matching_strategy` in the JSON report).", "",
+               f"- eligible pairs (IoU ≥ {MATCH_IOU}): {ms['eligible_pairs']} in {ms['connected_components']} connected "
+               f"components ({ms['contested_components']} with more than one pair)",
+               f"- selected one-to-one pairs: {ms['selected_pairs']} (the superseded R1 greedy order selects "
+               f"{ms['greedy_r1_selected_pairs']} on the same pairs)",
+               f"- total IoU of the selection: {ms['total_iou']:.9f}; total centroid distance: "
+               f"{ms['total_centroid_distance_m']:.6f} m"]
     md += ["", "## Results", "", "| county | stratum | metric | value | threshold | status | reason |", "|---|---|---|---|---|---|---|"]
     for r in rep["results"]:
         v = "—" if r.get("value") is None else f"{r['value']:.4f}"

@@ -763,7 +763,7 @@ session id):
 
 | Path | Content |
 |---|---|
-| `runs/m4run-315a9a014dfc261d-20261127T110745Z/` | **the inventory**: `inventory/source_footprints/source=<s>/county=<c>.parquet`, `inventory/source_occurrences/source=<s>/occurrences.parquet`, `inventory/building_candidates/county=<c>.parquet`, `inventory/candidate_members/county=<c>.parquet`, `diagnostics/`, `reference/`, `reports/`, `run-manifest.json` (GeoParquet, zstd, EPSG:4326; 3.4 GB) |
+| `runs/m4run-315a9a014dfc261d-20261127T110745Z/` | **the inventory**: `inventory/source_footprints/source=<s>/county=<c>.parquet`, `inventory/source_occurrences/source=<s>/occurrences.parquet`, `inventory/building_candidates/county=<c>.parquet`, `inventory/candidate_members/county=<c>.parquet`, `diagnostics/`, `reference/`, `reports/`, `run-manifest.json` (GeoParquet, zstd, EPSG:4326; the run directory is 3 377 160 255 B = 3.38 GB, of which `inventory/` is 2.71 GB — *Stage 3 hardening*, D.1) |
 | `evidence/` | preflight, per-county execution manifests / accounting / coverage / geometry QA / duplicates / exclusions / H3 res-9 coverage dataset (`county=<c>/`), consolidated reports, `comparison/canonical-comparison-manifest.json`, `performance.json`, provenance checks, raw-immutability and output-integrity records, the two failure diagnoses, `tests.json` |
 | `runs/m4run-315a9a014dfc261d-20261127T104351Z/` | the first, failed execution (no manifest — `load_run` refuses it), kept as it stopped |
 | `tools/`, `logs/` | the preflight / run wrapper / evidence scripts and the process logs |
@@ -816,8 +816,11 @@ triggered and `verify-sources --gzip` was not run.
   (unchanged R1 contract); a record without a county (outside, or no geometry) is never attributed to one.
 - **Duplicates and conflicts.** The real files contain no byte-identical duplicate, no same-key variant and no
   attribute conflict inside the prefilter; that machinery is exercised by the fixtures only.
-- **Attributes.** Microsoft `properties` is `{"height":null,"confidence":null}` on all 2 364 508 occurrences read in
-  the prefilter: no height, no confidence. Google: confidence and area on every row (0.65–0.984), no height.
+- **Attributes.** Microsoft `properties` is `{"height":null,"confidence":null}` on every one of the 3 986 623 lines of
+  the seven acquired files: no height, no confidence, no feature id. (The pipeline keeps the payload of the 2 364 508
+  lines inside the bbox prefilter only, which is what this record first reported; the other 1 622 115 were read in
+  the hardening pass — *Stage 3 hardening*, D.2.) Google: confidence and area on each of the 4 761 336 rows inside
+  the prefilter (0.65–0.984), no height; the 28 705 646 rows outside it were not examined for attributes.
 - **Geometry.** Every stored geometry is non-empty, valid, POLYGON / MULTIPOLYGON, EPSG:4326 (re-validated from the
   exported files). 7 Microsoft source geometries were invalid: repaired, recorded in `geometry_ops`, flagged
   `repaired_invalid_source_geometry`; the source geometry is kept verbatim beside the normalised one for every row.
@@ -839,11 +842,11 @@ triggered and `verify-sources --gzip` was not run.
    which DuckDB cannot spill) ran for every footprint and failed with `OutOfMemoryException` at the 3 GB `auto`
    limit on 4 761 336 Google occurrences, every one the only occurrence of its footprint. It now runs for footprints
    with several occurrences; the others get the row the aggregate would give them, directly. Verified equal to the
-   committed statement on all 4 761 336 real occurrences (0 differing rows, equal types).
+   `a71eb47` statement on all 4 761 336 real occurrences (0 differing rows, equal types).
 2. `matching.build_candidates` — eight per-candidate aggregates were CTEs of one statement and exhausted the limit
-   together (4 563 860 candidates); the committed statement also fails at a 5 GB limit on this 7.8 GB machine, so no
+   together (4 563 860 candidates); the `a71eb47` statement also fails at a 5 GB limit on this 7.8 GB machine, so no
    supported setting avoids it. Each is now materialised on its own by the SELECT it had, and joined as before.
-   Verified equal to the committed statement on the real data county by county (all 4 563 860 candidates and
+   Verified equal to the `a71eb47` statement on the real data county by county (all 4 563 860 candidates and
    5 452 630 member rows, 0 differing).
 
 **Recovery actually exercised.** Execution 1 failed in `ingest:google` and was left as it stopped (`state.json`
@@ -855,14 +858,181 @@ stage. Other recovery behaviour (interrupted export, MAJOR refusal) is covered b
 acceptance threshold **NOT_APPROVED** — no real-data budget exists): stages 2 272 s in total — Google 645 s,
 Microsoft 171 s, OSM 146 s, footprints 388 s, matching 301 s, candidates 116 s, export 460 s, reports 35 s,
 boundaries 8 s; wall-clock of the two process invocations 3 237 s including the failed stage attempt and the raw
-snapshots; CPU 8 147 s; peak RSS 3.93 GB; peak work database + spill 24.5 GB; output 3.4 GB; 3.94 GB compressed
+snapshots; CPU 8 147 s; peak RSS 3.93 GB; peak work database + spill 22.8 GB (sampled every 15 s; the 24.5 GB first
+reported included 1.72 GB left on disk by the failed first execution); run directory 3.38 GB; 3.94 GB compressed
 input. Per-county times are not separable (shared ingestion).
 
 **Limitations.** Developer-machine run; no reference data; the trajectory label is unrecorded; the unacquired
 Microsoft file above; boundary is the operational baseline, not a legal one; licensing unchanged (ADR-0008 OPEN);
 the two fixes were verified for equality of rows, the remaining statements of the pipeline were not profiled for
-memory at larger scales; the full `candidates` statement was never completed by the committed code on this data, so
-its equality with the fix is established per county, not in one pass.
+memory at larger scales; the full `candidates` statement was never completed by the `a71eb47` code on this data, so
+its equality with the fix is established per county, not in one pass. *Stage 3 hardening* (next section) corrects
+three figures of this record, settles two of its open questions and lists what is still unresolved.
+
+## Stage 3 hardening — equivalence, bounded memory, reconciled record (no production change; pipeline 1.2.2)
+
+A targeted pass on the committed Stage 3 implementation (`e9c698b`), 2026-11-27. **No production code changed**:
+`ingest.py` and `matching.py` are as committed (their `code_sha256` `30e25458…` is the build that completed the
+Stage 3 execution). What changed is `twin/tests/test_inventory.py` (six more test cases, one strengthened) and
+this document. It is not a new county execution: the Stage 3 outputs and the raw acquisition were read, never
+written. Each item carries one label — `RESOLVED`, `UNRESOLVED`, `NOT VERIFIED` or `NOT APPLICABLE`; no proposed
+threshold became an approved one.
+
+Evidence for this pass (outside the repository, beside the Stage 3 directory it does not touch):
+`~/.local/share/pe-m4-building-inventory-stage3/hardening-484744e1-77c6dec8/evidence/` — `stage3-reconciliation.json`,
+`microsoft-reconciliation.json`, `candidate-differential-verification.json`, `ingest-differential-verification.json`,
+`calibration-candidates-*.jsonl`, `tests.json`; the scripts that wrote them are in `../tools/`.
+
+### A. Candidate aggregation: exact differential equivalence — `RESOLVED` (artificial inputs; real data per county)
+
+`build_candidates` writes eight per-candidate aggregates (`cand_mem`, `cand_intra`, `cand_ext`, `cand_cov`,
+`cand_so`, `cand_ac`, `cand_det`, `cand_lic`) one after the other and joins them. The tests now hold the function
+**as it was at `a71eb47`** — one statement with eight CTEs — as a test-only reference
+(`_s3_reference_build_candidates`; byte-identical to the baseline function body, checked against git) and compare the
+two on the same inputs:
+
+- **What is compared:** `candidate` — all 40 columns, every row — and `candidate_member` — all 5 columns, every
+  row; column names, order and SQL types; rows as multisets in both directions (`EXCEPT ALL` each way, geometry by
+  its WKB bytes), so a missing, an additional and a repeated row each show. On the hand-made input the rows are
+  compared a second time value by value in Python.
+- **Hand-made input** (26 footprints, one of them excluded, and 23 pairs → 12 candidates, 25 member rows; 0 rows
+  differ either way). The test
+  asserts that each behaviour occurs: single-member candidates; two- and three-source groups; within-source
+  duplicates; three kinds of ambiguous group (a chain that is not a clique, a clique with two members of one
+  source, four members with a pair missing); links inside a candidate, including a review link; links leaving a
+  candidate with review, geometry-conflict and likely-duplicate flags alone and combined; coverage flags (one, two
+  on one member, one on an excluded footprint); shared-origin pairs inside a candidate, in both directions, and
+  between two candidates (not counted); attribute conflicts; representative choice by source priority, then
+  confidence, then id; candidates with no confidence at all; NULL licence ids alone and beside a licence; a member
+  in another county than its candidate; an excluded footprint and a pair that ends on it.
+- **Seeded random inputs:** 24 seeds, 3 840 footprints → 1 495 candidates, 3 664 member rows, in two databases; in
+  one the optimised implementation runs first, in the other the reference. 0 rows differ either way.
+- **The comparison is not blind.** In the test, one changed value, one missing row, one repeated row and one changed
+  column type are each reported. Outside the test suite, ten deliberately wrong copies of the optimised function —
+  one mutation in each of the eight aggregates, two in the final join — were each reported as different by both
+  inputs (10 / 10; the unmutated control: equal).
+- **Real data** (Stage 3, unchanged): 0 differing rows county by county over all 4 563 860 candidates and 5 452 630
+  member rows. The `a71eb47` statement never completed on the three counties at once, so there is no one-pass
+  comparison on the real data — `NOT VERIFIED`, and not obtainable on the Stage 3 machine.
+
+Candidate semantics, match rules, representative priority, the `candidate_id` construction and the output schema
+are untouched; production has one implementation.
+
+### B. Ingestion aggregation: equivalence — `RESOLVED`
+
+The existing reference test compared what reaches `stg` and was complete for that: single occurrences with values,
+with a NULL attribute and with every attribute NULL; byte-identical copies within a file and across files; variants;
+a value against NULL; several conflicting attributes; roles, file lists, conflict lists and accounting; equality
+with the aggregate over all footprints. Three things it could not see, now covered by one parametrised test
+(`…occ_agg_working_table_equals…`, shapes *mixed*, *all single*, *all multi*):
+
+- the working table `occ_agg` itself, captured just before it is dropped and compared with the `a71eb47` aggregate
+  over all footprints (the test helper's SQL is the statement the baseline module executes, checked against git):
+  the same 13 columns in the same order with the same SQL types — `VARCHAR`, `BIGINT`, `VARCHAR[]`, `BIGINT`,
+  `BIGINT`, 5 × `DOUBLE`, `VARCHAR`, `VARCHAR[]`, `VARCHAR` — and 0 rows differing either way. That includes the
+  three compared attributes that never reach `stg` (provider latitude and longitude, `properties`) and the "no
+  conflict" representation: an **empty list, not NULL**, and the text **`{}`**, from the direct insert exactly as
+  from the aggregate (`1`, `0`, `0` are inserted into `BIGINT` columns; `[]::VARCHAR[]` and `'{}'` are what
+  `list_filter(…)` and `to_json(map_from_entries([]))::VARCHAR` give for a footprint without a conflict);
+- conflicts in the provider centroid and in `properties` alone, every attribute conflicting at once, and the two
+  edges of the split — no footprint reaches the aggregate (the real Stage 3 data) and every footprint does;
+- a second source in the same working tables is left exactly as staged; each occurrence's role and `duplicate_of`.
+
+Seven deliberately wrong copies of the optimised function (NULL instead of `{}`, NULL instead of the empty list, a
+wrong occurrence or duplicate count, attributes in another order, singles dropped, another threshold for "several")
+were each reported by this comparison (7 / 7); the earlier `stg`-level test alone would not have seen the first.
+
+### C. Bounded memory — three kinds of evidence, kept apart
+
+| Kind | Ingestion (`consolidate_occurrences`) | Candidates (`build_candidates`) |
+|---|---|---|
+| **Synthetic regression test** (routine CI; artificial rows) | 300 000 footprints, 300 010 occurrences, of which 8 footprints with several occurrences; **256 MB**, 2 threads, file database: optimised completed in 7.9 s; the eight multi-occurrence footprints went through the full duplicate / conflict aggregation (asserted value by value). The `a71eb47` aggregate on the same rows and limit: `OutOfMemoryException` (recorded, not asserted) | 300 000 footprints, 237 500 pairs, 150 000 candidates; **384 MB**, 2 threads, file database: optimised completed in 8.3 s; all eight aggregates produced with the expected row counts (150 000 / 100 000 / 62 500 / 33 334 / 5 000 / 6 250 / 150 000 / 150 000), statuses, review reasons, corroboration and licence lists as expected in closed form; no working table left. The `a71eb47` statement on the same rows and limit: completed in 9.6 s, tables equal on every column and row |
+| **Synthetic one-off measurement** (not in CI; same generator, larger) | — | 1 800 000 footprints, 1 425 000 pairs, 900 000 candidates at **768 MB**: optimised completed; the `a71eb47` statement failed with `OutOfMemoryException` in the eight-CTE statement — measured twice, the same both times (optimised 58 s and 56 s). At 256–512 MB and up to 720 000 footprints the two behaved alike (both completed, or both failed in a statement the fix did not touch) |
+| **Real-data execution** (Stage 3) | `a71eb47` failed at the 3 GB limit on 4 761 336 Google occurrences; the fix completed the stage (645 s) | `a71eb47` failed at 3 GB — and at 5 GB — on 4 563 860 candidates; the fix completed the stage on resume (116 s) |
+| **`NOT VERIFIED`** | any extent larger than the three counties; a source with millions of multi-occurrence footprints (the aggregate still runs for those) | any extent larger than the three counties; see the next paragraph |
+
+What the synthetic tests do **not** show: that a county, or anything larger, fits a given machine. They show that
+the optimised statements complete a fixed artificial workload under a fixed limit and give the right rows. Both
+tests write their size, limit, runtimes and both outcomes to the JUnit report (`s3_ingest_*`, `s3_candidates_*`
+suite properties); neither depends on the reference failing.
+
+*Found while calibrating — a limit the fixes do not move* (`NOT VERIFIED` at county scale): at small limits the
+binding statement of `build_candidates` is the unchanged one that writes `candidate_member` (an ordered
+`string_agg` per candidate), not the aggregates: on the synthetic workload 1 800 000 footprints did not fit 512 MB
+and 3 600 000 did not fit 1 GB, in the optimised and the `a71eb47` code alike. The real 5 452 630 member rows fitted
+3 GB. How much larger an extent would fit is unmeasured.
+
+### D. The Stage 3 record, reconciled against the files
+
+1. **Output size — `RESOLVED`.** Nothing is missing or counted twice; the two figures measure different sets of
+   files, in decimal gigabytes:
+
+   | Scope (under `runs/m4run-315a9a014dfc261d-20261127T110745Z/`) | Bytes | GB (10⁹) |
+   |---|---:|---:|
+   | the whole run directory, 49 files — the "3.4 GB" (`du -sh` prints 3.2G: binary units) | 3 377 160 255 | 3.377 |
+   | every file with `county=<name>` in its path — the three county figures | 2 834 579 522 | 2.835 |
+   | … Nairobi / Nakuru / Mombasa | 1 018 714 470 / 1 516 634 918 / 299 230 134 | 1.019 / 1.517 / 0.299 |
+   | … of which `diagnostics/match_pairs/` (not inventory) | 648 435 662 | 0.648 |
+   | files not partitioned by county — the difference | 542 580 733 | 0.543 |
+   | … `inventory/source_occurrences/` (per source) | 528 242 332 | 0.528 |
+   | … cross-county diagnostics, reference, reports, logs, manifest, state, licence notes | 14 338 401 | 0.014 |
+   | `inventory/` alone (footprints 1.350, occurrences 0.528, candidates 0.725, members 0.111) | 2 714 389 105 | 2.714 |
+
+   A second figure was wrong and is corrected above: "peak work database + spill 24.5 GB" was the size of the work
+   directories of *both* executions; 1.72 GB of it was the failed first execution's database. The accepted
+   execution's own peak was 22.8 GB.
+2. **Microsoft attribute denominator — `RESOLVED`.** 3 986 623 is every line of the seven acquired files; 2 364 508
+   is the lines inside the bbox prefilter, the only ones whose `properties` the pipeline keeps (in
+   `source_occurrences`); 1 325 512 are the included footprints; 1 622 115 lines lie outside the prefilter. The
+   Stage 3 statement was supported for 2 364 508 only. A read-only scan of all seven files now supports it for the
+   whole acquisition: `properties` is `{"height":null,"confidence":null}` on 3 986 623 of 3 986 623 lines (0 with a
+   height, 0 with a confidence, 0 with a feature id, 0 unparseable). It says nothing about files that were not
+   acquired. For Google the corresponding statement still covers the 4 761 336 rows in the prefilter only —
+   `NOT VERIFIED` beyond them.
+3. **Microsoft index completeness — `UNRESOLVED`.** The acquired catalogue (`dataset-links-2026-11-12.csv`, 30 108
+   rows) has eight rows for the seven acquired quadkeys: the seven `RegionName=Kenya` files that were acquired and
+   one `RegionName=Africa` file for quadkey `300111202` (653 B, same upload date) that was not — one of 219 small
+   `Africa` files in the catalogue. Its content is `NOT VERIFIED`: it is not in the acquisition and nothing was
+   fetched. From its size alone it holds about 5–7 building features (653 B of gzip is what five to seven features
+   of the acquired file of the same quadkey compress to) — an inference, not an observation. So the Microsoft
+   acquisition is complete for `RegionName=Kenya`; it is **not established as complete for Mombasa**, whose whole
+   extent lies in that quadkey (about 4 % of its area). The possible effect is bounded: a handful of Microsoft
+   footprints against 184 710 included for Mombasa; no accepted record changes; Nairobi and Nakuru are not
+   concerned. *Smallest next action (owner):* acquire that one file through the existing acquisition procedure and
+   look at it; if none of its features intersects the Mombasa processing extent, record that and close the item,
+   otherwise decide whether a handful of footprints warrants a new execution.
+4. **OSM source policy — `RESOLVED` as a finding; the decision stays with the owner.** The catalogue (03) lists OSM
+   buildings (DS-BLD-006) among the footprint sources of every county and gives no source a required or optional
+   status; no other project document makes OSM mandatory or excludes it (ADR-0008, which covers its ODbL
+   share-alike question, is OPEN). The pipeline registers three sources and `run` takes all three by default;
+   `--sources google,microsoft` is supported. The execution used the default: OSM was **included by default**, not
+   because a document requires it. Nothing was approved or changed here.
+5. **Still open, and not turned into a pass by the pipeline completing:** the trajectory label of the Stage 3
+   directory (`UNRESOLVED`); licensing — ADR-0008 OPEN, no authorisation recorded for the M4 sources
+   (`UNRESOLVED`); boundary authority — ADR-0012 OPEN, geoBoundaries is the interim operational baseline, legal
+   status *derived* (`UNRESOLVED`); independent reference data — none exists (`UNRESOLVED` for M4); Stage 4
+   precision, recall and positional accuracy (`NOT VERIFIED`); performance acceptance (`NOT APPROVED` — every figure
+   is a measured baseline, every parameter PROVISIONAL or PROPOSED).
+
+### E. Pipeline version — `RESOLVED`: no increment required, none made
+
+`processing_run_id` hashes the MAJOR version only (*R2 follow-up*, B); the release beyond MAJOR and the code hash
+are "on record, not hashed", and `build_fingerprint` — a hash of the identity, the release and the code — exists so
+that two builds of one release line are told apart. The Stage 3 manifest does that: stages `boundaries` … `matching`
+carry `m4build-845a7fefaa6d3651`, stages `candidates` … `reports` `m4build-949e0253bb6781d5`, whose `code_sha256` is
+the committed code's. The fixes leave the rows as they were (A, B), so the contract asks for no MAJOR, schema or
+ruleset change, and it does not ask for a PATCH per code change. Raising the version now would relabel the code
+after the fact without changing the 1.2.2 written into the accepted outputs. What 1.2.2 cannot do is tell the
+fixed code from `a71eb47` in the per-row `pipeline_version` column — only the manifest's code hash and build
+fingerprint do. *Recommendation:* keep 1.2.2 here; raise PATCH to 1.2.3, with a line for the two fixes, when the
+owner next cuts a release (earlier passes each did — a convention of this file, not a rule of the contract).
+
+### F. What acceptance still needs
+
+Stage 3 produced and accounted for the inventory; this pass established that the two fixes do not change it. Neither
+is acceptance of M4. Still required: the owner's decisions under D.3–D.5; an independent reference sample and the
+Stage 4 assessment (`assess`), which alone can give precision, recall, duplicate and positional figures; approved
+thresholds in place of the PROVISIONAL / PROPOSED ones; a legal review before any distribution.
 
 ## Tests
 
@@ -871,10 +1041,20 @@ ci/test-backend.sh twin                                    # the whole twin suit
 ci/test-backend.sh twin tests/test_inventory.py            # the M4 tests only (artificial fixtures, no real data)
 ```
 
-Stage 3 (`test_s3_*`): `consolidate_occurrences` gives the rows of the aggregate over all footprints on a mixed
-fixture and fits 300 000 single-occurrence footprints in 256 MB (the committed statement fails that input);
-`build_candidates` gives the expected statuses, sources, licences and review reasons, runs each per-candidate
-aggregate as a statement of its own and aggregates nothing in the statement that writes `candidate`.
+Stage 3 (`test_s3_*`, nine test cases; artificial inputs — regression evidence, not a county-scale proof):
+
+- *ingestion* — `consolidate_occurrences` gives the rows of the aggregate over all footprints on a mixed fixture;
+  its working table `occ_agg` equals that aggregate in column names, order, SQL types and every row, for a mixed
+  input and for the two edges (no footprint, every footprint with several occurrences); 300 000 footprints fit
+  256 MB with the multi-occurrence ones still fully aggregated;
+- *candidates* — `candidate` (40 columns) and `candidate_member` equal the pre-Stage-3 eight-CTE statement, kept in
+  the test file as a reference, on every column and row in both directions, on a hand-made input holding every
+  behaviour and on 24 seeded random inputs; each per-candidate aggregate is a statement of its own and the
+  statement that writes `candidate` aggregates nothing; 300 000 footprints fit 384 MB with all eight aggregates
+  checked against closed-form expectations and no working table left.
+
+The two memory tests record their size, limit, runtimes and the outcome of the pre-Stage-3 statement on the same
+input in the JUnit report; they never require that statement to fail. See *Stage 3 hardening*, A–C.
 
 The follow-up's tests (`test_r4_*`): the assembly step's statement budget on a small extract, with every
 check expression and the three tolerances still in the statement that writes the result, and the second

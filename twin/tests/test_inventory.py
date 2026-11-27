@@ -10,6 +10,7 @@ import hashlib
 import json
 import random
 import shutil
+import time
 from pathlib import Path
 
 import duckdb
@@ -18,7 +19,7 @@ import pytest
 from PE.twin.inventory import assignment, ingest, matching, pipeline, quality, raw
 from PE.twin.inventory.__main__ import main
 from PE.twin.inventory.config import Params, RunConfig
-from PE.twin.inventory.engine import InventoryError, connect
+from PE.twin.inventory.engine import InventoryError, connect, sql_str
 
 from . import inventory_fixture as F
 
@@ -2628,12 +2629,22 @@ def test_s3_consolidate_occurrences_gives_the_rows_of_the_aggregate_over_all_foo
         con.close()
 
 
-def test_s3_consolidate_occurrences_of_single_occurrence_footprints_fits_a_small_memory_limit(tmp_path):
-    """300 000 footprints with one occurrence each under a 256 MB limit: the aggregate over all footprints fails
-    here with OutOfMemoryException (measured when the defect was diagnosed); only footprints with several
-    occurrences reach it now, so the work is proportional to them."""
-    n = 300_000
-    con = connect(tmp_path / "w.duckdb", tmp_path / "tmp", "256MB", 2)
+S3_INGEST_MEMORY = {"footprints": 300_000, "memory_limit": "256MB", "threads": 2}
+
+
+def test_s3_consolidate_occurrences_of_single_occurrence_footprints_fits_a_small_memory_limit(tmp_path, record_testsuite_property):
+    """Synthetic regression evidence for the ingestion fix (it is not a county-scale proof): 300 000 footprints of
+    which 299 992 have one occurrence, under a 256 MB DuckDB limit on 2 threads, on a file database. Only footprints
+    with several occurrences reach the ordered / DISTINCT aggregate, so its state is proportional to them — and the
+    eight that do (variants, byte-identical copies in another file, both at once) still get the full duplicate and
+    conflict treatment.
+
+    The aggregate over ALL footprints — the statement before Stage 3 — is then run on the same occurrences under
+    the same limit. It ran out of memory there when the defect was diagnosed and when this test was written, but
+    that depends on the machine and the DuckDB version, so nothing is asserted about it; where it completes, the
+    captured working table must equal it completely. Size, limit, runtimes and both outcomes go to the JUnit report."""
+    n, limit, threads = (S3_INGEST_MEMORY[k] for k in ("footprints", "memory_limit", "threads"))
+    con = _S3Capture(connect(tmp_path / "w.duckdb", tmp_path / "tmp", limit, threads), keep=("occ_agg",))
     try:
         con.execute(ingest.STG_DDL)
         con.execute(ingest.OCC_DDL)
@@ -2644,18 +2655,68 @@ def test_s3_consolidate_occurrences_of_single_occurrence_footprints_fits_a_small
                    i, 'csv_data_row:' || i, '6GCRMQPX+' || i, sha256(i::VARCHAR), 0.7 + (i % 30) / 100.0, 10.0 + i % 500, NULL,
                    -1.2 + i * 1e-7, 36.8 + i * 1e-7, NULL, NULL, NULL
             FROM range(1, {n} + 1) t(i)""")
-        con.execute("""INSERT INTO occ SELECT * REPLACE ('f.csv.gz#csv_data_row:' || (locator_value + 1000000) AS occurrence_key,
-                                                         locator_value + 1000000 AS locator_value, 0.99 AS source_confidence)
-                       FROM occ WHERE locator_value <= 3""")              # three footprints with a conflicting second row
+
+        def more(where, file, shift, replace):            # further occurrences of footprints that already have one
+            con.execute(f"""
+                INSERT INTO occ SELECT * REPLACE ('{file}#csv_data_row:' || (locator_value + {shift}) AS occurrence_key,
+                                                  '{file}' AS source_file, locator_value + {shift} AS locator_value,
+                                                  'csv_data_row:' || (locator_value + {shift}) AS source_locator{replace})
+                FROM occ WHERE source_file = 'f.csv.gz' AND locator_value <= {n} AND {where}""")
+        # footprints 1–3: a second, different row (another confidence) — a variant with a conflict
+        more("locator_value BETWEEN 1 AND 3", "f.csv.gz", 1_000_000, ", 'v' || record_sha256 AS record_sha256, 0.99 AS source_confidence")
+        # footprints 4–6: a byte-identical copy in another file — an exact duplicate, no conflict
+        more("locator_value BETWEEN 4 AND 6", "g.csv.gz", 0, "")
+        # footprints 7–8: a copy in another file AND a variant whose confidence and area both differ
+        more("locator_value BETWEEN 7 AND 8", "g.csv.gz", 0, "")
+        more("locator_value BETWEEN 7 AND 8", "g.csv.gz", 2_000_000,
+             ", 'w' || record_sha256 AS record_sha256, NULL AS source_confidence, 1.5 AS source_area_m2")
         con.execute(f"""INSERT INTO stg ({ingest.STG_COLS})
-                        SELECT 'google', footprint_id, 'f.csv.gz', '183', NULL, NULL, ST_Point(36.8, -1.2), 'x', NULL, NULL, NULL,
-                               NULL, NULL, 'csv_data_row:' || min(locator_value), NULL, NULL FROM occ GROUP BY footprint_id""")
+                        SELECT 'google', footprint_id, source_file, '183', NULL, NULL, ST_Point(36.8, -1.2), 'x', NULL, NULL, NULL,
+                               NULL, NULL, 'csv_data_row:' || min(locator_value), NULL, NULL FROM occ GROUP BY footprint_id, source_file""")
+        occurrences = con.execute("SELECT count(*) FROM occ").fetchone()[0]
+        assert occurrences == n + 3 + 3 + 4
+        t0 = time.monotonic()
         ingest.consolidate_occurrences(con, "google")
+        seconds = round(time.monotonic() - t0, 2)
         assert con.execute("""SELECT count(*), sum(source_occurrences), count(*) FILTER (WHERE len(source_attribute_conflicts) > 0),
                                      count(*) FILTER (WHERE source_occurrences = 1 AND source_confidence IS NOT NULL
-                                                      AND source_files = ['f.csv.gz'] AND source_attribute_values IS NULL)
-                              FROM stg""").fetchone() == (n, n + 3, 3, n - 3)
+                                                      AND source_files = ['f.csv.gz'] AND source_attribute_values IS NULL
+                                                      AND exact_duplicate_occurrences = 0 AND variant_occurrences = 0)
+                              FROM stg""").fetchone() == (n, occurrences, 5, n - 8)
+        assert con.dropped["occ_multi"] == 8 and con.dropped["occ_agg"] == n          # eight went through the aggregate
+        multi = {int(r[0][4:]): r[1:] for r in con.execute("""
+            SELECT footprint_id, source_occurrences, source_files, exact_duplicate_occurrences, variant_occurrences,
+                   source_confidence, source_area_m2, source_attribute_conflicts, source_attribute_values
+            FROM stg WHERE source_occurrences > 1""").fetchall()}
+        assert sorted(multi) == [1, 2, 3, 4, 5, 6, 7, 8]
+        for i in (1, 2, 3):
+            assert multi[i][:5] == (2, ["f.csv.gz"], 0, 1, None) and multi[i][5] == 10.0 + i and multi[i][6] == ["source_confidence"]
+            assert json.loads(multi[i][7]) == {"source_confidence": [0.7 + i / 100.0, 0.99]}
+        for i in (4, 5, 6):
+            assert multi[i] == (2, ["f.csv.gz", "g.csv.gz"], 1, 0, 0.7 + i / 100.0, 10.0 + i, [], None)
+        for i in (7, 8):
+            assert multi[i][:6] == (3, ["f.csv.gz", "g.csv.gz"], 1, 1, None, None)
+            assert multi[i][6] == ["source_confidence", "source_area_m2"]
+            assert json.loads(multi[i][7]) == {"source_confidence": [None, 0.7 + i / 100.0], "source_area_m2": [1.5, 10.0 + i]}
+        assert sorted(con.execute("SELECT source_file, bucket, n FROM accounting").fetchall()) == [
+            ("f.csv.gz", "variant_of_footprint_in_source", 3), ("g.csv.gz", "exact_duplicate_in_source", 5),
+            ("g.csv.gz", "variant_of_footprint_in_source", 2)]
+        assert con.execute("SELECT count(*) FROM stg WHERE source_file <> 'f.csv.gz'").fetchone()[0] == 0   # the primary's row only
         assert con.execute("SELECT count(*) FROM duckdb_tables() WHERE table_name IN ('occ_agg', 'occ_multi', 'occ_roled')").fetchone()[0] == 0
+        t0 = time.monotonic()
+        try:
+            con.execute(f"CREATE TABLE occ_agg_ref AS {_s3_aggregate_over_all_footprints('google')}")
+            reference = "completed"
+        except duckdb.Error as exc:                       # typically OutOfMemoryException — recorded, never required
+            reference = type(exc).__name__
+        ref_seconds = round(time.monotonic() - t0, 2)
+        if reference == "completed":
+            d = _s3_table_diff(con, "occ_agg_ref", "occ_agg_seen")
+            assert d["equal"], d
+        for k, v in {"footprints": n, "occurrences": occurrences, "multi_occurrence_footprints": 8, "memory_limit": limit,
+                     "threads": threads, "optimised": "completed", "optimised_seconds": seconds,
+                     "reference_aggregate_over_all_footprints": reference, "reference_seconds": ref_seconds}.items():
+            record_testsuite_property(f"s3_ingest_{k}", v)
     finally:
         con.close()
 
@@ -2727,5 +2788,688 @@ def test_s3_build_candidates_materialises_each_candidate_aggregate_on_its_own(tm
                                                  if st.startswith("CREATE OR REPLACE TEMP TABLE cand_"))
         # the final statement aggregates nothing: no GROUP BY, no DISTINCT list, and every part is read from its table
         assert "GROUP BY" not in final and "DISTINCT" not in final and all(f"cand_{p} " in final for p in parts)
+    finally:
+        con.close()
+
+
+# ------------------------------------------------------------------------------------------------
+# M4 Stage 3 hardening: differential equivalence and bounded memory of the two memory fixes
+# ------------------------------------------------------------------------------------------------
+# What these tests are evidence of: on ARTIFICIAL inputs, the optimised statements give exactly the rows and column
+# types of the statements they replaced, and they complete under a small DuckDB memory limit. They are regression
+# evidence. They do not show that a county — let alone a larger extent — fits a given machine; the evidence for the
+# real data is the Stage 3 execution record (twin/inventory/README.md).
+def _s3_columns(con, table: str) -> list[tuple]:
+    return [(r[0], r[1]) for r in con.execute(f"DESCRIBE {table}").fetchall()]
+
+
+def _s3_table_diff(con, a: str, b: str) -> dict:
+    """Every column and every row of two tables, in both directions. Column names, order and types are compared as
+    they are; rows are compared as multisets (EXCEPT ALL: a missing, an additional and a repeated row all show), with
+    a geometry compared by its WKB bytes. NULLs compare equal to NULLs."""
+    ca, cb = _s3_columns(con, a), _s3_columns(con, b)
+    sel = ", ".join(f'hex(ST_AsWKB("{c}")) AS "{c}"' if t.startswith("GEOMETRY") else f'"{c}"' for c, t in ca)
+    out = {"columns_a": ca, "columns_b": cb, "columns_equal": ca == cb,
+           "rows_a": con.execute(f"SELECT count(*) FROM {a}").fetchone()[0],
+           "rows_b": con.execute(f"SELECT count(*) FROM {b}").fetchone()[0], "only_in_a": None, "only_in_b": None}
+    if ca == cb:
+        out["only_in_a"] = con.execute(f"SELECT count(*) FROM (SELECT {sel} FROM {a} EXCEPT ALL SELECT {sel} FROM {b})").fetchone()[0]
+        out["only_in_b"] = con.execute(f"SELECT count(*) FROM (SELECT {sel} FROM {b} EXCEPT ALL SELECT {sel} FROM {a})").fetchone()[0]
+    out["equal"] = bool(out["columns_equal"] and out["rows_a"] == out["rows_b"] and out["only_in_a"] == 0 and out["only_in_b"] == 0)
+    return out
+
+
+def _s3_reference_build_candidates(con, params: Params, run_id: str, max_iter: int = 64) -> dict:
+    """matching.build_candidates as it was BEFORE Stage 3 (commit a71eb47), verbatim: the clustering, the member table and
+    the candidate table written by ONE statement whose eight per-candidate aggregates are CTEs. Test-only reference for
+    the differential tests below — production has one implementation (the sequential one)."""
+    con.execute("""CREATE OR REPLACE TEMP TABLE edge AS
+                   SELECT a_footprint_id AS a, b_footprint_id AS b FROM match_pair WHERE match_band = 'likely_same'
+                   UNION ALL SELECT b_footprint_id, a_footprint_id FROM match_pair WHERE match_band = 'likely_same'""")
+    con.execute("CREATE OR REPLACE TEMP TABLE label AS SELECT DISTINCT a AS id, a AS lab FROM edge")
+    iterations = 0
+    while True:
+        iterations += 1
+        if iterations > max_iter:
+            raise InventoryError(f"candidate clustering did not converge in {max_iter} iterations")
+        con.execute("""CREATE OR REPLACE TEMP TABLE label2 AS
+                       SELECT l.id, least(l.lab, coalesce(min(n.lab), l.lab)) AS lab
+                       FROM label l LEFT JOIN edge e ON e.a = l.id LEFT JOIN label n ON n.id = e.b GROUP BY l.id, l.lab""")
+        changed = con.execute("SELECT count(*) FROM label l JOIN label2 n USING (id) WHERE l.lab <> n.lab").fetchone()[0]
+        con.execute("DROP TABLE label")
+        con.execute("ALTER TABLE label2 RENAME TO label")
+        if changed == 0:
+            break
+    prio = "CASE f.source_key " + " ".join(f"WHEN {sql_str(s)} THEN {i}" for i, s in enumerate(params.representative_priority)) \
+           + " ELSE 99 END"
+    con.execute(f"""
+        CREATE OR REPLACE TABLE candidate_member AS
+        WITH m AS (SELECT f.footprint_id, f.source_key, f.county_key, coalesce(l.lab, f.footprint_id) AS lab,
+                          {prio} AS prio, f.source_confidence
+                   FROM footprint f LEFT JOIN label l ON l.id = f.footprint_id WHERE f.status = 'included'),
+        k AS (SELECT lab, 'm4cand:' || {sql_str(run_id[-12:])} || ':' ||
+                          left(sha256(string_agg(footprint_id, '|' ORDER BY footprint_id)), 20) AS candidate_id
+              FROM m GROUP BY lab)
+        SELECT k.candidate_id, m.county_key, m.footprint_id, m.source_key,
+               row_number() OVER (PARTITION BY m.lab ORDER BY m.prio, m.source_confidence DESC NULLS LAST, m.footprint_id) = 1
+                   AS is_representative
+        FROM m JOIN k USING (lab)""")
+    con.execute("DROP TABLE label")
+    con.execute("DROP TABLE edge")
+    con.execute(f"""
+        CREATE OR REPLACE TABLE candidate AS
+        WITH mem AS (
+            SELECT candidate_id, count(*) AS member_count, count(DISTINCT source_key) AS n_sources,
+                   list(DISTINCT source_key ORDER BY source_key) AS member_sources,
+                   max(cnt_src) AS max_members_per_source
+            FROM (SELECT *, count(*) OVER (PARTITION BY candidate_id, source_key) AS cnt_src FROM candidate_member)
+            GROUP BY candidate_id),
+        intra AS (   -- pairs with both ends in the candidate
+            SELECT ma.candidate_id, count(*) AS n_pairs, count(*) FILTER (WHERE p.match_band = 'likely_same') AS n_same,
+                   min(p.match_confidence) AS min_conf, min(p.iou) AS min_iou, max(p.centroid_distance_m) AS max_cd
+            FROM match_pair p JOIN candidate_member ma ON ma.footprint_id = p.a_footprint_id
+                 JOIN candidate_member mb ON mb.footprint_id = p.b_footprint_id AND mb.candidate_id = ma.candidate_id
+            GROUP BY ma.candidate_id),
+        ext AS (     -- links leaving the candidate
+            SELECT candidate_id, count(*) FILTER (WHERE match_band = 'review') AS n_review,
+                   count(*) FILTER (WHERE geometry_conflict) AS n_conflict,
+                   count(*) FILTER (WHERE likely_duplicate) AS n_dup
+            FROM (SELECT ma.candidate_id, p.match_band, p.geometry_conflict, p.likely_duplicate
+                  FROM match_pair p JOIN candidate_member ma ON ma.footprint_id = p.a_footprint_id
+                       JOIN candidate_member mb ON mb.footprint_id = p.b_footprint_id WHERE mb.candidate_id <> ma.candidate_id
+                  UNION ALL
+                  SELECT mb.candidate_id, p.match_band, p.geometry_conflict, p.likely_duplicate
+                  FROM match_pair p JOIN candidate_member ma ON ma.footprint_id = p.a_footprint_id
+                       JOIN candidate_member mb ON mb.footprint_id = p.b_footprint_id WHERE mb.candidate_id <> ma.candidate_id)
+            GROUP BY candidate_id),
+        cov AS (SELECT m.candidate_id, count(*) AS n_cov FROM coverage_flag c JOIN candidate_member m USING (footprint_id)
+                GROUP BY m.candidate_id),
+        so AS (SELECT ma.candidate_id, count(*) AS n_so
+               FROM shared_origin_pair s JOIN candidate_member ma ON ma.footprint_id = s.a_footprint_id
+                    JOIN candidate_member mb ON mb.footprint_id = s.b_footprint_id AND mb.candidate_id = ma.candidate_id
+               GROUP BY ma.candidate_id),
+        ac AS (SELECT m.candidate_id, count(*) AS n_ac FROM candidate_member m JOIN footprint f USING (footprint_id)
+               WHERE len(f.source_attribute_conflicts) > 0 GROUP BY m.candidate_id),
+        det AS (SELECT m.candidate_id, max(f.source_confidence) AS detection_confidence
+                FROM candidate_member m JOIN footprint f USING (footprint_id) GROUP BY m.candidate_id),
+        lic AS (SELECT m.candidate_id, list(DISTINCT f.licence_id ORDER BY f.licence_id) AS member_licence_ids
+                FROM candidate_member m JOIN footprint f USING (footprint_id) GROUP BY m.candidate_id),
+        st AS (
+            SELECT mem.*, coalesce(i.n_pairs, 0) AS n_pairs, coalesce(i.n_same, 0) AS n_same, i.min_conf, i.min_iou, i.max_cd,
+                   coalesce(e.n_review, 0) AS n_review, coalesce(e.n_conflict, 0) AS n_conflict, coalesce(e.n_dup, 0) AS n_dup,
+                   coalesce(c.n_cov, 0) AS n_cov, coalesce(so.n_so, 0) AS n_so, coalesce(ac.n_ac, 0) AS n_ac,
+                   CASE WHEN mem.member_count = 1 THEN 'single_source'
+                        WHEN coalesce(i.n_same, 0) = mem.member_count * (mem.member_count - 1) / 2 AND mem.max_members_per_source = 1
+                             THEN 'multi_source_consistent'
+                        WHEN coalesce(i.n_same, 0) = mem.member_count * (mem.member_count - 1) / 2 AND mem.n_sources = 1
+                             THEN 'within_source_duplicate'
+                        ELSE 'ambiguous' END AS candidate_status
+            FROM mem LEFT JOIN intra i USING (candidate_id) LEFT JOIN ext e USING (candidate_id) LEFT JOIN cov c USING (candidate_id)
+                 LEFT JOIN so USING (candidate_id) LEFT JOIN ac USING (candidate_id))
+        SELECT st.candidate_id, f.county_key, f.county_relation,
+               f.geometry, f.geometry_sha256, 'representative_member_geometry_unmodified' AS geometry_basis,
+               f.footprint_id AS representative_footprint_id, f.source_key AS representative_source_key,
+               f.source_id AS representative_source_id, f.licence_id AS representative_licence_id,
+               lic.member_licence_ids, st.member_count, st.n_sources, st.member_sources,
+               st.candidate_status,
+               list_filter([CASE WHEN st.candidate_status = 'ambiguous' THEN 'ambiguous_grouping' END,
+                            CASE WHEN st.candidate_status = 'within_source_duplicate' THEN 'likely_duplicate_in_source' END,
+                            CASE WHEN st.n_review > 0 THEN 'review_band_link_to_other_candidate' END,
+                            CASE WHEN st.n_conflict > 0 THEN 'conflicting_source_geometry' END,
+                            CASE WHEN st.n_dup > 0 THEN 'likely_duplicate_of_other_candidate' END,
+                            CASE WHEN st.n_cov > 0 THEN 'possible_merged_footprint' END,
+                            CASE WHEN st.n_ac > 0 THEN 'source_attribute_conflict' END], x -> x IS NOT NULL) AS review_reasons,
+               (st.candidate_status IN ('ambiguous', 'within_source_duplicate') OR st.n_review > 0 OR st.n_conflict > 0
+                OR st.n_dup > 0 OR st.n_cov > 0 OR st.n_ac > 0) AS review_required,
+               det.detection_confidence,
+               CASE WHEN det.detection_confidence IS NULL THEN NULL ELSE 'google source_model_confidence (max over members)' END
+                   AS detection_confidence_basis,
+               st.min_conf AS match_confidence, st.min_iou AS min_member_iou, st.max_cd AS max_member_centroid_distance_m,
+               st.n_review AS review_links, st.n_conflict AS conflict_links,
+               st.n_so AS shared_origin_links,
+               CASE WHEN st.n_sources = 1 THEN 'single_source'
+                    WHEN st.n_so > 0 THEN 'multi_source_qualified_suspected_shared_origin'
+                    ELSE 'multi_source_no_shared_origin_signal' END AS source_corroboration,
+               f.area_m2, f.centroid_lon, f.centroid_lat, f.h3_r5, f.h3_r9, f.h3_r12,
+               NULL::DOUBLE AS height_m, 'unknown' AS height_status,
+               NULL::VARCHAR AS stratum_provisional,
+               'provisional_candidate_not_a_permanent_identity' AS identity_status,
+               'unreviewed' AS review_state, 'NOT ASSESSED' AS quality,
+               f.processing_run_id, f.pipeline_version
+        FROM st JOIN candidate_member m ON m.candidate_id = st.candidate_id AND m.is_representative
+             JOIN footprint f ON f.footprint_id = m.footprint_id
+             JOIN det ON det.candidate_id = st.candidate_id JOIN lic ON lic.candidate_id = st.candidate_id""")
+    n, nd = con.execute("SELECT count(*), count(DISTINCT candidate_id) FROM candidate").fetchone()
+    if n != nd:
+        raise InventoryError("candidate_id is not unique — refusing to continue")
+    return {"cluster_iterations": iterations, "candidates": n}
+
+
+S3_CANDIDATE_INPUT_TABLES = ("footprint", "match_pair", "coverage_flag", "shared_origin_pair")
+S3_CANDIDATE_PARTS = ("mem", "intra", "ext", "cov", "so", "ac", "det", "lic")
+
+
+def _s3_input_digest(con) -> list:
+    return [con.execute(f"SELECT count(*), bit_xor(md5_number_lower(t::VARCHAR)) FROM {t} t").fetchone()
+            for t in S3_CANDIDATE_INPUT_TABLES]
+
+
+def _s3_differential_candidates(con, run_id: str = "m4run-0000000000000000", reference_first: bool = False) -> dict:
+    """Run the production build_candidates and the pre-Stage-3 reference on the SAME input tables (neither writes to
+    them — checked) and compare `candidate_member` and `candidate` completely. Leaves opt_* and ref_* copies."""
+    before = _s3_input_digest(con)
+    runs = [("ref", _s3_reference_build_candidates), ("opt", matching.build_candidates)]
+    results = {}
+    for name, fn in (runs if reference_first else runs[::-1]):
+        results[name] = fn(con, Params(), run_id)
+        for t in ("candidate", "candidate_member"):
+            con.execute(f"CREATE OR REPLACE TABLE {name}_{t} AS SELECT * FROM {t}")
+            con.execute(f"DROP TABLE {t}")
+    assert _s3_input_digest(con) == before                                   # both ran on identical inputs
+    return {"results": results, "candidate": _s3_table_diff(con, "ref_candidate", "opt_candidate"),
+            "candidate_member": _s3_table_diff(con, "ref_candidate_member", "opt_candidate_member")}
+
+
+S3_FOOTPRINT_DDL = """
+    CREATE TABLE footprint (footprint_id VARCHAR, source_key VARCHAR, source_id VARCHAR, licence_id VARCHAR,
+        county_key VARCHAR, county_relation VARCHAR, status VARCHAR, source_confidence DOUBLE,
+        source_attribute_conflicts VARCHAR[], geometry GEOMETRY, geometry_sha256 VARCHAR, area_m2 DOUBLE,
+        centroid_lon DOUBLE, centroid_lat DOUBLE, h3_r5 VARCHAR, h3_r9 VARCHAR, h3_r12 VARCHAR,
+        processing_run_id VARCHAR, pipeline_version VARCHAR)"""
+S3_PAIR_DDL = """
+    CREATE TABLE match_pair (a_footprint_id VARCHAR, b_footprint_id VARCHAR, match_band VARCHAR, match_confidence DOUBLE,
+        iou DOUBLE, centroid_distance_m DOUBLE, geometry_conflict BOOLEAN, likely_duplicate BOOLEAN)"""
+
+
+def _s3_load_candidate_inputs(con, footprints, pairs, coverage, shared) -> None:
+    """footprints: (id, source, county, county_relation, status, confidence, licence_id, attribute conflicts);
+    pairs: (a, b, band, match_confidence, iou, centroid_distance_m, geometry_conflict, likely_duplicate);
+    coverage: footprint ids (one row each — a footprint may be listed more than once); shared: (a, b)."""
+    con.execute(S3_FOOTPRINT_DDL)
+    con.execute(S3_PAIR_DDL)
+    con.execute("CREATE TABLE coverage_flag (footprint_id VARCHAR, other_source_key VARCHAR)")
+    con.execute("CREATE TABLE shared_origin_pair (a_footprint_id VARCHAR, b_footprint_id VARCHAR)")
+    import pyarrow as pa                                   # one statement per table (executemany costs ~1 ms a row)
+    text, real, flag = pa.string(), pa.float64(), pa.bool_()
+
+    def load(name, types, rows, insert):
+        if rows:
+            con.register("s3_rows", pa.table({f"c{i}": pa.array([r[i] for r in rows], type=t) for i, t in enumerate(types)}))
+            try:
+                con.execute(insert)
+            finally:
+                con.unregister("s3_rows")
+    fp = []
+    for k, (fid, source, county, relation, status, conf, licence, conflicts) in enumerate(footprints):
+        x, y = 36.8 + k * 1e-3, -1.3
+        fp.append([fid, source, f"footprints.{source}", licence, county, relation, status, conf, conflicts,
+                   f"POLYGON(({x} {y}, {x + 1e-4} {y}, {x + 1e-4} {y + 1e-4}, {x} {y + 1e-4}, {x} {y}))",
+                   hashlib.sha256(fid.encode()).hexdigest(), 100.0 + k, x + 5e-5, y + 5e-5,
+                   f"r5-{k % 2}", f"r9-{k % 5}", f"r12-{k}", "m4run-0000000000000000", "0.0.0"])
+    load("footprint", [text] * 7 + [real, pa.list_(text), text, text, real, real, real] + [text] * 5, fp,
+         "INSERT INTO footprint SELECT * REPLACE (ST_GeomFromText(c9) AS c9) FROM s3_rows")
+    load("match_pair", [text, text, text, real, real, real, flag, flag], [list(p) for p in pairs],
+         "INSERT INTO match_pair SELECT * FROM s3_rows")
+    load("coverage_flag", [text], [[c] for c in coverage], "INSERT INTO coverage_flag SELECT c0, 'x' FROM s3_rows")
+    load("shared_origin_pair", [text, text], [list(x) for x in shared], "INSERT INTO shared_origin_pair SELECT * FROM s3_rows")
+
+
+def _s3_candidate_cases():
+    """A hand-made input in which every behaviour of the candidate table occurs at least once (the test asserts that)."""
+    G, M, O, NBO, NKU, MSA = "google", "microsoft", "osm", "nairobi", "nakuru", "mombasa"
+    inc, lic = "included", lambda s: f"licence:{s}"   # noqa: E731
+    fp = [
+        # single-member candidates: with and without a confidence, without a licence id, with an attribute conflict
+        ("s_g", G, NBO, "within", inc, 0.80, lic(G), []), ("s_m", M, NBO, "within", inc, None, lic(M), []),
+        ("s_o_nolic", O, NKU, "straddles_boundary", inc, None, None, []),
+        ("s_g_conflict", G, MSA, "crosscheck_extent_only", inc, 0.90, lic(G), ["source_confidence", "source_area_m2"]),
+        ("s_g_excluded", G, NBO, "within", "excluded", 0.99, lic(G), []),          # never a member
+        # three sources, a full clique, a shared-origin pair inside it, two coverage flags on one member
+        ("t_g", G, NBO, "within", inc, 0.70, lic(G), []), ("t_m", M, NBO, "within", inc, None, lic(M), []),
+        ("t_o", O, NBO, "within", inc, None, lic(O), []),
+        # two sources in two counties, no shared-origin signal; the google member is the representative
+        ("p_m", M, NKU, "within", inc, None, lic(M), []), ("p_g", G, NBO, "straddles_boundary", inc, 0.65, lic(G), []),
+        # two sources without google and without any confidence: microsoft represents; one licence id is NULL
+        ("q_o", O, MSA, "within", inc, None, None, []), ("q_m", M, MSA, "within", inc, None, lic(M), ["source_height_m"]),
+        # within-source duplicates: the higher confidence represents; on a tie (or no confidence) the lower id
+        ("w_g1", G, NBO, "within", inc, 0.75, lic(G), []), ("w_g2", G, NBO, "within", inc, 0.90, lic(G), []),
+        ("x_o2", O, NKU, "within", inc, None, lic(O), []), ("x_o1", O, NKU, "within", inc, None, lic(O), []),
+        # ambiguous: a chain that is not a clique (its third pair is a review link INSIDE the candidate)
+        ("a_g", G, NBO, "within", inc, 0.72, lic(G), []), ("a_m", M, NBO, "within", inc, None, lic(M), []),
+        ("a_o", O, NBO, "within", inc, None, lic(O), []),
+        # ambiguous: a full clique with two members of one source
+        ("b_g1", G, MSA, "within", inc, 0.70, lic(G), []), ("b_g2", G, MSA, "within", inc, 0.70, lic(G), []),
+        ("b_m", M, MSA, "within", inc, None, lic(M), []),
+        # ambiguous: four members, two sources, a pair missing
+        ("c_g", G, NKU, "within", inc, None, lic(G), []), ("c_m1", M, NKU, "within", inc, None, lic(M), []),
+        ("c_m2", M, NKU, "within", inc, None, lic(M), []), ("c_g2", G, NKU, "within", inc, 0.66, lic(G), []),
+    ]
+    same, review, distinct = "likely_same", "review", "distinct"
+    pairs = [
+        ("t_g", "t_m", same, 0.90, 0.91, 0.4, False, False), ("t_g", "t_o", same, 0.88, 0.85, 1.1, False, False),
+        ("t_m", "t_o", same, 0.95, 0.99, 0.1, False, False),
+        ("p_g", "p_m", same, 0.86, 0.80, 2.5, False, False), ("q_m", "q_o", same, 0.90, 0.77, 0.9, False, False),
+        ("w_g1", "w_g2", same, 0.90, 0.93, 0.2, False, True), ("x_o1", "x_o2", same, 0.90, 0.97, 0.0, False, True),
+        ("a_g", "a_m", same, 0.90, 0.70, 1.0, False, False), ("a_m", "a_o", same, 0.87, 0.60, 2.0, False, False),
+        ("a_g", "a_o", review, 0.55, 0.30, 4.0, True, False),
+        ("b_g1", "b_g2", same, 0.90, 0.95, 0.3, False, True), ("b_g1", "b_m", same, 0.90, 0.90, 0.5, False, False),
+        ("b_g2", "b_m", same, 0.90, 0.89, 0.6, False, False),
+        ("c_g", "c_m1", same, 0.90, 0.80, 1.0, False, False), ("c_g", "c_m2", same, 0.90, 0.81, 1.2, False, False),
+        ("c_m1", "c_g2", same, 0.90, 0.82, 1.4, False, False), ("c_m1", "c_m2", review, 0.60, 0.40, 2.9, False, True),
+        # links that leave a candidate: review, geometry conflict, likely duplicate — alone and together
+        ("s_g", "p_g", review, 0.60, 0.35, 3.5, False, False), ("s_m", "t_m", distinct, 0.20, 0.10, 6.0, True, False),
+        ("w_g1", "s_g_conflict", distinct, 0.30, 0.55, 7.0, False, True),
+        ("s_o_nolic", "q_o", review, 0.70, 0.45, 2.2, True, True), ("t_o", "a_o", review, 0.52, 0.21, 4.4, False, False),
+        ("s_g_excluded", "s_m", same, 0.99, 0.99, 0.0, False, False),            # one end is not in any candidate
+    ]
+    coverage = ["s_g", "t_m", "t_m", "q_o", "c_m2", "s_g_excluded"]
+    shared = [("t_g", "t_m"), ("s_g", "s_m"), ("a_g", "a_o"), ("p_g", "p_m"), ("p_m", "p_g")]   # (s_g, s_m): two candidates
+    return fp, pairs, coverage, shared
+
+
+def test_s3_candidate_tables_equal_the_original_eight_cte_statement_on_every_column_and_row(tmp_path):
+    """Differential test of the sequential candidate aggregation against the statement it replaced (a71eb47), on an
+    input that holds every behaviour of the candidate table. Every column and every row of `candidate` and
+    `candidate_member` is compared, in both directions; the comparison itself is shown to see a single changed value."""
+    con = connect(":memory:", tmp_path / "tmp", "512MB", 2)
+    try:
+        _s3_load_candidate_inputs(con, *_s3_candidate_cases())
+        d = _s3_differential_candidates(con)
+        assert d["results"]["opt"] == d["results"]["ref"] == {"cluster_iterations": 3, "candidates": 12}
+        for t in ("candidate", "candidate_member"):
+            assert d[t]["equal"], d[t]
+            assert d[t]["only_in_a"] == d[t]["only_in_b"] == 0 and d[t]["rows_a"] == d[t]["rows_b"]
+        assert (d["candidate"]["rows_a"], len(d["candidate"]["columns_a"])) == (12, 40)
+        assert (d["candidate_member"]["rows_a"], len(d["candidate_member"]["columns_a"])) == (25, 5)
+        # … and value by value in Python (exact floats, list order, column order), ordered by the key
+        sel = ", ".join(f'hex(ST_AsWKB("{c}"))' if t.startswith("GEOMETRY") else f'"{c}"' for c, t in d["candidate"]["columns_a"])
+        assert (con.execute(f"SELECT {sel} FROM opt_candidate ORDER BY candidate_id").fetchall()
+                == con.execute(f"SELECT {sel} FROM ref_candidate ORDER BY candidate_id").fetchall())
+        assert (con.execute("SELECT * FROM opt_candidate_member ORDER BY candidate_id, footprint_id").fetchall()
+                == con.execute("SELECT * FROM ref_candidate_member ORDER BY candidate_id, footprint_id").fetchall())
+
+        # the input really exercises each behaviour (asserted on the optimised result)
+        q = lambda sql: con.execute(sql).fetchall()   # noqa: E731
+        by = {r[0]: r[1:] for r in q("""
+            SELECT m.footprint_id, c.candidate_status, c.member_count, c.n_sources, c.representative_footprint_id,
+                   c.source_corroboration, c.shared_origin_links, c.review_links, c.conflict_links, c.review_reasons,
+                   c.detection_confidence, c.member_licence_ids, c.match_confidence, c.min_member_iou,
+                   c.max_member_centroid_distance_m, c.county_key, c.review_required
+            FROM opt_candidate c JOIN opt_candidate_member m USING (candidate_id)""")}
+        assert {v[0] for v in by.values()} == {"single_source", "multi_source_consistent", "within_source_duplicate", "ambiguous"}
+        assert {r for v in by.values() for r in v[8]} == {
+            "ambiguous_grouping", "likely_duplicate_in_source", "review_band_link_to_other_candidate",
+            "conflicting_source_geometry", "likely_duplicate_of_other_candidate", "possible_merged_footprint",
+            "source_attribute_conflict"}
+        assert {v[4] for v in by.values()} == {"single_source", "multi_source_qualified_suspected_shared_origin",
+                                               "multi_source_no_shared_origin_signal"}
+        assert "s_g_excluded" not in by and len(by) == 25
+        assert by["s_g"][:3] == ("single_source", 1, 1) and by["s_g"][9] == 0.80 and by["s_g"][5] == 0   # (s_g, s_m): not internal
+        assert by["s_g"][8] == ["review_band_link_to_other_candidate", "possible_merged_footprint"]
+        assert by["s_m"][9] is None and by["s_m"][8] == ["conflicting_source_geometry"] and by["s_m"][7] == 1
+        assert by["s_o_nolic"][10] == [None] and by["s_o_nolic"][8] == [
+            "review_band_link_to_other_candidate", "conflicting_source_geometry", "likely_duplicate_of_other_candidate"]
+        assert by["s_g_conflict"][8] == ["likely_duplicate_of_other_candidate", "source_attribute_conflict"]
+        assert by["t_g"][:6] == ("multi_source_consistent", 3, 3, "t_g", "multi_source_qualified_suspected_shared_origin", 1)
+        assert by["t_g"][6:8] == (1, 1) and by["t_g"][11:14] == (0.88, 0.85, 1.1)          # one review, one conflict link out
+        assert by["t_g"][8] == ["review_band_link_to_other_candidate", "conflicting_source_geometry", "possible_merged_footprint"]
+        assert by["p_m"][:6] == ("multi_source_consistent", 2, 2, "p_g", "multi_source_qualified_suspected_shared_origin", 2)
+        assert by["p_m"][14] == "nairobi"                                           # a member of another county than its candidate
+        assert by["q_o"][:5] == ("multi_source_consistent", 2, 2, "q_m", "multi_source_no_shared_origin_signal")
+        assert by["q_o"][9] is None and by["q_o"][10] == ["licence:microsoft", None]
+        assert by["q_o"][8] == ["review_band_link_to_other_candidate", "conflicting_source_geometry",
+                                "likely_duplicate_of_other_candidate", "possible_merged_footprint", "source_attribute_conflict"]
+        assert by["w_g1"][:4] == ("within_source_duplicate", 2, 1, "w_g2") and by["w_g1"][9] == 0.90
+        assert by["w_g1"][8] == ["likely_duplicate_in_source", "likely_duplicate_of_other_candidate"]
+        assert by["x_o2"][:4] == ("within_source_duplicate", 2, 1, "x_o1") and by["x_o2"][15] is True
+        assert by["a_o"][:4] == ("ambiguous", 3, 3, "a_g") and by["a_o"][5] == 1 and by["a_o"][11:14] == (0.55, 0.30, 4.0)
+        assert by["b_m"][:4] == ("ambiguous", 3, 2, "b_g1") and by["c_m2"][:4] == ("ambiguous", 4, 2, "c_g2")
+        assert sum(1 for v in by.values() if not v[15]) == 0 and q("SELECT count(*) FROM opt_candidate WHERE NOT review_required") == [(0,)]
+
+        # the comparison is not blind: one changed value, one missing row and one repeated row are each reported
+        con.execute("CREATE TABLE mut AS SELECT * FROM opt_candidate")
+        con.execute("UPDATE mut SET review_links = review_links + 1 WHERE representative_footprint_id = 't_g'")
+        x = _s3_table_diff(con, "ref_candidate", "mut")
+        assert (x["equal"], x["only_in_a"], x["only_in_b"]) == (False, 1, 1)
+        con.execute("CREATE OR REPLACE TABLE mut AS SELECT * FROM opt_candidate WHERE representative_footprint_id <> 't_g'")
+        x = _s3_table_diff(con, "ref_candidate", "mut")
+        assert (x["equal"], x["only_in_a"], x["only_in_b"]) == (False, 1, 0)
+        con.execute("INSERT INTO mut SELECT * FROM opt_candidate WHERE representative_footprint_id IN ('t_g', 's_g', 's_g')")
+        con.execute("INSERT INTO mut SELECT * FROM opt_candidate WHERE representative_footprint_id = 's_g'")
+        x = _s3_table_diff(con, "ref_candidate", "mut")
+        assert (x["equal"], x["only_in_a"], x["only_in_b"], x["rows_b"]) == (False, 0, 2, 14)
+        con.execute("CREATE OR REPLACE TABLE mut AS SELECT * EXCLUDE (review_links), review_links::INTEGER AS review_links FROM opt_candidate")
+        assert _s3_table_diff(con, "ref_candidate", "mut")["columns_equal"] is False
+    finally:
+        con.close()
+
+
+def _s3_random_candidate_inputs(seed: int, n: int = 160):
+    """A seeded random input: footprints in blocks of at most five (so that clustering converges quickly), random
+    links of every band inside and between blocks, random flags, conflicts, statuses, confidences and licence ids."""
+    rnd = random.Random(seed)
+    sources, counties = ["google", "microsoft", "osm"], ["nairobi", "nakuru", "mombasa"]
+    ids = [f"f{seed:02d}-{i:04d}" for i in range(n)]
+    fp = []
+    for fid in ids:
+        s = rnd.choice(sources)
+        fp.append((fid, s, rnd.choice(counties), rnd.choice(["within", "straddles_boundary", "crosscheck_extent_only"]),
+                   "excluded" if rnd.random() < 0.05 else "included",
+                   None if rnd.random() < 0.45 else rnd.choice([0.65, 0.7, 0.7, 0.8125, 0.9]),
+                   None if rnd.random() < 0.1 else f"licence:{s}",
+                   rnd.sample(["source_confidence", "source_area_m2", "source_height_m"], rnd.choice([0, 0, 0, 1, 2]))))
+    pairs, seen = [], set()
+
+    def add(a, b, band):
+        if a != b and (a, b) not in seen and (b, a) not in seen:
+            seen.add((a, b))
+            pairs.append((a, b, band, rnd.choice([0.5, 0.6, 0.85, 0.9, 0.95]), rnd.choice([0.2, 0.5, 0.75, 0.99]),
+                          rnd.choice([0.0, 0.5, 2.5, 4.75]), rnd.random() < 0.2, rnd.random() < 0.2))
+    for start in range(0, n, 5):
+        block = ids[start:start + 5]
+        for i, a in enumerate(block):
+            for b in block[i + 1:]:
+                r = rnd.random()
+                if r < 0.35:
+                    add(a, b, "likely_same")
+                elif r < 0.5:
+                    add(a, b, rnd.choice(["review", "distinct"]))
+    for _ in range(n // 2):
+        a, b = rnd.sample(ids, 2)
+        if ids.index(a) // 5 != ids.index(b) // 5:
+            add(a, b, rnd.choice(["review", "review", "distinct"]))
+    coverage = [rnd.choice(ids) for _ in range(n // 4)]
+    shared = [(a, b) for a, b, *_ in rnd.sample(pairs, len(pairs) // 4)] + [tuple(rnd.sample(ids, 2)) for _ in range(5)]
+    return fp, pairs, coverage, shared
+
+
+def test_s3_candidate_tables_equal_the_original_statement_on_seeded_random_inputs(tmp_path):
+    """The same complete differential comparison on 24 seeded random inputs (3 840 footprints), in two databases of
+    twelve seeds each — in one the optimised implementation runs first, in the other the reference: no input shape
+    was chosen by hand, and no result depends on which ran first."""
+    seen = {"status": set(), "reasons": set(), "corroboration": set(), "candidates": 0, "members": 0, "multi": 0}
+    for half, reference_first in ((range(0, 12), False), (range(12, 24), True)):
+        parts = [_s3_random_candidate_inputs(seed) for seed in half]
+        con = connect(":memory:", tmp_path / f"tmp-{half[0]}", "512MB", 2)
+        try:
+            _s3_load_candidate_inputs(con, *(sum((p[k] for p in parts), []) for k in range(4)))
+            d = _s3_differential_candidates(con, reference_first=reference_first)
+            assert d["candidate"]["equal"] and d["candidate_member"]["equal"], d
+            assert d["results"]["opt"] == d["results"]["ref"]
+            assert len(d["candidate"]["columns_a"]) == 40 and len(d["candidate_member"]["columns_a"]) == 5
+            seen["candidates"] += d["candidate"]["rows_a"]
+            seen["members"] += d["candidate_member"]["rows_a"]
+            for status, reasons, corr, members in con.execute(
+                    "SELECT candidate_status, review_reasons, source_corroboration, member_count FROM opt_candidate").fetchall():
+                seen["status"].add(status)
+                seen["reasons"].update(reasons)
+                seen["corroboration"].add(corr)
+                seen["multi"] += members > 1
+        finally:
+            con.close()
+    assert seen["status"] == {"single_source", "multi_source_consistent", "within_source_duplicate", "ambiguous"}
+    assert len(seen["reasons"]) == 7 and len(seen["corroboration"]) == 3
+    assert (seen["members"], seen["candidates"], seen["multi"]) == (3664, 1495, 843)       # the seeds are fixed: so is this
+
+
+class _S3Capture(_Recording):
+    """A recording connection that also looks at working tables just before the statement that drops them: the row
+    count of each (`dropped`), and — for names listed in `keep` — a copy that outlives the drop (`<name>_seen`)."""
+
+    def __init__(self, con, keep=()):
+        super().__init__(con)
+        self.keep, self.dropped = tuple(keep), {}
+
+    def execute(self, sql, *args):
+        if sql.lstrip().upper().startswith("DROP TABLE"):
+            for part in sql.split(";"):
+                name = part.replace("IF EXISTS", "").split()[-1]
+                try:
+                    self.dropped[name] = self._con.execute(f"SELECT count(*) FROM {name}").fetchone()[0]
+                except duckdb.Error:
+                    continue
+                if name in self.keep:
+                    self._con.execute(f"CREATE OR REPLACE TABLE {name}_seen AS SELECT * FROM {name}")
+        return super().execute(sql, *args)
+
+
+def _s3_candidate_workload(con, blocks: int) -> dict:
+    """A regular workload of `blocks` × 12 footprints in which every one of the eight candidate aggregates has work to
+    do, with outcomes known in closed form. Per block (ids b … b+11; sources g m o | g m | o g m | g g | m | o):
+    a three-source clique (b, b+1, b+2), a two-source pair (b+3, b+4), a chain that is not a clique (b+5 – b+6 – b+7,
+    its third pair a review link), a within-source duplicate (b+8, b+9) and two single footprints (b+10, b+11) joined
+    by a conflicting review link. Every 2nd block has a likely-duplicate link between two candidates, every 3rd a
+    second coverage flag, every 4th an attribute conflict, every 5th a shared-origin pair, every 7th a NULL licence."""
+    n = blocks * 12
+    con.execute(f"""
+        CREATE TABLE footprint AS
+        SELECT 'fp:' || lpad(i::VARCHAR, 9, '0') AS footprint_id,
+               (['google', 'microsoft', 'osm', 'google', 'microsoft', 'osm', 'google', 'microsoft', 'google', 'google',
+                 'microsoft', 'osm'])[i % 12 + 1] AS source_key,
+               'footprints.x' AS source_id,
+               CASE WHEN i % 12 = 11 AND (i // 12) % 7 = 0 THEN NULL
+                    ELSE 'licence:' || (['g', 'm', 'o', 'g', 'm', 'o', 'g', 'm', 'g', 'g', 'm', 'o'])[i % 12 + 1] END AS licence_id,
+               (['nairobi', 'nakuru', 'mombasa'])[(i // 12) % 3 + 1] AS county_key, 'within' AS county_relation,
+               'included' AS status,
+               CASE WHEN i % 12 IN (0, 3, 6, 8, 9) THEN 0.65 + (i % 30) / 100.0 END AS source_confidence,
+               CASE WHEN i % 12 = 11 AND (i // 12) % 4 = 0 THEN ['source_area_m2'] ELSE []::VARCHAR[] END AS source_attribute_conflicts,
+               ST_Point(36.0 + (i % 1000) * 1e-4, -1.0 - (i // 1000) * 1e-4) AS geometry, md5(i::VARCHAR) AS geometry_sha256,
+               20.0 + i % 400 AS area_m2, 36.0 + (i % 1000) * 1e-4 AS centroid_lon, -1.0 - (i // 1000) * 1e-4 AS centroid_lat,
+               'r5-' || (i // 60000) AS h3_r5, 'r9-' || (i // 600) AS h3_r9, 'r12-' || i AS h3_r12,
+               'm4run-0000000000000000' AS processing_run_id, '0.0.0' AS pipeline_version
+        FROM range({n}) t(i)""")
+    con.execute(f"""
+        CREATE TABLE match_pair AS
+        SELECT 'fp:' || lpad((b + x)::VARCHAR, 9, '0') AS a_footprint_id, 'fp:' || lpad((b + y)::VARCHAR, 9, '0') AS b_footprint_id,
+               band AS match_band, 0.5 + ((b + x) % 50) / 100.0 AS match_confidence, 0.2 + ((b + y) % 80) / 100.0 AS iou,
+               ((b + x + y) % 500) / 100.0 AS centroid_distance_m, conflict AS geometry_conflict, dup AS likely_duplicate
+        FROM (SELECT i * 12 AS b FROM range({blocks}) t(i)) blk,
+             (VALUES (0, 1, 'likely_same', false, false, 1), (0, 2, 'likely_same', false, false, 1),
+                     (1, 2, 'likely_same', false, false, 1), (3, 4, 'likely_same', false, false, 1),
+                     (5, 6, 'likely_same', false, false, 1), (6, 7, 'likely_same', false, false, 1),
+                     (5, 7, 'review', false, false, 1), (8, 9, 'likely_same', false, true, 1),
+                     (10, 11, 'review', true, false, 1), (4, 10, 'distinct', false, true, 2)) v(x, y, band, conflict, dup, every)
+        WHERE (b // 12) % every = 0""")
+    con.execute(f"""CREATE TABLE coverage_flag AS
+                    SELECT 'fp:' || lpad((i * 12 + 10)::VARCHAR, 9, '0') AS footprint_id FROM range({blocks}) t(i)
+                    UNION ALL SELECT 'fp:' || lpad((i * 12 + 1)::VARCHAR, 9, '0') FROM range(0, {blocks}, 3) t(i)""")
+    con.execute(f"""CREATE TABLE shared_origin_pair AS
+                    SELECT 'fp:' || lpad((i * 12)::VARCHAR, 9, '0') AS a_footprint_id,
+                           'fp:' || lpad((i * 12 + 1)::VARCHAR, 9, '0') AS b_footprint_id FROM range(0, {blocks}, 5) t(i)""")
+    every = lambda k: -(-blocks // k)   # noqa: E731   blocks 0, k, 2k, … → ceil(blocks / k)
+    return {
+        "footprints": n, "pairs": 9 * blocks + every(2), "candidates": 6 * blocks,
+        "parts": {"mem": 6 * blocks, "intra": 4 * blocks, "ext": 2 * blocks + every(2), "cov": blocks + every(3),
+                  "so": every(5), "ac": every(4), "det": 6 * blocks, "lic": 6 * blocks},
+        "status": {"multi_source_consistent": 2 * blocks, "ambiguous": blocks, "within_source_duplicate": blocks,
+                   "single_source": 2 * blocks},
+        "reasons": {"ambiguous_grouping": blocks, "likely_duplicate_in_source": blocks,
+                    "review_band_link_to_other_candidate": 2 * blocks, "conflicting_source_geometry": 2 * blocks,
+                    "likely_duplicate_of_other_candidate": 2 * every(2), "possible_merged_footprint": blocks + every(3),
+                    "source_attribute_conflict": every(4)},
+        "corroboration": {"single_source": 3 * blocks, "multi_source_qualified_suspected_shared_origin": every(5),
+                          "multi_source_no_shared_origin_signal": 3 * blocks - every(5)},
+        "review_required": 4 * blocks + every(2) + every(3), "null_licence_candidates": every(7)}
+
+
+def _s3_assert_candidate_workload(con, expect: dict, table: str = "candidate") -> None:
+    group = lambda sql: dict(con.execute(sql).fetchall())   # noqa: E731
+    assert group(f"SELECT candidate_status, count(*) FROM {table} GROUP BY 1") == expect["status"]
+    assert group(f"SELECT r, count(*) FROM (SELECT unnest(review_reasons) AS r FROM {table}) GROUP BY 1") == expect["reasons"]
+    assert group(f"SELECT source_corroboration, count(*) FROM {table} GROUP BY 1") == expect["corroboration"]
+    assert con.execute(f"""SELECT count(*), count(DISTINCT candidate_id), count(*) FILTER (WHERE review_required),
+                                  count(*) FILTER (WHERE len(list_filter(member_licence_ids, x -> x IS NULL)) > 0), sum(member_count)
+                           FROM {table}""").fetchone() == (
+        expect["candidates"], expect["candidates"], expect["review_required"], expect["null_licence_candidates"], expect["footprints"])
+
+
+# Calibrated when the test was written (DuckDB 1.5.6, 2 threads, file database): the optimised path completed this
+# workload at 256 MB and 384 MB and one 2.4 times as large at 384 MB, so 384 MB leaves a margin for another machine
+# or engine version. At these sizes the pre-Stage-3 statement completes too — the separation seen on the real data
+# (4.56 million candidates at 3 GB) does not appear at a size a routine test can afford; see the README.
+S3_CANDIDATE_MEMORY = {"blocks": 25_000, "memory_limit": "384MB", "threads": 2}
+
+
+def test_s3_build_candidates_completes_a_bounded_memory_workload_with_all_eight_aggregates(tmp_path, record_testsuite_property):
+    """Synthetic regression evidence for the candidate fix (it is not a county-scale proof): 300 000 footprints,
+    237 500 pairs and 150 000 candidates under a 384 MB DuckDB limit on 2 threads, on a file database (as in the pipeline).
+    Every one of the eight aggregates has rows; their row counts, the candidate table's statuses, review reasons,
+    corroboration and licence lists are checked against closed-form expectations, and no working table is left.
+
+    The pre-Stage-3 statement is then run on the same input under the same limit. Whether it completes depends on
+    the machine and the DuckDB version, so nothing is asserted about that; where it does complete, its tables must
+    equal the optimised ones completely. Size, limit, runtimes and both outcomes go to the JUnit report."""
+    cfg = S3_CANDIDATE_MEMORY
+    con = _S3Capture(connect(tmp_path / "w.duckdb", tmp_path / "tmp", cfg["memory_limit"], cfg["threads"]))
+    try:
+        expect = _s3_candidate_workload(con, cfg["blocks"])
+        assert con.execute("SELECT count(*) FROM match_pair").fetchone()[0] == expect["pairs"]
+        con.statements.clear()
+        t0 = time.monotonic()
+        res = matching.build_candidates(con, Params(), "m4run-0000000000000000")
+        seconds = round(time.monotonic() - t0, 2)
+        assert res == {"cluster_iterations": 3, "candidates": expect["candidates"]}
+        assert {k[5:]: v for k, v in con.dropped.items() if k.startswith("cand_")} == expect["parts"]   # all eight, with rows
+        made = [st.split()[5] for st in con.statements if st.startswith("CREATE OR REPLACE TEMP TABLE cand_")]
+        assert made == [f"cand_{p}" for p in S3_CANDIDATE_PARTS]
+        _s3_assert_candidate_workload(con, expect)
+        assert con.execute("SELECT count(*) FROM candidate_member").fetchone()[0] == expect["footprints"]
+        left = [r[0] for r in con.execute("SELECT table_name FROM duckdb_tables() WHERE temporary OR table_name LIKE 'cand\\_%' "
+                                          "ESCAPE '\\' OR table_name IN ('edge', 'label', 'label2')").fetchall()]
+        assert left == []
+        for t in ("candidate", "candidate_member"):
+            con.execute(f"CREATE TABLE opt_{t} AS SELECT * FROM {t}")
+        t0 = time.monotonic()
+        try:
+            _s3_reference_build_candidates(con, Params(), "m4run-0000000000000000")
+            reference = "completed"
+        except duckdb.Error as exc:                       # typically OutOfMemoryException — recorded, never required
+            reference = type(exc).__name__
+        ref_seconds = round(time.monotonic() - t0, 2)
+        if reference == "completed":
+            for t in ("candidate", "candidate_member"):
+                d = _s3_table_diff(con, t, f"opt_{t}")
+                assert d["equal"], d
+        for k, v in {"footprints": expect["footprints"], "pairs": expect["pairs"], "candidates": expect["candidates"],
+                     "memory_limit": cfg["memory_limit"], "threads": cfg["threads"], "optimised": "completed",
+                     "optimised_seconds": seconds, "reference_eight_cte_statement": reference,
+                     "reference_seconds": ref_seconds}.items():
+            record_testsuite_property(f"s3_candidates_{k}", v)
+    finally:
+        con.close()
+
+
+# ---- ingestion: the working table itself, compared with the aggregate over all footprints -----------------------
+S3_OCC_SHAPES = {
+    # (footprint_id, file, row, record_sha256, confidence, area, height, latitude, longitude, properties)
+    "mixed": [
+        ("gob:single", "a.csv.gz", 1, "s1", 0.81, 40.0, None, -1.30, 36.80, None),
+        ("gob:single_all_null", "b.csv.gz", 1, "s3", None, None, None, None, None, None),
+        ("gob:single_props", "b.csv.gz", 2, "s4", 0.9, 30.0, 7.5, -1.32, 36.82, '{"height":7.5,"confidence":null}'),
+        ("gob:dup", "a.csv.gz", 4, "d2", 0.70, 20.0, None, -1.34, 36.84, None),
+        ("gob:dup", "b.csv.gz", 3, "d2", 0.70, 20.0, None, -1.34, 36.84, None),
+        ("gob:dup_all_null", "a.csv.gz", 12, "d3", None, None, None, None, None, None),
+        ("gob:dup_all_null", "a.csv.gz", 13, "d3", None, None, None, None, None, None),
+        # a provider centroid that differs (latitude only), then latitude AND longitude against NULL
+        ("gob:var_lat", "a.csv.gz", 5, "v1", 0.66, 80.0, None, -1.35, 36.85, None),
+        ("gob:var_lat", "a.csv.gz", 6, "v2", 0.66, 80.0, None, -1.3500001, 36.85, None),
+        ("gob:var_centroid_null", "a.csv.gz", 7, "v3", 0.88, 33.0, None, None, None, None),
+        ("gob:var_centroid_null", "b.csv.gz", 4, "v4", 0.88, 33.0, None, -1.36, 36.86, None),
+        # properties only (the Microsoft shape: same geometry, another properties object), and a value against NULL
+        ("gob:var_props", "a.csv.gz", 8, "v5", None, None, None, None, None, '{"height":3.0,"confidence":null}'),
+        ("gob:var_props", "b.csv.gz", 5, "v6", None, None, None, None, None, '{"height":null,"confidence":null}'),
+        ("gob:var_props", "b.csv.gz", 6, "v7", None, None, None, None, None, None),
+        # every compared attribute differs, over four rows of which one is a byte-identical copy
+        ("gob:var_all", "a.csv.gz", 9, "v8", 0.70, 10.0, 2.0, -1.40, 36.90, '{"a":1}'),
+        ("gob:var_all", "a.csv.gz", 10, "v9", 0.71, 11.0, 2.5, -1.41, 36.91, '{"a":2}'),
+        ("gob:var_all", "b.csv.gz", 7, "v9", 0.71, 11.0, 2.5, -1.41, 36.91, '{"a":2}'),
+        ("gob:var_all", "c.csv.gz", 1, "v10", None, 12.0, None, -1.42, None, None),
+        # same values, other bytes: a variant without any conflict
+        ("gob:var_same_values", "a.csv.gz", 11, "v11", 0.8, 44.0, None, -1.38, 36.88, None),
+        ("gob:var_same_values", "c.csv.gz", 2, "v12", 0.8, 44.0, None, -1.38, 36.88, None),
+    ],
+    # the two edges of the split: no footprint reaches the aggregate (the real Stage 3 data), every footprint does
+    "all_single": [("gob:s%d" % i, "a.csv.gz", i, "h%d" % i, None if i % 3 == 0 else 0.7 + i / 100, 10.0 * i, None,
+                    None if i % 4 == 0 else -1.3 - i / 1000, 36.8, None) for i in range(1, 9)],
+    "all_multi": [("gob:m%d" % (i // 2), "a.csv.gz", i, "h%d" % (i if i % 4 else i + 1), 0.7 + (i % 3) / 100, 10.0, None,
+                   -1.3, 36.8, None) for i in range(2, 14)],
+}
+
+
+@pytest.mark.parametrize("shape", sorted(S3_OCC_SHAPES))
+def test_s3_occ_agg_working_table_equals_the_aggregate_over_all_footprints(tmp_path, shape):
+    """The optimised consolidate_occurrences writes `occ_agg` in two parts (aggregate for footprints with several
+    occurrences, direct rows for the others). The table is captured just before it is dropped and compared — column
+    names, order and SQL types, and every row in both directions — with the pre-Stage-3 aggregate over all
+    footprints, including the columns that never reach `stg` (provider centroid, properties) and the empty conflict
+    list / empty value object of a footprint without a conflict. A second source in the same tables is not touched."""
+    con = _S3Capture(connect(":memory:", tmp_path / "t", "512MB", 2), keep=("occ_agg",))
+    try:
+        _s3_stage(con, S3_OCC_SHAPES[shape])
+        # another source that shares the working tables, with a conflict of its own: it must stay as staged
+        con.execute("""INSERT INTO occ SELECT 'microsoft', 'msb:' || footprint_id, 'ms/' || occurrence_key, 'ms/' || source_file,
+                              source_tile_id, 'geojsonl_line', locator_value, 'geojsonl_line:' || locator_value, NULL, record_sha256,
+                              source_confidence, source_area_m2, source_height_m, source_latitude, source_longitude,
+                              source_properties, NULL, NULL FROM occ""")
+        other = con.execute("SELECT * FROM occ WHERE source_key = 'microsoft' ORDER BY occurrence_key").fetchall()
+        ingest.consolidate_occurrences(con, "google")
+        con.execute(f"CREATE TABLE occ_agg_ref AS {_s3_aggregate_over_all_footprints('google')}")
+        d = _s3_table_diff(con, "occ_agg_ref", "occ_agg_seen")
+        assert d["equal"], d
+        footprints = len({r[0] for r in S3_OCC_SHAPES[shape]})
+        assert d["rows_a"] == d["rows_b"] == footprints and d["only_in_a"] == d["only_in_b"] == 0
+        assert d["columns_a"] == [("footprint_id", "VARCHAR"), ("n", "BIGINT"), ("files", "VARCHAR[]"), ("n_dup", "BIGINT"),
+                                  ("n_var", "BIGINT"), ("source_confidence", "DOUBLE"), ("source_area_m2", "DOUBLE"),
+                                  ("source_height_m", "DOUBLE"), ("source_latitude", "DOUBLE"), ("source_longitude", "DOUBLE"),
+                                  ("source_properties", "VARCHAR"), ("conflicts", "VARCHAR[]"), ("vals", "VARCHAR")]
+        # a footprint without a conflict: an empty list (not NULL) and the empty JSON object, from either part
+        assert con.execute("SELECT DISTINCT conflicts, vals, conflicts IS NULL, vals IS NULL FROM occ_agg_seen "
+                           "WHERE len(conflicts) = 0").fetchall() in ([], [([], "{}", False, False)])
+        multi = con.dropped["occ_multi"]
+        assert multi == len({r[0] for r in S3_OCC_SHAPES[shape]
+                             if sum(1 for x in S3_OCC_SHAPES[shape] if x[0] == r[0]) > 1})
+        assert {"mixed": (7, 10), "all_single": (0, 8), "all_multi": (6, 6)}[shape] == (multi, footprints)
+        assert con.execute("SELECT * FROM occ WHERE source_key = 'microsoft' ORDER BY occurrence_key").fetchall() == other
+        if shape != "mixed":
+            return
+        got = {r[0]: r[1:] for r in con.execute("SELECT * FROM occ_agg_seen").fetchall()}
+        assert got["gob:single"] == (1, ["a.csv.gz"], 0, 0, 0.81, 40.0, None, -1.30, 36.80, None, [], "{}")
+        assert got["gob:single_all_null"] == (1, ["b.csv.gz"], 0, 0, None, None, None, None, None, None, [], "{}")
+        assert got["gob:single_props"][9] == '{"height":7.5,"confidence":null}'
+        assert got["gob:dup"] == (2, ["a.csv.gz", "b.csv.gz"], 1, 0, 0.70, 20.0, None, -1.34, 36.84, None, [], "{}")
+        assert got["gob:dup_all_null"] == (2, ["a.csv.gz"], 1, 0, None, None, None, None, None, None, [], "{}")
+        assert got["gob:var_lat"][2:4] == (0, 1) and got["gob:var_lat"][7] is None and got["gob:var_lat"][10] == ["source_latitude"]
+        assert json.loads(got["gob:var_lat"][11]) == {"source_latitude": [-1.3500001, -1.35]}
+        assert got["gob:var_centroid_null"][10] == ["source_latitude", "source_longitude"]
+        assert json.loads(got["gob:var_centroid_null"][11]) == {"source_latitude": [None, -1.36], "source_longitude": [None, 36.86]}
+        assert got["gob:var_props"][:4] == (3, ["a.csv.gz", "b.csv.gz"], 0, 2) and got["gob:var_props"][10] == ["source_properties"]
+        assert json.loads(got["gob:var_props"][11]) == {
+            "source_properties": [None, '{"height":3.0,"confidence":null}', '{"height":null,"confidence":null}']}
+        assert got["gob:var_all"][:4] == (4, ["a.csv.gz", "b.csv.gz", "c.csv.gz"], 1, 2)
+        assert got["gob:var_all"][4:10] == (None,) * 6 and got["gob:var_all"][10] == list(ingest.OCC_ATTRIBUTES)
+        assert json.loads(got["gob:var_all"][11])["source_confidence"] == [None, 0.7, 0.71]
+        assert got["gob:var_same_values"] == (2, ["a.csv.gz", "c.csv.gz"], 0, 1, 0.8, 44.0, None, -1.38, 36.88, None, [], "{}")
+        # each occurrence keeps its role; a copy names the first occurrence it repeats (in the same or another file)
+        roles = {r[0]: r[1:] for r in con.execute(
+            "SELECT occurrence_key, occurrence_role, duplicate_of FROM occ WHERE source_key = 'google'").fetchall()}
+        assert roles["b.csv.gz#csv_data_row:3"] == ("exact_duplicate_in_source", "a.csv.gz#csv_data_row:4")
+        assert roles["a.csv.gz#csv_data_row:13"] == ("exact_duplicate_in_source", "a.csv.gz#csv_data_row:12")
+        assert roles["b.csv.gz#csv_data_row:7"] == ("exact_duplicate_in_source", "a.csv.gz#csv_data_row:10")
+        assert roles["a.csv.gz#csv_data_row:10"] == ("variant_of_footprint_in_source", None)
+        assert roles["c.csv.gz#csv_data_row:1"] == ("variant_of_footprint_in_source", None)
+        assert roles["a.csv.gz#csv_data_row:9"] == ("primary", None)
+        assert sorted(con.execute("SELECT occurrence_role, count(*) FROM occ WHERE source_key = 'google' GROUP BY 1").fetchall()) == [
+            ("exact_duplicate_in_source", 3), ("primary", 10), ("variant_of_footprint_in_source", 7)]
+        acc = dict(con.execute("SELECT source_file || '|' || bucket, n FROM accounting WHERE source_key = 'google'").fetchall())
+        assert acc == {"a.csv.gz|exact_duplicate_in_source": 1, "b.csv.gz|exact_duplicate_in_source": 2,
+                       "a.csv.gz|variant_of_footprint_in_source": 2, "b.csv.gz|variant_of_footprint_in_source": 3,
+                       "c.csv.gz|variant_of_footprint_in_source": 2}
+        # … and the footprint (stg) carries the agreed values, NULL where they differ, with every value listed
+        stg = {r[0]: r[1:] for r in con.execute("""
+            SELECT footprint_id, source_file, source_occurrences, source_file_count, exact_duplicate_occurrences,
+                   variant_occurrences, source_confidence, source_area_m2, source_attribute_conflicts, source_attribute_values
+            FROM stg WHERE source_key = 'google'""").fetchall()}
+        assert stg["gob:var_all"][:7] == ("a.csv.gz", 4, 3, 1, 2, None, None) and stg["gob:var_all"][7] == list(ingest.OCC_ATTRIBUTES)
+        assert stg["gob:dup"] == ("a.csv.gz", 2, 2, 1, 0, 0.70, 20.0, [], None) and len(stg) == 10
     finally:
         con.close()

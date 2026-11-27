@@ -224,13 +224,27 @@ def consolidate_occurrences(con, source_key: str) -> None:
         f"{{'key': {sql_str(a)}, 'value': CASE WHEN count(DISTINCT coalesce({a}::VARCHAR, '<NULL>')) > 1 "
         f"THEN to_json(list(DISTINCT {a} ORDER BY {a} NULLS FIRST)) END}}" for a in OCC_ATTRIBUTES) \
         + "], x -> x.value IS NOT NULL)))::VARCHAR"
+    # Only a footprint with SEVERAL occurrences can disagree with itself, so only those are aggregated. The ordered
+    # and DISTINCT lists below are per-group state that DuckDB cannot spill to disk: evaluated for every footprint
+    # of a county-scale acquisition (M4 Stage 3: 4,761,336 Google occurrences, every one the only occurrence of its
+    # footprint) the statement ran out of memory at the 3 GB limit. A footprint with one occurrence gets the row
+    # the aggregate would give it — one occurrence, its own file, no duplicate, no variant, its own values, no
+    # conflict — written directly. Same rows, same column types (tested against the aggregate over all footprints).
+    con.execute("""CREATE OR REPLACE TEMP TABLE occ_multi AS
+                   SELECT footprint_id FROM occ WHERE source_key = ? GROUP BY footprint_id HAVING count(*) > 1""",
+                [source_key])
     con.execute(f"""
         CREATE OR REPLACE TEMP TABLE occ_agg AS
         SELECT footprint_id, count(*) AS n, list(DISTINCT source_file ORDER BY source_file) AS files,
                count(*) FILTER (WHERE occurrence_role = 'exact_duplicate_in_source') AS n_dup,
                count(*) FILTER (WHERE occurrence_role = 'variant_of_footprint_in_source') AS n_var,
                {agreed}, {conflicts} AS conflicts, {values} AS vals
-        FROM occ WHERE source_key = ? GROUP BY footprint_id""", [source_key])
+        FROM occ SEMI JOIN occ_multi USING (footprint_id) WHERE source_key = ? GROUP BY footprint_id""", [source_key])
+    con.execute(f"""
+        INSERT INTO occ_agg
+        SELECT footprint_id, 1, [source_file], 0, 0, {', '.join(OCC_ATTRIBUTES)}, []::VARCHAR[], '{{}}'
+        FROM occ ANTI JOIN occ_multi USING (footprint_id) WHERE source_key = ?""", [source_key])
+    con.execute("DROP TABLE occ_multi")
     con.execute("""
         UPDATE stg SET source_occurrences = a.n, source_files = a.files, source_file_count = len(a.files),
                        exact_duplicate_occurrences = a.n_dup, variant_occurrences = a.n_var,

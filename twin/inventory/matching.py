@@ -189,21 +189,24 @@ def build_candidates(con, params: Params, run_id: str, max_iter: int = 64) -> di
         FROM m JOIN k USING (lab)""")
     con.execute("DROP TABLE label")
     con.execute("DROP TABLE edge")
-    con.execute(f"""
-        CREATE OR REPLACE TABLE candidate AS
-        WITH mem AS (
-            SELECT candidate_id, count(*) AS member_count, count(DISTINCT source_key) AS n_sources,
+    # The candidate table is put together from eight per-candidate aggregates. As CTEs of ONE statement they were all
+    # evaluated at the same time, and their state — ordered DISTINCT lists per candidate among it, which DuckDB cannot
+    # spill — exceeded the 3 GB limit on the real three-county acquisition (M4 Stage 3: 4,563,860 candidates, 6,826,901
+    # pairs), although each of them fits on its own. They are therefore materialised one after the other, each by the
+    # SELECT it had as a CTE, unchanged, and the final statement joins the results exactly as it joined the CTEs.
+    parts = {
+        "mem": """SELECT candidate_id, count(*) AS member_count, count(DISTINCT source_key) AS n_sources,
                    list(DISTINCT source_key ORDER BY source_key) AS member_sources,
                    max(cnt_src) AS max_members_per_source
             FROM (SELECT *, count(*) OVER (PARTITION BY candidate_id, source_key) AS cnt_src FROM candidate_member)
-            GROUP BY candidate_id),
-        intra AS (   -- pairs with both ends in the candidate
+            GROUP BY candidate_id""",
+        "intra": """-- pairs with both ends in the candidate
             SELECT ma.candidate_id, count(*) AS n_pairs, count(*) FILTER (WHERE p.match_band = 'likely_same') AS n_same,
                    min(p.match_confidence) AS min_conf, min(p.iou) AS min_iou, max(p.centroid_distance_m) AS max_cd
             FROM match_pair p JOIN candidate_member ma ON ma.footprint_id = p.a_footprint_id
                  JOIN candidate_member mb ON mb.footprint_id = p.b_footprint_id AND mb.candidate_id = ma.candidate_id
-            GROUP BY ma.candidate_id),
-        ext AS (     -- links leaving the candidate
+            GROUP BY ma.candidate_id""",
+        "ext": """-- links leaving the candidate
             SELECT candidate_id, count(*) FILTER (WHERE match_band = 'review') AS n_review,
                    count(*) FILTER (WHERE geometry_conflict) AS n_conflict,
                    count(*) FILTER (WHERE likely_duplicate) AS n_dup
@@ -214,20 +217,25 @@ def build_candidates(con, params: Params, run_id: str, max_iter: int = 64) -> di
                   SELECT mb.candidate_id, p.match_band, p.geometry_conflict, p.likely_duplicate
                   FROM match_pair p JOIN candidate_member ma ON ma.footprint_id = p.a_footprint_id
                        JOIN candidate_member mb ON mb.footprint_id = p.b_footprint_id WHERE mb.candidate_id <> ma.candidate_id)
-            GROUP BY candidate_id),
-        cov AS (SELECT m.candidate_id, count(*) AS n_cov FROM coverage_flag c JOIN candidate_member m USING (footprint_id)
-                GROUP BY m.candidate_id),
-        so AS (SELECT ma.candidate_id, count(*) AS n_so
-               FROM shared_origin_pair s JOIN candidate_member ma ON ma.footprint_id = s.a_footprint_id
-                    JOIN candidate_member mb ON mb.footprint_id = s.b_footprint_id AND mb.candidate_id = ma.candidate_id
-               GROUP BY ma.candidate_id),
-        ac AS (SELECT m.candidate_id, count(*) AS n_ac FROM candidate_member m JOIN footprint f USING (footprint_id)
-               WHERE len(f.source_attribute_conflicts) > 0 GROUP BY m.candidate_id),
-        det AS (SELECT m.candidate_id, max(f.source_confidence) AS detection_confidence
-                FROM candidate_member m JOIN footprint f USING (footprint_id) GROUP BY m.candidate_id),
-        lic AS (SELECT m.candidate_id, list(DISTINCT f.licence_id ORDER BY f.licence_id) AS member_licence_ids
-                FROM candidate_member m JOIN footprint f USING (footprint_id) GROUP BY m.candidate_id),
-        st AS (
+            GROUP BY candidate_id""",
+        "cov": """SELECT m.candidate_id, count(*) AS n_cov FROM coverage_flag c JOIN candidate_member m USING (footprint_id)
+            GROUP BY m.candidate_id""",
+        "so": """SELECT ma.candidate_id, count(*) AS n_so
+            FROM shared_origin_pair s JOIN candidate_member ma ON ma.footprint_id = s.a_footprint_id
+                 JOIN candidate_member mb ON mb.footprint_id = s.b_footprint_id AND mb.candidate_id = ma.candidate_id
+            GROUP BY ma.candidate_id""",
+        "ac": """SELECT m.candidate_id, count(*) AS n_ac FROM candidate_member m JOIN footprint f USING (footprint_id)
+            WHERE len(f.source_attribute_conflicts) > 0 GROUP BY m.candidate_id""",
+        "det": """SELECT m.candidate_id, max(f.source_confidence) AS detection_confidence
+            FROM candidate_member m JOIN footprint f USING (footprint_id) GROUP BY m.candidate_id""",
+        "lic": """SELECT m.candidate_id, list(DISTINCT f.licence_id ORDER BY f.licence_id) AS member_licence_ids
+            FROM candidate_member m JOIN footprint f USING (footprint_id) GROUP BY m.candidate_id""",
+    }
+    for name, select in parts.items():
+        con.execute(f"CREATE OR REPLACE TEMP TABLE cand_{name} AS {select}")
+    con.execute(f"""
+        CREATE OR REPLACE TABLE candidate AS
+        WITH st AS (
             SELECT mem.*, coalesce(i.n_pairs, 0) AS n_pairs, coalesce(i.n_same, 0) AS n_same, i.min_conf, i.min_iou, i.max_cd,
                    coalesce(e.n_review, 0) AS n_review, coalesce(e.n_conflict, 0) AS n_conflict, coalesce(e.n_dup, 0) AS n_dup,
                    coalesce(c.n_cov, 0) AS n_cov, coalesce(so.n_so, 0) AS n_so, coalesce(ac.n_ac, 0) AS n_ac,
@@ -237,8 +245,9 @@ def build_candidates(con, params: Params, run_id: str, max_iter: int = 64) -> di
                         WHEN coalesce(i.n_same, 0) = mem.member_count * (mem.member_count - 1) / 2 AND mem.n_sources = 1
                              THEN 'within_source_duplicate'
                         ELSE 'ambiguous' END AS candidate_status
-            FROM mem LEFT JOIN intra i USING (candidate_id) LEFT JOIN ext e USING (candidate_id) LEFT JOIN cov c USING (candidate_id)
-                 LEFT JOIN so USING (candidate_id) LEFT JOIN ac USING (candidate_id))
+            FROM cand_mem mem LEFT JOIN cand_intra i USING (candidate_id) LEFT JOIN cand_ext e USING (candidate_id)
+                 LEFT JOIN cand_cov c USING (candidate_id) LEFT JOIN cand_so so USING (candidate_id)
+                 LEFT JOIN cand_ac ac USING (candidate_id))
         SELECT st.candidate_id, f.county_key, f.county_relation,
                f.geometry, f.geometry_sha256, 'representative_member_geometry_unmodified' AS geometry_basis,
                f.footprint_id AS representative_footprint_id, f.source_key AS representative_source_key,
@@ -271,7 +280,8 @@ def build_candidates(con, params: Params, run_id: str, max_iter: int = 64) -> di
                f.processing_run_id, f.pipeline_version
         FROM st JOIN candidate_member m ON m.candidate_id = st.candidate_id AND m.is_representative
              JOIN footprint f ON f.footprint_id = m.footprint_id
-             JOIN det ON det.candidate_id = st.candidate_id JOIN lic ON lic.candidate_id = st.candidate_id""")
+             JOIN cand_det det ON det.candidate_id = st.candidate_id JOIN cand_lic lic ON lic.candidate_id = st.candidate_id""")
+    con.execute("; ".join(f"DROP TABLE cand_{name}" for name in parts))
     n, nd = con.execute("SELECT count(*), count(DISTINCT candidate_id) FROM candidate").fetchone()
     if n != nd:
         raise InventoryError("candidate_id is not unique — refusing to continue")

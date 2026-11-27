@@ -750,12 +750,131 @@ measurement noise against which the OSM numbers above should be read.
 - The hardening limitations still apply; the test floor (`ci/baselines/test-floors.json`, 164) was again
   not raised although the suite now runs 233 tests.
 
+## Stage 3 — first real-data execution (Nairobi, Nakuru, Mombasa; pipeline 1.2.2 + two memory fixes)
+
+The first execution on the acquired data, 2026-11-27, from `5bff617` (M4 code identical to `a71eb47`). It is a
+real-data **execution** record: no reference sample exists, so nothing below is evidence of completeness,
+precision, recall or positional accuracy (Stage 4), and nothing is an acceptance of M4 or a licence clearance.
+
+**Where it is.** Outside the repository and outside the raw acquisition, under
+`~/.local/share/pe-m4-building-inventory-stage3/trajectory-unresolved-e72daafb/` (the On Frontier trajectory label —
+`oak` / `elm` — was not visible to the executing workspace and was not guessed; the directory is keyed by the
+session id):
+
+| Path | Content |
+|---|---|
+| `runs/m4run-315a9a014dfc261d-20261127T110745Z/` | **the inventory**: `inventory/source_footprints/source=<s>/county=<c>.parquet`, `inventory/source_occurrences/source=<s>/occurrences.parquet`, `inventory/building_candidates/county=<c>.parquet`, `inventory/candidate_members/county=<c>.parquet`, `diagnostics/`, `reference/`, `reports/`, `run-manifest.json` (GeoParquet, zstd, EPSG:4326; 3.4 GB) |
+| `evidence/` | preflight, per-county execution manifests / accounting / coverage / geometry QA / duplicates / exclusions / H3 res-9 coverage dataset (`county=<c>/`), consolidated reports, `comparison/canonical-comparison-manifest.json`, `performance.json`, provenance checks, raw-immutability and output-integrity records, the two failure diagnoses, `tests.json` |
+| `runs/m4run-315a9a014dfc261d-20261127T104351Z/` | the first, failed execution (no manifest — `load_run` refuses it), kept as it stopped |
+| `tools/`, `logs/` | the preflight / run wrapper / evidence scripts and the process logs |
+
+```bash
+PY=.ci-work/venvs/twin/bin/python; export PYTHONPATH=..
+S=~/.local/share/pe-m4-building-inventory-stage3/trajectory-unresolved-e72daafb; R=$S/runs/m4run-315a9a014dfc261d-20261127T110745Z
+$PY -m PE.twin.inventory summary $R [--county nakuru | --report source-accounting]    # inspect
+$PY $S/tools/preflight.py $S && $S/tools/run_full.sh $S                                # reproduce (new execution directory)
+$PY $S/tools/build_evidence.py $S RUN_DIR SEGMENT_LOGS FAILED_LOGS                     # rebuild the evidence
+$PY -m PE.twin.inventory compare RUN_DIR_A RUN_DIR_B                                   # compare two executions
+```
+
+**Sources used.** Google Open Buildings V3 (S2 tiles 179, 183, 185), Microsoft release 2026-11-12 (the seven
+quadkeys of the acquisition manifest, read as GeoJSON lines) and OSM (`kenya-latest.osm.pbf`, replication
+timestamp in `reports/source-integrity.json`) — the pipeline's registered sources and default `run`. The source
+catalogue (03) lists OSM as a footprint source (DS-BLD-006) but has no "required" column; including it follows the
+accepted default and is not a new source decision. Boundaries: geoBoundaries `KEN-ADM1-32016919` (operational
+baseline), processing extent = baseline ∪ OCHA COD-AB (ADR-0012).
+
+**Integrity evidence — three kinds, kept apart.** *Reused, not re-executed:* the acquisition manifest's SHA-256 and
+`gzip_integrity = PASS` for 10/10 files. *Lightweight, before the run* (`evidence/preflight.json`): presence, size
+against the manifest, gzip header and first record, boundary identities, tile footprints. *Performed by the
+execution itself:* `run` hashes every raw file before and after (its run-identity and immutability contract — the
+SHA-256 of every input is part of `processing_run_id`); all ten equal the manifest, the PBF's MD5 equals its sidecar
+and its SHA-256 is now on record, and the raw directory was unchanged afterwards. No targeted integrity check was
+triggered and `verify-sources --gzip` was not run.
+
+**Results** (source occurrences → source footprints → run-scoped candidates; there are no "final entities" in M4):
+
+| | Nairobi KE-30 | Nakuru KE-31 | Mombasa KE-28 | total |
+|---|---:|---:|---:|---:|
+| baseline area, km² (EPSG:32737) | 705.288 | 7 459.325 | 226.337 | |
+| Google footprints included | 841 471 | 1 323 367 | 300 578 | 2 465 416 |
+| Microsoft footprints included | 408 306 | 732 496 | 184 710 | 1 325 512 |
+| OSM footprints included | 537 263 | 1 060 142 | 64 297 | 1 661 702 |
+| excluded `below_min_area` (Google / OSM) | 572 / 5 769 | 687 / 6 528 | 151 / 90 | 1 410 / 12 387 |
+| **candidates** | **1 552 454** | **2 530 113** | **481 293** | **4 563 860** |
+| … single-source / multi-source consistent | 1 355 044 / 178 596 | 2 038 857 / 460 842 | 417 455 / 62 122 | |
+| … ambiguous / within-source duplicate | 18 787 / 27 | 30 381 / 33 | 1 706 / 10 | |
+| … `review_required` | 1 006 042 | 1 074 951 | 267 091 | 2 348 084 |
+| H3 res-9 cells centred in the baseline / without any source footprint | 6 108 / 1 380 | 64 932 / 24 728 | 1 965 / 176 | |
+
+- **Accounting** (per file, the accounting domain): 45 518 001 input records (Google 33 466 982 rows, Microsoft
+  3 986 623 lines, OSM 8 064 396 building elements) = 5 452 630 included + 13 797 excluded `below_min_area` + 34
+  excluded without a usable geometry (OSM: 16 unclosed ways, 18 relations refused) + 40 051 540 outside the processing
+  extent + 0 exact duplicates + 0 variants; **0 unaccounted**, for each of the 11 files, checked from the buckets,
+  from the occurrence table and again from the exported Parquet files. Google's three row counts equal the
+  provider's published `building_count`. Records outside the bbox prefilter are counted per file, not listed
+  (unchanged R1 contract); a record without a county (outside, or no geometry) is never attributed to one.
+- **Duplicates and conflicts.** The real files contain no byte-identical duplicate, no same-key variant and no
+  attribute conflict inside the prefilter; that machinery is exercised by the fixtures only.
+- **Attributes.** Microsoft `properties` is `{"height":null,"confidence":null}` on all 2 364 508 occurrences read in
+  the prefilter: no height, no confidence. Google: confidence and area on every row (0.65–0.984), no height.
+- **Geometry.** Every stored geometry is non-empty, valid, POLYGON / MULTIPOLYGON, EPSG:4326 (re-validated from the
+  exported files). 7 Microsoft source geometries were invalid: repaired, recorded in `geometry_ops`, flagged
+  `repaired_invalid_source_geometry`; the source geometry is kept verbatim beside the normalised one for every row.
+- **County assignment** (unchanged policy): one county per footprint — the largest share of its area in the
+  baseline polygon; `within` / `straddles_boundary` (5 727 included footprints) / `crosscheck_extent_only`
+  (62 132). Nothing is clipped or duplicated into two counties.
+- **Grouping safeguards.** All 701 630 multi-member candidates that are not `ambiguous` are full cliques of
+  `likely_same` links; candidate geometry is the representative member's, unmodified; no assessment was run, so no
+  reference match exists, let alone became an identity.
+- **Coverage.** The acquired tiles' footprints cover 100 % of each processing extent (PASS). *Acquisition
+  completeness is NOT_VERIFIED:* the Microsoft catalogue lists a second file for quadkey 300111202 under
+  `RegionName=Africa` (653 B) that intersects Mombasa and was not acquired; its content is unknown to this run.
+  A cell without source footprints is an observation about the sources, not about buildings.
+
+**Two defects found by the real data, and their fixes** (the only code changes; rows unchanged, `OUTPUT_SCHEMA`,
+`MATCH_RULESET`, every parameter and `PIPELINE_VERSION` unchanged — raising the version is left to the release):
+
+1. `ingest.consolidate_occurrences` — the attribute-agreement aggregate (ordered / DISTINCT lists per footprint,
+   which DuckDB cannot spill) ran for every footprint and failed with `OutOfMemoryException` at the 3 GB `auto`
+   limit on 4 761 336 Google occurrences, every one the only occurrence of its footprint. It now runs for footprints
+   with several occurrences; the others get the row the aggregate would give them, directly. Verified equal to the
+   committed statement on all 4 761 336 real occurrences (0 differing rows, equal types).
+2. `matching.build_candidates` — eight per-candidate aggregates were CTEs of one statement and exhausted the limit
+   together (4 563 860 candidates); the committed statement also fails at a 5 GB limit on this 7.8 GB machine, so no
+   supported setting avoids it. Each is now materialised on its own by the SELECT it had, and joined as before.
+   Verified equal to the committed statement on the real data county by county (all 4 563 860 candidates and
+   5 452 630 member rows, 0 differing).
+
+**Recovery actually exercised.** Execution 1 failed in `ingest:google` and was left as it stopped (`state.json`
+`failed`, no manifest, nothing exported). Execution 2 failed in `candidates`; after fix 2 it was continued with
+`--resume` — the six completed stages were skipped, the manifest records both builds and two attempts of that
+stage. Other recovery behaviour (interrupted export, MAJOR refusal) is covered by the fixture tests only.
+
+**Measured** (i7-8665U, 8 logical CPUs, 7.8 GB RAM, WSL2, shared with another job; DuckDB 1.5.6, 3 GB / 4 threads;
+acceptance threshold **NOT_APPROVED** — no real-data budget exists): stages 2 272 s in total — Google 645 s,
+Microsoft 171 s, OSM 146 s, footprints 388 s, matching 301 s, candidates 116 s, export 460 s, reports 35 s,
+boundaries 8 s; wall-clock of the two process invocations 3 237 s including the failed stage attempt and the raw
+snapshots; CPU 8 147 s; peak RSS 3.93 GB; peak work database + spill 24.5 GB; output 3.4 GB; 3.94 GB compressed
+input. Per-county times are not separable (shared ingestion).
+
+**Limitations.** Developer-machine run; no reference data; the trajectory label is unrecorded; the unacquired
+Microsoft file above; boundary is the operational baseline, not a legal one; licensing unchanged (ADR-0008 OPEN);
+the two fixes were verified for equality of rows, the remaining statements of the pipeline were not profiled for
+memory at larger scales; the full `candidates` statement was never completed by the committed code on this data, so
+its equality with the fix is established per county, not in one pass.
+
 ## Tests
 
 ```bash
 ci/test-backend.sh twin                                    # the whole twin suite (PostgreSQL + PostGIS needed)
 ci/test-backend.sh twin tests/test_inventory.py            # the M4 tests only (artificial fixtures, no real data)
 ```
+
+Stage 3 (`test_s3_*`): `consolidate_occurrences` gives the rows of the aggregate over all footprints on a mixed
+fixture and fits 300 000 single-occurrence footprints in 256 MB (the committed statement fails that input);
+`build_candidates` gives the expected statuses, sources, licences and review reasons, runs each per-candidate
+aggregate as a statement of its own and aggregates nothing in the statement that writes `candidate`.
 
 The follow-up's tests (`test_r4_*`): the assembly step's statement budget on a small extract, with every
 check expression and the three tolerances still in the statement that writes the result, and the second

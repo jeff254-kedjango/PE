@@ -2531,3 +2531,201 @@ def test_r4_resources_fit_a_small_device_and_nothing_is_fetched_once_the_extensi
     with pytest.raises(RuntimeError):
         engine.write_json(target, {"x": Unserialisable()}, durable=True)
     assert json.loads(target.read_text()) == {"status": "complete", "n": 2}            # the failed write replaced nothing
+
+
+# ------------------------------------------------------------------------------------------------
+# M4 Stage 3 (real-data execution): consolidate_occurrences at county scale
+# ------------------------------------------------------------------------------------------------
+# The first real three-county execution failed in ingest:google with DuckDB's OutOfMemoryException: the
+# attribute-agreement aggregate kept ordered / DISTINCT lists for every footprint (4,761,336 of them, each with
+# a single occurrence), state that cannot spill. It is now evaluated only for footprints with several
+# occurrences. These tests fix the two things that must hold: the rows are the ones the aggregate over ALL
+# footprints gives, and a source of single-occurrence footprints fits a small memory limit.
+def _s3_aggregate_over_all_footprints(source_key: str) -> str:
+    """The statement as it was before Stage 3 — every footprint through the aggregate (the reference result)."""
+    attrs = ingest.OCC_ATTRIBUTES
+    agreed = ", ".join(f"CASE WHEN count(DISTINCT coalesce({a}::VARCHAR, '<NULL>')) = 1 THEN min({a}) END AS {a}" for a in attrs)
+    conflicts = "list_filter([" + ", ".join(
+        f"CASE WHEN count(DISTINCT coalesce({a}::VARCHAR, '<NULL>')) > 1 THEN '{a}' END" for a in attrs) + "], x -> x IS NOT NULL)"
+    values = "to_json(map_from_entries(list_filter([" + ", ".join(
+        f"{{'key': '{a}', 'value': CASE WHEN count(DISTINCT coalesce({a}::VARCHAR, '<NULL>')) > 1 "
+        f"THEN to_json(list(DISTINCT {a} ORDER BY {a} NULLS FIRST)) END}}" for a in attrs) + "], x -> x.value IS NOT NULL)))::VARCHAR"
+    return f"""SELECT footprint_id, count(*) AS n, list(DISTINCT source_file ORDER BY source_file) AS files,
+                      count(*) FILTER (WHERE occurrence_role = 'exact_duplicate_in_source') AS n_dup,
+                      count(*) FILTER (WHERE occurrence_role = 'variant_of_footprint_in_source') AS n_var,
+                      {agreed}, {conflicts} AS conflicts, {values} AS vals
+               FROM occ WHERE source_key = '{source_key}' GROUP BY footprint_id"""
+
+
+def _s3_stage(con, occurrences):
+    """occurrences: (footprint_id, file, row, record_sha256, confidence, area, height, lat, lon, properties)."""
+    con.execute(ingest.STG_DDL)
+    con.execute(ingest.OCC_DDL)
+    con.execute(ingest.ACC_DDL)
+    con.executemany(
+        "INSERT INTO occ VALUES ('google', ?, ? || '#csv_data_row:' || ?, ?, '183', 'csv_data_row', ?, 'csv_data_row:' || ?, "
+        "'6GCRMQPX+XX', ?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
+        [[fid, f, row, f, row, row, sha, conf, area, height, lat, lon, props]
+         for fid, f, row, sha, conf, area, height, lat, lon, props in occurrences])
+    # staging writes one stg row per (footprint key, file); consolidate keeps the primary occurrence's
+    con.execute(f"""INSERT INTO stg ({ingest.STG_COLS})
+                    SELECT 'google', footprint_id, source_file, '183', '6GCRMQPX+XX', NULL, ST_Point(36.8, -1.3), 'x', NULL,
+                           NULL, NULL, NULL, NULL, 'csv_data_row:' || min(locator_value), arg_min(record_sha256, locator_value), NULL
+                    FROM occ GROUP BY footprint_id, source_file""")
+
+
+def test_s3_consolidate_occurrences_gives_the_rows_of_the_aggregate_over_all_footprints(tmp_path):
+    con = connect(":memory:", tmp_path / "t", "512MB", 2)
+    try:
+        _s3_stage(con, [
+            # one occurrence each — values, a NULL attribute, all attributes NULL
+            ("gob:single", "a.csv.gz", 1, "s1", 0.81, 40.0, None, -1.30, 36.80, None),
+            ("gob:single_null_conf", "a.csv.gz", 2, "s2", None, 12.5, None, -1.31, 36.81, None),
+            ("gob:single_all_null", "b.csv.gz", 1, "s3", None, None, None, None, None, None),
+            ("gob:single_props", "b.csv.gz", 2, "s4", 0.9, 30.0, 7.5, -1.32, 36.82, '{"height":7.5}'),
+            # byte-identical copies: in one file, and across two files
+            ("gob:dup_same_file", "a.csv.gz", 3, "d1", 0.77, 55.0, None, -1.33, 36.83, None),
+            ("gob:dup_same_file", "a.csv.gz", 9, "d1", 0.77, 55.0, None, -1.33, 36.83, None),
+            ("gob:dup_two_files", "a.csv.gz", 4, "d2", 0.70, 20.0, None, -1.34, 36.84, None),
+            ("gob:dup_two_files", "b.csv.gz", 3, "d2", 0.70, 20.0, None, -1.34, 36.84, None),
+            # variants: another confidence; a value against NULL; three rows, one a copy; agreeing values, other bytes
+            ("gob:var_conf", "a.csv.gz", 5, "v1", 0.66, 80.0, None, -1.35, 36.85, None),
+            ("gob:var_conf", "a.csv.gz", 6, "v2", 0.91, 80.0, None, -1.35, 36.85, None),
+            ("gob:var_null", "a.csv.gz", 7, "v3", 0.88, None, None, -1.36, 36.86, None),
+            ("gob:var_null", "b.csv.gz", 4, "v4", 0.88, 33.0, None, -1.36, 36.86, None),
+            ("gob:var_three", "a.csv.gz", 8, "v5", 0.75, 60.0, 3.0, -1.37, 36.87, '{"height":3.0}'),
+            ("gob:var_three", "b.csv.gz", 5, "v5", 0.75, 60.0, 3.0, -1.37, 36.87, '{"height":3.0}'),
+            ("gob:var_three", "b.csv.gz", 6, "v6", 0.75, 61.0, 9.0, -1.37, 36.87, '{"height":9.0}'),
+            ("gob:var_same_values", "a.csv.gz", 10, "v7", 0.8, 44.0, None, -1.38, 36.88, None),
+            ("gob:var_same_values", "a.csv.gz", 11, "v8", 0.8, 44.0, None, -1.38, 36.88, None),
+        ])
+        ingest.consolidate_occurrences(con, "google")
+        reference = con.execute(f"""
+            SELECT footprint_id, n, files, len(files), n_dup, n_var, source_confidence, source_area_m2, source_height_m,
+                   conflicts, CASE WHEN len(conflicts) > 0 THEN vals END
+            FROM ({_s3_aggregate_over_all_footprints('google')}) ORDER BY 1""").fetchall()
+        got = con.execute("""
+            SELECT footprint_id, source_occurrences, source_files, source_file_count, exact_duplicate_occurrences,
+                   variant_occurrences, source_confidence, source_area_m2, source_height_m, source_attribute_conflicts,
+                   source_attribute_values FROM stg ORDER BY 1""").fetchall()
+        assert got == reference and len(got) == 10                         # one row per footprint key, nothing chosen
+        by_id = {r[0]: r for r in got}
+        assert by_id["gob:single"][1:] == (1, ["a.csv.gz"], 1, 0, 0, 0.81, 40.0, None, [], None)
+        assert by_id["gob:single_all_null"][1:] == (1, ["b.csv.gz"], 1, 0, 0, None, None, None, [], None)
+        assert by_id["gob:dup_two_files"][1:6] == (2, ["a.csv.gz", "b.csv.gz"], 2, 1, 0) and by_id["gob:dup_two_files"][9] == []
+        assert by_id["gob:var_conf"][4:7] == (0, 1, None) and by_id["gob:var_conf"][9] == ["source_confidence"]
+        assert json.loads(by_id["gob:var_conf"][10]) == {"source_confidence": [0.66, 0.91]}
+        assert by_id["gob:var_null"][9] == ["source_area_m2"] and by_id["gob:var_null"][7] is None      # NULL is a value
+        assert by_id["gob:var_three"][1:6] == (3, ["a.csv.gz", "b.csv.gz"], 2, 1, 1)
+        assert by_id["gob:var_three"][9] == ["source_area_m2", "source_height_m", "source_properties"]
+        assert by_id["gob:var_same_values"][4:6] == (0, 1) and by_id["gob:var_same_values"][9] == []
+        roles = dict(con.execute("SELECT occurrence_role, count(*) FROM occ GROUP BY 1").fetchall())
+        assert roles == {"primary": 10, "exact_duplicate_in_source": 3, "variant_of_footprint_in_source": 4}
+        acc = dict(con.execute("SELECT source_file || '|' || bucket, n FROM accounting").fetchall())
+        assert acc == {"a.csv.gz|exact_duplicate_in_source": 1, "b.csv.gz|exact_duplicate_in_source": 2,
+                       "a.csv.gz|variant_of_footprint_in_source": 2, "b.csv.gz|variant_of_footprint_in_source": 2}
+    finally:
+        con.close()
+
+
+def test_s3_consolidate_occurrences_of_single_occurrence_footprints_fits_a_small_memory_limit(tmp_path):
+    """300 000 footprints with one occurrence each under a 256 MB limit: the aggregate over all footprints fails
+    here with OutOfMemoryException (measured when the defect was diagnosed); only footprints with several
+    occurrences reach it now, so the work is proportional to them."""
+    n = 300_000
+    con = connect(tmp_path / "w.duckdb", tmp_path / "tmp", "256MB", 2)
+    try:
+        con.execute(ingest.STG_DDL)
+        con.execute(ingest.OCC_DDL)
+        con.execute(ingest.ACC_DDL)
+        con.execute(f"""
+            INSERT INTO occ
+            SELECT 'google', 'gob:' || lpad(i::VARCHAR, 20, '0'), 'f.csv.gz#csv_data_row:' || i, 'f.csv.gz', '183', 'csv_data_row',
+                   i, 'csv_data_row:' || i, '6GCRMQPX+' || i, sha256(i::VARCHAR), 0.7 + (i % 30) / 100.0, 10.0 + i % 500, NULL,
+                   -1.2 + i * 1e-7, 36.8 + i * 1e-7, NULL, NULL, NULL
+            FROM range(1, {n} + 1) t(i)""")
+        con.execute("""INSERT INTO occ SELECT * REPLACE ('f.csv.gz#csv_data_row:' || (locator_value + 1000000) AS occurrence_key,
+                                                         locator_value + 1000000 AS locator_value, 0.99 AS source_confidence)
+                       FROM occ WHERE locator_value <= 3""")              # three footprints with a conflicting second row
+        con.execute(f"""INSERT INTO stg ({ingest.STG_COLS})
+                        SELECT 'google', footprint_id, 'f.csv.gz', '183', NULL, NULL, ST_Point(36.8, -1.2), 'x', NULL, NULL, NULL,
+                               NULL, NULL, 'csv_data_row:' || min(locator_value), NULL, NULL FROM occ GROUP BY footprint_id""")
+        ingest.consolidate_occurrences(con, "google")
+        assert con.execute("""SELECT count(*), sum(source_occurrences), count(*) FILTER (WHERE len(source_attribute_conflicts) > 0),
+                                     count(*) FILTER (WHERE source_occurrences = 1 AND source_confidence IS NOT NULL
+                                                      AND source_files = ['f.csv.gz'] AND source_attribute_values IS NULL)
+                              FROM stg""").fetchone() == (n, n + 3, 3, n - 3)
+        assert con.execute("SELECT count(*) FROM duckdb_tables() WHERE table_name IN ('occ_agg', 'occ_multi', 'occ_roled')").fetchone()[0] == 0
+    finally:
+        con.close()
+
+
+def _s3_candidate_inputs(con, n: int) -> None:
+    """Minimal `footprint`, `match_pair`, `coverage_flag` and `shared_origin_pair` tables for build_candidates:
+    n included footprints in a row (google, microsoft, osm in turn); every third triple is linked 'likely_same'
+    (a three-source candidate), one pair is a review link between two candidates, one footprint has a coverage flag."""
+    con.execute(f"""
+        CREATE TABLE footprint AS
+        SELECT 'fp:' || lpad(i::VARCHAR, 9, '0') AS footprint_id,
+               CASE i % 3 WHEN 0 THEN 'google' WHEN 1 THEN 'microsoft' ELSE 'osm' END AS source_key,
+               'footprints.x' AS source_id, 'licence:' || (i % 3) AS licence_id, 'nairobi' AS county_key, 'within' AS county_relation,
+               'included' AS status, CASE WHEN i % 3 = 0 THEN 0.7 + (i % 30) / 100.0 END AS source_confidence,
+               CASE WHEN i = 5 THEN ['source_confidence'] ELSE []::VARCHAR[] END AS source_attribute_conflicts,
+               ST_Point(36.8 + i * 1e-6, -1.3) AS geometry, sha256(i::VARCHAR) AS geometry_sha256, 25.0 AS area_m2,
+               36.8 + i * 1e-6 AS centroid_lon, -1.3 AS centroid_lat, 'r5' AS h3_r5, 'r9' AS h3_r9, 'r12' AS h3_r12,
+               'm4run-0000000000000000' AS processing_run_id, '0.0.0' AS pipeline_version
+        FROM range({n}) t(i)""")
+    con.execute("""
+        CREATE TABLE match_pair AS
+        SELECT 'fp:' || lpad(a::VARCHAR, 9, '0') AS a_footprint_id, 'fp:' || lpad(b::VARCHAR, 9, '0') AS b_footprint_id,
+               band AS match_band, 0.9 AS match_confidence, 0.8 AS iou, 1.0 AS centroid_distance_m,
+               false AS geometry_conflict, false AS likely_duplicate
+        FROM (SELECT i AS a, i + 1 AS b, 'likely_same' AS band FROM range(0, 900, 9) t(i)
+              UNION ALL SELECT i, i + 2, 'likely_same' FROM range(0, 900, 9) t(i)
+              UNION ALL SELECT i + 1, i + 2, 'likely_same' FROM range(0, 900, 9) t(i)
+              UNION ALL SELECT 3, 4, 'review')""")
+    con.execute("CREATE TABLE coverage_flag AS SELECT 'fp:000000007' AS footprint_id")
+    con.execute("CREATE TABLE shared_origin_pair AS SELECT 'fp:000000000' AS a_footprint_id, 'fp:000000001' AS b_footprint_id")
+
+
+def test_s3_build_candidates_materialises_each_candidate_aggregate_on_its_own(tmp_path):
+    """As CTEs of one statement the eight per-candidate aggregates were evaluated together and ran out of memory on
+    the real three-county data (4,563,860 candidates; at 3 GB, and at 5 GB). Each is now a statement of its own, and
+    the statement that writes `candidate` only joins them. The results are those of the fixture: statuses, sources,
+    licences, review reasons, representative member."""
+    n = 3_000
+    con = _Recording(connect(":memory:", tmp_path / "tmp", "512MB", 2))
+    try:
+        _s3_candidate_inputs(con, n)
+        con.statements.clear()
+        res = matching.build_candidates(con, Params(), "m4run-0000000000000000")
+        assert res["candidates"] == n - 200                               # 100 triples → 100 candidates of three members
+        assert dict(con.execute("SELECT candidate_status, count(*) FROM candidate GROUP BY 1").fetchall()) == {
+            "single_source": n - 300, "multi_source_consistent": 100}
+        triple = con.execute("""SELECT member_count, n_sources, member_sources, member_licence_ids, representative_footprint_id,
+                                       source_corroboration, shared_origin_links, review_required, detection_confidence
+                                FROM candidate c JOIN candidate_member m USING (candidate_id)
+                                WHERE m.footprint_id = 'fp:000000000'""").fetchone()
+        assert triple == (3, 3, ["google", "microsoft", "osm"], ["licence:0", "licence:1", "licence:2"], "fp:000000000",
+                          "multi_source_qualified_suspected_shared_origin", 1, False, 0.7)
+        by_member = {r[0]: r[1:] for r in con.execute("""
+            SELECT m.footprint_id, c.member_count, c.member_sources, c.review_reasons, c.review_links, c.detection_confidence
+            FROM candidate c JOIN candidate_member m USING (candidate_id)
+            WHERE m.footprint_id IN ('fp:000000003', 'fp:000000004', 'fp:000000005', 'fp:000000007', 'fp:000000013')""").fetchall()}
+        assert by_member["fp:000000003"] == (1, ["google"], ["review_band_link_to_other_candidate"], 1, 0.73)
+        assert by_member["fp:000000004"] == (1, ["microsoft"], ["review_band_link_to_other_candidate"], 1, None)
+        assert by_member["fp:000000005"] == (1, ["osm"], ["source_attribute_conflict"], 0, None)
+        assert by_member["fp:000000007"] == (1, ["microsoft"], ["possible_merged_footprint"], 0, None)
+        assert by_member["fp:000000013"] == (1, ["microsoft"], [], 0, None)
+        assert con.execute("SELECT count(*), count(DISTINCT candidate_id) FROM candidate_member").fetchone() == (n, n - 200)
+        assert con.execute("SELECT count(*) FROM duckdb_tables() WHERE table_name LIKE 'cand\\_%' ESCAPE '\\'").fetchone()[0] == 0
+        parts = ["mem", "intra", "ext", "cov", "so", "ac", "det", "lic"]
+        made = [st.split()[5] for st in con.statements if st.startswith("CREATE OR REPLACE TEMP TABLE cand_")]
+        assert made == [f"cand_{p}" for p in parts]                        # one statement each, in this order
+        (final,) = [st for st in con.statements if st.startswith("CREATE OR REPLACE TABLE candidate AS")]
+        assert con.statements.index(final) > max(con.statements.index(st) for st in con.statements
+                                                 if st.startswith("CREATE OR REPLACE TEMP TABLE cand_"))
+        # the final statement aggregates nothing: no GROUP BY, no DISTINCT list, and every part is read from its table
+        assert "GROUP BY" not in final and "DISTINCT" not in final and all(f"cand_{p} " in final for p in parts)
+    finally:
+        con.close()

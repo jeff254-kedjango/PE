@@ -22,7 +22,7 @@ import duckdb
 
 from . import quality, raw
 from .config import COUNTIES, Params, RunConfig, default_crosscheck_boundary, default_raw_root
-from .engine import InventoryError, write_json
+from .engine import InventoryError, auto_resources, write_json
 from .pipeline import Run, compare_runs, load_run
 
 
@@ -53,10 +53,15 @@ def _cmd_verify(a) -> int:
 
 def _cmd_run(a) -> int:
     cross = None if a.no_crosscheck_boundary else (a.crosscheck_boundary or default_crosscheck_boundary())
+    try:
+        memory_limit, threads = auto_resources(a.memory_limit, a.threads)
+    except ValueError:
+        print(f"error: --threads must be 'auto' or a whole number, got {a.threads!r}", file=sys.stderr)
+        return 2
     cfg = RunConfig(raw_root=a.raw_root, out_root=a.out_root, sources=tuple(a.sources.split(",")), crosscheck_boundary=cross,
                     params=Params(shared_origin_min_iou=a.shared_origin_min_iou,
                                   shared_origin_max_hausdorff_m=a.shared_origin_max_hausdorff_m),
-                    memory_limit=a.memory_limit, threads=a.threads, keep_work=a.keep_work)
+                    memory_limit=memory_limit, threads=threads, keep_work=a.keep_work)
     try:
         run_dir = Run(cfg, resume_dir=a.resume).execute()
     except (InventoryError, duckdb.Error) as exc:
@@ -105,10 +110,13 @@ def _cmd_compare(a) -> int:
     if a.json:
         write_json(a.json, rep)
     print(f"same processing_run_id: {rep['same_processing_run_id']}")
+    if not rep["same_pipeline_version"]:
+        print(f"pipeline versions: {rep['a']['pipeline_version']} vs {rep['b']['pipeline_version']} "
+              f"(datasets equal apart from their pipeline_version column: {rep['datasets_equal_only_ignoring_pipeline_version']})")
     print(f"datasets compared: {rep['datasets_compared']}; content-equal: {rep['datasets_content_equal']}; "
           f"byte-identical files: {rep['datasets_byte_identical']}")
     for d in rep["datasets"]:
-        if not d["content_equal"]:
+        if not (d["content_equal"] or d.get("content_equal_ignoring_pipeline_version")):
             print(f"  DIFFERENT: {d['path']} rows {d['rows_a']} vs {d['rows_b']}")
     print(rep["status"])
     return 0 if rep["status"] == "PASS" else 1
@@ -136,8 +144,10 @@ def main(argv=None) -> int:
     p.add_argument("--resume", type=Path, help="continue this failed execution directory")
     p.add_argument("--crosscheck-boundary", type=Path, help="OCHA COD-AB ADM1 GeoJSON or its zip (default: the M3 acquisition)")
     p.add_argument("--no-crosscheck-boundary", action="store_true", help="geoBoundaries only (recorded as a limitation)")
-    p.add_argument("--memory-limit", default="3GB")
-    p.add_argument("--threads", type=int, default=4)
+    p.add_argument("--memory-limit", default="auto",
+                   help="DuckDB memory limit, e.g. 1GB; 'auto' (default) = min(3 GB, half of physical RAM), at least 512 MB")
+    p.add_argument("--threads", default="auto",
+                   help="DuckDB threads; 'auto' (default) = min(4, logical CPUs). Neither option changes a result")
     p.add_argument("--keep-work", action="store_true", help="keep the DuckDB work database after success")
     p.add_argument("--shared-origin-min-iou", type=float, default=Params().shared_origin_min_iou,
                    help="PROPOSED shared-origin diagnostic threshold (cross-source IoU; diagnostic only, default %(default)s)")

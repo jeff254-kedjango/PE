@@ -10,9 +10,12 @@
         logs/run.log
         work/                  DuckDB work database + spill directory (removed on success unless --keep-work)
 
-`processing_run_id` is a hash of (pipeline version, code, engine versions, parameters, input checksums):
-the same inputs and versions give the same id and the same rows. `execution_id` adds the start time, so
-a re-execution never overwrites an earlier one; `compare` checks that two executions agree.
+`processing_run_id` is a hash of what decides the rows (run_identity): the pipeline's MAJOR version, the output
+schema and match ruleset, the engine versions, the parameters and the input checksums. A MINOR or PATCH release
+— one that by contract leaves the rows of unchanged inputs as they were — keeps the id, so a failed execution
+can be resumed and two executions compared across such a release. The exact release and code are recorded
+(pipeline_version, code, build_fingerprint, builds) rather than hashed into the id. `execution_id` adds the
+start time, so a re-execution never overwrites an earlier one; `compare` checks that two executions agree.
 """
 from __future__ import annotations
 
@@ -25,14 +28,15 @@ import platform
 import re
 import shutil
 import subprocess
+import tempfile
 import traceback
 from pathlib import Path
 
-from . import MATCH_RULESET, OUTPUT_SCHEMA, PIPELINE_NAME, PIPELINE_VERSION, ingest, matching, raw, reports
+from . import MATCH_RULESET, OUTPUT_SCHEMA, PIPELINE_NAME, PIPELINE_VERSION, RUN_IDENTITY, ingest, matching, raw, reports
 from .config import (BOUNDARY_SOURCE, COUNTIES, CROSSCHECK_BOUNDARY_SOURCE, LICENSING_STATE, METRIC_CRS, SOURCES,
                      STORAGE_CRS, RunConfig)
-from .engine import (InventoryError, Timer, connect, engine_versions, export_parquet, peak_rss_mb, rows, sha256_file,
-                     sha256_json, sql_str, write_json)
+from .engine import (InventoryError, Timer, connect, content_digest, engine_versions, export_parquet, peak_rss_mb, rows,
+                     sha256_file, sha256_json, sql_str, write_json)
 
 PKG = Path(__file__).resolve().parent
 REPO = PKG.parents[1]
@@ -53,6 +57,38 @@ def code_identity() -> dict:
     except (OSError, subprocess.SubprocessError):
         pass
     return out
+
+
+def compatibility_line(pipeline_version: str) -> str:
+    """MAJOR of MAJOR.MINOR.PATCH — the part of the release that identifies a run (see run_identity)."""
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", str(pipeline_version))
+    if not m:
+        raise InventoryError(f"pipeline version {pipeline_version!r} is not MAJOR.MINOR.PATCH")
+    return m.group(1)
+
+
+def run_identity(*, engine: dict, params: dict, sources, inputs: dict, crosscheck_boundary_sha256: str | None,
+                 code_sha256: str, pipeline_version: str | None = None) -> dict:
+    """processing_run_id and what it is a hash of.
+
+    Hashed (`identity`): everything that decides the rows — the pipeline and its compatibility line (the MAJOR
+    version), the output schema and the match ruleset, the engine and extension versions, every parameter
+    (coord_grid_deg among them), the selected sources and the SHA-256 of every input file.
+    NOT hashed: the MINOR and PATCH parts of the version and the code hash. The contract of a MINOR/PATCH release
+    is that the rows of unchanged inputs and parameters stay as they were (hardening, performance, reports); a
+    change that alters rows raises MAJOR, the output schema or the ruleset — and with it the id. The release and
+    the code are still on record: `build_fingerprint` is the id of (identity, pipeline_version, code), so two
+    executions of the same run by different builds are told apart without being different runs."""
+    version = PIPELINE_VERSION if pipeline_version is None else pipeline_version
+    identity = {"scheme": RUN_IDENTITY, "pipeline": PIPELINE_NAME, "pipeline_compatibility": compatibility_line(version),
+                "output_schema": OUTPUT_SCHEMA, "match_ruleset": MATCH_RULESET, "engine": engine, "params": params,
+                "sources": list(sources), "inputs": inputs, "crosscheck_boundary_sha256": crosscheck_boundary_sha256,
+                "storage_crs": STORAGE_CRS, "metric_crs": METRIC_CRS}
+    config_hash = sha256_json(identity)
+    build = sha256_json({"config_sha256": config_hash, "pipeline_version": version, "code_sha256": code_sha256})
+    return {"processing_run_id": "m4run-" + config_hash[:16], "config_sha256": config_hash,
+            "build_fingerprint": "m4build-" + build[:16], "pipeline_version": version, "code_sha256": code_sha256,
+            "identity": identity}
 
 
 def _guard_paths(cfg: RunConfig) -> None:
@@ -88,18 +124,20 @@ class Run:
         self.con = None
 
     # ---- lifecycle -------------------------------------------------------------------------
-    def _open(self, run_id: str, inputs: dict) -> None:
-        cfg = self.cfg
+    def _open(self, ident: dict, inputs: dict) -> None:
+        cfg, run_id = self.cfg, ident["processing_run_id"]
+        build = {k: ident[k] for k in ("pipeline_version", "code_sha256", "build_fingerprint")}
         if self.resume_dir is not None:
             self.dir = self.resume_dir
             self.state = json.loads((self.dir / "state.json").read_text())
             if self.state["processing_run_id"] != run_id:
                 raise InventoryError(
                     f"cannot resume {self.dir}: it belongs to {self.state['processing_run_id']} but the present inputs, "
-                    f"code and parameters give {run_id} — start a new run instead")
+                    f"parameters, engine and pipeline compatibility line give {run_id} — start a new run instead")
             if self.state.get("status") == "complete":
                 raise InventoryError(f"{self.dir} is already complete; nothing to resume")
             self.state["resumed_utc"] = self.state.get("resumed_utc", []) + [_now()]
+            self.state.setdefault("builds", []).append({"event": "resume", "utc": _now(), **build})
         else:
             started = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             self.dir = cfg.out_root / f"{run_id}-{started}"
@@ -107,7 +145,8 @@ class Run:
                 raise InventoryError(f"{self.dir} already exists — refusing to overwrite an earlier execution")
             self.dir.mkdir(parents=True)
             self.state = {"processing_run_id": run_id, "execution_id": self.dir.name, "status": "running",
-                          "started_utc": _now(), "stages": {}}
+                          "started_utc": _now(), "builds": [{"event": "start", "utc": _now(), **build}], "stages": {}}
+        self.build = build
         (self.dir / "logs").mkdir(exist_ok=True)
         handler = logging.FileHandler(self.dir / "logs" / "run.log")
         handler.setFormatter(logging.Formatter("%(asctime)sZ %(levelname)s %(message)s", "%Y-%m-%dT%H:%M:%S"))
@@ -118,9 +157,14 @@ class Run:
         self._save_state()
         work = self.dir / "work"
         self.con = connect(work / "work.duckdb", work / "tmp", cfg.memory_limit, cfg.threads)
+        if len({b["build_fingerprint"] for b in self.state["builds"]}) > 1:
+            self.log.info("resuming with another build of the same run: " + " → ".join(
+                f"{b['pipeline_version']} ({b['build_fingerprint']})" for b in self.state["builds"])
+                + "; completed stages keep the build that ran them (state.json / run-manifest.json: stages, builds)")
 
     def _save_state(self) -> None:
-        write_json(self.dir / "state.json", self.state)
+        # the checkpoint a resume continues from: on the device before the next stage starts
+        write_json(self.dir / "state.json", self.state, durable=True)
 
     def stage(self, name: str, fn):
         """Run one stage once; a completed stage is skipped on resume and its recorded result reused."""
@@ -130,7 +174,9 @@ class Run:
             return done.get("result")
         self.log.info(f"[{name}] start")
         self.state["stages"][name] = {"status": "running", "started_utc": _now(),
-                                      "attempts": (done or {}).get("attempts", 0) + 1}
+                                      "attempts": (done or {}).get("attempts", 0) + 1,
+                                      "pipeline_version": self.build["pipeline_version"],
+                                      "build_fingerprint": self.build["build_fingerprint"]}
         self._save_state()
         try:
             with Timer() as t:
@@ -176,14 +222,12 @@ class Run:
         versions = engine_versions(boot)
         boot.close()
         shutil.rmtree(cfg.out_root / ".probe-tmp", ignore_errors=True)
-        identity = {"pipeline": PIPELINE_NAME, "pipeline_version": PIPELINE_VERSION, "code_sha256": self.code["code_sha256"],
-                    "engine": versions, "params": cfg.params.as_dict(), "sources": list(cfg.sources),
-                    "inputs": inputs, "crosscheck_boundary_sha256": xcheck_sha,
-                    "storage_crs": STORAGE_CRS, "metric_crs": METRIC_CRS, "match_ruleset": MATCH_RULESET}
-        config_hash = sha256_json(identity)
-        run_id = "m4run-" + config_hash[:16]
-        self._open(run_id, inputs)
-        self.log.info(f"processing_run_id {run_id}; execution directory {self.dir}")
+        ident = run_identity(engine=versions, params=cfg.params.as_dict(), sources=cfg.sources, inputs=inputs,
+                             crosscheck_boundary_sha256=xcheck_sha, code_sha256=self.code["code_sha256"])
+        run_id, config_hash, version = ident["processing_run_id"], ident["config_sha256"], ident["pipeline_version"]
+        self._open(ident, inputs)
+        self.log.info(f"processing_run_id {run_id} (pipeline {version}, build {ident['build_fingerprint']}); "
+                      f"execution directory {self.dir}")
         releases = _releases(manifest, integrity.get("osm"))
         file_sha = dict(inputs)
         ctx = {"raw_snapshot_seconds": t_hash.seconds}
@@ -221,7 +265,7 @@ class Run:
 
             def _fp():
                 thr = cfg.raw_root / raw.GOOGLE_THRESHOLDS
-                ingest.build_footprints(self.con, cfg.params, run_id, PIPELINE_VERSION, file_sha, releases,
+                ingest.build_footprints(self.con, cfg.params, run_id, version, file_sha, releases,
                                         thr if thr.is_file() else None, log=self.log.info)
                 return {"accounting": ingest.reconcile(self.con),
                         "footprints": self.con.execute("SELECT count(*) FROM footprint").fetchone()[0]}
@@ -262,8 +306,15 @@ class Run:
             self.state.update(status="complete", finished_utc=_now())
             self._save_state()
             write_json(self.dir / "run-manifest.json", {
-                "schema": OUTPUT_SCHEMA, "pipeline": PIPELINE_NAME, "pipeline_version": PIPELINE_VERSION,
+                "schema": OUTPUT_SCHEMA, "pipeline": PIPELINE_NAME, "pipeline_version": version,
                 "processing_run_id": run_id, "execution_id": self.dir.name, "config_sha256": config_hash,
+                "run_identity": {
+                    "scheme": RUN_IDENTITY, "pipeline_compatibility": ident["identity"]["pipeline_compatibility"],
+                    "hashed": sorted(ident["identity"]),
+                    "not_hashed": ["pipeline_version beyond MAJOR", "code (code.code_sha256, code.git_sha)"],
+                    "contract": "a MINOR or PATCH release leaves the rows of unchanged inputs and parameters as they "
+                                "were; a release that changes rows raises MAJOR, the output schema or the match ruleset"},
+                "build_fingerprint": ident["build_fingerprint"], "builds": self.state["builds"],
                 "status": "complete", "started_utc": self.state["started_utc"], "finished_utc": self.state["finished_utc"],
                 "code": self.code, "engine": versions,
                 "environment": {"python": platform.python_version(), "platform": platform.platform(),
@@ -283,11 +334,12 @@ class Run:
                 "raw_directory_unchanged": {"status": "PASS", "files_compared": len(before),
                                             "method": "size + mtime_ns + SHA-256 of every file before and after the run"},
                 "outputs": outputs, "reports": rep,
-                "stages": {k: {x: v.get(x) for x in ("status", "seconds", "peak_rss_mb", "attempts")}
+                "stages": {k: {x: v.get(x) for x in ("status", "seconds", "peak_rss_mb", "attempts", "pipeline_version",
+                                                     "build_fingerprint")}
                            for k, v in self.state["stages"].items()},
                 "identity_scope": "footprint_id is source-scoped and content-derived; candidate_id is scoped to this "
                                   "processing_run_id. Neither is a permanent building identity (M5 mints wsp: IDs).",
-            })
+            }, durable=True)
             self.log.info(f"run complete: {self.dir}")
             return self.dir
         except Exception as exc:
@@ -365,9 +417,17 @@ def load_run(run_dir: Path) -> dict:
     return json.loads(man.read_text())
 
 
+VERSION_COLUMN = "pipeline_version"     # the one output column that names the release that wrote the row
+
+
 def compare_runs(a_dir: Path, b_dir: Path) -> dict:
     """Two executions agree when they have the same processing_run_id and every output dataset has the
-    same row count and content digest (file SHA-256 is reported too)."""
+    same row count and content digest (file SHA-256 is reported too).
+
+    Two executions of the same run by DIFFERENT releases (a MINOR/PATCH release keeps the id) cannot have equal
+    digests where a dataset carries the release in a column of its own. Those datasets — only those, and only
+    then — are read again and compared without that column: equal rows apart from `pipeline_version` agree
+    (`content_equal_ignoring_pipeline_version`), and the report says how many datasets agreed only in that way."""
     a, b = load_run(a_dir), load_run(b_dir)
     key = lambda o: o["path"]   # noqa: E731
     ao, bo = {key(o): o for o in a["outputs"]}, {key(o): o for o in b["outputs"]}
@@ -378,11 +438,32 @@ def compare_runs(a_dir: Path, b_dir: Path) -> dict:
                       "content_equal": bool(x and y and x["rows"] == y["rows"] and x["content_digest"] == y["content_digest"]),
                       "file_sha256_equal": bool(x and y and x["sha256"] == y["sha256"])})
     same_id = a["processing_run_id"] == b["processing_run_id"]
-    ok = same_id and all(r["content_equal"] for r in rows_)
-    return {"a": {"dir": str(a_dir), "execution_id": a["execution_id"], "processing_run_id": a["processing_run_id"]},
-            "b": {"dir": str(b_dir), "execution_id": b["execution_id"], "processing_run_id": b["processing_run_id"]},
-            "same_processing_run_id": same_id, "datasets": rows_,
+    versions = {"a": a.get("pipeline_version"), "b": b.get("pipeline_version")}
+    cross_version = versions["a"] != versions["b"]
+    recheck = [r for r in rows_ if cross_version and same_id and not r["content_equal"] and r["rows_a"] is not None
+               and r["rows_a"] == r["rows_b"]]
+    if recheck:
+        with tempfile.TemporaryDirectory(prefix="m4-compare-") as tmp:
+            con = connect(":memory:", Path(tmp), "512MB", 1)
+            try:
+                for r in recheck:
+                    files = [d / r["path"] for d in (a_dir, b_dir)]
+                    cols = [{c[0] for c in con.execute(f"DESCRIBE SELECT * FROM read_parquet({sql_str(f)})").fetchall()}
+                            for f in files]
+                    if all(VERSION_COLUMN in c for c in cols):
+                        da, db = (content_digest(con, f, exclude=(VERSION_COLUMN,)) for f in files)
+                        r["content_equal_ignoring_pipeline_version"] = da == db
+            finally:
+                con.close()
+    agree = lambda r: r["content_equal"] or r.get("content_equal_ignoring_pipeline_version", False)   # noqa: E731
+    ok = same_id and all(agree(r) for r in rows_)
+    return {"a": {"dir": str(a_dir), "execution_id": a["execution_id"], "processing_run_id": a["processing_run_id"],
+                  "pipeline_version": versions["a"], "build_fingerprint": a.get("build_fingerprint")},
+            "b": {"dir": str(b_dir), "execution_id": b["execution_id"], "processing_run_id": b["processing_run_id"],
+                  "pipeline_version": versions["b"], "build_fingerprint": b.get("build_fingerprint")},
+            "same_processing_run_id": same_id, "same_pipeline_version": not cross_version, "datasets": rows_,
             "datasets_compared": len(rows_), "datasets_content_equal": sum(r["content_equal"] for r in rows_),
+            "datasets_equal_only_ignoring_pipeline_version": sum(1 for r in rows_ if not r["content_equal"] and agree(r)),
             "datasets_byte_identical": sum(r["file_sha256_equal"] for r in rows_),
             "status": "PASS" if ok else "FAIL"}
 

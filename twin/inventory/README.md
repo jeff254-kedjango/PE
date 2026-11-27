@@ -21,7 +21,8 @@ Design, schemas, contracts, evidence: `docs/insar-city-digital-twin/10-m4-buildi
 
 The twin virtualenv (`ci/constraints/twin.txt`, which pins `duckdb`). DuckDB's `spatial` and `h3`
 extensions are fetched from DuckDB's extension repository on first use and cached per user; their
-versions are part of every run's identity.
+versions are part of every run's identity. Once they are in the cache a session only loads them — it
+never contacts the repository again, so the pipeline, the assessment and `compare` run without a network.
 
 ```bash
 source ci/lib.sh && pe_setup_venv twin        # once: creates .ci-work/venvs/twin from the lock
@@ -45,6 +46,9 @@ $PY -m PE.twin.inventory assess RUN_DIR [--reference REF_DIR] # 05 §6.1; withou
 $PY -m PE.twin.inventory compare RUN_DIR_A RUN_DIR_B          # reproducibility of two executions
 ```
 
+`run` takes `--memory-limit` and `--threads`; both default to `auto` — min(3 GB, half of physical RAM, at
+least 512 MB) and min(4, logical CPUs) — so the same command fits a 2–4 GB device. Neither changes a result.
+
 Raw data: `$PE_M4_DATA_ROOT` or `~/.local/share/pe-m4-building-inventory` (never written to; a run
 fails if any raw file differs after it). Cross-check boundary: the M3 OCHA COD-AB acquisition when
 present (`--no-crosscheck-boundary` to run on geoBoundaries alone, recorded as a limitation).
@@ -58,8 +62,9 @@ present (`--no-crosscheck-boundary` to run on geoBoundaries alone, recorded as a
 - Source geometry is kept verbatim next to the normalised geometry; unknown values stay NULL.
 - Nothing is merged: candidates are run-scoped groupings of source footprints, and anything short of
   an unambiguous one-per-source agreement is labelled for review.
-- An execution never overwrites another; equal inputs + versions give the same `processing_run_id`
-  and the same rows.
+- An execution never overwrites another; equal inputs, parameters, engine versions and pipeline MAJOR
+  version give the same `processing_run_id` and the same rows (a MINOR/PATCH release keeps the id — see
+  *R2 follow-up*, B).
 - Quality statuses are PASS / FAIL only on a sufficient, independent, approved reference sample.
   No reference → NOT_VERIFIED; contract violation → BLOCKED; artificial fixture → NOT_VERIFIED.
 
@@ -502,7 +507,9 @@ the normalisation check adds ≈ 50 µs per relation. The same comparison at oth
 baseline → hardened): 8 000 relations in the file (6 162 inside the prefilter box) 2 282.3 → 923.4 ms median
 (−59.5 %), 2 952.0 → 1 290.9 ms P95 (−56.3 %); **400 relations 139.6 → 156.4 ms median (+12.0 %), 164.7 →
 213.8 ms P95 (+29.8 %)**, whole stage 264.9 → 292.6 ms (+10.4 %). Below roughly a thousand relations the
-hardened assembly is slower, by about 17 ms at 400; peak RSS is unchanged at every size.
+hardened assembly is slower, by about 17 ms at 400; peak RSS is unchanged at every size. (Both statements are
+revised by the follow-up below: the 17 ms were a fixed cost of three extra statements, not a cost per relation,
+and the RSS column showed the benchmark's parent process.)
 
 ### Known limitations (hardening)
 
@@ -521,9 +528,241 @@ hardened assembly is slower, by about 17 ms at 400; peak RSS is unchanged at eve
 - The R2 limitations above still apply (no real reference data; string identifier order; one OSM reader for
   both reconciliation counts; `10-m4-building-inventory.md` absent; test floor not raised).
 
+## R2 follow-up (pipeline 1.2.2, `pe-m4-inventory/2`, `pe-m4-quality-assessment/3` — both unchanged; `pe-m4-run-identity/2`)
+
+Three things left open by the hardening pass: the small-extract overhead of the OSM checks, a
+`processing_run_id` that changed with every release, and readiness for small machines and weak networks.
+No check, tolerance, exclusion reason, matching rule or output column changed; every value introduced here
+is a **PROPOSED** scheduling or resource setting that decides how work is done, never a row.
+
+### A. Small-extract OSM assembly (`ingest._assemble_relations`, `ingest.stage_osm`)
+
+**What the overhead was.** Not the checks' geometry. Measured as CPU time on an extract of *two* relations,
+the assembly step cost ≈ 53 ms in R2 and ≈ 68 ms after the hardening — about the 17 ms that the hardening
+benchmark showed at 400 relations. The hardening had replaced one final statement by three (`rel_asm` →
+`rel_norm` → `osm_relation`) with more to compute in them, and in DuckDB a statement of this size costs
+2–20 ms to plan before it reads a row: at 400 relations about half of the step does not depend on the number
+of relations at all. Per relation the hardened code was no dearer than R2, and cheaper as extracts grow.
+
+**What was not done.** The normalisation is not skipped for "grid-aligned" geometry. `ST_ReducePrecision`
+re-writes even aligned coordinates (last-bit differences, ring order), and snap-rounding can pull an edge
+onto a vertex of another ring that lies within half a grid cell of it — the very case the check exists
+for — so alignment is not evidence that nothing changes. Every relation that is still a candidate is
+normalised and measured exactly as before, by the same expressions (a test asserts their presence in the
+statement that writes the result, and that the three tolerances are 1e-9, 1e-6 m and 1e-9).
+
+**What was done.**
+
+- *One statement instead of three.* The assembly (`a`: geometry, every grid-independent refusal), the
+  normalisation and its measurements (`n`) and the verdict are CTEs of the single statement that writes
+  `osm_relation`; rings and their polygons are one statement instead of two. The step is nine statements,
+  was twelve. The comparison with rings normalised one by one (only needed where the grid moved the
+  vertices — never for OSM on the default grid) is no longer planned on every run: the statement is run
+  without it, and run a second time with it only if a relation turns out to need it.
+- *The work is spread over the threads.* DuckDB reads a table of fewer than ~120 000 rows on one thread,
+  so the whole assembly ran on one core at any realistic size. The two GEOS-heavy steps are now cut by
+  relation id into slices — branches of a `UNION ALL` in a materialised CTE, which run concurrently: the
+  normalisation from 64 relations per slice (`OSM_NORMALISE_SLICE_MIN_RELATIONS`), ring building from 512
+  (`OSM_RING_SLICE_MIN_RELATIONS`; its statement is long, so a slice must be worth its planning), one slice
+  per thread, at most 8. One thread, or a small extract, gives the plain statement. Each slice measures the
+  geometries it normalised, so no second copy of a geometry is handed on.
+- *Fixed costs of the surrounding stage.* Ways are joined to their nodes in one chunk per 250 000 ways
+  (`OSM_LINE_CHUNK_WAYS`) instead of always four: one statement for a small extract, more and smaller
+  chunks than before for a county-scale one (a lower peak for the join's working set). The four accounting
+  rows are one INSERT, the eight working tables one DROP, and two counts ride on statements that ran anyway.
+
+**Results are the same — and for the first time the same every time.** Staged geometry, reasons, member
+rows, occurrences and accounting are byte-identical to the hardened code on the test and benchmark extracts
+at five grid sizes (1e-7 … 1e-3°), sliced or not, on 1 to 8 threads, chunked or not. One thing differs, by
+design: `rings_perimeter_m` and `area_tolerance_m2` (and, with three or more rings of one role, the ring
+area sums) were floating-point sums over rows in arrival order; with three or more rings their last bit
+changed **from one execution of the hardened code to the next** (measured: 90 to 156 of 2 000 relations
+differed between two runs of the same code, by ≤ 4e-16 relative), which would have made `compare` report
+`diagnostics/osm_relations.parquet` as different on a real extract. The sums are now taken in ring order
+(a sorted list summed in place — `sum(… ORDER BY …)` cost 20–40 µs per relation, this costs about 3). No verdict
+depends on that bit.
+
+### B. Run identity across releases (`pipeline.run_identity`, `RUN_IDENTITY = pe-m4-run-identity/2`)
+
+`processing_run_id` used to hash the full `pipeline_version` and the SHA-256 of the code, so every release
+— every edited comment — made it a new run: a failed execution could not be resumed after an update, and
+two executions could not be compared across one. It is now a hash of what decides the rows:
+
+| hashed into `processing_run_id` | on record, not hashed |
+|---|---|
+| pipeline name and **MAJOR** version (`pipeline_compatibility`), `OUTPUT_SCHEMA`, `MATCH_RULESET`, DuckDB / extension versions, **every parameter** (`coord_grid_deg` among them), selected sources, SHA-256 of every input file and of the cross-check boundary, both CRS | `pipeline_version` (full), `code.code_sha256`, `code.git_sha`, `build_fingerprint`, `builds` (which release started and resumed the execution), per-stage `pipeline_version` |
+
+The contract this relies on: **a MINOR or PATCH release leaves the rows of unchanged inputs and parameters
+as they were** (hardening, performance, reports, additive diagnostics); a release that changes rows raises
+MAJOR, the output schema or the match ruleset, and with it the id. The contract is stated in every
+manifest (`run_identity`). `build_fingerprint` (`m4build-…`) is the id of (identity, release, code): two
+executions of one run by different builds are told apart without being different runs.
+
+- **Resume** (`run --resume`): allowed when the id matches, which now includes a later MINOR/PATCH build.
+  `state.json` and the manifest record every build (`builds`: start / resume, release, code hash,
+  fingerprint) and the release that ran each stage; the log says when builds were mixed. A MAJOR release —
+  or other parameters, inputs or engine — is refused as before, and leaves the checkpoint untouched.
+- **Compare**: `footprint` and `candidate` rows carry `pipeline_version` in a column, so across releases
+  their digests cannot be equal. `compare` then re-reads those datasets — only those, only when the two
+  releases differ — and compares them without that column (`content_equal_ignoring_pipeline_version`,
+  `datasets_equal_only_ignoring_pipeline_version`); any other difference still fails (tested by changing
+  one value). Same-release comparisons are exactly as before.
+- **Once**: introducing the scheme changes every `processing_run_id` one last time. An execution started
+  by 1.2.1 or earlier cannot be resumed by 1.2.2 (its id was a hash of the old kind); it can be compared,
+  and will report different ids.
+- 04 (provenance fields) lists the code version among what `processing_run_id` stands for; the code
+  version is still recorded with every run — in the manifest, not in the id's hash.
+
+### C. Constrained devices and weak networks
+
+The inventory is a batch job over local files: it has **no network sync path** and sends nothing anywhere.
+What a small or badly connected machine meets is memory, CPU and — once — the extension download.
+
+- **Memory and CPU fit the machine.** `--memory-limit auto` / `--threads auto` (the defaults; see
+  *Commands*): 1 GB and 2 threads on a 2 GB dual-core device, 2 GB on 4 GB, the previous 3 GB / 4 threads
+  from 6 GB up. DuckDB spills to the execution's `work/tmp` beyond the limit, as before. The way-to-node
+  join works in bounded chunks (A). Peak resident memory of the OSM stage on the benchmark extracts:
+  118 MB at 400 relations; 147 MB at 2 000 relations; 194 MB at 8 000 relations (of which ≈ 110 MB is Python, DuckDB and its two extensions before any data).
+- **No network after first use.** A session loads the two extensions and installs them only if a load
+  fails (`engine.load_extensions`); it used to issue `INSTALL` on every connection. Nothing else in the
+  package opens a connection.
+- **Checkpoints survive a power cut.** `state.json` (what `--resume` continues from) and the manifest are
+  written to a temporary file, flushed to the device, renamed, and the directory entry flushed
+  (`write_json(durable=True)`); a failed write replaces nothing. Parquet exports were already written to
+  a temporary name and renamed; a stage interrupted mid-export is re-run from its start on resume.
+- **No redundant passes added; one removed.** Each relation is normalised once for the check (and once by
+  `build_footprints`, as before — see limitations); the measurements of the normalised geometry happen in
+  the slice that produced it; the cross-release comparison re-reads a dataset only when it must.
+- **Payloads.** Outputs are zstd Parquet as before; the additions to `state.json` / the manifest are a few
+  hundred bytes per stage.
+
+### D. Performance and memory
+
+**Measured** with `dev/bench/m4_r2_bench.py` (tables and raw numbers: `dev/bench/results/m4-r2/`), now
+three-way and in one session: **baseline R2** (`4891bdc`), **hardened R2** (`e3e3ec0`, where this pass
+started) and the **follow-up** working tree; 3 warm-up runs and 20 measured repetitions each, interleaved
+(OSM: 4 alternating blocks of fresh subprocesses, DuckDB on 2 threads); P95 nearest-rank. Run of 2026-11-27
+on the same i7-8665U laptop under WSL2 — a shared machine (load average 2.3 at the start, 1.8 at the end of the run).
+
+| relations | measure | baseline R2 | hardened R2 | follow-up | follow-up vs baseline R2 | follow-up vs hardened R2 |
+|---:|---|---:|---:|---:|---:|---:|
+| 400 | assembly step, median ms | 113.6 | 133.1 | **113.3** | **−0.3 %** | −14.9 % |
+| 400 | assembly step, P95 ms | 137.8 | 170.1 | **143.8** | **+4.4 %** | −15.4 % |
+| 400 | whole stage, median ms | 222.1 | 259.4 | 204.8 | −7.8 % | −21.0 % |
+| 400 | whole stage, P95 ms | 259.6 | 412.3 | 250.7 | −3.4 % | −39.2 % |
+| 400 | assembly step, CPU median ms | 150.4 | 174.4 | 166.5 | +10.7 % | −4.5 % |
+| 400 | peak RSS, MB (one run, median of 5) | 119.1 | 118.9 | 118.2 | −0.8 % | −0.6 % |
+| 2 000 | assembly step, median ms | 391.1 | 330.0 | 262.0 | −33.0 % | −20.6 % |
+| 2 000 | assembly step, P95 ms | 450.4 | 406.6 | 361.6 | −19.7 % | −11.1 % |
+| 2 000 | whole stage, median ms | 585.7 | 512.5 | 439.1 | −25.0 % | −14.3 % |
+| 2 000 | whole stage, P95 ms | 701.4 | 690.4 | 532.9 | −24.0 % | −22.8 % |
+| 2 000 | assembly step, CPU median ms | 490.2 | 397.2 | 431.4 | −12.0 % | +8.6 % |
+| 2 000 | peak RSS, MB (one run, median of 5) | 141.5 | 147.0 | 147.1 | +3.9 % | +0.1 % |
+| 8 000 | assembly step, median ms | 1 694.2 | 705.1 | 576.9 | −65.9 % | −18.2 % |
+| 8 000 | assembly step, P95 ms | 2 225.6 | 922.8 | 632.8 | −71.6 % | −31.4 % |
+| 8 000 | whole stage, median ms | 2 079.8 | 1 098.2 | 956.7 | −54.0 % | −12.9 % |
+| 8 000 | whole stage, P95 ms | 2 633.3 | 1 305.0 | 1 059.8 | −59.8 % | −18.8 % |
+| 8 000 | assembly step, CPU median ms | 1 942.7 | 834.4 | 990.4 | −49.0 % | +18.7 % |
+| 8 000 | peak RSS, MB (one run, median of 5) | 176.9 | 195.1 | 194.0 | +9.6 % | −0.6 % |
+
+**Small extract (400 relations).** Against baseline R2 the assembly step is −0.3 % in the median (113.6 → 113.3 ms) and +4.4 % at P95 (137.8 → 143.8 ms); the whole stage −7.8 % / −3.4 %; peak RSS 119.1 → 118.2 MB (−0.8 %). Against hardened R2: −14.9 % median, −15.4 % P95. Above baseline R2 in this run: assembly P95.
+
+**2 000 relations.** Assembly step −20.6 % median / −11.1 % P95 against hardened R2 (−33.0 % / −19.7 % against baseline R2); whole stage −14.3 % / −22.8 %; peak RSS +0.1 % against hardened R2, +3.9 % against baseline R2. Above hardened R2 in this run: peak RSS. Above baseline R2: peak RSS.
+
+**8 000 relations.** Assembly step −18.2 % median / −31.4 % P95 against hardened R2 (−65.9 % / −71.6 % against baseline R2); whole stage −12.9 % / −18.8 %; peak RSS −0.6 % against hardened R2, +9.6 % against baseline R2. Nothing above hardened R2. Above baseline R2: peak RSS.
+
+**How firm the small-extract result is.** Three full runs were made that night (the two earlier ones are kept as
+`m4-r2-benchmark-earlier-run-1/2`; their code differs from the final one only in the form of the slice predicate).
+Assembly step at 400 relations, baseline R2 → hardened R2 → follow-up:
+
+| run | median ms | follow-up vs baseline R2 | vs hardened R2 | P95 ms | follow-up vs baseline R2 | vs hardened R2 |
+|---|---:|---:|---:|---:|---:|---:|
+| earlier run 1 | 112.3 → 137.2 → 109.5 | −2.5 % | −20.2 % | 138.0 → 176.7 → 131.2 | −4.9 % | −25.8 % |
+| earlier run 2 | 115.4 → 103.6 → 93.6 | −18.9 % | −9.6 % | 137.9 → 134.0 → 117.7 | −14.7 % | −12.2 % |
+| final run (table above) | 113.6 → 133.1 → 113.3 | −0.3 % | −14.9 % | 137.8 → 170.1 → 143.8 | +4.4 % | −15.4 % |
+
+The median was at or below baseline R2 in all three and 10–20 % below hardened R2; the P95 was below baseline R2
+in two runs and above it in one. Byte-identical code measured twice in one session differed by up to 5.6 % at
+P95 in the final run and by up to 35 % in earlier run 2 (see *identical code* below), so the honest reading is: **the regression is gone — the follow-up is
+level with baseline R2 or better on a small extract — not a firm percentage gain over it.** The whole stage was
+below baseline R2 in median and P95 in all three runs.
+
+Two corrections to how the earlier numbers were taken. *Peak memory:* the hardening benchmark reported
+236.4 MB for every OSM variant because `ru_maxrss` is inherited across `exec` — it was the benchmark's own
+parent process. The subprocess's own high-water mark (`VmHWM`) is now recorded. *CPU time* of the assembly
+step is reported next to wall-clock time: on a shared machine it is the steadier of the two, and it shows
+the price of the slices — the follow-up finishes sooner on two threads but spends 9 % more CPU at 2 000
+relations than hardened R2 (thread start-up and hand-over); on one thread there are no slices and no such
+price.
+
+**Matching and the assessment load** were not touched: `assignment.py` and `quality.py` are byte-identical
+to hardened R2 (the benchmark checks this and marks the columns *identical code*). Measured again in the
+same session, baseline R2 → follow-up:
+
+| workload | median | change | P95 | change | peak memory | change |
+|---|---:|---:|---:|---:|---:|---:|
+| small_sparse (189 pairs) | 0.66 → 0.49 ms | −26.8 % | 0.85 → 0.59 ms | −30.8 % | 0.10 → 0.03 MB | −70.7 % |
+| medium_sparse (5 015 pairs) | 26.64 → 20.11 ms | −24.5 % | 31.92 → 23.27 ms | −27.1 % | 2.33 → 0.61 MB | −73.7 % |
+| large_sparse (100 179 pairs) | 1 086.50 → 527.61 ms | −51.4 % | 1 229.80 → 617.52 ms | −49.8 % | 53.18 → 16.80 MB | −68.4 % |
+| dense_60x60 (3 600 pairs) | 61.90 → 16.37 ms | −73.5 % | 85.12 → 20.85 ms | −75.5 % | 1.85 → 1.14 MB | −38.2 % |
+| dense_150x150_half (11 191 pairs) | 432.51 → 76.37 ms | −82.3 % | 530.67 → 101.24 ms | −80.9 % | 6.90 → 4.48 MB | −35.1 % |
+| multi_component (18 408 pairs) | 192.73 → 136.03 ms | −29.4 % | 203.24 → 154.66 ms | −23.9 % | 7.89 → 2.76 MB | −65.0 % |
+| assessment_load (500 rows into DuckDB) | 841.1 → 4.74 ms | −99.4 % | 948.8 → 5.22 ms | −99.5 % | 0.051 → 0.007 MB | −87.2 % |
+
+The follow-up is at or below baseline R2 on every one of these in median, P95 and peak memory.
+Between hardened R2 and the follow-up — the same code measured twice — the session's differences were
+up to 3.8 % in the median and up to 5.6 % at P95 in this run (18.8 % and 34.7 % in earlier run 2): that is the
+measurement noise against which the OSM numbers above should be read.
+
+### Known limitations (follow-up)
+
+- **The fixed cost is not back at R2's.** On a two-relation extract the assembly step costs about
+  53 → 68 → 63 ms in CPU time (baseline R2 → hardened R2 → follow-up, single thread, measured apart from the
+  benchmark): the checks added since R2 still have to be planned, and folding three statements into one
+  recovered only part of it. At 400 relations the follow-up is level with or ahead of baseline R2 in the
+  benchmark (2 threads) because the normalisation runs on the second thread and the surrounding stage lost
+  fixed cost. **On a single thread**
+  at 400 relations the assembly step alone was 121.3 → 133.6 → 124.4 ms: 9 ms better than hardened R2 but
+  still about 3 ms (2–3 %) above baseline R2; the whole stage was 218.5 → 234.1 → 202.4 ms, below both.
+- **Peak memory above the small extract is level with hardened R2, not below it, and both are above
+  baseline R2.** One run of the stage, median of 5 fresh processes: see the table. The follow-up's medians
+  at 2 000 and 8 000 relations are within 1 % of hardened R2's with fully overlapping ranges; the gap to
+  baseline R2 (+3–4 % at 2 000 relations, +10 % at 8 000) came in with the hardening and is first visible
+  now that the subprocess's own peak is measured. Its cause was not investigated and it was not reduced in
+  this pass.
+- The slice and chunk sizes (64 / 512 relations, 8 slices, 250 000 ways) and the `auto` resource rule are
+  PROPOSED engineering values measured on synthetic extracts on one laptop, not calibrated on a county
+  extract or on a 2–4 GB device; no run on such a device has been made. They cannot change a result.
+- Slices raise CPU time while lowering wall-clock time; on a machine whose cores are busy the gain shrinks.
+- The stable id rests on a release contract that code cannot enforce: a MINOR/PATCH release that did change
+  rows would keep the id. `compare` across the two releases would show it (it compares content), and
+  `build_fingerprint` identifies the build — but only if someone compares.
+- An execution resumed by a later build contains stages of both; its rows carry the `pipeline_version`
+  that wrote them (footprints written before the failure keep the earlier release).
+- `assess` still opens DuckDB with its fixed 2 GB / 4 threads (`quality.py` was not touched); only `run` has
+  `auto`.
+- Nothing in this pass was run on the real Nairobi / Nakuru / Mombasa acquisition: every number is from
+  synthetic extracts, and the raw data was not read.
+- A relation is still normalised twice per run — once by the check, once by `build_footprints` for the
+  stored footprint (same expression). Handing the first result on would save ≈ 40 µs per relation; it was
+  left because relations are a small fraction of the footprints and it would couple two stages.
+- Extension installation on first use still needs the network; there is no offline bundle.
+- The hardening limitations still apply; the test floor (`ci/baselines/test-floors.json`, 164) was again
+  not raised although the suite now runs 233 tests.
+
 ## Tests
 
 ```bash
 ci/test-backend.sh twin                                    # the whole twin suite (PostgreSQL + PostGIS needed)
 ci/test-backend.sh twin tests/test_inventory.py            # the M4 tests only (artificial fixtures, no real data)
 ```
+
+The follow-up's tests (`test_r4_*`): the assembly step's statement budget on a small extract, with every
+check expression and the three tolerances still in the statement that writes the result, and the second
+pass only where the grid moved the vertices; identical rows — every column, to the last bit — sliced or
+not, on 1–8 threads, chunked or not, and from one execution to the next; `processing_run_id` equal across
+PATCH and MINOR releases and code changes, different for a MAJOR release and for every parameter, input,
+source or engine change; a full run by another PATCH release under the same id, `compare` passing with the
+version-column tolerance and failing on one changed value; a failed execution resumed by a later PATCH
+release (builds and per-stage release recorded) and refused by a MAJOR one; `auto` resources, extension
+loading without `INSTALL`, and atomic, durable checkpoint writes.

@@ -7,7 +7,9 @@ Nothing here mints a permanent identity (`wsp:` IDs belong to M5) or writes to a
 """
 
 PIPELINE_NAME = "pe-m4-building-inventory"
-PIPELINE_VERSION = "1.2.1"                    # 1.2.1: R2 hardening (post-normalisation OSM checks); 1.2.0: R2
+PIPELINE_VERSION = "1.2.2"                    # 1.2.2: R2 follow-up (small-extract assembly, run identity); 1.2.1: R2 hardening
+RUN_IDENTITY = "pe-m4-run-identity/2"         # what processing_run_id hashes (pipeline.run_identity): /2 the MAJOR version
+                                              # only — MINOR/PATCH releases keep the id; /1 hashed the version and the code
 OUTPUT_SCHEMA = "pe-m4-inventory/2"           # /2: source_occurrences, variant bucket, OSM relation + shared-origin diagnostics
 MATCH_RULESET = "m4-rule-baseline/1"          # PROVISIONAL, uncalibrated (04 §3.3)
 REFERENCE_CONTRACT = "pe-m4-reference-sample/1"

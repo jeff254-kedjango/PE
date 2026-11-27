@@ -2013,7 +2013,7 @@ def test_r3_osm_post_normalisation_check_judges_the_geometry_the_footprint_store
         assert rep["post_normalisation"]["relations_excluded_topology_changed"] == 0
         assert rep["area_conservation"]["perimeter_tolerance_m"] == 1e-6
         assert "osm_relation_normalisation_changes_topology" in rep["exclusion_reasons"]
-    assert run["manifest"]["pipeline_version"] == "1.2.1"
+    assert run["manifest"]["pipeline_version"] == "1.2.2"
 
 
 def test_r3_osm_normalisation_that_changes_polygons_or_holes_is_excluded_with_evidence(fx3, fx2, tmp_path):
@@ -2164,3 +2164,370 @@ def test_r3_osm_pipeline_run_on_a_coarser_grid_excludes_and_accounts_for_every_c
     assert stage["post_normalisation"]["coord_grid_deg"] == 1e-5
     assert stage["post_normalisation"]["relations_excluded_topology_changed"] == 3
     assert raw.snapshot(fx3["raw"]) == fx3["snapshot"]
+
+
+# ---- R2 follow-up: small-extract assembly, run identity across releases, constrained resources --------------
+class _Recording:
+    """A DuckDB connection that remembers the statements executed through it (everything else passes through)."""
+
+    def __init__(self, con):
+        self._con, self.statements = con, []
+
+    def execute(self, sql, *args):
+        self.statements.append(" ".join(sql.split()))
+        return self._con.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._con, name)
+
+
+def _stage_recorded(tmp_path, pbf, name, threads=2, grid=None, reach=0.04, **kw):
+    con = _Recording(connect(":memory:", tmp_path / f"tmp-{name}", "1GB", threads))
+    ingest.clear_source(con, "osm")
+    lon, lat = F.ORIGIN["nairobi"]
+    bboxes = [{"county_key": "nairobi", "w": lon - 0.01, "s": lat - 0.01, "e": lon + reach, "n": lat + reach}]
+    con.statements.clear()
+    return con, ingest.stage_osm(con, pbf, raw.OSM_PBF, bboxes, lambda msg: None, coord_grid_deg=grid, **kw)
+
+
+def _assembly_statements(con):
+    s = con.statements
+    return s[next(i for i, x in enumerate(s) if "TABLE osm_mem AS" in x):
+             next(i for i, x in enumerate(s) if x.startswith("DROP TABLE rel_pre")) + 1]
+
+
+def test_r4_small_extract_assembly_stays_within_its_statement_budget_and_keeps_every_check(fx3, tmp_path):
+    """What a small extract pays for is the number and size of the statements, not the geometry: the assembly
+    step is nine statements (it was twelve), the normalisation check is part of the statement that writes
+    osm_relation, and nothing about the result changed."""
+    con, res = _stage_recorded(tmp_path, fx3["pbf"], "budget")
+    try:
+        asm = _assembly_statements(con)
+        made = [x.split(" AS ")[0].split()[-1] for x in asm if x.startswith("CREATE")]
+        assert made == ["osm_mem", "rel_pre", "rel_poly", "rel_hole", "rel_part", "osm_relation", "osm_relation_member"]
+        assert len(asm) == 9, asm                                   # + the needs-rings count and ONE drop statement
+        assert not any("UNION ALL" in x for x in asm)                # a small extract is not cut into slices
+        # every check is still in the statement that writes the result — none was traded for the time
+        final = next(x for x in asm if "TABLE osm_relation AS" in x)
+        for needle in ("ST_ReducePrecision(g_built, 1e-07)", "ST_IsValid(gn)", "ST_NumGeometries(gn)", "ST_NumInteriorRings",
+                       "ST_IsValid(g_built)", "ST_Touches(a.poly, b.poly)", "ST_Touches(a.part, b.part)",
+                       f"{ingest.OSM_AREA_REL_TOLERANCE!r} * rs.outer_area + {ingest.OSM_AREA_PERIMETER_TOLERANCE_M!r} * rs.perimeter",
+                       f"shared <= {ingest.OSM_RING_OVERLAP_REL_TOLERANCE!r} * smaller",
+                       "osm_relation_normalisation_changes_topology", "osm_relation_area_not_conserved"):
+            assert needle in final, needle
+        assert (ingest.OSM_AREA_REL_TOLERANCE, ingest.OSM_AREA_PERIMETER_TOLERANCE_M, ingest.OSM_RING_OVERLAP_REL_TOLERANCE) \
+            == (1e-9, 1e-6, 1e-9)
+        # the rest of the stage: one way-to-node join for a small extract (not four), one accounting statement, one drop
+        assert sum(1 for x in con.statements if x.startswith("INSERT INTO osm_line")) == 1
+        assert sum(1 for x in con.statements if x.startswith("INSERT INTO accounting")) == 1
+        assert sum(1 for x in con.statements if x.startswith("DROP TABLE IF EXISTS osm_rel")) == 1
+        assert dict(con.execute("SELECT bucket, n FROM accounting WHERE source_key = 'osm'").fetchall()).keys() == {
+            "rows_read", "outside_processing_extent", "exact_duplicate_in_source", "variant_of_footprint_in_source"}
+        # the same rows as the fixture staged at module scope, and no working table left behind
+        assert _relations(con) == fx3["rel"] and res["relation_assembly"] == fx3["result"]["relation_assembly"]
+        left = {r[0] for r in con.execute("SELECT table_name FROM duckdb_tables()").fetchall()}
+        assert not {t for t in left if t.startswith("rel_") or t.startswith("osm_") and t not in ("osm_relation", "osm_relation_member")}
+        # at the default grid OSM coordinates are on the grid: no relation needs its rings normalised, so ONE pass
+        assert sum(1 for x in asm if "TABLE osm_relation AS" in x) == 1
+        assert con.execute("SELECT count(*) FROM osm_relation WHERE normalised_area_reference = 'member_rings_normalised'").fetchone()[0] == 0
+    finally:
+        con.close()
+    # a coarser grid moves the vertices: the statement runs a second time, now with the rings normalised too —
+    # and only then
+    con, _ = _stage_recorded(tmp_path, fx3["pbf"], "coarse", grid=1e-5)
+    try:
+        asm = _assembly_statements(con)
+        moved = con.execute("SELECT count(*) FROM osm_relation WHERE normalised_area_reference = 'member_rings_normalised'").fetchone()[0]
+        assert moved > 0 and sum(1 for x in asm if "TABLE osm_relation AS" in x) == 2
+        assert " nr AS (" in [x for x in asm if "TABLE osm_relation AS" in x][1]
+        assert " nr AS (" not in [x for x in asm if "TABLE osm_relation AS" in x][0]
+    finally:
+        con.close()
+
+
+def _many_relations(path, n, seed=11):
+    """n multipolygon relations on a 60 m grid: valid shapes of two to four rings and, every ninth, a defect."""
+    rng, nodes, ways, rels = random.Random(seed), {}, [], []
+
+    def way(ring):
+        refs = []
+        for lon, lat in ring[:-1]:
+            nodes[len(nodes) + 1] = (lon, lat)
+            refs.append(len(nodes))
+        ways.append((len(ways) + 1, {}, refs + [refs[0]]))
+        return len(ways)
+    side = int(n ** 0.5) + 1
+    expected = {}
+    for k in range(n):
+        x, y = (k % side) * 60.0 + 20, (k // side) * 60.0 + 20
+        sq = lambda dx, dy, w: F.rect("nairobi", x + dx, y + dy, w, w)   # noqa: E731
+        u = rng.random()
+        if k % 9 == 4:      # an inner ring outside its outer
+            m, expected[k + 1] = [(way(sq(0, 0, 20)), "outer"), (way(sq(30, 30, 5)), "inner")], "osm_relation_inner_ring_outside_outer"
+        elif k % 9 == 8:    # two outer rings that overlap
+            m, expected[k + 1] = [(way(sq(0, 0, 20)), "outer"), (way(sq(10, 10, 20)), "outer")], "osm_relation_outer_rings_overlap"
+        elif u < 0.3:
+            m, expected[k + 1] = [(way(sq(0, 0, 40)), "outer"), (way(sq(10, 10, 10)), "inner")], "built"
+        elif u < 0.55:
+            m, expected[k + 1] = [(way(sq(0, 0, 20)), "outer"), (way(sq(25, 0, 20)), "outer"), (way(sq(5, 5, 6)), "inner")], "built"
+        elif u < 0.8:
+            m, expected[k + 1] = [(way(sq(0, 0, 40)), "outer"), (way(sq(5, 5, 8)), "inner"), (way(sq(22, 22, 8)), "inner")], "built"
+        else:
+            m, expected[k + 1] = [(way(sq(0, 0, 40)), "outer"), (way(sq(10, 10, 20)), "inner"), (way(sq(17, 17, 6)), "outer")], "built"
+        rels.append((k + 1, {"type": "multipolygon", "building": "yes"}, m))
+    F.write_pbf(path, nodes, ways, rels)
+    return expected
+
+
+def test_r4_slice_count_is_one_per_thread_and_never_more_than_the_work_is_worth():
+    assert ingest.slice_count(1, 10 ** 6, 64) == 1                       # one thread: the plain statement
+    assert ingest.slice_count(4, 63, 64) == 1 and ingest.slice_count(4, 0, 64) == 1
+    assert ingest.slice_count(2, 400, 64) == 2 and ingest.slice_count(4, 400, 64) == 4
+    assert ingest.slice_count(4, 130, 64) == 2                           # every slice has at least its minimum
+    assert ingest.slice_count(4, 400, 512) == 1 and ingest.slice_count(4, 2000, 512) == 3
+    assert ingest.slice_count(64, 10 ** 6, 64) == ingest.OSM_SLICE_MAX
+    assert ingest._sliced(f"SELECT 1 FROM t WHERE x{ingest.SLICE_PREDICATE}", "k", 1) == "SELECT 1 FROM t WHERE x"
+    two = ingest._sliced(f"SELECT 1 FROM t WHERE x{ingest.SLICE_PREDICATE}", "k", 2)
+    assert two.count("UNION ALL") == 1 and "x AND (k % 2 + 2) % 2 = 0" in two and "x AND (k % 2 + 2) % 2 = 1" in two
+    # every integer, negative ones included, falls in exactly one slice
+    con = duckdb.connect()
+    try:
+        for slices in (2, 3, 8):
+            hits = " + ".join(f"((k % {slices} + {slices}) % {slices} = {i})::INTEGER" for i in range(slices))
+            assert con.execute(f"SELECT bool_and({hits} = 1) FROM range(-50, 50) t(k)").fetchone()[0] is True
+    finally:
+        con.close()
+
+
+def test_r4_sliced_chunked_and_repeated_assembly_give_identical_rows(tmp_path, monkeypatch):
+    """How the work is scheduled — one statement or slices across the threads, one way-to-node chunk or several,
+    this execution or the next — changes no row: every column of osm_relation (the geometry and every measured
+    area and perimeter, to the last bit), every member row and every staged row."""
+    pbf = tmp_path / "many.osm.pbf"
+    expected = _many_relations(pbf, 150)
+
+    def rows(name, threads, grid=None, **kw):
+        con, res = _stage_recorded(tmp_path, pbf, name, threads, grid, **kw)
+        try:
+            out = (con.execute("SELECT * EXCLUDE (geom), hex(ST_AsWKB(geom)) FROM osm_relation ORDER BY relation_id").fetchall(),
+                   con.execute("SELECT * FROM osm_relation_member ORDER BY relation_id, member_index").fetchall(),
+                   con.execute("SELECT footprint_id, pre_reason, hex(ST_AsWKB(g0)), source_members, source_tags FROM stg "
+                               "ORDER BY footprint_id").fetchall(),
+                   con.execute("SELECT * FROM accounting ORDER BY ALL").fetchall(), res["relation_assembly"]["status_counts"])
+            return out, _assembly_statements(con), list(con.statements)
+        finally:
+            con.close()
+    plain, asm, _ = rows("plain", 1)
+    assert not any("UNION ALL" in x for x in asm)
+    assert {r[0]: r[8] for r in plain[0]} == expected                    # column 9 of osm_relation: assembly_status
+    assert plain[4] == {"built": 117, "osm_relation_inner_ring_outside_outer": 17, "osm_relation_outer_rings_overlap": 16}
+    assert sum(1 for r in plain[0] if r[6] + r[7] >= 3) > 50               # rings per relation: the sums that had an order
+    assert rows("again", 1)[0] == plain                                  # execution to execution
+    # default thresholds, 4 threads: 150 relations are worth two normalisation slices, not yet ring slices
+    four, asm, _ = rows("four", 4)
+    assert four == plain
+    assert next(x for x in asm if "TABLE osm_relation AS" in x).count("UNION ALL") == 1
+    assert not any("UNION ALL" in x for x in asm if "TABLE rel_poly AS" in x)
+    # every step sliced four ways, on four threads and on two
+    monkeypatch.setattr(ingest, "OSM_RING_SLICE_MIN_RELATIONS", 8)
+    monkeypatch.setattr(ingest, "OSM_NORMALISE_SLICE_MIN_RELATIONS", 8)
+    sliced, asm, _ = rows("sliced", 4)
+    assert sliced == plain
+    assert next(x for x in asm if "TABLE rel_poly AS" in x).count("UNION ALL") == 3
+    assert next(x for x in asm if "TABLE osm_relation AS" in x).count("UNION ALL") == 3
+    assert "(relation_id % 4 + 4) % 4 = 3" in next(x for x in asm if "TABLE osm_relation AS" in x)
+    assert rows("sliced2", 2)[0] == plain and rows("sliced8", 8)[0] == plain
+    # the way-to-node join in three chunks instead of the one a small extract gets
+    chunked, _, stmts = rows("chunked", 2, chunks=3)
+    assert chunked == plain and sum(1 for x in stmts if x.startswith("INSERT INTO osm_line")) == 3
+    # … and on a grid that moves the vertices (the second pass, with the rings normalised): sliced = plain there too
+    coarse_sliced, asm, _ = rows("coarse-sliced", 4, grid=1e-5)
+    assert sum(1 for x in asm if "TABLE osm_relation AS" in x) == 2
+    monkeypatch.undo()
+    coarse_plain = rows("coarse-plain", 1, grid=1e-5)[0]
+    assert coarse_sliced == coarse_plain and coarse_plain != plain
+    assert {r[8] for r in coarse_plain[0]} >= {"built", "osm_relation_inner_ring_outside_outer"}
+
+
+def _identity(**over):
+    base = dict(engine={"duckdb": "1.5.6", "extensions": {"spatial": {"version": "x"}}}, params=Params().as_dict(),
+                sources=("google", "microsoft", "osm"), inputs={"a.csv.gz": "0" * 64}, crosscheck_boundary_sha256=None,
+                code_sha256="c" * 64, pipeline_version="1.2.2")
+    return pipeline.run_identity(**{**base, **over})
+
+
+def test_r4_processing_run_id_is_stable_across_minor_and_patch_releases_and_follows_what_decides_the_rows():
+    base = _identity()
+    assert re_fullmatch(r"m4run-[0-9a-f]{16}", base["processing_run_id"]) and re_fullmatch(r"m4build-[0-9a-f]{16}", base["build_fingerprint"])
+    assert _identity() == base                                                     # deterministic
+    # a PATCH or MINOR release, or other code under the same release: the SAME run — but another build of it
+    for other in (_identity(pipeline_version="1.2.3"), _identity(pipeline_version="1.3.0"), _identity(pipeline_version="1.99.7"),
+                  _identity(code_sha256="d" * 64), _identity(pipeline_version="1.2.3", code_sha256="d" * 64)):
+        assert other["processing_run_id"] == base["processing_run_id"] and other["config_sha256"] == base["config_sha256"]
+        assert other["build_fingerprint"] != base["build_fingerprint"]
+    # a MAJOR release is another run; so is every change of what decides the rows
+    assert _identity(pipeline_version="2.0.0")["processing_run_id"] != base["processing_run_id"]
+    for change in (dict(params=Params(coord_grid_deg=1e-6).as_dict()), dict(params=Params(match_iou=0.6).as_dict()),
+                   dict(inputs={"a.csv.gz": "1" * 64}), dict(inputs={"a.csv.gz": "0" * 64, "b.csv.gz": "0" * 64}),
+                   dict(sources=("google", "osm")), dict(crosscheck_boundary_sha256="e" * 64),
+                   dict(engine={"duckdb": "1.5.7", "extensions": {"spatial": {"version": "x"}}})):
+        assert _identity(**change)["processing_run_id"] != base["processing_run_id"], change
+    # what is hashed says so, and the release and the grid stay on record without being (release) or while being (grid) hashed
+    ident = base["identity"]
+    assert ident["scheme"] == "pe-m4-run-identity/2" and ident["pipeline_compatibility"] == "1"
+    assert "pipeline_version" not in ident and "code_sha256" not in ident
+    assert ident["params"]["coord_grid_deg"] == 1e-7 and base["pipeline_version"] == "1.2.2"
+    assert {"output_schema", "match_ruleset", "engine", "inputs", "params", "sources", "storage_crs", "metric_crs"} <= set(ident)
+    assert pipeline.compatibility_line("1.2.2") == "1" and pipeline.compatibility_line("12.0.1") == "12"
+    for bad in ("1.2", "v1.2.3", "1.2.3-rc1", ""):
+        with pytest.raises(InventoryError, match="MAJOR.MINOR.PATCH"):
+            pipeline.compatibility_line(bad)
+
+
+def re_fullmatch(pattern, text):
+    import re
+    return re.fullmatch(pattern, text)
+
+
+def _other_build(monkeypatch, version):
+    """The pipeline as another release with other code (what a hardening release is to an execution of the last one)."""
+    real = pipeline.code_identity()
+    monkeypatch.setattr(pipeline, "PIPELINE_VERSION", version)
+    monkeypatch.setattr(pipeline, "code_identity", lambda: {**real, "code_sha256": hashlib.sha256(version.encode()).hexdigest()})
+
+
+def test_r4_a_patch_release_reproduces_the_run_under_the_same_id_and_compare_says_how(fx, monkeypatch, capsys):
+    m0 = fx["manifest"]
+    _other_build(monkeypatch, "1.2.99")
+    other = pipeline.Run(_cfg(fx["raw"], fx["base"] / "out-patch", fx["info"])).execute()
+    m = json.loads((other / "run-manifest.json").read_text())
+    assert m["processing_run_id"] == m0["processing_run_id"] and m["config_sha256"] == m0["config_sha256"]
+    assert (m0["pipeline_version"], m["pipeline_version"]) == ("1.2.2", "1.2.99")
+    assert m["build_fingerprint"] != m0["build_fingerprint"] and m["code"]["code_sha256"] != m0["code"]["code_sha256"]
+    # provenance: the release, the grid and what the id is a hash of are all on record
+    assert m["parameters"]["coord_grid_deg"] == m0["parameters"]["coord_grid_deg"] == 1e-7
+    assert m["run_identity"]["scheme"] == "pe-m4-run-identity/2" and m["run_identity"]["pipeline_compatibility"] == "1"
+    assert "params" in m["run_identity"]["hashed"] and "inputs" in m["run_identity"]["hashed"]
+    assert [b["event"] for b in m["builds"]] == ["start"] and m["builds"][0]["pipeline_version"] == "1.2.99"
+    assert {s["pipeline_version"] for s in m["stages"].values()} == {"1.2.99"}
+    con = duckdb.connect()
+    try:
+        assert con.execute(f"SELECT DISTINCT pipeline_version, processing_run_id FROM read_parquet("
+                           f"'{other}/inventory/source_footprints/*/*.parquet')").fetchall() == [("1.2.99", m["processing_run_id"])]
+    finally:
+        con.close()
+    rep = pipeline.compare_runs(fx["run"], other)
+    assert rep["status"] == "PASS" and rep["same_processing_run_id"] and not rep["same_pipeline_version"]
+    assert (rep["a"]["pipeline_version"], rep["b"]["pipeline_version"]) == ("1.2.2", "1.2.99")
+    # the datasets that carry the release in a column agree apart from it — exactly those; every other one as before
+    only = sorted(r["path"] for r in rep["datasets"] if r.get("content_equal_ignoring_pipeline_version"))
+    assert only and all(p.startswith(("inventory/source_footprints/", "inventory/building_candidates/")) for p in only)
+    assert rep["datasets_equal_only_ignoring_pipeline_version"] == len(only)
+    assert rep["datasets_content_equal"] + len(only) == rep["datasets_compared"]
+    assert all(r["content_equal"] != bool(r.get("content_equal_ignoring_pipeline_version")) for r in rep["datasets"])
+    assert main(["compare", str(fx["run"]), str(other)]) == 0
+    assert "pipeline versions: 1.2.2 vs 1.2.99" in capsys.readouterr().out
+    # … and that tolerance hides nothing else: one changed value in one of those datasets fails the comparison
+    tampered = fx["base"] / "out-patch-tampered" / other.name
+    shutil.copytree(other, tampered)
+    target = next(o for o in m["outputs"] if o["path"] in only and o["rows"] > 0 and "source_footprints" in o["path"])
+    con = duckdb.connect()
+    try:
+        con.execute("LOAD spatial")
+        con.execute(f"COPY (SELECT * REPLACE (area_utm37s_m2 + 1 AS area_utm37s_m2) FROM read_parquet('{other / target['path']}')) "
+                    f"TO '{tampered / target['path']}' (FORMAT parquet)")
+    finally:
+        con.close()
+    bad = pipeline.compare_runs(fx["run"], tampered)
+    assert bad["status"] == "FAIL" and bad["same_processing_run_id"]
+    assert [r["path"] for r in bad["datasets"] if r.get("content_equal_ignoring_pipeline_version") is False] == [target["path"]]
+    assert main(["compare", str(fx["run"]), str(tampered)]) == 1
+
+
+def test_r4_a_failed_execution_resumes_under_a_patch_release_but_not_under_a_major_one(fx, monkeypatch):
+    out = fx["base"] / "out-resume-patch"
+    real = matching.build_pairs
+
+    def boom(*a, **k):
+        raise RuntimeError("simulated failure in matching")
+    monkeypatch.setattr(matching, "build_pairs", boom)
+    with pytest.raises(RuntimeError):
+        pipeline.Run(_cfg(fx["raw"], out, fx["info"])).execute()
+    (failed,) = list(out.glob("m4run-*"))
+    monkeypatch.setattr(matching, "build_pairs", real)
+    state = json.loads((failed / "state.json").read_text())
+    assert state["processing_run_id"] == fx["manifest"]["processing_run_id"]
+    assert [(b["event"], b["pipeline_version"]) for b in state["builds"]] == [("start", "1.2.2")]
+    assert not list(failed.glob("*.tmp"))                                   # the checkpoint is written atomically
+    # a MAJOR release is another run: it cannot continue this execution
+    _other_build(monkeypatch, "2.0.0")
+    with pytest.raises(InventoryError, match="cannot resume .* pipeline compatibility line"):
+        pipeline.Run(_cfg(fx["raw"], out, fx["info"]), resume_dir=failed).execute()
+    assert json.loads((failed / "state.json").read_text()) == state        # … and left it as it was
+    # the next PATCH release can — the checkpoint is still the same run's
+    _other_build(monkeypatch, "1.2.3")
+    done = pipeline.Run(_cfg(fx["raw"], out, fx["info"]), resume_dir=failed).execute()
+    assert done == failed
+    state = json.loads((failed / "state.json").read_text())
+    assert state["status"] == "complete" and state["stages"]["matching"]["attempts"] == 2
+    assert state["stages"]["ingest:google"]["attempts"] == 1               # completed stages were not repeated
+    m = json.loads((failed / "run-manifest.json").read_text())
+    assert m["processing_run_id"] == fx["manifest"]["processing_run_id"] and m["pipeline_version"] == "1.2.3"
+    assert [(b["event"], b["pipeline_version"]) for b in m["builds"]] == [("start", "1.2.2"), ("resume", "1.2.3")]
+    assert len({b["build_fingerprint"] for b in m["builds"]}) == 2
+    # which release ran which stage is on record
+    assert m["stages"]["ingest:google"]["pipeline_version"] == m["stages"]["footprints"]["pipeline_version"] == "1.2.2"
+    assert m["stages"]["matching"]["pipeline_version"] == m["stages"]["export"]["pipeline_version"] == "1.2.3"
+    assert "another build of the same run" in (failed / "logs" / "run.log").read_text()
+    # the footprints were written before the failure, by 1.2.2 — and the outputs equal a run that never failed
+    rep = pipeline.compare_runs(fx["run"], failed)
+    assert rep["status"] == "PASS" and rep["datasets_content_equal"] == rep["datasets_compared"]
+    assert not rep["same_pipeline_version"] and rep["datasets_equal_only_ignoring_pipeline_version"] == 0
+
+
+def test_r4_resources_fit_a_small_device_and_nothing_is_fetched_once_the_extensions_are_installed(tmp_path):
+    from PE.twin.inventory import engine
+    # 'auto': min(3 GB, half of physical RAM), at least 512 MB; min(4, CPUs) threads. Explicit values are kept.
+    assert engine.auto_resources(physical_mb=16384, cpus=8) == ("3072MB", 4)
+    assert engine.auto_resources(physical_mb=4096, cpus=4) == ("2048MB", 4)
+    assert engine.auto_resources(physical_mb=2048, cpus=2) == ("1024MB", 2)
+    assert engine.auto_resources(physical_mb=768, cpus=1) == ("512MB", 1)
+    assert engine.auto_resources("1GB", 3, physical_mb=768, cpus=1) == ("1GB", 3)
+    assert engine.auto_resources("auto", "2", physical_mb=2048, cpus=8) == ("1024MB", 2)
+    mem, threads = engine.auto_resources()
+    assert mem.endswith("MB") and 512 <= int(mem[:-2]) <= 3072 and 1 <= threads <= 4
+    with pytest.raises(ValueError):
+        engine.auto_resources("1GB", "many")
+    # with the extensions in the per-user cache a session only LOADs them: no INSTALL, so no network
+    rec = _Recording(duckdb.connect())
+    try:
+        engine.load_extensions(rec)
+        assert rec.statements == ["LOAD spatial", "LOAD h3"]
+        assert rec.execute("SELECT ST_AsText(ST_Point(1, 2)), h3_latlng_to_cell(0, 0, 5) IS NOT NULL").fetchone() == ("POINT (1 2)", True)
+    finally:
+        rec.close()
+
+    class NotInstalledYet(_Recording):                  # the first LOAD fails once: that — only that — installs
+        def execute(self, sql, *args):
+            if sql == "LOAD spatial" and "LOAD spatial" not in self.statements:
+                self.statements.append(sql)
+                raise duckdb.IOException("Extension spatial not found")
+            return super().execute(sql, *args)
+    rec = NotInstalledYet(duckdb.connect())
+    try:
+        engine.load_extensions(rec)
+        assert rec.statements == ["LOAD spatial", "INSTALL spatial", "INSTALL h3 FROM community", "LOAD spatial", "LOAD h3"]
+    finally:
+        rec.close()
+    # a checkpoint is replaced atomically and (durable) flushed: no temporary file is left, the old content is whole
+    target = tmp_path / "state" / "state.json"
+    engine.write_json(target, {"status": "running", "n": 1}, durable=True)
+    engine.write_json(target, {"status": "complete", "n": 2}, durable=True)
+    assert json.loads(target.read_text()) == {"status": "complete", "n": 2} and [p.name for p in target.parent.iterdir()] == ["state.json"]
+
+    class Unserialisable:
+        def __str__(self):
+            raise RuntimeError("cannot be written")
+    with pytest.raises(RuntimeError):
+        engine.write_json(target, {"x": Unserialisable()}, durable=True)
+    assert json.loads(target.read_text()) == {"status": "complete", "n": 2}            # the failed write replaced nothing

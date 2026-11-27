@@ -1,11 +1,14 @@
-"""M4 R2 performance evidence, with the committed R2 as the baseline of the hardening pass.
+"""M4 R2 performance evidence: baseline R2 → hardened R2 → the follow-up (the working tree).
 
     PYTHONPATH=<directory containing PE> <twin venv>/bin/python dev/bench/m4_r2_bench.py \\
         --out dev/bench/results/m4-r2
 
-Three things are measured, each as BASELINE R2 (twin/inventory at commit R2_BASELINE, extracted read-only from
-git into a temp dir and imported as a package of its own) against the HARDENED working tree, on the same
-machine, in the same process state, on the very same input objects, with the same seeds, warm-up and repetitions:
+Three things are measured, each as BASELINE R2 (twin/inventory at commit R2_BASELINE, the pre-hardening code)
+and as HARDENED R2 (commit R2_HARDENED, the state the follow-up pass started from) — both extracted read-only
+from git into a temp dir and imported as packages of their own — against the FOLLOW-UP working tree (called
+`hardened` in the keys of the JSON, as before), on the same machine, in the same process state, on the very
+same input objects, with the same seeds, warm-up and repetitions. Where the follow-up did not touch a module
+(assignment.py, quality.py) the report says so: a difference between identical code is measurement noise.
 
   matching    assignment.solve on six seeded synthetic graphs (the R2 benchmark's workloads, unchanged). Per
               workload --warmup unmeasured runs of every algorithm, then --reps rounds; in each round the R1
@@ -21,12 +24,20 @@ machine, in the same process state, on the very same input objects, with the sam
               here by a union-find that shares nothing with the solver).
   load        the assessor's hand-over of the selected pairs to DuckDB (quality._load_and_measure): baseline, one
               parameterised INSERT per row (executemany); hardened, quality.insert_rows. --load-rows pairs.
-  osm         ingest.stage_osm on one written PBF of --osm-relations multipolygon relations: R1 (R1_BASELINE),
-              baseline R2 and hardened. Each variant runs in its own subprocesses (so ru_maxrss is its own), in
-              --osm-blocks alternating blocks, each block --warmup unmeasured + --reps / blocks measured runs.
-              Reported for the whole stage and for the relation-assembly step alone (where the checks live).
-              All three must build byte-identical geometry. --osm-other-sizes repeats baseline R2 against hardened
-              on smaller and larger extracts of the same shapes.
+  osm         ingest.stage_osm on written PBFs of --osm-sizes multipolygon relations (400 = the small extract):
+              baseline R2, hardened R2 and the follow-up (and R1 on the --osm-relations size). Each variant runs
+              in its own subprocesses, in --osm-blocks alternating blocks, each block --warmup unmeasured +
+              --reps / blocks measured runs. Reported for the whole stage and for the relation-assembly step
+              alone (where the checks live): wall-clock median / P95 / min, the CPU time of the assembly step
+              (all threads of the process — it does not fall when work is spread over threads, and it is far
+              less sensitive to other load on the machine than wall-clock time), and peak resident memory:
+              the high-water mark (VmHWM of /proc/self/status, which starts at zero in a new program) of a
+              fresh subprocess that runs the stage ONCE, as a pipeline run does — the median of
+              --osm-memory-runs such subprocesses per variant, interleaved. (ru_maxrss is inherited from the
+              parent across exec, so the earlier reports showed the parent's peak for every variant; and the
+              mark after a block of consecutive runs in one process, also recorded, includes what the
+              allocator keeps from run to run.) All variants must build byte-identical geometry and
+              identical staging rows.
 
 Everything is DETERMINISTIC and SYNTHETIC (seeded `random.Random`; no real building, no reference data — none
 exists yet). 'Sparse' graphs follow what IoU ≥ 0.5 allows geometrically: most references have exactly one
@@ -56,7 +67,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 R1_BASELINE = "6fb96045daa1bce937261b60c37261e86610460f"
 R2_BASELINE = "4891bdcf2a028a6f5f4c5f559490b640eda10b84"      # feat(inventory): implement M4 R2 … — the hardening baseline
-BASELINES = {"r1": ("m4r1base", R1_BASELINE), "r2": ("m4r2base", R2_BASELINE)}
+R2_HARDENED = "e3e3ec027354266ba58c92d895938e2ba8d0e74f"      # chore(inventory): harden M4 R2 … — where the follow-up started
+BASELINES = {"r1": ("m4r1base", R1_BASELINE), "r2": ("m4r2base", R2_BASELINE), "r2h": ("m4r2hbase", R2_HARDENED)}
+LABELS = {"r1": "R1", "r2": "baseline R2", "r2h": "hardened R2", "hardened": "follow-up"}
 
 
 def extract_baselines(root: Path) -> None:
@@ -280,6 +293,8 @@ def delta(base: dict, new: dict, keys=("median_s", "p95_s", "peak_traced_bytes")
 def bench_matching(warmup, reps):
     from PE.twin.inventory import assignment as hardened, quality
     baseline = importlib.import_module("m4r2base.inventory.assignment")
+    start = importlib.import_module("m4r2hbase.inventory.assignment")
+    same_code = Path(start.__file__).read_bytes() == Path(hardened.__file__).read_bytes()
     results = []
     for name, description, build in WORKLOADS:
         pairs = build()
@@ -300,10 +315,13 @@ def bench_matching(warmup, reps):
                 assert sorted((p[0], p[1]) for p in comp if p in chosen) == brute_force(comp), (name, comp)
                 checked += 1
         sizes = sorted((len(k) for k in comps), reverse=True)
+        assert start.solve(pairs) == (exact, summary), name
         t = interleaved({"greedy_r1": lambda: quality.greedy_one_to_one(pairs), "exact_r2_baseline": lambda: baseline.solve(pairs),
+                         "exact_r2_hardened": lambda: start.solve(pairs),
                          "exact_hardened": lambda: hardened.solve(pairs)}, warmup, reps, "exact_r2_baseline")
         mem = {"greedy_r1": peak_memory(lambda: quality.greedy_one_to_one(pairs)),
-               "exact_r2_baseline": peak_memory(lambda: baseline.solve(pairs)), "exact_hardened": peak_memory(lambda: hardened.solve(pairs))}
+               "exact_r2_baseline": peak_memory(lambda: baseline.solve(pairs)),
+               "exact_r2_hardened": peak_memory(lambda: start.solve(pairs)), "exact_hardened": peak_memory(lambda: hardened.solve(pairs))}
         for k in t:
             t[k]["peak_traced_bytes"] = mem[k]
         results.append({
@@ -319,8 +337,11 @@ def bench_matching(warmup, reps):
             "greedy_r1": {"selected_matches": len(greedy), "total_iou": sum(round(p[2] * 1e9) for p in greedy) / 1e9, **t["greedy_r1"]},
             "exact_r2_baseline": {"selected_matches": len(base_exact), "total_iou": base_summary["total_iou"],
                                   "total_centroid_distance_m": base_summary["total_centroid_distance_m"], **t["exact_r2_baseline"]},
+            "exact_r2_hardened": {"selected_matches": len(exact), **t["exact_r2_hardened"]},
             "exact_hardened": {"selected_matches": len(exact), "total_iou": summary["total_iou"],
                                "total_centroid_distance_m": summary["total_centroid_distance_m"], **t["exact_hardened"]},
+            "followup_code_identical_to_hardened_r2": same_code,
+            "hardened_vs_r2_hardened": delta(t["exact_r2_hardened"], t["exact_hardened"]),
             "verification": {"hardened_result_equals_baseline_pairs_and_summary": True, "one_to_one": True,
                              "maximum_cardinality_confirmed_by_independent_matcher": independent,
                              "contested_components_confirmed_by_exhaustive_enumeration": checked,
@@ -328,8 +349,9 @@ def bench_matching(warmup, reps):
             "hardened_vs_baseline": delta(t["exact_r2_baseline"], t["exact_hardened"]),
             "additional_matches_over_greedy": len(exact) - len(greedy)})
         d = results[-1]["hardened_vs_baseline"]
-        print(f"[matching] {name}: baseline {t['exact_r2_baseline']['median_s'] * 1e3:.2f} ms → hardened "
-              f"{t['exact_hardened']['median_s'] * 1e3:.2f} ms ({d['median_s']['change_percent']:+.1f} %), P95 "
+        print(f"[matching] {name}: baseline {t['exact_r2_baseline']['median_s'] * 1e3:.2f} ms → hardened R2 "
+              f"{t['exact_r2_hardened']['median_s'] * 1e3:.2f} ms → follow-up "
+              f"{t['exact_hardened']['median_s'] * 1e3:.2f} ms ({d['median_s']['change_percent']:+.1f} % on baseline), P95 "
               f"{d['p95_s']['change_percent']:+.1f} %, peak {d['peak_traced_bytes']['change_percent']:+.1f} %", flush=True)
     return results
 
@@ -338,6 +360,8 @@ def bench_load(n_rows, warmup, reps):
     """The assessor handing the selected pairs to DuckDB: one INSERT per row (baseline R2) against one bulk insert."""
     import duckdb
     from PE.twin.inventory import quality
+    start = importlib.import_module("m4r2hbase.inventory.quality")
+    same_code = Path(start.__file__).read_bytes() == Path(quality.__file__).read_bytes()
     rng = random.Random(8)
     m11 = [(f"cand-{i:07d}", f"ref-{i:07d}", *_val(rng)) for i in range(n_rows)]
     cols = {"cid": "VARCHAR", "rid": "VARCHAR", "iou": "DOUBLE", "cd": "DOUBLE"}
@@ -353,19 +377,31 @@ def bench_load(n_rows, warmup, reps):
     def new():
         fresh()
         quality.insert_rows(con, "m11", cols, m11)
+
+    def mid():
+        fresh()
+        start.insert_rows(con, "m11", cols, m11)
     base()
     want = con.execute("SELECT * FROM m11 ORDER BY cid").fetchall()
     new()
     assert con.execute("SELECT * FROM m11 ORDER BY cid").fetchall() == want == sorted(m11)
-    t = interleaved({"per_row_insert_r2_baseline": base, "bulk_insert_hardened": new}, warmup, reps, "per_row_insert_r2_baseline")
+    mid()
+    assert con.execute("SELECT * FROM m11 ORDER BY cid").fetchall() == want
+    # the bulk inserts take milliseconds, the per-row baseline a second: each is timed against its own scale
+    t = interleaved({"per_row_insert_r2_baseline": base}, warmup, reps)
+    t.update(interleaved({"bulk_insert_r2_hardened": mid, "bulk_insert_hardened": new}, warmup, reps))
     t["per_row_insert_r2_baseline"]["peak_traced_bytes"] = peak_memory(base)
+    t["bulk_insert_r2_hardened"]["peak_traced_bytes"] = peak_memory(mid)
     t["bulk_insert_hardened"]["peak_traced_bytes"] = peak_memory(new)
     con.close()
     out = {"workload": "assessment_load", "rows": n_rows, "identical_table_contents": True,
            "description": f"{n_rows:,} selected pairs handed to DuckDB (table m11 of the assessment)", **t,
+           "followup_code_identical_to_hardened_r2": same_code,
+           "hardened_vs_r2_hardened": delta(t["bulk_insert_r2_hardened"], t["bulk_insert_hardened"]),
            "hardened_vs_baseline": delta(t["per_row_insert_r2_baseline"], t["bulk_insert_hardened"])}
-    print(f"[load] {n_rows:,} rows: baseline {t['per_row_insert_r2_baseline']['median_s'] * 1e3:.1f} ms → hardened "
-          f"{t['bulk_insert_hardened']['median_s'] * 1e3:.2f} ms", flush=True)
+    print(f"[load] {n_rows:,} rows: baseline {t['per_row_insert_r2_baseline']['median_s'] * 1e3:.1f} ms → hardened R2 "
+          f"{t['bulk_insert_r2_hardened']['median_s'] * 1e3:.2f} ms → follow-up {t['bulk_insert_hardened']['median_s'] * 1e3:.2f} ms",
+          flush=True)
     return out
 
 
@@ -428,13 +464,13 @@ def osm_worker(variant: str, pbf: Path, warmup: int, reps: int) -> None:
     engine = importlib.import_module(pkg + ".engine")
     tmp = Path(tempfile.mkdtemp(prefix="m4r2bench-"))
     bboxes = [{"county_key": "nairobi", "w": 36.78, "s": -1.32, "e": 36.84, "n": -1.26}]
-    times, assembly, last = [], [], None
-    inner, spent = ingest._assemble_relations, [0.0]
+    times, assembly, assembly_cpu, last = [], [], [], None
+    inner, spent = ingest._assemble_relations, [0.0, 0.0]
 
     def timed_assembly(con, *args):          # the relation-assembly step alone (where every check lives)
-        t0 = time.perf_counter()
+        t0, c0 = time.perf_counter(), time.process_time()
         inner(con, *args)
-        spent[0] = time.perf_counter() - t0
+        spent[:] = [time.perf_counter() - t0, time.process_time() - c0]
     ingest._assemble_relations = timed_assembly
     for k in range(warmup + reps):
         con = engine.connect(":memory:", tmp / f"t{k}", "2GB", 2)
@@ -446,26 +482,45 @@ def osm_worker(variant: str, pbf: Path, warmup: int, reps: int) -> None:
         if k >= warmup:
             times.append(dt)
             assembly.append(spent[0])
+            assembly_cpu.append(spent[1])
         asm = res["relation_assembly"]
         last = {"status_counts": asm["status_counts"], "reconciliation": res["reconciliation"]["status"],
                 "area_conservation": asm.get("area_conservation"), "post_normalisation": asm.get("post_normalisation"),
                 "geometry_sha256": con.execute("SELECT sha256(string_agg(hex(ST_AsWKB(geom)), ',' ORDER BY relation_id)) "
                                                "FROM osm_relation WHERE geom IS NOT NULL").fetchone()[0],
+                # every column of the diagnostics table (to the last bit): equal from run to run?
+                "relation_rows_sha256": con.execute(
+                    "SELECT sha256(string_agg(o::VARCHAR, '|' ORDER BY relation_id)) FROM "
+                    "(SELECT * EXCLUDE (geom) FROM osm_relation) o").fetchone()[0],
                 "staging_sha256": con.execute("SELECT sha256(string_agg(footprint_id || coalesce(pre_reason, '') || "
                                               "coalesce(hex(ST_AsWKB(g0)), '') || coalesce(source_members, ''), ',' ORDER BY footprint_id)) "
                                               "FROM stg").fetchone()[0]}
         con.close()
     shutil.rmtree(tmp, ignore_errors=True)
     print(json.dumps({"variant": variant, "module": ingest.__file__, "times_s": times, "assembly_times_s": assembly,
-                      "peak_rss_kb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, **last}))
+                      "assembly_cpu_s": assembly_cpu, "peak_rss_kb": peak_rss_kb(), **last}))
 
 
-def bench_osm(n_relations, warmup, reps, n_blocks, tmp: Path, base_root: Path, variants=("r1", "r2", "hardened")):
+def peak_rss_kb() -> int:
+    """Peak resident memory of THIS program: VmHWM (reset by exec). ru_maxrss survives exec — a subprocess started
+    by a parent that once held 236 MB reports 236 MB whatever it does itself."""
+    try:
+        for line in open("/proc/self/status"):
+            if line.startswith("VmHWM:"):
+                return int(line.split()[1])
+    except OSError:
+        pass
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+
+def bench_osm(n_relations, warmup, reps, n_blocks, tmp: Path, base_root: Path, variants=("r1", "r2", "r2h", "hardened"),
+              memory_runs: int = 5):
     pbf = tmp / f"bench-{n_relations}.osm.pbf"
     fixture = write_osm_fixture(pbf, n_relations, 7)
     out = {"fixture": fixture,
            "variants": {"r1": "twin/inventory at " + R1_BASELINE, "r2": "twin/inventory at " + R2_BASELINE + " (baseline R2)",
-                        "hardened": "the working tree"},
+                        "r2h": "twin/inventory at " + R2_HARDENED + " (hardened R2, the start of the follow-up)",
+                        "hardened": "the working tree (the follow-up)"},
            "note": f"ingest.stage_osm end to end (PBF reads, way and relation staging, assembly, reconciliation) and its "
                    f"relation-assembly step alone. {n_blocks} alternating blocks per variant, each block a fresh subprocess "
                    f"with its own {warmup} warm-up runs; the order of the variants rotates from block to block"}
@@ -477,28 +532,44 @@ def bench_osm(n_relations, warmup, reps, n_blocks, tmp: Path, base_root: Path, v
             res = subprocess.run([sys.executable, __file__, "--osm-worker", variant, "--pbf", str(pbf), "--warmup", str(warmup),
                                   "--reps", str(per_block)], check=True, capture_output=True, text=True, env=env)
             blocks[variant].append(json.loads(res.stdout.strip().splitlines()[-1]))
+    single: dict = {v: [] for v in variants}        # peak memory of ONE run of the stage in a process of its own
+    for b in range(memory_runs):
+        for variant in variants[b % len(variants):] + variants[:b % len(variants)]:
+            res = subprocess.run([sys.executable, __file__, "--osm-worker", variant, "--pbf", str(pbf), "--warmup", "0",
+                                  "--reps", "1"], check=True, capture_output=True, text=True, env=env)
+            single[variant].append(json.loads(res.stdout.strip().splitlines()[-1])["peak_rss_kb"])
     for variant, bl in blocks.items():
         t = [x for b in bl for x in b["times_s"]]
         a = [x for b in bl for x in b["assembly_times_s"]]
+        c = [x for b in bl for x in b.get("assembly_cpu_s", [])]
         assert all(b["geometry_sha256"] == bl[0]["geometry_sha256"] and b["status_counts"] == bl[0]["status_counts"] for b in bl)
         out[variant] = {"variant": variant, "module": bl[0]["module"], "repetitions": len(t), "warmup_per_block": warmup,
                         "blocks": n_blocks, "median_s": nearest_rank(t, 0.5), "p95_s": nearest_rank(t, 0.95), "min_s": min(t),
                         "max_s": max(t), "assembly_median_s": nearest_rank(a, 0.5), "assembly_p95_s": nearest_rank(a, 0.95),
-                        "assembly_min_s": min(a), "peak_rss_kb": max(b["peak_rss_kb"] for b in bl),
-                        "peak_rss_kb_per_block": [b["peak_rss_kb"] for b in bl],
+                        "assembly_min_s": min(a), "assembly_cpu_median_s": nearest_rank(c, 0.5), "assembly_cpu_min_s": min(c),
+                        "peak_rss_kb": nearest_rank(single[variant], 0.5), "peak_rss_single_run_kb": single[variant],
+                        "peak_rss_single_run_max_kb": max(single[variant]),
+                        "peak_rss_after_block_of_runs_kb": [b["peak_rss_kb"] for b in bl],
+                        "relation_rows_identical_in_every_block": len({b["relation_rows_sha256"] for b in bl}) == 1,
                         **{k: bl[0][k] for k in ("status_counts", "reconciliation", "area_conservation", "post_normalisation",
                                                  "geometry_sha256", "staging_sha256")}}
-        print(f"[osm] {variant}: stage median {out[variant]['median_s'] * 1e3:.1f} ms  p95 {out[variant]['p95_s'] * 1e3:.1f} ms; "
-              f"assembly median {out[variant]['assembly_median_s'] * 1e3:.1f} ms  p95 {out[variant]['assembly_p95_s'] * 1e3:.1f} ms; "
+        print(f"[osm {n_relations}] {variant}: stage median {out[variant]['median_s'] * 1e3:.1f} ms  p95 {out[variant]['p95_s'] * 1e3:.1f} ms; "
+              f"assembly median {out[variant]['assembly_median_s'] * 1e3:.1f} ms  p95 {out[variant]['assembly_p95_s'] * 1e3:.1f} ms  "
+              f"cpu {out[variant]['assembly_cpu_median_s'] * 1e3:.1f} ms; "
               f"peak RSS {out[variant]['peak_rss_kb'] / 1024:.0f} MB  {out[variant]['status_counts']}", flush=True)
     keys = ("median_s", "p95_s", "assembly_median_s", "assembly_p95_s", "peak_rss_kb")
     out["hardened_vs_baseline"] = delta(out["r2"], out["hardened"], keys)
+    out["hardened_vs_r2_hardened"] = delta(out["r2h"], out["hardened"], keys)
+    out["r2_hardened_vs_baseline"] = delta(out["r2"], out["r2h"], keys)
     if "r1" in variants:
         out["r2_vs_r1"] = delta(out["r1"], out["r2"], keys)
     out["identical_built_geometry"] = len({out[v]["geometry_sha256"] for v in variants}) == 1
-    out["identical_staging_rows_r2_and_hardened"] = out["r2"]["staging_sha256"] == out["hardened"]["staging_sha256"]
-    out["hardened_vs_baseline"]["assembly_median_change_us_per_relation"] = \
-        (out["hardened"]["assembly_median_s"] - out["r2"]["assembly_median_s"]) * 1e6 / n_relations
+    out["identical_staging_rows_r2_and_hardened"] = len({out[v]["staging_sha256"] for v in ("r2", "r2h", "hardened")}) == 1
+    for name, ref in (("hardened_vs_baseline", "r2"), ("hardened_vs_r2_hardened", "r2h")):
+        out[name]["assembly_median_change_us_per_relation"] = \
+            (out["hardened"]["assembly_median_s"] - out[ref]["assembly_median_s"]) * 1e6 / n_relations
+        out[name]["assembly_cpu_median_change_percent"] = \
+            (out["hardened"]["assembly_cpu_median_s"] / out[ref]["assembly_cpu_median_s"] - 1) * 100
     return out
 
 
@@ -510,7 +581,8 @@ def environment():
     return {"measured_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "python": platform.python_version(),
             "platform": platform.platform(), "cpu": cpu, "logical_cpus": os.cpu_count(), "duckdb": duckdb.__version__,
             "git_head": git("rev-parse", "HEAD"), "baseline_r2_commit": R2_BASELINE, "baseline_r1_commit": R1_BASELINE,
-            "working_tree": "hardened = git_head + the uncommitted changes listed in working_tree_changes",
+            "hardened_r2_commit": R2_HARDENED, "load_average_at_start": list(os.getloadavg()),
+            "working_tree": "follow-up (key 'hardened') = git_head + the uncommitted changes listed in working_tree_changes",
             "working_tree_changes": git("status", "--short").splitlines()}
 
 
@@ -518,28 +590,103 @@ def _pct(d: dict) -> str:
     return f"{d['change_percent']:+.1f} % ({d['ratio']:.2f}×)"
 
 
-def markdown(env, matching, load, osm, other, args) -> str:
-    md = ["# M4 R2 benchmark — baseline R2 against the hardened R2", "",
+def _worse(d: dict) -> list[str]:
+    return [k for k, v in d.items() if isinstance(v, dict) and "not_worse" in v and not v["not_worse"]]
+
+
+def verdicts(matching, load, osm_runs) -> dict:
+    """Every measure (median, P95, peak memory) in which the follow-up is above a reference, by reference. Where the
+    follow-up's code is byte-identical to hardened R2 the difference is listed apart: it can only be noise."""
+    base, start, noise = [], [], []
+    for r in matching:
+        base += [f"matching {r['workload']}: {k}" for k in _worse(r["hardened_vs_baseline"])]
+        (noise if r["followup_code_identical_to_hardened_r2"] else start).extend(
+            f"matching {r['workload']}: {k}" for k in _worse(r["hardened_vs_r2_hardened"]))
+    if load:
+        base += [f"assessment_load: {k}" for k in _worse(load["hardened_vs_baseline"])]
+        (noise if load["followup_code_identical_to_hardened_r2"] else start).extend(
+            f"assessment_load: {k}" for k in _worse(load["hardened_vs_r2_hardened"]))
+    for o in osm_runs:
+        n = o["fixture"]["relations"]
+        base += [f"osm {n:,} relations: {k}" for k in _worse(o["hardened_vs_baseline"])]
+        start += [f"osm {n:,} relations: {k}" for k in _worse(o["hardened_vs_r2_hardened"])]
+    return {"worse_than_baseline_r2": base, "worse_than_hardened_r2": start,
+            "above_hardened_r2_with_byte_identical_code_ie_noise": noise}
+
+
+def markdown(env, matching, load, osm_runs, verdict, args) -> str:
+    md = ["# M4 R2 benchmark — baseline R2, hardened R2 and the follow-up", "",
           f"Measured {env['measured_utc']} on {env['cpu']} ({env['logical_cpus']} logical CPUs), {env['platform']}, "
           f"Python {env['python']}, DuckDB {env['duckdb']}. **Baseline R2** = `twin/inventory` at commit "
-          f"`{env['baseline_r2_commit'][:7]}`, read from git; **hardened** = commit `{env['git_head'][:7]}` + the uncommitted "
-          "hardening changes. Same machine, same process, same seeded synthetic inputs (the same objects), "
+          f"`{env['baseline_r2_commit'][:7]}` (before the hardening); **hardened R2** = commit `{env['hardened_r2_commit'][:7]}` "
+          f"(where the follow-up started); both read from git. **Follow-up** = commit `{env['git_head'][:7]}` + the uncommitted "
+          "follow-up changes. Same machine, same session, same seeded synthetic inputs (the same objects), "
           f"{args.warmup} warm-up runs and {args.reps} measured repetitions of each, interleaved "
           "(`dev/bench/m4_r2_bench.py`). P95 is nearest-rank. A negative change is an improvement.", "",
-          "## Matching — `assignment.solve`, baseline R2 → hardened", "",
-          "| workload | eligible pairs | median ms | change | P95 ms | change | peak memory MB (tracemalloc) | change | identical result |",
-          "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
-    worse = []
+          f"Load average of the machine (1 / 5 / 15 min) when the measurement started: "
+          f"{' / '.join(f'{x:.1f}' for x in env['load_average_at_start'])}; when it ended: "
+          f"{' / '.join(f'{x:.1f}' for x in env['load_average_at_end'])}. The machine is shared: on a loaded machine wall-clock "
+          "medians and above all P95s move by tens of per cent between identical runs — the rows marked *identical code* "
+          "below show by how much in this very session.", "",
+          "## OSM multipolygon assembly — `ingest.stage_osm`", "",
+          "Written PBFs of valid multipolygon relations (shapes of the R2 tests; the cost measured is that of checking them). "
+          f"{osm_runs[0]['hardened']['repetitions'] if osm_runs else 0} measured repetitions per variant in "
+          f"{args.osm_blocks} alternating blocks, each a fresh subprocess with its own warm-up; DuckDB with 2 threads. "
+          "*Assembly* is the relation-assembly step alone (every check lives there); *CPU* is its process CPU time over all "
+          "threads; *peak RSS* is the high-water mark (VmHWM) of a fresh subprocess that runs the stage once — median "
+          f"(and maximum) of {args.osm_memory_runs} such subprocesses.", "",
+          "| relations | variant | assembly median ms | assembly P95 ms | assembly min ms | assembly CPU median ms | "
+          "stage median ms | stage P95 ms | peak RSS MB: median (max) | relations built |", "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for o in osm_runs:
+        for v in ("r1", "r2", "r2h", "hardened"):
+            if v not in o:
+                continue
+            x = o[v]
+            md.append(f"| {o['fixture']['relations']:,} | {LABELS[v]} | {x['assembly_median_s'] * 1e3:.1f} | {x['assembly_p95_s'] * 1e3:.1f} | "
+                      f"{x['assembly_min_s'] * 1e3:.1f} | {x['assembly_cpu_median_s'] * 1e3:.1f} | {x['median_s'] * 1e3:.1f} | "
+                      f"{x['p95_s'] * 1e3:.1f} | {x['peak_rss_kb'] / 1024:.1f} ({x['peak_rss_single_run_max_kb'] / 1024:.1f}) | "
+                      f"{x['status_counts'].get('built', 0):,} |")
+    for title, key, ref in (("Follow-up against baseline R2 (the pre-hardening code)", "hardened_vs_baseline", "r2"),
+                            ("Follow-up against hardened R2 (the start of this pass)", "hardened_vs_r2_hardened", "r2h")):
+        md += ["", f"{title}:", "",
+               "| relations | assembly median | assembly P95 | assembly CPU median | µs per relation (median) | stage median | "
+               "stage P95 | peak RSS |", "|---:|---:|---:|---:|---:|---:|---:|---:|"]
+        for o in osm_runs:
+            d = o[key]
+            md.append(f"| {o['fixture']['relations']:,} | {_pct(d['assembly_median_s'])} | {_pct(d['assembly_p95_s'])} | "
+                      f"{d['assembly_cpu_median_change_percent']:+.1f} % | {d['assembly_median_change_us_per_relation']:+.1f} | "
+                      f"{_pct(d['median_s'])} | {_pct(d['p95_s'])} | {_pct(d['peak_rss_kb'])} |")
+    if osm_runs:
+        post = osm_runs[0]["hardened"]["post_normalisation"]
+        md += ["", "Built geometry byte-identical in every variant of every size: "
+               f"{all(o['identical_built_geometry'] for o in osm_runs)}; staging rows (reason, geometry, members) identical in baseline R2, "
+               f"hardened R2 and the follow-up: {all(o['identical_staging_rows_r2_and_hardened'] for o in osm_runs)}. Every column of the "
+               "`osm_relation` diagnostics identical in every block (run to run) — hardened R2: "
+               f"{all(o['r2h']['relation_rows_identical_in_every_block'] for o in osm_runs)}; follow-up: "
+               f"{all(o['hardened']['relation_rows_identical_in_every_block'] for o in osm_runs)}. On the smallest extract the follow-up "
+               f"normalised and checked {post['relations_assessed']:,} relations on the {post['coord_grid_deg']:g}° grid (topology preserved: "
+               f"{post['topology_preserved']:,}; area conserved: {post['area_conserved']:,}; largest area residual "
+               f"{post['max_abs_area_residual_m2_of_built_relations']:.3g} m², "
+               f"{post['max_residual_as_fraction_of_tolerance_built_relations_against_member_rings']:.2%} of the tolerance)."]
+    md += ["", "## Matching — `assignment.solve`", "",
+           f"`assignment.py` of the follow-up is byte-identical to hardened R2: "
+           f"{all(r['followup_code_identical_to_hardened_r2'] for r in matching)} — the two right-hand columns then measure the "
+           "same code twice (*identical code*).", "",
+           "| workload | eligible pairs | median ms: baseline R2 → hardened R2 → follow-up | follow-up vs baseline | P95 ms: baseline → "
+           "hardened R2 → follow-up | follow-up vs baseline | peak MB (tracemalloc): baseline → follow-up | change | "
+           "follow-up vs hardened R2: median / P95 / peak | identical result |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
     for r in matching:
-        b, h, d = r["exact_r2_baseline"], r["exact_hardened"], r["hardened_vs_baseline"]
-        md.append(f"| {r['workload']} | {r['graph']['eligible_edges']:,} | {b['median_s'] * 1e3:.2f} → {h['median_s'] * 1e3:.2f} | "
-                  f"{_pct(d['median_s'])} | {b['p95_s'] * 1e3:.2f} → {h['p95_s'] * 1e3:.2f} | {_pct(d['p95_s'])} | "
-                  f"{b['peak_traced_bytes'] / 1e6:.2f} → {h['peak_traced_bytes'] / 1e6:.2f} | {_pct(d['peak_traced_bytes'])} | yes |")
-        if not d["not_worse"]:
-            worse.append(r["workload"])
-    md += ["", "The hardened solver returns the same pairs and the same summary as the baseline on every workload (asserted). Every "
-           "result was also verified: one-to-one, maximum cardinality against an independent augmenting-path matcher, and every "
-           "contested component with ≤ 9 pairs against exhaustive enumeration of all four objectives.", "",
+        b, m, h, d, e = (r["exact_r2_baseline"], r["exact_r2_hardened"], r["exact_hardened"], r["hardened_vs_baseline"],
+                         r["hardened_vs_r2_hardened"])
+        md.append(f"| {r['workload']} | {r['graph']['eligible_edges']:,} | {b['median_s'] * 1e3:.2f} → {m['median_s'] * 1e3:.2f} → "
+                  f"{h['median_s'] * 1e3:.2f} | {_pct(d['median_s'])} | {b['p95_s'] * 1e3:.2f} → {m['p95_s'] * 1e3:.2f} → {h['p95_s'] * 1e3:.2f} | "
+                  f"{_pct(d['p95_s'])} | {b['peak_traced_bytes'] / 1e6:.2f} → {h['peak_traced_bytes'] / 1e6:.2f} | "
+                  f"{_pct(d['peak_traced_bytes'])} | {e['median_s']['change_percent']:+.1f} % / {e['p95_s']['change_percent']:+.1f} % / "
+                  f"{e['peak_traced_bytes']['change_percent']:+.1f} %"
+                  f"{' (identical code)' if r['followup_code_identical_to_hardened_r2'] else ''} | yes |")
+    md += ["", "The follow-up returns the same pairs and the same summary as baseline R2 and as hardened R2 on every workload "
+           "(asserted). Every result was also verified: one-to-one, maximum cardinality against an independent augmenting-path "
+           "matcher, and every contested component with ≤ 9 pairs against exhaustive enumeration of all four objectives.", "",
            "Context — the graphs and the superseded R1 greedy function on the same inputs:", "",
            "| workload | candidates | references | components (contested) | largest component (pairs) | matches greedy → exact | "
            "greedy median / P95 ms | greedy peak MB |", "|---|---:|---:|---:|---:|---:|---:|---:|"]
@@ -550,59 +697,29 @@ def markdown(env, matching, load, osm, other, args) -> str:
                   f"{r['exact_hardened']['selected_matches']:,} | {g['median_s'] * 1e3:.2f} / {g['p95_s'] * 1e3:.2f} | "
                   f"{g['peak_traced_bytes'] / 1e6:.2f} |")
     if load:
-        b, h, d = load["per_row_insert_r2_baseline"], load["bulk_insert_hardened"], load["hardened_vs_baseline"]
-        md += ["", "## Assessment — handing the selected pairs to DuckDB, baseline R2 → hardened", "",
+        b, m, h, d, e = (load["per_row_insert_r2_baseline"], load["bulk_insert_r2_hardened"], load["bulk_insert_hardened"],
+                         load["hardened_vs_baseline"], load["hardened_vs_r2_hardened"])
+        md += ["", "## Assessment — handing the selected pairs to DuckDB", "",
                f"{load['rows']:,} selected pairs into the assessment's table `m11`: one parameterised INSERT per row (baseline R2) "
-               "against `quality.insert_rows` (one bulk insert); identical table contents (asserted).", "",
-               "| workload | median ms | change | P95 ms | change | peak memory MB (tracemalloc) | change |", "|---|---:|---:|---:|---:|---:|---:|",
-               f"| assessment_load ({load['rows']:,} rows) | {b['median_s'] * 1e3:.1f} → {h['median_s'] * 1e3:.2f} | {_pct(d['median_s'])} | "
-               f"{b['p95_s'] * 1e3:.1f} → {h['p95_s'] * 1e3:.2f} | {_pct(d['p95_s'])} | {b['peak_traced_bytes'] / 1e6:.3f} → "
-               f"{h['peak_traced_bytes'] / 1e6:.3f} | {_pct(d['peak_traced_bytes'])} |"]
-        if not d["not_worse"]:
-            worse.append("assessment_load")
-    if osm:
-        d = osm["hardened_vs_baseline"]
-        md += ["", "## OSM multipolygon assembly — `ingest.stage_osm`, R1, baseline R2, hardened", "",
-               f"One PBF of {osm['fixture']['relations']:,} valid multipolygon relations ({osm['fixture']['ways']:,} ways, "
-               f"{osm['fixture']['nodes']:,} nodes; shapes {osm['fixture']['shapes']}). {osm['hardened']['repetitions']} measured "
-               f"repetitions per variant in {osm['hardened']['blocks']} alternating blocks, each a fresh subprocess with its own warm-up.",
-               "", "| variant | whole stage median / P95 ms | assembly step median / P95 / min ms | peak RSS MB | relations built |",
-               "|---|---:|---:|---:|---:|"]
-        for v, label in (("r1", "R1"), ("r2", "baseline R2"), ("hardened", "hardened")):
-            x = osm[v]
-            md.append(f"| {label} | {x['median_s'] * 1e3:.1f} / {x['p95_s'] * 1e3:.1f} | {x['assembly_median_s'] * 1e3:.1f} / "
-                      f"{x['assembly_p95_s'] * 1e3:.1f} / {x['assembly_min_s'] * 1e3:.1f} | {x['peak_rss_kb'] / 1024:.1f} | "
-                      f"{x['status_counts'].get('built', 0):,} |")
-        post = osm["hardened"]["post_normalisation"]
-        md += ["", f"Hardened against baseline R2 at {osm['fixture']['relations']:,} relations — assembly step: median {_pct(d['assembly_median_s'])}, P95 {_pct(d['assembly_p95_s'])} "
-               f"({d['assembly_median_change_us_per_relation']:+.1f} µs per relation at the median); whole stage: median "
-               f"{_pct(d['median_s'])}, P95 {_pct(d['p95_s'])}; peak RSS {_pct(d['peak_rss_kb'])}. Built geometry byte-identical in "
-               f"all three: {osm['identical_built_geometry']}; staging rows (reason, geometry, members) identical between baseline R2 "
-               f"and hardened: {osm['identical_staging_rows_r2_and_hardened']}. The hardened run additionally normalised and checked "
-               f"{post['relations_assessed']:,} relations on the {post['coord_grid_deg']:g}° grid (topology preserved: "
-               f"{post['topology_preserved']:,}; area conserved: {post['area_conserved']:,}; largest area residual "
-               f"{post['max_abs_area_residual_m2_of_built_relations']:.3g} m², "
-               f"{post['max_residual_as_fraction_of_tolerance_built_relations_against_member_rings']:.2%} of the tolerance)."]
-        if not d["not_worse"]:
-            worse.append("osm_stage: " + ", ".join(k for k, v in d.items() if isinstance(v, dict) and not v["not_worse"]))
-        if other:
-            md += ["", "The same comparison on smaller and larger extracts (same shapes and seed; baseline R2 → hardened). The "
-                   "hardening removes a cost that grew with relations × ways (a nested-loop join) and adds one that is "
-                   "proportional to the relations (the normalisation check), so the balance depends on the size of the extract:",
-                   "", "| relations | assembly step median ms | change | assembly step P95 ms | change | whole stage median ms | change | "
-                   "whole stage P95 ms | change | peak RSS MB | change |", "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
-            for o in sorted(other + [osm], key=lambda o: o["fixture"]["relations"]):
-                b, h, d = o["r2"], o["hardened"], o["hardened_vs_baseline"]
-                md.append(f"| {o['fixture']['relations']:,} | {b['assembly_median_s'] * 1e3:.1f} → {h['assembly_median_s'] * 1e3:.1f} | "
-                          f"{_pct(d['assembly_median_s'])} | {b['assembly_p95_s'] * 1e3:.1f} → {h['assembly_p95_s'] * 1e3:.1f} | "
-                          f"{_pct(d['assembly_p95_s'])} | {b['median_s'] * 1e3:.1f} → {h['median_s'] * 1e3:.1f} | {_pct(d['median_s'])} | "
-                          f"{b['p95_s'] * 1e3:.1f} → {h['p95_s'] * 1e3:.1f} | {_pct(d['p95_s'])} | {b['peak_rss_kb'] / 1024:.1f} → "
-                          f"{h['peak_rss_kb'] / 1024:.1f} | {_pct(d['peak_rss_kb'])} |")
-                if o is not osm and not d["not_worse"]:
-                    worse.append(f"osm_stage at {o['fixture']['relations']:,} relations: "
-                                 + ", ".join(k for k, v in d.items() if isinstance(v, dict) and not v["not_worse"]))
-    md += ["", "## Verdict", "", "Measurements in which the hardened code is worse than baseline R2 in median time, P95 time or "
-           "peak memory: " + ("**none**." if not worse else "**" + "; ".join(worse) + "**."), ""]
+               "against `quality.insert_rows` (one bulk insert; hardened R2 and follow-up); identical table contents (asserted). "
+               f"`quality.py` of the follow-up is byte-identical to hardened R2: {load['followup_code_identical_to_hardened_r2']}.", "",
+               "| workload | median ms: baseline R2 → hardened R2 → follow-up | follow-up vs baseline | P95 ms: baseline → hardened R2 → "
+               "follow-up | follow-up vs baseline | peak MB (tracemalloc): baseline → follow-up | change | follow-up vs hardened R2: "
+               "median / P95 / peak |", "|---|---:|---:|---:|---:|---:|---:|---:|",
+               f"| assessment_load ({load['rows']:,} rows) | {b['median_s'] * 1e3:.1f} → {m['median_s'] * 1e3:.2f} → {h['median_s'] * 1e3:.2f} | "
+               f"{_pct(d['median_s'])} | {b['p95_s'] * 1e3:.1f} → {m['p95_s'] * 1e3:.2f} → {h['p95_s'] * 1e3:.2f} | {_pct(d['p95_s'])} | "
+               f"{b['peak_traced_bytes'] / 1e6:.3f} → {h['peak_traced_bytes'] / 1e6:.3f} | {_pct(d['peak_traced_bytes'])} | "
+               f"{e['median_s']['change_percent']:+.1f} % / {e['p95_s']['change_percent']:+.1f} % / "
+               f"{e['peak_traced_bytes']['change_percent']:+.1f} %"
+               f"{' (identical code)' if load['followup_code_identical_to_hardened_r2'] else ''} |"]
+    fmt = lambda xs: "**none**." if not xs else "**" + "; ".join(xs) + "**."   # noqa: E731
+    md += ["", "## Verdict", "",
+           "Measures (median time, P95 time, peak memory) in which the follow-up is above **baseline R2**: "
+           + fmt(verdict["worse_than_baseline_r2"]), "",
+           "Measures in which the follow-up is above **hardened R2** where the follow-up changed the code (OSM): "
+           + fmt(verdict["worse_than_hardened_r2"]), "",
+           "Measures in which the follow-up is above hardened R2 although the code is byte-identical — the size of the "
+           "session's measurement noise, not a change: " + fmt(verdict["above_hardened_r2_with_byte_identical_code_ie_noise"]), ""]
     return "\n".join(md)
 
 
@@ -611,14 +728,16 @@ def main() -> None:
     ap.add_argument("--out", type=Path)
     ap.add_argument("--warmup", type=int, default=3)
     ap.add_argument("--reps", type=int, default=20)
-    ap.add_argument("--osm-relations", type=int, default=2000)
+    ap.add_argument("--osm-sizes", default="400,2000,8000",
+                    help="extract sizes in relations, comma-separated (400 = the small extract)")
+    ap.add_argument("--osm-relations", type=int, default=2000, help="the size on which R1 is measured too")
     ap.add_argument("--osm-blocks", type=int, default=4)
-    ap.add_argument("--osm-other-sizes", default="400,8000",
-                    help="further extract sizes for baseline R2 against hardened (comma-separated; empty for none)")
+    ap.add_argument("--osm-memory-runs", type=int, default=5, help="fresh single-run subprocesses per variant for peak memory")
     ap.add_argument("--load-rows", type=int, default=500)
     ap.add_argument("--skip-osm", action="store_true")
     ap.add_argument("--skip-load", action="store_true")
-    ap.add_argument("--osm-worker", choices=("r1", "r2", "hardened"))
+    ap.add_argument("--skip-matching", action="store_true", help="OSM only (the JSON then keeps no matching section)")
+    ap.add_argument("--osm-worker", choices=("r1", "r2", "r2h", "hardened"))
     ap.add_argument("--pbf", type=Path)
     a = ap.parse_args()
     if a.osm_worker:
@@ -633,24 +752,28 @@ def main() -> None:
         base_root = Path(tmp) / "baselines"
         extract_baselines(base_root)
         sys.path.insert(0, str(base_root))
-        matching = bench_matching(a.warmup, a.reps)
+        # the OSM stage first: its subprocesses are measured before this process has grown and warmed the machine
+        osm_runs = [] if a.skip_osm else [
+            bench_osm(int(n), a.warmup, a.reps, a.osm_blocks, Path(tmp), base_root,
+                      ("r1", "r2", "r2h", "hardened") if int(n) == a.osm_relations else ("r2", "r2h", "hardened"),
+                      a.osm_memory_runs)
+            for n in a.osm_sizes.split(",") if n.strip()]
+        matching = [] if a.skip_matching else bench_matching(a.warmup, a.reps)
         load = None if a.skip_load else bench_load(a.load_rows, a.warmup, a.reps)
-        osm = None if a.skip_osm else bench_osm(a.osm_relations, a.warmup, a.reps, a.osm_blocks, Path(tmp), base_root)
-        other = [] if a.skip_osm else [bench_osm(int(n), a.warmup, a.reps, a.osm_blocks, Path(tmp), base_root, ("r2", "hardened"))
-                                       for n in a.osm_other_sizes.split(",") if n.strip()]
-    worse = [r["workload"] for r in matching if not r["hardened_vs_baseline"]["not_worse"]]
-    worse += ["assessment_load"] if load and not load["hardened_vs_baseline"]["not_worse"] else []
-    worse += [f"osm_stage ({o['fixture']['relations']} relations)" for o in ([osm] if osm else []) + other
-              if not o["hardened_vs_baseline"]["not_worse"]]
+    env["load_average_at_end"] = list(os.getloadavg())
+    verdict = verdicts(matching, load, osm_runs)
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "m4-r2-benchmark.json").write_text(json.dumps(
         {"environment": env, "method": {"warmup": a.warmup, "repetitions": a.reps, "osm_blocks": a.osm_blocks,
                                         "percentile": "nearest rank", "peak_memory": "tracemalloc peak of the call (matching, load); "
-                                                                                     "ru_maxrss of the subprocess (osm)"},
-         "matching": matching, "assessment_load": load, "osm_assembly": osm, "osm_assembly_other_sizes": other,
-         "measurements_worse_than_baseline_r2": worse}, indent=1) + "\n")
-    (a.out / "m4-r2-benchmark.md").write_text(markdown(env, matching, load, osm, other, a))
-    print(f"written: {a.out}/m4-r2-benchmark.json, {a.out}/m4-r2-benchmark.md; worse than baseline: {worse or 'none'}")
+                                                                                     "median VmHWM of fresh single-run "
+                                                                                     "subprocesses (osm)",
+                                        "variants": {"baseline R2": R2_BASELINE, "hardened R2": R2_HARDENED,
+                                                     "follow-up (keys: hardened)": "working tree"}},
+         "osm_assembly": osm_runs, "matching": matching, "assessment_load": load, "verdict": verdict,
+         "measurements_worse_than_baseline_r2": verdict["worse_than_baseline_r2"]}, indent=1) + "\n")
+    (a.out / "m4-r2-benchmark.md").write_text(markdown(env, matching, load, osm_runs, verdict, a))
+    print(f"written: {a.out}/m4-r2-benchmark.json, {a.out}/m4-r2-benchmark.md; verdict: {verdict}")
 
 
 if __name__ == "__main__":

@@ -24,10 +24,7 @@ def connect(db_path: Path | str, tmp_dir: Path, memory_limit: str = "3GB", threa
     tmp_dir.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect(str(db_path))
     try:
-        con.execute("INSTALL spatial")
-        con.execute("INSTALL h3 FROM community")
-        con.execute("LOAD spatial")
-        con.execute("LOAD h3")
+        load_extensions(con)
     except duckdb.Error as exc:
         con.close()
         raise InventoryError(
@@ -45,6 +42,48 @@ def connect(db_path: Path | str, tmp_dir: Path, memory_limit: str = "3GB", threa
     con.execute("""
         CREATE OR REPLACE TEMP MACRO m4_hausdorff(a, b) AS greatest(m4_hd_directed(a, b), m4_hd_directed(b, a))""")
     return con
+
+
+def load_extensions(con) -> None:
+    """LOAD the two extensions; INSTALL only when one is not in the per-user cache yet. Once installed, a session
+    therefore never asks the extension repository for anything: no network is needed (or waited for), which is
+    what a machine on a weak or absent connection can rely on."""
+    try:
+        con.execute("LOAD spatial")
+        con.execute("LOAD h3")
+    except duckdb.Error:
+        con.execute("INSTALL spatial")
+        con.execute("INSTALL h3 FROM community")
+        con.execute("LOAD spatial")
+        con.execute("LOAD h3")
+
+
+# `--memory-limit auto` / `--threads auto` (PROPOSED defaults; they bound resources, never change a row):
+AUTO_MEMORY_LIMIT_MB = 3072          # the limit the pipeline has always used where the machine allows it
+AUTO_MEMORY_FRACTION = 0.5           # … but never more than this share of physical RAM (the rest: OS, Python, GEOS)
+AUTO_MEMORY_FLOOR_MB = 512
+AUTO_THREADS = 4
+
+
+def physical_memory_mb() -> int | None:
+    try:
+        return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1048576)
+    except (ValueError, OSError, AttributeError):
+        return None
+
+
+def auto_resources(memory_limit: str | None = "auto", threads: int | str | None = "auto",
+                   physical_mb: int | None = None, cpus: int | None = None) -> tuple[str, int]:
+    """(DuckDB memory limit, threads). An explicit value is returned as given; 'auto' fits the machine:
+    min(3 GB, half of physical RAM) but at least 512 MB, and min(4, logical CPUs) threads — so the same command
+    runs on a 2–4 GB device without asking DuckDB for more memory than there is."""
+    if memory_limit in (None, "auto"):
+        physical_mb = physical_memory_mb() if physical_mb is None else physical_mb
+        mb = AUTO_MEMORY_LIMIT_MB if not physical_mb else min(AUTO_MEMORY_LIMIT_MB, int(physical_mb * AUTO_MEMORY_FRACTION))
+        memory_limit = f"{max(AUTO_MEMORY_FLOOR_MB, mb)}MB"
+    if threads in (None, "auto"):
+        threads = max(1, min(AUTO_THREADS, cpus if cpus is not None else (os.cpu_count() or 1)))
+    return str(memory_limit), int(threads)
 
 
 def engine_versions(con) -> dict:
@@ -70,12 +109,29 @@ def sha256_json(obj) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
 
-def write_json(path: Path, obj) -> None:
-    """Atomic JSON write (temp file + rename); never leaves a half-written report."""
+def write_json(path: Path, obj, durable: bool = False) -> None:
+    """Atomic JSON write (temp file + rename); never leaves a half-written report. `durable` also flushes the
+    file and its directory entry to the device before returning — for the files a resume depends on (state.json,
+    the manifest): after a power cut the rename may otherwise have survived without the bytes."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(obj, indent=2, sort_keys=False, default=str) + "\n")
+    with open(tmp, "w") as fh:
+        fh.write(json.dumps(obj, indent=2, sort_keys=False, default=str) + "\n")
+        if durable:
+            fh.flush()
+            os.fsync(fh.fileno())
     os.replace(tmp, path)
+    if durable:
+        try:
+            fd = os.open(path.parent, os.O_RDONLY)
+        except OSError:
+            return
+        try:
+            os.fsync(fd)
+        except OSError:
+            pass                         # a file system that cannot sync a directory still has the atomic rename
+        finally:
+            os.close(fd)
 
 
 def sql_str(value) -> str:
@@ -96,11 +152,20 @@ def export_parquet(con, select_sql: str, order_by: str, path: Path) -> dict:
     con.execute(f"COPY (SELECT * FROM ({select_sql}) ORDER BY {order_by}) TO {sql_str(tmp)} "
                 "(FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 100000)")
     os.replace(tmp, path)
-    n, digest = con.execute(
-        f"SELECT count(*), coalesce(bit_xor(md5_number_lower(t::VARCHAR)), 0)::VARCHAR "
-        f"FROM read_parquet({sql_str(path)}) t").fetchone()
+    n, digest = content_digest(con, path)
     return {"path": str(path), "rows": n, "bytes": path.stat().st_size, "sha256": sha256_file(path),
-            "content_digest": f"xor-md5-lower64:{digest}"}
+            "content_digest": digest}
+
+
+def content_digest(con, path: Path, exclude: tuple = ()) -> tuple[int, str]:
+    """(rows, order-independent digest of the rows) of a Parquet file; `exclude` leaves columns out of the digest
+    (compare_runs: the pipeline_version column, when two executions of different releases are compared)."""
+    src = f"read_parquet({sql_str(path)})"
+    if exclude:
+        src = f"(SELECT * EXCLUDE ({', '.join(exclude)}) FROM {src})"
+    n, digest = con.execute(
+        f"SELECT count(*), coalesce(bit_xor(md5_number_lower(t::VARCHAR)), 0)::VARCHAR FROM {src} t").fetchone()
+    return n, f"xor-md5-lower64:{digest}"
 
 
 def peak_rss_mb() -> float:

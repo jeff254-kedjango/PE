@@ -1,26 +1,39 @@
 {
  "environment": {
-  "measured_utc": "2026-11-26T22:34:21Z",
+  "measured_utc": "2026-11-27T01:40:00Z",
   "python": "3.10.12",
   "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.35",
   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
   "logical_cpus": 8,
   "duckdb": "1.5.6",
-  "git_head": "4891bdcf2a028a6f5f4c5f559490b640eda10b84",
+  "git_head": "e3e3ec027354266ba58c92d895938e2ba8d0e74f",
   "baseline_r2_commit": "4891bdcf2a028a6f5f4c5f559490b640eda10b84",
   "baseline_r1_commit": "6fb96045daa1bce937261b60c37261e86610460f",
-  "working_tree": "hardened = git_head + the uncommitted changes listed in working_tree_changes",
+  "hardened_r2_commit": "e3e3ec027354266ba58c92d895938e2ba8d0e74f",
+  "load_average_at_start": [
+   2.26513671875,
+   5.5537109375,
+   7.21923828125
+  ],
+  "working_tree": "follow-up (key 'hardened') = git_head + the uncommitted changes listed in working_tree_changes",
   "working_tree_changes": [
    "M dev/bench/m4_r2_bench.py",
+   " M dev/bench/results/m4-r2/m4-r2-benchmark.json",
+   " M dev/bench/results/m4-r2/m4-r2-benchmark.md",
+   " M twin/inventory/README.md",
    " M twin/inventory/__init__.py",
-   " M twin/inventory/assignment.py",
+   " M twin/inventory/__main__.py",
+   " M twin/inventory/engine.py",
    " M twin/inventory/ingest.py",
    " M twin/inventory/pipeline.py",
-   " M twin/inventory/quality.py",
-   " M twin/inventory/reports.py",
-   " M twin/tests/inventory_fixture.py",
    " M twin/tests/test_inventory.py",
-   "?? dev/scripts/download_m3_inputs.py"
+   "?? dev/bench/results/m4-r2/m4-r2-benchmark-earlier-run.json",
+   "?? dev/bench/results/m4-r2/m4-r2-benchmark-earlier-run.md"
+  ],
+  "load_average_at_end": [
+   1.8212890625,
+   5.833984375,
+   7.517578125
   ]
  },
  "method": {
@@ -28,8 +41,980 @@
   "repetitions": 20,
   "osm_blocks": 4,
   "percentile": "nearest rank",
-  "peak_memory": "tracemalloc peak of the call (matching, load); ru_maxrss of the subprocess (osm)"
+  "peak_memory": "tracemalloc peak of the call (matching, load); median VmHWM of fresh single-run subprocesses (osm)",
+  "variants": {
+   "baseline R2": "4891bdcf2a028a6f5f4c5f559490b640eda10b84",
+   "hardened R2": "e3e3ec027354266ba58c92d895938e2ba8d0e74f",
+   "follow-up (keys: hardened)": "working tree"
+  }
  },
+ "osm_assembly": [
+  {
+   "fixture": {
+    "relations": 400,
+    "ways": 1028,
+    "nodes": 3948,
+    "shapes": {
+     "outer_hole": 172,
+     "outer_two_holes": 42,
+     "two_outers_hole": 85,
+     "island_in_hole": 60,
+     "split_outer_hole": 41
+    },
+    "bytes": 8223
+   },
+   "variants": {
+    "r1": "twin/inventory at 6fb96045daa1bce937261b60c37261e86610460f",
+    "r2": "twin/inventory at 4891bdcf2a028a6f5f4c5f559490b640eda10b84 (baseline R2)",
+    "r2h": "twin/inventory at e3e3ec027354266ba58c92d895938e2ba8d0e74f (hardened R2, the start of the follow-up)",
+    "hardened": "the working tree (the follow-up)"
+   },
+   "note": "ingest.stage_osm end to end (PBF reads, way and relation staging, assembly, reconciliation) and its relation-assembly step alone. 4 alternating blocks per variant, each block a fresh subprocess with its own 3 warm-up runs; the order of the variants rotates from block to block",
+   "r2": {
+    "variant": "r2",
+    "module": "/tmp/m4r2bench-mxdf5644/baselines/m4r2base/inventory/ingest.py",
+    "repetitions": 20,
+    "warmup_per_block": 3,
+    "blocks": 4,
+    "median_s": 0.22212880000006407,
+    "p95_s": 0.25960180099355057,
+    "min_s": 0.1607411049772054,
+    "max_s": 0.3138430009712465,
+    "assembly_median_s": 0.1135560009861365,
+    "assembly_p95_s": 0.137782400008291,
+    "assembly_min_s": 0.08186540298629552,
+    "assembly_cpu_median_s": 0.1503665999999999,
+    "assembly_cpu_min_s": 0.10970100000000027,
+    "peak_rss_kb": 122004,
+    "peak_rss_single_run_kb": [
+     122004,
+     122268,
+     121688,
+     122212,
+     119424
+    ],
+    "peak_rss_single_run_max_kb": 122268,
+    "peak_rss_after_block_of_runs_kb": [
+     122876,
+     125556,
+     124464,
+     123196
+    ],
+    "relation_rows_identical_in_every_block": true,
+    "status_counts": {
+     "built": 400
+    },
+    "reconciliation": "PASS",
+    "area_conservation": {
+     "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
+     "crs": "EPSG:32737",
+     "unit": "m\u00b2",
+     "relative_tolerance": 1e-09,
+     "tolerance_relative_to": "\u03a3 area(outer rings)",
+     "relations_assessed": 400,
+     "relations_conserved": 400,
+     "max_relative_residual_of_built_relations": 2.7783068950945547e-16
+    },
+    "post_normalisation": null,
+    "geometry_sha256": "5fd310294caf08d70f60ec2a74c5b0ac9ceca8603c401589f1e7faba66c8109b",
+    "staging_sha256": "cb70e4e60605496ede5ea1ede19451e33c059d2453847c18f21f50c8c54655ba"
+   },
+   "r2h": {
+    "variant": "r2h",
+    "module": "/tmp/m4r2bench-mxdf5644/baselines/m4r2hbase/inventory/ingest.py",
+    "repetitions": 20,
+    "warmup_per_block": 3,
+    "blocks": 4,
+    "median_s": 0.2593867010436952,
+    "p95_s": 0.4122624010196887,
+    "min_s": 0.22997200000099838,
+    "max_s": 0.45240090001607314,
+    "assembly_median_s": 0.13309500098694116,
+    "assembly_p95_s": 0.17008980101672933,
+    "assembly_min_s": 0.12100750097306445,
+    "assembly_cpu_median_s": 0.1743711000000001,
+    "assembly_cpu_min_s": 0.15325020000000045,
+    "peak_rss_kb": 121736,
+    "peak_rss_single_run_kb": [
+     124208,
+     119828,
+     123168,
+     121736,
+     121592
+    ],
+    "peak_rss_single_run_max_kb": 124208,
+    "peak_rss_after_block_of_runs_kb": [
+     124108,
+     127124,
+     123572,
+     124092
+    ],
+    "relation_rows_identical_in_every_block": false,
+    "status_counts": {
+     "built": 400
+    },
+    "reconciliation": "PASS",
+    "area_conservation": {
+     "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
+     "crs": "EPSG:32737",
+     "unit": "m\u00b2",
+     "relative_tolerance": 1e-09,
+     "tolerance_relative_to": "\u03a3 area(outer rings)",
+     "perimeter_tolerance_m": 1e-06,
+     "tolerance_m2": "relative_tolerance \u00d7 \u03a3 area(outer rings) + perimeter_tolerance_m \u00d7 \u03a3 perimeter(outer and inner rings)",
+     "relations_assessed": 400,
+     "relations_conserved": 400,
+     "max_relative_residual_of_built_relations": 2.7783068950945547e-16
+    },
+    "post_normalisation": {
+     "operation": "ST_ReducePrecision of the assembled geometry on the footprint coordinate grid \u2014 the normalisation build_footprints applies (ingest.reduce_precision_sql)",
+     "coord_grid_deg": 1e-07,
+     "checks": [
+      "non-empty (multi)polygon",
+      "valid",
+      "same number of polygons",
+      "same number of holes",
+      "area conserved within area_conservation.tolerance_m2 against the member rings, or \u2014 when the grid moved the vertices \u2014 against the member rings normalised one by one on the same grid"
+     ],
+     "relations_assessed": 400,
+     "topology_preserved": 400,
+     "area_conserved": 400,
+     "area_conserved_only_against_normalised_rings": 0,
+     "relations_excluded_topology_changed": 0,
+     "relations_excluded_area_not_conserved_after_normalisation": 0,
+     "max_abs_area_residual_m2_of_built_relations": 7.54021129978355e-08,
+     "max_residual_as_fraction_of_tolerance_built_relations_against_member_rings": 0.00032337670004884555
+    },
+    "geometry_sha256": "5fd310294caf08d70f60ec2a74c5b0ac9ceca8603c401589f1e7faba66c8109b",
+    "staging_sha256": "cb70e4e60605496ede5ea1ede19451e33c059d2453847c18f21f50c8c54655ba"
+   },
+   "hardened": {
+    "variant": "hardened",
+    "module": "/tmp/claude-1002/-home-christinendungu-src-PE/25d8f5dc-119d-4157-83d3-13b668099ff4/scratchpad/root/PE/twin/inventory/ingest.py",
+    "repetitions": 20,
+    "warmup_per_block": 3,
+    "blocks": 4,
+    "median_s": 0.20480180101003498,
+    "p95_s": 0.2507182969711721,
+    "min_s": 0.1917571010417305,
+    "max_s": 0.2881836029700935,
+    "assembly_median_s": 0.11325700097950175,
+    "assembly_p95_s": 0.14381390099879354,
+    "assembly_min_s": 0.10734730097465217,
+    "assembly_cpu_median_s": 0.16649479999999883,
+    "assembly_cpu_min_s": 0.15731229999999918,
+    "peak_rss_kb": 121040,
+    "peak_rss_single_run_kb": [
+     121040,
+     122124,
+     119640,
+     120220,
+     121888
+    ],
+    "peak_rss_single_run_max_kb": 122124,
+    "peak_rss_after_block_of_runs_kb": [
+     122676,
+     121716,
+     122076,
+     125096
+    ],
+    "relation_rows_identical_in_every_block": true,
+    "status_counts": {
+     "built": 400
+    },
+    "reconciliation": "PASS",
+    "area_conservation": {
+     "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
+     "crs": "EPSG:32737",
+     "unit": "m\u00b2",
+     "relative_tolerance": 1e-09,
+     "tolerance_relative_to": "\u03a3 area(outer rings)",
+     "perimeter_tolerance_m": 1e-06,
+     "tolerance_m2": "relative_tolerance \u00d7 \u03a3 area(outer rings) + perimeter_tolerance_m \u00d7 \u03a3 perimeter(outer and inner rings)",
+     "relations_assessed": 400,
+     "relations_conserved": 400,
+     "max_relative_residual_of_built_relations": 2.7783068950945547e-16
+    },
+    "post_normalisation": {
+     "operation": "ST_ReducePrecision of the assembled geometry on the footprint coordinate grid \u2014 the normalisation build_footprints applies (ingest.reduce_precision_sql)",
+     "coord_grid_deg": 1e-07,
+     "checks": [
+      "non-empty (multi)polygon",
+      "valid",
+      "same number of polygons",
+      "same number of holes",
+      "area conserved within area_conservation.tolerance_m2 against the member rings, or \u2014 when the grid moved the vertices \u2014 against the member rings normalised one by one on the same grid"
+     ],
+     "relations_assessed": 400,
+     "topology_preserved": 400,
+     "area_conserved": 400,
+     "area_conserved_only_against_normalised_rings": 0,
+     "relations_excluded_topology_changed": 0,
+     "relations_excluded_area_not_conserved_after_normalisation": 0,
+     "max_abs_area_residual_m2_of_built_relations": 7.54021129978355e-08,
+     "max_residual_as_fraction_of_tolerance_built_relations_against_member_rings": 0.00032337670004884555
+    },
+    "geometry_sha256": "5fd310294caf08d70f60ec2a74c5b0ac9ceca8603c401589f1e7faba66c8109b",
+    "staging_sha256": "cb70e4e60605496ede5ea1ede19451e33c059d2453847c18f21f50c8c54655ba"
+   },
+   "hardened_vs_baseline": {
+    "median_s": {
+     "ratio": 0.9219957115420239,
+     "change_percent": -7.800428845797613,
+     "not_worse": true
+    },
+    "p95_s": {
+     "ratio": 0.9657802681322725,
+     "change_percent": -3.421973186772753,
+     "not_worse": true
+    },
+    "assembly_median_s": {
+     "ratio": 0.9973669378629206,
+     "change_percent": -0.2633062137079367,
+     "not_worse": true
+    },
+    "assembly_p95_s": {
+     "ratio": 1.0437755547162744,
+     "change_percent": 4.377555471627437,
+     "not_worse": false
+    },
+    "peak_rss_kb": {
+     "ratio": 0.9920986197173863,
+     "change_percent": -0.7901380282613668,
+     "not_worse": true
+    },
+    "not_worse": false,
+    "assembly_median_change_us_per_relation": -0.747500016586855,
+    "assembly_cpu_median_change_percent": 10.725919186839983
+   },
+   "hardened_vs_r2_hardened": {
+    "median_s": {
+     "ratio": 0.7895616860308305,
+     "change_percent": -21.043831396916946,
+     "not_worse": true
+    },
+    "p95_s": {
+     "ratio": 0.6081522262302993,
+     "change_percent": -39.18477737697007,
+     "not_worse": true
+    },
+    "assembly_median_s": {
+     "ratio": 0.8509485716192613,
+     "change_percent": -14.905142838073871,
+     "not_worse": true
+    },
+    "assembly_p95_s": {
+     "ratio": 0.8455174862874265,
+     "change_percent": -15.44825137125735,
+     "not_worse": true
+    },
+    "peak_rss_kb": {
+     "ratio": 0.9942827101268318,
+     "change_percent": -0.5717289873168219,
+     "not_worse": true
+    },
+    "not_worse": true,
+    "assembly_median_change_us_per_relation": -49.59500001859851,
+    "assembly_cpu_median_change_percent": -4.516975576802162
+   },
+   "r2_hardened_vs_baseline": {
+    "median_s": {
+     "ratio": 1.167731068837631,
+     "change_percent": 16.7731068837631,
+     "not_worse": false
+    },
+    "p95_s": {
+     "ratio": 1.5880567832806782,
+     "change_percent": 58.80567832806782,
+     "not_worse": false
+    },
+    "assembly_median_s": {
+     "ratio": 1.1720648827990172,
+     "change_percent": 17.20648827990172,
+     "not_worse": false
+    },
+    "assembly_p95_s": {
+     "ratio": 1.2344813343830143,
+     "change_percent": 23.448133438301433,
+     "not_worse": false
+    },
+    "peak_rss_kb": {
+     "ratio": 0.9978033507098127,
+     "change_percent": -0.2196649290187258,
+     "not_worse": true
+    },
+    "not_worse": false
+   },
+   "identical_built_geometry": true,
+   "identical_staging_rows_r2_and_hardened": true
+  },
+  {
+   "fixture": {
+    "relations": 2000,
+    "ways": 5161,
+    "nodes": 19832,
+    "shapes": {
+     "outer_hole": 839,
+     "outer_two_holes": 275,
+     "two_outers_hole": 375,
+     "island_in_hole": 308,
+     "split_outer_hole": 203
+    },
+    "bytes": 36250
+   },
+   "variants": {
+    "r1": "twin/inventory at 6fb96045daa1bce937261b60c37261e86610460f",
+    "r2": "twin/inventory at 4891bdcf2a028a6f5f4c5f559490b640eda10b84 (baseline R2)",
+    "r2h": "twin/inventory at e3e3ec027354266ba58c92d895938e2ba8d0e74f (hardened R2, the start of the follow-up)",
+    "hardened": "the working tree (the follow-up)"
+   },
+   "note": "ingest.stage_osm end to end (PBF reads, way and relation staging, assembly, reconciliation) and its relation-assembly step alone. 4 alternating blocks per variant, each block a fresh subprocess with its own 3 warm-up runs; the order of the variants rotates from block to block",
+   "r1": {
+    "variant": "r1",
+    "module": "/tmp/m4r2bench-mxdf5644/baselines/m4r1base/inventory/ingest.py",
+    "repetitions": 20,
+    "warmup_per_block": 3,
+    "blocks": 4,
+    "median_s": 0.5442798989824951,
+    "p95_s": 0.8131359950057231,
+    "min_s": 0.46108689496759325,
+    "max_s": 0.8445149979670532,
+    "assembly_median_s": 0.336826097976882,
+    "assembly_p95_s": 0.5968436960247345,
+    "assembly_min_s": 0.2929909969680011,
+    "assembly_cpu_median_s": 0.4178879000000002,
+    "assembly_cpu_min_s": 0.3601960999999996,
+    "peak_rss_kb": 138404,
+    "peak_rss_single_run_kb": [
+     139028,
+     137808,
+     135588,
+     138404,
+     141568
+    ],
+    "peak_rss_single_run_max_kb": 141568,
+    "peak_rss_after_block_of_runs_kb": [
+     142760,
+     146064,
+     148584,
+     149972
+    ],
+    "relation_rows_identical_in_every_block": true,
+    "status_counts": {
+     "built": 2000
+    },
+    "reconciliation": "PASS",
+    "area_conservation": null,
+    "post_normalisation": null,
+    "geometry_sha256": "1bc648e08926c3b6851b8f6f538ea62fb854b19c5b6d43e9471ef5e357da79a1",
+    "staging_sha256": "1f48a118e086e3b8dfe0c7e4b5138c7be260dfa034304903ebc64e1698b51380"
+   },
+   "r2": {
+    "variant": "r2",
+    "module": "/tmp/m4r2bench-mxdf5644/baselines/m4r2base/inventory/ingest.py",
+    "repetitions": 20,
+    "warmup_per_block": 3,
+    "blocks": 4,
+    "median_s": 0.585678294999525,
+    "p95_s": 0.7013966609956697,
+    "min_s": 0.5163223050185479,
+    "max_s": 0.7447155910194851,
+    "assembly_median_s": 0.3910663960268721,
+    "assembly_p95_s": 0.4504276739899069,
+    "assembly_min_s": 0.34763210301753134,
+    "assembly_cpu_median_s": 0.49022889999999997,
+    "assembly_cpu_min_s": 0.4270244999999999,
+    "peak_rss_kb": 144924,
+    "peak_rss_single_run_kb": [
+     144216,
+     144996,
+     144924,
+     145768,
+     142448
+    ],
+    "peak_rss_single_run_max_kb": 145768,
+    "peak_rss_after_block_of_runs_kb": [
+     149556,
+     152828,
+     154480,
+     152352
+    ],
+    "relation_rows_identical_in_every_block": true,
+    "status_counts": {
+     "built": 2000
+    },
+    "reconciliation": "PASS",
+    "area_conservation": {
+     "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
+     "crs": "EPSG:32737",
+     "unit": "m\u00b2",
+     "relative_tolerance": 1e-09,
+     "tolerance_relative_to": "\u03a3 area(outer rings)",
+     "relations_assessed": 2000,
+     "relations_conserved": 2000,
+     "max_relative_residual_of_built_relations": 2.7789324010229137e-16
+    },
+    "post_normalisation": null,
+    "geometry_sha256": "1bc648e08926c3b6851b8f6f538ea62fb854b19c5b6d43e9471ef5e357da79a1",
+    "staging_sha256": "1f48a118e086e3b8dfe0c7e4b5138c7be260dfa034304903ebc64e1698b51380"
+   },
+   "r2h": {
+    "variant": "r2h",
+    "module": "/tmp/m4r2bench-mxdf5644/baselines/m4r2hbase/inventory/ingest.py",
+    "repetitions": 20,
+    "warmup_per_block": 3,
+    "blocks": 4,
+    "median_s": 0.5124605869641528,
+    "p95_s": 0.6904048970318399,
+    "min_s": 0.4302728039911017,
+    "max_s": 0.7803194869775325,
+    "assembly_median_s": 0.32996499503497034,
+    "assembly_p95_s": 0.40657479799119756,
+    "assembly_min_s": 0.2650098020094447,
+    "assembly_cpu_median_s": 0.3972396999999983,
+    "assembly_cpu_min_s": 0.3149401999999988,
+    "peak_rss_kb": 150528,
+    "peak_rss_single_run_kb": [
+     148648,
+     151656,
+     151516,
+     150528,
+     148224
+    ],
+    "peak_rss_single_run_max_kb": 151656,
+    "peak_rss_after_block_of_runs_kb": [
+     158212,
+     163888,
+     163576,
+     156928
+    ],
+    "relation_rows_identical_in_every_block": false,
+    "status_counts": {
+     "built": 2000
+    },
+    "reconciliation": "PASS",
+    "area_conservation": {
+     "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
+     "crs": "EPSG:32737",
+     "unit": "m\u00b2",
+     "relative_tolerance": 1e-09,
+     "tolerance_relative_to": "\u03a3 area(outer rings)",
+     "perimeter_tolerance_m": 1e-06,
+     "tolerance_m2": "relative_tolerance \u00d7 \u03a3 area(outer rings) + perimeter_tolerance_m \u00d7 \u03a3 perimeter(outer and inner rings)",
+     "relations_assessed": 2000,
+     "relations_conserved": 2000,
+     "max_relative_residual_of_built_relations": 2.7789324010229137e-16
+    },
+    "post_normalisation": {
+     "operation": "ST_ReducePrecision of the assembled geometry on the footprint coordinate grid \u2014 the normalisation build_footprints applies (ingest.reduce_precision_sql)",
+     "coord_grid_deg": 1e-07,
+     "checks": [
+      "non-empty (multi)polygon",
+      "valid",
+      "same number of polygons",
+      "same number of holes",
+      "area conserved within area_conservation.tolerance_m2 against the member rings, or \u2014 when the grid moved the vertices \u2014 against the member rings normalised one by one on the same grid"
+     ],
+     "relations_assessed": 2000,
+     "topology_preserved": 2000,
+     "area_conserved": 2000,
+     "area_conserved_only_against_normalised_rings": 0,
+     "relations_excluded_topology_changed": 0,
+     "relations_excluded_area_not_conserved_after_normalisation": 0,
+     "max_abs_area_residual_m2_of_built_relations": 8.038296073209494e-08,
+     "max_residual_as_fraction_of_tolerance_built_relations_against_member_rings": 0.0003508809745551144
+    },
+    "geometry_sha256": "1bc648e08926c3b6851b8f6f538ea62fb854b19c5b6d43e9471ef5e357da79a1",
+    "staging_sha256": "1f48a118e086e3b8dfe0c7e4b5138c7be260dfa034304903ebc64e1698b51380"
+   },
+   "hardened": {
+    "variant": "hardened",
+    "module": "/tmp/claude-1002/-home-christinendungu-src-PE/25d8f5dc-119d-4157-83d3-13b668099ff4/scratchpad/root/PE/twin/inventory/ingest.py",
+    "repetitions": 20,
+    "warmup_per_block": 3,
+    "blocks": 4,
+    "median_s": 0.4391401539905928,
+    "p95_s": 0.5328636440099217,
+    "min_s": 0.3616194990463555,
+    "max_s": 0.6921064259950072,
+    "assembly_median_s": 0.2619827720336616,
+    "assembly_p95_s": 0.3615902609890327,
+    "assembly_min_s": 0.220769799023401,
+    "assembly_cpu_median_s": 0.43136180000000035,
+    "assembly_cpu_min_s": 0.3577920999999993,
+    "peak_rss_kb": 150628,
+    "peak_rss_single_run_kb": [
+     150628,
+     152304,
+     150760,
+     150520,
+     150560
+    ],
+    "peak_rss_single_run_max_kb": 152304,
+    "peak_rss_after_block_of_runs_kb": [
+     167924,
+     163728,
+     160772,
+     167320
+    ],
+    "relation_rows_identical_in_every_block": true,
+    "status_counts": {
+     "built": 2000
+    },
+    "reconciliation": "PASS",
+    "area_conservation": {
+     "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
+     "crs": "EPSG:32737",
+     "unit": "m\u00b2",
+     "relative_tolerance": 1e-09,
+     "tolerance_relative_to": "\u03a3 area(outer rings)",
+     "perimeter_tolerance_m": 1e-06,
+     "tolerance_m2": "relative_tolerance \u00d7 \u03a3 area(outer rings) + perimeter_tolerance_m \u00d7 \u03a3 perimeter(outer and inner rings)",
+     "relations_assessed": 2000,
+     "relations_conserved": 2000,
+     "max_relative_residual_of_built_relations": 2.7789324010229137e-16
+    },
+    "post_normalisation": {
+     "operation": "ST_ReducePrecision of the assembled geometry on the footprint coordinate grid \u2014 the normalisation build_footprints applies (ingest.reduce_precision_sql)",
+     "coord_grid_deg": 1e-07,
+     "checks": [
+      "non-empty (multi)polygon",
+      "valid",
+      "same number of polygons",
+      "same number of holes",
+      "area conserved within area_conservation.tolerance_m2 against the member rings, or \u2014 when the grid moved the vertices \u2014 against the member rings normalised one by one on the same grid"
+     ],
+     "relations_assessed": 2000,
+     "topology_preserved": 2000,
+     "area_conserved": 2000,
+     "area_conserved_only_against_normalised_rings": 0,
+     "relations_excluded_topology_changed": 0,
+     "relations_excluded_area_not_conserved_after_normalisation": 0,
+     "max_abs_area_residual_m2_of_built_relations": 8.038296073209494e-08,
+     "max_residual_as_fraction_of_tolerance_built_relations_against_member_rings": 0.0003508809745551144
+    },
+    "geometry_sha256": "1bc648e08926c3b6851b8f6f538ea62fb854b19c5b6d43e9471ef5e357da79a1",
+    "staging_sha256": "1f48a118e086e3b8dfe0c7e4b5138c7be260dfa034304903ebc64e1698b51380"
+   },
+   "hardened_vs_baseline": {
+    "median_s": {
+     "ratio": 0.7497975556545919,
+     "change_percent": -25.020244434540807,
+     "not_worse": true
+    },
+    "p95_s": {
+     "ratio": 0.7597179650862517,
+     "change_percent": -24.028203491374832,
+     "not_worse": true
+    },
+    "assembly_median_s": {
+     "ratio": 0.6699189055754601,
+     "change_percent": -33.00810944245399,
+     "not_worse": true
+    },
+    "assembly_p95_s": {
+     "ratio": 0.8027709705002165,
+     "change_percent": -19.722902949978348,
+     "not_worse": true
+    },
+    "peak_rss_kb": {
+     "ratio": 1.0393585603488724,
+     "change_percent": 3.935856034887242,
+     "not_worse": false
+    },
+    "not_worse": false,
+    "assembly_median_change_us_per_relation": -64.54181199660525,
+    "assembly_cpu_median_change_percent": -12.008084386701723
+   },
+   "hardened_vs_r2_hardened": {
+    "median_s": {
+     "ratio": 0.8569247375531559,
+     "change_percent": -14.30752624468441,
+     "not_worse": true
+    },
+    "p95_s": {
+     "ratio": 0.7718132450983285,
+     "change_percent": -22.818675490167152,
+     "not_worse": true
+    },
+    "assembly_median_s": {
+     "ratio": 0.7939714090153598,
+     "change_percent": -20.602859098464023,
+     "not_worse": true
+    },
+    "assembly_p95_s": {
+     "ratio": 0.889357291144399,
+     "change_percent": -11.064270885560102,
+     "not_worse": true
+    },
+    "peak_rss_kb": {
+     "ratio": 1.0006643282312926,
+     "change_percent": 0.0664328231292588,
+     "not_worse": false
+    },
+    "not_worse": false,
+    "assembly_median_change_us_per_relation": -33.99111150065437,
+    "assembly_cpu_median_change_percent": 8.589801069732506
+   },
+   "r2_hardened_vs_baseline": {
+    "median_s": {
+     "ratio": 0.8749864752364921,
+     "change_percent": -12.50135247635079,
+     "not_worse": true
+    },
+    "p95_s": {
+     "ratio": 0.9843287478040937,
+     "change_percent": -1.567125219590626,
+     "not_worse": true
+    },
+    "assembly_median_s": {
+     "ratio": 0.8437569640023399,
+     "change_percent": -15.624303599766009,
+     "not_worse": true
+    },
+    "assembly_p95_s": {
+     "ratio": 0.9026416924824828,
+     "change_percent": -9.735830751751717,
+     "not_worse": true
+    },
+    "peak_rss_kb": {
+     "ratio": 1.0386685435124616,
+     "change_percent": 3.866854351246163,
+     "not_worse": false
+    },
+    "not_worse": false
+   },
+   "r2_vs_r1": {
+    "median_s": {
+     "ratio": 1.0760608578314617,
+     "change_percent": 7.606085783146166,
+     "not_worse": false
+    },
+    "p95_s": {
+     "ratio": 0.8625822313901294,
+     "change_percent": -13.741776860987065,
+     "not_worse": true
+    },
+    "assembly_median_s": {
+     "ratio": 1.1610335374122729,
+     "change_percent": 16.103353741227288,
+     "not_worse": false
+    },
+    "assembly_p95_s": {
+     "ratio": 0.7546828038730599,
+     "change_percent": -24.531719612694015,
+     "not_worse": true
+    },
+    "peak_rss_kb": {
+     "ratio": 1.0471084650732638,
+     "change_percent": 4.710846507326383,
+     "not_worse": false
+    },
+    "not_worse": false
+   },
+   "identical_built_geometry": true,
+   "identical_staging_rows_r2_and_hardened": true
+  },
+  {
+   "fixture": {
+    "relations": 8000,
+    "ways": 20705,
+    "nodes": 79616,
+    "shapes": {
+     "outer_hole": 3295,
+     "outer_two_holes": 1138,
+     "two_outers_hole": 1569,
+     "island_in_hole": 1197,
+     "split_outer_hole": 801
+    },
+    "bytes": 135688
+   },
+   "variants": {
+    "r1": "twin/inventory at 6fb96045daa1bce937261b60c37261e86610460f",
+    "r2": "twin/inventory at 4891bdcf2a028a6f5f4c5f559490b640eda10b84 (baseline R2)",
+    "r2h": "twin/inventory at e3e3ec027354266ba58c92d895938e2ba8d0e74f (hardened R2, the start of the follow-up)",
+    "hardened": "the working tree (the follow-up)"
+   },
+   "note": "ingest.stage_osm end to end (PBF reads, way and relation staging, assembly, reconciliation) and its relation-assembly step alone. 4 alternating blocks per variant, each block a fresh subprocess with its own 3 warm-up runs; the order of the variants rotates from block to block",
+   "r2": {
+    "variant": "r2",
+    "module": "/tmp/m4r2bench-mxdf5644/baselines/m4r2base/inventory/ingest.py",
+    "repetitions": 20,
+    "warmup_per_block": 3,
+    "blocks": 4,
+    "median_s": 2.0798233990208246,
+    "p95_s": 2.6332846989971586,
+    "min_s": 1.9729293899727054,
+    "max_s": 2.6640074989991263,
+    "assembly_median_s": 1.6941569990012795,
+    "assembly_p95_s": 2.225557398982346,
+    "assembly_min_s": 1.601985490997322,
+    "assembly_cpu_median_s": 1.9426986999999993,
+    "assembly_cpu_min_s": 1.8361571999999953,
+    "peak_rss_kb": 181172,
+    "peak_rss_single_run_kb": [
+     181172,
+     183120,
+     183656,
+     180856,
+     178472
+    ],
+    "peak_rss_single_run_max_kb": 183656,
+    "peak_rss_after_block_of_runs_kb": [
+     206160,
+     202900,
+     211128,
+     202728
+    ],
+    "relation_rows_identical_in_every_block": true,
+    "status_counts": {
+     "built": 6162
+    },
+    "reconciliation": "PASS",
+    "area_conservation": {
+     "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
+     "crs": "EPSG:32737",
+     "unit": "m\u00b2",
+     "relative_tolerance": 1e-09,
+     "tolerance_relative_to": "\u03a3 area(outer rings)",
+     "relations_assessed": 6162,
+     "relations_conserved": 6162,
+     "max_relative_residual_of_built_relations": 1.4216124721703256e-16
+    },
+    "post_normalisation": null,
+    "geometry_sha256": "0d5fc56c3411b58b22bd65fbff02aae56f373dd53947756ce0999d607ee5a2c9",
+    "staging_sha256": "dad18c7a4c738665780072f46fc687b04e0fa397a91b40d0b6b42ab031e3ad8d"
+   },
+   "r2h": {
+    "variant": "r2h",
+    "module": "/tmp/m4r2bench-mxdf5644/baselines/m4r2hbase/inventory/ingest.py",
+    "repetitions": 20,
+    "warmup_per_block": 3,
+    "blocks": 4,
+    "median_s": 1.0981691970373504,
+    "p95_s": 1.3050138960243203,
+    "min_s": 1.0069420090294443,
+    "max_s": 1.6001324959797785,
+    "assembly_median_s": 0.7050774060189724,
+    "assembly_p95_s": 0.9227985970210284,
+    "assembly_min_s": 0.6673570239800029,
+    "assembly_cpu_median_s": 0.8343841999999988,
+    "assembly_cpu_min_s": 0.7884159999999998,
+    "peak_rss_kb": 199768,
+    "peak_rss_single_run_kb": [
+     199768,
+     192732,
+     195616,
+     209864,
+     203048
+    ],
+    "peak_rss_single_run_max_kb": 209864,
+    "peak_rss_after_block_of_runs_kb": [
+     245292,
+     234892,
+     235524,
+     228956
+    ],
+    "relation_rows_identical_in_every_block": false,
+    "status_counts": {
+     "built": 6162
+    },
+    "reconciliation": "PASS",
+    "area_conservation": {
+     "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
+     "crs": "EPSG:32737",
+     "unit": "m\u00b2",
+     "relative_tolerance": 1e-09,
+     "tolerance_relative_to": "\u03a3 area(outer rings)",
+     "perimeter_tolerance_m": 1e-06,
+     "tolerance_m2": "relative_tolerance \u00d7 \u03a3 area(outer rings) + perimeter_tolerance_m \u00d7 \u03a3 perimeter(outer and inner rings)",
+     "relations_assessed": 6162,
+     "relations_conserved": 6162,
+     "max_relative_residual_of_built_relations": 1.4216124721703256e-16
+    },
+    "post_normalisation": {
+     "operation": "ST_ReducePrecision of the assembled geometry on the footprint coordinate grid \u2014 the normalisation build_footprints applies (ingest.reduce_precision_sql)",
+     "coord_grid_deg": 1e-07,
+     "checks": [
+      "non-empty (multi)polygon",
+      "valid",
+      "same number of polygons",
+      "same number of holes",
+      "area conserved within area_conservation.tolerance_m2 against the member rings, or \u2014 when the grid moved the vertices \u2014 against the member rings normalised one by one on the same grid"
+     ],
+     "relations_assessed": 6162,
+     "topology_preserved": 6162,
+     "area_conserved": 6162,
+     "area_conserved_only_against_normalised_rings": 0,
+     "relations_excluded_topology_changed": 0,
+     "relations_excluded_area_not_conserved_after_normalisation": 0,
+     "max_abs_area_residual_m2_of_built_relations": 8.427514330833219e-08,
+     "max_residual_as_fraction_of_tolerance_built_relations_against_member_rings": 0.0003508809745551144
+    },
+    "geometry_sha256": "0d5fc56c3411b58b22bd65fbff02aae56f373dd53947756ce0999d607ee5a2c9",
+    "staging_sha256": "dad18c7a4c738665780072f46fc687b04e0fa397a91b40d0b6b42ab031e3ad8d"
+   },
+   "hardened": {
+    "variant": "hardened",
+    "module": "/tmp/claude-1002/-home-christinendungu-src-PE/25d8f5dc-119d-4157-83d3-13b668099ff4/scratchpad/root/PE/twin/inventory/ingest.py",
+    "repetitions": 20,
+    "warmup_per_block": 3,
+    "blocks": 4,
+    "median_s": 0.9566521070082672,
+    "p95_s": 1.0597775069763884,
+    "min_s": 0.858924672997091,
+    "max_s": 1.0615972959785722,
+    "assembly_median_s": 0.5768862079712562,
+    "assembly_p95_s": 0.6327640970121138,
+    "assembly_min_s": 0.5138780079432763,
+    "assembly_cpu_median_s": 0.9903601000000002,
+    "assembly_cpu_min_s": 0.8777989000000019,
+    "peak_rss_kb": 198612,
+    "peak_rss_single_run_kb": [
+     198496,
+     202232,
+     203784,
+     198612,
+     194280
+    ],
+    "peak_rss_single_run_max_kb": 203784,
+    "peak_rss_after_block_of_runs_kb": [
+     232284,
+     242092,
+     240532,
+     241548
+    ],
+    "relation_rows_identical_in_every_block": true,
+    "status_counts": {
+     "built": 6162
+    },
+    "reconciliation": "PASS",
+    "area_conservation": {
+     "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
+     "crs": "EPSG:32737",
+     "unit": "m\u00b2",
+     "relative_tolerance": 1e-09,
+     "tolerance_relative_to": "\u03a3 area(outer rings)",
+     "perimeter_tolerance_m": 1e-06,
+     "tolerance_m2": "relative_tolerance \u00d7 \u03a3 area(outer rings) + perimeter_tolerance_m \u00d7 \u03a3 perimeter(outer and inner rings)",
+     "relations_assessed": 6162,
+     "relations_conserved": 6162,
+     "max_relative_residual_of_built_relations": 1.4216124721703256e-16
+    },
+    "post_normalisation": {
+     "operation": "ST_ReducePrecision of the assembled geometry on the footprint coordinate grid \u2014 the normalisation build_footprints applies (ingest.reduce_precision_sql)",
+     "coord_grid_deg": 1e-07,
+     "checks": [
+      "non-empty (multi)polygon",
+      "valid",
+      "same number of polygons",
+      "same number of holes",
+      "area conserved within area_conservation.tolerance_m2 against the member rings, or \u2014 when the grid moved the vertices \u2014 against the member rings normalised one by one on the same grid"
+     ],
+     "relations_assessed": 6162,
+     "topology_preserved": 6162,
+     "area_conserved": 6162,
+     "area_conserved_only_against_normalised_rings": 0,
+     "relations_excluded_topology_changed": 0,
+     "relations_excluded_area_not_conserved_after_normalisation": 0,
+     "max_abs_area_residual_m2_of_built_relations": 8.427514330833219e-08,
+     "max_residual_as_fraction_of_tolerance_built_relations_against_member_rings": 0.0003508809745551144
+    },
+    "geometry_sha256": "0d5fc56c3411b58b22bd65fbff02aae56f373dd53947756ce0999d607ee5a2c9",
+    "staging_sha256": "dad18c7a4c738665780072f46fc687b04e0fa397a91b40d0b6b42ab031e3ad8d"
+   },
+   "hardened_vs_baseline": {
+    "median_s": {
+     "ratio": 0.4599679508647977,
+     "change_percent": -54.00320491352023,
+     "not_worse": true
+    },
+    "p95_s": {
+     "ratio": 0.4024545873752225,
+     "change_percent": -59.754541262477744,
+     "not_worse": true
+    },
+    "assembly_median_s": {
+     "ratio": 0.340515199188349,
+     "change_percent": -65.9484800811651,
+     "not_worse": true
+    },
+    "assembly_p95_s": {
+     "ratio": 0.28431713210427656,
+     "change_percent": -71.56828678957234,
+     "not_worse": true
+    },
+    "peak_rss_kb": {
+     "ratio": 1.0962621155586956,
+     "change_percent": 9.626211555869556,
+     "not_worse": false
+    },
+    "not_worse": false,
+    "assembly_median_change_us_per_relation": -139.6588488787529,
+    "assembly_cpu_median_change_percent": -49.02142571053347
+   },
+   "hardened_vs_r2_hardened": {
+    "median_s": {
+     "ratio": 0.8711336191081764,
+     "change_percent": -12.886638089182355,
+     "not_worse": true
+    },
+    "p95_s": {
+     "ratio": 0.8120813963782025,
+     "change_percent": -18.791860362179747,
+     "not_worse": true
+    },
+    "assembly_median_s": {
+     "ratio": 0.8181884755441068,
+     "change_percent": -18.181152445589323,
+     "not_worse": true
+    },
+    "assembly_p95_s": {
+     "ratio": 0.6857011909801317,
+     "change_percent": -31.429880901986827,
+     "not_worse": true
+    },
+    "peak_rss_kb": {
+     "ratio": 0.9942132874133995,
+     "change_percent": -0.5786712586600462,
+     "not_worse": true
+    },
+    "not_worse": true,
+    "assembly_median_change_us_per_relation": -16.02389975596452,
+    "assembly_cpu_median_change_percent": 18.693534704995795
+   },
+   "r2_hardened_vs_baseline": {
+    "median_s": {
+     "ratio": 0.5280107905096008,
+     "change_percent": -47.19892094903992,
+     "not_worse": true
+    },
+    "p95_s": {
+     "ratio": 0.49558405003504274,
+     "change_percent": -50.44159499649572,
+     "not_worse": true
+    },
+    "assembly_median_s": {
+     "ratio": 0.41618185707382593,
+     "change_percent": -58.381814292617406,
+     "not_worse": true
+    },
+    "assembly_p95_s": {
+     "ratio": 0.4146370690969307,
+     "change_percent": -58.53629309030693,
+     "not_worse": true
+    },
+    "peak_rss_kb": {
+     "ratio": 1.10264279248449,
+     "change_percent": 10.264279248448993,
+     "not_worse": false
+    },
+    "not_worse": false
+   },
+   "identical_built_geometry": true,
+   "identical_staging_rows_r2_and_hardened": true
+  }
+ ],
  "matching": [
   {
    "workload": "small_sparse",
@@ -56,11 +1041,11 @@
     "total_iou": 138.62459,
     "repetitions": 20,
     "warmup": 3,
-    "calls_per_repetition": 97,
-    "median_s": 0.0002605391650691091,
-    "p95_s": 0.0002853772987025915,
-    "min_s": 0.00023281131931052534,
-    "max_s": 0.0002894092581628524,
+    "calls_per_repetition": 64,
+    "median_s": 0.00031217499963531736,
+    "p95_s": 0.0003635156244854443,
+    "min_s": 0.00025219218696292955,
+    "max_s": 0.0003776671874220483,
     "peak_traced_bytes": 37624
    },
    "exact_r2_baseline": {
@@ -69,12 +1054,23 @@
     "total_centroid_distance_m": 442.158,
     "repetitions": 20,
     "warmup": 3,
-    "calls_per_repetition": 97,
-    "median_s": 0.0005272855356902114,
-    "p95_s": 0.0006372298554459721,
-    "min_s": 0.00046030409302869713,
-    "max_s": 0.0007872824327895398,
+    "calls_per_repetition": 64,
+    "median_s": 0.0006630328125538654,
+    "p95_s": 0.0008485875005135313,
+    "min_s": 0.0004972562501279754,
+    "max_s": 0.0009518999995634658,
     "peak_traced_bytes": 99488
+   },
+   "exact_r2_hardened": {
+    "selected_matches": 179,
+    "repetitions": 20,
+    "warmup": 3,
+    "calls_per_repetition": 64,
+    "median_s": 0.0004858187494392041,
+    "p95_s": 0.0005810453121739556,
+    "min_s": 0.00035475939057505457,
+    "max_s": 0.0006020546879881294,
+    "peak_traced_bytes": 29174
    },
    "exact_hardened": {
     "selected_matches": 179,
@@ -82,12 +1078,31 @@
     "total_centroid_distance_m": 442.158,
     "repetitions": 20,
     "warmup": 3,
-    "calls_per_repetition": 97,
-    "median_s": 0.0003915422370407692,
-    "p95_s": 0.0004713566704970045,
-    "min_s": 0.00033720719601632547,
-    "max_s": 0.0005987257421852003,
+    "calls_per_repetition": 64,
+    "median_s": 0.00048551718737144256,
+    "p95_s": 0.0005868906246178085,
+    "min_s": 0.00035502499940776033,
+    "max_s": 0.0006398203122444102,
     "peak_traced_bytes": 29174
+   },
+   "followup_code_identical_to_hardened_r2": true,
+   "hardened_vs_r2_hardened": {
+    "median_s": {
+     "ratio": 0.9993792704210991,
+     "change_percent": -0.062072957890091374,
+     "not_worse": true
+    },
+    "p95_s": {
+     "ratio": 1.0100599941542991,
+     "change_percent": 1.0059994154299146,
+     "not_worse": false
+    },
+    "peak_traced_bytes": {
+     "ratio": 1.0,
+     "change_percent": 0.0,
+     "not_worse": true
+    },
+    "not_worse": false
    },
    "verification": {
     "hardened_result_equals_baseline_pairs_and_summary": true,
@@ -98,13 +1113,13 @@
    },
    "hardened_vs_baseline": {
     "median_s": {
-     "ratio": 0.7425620665437833,
-     "change_percent": -25.74379334562167,
+     "ratio": 0.7322672093728374,
+     "change_percent": -26.77327906271626,
      "not_worse": true
     },
     "p95_s": {
-     "ratio": 0.7396964634796035,
-     "change_percent": -26.03035365203965,
+     "ratio": 0.691608849131817,
+     "change_percent": -30.839115086818303,
      "not_worse": true
     },
     "peak_traced_bytes": {
@@ -141,11 +1156,11 @@
     "total_iou": 3416.085902,
     "repetitions": 20,
     "warmup": 3,
-    "calls_per_repetition": 3,
-    "median_s": 0.01598493232935046,
-    "p95_s": 0.023655431655546028,
-    "min_s": 0.010290399329581609,
-    "max_s": 0.02525139832869172,
+    "calls_per_repetition": 2,
+    "median_s": 0.012038699991535395,
+    "p95_s": 0.01430114998947829,
+    "min_s": 0.010611899982905015,
+    "max_s": 0.034328850015299395,
     "peak_traced_bytes": 722136
    },
    "exact_r2_baseline": {
@@ -154,12 +1169,23 @@
     "total_centroid_distance_m": 11237.618,
     "repetitions": 20,
     "warmup": 3,
-    "calls_per_repetition": 3,
-    "median_s": 0.03153459766569237,
-    "p95_s": 0.06854562899873902,
-    "min_s": 0.02128646532461668,
-    "max_s": 0.07217419533602272,
+    "calls_per_repetition": 2,
+    "median_s": 0.02663900048355572,
+    "p95_s": 0.03192400000989437,
+    "min_s": 0.024360350013012066,
+    "max_s": 0.033578850503545254,
     "peak_traced_bytes": 2327088
+   },
+   "exact_r2_hardened": {
+    "selected_matches": 4635,
+    "repetitions": 20,
+    "warmup": 3,
+    "calls_per_repetition": 2,
+    "median_s": 0.019803899980615824,
+    "p95_s": 0.023061899992171675,
+    "min_s": 0.017201800510520115,
+    "max_s": 0.02600189999793656,
+    "peak_traced_bytes": 612516
    },
    "exact_hardened": {
     "selected_matches": 4635,
@@ -167,12 +1193,31 @@
     "total_centroid_distance_m": 11237.618,
     "repetitions": 20,
     "warmup": 3,
-    "calls_per_repetition": 3,
-    "median_s": 0.023006432010636974,
-    "p95_s": 0.06325466267298907,
-    "min_s": 0.015324632326761881,
-    "max_s": 0.06464166233005623,
+    "calls_per_repetition": 2,
+    "median_s": 0.02010855049593374,
+    "p95_s": 0.023270800011232495,
+    "min_s": 0.017186950019095093,
+    "max_s": 0.023734849994070828,
     "peak_traced_bytes": 612516
+   },
+   "followup_code_identical_to_hardened_r2": true,
+   "hardened_vs_r2_hardened": {
+    "median_s": {
+     "ratio": 1.0153833596218982,
+     "change_percent": 1.5383359621898185,
+     "not_worse": false
+    },
+    "p95_s": {
+     "ratio": 1.009058231070802,
+     "change_percent": 0.9058231070802059,
+     "not_worse": false
+    },
+    "peak_traced_bytes": {
+     "ratio": 1.0,
+     "change_percent": 0.0,
+     "not_worse": true
+    },
+    "not_worse": false
    },
    "verification": {
     "hardened_result_equals_baseline_pairs_and_summary": true,
@@ -183,13 +1228,13 @@
    },
    "hardened_vs_baseline": {
     "median_s": {
-     "ratio": 0.7295616152942552,
-     "change_percent": -27.043838470574478,
+     "ratio": 0.7548537907173646,
+     "change_percent": -24.514620928263543,
      "not_worse": true
     },
     "p95_s": {
-     "ratio": 0.9228110325481544,
-     "change_percent": -7.718896745184556,
+     "ratio": 0.728943741511717,
+     "change_percent": -27.105625848828296,
      "not_worse": true
     },
     "peak_traced_bytes": {
@@ -227,10 +1272,10 @@
     "repetitions": 20,
     "warmup": 3,
     "calls_per_repetition": 1,
-    "median_s": 0.4291955009684898,
-    "p95_s": 0.4950224930071272,
-    "min_s": 0.40183820202946663,
-    "max_s": 0.5484101169859059,
+    "median_s": 0.4058228009962477,
+    "p95_s": 0.5198168010101654,
+    "min_s": 0.36916390201076865,
+    "max_s": 0.5384864030056633,
     "peak_traced_bytes": 17585232
    },
    "exact_r2_baseline": {
@@ -240,11 +1285,22 @@
     "repetitions": 20,
     "warmup": 3,
     "calls_per_repetition": 1,
-    "median_s": 1.185471709992271,
-    "p95_s": 1.3468303799745627,
-    "min_s": 1.0894047089968808,
-    "max_s": 1.4536668100045063,
+    "median_s": 1.0864991060225293,
+    "p95_s": 1.2298032070393674,
+    "min_s": 1.0150417030090466,
+    "max_s": 1.3339846049784683,
     "peak_traced_bytes": 53175064
+   },
+   "exact_r2_hardened": {
+    "selected_matches": 92685,
+    "repetitions": 20,
+    "warmup": 3,
+    "calls_per_repetition": 1,
+    "median_s": 0.5081156020169146,
+    "p95_s": 0.5949866030132398,
+    "min_s": 0.4821799020282924,
+    "max_s": 0.6342671049642377,
+    "peak_traced_bytes": 16803140
    },
    "exact_hardened": {
     "selected_matches": 92685,
@@ -253,11 +1309,30 @@
     "repetitions": 20,
     "warmup": 3,
     "calls_per_repetition": 1,
-    "median_s": 0.5690748210181482,
-    "p95_s": 0.6448805009713396,
-    "min_s": 0.5244924030266702,
-    "max_s": 0.8309246700373478,
+    "median_s": 0.5276069020037539,
+    "p95_s": 0.6175235009868629,
+    "min_s": 0.4853144020307809,
+    "max_s": 0.7720407039741985,
     "peak_traced_bytes": 16803140
+   },
+   "followup_code_identical_to_hardened_r2": true,
+   "hardened_vs_r2_hardened": {
+    "median_s": {
+     "ratio": 1.0383599714503362,
+     "change_percent": 3.8359971450336205,
+     "not_worse": false
+    },
+    "p95_s": {
+     "ratio": 1.0378779923102261,
+     "change_percent": 3.787799231022615,
+     "not_worse": false
+    },
+    "peak_traced_bytes": {
+     "ratio": 1.0,
+     "change_percent": 0.0,
+     "not_worse": true
+    },
+    "not_worse": false
    },
    "verification": {
     "hardened_result_equals_baseline_pairs_and_summary": true,
@@ -268,13 +1343,13 @@
    },
    "hardened_vs_baseline": {
     "median_s": {
-     "ratio": 0.4800408278168515,
-     "change_percent": -51.995917218314844,
+     "ratio": 0.4856027023668933,
+     "change_percent": -51.43972976331067,
      "not_worse": true
     },
     "p95_s": {
-     "ratio": 0.47881345012689674,
-     "change_percent": -52.11865498731032,
+     "ratio": 0.5021319650592644,
+     "change_percent": -49.78680349407356,
      "not_worse": true
     },
     "peak_traced_bytes": {
@@ -309,11 +1384,11 @@
     "total_iou": 58.250223,
     "repetitions": 20,
     "warmup": 3,
-    "calls_per_repetition": 2,
-    "median_s": 0.005024400481488556,
-    "p95_s": 0.006250400474527851,
-    "min_s": 0.004442250006832182,
-    "max_s": 0.016027801495511085,
+    "calls_per_repetition": 1,
+    "median_s": 0.00676499999826774,
+    "p95_s": 0.008803099975921214,
+    "min_s": 0.005638599977828562,
+    "max_s": 0.008938300015870482,
     "peak_traced_bytes": 518776
    },
    "exact_r2_baseline": {
@@ -322,12 +1397,23 @@
     "total_centroid_distance_m": 150.936,
     "repetitions": 20,
     "warmup": 3,
-    "calls_per_repetition": 2,
-    "median_s": 0.0500418544979766,
-    "p95_s": 0.07906815697788261,
-    "min_s": 0.04492215398931876,
-    "max_s": 0.0839271075092256,
+    "calls_per_repetition": 1,
+    "median_s": 0.06189730000915006,
+    "p95_s": 0.08511500002350658,
+    "min_s": 0.055673599999863654,
+    "max_s": 0.09952580003300682,
     "peak_traced_bytes": 1849744
+   },
+   "exact_r2_hardened": {
+    "selected_matches": 60,
+    "repetitions": 20,
+    "warmup": 3,
+    "calls_per_repetition": 1,
+    "median_s": 0.017009199946187437,
+    "p95_s": 0.020073799998499453,
+    "min_s": 0.014811099972575903,
+    "max_s": 0.021495900000445545,
+    "peak_traced_bytes": 1143152
    },
    "exact_hardened": {
     "selected_matches": 60,
@@ -335,12 +1421,31 @@
     "total_centroid_distance_m": 150.936,
     "repetitions": 20,
     "warmup": 3,
-    "calls_per_repetition": 2,
-    "median_s": 0.013442200986901298,
-    "p95_s": 0.017715951486025006,
-    "min_s": 0.012512501503806561,
-    "max_s": 0.02203535198350437,
+    "calls_per_repetition": 1,
+    "median_s": 0.01637319999281317,
+    "p95_s": 0.020846700004767627,
+    "min_s": 0.014592499996069819,
+    "max_s": 0.022143700043670833,
     "peak_traced_bytes": 1143152
+   },
+   "followup_code_identical_to_hardened_r2": true,
+   "hardened_vs_r2_hardened": {
+    "median_s": {
+     "ratio": 0.9626084733328787,
+     "change_percent": -3.739152666712131,
+     "not_worse": true
+    },
+    "p95_s": {
+     "ratio": 1.038502924524801,
+     "change_percent": 3.8502924524800974,
+     "not_worse": false
+    },
+    "peak_traced_bytes": {
+     "ratio": 1.0,
+     "change_percent": 0.0,
+     "not_worse": true
+    },
+    "not_worse": false
    },
    "verification": {
     "hardened_result_equals_baseline_pairs_and_summary": true,
@@ -351,13 +1456,13 @@
    },
    "hardened_vs_baseline": {
     "median_s": {
-     "ratio": 0.2686191613351344,
-     "change_percent": -73.13808386648655,
+     "ratio": 0.2645220387705567,
+     "change_percent": -73.54779612294433,
      "not_worse": true
     },
     "p95_s": {
-     "ratio": 0.22405924411493,
-     "change_percent": -77.594075588507,
+     "ratio": 0.24492392644081892,
+     "change_percent": -75.50760735591811,
      "not_worse": true
     },
     "peak_traced_bytes": {
@@ -393,10 +1498,10 @@
     "repetitions": 20,
     "warmup": 3,
     "calls_per_repetition": 1,
-    "median_s": 0.02036430302541703,
-    "p95_s": 0.023640703002456576,
-    "min_s": 0.017998302006162703,
-    "max_s": 0.024451003991998732,
+    "median_s": 0.023054399993270636,
+    "p95_s": 0.03295940003590658,
+    "min_s": 0.019987100968137383,
+    "max_s": 0.036050801048986614,
     "peak_traced_bytes": 1611656
    },
    "exact_r2_baseline": {
@@ -406,11 +1511,22 @@
     "repetitions": 20,
     "warmup": 3,
     "calls_per_repetition": 1,
-    "median_s": 0.361777052981779,
-    "p95_s": 0.4082109900191426,
-    "min_s": 0.3457706499611959,
-    "max_s": 0.5376050189952366,
+    "median_s": 0.43250701599754393,
+    "p95_s": 0.5306748140137643,
+    "min_s": 0.3996112020104192,
+    "max_s": 0.6153040219796821,
     "peak_traced_bytes": 6904684
+   },
+   "exact_r2_hardened": {
+    "selected_matches": 150,
+    "repetitions": 20,
+    "warmup": 3,
+    "calls_per_repetition": 1,
+    "median_s": 0.07803040195722133,
+    "p95_s": 0.10375600098632276,
+    "min_s": 0.07140650099609047,
+    "max_s": 0.10885420098202303,
+    "peak_traced_bytes": 4477820
    },
    "exact_hardened": {
     "selected_matches": 150,
@@ -419,11 +1535,30 @@
     "repetitions": 20,
     "warmup": 3,
     "calls_per_repetition": 1,
-    "median_s": 0.0693839099840261,
-    "p95_s": 0.08579891902627423,
-    "min_s": 0.06013070896733552,
-    "max_s": 0.09191032004309818,
+    "median_s": 0.0763699029921554,
+    "p95_s": 0.10123840399319306,
+    "min_s": 0.07210820296313614,
+    "max_s": 0.16311420098645613,
     "peak_traced_bytes": 4477820
+   },
+   "followup_code_identical_to_hardened_r2": true,
+   "hardened_vs_r2_hardened": {
+    "median_s": {
+     "ratio": 0.978719846067482,
+     "change_percent": -2.128015393251803,
+     "not_worse": true
+    },
+    "p95_s": {
+     "ratio": 0.9757354083696655,
+     "change_percent": -2.4264591630334453,
+     "not_worse": true
+    },
+    "peak_traced_bytes": {
+     "ratio": 1.0,
+     "change_percent": 0.0,
+     "not_worse": true
+    },
+    "not_worse": true
    },
    "verification": {
     "hardened_result_equals_baseline_pairs_and_summary": true,
@@ -434,13 +1569,13 @@
    },
    "hardened_vs_baseline": {
     "median_s": {
-     "ratio": 0.19178637620092684,
-     "change_percent": -80.82136237990731,
+     "ratio": 0.17657494599483928,
+     "change_percent": -82.34250540051607,
      "not_worse": true
     },
     "p95_s": {
-     "ratio": 0.21018277587835346,
-     "change_percent": -78.98172241216466,
+     "ratio": 0.19077295797679822,
+     "change_percent": -80.92270420232018,
      "not_worse": true
     },
     "peak_traced_bytes": {
@@ -483,10 +1618,10 @@
     "repetitions": 20,
     "warmup": 3,
     "calls_per_repetition": 1,
-    "median_s": 0.051689247018657625,
-    "p95_s": 0.06099055497907102,
-    "min_s": 0.04151173698483035,
-    "max_s": 0.07024135900428519,
+    "median_s": 0.043598399963229895,
+    "p95_s": 0.0532954009831883,
+    "min_s": 0.04070529999444261,
+    "max_s": 0.12960140104405582,
     "peak_traced_bytes": 2651368
    },
    "exact_r2_baseline": {
@@ -496,11 +1631,22 @@
     "repetitions": 20,
     "warmup": 3,
     "calls_per_repetition": 1,
-    "median_s": 0.20081876905169338,
-    "p95_s": 0.2997887709643692,
-    "min_s": 0.18037106399424374,
-    "max_s": 0.3787790429778397,
+    "median_s": 0.19272810098482296,
+    "p95_s": 0.2032435010187328,
+    "min_s": 0.1795240010251291,
+    "max_s": 0.2201662019942887,
     "peak_traced_bytes": 7889472
+   },
+   "exact_r2_hardened": {
+    "selected_matches": 6786,
+    "repetitions": 20,
+    "warmup": 3,
+    "calls_per_repetition": 1,
+    "median_s": 0.1386756009887904,
+    "p95_s": 0.14647480100393295,
+    "min_s": 0.12918640102725476,
+    "max_s": 0.17227060097502545,
+    "peak_traced_bytes": 2764484
    },
    "exact_hardened": {
     "selected_matches": 6786,
@@ -509,11 +1655,30 @@
     "repetitions": 20,
     "warmup": 3,
     "calls_per_repetition": 1,
-    "median_s": 0.14839053398463875,
-    "p95_s": 0.16812265297630802,
-    "min_s": 0.12156610999954864,
-    "max_s": 0.3486857159878127,
+    "median_s": 0.13602860103128478,
+    "p95_s": 0.1546589009813033,
+    "min_s": 0.12512470094952732,
+    "max_s": 0.20122810098109767,
     "peak_traced_bytes": 2764484
+   },
+   "followup_code_identical_to_hardened_r2": true,
+   "hardened_vs_r2_hardened": {
+    "median_s": {
+     "ratio": 0.9809122878240162,
+     "change_percent": -1.9087712175983818,
+     "not_worse": true
+    },
+    "p95_s": {
+     "ratio": 1.055873774337134,
+     "change_percent": 5.587377433713403,
+     "not_worse": false
+    },
+    "peak_traced_bytes": {
+     "ratio": 1.0,
+     "change_percent": 0.0,
+     "not_worse": true
+    },
+    "not_worse": false
    },
    "verification": {
     "hardened_result_equals_baseline_pairs_and_summary": true,
@@ -524,13 +1689,13 @@
    },
    "hardened_vs_baseline": {
     "median_s": {
-     "ratio": 0.7389276146117651,
-     "change_percent": -26.107238538823484,
+     "ratio": 0.7058057456914226,
+     "change_percent": -29.419425430857736,
      "not_worse": true
     },
     "p95_s": {
-     "ratio": 0.5608037033391418,
-     "change_percent": -43.919629666085825,
+     "ratio": 0.7609537338517335,
+     "change_percent": -23.90462661482665,
      "not_worse": true
     },
     "peak_traced_bytes": {
@@ -552,545 +1717,92 @@
    "repetitions": 20,
    "warmup": 3,
    "calls_per_repetition": 1,
-   "median_s": 1.0873363220016472,
-   "p95_s": 2.2390265069552697,
-   "min_s": 0.9949115199851803,
-   "max_s": 2.6897211450268514,
-   "peak_traced_bytes": 51521
+   "median_s": 0.8411002050270326,
+   "p95_s": 0.948849409003742,
+   "min_s": 0.800080405024346,
+   "max_s": 1.1056367070414126,
+   "peak_traced_bytes": 51472
+  },
+  "bulk_insert_r2_hardened": {
+   "repetitions": 20,
+   "warmup": 3,
+   "calls_per_repetition": 12,
+   "median_s": 0.0047648666659370065,
+   "p95_s": 0.005333325083483942,
+   "min_s": 0.00436131666356232,
+   "max_s": 0.00553617508073027,
+   "peak_traced_bytes": 6570
   },
   "bulk_insert_hardened": {
    "repetitions": 20,
    "warmup": 3,
-   "calls_per_repetition": 1,
-   "median_s": 0.006285499955993146,
-   "p95_s": 0.014684601977933198,
-   "min_s": 0.005114600004162639,
-   "max_s": 0.13207461702404544,
+   "calls_per_repetition": 12,
+   "median_s": 0.0047439417491356535,
+   "p95_s": 0.005215283420208531,
+   "min_s": 0.00445630833079728,
+   "max_s": 0.005320050001804096,
    "peak_traced_bytes": 6570
   },
-  "hardened_vs_baseline": {
+  "followup_code_identical_to_hardened_r2": true,
+  "hardened_vs_r2_hardened": {
    "median_s": {
-    "ratio": 0.005780640109972914,
-    "change_percent": -99.4219359890027,
+    "ratio": 0.9956084989846745,
+    "change_percent": -0.4391501015325483,
     "not_worse": true
    },
    "p95_s": {
-    "ratio": 0.006558476164671221,
-    "change_percent": -99.34415238353289,
+    "ratio": 0.9778671538997392,
+    "change_percent": -2.2132846100260783,
     "not_worse": true
    },
    "peak_traced_bytes": {
-    "ratio": 0.1275208167543332,
-    "change_percent": -87.24791832456668,
+    "ratio": 1.0,
+    "change_percent": 0.0,
+    "not_worse": true
+   },
+   "not_worse": true
+  },
+  "hardened_vs_baseline": {
+   "median_s": {
+    "ratio": 0.005640162397752816,
+    "change_percent": -99.43598376022472,
+    "not_worse": true
+   },
+   "p95_s": {
+    "ratio": 0.00549642901257049,
+    "change_percent": -99.45035709874294,
+    "not_worse": true
+   },
+   "peak_traced_bytes": {
+    "ratio": 0.12764221324215108,
+    "change_percent": -87.23577867578489,
     "not_worse": true
    },
    "not_worse": true
   }
  },
- "osm_assembly": {
-  "fixture": {
-   "relations": 2000,
-   "ways": 5161,
-   "nodes": 19832,
-   "shapes": {
-    "outer_hole": 839,
-    "outer_two_holes": 275,
-    "two_outers_hole": 375,
-    "island_in_hole": 308,
-    "split_outer_hole": 203
-   },
-   "bytes": 36250
-  },
-  "variants": {
-   "r1": "twin/inventory at 6fb96045daa1bce937261b60c37261e86610460f",
-   "r2": "twin/inventory at 4891bdcf2a028a6f5f4c5f559490b640eda10b84 (baseline R2)",
-   "hardened": "the working tree"
-  },
-  "note": "ingest.stage_osm end to end (PBF reads, way and relation staging, assembly, reconciliation) and its relation-assembly step alone. 4 alternating blocks per variant, each block a fresh subprocess with its own 3 warm-up runs; the order of the variants rotates from block to block",
-  "r1": {
-   "variant": "r1",
-   "module": "/tmp/m4r2bench-ohhrai7o/baselines/m4r1base/inventory/ingest.py",
-   "repetitions": 20,
-   "warmup_per_block": 3,
-   "blocks": 4,
-   "median_s": 0.6189718030509539,
-   "p95_s": 0.792853560007643,
-   "min_s": 0.4988553050206974,
-   "max_s": 0.8239362120511942,
-   "assembly_median_s": 0.39242125203600153,
-   "assembly_p95_s": 0.4528521050233394,
-   "assembly_min_s": 0.3176629940280691,
-   "peak_rss_kb": 242028,
-   "peak_rss_kb_per_block": [
-    242028,
-    242028,
-    242028,
-    242028
-   ],
-   "status_counts": {
-    "built": 2000
-   },
-   "reconciliation": "PASS",
-   "area_conservation": null,
-   "post_normalisation": null,
-   "geometry_sha256": "1bc648e08926c3b6851b8f6f538ea62fb854b19c5b6d43e9471ef5e357da79a1",
-   "staging_sha256": "1f48a118e086e3b8dfe0c7e4b5138c7be260dfa034304903ebc64e1698b51380"
-  },
-  "r2": {
-   "variant": "r2",
-   "module": "/tmp/m4r2bench-ohhrai7o/baselines/m4r2base/inventory/ingest.py",
-   "repetitions": 20,
-   "warmup_per_block": 3,
-   "blocks": 4,
-   "median_s": 0.7753689810051583,
-   "p95_s": 1.057976927026175,
-   "min_s": 0.5944949749973603,
-   "max_s": 1.4672521370230243,
-   "assembly_median_s": 0.5150098879821599,
-   "assembly_p95_s": 0.5988050029845908,
-   "assembly_min_s": 0.3837453839951195,
-   "peak_rss_kb": 242028,
-   "peak_rss_kb_per_block": [
-    242028,
-    242028,
-    242028,
-    242028
-   ],
-   "status_counts": {
-    "built": 2000
-   },
-   "reconciliation": "PASS",
-   "area_conservation": {
-    "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
-    "crs": "EPSG:32737",
-    "unit": "m\u00b2",
-    "relative_tolerance": 1e-09,
-    "tolerance_relative_to": "\u03a3 area(outer rings)",
-    "relations_assessed": 2000,
-    "relations_conserved": 2000,
-    "max_relative_residual_of_built_relations": 2.7789324010229137e-16
-   },
-   "post_normalisation": null,
-   "geometry_sha256": "1bc648e08926c3b6851b8f6f538ea62fb854b19c5b6d43e9471ef5e357da79a1",
-   "staging_sha256": "1f48a118e086e3b8dfe0c7e4b5138c7be260dfa034304903ebc64e1698b51380"
-  },
-  "hardened": {
-   "variant": "hardened",
-   "module": "/home/christinendungu/src/PE/twin/inventory/ingest.py",
-   "repetitions": 20,
-   "warmup_per_block": 3,
-   "blocks": 4,
-   "median_s": 0.5515247330185957,
-   "p95_s": 0.9124364940216765,
-   "min_s": 0.46549375902395695,
-   "max_s": 1.0988865999970585,
-   "assembly_median_s": 0.3509704929892905,
-   "assembly_p95_s": 0.5217384680290706,
-   "assembly_min_s": 0.29461711103795096,
-   "peak_rss_kb": 242028,
-   "peak_rss_kb_per_block": [
-    242028,
-    242028,
-    242028,
-    242028
-   ],
-   "status_counts": {
-    "built": 2000
-   },
-   "reconciliation": "PASS",
-   "area_conservation": {
-    "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
-    "crs": "EPSG:32737",
-    "unit": "m\u00b2",
-    "relative_tolerance": 1e-09,
-    "tolerance_relative_to": "\u03a3 area(outer rings)",
-    "perimeter_tolerance_m": 1e-06,
-    "tolerance_m2": "relative_tolerance \u00d7 \u03a3 area(outer rings) + perimeter_tolerance_m \u00d7 \u03a3 perimeter(outer and inner rings)",
-    "relations_assessed": 2000,
-    "relations_conserved": 2000,
-    "max_relative_residual_of_built_relations": 2.7789324010229137e-16
-   },
-   "post_normalisation": {
-    "operation": "ST_ReducePrecision of the assembled geometry on the footprint coordinate grid \u2014 the normalisation build_footprints applies (ingest.reduce_precision_sql)",
-    "coord_grid_deg": 1e-07,
-    "checks": [
-     "non-empty (multi)polygon",
-     "valid",
-     "same number of polygons",
-     "same number of holes",
-     "area conserved within area_conservation.tolerance_m2 against the member rings, or \u2014 when the grid moved the vertices \u2014 against the member rings normalised one by one on the same grid"
-    ],
-    "relations_assessed": 2000,
-    "topology_preserved": 2000,
-    "area_conserved": 2000,
-    "area_conserved_only_against_normalised_rings": 0,
-    "relations_excluded_topology_changed": 0,
-    "relations_excluded_area_not_conserved_after_normalisation": 0,
-    "max_abs_area_residual_m2_of_built_relations": 8.038296073209494e-08,
-    "max_residual_as_fraction_of_tolerance_built_relations_against_member_rings": 0.0003508809745551144
-   },
-   "geometry_sha256": "1bc648e08926c3b6851b8f6f538ea62fb854b19c5b6d43e9471ef5e357da79a1",
-   "staging_sha256": "1f48a118e086e3b8dfe0c7e4b5138c7be260dfa034304903ebc64e1698b51380"
-  },
-  "hardened_vs_baseline": {
-   "median_s": {
-    "ratio": 0.7113061607179855,
-    "change_percent": -28.869383928201454,
-    "not_worse": true
-   },
-   "p95_s": {
-    "ratio": 0.8624351540315797,
-    "change_percent": -13.756484596842034,
-    "not_worse": true
-   },
-   "assembly_median_s": {
-    "ratio": 0.6814830184414794,
-    "change_percent": -31.85169815585206,
-    "not_worse": true
-   },
-   "assembly_p95_s": {
-    "ratio": 0.8712994471131642,
-    "change_percent": -12.870055288683579,
-    "not_worse": true
-   },
-   "peak_rss_kb": {
-    "ratio": 1.0,
-    "change_percent": 0.0,
-    "not_worse": true
-   },
-   "not_worse": true,
-   "assembly_median_change_us_per_relation": -82.01969749643467
-  },
-  "r2_vs_r1": {
-   "median_s": {
-    "ratio": 1.2526725404668066,
-    "change_percent": 25.267254046680666,
-    "not_worse": false
-   },
-   "p95_s": {
-    "ratio": 1.3343913433597703,
-    "change_percent": 33.43913433597703,
-    "not_worse": false
-   },
-   "assembly_median_s": {
-    "ratio": 1.3123904103310688,
-    "change_percent": 31.239041033106886,
-    "not_worse": false
-   },
-   "assembly_p95_s": {
-    "ratio": 1.3222970509405696,
-    "change_percent": 32.22970509405696,
-    "not_worse": false
-   },
-   "peak_rss_kb": {
-    "ratio": 1.0,
-    "change_percent": 0.0,
-    "not_worse": true
-   },
-   "not_worse": false
-  },
-  "identical_built_geometry": true,
-  "identical_staging_rows_r2_and_hardened": true
+ "verdict": {
+  "worse_than_baseline_r2": [
+   "osm 400 relations: assembly_p95_s",
+   "osm 2,000 relations: peak_rss_kb",
+   "osm 8,000 relations: peak_rss_kb"
+  ],
+  "worse_than_hardened_r2": [
+   "osm 2,000 relations: peak_rss_kb"
+  ],
+  "above_hardened_r2_with_byte_identical_code_ie_noise": [
+   "matching small_sparse: p95_s",
+   "matching medium_sparse: median_s",
+   "matching medium_sparse: p95_s",
+   "matching large_sparse: median_s",
+   "matching large_sparse: p95_s",
+   "matching dense_60x60: p95_s",
+   "matching multi_component: p95_s"
+  ]
  },
- "osm_assembly_other_sizes": [
-  {
-   "fixture": {
-    "relations": 400,
-    "ways": 1028,
-    "nodes": 3948,
-    "shapes": {
-     "outer_hole": 172,
-     "outer_two_holes": 42,
-     "two_outers_hole": 85,
-     "island_in_hole": 60,
-     "split_outer_hole": 41
-    },
-    "bytes": 8223
-   },
-   "variants": {
-    "r1": "twin/inventory at 6fb96045daa1bce937261b60c37261e86610460f",
-    "r2": "twin/inventory at 4891bdcf2a028a6f5f4c5f559490b640eda10b84 (baseline R2)",
-    "hardened": "the working tree"
-   },
-   "note": "ingest.stage_osm end to end (PBF reads, way and relation staging, assembly, reconciliation) and its relation-assembly step alone. 4 alternating blocks per variant, each block a fresh subprocess with its own 3 warm-up runs; the order of the variants rotates from block to block",
-   "r2": {
-    "variant": "r2",
-    "module": "/tmp/m4r2bench-ohhrai7o/baselines/m4r2base/inventory/ingest.py",
-    "repetitions": 20,
-    "warmup_per_block": 3,
-    "blocks": 4,
-    "median_s": 0.2649119020206854,
-    "p95_s": 0.30649265699321404,
-    "min_s": 0.22497810004279017,
-    "max_s": 0.4437054820009507,
-    "assembly_median_s": 0.13958630099659786,
-    "assembly_p95_s": 0.16470980102894828,
-    "assembly_min_s": 0.11311119998572394,
-    "peak_rss_kb": 242028,
-    "peak_rss_kb_per_block": [
-     242028,
-     242028,
-     242028,
-     242028
-    ],
-    "status_counts": {
-     "built": 400
-    },
-    "reconciliation": "PASS",
-    "area_conservation": {
-     "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
-     "crs": "EPSG:32737",
-     "unit": "m\u00b2",
-     "relative_tolerance": 1e-09,
-     "tolerance_relative_to": "\u03a3 area(outer rings)",
-     "relations_assessed": 400,
-     "relations_conserved": 400,
-     "max_relative_residual_of_built_relations": 2.7783068950945547e-16
-    },
-    "post_normalisation": null,
-    "geometry_sha256": "5fd310294caf08d70f60ec2a74c5b0ac9ceca8603c401589f1e7faba66c8109b",
-    "staging_sha256": "cb70e4e60605496ede5ea1ede19451e33c059d2453847c18f21f50c8c54655ba"
-   },
-   "hardened": {
-    "variant": "hardened",
-    "module": "/home/christinendungu/src/PE/twin/inventory/ingest.py",
-    "repetitions": 20,
-    "warmup_per_block": 3,
-    "blocks": 4,
-    "median_s": 0.29257230000803247,
-    "p95_s": 0.4671488860039972,
-    "min_s": 0.2380400020047091,
-    "max_s": 0.6275305899907835,
-    "assembly_median_s": 0.15637570002581924,
-    "assembly_p95_s": 0.21379104000516236,
-    "assembly_min_s": 0.13283329998375848,
-    "peak_rss_kb": 242028,
-    "peak_rss_kb_per_block": [
-     242028,
-     242028,
-     242028,
-     242028
-    ],
-    "status_counts": {
-     "built": 400
-    },
-    "reconciliation": "PASS",
-    "area_conservation": {
-     "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
-     "crs": "EPSG:32737",
-     "unit": "m\u00b2",
-     "relative_tolerance": 1e-09,
-     "tolerance_relative_to": "\u03a3 area(outer rings)",
-     "perimeter_tolerance_m": 1e-06,
-     "tolerance_m2": "relative_tolerance \u00d7 \u03a3 area(outer rings) + perimeter_tolerance_m \u00d7 \u03a3 perimeter(outer and inner rings)",
-     "relations_assessed": 400,
-     "relations_conserved": 400,
-     "max_relative_residual_of_built_relations": 2.7783068950945547e-16
-    },
-    "post_normalisation": {
-     "operation": "ST_ReducePrecision of the assembled geometry on the footprint coordinate grid \u2014 the normalisation build_footprints applies (ingest.reduce_precision_sql)",
-     "coord_grid_deg": 1e-07,
-     "checks": [
-      "non-empty (multi)polygon",
-      "valid",
-      "same number of polygons",
-      "same number of holes",
-      "area conserved within area_conservation.tolerance_m2 against the member rings, or \u2014 when the grid moved the vertices \u2014 against the member rings normalised one by one on the same grid"
-     ],
-     "relations_assessed": 400,
-     "topology_preserved": 400,
-     "area_conserved": 400,
-     "area_conserved_only_against_normalised_rings": 0,
-     "relations_excluded_topology_changed": 0,
-     "relations_excluded_area_not_conserved_after_normalisation": 0,
-     "max_abs_area_residual_m2_of_built_relations": 7.54021129978355e-08,
-     "max_residual_as_fraction_of_tolerance_built_relations_against_member_rings": 0.00032337670004884555
-    },
-    "geometry_sha256": "5fd310294caf08d70f60ec2a74c5b0ac9ceca8603c401589f1e7faba66c8109b",
-    "staging_sha256": "cb70e4e60605496ede5ea1ede19451e33c059d2453847c18f21f50c8c54655ba"
-   },
-   "hardened_vs_baseline": {
-    "median_s": {
-     "ratio": 1.1044135721209962,
-     "change_percent": 10.441357212099621,
-     "not_worse": false
-    },
-    "p95_s": {
-     "ratio": 1.5241764373308957,
-     "change_percent": 52.41764373308957,
-     "not_worse": false
-    },
-    "assembly_median_s": {
-     "ratio": 1.1202797044505863,
-     "change_percent": 12.027970445058633,
-     "not_worse": false
-    },
-    "assembly_p95_s": {
-     "ratio": 1.297986146966372,
-     "change_percent": 29.798614696637205,
-     "not_worse": false
-    },
-    "peak_rss_kb": {
-     "ratio": 1.0,
-     "change_percent": 0.0,
-     "not_worse": true
-    },
-    "not_worse": false,
-    "assembly_median_change_us_per_relation": 41.973497573053464
-   },
-   "identical_built_geometry": true,
-   "identical_staging_rows_r2_and_hardened": true
-  },
-  {
-   "fixture": {
-    "relations": 8000,
-    "ways": 20705,
-    "nodes": 79616,
-    "shapes": {
-     "outer_hole": 3295,
-     "outer_two_holes": 1138,
-     "two_outers_hole": 1569,
-     "island_in_hole": 1197,
-     "split_outer_hole": 801
-    },
-    "bytes": 135688
-   },
-   "variants": {
-    "r1": "twin/inventory at 6fb96045daa1bce937261b60c37261e86610460f",
-    "r2": "twin/inventory at 4891bdcf2a028a6f5f4c5f559490b640eda10b84 (baseline R2)",
-    "hardened": "the working tree"
-   },
-   "note": "ingest.stage_osm end to end (PBF reads, way and relation staging, assembly, reconciliation) and its relation-assembly step alone. 4 alternating blocks per variant, each block a fresh subprocess with its own 3 warm-up runs; the order of the variants rotates from block to block",
-   "r2": {
-    "variant": "r2",
-    "module": "/tmp/m4r2bench-ohhrai7o/baselines/m4r2base/inventory/ingest.py",
-    "repetitions": 20,
-    "warmup_per_block": 3,
-    "blocks": 4,
-    "median_s": 2.792282560025342,
-    "p95_s": 3.5074271659832448,
-    "min_s": 2.1725088829989545,
-    "max_s": 4.2383143629995175,
-    "assembly_median_s": 2.2823086089920253,
-    "assembly_p95_s": 2.9519718689844012,
-    "assembly_min_s": 1.7601616860483773,
-    "peak_rss_kb": 242028,
-    "peak_rss_kb_per_block": [
-     242028,
-     242028,
-     242028,
-     242028
-    ],
-    "status_counts": {
-     "built": 6162
-    },
-    "reconciliation": "PASS",
-    "area_conservation": {
-     "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
-     "crs": "EPSG:32737",
-     "unit": "m\u00b2",
-     "relative_tolerance": 1e-09,
-     "tolerance_relative_to": "\u03a3 area(outer rings)",
-     "relations_assessed": 6162,
-     "relations_conserved": 6162,
-     "max_relative_residual_of_built_relations": 1.4216124721703256e-16
-    },
-    "post_normalisation": null,
-    "geometry_sha256": "0d5fc56c3411b58b22bd65fbff02aae56f373dd53947756ce0999d607ee5a2c9",
-    "staging_sha256": "dad18c7a4c738665780072f46fc687b04e0fa397a91b40d0b6b42ab031e3ad8d"
-   },
-   "hardened": {
-    "variant": "hardened",
-    "module": "/home/christinendungu/src/PE/twin/inventory/ingest.py",
-    "repetitions": 20,
-    "warmup_per_block": 3,
-    "blocks": 4,
-    "median_s": 1.4001644710078835,
-    "p95_s": 1.8236487790127285,
-    "min_s": 1.0875406849663705,
-    "max_s": 2.033313583000563,
-    "assembly_median_s": 0.9233784899697639,
-    "assembly_p95_s": 1.290906484995503,
-    "assembly_min_s": 0.7023030900163576,
-    "peak_rss_kb": 242028,
-    "peak_rss_kb_per_block": [
-     242028,
-     242028,
-     242028,
-     242028
-    ],
-    "status_counts": {
-     "built": 6162
-    },
-    "reconciliation": "PASS",
-    "area_conservation": {
-     "invariant": "area(assembled) = \u03a3 area(outer rings) \u2212 \u03a3 area(inner rings)",
-     "crs": "EPSG:32737",
-     "unit": "m\u00b2",
-     "relative_tolerance": 1e-09,
-     "tolerance_relative_to": "\u03a3 area(outer rings)",
-     "perimeter_tolerance_m": 1e-06,
-     "tolerance_m2": "relative_tolerance \u00d7 \u03a3 area(outer rings) + perimeter_tolerance_m \u00d7 \u03a3 perimeter(outer and inner rings)",
-     "relations_assessed": 6162,
-     "relations_conserved": 6162,
-     "max_relative_residual_of_built_relations": 1.4216124721703256e-16
-    },
-    "post_normalisation": {
-     "operation": "ST_ReducePrecision of the assembled geometry on the footprint coordinate grid \u2014 the normalisation build_footprints applies (ingest.reduce_precision_sql)",
-     "coord_grid_deg": 1e-07,
-     "checks": [
-      "non-empty (multi)polygon",
-      "valid",
-      "same number of polygons",
-      "same number of holes",
-      "area conserved within area_conservation.tolerance_m2 against the member rings, or \u2014 when the grid moved the vertices \u2014 against the member rings normalised one by one on the same grid"
-     ],
-     "relations_assessed": 6162,
-     "topology_preserved": 6162,
-     "area_conserved": 6162,
-     "area_conserved_only_against_normalised_rings": 0,
-     "relations_excluded_topology_changed": 0,
-     "relations_excluded_area_not_conserved_after_normalisation": 0,
-     "max_abs_area_residual_m2_of_built_relations": 8.427514330833219e-08,
-     "max_residual_as_fraction_of_tolerance_built_relations_against_member_rings": 0.0003508809745551144
-    },
-    "geometry_sha256": "0d5fc56c3411b58b22bd65fbff02aae56f373dd53947756ce0999d607ee5a2c9",
-    "staging_sha256": "dad18c7a4c738665780072f46fc687b04e0fa397a91b40d0b6b42ab031e3ad8d"
-   },
-   "hardened_vs_baseline": {
-    "median_s": {
-     "ratio": 0.5014408251703496,
-     "change_percent": -49.85591748296504,
-     "not_worse": true
-    },
-    "p95_s": {
-     "ratio": 0.5199391727073828,
-     "change_percent": -48.00608272926172,
-     "not_worse": true
-    },
-    "assembly_median_s": {
-     "ratio": 0.40458090826620124,
-     "change_percent": -59.54190917337987,
-     "not_worse": true
-    },
-    "assembly_p95_s": {
-     "ratio": 0.4373031120515479,
-     "change_percent": -56.26968879484521,
-     "not_worse": true
-    },
-    "peak_rss_kb": {
-     "ratio": 1.0,
-     "change_percent": 0.0,
-     "not_worse": true
-    },
-    "not_worse": true,
-    "assembly_median_change_us_per_relation": -169.86626487778267
-   },
-   "identical_built_geometry": true,
-   "identical_staging_rows_r2_and_hardened": true
-  }
- ],
  "measurements_worse_than_baseline_r2": [
-  "osm_stage (400 relations)"
+  "osm 400 relations: assembly_p95_s",
+  "osm 2,000 relations: peak_rss_kb",
+  "osm 8,000 relations: peak_rss_kb"
  ]
 }

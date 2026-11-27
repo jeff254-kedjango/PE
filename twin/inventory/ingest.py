@@ -170,6 +170,12 @@ def _acc(con, source_key: str, source_file: str, bucket: str, n: int) -> None:
     con.execute("INSERT INTO accounting VALUES (?, ?, ?, ?)", [source_key, source_file, bucket, int(n or 0)])
 
 
+def _acc_many(con, source_key: str, source_file: str, buckets: dict) -> None:
+    """Several buckets of one file in ONE statement (each statement has a fixed cost that a small file feels)."""
+    con.execute("INSERT INTO accounting VALUES " + ", ".join(["(?, ?, ?, ?)"] * len(buckets)),
+                [x for bucket, n in buckets.items() for x in (source_key, source_file, bucket, int(n or 0))])
+
+
 STG_COLS = ("source_key, footprint_id, source_file, source_tile_id, source_native_id, source_occurrences, g0, raw_excerpt, "
             "pre_reason, source_confidence, source_area_m2, source_height_m, source_tags, source_locator, source_record_sha256, "
             "source_members")
@@ -409,7 +415,14 @@ def reduce_precision_sql(geom: str, grid: float) -> str:
     return f"TRY(ST_ReducePrecision({geom}, {grid}))"
 
 
-def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int = 4,
+# Ways are joined to their nodes in chunks so that the join's working set stays bounded on a small memory budget.
+# PROPOSED tuning value (it decides the number of statements, never a row): one chunk per this many ways — a small
+# extract is joined in ONE statement instead of four mostly-fixed-cost ones, a county-scale extract in more,
+# smaller chunks than the four it used to get whatever its size.
+OSM_LINE_CHUNK_WAYS = 250_000
+
+
+def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int | None = None,
               coord_grid_deg: float | None = None) -> dict:
     """OSM buildings: closed ways and multipolygon relations tagged building=* (not 'no').
 
@@ -442,14 +455,17 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
                     SELECT id, lon, lat FROM {src} WHERE kind = 'node' AND {bbox_predicate(bboxes, 'lon', 'lat')}""")
     # ways with at least one node in the bbox; relations with such a member way; then EVERY member way of
     # those relations (a member far from the bbox must not look 'missing'), then every node they reference
-    con.execute("""CREATE OR REPLACE TEMP TABLE osm_near AS
-                   SELECT DISTINCT w.id FROM (SELECT id, unnest(refs) AS node_ref FROM osm_way) w
-                   JOIN osm_node n ON n.id = w.node_ref""")
+    near = con.execute("""CREATE OR REPLACE TEMP TABLE osm_near AS
+                          SELECT DISTINCT w.id FROM (SELECT id, unnest(refs) AS node_ref FROM osm_way) w
+                          JOIN osm_node n ON n.id = w.node_ref""").fetchone()[0]   # (a statement returns its row count)
     con.execute("""CREATE OR REPLACE TEMP TABLE osm_near_rel AS
                    SELECT DISTINCT m.rel_id FROM osm_rel_member m JOIN osm_near n ON m.mtype = 'way' AND n.id = m.ref""")
-    con.execute("""INSERT INTO osm_near
-                   SELECT DISTINCT m.ref FROM osm_rel_member m JOIN osm_near_rel USING (rel_id)
-                   WHERE m.mtype = 'way' AND m.ref IN (SELECT id FROM osm_way) AND m.ref NOT IN (SELECT id FROM osm_near)""")
+    near += con.execute("""INSERT INTO osm_near
+                           SELECT DISTINCT m.ref FROM osm_rel_member m JOIN osm_near_rel USING (rel_id)
+                           WHERE m.mtype = 'way' AND m.ref IN (SELECT id FROM osm_way)
+                             AND m.ref NOT IN (SELECT id FROM osm_near)""").fetchone()[0]
+    if chunks is None:
+        chunks = max(1, -(-near // OSM_LINE_CHUNK_WAYS))
     con.execute(f"""INSERT INTO osm_node
                     SELECT id, lon, lat FROM {src} WHERE kind = 'node' AND id IN (
                         SELECT node_ref FROM (SELECT unnest(w.refs) AS node_ref FROM osm_way w JOIN osm_near USING (id))
@@ -460,14 +476,14 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
             INSERT INTO osm_line
             WITH u AS (SELECT w.id, unnest(w.refs) AS node_ref, generate_subscripts(w.refs, 1) AS idx, len(w.refs) AS nref,
                               w.refs[1] = w.refs[len(w.refs)] AS closed
-                       FROM osm_way w JOIN osm_near USING (id) WHERE w.id % {chunks} = {k}),
+                       FROM osm_way w JOIN osm_near USING (id){f" WHERE w.id % {chunks} = {k}" if chunks > 1 else ""}),
             j AS (SELECT u.id, u.idx, u.nref, u.closed, n.lon, n.lat FROM u JOIN osm_node n ON n.id = u.node_ref)
             SELECT id, any_value(nref), count(*), any_value(closed),
                    CASE WHEN count(*) >= 2 THEN ST_MakeLine(list(ST_Point(lon, lat) ORDER BY idx)) END
             FROM j GROUP BY id""")
     tags_json = "json_object(" + ", ".join(f"{sql_str(k)}, tags[{sql_str(k)}]" for k in OSM_TAG_KEYS) + ")::VARCHAR"
     rel_tags_json = "json_object(" + ", ".join(f"{sql_str(k)}, r.tags[{sql_str(k)}]" for k in OSM_RELATION_TAG_KEYS) + ")::VARCHAR"
-    n_way = con.execute("SELECT count(*) FROM osm_way WHERE is_building").fetchone()[0]
+    n_way, threads = con.execute("SELECT count(*), current_setting('threads')::INTEGER FROM osm_way WHERE is_building").fetchone()
     # ways
     con.execute(f"""
         INSERT INTO stg ({STG_COLS})
@@ -479,7 +495,7 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
                NULL, NULL, NULL, {tags_json.replace('tags[', 'w.tags[')}, 'osm_element:way/' || w.id, NULL, NULL
         FROM osm_way w JOIN osm_line l USING (id) WHERE w.is_building""")
     way_in = con.execute("SELECT count(*) FROM stg WHERE source_key = 'osm'").fetchone()[0]
-    _assemble_relations(con, grid)
+    _assemble_relations(con, grid, threads)
     con.execute(f"""
         INSERT INTO stg ({STG_COLS})
         SELECT 'osm', 'osm:relation/' || r.id, {sql_str(relpath)}, NULL, 'relation/' || r.id, 1, a.geom,
@@ -516,10 +532,8 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
              "status": "PASS" if (chk[0], chk[1], chk[2]) == (n_way, n_rel, chk[3]) else "FAIL"}
     if recon["status"] != "PASS":
         raise InventoryError(f"OSM element / relation-member reconciliation failed: {recon}")
-    _acc(con, "osm", relpath, "rows_read", n_way + n_rel)
-    _acc(con, "osm", relpath, "outside_processing_extent", n_way + n_rel - in_all)
-    _acc(con, "osm", relpath, "exact_duplicate_in_source", 0)
-    _acc(con, "osm", relpath, "variant_of_footprint_in_source", 0)
+    _acc_many(con, "osm", relpath, {"rows_read": n_way + n_rel, "outside_processing_extent": n_way + n_rel - in_all,
+                                    "exact_duplicate_in_source": 0, "variant_of_footprint_in_source": 0})
     rel_status = dict(con.execute("SELECT assembly_status, count(*) FROM osm_relation GROUP BY 1 ORDER BY 1").fetchall())
     cons = con.execute("""SELECT count(*) FILTER (WHERE area_conserved IS NOT NULL), count(*) FILTER (WHERE area_conserved),
                                  count(*) FILTER (WHERE assembly_status = 'built' AND area_conserved IS NOT TRUE),
@@ -533,8 +547,8 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
     if cons[4]:
         raise InventoryError(f"{cons[4]} OSM relations were built without passing the post-normalisation checks")
     post = post_normalisation_summary(con, grid)
-    for t in ("osm_rel", "osm_way", "osm_node", "osm_near", "osm_near_rel", "osm_line", "osm_rel_member", "osm_mem"):
-        con.execute(f"DROP TABLE IF EXISTS {t}")
+    con.execute("; ".join(f"DROP TABLE IF EXISTS {t}" for t in (
+        "osm_rel", "osm_way", "osm_node", "osm_near", "osm_near_rel", "osm_line", "osm_rel_member", "osm_mem")))
     log(f"osm: {n_way:,} building ways + {n_rel:,} building relations in the extract; "
         f"{way_in:,} ways and {in_all - way_in:,} relations have a node inside the prefilter bbox; relations: {rel_status}")
     return {"files": [{"path": relpath, "building_ways": n_way, "building_relations": n_rel,
@@ -587,10 +601,41 @@ def post_normalisation_summary(con, grid: float) -> dict:
             "max_residual_as_fraction_of_tolerance_built_relations_against_member_rings": r[7]}
 
 
-def _assemble_relations(con, grid: float) -> None:
+# DuckDB reads a table of fewer than ~120 000 rows on a single thread, so on any realistic OSM extract the whole
+# relation assembly would run on one core. Its two GEOS-heavy steps (joining ways into rings; the coordinate-grid
+# normalisation) are therefore cut by relation id into slices, each a branch of a UNION ALL inside a materialised
+# CTE — such branches run concurrently. A slice costs the planning of its branch, so it must be worth a minimum of
+# relations: the ring statement is long (≈ 6 ms to plan), the normalisation branch short.
+# PROPOSED tuning values. They decide how the work is scheduled, never a result: which slice a relation falls in
+# changes nothing about its row, and one thread (or a small extract) gives one slice — the plain statement.
+OSM_RING_SLICE_MIN_RELATIONS = 512
+OSM_NORMALISE_SLICE_MIN_RELATIONS = 64
+OSM_SLICE_MAX = 8
+SLICE_PREDICATE = "/*slice*/"
+
+
+def slice_count(threads: int, relations: int, min_relations: int) -> int:
+    """Slices to cut per-relation work into: one per thread, at most OSM_SLICE_MAX, each of ≥ min_relations."""
+    return max(1, min(int(threads), OSM_SLICE_MAX, int(relations) // int(min_relations)))
+
+
+def _sliced(select: str, key: str, slices: int) -> str:
+    """`select` once per slice of the integer column `key`, as UNION ALL branches. `select` marks the place of the
+    slice's predicate — directly after a WHERE condition on the rows it reads — with SLICE_PREDICATE."""
+    if slices <= 1:
+        return select.replace(SLICE_PREDICATE, "")
+    # (floor modulo: an id below zero — an element not yet uploaded — must still fall in exactly one slice)
+    return "\n            UNION ALL ".join(
+        select.replace(SLICE_PREDICATE, f" AND ({key} % {slices} + {slices}) % {slices} = {k}") for k in range(slices))
+
+
+def _assemble_relations(con, grid: float, threads: int | None = None) -> None:
     """osm_relation (one row per staged relation, with its geometry or exclusion reason) and
     osm_relation_member (one row per member, with role and status). Reads osm_rel / osm_rel_member /
-    osm_way / osm_line / osm_near_rel. `grid`: the footprint coordinate grid in degrees."""
+    osm_way / osm_line / osm_near_rel. `grid`: the footprint coordinate grid in degrees. `threads`: the
+    session's thread count when the caller already knows it (it only decides the slicing of the work)."""
+    if threads is None:
+        threads = int(con.execute("SELECT current_setting('threads')").fetchone()[0])
     # way_ref makes both joins plain equality joins (hash joins): a condition that also names the member type
     # made them nested loops, the single largest cost of the assembly
     con.execute("""
@@ -609,7 +654,7 @@ def _assemble_relations(con, grid: float) -> None:
     # The members are aggregated per relation id first (integer key), then joined to the relation; a relation id is
     # unique in an extract. Ordered lists are built as list_sort(list({key, value})) — the key is unique within the
     # group, so the order is the same as list(value ORDER BY key), which DuckDB evaluates several times slower.
-    con.execute("""
+    staged = con.execute("""
         CREATE OR REPLACE TEMP TABLE rel_pre AS
         WITH m AS (
             SELECT rel_id, count(idx) AS n_members,
@@ -630,31 +675,35 @@ def _assemble_relations(con, grid: float) -> None:
                CASE WHEN coalesce(r.tags['type'], '') <> 'multipolygon' THEN 'osm_relation_type_unsupported'
                     ELSE m.member_reason END AS reason,
                m.members_json
-        FROM osm_rel r JOIN m ON m.rel_id = r.id""")
-    # rings: the way members of one role joined; each resulting component must be a closed ring
-    con.execute("""
-        CREATE OR REPLACE TEMP TABLE rel_ring AS
-        WITH merged AS (SELECT rel_id, role,
-                               ST_LineMerge(ST_Collect(list_transform(list_sort(list({'k': idx, 'g': line})), x -> x.g))) AS mg
-                        FROM osm_mem WHERE rel_id IN (SELECT relation_id FROM rel_pre WHERE reason IS NULL)
-                        GROUP BY rel_id, role),
-        d AS (SELECT rel_id, role, unnest(ST_Dump(mg)).geom AS ring FROM merged)
-        -- ring_no: by the ring's lower-left bbox corner, then its text. The text is only ever compared between rings
-        -- of one relation and role that share that corner, so it is only produced for those (same order, less work)
-        SELECT rel_id, role, ring,
-               ST_GeometryType(ring)::VARCHAR = 'LINESTRING' AND ST_IsClosed(ring) AND ST_NPoints(ring) >= 4 AS closed,
-               row_number() OVER (PARTITION BY rel_id, role ORDER BY x0, y0, CASE WHEN n_same > 1 THEN ST_AsText(ring) END) AS ring_no
-        FROM (SELECT *, count(*) OVER (PARTITION BY rel_id, role, x0, y0) AS n_same
-              FROM (SELECT *, ST_XMin(ring) AS x0, ST_YMin(ring) AS y0 FROM d))""")
+        FROM osm_rel r JOIN m ON m.rel_id = r.id""").fetchone()[0]   # (the statement returns its row count)
+    # Rings and their polygons in ONE statement: the way members of one role joined (each resulting component must
+    # be a closed ring), each ring as a polygon of its own, and ONE transform to the metric CRS that gives its
+    # planar area and perimeter (the conservation evidence and the scale of its tolerance; the metric polygon
+    # itself is not kept).
     metric = f"'{STORAGE_CRS}', '{METRIC_CRS}', always_xy := true"
-    # each ring as a polygon of its own; ONE transform to the metric CRS gives its planar area and its perimeter
-    # (the conservation evidence and the scale of its tolerance)
+    # ring_no: by the ring's lower-left bbox corner, then its text. The text is only ever compared between rings
+    # of one relation and role that share that corner, so it is only produced for those (same order, less work).
+    # Every window is within one relation, so the relations can be cut into slices (see OSM_RING_SLICE_MIN_RELATIONS).
+    rings = _sliced(f"""
+            SELECT rel_id, role, ring, closed,
+                   row_number() OVER (PARTITION BY rel_id, role ORDER BY x0, y0, CASE WHEN n_same > 1 THEN ST_AsText(ring) END) AS ring_no,
+                   poly, poly IS NOT NULL AND ST_IsValid(poly) AS poly_valid,
+                   CASE WHEN poly IS NOT NULL THEN TRY(ST_Transform(poly, {metric})) END AS pm
+            FROM (SELECT rel_id, role, ring, x0, y0, count(*) OVER (PARTITION BY rel_id, role, x0, y0) AS n_same,
+                         ST_GeometryType(ring)::VARCHAR = 'LINESTRING' AND ST_IsClosed(ring) AND ST_NPoints(ring) >= 4 AS closed,
+                         CASE WHEN closed THEN TRY(ST_MakePolygon(ring)) END AS poly
+                  FROM (SELECT rel_id, role, ring, ST_XMin(ring) AS x0, ST_YMin(ring) AS y0
+                        FROM (SELECT rel_id, role, unnest(ST_Dump(mg)).geom AS ring
+                              FROM (SELECT rel_id, role, ST_LineMerge(ST_Collect(list_transform(
+                                               list_sort(list({{'k': idx, 'g': line}})), x -> x.g))) AS mg
+                                    FROM osm_mem
+                                    WHERE rel_id IN (SELECT relation_id FROM rel_pre WHERE reason IS NULL){SLICE_PREDICATE}
+                                    GROUP BY rel_id, role))))""",
+                    "rel_id", slice_count(threads, staged, OSM_RING_SLICE_MIN_RELATIONS))
     con.execute(f"""
         CREATE OR REPLACE TEMP TABLE rel_poly AS
-        SELECT * EXCLUDE (pm), poly IS NOT NULL AND ST_IsValid(poly) AS poly_valid,
-               ST_Area(pm) AS ring_area_m2, ST_Perimeter(pm) AS ring_perimeter_m
-        FROM (SELECT *, CASE WHEN poly IS NOT NULL THEN TRY(ST_Transform(poly, {metric})) END AS pm
-              FROM (SELECT *, CASE WHEN closed THEN TRY(ST_MakePolygon(ring)) END AS poly FROM rel_ring))""")
+        WITH r AS MATERIALIZED ({rings})
+        SELECT * EXCLUDE (pm), ST_Area(pm) AS ring_area_m2, ST_Perimeter(pm) AS ring_perimeter_m FROM r""")
     # (the row carries the inner ring itself, so that neither the hole lists nor the overlap test join rel_poly again)
     con.execute("""
         CREATE OR REPLACE TEMP TABLE rel_hole AS
@@ -669,10 +718,17 @@ def _assemble_relations(con, grid: float) -> None:
     # Outer rings are compared as assembled parts (holes taken out), so an island inside a hole is not an overlap;
     # parts whose bounding boxes are apart are not examined at all.
     tol = repr(OSM_RING_OVERLAP_REL_TOLERANCE)
-    # the assembled geometry and every refusal that does not depend on the coordinate grid (reason1)
-    con.execute(f"""
-        CREATE OR REPLACE TEMP TABLE rel_asm AS
-        WITH io AS MATERIALIZED (
+    # ONE statement writes osm_relation: the assembled geometry and every refusal that does not depend on the
+    # coordinate grid (`a`, reason1); the coordinate-grid normalisation of every relation that is still a candidate,
+    # evaluated ONCE — the geometry build_footprints will store — with its polygons, holes and metric area compared
+    # with the member rings (`n`; as_assembled: the area is that of the rings as they are, within the tolerance);
+    # and the verdict. These were three tables and two joins of their own; on a small extract their planning and
+    # hand-over, not the geometry, was what the checks cost (m4-r2 benchmark: a fixed ≈ 20 ms per extract).
+    #
+    # ST_ReducePrecision is the one expensive operation of the checks (a GEOS overlay per geometry — an order of
+    # magnitude above the validity, hole-count and area tests on its result), so it is the part that is cut into
+    # slices (see OSM_NORMALISE_SLICE_MIN_RELATIONS).
+    assembled = f"""io AS MATERIALIZED (
             SELECT rel_id, bool_or(NOT coalesce(shared <= {tol} * smaller, false)) AS overlap, max(shared / nullif(smaller, 0)) AS max_fraction
             FROM (SELECT a.rel_id, least(a.ring_area_m2, b.ring_area_m2) AS smaller,
                          ST_Area(ST_Intersection(ST_Transform(a.poly, {metric}), ST_Transform(b.poly, {metric}))) AS shared
@@ -688,15 +744,19 @@ def _assemble_relations(con, grid: float) -> None:
                           AND ST_IsValid(a.part) AND ST_IsValid(b.part)
                           AND ST_Intersects(a.part, b.part) AND NOT ST_Touches(a.part, b.part)))
             GROUP BY rel_id),
+        -- The sums are taken in ring order (role, ring_no): a floating-point sum of three or more rings in whatever
+        -- order the rows arrive differs in its last bit from one execution to the next, and with it the content
+        -- digest of the diagnostics. A sorted list summed in place costs a fraction of sum(… ORDER BY …).
         rs AS MATERIALIZED (
-            SELECT rel_id, count(*) FILTER (WHERE role = 'outer') AS n_outer_rings,
-                   count(*) FILTER (WHERE role = 'inner') AS n_inner_rings, bool_and(closed) AS all_closed,
-                   sum(ring_area_m2) FILTER (WHERE role = 'outer') AS outer_area,
-                   coalesce(sum(ring_area_m2) FILTER (WHERE role = 'inner'), 0) AS inner_area,
-                   sum(ring_perimeter_m) AS perimeter,
-                   bool_and(ring_area_m2 IS NOT NULL AND isfinite(ring_area_m2)
-                            AND ring_perimeter_m IS NOT NULL AND isfinite(ring_perimeter_m)) AS ring_areas_ok
-            FROM rel_poly GROUP BY rel_id),
+            SELECT * EXCLUDE (rl), list_sum(list_transform(list_filter(rl, s -> s.r = 'outer'), s -> s.a)) AS outer_area,
+                   coalesce(list_sum(list_transform(list_filter(rl, s -> s.r = 'inner'), s -> s.a)), 0) AS inner_area,
+                   list_sum(list_transform(rl, s -> s.p)) AS perimeter
+            FROM (SELECT rel_id, count(*) FILTER (WHERE role = 'outer') AS n_outer_rings,
+                         count(*) FILTER (WHERE role = 'inner') AS n_inner_rings, bool_and(closed) AS all_closed,
+                         bool_and(ring_area_m2 IS NOT NULL AND isfinite(ring_area_m2)
+                                  AND ring_perimeter_m IS NOT NULL AND isfinite(ring_perimeter_m)) AS ring_areas_ok,
+                         list_sort(list({{'r': role, 'k': ring_no, 'a': ring_area_m2, 'p': ring_perimeter_m}})) AS rl
+                  FROM rel_poly GROUP BY rel_id)),
         -- inner rings that no outer ring covers = the relation's inner rings − those that were given an outer ring
         placed AS MATERIALIZED (SELECT rel_id, count(*) AS n FROM rel_hole GROUP BY rel_id),
         g0 AS (SELECT rel_id, count(*) AS n_parts, sum(n_holes)::INTEGER AS n_holes, bool_and(part IS NOT NULL) AS parts_ok,
@@ -719,64 +779,65 @@ def _assemble_relations(con, grid: float) -> None:
               FROM rel_pre p LEFT JOIN rs ON rs.rel_id = p.relation_id LEFT JOIN placed o ON o.rel_id = p.relation_id
                    LEFT JOIN g ON g.rel_id = p.relation_id
                    LEFT JOIN io ON io.rel_id = p.relation_id
-                   LEFT JOIN oo ON oo.rel_id = p.relation_id)
-        SELECT *, coalesce(reason,
-                           CASE WHEN NOT all_closed OR NOT parts_ok THEN 'osm_relation_ring_not_closed'
-                                WHEN n_orphans > 0 THEN 'osm_relation_inner_ring_outside_outer'
-                                WHEN inner_overlap THEN 'osm_relation_inner_rings_overlap'
-                                WHEN outer_overlap THEN 'osm_relation_outer_rings_overlap'
-                                WHEN g_built IS NULL OR NOT ST_IsValid(g_built) THEN 'osm_relation_geometry_invalid'
-                                WHEN NOT conserved THEN 'osm_relation_area_not_conserved' END) AS reason1
-        FROM c""")
-    # The coordinate-grid normalisation of every relation that is still a candidate, evaluated ONCE: the geometry
-    # build_footprints will store. Its polygons, holes and metric area are compared with the member rings
-    # (as_assembled: the area is that of the rings as they are, within the tolerance).
+                   LEFT JOIN oo ON oo.rel_id = p.relation_id)"""
     polygonal = "gn IS NOT NULL AND NOT ST_IsEmpty(gn) AND ST_GeometryType(gn)::VARCHAR IN ('POLYGON', 'MULTIPOLYGON')"
-    con.execute(f"""
-        CREATE OR REPLACE TEMP TABLE rel_norm AS
-        SELECT *, coalesce(valid AND n_parts = asm_parts AND n_holes = asm_holes, false) AS topology,
-               coalesce(isfinite(area) AND abs(area - ring_area) <= tolerance, false) AS as_assembled
-        FROM (SELECT relation_id, asm_parts, asm_holes, ring_area, tolerance, polygonal AND ST_IsValid(gn) AS valid,
-                     CASE WHEN polygonal THEN ST_NumGeometries(gn) END AS n_parts,
-                     CASE WHEN polygonal THEN list_sum(list_transform(ST_Dump(gn), x -> ST_NumInteriorRings(x.geom))) END AS n_holes,
-                     CASE WHEN polygonal THEN TRY(ST_Area(ST_Transform(gn, {metric}))) END AS area
-              FROM (SELECT *, {polygonal} AS polygonal
-                    FROM (SELECT relation_id, n_parts AS asm_parts, n_holes AS asm_holes, outer_area - inner_area AS ring_area,
-                                 tolerance, {reduce_precision_sql('g_built', grid)} AS gn
-                          FROM rel_asm WHERE reason1 IS NULL)))""")
+    # (each slice measures the geometries it normalised: numbers leave it, no second copy of a geometry)
+    normalised = _sliced(f"""
+            SELECT relation_id, asm_parts, asm_holes, ring_area, tolerance, polygonal AND ST_IsValid(gn) AS valid,
+                   CASE WHEN polygonal THEN ST_NumGeometries(gn) END AS n_parts,
+                   CASE WHEN polygonal THEN list_sum(list_transform(ST_Dump(gn), x -> ST_NumInteriorRings(x.geom))) END AS n_holes,
+                   CASE WHEN polygonal THEN TRY(ST_Area(ST_Transform(gn, {metric}))) END AS area
+            FROM (SELECT *, {polygonal} AS polygonal
+                  FROM (SELECT relation_id, n_parts AS asm_parts, n_holes AS asm_holes, outer_area - inner_area AS ring_area,
+                               tolerance, {reduce_precision_sql('g_built', grid)} AS gn
+                        FROM a WHERE reason1 IS NULL{SLICE_PREDICATE}))""",
+                         "relation_id", slice_count(threads, staged, OSM_NORMALISE_SLICE_MIN_RELATIONS))
     # Where the grid really moved the vertices, the area is no longer that of the rings as assembled. Those
     # relations — none when the source coordinates already lie on the grid, as OSM's do on the default grid —
-    # are compared with their member rings normalised one by one on the same grid.
-    rings = "SELECT NULL::BIGINT AS rel_id, NULL::DOUBLE AS outer_area, NULL::DOUBLE AS inner_area, " \
-            "NULL::DOUBLE AS perimeter, NULL::BOOLEAN AS rings_ok WHERE false"
-    temp = ["rel_pre", "rel_ring", "rel_poly", "rel_hole", "rel_part", "rel_asm", "rel_norm"]
-    if con.execute("SELECT count(*) FROM rel_norm WHERE topology AND NOT as_assembled").fetchone()[0]:
-        con.execute(f"""
-            CREATE OR REPLACE TEMP TABLE rel_norm_ring AS
-            SELECT rel_id, sum(ST_Area(pm)) FILTER (WHERE role = 'outer') AS outer_area,
-                   coalesce(sum(ST_Area(pm)) FILTER (WHERE role = 'inner'), 0) AS inner_area,
-                   sum(ST_Perimeter(pm)) AS perimeter, bool_and(pm IS NOT NULL) AS rings_ok
-            FROM (SELECT rel_id, role, CASE WHEN {polygonal} AND ST_IsValid(gn) THEN TRY(ST_Transform(gn, {metric})) END AS pm
-                  FROM (SELECT rel_id, role, {reduce_precision_sql('poly', grid)} AS gn
-                        FROM rel_poly WHERE rel_id IN (SELECT relation_id FROM rel_norm WHERE topology AND NOT as_assembled)))
-            GROUP BY rel_id""")
-        rings = "SELECT * FROM rel_norm_ring"
-        temp.append("rel_norm_ring")
-    con.execute(f"""
+    # are compared with their member rings normalised one by one on the same grid (`nr`). The statement is first
+    # run without that comparison; only if a relation turns out to need it is the statement run again with it.
+    needs_rings = "topology AND NOT as_assembled"
+    rings_cte = f""",
+        nr AS (
+            SELECT rel_id, sum(ST_Area(pm) ORDER BY role, ring_no) FILTER (WHERE role = 'outer') AS outer_area,
+                   coalesce(sum(ST_Area(pm) ORDER BY role, ring_no) FILTER (WHERE role = 'inner'), 0) AS inner_area,
+                   sum(ST_Perimeter(pm) ORDER BY role, ring_no) AS perimeter, bool_and(pm IS NOT NULL) AS rings_ok
+            FROM (SELECT rel_id, role, ring_no,
+                         CASE WHEN {polygonal} AND ST_IsValid(gn) THEN TRY(ST_Transform(gn, {metric})) END AS pm
+                  FROM (SELECT rel_id, role, ring_no, {reduce_precision_sql('poly', grid)} AS gn
+                        FROM rel_poly WHERE rel_id IN (SELECT relation_id FROM n WHERE {needs_rings})))
+            GROUP BY rel_id)"""
+
+    def result_sql(with_rings: bool) -> str:
+        nr_cte, nr_join, on_rings, ring_residual, ring_ok = "", "", "false", "NULL::DOUBLE", "false"
+        if with_rings:
+            nr_cte, nr_join = rings_cte, "LEFT JOIN nr ON nr.rel_id = a.relation_id"
+            on_rings = "(nr.rel_id IS NOT NULL AND NOT coalesce(n.as_assembled, false))"
+            ring_residual = "n.area - (nr.outer_area - nr.inner_area)"
+            ring_ok = (f"coalesce(nr.rings_ok AND isfinite(n.area) AND abs(n.area - (nr.outer_area - nr.inner_area)) "
+                       f"<= {area_tolerance_sql('nr.outer_area', 'nr.perimeter')}, false)")
+        reason2 = (f"coalesce(a.reason1, CASE WHEN NOT coalesce(n.topology, false) THEN 'osm_relation_normalisation_changes_topology' "
+                   f"WHEN NOT (coalesce(n.as_assembled, false) OR {ring_ok}) THEN 'osm_relation_area_not_conserved' END)")
+        return f"""
         CREATE OR REPLACE TABLE osm_relation AS
-        WITH nr AS ({rings}),
-        n AS (SELECT a.*, n.n_parts AS norm_parts, n.n_holes AS norm_holes, n.area AS norm_area,
-                     nr.rel_id IS NOT NULL AS rings_normalised, coalesce(n.topology, false) AS norm_topology,
-                     n.area - n.ring_area AS norm_residual, coalesce(n.as_assembled, false) AS norm_as_assembled,
-                     n.area - (nr.outer_area - nr.inner_area) AS norm_ring_residual,
-                     coalesce(nr.rings_ok AND isfinite(n.area) AND abs(n.area - (nr.outer_area - nr.inner_area))
-                                  <= {area_tolerance_sql('nr.outer_area', 'nr.perimeter')}, false) AS norm_as_normalised
-              FROM rel_asm a LEFT JOIN rel_norm n USING (relation_id) LEFT JOIN nr ON nr.rel_id = a.relation_id),
-        r AS (SELECT *, coalesce(reason1,
-                                 CASE WHEN NOT norm_topology THEN 'osm_relation_normalisation_changes_topology'
-                                      WHEN NOT (norm_as_assembled OR norm_as_normalised) THEN 'osm_relation_area_not_conserved' END)
-                            AS reason2
-              FROM n)
+        WITH {assembled},
+        a AS MATERIALIZED (
+            SELECT *, coalesce(reason,
+                               CASE WHEN NOT all_closed OR NOT parts_ok THEN 'osm_relation_ring_not_closed'
+                                    WHEN n_orphans > 0 THEN 'osm_relation_inner_ring_outside_outer'
+                                    WHEN inner_overlap THEN 'osm_relation_inner_rings_overlap'
+                                    WHEN outer_overlap THEN 'osm_relation_outer_rings_overlap'
+                                    WHEN g_built IS NULL OR NOT ST_IsValid(g_built) THEN 'osm_relation_geometry_invalid'
+                                    WHEN NOT conserved THEN 'osm_relation_area_not_conserved' END) AS reason1
+            FROM c),
+        nz AS MATERIALIZED (
+            {normalised}),
+        n AS MATERIALIZED (
+            SELECT *, coalesce(valid AND n_parts = asm_parts AND n_holes = asm_holes, false) AS topology,
+                   coalesce(isfinite(area) AND abs(area - ring_area) <= tolerance, false) AS as_assembled
+            FROM nz){nr_cte}
+        -- (the verdict reason2 is computed once, in the inner SELECT of the columns the result needs — not handed up
+        -- through layers of `SELECT *`)
         SELECT relation_id, 'relation/' || relation_id AS source_element, relation_type, n_members, n_outer_members,
                n_inner_members, n_outer_rings, n_inner_rings,
                coalesce(reason2, 'built') AS assembly_status, reason2 AS reason,
@@ -787,23 +848,37 @@ def _assemble_relations(con, grid: float) -> None:
                perimeter AS rings_perimeter_m, tolerance AS area_tolerance_m2,
                inner_fraction AS inner_rings_max_shared_area_fraction, outer_fraction AS outer_rings_max_shared_area_fraction,
                norm_parts AS normalised_n_polygons, norm_holes AS normalised_n_holes, norm_area AS normalised_area_m2,
-               CASE WHEN reason1 IS NULL AND norm_area IS NOT NULL
-                    THEN CASE WHEN rings_normalised AND NOT norm_as_assembled THEN norm_ring_residual ELSE norm_residual END
-                    END AS normalised_area_residual_m2,
-               CASE WHEN reason1 IS NULL AND norm_area IS NOT NULL
-                    THEN CASE WHEN rings_normalised AND NOT norm_as_assembled THEN 'member_rings_normalised' ELSE 'member_rings' END
-                    END AS normalised_area_reference,
-               CASE WHEN reason1 IS NULL THEN norm_topology END AS normalisation_preserves_topology,
-               CASE WHEN reason1 IS NULL AND norm_topology THEN norm_as_assembled OR norm_as_normalised END AS normalised_area_conserved,
-               CASE WHEN reason2 IS NULL THEN g_built END AS geom, members_json
-        FROM r""")
+               normalised_area_residual_m2, normalised_area_reference, normalisation_preserves_topology,
+               normalised_area_conserved, CASE WHEN reason2 IS NULL THEN g_built END AS geom, members_json
+        FROM (SELECT a.relation_id, a.relation_type, a.n_members, a.n_outer_members, a.n_inner_members, a.n_outer_rings,
+                     a.n_inner_rings, a.n_parts, a.n_holes, a.g_built, a.outer_area, a.inner_area, a.assembled_area, a.residual,
+                     a.conserved, a.perimeter, a.tolerance, a.inner_fraction, a.outer_fraction, a.members_json,
+                     n.n_parts AS norm_parts, n.n_holes AS norm_holes, n.area AS norm_area,
+                     {reason2} AS reason2,
+                     CASE WHEN a.reason1 IS NULL AND n.area IS NOT NULL
+                          THEN CASE WHEN {on_rings} THEN {ring_residual} ELSE n.area - n.ring_area END
+                          END AS normalised_area_residual_m2,
+                     CASE WHEN a.reason1 IS NULL AND n.area IS NOT NULL
+                          THEN CASE WHEN {on_rings} THEN 'member_rings_normalised' ELSE 'member_rings' END
+                          END AS normalised_area_reference,
+                     CASE WHEN a.reason1 IS NULL THEN coalesce(n.topology, false) END AS normalisation_preserves_topology,
+                     CASE WHEN a.reason1 IS NULL AND coalesce(n.topology, false)
+                          THEN coalesce(n.as_assembled, false) OR {ring_ok} END AS normalised_area_conserved
+              FROM a LEFT JOIN n ON n.relation_id = a.relation_id {nr_join})"""
+
+    con.execute(result_sql(with_rings=False))
+    # without `nr`, a relation whose normalisation kept its topology but not the area of its rings as assembled is
+    # exactly one that needs its rings normalised
+    if con.execute("SELECT count(*) FROM osm_relation WHERE normalisation_preserves_topology "
+                   "AND NOT normalised_area_conserved").fetchone()[0]:
+        con.execute(result_sql(with_rings=True))
     con.execute("""
         CREATE OR REPLACE TABLE osm_relation_member AS
         SELECT rel_id AS relation_id, idx AS member_index, mtype AS member_type, ref AS member_ref,
                mtype || '/' || ref AS member_element, role AS member_role, way_in_extract,
                nref AS way_node_refs, nfound AS way_nodes_found, member_status
         FROM osm_mem""")
-    con.execute("; ".join(f"DROP TABLE {t}" for t in temp))
+    con.execute("; ".join(f"DROP TABLE {t}" for t in ("rel_pre", "rel_poly", "rel_hole", "rel_part")))
 
 
 def _build_relation_parts(con) -> None:

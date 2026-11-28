@@ -33,6 +33,14 @@ TABLES_BY_VERSION = {
         "field_observation_detail", "observation_review"),
     3: ("admin_unit_source_code", "hydro_catchment", "processing_extent"),
     5: ("hydro_river", "hydro_catchment_river_status", "raster_asset"),
+    6: ("m4_run", "m4_import", "m4_import_dataset", "m4_import_batch", "m4_import_event", "source_release", "source_file",
+        "source_record", "m4_source_occurrence", "m4_source_footprint", "m4_footprint_key", "m4_rejected_record",
+        "m4_candidate",
+        "m4_candidate_member", "m4_match_pair", "m4_shared_origin_pair", "m4_coverage_flag", "m4_diagnostic_record",
+        "m4_stage_occurrence", "m4_stage_footprint", "m4_stage_rejected", "m4_stage_candidate", "m4_stage_member",
+        "m4_stage_pair", "m4_stage_shared_origin", "m4_stage_coverage_flag", "m4_stage_diagnostic"),
+    7: ("wsp_identity_ledger", "match_validation", "identity_policy", "identity_decision", "identity_admission",
+        "identity_admission_member", "match_label_set", "match_label"),
 }
 # The spatial indexes queries depend on: (version, index, table, access method).
 SPATIAL_INDEXES = (
@@ -43,6 +51,7 @@ SPATIAL_INDEXES = (
     (3, "ix_processing_extent_geom", "processing_extent", "gist"),
     (5, "ix_hydro_river_geom", "hydro_river", "gist"),
     (5, "ix_raster_asset_footprint", "raster_asset", "gist"),
+    (6, "ix_m4_candidate_geom", "m4_candidate", "gist"),
 )
 
 

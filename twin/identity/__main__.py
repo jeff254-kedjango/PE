@@ -1,0 +1,192 @@
+"""M5.1 identity foundation — operational commands.
+
+    export TWIN_DATABASE_URL=postgresql+psycopg2://twin_worker@db:5432/twin      # password: PGPASSFILE
+
+    python -m PE.twin.identity import RUN_DIR --evidence-class real_data        # import, or continue an interrupted import
+    python -m PE.twin.identity import RUN_DIR --evidence-class real_data --replay   # complete import: prove a re-load stores nothing
+    python -m PE.twin.identity status [--run RUN_ID]                             # imports: complete / incomplete, rows
+    python -m PE.twin.identity verify RUN_ID [--run-dir RUN_DIR [--deep]]        # reconcile again; re-hash; read every row back
+    python -m PE.twin.identity sample RUN_DIR --out DIR [--candidates N --seed S]    # deterministic sample run directory (no database)
+    python -m PE.twin.identity outcomes [--run RUN_ID]                           # candidates by identity state
+    python -m PE.twin.identity show --run RUN_ID --candidate CANDIDATE_ID        # a candidate, its members, decisions, admission
+    python -m PE.twin.identity show --wsp-id wsp:building:…                      # an asset's admission record, references, lineage
+    python -m PE.twin.identity admit --run RUN_ID --candidate CANDIDATE_ID --policy ID/VERSION \\
+                                     --idempotency-key KEY --actor WHO --reason WHY [--actor-kind system|reviewer]
+    python -m PE.twin.identity decide --run RUN_ID --candidate CANDIDATE_ID --decision reject|hold_unresolved|reopen \\
+                                      --basis WHAT --reason WHY --actor WHO [--actor-kind system|reviewer]
+    python -m PE.twin.identity continuity RUN_ID_A RUN_ID_B                      # what two imported runs share, level by level
+
+Every command except `sample` connects with the twin RUNTIME credential (TWIN_DATABASE_URL, twin_worker — or
+twin_api for the read-only commands) and passes the readiness gate first (schema version, privileges, guards).
+`import` never creates an asset; `admit` is refused by the database without an approved policy — none is installed.
+The connection URL comes from the environment and is never printed. Output is JSON on stdout.
+Exit status: 0 done, 1 refused / failed / findings, 2 usage / configuration / connection.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import decimal
+import json
+import sys
+from pathlib import Path
+
+from sqlalchemy.exc import SQLAlchemyError
+
+
+def _default(o):
+    if isinstance(o, (dt.datetime, dt.date)):
+        return o.isoformat()
+    if isinstance(o, decimal.Decimal):
+        return float(o)
+    return str(o)
+
+
+def _print(doc) -> None:
+    print(json.dumps(doc, indent=1, default=_default, ensure_ascii=False))
+
+
+def _engine(app: str):
+    from PE.twin import db
+    return db.runtime_engine(verify=True, application_name=app)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m PE.twin.identity", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("import", help="import (or continue) the evidence of one M4 run")
+    p.add_argument("run_dir", type=Path)
+    p.add_argument("--evidence-class", choices=("real_data", "artificial_test_fixture"), default=None,
+                   help="required for a full run; a sample directory states its own class")
+    p.add_argument("--batch-rows", type=int, default=500_000, help="file rows per transaction (checkpoint granularity)")
+    p.add_argument("--chunk-rows", type=int, default=50_000, help="file rows held in memory per COPY")
+    p.add_argument("--memory-limit", default="1GB", help="DuckDB reader memory limit")
+    p.add_argument("--threads", type=int, default=2)
+    p.add_argument("--statement-timeout-s", type=int, default=900)
+    p.add_argument("--replay", action="store_true", help="on a complete import: re-stage every row, store nothing")
+
+    p = sub.add_parser("status", help="imports and whether their evidence is usable")
+    p.add_argument("--run", default=None)
+
+    p = sub.add_parser("verify", help="reconcile a run's import again")
+    p.add_argument("run")
+    p.add_argument("--run-dir", type=Path, default=None)
+    p.add_argument("--deep", action="store_true", help="read every row back and compare it with the files")
+    p.add_argument("--tmp-dir", type=Path, default=None)
+    p.add_argument("--statement-timeout-s", type=int, default=1800)
+
+    p = sub.add_parser("sample", help="write a deterministic sample of a run as a run directory (no database)")
+    p.add_argument("run_dir", type=Path)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--candidates", type=int, default=100_000)
+    p.add_argument("--seed", default="m5.1")
+    p.add_argument("--memory-limit", default="2GB")
+    p.add_argument("--threads", type=int, default=4)
+
+    p = sub.add_parser("outcomes", help="candidates by identity state")
+    p.add_argument("--run", default=None)
+
+    p = sub.add_parser("show", help="a candidate or an asset with everything that explains it")
+    p.add_argument("--run", default=None)
+    p.add_argument("--candidate", default=None)
+    p.add_argument("--wsp-id", default=None)
+
+    p = sub.add_parser("admit", help="admit one candidate under an approved policy")
+    p.add_argument("--run", required=True)
+    p.add_argument("--candidate", required=True)
+    p.add_argument("--policy", required=True, help="POLICY_ID/VERSION")
+    p.add_argument("--idempotency-key", required=True)
+    p.add_argument("--actor", required=True)
+    p.add_argument("--actor-kind", choices=("system", "reviewer"), default="system")
+    p.add_argument("--basis", default="policy_rule")
+    p.add_argument("--reason", required=True)
+
+    p = sub.add_parser("decide", help="reject, hold as unresolved, or reopen a candidate")
+    p.add_argument("--run", required=True)
+    p.add_argument("--candidate", required=True)
+    p.add_argument("--decision", choices=("reject", "hold_unresolved", "reopen"), required=True)
+    p.add_argument("--basis", required=True)
+    p.add_argument("--reason", required=True)
+    p.add_argument("--actor", required=True)
+    p.add_argument("--actor-kind", choices=("system", "reviewer"), default="system")
+
+    p = sub.add_parser("continuity", help="what two imported runs have in common, level by level")
+    p.add_argument("run_a")
+    p.add_argument("run_b")
+
+    a = ap.parse_args(argv)
+    from PE.twin import db
+    from . import admission as A, importer as I, lifecycle as L, measure as M
+    try:
+        if a.command == "sample":
+            from .sample import build_sample
+            _print(build_sample(a.run_dir, a.out, candidates=a.candidates, seed=a.seed, memory_limit=a.memory_limit,
+                                threads=a.threads, log=lambda m: print(m, file=sys.stderr)))
+            return 0
+        eng = _engine("twin-identity-" + a.command)
+        try:
+            if a.command == "import":
+                opts = I.Options(batch_rows=a.batch_rows, chunk_rows=a.chunk_rows, memory_limit=a.memory_limit, threads=a.threads,
+                                 statement_timeout_s=a.statement_timeout_s, replay=a.replay,
+                                 log=lambda m: print(m, file=sys.stderr))
+                rep = I.import_run(eng, a.run_dir, evidence_class=a.evidence_class, options=opts)
+                rep.get("reconciliation", {}).pop("accounting", None)       # kept in the database; too long for a terminal
+                _print(rep)
+                return 0
+            if a.command == "verify":
+                rep = I.verify(eng, a.run, run_dir=a.run_dir, deep=a.deep, tmp_dir=a.tmp_dir,
+                               options=I.Options(statement_timeout_s=a.statement_timeout_s))
+                rep["reconciliation"].pop("accounting", None)
+                _print(rep)
+                return 0 if rep["status"] == "PASS" else 1
+            if a.command == "admit":
+                pid, _, ver = a.policy.partition("/")
+                if not ver.isdigit():
+                    print("error: --policy is POLICY_ID/VERSION", file=sys.stderr)
+                    return 2
+                _print(A.admit(eng, processing_run_id=a.run, candidate_id=a.candidate, policy_id=pid, policy_version=int(ver),
+                               idempotency_key=a.idempotency_key, actor=a.actor, actor_kind=a.actor_kind, basis=a.basis,
+                               reason=a.reason).as_dict())
+                return 0
+            if a.command == "decide":
+                _print({"decision_uid": A.decide(eng, processing_run_id=a.run, candidate_id=a.candidate, decision=a.decision,
+                                                 basis=a.basis, reason=a.reason, actor=a.actor, actor_kind=a.actor_kind)})
+                return 0
+            with eng.connect() as conn:
+                if a.command == "status":
+                    cur = conn.connection.cursor()
+                    cur.execute("SELECT to_jsonb(v) FROM v_m4_import_status v WHERE %(r)s::text IS NULL OR v.processing_run_id = %(r)s "
+                                "ORDER BY v.started_at", {"r": a.run})
+                    _print([r[0] for r in cur.fetchall()])
+                elif a.command == "outcomes":
+                    _print(A.outcomes(conn, a.run))
+                elif a.command == "continuity":
+                    _print(M.run_continuity(conn, a.run_a, a.run_b))
+                elif a.command == "show":
+                    if a.wsp_id:
+                        _print({"admission": A.admission(conn, wsp_id=a.wsp_id), "xrefs": A.xrefs(conn, wsp_id=a.wsp_id),
+                                "lineage": L.history(conn, a.wsp_id)})
+                    elif a.run and a.candidate:
+                        _print({"candidate": A.candidate(conn, a.run, a.candidate),
+                                "members": A.candidate_members(conn, a.run, a.candidate),
+                                "decisions": A.decisions(conn, a.run, a.candidate),
+                                "admission": A.admission(conn, processing_run_id=a.run, candidate_id=a.candidate)})
+                    else:
+                        print("error: show needs --wsp-id, or --run with --candidate", file=sys.stderr)
+                        return 2
+            return 0
+        finally:
+            eng.dispose()
+    except (I.Refused, I.ImportFailed, A.AdmissionRefused, A.IdempotencyConflict, A.NotFound, L.LifecycleRefused, LookupError) as exc:
+        print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    except (db.ConfigurationError, db.NotReady, SQLAlchemyError) as exc:
+        detail = getattr(exc, "orig", None) or exc
+        print(f"error: {type(detail).__name__}: {str(detail).strip()}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

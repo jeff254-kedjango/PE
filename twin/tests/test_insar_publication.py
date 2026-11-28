@@ -356,8 +356,11 @@ def _field_obs(c, prov, asset, key, value, supersedes=None) -> str:
 def test_field_and_satellite_observations_of_one_asset_stay_distinct(twin, insar_fixtures):
     _pub(twin, insar_fixtures["measured_dir"], aois=["huruma"], expect_origin="satellite_derived")
     with twin.worker().begin() as c:
+        # A SIMULATED asset: since twin 0007 a building identity that is not simulated exists only through an
+        # admission decision (twin/tests/test_identity_admission.py); what this test is about — observations of
+        # different origins on ONE asset — does not depend on the asset's own origin class.
         asset = c.execute(text("INSERT INTO asset (wsp_id, kind, origin_class) VALUES "
-                               "('wsp:building:01J9Z7E57F1E7D000000000000', 'building', 'external_reference') "
+                               "('wsp:building:01J9Z7E57F1E7D000000000000', 'building', 'simulated') "
                                "RETURNING asset_uid")).scalar()
         sat = c.execute(text("SELECT provenance_uid::text FROM provenance WHERE layer = 'velocity' AND scope = 'aoi:huruma'")).scalar()
         c.execute(text("""INSERT INTO observation (provenance_uid, origin_class, source_record_key, subject_ref, asset_uid,

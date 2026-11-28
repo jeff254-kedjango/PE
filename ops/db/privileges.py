@@ -188,11 +188,25 @@ _TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publicatio
                      # 0003 (M3 environmental foundation)
                      "admin_unit_source_code", "hydro_catchment", "processing_extent",
                      # 0005 (M3 final integration)
-                     "hydro_river", "hydro_catchment_river_status", "raster_asset")
+                     "hydro_river", "hydro_catchment_river_status", "raster_asset",
+                     # 0006 (M5.1 identity evidence): the M4 run, its import record and every evidence row
+                     "m4_run", "m4_import_dataset", "m4_import_batch", "m4_import_event", "source_release",
+                     "source_file", "source_record", "m4_source_occurrence", "m4_source_footprint",
+                     "m4_footprint_key", "m4_rejected_record", "m4_candidate", "m4_candidate_member", "m4_match_pair",
+                     "m4_shared_origin_pair", "m4_coverage_flag", "m4_diagnostic_record",
+                     # 0007 (M5.1 identity admission): the issuance ledger, decisions, admissions, labels
+                     "wsp_identity_ledger", "identity_decision", "identity_admission", "identity_admission_member",
+                     "match_label_set", "match_label")
 # Row guard on the mutable identity tables: BEFORE UPDATE OR DELETE, FOR EACH ROW.
 ROW_BEFORE_UPDATE_DELETE_TGTYPE = 1 | 2 | 8 | 16
 # Deferred lineage checks: CONSTRAINT TRIGGER AFTER INSERT, FOR EACH ROW.
 ROW_AFTER_INSERT_TGTYPE = 1 | 4
+# M5.1 identity guards (twin 0007): BEFORE INSERT / BEFORE UPDATE row checks, the AFTER INSERT statement
+# trigger that writes the issuance ledger, and the deferred AFTER UPDATE row check of a status change.
+ROW_BEFORE_INSERT_TGTYPE = 1 | 2 | 4
+ROW_BEFORE_UPDATE_ONLY_TGTYPE = 1 | 2 | 16
+STATEMENT_AFTER_INSERT_TGTYPE = 4
+ROW_AFTER_UPDATE_TGTYPE = 1 | 16
 
 TWIN = RoleModel(
     service="twin",
@@ -202,7 +216,10 @@ TWIN = RoleModel(
     readonly=("twin_api",),
     backup="twin_backup",
     append_only=_TWIN_APPEND_ONLY,
-    migration_only=("twin_schema_migrations", "twin_database_identity", "data_source"),
+    # identity_policy / match_validation (0007): owner-approved admission rules and validation evidence —
+    # reference data like data_source: a runtime credential can read them, never write them.
+    migration_only=("twin_schema_migrations", "twin_database_identity", "data_source", "identity_policy",
+                    "match_validation"),
     guards=(
         *(Guard(t, f"trg_{t}_append_only", "twin_meta_append_only" if t == "twin_schema_migrations"
                 else "twin_append_only", APPEND_ONLY_TGTYPE) for t in _TWIN_APPEND_ONLY),
@@ -216,6 +233,22 @@ TWIN = RoleModel(
               ROW_BEFORE_UPDATE_DELETE_TGTYPE),
         Guard("provenance", "trg_provenance_lineage", "twin_check_provenance_lineage", ROW_AFTER_INSERT_TGTYPE),
         Guard("observation", "trg_observation_field_detail", "twin_check_field_detail", ROW_AFTER_INSERT_TGTYPE),
+        # 0006: an import is closed once and never deleted
+        Guard("m4_import", "trg_m4_import_guard", "twin_restrict_update", ROW_BEFORE_UPDATE_DELETE_TGTYPE),
+        # 0007: issuance ledger, admission rules, completeness at COMMIT, lifecycle and lineage safeguards
+        Guard("asset", "trg_asset_ledger", "twin_ledger_issue", STATEMENT_AFTER_INSERT_TGTYPE),
+        Guard("wsp_identity_ledger", "trg_wsp_identity_ledger_guard", "twin_ledger_guard", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("asset", "trg_asset_admission_required", "twin_asset_admission_required", ROW_AFTER_INSERT_TGTYPE),
+        Guard("asset", "trg_asset_lifecycle_check", "twin_asset_lifecycle_check", ROW_BEFORE_UPDATE_ONLY_TGTYPE),
+        Guard("asset", "trg_asset_status_lineage", "twin_asset_status_lineage", ROW_AFTER_UPDATE_TGTYPE),
+        Guard("asset_lineage", "trg_asset_lineage_check", "twin_asset_lineage_check", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("identity_decision", "trg_identity_decision_check", "twin_identity_decision_check", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("identity_decision", "trg_identity_decision_complete", "twin_identity_decision_complete",
+              ROW_AFTER_INSERT_TGTYPE),
+        Guard("identity_admission", "trg_identity_admission_check", "twin_identity_admission_check",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("identity_admission", "trg_identity_admission_complete", "twin_identity_admission_complete",
+              ROW_AFTER_INSERT_TGTYPE),
     ),
     # PostGIS is not a trusted extension: the provisioning superuser creates it.
     extensions=("postgis",),

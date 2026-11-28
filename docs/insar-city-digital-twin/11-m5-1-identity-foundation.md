@@ -1,0 +1,486 @@
+# 11 — Milestone 5.1: permanent asset identity foundation, candidate evidence and controlled admission
+
+> Status: **IMPLEMENTED, backend only** (M5.1). The schema, services and importer described here exist and are
+> tested. Nothing in this document is a policy approval, a licence clearance or an accuracy result.
+> What M5.1 does **not** contain is listed in [§11](#11-limits-of-m51-and-what-m52-builds-on).
+> Decisions behind it: [ADR-0003](decisions/ADR-0003-permanent-weespas-identity.md),
+> [ADR-0004](decisions/ADR-0004-provenance-and-confidence-envelope.md); model:
+> [04](04-spatial-asset-data-model.md); foundation: [08](08-m2-spatial-foundation.md).
+
+Reports of this stage (measured results, each claim classified PASS / FAIL / NOT VERIFIED / NOT APPLICABLE):
+
+| Report | File |
+|---|---|
+| Migration acceptance | [m5-1/migration-acceptance.md](m5-1/migration-acceptance.md) |
+| Data ingestion and accounting | [m5-1/ingestion-and-accounting.md](m5-1/ingestion-and-accounting.md) |
+| Performance and resources | [m5-1/performance-and-resources.md](m5-1/performance-and-resources.md) |
+| Security and privilege impact | [m5-1/security-and-privileges.md](m5-1/security-and-privileges.md) |
+| Browser-testing readiness for M5.2 | [m5-1/browser-testing-readiness.md](m5-1/browser-testing-readiness.md) |
+| Owner decisions still outstanding | [m5-1/owner-decisions.md](m5-1/owner-decisions.md) |
+
+## 1. What M5.1 delivers
+
+| # | Capability | Where |
+|---|---|---|
+| 1 | Permanent identity: issuance of `wsp:<kind>:<ULID>`, a ledger that makes an identifier unusable a second time, immutability | migration `0007`; `twin/identity/admission.py` |
+| 2 | Persistent source records with deterministic occurrence keys; persistent candidates, members and every evaluated pair | migration `0006`; `twin/identity/importer.py`, `datasets.py` |
+| 3 | Controlled admission of a candidate into `asset`, under an approved policy, idempotent and safe under concurrency | migration `0007`; `twin/identity/admission.py` |
+| 4 | Source cross-references (`asset_xref`), first geometry version (`asset_geometry_version`), lifecycle and lineage safeguards | migration `0007`; `twin/identity/lifecycle.py` |
+| 5 | A repeatable, resumable, verifiable import of an M4 run | `python -m PE.twin.identity import` |
+
+M4 is consumed as it is: `twin/inventory` is unchanged and its outputs and the raw acquisition are only read.
+
+## 2. Baseline and what the inspection established
+
+Starting commit `68b03bf019f95e48b2ba0fde73803cffe0b9b91e` on `main` (two local M4 commits ahead of
+`origin/main` at `5bff617`), working tree clean, one worktree.
+
+| Finding | Evidence | Consequence |
+|---|---|---|
+| The M2 asset tables hold no inventory | No migration or program writes `asset`; only tests insert simulated rows | M5.1 starts from an empty registry |
+| `twin_worker` cannot create temporary tables, indexes or truncate | `ops/db/privileges.py`; `twin/tests/test_privileges.py` | The staging area is part of the schema (`m4_stage_*`) |
+| The source catalogue had Google and OSM footprints, not Microsoft | `0001_foundation.sql` | `0006` adds `footprints.microsoft_global_ml_buildings` and `m4.building_candidates`, nothing cleared |
+| M4 footprint ids are content-derived; Microsoft records have no native id; Google `full_plus_code` repeats (42 codes on 84 footprints in the real run) | `twin/inventory/ingest.py`; the real run | A separate deterministic occurrence key (§3) |
+| The real M4 run is complete and matches its manifest | §2.1 | Used as input, read-only |
+| `10-m4-building-inventory.md`, referenced by `twin/inventory/README.md`, does not exist | `docs/insar-city-digital-twin/` | Documented; not created here (M4 documentation is not reopened) |
+| `08-m2-spatial-foundation.md` §10–§12 still contain placeholders | the file | Documented; unchanged |
+| 04 calls the catalogue id (`DS-BLD-002`) the `source_id`; the implemented `data_source.source_id` is `footprints.google_open_buildings` with `catalogue_ref = DS-BLD-002` | `0001_foundation.sql` | The implemented columns are used |
+| 04 describes `asset_xref(wsp_id, …)`; the implemented table references `asset_uid` | `0002_assets_observations.sql` | The implemented key is used; `wsp_id` is one join away |
+
+### 2.1 The M4 input actually available
+
+Run `m4run-315a9a014dfc261d`, execution `m4run-315a9a014dfc261d-20261127T110745Z`, pipeline 1.2.2, output schema
+`pe-m4-inventory/2`, under `~/.local/share/pe-m4-building-inventory-stage3/trajectory-unresolved-e72daafb/runs/`.
+`run-manifest.json` SHA-256 `5a05aad3b8f539b23a51b2005b4408d01c8e6756aaae585455786437bbd4fdfc`; run directory
+3 377 160 255 B. The raw acquisition (`~/.local/share/pe-m4-building-inventory`, manifest SHA-256 `56f0ce76…f81e58`)
+is referenced through the 17 hashed inputs of the run manifest and was not opened.
+
+| Dataset (28 files) | Rows |
+|---|---:|
+| `source_occurrences` (3 files) | 9 271 116 |
+| `source_footprints` (9 files) | 5 466 427 (5 452 630 included, 13 797 excluded `below_min_area`) |
+| `building_candidates` (3 files) | 4 563 860 |
+| `candidate_members` (3 files) | 5 452 630 |
+| `match_pairs` (3 files) | 6 826 901 (974 193 `likely_same`, 2 013 652 `review`, 3 839 056 `distinct`) |
+| `shared_origin_pairs` | 7 411 |
+| `coverage_flags` | 381 356 |
+| `rejected_records` | 34 |
+| `osm_relations` / `osm_relation_members` / `h3_r9_frame` / `county_boundaries` | 1 438 / 3 086 / 74 445 / 3 |
+
+The candidate and member counts equal the reference figures of the assignment. Every file's size and SHA-256
+equal the manifest (checked by the importer before anything is read).
+
+## 3. Three identity levels and their identifiers
+
+| Level | Identifier | Scope | Stable when … | Never |
+|---|---|---|---|---|
+| 1 Source record | `source_record_key` = `srk1:` + 32 hex | one occurrence of a record: source, release, file content, locator | the same release and the same file are imported again (it hashes the file's SHA-256, the locator and the record hash) | a building identity; stable across releases |
+| 1 (M4's view) | `footprint_id` (`gob:` / `msb:` / `osm:`…) | a source record's content within a source; stored per run | the content is unchanged (Google: plus code + WKT; Microsoft: geometry text) — an OSM element keeps its id when its geometry changes | unique across sources; a building identity |
+| — | row / line number, OSM element id | a locator inside one file | — | an identity |
+| 2 Candidate | (`processing_run_id`, `candidate_id`) | one M4 processing run | never across runs: the id embeds the run and hashes the member set | a permanent identity |
+| 3 Canonical asset | `wsp:<kind>:<ULID>` (`asset.wsp_id`); relational key `asset.asset_uid` (UUID) | the platform | always: immutable, never reused | derived from geography, source or run |
+
+`source_record_key` is computed **in the database** by `twin_source_record_key(source_id, source_release,
+file_sha256, source_locator, record_sha256)` — SHA-256 over those five values joined by newlines, first 32 hex
+digits. `twin/identity/keys.py` holds the same rule for independent verification. Per source:
+
+- **Google Open Buildings** — `full_plus_code` is kept as `source_native_id` and flagged
+  `source_native_id_unique = false` where it repeats. Records are distinguished by the key (file SHA-256,
+  `csv_data_row:<n>`, record hash).
+- **Microsoft** — no native id exists in the files. The key is release + file SHA-256 + `geojsonl_line:<n>` + the
+  SHA-256 of the line. A line number alone is never treated as an identity: a changed file has another SHA-256
+  and therefore other keys.
+- **OpenStreetMap** — `way/<id>` / `relation/<id>` is kept as `source_native_id`, with the extract's replication
+  timestamp as the release. The key is release + file SHA-256 + `osm_element:<type>/<id>` (M4 records no
+  per-element hash). The element id is never used as an asset identity.
+
+Source-record key stability, candidate continuity and `wsp_id` stability are three different measurements
+(`twin/identity/measure.py`, §9); none of them is taken as proof of another.
+
+## 4. Schema
+
+Two additive migrations. Every table is owned by `twin_owner`; grants come from the role model.
+
+### 4.1 `0006_m5_identity_evidence` — evidence
+
+| Table | Key | Content | Mutability |
+|---|---|---|---|
+| `m4_run` | `run_no` (identity); UNIQUE `processing_run_id` | the logical M4 run: evidence class, run identity, config hash, match ruleset with its rules and thresholds, parameters, engine | append-only |
+| `m4_import` | `import_uid`; UNIQUE `generation_uid`; at most one `evidence_load` per run | one imported manifest: kind, execution id, manifest SHA-256, importer, `completed_at`, `reconciliation` | closed once (guard) |
+| `m4_import_dataset` | (`import_uid`, `path`) | every dataset of the manifest: rows, bytes, SHA-256, content digest, `load` / `register_only` + reason | append-only |
+| `m4_import_batch` | (`import_uid`, `path`, `batch_no`) | the checkpoint of each committed batch: first row, rows read / inserted / already present | append-only |
+| `m4_import_event` | `event_uid` | started, resumed, completed, replayed, verified, verification_failed, correction | append-only |
+| `source_release` | `release_no`; UNIQUE (`source_id`, `source_release`) | a release of a catalogued source, with the release evidence the run recorded | append-only |
+| `source_file` | `file_no`; UNIQUE (`release_no`, `file_sha256`) | a raw file: SHA-256, path, bytes, tile, locator kind | append-only |
+| `source_record` | `source_record_key` | one occurrence: file, locator, native id, record hash, the source's own attribute values | append-only |
+| `m4_source_occurrence` | (`run_no`, `source_record_key`) | what the run made of the occurrence: footprint key, role (primary / exact duplicate / variant), disposition, county | append-only |
+| `m4_source_footprint` | (`run_no`, `footprint_id`) | the source footprint: source geometry verbatim (`geom_source_wkb`), normalised geometry, attribute conflicts and their values, status and exclusion reason, QA flags | append-only |
+| `m4_footprint_key` | (`run_no`, `footprint_id`) | the register of a run's footprint identifiers, one narrow row per footprint: the foreign-key target of everything that refers to a footprint (§6.5) | append-only |
+| `m4_rejected_record` | (`run_no`, `record_key`) | records without a usable geometry, with reason and raw excerpt | append-only |
+| `m4_candidate` | (`run_no`, `candidate_id`) | the candidate group as M4 exported it, with its geometry and review reasons | append-only |
+| `m4_candidate_member` | (`run_no`, `candidate_id`, `footprint_id`); UNIQUE (`run_no`, `footprint_id`) | membership | append-only |
+| `m4_match_pair` | (`run_no`, `pair_id`) | every pair M4 evaluated: IoU, overlap, centroid distance, Hausdorff, area ratio, source confidences, height agreement, rule, confidence, band, flags | append-only |
+| `m4_shared_origin_pair` | (`run_no`, `pair_id`) | the shared-origin diagnostic with its thresholds | append-only |
+| `m4_coverage_flag` | (`run_no`, `footprint_id`, `other_source_key`) | possible-merged-footprint flags | append-only |
+| `m4_diagnostic_record` | (`run_no`, `dataset`, `record_key`) | OSM relation assembly rows and the H3 res-9 sampling frame, row by row as `json` | append-only |
+| `m4_stage_*` (9, UNLOGGED) | index on `batch_no` | one batch in flight; empty at every commit | transient |
+
+Relationships (foreign keys): `m4_source_occurrence → source_record → source_file → source_release → data_source`;
+`m4_source_footprint → m4_source_occurrence` (its primary occurrence) and `→ data_source`;
+`m4_footprint_key → m4_source_footprint` (one key per footprint);
+`m4_candidate → m4_footprint_key` (representative); `m4_candidate_member → m4_candidate, m4_footprint_key`;
+`m4_match_pair → m4_footprint_key` (both ends); `m4_shared_origin_pair → m4_match_pair`;
+`m4_coverage_flag → m4_footprint_key`; `m4_source_occurrence → m4_run`; `m4_import → dataset_generation`.
+A reference to a footprint key is a reference to a stored footprint: a key cannot exist without its footprint
+(foreign key) and no footprint is without its key (reconciliation).
+
+Indexes besides the keys: `ix_m4_candidate_geom` (GiST), `ix_m4_match_pair_a` / `_b`,
+`ix_source_record_native` (partial), `ix_m4_import_event_import`, `ux_m4_import_evidence_load` (partial unique).
+Indexes are kept to what integrity and the lookups of §10 need: every index of a multi-million-row table is
+maintained during the load, because the runtime role cannot build one afterwards. Geometry columns are `geometry(Geometry, 4326)` with
+`ST_IsValid AND NOT ST_IsEmpty` checks.
+
+Views: `v_source_record` (a key resolved to file and release), `v_m4_import_status` (complete / incomplete).
+
+Reused M2 structures, not duplicated: `dataset_generation` (the run manifest verbatim, one row per imported
+manifest, `source_system = 'm4_inventory'`), `publication_event` (registered / refused), `processing_run` and
+`processing_input` (the run and its 17 hashed raw inputs plus the manifest itself), `provenance` (one record per
+source layer `source_footprints:<source>` and one for `building_candidates`), `data_source`.
+
+`data_source` additions (reference rows): `footprints.microsoft_global_ml_buildings` (DS-BLD-004) and
+`m4.building_candidates` (derived). Licences are recorded as found; `licence_verified = false`,
+`internal_use = not_authorized`, `distribution_clearance = pending_legal_review`, `legal_review = pending`.
+
+### 4.2 `0007_m5_identity_admission` — identity
+
+| Table | Key | Content | Written by |
+|---|---|---|---|
+| `wsp_identity_ledger` | `wsp_id`; UNIQUE `asset_uid` | every identifier ever issued | the `asset` insert trigger only; append-only |
+| `identity_policy` | (`policy_id`, `policy_version`) | an admission policy: scope, actor kinds, admissible M4 statuses, maximum sources, source list, review flag rule, minimum detection confidence, validation reference, approval reference, validity | migrations only |
+| `match_validation` | `validation_id` | approved validation evidence for a match ruleset | migrations only |
+| `identity_decision` | `decision_uid`; total order `decision_seq` | every decision about a candidate: admit, reject, hold_unresolved, reopen — with basis, reason, policy, actor, evidence snapshot, time | `twin_worker`; append-only |
+| `identity_admission` | `asset_uid`; UNIQUE (`run_no`, `candidate_id`); UNIQUE `idempotency_key`; UNIQUE `decision_uid` | the admission: candidate, decision, request hash, geometry basis, geometry hash, representative footprint, geometry provenance | `twin_worker`; append-only |
+| `identity_admission_member` | (`asset_uid`, `footprint_id`); UNIQUE `source_record_key` | the member source records an admission rested on | `twin_worker`; append-only |
+| `match_label_set`, `match_label` | `label_set_id`; `label_uid` | labelled pairs for future validation | `twin_worker`; append-only |
+
+Functions: `twin_mint_wsp_id(kind)`, `twin_candidate_state(run_no, candidate_id)`,
+`twin_source_record_key(…)` (0006). None is `SECURITY DEFINER`.
+
+Triggers (all bind the owner role too):
+
+| Trigger | On | Enforces |
+|---|---|---|
+| `trg_asset_ledger` | `asset` AFTER INSERT (statement) | the identifier goes on the ledger; a second issue fails on the ledger's primary key |
+| `trg_wsp_identity_ledger_guard` | ledger BEFORE INSERT | the ledger is written only through an asset insert |
+| `trg_asset_admission_required` | `asset` AFTER INSERT, deferred | a building that is not simulated has an admission at COMMIT |
+| `trg_identity_decision_check` | `identity_decision` BEFORE INSERT | the state rules and, for `admit`, the policy and evidence rules of §7 |
+| `trg_identity_decision_complete` | `identity_decision` AFTER INSERT, deferred | an `admit` decision has its admission at COMMIT |
+| `trg_identity_admission_check` | `identity_admission` BEFORE INSERT | admit decision of the same candidate; active building; origin matches the evidence class; geometry basis is the candidate's |
+| `trg_identity_admission_complete` | `identity_admission` AFTER INSERT, deferred | all members recorded with their own source record; geometry version 1 equals the candidate geometry; one cross-reference per member |
+| `trg_asset_lifecycle_check` | `asset` BEFORE UPDATE | an admitted asset that is not active is not changed again (only retired → active) |
+| `trg_asset_status_lineage` | `asset` AFTER UPDATE OF status, deferred | a lineage event of the matching kind in the same transaction |
+| `trg_asset_lineage_check` | `asset_lineage` BEFORE INSERT | named assets exist; shape of each event kind |
+
+Views: `v_candidate_identity` (every candidate with its identity state and, if admitted, its asset),
+`v_identity_admission` (an admission with its decision, policy, evidence and asset),
+`v_match_label_measure` (precision and recall of the `likely_same` band against stored labels).
+
+Changes to M2 objects — all widening, none destructive:
+
+- `asset_lineage.event_type`: the CHECK is re-created as a superset (`duplicate_correction`, `retirement`,
+  `reinstatement` added; the six existing values stay).
+- `asset_lineage.change_class`: a new STORED generated column — `physical_change`, `representation_change` or
+  `administrative_correction`, derived from the event type.
+- `asset`, `asset_lineage`: additional triggers. The M2 guards (`trg_asset_guard`,
+  `trg_asset_lineage_append_only`, …) are unchanged.
+
+`asset_uid` stays the UUID relational key; `wsp_id` keeps its format CHECK and UNIQUE constraint; `asset.status`
+keeps its five values. No `provisional` status exists and no candidate state is stored on `asset`.
+
+## 5. Privileges
+
+The role model (`ops/db/privileges.py`, `TWIN`) is extended, not changed:
+
+- 23 new tables are in `append_only`: `twin_worker` holds SELECT and INSERT on them, never UPDATE or DELETE.
+- `identity_policy` and `match_validation` are in `migration_only`: runtime roles read them; only a migration
+  (the owner role) writes them. A runtime credential cannot approve its own policy.
+- `m4_import` is the one new mutable table; its guard lets an import be closed once and never deleted.
+- `twin_api` holds SELECT only, on the new tables and views as on the old ones.
+- 11 new guards are registered, so `audit`, `runtime_self_check` and the readiness gate report a missing,
+  disabled or altered one.
+
+Details and the tests behind each line: [m5-1/security-and-privileges.md](m5-1/security-and-privileges.md).
+
+## 6. The importer
+
+`python -m PE.twin.identity import RUN_DIR --evidence-class real_data` (as `twin_worker`, after the readiness
+gate). It reads a complete M4 run directory and writes evidence only.
+
+1. **Gates, before any write.** The manifest is complete and of schema `pe-m4-inventory/2`; every dataset file
+   has the size and SHA-256 the manifest records; every dataset is known (an unknown one is refused, never
+   skipped); the files have the expected columns; the evidence class is stated (`real_data` or
+   `artificial_test_fixture`; a sample directory states `real_data_sample` itself); no other import of the run
+   is in progress (advisory lock).
+2. **Registration, one transaction.** `dataset_generation` (manifest verbatim), `publication_event`,
+   `processing_run`, `processing_input`, `provenance`, `m4_run`, `m4_import`, `m4_import_dataset`,
+   `source_release`, `source_file`. A source file must be one of the hashed inputs of the manifest. For an
+   artificial fixture the provenance is `simulated`, with a simulation run, so it can never be read as real.
+3. **Load, one transaction per batch** of `--batch-rows` file rows (default 500 000), in dependency order:
+   occurrences → footprints → rejected records → candidates → members → pairs → shared-origin pairs → coverage
+   flags → diagnostics. `COPY` into the staging table in chunks of `--chunk-rows` (default 50 000 — the only
+   rows held in memory); the batch's checks (missing keys, another run's rows, invalid or empty geometry,
+   references to rows that were not imported, duplicates) in one pass; `INSERT … SELECT … ORDER BY` the final
+   table's primary key `… ON CONFLICT DO NOTHING`; the checkpoint row; staging emptied. A failed check rolls
+   the batch back and reports the number of offending rows. A batch is written in key order so that the large
+   primary-key indexes grow sequentially instead of at random positions (§6.5).
+4. **Completion, one transaction.** Per dataset the checkpointed rows equal the manifest; per table the stored
+   rows equal the expected rows; fourteen integrity counts are zero (§6.2); M4's own input accounting is restated
+   from the stored rows. Only then `completed_at` and `reconciliation` are set.
+
+Parquet files are streamed through DuckDB and Arrow; memory is bounded by one chunk. Nothing is written to the
+run directory.
+
+### 6.1 Repeat, resume, replay, refusal
+
+| Situation | Behaviour |
+|---|---|
+| The same run directory again, import complete | nothing is written (`already_complete`) |
+| The same run directory, import incomplete | continues after the last checkpoint (`resumed`); any batch size |
+| `--replay` on a complete import | every row is staged again; `ON CONFLICT` must absorb all of them — one stored row is an error |
+| The same execution id with another manifest | refused: a changed manifest is not a repeat |
+| A file that differs from the manifest | refused before any write |
+| Another execution of the same `processing_run_id` | recorded as `equivalent_execution` (no rows loaded) only if every dataset has the same row count and content digest; otherwise refused, with a `publication_event` of action `refused` |
+| Another `processing_run_id` (other inputs, release, parameters, ruleset) | a distinct run; source records already stored are not stored again |
+| The run recorded under another evidence class | refused |
+
+Uniqueness that backs this: `m4_run.processing_run_id`, `dataset_generation (source_system,
+external_generation_id)`, `m4_import.generation_uid`, the partial unique index on the evidence load of a run,
+`source_record_key`, and the primary keys of every evidence table.
+
+### 6.2 What is reconciled
+
+Integrity counts that must be zero: footprints whose primary occurrence disagrees; occurrences classified into a
+county without a footprint; excluded occurrences that are neither a footprint nor a rejected record; included
+footprints in no candidate; members that are not included footprints; candidates whose member count or
+representative disagrees with their members; `likely_same` pairs spanning two candidates; grouped candidates not
+connected by their `likely_same` pairs; source-record keys that do not recompute; two source records at one
+locator of one file; footprints and footprint keys that do not correspond; footprint and candidate geometries whose SHA-256 (of the WKB hex, M4's rule) differs from the recorded hash; admissions without an asset.
+
+`verify RUN_ID --run-dir RUN_DIR --deep` re-hashes the files, repeats the reconciliation and reads **every row
+back** in the file's own column layout — including the columns that are stored normalised and rebuilt by joins —
+comparing an order-independent digest of the rows with the file's.
+
+### 6.3 What is loaded and what is only registered
+
+All datasets of the run are loaded except `county_boundaries` (3 rows): it is reference geometry of the M4 run,
+not identity evidence, and the twin's boundaries are the M3 administrative units. It is registered in
+`m4_import_dataset` with its checksum and that reason. The JSON reports under `reports/` are not loaded;
+`source-accounting.json` is read at completion and its per-source figures are stored in the reconciliation.
+Records outside M4's bbox prefilter are counted per file by M4 and never listed (M4's accounting contract); the
+difference is quantified per source in the reconciliation.
+
+### 6.4 Samples
+
+`python -m PE.twin.identity sample RUN_DIR --out DIR --candidates N --seed S` writes a deterministic, stratified
+subset as a run directory of its own (strata: county × source combination × M4 candidate status; every stratum
+is represented). Core candidates carry all their members and every pair M4 evaluated on them; the candidates at
+the other end of those pairs are added whole so that every reference resolves. A sample has its own run identity
+`<parent>+sample-<hash>` with `subset_of = <parent>` and evidence class `real_data_sample`; a production policy
+cannot admit anything from it.
+
+### 6.5 Three choices that make the load scale
+
+Each was made after a full-scale attempt showed the cost of the simpler form
+([performance-and-resources.md §4](m5-1/performance-and-resources.md)).
+
+1. **Batches are large and written in key order.** Most keys of the evidence are hashes (source-record keys,
+   footprint ids, candidate ids): in file order they arrive at random positions of their index. With 50 000-row
+   transactions in file order the load slowed from 15 s to 30 s per batch within the first 4 million rows, the
+   hash-keyed indexes missing the buffer cache on every insert. A batch is now up to 500 000 rows, sorted by the
+   final table's primary key before it is inserted.
+2. **Two large secondary indexes were removed** that only repeated what the keys guarantee: a unique index on
+   (`file_no`, `source_locator`) — now a reconciliation check — and an index on the occurrence's footprint key,
+   which no query of M5.1 needs.
+3. **References to a footprint go to a narrow key table.** A foreign-key check locks the row it finds. With
+   candidates, members and pairs referencing the footprint table itself, 24 million checks rewrote its wide rows
+   (two geometries each, 5 GB at full scale) at random: the candidate stage ran at about 1 000 rows per second.
+   `m4_footprint_key` holds one small row per footprint and is the target of those references.
+
+What stays random by nature: the footprint → candidate membership index, the two footprint indexes of the pair
+table, the native-id index, and the check of a footprint against its primary occurrence.
+
+## 7. Admission
+
+### 7.1 States of a candidate
+
+A candidate's state is its latest decision in `identity_decision`; it is never a column of `asset` and never a
+column of `m4_candidate`.
+
+| State | Latest decision | Meaning | May be admitted |
+|---|---|---|---|
+| `candidate` | none, or `reopen` | imported evidence; addressable by (`processing_run_id`, `candidate_id`) | yes, under a policy |
+| `unresolved` | `hold_unresolved` | an identity question is open (duplicate, split, merge, distinctness) | no |
+| `rejected` | `reject` | must not become an asset | no (a reviewer may `reopen`) |
+| `admitted` | `admit` | has an asset; final for the candidate | — |
+
+Transitions the database refuses: any decision after `admit`; `admit` unless the state is `candidate`; `reopen`
+unless rejected or unresolved, and unless by a reviewer; repeating `reject` / `hold_unresolved`;
+`hold_unresolved` on a rejected candidate.
+
+### 7.2 Policies
+
+A policy is a row of `identity_policy`, written by a migration with the owner's approval reference. **No policy
+is installed**, so nothing can be admitted in a database migrated from this repository. Rules a policy states:
+which actor kinds may decide (`system`, `reviewer`), which M4 candidate statuses are admissible, the maximum
+number of sources in a group, an optional list of admissible sources, whether candidates flagged for review are
+admissible, an optional minimum detection confidence (an unknown confidence fails it), and the geometry basis.
+
+Rules no policy row can relax (constraints and the decision trigger):
+
+- An automatic (`system`) policy admitting groups of several sources needs a `match_validation` record of the
+  same scope; a production validation must rest on an independent reference. No validation record exists:
+  **automatic cross-source merging is disabled.** A `reviewer` deciding one candidate is not an automatic merge.
+- An automatic policy cannot list the M4 statuses `ambiguous` or `within_source_duplicate`.
+- An automatic admission of a group requires every pair of its members to be `likely_same` in the stored pair
+  evidence; a chain A–B, B–C without A–C is refused whatever M4 labelled the group.
+- The evidence import of the run is complete.
+- Scope: a `test_fixture` policy admits `artificial_test_fixture` runs only; a `production` policy admits
+  `real_data` runs only — never a sample, never a fixture.
+- A source record backs one admission only (`ux_identity_admission_member_record`): a candidate of another run
+  that contains an admitted record is refused, naming the existing asset.
+
+M4 match confidences are recorded in the decision's evidence; they are not used as admission authority.
+
+### 7.3 The admission transaction
+
+`admit(processing_run_id, candidate_id, policy_id, policy_version, idempotency_key, actor, actor_kind, basis,
+reason)`:
+
+1. advisory transaction lock on the candidate (the decision trigger takes the same lock);
+2. an admission with this idempotency key exists → the same request returns it (`idempotent_replay`), another
+   request raises `IdempotencyConflict`; the candidate is already admitted → its identity is returned
+   (`candidate_already_admitted`);
+3. the evidence snapshot is assembled: the candidate, its members with their source records and releases, every
+   pair among the members, the links to other candidates by band, the run, the policy;
+4. `identity_decision` (the trigger decides); `asset` with `twin_mint_wsp_id('building')`, status `active`,
+   origin `external_reference` (or `simulated` for an artificial fixture); `identity_admission`;
+   `identity_admission_member`; `asset_geometry_version` 1; `asset_xref`;
+5. COMMIT — the deferred checks run; any failure rolls everything back, including the ledger entry.
+
+### 7.4 Cross-references and geometry of an admitted asset
+
+- `asset_xref`: one row per member source record — `source_id` (the catalogue row), `external_id` = the
+  `source_record_key`, `source_version` = the source release, `match_method = 'm4_candidate_member'`,
+  `match_confidence` = the candidate's M4 match confidence for a group and NULL for a single record,
+  `review_state = 'auto_accepted'` (system) or `'reviewed'` (reviewer). The source's native id is in
+  `source_record.source_native_id`. An `external_id` is never a `wsp_id`. Nothing writes an `asset_xref` for a
+  candidate that is not an asset.
+- `asset_geometry_version` 1 is the candidate's geometry, which M4 defines as the representative member's
+  normalised geometry, unmodified. The basis (`m4_representative_member_geometry`), the geometry hash, the
+  representative footprint and the provenance record of the representative's source layer are stored in
+  `identity_admission`. Source footprint geometries stay in `m4_source_footprint`, independent of the asset.
+- InSAR `building_id` (AOI-scoped row index), Weespas `property.id` (a listing) and Commerce `shop.id` (a
+  business) are not cross-referenced in M5.1 and no catalogue row is added for them: nothing in M5.1 produces
+  such a reference, and inventing one would be a false statement about a physical building. They belong to M5.2.
+
+## 8. Lifecycle and lineage
+
+`twin/identity/lifecycle.py` — each operation is one transaction and writes its lineage event:
+
+| Operation | Status | Lineage event | `change_class` |
+|---|---|---|---|
+| `retire` | active → retired | `retirement` | administrative_correction |
+| `reinstate` | retired → active | `reinstatement` | administrative_correction |
+| `demolish` | active → demolished | `demolished` | physical_change |
+| `correct_duplicate` | active → retired | `duplicate_correction` (from the duplicate, to the survivor) | administrative_correction |
+| `merge_into` | active → merged | `merge` (from the absorbed, to the survivor) | physical_change |
+
+A duplicate correction retires the duplicate, closes its open cross-references and records them again on the
+surviving asset; it is never a `merge` and the duplicate never gets status `merged`. The identifier of every
+asset involved is unchanged and stays on the ledger. A split, and a merge or replacement that needs a new
+successor identity, are not offered: a new identity is created only by an admission, and admitting a successor
+belongs to the adjudication work of M5.2 (the lineage vocabulary and the database rules already cover them).
+
+## 9. Measurement, prepared and not yet provable
+
+- `match_label_set` / `match_label` hold labelled pairs (`same`, `different`, `split`, `merge`,
+  `not_a_building`), each referring to two stored footprints and, where M4 evaluated the pair, to that pair. No
+  pair evidence is created for a pair M4 never evaluated.
+- `measure.match_quality()` reports auto-merge precision and match recall per county from those labels. It
+  returns PASS or FAIL only for an `independent_reference` label set with at least 500 pairs in the county;
+  otherwise NOT_VERIFIED. The thresholds (0.97, 0.90, 500) are PROPOSED (05 §6.2). **No labels exist.**
+- `measure.run_continuity()` compares two imported runs level by level: source-record key stability, footprint
+  content continuity, candidate continuity; canonical `wsp_id` stability is reported NOT_VERIFIED — it needs the
+  persistent matching of M5.2 and two consecutive source releases, neither of which exists.
+
+## 10. Operations
+
+```bash
+PY=.ci-work/venvs/twin/bin/python; export PYTHONPATH=..
+export TWIN_DATABASE_URL=postgresql+psycopg2://twin_worker@db:5432/twin        # password: PGPASSFILE
+RUN=~/.local/share/pe-m4-building-inventory-stage3/trajectory-unresolved-e72daafb/runs/m4run-315a9a014dfc261d-20261127T110745Z
+
+# install / upgrade the schema (migration credential), as for every twin release
+TWIN_MIGRATION_DATABASE_URL=… $PY -m PE.twin.migrate apply --database twin
+
+# import the evidence of a run; the same command continues an interrupted import
+$PY -m PE.twin.identity import "$RUN" --evidence-class real_data
+$PY -m PE.twin.identity status                                  # complete / incomplete, rows checkpointed vs expected
+
+# verify: reconciliation again; with the run directory also the file checksums; --deep reads every row back
+$PY -m PE.twin.identity verify m4run-315a9a014dfc261d
+$PY -m PE.twin.identity verify m4run-315a9a014dfc261d --run-dir "$RUN" --deep
+$PY -m PE.twin.identity import "$RUN" --evidence-class real_data --replay      # prove a re-load stores nothing
+
+# a deterministic sample of a run, as a run directory of its own (no database involved)
+$PY -m PE.twin.identity sample "$RUN" --out ~/somewhere/sample --candidates 100000 --seed m5.1
+
+# inspect
+$PY -m PE.twin.identity outcomes                                # candidates by identity state, per run
+$PY -m PE.twin.identity show --run m4run-315a9a014dfc261d --candidate m4cand:9a014dfc261d:0f5fec340b6c09174144
+$PY -m PE.twin.identity show --wsp-id wsp:building:01…          # admission record, cross-references, lineage
+$PY -m PE.twin.identity continuity RUN_ID_A RUN_ID_B
+
+# decide (admission is refused without an approved policy — none is installed)
+$PY -m PE.twin.identity admit --run RUN_ID --candidate CANDIDATE_ID --policy POLICY_ID/VERSION \
+    --idempotency-key KEY --actor WHO --reason WHY
+$PY -m PE.twin.identity decide --run RUN_ID --candidate CANDIDATE_ID --decision hold_unresolved \
+    --basis ambiguous_pairwise_evidence --reason WHY --actor WHO
+```
+
+SQL for the same questions: `SELECT * FROM v_m4_import_status;` · `SELECT * FROM v_candidate_identity WHERE
+processing_run_id = … AND candidate_id = …;` · `SELECT * FROM v_identity_admission WHERE wsp_id = …;` ·
+`SELECT * FROM v_source_record WHERE source_record_key = …;`.
+
+Operational notes:
+
+- An interrupted import leaves an incomplete import record and the rows of its committed batches; they are not
+  usable (admission is refused) until the import completes. They cannot be deleted (append-only): finish the
+  import.
+- The importer sets its own statement timeout (`--statement-timeout-s`, default 900 s) and `work_mem` (256 MB,
+  for sorting a batch) per transaction; the runtime's lock and idle-in-transaction limits of `twin/db.py` apply
+  unchanged.
+- Staging tables are emptied by `DELETE` inside each batch transaction; the space is reclaimed by autovacuum
+  (which must stay enabled). Batches reach staging through an index, so dead rows do not slow a batch.
+- Benchmarks and acceptance scripts: `dev/m5/` (disposable clusters; evidence written outside the repository).
+
+## 11. Limits of M5.1 and what M5.2 builds on
+
+Not implemented, by scope: the Twin identity API and Weespas session authority; the Weespas resolver
+re-pointing; InSAR, Weespas and Commerce cross-references; persistent matching across runs and releases; the
+adjudication workbench and its decisions that create successor identities (split, merge into a new asset); any
+frontend; parcels, dwellings and the property hierarchy.
+
+Known limits of what is implemented:
+
+| Limit | Effect on M5.2 |
+|---|---|
+| No admission policy and no validation evidence exist; no real candidate is admitted | The registry stays empty until the owner approves a policy ([owner-decisions](m5-1/owner-decisions.md) D-1, D-2) |
+| `source_record_key` changes with every changed file; nothing links an asset to the next release's records | M5.2 must add persistent matching before `wsp_id` stability can be measured |
+| A candidate of a new run containing an admitted source record is refused, not linked | M5.2 defines the explicit continuity link; the refusal is the safe default until then |
+| Admission rules for asset kinds other than `building` do not exist; other kinds can still be inserted directly | Each later kind needs its own admission basis |
+| Simulated assets can be inserted directly (M2 test and simulation fixtures) | Documented exemption; they are never real buildings (0002) |
+| A lineage row's `recorded_by` is the database role; the acting person is inside `evidence_ref` (JSON) | M5.2's authenticated subject should become a column when the API exists |
+| The pairwise-unanimity rule of the decision trigger cannot be reached with real M4 output (M4 labels such groups `ambiguous`, which no automatic policy may list); it is defence in depth and has no direct test | None |
+| One interrupted import leaves unusable rows until it is finished; there is no purge | Operational: finish the import |
+| Licences of the three footprint sources are not verified and no internal-use authorisation is recorded for them | [owner-decisions](m5-1/owner-decisions.md) D-4 |

@@ -810,3 +810,196 @@ def test_an_m5_1a_database_with_evidence_an_admission_and_an_interrupted_import_
     ver = I.verify(eng, rid, options=I.Options(log=lambda m: None))
     eng.dispose()
     assert ver["status"] == "PASS" and all(v == 0 for v in ver["reconciliation"]["integrity"].values())
+
+
+# ---- M5.1c: benchmark source identity (dev/m5/source_identity.py, _child_bootstrap.py) -------------------------------
+def _m5_tool(name: str):
+    """A module of dev/m5 loaded from THIS checkout by path (dev/ is not a package)."""
+    import importlib.util
+    import sys
+    path = Path(__file__).resolve().parents[2] / "dev" / "m5" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"_m5_{name}", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _git(repo, *args):
+    import subprocess
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=test@example.invalid", *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+def test_m5_1c_source_digest_is_deterministic_and_sensitive_to_every_file(tmp_path):
+    SI = _m5_tool("source_identity")
+    a, b = tmp_path / "a", tmp_path / "b"
+    for root in (a, b):                                                    # the same files, written in another order
+        names = ["twin/x.py", "docs/note.md", "README.md", "ops/y.sql"]
+        for rel in (names if root is a else names[::-1]):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(f"content of {rel}\n")
+    da, db = SI.tree_digest(a), SI.tree_digest(b)
+    assert da["sha256"] == db["sha256"] and da["implementation_sha256"] == db["implementation_sha256"]
+    assert da["files"] == 4 and da["implementation_files"] == 2                # docs/ and *.md are documentation
+    (b / "docs/note.md").write_text("changed\n")                              # documentation: the full digest moves, the implementation's not
+    d = SI.tree_digest(b)
+    assert d["sha256"] != da["sha256"] and d["implementation_sha256"] == da["implementation_sha256"]
+    (b / "twin/x.py").write_text("content of twin/x.py\n ")                  # one byte of code: both move
+    assert SI.tree_digest(b)["implementation_sha256"] != da["implementation_sha256"]
+    (a / "twin/x.py").rename(a / "twin/z.py")                                 # the same bytes under another path: both move
+    assert SI.tree_digest(a)["implementation_sha256"] != da["implementation_sha256"]
+
+
+def test_m5_1c_baseline_is_the_exact_commit_and_candidate_is_the_working_tree_as_it_is(tmp_path):
+    SI = _m5_tool("source_identity")
+    repo = tmp_path / "repo"
+    (repo / "twin").mkdir(parents=True)
+    _git(repo, "init", "-q")
+    (repo / ".gitignore").write_text(".ci-work/\n*.pyc\n")
+    (repo / "twin/a.py").write_text("A = 1\n")
+    (repo / "twin/gone.py").write_text("G = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    (repo / "twin/a.py").write_text("A = 2\n")                               # a tracked modification
+    (repo / "twin/new.py").write_text("N = 1\n")                             # an untracked implementation file
+    (repo / "twin/gone.py").unlink()                                          # a tracked file deleted in the working tree
+    (repo / ".ci-work").mkdir()
+    (repo / ".ci-work/evidence.json").write_text("{}")                        # ignored: not part of the source
+    (repo / "twin/a.pyc").write_text("x")
+    b = SI.materialise_baseline(repo, base, tmp_path / "src" / "baseline")
+    c = SI.materialise_candidate(repo, tmp_path / "src" / "candidate")
+    assert sorted(b["per_file"]) == [".gitignore", "twin/a.py", "twin/gone.py"] and b["commit"] == base
+    assert (Path(b["package_dir"]) / "twin/a.py").read_text() == "A = 1\n"   # the commit's content, not the working tree's
+    assert sorted(c["per_file"]) == [".gitignore", "twin/a.py", "twin/new.py"]
+    assert (Path(c["package_dir"]) / "twin/a.py").read_text() == "A = 2\n"
+    assert c["starting_commit"] == base and c["deleted_in_working_tree"] == ["twin/gone.py"]
+    assert sorted(c["modified_or_added_files"]) == ["twin/a.py", "twin/gone.py", "twin/new.py"]
+    assert not (Path(c["package_dir"]) / ".ci-work").exists() and not Path(c["package_dir"]).is_symlink()
+    d = SI.require_distinct(b, c, repo)
+    assert d["distinct"] and d["difference"] == {"only_in_baseline": ["twin/gone.py"], "only_in_candidate": ["twin/new.py"],
+                                                 "different_content": ["twin/a.py"]}
+    # the same digest wherever the files are; a snapshot of an unchanged tree is NOT a second variant
+    again = SI.materialise_candidate(repo, tmp_path / "elsewhere" / "candidate")
+    assert again["digest"]["sha256"] == c["digest"]["sha256"]
+    with pytest.raises(SI.SourceIdentityError, match="same source digest"):
+        SI.require_distinct(c, again, repo)
+    with pytest.raises(SI.SourceIdentityError, match="same directory or nested"):
+        SI.require_distinct(c, c, repo)
+    with pytest.raises(SI.SourceIdentityError, match="full commit id"):
+        SI.materialise_baseline(repo, "HEAD", tmp_path / "src" / "x")
+    with pytest.raises(SI.SourceIdentityError, match="full commit id"):
+        SI.materialise_baseline(repo, base[:12], tmp_path / "src" / "x")
+
+
+def test_m5_1c_a_child_process_proves_which_files_it_imported_and_the_wrong_tree_is_refused(tmp_path):
+    """The defect behind an invalid benchmark, reproduced: `python -m PE.x` started in a directory beside ANOTHER tree
+    called PE imports that tree, whatever PYTHONPATH says. Started through the bootstrap from a neutral directory, the
+    process imports the intended tree, says so, and a report naming any other tree is refused."""
+    import subprocess
+    import sys
+    SI = _m5_tool("source_identity")
+    boot = Path(__file__).resolve().parents[2] / "dev" / "m5" / "_child_bootstrap.py"
+    for name in ("intended", "other"):
+        pkg = tmp_path / name / "PE"
+        pkg.mkdir(parents=True)                                               # a namespace package, like the real PE (no __init__.py)
+        (pkg / "who.py").write_text(f"import PE.part\nprint('{name}')\n")
+        (pkg / "part.py").write_text("")
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env["PYTHONPATH"] = str(tmp_path / "intended")
+    # the defect: the current directory wins over PYTHONPATH
+    wrong = subprocess.run([sys.executable, "-m", "PE.who"], env=env, cwd=str(tmp_path / "other"), capture_output=True, text=True)
+    assert wrong.stdout.strip() == "other"
+    # the control: a neutral directory, the bootstrap, and a report of what was loaded
+    neutral = tmp_path / "neutral"
+    neutral.mkdir()
+    (neutral / "_child_bootstrap.py").write_text(boot.read_text())
+    out = tmp_path / "origins.json"
+    right = subprocess.run([sys.executable, str(neutral / "_child_bootstrap.py"), "PE.who"], cwd=str(neutral), capture_output=True,
+                           text=True, env={**env, "PE_IMPORT_ORIGINS_OUT": str(out)})
+    assert right.returncode == 0 and right.stdout.strip() == "intended", right.stderr
+    origins = json.loads(out.read_text())
+    assert set(origins["modules"]) == {"PE", "PE.who", "PE.part"} and origins["cwd"] == str(neutral)
+    assert origins["package_path"] == [str(tmp_path / "intended" / "PE")]
+    # a namespace package assembled from TWO directories (both trees on the path) is refused, whichever module won
+    both = subprocess.run([sys.executable, str(neutral / "_child_bootstrap.py"), "PE.who"], cwd=str(neutral), capture_output=True, text=True,
+                          env={**env, "PYTHONPATH": os.pathsep.join([str(tmp_path / "intended"), str(tmp_path / "other")]),
+                               "PE_IMPORT_ORIGINS_OUT": str(tmp_path / "both.json")})
+    assert both.returncode == 0
+    with pytest.raises(SI.SourceIdentityError, match="assembled from"):
+        SI.check_origins(json.loads((tmp_path / "both.json").read_text()), tmp_path / "intended", [], "child")
+    ok = SI.check_origins(origins, tmp_path / "intended", [tmp_path / "other"], "child")
+    assert ok["modules_checked"] == 2 and ok["all_under_expected_root"]      # PE itself is a namespace: its PATH is what is checked
+    with pytest.raises(SI.SourceIdentityError, match="assembled from"):
+        SI.check_origins(origins, tmp_path / "other", [], "child")                      # measured as the wrong variant
+    with pytest.raises(SI.SourceIdentityError, match="inside"):
+        SI.check_origins(origins, tmp_path / "intended", [tmp_path / "intended" / "PE"], "child")
+    with pytest.raises(SI.SourceIdentityError, match="reported no module"):
+        SI.check_origins({"modules": {}}, tmp_path / "intended", [], "child")            # no report is no proof
+    # the report is written also when the module exits with an error
+    (tmp_path / "intended" / "PE" / "fails.py").write_text("import sys\nsys.exit(3)\n")
+    out.unlink()
+    failed = subprocess.run([sys.executable, str(neutral / "_child_bootstrap.py"), "PE.fails"], cwd=str(neutral), capture_output=True,
+                            text=True, env={**env, "PE_IMPORT_ORIGINS_OUT": str(out)})
+    assert failed.returncode == 3 and "PE.fails" in json.loads(out.read_text())["modules"]
+
+
+def test_m5_1c_benchmark_scripts_measure_their_own_checkout_and_share_one_cluster_configuration(monkeypatch):
+    X = _m5_tool("common")
+    origin = X.require_own_checkout()                                         # this suite imports the checkout it is part of
+    assert origin["package_dir_resolved"] == str(Path(__file__).resolve().parents[2])
+    env = X.child_env(TWIN_DATABASE_URL="x")
+    assert os.path.isabs(env["PYTHONPATH"]) and (Path(env["PYTHONPATH"]) / "PE").resolve() == Path(__file__).resolve().parents[2]
+    assert "DATABASE_URL" not in env
+    monkeypatch.setattr(X, "REPO", Path("/some/other/checkout"))              # the script belongs to another checkout: refused
+    with pytest.raises(SystemExit, match="source identity"):
+        X.require_own_checkout()
+    import ast
+    src = (Path(__file__).resolve().parents[2] / "dev" / "m5" / "compare_import.py").read_text()
+    settings = next(ast.literal_eval(n.value) for n in ast.walk(ast.parse(src))
+                    if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "BENCH_SETTINGS")
+    assert settings == X.BENCH_SETTINGS                                        # the comparison driver uses the same cluster settings
+    assert "import PE" not in src and "from PE" not in src                    # … and never imports the code it measures
+
+
+# ---- M5.1c: several importers at once in ONE database (distinct runs) -----------------------------------------------
+def test_m5_1c_three_distinct_runs_imported_concurrently_into_one_database_do_not_contaminate_each_other(new_twin, m4runs,
+                                                                                                         bulk_run):
+    """Runs A and B share every source record; the bulk run shares Microsoft's and OSM's. Imported at the same
+    moment into one database, each must complete and reconcile with exactly its own rows — and the result must equal
+    importing them one after another."""
+    runs = {"a": m4runs["a"], "b": m4runs["b"], "c": bulk_run["run"]}
+    mans = {"a": m4runs["manifest_a"], "b": m4runs["manifest_b"], "c": bulk_run["manifest"]}
+    assert len({m["processing_run_id"] for m in mans.values()}) == 3
+    seq = new_twin()
+    for k in ("a", "b", "c"):
+        assert _import(seq, runs[k], batch_rows=50)["outcome"] == "completed"
+    db = new_twin()
+    engines = [db.worker() for _ in runs]
+    results, errors = _race(3, lambda i: I.import_run(engines[i], runs["abc"[i]], evidence_class=FIXTURE,
+                                                      options=I.Options(log=lambda m: None, batch_rows=50)))
+    for e in engines:
+        e.dispose()
+    assert errors == [None] * 3, [repr(e) for e in errors if e]
+    for rep, k in zip(results, "abc"):
+        assert rep["outcome"] == "completed" and rep["status"] == "PASS" and rep["reconciliation"]["status"] == "PASS", k
+        assert all(v == 0 for v in rep["reconciliation"]["integrity"].values()), k
+        assert sum(d["rows_existing"] for d in rep["datasets"]) == 0, k
+        expected = sum(o["rows"] for o in mans[k]["outputs"] if o["dataset"] != "county_boundaries")
+        assert sum(d["rows_read"] for d in rep["datasets"]) == expected, k
+    sup, sup_seq = db.superuser(), seq.superuser()
+    assert rows(sup, "SELECT status FROM v_m4_import_status ORDER BY processing_run_id") == [("complete",)] * 3
+    per_run = """SELECT r.processing_run_id, (SELECT count(*) FROM m4_source_occurrence x WHERE x.run_no = r.run_no),
+                        (SELECT count(*) FROM m4_source_footprint x WHERE x.run_no = r.run_no),
+                        (SELECT count(*) FROM m4_candidate x WHERE x.run_no = r.run_no),
+                        (SELECT count(*) FROM m4_candidate_member x WHERE x.run_no = r.run_no),
+                        (SELECT count(*) FROM m4_match_pair x WHERE x.run_no = r.run_no)
+                   FROM m4_run r ORDER BY 1"""
+    assert rows(sup, per_run) == rows(sup_seq, per_run)                       # nothing lost, nothing extra, run by run
+    shared = "SELECT count(*), count(DISTINCT (file_no, source_locator)) FROM source_record"
+    assert rows(sup, shared) == rows(sup_seq, shared)                         # shared source records stored once, as sequentially
+    assert rows(sup, shared)[0][0] == rows(sup, shared)[0][1]
+    assert table_counts(sup, STAGING_TABLES) == {t: 0 for t in STAGING_TABLES}
+    assert scalar(sup, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'") == 0
+    assert scalar(sup, "SELECT count(*) FROM m4_import_batch") == scalar(sup_seq, "SELECT count(*) FROM m4_import_batch")

@@ -26,6 +26,7 @@ def main() -> int:
     ap.add_argument("--assets", type=int, default=20_000)
     ap.add_argument("--repetitions", type=int, default=5)
     a = ap.parse_args()
+    X.require_own_checkout()
     out = X.guard_out(a.out)
     cluster = X.BenchCluster(X.guard_out(a.work or out / "pg")).start()
     doc = {"what": "M2 bulk-asset insert, before (schema 5) and after (schema 7) the M5.1 triggers", "assets_per_run": a.assets,

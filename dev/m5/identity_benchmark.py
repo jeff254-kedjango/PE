@@ -75,6 +75,7 @@ def main() -> int:
     ap.add_argument("--repetitions", type=int, default=3)
     ap.add_argument("--label", default="sample")
     a = ap.parse_args()
+    X.require_own_checkout()
     out = X.guard_out(a.out)
     work = X.guard_out(a.work or out / "pg")
     need = 100 + a.create * a.repetitions + 2000

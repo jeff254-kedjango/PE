@@ -1,14 +1,18 @@
 """Shared plumbing of the M5.1 acceptance and benchmark scripts (dev/m5): disposable PostgreSQL + PostGIS clusters
 (never a developer's or a live database), a record of the environment, and percentile helpers.
 
-Run from the repository root with the twin virtualenv and `PE` importable:
+Run with the twin virtualenv and THIS checkout importable as the package `PE`. `PYTHONPATH=..` does that only when
+the checkout directory is itself called PE; in a worktree with another name it imports whatever PE is next door.
+Every script therefore refuses to run unless the package it imported is its own checkout (require_own_checkout, M5.1c):
 
-    PY=.ci-work/venvs/twin/bin/python; export PYTHONPATH=..
+    PY=.ci-work/venvs/twin/bin/python
+    ALIAS=$(mktemp -d); ln -s "$PWD" "$ALIAS/PE"; export PYTHONPATH=$ALIAS
     $PY dev/m5/migration_acceptance.py --out EVIDENCE_DIR
     $PY dev/m5/import_benchmark.py     --run-dir SAMPLE_OR_RUN_DIR --out EVIDENCE_DIR [--work WORK_DIR]
     $PY dev/m5/identity_benchmark.py   --run-dir SAMPLE_OR_RUN_DIR --out EVIDENCE_DIR [--work WORK_DIR]
     $PY dev/m5/security_acceptance.py  --out EVIDENCE_DIR                      (M5.1b)
-    $PY dev/m5/compare_import.py       --run-dir SAMPLE_DIR --baseline-rev REV --out EVIDENCE_DIR   (M5.1b: this tree vs a commit)
+    $PY dev/m5/compare_import.py       --run-dir SAMPLE_DIR --baseline-rev <40-hex> --out EVIDENCE_DIR [--workers N]
+                                       (M5.1c: this working tree vs a commit, both materialised and verified; needs NO PYTHONPATH)
     $PY dev/m5/fullscale_audit.py      --run-dir M4_RUN_DIR --evidence OLD_EVIDENCE_DIR --out EVIDENCE_DIR   (M5.1b, read-only)
 
 Everything is written under --out / --work: outside the repository, or under its ignored `.ci-work/` directory
@@ -104,6 +108,37 @@ def guard_out(path: Path) -> Path:
     return path
 
 
+def package_origin() -> dict:
+    """Where the package under test was actually imported from, in THIS process."""
+    import PE
+    paths = [str(Path(p).resolve()) for p in PE.__path__]         # a namespace package: every directory it is assembled from
+    return {"package_path": [str(p) for p in PE.__path__], "package_dir_resolved": paths[0] if len(paths) == 1 else paths,
+            "checkout_of_this_script": str(REPO.resolve()), "sys_path_0": sys.path[0] if sys.path else None,
+            "pythonpath_env": os.environ.get("PYTHONPATH"), "cwd": os.getcwd()}
+
+
+def require_own_checkout() -> dict:
+    """An acceptance or benchmark script measures the checkout it is part of. `PYTHONPATH=..` (or a current directory
+    beside another checkout called PE) silently imports THAT checkout instead; then every number would describe other
+    code. Refuse to run unless the imported package is this script's own checkout (M5.1c)."""
+    origin = package_origin()
+    if origin["package_dir_resolved"] != origin["checkout_of_this_script"]:
+        raise SystemExit(f"source identity: package PE was imported from {origin['package_dir_resolved']}, but this script belongs to "
+                         f"{origin['checkout_of_this_script']} — set PYTHONPATH to a directory in which THIS checkout is importable as "
+                         "PE (e.g. ALIAS=$(mktemp -d); ln -s \"$PWD\" \"$ALIAS/PE\"; export PYTHONPATH=$ALIAS). Nothing was run.")
+    return origin
+
+
+def child_env(**extra: str) -> dict:
+    """The environment of a child process that must import the SAME package as this process: PYTHONPATH is the
+    absolute directory this process imported it from — never a relative path, never inherited by accident."""
+    import PE
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "DATABASE_URL")}
+    env["PYTHONPATH"] = os.path.dirname(os.path.abspath(list(PE.__path__)[0]))
+    env.update(extra)
+    return env
+
+
 def free_bytes(path: Path) -> int:
     return shutil.disk_usage(path).free
 
@@ -140,6 +175,9 @@ def environment(cluster=None) -> dict:
         "versions": {"duckdb": duckdb.__version__, "pyarrow": pyarrow.__version__, "psycopg2": psycopg2.__version__,
                      "sqlalchemy": sqlalchemy.__version__, IMPORTER_NAME: IMPORTER_VERSION},
         "git_head": subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
+        "git_status_porcelain": subprocess.run(["git", "-C", str(REPO), "status", "--porcelain"], capture_output=True,
+                                               text=True).stdout.splitlines(),
+        "source": package_origin(),
         "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     if cluster is not None:

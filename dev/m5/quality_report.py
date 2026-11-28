@@ -34,6 +34,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True, type=Path)
     a = ap.parse_args()
+    X.require_own_checkout()
     out = X.guard_out(a.out)
     work = Path(tempfile.mkdtemp(prefix="m5q"))
     cluster = X.BenchCluster(out / "pg", settings={"fsync": "off", "max_connections": "50"}).start()

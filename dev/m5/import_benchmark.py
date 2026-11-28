@@ -31,6 +31,7 @@ from sqlalchemy import text
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as X  # noqa: E402
+import source_identity as SI  # noqa: E402
 
 from PE.ops.db import privileges as P  # noqa: E402
 from PE.twin.identity import importer as I  # noqa: E402
@@ -41,17 +42,25 @@ from PE.twin.tests.identity_support import (EVIDENCE_TABLES, IDENTITY_TABLES, ST
 PY = sys.executable
 
 
+ORIGIN_CHECKS: list = []
+
+
 def cli_import(db, run_dir: Path, log: Path, *extra: str, wait: bool = True):
-    env = {**os.environ, "TWIN_DATABASE_URL": db.url("twin_worker")}
-    env.pop("DATABASE_URL", None)
-    cmd = [PY, "-m", "PE.twin.identity", "import", str(run_dir), *extra]
+    """The importer as a child process of THIS checkout: started through dev/m5/_child_bootstrap.py from the log's
+    directory (never from a directory beside another checkout), with an absolute PYTHONPATH; the files it imported
+    are checked afterwards (M5.1c). A child that is killed leaves no report: that case is not checked."""
+    origins = log.parent / f".origins-{os.getpid()}-{len(ORIGIN_CHECKS)}-{time.time_ns()}.json"
+    env = X.child_env(TWIN_DATABASE_URL=db.url("twin_worker"), PE_IMPORT_ORIGINS_OUT=str(origins))
+    cmd = [PY, str(Path(__file__).resolve().parent / "_child_bootstrap.py"), "PE.twin.identity", "import", str(run_dir), *extra]
     with open(log, "a") as err:
-        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=err, text=True, cwd=str(X.REPO))
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=err, text=True, cwd=str(log.parent))
     if not wait:
         return proc
     out, _ = proc.communicate()
     if proc.returncode != 0:
         raise SystemExit(f"import failed (exit {proc.returncode}); see {log}")
+    ORIGIN_CHECKS.append(SI.check_origins(json.loads(origins.read_text()), Path(env["PYTHONPATH"]), [], f"importer {' '.join(extra)}"))
+    origins.unlink(missing_ok=True)
     return json.loads(out)
 
 
@@ -115,6 +124,7 @@ def main() -> int:
     ap.add_argument("--attach", default=None, metavar="CLUSTER_DIR:PORT",
                     help="continue in the cluster an earlier --full run left (its import is resumed, not started again)")
     a = ap.parse_args()
+    X.require_own_checkout()
     out = X.guard_out(a.out)
     work = X.guard_out(a.work or out / "pg")
     if a.attach and not a.full:
@@ -280,6 +290,8 @@ def main() -> int:
                 and state["rows_read_on_resume"] + state["rows_skipped_as_checkpointed"] == sum(
                     n for k, n in doc["expected_rows"].items() if k != "county_boundaries")
         doc["environment"]["load_average_at_end"] = list(os.getloadavg())
+        doc["source_identity"] = {"this_process": X.package_origin(), "importer_children_checked": len(ORIGIN_CHECKS),
+                                  "all_children_imported_this_checkout": True, "checks": ORIGIN_CHECKS[:3]}
         doc["status"] = "PASS" if ok else "FAIL"
     except BaseException as exc:
         doc["status"] = "ERROR"

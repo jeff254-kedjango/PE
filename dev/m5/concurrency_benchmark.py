@@ -1,5 +1,10 @@
-"""M5.1b — 25 concurrent admission requests for ONE candidate, repeated over many candidates: correctness under
+"""M5.1b — 25 concurrent ADMISSION requests for ONE candidate, repeated over many candidates: correctness under
 contention (exactly one identity, one decision, one ledger entry, one cross-reference per member) and latency.
+
+What this is NOT (M5.1c): it does not measure concurrent IMPORTS. The importer is one process per run and has no
+parallel workers inside an import; several importers at once — each its own run or its own database — are measured,
+baseline against candidate, by `dev/m5/compare_import.py --workers N` (N importer processes, one database each, one
+cluster). This script exercises the admission service only, on the tree it belongs to.
 
     PY=.ci-work/venvs/twin/bin/python; export PYTHONPATH=<directory in which this checkout is importable as PE>
     $PY dev/m5/concurrency_benchmark.py --out .ci-work/m5-1b/evidence [--trials 60 --requests 25]
@@ -34,6 +39,7 @@ def main() -> int:
     ap.add_argument("--trials", type=int, default=60)
     ap.add_argument("--requests", type=int, default=25)
     a = ap.parse_args()
+    X.require_own_checkout()
     out = X.guard_out(a.out)
     X.require_free(out, 3 * 1024 ** 3, "concurrency benchmark")
     work = Path(tempfile.mkdtemp(prefix="m5conc"))

@@ -1,148 +1,481 @@
-"""M5.1b import performance against a baseline commit: the SAME run directory, the SAME cluster and settings, the
-same procedure, measured alternately.
+"""M5 evidence import: the working tree (candidate) against a baseline commit — a comparison that proves WHAT it ran.
 
-    PY=.ci-work/venvs/twin/bin/python; export PYTHONPATH=<directory in which this checkout is importable as PE>
-    $PY dev/m5/compare_import.py --run-dir SAMPLE_DIR --baseline-rev e56e2e9 --out .ci-work/m5-1b/evidence
+    PY=.ci-work/venvs/twin/bin/python
+    $PY dev/m5/compare_import.py --run-dir SAMPLE_DIR --baseline-rev <40-hex commit> --out .ci-work/m5-1c/benchmark [--workers N]
 
-  baseline   the tree of --baseline-rev, extracted read-only from Git (`git archive`) into WORK/baseline/PE
-  candidate  this working tree
-  procedure  one disposable cluster (durable settings: fsync on, …); one unmeasured warm-up import; then
-             --repetitions rounds, each round one import per tree into a fresh database, the order alternating
-             from round to round (b c, c b, b c, …) so that drift of a shared machine falls on both alike;
-             each database is dropped after its measurement (one sample database on disk at a time)
-  measured   end-to-end wall time and rows/s, the importer's own time per phase, the importer process's peak RSS,
-             WAL written, database growth, temporary files — per run; median and range per tree
-  budget     PROPOSED (assignment §8.1): the candidate's median throughput not more than 10 % below the baseline's
-             and its median peak RSS not more than 10 % above. If the spread of the baseline's own runs exceeds
-             the budget, the comparison cannot support a verdict and is reported NOT VERIFIED.
+It needs no PYTHONPATH and imports nothing of the package: the code under measurement is never the code that measures.
 
-A single run proves nothing: no improvement is claimed from this script, only whether the budget holds.
+  sources     both variants are MATERIALISED as real files under WORK/src (dev/m5/source_identity.py): the baseline
+              from Git's object store at the exact commit, the candidate as a copy of the working tree (tracked files
+              with their modifications + untracked files Git does not ignore). Deterministic SHA-256 digests; the two
+              roots must be distinct directories with different content. No symlink into any checkout
+  processes   every unit (dev/m5/_bench_unit.py) and every importer child (dev/m5/_child_bootstrap.py) is started
+              from a neutral directory that contains no package PE, with PYTHONPATH = ONE variant root and nothing
+              inherited; each reports the files its PE modules were loaded from, and every report is checked: all
+              under its variant root, none under the other root or the checkout. A unit that fails the check is
+              invalid — the comparison stops, FAIL, and reports nothing as measured
+  workload    one run directory for both variants (its manifest SHA-256 is recorded and compared), the importer's
+              defaults (500 000-row batches, 50 000-row COPY chunks, DuckDB 1 GB / 2 threads), one disposable cluster
+              with durable settings, one fresh database per importer, provisioned and migrated by the variant itself
+  design      one unmeasured warm-up per variant; then rounds of one unit per variant, the order alternating
+              (round 1: baseline, candidate; round 2: candidate, baseline; round 3: baseline, candidate)
+  workers     --workers N: N importer processes at the same time, each into its own database of the one cluster
+              (independent concurrent imports — the importer has no workers inside one import). N = 1 is the plain
+              import comparison
+  variability relative range (max − min) / median of throughput and of wall time, per variant; above --max-relative-
+              range (0.15) ONE further batch of three alternating rounds is run and everything valid is used. If it
+              is still above, the comparison is NOT VERIFIED — runs are never dropped to make it fit
+  budgets     candidate median throughput ≥ 90 % of the baseline's, median peak RSS ≤ 110 %, median P95 batch-commit
+              interval ≤ 110 % (M5.1c acceptance targets); WAL and temporary bytes per stored row are reported and an
+              increase above 10 % is flagged for explanation
+  resume      a unit whose record exists, is valid and carries the present source digests and manifest is not run
+              again (a multi-hour comparison survives an interrupted session); anything else is measured afresh
+
+Exit status: 0 PASS, 1 FAIL, 3 NOT VERIFIED.
 """
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
+import platform
+import shutil
+import socket
 import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import common as X  # noqa: E402
+import psycopg2
 
-BUDGET = 0.10
-ONE = Path(__file__).resolve().parent / "_import_once.py"
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+import source_identity as SI  # noqa: E402  (no package import: it hashes and copies files)
+
+# The durable settings of the M5 benchmark clusters — the same values as dev/m5/common.py BENCH_SETTINGS (that
+# module imports the package under measurement, so it is not imported here; test_identity_hardening compares the two).
+BENCH_SETTINGS = {"fsync": "on", "synchronous_commit": "on", "full_page_writes": "on", "shared_buffers": "2GB",
+                  "work_mem": "32MB", "maintenance_work_mem": "256MB", "max_wal_size": "4GB", "checkpoint_timeout": "5min",
+                  "max_connections": "100", "autovacuum": "on"}
+SUPERUSER = "pgbench"
+BUDGETS = {"median_rows_per_second_min_ratio": 0.90, "median_peak_rss_max_ratio": 1.10,
+           "median_p95_batch_commit_interval_max_ratio": 1.10, "wal_or_temp_bytes_per_row_explain_above_ratio": 1.10}
+ORDER = (("baseline", "candidate"), ("candidate", "baseline"), ("baseline", "candidate"))
+EXTENSION = (("candidate", "baseline"), ("baseline", "candidate"), ("candidate", "baseline"))
+
+
+def pg_bin() -> Path:
+    env = os.environ.get("PE_PG_BIN")
+    if env and Path(env, "initdb").exists():
+        return Path(env)
+    for d in sorted(glob.glob("/usr/lib/postgresql/*/bin"), reverse=True):
+        major = Path(d).parent.name
+        if Path(d, "initdb").exists() and Path(f"/usr/share/postgresql/{major}/extension/postgis.control").exists():
+            return Path(d)
+    raise SystemExit("no PostgreSQL server binaries with PostGIS (set PE_PG_BIN)")
+
+
+class Cluster:
+    def __init__(self, root: Path):
+        self.bin = pg_bin()
+        root.mkdir(parents=True, exist_ok=True)
+        self.dir = Path(tempfile.mkdtemp(prefix="pg", dir=root))
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        self.port = s.getsockname()[1]
+        s.close()
+
+    def start(self):
+        subprocess.run([self.bin / "initdb", "-D", self.dir / "data", "-U", SUPERUSER, "--auth=trust", "-E", "UTF8", "--locale=C"],
+                       check=True, capture_output=True)
+        opts = f"-p {self.port} -c listen_addresses=127.0.0.1 -k {self.dir} -c password_encryption=scram-sha-256 " + \
+            " ".join(f"-c {k}={v}" for k, v in BENCH_SETTINGS.items())
+        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-w", "-l", self.dir / "log", "-o", opts, "start"],
+                       check=True, capture_output=True)
+        return self
+
+    def stop(self):
+        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-m", "fast", "stop"], capture_output=True)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def query(self, sql: str):
+        con = psycopg2.connect(host="127.0.0.1", port=self.port, dbname="postgres", user=SUPERUSER)
+        try:
+            with con.cursor() as cur:
+                cur.execute(sql)
+                return cur.fetchall()
+        finally:
+            con.close()
+
+
+def environment(cluster: Cluster | None) -> dict:
+    cpu = "UNKNOWN"
+    try:
+        cpu = next(line.split(":", 1)[1].strip() for line in open("/proc/cpuinfo") if line.startswith("model name"))
+    except (OSError, StopIteration):
+        pass
+    mem = {}
+    for line in open("/proc/meminfo"):
+        k, v = line.split(":", 1)
+        if k in ("MemTotal", "MemAvailable", "SwapTotal"):
+            mem[k] = int(v.split()[0]) * 1024
+    out = {"class": "DEV (05 §1.2): a developer machine — measurements, never acceptance evidence for SRV-REF targets",
+           "cpu": cpu, "logical_cpus": os.cpu_count(), "memory_bytes": mem, "os": platform.platform(),
+           "python": platform.python_version(), "python_executable": sys.executable,
+           "load_average_1_5_15": list(os.getloadavg()), "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+           "psycopg2": psycopg2.__version__}
+    for mod in ("duckdb", "pyarrow", "sqlalchemy"):
+        try:
+            out[mod] = __import__(mod).__version__
+        except ImportError:
+            out[mod] = None
+    if cluster is not None:
+        out["postgresql"] = cluster.query("SHOW server_version")[0][0]
+        out["postgresql_settings"] = {k: cluster.query(f"SHOW {k}")[0][0] for k in sorted(
+            {*BENCH_SETTINGS, "wal_level", "effective_cache_size", "random_page_cost", "max_parallel_workers_per_gather"})}
+        out["cluster_dir"], out["cluster_system_identifier"] = str(cluster.dir), cluster.query(
+            "SELECT system_identifier::text FROM pg_control_system()")[0][0]
+    return out
 
 
 def spread(values: list[float]) -> dict:
-    return {"median": statistics.median(values), "min": min(values), "max": max(values),
-            "range_over_median": (max(values) - min(values)) / statistics.median(values) if statistics.median(values) else None,
-            "values": values}
+    med = statistics.median(values)
+    return {"n": len(values), "median": med, "min": min(values), "max": max(values),
+            "relative_range": (max(values) - min(values)) / med if med else None, "values": values}
+
+
+def summarise(units: list[dict]) -> dict:
+    def col(key):
+        return [u[key] for u in units]
+    return {"measured_runs": len(units), "labels": col("label"),
+            "wall_seconds": spread(col("wall_seconds")), "rows_per_second": spread(col("rows_per_second")),
+            "peak_rss_mb": spread(col("peak_rss_mb_max_of_workers")),
+            "peak_rss_mb_sum_of_workers": spread(col("peak_rss_mb_sum_of_workers")),
+            "batch_commit_interval_p50_s": spread(col("batch_commit_interval_p50_s")),
+            "batch_commit_interval_p95_s": spread(col("batch_commit_interval_p95_s")),
+            "batches": spread(col("batches")), "rows_stored": spread(col("rows_stored")),
+            "wal_bytes": spread(col("wal_bytes")), "wal_bytes_per_stored_row": spread(col("wal_bytes_per_stored_row")),
+            "temp_files": spread(col("temp_files")), "temp_bytes": spread(col("temp_bytes")),
+            "temp_bytes_per_stored_row": spread(col("temp_bytes_per_stored_row")),
+            "transactions_committed": spread(col("transactions_committed")),
+            "transactions_rolled_back": spread(col("transactions_rolled_back")),
+            "final_database_bytes_per_database": spread([b for u in units for b in u["final_database_bytes"]]),
+            "importer_phase_seconds_median": {k: statistics.median([c["importer_phase_seconds"][k] for u in units for c in u["children"]])
+                                              for k in units[0]["children"][0]["importer_phase_seconds"]},
+            "load_1min_max_during": col_system(units, "load_1min_max_during"),
+            "cpu_busy_fraction_during": col_system(units, "cpu_busy_fraction_during"),
+            "swap_used_during_bytes": col_system(units, "swap_used_during_bytes"),
+            "rows_lost": sum(col("rows_lost")), "duplicates": sum(col("duplicates")),
+            "failed_or_incomplete_imports": sum(col("failed_or_incomplete_imports")),
+            "reconciliation_failures": sum(col("reconciliation_failures"))}
+
+
+def col_system(units: list[dict], key: str) -> list:
+    return [u["system"][key] for u in units]
+
+
+def ratio(c: float, b: float):
+    return None if not b else c / b
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run-dir", required=True, type=Path)
-    ap.add_argument("--baseline-rev", required=True)
+    ap.add_argument("--baseline-rev", required=True, help="the full 40-character commit id of the baseline")
     ap.add_argument("--out", required=True, type=Path)
-    ap.add_argument("--work", type=Path, default=None)
-    ap.add_argument("--repetitions", type=int, default=3)
-    ap.add_argument("--no-warmup", action="store_true")
+    ap.add_argument("--work", type=Path, default=None, help="snapshots, the neutral directory and the cluster (default: OUT/work)")
+    ap.add_argument("--workers", type=int, default=1, help="importer processes at the same time, each into its own database")
+    ap.add_argument("--max-relative-range", type=float, default=0.15)
+    ap.add_argument("--min-free-gb", type=float, default=None)
+    ap.add_argument("--import-arg", action="append", default=[],
+                    help="an argument passed to every importer of BOTH variants (e.g. --evidence-class=artificial_test_fixture for a "
+                         "smoke test on an artificial run); the acceptance comparison uses none: the importer's defaults")
     a = ap.parse_args()
-    out = X.guard_out(a.out)
-    work = X.guard_out(a.work or out / "compare-work")
-    X.require_free(work, 12 * 1024 ** 3, "import comparison")
-    rev = subprocess.run(["git", "-C", str(X.REPO), "rev-parse", a.baseline_rev], check=True, capture_output=True, text=True).stdout.strip()
-    base = work / f"baseline-{rev[:12]}"
-    if not (base / "PE" / "twin").is_dir():
-        (base / "PE").mkdir(parents=True)
-        tar = subprocess.run(["git", "-C", str(X.REPO), "archive", rev], check=True, capture_output=True).stdout
-        subprocess.run(["tar", "-x", "-C", str(base / "PE")], input=tar, check=True)
-    alias = Path(tempfile.mkdtemp(prefix="pe-alias-"))
-    os.symlink(X.REPO, alias / "PE", target_is_directory=True)
-    trees = {"baseline": base, "candidate": alias}
-    cluster = X.BenchCluster(work / "pg").start()
-    runs: dict = {"baseline": [], "candidate": []}
-    try:
-        env_doc = X.environment(cluster)
+    out = a.out.expanduser().resolve()
+    ignored = REPO / ".ci-work"
+    if (REPO == out or REPO in out.parents) and not (ignored == out or ignored in out.parents):
+        raise SystemExit(f"{out} is among the tracked files: evidence goes outside the repository or under {ignored}")
+    work = (a.work or out / "work").expanduser().resolve()
+    runs_dir = out / f"runs-w{a.workers}"
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    work.mkdir(parents=True, exist_ok=True)
+    need = (a.min_free_gb if a.min_free_gb is not None else 6 + 4 * a.workers) * 1024 ** 3
+    free = shutil.disk_usage(work).free
+    if free < need:
+        raise SystemExit(f"{free / 1e9:.1f} GB free at {work}, {need / 1e9:.1f} GB required — not started")
+    run_dir = a.run_dir.expanduser().resolve()
+    manifest_sha = SI.sha256_file(run_dir / "run-manifest.json")
+    manifest = json.loads((run_dir / "run-manifest.json").read_text())
 
-        def once(tree: str, name: str, label: str) -> dict:
-            target = out / f"compare-{label}.json"
-            env = {**os.environ, "PYTHONPATH": str(trees[tree])}
-            # the very same command for both trees; only PYTHONPATH (which tree is PE) differs
-            subprocess.run([sys.executable, str(ONE), "--cluster-dir", str(cluster.dir), "--port", str(cluster.port), "--database", name,
-                            "--run-dir", str(a.run_dir), "--out", str(target), "--label", label], env=env, check=False)
-            return json.loads(target.read_text())
-        warm = None if a.no_warmup else once("candidate", "warmup", "warmup")
-        for rep in range(1, a.repetitions + 1):
-            for tree in (("baseline", "candidate") if rep % 2 else ("candidate", "baseline")):
-                r = once(tree, f"{tree}_{rep}", f"{tree}-{rep}")
-                runs[tree].append(r)
-                print(f"round {rep} {tree}: {r.get('wall_seconds')} s, {r.get('rows_per_second')} rows/s, RSS "
-                      f"{r.get('importer_process_peak_rss_mb')} MB, WAL {r.get('wal_bytes', 0) / 1e9:.2f} GB", flush=True)
+    # ---- sources: materialise, digest, prove distinct ----
+    src = work / "src"
+    baseline = SI.materialise_baseline(REPO, a.baseline_rev, src / f"baseline-{a.baseline_rev[:12]}")
+    staging = src / "candidate-staging"
+    cand = SI.materialise_candidate(REPO, staging)
+    final = src / f"candidate-{cand['digest']['sha256'][:12]}"
+    if final.exists():
+        shutil.rmtree(final)
+    staging.rename(final)
+    cand["root"], cand["package_dir"] = str(final), str(final / SI.PACKAGE)
+    recheck = SI.tree_digest(final / SI.PACKAGE)
+    if recheck["sha256"] != cand["digest"]["sha256"]:
+        raise SI.SourceIdentityError("the candidate snapshot changed after it was written")
+    distinct = SI.require_distinct(baseline, cand, REPO)
+    roots = {"baseline": Path(baseline["root"]), "candidate": Path(cand["root"])}
+    neutral = work / "neutral"
+    if neutral.exists():
+        shutil.rmtree(neutral)
+    neutral.mkdir()
+    for name in ("_bench_unit.py", "_child_bootstrap.py"):
+        shutil.copyfile(HERE / name, neutral / name)
+    if (neutral / SI.PACKAGE).exists() or (neutral.parent / SI.PACKAGE).exists():
+        raise SI.SourceIdentityError(f"{neutral} or its parent contains a directory {SI.PACKAGE}: it is not neutral")
+    identity = {
+        "what": "source identity of the M5 import comparison",
+        "checkout": str(REPO), "checkout_head": cand["starting_commit"],
+        "baseline": {k: v for k, v in baseline.items() if k != "per_file"},
+        "candidate": {k: v for k, v in cand.items() if k != "per_file"},
+        "distinct": {k: v for k, v in distinct.items() if k != "difference"},
+        "files_that_differ_between_baseline_and_candidate": distinct["difference"],
+        "neutral_directory": {"path": str(neutral), "files": sorted(p.name for p in neutral.iterdir()),
+                              "sha256": {p.name: SI.sha256_file(p) for p in sorted(neutral.iterdir())},
+                              "note": "units and importer children start here: sys.path[0] is this directory, which holds no package"},
+        "harness_files_sha256": {n: SI.sha256_file(HERE / n) for n in ("compare_import.py", "source_identity.py", "_bench_unit.py",
+                                                                    "_child_bootstrap.py")},
+    }
+    SI.write_identity(out / "source-identity.json", identity)
+    for name, doc in (("baseline", baseline), ("candidate", cand)):
+        (out / f"source-files-{name}.sha256").write_text("".join(f"{h}  {f}\n" for f, h in sorted(doc["per_file"].items())))
+    print(f"baseline  {baseline['commit']}  digest {baseline['digest']['sha256'][:16]}…  {baseline['root']}", flush=True)
+    print(f"candidate {cand['starting_commit']} + {len(cand['modified_or_added_files'])} changed files  digest "
+          f"{cand['digest']['sha256'][:16]}…  {cand['root']}", flush=True)
+
+    cluster = Cluster(work / "pg").start()
+    units: dict = {"baseline": [], "candidate": []}
+    warmups: dict = {}
+    origin_checks: list = []
+    reused: list = []
+    try:
+        env_doc = environment(cluster)
+
+        def unit(variant: str, label: str) -> dict:
+            target = runs_dir / f"{label}.json"
+            other = [r for v, r in roots.items() if v != variant]
+            if target.is_file():
+                try:
+                    old = json.loads(target.read_text())
+                except ValueError:
+                    old = {}
+                if (old.get("valid") and old.get("source_digest") == (baseline if variant == "baseline" else cand)["digest"]["sha256"]
+                        and old.get("manifest_sha256") == manifest_sha and old.get("workers") == a.workers):
+                    reused.append(label)
+                    origin_checks.extend(old.get("source_origin_checks") or [])
+                    print(f"{label}: reused (recorded {old.get('utc_end')})", flush=True)
+                    return old
+                target.rename(target.with_suffix(f".superseded-{int(time.time())}.json"))
+            env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "DATABASE_URL", "TWIN_DATABASE_URL",
+                                                                    "TWIN_MIGRATION_DATABASE_URL")}
+            env.update(PYTHONPATH=str(roots[variant]), PYTHONDONTWRITEBYTECODE="1")
+            cmd = [sys.executable, str(neutral / "_bench_unit.py"), "--cluster-dir", str(cluster.dir), "--port", str(cluster.port),
+                   "--run-dir", str(run_dir), "--out", str(target), "--label", label, "--variant", variant,
+                   "--variant-root", str(roots[variant]), "--bootstrap", str(neutral / "_child_bootstrap.py"),
+                   "--workers", str(a.workers), "--", *a.import_arg]
+            with open(runs_dir / f"{label}.unit.log", "w") as log:
+                rc = subprocess.run(cmd, env=env, cwd=str(neutral), stdout=log, stderr=subprocess.STDOUT).returncode
+            if not target.is_file():
+                raise SystemExit(f"{label}: the unit left no record (exit {rc}); see {runs_dir / (label + '.unit.log')}")
+            doc = json.loads(target.read_text())
+            # the proof: every module of the package, in the unit and in every importer child, came from this variant
+            checks = [SI.check_origins(doc["unit_origins"], roots[variant], other + [REPO / "twin", REPO / "ops"], f"{label} unit")]
+            for c in doc["children"]:
+                if c.get("origins") is None:
+                    raise SI.SourceIdentityError(f"{label} worker {c['worker']}: the importer reported no import origins")
+                checks.append(SI.check_origins(c["origins"], roots[variant], other + [REPO / "twin", REPO / "ops"],
+                                               f"{label} importer worker {c['worker']}"))
+            doc["source_digest"] = (baseline if variant == "baseline" else cand)["digest"]["sha256"]
+            doc["source_origin_checks"] = checks
+            target.write_text(json.dumps(doc, indent=1, default=str) + "\n")
+            origin_checks.extend(checks)
+            if rc != 0 or not doc["valid"]:
+                raise SystemExit(f"{label}: the import did not complete and reconcile (exit {rc}) — the comparison FAILS; "
+                                 f"record {target}")
+            if doc["manifest_sha256"] != manifest_sha:
+                raise SystemExit(f"{label}: the unit imported manifest {doc['manifest_sha256']}, expected {manifest_sha}")
+            print(f"{label}: {doc['wall_seconds']:.1f} s, {doc['rows_per_second']:,.0f} rows/s, peak RSS {doc['peak_rss_mb_max_of_workers']:.0f} MB, "
+                  f"P95 batch interval {doc['batch_commit_interval_p95_s']} s, WAL {doc['wal_bytes'] / 1e9:.2f} GB, temp "
+                  f"{doc['temp_bytes'] / 1e6:.1f} MB, load {doc['system']['load_average_before'][0]:.1f} → "
+                  f"{doc['system']['load_average_after'][0]:.1f}", flush=True)
+            return doc
+
+        for variant in ("baseline", "candidate"):
+            warmups[variant] = unit(variant, f"w{a.workers}-warmup-{variant}")
+        rounds = list(ORDER)
+        for n, order in enumerate(rounds, 1):
+            for variant in order:
+                units[variant].append(unit(variant, f"w{a.workers}-round{n}-{variant}"))
+
+        def too_variable() -> dict:
+            out_ = {}
+            for variant in units:
+                s = summarise(units[variant])
+                for key in ("rows_per_second", "wall_seconds"):
+                    if s[key]["relative_range"] > a.max_relative_range:
+                        out_[f"{variant}.{key}"] = round(s[key]["relative_range"], 4)
+            return out_
+        first_batch_variability = too_variable()
+        extended = False
+        if first_batch_variability:
+            print(f"relative range above {a.max_relative_range}: {first_batch_variability} — one further batch of three rounds", flush=True)
+            extended = True
+            for n, order in enumerate(EXTENSION, len(rounds) + 1):
+                for variant in order:
+                    units[variant].append(unit(variant, f"w{a.workers}-round{n}-{variant}"))
+            rounds += list(EXTENSION)
+        env_doc["load_average_at_end"] = list(os.getloadavg())
     finally:
         cluster.stop()
-        os.unlink(alias / "PE")
-        os.rmdir(alias)
-    ok_runs = all(r["status"] == "PASS" for rs in runs.values() for r in rs)
-    summary = {}
-    for tree, rs in runs.items():
-        summary[tree] = {"importer_version": rs[0]["importer_version"], "schema_version": rs[0]["schema_version"],
-                         "rows": rs[0].get("rows"), "wall_seconds": spread([r["wall_seconds"] for r in rs]),
-                         "rows_per_second": spread([r["rows_per_second"] for r in rs]),
-                         "peak_rss_mb": spread([r["importer_process_peak_rss_mb"] for r in rs]),
-                         "wal_gb": spread([round(r["wal_bytes"] / 1e9, 3) for r in rs]),
-                         "database_growth_gb": spread([round(r["database_growth_bytes"] / 1e9, 3) for r in rs]),
-                         "temp_bytes": [r["temp_bytes"] for r in rs], "temp_files": [r["temp_files"] for r in rs],
-                         "phase_seconds_median": {k: statistics.median([r["importer_seconds"][k] for r in rs])
-                                                  for k in rs[0]["importer_seconds"]}} if all(r["status"] == "PASS" for r in rs) else None
-    verdict = {"budget": BUDGET, "budget_status": "PROPOSED — not an approved target"}
-    if ok_runs and summary["baseline"] and summary["candidate"]:
-        b, c = summary["baseline"], summary["candidate"]
-        thr = c["rows_per_second"]["median"] / b["rows_per_second"]["median"] - 1
-        rss = c["peak_rss_mb"]["median"] / b["peak_rss_mb"]["median"] - 1
-        noise = b["rows_per_second"]["range_over_median"]
-        verdict.update(median_throughput_change=round(thr, 4), median_peak_rss_change=round(rss, 4),
-                       baseline_throughput_range_over_median=round(noise, 4))
-        if thr >= -BUDGET and rss <= BUDGET:
-            verdict["status"] = "PASS"
-            verdict["reason"] = "the candidate's median throughput and peak RSS are within the 10 % budget of the baseline's"
-        elif noise > BUDGET:
-            verdict["status"] = "NOT VERIFIED"
-            verdict["reason"] = (f"the baseline's own runs differ by {noise:.0%} of their median — more than the budget: this "
-                                 "machine cannot resolve a 10 % difference in these runs")
-        else:
-            verdict["status"] = "FAIL"
-            verdict["reason"] = "the candidate is outside the 10 % budget and the baseline's runs agree more closely than that"
-    else:
-        verdict.update(status="FAIL", reason="at least one import did not complete with reconciliation PASS")
-    doc = {"what": "M5.1b evidence import against the M5.1a baseline: same input, cluster, settings and procedure, alternating order",
-           "run_dir": str(a.run_dir), "baseline_rev": rev, "candidate": "working tree on " + env_doc["git_head"],
-           "environment": env_doc, "repetitions": a.repetitions, "warmup": warm, "runs": runs, "summary": summary, "verdict": verdict}
-    X.write_json(out / "import-comparison.json", doc)
-    md = ["# Evidence import: M5.1b working tree against the M5.1a baseline", "",
-          f"Verdict against the PROPOSED 10 % budget: **{verdict['status']}** — {verdict.get('reason')}", "",
-          f"Input `{a.run_dir}`; baseline `{rev[:12]}`; {env_doc['cpu']}, {env_doc['logical_cpus']} logical CPUs, {env_doc['ram_gb']} GB; "
-          f"PostgreSQL {env_doc.get('postgresql')}; {env_doc['utc']}.", "",
-          "| Tree | Importer | Schema | Round | Wall s | Rows/s | Peak RSS MB | WAL GB | DB growth GB | Temp bytes | Load avg (1 min) before → after |",
-          "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
-    for tree, rs in runs.items():
-        for i, r in enumerate(rs, 1):
-            md.append(f"| {tree} | {r['importer_version']} | {r['schema_version']} | {i} | {r['wall_seconds']:.1f} | {r.get('rows_per_second', 0):,.0f} | "
-                      f"{r['importer_process_peak_rss_mb']:.0f} | {r['wal_bytes'] / 1e9:.2f} | {r['database_growth_bytes'] / 1e9:.2f} | "
-                      f"{r['temp_bytes']} | {r['load_average_before'][0]:.1f} → {r['load_average_after'][0]:.1f} |")
-    for tree, s in summary.items():
-        if s:
-            md += ["", f"**{tree}** median (min–max): wall {s['wall_seconds']['median']:.1f} s ({s['wall_seconds']['min']:.1f}–{s['wall_seconds']['max']:.1f}); "
-                   f"{s['rows_per_second']['median']:,.0f} rows/s ({s['rows_per_second']['min']:,.0f}–{s['rows_per_second']['max']:,.0f}); "
-                   f"peak RSS {s['peak_rss_mb']['median']:.0f} MB ({s['peak_rss_mb']['min']:.0f}–{s['peak_rss_mb']['max']:.0f}); "
-                   f"phases (median s): {json.dumps({k: round(v, 1) for k, v in s['phase_seconds_median'].items()})}"]
-    (out / "import-comparison.md").write_text("\n".join(md) + "\n")
-    print(json.dumps(verdict))
-    return 0 if verdict["status"] != "FAIL" else 1
+
+    # ---- results ----
+    summary = {v: summarise(units[v]) for v in units}
+    b, c = summary["baseline"], summary["candidate"]
+    ratios = {"median_rows_per_second": ratio(c["rows_per_second"]["median"], b["rows_per_second"]["median"]),
+              "median_wall_seconds": ratio(c["wall_seconds"]["median"], b["wall_seconds"]["median"]),
+              "median_peak_rss": ratio(c["peak_rss_mb"]["median"], b["peak_rss_mb"]["median"]),
+              "median_p95_batch_commit_interval": ratio(c["batch_commit_interval_p95_s"]["median"], b["batch_commit_interval_p95_s"]["median"]),
+              "median_p50_batch_commit_interval": ratio(c["batch_commit_interval_p50_s"]["median"], b["batch_commit_interval_p50_s"]["median"]),
+              "median_wal_bytes_per_stored_row": ratio(c["wal_bytes_per_stored_row"]["median"], b["wal_bytes_per_stored_row"]["median"]),
+              "median_temp_bytes_per_stored_row": ratio(c["temp_bytes_per_stored_row"]["median"], b["temp_bytes_per_stored_row"]["median"]),
+              "median_final_database_bytes": ratio(c["final_database_bytes_per_database"]["median"],
+                                                   b["final_database_bytes_per_database"]["median"])}
+    remaining = {}
+    for variant in units:
+        for key in ("rows_per_second", "wall_seconds"):
+            if summary[variant][key]["relative_range"] > a.max_relative_range:
+                remaining[f"{variant}.{key}"] = round(summary[variant][key]["relative_range"], 4)
+    all_units = [u for v in units for u in units[v]]
+    same_workload = (len({u["manifest_sha256"] for u in all_units}) == 1 and all_units[0]["manifest_sha256"] == manifest_sha
+                     and len({u["rows_expected"] for u in all_units}) == 1
+                     and len({(ch["batch_rows"], ch["chunk_rows"]) for u in all_units for ch in u["children"]}) == 1
+                     and len({tuple(u["import_args"]) for u in all_units}) == 1
+                     and len({u["cluster_system_identifier"] for u in all_units}) == 1 and not reused)
+    correct = all(u["valid"] for u in all_units) and all(s["rows_lost"] == 0 and s["duplicates"] == 0
+                                                         and s["failed_or_incomplete_imports"] == 0
+                                                         and s["reconciliation_failures"] == 0 for s in summary.values())
+    expected_checks = (len(all_units) + len(warmups)) * (1 + a.workers)       # every unit and every importer child, warm-ups included
+    gates = {
+        "measured_runs_per_variant_at_least_3": {"result": {v: len(units[v]) for v in units},
+                                                 "status": "PASS" if all(len(units[v]) >= 3 for v in units) else "FAIL"},
+        "source_identity": {"result": f"{len(origin_checks)} of {expected_checks} process import-origin checks passed; roots distinct; "
+                                      "digests recorded",
+                            "status": "PASS" if len(origin_checks) == expected_checks else "NOT VERIFIED"},
+        "workload_equivalence": {"result": {"manifest_sha256": manifest_sha, "rows_expected": all_units[0]["rows_expected"],
+                                            "batch_rows_chunk_rows": [all_units[0]["children"][0]["batch_rows"], all_units[0]["children"][0]["chunk_rows"]],
+                                            "one_cluster": len({u["cluster_system_identifier"] for u in all_units}) == 1},
+                                 "status": "PASS" if same_workload else "NOT VERIFIED"},
+        "median_throughput": {"result": ratios["median_rows_per_second"], "threshold": ">= 0.90",
+                              "status": "PASS" if ratios["median_rows_per_second"] >= BUDGETS["median_rows_per_second_min_ratio"] else "FAIL"},
+        "median_peak_rss": {"result": ratios["median_peak_rss"], "threshold": "<= 1.10",
+                            "status": "PASS" if ratios["median_peak_rss"] <= BUDGETS["median_peak_rss_max_ratio"] else "FAIL"},
+        "median_p95_batch_commit_interval": {"result": ratios["median_p95_batch_commit_interval"], "threshold": "<= 1.10",
+                                             "status": "PASS" if ratios["median_p95_batch_commit_interval"]
+                                             <= BUDGETS["median_p95_batch_commit_interval_max_ratio"] else "FAIL"},
+        "import_success_and_reconciliation": {"result": {"units": len(all_units), "importers": sum(len(u["children"]) for u in all_units),
+                                                         "failed_or_incomplete": sum(s["failed_or_incomplete_imports"] for s in summary.values()),
+                                                         "rows_lost": sum(s["rows_lost"] for s in summary.values()),
+                                                         "duplicates": sum(s["duplicates"] for s in summary.values()),
+                                                         "reconciliation_failures": sum(s["reconciliation_failures"] for s in summary.values())},
+                                              "status": "PASS" if correct else "FAIL"},
+        "variability": {"result": {"first_three_rounds_above_limit": first_batch_variability, "extended": extended,
+                                   "after_all_valid_runs_above_limit": remaining, "limit": a.max_relative_range},
+                        "status": "PASS" if not remaining else "NOT VERIFIED"},
+    }
+    explain = {k: round(ratios[k], 4) for k in ("median_wal_bytes_per_stored_row", "median_temp_bytes_per_stored_row")
+               if ratios[k] is not None and ratios[k] > BUDGETS["wal_or_temp_bytes_per_row_explain_above_ratio"]}
+    if c["temp_bytes"]["median"] > 0 and b["temp_bytes"]["median"] == 0:
+        explain["temp_bytes"] = f"candidate median {c['temp_bytes']['median']} bytes, baseline 0"
+    statuses = [g["status"] for g in gates.values()]
+    overall = "FAIL" if "FAIL" in statuses else ("NOT VERIFIED" if "NOT VERIFIED" in statuses else "PASS")
+    doc = {"what": f"M5 evidence import, candidate working tree against baseline {a.baseline_rev}: {a.workers} concurrent importer(s) per unit",
+           "workers": a.workers,
+           "execution_model": "independent importer processes, each importing the run into its own database of one shared cluster; "
+                              "the importer has no parallel workers inside one import",
+           "run_dir": str(run_dir), "manifest_sha256": manifest_sha, "processing_run_id": manifest["processing_run_id"],
+           "rows_expected_per_import": all_units[0]["rows_expected"], "rows_expected_by_dataset": all_units[0]["rows_expected_by_dataset"],
+           "source_identity_file": str(out / "source-identity.json"),
+           "baseline": {"commit": baseline["commit"], "root": baseline["root"], "digest": baseline["digest"]},
+           "candidate": {"starting_commit": cand["starting_commit"], "root": cand["root"], "digest": cand["digest"],
+                         "modified_or_added_files": cand["modified_or_added_files"]},
+           "import_args_for_both_variants": a.import_arg,
+           "environment": env_doc, "budgets": BUDGETS, "round_order": [list(o) for o in rounds],
+           "warmups": {v: {k: warmups[v][k] for k in ("label", "wall_seconds", "rows_per_second", "valid")} for v in warmups},
+           "units_reused_from_an_interrupted_invocation": reused,
+           "summary": summary, "ratios_candidate_over_baseline": ratios, "increase_to_explain": explain, "gates": gates,
+           "unit_records": {v: [str(runs_dir / f"{u['label']}.json") for u in units[v]] for v in units},
+           "status": overall}
+    name = f"import-comparison-w{a.workers}"
+    (out / f"{name}.json").write_text(json.dumps(doc, indent=1, default=str) + "\n")
+    md = [f"# Evidence import, {a.workers} concurrent importer(s): candidate working tree against baseline `{a.baseline_rev[:12]}`", "",
+          f"Status: **{overall}**", "",
+          f"- baseline `{baseline['commit']}` — `{baseline['root']}` — source digest `{baseline['digest']['sha256']}`",
+          f"- candidate: working tree on `{cand['starting_commit']}` with {len(cand['modified_or_added_files'])} modified / added files — "
+          f"`{cand['root']}` — source digest `{cand['digest']['sha256']}` (implementation `{cand['digest']['implementation_sha256']}`)",
+          f"- {len(origin_checks)} processes reported their import origins; all under their variant's root",
+          f"- input `{run_dir}`, manifest SHA-256 `{manifest_sha}`, {all_units[0]['rows_expected']:,} rows per import; "
+          f"batch / chunk rows {all_units[0]['children'][0]['batch_rows']:,} / {all_units[0]['children'][0]['chunk_rows']:,}",
+          f"- {env_doc['cpu']}, {env_doc['logical_cpus']} logical CPUs, {env_doc['memory_bytes'].get('MemTotal', 0) / 2 ** 30:.2f} GiB; "
+          f"{env_doc['os']}; Python {env_doc['python']}; PostgreSQL {env_doc.get('postgresql')}; {env_doc['utc']}", "",
+          "| Round | Variant | Wall s | Rows/s | Peak RSS MB | Batches | P50 / P95 batch interval s | WAL GB | WAL B/row | Temp MB | "
+          "Commits / rollbacks | DB GB | Load before → after | Import / reconciliation |",
+          "|---|---|---:|---:|---:|---:|---|---:|---:|---:|---|---:|---|---|"]
+    for n in range(len(rounds)):
+        for variant in rounds[n]:
+            u = units[variant][n]
+            md.append(f"| {n + 1} | {variant} | {u['wall_seconds']:.1f} | {u['rows_per_second']:,.0f} | {u['peak_rss_mb_max_of_workers']:.0f} | "
+                      f"{u['batches']} | {u['batch_commit_interval_p50_s']} / {u['batch_commit_interval_p95_s']} | {u['wal_bytes'] / 1e9:.2f} | "
+                      f"{u['wal_bytes_per_stored_row']:.0f} | {u['temp_bytes'] / 1e6:.1f} | {u['transactions_committed']} / "
+                      f"{u['transactions_rolled_back']} | {max(u['final_database_bytes']) / 1e9:.2f} | "
+                      f"{u['system']['load_average_before'][0]:.1f} → {u['system']['load_average_after'][0]:.1f} | "
+                      f"{'PASS' if u['valid'] else 'FAIL'} / {'PASS' if u['reconciliation_failures'] == 0 else 'FAIL'} |")
+    md += ["", "| Metric | Baseline median (min–max; rel. range) | Candidate median (min–max; rel. range) | Candidate / baseline | Budget | Result |",
+           "|---|---|---|---:|---|---|"]
+
+    def row(label, key, rkey, budget, gate, fmt="{:,.1f}"):
+        bs, cs = b[key], c[key]
+
+        def cell(s):
+            return f"{fmt.format(s['median'])} ({fmt.format(s['min'])}–{fmt.format(s['max'])}; {s['relative_range']:.1%})" \
+                if s["relative_range"] is not None else fmt.format(s["median"])
+        r = ratios.get(rkey)
+        md.append(f"| {label} | {cell(bs)} | {cell(cs)} | {'—' if r is None else f'{r:.3f}'} | {budget} | {gate} |")
+    row("Rows per second", "rows_per_second", "median_rows_per_second", "≥ 0.90", gates["median_throughput"]["status"])
+    row("Wall seconds", "wall_seconds", "median_wall_seconds", "—", "reported")
+    row("Peak RSS MB (largest importer)", "peak_rss_mb", "median_peak_rss", "≤ 1.10", gates["median_peak_rss"]["status"])
+    row("P95 batch-commit interval s", "batch_commit_interval_p95_s", "median_p95_batch_commit_interval", "≤ 1.10",
+        gates["median_p95_batch_commit_interval"]["status"], "{:.2f}")
+    row("P50 batch-commit interval s", "batch_commit_interval_p50_s", "median_p50_batch_commit_interval", "—", "reported", "{:.2f}")
+    row("WAL bytes per stored row", "wal_bytes_per_stored_row", "median_wal_bytes_per_stored_row", "explain if > 1.10",
+        "to explain" if "median_wal_bytes_per_stored_row" in explain else "within 10 %")
+    row("Temporary bytes per stored row", "temp_bytes_per_stored_row", "median_temp_bytes_per_stored_row", "explain if > 1.10",
+        "to explain" if any(k.startswith("median_temp") or k == "temp_bytes" for k in explain) else "within 10 %", "{:.3f}")
+    row("Final database bytes", "final_database_bytes_per_database", "median_final_database_bytes", "—", "reported", "{:,.0f}")
+    md += ["", "Gates: " + "; ".join(f"{k} **{g['status']}**" for k, g in gates.items()), "",
+           f"Variability: first three rounds above {a.max_relative_range:.0%}: {first_batch_variability or 'none'}; extended: {extended}; "
+           f"after all valid runs: {remaining or 'none'}.", "",
+           f"Importer phases, median seconds — baseline: `{json.dumps({k: round(v, 1) for k, v in b['importer_phase_seconds_median'].items()})}`; "
+           f"candidate: `{json.dumps({k: round(v, 1) for k, v in c['importer_phase_seconds_median'].items()})}`", ""]
+    (out / f"{name}.md").write_text("\n".join(md) + "\n")
+    print(json.dumps({"status": overall, "ratios": {k: (None if v is None else round(v, 4)) for k, v in ratios.items()},
+                      "gates": {k: g["status"] for k, g in gates.items()}}), flush=True)
+    return {"PASS": 0, "FAIL": 1, "NOT VERIFIED": 3}[overall]
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except SI.SourceIdentityError as exc:
+        print(f"SOURCE IDENTITY NOT PROVEN — nothing is reported as measured: {exc}", file=sys.stderr)
+        sys.exit(1)

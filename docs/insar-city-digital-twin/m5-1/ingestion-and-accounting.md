@@ -163,8 +163,10 @@ complete: [full-scale-runbook.md](full-scale-runbook.md).
 
 ### 5.1 M5.1b: what changed in the importer and its accounting
 
-See [m5-1b-hardening.md](m5-1b-hardening.md). The sample results of §2–§4 above are M5.1a measurements and are
-kept as recorded; the M5.1b measurements on the same sample are in that report.
+See [11 §12](../11-m5-1-identity-foundation.md#12-m51b-hardening) and [m5-1c-verification.md](m5-1c-verification.md).
+The sample results of §2–§4 above are M5.1a measurements and are kept as recorded. M5.1b made no completed
+measurement on the sample; M5.1c imported it 24 times or more in its comparisons (every import completed and
+reconciled, 0 rows lost, 0 duplicates) — see that report.
 
 ## 6. What these results do and do not show
 

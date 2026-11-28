@@ -2017,6 +2017,33 @@ def test_r3_osm_post_normalisation_check_judges_the_geometry_the_footprint_store
     assert run["manifest"]["pipeline_version"] == "1.2.2"
 
 
+def test_r3_osm_relations_whose_rings_only_touch_are_built_at_the_default_grid_with_their_members(fx2, q2):
+    """Relations 74 (two holes touching at one vertex) and 76 (an island touching its hole's edge at one point) at the
+    default grid, 1e-7°: valid, the expected polygons and holes, area conserved as assembled AND after the footprint
+    normalisation, member evidence complete. (What a coarse grid does to them: the next test.)"""
+    assert fx2["manifest"]["parameters"]["coord_grid_deg"] == 1e-7
+    expected = {74: (1, 2, "POLYGON", [(741, "outer"), (742, "inner"), (743, "inner")]),
+                76: (2, 1, "MULTIPOLYGON", [(761, "outer"), (762, "inner"), (763, "outer")])}
+    for rid, (polygons, holes, gtype, members) in expected.items():
+        r = dict(zip(("status", "n_p", "n_h", "norm_p", "norm_h", "conserved", "residual", "tolerance", "topology", "norm_conserved",
+                      "reference", "assembled", "normalised"), q2.execute(
+            "SELECT assembly_status, n_polygons, n_holes, normalised_n_polygons, normalised_n_holes, area_conserved, "
+            "area_conservation_residual_m2, area_tolerance_m2, normalisation_preserves_topology, normalised_area_conserved, "
+            "normalised_area_reference, assembled_area_m2, normalised_area_m2 FROM rel WHERE relation_id = ?", [rid]).fetchone()))
+        assert r["status"] == "built" and (r["n_p"], r["n_h"]) == (r["norm_p"], r["norm_h"]) == (polygons, holes), rid
+        assert r["conserved"] is True and abs(r["residual"]) <= r["tolerance"], rid
+        assert r["topology"] is True and r["norm_conserved"] is True and r["reference"] == "member_rings", rid
+        assert abs(r["normalised"] - r["assembled"]) <= r["tolerance"], rid                    # the grid moved nothing measurable
+        fp_type, fp_parts, fp_holes, fp_area, source_members = _relation(q2, rid)
+        valid, status = q2.execute("SELECT ST_IsValid(geometry) AND NOT ST_IsEmpty(geometry), status FROM fp "
+                                   "WHERE source_native_id = ?", [f"relation/{rid}"]).fetchone()
+        assert (fp_type, fp_parts, fp_holes, valid, status) == (gtype, polygons, holes, True, "included"), rid
+        assert fp_area == pytest.approx(F.R2_OSM_EXPECTED[rid][1][2], rel=0.01), rid
+        assert [(m["ref"], m["role"], m["status"]) for m in json.loads(source_members)] == [(a, b, "ok") for a, b in members], rid
+        assert q2.execute("SELECT member_ref, member_role FROM relm WHERE relation_id = ? AND member_status = 'ok' "
+                          "ORDER BY member_index", [rid]).fetchall() == members, rid
+
+
 def test_r3_osm_normalisation_that_changes_polygons_or_holes_is_excluded_with_evidence(fx3, fx2, tmp_path):
     # the same extracts on a COARSER footprint grid (1e-5° ≈ 1.1 m, 1e-4° ≈ 11 m): what the footprint would then be
     reason = "osm_relation_normalisation_changes_topology"
@@ -2059,12 +2086,35 @@ def test_r3_osm_normalisation_that_changes_polygons_or_holes_is_excluded_with_ev
         assert (rel[60]["normalised_n_polygons"], rel[60]["normalised_n_holes"]) == (1, 1)          # the 6 m island is gone
         assert (rel[71]["normalised_n_polygons"], rel[71]["normalised_n_holes"]) == (1, 0)
         assert (rel[31]["normalised_n_polygons"], rel[31]["normalised_n_holes"]) == (1, 0)          # the 5 m hole is gone
-        for rid in (31, 60, 61, 71, 72):
-            assert rel[rid]["assembly_status"] == reason and rel[rid]["area_conserved"] is True, rid
+        # Relations 74 and 76 (rings that only TOUCH) are built at the default grid — 1 polygon / 2 holes and 2 polygons /
+        # 1 hole (test_r2_osm_every_fixture_relation_has_its_expected_outcome) — and the 11 m grid changes both, measured
+        # (M5.1c, .ci-work/m5-1c/osm): 74's two 10 m holes that touch at one vertex become ONE hole; 76's island (diagonals
+        # 8 m) vanishes. Each is therefore refused for exactly that reason, with what the normalisation left recorded.
+        assert (rel[74]["normalised_n_polygons"], rel[74]["normalised_n_holes"]) == (1, 1)          # 2 holes → 1
+        assert (rel[76]["normalised_n_polygons"], rel[76]["normalised_n_holes"]) == (1, 1)          # 2 polygons → 1
+        changed = (31, 60, 61, 71, 72, 74, 76)
+        assert set(changed) == {rid for rid, (st, built) in F.R2_OSM_EXPECTED.items() if built} | {31}   # every relation built at 1e-7°
+        for rid in changed:
+            r = rel[rid]
+            assert r["assembly_status"] == reason and r["area_conserved"] is True, rid
+            assert r["normalisation_preserves_topology"] is False and r["normalised_area_conserved"] is None, rid
+            assert r["n_polygons"] is None and r["n_holes"] is None, rid                             # it is not a built relation
         assert res["relation_assembly"]["status_counts"].get("built") is None
-        # refusals decided before the grid are untouched by it
-        assert {rid: r["assembly_status"] for rid, r in rel.items() if rid not in (31, 60, 61, 71, 72)} == {
+        # the rejected geometry is not staged, and the evidence of 74 and 76 stays: reason, members with their roles, tags,
+        # locator, one member row and one occurrence each
+        stg = {r[0]: r[1:] for r in con.execute("SELECT source_native_id, pre_reason, g0 IS NULL, source_members, source_tags, "
+                                                "source_locator FROM stg WHERE source_native_id IN ('relation/74', 'relation/76')"
+                                                ).fetchall()}
+        _evidence_kept(stg["relation/74"], reason, [(741, "outer"), (742, "inner"), (743, "inner")])
+        _evidence_kept(stg["relation/76"], reason, [(761, "outer"), (762, "inner"), (763, "outer")])
+        assert con.execute("SELECT relation_id, count(*) FROM osm_relation_member WHERE relation_id IN (74, 76) "
+                           "AND member_status = 'ok' GROUP BY 1 ORDER BY 1").fetchall() == [(74, 3), (76, 3)]
+        assert con.execute("SELECT count(*) FROM occ WHERE source_native_id IN ('relation/74', 'relation/76')").fetchone()[0] == 2
+        assert con.execute("SELECT count(*) FROM stg WHERE source_native_id LIKE 'relation/%' AND g0 IS NOT NULL").fetchone()[0] == 0
+        # refusals decided before the grid are untouched by it (75 — holes sharing an edge — is invalid at any grid)
+        assert {rid: r["assembly_status"] for rid, r in rel.items() if rid not in changed} == {
             32: "osm_relation_type_unsupported", **{rid: st for rid, (st, built) in F.R2_OSM_EXPECTED.items() if not built}}
+        assert rel[75]["assembly_status"] == "osm_relation_geometry_invalid" and rel[75]["normalisation_preserves_topology"] is None
     finally:
         con.close()
     with pytest.raises(InventoryError, match="coord_grid_deg"):

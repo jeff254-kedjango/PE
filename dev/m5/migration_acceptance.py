@@ -176,6 +176,7 @@ def main() -> int:
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--repetitions", type=int, default=3)
     a = ap.parse_args()
+    X.require_own_checkout()
     out = X.guard_out(a.out)
     X.require_free(out, 2 * 1024 ** 3, "migration acceptance")
     runs = [run_instance(out / "pg", path, n) for path in ("fresh", "upgrade") for n in range(1, a.repetitions + 1)]

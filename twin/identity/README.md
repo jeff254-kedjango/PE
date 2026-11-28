@@ -5,7 +5,7 @@ under an approved policy. Backend only: no API, no frontend (M5.2 / M5.3).
 
 Design, schema, rules and limits: `docs/insar-city-digital-twin/11-m5-1-identity-foundation.md`.
 Schema: `twin/migrations/0006_m5_identity_evidence.sql`, `0007_m5_identity_admission.sql`,
-`0008_m5_identity_hardening.sql` (M5.1b: `docs/insar-city-digital-twin/m5-1/m5-1b-hardening.md`).
+`0008_m5_identity_hardening.sql` (M5.1b; verified in M5.1c: `docs/insar-city-digital-twin/m5-1/m5-1c-verification.md`).
 
 **M5.1 is not signed off:** the full-scale real-data import has not completed (NOT VERIFIED). It is run once, by
 the procedure in `docs/insar-city-digital-twin/m5-1/full-scale-runbook.md`.

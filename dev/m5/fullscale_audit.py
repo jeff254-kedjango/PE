@@ -40,6 +40,7 @@ def main() -> int:
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--hash-files", action="store_true", help="recompute the SHA-256 of all dataset files (≈ 3 GB read)")
     a = ap.parse_args()
+    X.require_own_checkout()
     out = X.guard_out(a.out)
     manifest, msha = I.read_manifest(a.run_dir)
     entries = I.plan(manifest)

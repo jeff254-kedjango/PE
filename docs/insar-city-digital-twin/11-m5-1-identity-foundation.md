@@ -20,7 +20,7 @@ Reports of this stage (measured results, each claim classified PASS / FAIL / NOT
 | Security and privilege impact | [m5-1/security-and-privileges.md](m5-1/security-and-privileges.md) |
 | Browser-testing readiness for M5.2 | [m5-1/browser-testing-readiness.md](m5-1/browser-testing-readiness.md) |
 | Owner decisions still outstanding | [m5-1/owner-decisions.md](m5-1/owner-decisions.md) |
-| **M5.1b** hardening: changes, acceptance evidence, completion matrix, M5.2 readiness | [m5-1/m5-1b-hardening.md](m5-1/m5-1b-hardening.md) |
+| **M5.1c** verification closure: what M5.1b changed, the acceptance evidence, measured performance, limits | [m5-1/m5-1c-verification.md](m5-1/m5-1c-verification.md) |
 | **M5.1b** full-scale import: audit, runbook, final acceptance requirements | [m5-1/full-scale-runbook.md](m5-1/full-scale-runbook.md) |
 
 ## 1. What M5.1 delivers
@@ -535,8 +535,9 @@ Known limits of what is implemented:
 
 ## 12. M5.1b hardening
 
-Starting commit `e56e2e9ad9d1c3e47566028e85d9a0845692ee8e`. Everything of M5.1a above is kept; what changed, the
-evidence and the completion matrix are in [m5-1/m5-1b-hardening.md](m5-1/m5-1b-hardening.md). In short:
+Starting commit `e56e2e9ad9d1c3e47566028e85d9a0845692ee8e`, committed as `976be504`. Everything of M5.1a above is kept.
+(An `m5-1b-hardening.md` report was referenced here and never written; the verification of what M5.1b changed, with
+its evidence, is [m5-1/m5-1c-verification.md](m5-1/m5-1c-verification.md).) In short:
 
 | Area | M5.1b |
 |---|---|
@@ -545,5 +546,5 @@ evidence and the completion matrix are in [m5-1/m5-1b-hardening.md](m5-1/m5-1b-h
 | Importer 1.1.0 | key-component gate; locator and OSM typed-element checks; fail-fast on rows already stored; checkpoint-chain verification; complete accounting chain and six more integrity counts in the reconciliation; per-batch progress; `preflight`; `status --datasets`; `--wait-for-lock-s` |
 | Identifiers | `keys.py`: canonical ULID encode / decode / validate, verified against what the database mints |
 | Tests | 22 new tests (`twin/tests/test_identity_hardening.py`), among them the importer as a real child process killed with SIGKILL, resumed by a new process and repeated; the Twin test floor is raised from 164 to the suite's actual count |
-| Acceptance tooling | `dev/m5/`: migration acceptance to `0008`, security acceptance (privilege matrix and probes per role), import comparison against a baseline commit, full-scale audit; evidence under the ignored `.ci-work/m5-1b/` |
+| Acceptance tooling | `dev/m5/`: migration acceptance to `0008`, security acceptance (privilege matrix and probes per role), import comparison against a baseline commit (not completed in M5.1b, and unable to prove which code it ran — replaced in M5.1c), full-scale audit; evidence under the ignored `.ci-work/m5-1b/` |
 | Not done, by scope | no full-scale import (one run, after review); no policy, no admission of real data, no calibration; nothing of M5.2 |

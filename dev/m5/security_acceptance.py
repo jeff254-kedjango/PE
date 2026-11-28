@@ -249,6 +249,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True, type=Path)
     a = ap.parse_args()
+    X.require_own_checkout()
     out = X.guard_out(a.out)
     X.require_free(out, 2 * 1024 ** 3, "security acceptance")
     cluster = X.BenchCluster(out / "pg", settings={"fsync": "off", "max_connections": "50"}).start()

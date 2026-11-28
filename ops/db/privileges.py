@@ -21,6 +21,9 @@ The model, per database (role names are those of `WEESPAS` / `COMMERCE` below):
                      database; no TEMP. One role per process kind (API, workers), so each credential
                      can be rotated and attributed on its own.
     readonly roles   LOGIN. SELECT only (the session authority process).
+    submitter roles  (RoleModel.submitters) LOGIN, NOINHERIT. SELECT like a readonly role, plus INSERT on the
+                     tables named for the role and NOTHING else: a credential that can file a request for
+                     another process to act on, and cannot act itself (twin: the reviewer's decision request).
     migration-only   (RoleModel.migration_only) reference / bookkeeping tables the readwrite roles may
                      only READ: schema-version records, the database identity marker, the curated
                      data-source catalogue. Only a migration (the owner role) writes them.
@@ -115,25 +118,34 @@ class RoleModel:
     extensions: tuple[str, ...] = ()
     # Tables the readwrite roles may only SELECT (written by migrations, i.e. the owner role).
     migration_only: tuple[str, ...] = ()
+    # (role, tables): roles that read like a readonly role and may INSERT into the named tables only.
+    submitters: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def __post_init__(self):
-        for name in (self.owner, self.migrator, self.backup, *self.readwrite, *self.readonly):
+        for name in (self.owner, self.migrator, self.backup, *self.readwrite, *self.readonly, *self.submitter_roles):
             if not _ROLE_NAME.match(name):
                 raise ValueError(f"invalid role name {name!r}")
         if len(set(self.all_roles)) != len(self.all_roles):
             raise ValueError("role names must be distinct")
 
     @property
+    def submitter_roles(self) -> tuple[str, ...]:
+        return tuple(r for r, _ in self.submitters)
+
+    def submitter_tables(self, role: str) -> tuple[str, ...]:
+        return next((t for r, t in self.submitters if r == role), ())
+
+    @property
     def runtime(self) -> tuple[str, ...]:
-        return self.readwrite + self.readonly
+        return self.readwrite + self.readonly + self.submitter_roles
 
     @property
     def all_roles(self) -> tuple[str, ...]:
-        return (self.owner, self.migrator, *self.readwrite, *self.readonly, self.backup)
+        return (self.owner, self.migrator, *self.readwrite, *self.readonly, *self.submitter_roles, self.backup)
 
     @property
     def login_roles(self) -> tuple[str, ...]:
-        return (self.migrator, *self.readwrite, *self.readonly, self.backup)
+        return (self.migrator, *self.readwrite, *self.readonly, *self.submitter_roles, self.backup)
 
     def with_prefix(self, prefix: str) -> "RoleModel":
         """The same model under prefixed role names (roles are cluster-wide: two databases on one
@@ -141,7 +153,8 @@ class RoleModel:
         p = prefix.lower()
         return replace(self, owner=p + self.owner, migrator=p + self.migrator, backup=p + self.backup,
                        readwrite=tuple(p + r for r in self.readwrite),
-                       readonly=tuple(p + r for r in self.readonly))
+                       readonly=tuple(p + r for r in self.readonly),
+                       submitters=tuple((p + r, t) for r, t in self.submitters))
 
 
 WEESPAS = RoleModel(
@@ -180,7 +193,7 @@ COMMERCE = RoleModel(
 
 # The digital-twin spatial core (docs/insar-city-digital-twin/08-m2-spatial-foundation.md): its own
 # database, never the Weespas or commerce one. twin_worker publishes and ingests (append-only
-# lineage); twin_api — the future read-only spatial API — only reads.
+# lineage); twin_api — the read-only spatial API — only reads; twin_reviewer (M5.2) only files requests.
 _TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publication_event", "processing_run",
                      "processing_input", "simulation_run", "satellite_product", "provenance",
                      "admin_boundary_version", "coverage_record", "observation", "field_observation_detail",
@@ -196,7 +209,11 @@ _TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publicatio
                      "m4_shared_origin_pair", "m4_coverage_flag", "m4_diagnostic_record",
                      # 0007 (M5.1 identity admission): the issuance ledger, decisions, admissions, labels
                      "wsp_identity_ledger", "identity_decision", "identity_admission", "identity_admission_member",
-                     "match_label_set", "match_label")
+                     "match_label_set", "match_label",
+                     # 0009 (M5.2 identity operations): proposals, the reviewer's requests, the decisions, the
+                     # candidate → asset resolutions, registrations and the audit of restricted reads
+                     "match_proposal", "adjudication_request", "identity_adjudication", "identity_resolution",
+                     "identity_resolution_member", "asset_registration", "restricted_access_audit")
 # Row guard on the mutable identity tables: BEFORE UPDATE OR DELETE, FOR EACH ROW.
 ROW_BEFORE_UPDATE_DELETE_TGTYPE = 1 | 2 | 8 | 16
 # Deferred lineage checks: CONSTRAINT TRIGGER AFTER INSERT, FOR EACH ROW.
@@ -214,6 +231,9 @@ TWIN = RoleModel(
     migrator="twin_migrator",
     readwrite=("twin_worker",),
     readonly=("twin_api",),
+    # M5.2: the credential of the API's adjudication path. It files what an authenticated reviewer decided and
+    # records restricted reads; it cannot touch an identity — twin_worker applies a request under the database rules.
+    submitters=(("twin_reviewer", ("adjudication_request", "restricted_access_audit")),),
     backup="twin_backup",
     append_only=_TWIN_APPEND_ONLY,
     # identity_policy / match_validation (0007): owner-approved admission rules and validation evidence —
@@ -255,6 +275,21 @@ TWIN = RoleModel(
         *(Guard(t, f"trg_{t}_sealed", "twin_m4_evidence_sealed", STATEMENT_AFTER_INSERT_TGTYPE)
           for t in ("m4_candidate", "m4_candidate_member", "m4_footprint_key", "m4_match_pair")),
         Guard("asset_xref", "trg_asset_xref_source_record", "twin_asset_xref_source_record_check", ROW_BEFORE_INSERT_TGTYPE),
+        # 0009 (M5.2): version-bound requests, decisions that equal their request, resolutions under the candidate
+        # lock and complete at COMMIT, no admission of a resolved candidate, registrations and hierarchy rules
+        Guard("adjudication_request", "trg_adjudication_request_check", "twin_adjudication_request_check", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("identity_adjudication", "trg_identity_adjudication_check", "twin_identity_adjudication_check",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("identity_resolution", "trg_identity_resolution_check", "twin_identity_resolution_check", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("identity_resolution", "trg_identity_resolution_complete", "twin_identity_resolution_complete",
+              ROW_AFTER_INSERT_TGTYPE),
+        Guard("identity_admission", "trg_identity_admission_not_resolved", "twin_identity_admission_not_resolved",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("asset_registration", "trg_asset_registration_check", "twin_asset_registration_check", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("asset", "trg_asset_registration_required", "twin_asset_registration_required", ROW_AFTER_INSERT_TGTYPE),
+        Guard("asset_hierarchy", "trg_asset_hierarchy_check", "twin_asset_hierarchy_check", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("asset_hierarchy", "trg_asset_hierarchy_guard", "twin_restrict_update", ROW_BEFORE_UPDATE_DELETE_TGTYPE),
+        Guard("match_run", "trg_match_run_guard", "twin_restrict_update", ROW_BEFORE_UPDATE_DELETE_TGTYPE),
     ),
     # PostGIS is not a trusted extension: the provisioning superuser creates it.
     extensions=("postgis",),
@@ -552,7 +587,7 @@ def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) ->
         require_safe_legacy_roles(conn, model, legacy_roles)
     s, q = model.schema, (lambda n: _q(conn, n))
     rw = [q(r) for r in (*model.readwrite, *legacy_roles)]
-    ro = [q(r) for r in model.readonly]
+    ro = [q(r) for r in (*model.readonly, *model.submitter_roles)]     # a submitter reads like a readonly role
     bk = q(model.backup)
     everyone = rw + ro + [bk]
     owner = q(model.owner)
@@ -584,6 +619,10 @@ def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) ->
     for t in model.migration_only:
         if rw and _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
             conn.execute(text(f"REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON {q(s)}.{q(t)} FROM {', '.join(rw)}"))
+    for role, sub_tables in model.submitters:           # … and files requests: INSERT on its own tables, nothing more
+        for t in sub_tables:
+            if _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
+                conn.execute(text(f"GRANT INSERT ON {q(s)}.{q(t)} TO {q(role)}"))
     for sq in seqs:
         conn.execute(text(f"REVOKE ALL ON SEQUENCE {sq} FROM PUBLIC"))
         conn.execute(text(f"REVOKE ALL ON SEQUENCE {sq} FROM {', '.join(everyone)}"))
@@ -606,7 +645,7 @@ def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) ->
     # Reset drift first (a hand-added TRUNCATE in the defaults, a default grant to PUBLIC), then grant
     # exactly the model: default privileges must never hand a future table more than this.
     for kind in ("TABLES", "SEQUENCES"):
-        conn.execute(text(f"{dp} REVOKE ALL ON {kind} FROM {', '.join(['PUBLIC', *mrw, *ro])}"))
+        conn.execute(text(f"{dp} REVOKE ALL ON {kind} FROM {', '.join(['PUBLIC', *mrw, *ro])}"))    # ro: incl. submitters
     if mrw:
         conn.execute(text(f"{dp} GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {', '.join(mrw)}"))
         conn.execute(text(f"{dp} GRANT USAGE, SELECT ON SEQUENCES TO {', '.join(mrw)}"))
@@ -717,7 +756,7 @@ _TABLES_OF_SCHEMA = """
 
 def _table_privilege_findings(conn, role: str, schema: str, *, allowed: set[str],
                               required: set[str], append_only: Sequence[str],
-                              select_only: Sequence[str] = ()) -> list[str]:
+                              select_only: Sequence[str] = (), insert_tables: Sequence[str] = ()) -> list[str]:
     out = []
     checks = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
     # Only the constant privilege names above are interpolated; role and schema are bound parameters.
@@ -730,6 +769,8 @@ def _table_privilege_findings(conn, role: str, schema: str, *, allowed: set[str]
         need = required - ({"UPDATE", "DELETE"} if name in append_only else set())
         if name in select_only:                      # written by migrations only
             allow, need = allow & {"SELECT"}, need & {"SELECT"}
+        if name in insert_tables:                    # a submitter's own request tables
+            allow, need = allow | {"INSERT"}, need | {"INSERT"}
         extra = have - allow
         if extra:
             out.append(f"{role} has {', '.join(sorted(extra))} on {name}")
@@ -969,6 +1010,12 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
     for role in model.readonly:
         out += _table_privilege_findings(conn, role, s, allowed={"SELECT"}, required={"SELECT"},
                                          append_only=())
+    for role, sub_tables in model.submitters:
+        out += _table_privilege_findings(conn, role, s, allowed={"SELECT"}, required={"SELECT"},
+                                         append_only=(), insert_tables=sub_tables if schema_installed else ())
+        for t in (sub_tables if schema_installed else ()):
+            if not _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
+                out.append(f"submitter table {t} of {role} does not exist")
     for t in (model.append_only if schema_installed else ()):
         if not _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
             out.append(f"append-only table {t} does not exist")
@@ -989,7 +1036,7 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
         for p in ("USAGE", "SELECT"):
             if ("S", f"{role}:{p}") not in acl:
                 out.append(f"default privileges: new sequences would not grant {p} to {role}")
-    for role in model.readonly:
+    for role in (*model.readonly, *model.submitter_roles):
         if ("r", f"{role}:SELECT") not in acl:
             out.append(f"default privileges: new tables would not grant SELECT to {role}")
     for objtype, kind in (("r", "tables"), ("S", "sequences")):
@@ -998,7 +1045,7 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
                        "(a future migration's objects would be absent in backups)")
     for objtype, entry in sorted(acl):
         grantee, priv = entry.split(":")
-        if grantee in (*model.readonly, model.backup) and priv != "SELECT":
+        if grantee in (*model.readonly, *model.submitter_roles, model.backup) and priv != "SELECT":
             out.append(f"default privileges grant {priv} to read-only {grantee}")
         elif grantee in model.readwrite and (priv in ("TRUNCATE", "REFERENCES", "TRIGGER")
                                              or (objtype == "S" and priv == "UPDATE")):
@@ -1055,7 +1102,7 @@ def _default_privilege_grantee_findings(conn, model: RoleModel) -> list[str]:
     """The owner's default privileges in the schema may name only the model's runtime and backup
     roles (audit() checks WHAT they grant those); a grant to PUBLIC or to any other role would hand
     every table a future migration creates to it."""
-    allowed = {*model.readwrite, *model.readonly, model.backup}
+    allowed = {*model.readwrite, *model.readonly, *model.submitter_roles, model.backup}
     out = []
     for objtype, grantee, priv in _rows(conn, """
             SELECT d.defaclobjtype, CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END,

@@ -1,0 +1,622 @@
+"""The twin API application. See twin/api/__init__.py for the trust model, errors.py for the error shape.
+
+Every path under /v1 requires a Weespas session. Reviewer-only paths are marked. OpenAPI: /openapi.json, /docs.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import os
+import re
+import time
+import uuid
+from contextlib import contextmanager
+from typing import Any, Literal, Optional
+
+from fastapi import Depends, FastAPI, Header, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from PE.twin import db as twin_db
+from PE.twin.identity import adjudication as J
+from PE.twin.identity import hierarchy as H
+from PE.twin.identity import keys as K
+from PE.twin.identity import matching as M
+from PE.twin.identity.admission import IdempotencyConflict
+
+from . import API_VERSION, config, queries as Q
+from .auth import Principal, authenticate, reviewer
+from .errors import ApiError
+from .session_authority import SessionAuthority
+
+logger = logging.getLogger("twin.api")
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_SOURCE_ID = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$")
+
+
+# ---- request / response models (the OpenAPI contract) --------------------------------------------------------------
+class ErrorBody(BaseModel):
+    code: str
+    message: str
+    request_id: str
+    details: Optional[Any] = None
+
+
+class ErrorResponse(BaseModel):
+    error: ErrorBody
+
+
+class Me(BaseModel):
+    subject: str
+    role: str
+    is_reviewer: bool
+    permissions: list[str]
+    reviewer_roles: list[str]
+
+
+class Feature(BaseModel):
+    wsp_id: str = Field(description="Permanent identity wsp:<kind>:<ULID> — the key for map selection")
+    kind: str
+    status: str
+    geometry_version: int
+    geometry: dict = Field(description="GeoJSON, EPSG:4326, lon/lat")
+    provenance: Any = Field(description="Provenance summary, or the text PROVENANCE MISSING")
+
+
+class FeaturePage(BaseModel):
+    features: list[Feature]
+    count: int
+    next_cursor: Optional[str] = None
+    bounds: dict
+
+
+class SpatialSearch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    geometry: dict = Field(description="GeoJSON Point, Polygon or MultiPolygon in EPSG:4326 (lon/lat)")
+    radius_m: Optional[float] = Field(default=None, gt=0, le=config.MAX_POINT_RADIUS_M, description="For a Point")
+    status: Optional[Literal["active", "retired", "demolished", "merged", "split", "any"]] = "active"
+    limit: Optional[int] = Field(default=None, ge=1)
+    cursor: Optional[str] = None
+
+
+class Decision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    outcome: Literal["same", "different", "split", "merge", "not_a_building"]
+    merge_kind: Optional[Literal["duplicate_correction", "physical_merge"]] = None
+    reason: str = Field(min_length=3, max_length=2000, description="Why — recorded with the decision")
+    evidence_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$",
+                                      description="The fingerprint of the evidence the reviewer was shown (version binding)")
+    payload: dict = Field(default_factory=dict, description="split: children; physical_merge: merged_wsp_ids, successor, "
+                                                            "effective_date; not_a_building: applies_to")
+    confirm: Literal[True] = Field(description="The reviewer confirmed the decision in the interface")
+
+
+class DecisionResult(BaseModel):
+    request_uid: str
+    status: Literal["pending", "applied", "refused"]
+    outcome: str
+    merge_kind: Optional[str] = None
+    refusal: Optional[str] = None
+    replay: bool
+    adjudication_uid: Optional[str] = None
+    decided_at: Optional[dt.datetime] = None
+    affected_wsp_ids: list[str] = []
+    after_state: Optional[dict] = None
+    links: dict
+
+
+_ERRORS = {c: {"model": ErrorResponse} for c in (400, 401, 403, 404, 409, 413, 422, 503)}
+
+
+def _json_default(o):
+    if isinstance(o, (dt.datetime, dt.date)):
+        return o.isoformat()
+    if isinstance(o, uuid.UUID):
+        return str(o)
+    raise TypeError(type(o).__name__)
+
+
+class _Json(JSONResponse):
+    def render(self, content) -> bytes:
+        return json.dumps(content, default=_json_default, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def create_app(env=None, *, read_engine=None, review_engine=None, authority=None) -> FastAPI:
+    """The application. `read_engine` / `review_engine` / `authority` are injected by tests; a deployment passes
+    nothing and everything is built from the environment, with the readiness gate of twin/db.py."""
+    env = os.environ if env is None else env
+    settings = config.load(env)
+    if read_engine is None:
+        # 10 + 10 overflow: the request threads share this pool; a request that cannot get a connection within the
+        # connect timeout answers 503 (database_unavailable) rather than queueing without bound
+        read_engine = twin_db.runtime_engine(env, application_name="twin-api", pool_size=10)
+    if review_engine is None and settings.review_database_configured:
+        review_engine = twin_db.runtime_engine({**env, "TWIN_DATABASE_URL": env["TWIN_REVIEW_DATABASE_URL"]},
+                                               application_name="twin-api-review", pool_size=2)
+    if authority is None:
+        authority = SessionAuthority(settings.authority_url, settings.authority_secret, required=settings.authority_required,
+                                     timeout_s=settings.authority_timeout_s)
+
+    app = FastAPI(title="Weespas twin API", version=API_VERSION, default_response_class=_Json,
+                  description=__doc__ + "\n\nIdentity is permanent (`wsp:<kind>:<ULID>`). A match PROPOSAL is never an "
+                                        "identity decision; scores are an uncalibrated rule baseline.")
+    app.state.settings, app.state.read_engine, app.state.review_engine, app.state.authority = (
+        settings, read_engine, review_engine, authority)
+    if settings.cors_origins:
+        app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"],
+                           allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Access-Reason", "X-Request-ID"],
+                           expose_headers=["X-Request-ID"], max_age=600)
+
+    # ---- plumbing ---------------------------------------------------------------------------------------------------
+    @app.middleware("http")
+    async def _request_id(request: Request, call_next):
+        rid = request.headers.get("x-request-id", "")
+        request.state.request_id = rid if re.fullmatch(r"[A-Za-z0-9._-]{8,64}", rid) else uuid.uuid4().hex
+        t0 = time.perf_counter()
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request.state.request_id
+        response.headers["Server-Timing"] = f"app;dur={(time.perf_counter() - t0) * 1000:.1f}"
+        response.headers["Cache-Control"] = "no-store"          # identity state and evidence are never cached by a browser
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    def _rid(request: Request) -> str:
+        return getattr(request.state, "request_id", "unknown")
+
+    @app.exception_handler(ApiError)
+    async def _api_error(request: Request, exc: ApiError):
+        return _Json(exc.body(_rid(request)), status_code=exc.status, headers=exc.headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(request: Request, exc: RequestValidationError):
+        details = [{"where": ".".join(str(p) for p in e.get("loc", ())), "problem": e.get("msg")} for e in exc.errors()[:20]]
+        return _Json(ApiError(422, "invalid_input", "The request is not valid", details={"fields": details}).body(_rid(request)),
+                     status_code=422)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http(request: Request, exc: StarletteHTTPException):
+        code = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "error")
+        return _Json(ApiError(exc.status_code, code, str(exc.detail)).body(_rid(request)), status_code=exc.status_code)
+
+    @app.exception_handler(SQLAlchemyError)
+    async def _db(request: Request, exc: SQLAlchemyError):
+        logger.error("twin.api.database_error request_id=%s kind=%s", _rid(request), type(exc).__name__)
+        return _Json(ApiError(503, "database_unavailable", "The twin database is not available").body(_rid(request)),
+                     status_code=503, headers={"Retry-After": "2"})
+
+    @contextmanager
+    def reading():
+        """A cursor of the READ credential, in a read-only transaction that is always rolled back."""
+        raw = read_engine.raw_connection()
+        try:
+            cur = raw.cursor()
+            cur.execute("SET TRANSACTION READ ONLY")
+            yield cur
+        except Exception as exc:
+            import psycopg2
+            if isinstance(exc, psycopg2.Error):
+                logger.error("twin.api.database_error kind=%s", type(exc).__name__)
+                raise ApiError(503, "database_unavailable", "The twin database is not available",
+                               headers={"Retry-After": "2"}) from None
+            raise
+        finally:
+            try:
+                raw.rollback()
+            finally:
+                raw.close()
+
+    def _wsp(wsp_id: str) -> str:
+        if not K.WSP_ID_RE.match(wsp_id):
+            raise ApiError(422, "invalid_input", "wsp_id is not a permanent identifier (wsp:<kind>:<ULID>)")
+        return wsp_id
+
+    def _uuid(value: str, what: str) -> str:
+        if not _UUID.match(value):
+            raise ApiError(422, "invalid_input", f"{what} is not an identifier of this API")
+        return value
+
+    def _limit(limit: Optional[int], cap: int = config.PAGE_MAX, default: int = config.PAGE_DEFAULT) -> int:
+        if limit is None:
+            return min(default, cap)
+        if limit < 1:
+            raise ApiError(422, "invalid_input", "limit is at least 1")
+        return min(limit, cap)                   # a larger request is clamped, never honoured
+
+    def _status(status: Optional[str]) -> Optional[str]:
+        return None if status in (None, "any") else status
+
+    def _asset_or_404(cur, wsp_id: str) -> dict:
+        a = Q.asset(cur, _wsp(wsp_id))
+        if a is None:
+            raise ApiError(404, "not_found", "No asset has this identifier")
+        return a
+
+    def _require_review_engine():
+        if review_engine is None:
+            raise ApiError(503, "review_writes_unavailable", "The reviewer write path is not configured on this instance")
+        return review_engine
+
+    # ---- service ----------------------------------------------------------------------------------------------------
+    @app.get("/healthz", tags=["service"], summary="Liveness (no dependency is touched)")
+    def healthz():
+        return {"status": "ok", "version": API_VERSION}
+
+    @app.get("/readyz", tags=["service"], summary="Readiness: the database answers and the session authority is reachable")
+    def readyz():
+        checks = {}
+        try:
+            with reading() as cur:
+                cur.execute("SELECT max(version) FROM twin_schema_migrations")
+                checks["database"] = {"ok": True, "schema_version": cur.fetchone()[0]}
+        except ApiError:
+            checks["database"] = {"ok": False}
+        ok, detail = authority.health()
+        checks["session_authority"] = {"ok": ok, "state": detail}
+        checks["reviewer_write_path"] = {"ok": review_engine is not None,
+                                         "state": "configured" if review_engine is not None else "not configured"}
+        checks["token_verification"] = {"ok": settings.auth_configured}
+        ready = checks["database"]["ok"] and ok and settings.auth_configured
+        return _Json({"status": "ready" if ready else "not_ready", "checks": checks}, status_code=200 if ready else 503)
+
+    @app.get("/v1/me", tags=["session"], response_model=Me, responses=_ERRORS,
+             summary="Who the session is and what it may do")
+    def me(p: Principal = Depends(authenticate)):
+        perms = ["assets:read"] + (["candidates:read", "proposals:read", "review-queue:read", "adjudications:write",
+                                    "restricted:read"] if p.is_reviewer else [])
+        return {"subject": p.subject, "role": p.role, "is_reviewer": p.is_reviewer, "permissions": perms,
+                "reviewer_roles": list(settings.reviewer_roles)}
+
+    # ---- assets -----------------------------------------------------------------------------------------------------
+    def _check_bbox(cur, bbox: str) -> list[float]:
+        try:
+            vals = [float(x) for x in bbox.split(",")]
+        except ValueError:
+            raise ApiError(422, "invalid_input", "bbox is west,south,east,north in EPSG:4326") from None
+        if len(vals) != 4 or any(v != v or abs(v) == float("inf") for v in vals):
+            raise ApiError(422, "invalid_input", "bbox is west,south,east,north in EPSG:4326")
+        w, s, e, n = vals
+        if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
+            raise ApiError(422, "invalid_input", "bbox must satisfy -180 ≤ west < east ≤ 180 and -90 ≤ south < north ≤ 90")
+        km2 = Q.bbox_km2(cur, vals)
+        if km2 > settings.max_bbox_km2:
+            raise ApiError(413, "query_too_large", f"bbox covers {km2:.2f} km²; the limit is {settings.max_bbox_km2:g} km²",
+                           details={"area_km2": round(km2, 3), "max_km2": settings.max_bbox_km2})
+        return vals
+
+    def _bounds(limit: int) -> dict:
+        return {"limit": limit, "max_features": settings.max_features, "max_bbox_km2": settings.max_bbox_km2,
+                "max_point_radius_m": config.MAX_POINT_RADIUS_M, "crs": "EPSG:4326", "kinds": [Q.BUILDING]}
+
+    @app.get("/v1/assets", tags=["assets"], response_model=FeaturePage, responses=_ERRORS,
+             summary="Spatial lookup of building assets by bounding box or by point")
+    def assets(p: Principal = Depends(authenticate),
+               bbox: Optional[str] = Query(None, description="west,south,east,north (EPSG:4326)", max_length=120),
+               lon: Optional[float] = Query(None, ge=-180, le=180), lat: Optional[float] = Query(None, ge=-90, le=90),
+               radius_m: float = Query(25.0, gt=0, le=config.MAX_POINT_RADIUS_M),
+               status: Literal["active", "retired", "demolished", "merged", "split", "any"] = "active",
+               limit: Optional[int] = Query(None, ge=1), cursor: Optional[str] = Query(None, max_length=400)):
+        if (bbox is None) == (lon is None and lat is None):
+            raise ApiError(400, "invalid_request", "Give either bbox, or lon and lat")
+        n = _limit(limit, cap=settings.max_features, default=min(500, settings.max_features))
+        with reading() as cur:
+            if bbox is not None:
+                out = Q.assets_in_bbox(cur, _check_bbox(cur, bbox), status=_status(status), cursor=cursor, limit=n)
+            else:
+                if lon is None or lat is None:
+                    raise ApiError(400, "invalid_request", "A point needs both lon and lat")
+                out = Q.assets_near_point(cur, lon, lat, radius_m, status=_status(status), cursor=cursor, limit=n)
+        return {**out, "bounds": _bounds(n)}
+
+    @app.post("/v1/assets/search", tags=["assets"], response_model=FeaturePage, responses=_ERRORS,
+              summary="Spatial lookup of building assets by a GeoJSON geometry")
+    def assets_search(body: SpatialSearch, p: Principal = Depends(authenticate)):
+        g = body.geometry
+        if not isinstance(g, dict) or g.get("type") not in ("Point", "Polygon", "MultiPolygon") or "coordinates" not in g:
+            raise ApiError(422, "invalid_input", "geometry is a GeoJSON Point, Polygon or MultiPolygon")
+        if set(g) - {"type", "coordinates", "bbox"}:
+            raise ApiError(422, "invalid_input", "geometry carries no CRS or foreign members: coordinates are EPSG:4326 lon/lat")
+        text = json.dumps({"type": g["type"], "coordinates": g["coordinates"]})
+        if len(text) > 200_000:
+            raise ApiError(413, "query_too_large", "geometry is too large")
+        n = _limit(body.limit, cap=settings.max_features, default=min(500, settings.max_features))
+        with reading() as cur:
+            import psycopg2
+            try:
+                cur.execute("SAVEPOINT g")
+                facts = Q.geometry_facts(cur, text)
+            except psycopg2.Error:
+                cur.execute("ROLLBACK TO SAVEPOINT g")
+                raise ApiError(422, "invalid_input", "geometry is not valid GeoJSON geometry") from None
+            if facts["empty"] or not facts["valid"]:
+                raise ApiError(422, "invalid_input", "geometry is empty or not valid (self-intersection, unclosed ring)")
+            if facts["points"] > config.MAX_GEOMETRY_VERTICES:
+                raise ApiError(413, "query_too_large", f"geometry has {facts['points']} vertices; the limit is "
+                                                       f"{config.MAX_GEOMETRY_VERTICES}")
+            if not (-180 <= facts["xmin"] <= facts["xmax"] <= 180 and -90 <= facts["ymin"] <= facts["ymax"] <= 90):
+                raise ApiError(422, "invalid_input", "coordinates are lon/lat in EPSG:4326")
+            if g["type"] == "Point":
+                lon_, lat_ = g["coordinates"][0], g["coordinates"][1]
+                out = Q.assets_near_point(cur, lon_, lat_, body.radius_m or 25.0, status=_status(body.status), cursor=body.cursor,
+                                          limit=n)
+            else:
+                if body.radius_m is not None:
+                    raise ApiError(422, "invalid_input", "radius_m applies to a Point")
+                if facts["envelope_km2"] > settings.max_bbox_km2:
+                    raise ApiError(413, "query_too_large",
+                                   f"geometry extent covers {facts['envelope_km2']:.2f} km²; the limit is {settings.max_bbox_km2:g} km²")
+                out = Q.assets_intersecting(cur, text, status=_status(body.status), cursor=body.cursor, limit=n)
+        return {**out, "bounds": _bounds(n)}
+
+    @app.get("/v1/assets/{wsp_id}", tags=["assets"], responses=_ERRORS,
+             summary="An asset by permanent identity: status, validity, current geometry, where an ended identity leads")
+    def asset(wsp_id: str, p: Principal = Depends(authenticate)):
+        with reading() as cur:
+            a = _asset_or_404(cur, wsp_id)
+            if a["kind"] in H.RESTRICTED_KINDS and not p.is_reviewer:
+                raise ApiError(404, "not_found", "No asset has this identifier")     # existence of a dwelling is not disclosed
+            uid = a.pop("asset_uid")
+            succ = Q.successors(cur, uid)
+        a["identity"] = {"wsp_id": a["wsp_id"], "status": a["status"], "created_at": a["created_at"], "issued_at": a["issued_at"],
+                         "valid_from": a["valid_from"], "valid_to": a["valid_to"], "permanent": True,
+                         "successors": succ,
+                         "current": [a["wsp_id"]] if a["status"] == "active" else [s["wsp_id"] for s in succ if s["status"] == "active"]}
+        if not p.is_reviewer:
+            a.pop("admission", None)                # the admission evidence names candidates and policies: reviewers only
+        a["links"] = {k: f"/v1/assets/{wsp_id}/{k}" for k in ("xrefs", "geometry-versions", "lineage", "hierarchy", "attributes")}
+        return a
+
+    @app.get("/v1/assets/{wsp_id}/xrefs", tags=["assets"], responses=_ERRORS,
+             summary="Source references of an asset, open and closed, with their validity intervals")
+    def asset_xrefs(wsp_id: str, p: Principal = Depends(authenticate), limit: Optional[int] = Query(None, ge=1),
+                    cursor: Optional[str] = Query(None, max_length=600)):
+        with reading() as cur:
+            a = _asset_or_404(cur, wsp_id)
+            if a["kind"] in H.RESTRICTED_KINDS and not p.is_reviewer:
+                raise ApiError(404, "not_found", "No asset has this identifier")
+            return {"wsp_id": wsp_id, **Q.xrefs(cur, a["asset_uid"], cursor=cursor, limit=_limit(limit))}
+
+    @app.get("/v1/assets/{wsp_id}/geometry-versions", tags=["assets"], responses=_ERRORS,
+             summary="Every geometry version of an asset (a refinement never overwrites one), with provenance")
+    def asset_geometry_versions(wsp_id: str, p: Principal = Depends(authenticate)):
+        with reading() as cur:
+            a = _asset_or_404(cur, wsp_id)
+            if a["kind"] in H.RESTRICTED_KINDS and not p.is_reviewer:
+                raise ApiError(404, "not_found", "No asset has this identifier")
+            return {"wsp_id": wsp_id, "versions": Q.geometry_versions(cur, a["asset_uid"])}
+
+    @app.get("/v1/assets/{wsp_id}/lineage", tags=["assets"], responses=_ERRORS,
+             summary="Lifecycle and lineage events of an asset, oldest first")
+    def asset_lineage(wsp_id: str, p: Principal = Depends(authenticate)):
+        with reading() as cur:
+            a = _asset_or_404(cur, wsp_id)
+            if a["kind"] in H.RESTRICTED_KINDS and not p.is_reviewer:
+                raise ApiError(404, "not_found", "No asset has this identifier")
+            events = Q.lineage(cur, a["asset_uid"])
+            succ = Q.successors(cur, a["asset_uid"])
+        if not p.is_reviewer:
+            for e in events:                         # who decided is audit data: reviewers only
+                e.pop("actor_subject", None)
+                e.pop("actor", None)
+        return {"wsp_id": wsp_id, "status": a["status"], "events": events, "successors": succ}
+
+    @app.get("/v1/assets/{wsp_id}/attributes", tags=["assets"], responses=_ERRORS,
+             summary="Current attribute values by the documented precedence, with provenance and conflicts made visible")
+    def asset_attributes(wsp_id: str, p: Principal = Depends(authenticate)):
+        with reading() as cur:
+            a = _asset_or_404(cur, wsp_id)
+            if a["kind"] in H.RESTRICTED_KINDS and not p.is_reviewer:
+                raise ApiError(404, "not_found", "No asset has this identifier")
+            return {"wsp_id": wsp_id, "attributes": Q.attributes(cur, a["asset_uid"]),
+                    "note": "an attribute that is absent was not observed; absence is never 'low' or 'safe'"}
+
+    @app.get("/v1/assets/{wsp_id}/hierarchy", tags=["hierarchy"], responses=_ERRORS,
+             summary="Parents and children of an asset in the property hierarchy (restricted relations: reviewers, audited)")
+    def asset_hierarchy(wsp_id: str, request: Request, p: Principal = Depends(authenticate),
+                        valid_at: Optional[dt.date] = Query(None, description="relations that held on this date"),
+                        known_at: Optional[dt.datetime] = Query(None, description="what the registry believed at this instant"),
+                        include_restricted: bool = Query(False, description="dwellings — reviewers only, with X-Access-Reason"),
+                        x_access_reason: Optional[str] = Header(None, max_length=500)):
+        if include_restricted:
+            if not p.is_reviewer:
+                raise ApiError(403, "forbidden", "Restricted relations are limited to Weespas staff with a recorded reason")
+            if not x_access_reason or len(x_access_reason.strip()) < 3:
+                raise ApiError(400, "invalid_request", "Reading restricted relations needs a reason (X-Access-Reason)")
+        with reading() as cur:
+            a = _asset_or_404(cur, wsp_id)
+            if a["kind"] in H.RESTRICTED_KINDS and not (p.is_reviewer and include_restricted):
+                raise ApiError(404, "not_found", "No asset has this identifier")
+            asset_uid = a["asset_uid"]
+        if include_restricted:
+            # the read is recorded BEFORE anything restricted is returned; no record, no data
+            eng = _require_review_engine()
+            with eng.begin() as conn:
+                conn.exec_driver_sql(
+                    "INSERT INTO restricted_access_audit (subject, role, action, asset_uid, reason, request_id) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
+                    (p.subject, p.role, "hierarchy.read_restricted", asset_uid, x_access_reason.strip(), _rid(request)))
+        with read_engine.connect() as conn:
+            kw = {"include_restricted": include_restricted, "valid_at": valid_at, "known_at": known_at}
+            out = {"wsp_id": wsp_id, "kind": a["kind"], "parents": H.parents(conn, wsp_id, **kw),
+                   "children": H.children(conn, wsp_id, **kw),
+                   "restricted_relations": ("included" if include_restricted else
+                                            "withheld" if H.restricted_children_exist(conn, wsp_id) else "none"),
+                   "as_of": {"valid_at": valid_at, "known_at": known_at},
+                   "note": "relations state structure only: no ownership, title, tenure or occupant is recorded"}
+            conn.rollback()
+        return out
+
+    @app.get("/v1/xrefs/resolve", tags=["assets"], responses=_ERRORS,
+             summary="The building asset(s) an external identifier refers to (source records today; native InSAR / "
+                     "Weespas / Commerce identifiers once they are registered as sources)")
+    def xref_resolve(p: Principal = Depends(authenticate), source_id: str = Query(..., max_length=120),
+                     external_id: str = Query(..., min_length=1, max_length=300)):
+        if not _SOURCE_ID.match(source_id):
+            raise ApiError(422, "invalid_input", "source_id is a data-source identifier of the catalogue")
+        with reading() as cur:
+            return {"source_id": source_id, "external_id": external_id, "assets": Q.resolve_xref(cur, source_id, external_id),
+                    "note": "an external identifier is a reference, never a permanent identity"}
+
+    # ---- candidates, proposals, the review queue (reviewers) -------------------------------------------------------
+    @app.get("/v1/candidates/{processing_run_id}/{candidate_id}", tags=["review"], responses=_ERRORS,
+             summary="[reviewer] An M4 candidate with its member source records and the identity it resolves to, if any")
+    def candidate(processing_run_id: str, candidate_id: str, p: Principal = Depends(reviewer)):
+        if not K.PROCESSING_RUN_ID_RE.match(processing_run_id) or not K.CANDIDATE_ID_RE.match(candidate_id):
+            raise ApiError(422, "invalid_input", "not a run / candidate identifier")
+        with reading() as cur:
+            c = Q.candidate(cur, processing_run_id, candidate_id)
+        if c is None:
+            raise ApiError(404, "not_found", "No such candidate")
+        return c
+
+    @app.get("/v1/match-proposals", tags=["review"], responses=_ERRORS,
+             summary="[reviewer] Match proposals (non-authoritative), filterable; newest state derived")
+    def match_proposals(p: Principal = Depends(reviewer),
+                        state: Literal["open", "adjudicated", "superseded", "closed_asset_not_active", "closed_candidate_settled",
+                                       "any"] = "open",
+                        band: Optional[Literal["auto_match_band", "review_band", "distinct_band", "not_comparable"]] = None,
+                        kind: Optional[Literal["candidate_asset", "asset_asset"]] = None,
+                        county: Optional[str] = Query(None, max_length=60), review_required: Optional[bool] = None,
+                        wsp_id: Optional[str] = Query(None, max_length=80), limit: Optional[int] = Query(None, ge=1),
+                        cursor: Optional[str] = Query(None, max_length=200)):
+        if wsp_id is not None:
+            _wsp(wsp_id)
+        with reading() as cur:
+            return Q.proposals(cur, state=None if state == "any" else state, band=band, kind=kind, county=county,
+                               review_required=review_required, wsp_id=wsp_id, cursor=cursor, limit=_limit(limit))
+
+    @app.get("/v1/review-queue", tags=["review"], responses=_ERRORS,
+             summary="[reviewer] Open proposals that need a decision, oldest first, with the queue's size")
+    def review_queue(p: Principal = Depends(reviewer), county: Optional[str] = Query(None, max_length=60),
+                     band: Optional[Literal["auto_match_band", "review_band", "not_comparable"]] = None,
+                     limit: Optional[int] = Query(None, ge=1), cursor: Optional[str] = Query(None, max_length=200)):
+        with reading() as cur:
+            page = Q.proposals(cur, state="open", band=band, kind=None, county=county, review_required=True, wsp_id=None,
+                               cursor=cursor, limit=_limit(limit))
+            summary = Q.queue_summary(cur)
+        return {**page, "summary": summary,
+                "operating_mode": {"mode": M.DEFAULT_CONFIG["operating_mode"],
+                                   "meaning": "automatic matching is disabled: every proposed match waits for a reviewer",
+                                   "policy_status": M.POLICY_STATUS}}
+
+    @app.get("/v1/review-queue/rate", tags=["review"], responses=_ERRORS,
+             summary="[reviewer] The review-queue rate of a run, with numerator, denominator and breakdowns")
+    def review_queue_rate(processing_run_id: str = Query(..., max_length=60), p: Principal = Depends(reviewer)):
+        if not K.PROCESSING_RUN_ID_RE.match(processing_run_id):
+            raise ApiError(422, "invalid_input", "not a run identifier")
+        with read_engine.connect() as conn:
+            out = M.review_queue_rate(conn, processing_run_id)
+            conn.rollback()
+        return out
+
+    @app.get("/v1/match-proposals/{proposal_uid}", tags=["review"], responses=_ERRORS,
+             summary="[reviewer] One proposal with all its evidence: both subjects, geometries, features, method, versions")
+    def match_proposal(proposal_uid: str, p: Principal = Depends(reviewer)):
+        _uuid(proposal_uid, "proposal_uid")
+        with reading() as cur:
+            out = Q.proposal(cur, proposal_uid)
+        if out is None:
+            raise ApiError(404, "not_found", "No such proposal")
+        with read_engine.connect() as conn:
+            out["decisions"] = J.history(conn, proposal_uid=proposal_uid)
+            conn.rollback()
+        return out
+
+    @app.get("/v1/assets/{wsp_id}/adjudications", tags=["review"], responses=_ERRORS,
+             summary="[reviewer] Every decision request about an asset with its outcome, including refused ones")
+    def asset_adjudications(wsp_id: str, p: Principal = Depends(reviewer)):
+        with reading() as cur:
+            _asset_or_404(cur, wsp_id)
+        with read_engine.connect() as conn:
+            out = J.history(conn, wsp_id=wsp_id)
+            conn.rollback()
+        return {"wsp_id": wsp_id, "decisions": out}
+
+    # ---- adjudication (reviewers; the only write) -------------------------------------------------------------------
+    def _decision_view(request_uid: str, replay: bool) -> dict:
+        with read_engine.connect() as conn:
+            d = J.decision(conn, request_uid=request_uid)
+            conn.rollback()
+        return {"request_uid": request_uid, "status": d["status"], "outcome": d["outcome"], "merge_kind": d["merge_kind"],
+                "refusal": d["refusal"], "replay": replay, "adjudication_uid": d["adjudication_uid"], "decided_at": d["decided_at"],
+                "affected_wsp_ids": d["affected_wsp_ids"] or [], "after_state": d["after_state"],
+                "links": {"decision": f"/v1/adjudications/{request_uid}", "proposal": f"/v1/match-proposals/{d['proposal_uid']}"}}
+
+    @app.post("/v1/match-proposals/{proposal_uid}/adjudications", tags=["review"], response_model=DecisionResult,
+              responses={**_ERRORS, 202: {"model": DecisionResult, "description": "Filed; the worker has not decided it yet"}},
+              status_code=201,
+              summary="[reviewer] File a decision about a proposal. Idempotent on Idempotency-Key; version-bound.")
+    def adjudicate(proposal_uid: str, body: Decision, request: Request, p: Principal = Depends(reviewer),
+                   idempotency_key: Optional[str] = Header(None, min_length=8, max_length=200)):
+        _uuid(proposal_uid, "proposal_uid")
+        if not idempotency_key or not re.fullmatch(r"[A-Za-z0-9._:\-]{8,200}", idempotency_key):
+            raise ApiError(400, "invalid_request", "An Idempotency-Key header (8–200 characters: letters, digits, . _ : -) is required")
+        eng = _require_review_engine()
+        try:
+            payload = J.validate(body.outcome, body.merge_kind, body.reason, body.payload)
+        except ValueError as exc:
+            raise ApiError(422, "invalid_input", str(exc)) from None
+        with reading() as cur:
+            known = Q.proposal_fingerprint(cur, proposal_uid)
+        if known is None:
+            raise ApiError(404, "not_found", "No such proposal")
+        if known[0] != body.evidence_fingerprint:
+            raise ApiError(409, "stale_evidence", "The decision names other evidence than this proposal was computed from; "
+                                                  "reload the proposal")
+        try:
+            filed = J.submit(eng, proposal_uid=proposal_uid, evidence_fingerprint=body.evidence_fingerprint, outcome=body.outcome,
+                             merge_kind=body.merge_kind, reason=body.reason.strip(), payload=payload, reviewer_subject=p.subject,
+                             reviewer_role=p.role, authorization_evidence=p.authorization_evidence(_rid(request)),
+                             idempotency_key=f"{p.subject}:{idempotency_key}")
+        except IdempotencyConflict:
+            raise ApiError(409, "idempotency_conflict", "This Idempotency-Key was already used for another decision") from None
+        except J.AdjudicationRefused as exc:
+            raise ApiError(409, "stale_evidence", str(exc)) from None
+        logger.info("twin.api.adjudication_filed request_id=%s request_uid=%s subject=%s outcome=%s replay=%s", _rid(request),
+                    filed["request_uid"], p.subject, body.outcome, filed["replay"])
+        deadline = time.monotonic() + settings.decision_wait_s
+        view = _decision_view(filed["request_uid"], filed["replay"])
+        while view["status"] == "pending" and time.monotonic() < deadline:
+            time.sleep(0.1)
+            view = _decision_view(filed["request_uid"], filed["replay"])
+        if view["status"] == "pending":
+            return _Json(view, status_code=202, headers={"Location": view["links"]["decision"], "Retry-After": "1"})
+        if view["status"] == "refused":
+            raise ApiError(409, "decision_refused", view["refusal"], details={"decision": json.loads(json.dumps(view, default=_json_default))})
+        return _Json(view, status_code=200 if filed["replay"] else 201, headers={"Location": view["links"]["decision"]})
+
+    @app.get("/v1/adjudications/{request_uid}", tags=["review"], responses=_ERRORS,
+             summary="[reviewer] A decision request with its outcome, the evidence it was bound to, and what it changed")
+    def adjudication(request_uid: str, p: Principal = Depends(reviewer)):
+        _uuid(request_uid, "request_uid")
+        with read_engine.connect() as conn:
+            d = J.decision(conn, request_uid=request_uid)
+            conn.rollback()
+        if d is None:
+            raise ApiError(404, "not_found", "No such decision request")
+        d["authorization_evidence"].pop("token_sha256", None)        # kept in the database for audit; not echoed
+        return d
+
+    return app
+
+
+def _from_environment() -> FastAPI:
+    return create_app()
+
+
+class _Lazy:
+    """`uvicorn PE.twin.api.app:app` — the application is built on first use, so importing this module (tests,
+    OpenAPI tooling) needs no environment."""
+    _app: Optional[FastAPI] = None
+
+    async def __call__(self, scope, receive, send):
+        if _Lazy._app is None:
+            _Lazy._app = _from_environment()
+        await _Lazy._app(scope, receive, send)
+
+
+app = _Lazy()

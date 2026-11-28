@@ -24,6 +24,7 @@ ci/verify.sh pr weespas      # one job of a tier
 ci/test-backend.sh weespas            # weespas | weespas-postgres | commerce | insar | mobility
 ci/test-frontend.sh weespas-frontend  # weespas-frontend | insar-frontend
 ci/test-e2e.sh pr                     # pr (desktop) | release (desktop + mobile)
+ci/test-twin-e2e.sh                   # the twin identity-review workbench in a browser (throwaway twin stack)
 ci/test-cross-service.sh release      # release | extended
 ci/security.sh                        # secrets deps sast config workflows (any subset)
 ci/repeat.sh 3 weespas commerce       # N consecutive runs, no retries
@@ -116,6 +117,7 @@ anywhere can break any of them, and every tier runs every job it lists.
 | `weespas-frontend` | `ci/test-frontend.sh weespas-frontend` | ✔ | ✔ | ✔ |
 | `insar-frontend` | `ci/test-frontend.sh insar-frontend` | ✔ | ✔ | ✔ |
 | `browser-e2e` | `ci/test-e2e.sh pr` / `release` | desktop | desktop + mobile | desktop + mobile |
+| `twin-e2e` | `ci/test-twin-e2e.sh` | ✔ | ✔ | ✔ |
 | `cross-service` | `ci/test-cross-service.sh release` / `extended` | — | ✔ | ✔ + M2 fence, 3 trials, DB partition |
 | `repeatability` | `ci/repeat.sh 3 <suite>` per backend suite | — | — | ✔ |
 | **`gate` — "Required checks"** | `ci/scripts/gate.py <tier>` | ✔ | ✔ | ✔ |

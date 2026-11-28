@@ -113,3 +113,63 @@ def run_continuity(conn, run_a: str, run_b: str) -> dict:
             "meaning": "a candidate of B is never given A's identifier by itself: resolving B's candidates to existing "
                        "assets is the persistent matching of M5.2, and two consecutive source releases do not exist yet"},
     }
+
+
+def identity_stability(conn, run_a: str, run_b: str) -> dict:
+    """Identity stability between two imported runs (M5.2): of the active building identities that were created
+    from run A, how many does run B resolve to — by record identity or by a reviewer's 'same' — how many did run B
+    give ANOTHER identity (a stability failure: the same content-derived footprint under two identities), and how
+    many are still unresolved in B (held for review, or no longer in the source).
+
+    It is a MEASUREMENT of what the registry recorded. It becomes a verdict on the PROPOSED 0.99 target (05 §6.2)
+    only for two runs of real data over consecutive source releases whose matching policy is approved; in every
+    other case — a fixture, a sample, the same release twice, an unapproved policy — the status is NOT_VERIFIED."""
+    cur = conn.connection.cursor()
+    cur.execute("SELECT processing_run_id, run_no, evidence_class FROM m4_run WHERE processing_run_id = ANY (%s)", ([run_a, run_b],))
+    runs = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
+    if run_a not in runs or run_b not in runs:
+        raise LookupError("both runs must be imported")
+    p = {"a": runs[run_a][0], "b": runs[run_b][0]}
+    cur.execute("""
+        WITH mine AS (
+            SELECT a.asset_uid FROM identity_admission a JOIN asset s ON s.asset_uid = a.asset_uid
+             WHERE a.run_no = %(a)s AND s.kind = 'building' AND s.status = 'active'),
+        same AS (
+            SELECT DISTINCT m.asset_uid FROM mine m JOIN v_candidate_resolution v ON v.asset_uid = m.asset_uid AND v.run_no = %(b)s),
+        other AS (       -- a footprint of the asset (same content-derived id) sits in a B candidate with another identity
+            SELECT DISTINCT m.asset_uid FROM mine m
+              JOIN identity_admission_member am ON am.asset_uid = m.asset_uid
+              JOIN m4_candidate_member bm ON bm.run_no = %(b)s AND bm.footprint_id = am.footprint_id
+              JOIN v_candidate_resolution v ON v.run_no = bm.run_no AND v.candidate_id = bm.candidate_id
+             WHERE v.asset_uid IS NOT NULL AND v.asset_uid <> m.asset_uid)
+        SELECT (SELECT count(*) FROM mine), (SELECT count(*) FROM same), (SELECT count(*) FROM other)""", p)
+    total, same, other = (int(x) for x in cur.fetchone())
+    cur.execute("""SELECT count(DISTINCT (sr.source_id, sr.source_release)) FILTER (WHERE o.run_no = %(a)s),
+                          count(DISTINCT (sr.source_id, sr.source_release)) FILTER (WHERE o.run_no = %(b)s),
+                          count(DISTINCT (sr.source_id, sr.source_release))
+                     FROM m4_source_occurrence o JOIN source_record r ON r.source_record_key = o.source_record_key
+                     JOIN source_file f ON f.file_no = r.file_no JOIN source_release sr ON sr.release_no = f.release_no
+                    WHERE o.run_no IN (%(a)s, %(b)s)""", p)
+    rel_a, rel_b, rel_all = cur.fetchone()
+    classes = (runs[run_a][1], runs[run_b][1])
+    cur.execute("SELECT count(*) FROM match_validation WHERE scope = 'production'")
+    validated = cur.fetchone()[0] > 0
+    reasons = []
+    if run_a == run_b:
+        reasons.append("the same run twice: two consecutive source releases are needed")
+    elif rel_all == rel_a == rel_b:
+        reasons.append("both runs read the same source release labels: two consecutive source releases are needed")
+    if classes != ("real_data", "real_data"):
+        reasons.append(f"evidence classes {classes[0]} / {classes[1]}: only real data over consecutive source releases can verify the target")
+    if not validated:
+        reasons.append("no approved matching validation exists (match_validation): the policy that resolved the candidates is provisional")
+    frac = same / total if total else None
+    status = "NOT_VERIFIED" if reasons or frac is None else ("PASS" if frac >= PROPOSED_TARGETS["identity_stability"] and not other else "FAIL")
+    return {"run_a": run_a, "run_b": run_b, "evidence_class": classes[0], "evidence_class_b": classes[1],
+            "assets_of_run_a": total, "resolved_to_the_same_identity_in_run_b": same, "given_another_identity_in_run_b": other,
+            "unresolved_in_run_b": total - same, "fraction_resolved_to_the_same_identity": frac,
+            "target": PROPOSED_TARGETS["identity_stability"], "target_status": "PROPOSED (05 §6.2) — not approved",
+            "status": status, "reason": "; ".join(reasons) or "measured against the PROPOSED target",
+            "meaning": "unresolved includes identities whose new-release records wait in the review queue: a low "
+                       "fraction before review is finished is the queue, not instability; `given_another_identity` is "
+                       "the failure this measure exists to find"}

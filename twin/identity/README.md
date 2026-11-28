@@ -1,7 +1,10 @@
-# twin/identity — M5.1 permanent asset identity foundation
+# twin/identity — permanent asset identity (M5.1 foundation, M5.2 operations)
 
 Persists the M4 inventory evidence in the twin database and admits candidates into the canonical asset registry
-under an approved policy. Backend only: no API, no frontend (M5.2 / M5.3).
+under an approved policy (M5.1). M5.2 Workstream 1 makes the registry operational: registration and reconciliation,
+cross-source match proposals, reviewer adjudication, lifecycle, the property hierarchy — served by the twin API
+(`twin/api/`) and the identity-review workbench of the twin web client. Design, rules and limits of M5.2:
+`docs/insar-city-digital-twin/12-m5-2-identity-operations.md`.
 
 Design, schema, rules and limits: `docs/insar-city-digital-twin/11-m5-1-identity-foundation.md`.
 Schema: `twin/migrations/0006_m5_identity_evidence.sql`, `0007_m5_identity_admission.sql`,
@@ -18,8 +21,12 @@ the procedure in `docs/insar-city-digital-twin/m5-1/full-scale-runbook.md`.
 | `preflight.py` | what can be checked before an import writes a row: manifest, files, raw-input provenance, memory, disk, state |
 | `sample.py` | a deterministic, stratified sample of a run as a run directory of its own |
 | `admission.py` | `admit` (idempotent, one transaction), `decide` (reject / hold_unresolved / reopen), lookups |
-| `lifecycle.py` | retire, reinstate, demolish, correct a duplicate, merge into a surviving asset — each with its lineage event |
-| `measure.py` | match quality from stored labels; continuity between two runs — measurements, NOT_VERIFIED without a reference |
+| `lifecycle.py` | retire, reinstate, demolish, correct a duplicate, merge into a surviving asset; **M5.2**: refine geometry, extend, remove a source reference, split, merge into a new identity, replace — each with its lineage event |
+| `measure.py` | match quality from stored labels; continuity and identity stability between two runs — measurements, NOT_VERIFIED without a reference |
+| `registration.py` | **M5.2** `register_run`: create / reconcile / hold every candidate of a run, with the issuance guard; the registry's integrity counts |
+| `matching.py` | **M5.2** persistent, version-bound match proposals (candidate ↔ asset, asset ↔ asset); the review-queue rate. Non-authoritative, uncalibrated |
+| `adjudication.py` | **M5.2** `submit` (the reviewer credential files a request) and `apply` (the worker decides it): same / different / split / merge / not_a_building |
+| `hierarchy.py` | **M5.2** parcels, building parts, restricted dwellings; bi-temporal relations; nothing legal or personal |
 | `__main__.py` | the command line |
 
 ```bash
@@ -36,6 +43,11 @@ $PY -m PE.twin.identity import RUN_DIR --evidence-class real_data --replay    # 
 $PY -m PE.twin.identity outcomes                                      # candidates by identity state
 $PY -m PE.twin.identity show --run RUN_ID --candidate CANDIDATE_ID    # candidate, members, decisions, admission
 $PY -m PE.twin.identity show --wsp-id wsp:building:…                  # admission record, cross-references, lineage
+$PY -m PE.twin.identity register --run RUN_ID --policy POLICY/VERSION --actor WHO   # M5.2: create / reconcile / hold
+$PY -m PE.twin.identity match --run RUN_ID                             # M5.2: store match proposals (a repeat stores nothing)
+$PY -m PE.twin.identity queue-rate --run RUN_ID                        # review-queue rate with numerator and denominator
+$PY -m PE.twin.identity adjudications --watch                          # the worker that applies reviewers' decisions
+$PY -m PE.twin.identity integrity                                      # the registry's invariants, counted
 $PY -m PE.twin.identity --help
 ```
 
@@ -56,6 +68,14 @@ Rules the code and the database enforce:
 - A `wsp_id` is issued once, never changed and never reused; a status change of an admitted asset needs its
   lineage event; a duplicate correction is never a merge.
 
-Tests: `twin/tests/test_identity_evidence.py`, `test_identity_admission.py`, `test_identity_hardening.py` (run by
-`ci/test-backend.sh twin`). Acceptance and benchmark scripts: `dev/m5/` (disposable clusters; evidence written
+M5.2 adds, enforced the same way: a match proposal is never an identity decision and its score never a
+probability; every proposed match is reviewed (no automatic matching: no validation evidence is approved); a
+decision is bound to the evidence it was made on and equals the request an authenticated reviewer filed; one
+decision applies per state of the evidence; a candidate resolved to an asset cannot be admitted as another; a
+parcel, part or dwelling exists only with its provenance and a dwelling is restricted.
+
+Tests: `twin/tests/test_identity_evidence.py`, `test_identity_admission.py`, `test_identity_hardening.py`, and for
+M5.2 `test_identity_registry_ops.py`, `test_identity_matching.py`, `test_identity_adjudication.py`,
+`test_property_hierarchy.py`, `test_twin_api.py` (run by `ci/test-backend.sh twin`); the browser suite `twin/e2e/`
+(`ci/test-twin-e2e.sh`). Acceptance and benchmark scripts: `dev/m5/` (disposable clusters; evidence written
 outside the repository or under its ignored `.ci-work/`).

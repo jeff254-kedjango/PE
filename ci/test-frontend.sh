@@ -4,8 +4,9 @@
 #   ci/test-frontend.sh weespas-frontend   (Weespas + the commerce /trade UI)
 #     npm ci (lockfile must match package.json) · tsc --noEmit · ESLint ratchet · vitest ·
 #     a deployment-shaped production build + the image-CSP deployability check on that artifact
-#   ci/test-frontend.sh insar-frontend     (the InSAR risk map)
-#     npm ci · the production build script (tsc -b && vite build)
+#   ci/test-frontend.sh insar-frontend     (the twin web client: the InSAR risk map + the identity-review workbench)
+#     npm ci · vitest (the identity workbench against a mocked twin API) · the production build script
+#     (tsc -b && vite build). The workbench in a real browser against the real API: ci/test-twin-e2e.sh
 #
 # PE_SKIP_NPM_CI=1 reuses an existing node_modules (quick local iteration only — CI never sets it).
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -57,6 +58,9 @@ case "$app" in
     pe_step "$app-build" build
     ;;
   insar-frontend)
+    pe_step "$app-unit" npx --no-install vitest run --reporter=default --reporter=junit \
+      --outputFile.junit="$PE_REPORTS/$app-unit.junit.xml"
+    pe_floor "$app-unit" "$PE_REPORTS/$app-unit.junit.xml"
     pe_step "$app-build" npm run build -- --outDir "$PE_TMP/$app-dist" --emptyOutDir
     ;;
 esac

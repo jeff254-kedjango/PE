@@ -41,6 +41,8 @@ TABLES_BY_VERSION = {
         "m4_stage_pair", "m4_stage_shared_origin", "m4_stage_coverage_flag", "m4_stage_diagnostic"),
     7: ("wsp_identity_ledger", "match_validation", "identity_policy", "identity_decision", "identity_admission",
         "identity_admission_member", "match_label_set", "match_label"),
+    9: ("match_run", "match_proposal", "adjudication_request", "identity_adjudication", "identity_resolution",
+        "identity_resolution_member", "asset_registration", "asset_hierarchy", "restricted_access_audit"),
 }
 # The spatial indexes queries depend on: (version, index, table, access method).
 SPATIAL_INDEXES = (

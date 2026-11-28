@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
 // Client env (read via import.meta.env, see src/vite-env.d.ts):
@@ -7,6 +7,7 @@ import react from "@vitejs/plugin-react";
 //     UNSET ⇒ telemetry is inert and InSAR behaves exactly as standalone. This is a
 //     DIRECT cross-origin Bearer call, NOT proxied (Weespas CORS allows :5173–:5176).
 //     This dev server is pinned to :5173 below; the Weespas FE owns :5174.
+//   VITE_TWIN_API — base URL of the twin API (default: same-origin /twin-api, proxied below).
 export default defineConfig({
   plugins: [react()],
   server: {
@@ -22,6 +23,20 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/api/, ""),
       },
+      // The twin API (PE/twin/api; dev/twin-api.sh on :8003): permanent identity and the identity-review
+      // workbench (?view=identity). Same-origin for the same reason as /api. Override with VITE_TWIN_API_TARGET.
+      "/twin-api": {
+        target: process.env.VITE_TWIN_API_TARGET || "http://localhost:8003",
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/twin-api/, ""),
+      },
     },
+  },
+  // Unit tests (vitest): the identity workbench's components against a mocked twin API.
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/setupTests.ts"],
+    include: ["src/**/*.test.{ts,tsx}"],
+    css: false,
   },
 });

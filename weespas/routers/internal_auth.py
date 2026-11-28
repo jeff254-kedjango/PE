@@ -1,4 +1,4 @@
-"""The session authority for commerce and InSAR: POST /internal/auth/introspect.
+"""The session authority for commerce, InSAR and the twin API: POST /internal/auth/introspect.
 
 Commerce and InSAR verify their tokens' signature, expiry and audience offline (RS256 public
 key) and then, on EVERY protected request, ask here whether the token's session may act. The
@@ -13,7 +13,10 @@ Trust boundary.
     and a caller may only introspect tokens of its own audience — commerce a commerce_trade
     token, InSAR an insar_telemetry token. A compromised InSAR therefore cannot use this to
     validate (or probe) commerce tokens, and neither can mint anything: the endpoint only
-    answers about tokens Weespas itself signed.
+    answers about tokens Weespas itself signed. The twin API (TWIN_INTROSPECTION_SECRET, M5.2)
+    is a third caller with a credential of its own: the twin web client is the InSAR client
+    (ADR-0007) and holds an insar_telemetry token, so that is the one audience the twin API may
+    introspect — it learns nothing about a commerce or a Weespas access token.
   * The caller sends the token, not claims: Weespas re-verifies the signature, so the answer is
     always about a genuine Weespas-minted token.
   * Not under /api/v1: the gateway (deploy/*.conf) does not route /internal/ from the internet.
@@ -56,6 +59,7 @@ router = APIRouter(prefix="/internal/auth", tags=["internal-auth"])
 
 COMMERCE = "commerce"
 INSAR = "insar"
+TWIN = "twin"
 
 
 class IntrospectRequest(BaseModel):
@@ -65,7 +69,8 @@ class IntrospectRequest(BaseModel):
 def _configured_callers() -> dict[str, str]:
     return {name: secret for name, secret in (
         (COMMERCE, settings.commerce_introspection_secret),
-        (INSAR, settings.insar_introspection_secret)) if secret}
+        (INSAR, settings.insar_introspection_secret),
+        (TWIN, settings.twin_introspection_secret)) if secret}
 
 
 def _authenticate(secret: Optional[str]) -> str:
@@ -90,6 +95,7 @@ def _audience_ok(caller: str, payload: dict, token: str) -> bool:
         scopes = payload.get("scopes")
         scopes = list(scopes) if isinstance(scopes, (list, tuple)) else []
         return COMMERCE_TRADE_SCOPE in scopes or payload.get("scope") == COMMERCE_TRADE_SCOPE
+    # InSAR and the twin API (whose web client is the InSAR client): the telemetry audience only.
     if payload.get("scope") != INSAR_TELEMETRY_SCOPE:
         return False
     if settings.insar_telemetry_require_rs256:   # same pin as require_insar_telemetry_principal

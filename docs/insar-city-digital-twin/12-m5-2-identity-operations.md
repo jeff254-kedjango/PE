@@ -1,0 +1,275 @@
+# 12 — Milestone 5.2, Workstream 1: permanent identity operations, matching and governance
+
+> Status: **implemented** on top of `fe86151` (M5.1c). Everything here extends the M2 spatial foundation
+> ([08](08-m2-spatial-foundation.md)) and the M5.1 identity foundation ([11](11-m5-1-identity-foundation.md)); neither
+> is rebuilt. Matching quality on real data, identity stability across real releases and every SRV-REF performance
+> target are **NOT VERIFIED** (§12). No admission policy is installed: on a database migrated from this repository
+> the registry is empty until the owner approves one ([owner-decisions](m5-1/owner-decisions.md) D-1).
+
+## 1. What this workstream adds
+
+| # | Capability | Where |
+|---|---|---|
+| 1 | **Registration**: every candidate of an imported M4 run is created (a new permanent asset), reconciled (linked to the asset it already is) or held with the reason | `twin/identity/registration.py`; migration `0009` |
+| 2 | **Matching**: the seven documented features in EPSG:32737, persistent version-bound proposals between a candidate and an asset and between two assets | `twin_match_evaluate()` (`0009`); `twin/identity/matching.py` |
+| 3 | **Adjudication**: a reviewer's decision (`same`, `different`, `split`, `merge`, `not_a_building`) filed by the API and applied by the worker, with full audit | `twin/identity/adjudication.py`; `adjudication_request`, `identity_adjudication` |
+| 4 | **Lifecycle**: geometry refinement, extension, source removal, physical split, physical merge into a new identity, replacement — each with lineage | `twin/identity/lifecycle.py` |
+| 5 | **Property hierarchy**: optional parcels, building parts, restricted dwellings; bi-temporal relations | `twin/identity/hierarchy.py`; `asset_registration`, `asset_hierarchy` |
+| 6 | **Twin API**: identity and spatial lookup, references, lineage, proposals, the review queue, decisions | `twin/api/` (FastAPI; `uvicorn PE.twin.api.app:app`) |
+| 7 | **Reviewer interface**: the identity-review workbench of the twin web client | `InSAR-Final-main/frontend/src/components/identity/` (`?view=identity`) |
+
+Not in this workstream (Workstream 2): re-pointing `weespas/services/insar_resolver.py`, Weespas listing and
+Commerce shop integration, InSAR application-level identity changes. The contracts they need are in §11.
+
+## 2. Four operations that are never conflated
+
+| Operation | What it is | What it never does |
+|---|---|---|
+| **Asset creation** (issuance) | an eligible candidate is admitted under an approved policy: one transaction, one `wsp_id` (M5.1 `admit`) | decide that the new asset matches, duplicates or replaces another |
+| **Source-reference reconciliation** | a candidate whose member records all already refer to ONE active asset is linked to it (`identity_resolution`, kind `source_record_identity`); no identity is minted, no reference is added | attach a record the asset does not already hold |
+| **Proposed matching** | the matcher records what the evidence suggests about two subjects (`match_proposal`, `authority = non_authoritative_proposal`) | change an identity, a reference or a candidate's state |
+| **Authoritative adjudication** | an authenticated, authorised reviewer's decision, applied under the database's identity rules (`identity_adjudication`) | happen without a reviewer: there is no automatic match |
+
+The **issuance guard** connects the first and the third: registration does not issue an identity to a candidate whose
+geometry matches an active asset in the review or automatic band — it holds it (`held_for_review`) until a reviewer
+decided that pair. `different` releases the candidate; `same` attaches its records to the asset. A marginal overlap
+or a shared wall (distinct band) holds nothing.
+
+## 3. Schema (`0009_m5_2_identity_operations.sql`)
+
+Additive: no table, column, index, trigger or grant of `0001`–`0008` is removed, and the files and checksums of the
+earlier migrations are unchanged.
+
+| Object | Kind | Purpose |
+|---|---|---|
+| `twin_match_prepare`, `twin_match_evaluate` | functions (immutable) | geometry preparation (repair, CRS, polygon extraction — each recorded) and the features, rule, score and band of a pair |
+| `twin_evidence_fingerprint`, `twin_candidate_records_key` | functions | the value a proposal and a decision are bound to |
+| `match_run`, `match_proposal` | tables | one matcher execution with its configuration; one proposal per state of the evidence, method and configuration |
+| `adjudication_request` | table, append-only | what a reviewer filed: outcome, reason, payload, the evidence fingerprint, the reviewer and how the session was verified |
+| `identity_adjudication` | table, append-only | the decision: `applied` with before / after state, lineage events and affected assets — or `refused` with the reason |
+| `identity_resolution`, `identity_resolution_member` | tables, append-only | candidate → asset link (`source_record_identity` or `adjudicated_same`) and the member records it covers |
+| `asset_registration`, `asset_hierarchy` | tables | parcels / parts / dwellings with mandatory provenance; bi-temporal parent–child relations |
+| `restricted_access_audit` | table, append-only | every read of restricted relations through the API: who, what, when, why |
+| `v_asset_current_geometry`, `v_candidate_resolution`, `v_match_proposal_state`, `v_attribute_current` | views | current geometry; the identity a candidate stands for; the derived state of a proposal; the 04 §5 attribute precedence with `has_conflict` |
+| `ux_asset_geometry_current` | unique partial index | exactly one current (not superseded) geometry version per asset |
+| `asset_lineage.actor_subject`, `.adjudication_request_uid` | columns | the authenticated subject and the request a lineage event follows from (11 §11) |
+| `asset_lineage.event_type` | CHECK widened | adds `source_reference_added`, `source_reference_removed` (administrative corrections) |
+
+Two functions of earlier migrations are re-defined with `CREATE OR REPLACE` (the triggers that call them are
+untouched):
+
+- `twin_asset_xref_source_record_check` (`0008`) is **widened by one case**: a cross-reference to a source record may
+  also be written for a record named in an `identity_resolution` of that asset that follows from an applied `same`.
+- `twin_asset_lineage_check` (`0007`) is **narrowed** for event shapes M5.1 never wrote: a split names one parent and
+  at least two new assets; a merge one resulting asset; a refinement, an extension or a reference event keeps the
+  identity; a replacement names one new asset.
+
+One trigger is added to a table of `0007`: `trg_identity_admission_not_resolved` — a candidate that was resolved to
+an existing asset cannot also be admitted as a second one (and `twin_identity_resolution_check` refuses the reverse).
+
+Rules the database enforces from here on (every role except a superuser):
+
+- a proposal is never an identity decision (`authority` is a constant) and never a probability (`score_kind` is a
+  constant); a proposed match is always flagged for review (`CHECK`), whatever its band;
+- a request names the evidence fingerprint of its proposal — another fingerprint is refused; a decision equals its
+  request (proposal, outcome, reviewer, role, reason, fingerprint); ONE decision can be applied per state of the
+  evidence (`ux_identity_adjudication_applied`);
+- a `same` resolution needs a reviewed `same` request about exactly that candidate and asset, and at COMMIT an
+  applied decision; a resolution is complete at COMMIT (every member record has an open reference on the asset);
+- a parcel, building part or dwelling that is not simulated exists only with a registration that names its
+  provenance, and cannot claim a better origin than that record; a dwelling is `restricted`;
+- hierarchy relations are checked for kind, need two active assets when current, and are closed, never edited.
+
+## 4. Registration (`python -m PE.twin.identity register`)
+
+For each open candidate, in `candidate_id` order:
+
+1. **Referenced records.** All member records have an open reference on one active asset → `reconciled`
+   (`identity_resolution`). Some, or several assets, or an asset that has ended → `held_partial_reference`.
+2. **Policy.** Outside the policy (M4 status, number of sources, M4 review flag, source list, detection
+   confidence — all from the M4 output contract) → `not_eligible` with the rule. The database decides again on
+   every admission; this step only avoids asking for what the policy visibly excludes.
+3. **Issuance guard** (§2) → `held_for_review`.
+4. **Admission** with the deterministic idempotency key `register:<run>:<candidate>:<policy>/<version>` → `created`.
+
+Replaying a run creates nothing. One registration runs at a time (a session advisory lock). The report gives the
+counts in total, by county and by source combination, with the reasons.
+
+Identity stability does not rest on geometry or on a source identifier: an identity is issued once per admission
+(`UNIQUE (run_no, candidate_id)`, `ux_identity_admission_member_record`), a later candidate reaches it through its
+source records (reconciliation) or through a reviewer (`same`), and the ULID is random.
+
+## 5. Matching (`python -m PE.twin.identity match`)
+
+- **Subjects.** Open candidates of a run against active building assets (`candidate_asset`), and active assets
+  against each other (`asset_asset`). Candidate generation is the GiST spatial join on stored geometry.
+- **Features** (04 §3.3), all in EPSG:32737: IoU, overlap of the smaller polygon, centroid distance, discrete
+  Hausdorff distance, area ratio, source confidence (recorded, not scored), height agreement where both heights
+  exist. A missing value is `not_available`, never a disagreement.
+- **Geometry handling.** NULL, empty, undeclared CRS and non-areal geometries give `not_comparable` with the reason
+  and no number; an invalid geometry is repaired and the repair is recorded; another declared CRS is transformed
+  and recorded; multipart footprints are compared whole.
+- **Score.** The rule baseline of 04 §3.3 / M4 (`R1` … `R5` → 0.9 … 0.1; `R0` no overlap). It is an **uncalibrated
+  rank**, not a probability. Bands: ≥ 0.85 automatic, 0.50–0.85 review, < 0.50 distinct — the documented
+  **provisional** recommendation, not an approved policy. A height that disagrees removes a pair from the automatic
+  band.
+- **Operating mode.** `review_every_proposed_match`: every proposed match (automatic or review band) is queued; a
+  proposed non-match is recorded and not queued. Any other mode is refused — `match_validation` is empty.
+- **Not one-to-one.** Every overlapping pair is recorded. `relationship` (`one_to_one`, `one_to_many`,
+  `many_to_one`, `many_to_many`) labels a candidate over several assets or an asset under several candidates.
+- **Reuse of M4.** Where the asset was built from footprints of the same run, the pairs M4 itself evaluated between
+  the two subjects' footprints are stored with the proposal (`m4_pairs`).
+- **Deterministic.** The same inputs and configuration give the same proposals; a repeated run stores nothing.
+
+**Review-queue rate** (`queue-rate`): unique eligible candidate groups requiring human review ÷ eligible candidate
+groups evaluated, with numerator, denominator and breakdowns by county and source combination. A decided candidate
+still counts; a rejected one leaves both. The 10 % of 05 §6.2 is reported as a proposed target and never applied.
+
+## 6. Adjudication
+
+Two steps and two credentials. The API files an `adjudication_request` with the `twin_reviewer` credential — the
+only table that credential can write besides the access audit. `python -m PE.twin.identity adjudications --watch`
+applies it as `twin_worker`, in one transaction, under every identity rule of the database; a refusal is recorded
+with its reason and changes nothing.
+
+| Outcome | Effect |
+|---|---|
+| `same` | the candidate's records are registered on the asset (`identity_resolution` `adjudicated_same`, references `reviewed`, lineage `source_reference_added`); no identity is created or ended. Refused for two assets — that is a duplicate |
+| `different` | nothing changes; the decision stands for this evidence, so the pair is not proposed again and the candidate is released for registration |
+| `split` | the asset ends (`split`); each named candidate is admitted as a new identity under a reviewer policy; lineage `split` (parent → children). All or nothing |
+| `merge` / `duplicate_correction` | two identities of one unchanged building: the earliest `created_at`, then the lexically smaller `wsp_id`, is kept — the reviewer does not choose; the other is retired and its references are carried over; lineage `duplicate_correction` (administrative, never `merge`) |
+| `merge` / `physical_merge` | separate structures became one: the old identities end (`merged`), the named candidate is admitted as the new identity; lineage `merge` (physical change) |
+| `not_a_building` | the candidate is rejected (`identity_decision`), or the named asset is retired; every source record and reference stays |
+
+A new identity is created only by an admission under a policy that allows reviewer decisions. None is installed:
+until the owner approves one, `split` and `physical_merge` are refused and say so.
+
+**Version binding.** `evidence_fingerprint` hashes the candidate's member source-record keys (source, release, file,
+record) and geometry hash, and the asset's id, geometry version and geometry hash. When the evidence changes — a
+refined asset geometry, another release of a record — the earlier decision stays exactly as recorded and is not
+applied to the new evidence; the matcher stores a new proposal that names the proposal it supersedes and the earlier
+decision (`prior_adjudication_uid`), and it is reviewed again. Unchanged evidence is never proposed twice.
+
+## 7. Lifecycle
+
+| Event | Operation | Identity |
+|---|---|---|
+| Initial creation | `admission.admit` / `register` | new `wsp_id` |
+| Source added | `same` adjudication | kept; lineage `source_reference_added` |
+| Source removed | `lifecycle.remove_source_reference` | kept; the reference is closed, lineage `source_reference_removed` |
+| Geometry refined | `lifecycle.refine_geometry` | kept; the current version is closed, a new one recorded with its provenance |
+| Extension / modification | `lifecycle.extend` | kept; new version valid from the change; lineage `extension` |
+| Source update (new release) | reconciliation or `same` | kept; the new record refers to the same `wsp_id` |
+| Duplicate correction | `merge` / `duplicate_correction` | the earlier identity kept; the duplicate retired |
+| Genuine merge | `merge` / `physical_merge` | old identities `merged`; one new identity |
+| Physical split | `split` | parent `split`; new child identities |
+| Demolition | `lifecycle.demolish` | `demolished`; never reused; parts and dwellings end with it |
+| Replacement | `lifecycle.replace_tx` | old `demolished`; lineage `replaced_by` to the new identity |
+| Retirement | `lifecycle.retire` / `not_a_building` | `retired`; reversible only by `reinstate` |
+
+An identity that has ended is still found by its `wsp_id`; `lifecycle.identity_state` and the API follow the lineage
+to the identities that replaced it. Observations are never re-pointed.
+
+## 8. Property hierarchy
+
+`parcel ─contains→ building ─has part→ building_part ─has dwelling→ dwelling` (a dwelling may also hang directly
+off a building). Each level is an asset with its own `wsp_id`; a building needs none of the others.
+
+- Relations are bi-temporal: `valid_from` / `valid_to` (the world), `recorded_at` / `superseded_at` (the registry).
+  `children()` / `parents()` take `valid_at` and `known_at`.
+- Provenance is mandatory (database rule); unit attributes are `attribute_assertion` rows.
+- Nothing legal or personal is stored: no ownership, title, tenure, tenant or occupant — the module refuses such
+  attributes and the tables have no column for them. A parcel is a spatial unit a source describes.
+- Dwellings are restricted in the database and withheld by the API unless a reviewer asks with a reason, which is
+  audited first.
+- **Limits.** No parcel or dwelling source exists in the catalogue, so with real data the hierarchy is empty. The
+  DPIA that 06 §2 requires before dwelling data is processed has not been done (D-6), and the owner-decision register
+  schedules the hierarchy decision for M5.3 (D-5): the capability exists and is tested on synthetic units; real
+  dwelling records must not be loaded before the DPIA.
+
+## 9. The twin API (`twin/api/`)
+
+One deployable. Contract: `/openapi.json`, `/docs`. Every `/v1` path requires a Weespas session; `[R]` = reviewer.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /v1/assets?bbox=…` · `?lon=&lat=&radius_m=` · `POST /v1/assets/search` | spatial lookup of building assets (bbox ≤ 1 km², ≤ 1 000 features, keyset pagination) |
+| `GET /v1/assets/{wsp_id}` | identity status, validity, current geometry, where an ended identity leads |
+| `GET /v1/assets/{wsp_id}/xrefs` · `/geometry-versions` · `/lineage` · `/attributes` · `/hierarchy` | references, versions, lifecycle, attributes, permitted hierarchy |
+| `GET /v1/xrefs/resolve?source_id=&external_id=` | the building an external identifier refers to |
+| `GET /v1/candidates/{run}/{candidate_id}` `[R]` | a candidate, its member records, the identity it resolves to |
+| `GET /v1/match-proposals` · `/{uid}` `[R]` | proposals and one proposal with all its evidence |
+| `GET /v1/review-queue` · `/rate` `[R]` | open items needing a decision; the queue rate of a run |
+| `POST /v1/match-proposals/{uid}/adjudications` `[R]` | file a decision (`Idempotency-Key` required; version-bound) |
+| `GET /v1/adjudications/{request_uid}` · `GET /v1/assets/{wsp_id}/adjudications` `[R]` | a decision and the decision history |
+| `GET /v1/me` · `/healthz` · `/readyz` | the session's permissions; liveness; readiness |
+
+- **Authentication.** RS256 tokens of Weespas, verified with the public key only; on every request the Weespas
+  session authority is asked (`POST /internal/auth/introspect`) whether the session is in force and what the
+  account's role is now. The role used is the authority's answer, never the token's claim. No answer → 503.
+- **Authorisation.** Any signed-in user: assets. Reviewer roles (`TWIN_REVIEWER_ROLES`, default `staff,admin`;
+  `professional` is refused at start-up): candidates, proposals, the queue, decisions, restricted relations.
+- **Errors.** `{"error": {"code", "message", "request_id", "details?"}}` — 400, 401, 403, 404, 409
+  (`stale_evidence`, `idempotency_conflict`, `decision_refused`), 413, 422, 503.
+- **Decisions.** 201 applied · 200 replay · 202 filed and pending · 409 refused. The API waits up to
+  `TWIN_API_DECISION_WAIT_S` for the worker.
+- **Nothing is anonymous** except liveness and readiness: the licences of the footprint sources are not verified
+  (D-4), so geometry and references are shown only to a signed-in user. The API must not be exposed publicly before
+  that legal review.
+
+## 10. Roles and privileges
+
+| Role | Used by | May |
+|---|---|---|
+| `twin_api` | the API, every read | SELECT |
+| `twin_reviewer` (new) | the API, decisions and restricted reads | SELECT; INSERT on `adjudication_request` and `restricted_access_audit` only |
+| `twin_worker` | registration, matching, the adjudication worker | as M5.1 (no UPDATE / DELETE on append-only tables) |
+
+`twin_reviewer` is a *submitter* role of the privilege model (`ops/db/privileges.py`, `RoleModel.submitters`): the
+audit checks that it holds exactly SELECT plus INSERT on its two tables. The API holds no credential that can change
+an identity. The Weespas side: `TWIN_INTROSPECTION_SECRET`, a third introspection caller limited to the audience of
+the token the twin web client holds.
+
+## 11. Contracts for Workstream 2
+
+- `asset_xref` accepts any catalogued `source_id` with a non-`srk1:` `external_id`; the `0008` rule and the
+  one-open-reference index apply to source records only. Registering `insar` `building_id`, Weespas `property.id`
+  and Commerce `shop.id` needs their `data_source` rows (a migration) — none is added here, because nothing in this
+  workstream produces such a reference.
+- `GET /v1/xrefs/resolve` already answers for any `source_id`; `GET /v1/assets?lon=&lat=` is the point lookup the
+  Weespas resolver needs. A native identifier is a reference, never a `wsp_id`.
+- A dedicated token scope and minter for the twin (today the twin API accepts the scope of the token the twin web
+  client already holds) is a Workstream 2 item.
+
+## 12. What is NOT VERIFIED
+
+| Item | Why |
+|---|---|
+| Auto-merge precision ≥ 0.97, match recall ≥ 0.90 | no labelled pairs exist (≥ 500 per county are needed); none are fabricated |
+| Review-queue rate ≤ 10 % | measured only on synthetic fixtures; the policy and its validation are not approved |
+| Identity stability ≥ 0.99 | needs two real consecutive source releases; `measure.identity_stability` reports the measurement |
+| P-01 / P-03 API latency, county-scale matching | DEV measurements on a bounded synthetic workload only ([performance](m5-1/performance-and-resources.md) for M5.1) |
+| Real-data registration | no production policy is installed; M5.1's full-scale import is not signed off |
+| Parcels and dwellings with real data | no source; DPIA outstanding |
+
+## 13. Operations
+
+```bash
+PY=.ci-work/venvs/twin/bin/python      # PE importable as a package: see 11 §10
+export TWIN_DATABASE_URL=postgresql+psycopg2://twin_worker@db:5432/twin
+
+$PY -m PE.twin.identity register --run RUN_ID --policy POLICY_ID/VERSION --actor WHO
+$PY -m PE.twin.identity match --run RUN_ID
+$PY -m PE.twin.identity queue-rate --run RUN_ID
+$PY -m PE.twin.identity adjudications --watch          # the worker that applies reviewers' decisions
+$PY -m PE.twin.identity integrity                       # the registry's invariants, counted
+$PY -m PE.twin.identity identity --wsp-id wsp:building:…
+
+uvicorn PE.twin.api.app:app                             # the API (deploy/twin.env.prod.example)
+dev/twin-api.sh · dev/twin-adjudications.sh             # local, against a disposable database
+```
+
+Tests: `twin/tests/test_identity_registry_ops.py`, `test_identity_matching.py`, `test_identity_adjudication.py`,
+`test_property_hierarchy.py`, `test_twin_api.py` (`ci/test-backend.sh twin`); the client's unit tests
+(`ci/test-frontend.sh insar-frontend`); the browser suite `twin/e2e/` (`ci/test-twin-e2e.sh`). Bounded performance
+measurements: `dev/m5/identity_ops_benchmark.py`.

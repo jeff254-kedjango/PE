@@ -31,5 +31,8 @@ fi
 if [ -n "${PE_INSAR_INTROSPECTION_SECRET:-}" ]; then
   export INSAR_INTROSPECTION_SECRET="$PE_INSAR_INTROSPECTION_SECRET"
 fi
+if [ -n "${PE_TWIN_INTROSPECTION_SECRET:-}" ]; then
+  export TWIN_INTROSPECTION_SECRET="$PE_TWIN_INTROSPECTION_SECRET"
+fi
 
 exec "$WEESPAS_VENV/uvicorn" PE.weespas.main:app --reload --port "$PORT"

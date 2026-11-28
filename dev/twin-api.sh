@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Twin API — FastAPI on :8003 (PE/twin/api): permanent identity, spatial lookup, match evidence, reviewer decisions.
+# Reads with the twin_api credential; files reviewer decisions with twin_reviewer. Start the worker that applies
+# them beside it:  dev/twin-adjudications.sh
+#
+# Needs a LOCAL, DISPOSABLE twin database (dev/dev.env: PE_TWIN_API_DATABASE_URL, PE_TWIN_REVIEW_DATABASE_URL) —
+# never a live one — and the Weespas session authority (dev/weespas-backend.sh) with PE_TWIN_INTROSPECTION_SECRET.
+. "$(dirname "$0")/lib.sh"
+
+PORT="${TWIN_API_PORT:-8003}"
+require_port_free "$PORT" "twin API"
+: "${PE_TWIN_API_DATABASE_URL:?set PE_TWIN_API_DATABASE_URL in dev/dev.env (a disposable twin database, role twin_api)}"
+TWIN_VENV="${TWIN_VENV:-$PE_ROOT/.ci-work/venvs/twin/bin}"
+ALIAS="$(mktemp -d)"; ln -s "$PE_ROOT" "$ALIAS/PE"; trap 'rm -rf "$ALIAS"' EXIT     # PE importable as a package
+export PYTHONPATH="$ALIAS"
+export TWIN_ENV=development
+export TWIN_DATABASE_URL="$PE_TWIN_API_DATABASE_URL"
+[ -n "${PE_TWIN_REVIEW_DATABASE_URL:-}" ] && export TWIN_REVIEW_DATABASE_URL="$PE_TWIN_REVIEW_DATABASE_URL"
+export TWIN_JWT_PUBLIC_KEY_PATH="${TWIN_JWT_PUBLIC_KEY_PATH:-$PE_ROOT/dev/keys/insar_jwt_public.pem}"
+export TWIN_JWT_SCOPE="${TWIN_JWT_SCOPE:-insar_telemetry}"
+export TWIN_WEESPAS_URL="${PE_WEESPAS_INTERNAL_URL:-http://127.0.0.1:8000}"
+[ -n "${PE_TWIN_INTROSPECTION_SECRET:-}" ] && export TWIN_WEESPAS_INTROSPECTION_SECRET="$PE_TWIN_INTROSPECTION_SECRET"
+banner "twin API → http://127.0.0.1:$PORT  (health: /healthz, contract: /docs)"
+"$TWIN_VENV/python" -m PE.twin.api --port "$PORT"

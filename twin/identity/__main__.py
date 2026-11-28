@@ -32,6 +32,7 @@ import json
 import sys
 from pathlib import Path
 
+import psycopg2
 from sqlalchemy.exc import SQLAlchemyError
 
 
@@ -130,9 +131,37 @@ def main(argv=None) -> int:
     p.add_argument("run_a")
     p.add_argument("run_b")
 
+    # ---- M5.2: identity operations ----
+    p = sub.add_parser("register", help="register the open candidates of a run: create, reconcile or hold each one")
+    p.add_argument("--run", required=True)
+    p.add_argument("--policy", required=True, help="POLICY_ID/VERSION")
+    p.add_argument("--actor", required=True)
+    p.add_argument("--county", action="append", default=None)
+    p.add_argument("--limit", type=int, default=None)
+
+    p = sub.add_parser("match", help="store match proposals: open candidates of a run against the assets, and assets "
+                                     "against each other (non-authoritative; a repeated run stores nothing)")
+    p.add_argument("--run", default=None)
+    p.add_argument("--county", action="append", default=None)
+    p.add_argument("--no-asset-pairs", action="store_true")
+
+    p = sub.add_parser("queue-rate", help="the review-queue rate of a run with numerator, denominator and breakdowns")
+    p.add_argument("--run", required=True)
+
+    p = sub.add_parser("adjudications", help="apply the reviewer decisions that were filed through the API (the worker "
+                                             "side of the reviewer write path)")
+    p.add_argument("--watch", action="store_true", help="keep applying requests as they arrive")
+    p.add_argument("--poll-s", type=float, default=0.25)
+    p.add_argument("--reviewer-role", action="append", default=None, help="roles that decide reviews (default staff, admin)")
+
+    sub.add_parser("integrity", help="the registry's invariants, counted (every violation count must be 0)")
+
+    p = sub.add_parser("identity", help="status, validity, history and successors of a permanent identity")
+    p.add_argument("--wsp-id", required=True)
+
     a = ap.parse_args(argv)
     from PE.twin import db
-    from . import admission as A, importer as I, lifecycle as L, measure as M
+    from . import adjudication as J, admission as A, importer as I, lifecycle as L, matching as MT, measure as M, registration as R
     try:
         if a.command == "sample":
             from .sample import build_sample
@@ -181,8 +210,38 @@ def main(argv=None) -> int:
                 _print({"decision_uid": A.decide(eng, processing_run_id=a.run, candidate_id=a.candidate, decision=a.decision,
                                                  basis=a.basis, reason=a.reason, actor=a.actor, actor_kind=a.actor_kind)})
                 return 0
+            if a.command == "register":
+                pid, _, ver = a.policy.partition("/")
+                if not ver.isdigit():
+                    print("error: --policy is POLICY_ID/VERSION", file=sys.stderr)
+                    return 2
+                _print(R.register_run(eng, a.run, policy_id=pid, policy_version=int(ver), actor=a.actor, counties=a.county,
+                                      limit=a.limit))
+                return 0
+            if a.command == "match":
+                _print(MT.run_matching(eng, a.run, counties=a.county, asset_pairs=not a.no_asset_pairs))
+                return 0
+            if a.command == "adjudications":
+                roles = tuple(a.reviewer_role) if a.reviewer_role else J.REVIEWER_ROLES
+                if a.watch:
+                    try:
+                        J.serve(eng, poll_s=a.poll_s, reviewer_roles=roles, log=lambda m: print(m, file=sys.stderr, flush=True))
+                    except KeyboardInterrupt:
+                        pass
+                    return 0
+                _print(J.apply_pending(eng, reviewer_roles=roles))
+                return 0
             with eng.connect() as conn:
-                if a.command == "status":
+                if a.command == "queue-rate":
+                    _print(MT.review_queue_rate(conn, a.run))
+                elif a.command == "integrity":
+                    rep = R.registry_integrity(conn)
+                    _print(rep)
+                    return 0 if rep["status"] == "PASS" else 1
+                elif a.command == "identity":
+                    _print({"identity": L.identity_state(conn, a.wsp_id), "lineage": L.history(conn, a.wsp_id),
+                            "xrefs": A.xrefs(conn, wsp_id=a.wsp_id)})
+                elif a.command == "status":
                     cur = conn.connection.cursor()
                     cur.execute("SELECT to_jsonb(v) FROM v_m4_import_status v WHERE %(r)s::text IS NULL OR v.processing_run_id = %(r)s "
                                 "ORDER BY v.started_at", {"r": a.run})
@@ -214,7 +273,9 @@ def main(argv=None) -> int:
     except (I.Refused, I.ImportFailed, A.AdmissionRefused, A.IdempotencyConflict, A.NotFound, L.LifecycleRefused, LookupError) as exc:
         print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
-    except (db.ConfigurationError, db.NotReady, SQLAlchemyError) as exc:
+    except (db.ConfigurationError, db.NotReady, SQLAlchemyError, psycopg2.Error) as exc:
+        # psycopg2.Error: the M5.2 operations use DB-API connections directly — a refusal of the database (a
+        # credential that may not write, a lost connection) is reported like every other one, without a traceback
         detail = getattr(exc, "orig", None) or exc
         print(f"error: {type(detail).__name__}: {str(detail).strip()}", file=sys.stderr)
         return 2

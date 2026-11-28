@@ -249,6 +249,31 @@ jobs:
           path: .ci-work/reports
           retention-days: 30
 
+  twin-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PE_PLAYWRIGHT_WITH_DEPS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: "true"
+          system: "true"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('ci/e2e-tools/package-lock.json') }}
+      - run: ci/test-twin-e2e.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.tier }}-twin-e2e
+          path: .ci-work/reports
+          retention-days: 30
+
   cross-service:
     if: inputs.tier != 'pr'
     runs-on: ubuntu-24.04
@@ -297,7 +322,7 @@ jobs:
     name: Required checks
     if: always()
     needs: [static, secrets, dependencies, weespas, weespas-postgres, commerce, insar, mobility, twin,
-            weespas-frontend, insar-frontend, browser-e2e, cross-service, repeatability]
+            weespas-frontend, insar-frontend, browser-e2e, twin-e2e, cross-service, repeatability]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

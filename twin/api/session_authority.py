@@ -1,0 +1,114 @@
+"""Is this token's Weespas session still in force, and what is the account's role NOW? Asked of Weespas, on every
+request — the same protocol the InSAR read API and Commerce use (InSAR-Final-main/backend/app/session_authority.py):
+
+    POST {TWIN_WEESPAS_URL}/internal/auth/introspect      X-Service-Secret: TWIN_WEESPAS_INTROSPECTION_SECRET
+         {"token": "<the bearer>"}  →  {"active": true, "sub", "sid", "ae", "role"} | {"active": false}
+
+The token is verified offline first (RS256 public key, twin/api/auth.py); that cannot see a revocation, a sign-out
+or a role that was withdrawn after the token was minted. The authority answers from one read of the Weespas database
+primary; nothing is cached here, positive or negative. The ROLE used for authorisation is the authority's answer,
+never the token's claim.
+
+Fail closed: no answer, an error status, a malformed body, or an answer about another sub / sid than the token's
+→ AuthorityUnavailable → the API answers 503. Bounded: connect and read timeouts, one retry only for a connection
+that was dead before the request reached Weespas.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+from typing import Optional
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+
+class AuthorityUnavailable(Exception):
+    """The decision could not be obtained — callers answer 503, never admit."""
+
+
+class SessionAuthority:
+    def __init__(self, base_url: str, secret: str, *, required: bool = True, timeout_s: float = 1.5,
+                 transport: Optional[httpx.BaseTransport] = None):
+        self.base_url, self._secret, self.required, self.timeout_s = base_url.rstrip("/"), secret, required, timeout_s
+        self._transport = transport
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._stats = {"decisions": 0, "active": 0, "inactive": 0, "unavailable": 0}
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.base_url and self._secret)
+
+    def _http(self) -> httpx.Client:
+        client = getattr(self._local, "client", None)      # one keep-alive connection per request thread
+        if client is None:
+            client = self._local.client = httpx.Client(
+                timeout=httpx.Timeout(self.timeout_s, connect=0.5, pool=0.5), transport=self._transport,
+                limits=httpx.Limits(max_connections=1, max_keepalive_connections=1))
+        return client
+
+    def _count(self, key: str) -> None:
+        with self._lock:
+            self._stats["decisions"] += 1
+            self._stats[key] += 1
+
+    def stats(self) -> dict:
+        with self._lock:
+            return dict(self._stats)
+
+    def _unavailable(self, reason: str) -> AuthorityUnavailable:
+        self._count("unavailable")
+        logger.warning("twin.session_authority.unavailable reason=%s", reason)
+        return AuthorityUnavailable(reason)
+
+    def introspect(self, token: str, payload: dict) -> Optional[dict]:
+        """{'sub', 'sid', 'role'} when the session is in force, None when it is not. Raises AuthorityUnavailable
+        when that cannot be established. With the authority disabled (development / isolated tests only) the
+        token's own claims are returned — config.load() refuses that mode in production."""
+        if not self.required:
+            return {"sub": payload.get("sub"), "sid": payload.get("sid"), "role": payload.get("role") or "user",
+                    "authority": "disabled"}
+        if not self.configured:
+            raise self._unavailable("not configured (TWIN_WEESPAS_URL / TWIN_WEESPAS_INTROSPECTION_SECRET)")
+        resp = None
+        for attempt in (1, 2):
+            try:
+                resp = self._http().post(f"{self.base_url}/internal/auth/introspect", json={"token": token},
+                                         headers={"X-Service-Secret": self._secret})
+                break
+            except (httpx.ConnectError, httpx.RemoteProtocolError) as exc:
+                if attempt == 2:
+                    raise self._unavailable(type(exc).__name__) from None
+            except httpx.HTTPError as exc:
+                raise self._unavailable(type(exc).__name__) from None
+        if resp.status_code != 200:
+            raise self._unavailable(f"status {resp.status_code}")
+        try:
+            body = resp.json()
+        except ValueError:
+            raise self._unavailable("malformed body") from None
+        if not isinstance(body, dict) or not isinstance(body.get("active"), bool):
+            raise self._unavailable("malformed body")
+        if not body["active"]:
+            self._count("inactive")
+            return None
+        if body.get("sub") != payload.get("sub") or body.get("sid") != payload.get("sid"):
+            raise self._unavailable("answer does not match the token")
+        role = body.get("role")
+        if not isinstance(role, str) or not role:
+            raise self._unavailable("answer carries no role")
+        self._count("active")
+        return {"sub": body["sub"], "sid": body.get("sid"), "role": role, "authority": "weespas"}
+
+    def health(self) -> tuple[bool, str]:
+        if not self.required:
+            return True, "disabled"
+        if not self.configured:
+            return False, "not configured"
+        try:
+            r = self._http().get(f"{self.base_url}/internal/auth/health", headers={"X-Service-Secret": self._secret})
+        except httpx.HTTPError as exc:
+            return False, f"unreachable ({type(exc).__name__})"
+        return (True, "ok") if r.status_code == 200 else (False, f"unavailable (status {r.status_code})")

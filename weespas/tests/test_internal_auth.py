@@ -114,6 +114,37 @@ def test_authority_health_for_callers(ctx, world):
     assert r.status_code == 200 and r.json()["status"] == "ok"
 
 
+T_SECRET = "twin-introspection-secret-for-tests-0123456789abcd"
+
+
+def test_the_twin_api_is_a_caller_of_its_own_for_the_telemetry_audience_only(ctx, world, monkeypatch):
+    """M5.2: the twin API introspects the token its web client (the InSAR client) holds, with its own credential.
+    It gets the account's current role — what its reviewer authorisation rests on — and nothing about a commerce
+    or a Weespas access token; without its secret configured it is simply not a caller."""
+    assert _ask(ctx, world["insar"], T_SECRET).status_code == 401            # not configured: unknown credential
+    monkeypatch.setattr(settings, "twin_introspection_secret", T_SECRET)
+    r = _ask(ctx, world["insar"], T_SECRET)
+    claims = pyjwt.get_unverified_claims(world["insar"])
+    assert r.status_code == 200
+    assert r.json() == {"active": True, "sub": world["uid"], "sid": claims["sid"], "ae": 0, "role": "user"}
+    assert _ask(ctx, world["commerce"], T_SECRET).json() == {"active": False}
+    assert _ask(ctx, world["access"], T_SECRET).json() == {"active": False}
+    assert _ask(ctx, world["insar"], I_SECRET).json()["active"] is True      # the InSAR caller is unaffected
+    with ctx.SM() as db:                                                     # a role change is seen at once
+        from PE.weespas.models.user import UserRole
+        db.get(User, world["uid"]).role = UserRole.STAFF
+        db.commit()
+    assert _ask(ctx, world["insar"], T_SECRET).json()["role"] == "staff"
+    assert ctx.client.get("/internal/auth/health", headers={"X-Service-Secret": T_SECRET}).status_code == 200
+
+
+def test_the_twin_secret_must_differ_from_the_other_callers():
+    for other in ("commerce_introspection_secret", "insar_introspection_secret"):
+        with pytest.raises(ValueError, match="TWIN_INTROSPECTION_SECRET must differ"):
+            Settings(database_url="sqlite://", secret_key="k" * 40, app_env="test", twin_introspection_secret="same-secret",
+                     **{other: "same-secret"})
+
+
 def test_the_two_callers_must_not_share_a_secret():
     with pytest.raises(ValueError, match="must differ"):
         Settings(database_url="sqlite://", secret_key="k" * 40, app_env="test",

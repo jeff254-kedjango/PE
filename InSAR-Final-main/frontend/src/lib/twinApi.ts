@@ -1,0 +1,164 @@
+/**
+ * Client of the twin API (PE/twin/api): permanent identity, spatial lookup, match evidence, reviewer decisions.
+ *
+ * Same-origin by default (`/twin-api`, proxied by the dev server and by the gateway), or VITE_TWIN_API for an
+ * absolute base. Every request carries the Weespas token the client already holds (lib/telemetry.ts); the API
+ * verifies it and asks the Weespas session authority on every call. A 401 ends the session for the whole client
+ * (lib/access.ts) — nothing keeps showing identity data to a session that has ended.
+ *
+ * The API's error shape is {error: {code, message, request_id, details?}}; it surfaces here as TwinApiError.
+ */
+import { reportAccessRevoked } from "./access";
+import { authHeaders } from "./telemetry";
+
+export const TWIN_API = (import.meta.env.VITE_TWIN_API || "/twin-api").replace(/\/$/, "");
+
+export class TwinApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly requestId: string | null = null,
+    readonly details: unknown = null,
+  ) {
+    super(message);
+    this.name = "TwinApiError";
+  }
+  /** The session may not do this (a signed-in user who is not a reviewer). */
+  get forbidden(): boolean { return this.status === 403; }
+  /** The service, its database or the session authority did not answer: worth retrying. */
+  get unavailable(): boolean { return this.status === 503 || this.status === 0; }
+}
+
+type Query = Record<string, string | number | boolean | null | undefined>;
+
+async function call<T>(method: "GET" | "POST", path: string, opts: { query?: Query; body?: unknown; headers?: Record<string, string> } = {}): Promise<{ status: number; data: T }> {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(opts.query ?? {})) if (v !== null && v !== undefined && v !== "") qs.set(k, String(v));
+  const q = qs.toString();
+  const url = `${TWIN_API}${path}${q ? `?${q}` : ""}`;
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: { Accept: "application/json", ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}), ...authHeaders(), ...opts.headers },
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch {
+    throw new TwinApiError(0, "network_error", "The identity service could not be reached");
+  }
+  let payload: unknown = null;
+  try { payload = await res.json(); } catch { /* an empty or non-JSON body: handled below */ }
+  if (res.ok) return { status: res.status, data: payload as T };
+  const err = (payload as { error?: { code?: string; message?: string; request_id?: string; details?: unknown } } | null)?.error;
+  if (res.status === 401) reportAccessRevoked();
+  throw new TwinApiError(res.status, err?.code ?? "error", err?.message ?? `The identity service answered ${res.status}`,
+    err?.request_id ?? res.headers.get("X-Request-ID"), err?.details ?? null);
+}
+
+const get = async <T,>(path: string, query?: Query, headers?: Record<string, string>) => (await call<T>("GET", path, { query, headers })).data;
+
+// ---- shapes (the parts of the contract this client reads; see /twin-api/openapi.json) ------------------------------
+export type Geometry = { type: string; coordinates: unknown };
+export interface Me { subject: string; role: string; is_reviewer: boolean; permissions: string[]; reviewer_roles: string[] }
+export interface Provenance { source_id: string; layer: string; origin_class: string; rests_on_simulation: boolean; review_state: string; method: string }
+export interface Feature { wsp_id: string; kind: string; status: string; geometry_version: number; geometry: Geometry; provenance: Provenance | string }
+export interface FeaturePage { features: Feature[]; count: number; next_cursor: string | null }
+
+export type Band = "auto_match_band" | "review_band" | "distinct_band" | "not_comparable";
+export type ProposalState = "open" | "adjudicated" | "superseded" | "closed_asset_not_active" | "closed_candidate_settled";
+export interface ProposalSummary {
+  proposal_uid: string; proposal_seq: number; proposal_kind: "candidate_asset" | "asset_asset"; state: ProposalState;
+  band: Band; score: number | null; score_kind: string; rule: string; proposed_relation: string; review_required: boolean;
+  authority: string; relationship: string; county_key: string | null; processing_run_id: string | null; candidate_id: string | null;
+  a_wsp_id: string | null; a_status: string | null; b_wsp_id: string; b_status: string; evidence_fingerprint: string; created_at: string;
+  adjudication_uid: string | null; adjudicated_outcome: string | null; decided_at: string | null;
+  supersedes_proposal_uid: string | null; prior_adjudication_uid: string | null; centroid: { type: "Point"; coordinates: [number, number] } | null;
+}
+export interface QueueSummary { open_items: number; in_automatic_band: number; in_review_band: number; not_comparable: number; candidate_groups: number }
+export interface QueuePage { items: ProposalSummary[]; count: number; next_cursor: string | null; summary: QueueSummary; operating_mode: { mode: string; meaning: string; policy_status: string } }
+export interface SourceRecord {
+  source_record_key: string; source_id: string; source_release: string; footprint_id?: string; source_native_id?: string | null;
+  source_key?: string; geometry_sha256?: string; source_confidence?: number | null; source_height_m?: number | null;
+  match_method?: string; review_state?: string; is_representative?: boolean;
+}
+export interface Member extends SourceRecord { source_file: string; source_locator: string; geometry: Geometry; referenced_by_wsp_id: string | null; licence_id: string; area_m2: number }
+export interface Subject {
+  kind: "candidate" | "asset"; identity: string; source_records: SourceRecord[]; geometry: Geometry | null; geometry_sha256: string;
+  wsp_id?: string; status?: string; geometry_version?: number; current_geometry_version?: number | null;
+  processing_run_id?: string; candidate_id?: string; members?: Member[];
+}
+export interface AllowedOutcome { outcome: Outcome; merge_kind?: MergeKind; meaning: string }
+export type Outcome = "same" | "different" | "split" | "merge" | "not_a_building";
+export type MergeKind = "duplicate_correction" | "physical_merge";
+export interface DecisionHistoryItem {
+  request_uid: string; proposal_uid: string; outcome: Outcome; merge_kind: MergeKind | null; reason: string; reviewer_subject: string;
+  reviewer_role: string; submitted_at: string; status: "pending" | "applied" | "refused"; refusal: string | null; decided_at: string | null;
+  adjudication_uid: string | null; evidence_fingerprint: string; effects: Record<string, unknown> | null;
+}
+export interface Proposal extends ProposalSummary {
+  evidence: {
+    features: Record<string, unknown>; m4_pairs: Record<string, unknown>[]; score_meaning: string;
+    method: { method_id: string; config_sha256: string; config: Record<string, unknown>; match_run_uid: string; computed_at: string };
+  };
+  a: Subject; b: Subject;
+  version_binding: { evidence_fingerprint: string; bound_to: string; evidence_is_current: boolean };
+  allowed_outcomes: AllowedOutcome[]; decision_status: string;
+  related_open_candidates: { processing_run_id: string; candidate_id: string; band: Band; score: number | null; proposal_uid: string; b_wsp_id: string }[];
+  related_open_assets: { wsp_id: string; band: Band; score: number | null; proposal_uid: string }[];
+  decisions: DecisionHistoryItem[];
+}
+export interface AssetIdentity {
+  wsp_id: string; status: string; created_at: string; issued_at: string | null; valid_from: string | null; valid_to: string | null; permanent: boolean;
+  successors: { wsp_id: string; status: string; via: string; depth: number }[]; current: string[];
+}
+export interface Asset {
+  wsp_id: string; kind: string; status: string; origin_class: string; created_at: string; geometry_version: number | null; geometry: Geometry | null;
+  provenance: Provenance | string | null; open_source_references: number; geometry_versions: number; lineage_events: number; identity: AssetIdentity;
+}
+export interface Xref { source_id: string; external_id: string; source_version: string; match_method: string; review_state: string; valid_from: string; valid_to: string | null; open: boolean; source_native_id: string | null; source_name: string; licence_verified: boolean }
+export interface LineageEvent { event_uid: string; event_type: string; change_class: string; effective_date: string | null; recorded_at: string; actor_subject?: string | null; adjudication_request_uid: string | null; reason: string | null; from: string[]; to: string[] }
+export interface GeometryVersion { version: number; geometry_sha256: string; valid_from: string | null; valid_to: string | null; recorded_at: string; superseded_at: string | null; current: boolean; provenance: Provenance | string; area_m2: number }
+export interface HierarchyRelation { relation_uid: string; relation: string; access_class: string; parent_wsp_id: string; parent_kind: string; child_wsp_id: string; child_kind: string; child_status: string; valid_from: string | null; valid_to: string | null }
+export interface Hierarchy { wsp_id: string; kind: string; parents: HierarchyRelation[]; children: HierarchyRelation[]; restricted_relations: "included" | "withheld" | "none"; note: string }
+export interface DecisionResult {
+  request_uid: string; status: "pending" | "applied" | "refused"; outcome: Outcome; merge_kind: MergeKind | null; refusal: string | null; replay: boolean;
+  adjudication_uid: string | null; decided_at: string | null; affected_wsp_ids: string[]; after_state: Record<string, unknown> | null;
+  links: { decision: string; proposal: string };
+}
+export interface DecisionInput { outcome: Outcome; merge_kind?: MergeKind; reason: string; evidence_fingerprint: string; payload?: Record<string, unknown> }
+
+// ---- calls ---------------------------------------------------------------------------------------------------------
+export const twinApi = {
+  me: () => get<Me>("/v1/me"),
+  assetsInBbox: (bbox: [number, number, number, number], limit = 500) =>
+    get<FeaturePage>("/v1/assets", { bbox: bbox.map((v) => v.toFixed(7)).join(","), limit }),
+  asset: (wspId: string) => get<Asset>(`/v1/assets/${encodeURIComponent(wspId)}`),
+  xrefs: (wspId: string) => get<{ items: Xref[]; next_cursor: string | null }>(`/v1/assets/${encodeURIComponent(wspId)}/xrefs`, { limit: 100 }),
+  lineage: (wspId: string) => get<{ events: LineageEvent[]; successors: AssetIdentity["successors"] }>(`/v1/assets/${encodeURIComponent(wspId)}/lineage`),
+  geometryVersions: (wspId: string) => get<{ versions: GeometryVersion[] }>(`/v1/assets/${encodeURIComponent(wspId)}/geometry-versions`),
+  hierarchy: (wspId: string) => get<Hierarchy>(`/v1/assets/${encodeURIComponent(wspId)}/hierarchy`),
+  assetDecisions: (wspId: string) => get<{ decisions: DecisionHistoryItem[] }>(`/v1/assets/${encodeURIComponent(wspId)}/adjudications`),
+  queue: (opts: { band?: Band | null; cursor?: string | null; limit?: number } = {}) =>
+    get<QueuePage>("/v1/review-queue", { band: opts.band, cursor: opts.cursor, limit: opts.limit ?? 25 }),
+  decided: (opts: { cursor?: string | null; limit?: number } = {}) =>
+    get<{ items: ProposalSummary[]; next_cursor: string | null }>("/v1/match-proposals", { state: "adjudicated", cursor: opts.cursor, limit: opts.limit ?? 25 }),
+  proposal: (uid: string) => get<Proposal>(`/v1/match-proposals/${uid}`),
+  decision: (requestUid: string) => get<DecisionResult & { status: DecisionResult["status"] }>(`/v1/adjudications/${requestUid}`),
+  /** File a decision. `idempotencyKey` must be the SAME for every retry of one decision (the form owns it). */
+  async decide(proposalUid: string, input: DecisionInput, idempotencyKey: string): Promise<DecisionResult> {
+    const { data } = await call<DecisionResult>("POST", `/v1/match-proposals/${proposalUid}/adjudications`, {
+      body: { ...input, confirm: true }, headers: { "Idempotency-Key": idempotencyKey },
+    });
+    return data;
+  },
+};
+
+/** A refused decision arrives as 409 decision_refused with the recorded decision in `details`. */
+export function refusedDecision(err: unknown): DecisionResult | null {
+  if (err instanceof TwinApiError && err.code === "decision_refused") {
+    const d = (err.details as { decision?: DecisionResult } | null)?.decision;
+    return d ?? null;
+  }
+  return null;
+}

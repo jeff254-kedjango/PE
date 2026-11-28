@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AoiSummary } from "../lib/useAois";
 import { getReturnUrl } from "../lib/telemetry";
+import { navigate } from "../lib/view";
 
 export type ViewMode = "subsidence" | "drift";
 
@@ -34,6 +35,12 @@ export function TopBar({
         <div className="hidden sm:block text-[10px] uppercase tracking-[0.3em] text-slate-500 truncate">
           infra-proptech / structural deformation monitor
         </div>
+        {/* The identity view of the twin client (permanent building identities, the review workbench). Switched
+            in place — the session token lives in memory and would not survive a page load. */}
+        <button type="button" onClick={() => navigate({ view: "identity" })} data-testid="open-identity-view"
+          className="mt-1 text-[11px] text-slate-400 underline decoration-dotted hover:text-white">
+          Building identities
+        </button>
         <div className="mt-1">
           <AoiDropdown aois={aois} activeCode={activeCode} onSelect={onSelect} />
         </div>

@@ -107,7 +107,9 @@ then `host all weespas_backup 0.0.0.0/0 reject`).
 | Commerce API (`PE.commerce.main`) + expiry sweeper | `DATABASE_URL` | `commerce_app` |
 | Commerce schema | `COMMERCE_MIGRATION_DATABASE_URL`, `COMMERCE_MIGRATION_SET_ROLE` | `commerce_migrator` → `commerce_owner` |
 | Twin publication / ingestion workers (`PE.twin.publish_insar`) | `TWIN_DATABASE_URL` | `twin_worker` |
-| Twin read-only spatial API (future) and readiness checks | `TWIN_DATABASE_URL` | `twin_api` |
+| Twin API (`PE.twin.api`), every read, and readiness checks | `TWIN_DATABASE_URL` | `twin_api` |
+| Twin API, the reviewer's decision request and the audit of restricted reads | `TWIN_REVIEW_DATABASE_URL` | `twin_reviewer` |
+| Twin identity registration, matching and the adjudication worker (`PE.twin.identity`) | `TWIN_DATABASE_URL` | `twin_worker` |
 | Twin schema (`PE.twin.migrate`) | `TWIN_MIGRATION_DATABASE_URL` (SET ROLE automatic) | `twin_migrator` → `twin_owner` |
 | Backups | `BACKUP_DATABASE_URL` | `*_backup` |
 | Provisioning / restore drills | `PE_DB_ADMIN_URL` / `RESTORE_ADMIN_URL` | a superuser (never stored with any service) |
@@ -115,7 +117,9 @@ then `host all weespas_backup 0.0.0.0/0 reject`).
 
 The **twin** database (`docs/insar-city-digital-twin/08-m2-spatial-foundation.md`) is a separate
 database with its own role set (`ops/db/privileges.py` `TWIN`): `twin_worker` (readwrite; the lineage
-tables are append-only), `twin_api` (read-only), `twin_backup`, and `twin_migrator` → `twin_owner`.
+tables are append-only), `twin_api` (read-only), `twin_reviewer` (M5.2: reads, and may INSERT a reviewer's
+decision request and an access-audit record — nothing else; the worker applies a request), `twin_backup`, and
+`twin_migrator` → `twin_owner`.
 It never shares a credential or a database with Weespas or commerce, and its processes never read
 `DATABASE_URL`. Its `migration_only` tables (`twin_schema_migrations`, `twin_database_identity`,
 `data_source`) are readable but not writable by the runtime roles.

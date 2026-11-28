@@ -119,8 +119,11 @@ def test_an_identity_that_is_not_simulated_must_be_a_canonical_ulid(twin):
     _refused(w, "INSERT INTO asset (wsp_id, kind, origin_class) VALUES (:w, 'parcel', 'field_observation')",
              "asset_wsp_id_canonical_ulid", w="wsp:parcel:8" + "0" * 25)
     with w.begin() as c:                                                  # canonical: accepted (another kind than building)
-        c.execute(text("INSERT INTO asset (wsp_id, kind, origin_class) VALUES (:w, 'parcel', 'external_reference')"),
-                  {"w": "wsp:parcel:7" + "Z" * 25})
+        # (a facility: since 0009 a parcel that is not simulated also needs its registration — M5.2 gave parcels,
+        #  building parts and dwellings their admission basis, tests/test_property_hierarchy.py; the ULID rule
+        #  tested here is the same for every kind)
+        c.execute(text("INSERT INTO asset (wsp_id, kind, origin_class) VALUES (:w, 'facility', 'external_reference')"),
+                  {"w": "wsp:facility:7" + "Z" * 25})
         # simulated assets (fixtures, never a real building) keep the 0002 rule only — unchanged behaviour
         c.execute(text("INSERT INTO asset (wsp_id, kind, origin_class) VALUES (:w, 'parcel', 'simulated')"), {"w": oversize})
     assert scalar(twin.superuser(), "SELECT count(*) FROM wsp_identity_ledger") == 2
@@ -782,7 +785,7 @@ def test_an_m5_1a_database_with_evidence_an_admission_and_an_interrupted_import_
     before = table_counts(sup)
     checkpointed = scalar(sup, "SELECT sum(rows_read) FROM m4_import_batch b JOIN m4_import i USING (import_uid) WHERE i.completed_at IS NULL")
     assert checkpointed > 0
-    assert db.migrate() == [8]
+    assert db.migrate() == [8, 9]                                          # 0009 (M5.2) follows 0008 on the same upgrade path
     assert table_counts(sup) == before                                     # the upgrade moved, changed or removed no row
     assert catalog_lines(sup) == catalog_lines(new_twin().superuser())     # and ends in the schema of a fresh install
     with sup.begin() as c:

@@ -9,6 +9,9 @@ interface ImportMetaEnv {
    *  Its ORIGIN also backs the "Back to Weespas" breadcrumb (see lib/telemetry.ts).
    *  Defaults to the local Weespas dev frontend (:5174; the InSAR FE itself owns :5173). */
   readonly VITE_WEESPAS_LOGIN_URL?: string;
+  /** Base URL of the twin API (PE/twin/api). Default: same-origin `/twin-api` (dev proxy / gateway).
+   *  Used by the identity-review workbench (?view=identity; see lib/twinApi.ts). */
+  readonly VITE_TWIN_API?: string;
 }
 
 interface ImportMeta {

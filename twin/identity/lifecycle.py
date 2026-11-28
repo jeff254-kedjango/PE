@@ -12,9 +12,18 @@ Supported in M5.1 — each one transaction, each refused by the database when it
     merge_into          active → merged         lineage 'merge'                 physical change: structures that
                                                 really became one; the surviving asset keeps its identifier
 
-A split, and a merge or replacement that needs a NEW successor identity, are not offered here: a new identity is
-created only by an admission, and admitting a successor is part of the adjudication work of M5.2. The lineage
-vocabulary and the database rules already cover them.
+M5.2 adds (each also as `<name>_tx(cur, …)` for use inside an adjudication's transaction):
+
+    refine_geometry     identity kept            lineage 'geometry_refined'      representation change: the current
+                                                geometry version is closed, a new one is recorded
+    extend              identity kept            lineage 'extension'             physical change of the same building
+    remove_source_reference  identity kept       lineage 'source_reference_removed'   the reference is closed, not deleted
+    split_tx            active → split           lineage 'split'                 the parent ends; ≥ 2 NEW identities
+    merge_new_tx        active → merged          lineage 'merge'                 the old identities end; ONE new identity
+    replace_tx          active → demolished      lineage 'demolished' + 'replaced_by'   a new structure on the site
+
+A new identity is created only by an admission (0007): split / merge-new / replace therefore take successors that
+were admitted in the same transaction — twin/identity/adjudication.py does that for a reviewer's decision.
 """
 from __future__ import annotations
 
@@ -56,10 +65,12 @@ def _evidence_ref(actor: str, reason: str, evidence_ref: Optional[str]) -> str:
 
 
 def _lineage(cur, event_type: str, from_uids: Sequence[str], to_uids: Sequence[str], evidence: str,
-             effective_date: Optional[dt.date]) -> str:
-    cur.execute("""INSERT INTO asset_lineage (event_type, from_assets, to_assets, effective_date, evidence_ref)
-                   VALUES (%s, %s::uuid[], %s::uuid[], %s, %s) RETURNING event_uid::text""",
-                (event_type, list(from_uids), list(to_uids), effective_date, evidence))
+             effective_date: Optional[dt.date], *, actor_subject: Optional[str] = None,
+             request_uid: Optional[str] = None) -> str:
+    cur.execute("""INSERT INTO asset_lineage (event_type, from_assets, to_assets, effective_date, evidence_ref, actor_subject,
+                                              adjudication_request_uid)
+                   VALUES (%s, %s::uuid[], %s::uuid[], %s, %s, %s, %s) RETURNING event_uid::text""",
+                (event_type, list(from_uids), list(to_uids), effective_date, evidence, actor_subject, request_uid))
     return cur.fetchone()[0]
 
 
@@ -88,19 +99,27 @@ def _set_status(cur, asset_uid: str, status: str, valid_to: Optional[dt.date]) -
     cur.execute("UPDATE asset SET status = %s, valid_to = %s WHERE asset_uid = %s", (status, valid_to, asset_uid))
 
 
+# Every operation exists twice: `<name>_tx(cur, …)` does the work inside the CALLER'S transaction (an adjudication
+# combines several of them with an admission and commits them together — M5.2); `<name>(engine, …)` is the same
+# operation as one transaction of its own (M5.1). `subject` / `request_uid` attribute the lineage event to the
+# authenticated reviewer and to the adjudication request it follows from.
+def retire_tx(cur, wsp_id: str, *, actor: str, reason: str, evidence_ref: Optional[str] = None,
+              effective_date: Optional[dt.date] = None, subject: Optional[str] = None, request_uid: Optional[str] = None) -> str:
+    ev = _evidence_ref(actor, reason, evidence_ref)
+    a = _assets(cur, [wsp_id])[wsp_id]
+    _must_be_active(wsp_id, a)
+    event = _lineage(cur, "retirement", [a["asset_uid"]], [], ev, effective_date, actor_subject=subject, request_uid=request_uid)
+    _set_status(cur, a["asset_uid"], "retired", effective_date or dt.date.today())
+    return event
+
+
 def retire(engine, wsp_id: str, *, actor: str, reason: str, evidence_ref: Optional[str] = None,
            effective_date: Optional[dt.date] = None) -> str:
     """Withdraw an identity from use (it was admitted in error, it is not a building, …). The identifier stays
     on record for good. Returns the lineage event id."""
-    ev = _evidence_ref(actor, reason, evidence_ref)
-
-    def fn(cur):
-        a = _assets(cur, [wsp_id])[wsp_id]
-        _must_be_active(wsp_id, a)
-        event = _lineage(cur, "retirement", [a["asset_uid"]], [], ev, effective_date)
-        _set_status(cur, a["asset_uid"], "retired", effective_date or dt.date.today())
-        return event
-    return _run(engine, fn)
+    _evidence_ref(actor, reason, evidence_ref)
+    return _run(engine, lambda cur: retire_tx(cur, wsp_id, actor=actor, reason=reason, evidence_ref=evidence_ref,
+                                              effective_date=effective_date))
 
 
 def reinstate(engine, wsp_id: str, *, actor: str, reason: str, evidence_ref: Optional[str] = None) -> str:
@@ -117,17 +136,77 @@ def reinstate(engine, wsp_id: str, *, actor: str, reason: str, evidence_ref: Opt
     return _run(engine, fn)
 
 
-def demolish(engine, wsp_id: str, *, actor: str, reason: str, effective_date: dt.date, evidence_ref: Optional[str] = None) -> str:
-    """The structure no longer exists. Its identifier is never reused; its history stays."""
-    ev = _evidence_ref(actor, reason, evidence_ref)
+def _retire_dependants(cur, building_uid: str, effective_date: dt.date) -> int:
+    """04 §3.4: a part cannot outlive its building, and a demolition retires its dwellings. Their current relations
+    are closed and they become 'demolished' with the building (they are outside the building registry: no lineage
+    rule applies to them, their history stays)."""
+    cur.execute("""
+        WITH RECURSIVE tree AS (
+            SELECT h.relation_uid, h.child_uid FROM asset_hierarchy h
+             WHERE h.parent_uid = %s AND h.relation IN ('building_has_part', 'building_has_dwelling')
+               AND h.valid_to IS NULL AND h.superseded_at IS NULL
+            UNION
+            SELECT h.relation_uid, h.child_uid FROM asset_hierarchy h JOIN tree t ON h.parent_uid = t.child_uid
+             WHERE h.relation = 'part_has_dwelling' AND h.valid_to IS NULL AND h.superseded_at IS NULL),
+        closed AS (UPDATE asset_hierarchy h SET valid_to = %s FROM tree t WHERE h.relation_uid = t.relation_uid RETURNING 1)
+        UPDATE asset a SET status = 'demolished', valid_to = %s
+         WHERE a.asset_uid IN (SELECT child_uid FROM tree) AND a.status = 'active' RETURNING 1""",
+                (building_uid, effective_date, effective_date))
+    return cur.rowcount
 
-    def fn(cur):
-        a = _assets(cur, [wsp_id])[wsp_id]
-        _must_be_active(wsp_id, a)
-        event = _lineage(cur, "demolished", [a["asset_uid"]], [], ev, effective_date)
-        _set_status(cur, a["asset_uid"], "demolished", effective_date)
-        return event
-    return _run(engine, fn)
+
+def demolish_tx(cur, wsp_id: str, *, actor: str, reason: str, effective_date: dt.date, evidence_ref: Optional[str] = None,
+                subject: Optional[str] = None, request_uid: Optional[str] = None) -> str:
+    ev = _evidence_ref(actor, reason, evidence_ref)
+    a = _assets(cur, [wsp_id])[wsp_id]
+    _must_be_active(wsp_id, a)
+    event = _lineage(cur, "demolished", [a["asset_uid"]], [], ev, effective_date, actor_subject=subject, request_uid=request_uid)
+    _set_status(cur, a["asset_uid"], "demolished", effective_date)
+    _retire_dependants(cur, a["asset_uid"], effective_date)
+    return event
+
+
+def demolish(engine, wsp_id: str, *, actor: str, reason: str, effective_date: dt.date, evidence_ref: Optional[str] = None) -> str:
+    """The structure no longer exists. Its identifier is never reused; its history stays. Its parts and dwellings
+    end with it."""
+    _evidence_ref(actor, reason, evidence_ref)
+    return _run(engine, lambda cur: demolish_tx(cur, wsp_id, actor=actor, reason=reason, effective_date=effective_date,
+                                                evidence_ref=evidence_ref))
+
+
+def canonical_survivor(cur, wsp_ids: Sequence[str]) -> str:
+    """Which of several identities of ONE unchanged building is kept: the earliest created_at, then the lexically
+    smallest wsp_id. Deterministic — a reviewer decides THAT two identities are duplicates, never WHICH survives."""
+    cur.execute("SELECT wsp_id FROM asset WHERE wsp_id = ANY (%s) ORDER BY created_at, wsp_id LIMIT 1", (list(wsp_ids),))
+    row = cur.fetchone()
+    if row is None:
+        raise NotFound("none of the assets exists")
+    return row[0]
+
+
+def correct_duplicate_tx(cur, *, duplicate_wsp_id: str, surviving_wsp_id: str, actor: str, reason: str,
+                         evidence_ref: Optional[str] = None, subject: Optional[str] = None,
+                         request_uid: Optional[str] = None) -> str:
+    ev = _evidence_ref(actor, reason, evidence_ref)
+    if duplicate_wsp_id == surviving_wsp_id:
+        raise ValueError("the duplicate and the surviving asset are the same")
+    found = _assets(cur, [duplicate_wsp_id, surviving_wsp_id])
+    dup, keep = found[duplicate_wsp_id], found[surviving_wsp_id]
+    _must_be_active(duplicate_wsp_id, dup)
+    if keep["status"] != "active":
+        raise LifecycleRefused(f"{surviving_wsp_id} is {keep['status']}; the surviving asset must be active")
+    event = _lineage(cur, "duplicate_correction", [dup["asset_uid"]], [keep["asset_uid"]], ev, None, actor_subject=subject,
+                     request_uid=request_uid)
+    cur.execute("""
+        WITH closed AS (
+            UPDATE asset_xref SET valid_to = clock_timestamp() WHERE asset_uid = %s AND valid_to IS NULL
+            RETURNING source_id, external_id, source_version, match_confidence)
+        INSERT INTO asset_xref (asset_uid, source_id, external_id, source_version, match_method, match_confidence,
+                                review_state, valid_from)
+        SELECT %s, source_id, external_id, source_version, %s, match_confidence, 'reviewed', clock_timestamp() FROM closed""",
+                (dup["asset_uid"], keep["asset_uid"], "duplicate_correction:" + event))
+    _set_status(cur, dup["asset_uid"], "retired", dt.date.today())
+    return event
 
 
 def correct_duplicate(engine, *, duplicate_wsp_id: str, surviving_wsp_id: str, actor: str, reason: str,
@@ -135,28 +214,12 @@ def correct_duplicate(engine, *, duplicate_wsp_id: str, surviving_wsp_id: str, a
     """Two identities were issued for ONE structure by mistake. This is a correction of the registry, not an
     event in the world: the duplicate is retired (not 'merged'), the event is a 'duplicate_correction'
     (administrative_correction), and the duplicate's source references are carried to the surviving asset."""
-    ev = _evidence_ref(actor, reason, evidence_ref)
+    _evidence_ref(actor, reason, evidence_ref)
     if duplicate_wsp_id == surviving_wsp_id:
         raise ValueError("the duplicate and the surviving asset are the same")
-
-    def fn(cur):
-        found = _assets(cur, [duplicate_wsp_id, surviving_wsp_id])
-        dup, keep = found[duplicate_wsp_id], found[surviving_wsp_id]
-        _must_be_active(duplicate_wsp_id, dup)
-        if keep["status"] != "active":
-            raise LifecycleRefused(f"{surviving_wsp_id} is {keep['status']}; the surviving asset must be active")
-        event = _lineage(cur, "duplicate_correction", [dup["asset_uid"]], [keep["asset_uid"]], ev, None)
-        cur.execute("""
-            WITH closed AS (
-                UPDATE asset_xref SET valid_to = clock_timestamp() WHERE asset_uid = %s AND valid_to IS NULL
-                RETURNING source_id, external_id, source_version, match_confidence)
-            INSERT INTO asset_xref (asset_uid, source_id, external_id, source_version, match_method, match_confidence,
-                                    review_state, valid_from)
-            SELECT %s, source_id, external_id, source_version, %s, match_confidence, 'reviewed', clock_timestamp() FROM closed""",
-                    (dup["asset_uid"], keep["asset_uid"], "duplicate_correction:" + event))
-        _set_status(cur, dup["asset_uid"], "retired", dt.date.today())
-        return event
-    return _run(engine, fn)
+    return _run(engine, lambda cur: correct_duplicate_tx(cur, duplicate_wsp_id=duplicate_wsp_id,
+                                                         surviving_wsp_id=surviving_wsp_id, actor=actor, reason=reason,
+                                                         evidence_ref=evidence_ref))
 
 
 def merge_into(engine, *, merged_wsp_ids: Sequence[str], surviving_wsp_id: str, actor: str, reason: str,
@@ -181,18 +244,190 @@ def merge_into(engine, *, merged_wsp_ids: Sequence[str], surviving_wsp_id: str, 
     return _run(engine, fn)
 
 
+# ---- M5.2: events that end an identity in favour of NEW ones --------------------------------------------------------
+# A new identity is created only by an admission (0007). These operations therefore take successors that were
+# admitted in the SAME transaction (twin/identity/adjudication.py does that) and record what links them.
+def merge_new_tx(cur, *, merged_wsp_ids: Sequence[str], successor_wsp_id: str, actor: str, reason: str,
+                 effective_date: dt.date, evidence_ref: Optional[str] = None, subject: Optional[str] = None,
+                 request_uid: Optional[str] = None) -> str:
+    """Separate structures physically became ONE new structure: the old identities end ('merged'), the successor
+    is a new identity (04 §3.4)."""
+    ev = _evidence_ref(actor, reason, evidence_ref)
+    if len(set(merged_wsp_ids)) < 2 or successor_wsp_id in merged_wsp_ids:
+        raise ValueError("a physical merge names at least two old assets and a successor that is none of them")
+    found = _assets(cur, [*merged_wsp_ids, successor_wsp_id])
+    for w in merged_wsp_ids:
+        _must_be_active(w, found[w])
+    _must_be_active(successor_wsp_id, found[successor_wsp_id])
+    event = _lineage(cur, "merge", [found[w]["asset_uid"] for w in merged_wsp_ids], [found[successor_wsp_id]["asset_uid"]], ev,
+                     effective_date, actor_subject=subject, request_uid=request_uid)
+    for w in merged_wsp_ids:
+        _set_status(cur, found[w]["asset_uid"], "merged", effective_date)
+        _retire_dependants(cur, found[w]["asset_uid"], effective_date)
+    return event
+
+
+def split_tx(cur, *, parent_wsp_id: str, child_wsp_ids: Sequence[str], actor: str, reason: str,
+             effective_date: Optional[dt.date] = None, evidence_ref: Optional[str] = None, subject: Optional[str] = None,
+             request_uid: Optional[str] = None) -> str:
+    """One building identity is really several structures: the parent ends ('split'), the children are new
+    identities, the lineage names both sides."""
+    ev = _evidence_ref(actor, reason, evidence_ref)
+    if len(set(child_wsp_ids)) < 2 or parent_wsp_id in child_wsp_ids:
+        raise ValueError("a split names one parent and at least two new assets")
+    found = _assets(cur, [parent_wsp_id, *child_wsp_ids])
+    _must_be_active(parent_wsp_id, found[parent_wsp_id])
+    for w in child_wsp_ids:
+        _must_be_active(w, found[w])
+    when = effective_date or dt.date.today()
+    event = _lineage(cur, "split", [found[parent_wsp_id]["asset_uid"]], [found[w]["asset_uid"] for w in child_wsp_ids], ev,
+                     effective_date, actor_subject=subject, request_uid=request_uid)
+    _set_status(cur, found[parent_wsp_id]["asset_uid"], "split", when)
+    _retire_dependants(cur, found[parent_wsp_id]["asset_uid"], when)
+    return event
+
+
+def replace_tx(cur, *, old_wsp_id: str, successor_wsp_id: str, actor: str, reason: str, effective_date: dt.date,
+               evidence_ref: Optional[str] = None, subject: Optional[str] = None, request_uid: Optional[str] = None) -> list[str]:
+    """A structure was demolished and ANOTHER was built on its site: the old identity is 'demolished', the new
+    structure has a new identity, and a 'replaced_by' event links them. Returns [demolition event, replacement event]."""
+    ev = _evidence_ref(actor, reason, evidence_ref)
+    if old_wsp_id == successor_wsp_id:
+        raise ValueError("a replacement is another asset")
+    found = _assets(cur, [old_wsp_id, successor_wsp_id])
+    _must_be_active(old_wsp_id, found[old_wsp_id])
+    _must_be_active(successor_wsp_id, found[successor_wsp_id])
+    kw = {"actor_subject": subject, "request_uid": request_uid}
+    e1 = _lineage(cur, "demolished", [found[old_wsp_id]["asset_uid"]], [], ev, effective_date, **kw)
+    e2 = _lineage(cur, "replaced_by", [found[old_wsp_id]["asset_uid"]], [found[successor_wsp_id]["asset_uid"]], ev,
+                  effective_date, **kw)
+    _set_status(cur, found[old_wsp_id]["asset_uid"], "demolished", effective_date)
+    _retire_dependants(cur, found[old_wsp_id]["asset_uid"], effective_date)
+    return [e1, e2]
+
+
+# ---- M5.2: events that KEEP the identity ---------------------------------------------------------------------------
+def _new_geometry_version(cur, asset_uid: str, geometry: str, provenance_uid: str, valid_from: Optional[dt.datetime]) -> int:
+    """Close the current version and store the next one. `geometry` is EWKT or GeoJSON; it is stored in EPSG:4326
+    (another declared CRS is transformed, an undeclared one is refused), must be valid and polygonal."""
+    text = geometry.strip()
+    expr = "ST_GeomFromGeoJSON(%s)" if text.startswith("{") else "ST_GeomFromEWKT(%s)"
+    cur.execute(f"""SELECT ST_SRID(g), ST_IsValid(g), ST_IsEmpty(g), GeometryType(g) FROM (SELECT {expr} AS g) x""", (text,))  # nosec B608
+    srid, valid, empty, gtype = cur.fetchone()
+    if srid == 0:
+        raise LifecycleRefused("twin identity: the geometry declares no CRS; it is not guessed")
+    if not valid or empty or gtype not in ("POLYGON", "MULTIPOLYGON"):
+        raise LifecycleRefused(f"twin identity: a footprint is a valid, non-empty polygon (got {gtype}, valid: {valid})")
+    cur.execute("SELECT 1 FROM provenance WHERE provenance_uid = %s", (provenance_uid,))
+    if cur.fetchone() is None:
+        raise LifecycleRefused("twin identity: PROVENANCE MISSING — a geometry version is recorded with the record it rests on")
+    cur.execute("SELECT version FROM asset_geometry_version WHERE asset_uid = %s AND superseded_at IS NULL FOR UPDATE", (asset_uid,))
+    row = cur.fetchone()
+    if row is None:
+        raise LifecycleRefused("twin identity: the asset has no current geometry version to refine")
+    cur.execute("UPDATE asset_geometry_version SET superseded_at = clock_timestamp(), valid_to = coalesce(%s, clock_timestamp()) "
+                "WHERE asset_uid = %s AND version = %s", (valid_from, asset_uid, row[0]))
+    cur.execute(f"""INSERT INTO asset_geometry_version (asset_uid, version, geom, provenance_uid, valid_from)
+                    SELECT %s, %s, CASE WHEN ST_SRID(g) = 4326 THEN g ELSE ST_Transform(g, 4326) END, %s, %s
+                      FROM (SELECT {expr} AS g) x""", (asset_uid, row[0] + 1, provenance_uid, valid_from, text))  # nosec B608
+    return row[0] + 1
+
+
+def refine_geometry_tx(cur, wsp_id: str, *, geometry: str, provenance_uid: str, actor: str, reason: str,
+                       event_type: str = "geometry_refined", valid_from: Optional[dt.datetime] = None,
+                       effective_date: Optional[dt.date] = None, evidence_ref: Optional[str] = None,
+                       subject: Optional[str] = None, request_uid: Optional[str] = None) -> dict:
+    if event_type not in ("geometry_refined", "extension"):
+        raise ValueError("a new geometry version is a refinement or an extension")
+    ev = _evidence_ref(actor, reason, evidence_ref)
+    a = _assets(cur, [wsp_id])[wsp_id]
+    _must_be_active(wsp_id, a)
+    version = _new_geometry_version(cur, a["asset_uid"], geometry, provenance_uid, valid_from)
+    event = _lineage(cur, event_type, [a["asset_uid"]], [a["asset_uid"]], ev, effective_date, actor_subject=subject,
+                     request_uid=request_uid)
+    return {"wsp_id": wsp_id, "geometry_version": version, "event_uid": event, "event_type": event_type}
+
+
+def refine_geometry(engine, wsp_id: str, *, geometry: str, provenance_uid: str, actor: str, reason: str,
+                    valid_from: Optional[dt.datetime] = None, evidence_ref: Optional[str] = None) -> dict:
+    """A better representation of the SAME structure: the identifier is unchanged, the previous geometry version
+    is closed (never overwritten) and a new one is recorded with its own provenance."""
+    return _run(engine, lambda cur: refine_geometry_tx(cur, wsp_id, geometry=geometry, provenance_uid=provenance_uid,
+                                                       actor=actor, reason=reason, valid_from=valid_from,
+                                                       evidence_ref=evidence_ref))
+
+
+def extend(engine, wsp_id: str, *, geometry: str, provenance_uid: str, actor: str, reason: str, effective_date: dt.date,
+           evidence_ref: Optional[str] = None) -> dict:
+    """The structure itself changed (an extension, extra floors) and is still the same building: same identifier,
+    a new geometry version valid from the change, lineage 'extension' (a physical change)."""
+    when = dt.datetime.combine(effective_date, dt.time(), tzinfo=dt.timezone.utc)
+    return _run(engine, lambda cur: refine_geometry_tx(cur, wsp_id, geometry=geometry, provenance_uid=provenance_uid,
+                                                       actor=actor, reason=reason, event_type="extension", valid_from=when,
+                                                       effective_date=effective_date, evidence_ref=evidence_ref))
+
+
+def remove_source_reference_tx(cur, wsp_id: str, *, source_id: str, external_id: str, actor: str, reason: str,
+                               evidence_ref: Optional[str] = None, subject: Optional[str] = None,
+                               request_uid: Optional[str] = None) -> str:
+    ev = _evidence_ref(actor, reason, json.dumps({"source_id": source_id, "external_id": external_id, "ref": evidence_ref}))
+    a = _assets(cur, [wsp_id])[wsp_id]
+    cur.execute("UPDATE asset_xref SET valid_to = clock_timestamp() WHERE asset_uid = %s AND source_id = %s AND external_id = %s "
+                "AND valid_to IS NULL", (a["asset_uid"], source_id, external_id))
+    if cur.rowcount != 1:
+        raise LifecycleRefused(f"twin identity: {wsp_id} has no open reference to {source_id} {external_id}")
+    return _lineage(cur, "source_reference_removed", [a["asset_uid"]], [a["asset_uid"]], ev, None, actor_subject=subject,
+                    request_uid=request_uid)
+
+
+def remove_source_reference(engine, wsp_id: str, *, source_id: str, external_id: str, actor: str, reason: str,
+                            evidence_ref: Optional[str] = None) -> str:
+    """A source record no longer refers to this asset (the source withdrew it, or the reference was wrong). The
+    reference is CLOSED — it stays on record with the interval it held — and the event says who closed it and why."""
+    return _run(engine, lambda cur: remove_source_reference_tx(cur, wsp_id, source_id=source_id, external_id=external_id,
+                                                               actor=actor, reason=reason, evidence_ref=evidence_ref))
+
+
 def history(conn, wsp_id: str) -> list[dict]:
     """Every lineage event that names the asset, oldest first."""
     cur = conn.connection.cursor()
     cur.execute("""
         SELECT l.event_uid::text, l.event_type, l.change_class, l.effective_date, l.evidence_ref, l.recorded_at,
                ARRAY(SELECT s.wsp_id FROM asset s WHERE s.asset_uid = ANY (l.from_assets) ORDER BY 1),
-               ARRAY(SELECT s.wsp_id FROM asset s WHERE s.asset_uid = ANY (l.to_assets) ORDER BY 1)
+               ARRAY(SELECT s.wsp_id FROM asset s WHERE s.asset_uid = ANY (l.to_assets) ORDER BY 1),
+               l.actor_subject, l.adjudication_request_uid::text
           FROM asset_lineage l JOIN asset a ON a.asset_uid = ANY (l.from_assets || l.to_assets)
          WHERE a.wsp_id = %s ORDER BY l.recorded_at, l.event_uid""", (wsp_id,))
-    cols = ("event_uid", "event_type", "change_class", "effective_date", "evidence_ref", "recorded_at", "from", "to")
+    cols = ("event_uid", "event_type", "change_class", "effective_date", "evidence_ref", "recorded_at", "from", "to",
+            "actor_subject", "adjudication_request_uid")
     return [dict(zip(cols, r)) for r in cur.fetchall()]
 
 
-__all__ = ["AdmissionRefused", "LifecycleRefused", "NotFound", "correct_duplicate", "demolish", "history", "merge_into",
-           "reinstate", "retire"]
+def identity_state(conn, wsp_id: str) -> dict:
+    """Status, creation time, validity and what the identity led to — also for an identity that is no longer
+    active (historical lookup): `successors` follows the lineage to the assets that replaced it."""
+    cur = conn.connection.cursor()
+    cur.execute("""SELECT s.asset_uid::text, s.wsp_id, s.kind, s.status, s.origin_class::text, s.created_at, s.valid_from, s.valid_to,
+                          l.issued_at, l.issued_by
+                     FROM asset s LEFT JOIN wsp_identity_ledger l ON l.wsp_id = s.wsp_id WHERE s.wsp_id = %s""", (wsp_id,))
+    row = cur.fetchone()
+    if row is None:
+        raise NotFound(f"no asset {wsp_id}")
+    out = dict(zip(("asset_uid", "wsp_id", "kind", "status", "origin_class", "created_at", "valid_from", "valid_to", "issued_at",
+                    "issued_by"), row))
+    cur.execute("""
+        WITH RECURSIVE nxt AS (
+            SELECT unnest(l.to_assets) AS uid, l.event_type, 1 AS depth FROM asset_lineage l
+             WHERE %(u)s::uuid = ANY (l.from_assets) AND l.event_type IN ('split', 'merge', 'replaced_by', 'duplicate_correction')
+            UNION
+            SELECT unnest(l.to_assets), l.event_type, n.depth + 1 FROM asset_lineage l JOIN nxt n ON n.uid = ANY (l.from_assets)
+             WHERE l.event_type IN ('split', 'merge', 'replaced_by', 'duplicate_correction') AND n.depth < 20)
+        SELECT s.wsp_id, s.status, n.event_type, n.depth FROM nxt n JOIN asset s ON s.asset_uid = n.uid
+         WHERE s.asset_uid <> %(u)s::uuid ORDER BY n.depth, s.wsp_id""", {"u": out["asset_uid"]})
+    out["successors"] = [dict(zip(("wsp_id", "status", "via", "depth"), r)) for r in cur.fetchall()]
+    out["current"] = [s["wsp_id"] for s in out["successors"] if s["status"] == "active"] if out["status"] != "active" else [wsp_id]
+    return out
+
+
+__all__ = ["AdmissionRefused", "LifecycleRefused", "NotFound", "canonical_survivor", "correct_duplicate", "demolish", "extend",
+           "history", "identity_state", "merge_into", "reinstate", "refine_geometry", "remove_source_reference", "retire"]

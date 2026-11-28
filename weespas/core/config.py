@@ -190,9 +190,12 @@ class Settings(BaseSettings):
     # through POST /internal/auth/introspect. Each downstream service has its own credential,
     # sent as X-Service-Secret, and may introspect only tokens of its own audience. Blank = that
     # caller is refused (503 to it, so it fails closed). Set the same value on the peer:
-    # commerce WEESPAS_INTROSPECTION_SECRET, InSAR INSAR_WEESPAS_INTROSPECTION_SECRET.
+    # commerce WEESPAS_INTROSPECTION_SECRET, InSAR INSAR_WEESPAS_INTROSPECTION_SECRET, the twin API
+    # TWIN_WEESPAS_INTROSPECTION_SECRET (M5.2: it introspects the token of the twin web client — the InSAR
+    # client — with a credential of its own, so the two services stay separately attributable and revocable).
     commerce_introspection_secret: str = ""
     insar_introspection_secret: str = ""
+    twin_introspection_secret: str = ""
     # The authority's own connection pool (core/database.py authority_engine): separate from the
     # request pool, bounded waits, so a decision that cannot be made quickly is refused (503)
     # rather than queued. Fixed size by default: an overflow connection is CLOSED when returned,
@@ -565,6 +568,9 @@ class Settings(BaseSettings):
         c, i = self.commerce_introspection_secret, self.insar_introspection_secret
         if c and i and c == i:
             raise ValueError("COMMERCE_INTROSPECTION_SECRET and INSAR_INTROSPECTION_SECRET must differ")
+        t = self.twin_introspection_secret
+        if t and t in (c, i):
+            raise ValueError("TWIN_INTROSPECTION_SECRET must differ from the commerce and InSAR introspection secrets")
         if int(self.otp_max_failures) < 1 or int(self.otp_send_max) < 1:
             raise ValueError("OTP_MAX_FAILURES and OTP_SEND_MAX must be at least 1")
         for name in ("otp_send_cooldown_s", "otp_ip_send_max", "auth_ip_attempt_max",
@@ -605,7 +611,8 @@ class Settings(BaseSettings):
                     "`python -c 'import secrets; print(secrets.token_urlsafe(48))'`, or set "
                     "APP_ENV=development for a local stack). Refusing to start."
                 )
-            for name in ("commerce_introspection_secret", "insar_introspection_secret", "metrics_token"):
+            for name in ("commerce_introspection_secret", "insar_introspection_secret",
+                         "twin_introspection_secret", "metrics_token"):
                 value = getattr(self, name) or ""
                 if value and len(value) < _MIN_SECRET_KEY_LEN:
                     raise ValueError(f"{name.upper()} must be at least {_MIN_SECRET_KEY_LEN} "

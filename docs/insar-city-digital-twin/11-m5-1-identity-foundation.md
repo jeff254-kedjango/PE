@@ -512,6 +512,9 @@ Operational notes:
 
 ## 11. Limits of M5.1 and what M5.2 builds on
 
+> M5.2 Workstream 1 is implemented: [12-m5-2-identity-operations.md](12-m5-2-identity-operations.md). The limits
+> below are kept as they were recorded; where M5.2 addressed one, document 12 says how.
+
 Not implemented, by scope: the Twin identity API and Weespas session authority; the Weespas resolver
 re-pointing; InSAR, Weespas and Commerce cross-references; persistent matching across runs and releases; the
 adjudication workbench and its decisions that create successor identities (split, merge into a new asset); any

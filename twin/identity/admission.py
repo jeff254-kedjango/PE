@@ -170,78 +170,93 @@ def admit(engine, *, processing_run_id: str, candidate_id: str, policy_id: str, 
     raise RuntimeError(f"admission of {candidate_id} did not complete after {attempts} attempts") from last
 
 
+def admit_in_transaction(cur, *, processing_run_id: str, candidate_id: str, policy_id: str, policy_version: int,
+                         idempotency_key: str, actor: str, actor_kind: str, basis: str, reason: str) -> AdmissionResult:
+    """The admission itself, inside the CALLER'S transaction (nothing is committed or rolled back here): used by
+    admit() and by an adjudication that creates a successor identity together with its lineage (M5.2). Raises
+    AdmissionRefused / IdempotencyConflict / NotFound for what this module checks; a refusal of the database
+    arrives as psycopg2.Error (see _refusal)."""
+    req = request_sha256(processing_run_id, candidate_id, policy_id, policy_version, actor_kind)
+    rid, key = processing_run_id, idempotency_key
+    run_no = _run_no(cur, rid)
+    _lock(cur, run_no, candidate_id)
+    by_key = _existing(cur, "a.idempotency_key = %s", (key,))
+    if by_key is not None:
+        if by_key[4] != req:
+            raise IdempotencyConflict(f"idempotency key {key!r} already names another admission request "
+                                      f"(candidate {by_key[5]} of run {by_key[6]})")
+        return AdmissionResult(by_key[0], by_key[1], rid, candidate_id, by_key[2], by_key[3], False, "idempotent_replay")
+    by_cand = _existing(cur, "a.run_no = %s AND a.candidate_id = %s", (run_no, candidate_id))
+    if by_cand is not None:
+        return AdmissionResult(by_cand[0], by_cand[1], rid, candidate_id, by_cand[2], by_cand[3], False,
+                               "candidate_already_admitted")
+    evidence, (members, gen, cand, cls) = _evidence(cur, run_no, candidate_id, policy_id, policy_version)
+    cur.execute("""
+        INSERT INTO identity_decision (run_no, candidate_id, decision, basis, reason, policy_id, policy_version, actor,
+                                       actor_kind, evidence)
+        VALUES (%s, %s, 'admit', %s, %s, %s, %s, %s, %s, %s) RETURNING decision_uid::text""",
+                (run_no, candidate_id, basis, reason, policy_id, policy_version, actor, actor_kind, json.dumps(evidence)))
+    decision_uid = cur.fetchone()[0]
+    # A source record backs one admission only: a candidate of another run with an already admitted record
+    # neither inherits that identity nor gets a second one (the unique index is the authority).
+    cur.execute("""SELECT s.wsp_id, m.source_record_key FROM identity_admission_member m JOIN asset s USING (asset_uid)
+                    WHERE m.source_record_key = ANY (%s) ORDER BY 1 LIMIT 5""", ([m["source_record_key"] for m in members],))
+    taken = cur.fetchall()
+    if taken:
+        raise AdmissionRefused("twin identity: source record(s) of this candidate are already admitted as "
+                               + ", ".join(sorted({t[0] for t in taken}))
+                               + " — a candidate of another run does not inherit or duplicate that identity")
+    cur.execute("SELECT provenance_uid::text FROM provenance WHERE generation_uid = %s AND layer = %s",
+                (gen, "source_footprints:" + cand["representative_source_key"]))
+    prov = cur.fetchone()
+    if prov is None:
+        raise AdmissionRefused("twin identity: the representative member's source layer has no provenance record")
+    origin = "simulated" if cls == "artificial_test_fixture" else "external_reference"
+    cur.execute("INSERT INTO asset (wsp_id, kind, origin_class) VALUES (twin_mint_wsp_id(%s), %s, %s::data_origin) "
+                "RETURNING asset_uid::text, wsp_id", (ASSET_KIND, ASSET_KIND, origin))
+    asset_uid, wsp_id = cur.fetchone()
+    cur.execute("""
+        INSERT INTO identity_admission (asset_uid, decision_uid, run_no, candidate_id, idempotency_key, request_sha256,
+                                        geometry_basis, geometry_sha256, representative_footprint_id, geometry_provenance_uid)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (asset_uid, decision_uid, run_no, candidate_id, key, req, GEOMETRY_BASIS, cand["geometry_sha256"],
+                 cand["representative_footprint_id"], prov[0]))
+    cur.execute("""
+        INSERT INTO identity_admission_member (asset_uid, run_no, candidate_id, footprint_id, source_id, source_record_key,
+                                               is_representative)
+        SELECT %s, m.run_no, m.candidate_id, m.footprint_id, f.source_id, f.source_record_key, m.is_representative
+          FROM m4_candidate_member m JOIN m4_source_footprint f ON f.run_no = m.run_no AND f.footprint_id = m.footprint_id
+         WHERE m.run_no = %s AND m.candidate_id = %s""", (asset_uid, run_no, candidate_id))
+    cur.execute("""
+        INSERT INTO asset_geometry_version (asset_uid, version, geom, provenance_uid)
+        SELECT %s, 1, c.geom, %s FROM m4_candidate c WHERE c.run_no = %s AND c.candidate_id = %s""",
+                (asset_uid, prov[0], run_no, candidate_id))
+    cur.execute("""
+        INSERT INTO asset_xref (asset_uid, source_id, external_id, source_version, match_method, match_confidence, review_state)
+        SELECT m.asset_uid, m.source_id, m.source_record_key, sr.source_release, %s,
+               CASE WHEN c.member_count > 1 THEN c.match_confidence END, %s
+          FROM identity_admission_member m
+          JOIN m4_candidate c ON c.run_no = m.run_no AND c.candidate_id = m.candidate_id
+          JOIN source_record r ON r.source_record_key = m.source_record_key
+          JOIN source_file sf ON sf.file_no = r.file_no JOIN source_release sr ON sr.release_no = sf.release_no
+         WHERE m.asset_uid = %s""",
+                (XREF_MATCH_METHOD, "auto_accepted" if actor_kind == "system" else "reviewed", asset_uid))
+    return AdmissionResult(wsp_id, asset_uid, rid, candidate_id, decision_uid, key, True, "created")
+
+
 def _admit_once(engine, rid, candidate_id, policy_id, policy_version, key, actor, actor_kind, basis, reason, req) -> AdmissionResult:
     raw = engine.raw_connection()
     try:
         cur = raw.cursor()
         try:
-            run_no = _run_no(cur, rid)
-            _lock(cur, run_no, candidate_id)
-            by_key = _existing(cur, "a.idempotency_key = %s", (key,))
-            if by_key is not None:
-                if by_key[4] != req:
-                    raise IdempotencyConflict(f"idempotency key {key!r} already names another admission request "
-                                              f"(candidate {by_key[5]} of run {by_key[6]})")
+            res = admit_in_transaction(cur, processing_run_id=rid, candidate_id=candidate_id, policy_id=policy_id,
+                                       policy_version=policy_version, idempotency_key=key, actor=actor, actor_kind=actor_kind,
+                                       basis=basis, reason=reason)
+            if res.created:
+                raw.commit()
+            else:
                 raw.rollback()
-                return AdmissionResult(by_key[0], by_key[1], rid, candidate_id, by_key[2], by_key[3], False, "idempotent_replay")
-            by_cand = _existing(cur, "a.run_no = %s AND a.candidate_id = %s", (run_no, candidate_id))
-            if by_cand is not None:
-                raw.rollback()
-                return AdmissionResult(by_cand[0], by_cand[1], rid, candidate_id, by_cand[2], by_cand[3], False,
-                                       "candidate_already_admitted")
-            evidence, (members, gen, cand, cls) = _evidence(cur, run_no, candidate_id, policy_id, policy_version)
-            cur.execute("""
-                INSERT INTO identity_decision (run_no, candidate_id, decision, basis, reason, policy_id, policy_version, actor,
-                                               actor_kind, evidence)
-                VALUES (%s, %s, 'admit', %s, %s, %s, %s, %s, %s, %s) RETURNING decision_uid::text""",
-                        (run_no, candidate_id, basis, reason, policy_id, policy_version, actor, actor_kind, json.dumps(evidence)))
-            decision_uid = cur.fetchone()[0]
-            # A source record backs one admission only: a candidate of another run with an already admitted record
-            # neither inherits that identity nor gets a second one (the unique index is the authority).
-            cur.execute("""SELECT s.wsp_id, m.source_record_key FROM identity_admission_member m JOIN asset s USING (asset_uid)
-                            WHERE m.source_record_key = ANY (%s) ORDER BY 1 LIMIT 5""", ([m["source_record_key"] for m in members],))
-            taken = cur.fetchall()
-            if taken:
-                raise AdmissionRefused("twin identity: source record(s) of this candidate are already admitted as "
-                                       + ", ".join(sorted({t[0] for t in taken}))
-                                       + " — a candidate of another run does not inherit or duplicate that identity")
-            cur.execute("SELECT provenance_uid::text FROM provenance WHERE generation_uid = %s AND layer = %s",
-                        (gen, "source_footprints:" + cand["representative_source_key"]))
-            prov = cur.fetchone()
-            if prov is None:
-                raise AdmissionRefused("twin identity: the representative member's source layer has no provenance record")
-            origin = "simulated" if cls == "artificial_test_fixture" else "external_reference"
-            cur.execute("INSERT INTO asset (wsp_id, kind, origin_class) VALUES (twin_mint_wsp_id(%s), %s, %s::data_origin) "
-                        "RETURNING asset_uid::text, wsp_id", (ASSET_KIND, ASSET_KIND, origin))
-            asset_uid, wsp_id = cur.fetchone()
-            cur.execute("""
-                INSERT INTO identity_admission (asset_uid, decision_uid, run_no, candidate_id, idempotency_key, request_sha256,
-                                                geometry_basis, geometry_sha256, representative_footprint_id, geometry_provenance_uid)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                        (asset_uid, decision_uid, run_no, candidate_id, key, req, GEOMETRY_BASIS, cand["geometry_sha256"],
-                         cand["representative_footprint_id"], prov[0]))
-            cur.execute("""
-                INSERT INTO identity_admission_member (asset_uid, run_no, candidate_id, footprint_id, source_id, source_record_key,
-                                                       is_representative)
-                SELECT %s, m.run_no, m.candidate_id, m.footprint_id, f.source_id, f.source_record_key, m.is_representative
-                  FROM m4_candidate_member m JOIN m4_source_footprint f ON f.run_no = m.run_no AND f.footprint_id = m.footprint_id
-                 WHERE m.run_no = %s AND m.candidate_id = %s""", (asset_uid, run_no, candidate_id))
-            cur.execute("""
-                INSERT INTO asset_geometry_version (asset_uid, version, geom, provenance_uid)
-                SELECT %s, 1, c.geom, %s FROM m4_candidate c WHERE c.run_no = %s AND c.candidate_id = %s""",
-                        (asset_uid, prov[0], run_no, candidate_id))
-            cur.execute("""
-                INSERT INTO asset_xref (asset_uid, source_id, external_id, source_version, match_method, match_confidence, review_state)
-                SELECT m.asset_uid, m.source_id, m.source_record_key, sr.source_release, %s,
-                       CASE WHEN c.member_count > 1 THEN c.match_confidence END, %s
-                  FROM identity_admission_member m
-                  JOIN m4_candidate c ON c.run_no = m.run_no AND c.candidate_id = m.candidate_id
-                  JOIN source_record r ON r.source_record_key = m.source_record_key
-                  JOIN source_file sf ON sf.file_no = r.file_no JOIN source_release sr ON sr.release_no = sf.release_no
-                 WHERE m.asset_uid = %s""",
-                        (XREF_MATCH_METHOD, "auto_accepted" if actor_kind == "system" else "reviewed", asset_uid))
-            raw.commit()
-            return AdmissionResult(wsp_id, asset_uid, rid, candidate_id, decision_uid, key, True, "created")
+            return res
         except psycopg2.Error as exc:
             raw.rollback()
             refusal = _refusal(exc)
@@ -259,6 +274,25 @@ def _admit_once(engine, rid, candidate_id, policy_id, policy_version, key, actor
         raw.close()
 
 
+def decide_in_transaction(cur, *, processing_run_id: str, candidate_id: str, decision: str, basis: str, reason: str,
+                          actor: str, actor_kind: str = "system", evidence: Optional[dict] = None) -> str:
+    """decide(), inside the caller's transaction."""
+    if decision not in ("reject", "hold_unresolved", "reopen"):
+        raise ValueError("decide() records reject | hold_unresolved | reopen; use admit() to admit")
+    run_no = _run_no(cur, processing_run_id)
+    _lock(cur, run_no, candidate_id)
+    cur.execute("SELECT to_jsonb(c) - 'geom' - 'run_no' FROM m4_candidate c WHERE run_no = %s AND candidate_id = %s",
+                (run_no, candidate_id))
+    row = cur.fetchone()
+    if row is None:
+        raise NotFound(f"candidate {candidate_id} is not in run {processing_run_id}")
+    doc = {"candidate": row[0], **(evidence or {})}
+    cur.execute("""INSERT INTO identity_decision (run_no, candidate_id, decision, basis, reason, actor, actor_kind, evidence)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING decision_uid::text""",
+                (run_no, candidate_id, decision, basis, reason, actor, actor_kind, json.dumps(doc)))
+    return cur.fetchone()[0]
+
+
 def decide(engine, *, processing_run_id: str, candidate_id: str, decision: str, basis: str, reason: str, actor: str,
            actor_kind: str = "system", evidence: Optional[dict] = None) -> str:
     """Record a decision other than admission: 'reject', 'hold_unresolved' or 'reopen'. Returns its id.
@@ -269,18 +303,8 @@ def decide(engine, *, processing_run_id: str, candidate_id: str, decision: str, 
     try:
         cur = raw.cursor()
         try:
-            run_no = _run_no(cur, processing_run_id)
-            _lock(cur, run_no, candidate_id)
-            cur.execute("SELECT to_jsonb(c) - 'geom' - 'run_no' FROM m4_candidate c WHERE run_no = %s AND candidate_id = %s",
-                        (run_no, candidate_id))
-            row = cur.fetchone()
-            if row is None:
-                raise NotFound(f"candidate {candidate_id} is not in run {processing_run_id}")
-            doc = {"candidate": row[0], **(evidence or {})}
-            cur.execute("""INSERT INTO identity_decision (run_no, candidate_id, decision, basis, reason, actor, actor_kind, evidence)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING decision_uid::text""",
-                        (run_no, candidate_id, decision, basis, reason, actor, actor_kind, json.dumps(doc)))
-            uid = cur.fetchone()[0]
+            uid = decide_in_transaction(cur, processing_run_id=processing_run_id, candidate_id=candidate_id, decision=decision,
+                                        basis=basis, reason=reason, actor=actor, actor_kind=actor_kind, evidence=evidence)
             raw.commit()
             return uid
         except psycopg2.Error as exc:

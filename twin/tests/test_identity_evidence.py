@@ -44,7 +44,7 @@ def test_upgrade_from_the_m2_m3_baseline_keeps_every_object_and_row(new_twin):
     before = catalog_lines(db.superuser())
     counts = table_counts(db.superuser(), ("asset", "asset_geometry_version", "observation", "provenance", "data_source"))
     ids = rows(db.superuser(), "SELECT wsp_id, asset_uid::text, status FROM asset ORDER BY 1")
-    assert db.migrate() == [6, 7, 8]                         # 0008 (M5.1b) is additive: still ONE changed line below
+    assert db.migrate() == [6, 7, 8, 9]                      # 0008 (M5.1b) and 0009 (M5.2) are additive: still ONE changed line below
     after = catalog_lines(db.superuser())
     lost = sorted(before - after)
     # The ONE definition that changed: the event-type list of asset_lineage, re-created as a superset.
@@ -70,7 +70,7 @@ def test_fresh_install_and_upgrade_give_the_same_schema(new_twin):
     fresh, upgraded = new_twin(), new_twin(target=5)
     upgraded.migrate()
     assert catalog_lines(fresh.superuser()) == catalog_lines(upgraded.superuser())
-    assert M.latest_version() == 8          # 0008: M5.1b hardening (was 7 for M5.1a)
+    assert M.latest_version() == 9          # 0009: M5.2 identity operations (8: M5.1b hardening; 7: M5.1a)
 
 
 def test_asset_identity_columns_keep_their_m2_semantics(twin):

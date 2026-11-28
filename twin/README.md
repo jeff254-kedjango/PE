@@ -1,7 +1,8 @@
-# twin — the digital-twin spatial core (Milestone 2)
+# twin — the digital-twin spatial core
 
-A separate PostgreSQL / PostGIS database and its tooling. **No server lives here:** the twin API,
-tiles and 3D come later (docs/insar-city-digital-twin/07).
+A separate PostgreSQL / PostGIS database and its tooling (Milestone 2), the building inventory (M4), the permanent
+identity registry (M5.1, M5.2) and — since M5.2 — **the twin API** (`api/`: `uvicorn PE.twin.api.app:app`). Tiles
+and 3D come later (docs/insar-city-digital-twin/07).
 
 | File | Purpose |
 |---|---|
@@ -14,6 +15,9 @@ tiles and 3D come later (docs/insar-city-digital-twin/07).
 | `inventory/` | **M4 county-wide building inventory** (batch; DuckDB over GeoParquet, no database server): source ingestion with full accounting, cross-source match / duplicate / merge diagnostics, run-scoped candidates, the 05 §6.1 quality assessor and its reference-data contract — `inventory/README.md`, `docs/insar-city-digital-twin/10-m4-building-inventory.md` |
 | `migrations/0006_m5_identity_evidence.sql`, `0007_m5_identity_admission.sql` | **M5.1**: the M4 evidence (source records with deterministic occurrence keys, candidates, members, every evaluated pair, run provenance), the identifier ledger, admission policies and decisions, lifecycle and lineage safeguards |
 | `identity/` | **M5.1 permanent asset identity foundation**: resumable, verifiable import of an M4 run (`python -m PE.twin.identity import`), controlled and idempotent admission of a candidate into `asset` under an approved policy, lifecycle operations. No policy is installed: nothing is admitted until the owner approves one. See `identity/README.md` and `docs/insar-city-digital-twin/11-m5-1-identity-foundation.md` |
+| `migrations/0009_m5_2_identity_operations.sql`, `identity/registration.py`, `matching.py`, `adjudication.py`, `hierarchy.py` | **M5.2 Workstream 1**: registration and reconciliation of permanent identities, match proposals with their evidence, reviewer adjudication, lifecycle, the property hierarchy (docs/insar-city-digital-twin/12) |
+| `api/` | **M5.2 the twin API** (FastAPI): identity and spatial lookup, references, lineage, proposals, the review queue, reviewer decisions. Reads as `twin_api` (SELECT only); files decisions as `twin_reviewer` (INSERT on two tables); authenticates with Weespas tokens and the Weespas session authority |
+| `e2e/` | The identity-review workbench in a real browser against a throwaway stack (`ci/test-twin-e2e.sh`) |
 | `crs_validation.py` | CRS accuracy at representative locations, against an independent geodesic reference |
 | `tests/` | 105 tests on throwaway clusters: `ci/test-backend.sh twin` |
 

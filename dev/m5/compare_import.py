@@ -22,14 +22,19 @@ It needs no PYTHONPATH and imports nothing of the package: the code under measur
   workers     --workers N: N importer processes at the same time, each into its own database of the one cluster
               (independent concurrent imports — the importer has no workers inside one import). N = 1 is the plain
               import comparison
-  variability relative range (max − min) / median of throughput and of wall time, per variant; above --max-relative-
-              range (0.15) ONE further batch of three alternating rounds is run and everything valid is used. If it
-              is still above, the comparison is NOT VERIFIED — runs are never dropped to make it fit
+  variability relative range (max − min) / median of throughput and of wall time, per variant; above 0.15 (fixed:
+              the M5.1c contract §5.6, not an option) ONE further batch of three alternating rounds is run and every
+              valid run is used. If it is still above, the comparison is NOT VERIFIED — runs are never dropped
   budgets     candidate median throughput ≥ 90 % of the baseline's, median peak RSS ≤ 110 %, median P95 batch-commit
               interval ≤ 110 % (M5.1c acceptance targets); WAL and temporary bytes per stored row are reported and an
               increase above 10 % is flagged for explanation
-  resume      a unit whose record exists, is valid and carries the present source digests and manifest is not run
-              again (a multi-hour comparison survives an interrupted session); anything else is measured afresh
+  integrity   both snapshots are re-hashed before every unit and at the end (verify_snapshot); every process's module
+              CONTENT digests must equal the snapshot's. A unit record from an earlier invocation is never reused
+              (M5.1c closure: one comparison is one invocation, one cluster)
+  cleanup     SIGTERM, SIGHUP and SIGINT stop the running unit's process group, stop the cluster and remove its
+              directory and the snapshots, and write interrupted-wN.json (NOT VERIFIED). A SIGKILL cannot be handled:
+              the next invocation sweeps a cluster directory whose recorded postmaster is gone, and refuses to start
+              while one is still running (the W1 run of M5.1c was killed with its session and left 2.97 GB behind)
 
 Exit status: 0 PASS, 1 FAIL, 3 NOT VERIFIED.
 """
@@ -41,6 +46,7 @@ import json
 import os
 import platform
 import shutil
+import signal
 import socket
 import statistics
 import subprocess
@@ -65,6 +71,69 @@ SUPERUSER = "pgbench"
 BUDGETS = {"median_rows_per_second_min_ratio": 0.90, "median_peak_rss_max_ratio": 1.10,
            "median_p95_batch_commit_interval_max_ratio": 1.10, "wal_or_temp_bytes_per_row_explain_above_ratio": 1.10}
 ORDER = (("baseline", "candidate"), ("candidate", "baseline"), ("baseline", "candidate"))
+MAX_RELATIVE_RANGE = 0.15                 # the M5.1c contract (§5.6): fixed, deliberately not a command-line option
+UNIT_TIMEOUT_S = 4 * 3600                 # one unit (provisioning + N imports + verification) — far above a measured unit
+
+
+class Interrupted(BaseException):
+    """A signal asked the comparison to stop."""
+
+    def __init__(self, signame: str):
+        super().__init__(signame)
+        self.signame = signame
+
+
+def remove_inside(path: Path, root: Path) -> bool:
+    """Remove `path` only if it lies strictly inside `root` (never root itself, never anything else)."""
+    path, root = Path(path).resolve(), Path(root).resolve()
+    if path == root or root not in path.parents:
+        raise ValueError(f"refusing to remove {path}: it is outside {root}")
+    if path.exists():
+        shutil.rmtree(path)
+        return True
+    return False
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def sweep_stale_clusters(pg_root: Path) -> list[dict]:
+    """Cluster directories of THIS comparison's work directory left by an invocation that was killed. A directory whose
+    data/postmaster.pid names a running process that refers to that directory is a live cluster: refuse to start.
+    Any other directory (no pid file, or a pid that is gone or is another program) is removed and recorded."""
+    pg_root = Path(pg_root)
+    swept = []
+    if not pg_root.is_dir():
+        return swept
+    for d in sorted(p for p in pg_root.iterdir() if p.is_dir()):
+        pidfile = d / "data" / "postmaster.pid"
+        pid = None
+        if pidfile.is_file():
+            try:
+                pid = int(pidfile.read_text().split()[0])
+            except (ValueError, IndexError):
+                pid = None
+        if pid is not None and _alive(pid):
+            try:
+                cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+            except OSError:
+                cmdline = ""
+            if str(d / "data") in cmdline or str(d) in cmdline:
+                raise SystemExit(f"cluster {d} is still running (postmaster pid {pid}): another comparison is using this work "
+                                 "directory — not started")
+        size = sum(f.stat().st_size for f in d.rglob("*") if f.is_file() and not f.is_symlink())
+        log_tail = (d / "log").read_text(errors="replace")[-600:] if (d / "log").is_file() else None
+        remove_inside(d, pg_root)
+        swept.append({"dir": str(d), "postmaster_pid": pid, "bytes": size, "log_tail": log_tail,
+                      "reason": "left by an earlier invocation that did not stop it (killed); its postmaster is not running"})
+    return swept
 EXTENSION = (("candidate", "baseline"), ("baseline", "candidate"), ("candidate", "baseline"))
 
 
@@ -84,6 +153,9 @@ class Cluster:
         self.bin = pg_bin()
         root.mkdir(parents=True, exist_ok=True)
         self.dir = Path(tempfile.mkdtemp(prefix="pg", dir=root))
+        # the Unix socket lives in a SHORT directory of its own: a socket path is limited to ~107 bytes, and a work
+        # directory deep in a checkout or a test's temporary directory exceeds it (the cluster then fails to start)
+        self.socket_dir = Path(tempfile.mkdtemp(prefix="pgs"))
         s = socket.socket()
         s.bind(("127.0.0.1", 0))
         self.port = s.getsockname()[1]
@@ -92,15 +164,19 @@ class Cluster:
     def start(self):
         subprocess.run([self.bin / "initdb", "-D", self.dir / "data", "-U", SUPERUSER, "--auth=trust", "-E", "UTF8", "--locale=C"],
                        check=True, capture_output=True)
-        opts = f"-p {self.port} -c listen_addresses=127.0.0.1 -k {self.dir} -c password_encryption=scram-sha-256 " + \
+        opts = f"-p {self.port} -c listen_addresses=127.0.0.1 -k {self.socket_dir} -c password_encryption=scram-sha-256 " + \
             " ".join(f"-c {k}={v}" for k, v in BENCH_SETTINGS.items())
         subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-w", "-l", self.dir / "log", "-o", opts, "start"],
                        check=True, capture_output=True)
         return self
 
     def stop(self):
-        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-m", "fast", "stop"], capture_output=True)
+        if (self.dir / "data" / "postmaster.pid").exists():
+            r = subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-m", "fast", "-w", "-t", "60", "stop"], capture_output=True)
+            if r.returncode != 0:
+                subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-m", "immediate", "-w", "stop"], capture_output=True)
         shutil.rmtree(self.dir, ignore_errors=True)
+        shutil.rmtree(self.socket_dir, ignore_errors=True)
 
     def query(self, sql: str):
         con = psycopg2.connect(host="127.0.0.1", port=self.port, dbname="postgres", user=SUPERUSER)
@@ -182,6 +258,42 @@ def ratio(c: float, b: float):
     return None if not b else c / b
 
 
+def stop_everything(state: dict, work: Path, src: Path, neutral: Path, keep_snapshots: bool) -> dict:
+    """Stop the running unit (its whole process group), stop and remove the cluster, remove the snapshots and the
+    neutral directory — each step on its own, so that one failing step does not leave the others undone."""
+    done = {"unit_stopped": None, "cluster_removed": False, "snapshots_removed": False, "errors": []}
+    proc = state.get("unit")
+    if proc is not None and proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+            done["unit_stopped"] = state.get("label")
+        except (ProcessLookupError, PermissionError) as exc:
+            done["errors"].append(f"unit: {exc}")
+    cluster = state.get("cluster")
+    if cluster is not None:
+        try:
+            cluster.stop()
+            done["cluster_removed"] = not cluster.dir.exists()
+            state["cluster"] = None
+        except Exception as exc:                        # noqa: BLE001 — reported, the other steps still run
+            done["errors"].append(f"cluster: {exc}")
+    if not keep_snapshots:
+        try:
+            if src.exists():
+                remove_inside(src, work)
+            if neutral.exists():
+                remove_inside(neutral, work)
+            done["snapshots_removed"] = True
+        except Exception as exc:                        # noqa: BLE001
+            done["errors"].append(f"snapshots: {exc}")
+    return done
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run-dir", required=True, type=Path)
@@ -189,7 +301,7 @@ def main() -> int:
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--work", type=Path, default=None, help="snapshots, the neutral directory and the cluster (default: OUT/work)")
     ap.add_argument("--workers", type=int, default=1, help="importer processes at the same time, each into its own database")
-    ap.add_argument("--max-relative-range", type=float, default=0.15)
+    ap.add_argument("--keep-snapshots", action="store_true", help="leave the two source snapshots (their manifests are kept anyway)")
     ap.add_argument("--min-free-gb", type=float, default=None)
     ap.add_argument("--import-arg", action="append", default=[],
                     help="an argument passed to every importer of BOTH variants (e.g. --evidence-class=artificial_test_fixture for a "
@@ -254,29 +366,30 @@ def main() -> int:
     print(f"candidate {cand['starting_commit']} + {len(cand['modified_or_added_files'])} changed files  digest "
           f"{cand['digest']['sha256'][:16]}…  {cand['root']}", flush=True)
 
-    cluster = Cluster(work / "pg").start()
+    swept = sweep_stale_clusters(work / "pg")
+    for sw in swept:
+        print(f"swept stale cluster {sw['dir']} ({sw['bytes'] / 1e9:.2f} GB; postmaster {sw['postmaster_pid']} not running)", flush=True)
+    snapshots = {"baseline": baseline, "candidate": cand}
+    state = {"cluster": None, "unit": None, "label": None}
+
+    def on_signal(signum, _frame):
+        raise Interrupted(signal.Signals(signum).name)
+    previous = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
     units: dict = {"baseline": [], "candidate": []}
     warmups: dict = {}
     origin_checks: list = []
-    reused: list = []
+    snapshot_checks: list = []
     try:
+        cluster = state["cluster"] = Cluster(work / "pg").start()
         env_doc = environment(cluster)
 
         def unit(variant: str, label: str) -> dict:
             target = runs_dir / f"{label}.json"
             other = [r for v, r in roots.items() if v != variant]
-            if target.is_file():
-                try:
-                    old = json.loads(target.read_text())
-                except ValueError:
-                    old = {}
-                if (old.get("valid") and old.get("source_digest") == (baseline if variant == "baseline" else cand)["digest"]["sha256"]
-                        and old.get("manifest_sha256") == manifest_sha and old.get("workers") == a.workers):
-                    reused.append(label)
-                    origin_checks.extend(old.get("source_origin_checks") or [])
-                    print(f"{label}: reused (recorded {old.get('utc_end')})", flush=True)
-                    return old
-                target.rename(target.with_suffix(f".superseded-{int(time.time())}.json"))
+            if target.is_file():                    # a record of an earlier invocation: kept, renamed, never reused
+                target.rename(target.with_suffix(f".earlier-invocation-{int(time.time())}.json"))
+            for v in snapshots:
+                snapshot_checks.append(dict(SI.verify_snapshot(snapshots[v]), before_unit=label, variant=v))
             env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "DATABASE_URL", "TWIN_DATABASE_URL",
                                                                     "TWIN_MIGRATION_DATABASE_URL")}
             env.update(PYTHONPATH=str(roots[variant]), PYTHONDONTWRITEBYTECODE="1")
@@ -285,17 +398,31 @@ def main() -> int:
                    "--variant-root", str(roots[variant]), "--bootstrap", str(neutral / "_child_bootstrap.py"),
                    "--workers", str(a.workers), "--", *a.import_arg]
             with open(runs_dir / f"{label}.unit.log", "w") as log:
-                rc = subprocess.run(cmd, env=env, cwd=str(neutral), stdout=log, stderr=subprocess.STDOUT).returncode
+                # its own process group, so that an interruption stops the unit AND its importer children
+                proc = state["unit"] = subprocess.Popen(cmd, env=env, cwd=str(neutral), stdout=log, stderr=subprocess.STDOUT,
+                                                        start_new_session=True)
+                state["label"] = label
+                try:
+                    rc = proc.wait(timeout=UNIT_TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+                    raise SystemExit(f"{label}: the unit did not finish within {UNIT_TIMEOUT_S} s and was stopped — the comparison FAILS")
+                finally:
+                    state["unit"] = None
             if not target.is_file():
                 raise SystemExit(f"{label}: the unit left no record (exit {rc}); see {runs_dir / (label + '.unit.log')}")
             doc = json.loads(target.read_text())
             # the proof: every module of the package, in the unit and in every importer child, came from this variant
-            checks = [SI.check_origins(doc["unit_origins"], roots[variant], other + [REPO / "twin", REPO / "ops"], f"{label} unit")]
+            if "children" not in doc:               # the unit stopped before any import (e.g. a database did not start empty)
+                raise SystemExit(f"{label}: {doc.get('error', 'the unit stopped')} (exit {rc}) — the comparison FAILS; record {target}")
+            forbidden = other + [REPO / "twin", REPO / "ops"]
+            checks = [SI.check_origins(doc["unit_origins"], roots[variant], forbidden, f"{label} unit", snapshot=snapshots[variant])]
             for c in doc["children"]:
                 if c.get("origins") is None:
                     raise SI.SourceIdentityError(f"{label} worker {c['worker']}: the importer reported no import origins")
-                checks.append(SI.check_origins(c["origins"], roots[variant], other + [REPO / "twin", REPO / "ops"],
-                                               f"{label} importer worker {c['worker']}"))
+                checks.append(SI.check_origins(c["origins"], roots[variant], forbidden, f"{label} importer worker {c['worker']}",
+                                               snapshot=snapshots[variant]))
             doc["source_digest"] = (baseline if variant == "baseline" else cand)["digest"]["sha256"]
             doc["source_origin_checks"] = checks
             target.write_text(json.dumps(doc, indent=1, default=str) + "\n")
@@ -323,21 +450,38 @@ def main() -> int:
             for variant in units:
                 s = summarise(units[variant])
                 for key in ("rows_per_second", "wall_seconds"):
-                    if s[key]["relative_range"] > a.max_relative_range:
+                    if s[key]["relative_range"] > MAX_RELATIVE_RANGE:
                         out_[f"{variant}.{key}"] = round(s[key]["relative_range"], 4)
             return out_
         first_batch_variability = too_variable()
         extended = False
         if first_batch_variability:
-            print(f"relative range above {a.max_relative_range}: {first_batch_variability} — one further batch of three rounds", flush=True)
+            print(f"relative range above {MAX_RELATIVE_RANGE}: {first_batch_variability} — one further batch of three rounds", flush=True)
             extended = True
             for n, order in enumerate(EXTENSION, len(rounds) + 1):
                 for variant in order:
                     units[variant].append(unit(variant, f"w{a.workers}-round{n}-{variant}"))
             rounds += list(EXTENSION)
         env_doc["load_average_at_end"] = list(os.getloadavg())
+        for v in snapshots:
+            snapshot_checks.append(dict(SI.verify_snapshot(snapshots[v]), after_all_units=True, variant=v))
+    except Interrupted as exc:
+        cleanup = stop_everything(state, work, src, neutral, a.keep_snapshots)
+        doc = {"what": "an interrupted M5 import comparison — nothing of it is reported as measured", "status": "NOT VERIFIED",
+               "signal": exc.signame, "interrupted_during": state["label"], "workers": a.workers,
+               "units_completed": {v: [u["label"] for u in units[v]] for v in units}, "warmups_completed": sorted(warmups),
+               "cleanup": cleanup, "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        (out / f"interrupted-w{a.workers}.json").write_text(json.dumps(doc, indent=1, default=str) + "\n")
+        print(f"INTERRUPTED by {exc.signame} during {state['label']}: unit and cluster stopped, snapshots removed — NOT VERIFIED",
+              flush=True)
+        return 130
+    except BaseException:
+        stop_everything(state, work, src, neutral, a.keep_snapshots)
+        raise
     finally:
-        cluster.stop()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    stop_everything(state, work, src, neutral, a.keep_snapshots)
 
     # ---- results ----
     summary = {v: summarise(units[v]) for v in units}
@@ -354,14 +498,14 @@ def main() -> int:
     remaining = {}
     for variant in units:
         for key in ("rows_per_second", "wall_seconds"):
-            if summary[variant][key]["relative_range"] > a.max_relative_range:
+            if summary[variant][key]["relative_range"] > MAX_RELATIVE_RANGE:
                 remaining[f"{variant}.{key}"] = round(summary[variant][key]["relative_range"], 4)
     all_units = [u for v in units for u in units[v]]
     same_workload = (len({u["manifest_sha256"] for u in all_units}) == 1 and all_units[0]["manifest_sha256"] == manifest_sha
                      and len({u["rows_expected"] for u in all_units}) == 1
                      and len({(ch["batch_rows"], ch["chunk_rows"]) for u in all_units for ch in u["children"]}) == 1
                      and len({tuple(u["import_args"]) for u in all_units}) == 1
-                     and len({u["cluster_system_identifier"] for u in all_units}) == 1 and not reused)
+                     and len({u["cluster_system_identifier"] for u in all_units}) == 1)
     correct = all(u["valid"] for u in all_units) and all(s["rows_lost"] == 0 and s["duplicates"] == 0
                                                          and s["failed_or_incomplete_imports"] == 0
                                                          and s["reconciliation_failures"] == 0 for s in summary.values())
@@ -369,9 +513,11 @@ def main() -> int:
     gates = {
         "measured_runs_per_variant_at_least_3": {"result": {v: len(units[v]) for v in units},
                                                  "status": "PASS" if all(len(units[v]) >= 3 for v in units) else "FAIL"},
-        "source_identity": {"result": f"{len(origin_checks)} of {expected_checks} process import-origin checks passed; roots distinct; "
-                                      "digests recorded",
-                            "status": "PASS" if len(origin_checks) == expected_checks else "NOT VERIFIED"},
+        "source_identity": {"result": f"{len(origin_checks)} of {expected_checks} process import-origin and content checks passed; roots "
+                                      f"distinct; {len(snapshot_checks)} snapshot re-verifications, all unchanged: "
+                                      f"{all(c['unchanged'] for c in snapshot_checks)}",
+                            "status": "PASS" if len(origin_checks) == expected_checks and snapshot_checks
+                            and all(c["unchanged"] for c in snapshot_checks) else "NOT VERIFIED"},
         "workload_equivalence": {"result": {"manifest_sha256": manifest_sha, "rows_expected": all_units[0]["rows_expected"],
                                             "batch_rows_chunk_rows": [all_units[0]["children"][0]["batch_rows"], all_units[0]["children"][0]["chunk_rows"]],
                                             "one_cluster": len({u["cluster_system_identifier"] for u in all_units}) == 1},
@@ -390,7 +536,7 @@ def main() -> int:
                                                          "reconciliation_failures": sum(s["reconciliation_failures"] for s in summary.values())},
                                               "status": "PASS" if correct else "FAIL"},
         "variability": {"result": {"first_three_rounds_above_limit": first_batch_variability, "extended": extended,
-                                   "after_all_valid_runs_above_limit": remaining, "limit": a.max_relative_range},
+                                   "after_all_valid_runs_above_limit": remaining, "limit": MAX_RELATIVE_RANGE},
                         "status": "PASS" if not remaining else "NOT VERIFIED"},
     }
     explain = {k: round(ratios[k], 4) for k in ("median_wal_bytes_per_stored_row", "median_temp_bytes_per_stored_row")
@@ -412,7 +558,8 @@ def main() -> int:
            "import_args_for_both_variants": a.import_arg,
            "environment": env_doc, "budgets": BUDGETS, "round_order": [list(o) for o in rounds],
            "warmups": {v: {k: warmups[v][k] for k in ("label", "wall_seconds", "rows_per_second", "valid")} for v in warmups},
-           "units_reused_from_an_interrupted_invocation": reused,
+           "stale_clusters_swept_at_start": swept, "snapshot_verifications": len(snapshot_checks),
+           "snapshots_unchanged_throughout": all(c["unchanged"] for c in snapshot_checks),
            "summary": summary, "ratios_candidate_over_baseline": ratios, "increase_to_explain": explain, "gates": gates,
            "unit_records": {v: [str(runs_dir / f"{u['label']}.json") for u in units[v]] for v in units},
            "status": overall}
@@ -463,7 +610,7 @@ def main() -> int:
         "to explain" if any(k.startswith("median_temp") or k == "temp_bytes" for k in explain) else "within 10 %", "{:.3f}")
     row("Final database bytes", "final_database_bytes_per_database", "median_final_database_bytes", "—", "reported", "{:,.0f}")
     md += ["", "Gates: " + "; ".join(f"{k} **{g['status']}**" for k, g in gates.items()), "",
-           f"Variability: first three rounds above {a.max_relative_range:.0%}: {first_batch_variability or 'none'}; extended: {extended}; "
+           f"Variability: first three rounds above {MAX_RELATIVE_RANGE:.0%}: {first_batch_variability or 'none'}; extended: {extended}; "
            f"after all valid runs: {remaining or 'none'}.", "",
            f"Importer phases, median seconds — baseline: `{json.dumps({k: round(v, 1) for k, v in b['importer_phase_seconds_median'].items()})}`; "
            f"candidate: `{json.dumps({k: round(v, 1) for k, v in c['importer_phase_seconds_median'].items()})}`", ""]

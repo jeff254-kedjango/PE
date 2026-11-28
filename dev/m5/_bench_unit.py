@@ -8,6 +8,8 @@ imports — is REPORTED with its file path, and the driver checks those paths ag
 
   provision   one database per worker, provisioned and migrated by the variant's own code (ops/db provision,
               twin/migrate apply) — a baseline database is a baseline schema
+  initial     before any importer starts, every database is VERIFIED to be at the variant's latest schema version
+              with every evidence, identity and staging table empty (verify_initial_state); otherwise the unit stops
   import      `python _child_bootstrap.py PE.twin.identity import RUN_DIR …` per worker, as twin_worker through the
               readiness gate, all started together; per child: exit status, wall time, peak RSS (wait4 rusage)
   measured    cluster WAL bytes; per database: size, temporary files and bytes, transactions committed / rolled back,
@@ -49,15 +51,39 @@ REGISTER_ONLY = ("county_boundaries",)
 STAGING = ("m4_stage_occurrence", "m4_stage_footprint", "m4_stage_rejected", "m4_stage_candidate", "m4_stage_member",
            "m4_stage_pair", "m4_stage_shared_origin", "m4_stage_coverage_flag", "m4_stage_diagnostic")
 IDENTITY = ("asset", "asset_xref", "identity_admission", "identity_decision", "wsp_identity_ledger", "identity_policy")
+# Tables that must be empty in a database before an import is measured (they exist in every schema from version 7).
+MUST_BE_EMPTY = ("m4_run", "m4_import", "m4_import_dataset", "m4_import_batch", "m4_import_event", "source_release", "source_file",
+                 "source_record", "m4_source_occurrence", "m4_source_footprint", "m4_footprint_key", "m4_rejected_record",
+                 "m4_candidate", "m4_candidate_member", "m4_match_pair", "m4_shared_origin_pair", "m4_coverage_flag",
+                 "m4_diagnostic_record", "dataset_generation", "processing_run", "processing_input", "provenance",
+                 "asset", "asset_xref", "asset_geometry_version", "asset_lineage", "wsp_identity_ledger", "identity_decision",
+                 "identity_admission", "identity_admission_member", "identity_policy", "match_validation", "match_label_set",
+                 "match_label") + STAGING
 DUPLICATES = {"source_record (file, locator)": "SELECT 1 FROM source_record GROUP BY file_no, source_locator HAVING count(*) > 1",
               "m4_match_pair (run, footprint pair)": "SELECT 1 FROM m4_match_pair GROUP BY run_no, a_footprint_id, b_footprint_id HAVING count(*) > 1",
               "m4_candidate_member (run, footprint)": "SELECT 1 FROM m4_candidate_member GROUP BY run_no, footprint_id HAVING count(*) > 1",
               "m4_source_footprint (run, source record)": "SELECT 1 FROM m4_source_footprint GROUP BY run_no, source_record_key HAVING count(*) > 1"}
 
 
+def _entry_digest(path: str):
+    """sha256(<git mode>\\0<bytes>) — the rule of source_identity.entry_digest (restated: this file imports no harness)."""
+    try:
+        if os.path.islink(path):
+            return hashlib.sha256(b"120000\0" + os.readlink(path).encode()).hexdigest()
+        h = hashlib.sha256((b"100755" if os.stat(path).st_mode & 0o100 else b"100644") + b"\0")
+        with open(path, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                h.update(block)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
 def own_origins() -> dict:
     mods = {n: getattr(m, "__file__", None) for n, m in sorted(sys.modules.items()) if m is not None and (n == "PE" or n.startswith("PE."))}
     return {"pid": os.getpid(), "cwd": os.getcwd(), "executable": sys.executable, "sys_path": list(sys.path),
+            "module_sha256": {n: _entry_digest(f) for n, f in mods.items() if f},
+            "python": {"executable": sys.executable, "version": sys.version, "prefix": sys.prefix},
             "pythonpath_env": os.environ.get("PYTHONPATH"), "package_path": [str(p) for p in PE.__path__], "modules": mods}
 
 
@@ -85,8 +111,24 @@ def cpu_times() -> tuple[int, int]:
     return sum(parts), idle
 
 
-def connect(port: int, db: str):
-    con = psycopg2.connect(host="127.0.0.1", port=port, dbname=db, user=SUPERUSER)
+def verify_initial_state(con, expected_version: int) -> dict:
+    """The state a measured import must start from: the expected schema version and nothing in any evidence, identity or
+    staging table. Returns the facts and a status; the unit refuses to measure from anything else."""
+    with con.cursor() as cur:
+        cur.execute("SELECT max(version) FROM twin_schema_migrations")
+        version = cur.fetchone()[0]
+        counts = {}
+        for t in MUST_BE_EMPTY:
+            cur.execute(f"SELECT count(*) FROM {t}")                                      # nosec B608: constant table names
+            counts[t] = cur.fetchone()[0]
+    rows = sum(counts.values())
+    return {"status": "PASS" if version == expected_version and rows == 0 else "FAIL", "schema_version": version,
+            "expected_schema_version": expected_version, "tables_checked": len(counts),
+            "rows_in_evidence_identity_and_staging_tables": rows, "non_empty": {t: n for t, n in counts.items() if n}}
+
+
+def connect(port: int, db: str, user: str = SUPERUSER):
+    con = psycopg2.connect(host="127.0.0.1", port=port, dbname=db, user=user)
     con.autocommit = True
     return con
 
@@ -140,6 +182,13 @@ def main() -> int:
         dbs.append(db)
     admin = connect(a.port, "postgres")
     cons = [connect(a.port, n) for n in names]
+    initial = [dict(verify_initial_state(c, M.latest_version()), database=n) for c, n in zip(cons, names)]
+    if any(st["status"] != "PASS" for st in initial):
+        a.out.write_text(json.dumps({"label": a.label, "variant": a.variant, "valid": False, "initial_state": initial,
+                                     "unit_origins": own_origins(), "error": "a database did not start empty at the expected version"},
+                                    indent=1, default=str) + "\n")
+        print(json.dumps({"label": a.label, "valid": False, "initial_state": initial}))
+        return 1
     with admin.cursor() as cur:
         cur.execute("CHECKPOINT")
     time.sleep(1.0)
@@ -299,7 +348,7 @@ def main() -> int:
         busy = round(1 - (cpu1[1] - cpu0[1]) / (cpu1[0] - cpu0[0]), 4)
     doc = {
         "label": a.label, "variant": a.variant, "variant_root": str(a.variant_root), "workers": a.workers, "valid": bool(ok),
-        "unit_origins": own_origins(), "schema_version": M.latest_version(),
+        "unit_origins": own_origins(), "schema_version": M.latest_version(), "initial_state": initial,
         "run_dir": str(a.run_dir), "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
         "processing_run_id": manifest["processing_run_id"], "rows_expected": expected_rows, "rows_expected_by_dataset": expected,
         "import_args": a.import_args, "wall_seconds": round(wall, 3), "rows_read": sum(c["rows_read"] for c in children),

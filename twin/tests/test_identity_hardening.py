@@ -1003,3 +1003,240 @@ def test_m5_1c_three_distinct_runs_imported_concurrently_into_one_database_do_no
     assert table_counts(sup, STAGING_TABLES) == {t: 0 for t in STAGING_TABLES}
     assert scalar(sup, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'") == 0
     assert scalar(sup, "SELECT count(*) FROM m4_import_batch") == scalar(sup_seq, "SELECT count(*) FROM m4_import_batch")
+
+
+# ---- M5.1c closure: source-identity and harness defects found in review (each test failed on 85bfbad) ----------------
+def _repo_with_commit(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "twin").mkdir(parents=True)
+    _git(repo, "init", "-q")
+    (repo / ".gitignore").write_text(".ci-work/\n")
+    (repo / "twin/a.py").write_text("A = 1\n")
+    (repo / "twin/run.sh").write_text("#!/bin/sh\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    return repo, _git(repo, "rev-parse", "HEAD")
+
+
+def test_m5_1c_closure_an_executable_bit_is_part_of_the_source_digest(tmp_path):
+    """85bfbad hashed file CONTENT only: `chmod +x` left the digest unchanged, so two trees that execute differently
+    could carry one digest."""
+    SI = _m5_tool("source_identity")
+    root = tmp_path / "t"
+    (root / "twin").mkdir(parents=True)
+    (root / "twin/run.sh").write_text("#!/bin/sh\n")
+    before = SI.tree_digest(root)
+    os.chmod(root / "twin/run.sh", 0o755)
+    after = SI.tree_digest(root)
+    assert after["sha256"] != before["sha256"] and after["implementation_sha256"] != before["implementation_sha256"]
+    assert after["per_file"]["twin/run.sh"] != before["per_file"]["twin/run.sh"]
+    os.chmod(root / "twin/run.sh", 0o750)                                   # only the executable bit counts (as in Git)
+    assert SI.tree_digest(root)["sha256"] == after["sha256"]
+    # and a mode change in the working tree is a modification of the candidate, visible against the baseline
+    repo, base = _repo_with_commit(tmp_path)
+    os.chmod(repo / "twin/run.sh", 0o755)
+    b = SI.materialise_baseline(repo, base, tmp_path / "src" / "b")
+    c = SI.materialise_candidate(repo, tmp_path / "src" / "c")
+    assert SI.changed_between(b, c)["different_content"] == ["twin/run.sh"]
+    assert os.access(Path(c["package_dir"]) / "twin/run.sh", os.X_OK) and not os.access(Path(b["package_dir"]) / "twin/run.sh", os.X_OK)
+
+
+def test_m5_1c_closure_a_symlink_that_leaves_the_source_tree_is_refused(tmp_path):
+    SI = _m5_tool("source_identity")
+    repo, _ = _repo_with_commit(tmp_path)
+    outside = tmp_path / "outside.py"
+    outside.write_text("X = 'not part of the source'\n")
+    (repo / "twin/inside.py").symlink_to("a.py")                            # inside the tree: kept, as a link
+    c = SI.materialise_candidate(repo, tmp_path / "src" / "ok")
+    assert Path(c["package_dir"], "twin/inside.py").is_symlink() and "twin/inside.py" in c["per_file"]
+    for name, target in (("abs.py", str(outside)), ("rel.py", "../../outside.py"), ("dir", "/etc")):
+        link = repo / "twin" / name
+        link.symlink_to(target)
+        with pytest.raises(SI.SourceIdentityError, match="leaves the source tree"):
+            SI.materialise_candidate(repo, tmp_path / "src" / f"bad-{name}")
+        link.unlink()
+    with pytest.raises(SI.SourceIdentityError, match="leaves the source tree"):     # the digest refuses it as well
+        bad = tmp_path / "t2"
+        (bad / "twin").mkdir(parents=True)
+        (bad / "twin/x.py").symlink_to(str(outside))
+        SI.tree_digest(bad)
+
+
+def test_m5_1c_closure_untracked_generated_artefacts_and_datasets_are_excluded_and_recorded(tmp_path):
+    """85bfbad relied on .gitignore alone: an untracked Parquet file, report or cache that is not ignored was copied
+    into the candidate and hashed as source."""
+    SI = _m5_tool("source_identity")
+    repo, _ = _repo_with_commit(tmp_path)
+    for rel in ("twin/new_module.py", "twin/data/run.parquet", "twin/out/evidence.pbf", "twin/x/__pycache__/m.cpython-310.pyc",
+                "twin/reports/bench.json.gz", "twin/tmp/cache.duckdb", "twin/.pytest_cache/v/x"):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("x")
+    c = SI.materialise_candidate(repo, tmp_path / "src" / "c")
+    assert "twin/new_module.py" in c["per_file"]                            # untracked SOURCE is included
+    excluded = {e["path"]: e["rule"] for e in c["excluded_untracked"]}
+    assert set(excluded) == {"twin/data/run.parquet", "twin/out/evidence.pbf", "twin/x/__pycache__/m.cpython-310.pyc",
+                             "twin/reports/bench.json.gz", "twin/tmp/cache.duckdb", "twin/.pytest_cache/v/x"}
+    assert all(excluded.values()) and not any(p in c["per_file"] for p in excluded)
+    assert not (Path(c["package_dir"]) / "twin/data/run.parquet").exists()
+    assert c["exclusion_rules"] and all(r["reason"] for r in c["exclusion_rules"])
+    # a TRACKED file is source whatever its suffix: the baseline would contain it too
+    (repo / "twin/fixture.csv.gz").write_text("tracked")
+    _git(repo, "add", "twin/fixture.csv.gz")
+    assert "twin/fixture.csv.gz" in SI.materialise_candidate(repo, tmp_path / "src" / "c2")["per_file"]
+
+
+def test_m5_1c_closure_a_submodule_cannot_be_snapshotted_silently(tmp_path):
+    """A gitlink is listed by `git ls-files` but is a directory: 85bfbad recorded it as 'deleted in the working tree'
+    and hashed nothing of it. It is refused instead (the repository has no submodule)."""
+    SI = _m5_tool("source_identity")
+    repo, _ = _repo_with_commit(tmp_path)
+    _git(repo, "update-index", "--add", "--cacheinfo", "160000,0123456789abcdef0123456789abcdef01234567,vendor/sub")
+    with pytest.raises(SI.SourceIdentityError, match="submodule"):
+        SI.materialise_candidate(repo, tmp_path / "src" / "c")
+
+
+def test_m5_1c_closure_missing_aliased_or_mutated_roots_are_refused(tmp_path):
+    SI = _m5_tool("source_identity")
+    repo, base = _repo_with_commit(tmp_path)
+    (repo / "twin/a.py").write_text("A = 2\n")
+    b = SI.materialise_baseline(repo, base, tmp_path / "src" / "b")
+    c = SI.materialise_candidate(repo, tmp_path / "src" / "c")
+    SI.verify_snapshot(c)                                                  # unchanged: accepted
+    # mutation after the snapshot was taken: detected, file named
+    (Path(c["package_dir"]) / "twin/a.py").write_text("A = 3\n")
+    with pytest.raises(SI.SourceIdentityError, match="changed since it was taken.*twin/a.py"):
+        SI.verify_snapshot(c)
+    (Path(c["package_dir"]) / "twin/a.py").write_text("A = 2\n")
+    (Path(c["package_dir"]) / "twin/extra.py").write_text("")
+    with pytest.raises(SI.SourceIdentityError, match="changed since it was taken.*twin/extra.py"):
+        SI.verify_snapshot(c)
+    (Path(c["package_dir"]) / "twin/extra.py").unlink()
+    # a missing package directory: a SourceIdentityError, never an unrelated crash (85bfbad: FileNotFoundError)
+    gone = dict(c, root=str(tmp_path / "nowhere"), package_dir=str(tmp_path / "nowhere" / "PE"))
+    with pytest.raises(SI.SourceIdentityError, match="not a real directory"):
+        SI.require_distinct(b, gone, repo)
+    # the candidate root given as a symlink to the baseline root: the same directory
+    alias = tmp_path / "alias"
+    alias.symlink_to(b["root"])
+    with pytest.raises(SI.SourceIdentityError, match="same directory or nested"):
+        SI.require_distinct(b, dict(c, root=str(alias), package_dir=str(alias / "PE")), repo)
+    # the checkout itself offered as a variant
+    co = tmp_path / "co"
+    co.mkdir()
+    (co / "PE").symlink_to(repo)
+    with pytest.raises(SI.SourceIdentityError, match="not a real directory|is the checkout|same directory as the checkout"):
+        SI.require_distinct(b, dict(c, root=str(co), package_dir=str(co / "PE")), repo)
+
+
+def test_m5_1c_closure_the_child_proves_the_content_it_executed_not_only_the_path(tmp_path):
+    """85bfbad compared module PATHS: a file changed inside the snapshot after it was hashed would still pass. The child
+    now reports the SHA-256 of every module file it loaded, and each must equal the snapshot's digest of that file."""
+    import subprocess
+    import sys
+    SI = _m5_tool("source_identity")
+    boot = Path(__file__).resolve().parents[2] / "dev" / "m5" / "_child_bootstrap.py"
+    root = tmp_path / "snap"
+    (root / "PE" / "twin").mkdir(parents=True)
+    (root / "PE" / "twin" / "run.py").write_text("import PE.twin.helper\nprint('ran')\n")
+    (root / "PE" / "twin" / "helper.py").write_text("H = 1\n")
+    snap = {"root": str(root), "package_dir": str(root / "PE"), "per_file": SI.tree_digest(root / "PE")["per_file"]}
+    neutral = tmp_path / "neutral"
+    neutral.mkdir()
+    (neutral / "_child_bootstrap.py").write_text(boot.read_text())
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env.update(PYTHONPATH=str(root), PE_IMPORT_ORIGINS_OUT=str(tmp_path / "o.json"))
+    r = subprocess.run([sys.executable, str(neutral / "_child_bootstrap.py"), "PE.twin.run"], cwd=str(neutral), env=env,
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.strip() == "ran", r.stderr
+    origins = json.loads((tmp_path / "o.json").read_text())
+    assert set(origins["module_sha256"]) == {"PE.twin.run", "PE.twin.helper"}
+    assert origins["python"]["version"] and origins["python"]["executable"] == sys.executable
+    ok = SI.check_origins(origins, root, [], "child", snapshot=snap)
+    assert ok["modules_with_matching_content"] == 2
+    tampered = dict(snap, per_file=dict(snap["per_file"], **{"twin/helper.py": "0" * 64}))
+    with pytest.raises(SI.SourceIdentityError, match="differs from the snapshot.*PE.twin.helper"):
+        SI.check_origins(origins, root, [], "child", snapshot=tampered)
+    no_digests = {k: v for k, v in origins.items() if k != "module_sha256"}
+    with pytest.raises(SI.SourceIdentityError, match="no content digest"):
+        SI.check_origins(no_digests, root, [], "child", snapshot=snap)
+
+
+def test_m5_1c_closure_stale_benchmark_clusters_are_swept_and_a_live_one_is_never_touched(tmp_path):
+    """The W1 benchmark was killed with its session: its cluster (2.97 GB) and postmaster.pid stayed behind. The next
+    invocation removes such a directory only when its recorded postmaster is gone — and refuses to start while one
+    is still running."""
+    import subprocess
+    import sys
+    CI = _m5_tool("compare_import")
+    pg = tmp_path / "pg"
+    stale = pg / "pgstale" / "data"
+    stale.mkdir(parents=True)
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    (stale / "postmaster.pid").write_text(f"{dead.pid}\n{stale}\n")
+    (pg / "pgnopid" / "data").mkdir(parents=True)                           # initdb never finished: no pid file at all
+    swept = CI.sweep_stale_clusters(pg)
+    assert sorted(Path(s["dir"]).name for s in swept) == ["pgnopid", "pgstale"] and not (pg / "pgstale").exists()
+    live_dir = pg / "pglive" / "data"
+    live_dir.mkdir(parents=True)
+    live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(live_dir)])
+    try:
+        (live_dir / "postmaster.pid").write_text(f"{live.pid}\n{live_dir}\n")
+        with pytest.raises(SystemExit, match="still running"):
+            CI.sweep_stale_clusters(pg)
+        assert live_dir.exists()
+    finally:
+        live.kill()
+        live.wait()
+    with pytest.raises(ValueError, match="outside"):
+        CI.remove_inside(tmp_path / "elsewhere", pg)
+
+
+def test_m5_1c_closure_a_unit_verifies_that_every_database_starts_empty(new_twin, m4runs):
+    U = _m5_tool("_bench_unit")
+    from PE.twin import migrate as M
+    db = new_twin()
+    con = U.connect(db.cluster.port, db.name, user=db.cluster.superuser)
+    try:
+        state = U.verify_initial_state(con, M.latest_version())
+        assert state["status"] == "PASS" and state["schema_version"] == M.latest_version()
+        assert state["rows_in_evidence_identity_and_staging_tables"] == 0 and state["tables_checked"] >= 30
+        assert _import(db, m4runs["a"])["outcome"] == "completed"
+        dirty = U.verify_initial_state(con, M.latest_version())
+        assert dirty["status"] == "FAIL" and dirty["rows_in_evidence_identity_and_staging_tables"] > 0
+        assert U.verify_initial_state(con, M.latest_version() + 1)["status"] == "FAIL"     # another schema version
+    finally:
+        con.close()
+
+
+def test_m5_1c_closure_an_interrupted_comparison_stops_its_unit_and_cluster_and_removes_its_snapshots(m4runs, tmp_path):
+    """SIGTERM (and SIGHUP, SIGINT) to the driver: the running unit's process group is stopped, the cluster is stopped and
+    its directory removed, the source snapshots are removed, and the comparison reports nothing as measured."""
+    import signal
+    import subprocess
+    import sys
+    import time as _t
+    repo = Path(__file__).resolve().parents[2]
+    out = tmp_path / "cmp"
+    proc = subprocess.Popen([sys.executable, str(repo / "dev/m5/compare_import.py"), "--run-dir", str(m4runs["a"]),
+                             "--baseline-rev", "e56e2e9ad9d1c3e47566028e85d9a0845692ee8e", "--out", str(out), "--workers", "1",
+                             "--min-free-gb", "1", "--import-arg=--evidence-class", "--import-arg=artificial_test_fixture"],
+                            cwd=str(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
+    deadline = _t.monotonic() + 180
+    while not list((out / "runs-w1").glob("*.unit.log")) and proc.poll() is None and _t.monotonic() < deadline:
+        _t.sleep(0.2)
+    assert proc.poll() is None, proc.stdout.read()
+    _t.sleep(1.5)                                                           # the unit is provisioning / importing
+    proc.send_signal(signal.SIGTERM)
+    output, _ = proc.communicate(timeout=120)
+    assert proc.returncode not in (0, None), output
+    assert "interrupted" in output.lower()
+    pg = out / "work" / "pg"
+    assert not pg.exists() or not any(pg.iterdir()), list(pg.iterdir())    # the cluster directory is gone
+    assert not (out / "work" / "src").exists() or not any((out / "work" / "src").iterdir())
+    left = subprocess.run(["pgrep", "-f", str(out)], capture_output=True, text=True).stdout.split()
+    assert left == [], left                                                 # no process of this comparison survives
+    assert not (out / "import-comparison-w1.json").exists()                 # nothing is reported as measured
+    report = json.loads((out / "interrupted-w1.json").read_text())
+    assert report["status"] == "NOT VERIFIED" and report["signal"] == "SIGTERM" and report["cleanup"]["cluster_removed"]

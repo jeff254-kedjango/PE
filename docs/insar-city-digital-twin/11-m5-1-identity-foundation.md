@@ -20,7 +20,7 @@ Reports of this stage (measured results, each claim classified PASS / FAIL / NOT
 | Security and privilege impact | [m5-1/security-and-privileges.md](m5-1/security-and-privileges.md) |
 | Browser-testing readiness for M5.2 | [m5-1/browser-testing-readiness.md](m5-1/browser-testing-readiness.md) |
 | Owner decisions still outstanding | [m5-1/owner-decisions.md](m5-1/owner-decisions.md) |
-| **M5.1c** verification closure: what M5.1b changed, the acceptance evidence, measured performance, limits | [m5-1/m5-1c-verification.md](m5-1/m5-1c-verification.md) |
+| **M5.1c** verification closure: what M5.1b changed, the acceptance evidence, performance status (not yet measured), limits | [m5-1/m5-1c-verification.md](m5-1/m5-1c-verification.md) |
 | **M5.1b** full-scale import: audit, runbook, final acceptance requirements | [m5-1/full-scale-runbook.md](m5-1/full-scale-runbook.md) |
 
 ## 1. What M5.1 delivers

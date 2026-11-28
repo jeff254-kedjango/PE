@@ -24,9 +24,9 @@
 > moment — 50 000-row batches in file order, importer `work_mem` 128 MB, `shared_buffers` 512 MB. The committed
 > importer defaults are 500 000-row batches written in key order, COPY chunks of 50 000 rows, `work_mem` 256 MB
 > (§6.5 of the foundation document), and the benchmark clusters now use `shared_buffers` 2 GB. Those sample
-> figures are therefore **not** measurements of the committed implementation. M5.1b measured the committed
-> M5.1a implementation and the M5.1b working tree with the committed defaults, alternately, on the same input:
-> §10.
+> figures are therefore **not** measurements of the committed implementation. (Corrected in M5.1c: this note used
+> to say that M5.1b measured the committed M5.1a implementation against its working tree in a §10. No such
+> measurement was completed and there was no §10. The measured comparison and its status are §10 below.)
 
 ## 2. Workload
 
@@ -213,3 +213,22 @@ Developer laptop, virtual disk, shared host, co-located client; a sample of 2.3 
 measurements; one cluster configuration; no concurrent readers during imports; no SRV-REF run. They show that
 the import and the identity operations are practical at the measured scale, not what a production server
 achieves.
+
+## 10. M5.1c: importer and concurrency comparison against the M5.1a baseline
+
+**Status: NOT VERIFIED.** No representative baseline-versus-candidate measurement has completed. The timing-sensitive
+runs are executed once, serially, on the selected implementation after trajectory selection (M5.1c closure, Stage II).
+Nothing in this section is a performance result.
+
+| Item | State |
+|---|---|
+| Harness | `dev/m5/compare_import.py` (driver), `_bench_unit.py` (one unit: N importers, each into its own fresh database of one cluster), `_child_bootstrap.py` (makes every importer process report the files — and their SHA-256 — it executed), `source_identity.py` (snapshots and digests) |
+| Variants | baseline `e56e2e9ad9d1c3e47566028e85d9a0845692ee8e` from Git's object store; candidate = a copy of the working tree, both with deterministic digests; every process's module paths and content checked against its snapshot |
+| Workload | the 120k real-data sample `m4run-315a9a014dfc261d+sample-c4d530ac34c0`, manifest SHA-256 `cf8d086a…6e29`, 2 288 771 rows per import; its provenance back to the 10 acquired source files is verified by SHA-256 (`dev/m5/workload_provenance.py`) |
+| Design | one warm-up per variant, three interleaved rounds (b c / c b / b c), one more batch of three if the relative range (max − min) / median of throughput or wall time exceeds 15 %, NOT VERIFIED if it still does |
+| Budgets | candidate median throughput ≥ 90 %, median peak RSS ≤ 110 %, median P95 batch-commit interval ≤ 110 % of the baseline's; WAL and temporary bytes per stored row explained above + 10 % |
+| Concurrency levels | 1, 2 and 4 importer processes at once (`--workers N`): independent concurrent imports, each into its own database of one cluster — the importer has no parallel workers inside one import |
+| First attempt (W1, 2026-11-28) | killed with its agent session 2 min 20 s into the baseline warm-up (15 of 27 datasets loaded, no error); no measured run; evidence `.ci-work/m5-1c/w1-interruption/` |
+| Harness test (small artificial fixture, 2 importers) | every gate worked; variability 22–77 % on a host shared with another trajectory → NOT VERIFIED, as the rule requires. Not a performance result |
+
+Commands, prerequisites and the evidence each run must leave: [m5-1c-verification.md §6](m5-1c-verification.md#6-stage-ii-the-serial-performance-runs).

@@ -139,6 +139,14 @@ def child_env(**extra: str) -> dict:
     return env
 
 
+def _source_digest() -> dict:
+    """The candidate-style source digest of this checkout (dev/m5/source_identity.py), so that a result of a script
+    run on the checkout names the exact source it ran (M5.1c closure)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import source_identity as SI
+    return SI.working_tree_digest(REPO)
+
+
 def free_bytes(path: Path) -> int:
     return shutil.disk_usage(path).free
 
@@ -178,6 +186,7 @@ def environment(cluster=None) -> dict:
         "git_status_porcelain": subprocess.run(["git", "-C", str(REPO), "status", "--porcelain"], capture_output=True,
                                                text=True).stdout.splitlines(),
         "source": package_origin(),
+        "source_digest": _source_digest(),
         "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     if cluster is not None:

@@ -29,6 +29,9 @@ from PE.twin.tests.identity_support import catalog_lines  # noqa: E402
 M2_TABLES = ("asset", "asset_geometry_version", "asset_xref", "asset_lineage", "attribute_assertion", "observation",
              "data_source", "provenance", "dataset_generation")
 WSP = "wsp:building:01ARZ3NDEKTSV4RRFFQ69G5FAV"
+# The migrations accepted for M5.1a (migration-acceptance.md): they are never edited.
+ACCEPTED_M5_1A = {"0006": "e53bfa394d3d172c08db151d2a260b4653a11c03514a62614244b496e1ea8875",
+                  "0007": "c2f2714c6f7f4b4f366d255bd8cfc54309153cd020bb3f3ba1a3cddcbd4dc52d"}
 
 
 def refused(engine, sql: str, expect: str, params=None, commit: bool = True) -> dict:
@@ -91,6 +94,18 @@ def probes(db, cluster) -> list[dict]:
     out.append({"probe": "candidate review state and asset lifecycle are separate structures", "status": "PASS" if ok else "FAIL", "detail": chk})
     # the read-only API role
     out.append(refused(db.api(), "INSERT INTO identity_decision (run_no, candidate_id, decision, basis, reason, actor, actor_kind, evidence) VALUES (1, 'x', 'reject', 'b', 'r', 'a', 'system', '{}')", "permission denied"))
+    if M.latest_version() >= 8:
+        # 0008 (M5.1b): canonical ULID for an identity that is not simulated; a checkpoint only as the next link of its
+        # import's chain; a source-record cross-reference only through an admission
+        out.append(refused(w, "INSERT INTO asset (wsp_id, kind, origin_class) VALUES ('wsp:parcel:ZZZZZZZZZZZZZZZZZZZZZZZZZZ', 'parcel', 'external_reference')", "asset_wsp_id_canonical_ulid"))
+        out.append(refused(w, "INSERT INTO m4_import_batch (import_uid, path, batch_no, first_row, rows_read, rows_inserted, rows_existing) VALUES (gen_random_uuid(), 'x.parquet', 0, 0, 1, 1, 0)", "is not a dataset of import"))
+        with w.begin() as c:
+            uid2 = c.execute(text("INSERT INTO asset (wsp_id, kind, origin_class) VALUES (twin_mint_wsp_id('building'), 'building', 'simulated') RETURNING asset_uid::text")).scalar()
+        out.append(refused(w, f"INSERT INTO asset_xref (asset_uid, source_id, external_id, source_version, match_method) VALUES ('{uid2}', 'footprints.osm', 'srk1:00000000000000000000000000000000', 'UNKNOWN', 'forged')", "written only by the admission"))
+        out.append(refused(w, "ALTER TABLE m4_candidate DISABLE TRIGGER trg_m4_candidate_sealed", "must be owner"))
+        with db.superuser().connect() as c:
+            view = c.execute(text("SELECT count(*) FROM information_schema.views WHERE table_name = 'v_m4_import_accounting'")).scalar()
+        out.append({"probe": "v_m4_import_accounting exists", "status": "PASS" if view == 1 else "FAIL", "detail": str(view)})
     owner.dispose()
     return out
 
@@ -103,7 +118,7 @@ def run_instance(root: Path, path: str, n: int) -> dict:
         name = f"twin_{path}_{n}"
         if path == "fresh":
             db = X.new_database(cluster, name)
-            rec["applied"] = "0..7 on an empty database"
+            rec["applied"] = f"0..{M.latest_version()} on an empty database"
         else:
             db = X.new_database(cluster, name, target=5)
             with db.worker().begin() as c:
@@ -143,7 +158,7 @@ def run_instance(root: Path, path: str, n: int) -> dict:
         rec["probes"] = probes(db, cluster)
         with db.superuser().connect() as c:
             rec["privilege_audit_findings_after_probes"] = P.audit(c, db.model)
-        ok = (rec["schema_versions"] == list(range(0, 8)) and not rec["privilege_audit_findings"]
+        ok = (rec["schema_versions"] == list(range(0, M.latest_version() + 1)) and not rec["privilege_audit_findings"]
               and not rec["readiness_findings_twin_worker"] and not rec["readiness_findings_twin_api"]
               and not rec["privilege_audit_findings_after_probes"] and all(p["status"] == "PASS" for p in rec["probes"]))
         if path == "upgrade":
@@ -162,17 +177,38 @@ def main() -> int:
     ap.add_argument("--repetitions", type=int, default=3)
     a = ap.parse_args()
     out = X.guard_out(a.out)
+    X.require_free(out, 2 * 1024 ** 3, "migration acceptance")
     runs = [run_instance(out / "pg", path, n) for path in ("fresh", "upgrade") for n in range(1, a.repetitions + 1)]
+    # the accepted M5.1a migrations must be byte-identical: 0008 is additive, it rewrites nothing
+    have = {f"{m.version:04d}": m.sha256 for m in M.migrations()}
+    unchanged = {v: have.get(v) == sha for v, sha in ACCEPTED_M5_1A.items()}
     hashes = sorted({r["catalog_sha256"] for r in runs})
-    ok = all(r["status"] == "PASS" for r in runs) and len(hashes) == 1
+    ok = all(r["status"] == "PASS" for r in runs) and len(hashes) == 1 and all(unchanged.values())
     doc = {"what": "M5.1 migration acceptance: independent disposable PostgreSQL clusters, one per run",
            "environment": X.environment(), "migrations": [f"{m.version:04d}_{m.name} sha256 {m.sha256}" for m in M.migrations()],
+           "accepted_m5_1a_migrations_unchanged": unchanged,
            "runs": runs, "distinct_final_catalogs": len(hashes), "final_catalog_sha256": hashes,
            "summary": {"fresh_installs": sum(r["path"] == "fresh" for r in runs), "upgrades": sum(r["path"] == "upgrade" for r in runs),
                        "passed": sum(r["status"] == "PASS" for r in runs), "probes_per_instance": len(runs[0]["probes"]),
                        "probes_failed": sum(p["status"] != "PASS" for r in runs for p in r["probes"])},
            "status": "PASS" if ok else "FAIL"}
     X.write_json(out / "migration-acceptance.json", doc)
+    md = ["# Migration acceptance", "", f"Status: **{doc['status']}** — {doc['environment']['utc']}, git {doc['environment']['git_head'][:12]}", "",
+          "| Path | Instance | Applied | Versions | Audit findings | Readiness worker / api | Probes | Tables | Catalog SHA-256 | Status |",
+          "|---|---|---|---|---:|---|---:|---:|---|---|"]
+    for r in runs:
+        md.append(f"| {r['path']} | {r['instance']} | {r['applied']} | {r['schema_versions'][0]}–{r['schema_versions'][-1]} | "
+                  f"{len(r['privilege_audit_findings'])} | {len(r['readiness_findings_twin_worker'])} / {len(r['readiness_findings_twin_api'])} | "
+                  f"{sum(p['status'] == 'PASS' for p in r['probes'])}/{len(r['probes'])} | {r['tables']} | `{r['catalog_sha256'][:16]}…` | {r['status']} |")
+    md += ["", f"Distinct final catalogs: {len(hashes)} (`{hashes[0]}`)" if len(hashes) == 1 else f"Distinct final catalogs: {len(hashes)}",
+           "", "Migrations:", ""] + [f"- `{m}`" for m in doc["migrations"]] + [
+           "", f"Accepted M5.1a migrations byte-identical: {unchanged}", ""]
+    for r in runs:
+        if r["path"] == "upgrade":
+            md.append(f"- upgrade {r['instance']}: catalog lines {r['catalog_lines_before']} → {r['catalog_lines_after']}; changed or lost "
+                      f"{len(r['objects_lost_or_changed'])}, unexplained {len(r['objects_lost_unexplained'])}; rows preserved {r['rows_preserved']}; "
+                      f"ledger {r['preexisting_identities_on_ledger']}")
+    (out / "migration-acceptance.md").write_text("\n".join(md) + "\n")
     print(f"migration acceptance: {doc['status']} ({doc['summary']})")
     return 0 if ok else 1
 

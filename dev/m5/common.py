@@ -7,8 +7,12 @@ Run from the repository root with the twin virtualenv and `PE` importable:
     $PY dev/m5/migration_acceptance.py --out EVIDENCE_DIR
     $PY dev/m5/import_benchmark.py     --run-dir SAMPLE_OR_RUN_DIR --out EVIDENCE_DIR [--work WORK_DIR]
     $PY dev/m5/identity_benchmark.py   --run-dir SAMPLE_OR_RUN_DIR --out EVIDENCE_DIR [--work WORK_DIR]
+    $PY dev/m5/security_acceptance.py  --out EVIDENCE_DIR                      (M5.1b)
+    $PY dev/m5/compare_import.py       --run-dir SAMPLE_DIR --baseline-rev REV --out EVIDENCE_DIR   (M5.1b: this tree vs a commit)
+    $PY dev/m5/fullscale_audit.py      --run-dir M4_RUN_DIR --evidence OLD_EVIDENCE_DIR --out EVIDENCE_DIR   (M5.1b, read-only)
 
-Everything is written under --out / --work, which must be outside the repository and outside the M4 data.
+Everything is written under --out / --work: outside the repository, or under its ignored `.ci-work/` directory
+(M5.1b evidence: `.ci-work/m5-1b/`) — and always outside the M4 data.
 Results of a developer machine are labelled DEV (05 §1.2): they are measurements, never SRV-REF acceptance.
 """
 from __future__ import annotations
@@ -89,11 +93,27 @@ def new_database(cluster, name: str, *, target=None) -> C.TwinDB:
 
 
 def guard_out(path: Path) -> Path:
+    """Evidence and work files go outside the repository — or into its ignored `.ci-work/` directory (M5.1b:
+    `.ci-work/m5-1b/`), which Git never sees. Nothing is ever written among the tracked files."""
     path = Path(path).expanduser().resolve()
-    if REPO == path or REPO in path.parents:
-        raise SystemExit(f"{path} is inside the repository: evidence and work files are written outside it")
+    ignored = REPO / ".ci-work"
+    if (REPO == path or REPO in path.parents) and not (ignored == path or ignored in path.parents):
+        raise SystemExit(f"{path} is inside the repository: evidence and work files are written outside it, or under "
+                         f"{ignored} (ignored by Git)")
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def free_bytes(path: Path) -> int:
+    return shutil.disk_usage(path).free
+
+
+def require_free(path: Path, need_bytes: int, what: str) -> int:
+    """Refuse to start database work that could exhaust the disk (it has happened on this machine)."""
+    free = free_bytes(path)
+    if free < need_bytes:
+        raise SystemExit(f"{what}: {free / 1e9:.1f} GB free at {path}, {need_bytes / 1e9:.1f} GB required — not started")
+    return free
 
 
 def environment(cluster=None) -> dict:

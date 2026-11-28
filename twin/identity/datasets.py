@@ -87,6 +87,15 @@ OCCURRENCE = Dataset(
         ("occurrence whose file path or locator kind differs from the registered file",
          "EXISTS (SELECT 1 FROM source_file f WHERE f.file_sha256 = s.source_file_sha256 AND f.release_no = ANY (%(release_nos)s) "
          "AND (f.file_path <> s.source_file OR f.locator_kind <> s.locator_kind))"),
+        # The locator is hashed into the source record key: it must be exactly of its file's kind. An OSM element
+        # is addressed by its TYPE and id (way/5 and relation/5 are different elements) and its native id is that
+        # same typed element — a bare number is never accepted.
+        ("occurrence whose locator is not a well-formed locator of its kind",
+         "NOT coalesce(CASE locator_kind WHEN 'osm_element' THEN source_locator ~ '^osm_element:(node|way|relation)/[0-9]+$' "
+         "WHEN 'csv_data_row' THEN source_locator ~ '^csv_data_row:[0-9]+$' "
+         "WHEN 'geojsonl_line' THEN source_locator ~ '^geojsonl_line:[0-9]+$' END, false)"),
+        ("OSM occurrence whose native id is not its typed element (type/id)",
+         "(locator_kind = 'osm_element' AND source_native_id IS DISTINCT FROM substr(source_locator, 13))"),
     ),
     unique=("two occurrences at one locator of one file", "source_file_sha256, source_locator"),
     move=f"""

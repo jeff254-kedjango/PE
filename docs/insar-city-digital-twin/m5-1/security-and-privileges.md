@@ -90,3 +90,50 @@ exists (`test_an_issued_identifier_is_never_available_again_even_after_physical_
 M5.1 stores source footprints and their open-data attributes, run metadata, and decisions. It stores no owner,
 occupant, contact, dwelling or interior data, and creates no link between a building and a listing, a shop or a
 person. The DPIA gate of 06 for dwellings is not triggered.
+
+## 7. M5.1b: security and privilege acceptance (2026-11-28)
+
+`dev/m5/security_acceptance.py` — one disposable cluster, a database provisioned and migrated as production
+(schema version 8), an artificial M4 run imported as `twin_worker`, one candidate admitted under an explicit
+TEST policy; evidence `.ci-work/m5-1b/evidence/security-acceptance.json` / `.md`. **Status: PASS.**
+
+| Check | Result |
+|---|---|
+| Privilege audit (`ops/db audit`) before / after the probes | 0 / 0 findings |
+| Readiness as `twin_worker` / `twin_api` | 0 / 0 findings |
+| Effective privileges (`has_table_privilege`, 5 privileges) | 45 objects × 4 roles = 180 cells; 0 differ from the role model |
+| Probes executed against the server | 131 (owner 19, `twin_worker` 50, `twin_api` 31, `twin_backup` 31); 0 failed |
+| Default privileges on a table created by a future migration | `twin_worker` SELECT / INSERT / UPDATE / DELETE; `twin_api` and `twin_backup` SELECT only — PASS |
+| `SECURITY DEFINER` functions of the schema | 0 |
+| Secrets scan (private keys, credentials in URLs, quoted secrets) of the M5 sources, documents and the evidence directory | 79 files, 0 hits. `ci/security.sh` (gitleaks, bandit, dependency audit) was still **not run** — its tools environment is absent here: **NOT VERIFIED** |
+
+What the probes establish, per role:
+
+- **`twin_api`, `twin_backup`** read every identity table and view and can write nothing: DELETE and TRUNCATE on
+  twelve tables, a policy, a decision, an asset, a checkpoint, a table — all refused.
+- **`twin_worker`** cannot write, change or withdraw a policy or a validation approval; cannot create a real
+  building without an admission, commit an admit decision without its admission, or admit under a policy that
+  does not exist; cannot write the ledger; cannot update or delete evidence, decisions, admissions or lineage;
+  cannot reopen or delete an import; cannot change or delete an identifier or change a status without its lineage
+  event; and — new in `0008` — cannot add a checkpoint to a completed import, add a candidate or pair to a
+  completed run, forge a source-record cross-reference, or issue a non-canonical identifier. It cannot disable,
+  drop or replace any of these rules, create an index or a table, truncate, or become the owner role.
+- **The owner role** (what a migration runs as) holds every privilege and is still bound by the guards: it cannot
+  delete or truncate the append-only tables, delete an asset or an import, or add to sealed evidence. It is the
+  only role that can write a policy.
+
+Two residual risks of §5 are closed by `0008`:
+
+| Residual risk of M5.1a | Now |
+|---|---|
+| A holder of `twin_worker` can insert `asset_xref` rows for an existing asset directly | For source records (`srk1:` keys): refused unless the asset's own admission rested on the record, or a duplicate correction carries it; one open reference per record. Other reference kinds are still an ordinary insert (M5.2 defines them) |
+| A holder of `twin_worker` can insert evidence rows … | Still true for an **invented run** (a new `processing_run_id`) and for an import that is open. No longer true for a run whose import is complete: its candidates, members, footprint keys and pairs are sealed. Admission still needs a migration-written policy |
+
+Found and left as it is (documented, not changed): the role model grants a **view** what it grants a mutable
+table, so `twin_worker` holds INSERT / UPDATE / DELETE on the six identity views. None of them is updatable (each
+is a join or an aggregate; the acceptance script checks `is_updatable` and tries a DELETE through each). A future
+single-table view would be writable through its owner's rights: such a view must be listed as append-only in the
+role model when it is added.
+
+Concurrency controls added: a second importer can wait for the run's lock (`--wait-for-lock-s`) instead of being
+refused at once — after a killed importer its server backend holds the lock until it has rolled back.

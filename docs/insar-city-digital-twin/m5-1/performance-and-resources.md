@@ -20,6 +20,14 @@
 | Roles | the importer and the services ran as `twin_worker` through the readiness gate, on databases provisioned and migrated exactly as production (`ops/db provision`, `twin/migrate apply`) |
 | Batch size / transactions | 50 000 file rows per batch; one transaction per batch (COPY to staging → checks → INSERT … ON CONFLICT DO NOTHING → checkpoint → staging emptied); registration and completion one transaction each |
 
+> **Note added in M5.1b.** §1–§3 and §5 record the M5.1a measurements as they were made: with the build of that
+> moment — 50 000-row batches in file order, importer `work_mem` 128 MB, `shared_buffers` 512 MB. The committed
+> importer defaults are 500 000-row batches written in key order, COPY chunks of 50 000 rows, `work_mem` 256 MB
+> (§6.5 of the foundation document), and the benchmark clusters now use `shared_buffers` 2 GB. Those sample
+> figures are therefore **not** measurements of the committed implementation. M5.1b measured the committed
+> M5.1a implementation and the M5.1b working tree with the committed defaults, alternately, on the same input:
+> §10.
+
 ## 2. Workload
 
 Deterministic real-data sample `m4run-315a9a014dfc261d+sample-c4d530ac34c0`
@@ -103,7 +111,25 @@ Database resources after one import of the sample:
 
 ## 4. Full-scale import
 
-FULL-SCALE-PERFORMANCE
+**NOT VERIFIED.** No full-scale import has completed, so there is no full-scale performance result. (This section
+held an unfilled placeholder in M5.1a; M5.1b replaced it with what the existing logs record. `import-benchmark-full.json`,
+named in the header as evidence, does not exist: the third attempt left a log without a completion report.)
+
+What the logs of the stopped attempts record — wall time per file as the importer logged it, on the shared host,
+not a completed run and not a benchmark:
+
+| Stage | Rows | Attempt 2 (500 000-row batches in key order) | Attempt 3 (+ WKB staging, footprint-key registry) |
+|---|---:|---:|---:|
+| Occurrences (3 files) | 9 271 116 | 1 514 s (≈ 6 120 rows/s) | 1 666 s (≈ 5 570 rows/s) |
+| Footprints (9 files) | 5 466 427 | 2 225 s (≈ 2 460 rows/s) | 3 272 s (≈ 1 670 rows/s) |
+| Candidates, Mombasa | 481 293 | 306 s (≈ 1 570 rows/s) | 187 s (≈ 2 580 rows/s) |
+| Candidates, Nairobi | 1 552 454 | stopped (≈ 1 000 rows/s) | 442 s (≈ 3 510 rows/s) |
+| Candidates Nakuru, members, pairs, the remaining evidence, completion | 15 277 380 | — | not reached / not logged |
+
+The two attempts ran at different times under different host load; the footprint stage of attempt 3 being slower
+than attempt 2's says nothing reliable about the implementations. What attempt 3 does show is that the candidate
+stage no longer collapses. Procedure and acceptance evidence for the one full-scale run:
+[full-scale-runbook.md](full-scale-runbook.md).
 
 ## 5. Identity operations — latency (nearest-rank percentiles, 05 §1.3)
 
@@ -155,13 +181,13 @@ Query plans (`EXPLAIN (ANALYZE, BUFFERS)`, stored in the evidence file):
 The only sequential scans are of the reference tables `m4_run` (2 rows), `source_file` (11) and
 `source_release` (3).
 
-FULL-SCALE-IDENTITY
+Identity operations against the full inventory: **NOT VERIFIED** (no full-scale database exists).
 
 ## 6. Resource limits
 
 | Limit | Result |
 |---|---|
-| The inventory is never loaded whole into process memory | PASS — Parquet is streamed in 50 000-row batches; importer peak RSS 464–476 MB for the sample (DuckDB reader capped at 1 GB), FULL-SCALE-RSS |
+| The inventory is never loaded whole into process memory | PASS — Parquet is streamed in 50 000-row batches; importer peak RSS 464–476 MB for the sample (DuckDB reader capped at 1 GB). Full scale: **NOT VERIFIED** (no completed run; the peak RSS of the stopped attempts was not recorded) |
 | Configured database limits respected | PASS — the runtime's lock and idle-in-transaction limits apply; the importer sets its own statement timeout (900 s) and `work_mem` (128 MB) per transaction; no temporary files; staging tables are unlogged |
 | One unbounded transaction avoided | PASS — the largest transaction is one batch |
 

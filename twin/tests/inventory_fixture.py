@@ -413,6 +413,10 @@ R2_OSM_EXPECTED = {
     71: ("built", (2, 2, 30 * 30 - 5 * 5 + 20 * 20 - 4 * 4)),     # two outers (one split over three ways), a hole in each
     72: ("built", (2, 1, 40 * 40 - 20 * 20 + 6 * 6)),             # relation 60 again, members listed in another order
     73: ("osm_relation_outer_rings_overlap", None),               # an 'island' that is not in a hole (nested outer)
+    # R2 hardening — boundary contact is not overlap (relative overlap test)
+    74: ("built", (1, 2, 40 * 40 - 2 * 10 * 10)),                 # two inner rings touching at ONE vertex: valid
+    75: ("osm_relation_geometry_invalid", None),                  # two inner rings sharing an EDGE: invalid, not 'overlap'
+    76: ("built", (2, 1, 40 * 40 - 20 * 20 + 8 * 8 / 2)),         # an island touching its hole's edge at one point
 }
 
 
@@ -478,6 +482,67 @@ def r2_extra() -> dict:
         add_way(731, sq(1300, 0, 40), {})
         add_way(732, sq(1317, 17, 6), {})
         rels.append((73, mp, [(731, "outer"), (732, "outer")]))
+        # R2 hardening: rings that only touch
+        add_way(741, sq(1400, 0, 40), {})
+        add_way(742, sq(1405, 5, 10), {})
+        add_way(743, sq(1415, 15, 10), {})                       # its lower-left corner is 742's upper-right corner
+        rels.append((74, mp, [(741, "outer"), (742, "inner"), (743, "inner")]))
+        add_way(751, sq(1450, 0, 40), {})
+        add_way(752, sq(1455, 5, 10), {})
+        add_way(753, sq(1465, 5, 10), {})                        # shares the edge x = 1465 m with 752
+        rels.append((75, mp, [(751, "outer"), (752, "inner"), (753, "inner")]))
+        add_way(761, sq(1500, 0, 40), {})
+        add_way(762, sq(1510, 10, 20), {})
+        add_way(763, diamond(N, 1520, Y + 10, 4), {})            # lowest vertex (1520, 10) lies on 762's lower edge
+        rels.append((76, mp, [(761, "outer"), (762, "inner"), (763, "outer")]))
+
+    return {"osm": osm}
+
+
+def diamond(county: str, x: float, y: float, r: float) -> list[tuple[float, float]]:
+    """Closed ring of a square standing on its corner (x, y) metres from the county origin, diagonals 2r."""
+    lon0, lat0 = ORIGIN[county]
+    pts = [(x, y), (x + r, y + r), (x, y + 2 * r), (x - r, y + r), (x, y)]
+    return [(round(lon0 + px / M_PER_DEG_LON, 9), round(lat0 + py / M_PER_DEG_LAT, 9)) for px, py in pts]
+
+
+# ---- M4 R2 hardening: footprint-normalisation cases (build_raw(extra=r2h_normalisation_extra()), run with a COARSE
+# coordinate grid, R2H_GRID_DEG ≈ 1.1 m, so that normalisation visibly moves vertices; y = 1600 m) ---------------
+R2H_GRID_DEG = 1e-5
+R2H_NORM_EXPECTED = {
+    80: "built",                                          # 20 × 20 with a 5 × 5 hole: snapping moves area, independently
+    81: "osm_relation_normalisation_changes_topology",    # a 0.4 m hole collapses
+    82: "osm_relation_normalisation_changes_topology",    # two outers 0.3 m apart are merged
+    83: "osm_relation_normalisation_changes_topology",    # a 20 × 0.3 m sliver collapses to nothing
+    84: "osm_relation_normalisation_changes_topology",    # a hole 0.3 m from its shell is snapped onto it
+}
+
+
+def r2h_normalisation_extra() -> dict:
+    N = "nairobi"
+    Y = 1600
+
+    def sq(x, y, w, h=None):
+        return rect(N, x, Y + y, w, w if h is None else h)
+
+    def osm(add_way, new_node, ways, rels):
+        mp = {"type": "multipolygon", "building": "yes"}
+        add_way(801, sq(0, 0, 20), {})
+        add_way(802, sq(5, 5, 5), {})
+        rels.append((80, mp, [(801, "outer"), (802, "inner")]))
+        add_way(811, sq(100, 0, 20), {})
+        add_way(812, sq(108, 8, 0.4), {})
+        rels.append((81, mp, [(811, "outer"), (812, "inner")]))
+        add_way(821, sq(200, 0, 20), {})
+        add_way(822, sq(220.3, 0, 20), {})
+        rels.append((82, mp, [(821, "outer"), (822, "outer")]))
+        add_way(831, sq(300, 0, 20, 0.3), {})
+        rels.append((83, mp, [(831, "outer")]))
+        # the shell's west edge on a grid line (445.28 m = 0.004° east of the origin, which is itself on the grid), the
+        # hole's west edge 0.3 m east of it — less than half a grid cell, so both snap to the same line
+        add_way(841, sq(445.28, 0, 20), {})
+        add_way(842, sq(445.58, 5, 5), {})
+        rels.append((84, mp, [(841, "outer"), (842, "inner")]))
 
     return {"osm": osm}
 

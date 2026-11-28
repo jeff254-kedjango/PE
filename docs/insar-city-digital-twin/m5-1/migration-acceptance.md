@@ -108,3 +108,40 @@ The same properties are asserted in the test suite (`twin/tests/test_identity_ev
 `test_upgrade_from_the_m2_m3_baseline_keeps_every_object_and_row`,
 `test_fresh_install_and_upgrade_give_the_same_schema`; and the existing `twin/tests/test_provisioning.py`, which
 provisions three identical fresh databases at the latest version).
+
+## 7. M5.1b: migration `0008` (2026-11-28)
+
+`dev/m5/migration_acceptance.py`, extended to the latest version; evidence
+`.ci-work/m5-1b/evidence/migration-acceptance.json` / `.md` (ignored by Git). Six independent disposable
+PostgreSQL 14 + PostGIS clusters, as in §2.
+
+| Version | File | SHA-256 | Content |
+|---|---|---|---|
+| 0006 | `0006_m5_identity_evidence.sql` | `e53bfa39…a8875` — **unchanged** (checked by the script) | as §1 |
+| 0007 | `0007_m5_identity_admission.sql` | `c2f2714c…c52d` — **unchanged** (checked by the script) | as §1 |
+| 0008 | `0008_m5_identity_hardening.sql` | recorded in the evidence file | additive: 3 trigger functions, 6 triggers, 1 partial unique index, 1 CHECK (`NOT VALID`), 1 view |
+
+| Path | Instances | Applied | Audit findings | Readiness findings (`twin_worker` / `twin_api`) | Probes passed | Status |
+|---|---:|---|---:|---|---:|---|
+| Fresh install | 3 | 0 → 8 on an empty database | 0 | 0 / 0 | 26 / 26 each | **PASS** |
+| Upgrade from a populated schema at 0005 | 3 | 0 → 5, seeded (1 generation, 1 provenance, 200 observations, 150 simulated assets with geometry), then 6, 7, 8 | 0 | 0 / 0 | 26 / 26 each | **PASS** |
+
+- 6 / 6 runs passed; 156 / 156 probes; 72 tables and views per final catalogue (71 + `v_m4_import_accounting`).
+- One final catalogue hash across all six: `6859c3278d43f782202475c6db2d1dcafadb995e0f102634e2ae215fbf27a16c`
+  (it differs from the M5.1a hash because `0008` adds objects).
+- Upgrade: 1 catalogue line changed — the same explained widening of `asset_lineage_event_type_check` as in §3 —
+  and **0 unexplained**; `0008` itself changes or removes no existing line. Rows, identifiers and the ledger of
+  the seeded assets are preserved (150 of 150).
+- The five probes added for `0008`: a non-canonical identifier for an asset that is not simulated is refused; a
+  checkpoint for an import that does not exist is refused; a forged source-record cross-reference is refused;
+  `twin_worker` cannot disable a seal trigger; `v_m4_import_accounting` exists.
+
+A third path is covered by the test suite rather than by this script — an **M5.1a database (version 7) that
+already holds evidence**: `test_an_m5_1a_database_with_evidence_an_admission_and_an_interrupted_import_upgrades_and_resumes`
+imports a run and admits a candidate at version 7, interrupts a second import, applies `0008`, and requires:
+no row moved or changed, the schema of a fresh install, a clean audit and readiness, the admission intact, and the
+interrupted import resumed to completion by importer 1.1.0.
+
+Limit: `asset_wsp_id_canonical_ulid` is `NOT VALID` — existing rows are not re-read by the upgrade. A database
+that already held a non-simulated asset with a non-canonical identifier would keep it (none can exist through
+an admission: `twin_mint_wsp_id` has always produced canonical ULIDs).

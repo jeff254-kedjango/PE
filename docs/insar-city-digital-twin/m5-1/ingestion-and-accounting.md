@@ -44,7 +44,7 @@ it. Context candidates carry all their members and only the pairs inside the sam
 |---|---|---|---|
 | 1 | Record actual M4 output counts and input checksums | §1; stored per import in `m4_import_dataset` and `processing_input` | PASS |
 | 2 | Ingestion for the full available M4 evidence schema | 27 of 28 datasets loaded; `county_boundaries` (3 rows) registered with checksum and reason, not loaded | PASS |
-| 3 | Full-scale ingestion attempt | §5 | see §5 |
+| 3 | Full-scale ingestion attempt | §5: three attempts, none completed | **NOT VERIFIED** |
 | 4 | Sample ≥ 100 000 candidate groups, all three counties, all source types | 120 124 core groups, 37 / 37 strata | PASS |
 | 5 | Import the same dataset at least three times | 3 imports into fresh databases, then 2 further imports and 3 replays on one database | PASS |
 | 6 | Second and third import create zero additional logical duplicates | every table's row count unchanged; 0 duplicate keys in 9 key checks | PASS |
@@ -141,7 +141,30 @@ validation, a second importer on the same run, and admission from an incomplete 
 
 ## 5. Full-scale ingestion
 
-FULL-SCALE-RESULT
+**Status: NOT VERIFIED.** No full-scale import has completed, and none was run in M5.1b (the one acceptance run is
+executed after the implementation review). This section previously held an unfilled placeholder; it now states
+what the existing evidence does and does not show (audit: `dev/m5/fullscale_audit.py`, M5.1b, read-only).
+
+| | |
+|---|---|
+| Expected, from the M4 manifest | 27 files to load, **32 048 704 rows** (+ `county_boundaries`, 3 rows, registered only); all 28 files re-hashed in M5.1b: size and SHA-256 equal the manifest |
+| Attempt 1 (stopped) | 50 000-row transactions in file order; slowed as the hash-keyed indexes outgrew the cache; superseded |
+| Attempt 2 (stopped) | occurrences, footprints, rejected records and the Mombasa candidates reported loaded (14 files); stopped in the candidate stage at ≈ 1 000 rows/s; superseded |
+| Attempt 3 (`import-benchmark-full.log`; no completion report) | 15 files reported loaded with the manifest's row counts: occurrences 9 271 116 (Google 4 761 336 · Microsoft 2 364 508 · OSM 2 145 272), footprints 5 466 427 (9 files), rejected records 34, candidates Mombasa 481 293 and Nairobi 1 552 454 — **16 771 324 rows** |
+| Outstanding | 12 files, **15 277 380 rows**: candidates Nakuru 2 530 113; members 5 452 630; pairs 6 826 901; shared-origin pairs 7 411; coverage flags 381 356; OSM relations 1 438 and their members 3 086; H3 frame 74 445 |
+| Never evidenced | completion of the import; reconciliation of every table with the manifest; the integrity counts at full scale; M4's own source accounting restated from stored rows; a repeat invocation; replay; deep verification |
+
+A log line "loaded …" is the importer's statement about one file, not a reconciliation: an import without a
+completion record is incomplete, and nothing of it can be admitted. Assignment item 3 of §2 ("full-scale ingestion
+attempt") therefore stays **NOT VERIFIED**.
+
+Procedure, preflight, monitoring, recovery and the exact evidence that will declare the full-scale import
+complete: [full-scale-runbook.md](full-scale-runbook.md).
+
+### 5.1 M5.1b: what changed in the importer and its accounting
+
+See [m5-1b-hardening.md](m5-1b-hardening.md). The sample results of §2–§4 above are M5.1a measurements and are
+kept as recorded; the M5.1b measurements on the same sample are in that report.
 
 ## 6. What these results do and do not show
 

@@ -11,7 +11,10 @@ or the full run with --full.
   verification            deep verification (every row read back and compared with the files) of the resumed
                           database and of one uninterrupted database; referential-integrity counts
 
-With --full there is no warm-up, one import, one replay and no interruption run (hours, not minutes).
+With --full there is no warm-up, one import, one replay and no interruption run (hours, not minutes). A full run
+keeps its cluster whatever happens (a partial multi-hour import is never thrown away); if it stops, the SAME import
+is continued with `--attach CLUSTER_DIR:PORT` (M5.1b) — the importer resumes after the last checkpoint.
+Procedure for the one full-scale acceptance run: docs/insar-city-digital-twin/m5-1/full-scale-runbook.md.
 """
 from __future__ import annotations
 
@@ -29,8 +32,11 @@ from sqlalchemy import text
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as X  # noqa: E402
 
+from PE.ops.db import privileges as P  # noqa: E402
 from PE.twin.identity import importer as I  # noqa: E402
-from PE.twin.tests.identity_support import EVIDENCE_TABLES, IDENTITY_TABLES, STAGING_TABLES, table_counts  # noqa: E402
+from PE.twin.tests import conftest as C  # noqa: E402
+from PE.twin.tests.identity_support import (EVIDENCE_TABLES, IDENTITY_TABLES, STAGING_TABLES, table_counts,  # noqa: E402
+                                            wait_for_backends_gone)
 
 PY = sys.executable
 
@@ -76,13 +82,14 @@ def rates(rep: dict) -> dict:
     return out
 
 
-def measured_import(cluster, name: str, run_dir: Path, log: Path, args: list[str]) -> tuple:
-    db = X.new_database(cluster, name)
+def measured_import(cluster, name: str, run_dir: Path, log: Path, args: list[str], existing: bool = False) -> tuple:
+    db = C.TwinDB(cluster, name, P.TWIN) if existing else X.new_database(cluster, name)
     lsn0, s0, t0 = wal_lsn(db), db_stats(db), time.time()
     rep = cli_import(db, run_dir, log, *args)
     s1 = db_stats(db)
     rec = {"database": name, "outcome": rep["outcome"], "status": rep["status"], "wall_seconds": round(time.time() - t0, 2),
            "importer_seconds": rep["seconds"], "importer_peak_rss_mb": rep["peak_rss_mb"], "rates": rates(rep),
+           "resumed": rep["resumed"], "rows_already_checkpointed": sum(d["rows_already_checkpointed"] for d in rep["datasets"]),
            "rows_read": sum(d["rows_read"] for d in rep["datasets"]), "rows_inserted": sum(d["rows_inserted"] for d in rep["datasets"]),
            "batches": sum(d["batches"] for d in rep["datasets"]), "wal_bytes": wal_lsn(db) - lsn0,
            "database_delta": {k: s1[k] - s0[k] for k in s0}, "reconciliation_status": rep["reconciliation"]["status"],
@@ -103,13 +110,30 @@ def main() -> int:
     ap.add_argument("--keep", action="store_true", help="leave the cluster (stopped) for further inspection")
     ap.add_argument("--skip-replay", action="store_true", help="do not re-stage every row (a full run: tens of minutes)")
     ap.add_argument("--label", default="sample")
+    ap.add_argument("--statement-timeout-s", type=int, default=None,
+                    help="passed to the importer (default: the importer's own 900 s)")
+    ap.add_argument("--attach", default=None, metavar="CLUSTER_DIR:PORT",
+                    help="continue in the cluster an earlier --full run left (its import is resumed, not started again)")
     a = ap.parse_args()
     out = X.guard_out(a.out)
     work = X.guard_out(a.work or out / "pg")
+    if a.attach and not a.full:
+        raise SystemExit("--attach continues a --full run")
+    # Disk first: a full run needs the database (≈ 25 GB estimated), its WAL between checkpoints and staging bloat;
+    # the sample needs one 1.7 GB database at a time plus WAL.
+    X.require_free(work, (60 if a.full else 12) * 1024 ** 3, "evidence import benchmark")
     log = out / f"import-benchmark-{a.label}.log"
     manifest, msha = I.read_manifest(a.run_dir)
-    args = ["--batch-rows", str(a.batch_rows)] + (["--evidence-class", a.evidence_class] if a.evidence_class else [])
-    cluster = X.BenchCluster(work).start()
+    args = ["--batch-rows", str(a.batch_rows)] + (["--evidence-class", a.evidence_class] if a.evidence_class else []) \
+        + (["--statement-timeout-s", str(a.statement_timeout_s)] if a.statement_timeout_s else [])
+    if a.attach:
+        cdir, _, port = a.attach.rpartition(":")
+        cluster = X.BenchCluster.attach(Path(cdir), int(port)).restart()
+    else:
+        cluster = X.BenchCluster(work).start()
+    if a.full:
+        a.keep = True                    # never delete a multi-hour import, complete or not
+        print(f"cluster: {cluster.dir} port {cluster.port} (kept; continue with --attach {cluster.dir}:{cluster.port})", file=sys.stderr)
     doc = {"what": "M5.1 evidence import: accounting, repeatability, recovery and performance", "label": a.label,
            "run_dir": str(a.run_dir), "processing_run_id": manifest["processing_run_id"], "manifest_sha256": msha,
            "sample": {k: v for k, v in (manifest.get("sample") or {}).items() if k != "strata"} or None,
@@ -131,9 +155,12 @@ def main() -> int:
             cluster.admin('DROP DATABASE "twin_warmup" WITH (FORCE)')
         runs, db, last = [], None, None
         for i in range(1, (1 if a.full else a.repetitions) + 1):
-            db, rec, last = measured_import(cluster, f"twin_import_{i}", a.run_dir, log, args)
+            db, rec, last = measured_import(cluster, f"twin_import_{i}", a.run_dir, log, args, existing=bool(a.attach))
             runs.append(rec)
             ok = ok and rec["status"] == "PASS" and rec["rows_inserted"] == rec["rows_read"]
+            if a.attach:
+                rec["note"] = ("continued in an existing cluster: wall time, WAL and rates are those of THIS invocation only — "
+                               "a resumed run is not one continuous measurement")
             print(f"initial import {i}: {rec['wall_seconds']} s, {rec['rates']['all_rows']['rows_per_second']} rows/s, "
                   f"peak RSS {rec['importer_peak_rss_mb']} MB", file=sys.stderr)
         doc["initial_imports"] = runs
@@ -214,9 +241,11 @@ def main() -> int:
             if killed:
                 os.kill(proc.pid, signal.SIGKILL)
             proc.wait()
-            time.sleep(1.0)
+            # the killed client's server backend ends, and rolls its batch back, when it notices the closed socket
+            waited = wait_for_backends_gone(kdb.superuser(), timeout=900)
             with kdb.superuser().connect() as c:
                 state = {"importer_killed_with_sigkill": killed, "importer_exit_status": proc.returncode,
+                         "seconds_until_the_server_backend_ended": round(waited, 1),
                          "batches_committed_when_killed": c.execute(text("SELECT count(*) FROM m4_import_batch")).scalar(),
                          "rows_checkpointed_when_killed": int(c.execute(text("SELECT coalesce(sum(rows_read), 0) FROM m4_import_batch")).scalar()),
                          "import_status": c.execute(text("SELECT status FROM v_m4_import_status")).scalar(),
@@ -227,7 +256,7 @@ def main() -> int:
                 state["evidence_rows_stored_when_killed"] = stored
                 state["stored_equals_checkpointed"] = stored == state["rows_checkpointed_when_killed"]
             t0 = time.time()
-            rep = cli_import(kdb, a.run_dir, log, *args)
+            rep = cli_import(kdb, a.run_dir, log, *args, "--wait-for-lock-s", "900")
             state.update(resume_outcome=rep["outcome"], resumed=rep["resumed"], resume_wall_seconds=round(time.time() - t0, 2),
                          rows_read_on_resume=sum(d["rows_read"] for d in rep["datasets"]),
                          rows_skipped_as_checkpointed=sum(d["rows_already_checkpointed"] for d in rep["datasets"]),

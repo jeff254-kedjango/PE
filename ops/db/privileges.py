@@ -249,6 +249,12 @@ TWIN = RoleModel(
               ROW_BEFORE_INSERT_TGTYPE),
         Guard("identity_admission", "trg_identity_admission_complete", "twin_identity_admission_complete",
               ROW_AFTER_INSERT_TGTYPE),
+        # 0008 (M5.1b): the checkpoint chain, the seal on the evidence of a completed import, source-record
+        # cross-references only through an admission or a duplicate correction
+        Guard("m4_import_batch", "trg_m4_import_batch_check", "twin_m4_import_batch_check", ROW_BEFORE_INSERT_TGTYPE),
+        *(Guard(t, f"trg_{t}_sealed", "twin_m4_evidence_sealed", STATEMENT_AFTER_INSERT_TGTYPE)
+          for t in ("m4_candidate", "m4_candidate_member", "m4_footprint_key", "m4_match_pair")),
+        Guard("asset_xref", "trg_asset_xref_source_record", "twin_asset_xref_source_record_check", ROW_BEFORE_INSERT_TGTYPE),
     ),
     # PostGIS is not a trusted extension: the provisioning superuser creates it.
     extensions=("postgis",),

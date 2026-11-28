@@ -4,7 +4,8 @@
 
     python -m PE.twin.identity import RUN_DIR --evidence-class real_data        # import, or continue an interrupted import
     python -m PE.twin.identity import RUN_DIR --evidence-class real_data --replay   # complete import: prove a re-load stores nothing
-    python -m PE.twin.identity status [--run RUN_ID]                             # imports: complete / incomplete, rows
+    python -m PE.twin.identity preflight RUN_DIR --evidence-class real_data --data-dir PGDATA   # before a long import: files, memory, disk, state
+    python -m PE.twin.identity status [--run RUN_ID] [--datasets]                # imports: complete / incomplete, rows (per dataset)
     python -m PE.twin.identity verify RUN_ID [--run-dir RUN_DIR [--deep]]        # reconcile again; re-hash; read every row back
     python -m PE.twin.identity sample RUN_DIR --out DIR [--candidates N --seed S]    # deterministic sample run directory (no database)
     python -m PE.twin.identity outcomes [--run RUN_ID]                           # candidates by identity state
@@ -16,7 +17,7 @@
                                       --basis WHAT --reason WHY --actor WHO [--actor-kind system|reviewer]
     python -m PE.twin.identity continuity RUN_ID_A RUN_ID_B                      # what two imported runs share, level by level
 
-Every command except `sample` connects with the twin RUNTIME credential (TWIN_DATABASE_URL, twin_worker — or
+Every command except `sample` (and `preflight --no-database`) connects with the twin RUNTIME credential (TWIN_DATABASE_URL, twin_worker — or
 twin_api for the read-only commands) and passes the readiness gate first (schema version, privileges, guards).
 `import` never creates an asset; `admit` is refused by the database without an approved policy — none is installed.
 The connection URL comes from the environment and is never printed. Output is JSON on stdout.
@@ -66,9 +67,22 @@ def main(argv=None) -> int:
     p.add_argument("--threads", type=int, default=2)
     p.add_argument("--statement-timeout-s", type=int, default=900)
     p.add_argument("--replay", action="store_true", help="on a complete import: re-stage every row, store nothing")
+    p.add_argument("--quiet", action="store_true", help="no progress line per committed batch")
+    p.add_argument("--wait-for-lock-s", type=int, default=0,
+                   help="wait up to this many seconds for the run's import lock (resuming right after a killed importer)")
+
+    p = sub.add_parser("preflight", help="everything that can be checked before an import writes a row")
+    p.add_argument("run_dir", type=Path)
+    p.add_argument("--evidence-class", choices=("real_data", "artificial_test_fixture"), default=None)
+    p.add_argument("--data-dir", type=Path, default=None, help="the database cluster's directory (free-space check)")
+    p.add_argument("--skip-hashes", action="store_true", help="compare file sizes only (the import re-hashes anyway)")
+    p.add_argument("--no-database", action="store_true", help="do not connect: files, memory and disk only")
+    p.add_argument("--memory-limit", default="1GB")
+    p.add_argument("--threads", type=int, default=2)
 
     p = sub.add_parser("status", help="imports and whether their evidence is usable")
     p.add_argument("--run", default=None)
+    p.add_argument("--datasets", action="store_true", help="per dataset: expected, checkpointed, stored, outstanding")
 
     p = sub.add_parser("verify", help="reconcile a run's import again")
     p.add_argument("run")
@@ -125,12 +139,25 @@ def main(argv=None) -> int:
             _print(build_sample(a.run_dir, a.out, candidates=a.candidates, seed=a.seed, memory_limit=a.memory_limit,
                                 threads=a.threads, log=lambda m: print(m, file=sys.stderr)))
             return 0
+        if a.command == "preflight" and a.no_database:
+            from .preflight import preflight
+            rep = preflight(a.run_dir, evidence_class=a.evidence_class, data_dir=a.data_dir, skip_hashes=a.skip_hashes,
+                            options=I.Options(memory_limit=a.memory_limit, threads=a.threads))
+            _print(rep)
+            return 1 if rep["status"] == "FAIL" else 0
         eng = _engine("twin-identity-" + a.command)
         try:
+            if a.command == "preflight":
+                from .preflight import preflight
+                rep = preflight(a.run_dir, evidence_class=a.evidence_class, data_dir=a.data_dir, skip_hashes=a.skip_hashes,
+                                engine=eng, options=I.Options(memory_limit=a.memory_limit, threads=a.threads))
+                _print(rep)
+                return 1 if rep["status"] == "FAIL" else 0
             if a.command == "import":
                 opts = I.Options(batch_rows=a.batch_rows, chunk_rows=a.chunk_rows, memory_limit=a.memory_limit, threads=a.threads,
-                                 statement_timeout_s=a.statement_timeout_s, replay=a.replay,
-                                 log=lambda m: print(m, file=sys.stderr))
+                                 statement_timeout_s=a.statement_timeout_s, replay=a.replay, progress=not a.quiet,
+                                 lock_wait_s=a.wait_for_lock_s,
+                                 log=lambda m: print(m, file=sys.stderr, flush=True))
                 rep = I.import_run(eng, a.run_dir, evidence_class=a.evidence_class, options=opts)
                 rep.get("reconciliation", {}).pop("accounting", None)       # kept in the database; too long for a terminal
                 _print(rep)
@@ -159,7 +186,12 @@ def main(argv=None) -> int:
                     cur = conn.connection.cursor()
                     cur.execute("SELECT to_jsonb(v) FROM v_m4_import_status v WHERE %(r)s::text IS NULL OR v.processing_run_id = %(r)s "
                                 "ORDER BY v.started_at", {"r": a.run})
-                    _print([r[0] for r in cur.fetchall()])
+                    doc = [r[0] for r in cur.fetchall()]
+                    if a.datasets:
+                        cur.execute("SELECT to_jsonb(v) FROM v_m4_import_accounting v WHERE %(r)s::text IS NULL "
+                                    "OR v.processing_run_id = %(r)s ORDER BY v.processing_run_id, v.path", {"r": a.run})
+                        doc = {"imports": doc, "datasets": [r[0] for r in cur.fetchall()]}
+                    _print(doc)
                 elif a.command == "outcomes":
                     _print(A.outcomes(conn, a.run))
                 elif a.command == "continuity":

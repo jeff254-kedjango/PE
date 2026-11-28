@@ -1,7 +1,10 @@
 # 11 — Milestone 5.1: permanent asset identity foundation, candidate evidence and controlled admission
 
-> Status: **IMPLEMENTED, backend only** (M5.1). The schema, services and importer described here exist and are
-> tested. Nothing in this document is a policy approval, a licence clearance or an accuracy result.
+> Status: **IMPLEMENTED, backend only** (M5.1a), **hardened in M5.1b** (migration `0008`, importer 1.1.0 —
+> [§12](#12-m51b-hardening)). **M5.1 is not signed off:** the full-scale real-data import is NOT VERIFIED and is
+> executed once, after review ([full-scale runbook](m5-1/full-scale-runbook.md)). The schema, services and importer
+> described here exist and are tested. Nothing in this document is a policy approval, a licence clearance or an
+> accuracy result.
 > What M5.1 does **not** contain is listed in [§11](#11-limits-of-m51-and-what-m52-builds-on).
 > Decisions behind it: [ADR-0003](decisions/ADR-0003-permanent-weespas-identity.md),
 > [ADR-0004](decisions/ADR-0004-provenance-and-confidence-envelope.md); model:
@@ -17,6 +20,8 @@ Reports of this stage (measured results, each claim classified PASS / FAIL / NOT
 | Security and privilege impact | [m5-1/security-and-privileges.md](m5-1/security-and-privileges.md) |
 | Browser-testing readiness for M5.2 | [m5-1/browser-testing-readiness.md](m5-1/browser-testing-readiness.md) |
 | Owner decisions still outstanding | [m5-1/owner-decisions.md](m5-1/owner-decisions.md) |
+| **M5.1b** hardening: changes, acceptance evidence, completion matrix, M5.2 readiness | [m5-1/m5-1b-hardening.md](m5-1/m5-1b-hardening.md) |
+| **M5.1b** full-scale import: audit, runbook, final acceptance requirements | [m5-1/full-scale-runbook.md](m5-1/full-scale-runbook.md) |
 
 ## 1. What M5.1 delivers
 
@@ -197,6 +202,20 @@ Changes to M2 objects — all widening, none destructive:
 `asset_uid` stays the UUID relational key; `wsp_id` keeps its format CHECK and UNIQUE constraint; `asset.status`
 keeps its five values. No `provisional` status exists and no candidate state is stored on `asset`.
 
+### 4.3 `0008_m5_identity_hardening` — M5.1b (additive; `0006` and `0007` are byte-identical to M5.1a)
+
+| Object | Kind | Enforces |
+|---|---|---|
+| `trg_m4_import_batch_check` on `m4_import_batch` | BEFORE INSERT, row | a checkpoint is the next link of its dataset's chain: batch number = previous + 1, first row = rows already checkpointed, never beyond the manifest's rows, never for a completed import or a registered-only dataset |
+| `trg_m4_candidate_sealed`, `trg_m4_candidate_member_sealed`, `trg_m4_footprint_key_sealed`, `trg_m4_match_pair_sealed` | AFTER INSERT, statement (over the rows actually stored) | nothing is added to the candidates, members, footprint keys or pairs of a run whose evidence load is complete; a replay stores nothing and passes |
+| `trg_asset_xref_source_record` on `asset_xref` | BEFORE INSERT, row | a cross-reference whose `external_id` is a source record key (`srk1:…`) is written only by the admission that rested on that record, or by a duplicate correction of the same transaction; other reference kinds (M5.2) are untouched |
+| `ux_asset_xref_open_source_record` | partial unique index (`valid_to IS NULL AND external_id LIKE 'srk1:%'`) | a source record has at most one open cross-reference |
+| `asset_wsp_id_canonical_ulid` | CHECK, `NOT VALID` (new rows) | an identifier of an asset that is not simulated is a canonical ULID: first character `0`–`7` (a 128-bit value) |
+| `v_m4_import_accounting` | view | per dataset of an import: expected, checkpointed, stored, already present, outstanding, first / last commit, status |
+
+All bind the owner role as well; none is `SECURITY DEFINER`. Six guards are added to the role model
+(`ops/db/privileges.py`), so `audit`, `runtime_self_check` and the readiness gate report a missing or altered one.
+
 ## 5. Privileges
 
 The role model (`ops/db/privileges.py`, `TWIN`) is extended, not changed:
@@ -207,7 +226,7 @@ The role model (`ops/db/privileges.py`, `TWIN`) is extended, not changed:
 - `m4_import` is the one new mutable table; its guard lets an import be closed once and never deleted.
 - `twin_api` holds SELECT only, on the new tables and views as on the old ones.
 - 11 new guards are registered, so `audit`, `runtime_self_check` and the readiness gate report a missing,
-  disabled or altered one.
+  disabled or altered one (M5.1b: 6 more — §4.3).
 
 Details and the tests behind each line: [m5-1/security-and-privileges.md](m5-1/security-and-privileges.md).
 
@@ -216,7 +235,12 @@ Details and the tests behind each line: [m5-1/security-and-privileges.md](m5-1/s
 `python -m PE.twin.identity import RUN_DIR --evidence-class real_data` (as `twin_worker`, after the readiness
 gate). It reads a complete M4 run directory and writes evidence only.
 
-1. **Gates, before any write.** The manifest is complete and of schema `pe-m4-inventory/2`; every dataset file
+0. **Preflight (M5.1b, optional but recommended before a long import).** `python -m PE.twin.identity preflight
+   RUN_DIR --evidence-class … --data-dir PGDATA`: manifest, key components, files, columns, raw-input provenance,
+   available memory, free disk against an estimate, and the state of an earlier import of the run — nothing is
+   written.
+1. **Gates, before any write.** The manifest is complete and of schema `pe-m4-inventory/2`; no source id or
+   release contains a control character (they are hashed, newline-joined, into the source record key); every dataset file
    has the size and SHA-256 the manifest records; every dataset is known (an unknown one is refused, never
    skipped); the files have the expected columns; the evidence class is stated (`real_data` or
    `artificial_test_fixture`; a sample directory states `real_data_sample` itself); no other import of the run
@@ -232,9 +256,13 @@ gate). It reads a complete M4 run directory and writes evidence only.
    references to rows that were not imported, duplicates) in one pass; `INSERT … SELECT … ORDER BY` the final
    table's primary key `… ON CONFLICT DO NOTHING`; the checkpoint row; staging emptied. A failed check rolls
    the batch back and reports the number of offending rows. A batch is written in key order so that the large
-   primary-key indexes grow sequentially instead of at random positions (§6.5).
+   primary-key indexes grow sequentially instead of at random positions (§6.5). M5.1b: before a dataset is read its
+   checkpoints must form one chain from row 0; an occurrence's locator must be well-formed for its file's kind and
+   an OSM native id must be its typed element (`way/…`, `relation/…`); and in a first load every row of a batch
+   must be new — a row already stored under the same key fails the batch at once (it used to surface only at the
+   final reconciliation). One log line per committed batch (rows, %, rows/s, peak RSS).
 4. **Completion, one transaction.** Per dataset the checkpointed rows equal the manifest; per table the stored
-   rows equal the expected rows; fourteen integrity counts are zero (§6.2); M4's own input accounting is restated
+   rows equal the expected rows; twenty integrity counts are zero (§6.2); M4's own input accounting is restated
    from the stored rows. Only then `completed_at` and `reconciliation` are set.
 
 Parquet files are streamed through DuckDB and Arrow; memory is bounded by one chunk. Nothing is written to the
@@ -251,6 +279,8 @@ run directory.
 | A file that differs from the manifest | refused before any write |
 | Another execution of the same `processing_run_id` | recorded as `equivalent_execution` (no rows loaded) only if every dataset has the same row count and content digest; otherwise refused, with a `publication_event` of action `refused` |
 | Another `processing_run_id` (other inputs, release, parameters, ruleset) | a distinct run; source records already stored are not stored again |
+| A run whose source **release** changed while a file did not (same SHA-256) | the file is registered once per release; its records get the new release's keys and are stored once (M5.1b — M5.1a failed here: §12) |
+| A second importer of the same run at the same moment | refused (advisory lock per run); with `--wait-for-lock-s N` it waits — for the server backend of a killed importer to end |
 | The run recorded under another evidence class | refused |
 
 Uniqueness that backs this: `m4_run.processing_run_id`, `dataset_generation (source_system,
@@ -265,6 +295,15 @@ footprints in no candidate; members that are not included footprints; candidates
 representative disagrees with their members; `likely_same` pairs spanning two candidates; grouped candidates not
 connected by their `likely_same` pairs; source-record keys that do not recompute; two source records at one
 locator of one file; footprints and footprint keys that do not correspond; footprint and candidate geometries whose SHA-256 (of the WKB hex, M4's rule) differs from the recorded hash; admissions without an asset.
+Added in M5.1b: footprints without a footprint key; rejected records without their excluded occurrence; footprints
+whose source differs from their source record's; members whose source differs from their footprint's; source files
+of the run that are not hashed inputs of its manifest; rows left in staging by the import.
+
+The stored reconciliation also carries, per dataset and in total, the whole accounting chain: rows expected
+(manifest) = rows read = rows staged = rows checked = rows stored, rows already present = 0, rows rejected by the
+importer = 0 (a row that fails a check fails its whole batch, which is not stored), rows checkpointed, rows
+reconciled — and the checkpoint chain of every dataset. The same per dataset, live: `v_m4_import_accounting`
+(`python -m PE.twin.identity status --datasets`).
 
 `verify RUN_ID --run-dir RUN_DIR --deep` re-hashes the files, repeats the reconciliation and reads **every row
 back** in the file's own column layout — including the columns that are stored normalised and rebuilt by joins —
@@ -425,7 +464,9 @@ TWIN_MIGRATION_DATABASE_URL=… $PY -m PE.twin.migrate apply --database twin
 
 # import the evidence of a run; the same command continues an interrupted import
 $PY -m PE.twin.identity import "$RUN" --evidence-class real_data
+$PY -m PE.twin.identity preflight "$RUN" --evidence-class real_data --data-dir "$PGDATA"   # before a long import (writes nothing)
 $PY -m PE.twin.identity status                                  # complete / incomplete, rows checkpointed vs expected
+$PY -m PE.twin.identity status --datasets                       # … and per dataset: expected, checkpointed, stored, outstanding
 
 # verify: reconciliation again; with the run directory also the file checksums; --deep reads every row back
 $PY -m PE.twin.identity verify m4run-315a9a014dfc261d
@@ -456,7 +497,12 @@ Operational notes:
 
 - An interrupted import leaves an incomplete import record and the rows of its committed batches; they are not
   usable (admission is refused) until the import completes. They cannot be deleted (append-only): finish the
-  import.
+  import. After a killed importer its server backend may still be finishing the statement it was in; it then rolls
+  the batch back and releases the run's lock. Until it has, the same command answers *another import of run … is
+  in progress*; `--wait-for-lock-s N` waits for it.
+- `PE` must be importable as a package. In a checkout whose directory is not called `PE` (CI, worktrees), use a
+  temporary alias: `ALIAS=$(mktemp -d); ln -s "$PWD" "$ALIAS/PE"; export PYTHONPATH=$ALIAS` — never a permanent
+  symlink beside the checkout.
 - The importer sets its own statement timeout (`--statement-timeout-s`, default 900 s) and `work_mem` (256 MB,
   for sorting a batch) per transaction; the runtime's lock and idle-in-transaction limits of `twin/db.py` apply
   unchanged.
@@ -478,9 +524,26 @@ Known limits of what is implemented:
 | No admission policy and no validation evidence exist; no real candidate is admitted | The registry stays empty until the owner approves a policy ([owner-decisions](m5-1/owner-decisions.md) D-1, D-2) |
 | `source_record_key` changes with every changed file; nothing links an asset to the next release's records | M5.2 must add persistent matching before `wsp_id` stability can be measured |
 | A candidate of a new run containing an admitted source record is refused, not linked | M5.2 defines the explicit continuity link; the refusal is the safe default until then |
+| The full-scale real-data import has not completed (NOT VERIFIED) | M5.1 cannot be signed off until the one full-scale run passes ([runbook](m5-1/full-scale-runbook.md)); M5.2 work that needs the full inventory waits for it |
+| M4's `processing_run_id` does not hash the source release label: the same files under a new release label, with the same parameters, give the same run id — the importer refuses it as a non-identical execution of the imported run | An M4 matter (run identity); the refusal is safe. A new release that changes any file gives a new run id |
 | Admission rules for asset kinds other than `building` do not exist; other kinds can still be inserted directly | Each later kind needs its own admission basis |
 | Simulated assets can be inserted directly (M2 test and simulation fixtures) | Documented exemption; they are never real buildings (0002) |
 | A lineage row's `recorded_by` is the database role; the acting person is inside `evidence_ref` (JSON) | M5.2's authenticated subject should become a column when the API exists |
 | The pairwise-unanimity rule of the decision trigger cannot be reached with real M4 output (M4 labels such groups `ambiguous`, which no automatic policy may list); it is defence in depth and has no direct test | None |
 | One interrupted import leaves unusable rows until it is finished; there is no purge | Operational: finish the import |
 | Licences of the three footprint sources are not verified and no internal-use authorisation is recorded for them | [owner-decisions](m5-1/owner-decisions.md) D-4 |
+
+## 12. M5.1b hardening
+
+Starting commit `e56e2e9ad9d1c3e47566028e85d9a0845692ee8e`. Everything of M5.1a above is kept; what changed, the
+evidence and the completion matrix are in [m5-1/m5-1b-hardening.md](m5-1/m5-1b-hardening.md). In short:
+
+| Area | M5.1b |
+|---|---|
+| Defect fixed | The importer joined each staged occurrence to **every** release of its source ever registered. A run whose release label changed while a file did not could not be imported at all (demonstrated on `e56e2e9`; importer 1.1.0 uses the releases of the manifest being imported) |
+| Database (`0008`) | checkpoint chain; seal on the evidence of a completed import; source-record cross-references only through admission or duplicate correction, one open per record; canonical ULID for non-simulated identities; `v_m4_import_accounting` (§4.3) |
+| Importer 1.1.0 | key-component gate; locator and OSM typed-element checks; fail-fast on rows already stored; checkpoint-chain verification; complete accounting chain and six more integrity counts in the reconciliation; per-batch progress; `preflight`; `status --datasets`; `--wait-for-lock-s` |
+| Identifiers | `keys.py`: canonical ULID encode / decode / validate, verified against what the database mints |
+| Tests | 22 new tests (`twin/tests/test_identity_hardening.py`), among them the importer as a real child process killed with SIGKILL, resumed by a new process and repeated; the Twin test floor is raised from 164 to the suite's actual count |
+| Acceptance tooling | `dev/m5/`: migration acceptance to `0008`, security acceptance (privilege matrix and probes per role), import comparison against a baseline commit, full-scale audit; evidence under the ignored `.ci-work/m5-1b/` |
+| Not done, by scope | no full-scale import (one run, after review); no policy, no admission of real data, no calibration; nothing of M5.2 |

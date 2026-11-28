@@ -182,3 +182,55 @@ Decisions raised by the implementation itself:
 5. **Consequences.** Storage grows by one full evidence set per run (measured size:
    [performance-and-resources.md](performance-and-resources.md)); admitted assets are unaffected by which run is
    current.
+
+---
+
+Decisions raised by M5.1b (the hardening pass). D-1 … D-9 above are unchanged and still outstanding; M5.1b decided
+none of them, installed no policy, labelled no pair and enabled nothing.
+
+## D-10 The full-scale acceptance run: a fresh cluster, or the historical one continued
+
+1. **Decision needed.** Whether the one full-scale import that M5.1 sign-off needs starts in a fresh, dedicated
+   cluster, or continues the import that attempt 3 left in the historical cluster
+   (`~/.local/share/pe-m5-identity/b12d2391/pg-full/`, 19 GB, schema version 7, 15 of 27 files reported loaded).
+2. **Why.** Both are possible: an M5.1a database upgrades to `0008` and an interrupted import resumes (tested).
+   They differ in what the evidence is worth and in what happens to historical work.
+3. **Safe default (what the runbook describes).** A fresh cluster; the historical cluster is not touched.
+4. **Recommendation.** Fresh. It is one continuous, measured run made entirely by the reviewed implementation,
+   and it keeps the historical evidence as it is.
+5. **Consequences.** Fresh: the 16.8 M rows already loaded are loaded again (of the order of 1.5 h at the rates
+   attempt 3 logged) and ≥ 60 GB of free disk are required while both clusters exist (892 GB were free in M5.1b).
+   Continued: less time, but the import was started by importer 1.0.0 and finished by 1.1.0, its performance
+   figures are per invocation and not comparable with a single run, and the historical cluster is modified.
+
+## D-11 Performance targets and the regression budget for evidence import and identity operations
+
+1. **Decision needed.** Whether the 10 % regression budget used in M5.1b (median end-to-end throughput and peak
+   RSS against the previous commit, same input and machine) and the starting points proposed in
+   [performance-and-resources.md §8](performance-and-resources.md) become approved targets, and on which
+   environment class they are judged.
+2. **Why.** The repository defines no target for these operations; M5.1b measured against a *proposed* budget
+   and reports the result as such. A developer laptop on a shared host resolves differences of a few percent
+   poorly (the spread of identical runs is reported next to every comparison).
+3. **Safe default.** Measurements are reported with their spread; a comparison whose noise exceeds the budget is
+   NOT VERIFIED, never PASS.
+4. **Recommendation.** Adopt the 10 % budget as a regression gate for the importer on the 120k sample, judged on
+   medians of at least three alternating runs; set absolute targets only after one measurement on the reference
+   server (SRV-REF, 05 §1.2).
+5. **Consequences.** Without approved targets every performance statement stays a measurement.
+
+## D-12 Sealing of completed evidence and the guard on source-record cross-references (M5.1b database rules)
+
+1. **Decision needed.** Confirm two rules migration `0008` turns on: (a) nothing can be added to the candidates,
+   members, footprint keys or pairs of a run once its import is complete; (b) a cross-reference whose
+   `external_id` is a source record key is written only by an admission or a duplicate correction, one open
+   reference per record.
+2. **Why.** Without (a) a holder of the `twin_worker` credential could add a candidate to a reconciled run and
+   have it admitted under a policy written for that run. Without (b) the same credential could point any source
+   record at any asset. Both were listed as residual risks of M5.1a.
+3. **Safe default (implemented).** Both rules are on; they bind the owner role too.
+4. **Recommendation.** Keep them. M5.2 reference kinds (InSAR, Weespas, Commerce identifiers) are not affected
+   by (b): it concerns `srk1:` keys only.
+5. **Consequences of the alternative.** Dropping (a): a completed run can grow after its reconciliation — a
+   correction of imported evidence would then be possible, but so would a forged candidate. With (a), a corrected
+   M4 output is a new run (a new `processing_run_id`), which is how M4 identifies its outputs anyway.

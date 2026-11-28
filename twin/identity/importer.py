@@ -51,6 +51,9 @@ class Options:
     statement_timeout_s: int = 900     # for the importer's own statements (set per transaction)
     work_mem_mb: int = 256             # for the importer's own transactions (one session: sorting a batch by key)
     replay: bool = False               # a complete import: re-stage every row and prove nothing is inserted
+    progress: bool = True              # one log line per committed batch (rows, rate) — what an operator watches
+    lock_wait_s: int = 0               # wait this long for the run's import lock (after a killed importer its server
+                                       # backend may still be finishing — and rolling back — the batch it was in)
     log: Callable[[str], None] = print
     # Test hook: called with (point, context) at 'before_commit' (inside the batch transaction) and 'after_commit'.
     # Raising from it simulates a failure at that point.
@@ -107,6 +110,18 @@ def read_manifest(run_dir: Path) -> tuple[dict, str]:
     if not PROCESSING_RUN_ID_RE.match(rid) or not man.get("execution_id"):
         raise Refused(f"manifest has no usable run identity (processing_run_id {rid!r})")
     return man, hashlib.sha256(raw).hexdigest()
+
+
+def check_key_components(manifest: dict) -> None:
+    """A source record key hashes source id, release, file hash, locator and record hash JOINED BY NEWLINES
+    (twin_source_record_key). A source id or release containing a line break could make two different records
+    hash the same text: such a manifest is refused. (Locators are checked per batch; hashes are hexadecimal.)"""
+    for key, src in sorted((manifest.get("sources") or {}).items()):
+        for name in ("source_id", "source_release"):
+            value = str(src.get(name) or "")
+            if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+                raise Refused(f"source {key!r}: {name} contains a control character — it cannot be part of a "
+                              "source record key")
 
 
 def plan(manifest: dict) -> list[dict]:
@@ -248,6 +263,15 @@ def resolve_evidence_class(manifest: dict, evidence_class: Optional[str]) -> str
         raise Refused("state what the run is: --evidence-class real_data | artificial_test_fixture "
                       "(an artificial fixture must never be stored as real evidence)")
     return evidence_class
+
+
+def _manifest_release_nos(cur, manifest: dict) -> list[int]:
+    """release_no of every (source_id, source_release) the manifest names, as registered."""
+    pairs = sorted({(s["source_id"], str(s.get("source_release") or "UNKNOWN")) for s in manifest["sources"].values()})
+    if not pairs:
+        return []
+    cur.execute("SELECT r.release_no FROM source_release r WHERE (r.source_id, r.source_release) IN %s ORDER BY 1", (tuple(pairs),))
+    return [r[0] for r in cur.fetchall()]
 
 
 def _existing(cur, manifest: dict, msha: str) -> Optional[dict]:
@@ -512,6 +536,45 @@ INTEGRITY_CHECKS = {
     "admissions_without_an_asset": """
         SELECT count(*) FROM identity_admission a
          WHERE a.run_no = %(run_no)s AND NOT EXISTS (SELECT 1 FROM asset s WHERE s.asset_uid = a.asset_uid)""",
+    # ---- added by importer 1.1.0 (M5.1b) ----
+    "footprints_without_a_footprint_key": """
+        SELECT count(*) FROM m4_source_footprint f
+         WHERE f.run_no = %(run_no)s AND NOT EXISTS (
+               SELECT 1 FROM m4_footprint_key k WHERE k.run_no = f.run_no AND k.footprint_id = f.footprint_id)""",
+    "rejected_records_without_their_excluded_occurrence": """
+        SELECT count(*) FROM m4_rejected_record r
+         WHERE r.run_no = %(run_no)s AND NOT EXISTS (
+               SELECT 1 FROM m4_source_occurrence o WHERE o.run_no = r.run_no AND o.footprint_id = r.record_key
+                  AND o.record_disposition = 'excluded:' || r.exclusion_reason)""",
+    "footprints_whose_source_differs_from_their_source_record": """
+        SELECT count(*) FROM m4_source_footprint f
+          JOIN source_record r ON r.source_record_key = f.source_record_key
+          JOIN source_file sf ON sf.file_no = r.file_no JOIN source_release sr ON sr.release_no = sf.release_no
+         WHERE f.run_no = %(run_no)s AND sr.source_id <> f.source_id""",
+    "members_whose_source_differs_from_their_footprint": """
+        SELECT count(*) FROM m4_candidate_member m
+          JOIN m4_source_footprint f ON f.run_no = m.run_no AND f.footprint_id = m.footprint_id
+         WHERE m.run_no = %(run_no)s AND m.source_key <> f.source_key""",
+    "source_files_of_the_run_that_are_not_hashed_inputs_of_its_manifest": """
+        SELECT count(*) FROM (SELECT DISTINCT r.file_no FROM m4_source_occurrence o
+                                JOIN source_record r ON r.source_record_key = o.source_record_key
+                               WHERE o.run_no = %(run_no)s) u
+          JOIN source_file sf ON sf.file_no = u.file_no
+         WHERE NOT EXISTS (SELECT 1 FROM m4_import i JOIN processing_run pr ON pr.generation_uid = i.generation_uid
+                             JOIN processing_input pi ON pi.run_uid = pr.run_uid
+                            WHERE i.run_no = %(run_no)s AND i.import_kind = 'evidence_load' AND pi.role = 'raw_input'
+                              AND pi.sha256 = sf.file_sha256)""",
+    "rows_left_in_staging_by_this_import": """
+        SELECT (SELECT count(*) FROM m4_stage_occurrence s WHERE s.import_uid = i.import_uid)
+             + (SELECT count(*) FROM m4_stage_footprint s WHERE s.import_uid = i.import_uid)
+             + (SELECT count(*) FROM m4_stage_rejected s WHERE s.import_uid = i.import_uid)
+             + (SELECT count(*) FROM m4_stage_candidate s WHERE s.import_uid = i.import_uid)
+             + (SELECT count(*) FROM m4_stage_member s WHERE s.import_uid = i.import_uid)
+             + (SELECT count(*) FROM m4_stage_pair s WHERE s.import_uid = i.import_uid)
+             + (SELECT count(*) FROM m4_stage_shared_origin s WHERE s.import_uid = i.import_uid)
+             + (SELECT count(*) FROM m4_stage_coverage_flag s WHERE s.import_uid = i.import_uid)
+             + (SELECT count(*) FROM m4_stage_diagnostic s WHERE s.import_uid = i.import_uid)
+          FROM m4_import i WHERE i.run_no = %(run_no)s AND i.import_kind = 'evidence_load'""",
 }
 ACCOUNTING = {
     "occurrences_by_source_and_disposition": """
@@ -578,12 +641,27 @@ def _m4_report_accounting(run_dir: Optional[Path], footprints: list, rejected: l
 def reconcile(cur, import_uid: str, run_no: int, manifest: dict, run_dir: Optional[Path]) -> dict:
     """Everything that must hold before an import is complete. Reads only."""
     datasets = []
-    for path, name, disp, expected, read in _all(cur, """
-            SELECT d.path, d.dataset, d.disposition, d.rows_expected,
-                   (SELECT coalesce(sum(b.rows_read), 0) FROM m4_import_batch b WHERE b.import_uid = d.import_uid AND b.path = d.path)
-              FROM m4_import_dataset d WHERE d.import_uid = %s ORDER BY d.path""", (import_uid,)):
-        status = "REGISTERED" if disp == "register_only" else ("PASS" if int(read) == expected else "FAIL")
-        datasets.append({"path": path, "dataset": name, "rows_expected": expected, "rows_checkpointed": int(read), "status": status})
+    for path, name, disp, expected in _all(cur, """SELECT d.path, d.dataset, d.disposition, d.rows_expected
+                                                     FROM m4_import_dataset d WHERE d.import_uid = %s ORDER BY d.path""", (import_uid,)):
+        cur.execute(CHECKPOINT_CHAIN_SQL, (import_uid, path))
+        batches, read, chain_ok = cur.fetchone()
+        cur.execute("SELECT coalesce(sum(rows_inserted), 0)::bigint, coalesce(sum(rows_existing), 0)::bigint FROM m4_import_batch "
+                    "WHERE import_uid = %s AND path = %s", (import_uid, path))
+        stored, existing = cur.fetchone()
+        if disp == "register_only":
+            status = "REGISTERED"
+        else:
+            # every row of the manifest is read, checkpointed in one unbroken chain, and stored by this import
+            status = "PASS" if (int(read) == expected and chain_ok and int(stored) == expected and int(existing) == 0) else "FAIL"
+        datasets.append({"path": path, "dataset": name, "rows_expected": expected, "rows_checkpointed": int(read),
+                         "batches": int(batches), "checkpoint_chain": "PASS" if chain_ok else "FAIL",
+                         # A batch is one transaction: its rows are read from the file, staged (the COPY count is
+                         # compared with the rows sent), checked (every row, one pass) and stored, or none of it is.
+                         # So for checkpointed rows: read = staged = checked; the importer rejects no single row —
+                         # a row that fails a check fails its whole batch, which is then not stored.
+                         "rows_read": int(read), "rows_staged": int(read), "rows_checked": int(read),
+                         "rows_stored": int(stored), "rows_already_present": int(existing), "rows_rejected_by_the_importer": 0,
+                         "rows_outstanding": 0 if disp == "register_only" else expected - int(read), "status": status})
     counts = _table_counts(cur, run_no)
     expected_by_target: dict = {}
     for d in datasets:
@@ -605,7 +683,14 @@ def reconcile(cur, import_uid: str, run_no: int, manifest: dict, run_dir: Option
                           WHERE m.run_no = %s""", (run_no,))
     ok = (all(d["status"] != "FAIL" for d in datasets) and all(t["status"] == "PASS" for t in tables)
           and all(v == 0 for v in integrity.values()) and m4["status"] != "FAIL")
-    return {"status": "PASS" if ok else "FAIL", "datasets": datasets, "tables": tables, "integrity": integrity,
+    loaded = [d for d in datasets if d["status"] != "REGISTERED"]
+    totals = {k: sum(d[k] for d in loaded) for k in ("rows_expected", "rows_read", "rows_staged", "rows_checked", "rows_stored",
+                                                     "rows_already_present", "rows_rejected_by_the_importer",
+                                                     "rows_checkpointed", "rows_outstanding")}
+    totals["rows_reconciled"] = sum(t["rows_stored"] for t in tables if t["status"] == "PASS")
+    totals["m4_rejected_records_stored_individually"] = counts.get("m4_rejected_record", 0)
+    return {"status": "PASS" if ok else "FAIL", "importer": {"name": IMPORTER_NAME, "version": IMPORTER_VERSION},
+            "totals": totals, "datasets": datasets, "tables": tables, "integrity": integrity,
             "accounting": accounting, "m4_source_accounting": m4, "admitted_assets": int(admitted),
             "source_cross_references_of_admitted_assets": int(xrefs),
             "source_records_first_stored_by_this_run": int(_one(cur, "SELECT count(*) FROM source_record WHERE first_run_no = %s",
@@ -613,6 +698,17 @@ def reconcile(cur, import_uid: str, run_no: int, manifest: dict, run_dir: Option
 
 
 # ---- the import -------------------------------------------------------------------------------------------------
+# The checkpoints of one dataset: next batch number, rows accounted for, and whether they form ONE chain — batch k
+# starts at the row after batch k−1 ended, from row 0. (0008 refuses a checkpoint that would break the chain; this
+# also covers checkpoints written before 0008.)
+CHECKPOINT_CHAIN_SQL = """
+    SELECT coalesce(max(batch_no) + 1, 0), coalesce(sum(rows_read), 0)::bigint, coalesce(bool_and(in_chain), true)
+      FROM (SELECT batch_no, rows_read,
+                   batch_no = row_number() OVER w - 1
+                   AND first_row = coalesce(sum(rows_read) OVER (w ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS in_chain
+              FROM m4_import_batch WHERE import_uid = %s AND path = %s WINDOW w AS (ORDER BY batch_no)) b"""
+
+
 def _begin(cur, options: Options) -> None:
     cur.execute("SET LOCAL statement_timeout = %s", (f"{int(options.statement_timeout_s)}s",))
     cur.execute("SET LOCAL work_mem = %s", (f"{int(options.work_mem_mb)}MB",))      # one batch is sorted / held in memory
@@ -624,10 +720,12 @@ def _load_dataset(engine, con, run_dir: Path, entry: dict, ctx: dict, options: O
     path = Path(run_dir) / entry["path"]
     with engine.connect() as conn:
         cur = conn.connection.cursor()
-        cur.execute("SELECT coalesce(max(batch_no) + 1, 0), coalesce(sum(rows_read), 0) FROM m4_import_batch "
-                    "WHERE import_uid = %s AND path = %s", (ctx["import_uid"], entry["path"]))
-        next_batch, done = cur.fetchone()
+        cur.execute(CHECKPOINT_CHAIN_SQL, (ctx["import_uid"], entry["path"]))
+        next_batch, done, chain_ok = cur.fetchone()
         conn.rollback()
+    if not chain_ok:
+        raise ImportFailed(f"{entry['path']}: the checkpoints of this dataset do not form one chain from row 0 "
+                           "(a batch number or a first row is out of sequence); nothing was read — the import stays incomplete")
     next_batch, done = (0, 0) if replay else (int(next_batch), int(done))
     stats = {"path": entry["path"], "dataset": ds.name, "rows_expected": entry["rows"], "rows_already_checkpointed": done,
              "rows_read": 0, "rows_inserted": 0, "rows_existing": 0, "batches": 0, "seconds": 0.0}
@@ -693,6 +791,13 @@ def _load_dataset(engine, con, run_dir: Path, entry: dict, ctx: dict, options: O
             if replay and inserted:
                 raise ImportFailed(f"{entry['path']} batch {batch_no}: replay stored {inserted} row(s) that were missing from "
                                    "a complete import — the stored evidence was not complete; rolled back")
+            if not replay and inserted != n:
+                # A batch is stored with its checkpoint or not at all, so a first load finds none of its rows:
+                # a row that is already there has the logical key of a row of an earlier batch (a duplicate in
+                # the file set) or was stored outside a checkpoint. Either way the count cannot reconcile.
+                raise ImportFailed(f"{entry['path']} batch {batch_no} (rows {first_row}..{first_row + n - 1}): {n - inserted} "
+                                   f"of {n} rows were already stored under the same key — unexpected duplicate logical "
+                                   "records; the batch was not stored")
             if not replay:
                 cur.execute("INSERT INTO m4_import_batch (import_uid, path, batch_no, first_row, rows_read, rows_inserted, "
                             "rows_existing) VALUES (%s, %s, %s, %s, %s, %s, %s)",
@@ -707,6 +812,12 @@ def _load_dataset(engine, con, run_dir: Path, entry: dict, ctx: dict, options: O
         stats["rows_existing"] += n - inserted
         stats["batches"] += 1
         batch_no += 1
+        if options.progress:
+            at = done + stats["rows_read"]
+            el = time.perf_counter() - t_ds
+            options.log(f"  batch {batch_no - 1} of {entry['path']}: {at}/{entry['rows']} rows "
+                        f"({100.0 * at / max(1, entry['rows']):.1f} %), {stats['rows_read'] / max(el, 1e-9):,.0f} rows/s, "
+                        f"peak RSS {peak_rss_mb()} MB")
         if options.fault:
             options.fault("after_commit", {"path": entry["path"], "batch_no": batch_no - 1, "dataset": ds.name})
         if last:
@@ -727,6 +838,7 @@ def import_run(engine, run_dir: Path, *, evidence_class: Optional[str] = None, o
     t_all = time.perf_counter()
     manifest, msha = read_manifest(run_dir)
     evidence_class = resolve_evidence_class(manifest, evidence_class)
+    check_key_components(manifest)
     entries = plan(manifest)
     t0 = time.perf_counter()
     problems = check_run_files(run_dir, entries)
@@ -740,9 +852,16 @@ def import_run(engine, run_dir: Path, *, evidence_class: Optional[str] = None, o
     try:
         check_columns(con, run_dir, entries)
         lock = lock_conn.connection.cursor()
-        lock.execute("SELECT pg_try_advisory_lock(hashtextextended(%s, 0))", ("twin.m4.import:" + rid,))
-        if not lock.fetchone()[0]:
-            raise Refused(f"another import of run {rid} is in progress")
+        deadline = time.monotonic() + max(0, int(options.lock_wait_s))
+        while True:
+            lock.execute("SELECT pg_try_advisory_lock(hashtextextended(%s, 0))", ("twin.m4.import:" + rid,))
+            if lock.fetchone()[0]:
+                break
+            lock_conn.connection.commit()
+            if time.monotonic() >= deadline:
+                raise Refused(f"another import of run {rid} is in progress (its session still holds the run's lock"
+                              + (f" after {int(options.lock_wait_s)} s" if options.lock_wait_s else "") + ")")
+            time.sleep(1.0)
         lock_conn.connection.commit()
 
         t0 = time.perf_counter()
@@ -787,9 +906,11 @@ def import_run(engine, run_dir: Path, *, evidence_class: Optional[str] = None, o
 
         with engine.connect() as conn:
             cur = conn.connection.cursor()
-            cur.execute("""SELECT array_agg(DISTINCT f.release_no) FROM source_file f JOIN source_release r USING (release_no)
-                            WHERE r.source_id = ANY (%s)""", ([s["source_id"] for s in manifest["sources"].values()],))
-            release_nos = cur.fetchone()[0] or []
+            # The releases of THIS manifest only. A file can be present, byte for byte, in two releases of one
+            # source (a new release that leaves a tile unchanged): each is its own source_file and gives its own
+            # source record keys. Joining a staged row to every release of the source would store it once per
+            # release (M5.1a defect, fixed in importer 1.1.0).
+            release_nos = _manifest_release_nos(cur, manifest)
             conn.rollback()
         ctx = {"import_uid": state["import_uid"], "run_no": state["run_no"], "row_run_id": _row_run_id(manifest),
                "release_nos": release_nos}
@@ -819,7 +940,8 @@ def import_run(engine, run_dir: Path, *, evidence_class: Optional[str] = None, o
                                 (json.dumps(rec), state["import_uid"]))
                     cur.execute("INSERT INTO m4_import_event (import_uid, event_type, detail) VALUES (%s, 'completed', %s)",
                                 (state["import_uid"], json.dumps({"rows_checkpointed": sum(d["rows_checkpointed"]
-                                                                                           for d in rec["datasets"])})))
+                                                                                           for d in rec["datasets"]),
+                                                                  "importer_version": IMPORTER_VERSION})))
                     report.update(outcome="completed", status="PASS")
                 else:
                     cur.execute("INSERT INTO m4_import_event (import_uid, event_type, detail) VALUES (%s, 'verification_failed', %s)",

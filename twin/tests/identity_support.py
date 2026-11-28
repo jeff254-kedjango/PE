@@ -213,3 +213,110 @@ def build_bulk_run(base: Path, n: int):
     run_dir = pipeline.Run(RunConfig(raw_root=raw, out_root=base / "out", crosscheck_boundary=info["crosscheck"],
                                      memory_limit="1GB", threads=2)).execute()
     return run_dir
+
+
+# ---- the importer as a real child process (M5.1b) ----------------------------------------------------------------
+import contextlib  # noqa: E402
+import os  # noqa: E402
+import subprocess  # noqa: E402
+import sys  # noqa: E402
+import tempfile  # noqa: E402
+import time  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+@contextlib.contextmanager
+def package_alias():
+    """A directory in which this checkout is importable as the package `PE`, whatever the checkout directory is
+    called and wherever it is mounted: a TEMPORARY directory holding one symlink `PE` → the checkout. Nothing is
+    created in the checkout's parent, and the directory is removed on exit (also when the body raises)."""
+    tmp = tempfile.mkdtemp(prefix="pe-alias-")
+    try:
+        os.symlink(REPO_ROOT, os.path.join(tmp, "PE"), target_is_directory=True)
+        yield Path(tmp)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(os.path.join(tmp, "PE"))
+        with contextlib.suppress(OSError):
+            os.rmdir(tmp)
+
+
+def importer_env(alias: Path, database_url: str) -> dict:
+    """The environment of an importer child process: the package path is set EXPLICITLY to the alias directory —
+    nothing is inherited from the parent's PYTHONPATH — and only the twin runtime URL names a database."""
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "DATABASE_URL", "TWIN_MIGRATION_DATABASE_URL")}
+    env.update(PYTHONPATH=str(alias), TWIN_DATABASE_URL=database_url, PYTHONUNBUFFERED="1")
+    return env
+
+
+class ImporterProcess:
+    """`python -m PE.twin.identity import …` as a child process with its stdout and stderr captured to files."""
+
+    def __init__(self, alias: Path, database_url: str, run_dir: Path, work: Path, *args: str, name: str = "importer"):
+        self.out_path, self.err_path = work / f"{name}.stdout", work / f"{name}.stderr"
+        self._out, self._err = open(self.out_path, "wb"), open(self.err_path, "wb")
+        self.cmd = [sys.executable, "-m", "PE.twin.identity", "import", str(run_dir), *args]
+        # cwd is NOT the checkout: the child finds the package through the alias only
+        self.proc = subprocess.Popen(self.cmd, env=importer_env(alias, database_url), cwd=str(work), stdout=self._out,
+                                     stderr=self._err, stdin=subprocess.DEVNULL)
+
+    def output(self) -> str:
+        self._out.flush()
+        self._err.flush()
+        return (f"--- stdout ---\n{self.out_path.read_text(errors='replace')[-4000:]}\n"
+                f"--- stderr ---\n{self.err_path.read_text(errors='replace')[-4000:]}")
+
+    def wait(self, timeout: float = 600) -> int:
+        try:
+            rc = self.proc.wait(timeout=timeout)
+        finally:
+            self._out.close()
+            self._err.close()
+        return rc
+
+    def kill(self) -> int:
+        import signal
+        self.proc.send_signal(signal.SIGKILL)
+        return self.wait(60)
+
+
+class ChildExitedEarly(AssertionError):
+    """The child process ended before the awaited condition: its exit status and captured output are in the message."""
+
+
+def wait_for_checkpoints(child: ImporterProcess, engine, minimum: int, timeout: float = 120.0, poll: float = 0.05) -> int:
+    """Wait until `minimum` batches of the child's import are committed. If the child process ends first — it
+    crashed, was refused, or simply finished — raise AT ONCE with its exit status and output (never a silent wait
+    for the timeout). Returns the number of committed batches seen."""
+    deadline = time.monotonic() + timeout
+    seen = 0
+    while True:
+        rc = child.proc.poll()
+        with engine.connect() as c:
+            seen = c.execute(text("SELECT count(*) FROM m4_import_batch")).scalar()
+        if seen >= minimum and rc is None:
+            return seen
+        if rc is not None:
+            raise ChildExitedEarly(f"the importer process exited with status {rc} after {seen} committed batch(es), before "
+                                   f"{minimum} were reached\ncommand: {' '.join(child.cmd)}\n{child.output()}")
+        if time.monotonic() > deadline:
+            child.kill()
+            raise AssertionError(f"{seen} batch(es) committed after {timeout:.0f} s ({minimum} awaited); the importer was "
+                                 f"alive and has been killed\n{child.output()}")
+        time.sleep(poll)
+
+
+def wait_for_backends_gone(engine, application: str = "twin-identity-import", timeout: float = 60.0) -> float:
+    """After a client is killed its server backend ends (and rolls back) as soon as it notices the closed socket.
+    Returns the seconds waited; fails if a backend of the application is still there after `timeout`."""
+    t0 = time.monotonic()
+    while True:
+        with engine.connect() as c:
+            n = c.execute(text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                               "AND application_name = :a"), {"a": application}).scalar()
+        if n == 0:
+            return time.monotonic() - t0
+        if time.monotonic() - t0 > timeout:
+            raise AssertionError(f"{n} backend(s) of {application} are still connected {timeout:.0f} s after the kill")
+        time.sleep(0.1)

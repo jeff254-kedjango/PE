@@ -82,9 +82,15 @@ and its units move to the surviving identity; hierarchy relations of one kind do
 dwelling is in one building; an identifier has one spelling and nothing after it. `integrity` counts nine
 invariants (three of the hierarchy).
 
+Validation of matching uses SYNTHETIC labelled pairs (`dev/m5/synthetic_pairs.py`, evaluated by
+`dev/m5/synthetic_matching_eval.py`): controlled ground truth, reproducible, and not real-world accuracy —
+operational matching quality stays NOT VERIFIED until an approved, independently labelled real reference sample
+exists (12 §12b). A staff-operated reference-data upload and calibration workflow is planned and not implemented
+(12 §12c).
+
 Tests: `twin/tests/test_identity_evidence.py`, `test_identity_admission.py`, `test_identity_hardening.py`, and for
 M5.2 `test_identity_registry_ops.py`, `test_identity_matching.py`, `test_identity_adjudication.py`,
 `test_property_hierarchy.py`, `test_twin_api.py`, `test_identity_ws1b_hardening.py`, `test_twin_api_hardening.py`,
-`test_identity_m5_2_migration.py` (run by `ci/test-backend.sh twin`); the browser suite `twin/e2e/`
+`test_identity_m5_2_migration.py`, `test_synthetic_pairs.py` (run by `ci/test-backend.sh twin`); the browser suite `twin/e2e/`
 (`ci/test-twin-e2e.sh`). Acceptance and benchmark scripts: `dev/m5/` (disposable clusters; evidence written
 outside the repository or under its ignored `.ci-work/`).

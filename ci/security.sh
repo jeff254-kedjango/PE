@@ -52,8 +52,12 @@ for check in "${checks[@]}"; do
         # The files a commit of this working tree would contain (tracked + new, minus ignored).
         mkdir -p "$PE_TMP/tree"
         git ls-files -z -co --exclude-standard | tar --null -T - -cf - 2>/dev/null | tar -xf - -C "$PE_TMP/tree"
-        "$gl" dir "$PE_TMP/tree" --redact --no-banner --log-level warn \
-          --gitleaks-ignore-path "$PE_REPO_ROOT/.gitleaksignore" -f json -r "$PE_REPORTS/gitleaks-tree.json"
+        # Scanned from INSIDE the copy, so that a finding's fingerprint is the repository-relative path
+        # (file:rule:line) — the same in every run, and therefore recordable in .gitleaksignore. Scanned by its
+        # absolute temporary path, every fingerprint began with a random /tmp directory and a verified false
+        # positive could never be recorded (M5.2 WS1 acceptance-gap closure). The files scanned are unchanged.
+        (cd "$PE_TMP/tree" && "$gl" dir . --redact --no-banner --log-level warn \
+          --gitleaks-ignore-path "$PE_REPO_ROOT/.gitleaksignore" -f json -r "$PE_REPORTS/gitleaks-tree.json")
       }
       pe_step secrets-working-tree tree
       ;;

@@ -79,6 +79,8 @@ Read these before changing behaviour in the areas they cover.
 | `docs/insar-city-digital-twin/` | County-wide digital twin architecture package (Milestone 1): current-state audit, target architecture, data catalogue, specifications, ADRs. **Proposed, not implemented.** |
 | `docs/insar-city-digital-twin/09-m3-environmental-acceptance.md` | M3 environmental and geographic foundation: acceptance decision, evidence and limitations |
 | `docs/insar-city-digital-twin/geospatial-data-quality-framework.md` | Weespas Geospatial Data Quality Framework (initial, provisional edition) |
+| `docs/insar-city-digital-twin/11-m5-1-identity-foundation.md`, `12-m5-2-identity-operations.md` | M5 permanent asset identity: evidence import and admission (M5.1); registration, matching, adjudication, hierarchy, the twin API, hardening, synthetic validation, planned reference-data workflow (M5.2) |
+| `docs/insar-city-digital-twin/m5-1/owner-decisions.md` | The owner decisions the identity work depends on (D-1 … D-12) — all open |
 
 ---
 
@@ -174,6 +176,126 @@ automatically.
 - Temporal update requirements.
 
 Full register: framework §10.
+
+---
+
+## M5 — permanent asset identity and property hierarchy (digital twin)
+
+**Engineering status (M5.2 WS1 + WS1.b): implemented; verified by automated tests on disposable PostgreSQL / PostGIS
+databases and by evaluation on SYNTHETIC data.**
+**Operational matching quality on real data: `NOT VERIFIED`. No production admission policy is installed, automatic
+matching does not exist as an operating mode, and the identity API is not cleared for exposure — owner decisions
+D-1 … D-4 are open.** Full description: `docs/insar-city-digital-twin/12-m5-2-identity-operations.md` (and `11-…` for
+the M5.1 foundation).
+
+### What is implemented
+
+| Capability | What it is | Verified by |
+|---|---|---|
+| Two identifiers per asset | `asset_uid` — the internal UUID, never shown as an identity; `wsp_id` — the permanent external Weespas identity `wsp:<kind>:<ULID>`, issued once, never changed, never reused (a ledger keeps every identifier ever issued, also after retirement) | `twin/tests/test_identity_*` |
+| Registration | an eligible M4 provisional candidate becomes a permanent asset under an approved admission policy; its candidate id, source records, releases, provenance and M4 evidence stay on file; a candidate the policy does not cover is **not** converted and says why | registry and conversion tests |
+| Reconciliation | the same source records seen again (another run) resolve to the identity they already have — nothing is minted twice; idempotent under retries and under concurrent runs | registry tests, race tests |
+| Matching evidence, human review | match **proposals** between candidates and identities with seven geometric / attribute features, bound to exact source-record and geometry versions. A proposal is never a decision; the score is an uncalibrated rule baseline, never a probability; **every** proposed match waits for a reviewer | matching tests; synthetic evaluation |
+| Five adjudication outcomes | `same`, `different`, `split`, `merge`, `not_a_building`, filed by an authenticated reviewer and applied all-or-nothing by a separate worker. `merge` is two different things that are never conflated: a **duplicate correction** (two identities issued for one unchanged building: the earlier one survives, by rule) and a **physical merge** (separate structures became one: the old identities end, a new identity is issued) | adjudication tests, browser tests of all outcomes |
+| Version binding | a decision applies to the evidence the reviewer saw; if a source record or a geometry changed since, it is refused as stale — by the worker and by the database | hardening tests |
+| Lineage, retirement, non-reuse | every status change has its lineage event (split, merge, duplicate correction, demolition, replacement, retirement, reinstatement), ordered; a retired identity is never issued again | lifecycle tests |
+| Property hierarchy | parcels (optional), buildings, building parts and dwellings with valid time and system time; a building is on one parcel on any date, a dwelling in one building; no ownership, tenure or occupant data | hierarchy tests |
+| Security boundaries | the API reads with a read-only database role and files decisions with a role that can insert a request and nothing else; a third role applies them; every request carries a Weespas session checked with the session authority on every call; dwellings are restricted, reading one needs a stated reason and is audited | API tests, role-matrix test |
+
+Not implemented, not verified, or deliberately absent: automatic matching or merging; a production admission policy;
+real-data registration; parcels and dwellings from real sources; cross-application integration (Workstream 2:
+Weespas listings, Commerce shops, InSAR references — those applications keep their own native identifiers).
+
+### How it is validated today: realistic synthetic data
+
+There is no approved, independently labelled real-world reference dataset yet. Until one exists, engineering
+validation uses **realistically constructed synthetic datasets** that emulate the geographic, building and
+source-data conditions the platform is expected to meet: dense urban blocks, dense irregular settlement, peri-urban
+and rural patterns; shared walls and narrow gaps; small, large and irregular footprints; several source systems with
+different positional error and generalisation; releases, duplicates, changed footprints, splits, merges, demolition
+and replacement; multipart and invalid geometry; missing attributes; coordinates in several CRSs.
+
+Synthetic data gives **controlled ground truth** — the generator invents the buildings first and derives each label
+from which invented buildings a drawing depicts, never from the matcher — and **reproducible** functional validation:
+`dev/m5/synthetic_pairs.py` (deterministic, standard-library only) and `dev/m5/synthetic_matching_eval.py`.
+
+On the reference synthetic set (generator 1.0.0, seed 5201: 1 800 labelled pairs, 600 per profile) the current rule
+baseline behaves as follows — **synthetic results, under assumed error models**:
+
+| | Dense urban | Dense irregular | Peri-urban / rural | All |
+|---|---:|---:|---:|---:|
+| Same building proposed for review (recall of the proposal) | 0.993 | 0.614 | 0.806 | 0.806 |
+| Proposals that are the same building (precision of the proposal) | 0.894 | 0.850 | 0.879 | 0.878 |
+| Precision of the *would-be* automatic band | 0.960 | 0.917 | 0.928 | 0.941 |
+| Pairs that would be matched wrongly **if** the automatic band were enabled | 8 | 7 | 11 | 26 |
+
+Read this table as what it is:
+
+- **Synthetic results are not real-world matching accuracy.** The error models are assumptions, not measurements of
+  any provider.
+- **Operational matching quality remains `NOT VERIFIED`.** Approved, independently labelled real-world reference
+  data is still required (decisions D-2, D-3).
+- **Synthetic evaluation does not authorise automatic merging.** Even on synthetic data the would-be automatic band
+  is below the proposed 0.97 precision and would have produced wrong matches — which is why every proposed match is
+  reviewed and why no automatic mode exists in the code.
+
+### Planned: staff-operated reference data and calibration — not implemented
+
+The intended long-term operating model is that authorised staff — engineers, surveyors, geospatial analysts and
+other explicitly authorised data-quality personnel — manage reference data **through the application**, so that a
+new approved dataset or a recalibration needs no application-code change:
+
+1. authorised staff upload an independently labelled reference dataset;
+2. Weespas validates its file structure, schema, CRS, geometry, metadata, provenance, licence and label completeness;
+3. the dataset is versioned and registered;
+4. matching quality is evaluated against its independent labels automatically;
+5. precision, recall, false-positive and false-negative rates, score calibration and behaviour by geographic and
+   building condition are reported;
+6. weaknesses are identified and calibration recommendations prepared;
+7. versioned calibration profiles record dataset versions, parameters, results and limitations;
+8. an authorised approver — never the upload or the calibration run itself — approves activation;
+9. approved profiles are compared, monitored, rolled back and audited.
+
+**This is future engineering work. None of it is implemented in M5.2 WS1 or WS1.b** (what exists: two empty label
+tables, a measurement function, and the synthetic evaluation tool). Constraints the design must keep: an uploaded
+file is not ground truth by being uploaded; labels must be independently established; calibration and holdout data
+are separated; unapproved labels cannot establish operational quality; a calibration run cannot approve its own
+production policy; a high score never authorises an identity merge. Design outline and open design work:
+`12-m5-2-identity-operations.md` §12c.
+
+### Remaining work
+
+**Technical acceptance** — status after the M5.2 WS1 acceptance-gap closure
+(`docs/insar-city-digital-twin/m5-2/ws1-acceptance-gap-closure-report.md`, with the final acceptance matrix; evidence
+under the ignored `.ci-work/m5-2/` directory, not part of the repository; reproducible with the commands in the
+report and in `12-…` §12d):
+
+| Item | Status |
+|---|---|
+| Correctness fixes of the WS1.b closure (test-key isolation, M4 conversion query, sequence-privilege check, exact backend termination, exact catalogue comparison) | done; covered by tests |
+| Complete Twin and Weespas suites, frontend, migration / database acceptance | run on the candidate — results in the report §J |
+| Browser end-to-end | run; the intermittently failing session-ended test had two successive test defects, now corrected; the failed runs are kept in the record (report §I) |
+| Security | per-revision attribution done: WS1.a **did** introduce three CRITICAL dev-only dependency advisories (vitest / tinypool) — **remediated**, and the dependency gate made lock-aware; secret findings verified false positives (pre-WS1), gate passes; bandit ratchet fails on pre-WS1 debt only (0 real risk among the reviewed MEDIUM findings); **the dependency gate still fails** on a newly published Weespas `pillow` advisory (not WS1, owner action) |
+| M3 QA native crash (exit 139, once) | **not reproduced under tested conditions** (48 fresh-process runs incl. debug-memory checks); **root cause unexplained**; the CI step now prints the Python stack on a native crash |
+| Performance | paired WS1.a / WS1.b comparison at 1 / 5 / 20 concurrent callers done on a developer machine; **acceptance BLOCKED** — no approved target (proposed targets pending owner approval) and no reference server |
+| Real-world matching accuracy | **NOT VERIFIED** — no approved labelled dataset; acquisition plan proposed (`m5-2/ground-truth-acquisition-plan.md`) |
+| API exposure | reviewed (repository configuration only); **not authorised**; decisions in `m5-2/owner-decision-register.md` |
+| Independent acceptance review and formal owner sign-off | **not done** — outside engineering |
+
+**Reference data and calibration** — all open, none started: an approved reference-data schema and file standard;
+staff upload and data-management interfaces; independent labelling with quality control; the automated evaluation
+and calibration pipeline; versioned calibration profiles; approval, monitoring, rollback and drift handling;
+real-world matching-quality validation.
+
+**Owner decisions and approvals** — all open (`docs/insar-city-digital-twin/m5-1/owner-decisions.md`; nothing in
+that register has been decided):
+
+| Decision | What is needed | Why it blocks |
+|---|---|---|
+| D-1 Production admission policy | which single-source candidates may be admitted automatically (sources, confidence floor, flagged candidates) | no policy row exists, so no real candidate becomes an identity |
+| D-2 Automatic cross-source merging | the metrics, thresholds, reference size and approver under which a multi-source group may be admitted without a reviewer | automatic merging stays disabled; the 0.85 / 0.50 bands stay provisional |
+| D-3 Independent reference sample | who labels, where, how many (recommended ≥ 500 pairs per county), by when | without it every statement about real matching quality is `NOT VERIFIED` |
+| D-4 Licence review of the footprint sources | internal-use authorisation, licence choice, share-alike position, what may be shown downstream | the identity API must not be exposed beyond the internal network before it |
 
 ---
 

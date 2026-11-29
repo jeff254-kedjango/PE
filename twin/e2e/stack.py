@@ -106,6 +106,23 @@ def seed(work: Path) -> dict:
     install_policies(db)
     assets = {name: ops.admit(ops.candidate(name)).wsp_id for name in ("SPLIT", "MERGE_A", "MERGE_B", "DUP", "SAME", "FAR")}
     assets["DUP_M"] = ops.admit(ops.candidate("DUP", "microsoft")).wsp_id
+
+    def candidate_at(box, source: str) -> str:
+        """The single-source candidate of an e2e-only pair, found where it was drawn."""
+        x, y, wd, h = box
+        lon, lat = point((x + (4 if source == "microsoft" else 0), y, wd, h))
+        found = ops.rows("""SELECT c.candidate_id FROM m4_candidate c JOIN m4_run r USING (run_no)
+                             WHERE r.processing_run_id = :run AND c.member_sources = ARRAY[:src]
+                               AND ST_Intersects(c.geom, ST_SetSRID(ST_MakePoint(:lon, :lat), 4326))""", run=ops.rid, src=source, lon=lon, lat=lat)
+        if len(found) != 1:
+            raise RuntimeError(f"e2e fixture: {len(found)} {source} candidates at {box}")
+        return found[0][0]
+    # The Google side of each e2e-only pair gets its identity FIRST, like the scenarios above: registration then
+    # holds the Microsoft candidate for review against it and the matcher proposes the pair. (Left to registration,
+    # whichever of the two candidates sorts first would become the identity — and the proposal the browser tests
+    # open might not exist: this stack failed that way before any browser started.)
+    for name, box in e2e_pairs.items():
+        assets[name] = ops.admit(candidate_at(box, "google")).wsp_id
     w = db.worker()
     try:
         reg = R.register_run(w, ops.rid, policy_id=SYSTEM_POLICY[0], policy_version=SYSTEM_POLICY[1], actor="e2e-seed")
@@ -123,21 +140,8 @@ def seed(work: Path) -> dict:
         return ops.proposal(candidate_id=cand, a_wsp=a, b_wsp=b)["proposal_uid"]
     cands = {name: ops.candidate(name, "microsoft") for name in ("SAME", "SPLIT_1", "SPLIT_2", "MERGE")}
 
-    def at(box, source: str, table: str):
-        """The Microsoft candidate / the Google-side identity of an e2e-only pair, found where it was drawn."""
-        x, y, wd, h = box
-        lon, lat = point((x + (4 if source == "microsoft" else 0), y, wd, h))
-        if table == "candidate":
-            return ops.scalar("""SELECT c.candidate_id FROM m4_candidate c JOIN m4_run r USING (run_no)
-                                  WHERE r.processing_run_id = :run AND c.member_sources = ARRAY['microsoft']
-                                    AND ST_Intersects(c.geom, ST_SetSRID(ST_MakePoint(:lon, :lat), 4326))""", run=ops.rid, lon=lon + 0.00003, lat=lat)
-        return ops.scalar("""SELECT s.wsp_id FROM asset s JOIN v_asset_current_geometry g USING (asset_uid)
-                              WHERE s.kind = 'building' AND ST_Intersects(g.geom, ST_SetSRID(ST_MakePoint(:lon, :lat), 4326))""",
-                          lon=lon - 0.00003, lat=lat)
     for name, box in e2e_pairs.items():
-        cands[name], assets[name] = at(box, "microsoft", "candidate"), at(box, "google", "asset")
-        if not cands[name] or not assets[name]:
-            raise RuntimeError(f"e2e fixture: pair {name} was not built as expected")
+        cands[name] = candidate_at(box, "microsoft")
     state = {
         "label": "SYNTHETIC FIXTURE — no real building, no real account",
         "processing_run_id": ops.rid, "assets": assets, "candidates": cands,

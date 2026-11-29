@@ -6,3 +6,19 @@
 # quoted in that commit's module docstring — weespas/migrations/versions/ holds the same id as
 # a file name. Not a credential.
 5653671b6b5f054dce7feb97492c3d1d7c00c6ac:weespas/tests/postgres/test_migration_upgrade.py:generic-api-key:11
+
+# M5.2 WS1 acceptance-gap closure (2026-11-29). Both matched by rule generic-api-key; both inspected at the matched
+# span by its shape only (the value is not reproduced here); neither is a credential.
+#
+# Commit 92fe7d6 (2026-11-09, "feat: improve InSAR memory admission and validation"),
+# InSAR-Final-main/docs/DATASETS.md line 570: a row of a documentation table telling the reader how to switch a
+# validation mode off: the match is `<ENVIRONMENT_VARIABLE_NAME>=off` — an upper-case setting name (25 characters,
+# A–Z and _) and the literal value `off`. The same line is in the working tree.
+92fe7d622da9ebb9a1629c59098e1331476a5804:InSAR-Final-main/docs/DATASETS.md:generic-api-key:570
+InSAR-Final-main/docs/DATASETS.md:generic-api-key:570
+#
+# Commit 5bff617 (2026-11-27, "chore:"), dev/scripts/download_m3_inputs.py line 608: an argument list of
+# record_file(): a module constant (an upper-case URL constant's name) followed by a lower-case dataset key string
+# (`"geoboundaries_ken_adm1"`). No secret is involved; the file must be preserved unchanged (owner instruction).
+5bff61740eca95511c58bf61864be586b0d0acae:dev/scripts/download_m3_inputs.py:generic-api-key:608
+dev/scripts/download_m3_inputs.py:generic-api-key:608

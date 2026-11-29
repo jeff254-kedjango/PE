@@ -23,10 +23,10 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/api/, ""),
       },
-      // The twin API (PE/twin/api; dev/twin-api.sh on :8003): permanent identity and the identity-review
+      // The twin API (PE/twin/api; dev/twin-api.sh on :8005): permanent identity and the identity-review
       // workbench (?view=identity). Same-origin for the same reason as /api. Override with VITE_TWIN_API_TARGET.
       "/twin-api": {
-        target: process.env.VITE_TWIN_API_TARGET || "http://localhost:8003",
+        target: process.env.VITE_TWIN_API_TARGET || "http://localhost:8005",
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/twin-api/, ""),
       },

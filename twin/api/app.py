@@ -189,6 +189,24 @@ _WRITE_PRIVILEGES = """
      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
        AND has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
      ORDER BY 1"""
+# pg_sequence holds sequences and nothing else: has_sequence_privilege() is only ever given a sequence, whatever
+# order the planner evaluates the conditions in (asked of pg_class, it fails on the first index it is handed).
+_SEQUENCE_PRIVILEGES = """
+    SELECT s.seqrelid::regclass::text
+      FROM pg_sequence s JOIN pg_class c ON c.oid = s.seqrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND has_sequence_privilege(s.seqrelid, 'USAGE, UPDATE')
+     ORDER BY 1"""
+# Roles this credential can become with SET ROLE (membership, inherited or not) that could write, own or administer.
+# has_table_privilege() above counts privileges inherited through INHERIT memberships only; a NOINHERIT membership in
+# a writer role would pass it and still let the API process `SET ROLE` to write (M5.2 acceptance-gap closure).
+_WRITER_MEMBERSHIPS = """
+    SELECT r.rolname::text FROM pg_roles r
+     WHERE r.rolname <> current_user AND pg_has_role(current_user, r.oid, 'MEMBER')
+       AND (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolbypassrls OR EXISTS (
+            SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = 'public' AND (c.relowner = r.oid
+                   OR (c.relkind IN ('r', 'p') AND has_table_privilege(r.oid, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')))))
+     ORDER BY 1"""
 REVIEW_WRITE_TABLES = {"adjudication_request": ["INSERT"], "restricted_access_audit": ["INSERT"]}
 
 
@@ -205,6 +223,11 @@ def verify_credentials(read_engine, review_engine) -> list[str]:
                 "SELECT current_user::text, (SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls FROM pg_roles "
                 "WHERE rolname = current_user)").one()
             have = {r[0]: list(r[1]) for r in conn.exec_driver_sql(_WRITE_PRIVILEGES)}
+            sequences = [r[0] for r in conn.exec_driver_sql(_SEQUENCE_PRIVILEGES)]
+            may_create = conn.exec_driver_sql("SELECT has_schema_privilege('public', 'CREATE') OR "
+                                              "has_database_privilege(current_database(), 'CREATE')").scalar()
+            may_temp = conn.exec_driver_sql("SELECT has_database_privilege(current_database(), 'TEMPORARY')").scalar()
+            writers = [r[0] for r in conn.exec_driver_sql(_WRITER_MEMBERSHIPS)]
             conn.rollback()
         if is_super:
             problems.append(f"{name}: role {user} is a superuser or may create roles / databases / bypass row security")
@@ -213,6 +236,15 @@ def verify_credentials(read_engine, review_engine) -> list[str]:
             shown = ", ".join(f"{t} ({'/'.join(v)})" for t, v in sorted(extra.items())[:5])
             problems.append(f"{name}: role {user} holds write privileges it must not have — {shown}"
                             + (f" and {len(extra) - 5} more table(s)" if len(extra) > 5 else ""))
+        if sequences:
+            # neither credential advances a sequence: the API reads, and a request row takes its id from a function
+            problems.append(f"{name}: role {user} may use or set {len(sequences)} sequence(s) — {', '.join(sequences[:3])}")
+        if may_create:
+            problems.append(f"{name}: role {user} may create objects in the schema or the database")
+        if may_temp:
+            problems.append(f"{name}: role {user} may create temporary tables (the role model grants no runtime role TEMPORARY)")
+        if writers:
+            problems.append(f"{name}: role {user} can SET ROLE to {', '.join(writers[:3])}, which may write, own or administer")
         missing = sorted(set(allowed) - set(have))
         if missing:
             problems.append(f"{name}: role {user} cannot INSERT into {', '.join(missing)}")

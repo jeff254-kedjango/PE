@@ -72,6 +72,202 @@ def workload(n: int) -> dict:
     return extra
 
 
+IDENTITY_GLOBS = ("twin/identity/*.py", "twin/api/*.py", "twin/migrations/*.sql", "twin/*.py", "ops/db/privileges.py")
+
+
+def code_identity() -> dict:
+    """WHICH code this process is measuring — read from the package it actually imported, not from a label: the
+    directory the package PE was loaded from, the files the measured modules were loaded from, and the SHA-256 of
+    every source file of the identity code, the API, the migrations and the role model in that directory. The
+    comparison driver (identity_ops_compare.py) checks these hashes against `git show <revision>:<file>`."""
+    import hashlib
+    import PE
+    root = Path(list(PE.__path__)[0]).resolve()
+    files = {}
+    for pattern in IDENTITY_GLOBS:
+        for f in sorted(root.glob(pattern)):
+            files[str(f.relative_to(root))] = hashlib.sha256(f.read_bytes()).hexdigest()
+    tree = hashlib.sha256("".join(f"{k} {v}\n" for k, v in sorted(files.items())).encode()).hexdigest()
+    loaded = {m.__name__: str(Path(m.__file__).resolve()) for m in (J, I, M, R, ST, pipeline)}
+    return {"package_root": str(root), "files": files, "tree_sha256": tree, "modules_loaded_from": loaded,
+            "all_modules_under_package_root": all(v.startswith(str(root) + "/") for v in loaded.values()),
+            "migrations": sorted(k.rsplit("/", 1)[1] for k in files if k.endswith(".sql")),
+            "markers": {"adjudication_checks_stale_evidence_at_apply": hasattr(J, "_stale_evidence"),
+                        "worker_survives_failed_requests": "apply_failed" in Path(J.__file__).read_text()}}
+
+
+# ---- resource and database measurement during a stage (WS1 acceptance-gap closure) -----------------------------------
+CLK_TCK = os.sysconf("SC_CLK_TCK")
+PAGE_KB = os.sysconf("SC_PAGE_SIZE") // 1024
+
+
+def _proc_children() -> dict:
+    kids: dict = {}
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                ppid = int(open(f"/proc/{d}/stat").read().rsplit(")", 1)[1].split()[1])
+            except (OSError, IndexError, ValueError):
+                continue
+            kids.setdefault(ppid, []).append(int(d))
+    return kids
+
+
+def _tree(root: int, kids: dict) -> list:
+    out, todo = [], [root]
+    while todo:
+        p = todo.pop()
+        out.append(p)
+        todo += kids.get(p, [])
+    return out
+
+
+def _cpu_rss(pid: int):
+    """(utime + stime ticks, RSS kB) of one process, or None when it is gone."""
+    try:
+        f = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
+        return int(f[11]) + int(f[12]), int(f[21]) * PAGE_KB
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def _host_cpu():
+    f = [int(x) for x in open("/proc/stat").readline().split()[1:]]
+    idle = f[3] + f[4]
+    return sum(f), idle
+
+
+PG_DB_COUNTERS = ("xact_commit", "xact_rollback", "blks_read", "blks_hit", "tup_returned", "tup_fetched", "tup_inserted", "tup_updated",
+                  "tup_deleted", "temp_files", "temp_bytes", "deadlocks", "conflicts")
+
+
+class Stage:
+    """Samples, every `interval` s while a stage runs: CPU time and RSS of each named process group (a process and
+    its descendants, read from /proc), host CPU busy share, and from PostgreSQL the number of active backends and of
+    backends waiting for a lock in the measured database. Reports deltas of pg_stat_database and pg_stat_bgwriter.
+    CPU utilisation is CPU-seconds per wall-second x 100 (100 % = one core)."""
+
+    def __init__(self, name: str, groups: dict, sup_engine, dbname: str, interval: float = 0.2):
+        self.name, self.groups, self.sup, self.dbname, self.interval = name, groups, sup_engine, dbname, interval
+        self.cpu_first: dict = {}
+        self.cpu_last: dict = {}
+        self.rss_peak = {g: 0 for g in groups}
+        self.active_max = self.lock_waiters_max = self.lock_wait_samples = self.samples = self.failed_samples = 0
+        self.stop_flag = threading.Event()
+
+    def _pg(self, sql: str):
+        with self.sup.connect() as c:
+            return c.execute(text(sql), {"d": self.dbname}).fetchone()
+
+    def _tick(self, kids):
+        for g, root in self.groups.items():
+            rss = 0
+            for pid in _tree(root, kids):
+                v = _cpu_rss(pid)
+                if v is None:
+                    continue
+                self.cpu_first.setdefault((g, pid), v[0])
+                self.cpu_last[(g, pid)] = v[0]
+                rss += v[1]
+            self.rss_peak[g] = max(self.rss_peak[g], rss)
+
+    def _loop(self):
+        while not self.stop_flag.is_set():
+            self._tick(_proc_children())
+            try:
+                active, waiting = self._pg("""SELECT count(*) FILTER (WHERE state = 'active'), count(*) FILTER (WHERE wait_event_type = 'Lock')
+                                                FROM pg_stat_activity WHERE datname = :d AND pid <> pg_backend_pid()""")
+                self.active_max, self.lock_waiters_max = max(self.active_max, active), max(self.lock_waiters_max, waiting)
+                self.lock_wait_samples += 1 if waiting else 0
+            except Exception:                         # noqa: BLE001 — a sample is skipped, never the measurement
+                self.failed_samples += 1
+            self.samples += 1
+            self.stop_flag.wait(self.interval)
+
+    def __enter__(self):
+        cols = ", ".join(PG_DB_COUNTERS)
+        self.db0 = self._pg(f"SELECT {cols} FROM pg_stat_database WHERE datname = :d")   # nosec B608: constant column names
+        self.bg0 = self._pg("SELECT buffers_checkpoint + buffers_clean + buffers_backend FROM pg_stat_bgwriter")
+        self.host0, self.t0 = _host_cpu(), time.perf_counter()
+        self._tick(_proc_children())
+        self.th = threading.Thread(target=self._loop, daemon=True)
+        self.th.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop_flag.set()
+        self.th.join(timeout=5)
+        self._tick(_proc_children())
+        wall = time.perf_counter() - self.t0
+        h1 = _host_cpu()
+        cols = ", ".join(PG_DB_COUNTERS)
+        db1 = self._pg(f"SELECT {cols} FROM pg_stat_database WHERE datname = :d")         # nosec B608: constant column names
+        bg1 = self._pg("SELECT buffers_checkpoint + buffers_clean + buffers_backend FROM pg_stat_bgwriter")
+        cpu = {}
+        for g in self.groups:
+            ticks = sum(self.cpu_last[k] - self.cpu_first[k] for k in self.cpu_last if k[0] == g)
+            cpu[g] = {"cpu_seconds": round(ticks / CLK_TCK, 2), "cpu_utilisation_percent": round(ticks / CLK_TCK / wall * 100, 1) if wall else None,
+                      "peak_rss_mb": round(self.rss_peak[g] / 1024, 1)}
+        dt, di = h1[0] - self.host0[0], h1[1] - self.host0[1]
+        blks = {k: int(b) - int(a) for k, a, b in zip(PG_DB_COUNTERS, self.db0, db1)}
+        hits = blks["blks_hit"] + blks["blks_read"]
+        self.result = {"stage": self.name, "wall_seconds": round(wall, 2), "processes": cpu,
+                       "host_cpu_busy_percent": round((dt - di) / dt * 100, 1) if dt else None,
+                       "postgres": {**blks, "buffer_hit_ratio": round(blks["blks_hit"] / hits, 4) if hits else None,
+                                    "buffers_written": int(bg1[0]) - int(self.bg0[0]), "max_active_backends": self.active_max,
+                                    "max_backends_waiting_for_a_lock": self.lock_waiters_max,
+                                    "samples_with_a_lock_wait": self.lock_wait_samples, "samples": self.samples,
+                                    "samples_failed": self.failed_samples}}
+        return False
+
+
+def postmaster_pid(cluster) -> int:
+    return int((Path(cluster.dir) / "data" / "postmaster.pid").read_text().split()[0])
+
+
+def closed_loop(client, paths: list, clients: int, per_client: int, warmup: int, method: str = "GET", bodies=None) -> dict:
+    """`clients` threads, each sending `per_client` requests back to back (closed loop, no think time) after `warmup`
+    discarded requests of its own. Latency per request; throughput = completed requests / wall time of the measured
+    part; an error is any status outside 2xx or a request that raised (timeout, connection refused)."""
+    lat, errors, codes, lock, warm_errors = [], [0], {}, threading.Lock(), [0]
+    gate = threading.Barrier(clients + 1)
+
+    def worker(k):
+        mine = [paths[(k * per_client + i) % len(paths)] for i in range(warmup + per_client)]
+        for path in mine[:warmup]:
+            try:
+                client.call(path)
+            except Exception:                         # noqa: BLE001 — warm-up only, counted
+                with lock:
+                    warm_errors[0] += 1
+        gate.wait()
+        for i, path in enumerate(mine[warmup:]):
+            try:
+                if bodies is None:
+                    status, ms_, _ = client.call(path, method)
+                else:
+                    body, hdr = bodies(k, i, path)
+                    status, ms_, _ = client.call(path, method, body, hdr)
+            except Exception:                         # noqa: BLE001 — counted as an error
+                status, ms_ = 0, None
+            with lock:
+                codes[status] = codes.get(status, 0) + 1
+                if ms_ is not None:
+                    lat.append(ms_)
+                if not 200 <= status < 300:
+                    errors[0] += 1
+    threads = [threading.Thread(target=worker, args=(k,)) for k in range(clients)]
+    [t.start() for t in threads]
+    gate.wait()
+    t0 = time.perf_counter()
+    [t.join() for t in threads]
+    wall = time.perf_counter() - t0
+    n = clients * per_client
+    return {"clients": clients, "requests": n, **CM.percentiles(lat), "throughput_rps": round(n / wall, 1) if wall else None,
+            "errors": errors[0], "error_rate": round(errors[0] / n, 4) if n else None, "status_codes": codes,
+            "warmup_errors": warm_errors[0]}
+
+
 def timed(fn):
     t0 = time.perf_counter()
     out = fn()
@@ -125,6 +321,10 @@ def main() -> int:
     ap.add_argument("--clients", type=int, default=4)
     ap.add_argument("--decisions", type=int, default=30)
     ap.add_argument("--hierarchy", type=int, default=100, help="buildings given synthetic units (part, 2 dwellings, parcel)")
+    ap.add_argument("--concurrency", type=lambda v: tuple(int(x) for x in v.split(",")), default=(1, 5, 20),
+                    help="caller counts of the concurrency sweep (default 1,5,20)")
+    ap.add_argument("--per-client", type=int, default=40, help="measured requests per caller and workload in the sweep")
+    ap.add_argument("--decisions-per-caller", type=int, default=3, help="decisions each concurrent reviewer files")
     a = ap.parse_args()
     if not 200 <= a.buildings <= 8000:
         raise SystemExit("--buildings is bounded to 200 … 8000: this is not a county-scale benchmark")
@@ -140,6 +340,7 @@ def main() -> int:
     procs = []
     try:
         doc["environment"] = CM.environment(cluster)
+        doc["code_identity"] = code_identity()
         # ---- workload ----------------------------------------------------------------------------------------------
         info = F.build_raw(work / "raw", workload(a.buildings))
 
@@ -171,10 +372,17 @@ def main() -> int:
             "policy": f"{SYSTEM_POLICY[0]}/{SYSTEM_POLICY[1]} (TEST fixture policy: single- and multi-source, flagged included)"}
 
         # ---- registration: create / hold (issuance guard) -----------------------------------------------------------
+        sup = db.superuser()
+        groups_db = {"benchmark_process (registration / matching run in-process)": os.getpid(), "postgres": postmaster_pid(cluster)}
+        stages = {}
+        stage_reg = Stage("registration", groups_db, sup, "twin_bench")
+        stage_reg.__enter__()
         (reg, t_reg) = timed(lambda: R.register_run(w, rid_a, policy_id=SYSTEM_POLICY[0], policy_version=SYSTEM_POLICY[1],
                                                     actor="bench", detail_limit=0))
         (reg2, t_reg2) = timed(lambda: R.register_run(w, rid_a, policy_id=SYSTEM_POLICY[0], policy_version=SYSTEM_POLICY[1],
                                                       actor="bench", detail_limit=0))
+        stage_reg.__exit__(None, None, None)
+        stages["registration (create + replay)"] = stage_reg.result
         doc["registration"] = {
             "candidates_examined": reg["candidates_examined"], "outcomes": reg["outcomes"], "seconds": round(t_reg, 2),
             "candidates_per_second": round(reg["candidates_examined"] / t_reg, 1),
@@ -195,7 +403,9 @@ def main() -> int:
                     SELECT twin_match_evaluate(a.geom, b.geom, CAST(:cfg AS jsonb)) AS f
                       FROM asset_geometry_version a JOIN asset_geometry_version b ON a.asset_uid < b.asset_uid AND ST_DWithin(a.geom, b.geom, 0.00008)
                      LIMIT 5000) x"""), {"cfg": cfg}).scalar())
-        (ms, t_match) = timed(lambda: M.run_matching(w, rid_a))
+        with Stage("matching run", groups_db, sup, "twin_bench") as st_m:
+            (ms, t_match) = timed(lambda: M.run_matching(w, rid_a))
+        stages["matching run"] = st_m.result
         (ms2, t_match2) = timed(lambda: M.run_matching(w, rid_a))
         stored = ms["candidate_asset"]["proposals_stored"] + ms["asset_asset"]["proposals_stored"]
         evaluated = ms["candidate_asset"]["overlapping_pairs_evaluated"] + ms["asset_asset"]["overlapping_pairs_evaluated"]
@@ -221,8 +431,10 @@ def main() -> int:
 
         # ---- reconciliation: the same source records in another run ---------------------------------------------------
         (_, t_import_b) = timed(lambda: I.import_run(w, run_b, evidence_class="artificial_test_fixture", options=opts))
-        (regb, t_regb) = timed(lambda: R.register_run(w, rid_b, policy_id=SYSTEM_POLICY[0], policy_version=SYSTEM_POLICY[1],
-                                                      actor="bench", detail_limit=0))
+        with Stage("reconciliation", groups_db, sup, "twin_bench") as st_r:
+            (regb, t_regb) = timed(lambda: R.register_run(w, rid_b, policy_id=SYSTEM_POLICY[0], policy_version=SYSTEM_POLICY[1],
+                                                          actor="bench", detail_limit=0))
+        stages["reconciliation"] = st_r.result
         with w.connect() as c:
             integrity = R.registry_integrity(c)
         doc["reconciliation"] = {"candidates_examined": regb["candidates_examined"], "outcomes": regb["outcomes"],
@@ -329,6 +541,27 @@ def main() -> int:
                                  **CM.percentiles(lat), "requests_per_second": round(len(lat) / wall, 1), "errors": errors[0],
                                  "note": "closed-loop clients on the same machine as the server and the database; 05's open-model "
                                          "protocol on SRV-REF is NOT what was run"}
+        # ---- concurrency sweep: 1 / 5 / 20 closed-loop callers per workload (WS1 acceptance-gap closure) ---------------
+        groups_api = {"twin_api": api_proc.pid, "adjudication_worker": worker_proc.pid, "postgres": postmaster_pid(cluster),
+                      "benchmark_clients": os.getpid()}
+        read_workloads = [
+            ("GET /v1/assets?lon&lat (point identify, 25 m)", [f"/v1/assets?lon={x:.7f}&lat={y:.7f}" for x, y in pts]),
+            ("GET /v1/assets?bbox (≈ 0.11 km²)", [bbox(x, y) for x, y in pts]),
+            ("GET /v1/assets/{wsp_id} (identity registry read)", [f"/v1/assets/{i}" for i in wsp[:200]]),
+            ("GET /v1/assets/{wsp_id}/xrefs (source references)", [f"/v1/assets/{i}/xrefs" for i in wsp[:200]]),
+            ("GET /v1/review-queue (page of 25)", ["/v1/review-queue?limit=25"]),
+            ("GET /v1/match-proposals/{uid} (proposal evidence)", [f"/v1/match-proposals/{u}" for u in props[:200]]),
+        ]
+        sweep = []
+        for name, paths in read_workloads:
+            for c in a.concurrency:
+                with Stage(f"{name} × {c}", groups_api, sup, "twin_bench") as st:
+                    r = closed_loop(client, paths, c, a.per_client, min(5, a.warmup))
+                sweep.append({"workload": name, **r, "resources": st.result})
+        doc["concurrency_sweep"] = {"what": "closed-loop callers without think time on the same machine as the API and the database; "
+                                            "every request authenticated and introspected; DEV, synthetic",
+                                    "levels": list(a.concurrency), "requests_per_caller": a.per_client, "results": sweep}
+
         # a reviewer's decision, end to end: POST → filed (twin_reviewer) → applied by the worker (twin_worker) → answer
         dec = []
         for i, uid in enumerate(props[:a.decisions]):
@@ -372,6 +605,40 @@ def main() -> int:
                                               "candidate-and-asset proposals of the review band; split and merge are not timed (each needs "
                                               "a hand-built successor: covered functionally by the tests, not measured here)",
                                       "outcomes": adj}
+
+        # ---- decisions under concurrency: distinct open proposals, 'different', through the API ---------------------
+        with db.superuser().connect() as c:
+            remaining = [r[0] for r in c.execute(text("""SELECT p.proposal_uid::text FROM match_proposal p JOIN v_match_proposal_state v
+                                                          USING (proposal_uid) WHERE v.state = 'open' AND p.review_required
+                                                          ORDER BY p.proposal_seq"""))]
+        fps = {}
+        with db.superuser().connect() as c:
+            for u, f in c.execute(text("SELECT proposal_uid::text, evidence_fingerprint FROM match_proposal WHERE proposal_uid::text = ANY (:u)"),
+                                  {"u": remaining}):
+                fps[u] = f
+        decision_sweep, used = [], 0
+        for c in a.concurrency:
+            n = c * a.decisions_per_caller
+            batch = remaining[used:used + n]
+            used += n
+            if len(batch) < n:
+                decision_sweep.append({"clients": c, "status": f"NOT RUN: {len(batch)} open proposals left, {n} needed"})
+                continue
+            paths = [f"/v1/match-proposals/{u}/adjudications" for u in batch]
+
+            def body(k, i, path, _c=c):
+                u = path.split("/")[3]
+                return ({"outcome": "different", "reason": "benchmark decision under concurrency (synthetic)", "evidence_fingerprint": fps[u],
+                         "confirm": True}, {"Idempotency-Key": f"bench-conc-{_c:02d}-{u}"})
+            with Stage(f"decisions × {c}", groups_api, sup, "twin_bench") as st:
+                r = closed_loop(client, paths, c, a.decisions_per_caller, 0, "POST", body)
+            with db.superuser().connect() as cc:
+                applied = cc.execute(text("""SELECT count(*) FROM identity_adjudication d JOIN adjudication_request q USING (request_uid)
+                                              WHERE q.idempotency_key LIKE :k AND d.status = 'applied'"""), {"k": f"%bench-conc-{c:02d}-%"}).scalar()
+            decision_sweep.append({**r, "decisions_applied": int(applied), "resources": st.result})
+        doc["decision_concurrency"] = {"what": "POST /v1/match-proposals/{uid}/adjudications ('different') by concurrent reviewers, each on "
+                                               "its own proposal; one adjudication worker applies them (by design); latency = until the "
+                                               "applied decision is answered", "results": decision_sweep}
 
         # ---- property hierarchy: SYNTHETIC units on a simulated provenance record ---------------------------------------
         from PE.twin.identity import hierarchy as H
@@ -425,9 +692,11 @@ def main() -> int:
                                                      [f"/v1/assets/{i}/hierarchy" for i in hb], **kw))
         with w.connect() as c:
             integrity = R.registry_integrity(c)
+        doc["resource_stages"] = stages
         doc["memory"] = {"benchmark_process_peak_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
                          "twin_api_process_peak_rss_mb": vm_hwm_mb(api_proc.pid), "adjudication_worker_peak_rss_mb": vm_hwm_mb(worker_proc.pid),
                          "database_size_mb": round(one("SELECT pg_database_size(current_database())") / 1048576, 1)}
+        doc["code_identity"]["schema_version_in_the_measured_database"] = one("SELECT max(version) FROM twin_schema_migrations")
         doc["final_registry"] = {"building_identities": one("SELECT count(*) FROM asset WHERE kind = 'building'"),
                                  "proposals": one("SELECT count(*) FROM match_proposal"),
                                  "adjudications_applied": one("SELECT count(*) FROM identity_adjudication WHERE status = 'applied'"),

@@ -251,17 +251,36 @@ def test_a_migration_that_fails_at_its_very_end_leaves_no_trace_and_is_applied_o
     sup.dispose()
 
 
-def test_a_migration_whose_session_is_killed_is_rolled_back_and_the_lock_is_released(new_twin, tmp_path, monkeypatch):
-    """An interrupted migration: the migrating backend is terminated while migration 0010 is still running (its
-    objects exist inside the open transaction). PostgreSQL discards the transaction; the advisory lock that
-    serialises runners goes with the session; the next run applies the migration."""
+GATE_KEY = 0x57533162          # an advisory-lock key of this test only (the runner's own key is MG._LOCK_KEY)
+
+
+def test_a_migration_whose_backend_is_terminated_is_rolled_back_and_the_lock_is_released(new_twin, tmp_path, monkeypatch):
+    """An interrupted migration, deterministically. Migration 0010 is made to wait — AFTER its last statement, inside
+    its transaction — for an advisory lock this test holds. The backend that waits for that lock IS the backend that
+    is executing 0010: it is identified by that wait (not by timing or by the text of a query), shown to hold the
+    runner's migration lock and an exclusive lock on the table 0010 alters, with an open transaction and a transaction
+    id — and exactly that backend is terminated. PostgreSQL discards the transaction: no object, no row, no version
+    record and no lock of it remain; the next run applies the migration; a further run applies nothing."""
     import threading
     import time
+    from .helpers import insert_assets_with_footprints, points, simulated_provenance
     real_dir = MG.MIGRATIONS_DIR
     db = new_twin(target=9)
+    with db.worker().begin() as c:                                       # data the migration would touch: lineage rows
+        prov = simulated_provenance(c)
+        insert_assets_with_footprints(c, prov, points(3))
+        c.execute(text("INSERT INTO asset_lineage (event_type, from_assets, to_assets, evidence_ref) "
+                       "SELECT 'retirement', ARRAY[asset_uid], '{}', 'synthetic' FROM asset"))
     sup = db.superuser()
-    before = catalog_lines(sup)
-    _doctored(tmp_path, monkeypatch, 10, "SELECT pg_sleep(30);")
+    tables = ("asset", "asset_lineage", "asset_geometry_version", "provenance", "twin_schema_migrations")
+    rows = lambda: {t: _one(sup, f"SELECT count(*) || ':' || md5(coalesce(string_agg(md5(x::text), '' ORDER BY md5(x::text)), '')) FROM {t} x")   # noqa: E731
+                    for t in tables}
+    before, before_rows = catalog_lines(sup), rows()
+    assert _one(sup, "SELECT count(*) FROM asset_lineage") == 3
+    _doctored(tmp_path, monkeypatch, 10, f"SET LOCAL lock_timeout = 0;\nSELECT pg_advisory_xact_lock({GATE_KEY});")
+    gate = sup.connect()
+    gate.execute(text("SELECT pg_advisory_lock(:k)"), {"k": GATE_KEY})   # a SESSION lock: held until released below
+    gate.commit()
     outcome = {}
 
     def run():
@@ -271,24 +290,70 @@ def test_a_migration_whose_session_is_killed_is_rolled_back_and_the_lock_is_rele
             outcome["error"] = exc
     t = threading.Thread(target=run)
     t.start()
-    killed = 0
-    for _ in range(100):
-        time.sleep(0.1)
-        with sup.begin() as c:
-            killed = c.execute(text("SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = current_database() "
-                                    "AND pid <> pg_backend_pid() AND wait_event = 'PgSleep' AND state = 'active'")).scalar()
-        if killed:
-            break
-    t.join(timeout=30)
-    assert killed == 1 and not t.is_alive() and "error" in outcome and "done" not in outcome
-    with sup.connect() as c:
-        assert c.execute(text("SELECT max(version) FROM twin_schema_migrations")).scalar() == 9
-        assert c.execute(text("SELECT to_regproc('twin_asset_unit_final_state')")).scalar() is None
-        assert c.execute(text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")).scalar() == 0
+    try:
+        # the backend that WAITS for the gate — there can be only one, and it is inside migration 0010
+        pid, deadline = None, time.monotonic() + 120
+        while pid is None and time.monotonic() < deadline and t.is_alive():
+            waiting = _all(sup, "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = 0 AND objid = :k", k=GATE_KEY)
+            pid = waiting[0][0] if waiting else None
+            if pid is None:
+                time.sleep(0.05)
+        assert pid is not None, outcome
+        assert len(waiting) == 1
+        state = _all(sup, """SELECT datname = current_database(), state, wait_event_type, wait_event, xact_start IS NOT NULL,
+                                    backend_xid IS NOT NULL, pid <> pg_backend_pid() FROM pg_stat_activity WHERE pid = :p""", p=pid)
+        assert state == [(True, "active", "Lock", "advisory", True, True, True)], state      # its transaction is open and has written
+        held = {(r[0], r[1]) for r in _all(sup, """
+            SELECT CASE locktype WHEN 'advisory' THEN 'advisory:' || objid::text ELSE relation::regclass::text END, mode
+              FROM pg_locks WHERE pid = :p AND granted AND (locktype = 'advisory' OR relation = 'asset_lineage'::regclass)""", p=pid)}
+        assert (f"advisory:{MG._LOCK_KEY}", "ExclusiveLock") in held                          # it is the migration runner …
+        assert ("asset_lineage", "AccessExclusiveLock") in held                               # … and 0010's ALTER TABLE has run in it
+        # nothing of the open transaction is visible outside it
+        assert _one(sup, "SELECT max(version) FROM twin_schema_migrations") == 9
+        assert _one(sup, "SELECT count(*) FROM pg_stat_activity WHERE pid = :p", p=pid) == 1
+        assert _one(sup, "SELECT pg_terminate_backend(:p)", p=pid) is True                    # exactly that backend
+        t.join(timeout=60)
+        assert not t.is_alive() and "error" in outcome and "done" not in outcome, outcome
+        deadline = time.monotonic() + 30
+        while _one(sup, "SELECT count(*) FROM pg_stat_activity WHERE pid = :p", p=pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert _one(sup, "SELECT count(*) FROM pg_stat_activity WHERE pid = :p", p=pid) == 0  # the backend is gone
+    finally:
+        gate.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": GATE_KEY})
+        gate.commit()
+        gate.close()
+        t.join(timeout=60)
+    # no partial schema change, no version record, no partial data change, no lock left behind
+    assert _one(sup, "SELECT max(version) FROM twin_schema_migrations") == 9
+    assert _one(sup, "SELECT count(*) FROM twin_schema_migrations WHERE version = 10") == 0
     assert catalog_lines(sup) == before
+    assert _one(sup, "SELECT to_regproc('twin_asset_unit_final_state')") is None
+    assert _one(sup, "SELECT count(*) FROM information_schema.columns WHERE table_name = 'asset_lineage' AND column_name = 'event_seq'") == 0
+    assert rows() == before_rows
+    assert _all(sup, "SELECT locktype, mode FROM pg_locks WHERE locktype = 'advisory'") == []
+    for role in ("twin_worker", "twin_api"):                             # still a working version-9 database
+        with db.engine(role).connect() as c:
+            assert schema_check.findings(c, db.model, expected_version=9) == [], role
+    # retry, then idempotent re-execution
     monkeypatch.setattr(MG, "MIGRATIONS_DIR", real_dir)
-    assert db.migrate() == [10] and db.migrate() == []
+    assert db.migrate() == [10]
+    assert db.migrate() == []
+    assert _one(sup, "SELECT max(version) FROM twin_schema_migrations") == 10
+    assert catalog_lines(sup) == catalog_lines(new_twin().superuser())
+    assert _all(sup, "SELECT event_seq FROM asset_lineage ORDER BY event_seq") == [(1,), (2,), (3,)]      # the rows survived and are numbered
+    assert {t: v for t, v in rows().items() if t not in ("asset_lineage", "twin_schema_migrations")} == {
+        t: v for t, v in before_rows.items() if t not in ("asset_lineage", "twin_schema_migrations")}
     sup.dispose()
+
+
+def _one(engine, sql: str, **kw):
+    with engine.connect() as c:
+        return c.execute(text(sql), kw).scalar()
+
+
+def _all(engine, sql: str, **kw):
+    with engine.connect() as c:
+        return [tuple(r) for r in c.execute(text(sql), kw)]
 
 
 def test_a_database_that_runs_ws1a_upgrades_to_0010_without_touching_a_row_and_gains_the_new_rules(new_twin, ws1_runs):
@@ -349,11 +414,28 @@ def test_a_database_that_runs_ws1a_upgrades_to_0010_without_touching_a_row_and_g
     changed = sorted({" ".join(x.split(" ")[:2]) for x in (before - after)})
     assert changed == ["fn twin_adjudication_request_check", "fn twin_asset_hierarchy_check", "fn twin_asset_lineage_check",
                        "fn twin_identity_adjudication_check", "fn twin_identity_resolution_check"]
-    added = sorted({" ".join(x.split(" ")[:2]) for x in (after - before)} - set(changed))
-    assert [x for x in added if x.startswith("fn ")] == ["fn twin_asset_unit_final_state", "fn twin_restricted_access_audit_stamp"]
-    # no table and no view; one column with its index: the order of lineage events
-    assert not [x for x in added if x.startswith(("tbl ", "view "))]
-    assert [x for x in (after - before) if x.startswith(("col ", "idx ")) and "event_seq" not in x] == []
+    gained = after - before
+    # every changed function is there again under another body; exactly two functions are new
+    assert sorted({" ".join(x.split(" ")[:2]) for x in gained if x.startswith("fn ")}) == sorted(
+        changed + ["fn twin_asset_unit_final_state", "fn twin_restricted_access_audit_stamp"])
+    # Everything else the upgrade added to the catalogue, line for line — nothing is waved through by a prefix:
+    # the order column of asset_lineage, its unique index, the identity sequence behind it with the owner and the
+    # grants the role model gives every sequence, and the two triggers. No table, no view, no other column or index.
+    assert sorted(x for x in gained if not x.startswith("fn ")) == sorted([
+        "col asset_lineage.event_seq bigint true ",
+        "idx CREATE UNIQUE INDEX ux_asset_lineage_event_seq ON public.asset_lineage USING btree (event_seq)",
+        "own asset_lineage_event_seq_seq twin_owner",
+        "acl asset_lineage_event_seq_seq {twin_owner=rwU/twin_owner,twin_worker=rU/twin_owner,twin_api=r/twin_owner,"
+        "twin_reviewer=r/twin_owner,twin_backup=r/twin_owner}",
+        "trg asset O CREATE TRIGGER trg_asset_unit_final_state BEFORE UPDATE OF status ON public.asset FOR EACH ROW "
+        "EXECUTE FUNCTION twin_asset_unit_final_state()",
+        "trg restricted_access_audit O CREATE TRIGGER trg_restricted_access_audit_stamp BEFORE INSERT ON public.restricted_access_audit "
+        "FOR EACH ROW EXECUTE FUNCTION twin_restricted_access_audit_stamp()"])
+    assert {x.split(" ")[0] for x in (before - after)} == {"fn"}         # nothing but five function bodies was replaced
+    # the column is an identity column that nobody can write, and the index is the one the catalogue line names
+    assert ops.rows("""SELECT a.attidentity::text, i.indisunique, i.indisvalid FROM pg_attribute a
+                         JOIN pg_index i ON i.indrelid = a.attrelid AND i.indkey::text = a.attnum::text
+                        WHERE a.attrelid = 'asset_lineage'::regclass AND a.attname = 'event_seq'""") == [("a", True, True)]
     # events written before the upgrade are numbered once, each with its own position
     seq = [r[0] for r in ops.rows("SELECT event_seq FROM asset_lineage ORDER BY event_seq")]
     assert len(set(seq)) == len(seq) > 0

@@ -9,6 +9,10 @@ and each npm package-lock.json. This compares its advisories with the recorded b
   * FAILS on any CRITICAL or HIGH advisory not in the baseline — or one whose severity cannot be
     determined (fail closed). A newly PUBLISHED advisory against an existing pin fails too: it must
     be triaged (fixed, or recorded with a disposition) before the next merge;
+  * an advisory accepted in the baseline for SOME locks is new — and blocking at CRITICAL / HIGH — in a lock the
+    baseline entry does not list: a disposition is a judgement about where a package is used (runtime, reachable,
+    dev-only), so a vulnerable version brought into another lock is triaged again (M5.2 WS1 acceptance-gap
+    closure: vitest 1.6.1 / tinypool 0.8.4 entered the twin web client's lock unnoticed this way);
   * reports, without failing, new MODERATE/LOW advisories and baseline entries no longer present;
   * writes the full table to <report-dir>/vulnerabilities.md.
 
@@ -88,14 +92,21 @@ def main() -> int:
         return 0
 
     new = {k: v for k, v in found.items() if k not in known}
+    # the same advisory, accepted for other locks only
+    new_scope = {k: sorted(set(v["scopes"]) - set(known[k].get("locks", [])))
+                 for k, v in found.items() if k in known and known[k].get("locks") and set(v["scopes"]) - set(known[k]["locks"])}
+    for k, scopes in new_scope.items():
+        new[k] = {**found[k], "scopes": set(scopes), "new_lock_only": True}
     blocking = {k: v for k, v in new.items() if v["severity"] in BLOCKING}
     gone = sorted(k for k in known if k not in found)
     rows = ["| ecosystem | package | version | advisory | severity | dev-only | locks | fixed in | status |",
             "|---|---|---|---|---|---|---|---|---|"]
     for k in sorted(found, key=lambda k: (-ORDER[found[k]["severity"]], k)):
         e = found[k]
-        status = ("baseline: " + known[k]["disposition"]) if k in known else (
+        status = ("baseline: " + known[k]["disposition"]) if k in known and k not in new else (
             "**NEW — BLOCKING**" if k in blocking else "new (non-blocking)")
+        if k in new_scope:
+            status += f" (accepted for other locks; new in {', '.join(new_scope[k])})"
         rows.append(f"| {k[0]} | {k[1]} | {k[2]} | {k[3]} | {e['severity']} | {'yes' if e['dev_only'] else 'no'} "
                     f"| {', '.join(sorted(e['scopes']))} | {', '.join(sorted(e['fixed'])) or '—'} | {status} |")
     report_dir.mkdir(parents=True, exist_ok=True)
@@ -111,7 +122,8 @@ def main() -> int:
         print(f"  BLOCKING  {k[0]} {k[1]} {k[2]} {k[3]} [{b['severity']}] in {sorted(b['scopes'])} — "
               f"fixed in {sorted(b['fixed']) or 'no release yet'}: {b['summary'][:100]}")
     for k in sorted(set(new) - set(blocking)):
-        print(f"  new       {k[0]} {k[1]} {k[2]} {k[3]} [{new[k]['severity']}]")
+        where = f" — accepted elsewhere, new in {', '.join(new_scope[k])}" if k in new_scope else ""
+        print(f"  new       {k[0]} {k[1]} {k[2]} {k[3]} [{new[k]['severity']}]{where}")
     for k in gone:
         print(f"  resolved  {k[0]} {k[1]} {k[2]} {k[3]} — remove it from the baseline")
     print(f"full table: {report_dir / 'vulnerabilities.md'}")

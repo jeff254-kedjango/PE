@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Twin API — FastAPI on :8003 (PE/twin/api): permanent identity, spatial lookup, match evidence, reviewer decisions.
+# Twin API — FastAPI on :8005 (PE/twin/api): permanent identity, spatial lookup, match evidence, reviewer decisions.
 # Reads with the twin_api credential; files reviewer decisions with twin_reviewer. Start the worker that applies
 # them beside it:  dev/twin-adjudications.sh
 #
@@ -7,7 +7,7 @@
 # never a live one — and the Weespas session authority (dev/weespas-backend.sh) with PE_TWIN_INTROSPECTION_SECRET.
 . "$(dirname "$0")/lib.sh"
 
-PORT="${TWIN_API_PORT:-8003}"
+PORT="${TWIN_API_PORT:-8005}"
 require_port_free "$PORT" "twin API"
 : "${PE_TWIN_API_DATABASE_URL:?set PE_TWIN_API_DATABASE_URL in dev/dev.env (a disposable twin database, role twin_api)}"
 TWIN_VENV="${TWIN_VENV:-$PE_ROOT/.ci-work/venvs/twin/bin}"

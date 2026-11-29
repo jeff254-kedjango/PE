@@ -118,8 +118,38 @@ def cluster(_shared_benchmark_lock):
         c.start()
     except subprocess.CalledProcessError as exc:
         require_or_skip(f"could not start a throwaway PostgreSQL: {exc.stderr[-300:]!r}")
+    if os.environ.get("TWIN_CLUSTER_RECORD"):
+        _record_cluster(c, Path(os.environ["TWIN_CLUSTER_RECORD"]))
     yield c
     c.stop()
+
+
+def _record_cluster(c: Cluster, path: Path) -> None:
+    """What this session's disposable cluster IS, for an acceptance record (dev/m5/identity_db_acceptance.py): its
+    system identifier (unique per initdb — two sessions with different identifiers used different clusters), the
+    server and PostGIS versions, and every setting that is not a built-in default."""
+    import json
+    c.admin('CREATE DATABASE "cluster_record_probe"')
+    try:
+        eng = create_engine(c.url("cluster_record_probe"), isolation_level="AUTOCOMMIT", poolclass=NullPool)
+        with eng.connect() as conn:
+            conn.execute(text("CREATE EXTENSION postgis"))
+            one = lambda sql: conn.execute(text(sql)).scalar()   # noqa: E731
+            doc = {"system_identifier": c.system_identifier(), "server_version": one("SHOW server_version"),
+                   "server_version_num": int(one("SHOW server_version_num")), "postgis_full_version": one("SELECT postgis_full_version()"),
+                   "postgis_lib_version": one("SELECT postgis_lib_version()"), "geos": one("SELECT postgis_geos_version()"),
+                   "proj": one("SELECT postgis_proj_version()"), "data_directory": one("SHOW data_directory"), "port": c.port,
+                   "superuser": c.superuser, "initdb": "--auth=trust -E UTF8 --locale=C (twin/tests/conftest.py)",
+                   "cluster_started_at": str(one("SELECT pg_postmaster_start_time()")),
+                   "databases_at_start": [r[0] for r in conn.execute(text("SELECT datname FROM pg_database ORDER BY 1"))],
+                   "settings_not_default": {r[0]: r[1] for r in conn.execute(text(
+                       "SELECT name, setting || coalesce(' ' || unit, '') FROM pg_settings WHERE source NOT IN ('default', 'override') ORDER BY 1"))},
+                   "disposable": "created by initdb for this test session under the system temp directory; stopped and removed at its end"}
+        eng.dispose()
+    finally:
+        c.admin('DROP DATABASE "cluster_record_probe" WITH (FORCE)')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
 
 
 @dataclass

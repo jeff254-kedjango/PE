@@ -327,10 +327,53 @@ def test_the_api_refuses_database_credentials_that_are_not_what_the_role_model_s
             assert c.exec_driver_sql("""SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                                          WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
                                            AND has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')""").scalar() == 0
-            assert c.exec_driver_sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' "
-                                     "AND CASE WHEN c.relkind = 'S' THEN has_sequence_privilege(c.oid, 'USAGE, UPDATE') ELSE false END").scalar() == 0
             assert c.exec_driver_sql("SELECT has_database_privilege(current_database(), 'CREATE') OR has_schema_privilege('public', 'CREATE')"
                                      ).scalar() is False
+        # sequences — the catalogue of SEQUENCES (pg_sequence), so that the privilege function is asked about sequences
+        # only. (Asked of every relation of pg_class it fails on the first index: "provenance_pkey" is not a sequence.)
+        for eng, usable in ((read, 0), (review, 0)):
+            with eng.connect() as c:
+                total, may_use = c.exec_driver_sql("""
+                    SELECT count(*), count(*) FILTER (WHERE has_sequence_privilege(s.seqrelid, 'USAGE, UPDATE'))
+                      FROM pg_sequence s JOIN pg_class k ON k.oid = s.seqrelid JOIN pg_namespace n ON n.oid = k.relnamespace
+                     WHERE n.nspname = 'public'""").one()
+                assert total >= 5 and may_use == usable                  # the sequences exist, and were all examined
+        # … and the start-up check reports a credential that may advance one
+        with owner.begin() as c:
+            c.exec_driver_sql(f'GRANT USAGE ON SEQUENCE asset_lineage_event_seq_seq TO "{db.model.readonly[0]}"')
+        try:
+            problems = verify_credentials(read, review)
+            assert len(problems) == 1 and "may use or set 1 sequence(s) — asset_lineage_event_seq_seq" in problems[0], problems
+        finally:
+            with owner.begin() as c:
+                c.exec_driver_sql(f'REVOKE USAGE ON SEQUENCE asset_lineage_event_seq_seq FROM "{db.model.readonly[0]}"')
+        assert verify_credentials(read, review) == []
+        # a membership that lets the read role SET ROLE to the worker — NOINHERIT, so that no table privilege of its
+        # own changes and has_table_privilege() alone would not see it (acceptance-gap closure) — is refused …
+        with owner.begin() as c:
+            c.exec_driver_sql(f'ALTER ROLE "{db.model.readonly[0]}" NOINHERIT')
+            c.exec_driver_sql(f'GRANT "{db.model.readwrite[0]}" TO "{db.model.readonly[0]}"')
+        try:
+            with read.connect() as c:
+                assert c.exec_driver_sql("""SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                                             WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+                                               AND has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')""").scalar() == 0
+            problems = verify_credentials(read, review)
+            assert len(problems) == 1 and f"can SET ROLE to {db.model.readwrite[0]}" in problems[0], problems
+        finally:
+            with owner.begin() as c:
+                c.exec_driver_sql(f'REVOKE "{db.model.readwrite[0]}" FROM "{db.model.readonly[0]}"')
+                c.exec_driver_sql(f'ALTER ROLE "{db.model.readonly[0]}" INHERIT')
+        # … and so is the right to create temporary tables
+        with owner.begin() as c:
+            c.exec_driver_sql(f'GRANT TEMPORARY ON DATABASE "{db.name}" TO "{db.model.submitter_roles[0]}"')
+        try:
+            problems = verify_credentials(read, review)
+            assert len(problems) == 1 and "TWIN_REVIEW_DATABASE_URL" in problems[0] and "temporary tables" in problems[0], problems
+        finally:
+            with owner.begin() as c:
+                c.exec_driver_sql(f'REVOKE TEMPORARY ON DATABASE "{db.name}" FROM "{db.model.submitter_roles[0]}"')
+        assert verify_credentials(read, review) == []
     finally:
         for e in (read, review, worker, owner):
             e.dispose()
@@ -437,3 +480,71 @@ def test_lists_of_one_asset_are_bounded_and_keep_the_newest(api, monkeypatch):
     monkeypatch.setattr(api_config, "DETAIL_MAX", 2)
     bounded = api.get(f"/v1/assets/{b.wsp_id}/lineage").json()["events"]
     assert bounded == events[-2:]                                        # the newest two, still oldest first
+
+
+# ---- database roles: the whole matrix, from the catalogue -----------------------------------------------------------
+def test_every_database_role_holds_exactly_what_the_role_model_gives_it(api):
+    """Least privilege, read from the catalogue with the privilege functions of PostgreSQL — for every table and
+    every sequence of the schema and for each role: the API's read role, the reviewer-request role, the worker, the
+    owner and the migrator. Tables come from pg_class restricted to tables, sequences from pg_sequence."""
+    db = api.ops.db
+    m = db.model
+    api_role, reviewer_role, worker = m.readonly[0], m.submitter_roles[0], m.readwrite[0]
+    sup = db.superuser()
+    try:
+        with sup.connect() as c:
+            q = lambda sql, **kw: [tuple(r) for r in c.exec_driver_sql(sql, kw)]   # noqa: E731
+            tables = [r[0] for r in q("""SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                                          WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relname <> 'spatial_ref_sys' ORDER BY 1""")]
+            sequences = [r[0] for r in q("""SELECT s.seqrelid::regclass::text FROM pg_sequence s JOIN pg_class k ON k.oid = s.seqrelid
+                                              JOIN pg_namespace n ON n.oid = k.relnamespace WHERE n.nspname = 'public' ORDER BY 1""")]
+            assert len(tables) > 40 and len(sequences) >= 5 and "asset_lineage_event_seq_seq" in sequences
+
+            def table_privs(role):
+                return {t: {p for p in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+                            if q("SELECT has_table_privilege(%(r)s, %(t)s, %(p)s)", r=role, t=f'public."{t}"', p=p)[0][0]} for t in tables}
+
+            def sequence_privs(role):
+                return {s_: {p for p in ("SELECT", "USAGE", "UPDATE")
+                             if q("SELECT has_sequence_privilege(%(r)s, %(s)s, %(p)s)", r=role, s=s_, p=p)[0][0]} for s_ in sequences}
+            # twin_api: SELECT, and nothing else, anywhere
+            assert {frozenset(v) for v in table_privs(api_role).values()} == {frozenset({"SELECT"})}
+            assert {frozenset(v) for v in sequence_privs(api_role).values()} <= {frozenset({"SELECT"}), frozenset()}
+            # twin_reviewer: SELECT everywhere; INSERT on its two tables and on no other; no sequence it can advance
+            rv = table_privs(reviewer_role)
+            assert {t for t, v in rv.items() if v != {"SELECT"}} == set(m.submitter_tables(reviewer_role)) == {
+                "adjudication_request", "restricted_access_audit"}
+            assert all(rv[t] == {"SELECT", "INSERT"} for t in m.submitter_tables(reviewer_role))
+            assert {frozenset(v) for v in sequence_privs(reviewer_role).values()} <= {frozenset({"SELECT"}), frozenset()}
+            # twin_worker: application writes only — never TRUNCATE / REFERENCES / TRIGGER, no UPDATE or DELETE on an
+            # append-only table, nothing but SELECT on what only a migration writes
+            wk = table_privs(worker)
+            assert not [t for t, v in wk.items() if v & {"TRUNCATE", "REFERENCES", "TRIGGER"}]
+            assert not [t for t in m.append_only if t in wk and wk[t] & {"UPDATE", "DELETE"}]
+            assert all(wk[t] == {"SELECT"} for t in m.migration_only if t in wk)
+            assert {"INSERT"} <= wk["asset"] and "INSERT" in wk["identity_adjudication"] and "INSERT" in wk["match_proposal"]
+            assert {frozenset(v) for v in sequence_privs(worker).values()} <= {frozenset({"SELECT", "USAGE"})}       # nextval, never setval
+            # nobody at run time owns, creates, administers or inherits the owner
+            for role in m.runtime:
+                assert q("""SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication, rolcanlogin
+                              FROM pg_roles WHERE rolname = %(r)s""", r=role) == [(False, True)], role
+                assert q("SELECT has_schema_privilege(%(r)s, 'public', 'CREATE'), has_database_privilege(%(r)s, current_database(), 'CREATE'), "
+                         "has_database_privilege(%(r)s, current_database(), 'TEMPORARY')", r=role) == [(False, False, False)], role
+                assert q("SELECT pg_has_role(%(r)s, %(o)s, 'MEMBER'), pg_has_role(%(r)s, %(g)s, 'MEMBER')", r=role, o=m.owner, g=m.migrator) == [
+                    (False, False)], role
+            # owner and migrator are separate: the owner owns everything and cannot log in; the migrator can log in,
+            # owns nothing, holds no privilege of its own on any table, and reaches the owner only by SET ROLE
+            assert q("SELECT rolcanlogin, rolsuper, rolcreaterole FROM pg_roles WHERE rolname = %(r)s", r=m.owner) == [(False, False, False)]
+            assert q("SELECT rolcanlogin, rolsuper, rolcreaterole, rolinherit FROM pg_roles WHERE rolname = %(r)s", r=m.migrator) == [
+                (True, False, False, False)]
+            assert q("SELECT pg_has_role(%(g)s, %(o)s, 'MEMBER'), pg_has_role(%(g)s, %(o)s, 'USAGE')", g=m.migrator, o=m.owner) == [(True, False)]
+            owners = {r[0] for r in q("""SELECT pg_get_userbyid(c.relowner) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                                          WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'S', 'v') AND c.relname NOT IN
+                                                ('spatial_ref_sys', 'geometry_columns', 'geography_columns')""")}
+            assert owners == {m.owner}
+            assert not [t for t, v in table_privs(m.migrator).items() if v]
+            # no function runs with its owner's rights
+            assert q("""SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                         WHERE n.nspname = 'public' AND p.prosecdef AND pg_get_userbyid(p.proowner) = %(o)s""", o=m.owner) == [(0,)]
+    finally:
+        sup.dispose()

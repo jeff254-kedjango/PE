@@ -114,10 +114,17 @@ test('a signed-in user who is not a reviewer sees identities, not the review wor
   await expect(page.getByTestId('asset-wsp-id')).toHaveText(state.assets.FAR);
   await expect(page.getByTestId('asset-status')).toHaveText('active');
   await expect(page.getByTestId('asset-decisions')).toHaveCount(0);
-  // restricted dwellings are withheld; the public part is shown
+  // the public part is shown; restricted dwellings are not — and (WS1.b) a session that is not a reviewer is not even
+  // told whether dwelling records exist: nothing on the page mentions them, and the API answers "not_disclosed"
   await expect(page.getByTestId('asset-hierarchy')).toContainText(state.units.part);
   await expect(page.getByTestId('asset-panel')).not.toContainText(state.units.dwelling);
-  await expect(page.getByTestId('asset-panel')).toContainText('restricted');
+  await expect(page.getByTestId('asset-panel')).not.toContainText('restricted');
+  await expect(page.getByTestId('asset-panel')).not.toContainText('Dwelling');
+  const hierarchy = await api(tok, `/v1/assets/${state.assets.FAR}/hierarchy`);
+  expect(hierarchy.body.restricted_relations).toBe('not_disclosed');
+  expect(JSON.stringify(hierarchy.body)).not.toContain(state.units.dwelling);
+  const asReviewer = await api(await token('weespas-user-0042', 'staff'), `/v1/assets/${state.assets.FAR}/hierarchy`);
+  expect(asReviewer.body.restricted_relations).toBe('withheld');             // a reviewer is told; reading them needs a reason
   // nothing reviewer-only was even requested …
   expect(calls.filter((p) => /review-queue|match-proposals|adjudications|candidates/.test(p))).toEqual([]);
   // … and asking anyway is refused by the API
@@ -425,21 +432,41 @@ test('a session that ends while the workbench is open is told so and sees no mor
   const done = capture(page, testInfo);
   const sub = 'weespas-user-0200';
   const tok = await token(sub, 'staff');
-  // The gate sends a visitor whose session ended to sign in again (after 1.6 s). The navigation is held back here
-  // so that what the visitor is TOLD can be read; that it was attempted is asserted below.
+  // What the visitor is TOLD is read as ONE snapshot, inside the page, at the first moment the session-ended state is
+  // rendered — before the gate's 1.6 s redirect to sign-in can replace the page. (Acceptance history: the earlier
+  // version read it with separate assertions after clicking a tab with a 5 s timeout; when the 401 arrived first the
+  // tab was already gone, the click waited, the redirect fired and every check looked at another page — 2 failures in
+  // 5 runs of the WS1.b closure. A follow-up that held the sign-in request and asserted the old page was still shown
+  // afterwards asserted something that is not required — after the redirect the sign-in page is what the visitor
+  // should see — and failed once. Both are kept in .ci-work/m5-2/ws1b-closure/evidence/twin-e2e-attempts/.)
   const loginAttempts = [];
-  await page.route(`${state.authority_url}/login*`, async (route) => { loginAttempts.push(route.request().url()); await route.abort(); });
+  await page.route(`${state.authority_url}/login*`, async (route) => {
+    loginAttempts.push(route.request().url());
+    await route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>sign in</title><p data-testid="weespas-sign-in">Weespas sign-in (test)</p>' });
+  });
   await open(page, tok);
   await expect(page.getByTestId('queue-item').first()).toBeVisible();
+  const told = page.waitForFunction(() => {
+    const el = document.querySelector('[data-access-state="revoked"]');
+    return el && { text: document.body.innerText, workbench: document.querySelectorAll('[data-testid="identity-workbench"]').length,
+                   queueItems: document.querySelectorAll('[data-testid="queue-item"]').length, url: location.href };
+  }, null, { polling: 25, timeout: 30_000 });
   await setAccount(sub, { active: false });                                 // signed out in Weespas; the token is unchanged
-  // the next request of the workbench is refused with 401 (whichever it is: the click below, or the map loading)
-  await page.getByRole('tab', { name: 'Decided' }).click({ timeout: 5000 }).catch(() => undefined);
-  await expect(page.locator('[data-access-state="revoked"]')).toBeVisible();
-  await expect(page.getByText('Your session has ended')).toBeVisible();
-  await expect(page.getByTestId('identity-workbench')).toHaveCount(0);      // nothing keeps showing identity data
-  await expect(page.getByTestId('queue-item')).toHaveCount(0);
-  await expect.poll(() => loginAttempts.length).toBeGreaterThan(0);         // … and the visitor is sent to sign in
+  // the next request of the workbench is refused with 401 (whichever it is: the click below, or the map loading).
+  // The click may wait — for actionability, or for a tab the session-ended screen has already removed: the snapshot
+  // above is taken in the page meanwhile, so the wait cannot let the redirect overtake it. (A 300 ms timeout here
+  // gave up before the tab was clickable, so no request was made at all — final run 1 of the gap closure.)
+  await page.getByRole('tab', { name: 'Decided' }).click({ timeout: 5_000 }).catch(() => undefined);
+  const snapshot = await (await told).jsonValue();
+  expect(snapshot.text).toContain('Your session has ended');
+  expect(snapshot.workbench).toBe(0);                                       // nothing keeps showing identity data
+  expect(snapshot.queueItems).toBe(0);
+  expect(snapshot.text).not.toContain(state.assets.SAME);
+  // … and the visitor is then sent to sign in, once
+  await expect.poll(() => loginAttempts.length, { timeout: 15_000 }).toBeGreaterThan(0);
   expect(loginAttempts[0]).toContain('/login?next=insar');
+  await expect(page.getByTestId('weespas-sign-in')).toBeVisible();
+  // the token is refused by the API itself, whatever the page shows
   expect((await api(tok, '/v1/review-queue')).status).toBe(401);
   expect((await api(tok, `/v1/assets/${state.assets.FAR}`)).status).toBe(401);
   await done();

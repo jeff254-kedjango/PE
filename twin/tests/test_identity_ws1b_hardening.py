@@ -20,6 +20,7 @@ import datetime as dt
 import json
 import threading
 import time
+import uuid
 
 import psycopg2
 import pytest
@@ -27,6 +28,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from PE.twin.identity import adjudication as J
+from PE.twin.identity import admission as A
 from PE.twin.identity import hierarchy as H
 from PE.twin.identity import keys as K
 from PE.twin.identity import lifecycle as L
@@ -36,18 +38,34 @@ from PE.twin.identity import registration as R
 from .operations_support import REVIEWER, SYSTEM_POLICY, ops, reviewer_engine, simulated_provenance, ws1_runs, ws1_template  # noqa: F401
 from .test_identity_adjudication import adjudication_row, cand_ref, status
 from .test_identity_matching import setup_scenarios
-from .test_identity_registry_ops import decide, integrity, match, register
+from .test_identity_registry_ops import decide as decide_with_exact_key
+from .test_identity_registry_ops import integrity, match, register
 
 STATE_TABLES = ("asset", "asset_xref", "asset_lineage", "asset_geometry_version", "identity_admission", "identity_resolution",
                 "identity_resolution_member", "identity_decision", "wsp_identity_ledger", "asset_hierarchy")
 
 
+def fresh_key(label: str) -> str:
+    """An idempotency key no other operation has: the label (for the reader of a failure) and 96 random bits.
+
+    Independent operations must never share a key. In this module every helper that files, decides or registers
+    derives its key here, so two scenarios — two parameter sets of one test, two helpers of one scenario — cannot
+    collide by accident and be answered with IdempotencyConflict (three tests of this file once did). A test ABOUT
+    idempotency names its keys itself and calls the library directly: see the idempotency section below."""
+    return f"{label[:150]}:{uuid.uuid4().hex[:24]}"
+
+
+def decide(ops, proposal: dict, outcome: str, *, key: str, **kw) -> dict:
+    """File and apply a decision as an INDEPENDENT operation (a key of its own)."""
+    return decide_with_exact_key(ops, proposal, outcome, key=fresh_key(key), **kw)
+
+
 def file(ops, proposal: dict, outcome: str, *, key: str, reason: str = "synthetic decision", **kw) -> str:
-    """File a request as the reviewer credential — and do NOT apply it."""
+    """File a request as the reviewer credential, as an INDEPENDENT operation — and do NOT apply it."""
     re = reviewer_engine(ops.db)
     try:
         return J.submit(re, proposal_uid=proposal["proposal_uid"], evidence_fingerprint=proposal["evidence_fingerprint"],
-                        outcome=outcome, reason=reason, idempotency_key=key, **{**REVIEWER, **kw})["request_uid"]
+                        outcome=outcome, reason=reason, idempotency_key=fresh_key(key), **{**REVIEWER, **kw})["request_uid"]
     finally:
         re.dispose()
 
@@ -492,21 +510,19 @@ def test_no_decision_is_applied_to_an_identity_that_is_no_longer_active(ops, end
     s = setup_scenarios(ops)
     name = {"retired": "SAME", "demolished": "SAME", "split": "SPLIT"}[ended_by]
     cand = {"SAME": "SAME", "SPLIT": "SPLIT_2"}[name]
-    asset = s["assets"][name]
-    if True:
-        target = asset.wsp_id
-        p = ops.proposal(candidate_id=ops.candidate(cand, "microsoft"), b_wsp=target)
-        uid = file(ops, p, outcome, key=f"ended-{ended_by}-{outcome}", **kw)
-        w = ops.worker()
-        if ended_by == "retired":
-            L.retire(w, target, actor="registrar", reason="admitted in error (synthetic)")
-        elif ended_by == "demolished":
-            L.demolish(w, target, actor="county", reason="demolished (synthetic)", effective_date=dt.date(2026, 8, 1))
-        else:
-            other = ops.proposal(candidate_id=ops.candidate("SPLIT_1", "microsoft"), b_wsp=target)
-            assert decide(ops, other, "split", key=f"ended-by-a-split-{outcome}",
-                          payload={"children": [cand_ref(ops, "SPLIT_1"), cand_ref(ops, "SPLIT_2")]})["status"] == "applied"
-        w.dispose()
+    target = s["assets"][name].wsp_id
+    p = ops.proposal(candidate_id=ops.candidate(cand, "microsoft"), b_wsp=target)
+    uid = file(ops, p, outcome, key="decision-about-an-identity-that-ends", **kw)
+    w = ops.worker()
+    if ended_by == "retired":
+        L.retire(w, target, actor="registrar", reason="admitted in error (synthetic)")
+    elif ended_by == "demolished":
+        L.demolish(w, target, actor="county", reason="demolished (synthetic)", effective_date=dt.date(2026, 8, 1))
+    else:
+        other = ops.proposal(candidate_id=ops.candidate("SPLIT_1", "microsoft"), b_wsp=target)
+        assert decide(ops, other, "split", key="the-split-that-ends-it",
+                      payload={"children": [cand_ref(ops, "SPLIT_1"), cand_ref(ops, "SPLIT_2")]})["status"] == "applied"
+    w.dispose()
     assert status(ops, target) != "active"
     before = registry_digest(ops)
     res = apply(ops, uid)
@@ -595,37 +611,218 @@ def evidence_digest(ops) -> dict:
 
 
 def test_conversion_keeps_the_m4_candidate_its_records_and_its_confidence(ops):
-    """What a provisional M4 candidate carried is still there, value for value, after it became a permanent identity."""
+    """What a provisional M4 candidate carried is still there, value for value, after it became a permanent identity:
+    its run and candidate identifier, its member source records with their native identifiers and releases, the
+    provenance of its geometry, M4's confidence and pair evidence — read from the tables as the admission schema
+    defines them (identity_admission is keyed by asset_uid; its members by (asset_uid, footprint_id))."""
     evidence_before = evidence_digest(ops)
     rep = register(ops)
     assert rep["identities_created"] > 0
     rows = ops.rows("""
-        SELECT s.wsp_id, r.processing_run_id, a.candidate_id, ST_AsEWKB(c.geom) = ST_AsEWKB(g.geom), g.version,
+        SELECT s.wsp_id, s.asset_uid::text, r.processing_run_id, a.candidate_id, ST_AsEWKB(c.geom) = ST_AsEWKB(g.geom), g.version,
+               a.geometry_sha256 = c.geometry_sha256, a.geometry_provenance_uid = g.provenance_uid,
                ARRAY(SELECT f.source_record_key FROM m4_candidate_member m JOIN m4_source_footprint f
                        ON f.run_no = m.run_no AND f.footprint_id = m.footprint_id
                       WHERE m.run_no = a.run_no AND m.candidate_id = a.candidate_id ORDER BY 1),
                ARRAY(SELECT x.external_id FROM asset_xref x WHERE x.asset_uid = a.asset_uid AND x.valid_to IS NULL ORDER BY 1),
-               ARRAY(SELECT am.source_record_key FROM identity_admission_member am WHERE am.asset_uid = a.asset_uid ORDER BY 1)
+               ARRAY(SELECT am.source_record_key FROM identity_admission_member am WHERE am.asset_uid = a.asset_uid ORDER BY 1),
+               (SELECT count(*) FROM identity_admission_member am WHERE am.asset_uid = a.asset_uid AND am.is_representative
+                   AND am.footprint_id = a.representative_footprint_id),
+               EXISTS (SELECT 1 FROM wsp_identity_ledger l WHERE l.wsp_id = s.wsp_id), s.status, s.kind
           FROM identity_admission a JOIN asset s USING (asset_uid) JOIN m4_run r USING (run_no)
           JOIN m4_candidate c ON c.run_no = a.run_no AND c.candidate_id = a.candidate_id
           JOIN v_asset_current_geometry g ON g.asset_uid = a.asset_uid""")
     assert len(rows) == rep["identities_created"]
-    for wsp_id, rid, cand, same_bytes, version, members, xrefs, admitted in rows:
-        assert K.is_canonical_wsp_id(wsp_id) and rid == ops.rid and K.CANDIDATE_ID_RE.match(cand)
-        assert members == xrefs == admitted and members                 # every member record is referenced, none invented
+    for (wsp_id, asset_uid, rid, cand, same_bytes, version, sha_candidate, same_provenance, members, xrefs, admitted,
+         representative, in_ledger, state, kind) in rows:
+        # the two identities, each what it is: an internal UUID and a permanent external identifier
+        assert uuid.UUID(asset_uid).version == 4 and K.is_canonical_wsp_id(wsp_id) and K.parse_wsp_id(wsp_id)["kind"] == kind == "building"
+        assert asset_uid not in wsp_id and in_ledger and state == "active"
+        assert rid == ops.rid and K.CANDIDATE_ID_RE.match(cand)          # the M4 candidate it came from stays addressable
+        assert members == xrefs == admitted and members                  # every member record is referenced, none invented
         assert same_bytes is True and version == 1                       # the candidate's geometry is version 1, byte for byte
+        # … the admission records M4's own hash of that geometry (M4 hashes its canonical text, the registry the
+        # stored bytes: two definitions, so the bytes above are what is compared) and the provenance of the footprint
+        assert sha_candidate and same_provenance
+        assert representative == 1
+    assert len({r[0] for r in rows}) == len({r[1] for r in rows}) == len(rows)                     # one wsp_id per asset_uid
+    # source records: the original identifier and release of every referenced record are those of the source
+    refs = ops.rows("""
+        SELECT x.external_id, x.source_id, x.source_version, sr.source_release, r.source_native_id IS NOT NULL OR x.source_id LIKE '%%osm%%',
+               f.source_id, pr.source_id, pr.layer
+          FROM identity_admission a JOIN asset_xref x ON x.asset_uid = a.asset_uid
+          JOIN source_record r ON r.source_record_key = x.external_id
+          JOIN source_file sf ON sf.file_no = r.file_no JOIN source_release sr ON sr.release_no = sf.release_no
+          JOIN m4_source_footprint f ON f.run_no = a.run_no AND f.source_record_key = x.external_id
+          JOIN provenance pr ON pr.provenance_uid = a.geometry_provenance_uid""")
+    assert refs and len(refs) == sum(len(r[8]) for r in rows)
+    for key, xref_source, xref_release, release, _, footprint_source, prov_source, layer in refs:
+        assert K.SOURCE_RECORD_KEY_RE.match(key) and xref_source == footprint_source and xref_release == release
+        assert layer.startswith("source_footprints:") and prov_source.startswith("footprints.")
     # the confidence M4 gave the candidate is what the references carry (multi-source) — and it is none for a
     # single-source candidate, never an invented 1.0
-    for multi, m4_conf, xref_conf in ops.rows("""
+    confidences = ops.rows("""
             SELECT c.member_count > 1, c.match_confidence, x.match_confidence
               FROM identity_admission a JOIN m4_candidate c ON c.run_no = a.run_no AND c.candidate_id = a.candidate_id
-              JOIN asset_xref x ON x.asset_uid = a.asset_uid"""):
+              JOIN asset_xref x ON x.asset_uid = a.asset_uid""")
+    assert {r[0] for r in confidences} == {True, False}                  # the fixture holds both kinds
+    for multi, m4_conf, xref_conf in confidences:
         assert xref_conf == (m4_conf if multi else None)
+        assert m4_conf is None or 0 < m4_conf <= 1
+    # M4's pair evidence of a multi-source candidate is still on file, pair by pair, with its rule and features
+    pairs = ops.rows("""
+        SELECT p.rule, p.match_band, p.iou, p.match_confidence
+          FROM identity_admission a JOIN m4_candidate_member ma ON ma.run_no = a.run_no AND ma.candidate_id = a.candidate_id
+          JOIN m4_candidate_member mb ON mb.run_no = a.run_no AND mb.candidate_id = a.candidate_id AND mb.footprint_id > ma.footprint_id
+          JOIN m4_match_pair p ON p.run_no = a.run_no AND least(p.a_footprint_id, p.b_footprint_id) = ma.footprint_id
+                              AND greatest(p.a_footprint_id, p.b_footprint_id) = mb.footprint_id""")
+    assert pairs and all(rule and band and iou is not None for rule, band, iou, _ in pairs)
     # the provisional candidates are still exactly what M4 wrote: conversion reads the evidence, it does not edit it
     assert evidence_digest(ops) == evidence_before
     # candidates the policy does not cover were NOT converted, and say why
     not_issued = {k: v for k, v in rep["outcomes"].items() if k not in ("created", "reconciled")}
     assert sum(not_issued.values()) + rep["identities_created"] + rep["outcomes"].get("reconciled", 0) == rep["candidates_examined"]
+    assert not_issued and ops.scalar("""SELECT count(*) FROM m4_candidate c JOIN m4_run r USING (run_no)
+                                         WHERE r.processing_run_id = :r AND twin_candidate_state(c.run_no, c.candidate_id) = 'candidate'
+                                           AND NOT EXISTS (SELECT 1 FROM identity_admission a WHERE a.run_no = c.run_no
+                                                             AND a.candidate_id = c.candidate_id)""", r=ops.rid) == sum(not_issued.values())
+    # idempotency: converting again converts nothing and changes nothing
+    snapshot = registry_digest(ops)
+    again = register(ops)
+    assert again["identities_created"] == 0 and registry_digest(ops) == snapshot
+    # reconciliation: the SAME source records seen in another run resolve to the SAME identities — none is minted twice
+    identities = {r[0] for r in rows}
+    rid_b = ops.import_run("b")
+    rep_b = register(ops, run=rid_b)
+    assert rep_b["outcomes"].get("reconciled", 0) > 0
+    resolved = ops.rows("""SELECT s.wsp_id, x.resolution_kind FROM identity_resolution x JOIN asset s USING (asset_uid)
+                             JOIN m4_run r USING (run_no) WHERE r.processing_run_id = :r""", r=rid_b)
+    assert resolved and {w for w, _ in resolved} <= identities and {k for _, k in resolved} == {"source_record_identity"}
+    assert ops.scalar("SELECT count(*) FROM asset WHERE kind = 'building'") == len(identities) + rep_b["identities_created"]
+    assert {r[0] for r in ops.rows("SELECT wsp_id FROM asset WHERE kind = 'building'")} >= identities             # none replaced
+    assert integrity(ops)["status"] == "PASS"
+
+
+# ---- idempotency: one key, one operation ----------------------------------------------------------------------------
+def test_independent_operations_get_keys_of_their_own():
+    keys = [fresh_key(label) for label in ("a-decision", "a-decision", "the-split-that-ends-it") for _ in range(200)]
+    assert len(set(keys)) == len(keys) and all(8 <= len(k) <= 200 for k in keys)
+    assert len(fresh_key("x" * 500)) <= 200                              # whatever the label, the key fits the column
+
+
+def test_the_same_key_with_the_same_content_is_a_replay_and_with_other_content_is_refused(ops):
+    """Application-level idempotency, for each of the three operations that take a key: a decision request, an
+    admission, a unit registration. Same key + same content: the first result again, nothing new on file. Same key +
+    other content: IdempotencyConflict, nothing changed."""
+    # an admission (before anything else is registered: these two candidates have no identity yet)
+    w = ops.worker()
+    cand, far = ops.candidate("ADJACENT"), ops.candidate("MARGINAL")
+    admit = lambda c=cand, key="replay-admission-request", **kw: A.admit(   # noqa: E731
+        w, processing_run_id=ops.rid, candidate_id=c, idempotency_key=key,
+        **{"policy_id": SYSTEM_POLICY[0], "policy_version": SYSTEM_POLICY[1], "actor": "test", "reason": "synthetic", **kw})
+    a1 = admit()
+    assets = ops.scalar("SELECT count(*) FROM asset")
+    a2 = admit()
+    assert a1.created and not a2.created and (a2.wsp_id, a2.asset_uid, a2.outcome) == (a1.wsp_id, a1.asset_uid, "idempotent_replay")
+    with pytest.raises(A.IdempotencyConflict):
+        admit(c=far)                                                     # the key names another candidate
+    a3 = admit(key="another-key-for-the-same-candidate")                 # another key, the same candidate: the same identity
+    assert (a3.wsp_id, a3.created, a3.outcome) == (a1.wsp_id, False, "candidate_already_admitted")
+    assert ops.scalar("SELECT count(*) FROM asset") == assets
+    # a decision request
+    s = setup_scenarios(ops)
+    p = ops.proposal(candidate_id=ops.candidate("SAME", "microsoft"), b_wsp=s["assets"]["SAME"].wsp_id)
+    other = ops.proposal(a_wsp=s["assets"]["DUP"].wsp_id, b_wsp=s["assets"]["DUP_M"].wsp_id)
+    re = reviewer_engine(ops.db)
+    submit = lambda prop=p, key="replay-decision-request", **kw: J.submit(   # noqa: E731
+        re, proposal_uid=prop["proposal_uid"], evidence_fingerprint=prop["evidence_fingerprint"],
+        **{"outcome": "different", "reason": "two houses (synthetic)", "idempotency_key": key, **REVIEWER, **kw})
+    first = submit()
+    assert first["replay"] is False
+    for _ in range(3):
+        again = submit()
+        assert again == {**first, "replay": True}
+    assert ops.scalar("SELECT count(*) FROM adjudication_request") == 1
+    for change in ({"outcome": "same"}, {"reason": "another reason (synthetic)"}, {"reviewer_subject": "weespas-user-0999"},
+                   {"outcome": "not_a_building", "payload": {"applies_to": "candidate"}}, {"prop": other}):
+        with pytest.raises(A.IdempotencyConflict):
+            submit(**change)
+    assert ops.scalar("SELECT count(*) FROM adjudication_request") == 1
+    # the decision itself: applied once; applying the request again returns the decision on record
+    one, two = J.apply(w, first["request_uid"]), J.apply(w, first["request_uid"])
+    assert (one["status"], one["replay"], two["status"], two["replay"]) == ("applied", False, "applied", True)
+    assert one["adjudication_uid"] == two["adjudication_uid"] and ops.scalar("SELECT count(*) FROM identity_adjudication") == 1
+    assert submit() == {**first, "replay": True}                         # … and filing it again is still a replay
+    re.dispose()
+    # a unit registration
+    prov = simulated_provenance(ops.db)
+    reg = lambda key="replay-unit-registration", **kw: H.register_unit(   # noqa: E731
+        w, **{"kind": "dwelling", "provenance_uid": prov, "basis": "synthetic", "actor_subject": "weespas-user-0042",
+              "idempotency_key": key, "parent_wsp_id": a1.wsp_id, **kw})
+    u1, u2 = reg(), reg()
+    assert u1["created"] and not u2["created"] and u2["wsp_id"] == u1["wsp_id"]
+    for change in ({"kind": "building_part"}, {"parent_wsp_id": s["assets"]["FAR"].wsp_id}, {"attributes": {"level": 3}}):
+        with pytest.raises(A.IdempotencyConflict):
+            reg(**change)
+    assert ops.scalar("SELECT count(*) FROM asset WHERE kind IN ('dwelling', 'building_part')") == 1
+    w.dispose()
+    assert integrity(ops)["status"] == "PASS"
+
+
+def test_racing_requests_with_one_key_file_one_request_and_make_one_decision(ops):
+    """Eight sessions send the SAME decision with the SAME key at the same instant (a double click, a retry storm):
+    one request is on file and every caller gets it. Eight more send DIFFERENT content under one key: one is filed,
+    the others are refused. Then eight workers apply at once: one decision."""
+    s = setup_scenarios(ops)
+    p = ops.proposal(candidate_id=ops.candidate("SAME", "microsoft"), b_wsp=s["assets"]["SAME"].wsp_id)
+    n = 8
+
+    def race(make):
+        gate, results, errors = threading.Barrier(n), [], []
+
+        def run(i):
+            eng = reviewer_engine(ops.db)
+            try:
+                gate.wait(timeout=20)
+                results.append(make(eng, i))
+            except Exception as exc:                                     # noqa: BLE001 — sorted out by the caller
+                errors.append(exc)
+            finally:
+                eng.dispose()
+        threads = [threading.Thread(target=run, args=(i,)) for i in range(n)]
+        [t.start() for t in threads]
+        [t.join(timeout=60) for t in threads]
+        return results, errors
+    same, errors = race(lambda eng, i: J.submit(eng, proposal_uid=p["proposal_uid"], evidence_fingerprint=p["evidence_fingerprint"],
+                                                outcome="same", reason="one house (synthetic)", idempotency_key="racing-identical-request",
+                                                **REVIEWER))
+    assert not errors and len(same) == n
+    assert len({r["request_uid"] for r in same}) == 1 and sorted(r["replay"] for r in same) == [False] + [True] * (n - 1)
+    assert ops.scalar("SELECT count(*) FROM adjudication_request") == 1
+    differing, errors = race(lambda eng, i: J.submit(eng, proposal_uid=p["proposal_uid"], evidence_fingerprint=p["evidence_fingerprint"],
+                                                     outcome="different", reason=f"reason number {i} (synthetic)",
+                                                     idempotency_key="racing-conflicting-request", **REVIEWER))
+    assert len(differing) == 1 and len(errors) == n - 1 and all(isinstance(e, A.IdempotencyConflict) for e in errors), errors
+    assert ops.scalar("SELECT count(*) FROM adjudication_request") == 2
+    # the two requests conflict ('same' and 'different' about one evidence): applied by racing workers, one wins
+    uids = [same[0]["request_uid"], differing[0]["request_uid"]]
+    gate, applied, errors = threading.Barrier(n), [], []
+
+    def work(uid):
+        eng = ops.worker()
+        try:
+            gate.wait(timeout=20)
+            applied.append(J.apply(eng, uid))
+        except Exception as exc:                                         # noqa: BLE001
+            errors.append(exc)
+        finally:
+            eng.dispose()
+    threads = [threading.Thread(target=work, args=(uids[i % 2],)) for i in range(n)]
+    [t.start() for t in threads]
+    [t.join(timeout=120) for t in threads]
+    assert not errors and len(applied) == n
+    assert ops.rows("SELECT status, count(*) FROM identity_adjudication GROUP BY 1 ORDER BY 1") == [("applied", 1), ("refused", 1)]
+    assert len({r["adjudication_uid"] for r in applied}) == 2 and sum(1 for r in applied if not r["replay"]) == 2
     assert integrity(ops)["status"] == "PASS"
 
 
@@ -637,7 +834,7 @@ def unit(ops, kind, prov, key, **kw):
     eng = ops.worker()
     try:
         return H.register_unit(eng, kind=kind, provenance_uid=prov, basis="synthetic test unit", actor_subject="weespas-user-0042",
-                               idempotency_key=key, **kw)
+                               idempotency_key=fresh_key(key), **kw)
     finally:
         eng.dispose()
 

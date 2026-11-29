@@ -114,8 +114,11 @@ case "$suite" in
     pe_step "lock-insar" pe_setup_venv insar
     [ ${#_PE_FAILED[@]} -eq 0 ] || pe_finish
     export TWIN_REQUIRE_PG_TESTS=1 TWIN_INSAR_PYTHON="$(pe_venv insar)/bin/python" TWIN_M3_PYTHON=/usr/bin/python3
-    # dev/m3qa runs on the system Python's GDAL bindings (no virtualenv); stdlib unittest, synthetic fixtures only
-    pe_step m3qa-unittest env PYTHONPATH="$PE_REPO_ROOT/dev" /usr/bin/python3 -m unittest discover -s "$PE_REPO_ROOT/dev/m3qa/tests" -t "$PE_REPO_ROOT/dev"
+    # dev/m3qa runs on the system Python's GDAL bindings (no virtualenv); stdlib unittest, synthetic fixtures only.
+    # -X faulthandler: a native crash prints the Python stack of every thread before the process dies (SIGSEGV = 139).
+    # The step crashed once with 139 and no trace (M5.2 WS1; not reproduced in later repetitions): the next occurrence
+    # must name its test and frame. -v names each test as it starts. Outcome and coverage are unchanged.
+    pe_step m3qa-unittest env PYTHONPATH="$PE_REPO_ROOT/dev" /usr/bin/python3 -X faulthandler -m unittest discover -v -s "$PE_REPO_ROOT/dev/m3qa/tests" -t "$PE_REPO_ROOT/dev"
     export TWIN_PG_KEEP_LOG="$PE_REPORTS/twin-cluster.log"
     pe_pytest "$suite" twin "$dir" tests "$@"
     pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"

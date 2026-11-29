@@ -20,10 +20,11 @@ import hashlib
 import re
 from typing import Optional
 
-SOURCE_RECORD_KEY_RE = re.compile(r"^srk1:[0-9a-f]{32}$")
-WSP_ID_RE = re.compile(r"^wsp:([a-z_]+):([0-9A-HJKMNP-TV-Z]{26})$")
-CANDIDATE_ID_RE = re.compile(r"^m4cand:[0-9a-f]{12}:[0-9a-f]{20}$")
-PROCESSING_RUN_ID_RE = re.compile(r"^m4run-[0-9a-f]{16}(\+sample-[0-9a-f]{12})?$")
+# \Z, not $: in Python `$` also matches before a trailing newline, so "wsp:building:…\n" would pass as an identifier.
+SOURCE_RECORD_KEY_RE = re.compile(r"^srk1:[0-9a-f]{32}\Z")
+WSP_ID_RE = re.compile(r"^wsp:([a-z_]+):([0-9A-HJKMNP-TV-Z]{26})\Z")
+CANDIDATE_ID_RE = re.compile(r"^m4cand:[0-9a-f]{12}:[0-9a-f]{20}\Z")
+PROCESSING_RUN_ID_RE = re.compile(r"^m4run-[0-9a-f]{16}(\+sample-[0-9a-f]{12})?\Z")
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 
@@ -54,7 +55,7 @@ def ulid_timestamp_ms(wsp_id: str) -> int:
 # not be: the random part is what makes an identifier unguessable and independent of geography, source and run.
 # What is deterministic is the encoding — one value, one text — and the source_record_key above.
 ULID_MAX_TIMESTAMP_MS = (1 << 48) - 1
-CANONICAL_WSP_ID_RE = re.compile(r"^wsp:([a-z_]+):([0-7][0-9A-HJKMNP-TV-Z]{25})$")
+CANONICAL_WSP_ID_RE = re.compile(r"^wsp:([a-z_]+):([0-7][0-9A-HJKMNP-TV-Z]{25})\Z")
 
 
 def encode_ulid(timestamp_ms: int, randomness: bytes) -> str:

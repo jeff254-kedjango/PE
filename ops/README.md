@@ -115,6 +115,10 @@ then `host all weespas_backup 0.0.0.0/0 reject`).
 | Provisioning / restore drills | `PE_DB_ADMIN_URL` / `RESTORE_ADMIN_URL` | a superuser (never stored with any service) |
 | InSAR (DuckDB), Mobility (Redis) | — | no PostgreSQL access (InSAR results reach the twin database only through `PE.twin.publish_insar`) |
 
+The twin API checks both credentials at start-up against the database (M5.2 WS1.b): a read credential that holds any
+INSERT / UPDATE / DELETE / TRUNCATE privilege, or a review credential that holds more than INSERT on
+`adjudication_request` and `restricted_access_audit`, stops it with a configuration error.
+
 The **twin** database (`docs/insar-city-digital-twin/08-m2-spatial-foundation.md`) is a separate
 database with its own role set (`ops/db/privileges.py` `TWIN`): `twin_worker` (readwrite; the lineage
 tables are append-only), `twin_api` (read-only), `twin_reviewer` (M5.2: reads, and may INSERT a reviewer's

@@ -57,11 +57,22 @@ def test_inflation_is_bounded_against_a_decompression_bomb(tmp_path):
             print("ACCEPTED")
         except MA.MediaError as e:
             print("REFUSED", type(e).__name__)
-        print("MAXRSS_KB", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+        # The child's OWN peak: VmHWM belongs to the address space created by exec. ru_maxrss does not — Linux
+        # carries the parent's peak RSS over fork/exec, so it reported the size of the pytest process that started
+        # this child (≈390 MiB late in a full suite run) however little the verification itself used.
+        hwm = [l for l in open("/proc/self/status") if l.startswith("VmHWM:")][0].split()[1]
+        print("PEAK_KB", hwm, "INHERITED_MAXRSS_KB", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     """)
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600)
+    # ballast makes this process large (as it is at the end of a full run): the bound must hold regardless
+    ballast = bytearray(256 << 20)
+    ballast[::4096] = b"\1" * len(ballast[::4096])
+    try:
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600)
+    finally:
+        del ballast
     assert "REFUSED" in r.stdout, r.stdout + r.stderr                 # no inventory: never verified
-    assert int(r.stdout.split("MAXRSS_KB")[1]) < 200 * 1024             # ≪ 1 GiB: never buffered
+    peak_kb = int(r.stdout.split("PEAK_KB")[1].split()[0])
+    assert 0 < peak_kb < 200 * 1024, r.stdout                           # ≪ 1 GiB: never buffered
 
 
 @pytest.mark.parametrize("damage", ["trailing-garbage", "second-member", "cut-trailer", "cut-mid"])

@@ -290,6 +290,10 @@ TWIN = RoleModel(
         Guard("asset_hierarchy", "trg_asset_hierarchy_check", "twin_asset_hierarchy_check", ROW_BEFORE_INSERT_TGTYPE),
         Guard("asset_hierarchy", "trg_asset_hierarchy_guard", "twin_restrict_update", ROW_BEFORE_UPDATE_DELETE_TGTYPE),
         Guard("match_run", "trg_match_run_guard", "twin_restrict_update", ROW_BEFORE_UPDATE_DELETE_TGTYPE),
+        # 0010 (M5.2 WS1.b): server-assigned audit columns; final states of registered units
+        Guard("restricted_access_audit", "trg_restricted_access_audit_stamp", "twin_restricted_access_audit_stamp",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("asset", "trg_asset_unit_final_state", "twin_asset_unit_final_state", ROW_BEFORE_UPDATE_ONLY_TGTYPE),
     ),
     # PostGIS is not a trusted extension: the provisioning superuser creates it.
     extensions=("postgis",),

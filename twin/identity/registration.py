@@ -262,7 +262,8 @@ def resolve_source_record(conn, source_id: str, source_record_key: str) -> list[
 
 def registry_integrity(conn) -> dict:
     """Invariants of the registry, counted (every one must be 0): duplicate identifiers, source records with more
-    than one open reference, candidates with more than one identity, identifiers missing from the ledger."""
+    than one open reference, candidates with more than one identity, identifiers missing from the ledger — and the
+    hierarchy rules (no overlap in valid time, one building per dwelling, no current unit of an ended asset)."""
     cur = conn.connection.cursor()
     out = {}
     for name, sql in (
@@ -279,7 +280,22 @@ def registry_integrity(conn) -> dict:
              "HAVING count(*) > 1) x"),
             ("open_references_on_duplicate_corrected_assets",
              "SELECT count(*) FROM asset_xref x JOIN asset_lineage l ON l.event_type = 'duplicate_correction' "
-             "AND x.asset_uid = ANY (l.from_assets) WHERE x.valid_to IS NULL")):
+             "AND x.asset_uid = ANY (l.from_assets) WHERE x.valid_to IS NULL"),
+            # WS1.b (rules of migration 0010, counted over ALL rows — including any written before it was applied)
+            ("hierarchy_relations_overlapping_in_valid_time",
+             "SELECT count(*) FROM asset_hierarchy a JOIN asset_hierarchy b ON a.child_uid = b.child_uid AND a.relation = b.relation "
+             "AND a.relation_uid < b.relation_uid AND a.superseded_at IS NULL AND b.superseded_at IS NULL "
+             "AND daterange(a.valid_from, a.valid_to, '[)') && daterange(b.valid_from, b.valid_to, '[)')"),
+            ("dwellings_in_two_buildings",
+             "SELECT count(*) FROM asset_hierarchy d JOIN asset_hierarchy pd ON pd.child_uid = d.child_uid "
+             "AND pd.relation = 'part_has_dwelling' AND pd.valid_to IS NULL AND pd.superseded_at IS NULL "
+             "WHERE d.relation = 'building_has_dwelling' AND d.valid_to IS NULL AND d.superseded_at IS NULL AND NOT EXISTS ("
+             "SELECT 1 FROM asset_hierarchy bp WHERE bp.child_uid = pd.parent_uid AND bp.relation = 'building_has_part' "
+             "AND bp.parent_uid = d.parent_uid AND bp.valid_to IS NULL AND bp.superseded_at IS NULL)"),
+            ("current_units_of_ended_assets",
+             "SELECT count(*) FROM asset_hierarchy h JOIN asset p ON p.asset_uid = h.parent_uid JOIN asset c ON c.asset_uid = h.child_uid "
+             "WHERE h.relation <> 'parcel_contains_building' AND h.valid_to IS NULL AND h.superseded_at IS NULL "
+             "AND (p.status <> 'active' OR c.status <> 'active')")):
         cur.execute(sql)
         out[name] = int(cur.fetchone()[0])
     cur.execute("SELECT count(*), count(*) FILTER (WHERE status = 'active') FROM asset WHERE kind = 'building'")

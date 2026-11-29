@@ -1,6 +1,8 @@
 """M5.2 Workstream 1 — bounded performance measurements of the identity operations this workstream added:
 registration (create / reconcile / hold), the issuance guard, matching and evidence persistence, the twin API
-(spatial lookup, identity reads, the review queue, a reviewer's decision end to end) and the geometry queries.
+(spatial lookup, identity reads, the review queue, a reviewer's decision end to end), adjudication at the worker,
+the property hierarchy and the geometry queries. One invocation is ONE run; dev/m5/identity_ops_compare.py repeats it
+and compares two revisions on the same workload.
 
     PY=.ci-work/venvs/twin/bin/python
     ALIAS=$(mktemp -d); ln -s "$PWD" "$ALIAS/PE"; export PYTHONPATH=$ALIAS
@@ -122,6 +124,7 @@ def main() -> int:
     ap.add_argument("--samples", type=int, default=300)
     ap.add_argument("--clients", type=int, default=4)
     ap.add_argument("--decisions", type=int, default=30)
+    ap.add_argument("--hierarchy", type=int, default=100, help="buildings given synthetic units (part, 2 dwellings, parcel)")
     a = ap.parse_args()
     if not 200 <= a.buildings <= 8000:
         raise SystemExit("--buildings is bounded to 200 … 8000: this is not a county-scale benchmark")
@@ -132,7 +135,7 @@ def main() -> int:
     doc = {"what": "M5.2 WS1 identity operations — bounded DEV measurements on a SYNTHETIC workload",
            "label": "DEV · SYNTHETIC · BOUNDED — not SRV-REF acceptance, not county scale",
            "parameters": {"buildings": a.buildings, "warmup": a.warmup, "samples": a.samples, "clients": a.clients,
-                          "decisions": a.decisions}}
+                          "decisions": a.decisions, "hierarchy": a.hierarchy}}
     cluster = CM.BenchCluster(work / "pg", SETTINGS).start()
     procs = []
     try:
@@ -236,8 +239,15 @@ def main() -> int:
                                    AND v.geom && ST_MakeEnvelope({lon0 - 0.001}, {lat0 - 0.001}, {lon0 + 0.001}, {lat0 + 0.001}, 4326)
                                    AND ST_Intersects(v.geom, ST_MakeEnvelope({lon0 - 0.001}, {lat0 - 0.001}, {lon0 + 0.001}, {lat0 + 0.001}, 4326))
                                  ORDER BY s.wsp_id LIMIT 501"""),      # nosec B608: floats computed here
-                              ("point, 25 m", f"""SELECT s.wsp_id FROM asset_geometry_version v JOIN asset s ON s.asset_uid = v.asset_uid
+                              ("point, 25 m — geography distance only (the form of the WS1.a API)",
+                               f"""SELECT s.wsp_id FROM asset_geometry_version v JOIN asset s ON s.asset_uid = v.asset_uid
                                  WHERE v.superseded_at IS NULL AND s.kind = 'building' AND s.status = 'active'
+                                   AND ST_DWithin(v.geom::geography, ST_SetSRID(ST_MakePoint({lon0}, {lat0}), 4326)::geography, 25)
+                                 ORDER BY s.wsp_id LIMIT 501"""),      # nosec B608: floats computed here
+                              ("point, 25 m — index-supported box, then the exact distance (the form of the WS1.b API)",
+                               f"""SELECT s.wsp_id FROM asset_geometry_version v JOIN asset s ON s.asset_uid = v.asset_uid
+                                 WHERE v.superseded_at IS NULL AND s.kind = 'building' AND s.status = 'active'
+                                   AND v.geom && ST_Envelope(ST_Buffer(ST_SetSRID(ST_MakePoint({lon0}, {lat0}), 4326)::geography, 28.5)::geometry)
                                    AND ST_DWithin(v.geom::geography, ST_SetSRID(ST_MakePoint({lon0}, {lat0}), 4326)::geography, 25)
                                  ORDER BY s.wsp_id LIMIT 501""")):      # nosec B608: floats computed here
                 rows = [r[0] for r in c.execute(text("EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) " + sql))]
@@ -332,6 +342,89 @@ def main() -> int:
         doc["decision_end_to_end"] = {"what": "POST /v1/match-proposals/{uid}/adjudications ('different'): authenticate, file the request, "
                                               "worker applies it (poll 50 ms), read the decision back",
                                       "decisions_applied": len(dec), "requested": min(a.decisions, len(props)), **CM.percentiles(dec)}
+        # ---- adjudication at the worker: file (twin_reviewer) + apply (twin_worker), without the HTTP layer ------------
+        rev = db.engine(db.model.submitter_roles[0])
+        who = {"reviewer_subject": "weespas-user-0042", "reviewer_role": "staff",
+               "authorization_evidence": {"authority": "BENCHMARK FIXTURE — no Weespas session was involved", "role_source": "fixture"}}
+        with db.superuser().connect() as c:
+            open_ca = [(r[0], r[1]) for r in c.execute(text("""
+                SELECT p.proposal_uid::text, p.evidence_fingerprint FROM match_proposal p JOIN v_match_proposal_state v USING (proposal_uid)
+                 WHERE v.state = 'open' AND p.review_required AND p.proposal_kind = 'candidate_asset' ORDER BY p.proposal_seq"""))]
+        adj = {}
+        for k, (outcome, payload) in enumerate((("same", None), ("not_a_building", {"applies_to": "candidate"}), ("different", None))):
+            t_submit, t_apply, applied, other = [], [], 0, {}
+            for i, (uid, fp) in enumerate(open_ca[k::3][:a.decisions]):
+                t0 = time.perf_counter()
+                q = J.submit(rev, proposal_uid=uid, evidence_fingerprint=fp, outcome=outcome, reason="benchmark decision (synthetic)",
+                             idempotency_key=f"bench-worker-{outcome}-{i:05d}", payload=payload, **who)
+                t1 = time.perf_counter()
+                got = J.apply(w, q["request_uid"])
+                t2 = time.perf_counter()
+                if got.get("status") == "applied":
+                    applied += 1
+                    t_submit.append((t1 - t0) * 1000)
+                    t_apply.append((t2 - t1) * 1000)
+                else:
+                    other[str(got.get("status"))] = other.get(str(got.get("status")), 0) + 1
+            adj[outcome] = {"applied": applied, "not_applied": other, "submit": CM.percentiles(t_submit), "apply": CM.percentiles(t_apply)}
+        rev.dispose()
+        doc["adjudication_worker"] = {"what": "adjudication.submit() as twin_reviewer, then adjudication.apply() as twin_worker, per decision; "
+                                              "candidate-and-asset proposals of the review band; split and merge are not timed (each needs "
+                                              "a hand-built successor: covered functionally by the tests, not measured here)",
+                                      "outcomes": adj}
+
+        # ---- property hierarchy: SYNTHETIC units on a simulated provenance record ---------------------------------------
+        from PE.twin.identity import hierarchy as H
+        from PE.twin.tests.operations_support import simulated_provenance
+        prov = simulated_provenance(db, "bench-hierarchy")
+        with db.superuser().connect() as c:
+            hb = [r[0] for r in c.execute(text("SELECT wsp_id FROM asset WHERE kind = 'building' AND status = 'active' ORDER BY wsp_id LIMIT :n"),
+                                          {"n": a.hierarchy})]
+        t_part, t_dw, t_parcel, t_link, t_replay = [], [], [], [], []
+        parts = []
+        for i, b_id in enumerate(hb):
+            def unit(kind, key, **more):
+                t0 = time.perf_counter()
+                r = H.register_unit(w, kind=kind, provenance_uid=prov, basis="benchmark unit (synthetic)", actor_subject="bench",
+                                    idempotency_key=key, **more)
+                return r, (time.perf_counter() - t0) * 1000
+            r, ms_ = unit("building_part", f"bench-part-{i:06d}", parent_wsp_id=b_id)
+            t_part.append(ms_)
+            parts.append(r["wsp_id"])
+            for j in range(2):
+                r, ms_ = unit("dwelling", f"bench-dwelling-{i:06d}-{j}", parent_wsp_id=b_id)
+                t_dw.append(ms_)
+            r, ms_ = unit("parcel", f"bench-parcel-{i:06d}")
+            t_parcel.append(ms_)
+            t0 = time.perf_counter()
+            H.link(w, parent_wsp_id=r["wsp_id"], child_wsp_id=b_id, provenance_uid=prov, basis="benchmark link (synthetic)", actor_subject="bench")
+            t_link.append((time.perf_counter() - t0) * 1000)
+            r, ms_ = unit("parcel", f"bench-parcel-{i:06d}")              # the same request again: answered from the registration
+            if r["created"]:
+                raise SystemExit("benchmark: a repeated unit registration created a second unit — idempotency is broken")
+            t_replay.append(ms_)
+        ro = db.engine(db.model.readonly[0])
+        t_children, t_children_r, t_parents = [], [], []
+        with ro.connect() as c:
+            for b_id in hb * 2:
+                for store, fn, opt in ((t_children, H.children, {}), (t_children_r, H.children, {"include_restricted": True}), (t_parents, H.parents, {})):
+                    t0 = time.perf_counter()
+                    fn(c, b_id, **opt)
+                    store.append((time.perf_counter() - t0) * 1000)
+        ro.dispose()
+        doc["hierarchy"] = {
+            "what": f"{len(hb)} buildings, each given 1 building part, 2 dwellings (restricted) and 1 parcel linked to it; one transaction per "
+                    "operation as twin_worker; reads as twin_api (read-only) on one connection, the second half of the samples warm",
+            "register_building_part": CM.percentiles(t_part), "register_dwelling": CM.percentiles(t_dw),
+            "register_parcel": CM.percentiles(t_parcel), "link_parcel_building": CM.percentiles(t_link),
+            "register_replay_idempotent": CM.percentiles(t_replay),
+            "read_children_public": CM.percentiles(t_children[len(hb):]), "read_children_with_restricted": CM.percentiles(t_children_r[len(hb):]),
+            "read_parents": CM.percentiles(t_parents[len(hb):]),
+            "units_per_second_write": round((len(t_part) + len(t_dw) + len(t_parcel)) / ((sum(t_part) + sum(t_dw) + sum(t_parcel)) / 1000), 1)}
+        doc["api_latency_sequential"].append(measure(client, "GET /v1/assets/{wsp_id}/hierarchy (public relations)",
+                                                     [f"/v1/assets/{i}/hierarchy" for i in hb], **kw))
+        with w.connect() as c:
+            integrity = R.registry_integrity(c)
         doc["memory"] = {"benchmark_process_peak_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
                          "twin_api_process_peak_rss_mb": vm_hwm_mb(api_proc.pid), "adjudication_worker_peak_rss_mb": vm_hwm_mb(worker_proc.pid),
                          "database_size_mb": round(one("SELECT pg_database_size(current_database())") / 1048576, 1)}
@@ -343,7 +436,8 @@ def main() -> int:
         doc["status"] = ("MEASURED (DEV). SRV-REF targets P-01 / P-03 (05 §2) are NOT VERIFIED: wrong environment class, closed-loop "
                          "load, synthetic and bounded workload.")
         CM.write_json(out / "identity-ops-benchmark.json", doc)
-        print(json.dumps({k: doc[k] for k in ("registration", "reconciliation", "decision_end_to_end", "api_mixed_load", "memory")}, indent=1, default=str))
+        print(json.dumps({k: doc[k] for k in ("registration", "reconciliation", "decision_end_to_end", "adjudication_worker", "hierarchy",
+                                              "api_mixed_load", "memory")}, indent=1, default=str))
         print(json.dumps([{k: e[k] for k in ("endpoint", "p50_ms", "p95_ms", "p99_ms")} for e in api], indent=1))
         return 0
     finally:

@@ -120,7 +120,7 @@ export interface Xref { source_id: string; external_id: string; source_version: 
 export interface LineageEvent { event_uid: string; event_type: string; change_class: string; effective_date: string | null; recorded_at: string; actor_subject?: string | null; adjudication_request_uid: string | null; reason: string | null; from: string[]; to: string[] }
 export interface GeometryVersion { version: number; geometry_sha256: string; valid_from: string | null; valid_to: string | null; recorded_at: string; superseded_at: string | null; current: boolean; provenance: Provenance | string; area_m2: number }
 export interface HierarchyRelation { relation_uid: string; relation: string; access_class: string; parent_wsp_id: string; parent_kind: string; child_wsp_id: string; child_kind: string; child_status: string; valid_from: string | null; valid_to: string | null }
-export interface Hierarchy { wsp_id: string; kind: string; parents: HierarchyRelation[]; children: HierarchyRelation[]; restricted_relations: "included" | "withheld" | "none"; note: string }
+export interface Hierarchy { wsp_id: string; kind: string; parents: HierarchyRelation[]; children: HierarchyRelation[]; restricted_relations: "included" | "withheld" | "none" | "not_disclosed"; note: string }
 export interface DecisionResult {
   request_uid: string; status: "pending" | "applied" | "refused"; outcome: Outcome; merge_kind: MergeKind | null; refusal: string | null; replay: boolean;
   adjudication_uid: string | null; decided_at: string | null; affected_wsp_ids: string[]; after_state: Record<string, unknown> | null;

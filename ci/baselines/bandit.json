@@ -17,7 +17,6 @@
  "InSAR-Final-main/backend/scripts/reproject_hyp3.py :: B404 (LOW/HIGH)": 1,
  "InSAR-Final-main/backend/scripts/reproject_hyp3.py :: B603 (LOW/HIGH)": 1,
  "InSAR-Final-main/backend/scripts/seed_synthetic.py :: B311 (LOW/HIGH)": 1,
- "commerce/scripts/seed_shop_profiles.py :: B324 (HIGH/HIGH)": 1,
  "commerce/scripts/seed_trade_videos.py :: B404 (LOW/HIGH)": 1,
  "commerce/scripts/seed_trade_videos.py :: B603 (LOW/HIGH)": 1,
  "commerce/services/expiry_sweeper.py :: B110 (LOW/HIGH)": 1,

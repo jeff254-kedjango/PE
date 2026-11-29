@@ -35,7 +35,7 @@ geometry matches an active asset in the review or automatic band — it holds it
 decided that pair. `different` releases the candidate; `same` attaches its records to the asset. A marginal overlap
 or a shared wall (distinct band) holds nothing.
 
-## 3. Schema (`0009_m5_2_identity_operations.sql`)
+## 3. Schema (`0009_m5_2_identity_operations.sql`; hardened by `0010`, §12a)
 
 Additive: no table, column, index, trigger or grant of `0001`–`0008` is removed, and the files and checksums of the
 earlier migrations are unchanged.
@@ -252,6 +252,55 @@ the token the twin web client holds.
 | Real-data registration | no production policy is installed; M5.1's full-scale import is not signed off |
 | Parcels and dwellings with real data | no source; DPIA outstanding |
 
+## 12a. WS1.b hardening (migration `0010_m5_2_identity_hardening.sql`)
+
+WS1.b reviewed the WS1.a implementation, reproduced each defect below with a test, and corrected it. Nothing of the
+architecture changed: the four operations, the two-credential write path, the role model and the identifier are as
+described above. `0001`–`0009` are byte-identical to the commits that introduced them; `0010` is forward-only and
+re-defines five trigger functions of `0009` (each the `0009` text plus marked lines) and adds two triggers.
+
+| Defect in WS1.a | Correction | Where |
+|---|---|---|
+| A decision was applied to **stale evidence** when an asset's geometry had changed and the matcher had not run again (staleness was inferred from a later proposal existing) | the worker compares the proposal's geometry versions with the current ones under the asset row locks, and the database refuses an applied decision whose proposal names another version | `adjudication._stale_evidence`, `twin_identity_adjudication_check` |
+| A request with a wrongly typed payload **crashed the worker**; after a restart it was the oldest pending request again, and every later decision waited for ever | `validate()` checks types; the worker validates again; a request it cannot execute is recorded as *refused*; a lost connection leaves it pending and the requests behind it are still decided; the loop survives a failed pass | `adjudication.validate`, `_apply_once`, `apply_pending`, `serve` |
+| Decisions on **different proposals about one asset** raced (the asset was read without a lock): a record could be attached to an identity being retired | the proposal's assets are locked for the decision; the resolution and hierarchy triggers read the asset `FOR SHARE` | `_apply_once`, `0010` |
+| A **physical merge** could end any building named in the request | every merged asset must overlap the successor's footprint | `adjudication._do_merge` |
+| A **corrected duplicate could be reinstated**: two live identities on one building, undecidable | refused | `lifecycle.reinstate` |
+| Units of a duplicate stayed current on the retired identity; a retired building kept active units | a duplicate correction carries parts, dwellings and the parcel relation to the surviving identity (system-time correction); a retirement withdraws the units | `lifecycle._carry_hierarchy`, `retire_tx` |
+| Two parcel relations could **overlap in valid time**; a dwelling could be in **two buildings**; an ended unit could be set active again | refused by the hierarchy trigger; `trg_asset_unit_final_state` | `0010` |
+| A lineage `merge` could name its successor among the merged assets; a split could name one child twice | refused | `0010` |
+| The reviewer credential could write `submitted_at` / `recorded_by` (the queue is oldest-first) | assigned by the server | `0010` |
+| Identifier patterns used `$`: an identifier followed by a line feed was accepted | `\Z` / `fullmatch` everywhere | `identity/keys.py`, `api/app.py` |
+| Reviewers read a **dwelling by its identifier** with no reason and no audit record | every by-identifier read of a restricted record needs `X-Access-Reason` and is recorded before data is returned | `api/app.py` (`_restricted_gate`) |
+| Every signed-in user was told whether a building **has dwelling records** | `restricted_relations: not_disclosed` for every session that is not a reviewer | `api/app.py` |
+| Request bodies were read and parsed **before authentication**, without a limit | 256 kB limit in an ASGI middleware, before parsing | `api/app.py` (`_BodyLimit`) |
+| Wrongly typed cursors, NUL characters and driver errors surfaced as `503 database_unavailable` or a bare `500` | typed cursors (422); one error envelope for every failure, faults included (`500 internal_error`, no internals) | `api/queries.py`, `api/app.py` |
+| The reviewer's token hash and session id were echoed inside `evidence.authorization` | redacted in every response | `api/app.py` |
+| The API started with **any** database credential | at start-up the database is asked what both roles may do; a read credential that can write, or a review credential that can do more than its two INSERTs, is refused | `api/app.py` (`verify_credentials`) |
+| `TWIN_REVIEWER_ROLES` accepted any role but `professional` | only `staff`, `admin` | `api/config.py` |
+| `/readyz` did a database and an authority round trip per anonymous request; `/docs` loaded scripts from a CDN in production | 2 s answer cache; interactive docs are development-only; the gateway block routes `/v1/` only | `api/app.py`, `deploy/insar-gateway.conf` |
+| The point lookup could not use the spatial index (every current footprint was read per click); the asset–asset matcher joined a materialised CTE with itself (quadratic) | an index-supported box that contains the search circle, then the exact geodesic test; the second side of the matcher's join reads the indexed table | `api/queries.py`, `identity/matching.py` |
+| Per-asset lists were unbounded; the decision history returned the *oldest* 100 | the newest 500 / 100, oldest first | `api/queries.py`, `adjudication.history` |
+
+Known limits that WS1.b did **not** change (each needs a decision, not a patch):
+
+- A split is refused when a child candidate rests on a source record the parent was admitted from (a record refers
+  to one asset at a time; the parent keeps its references). The most natural split of a wrongly grouped candidate
+  therefore needs the parent's reference to be removed first (`lifecycle.remove_source_reference`).
+- One applied decision per state of the evidence is final. A candidate of a later run with the same records and
+  geometry as one decided `not_a_building` stays held (not registered, not queued) until the evidence changes.
+- A demolished building keeps its (historical) parcel relation open in valid time.
+- A reviewer's request id in the audit record is the client's `X-Request-ID` when one is sent.
+- The registration lock is a session lock on its own connection; if that connection is lost mid-run a second run
+  could start (identities are still unique per candidate and per source record by constraint).
+- `TWIN_ENV` defaults to `development` when unset (M2 behaviour); the production template uses `http://` to the
+  internal session authority.
+
+Tests: `twin/tests/test_identity_ws1b_hardening.py`, `test_twin_api_hardening.py`, the additions to
+`test_identity_m5_2_migration.py` (interrupted and failed migrations, the 9 → 10 upgrade of a database that already
+holds WS1.a decisions and hierarchy), three more browser tests (`different`, `not a building`, physical merge).
+Like-for-like performance comparison against the WS1.a commit: `dev/m5/identity_ops_compare.py`.
+
 ## 13. Operations
 
 ```bash
@@ -270,6 +319,8 @@ dev/twin-api.sh · dev/twin-adjudications.sh             # local, against a disp
 ```
 
 Tests: `twin/tests/test_identity_registry_ops.py`, `test_identity_matching.py`, `test_identity_adjudication.py`,
-`test_property_hierarchy.py`, `test_twin_api.py` (`ci/test-backend.sh twin`); the client's unit tests
+`test_property_hierarchy.py`, `test_twin_api.py`, `test_identity_ws1b_hardening.py`, `test_twin_api_hardening.py`
+(`ci/test-backend.sh twin`); the client's unit tests
 (`ci/test-frontend.sh insar-frontend`); the browser suite `twin/e2e/` (`ci/test-twin-e2e.sh`). Bounded performance
-measurements: `dev/m5/identity_ops_benchmark.py`.
+measurements: `dev/m5/identity_ops_benchmark.py` (one run); `dev/m5/identity_ops_compare.py` (repeated runs of two
+revisions on the same workload).

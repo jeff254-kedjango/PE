@@ -40,13 +40,18 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import logging
 import time
 from typing import Optional, Sequence
 
 import psycopg2
 
 from . import admission as A
+from . import keys as K
 from . import lifecycle as L
+
+logger = logging.getLogger("twin.identity.adjudication")
+MAX_SUCCESSORS = 50          # children of a split / assets of a physical merge in one decision
 
 OUTCOMES = ("same", "different", "split", "merge", "not_a_building")
 MERGE_KINDS = ("duplicate_correction", "physical_merge")
@@ -77,8 +82,12 @@ def validate(outcome: str, merge_kind: Optional[str], reason: str, payload: Opti
         raise ValueError("merge_kind is given for a merge, and only for a merge")
     if merge_kind is not None and merge_kind not in MERGE_KINDS:
         raise ValueError(f"merge_kind is one of {', '.join(MERGE_KINDS)}")
-    if len((reason or "").strip()) < 3:
+    if not isinstance(reason, str) or len(reason.strip()) < 3:
         raise ValueError("a decision needs a reason")
+    if "\x00" in reason:
+        raise ValueError("the reason contains a character that cannot be stored")
+    if payload is not None and not isinstance(payload, dict):
+        raise ValueError("payload is an object")
     payload = dict(payload or {})
     allowed = {"same": set(), "different": set(), "not_a_building": {"applies_to"},
                "split": {"children", "effective_date"},
@@ -88,28 +97,39 @@ def validate(outcome: str, merge_kind: Optional[str], reason: str, payload: Opti
         raise ValueError(f"unexpected field(s) for this outcome: {', '.join(sorted(extra))}")
     if outcome == "split":
         kids = payload.get("children")
-        if not isinstance(kids, list) or len(kids) < 2 or not all(
-                isinstance(k, dict) and set(k) == {"processing_run_id", "candidate_id"} for k in kids):
-            raise ValueError("a split names at least two children: [{processing_run_id, candidate_id}, …]")
+        if not isinstance(kids, list) or not 2 <= len(kids) <= MAX_SUCCESSORS or not all(_is_candidate_ref(k) for k in kids):
+            raise ValueError(f"a split names 2 to {MAX_SUCCESSORS} children: [{{processing_run_id, candidate_id}}, …]")
         if len({(k["processing_run_id"], k["candidate_id"]) for k in kids}) != len(kids):
             raise ValueError("a child is named once")
     if merge_kind == "physical_merge":
         ids = payload.get("merged_wsp_ids")
-        if not isinstance(ids, list) or len(set(ids)) < 2 or not all(isinstance(i, str) for i in ids):
-            raise ValueError("a physical merge names at least two merged_wsp_ids")
+        if (not isinstance(ids, list) or not all(isinstance(i, str) and K.WSP_ID_RE.fullmatch(i) for i in ids)
+                or not 2 <= len(set(ids)) <= MAX_SUCCESSORS or len(set(ids)) != len(ids)):
+            raise ValueError(f"a physical merge names 2 to {MAX_SUCCESSORS} merged_wsp_ids (permanent identifiers, each once)")
         succ = payload.get("successor")
-        if succ is not None and not (isinstance(succ, dict) and set(succ) == {"processing_run_id", "candidate_id"}):
+        if succ is not None and not _is_candidate_ref(succ):
             raise ValueError("successor is {processing_run_id, candidate_id}")
         if not payload.get("effective_date"):
             raise ValueError("a physical merge needs the effective_date of the change")
     if payload.get("effective_date") is not None:
         try:
+            if not isinstance(payload["effective_date"], str):
+                raise TypeError
             dt.date.fromisoformat(payload["effective_date"])
         except (TypeError, ValueError):
             raise ValueError("effective_date is an ISO date (YYYY-MM-DD)") from None
-    if "applies_to" in payload and not isinstance(payload["applies_to"], str):
+    if "applies_to" in payload and not (isinstance(payload["applies_to"], str) and (
+            payload["applies_to"] == "candidate" or K.WSP_ID_RE.fullmatch(payload["applies_to"]))):
         raise ValueError("applies_to is 'candidate' or the wsp_id of one of the proposal's assets")
     return payload
+
+
+def _is_candidate_ref(k) -> bool:
+    """{processing_run_id, candidate_id}, both well-formed identifiers — a request is data from outside: a value of
+    another type would reach SQL as an integer, a list or an object."""
+    return (isinstance(k, dict) and set(k) == {"processing_run_id", "candidate_id"}
+            and isinstance(k["processing_run_id"], str) and bool(K.PROCESSING_RUN_ID_RE.fullmatch(k["processing_run_id"]))
+            and isinstance(k["candidate_id"], str) and bool(K.CANDIDATE_ID_RE.fullmatch(k["candidate_id"])))
 
 
 # ---- submit (twin_reviewer: INSERT on adjudication_request only) ---------------------------------------------------
@@ -303,6 +323,19 @@ def _do_merge(cur, req: dict, p: dict) -> dict:
             raise Refusal("twin adjudication: name the successor candidate — the source record of the new structure")
         succ = {"processing_run_id": p["processing_run_id"], "candidate_id": p["candidate_id"]}
     when = dt.date.fromisoformat(req["payload"]["effective_date"])
+    # Every merged asset is a structure the successor replaces: its current footprint overlaps the successor's. A
+    # reviewer of ONE proposal cannot end an unrelated building somewhere else by naming it here.
+    cur.execute("""
+        SELECT s.wsp_id FROM asset s LEFT JOIN v_asset_current_geometry g ON g.asset_uid = s.asset_uid
+         WHERE s.wsp_id = ANY (%s) AND NOT EXISTS (
+               SELECT 1 FROM m4_candidate c JOIN m4_run r ON r.run_no = c.run_no
+                WHERE r.processing_run_id = %s AND c.candidate_id = %s AND g.geom IS NOT NULL
+                  AND ST_Area(ST_Intersection(c.geom, g.geom)) > 0)
+         ORDER BY 1""", (merged, succ["processing_run_id"], succ["candidate_id"]))
+    outside = [r[0] for r in cur.fetchall()]
+    if outside:
+        raise Refusal(f"twin adjudication: {', '.join(outside)} does not overlap the successor structure; a physical merge "
+                      "names the structures that became the successor")
     res = _admit_successor(cur, succ["processing_run_id"], succ["candidate_id"], req, req["reason"])
     event = L.merge_new_tx(cur, merged_wsp_ids=merged, successor_wsp_id=res.wsp_id, actor=actor, reason=req["reason"],
                            effective_date=when, subject=req["reviewer_subject"], request_uid=req["request_uid"])
@@ -404,6 +437,9 @@ def _apply_once(engine, request_uid: str, reviewer_roles: tuple) -> dict:
                 return {**done, "replay": True}
             asset_uids = [u for u in (p["a_asset_uid"], p["b_asset_uid"]) if u]
             cand = [(p["run_no"], p["candidate_id"])] if p["candidate_id"] else []
+            # The proposal's assets are locked for the whole decision (in a fixed order): another decision, a
+            # retirement or a geometry refinement of the same asset waits, and this one then sees the result.
+            cur.execute("SELECT asset_uid FROM asset WHERE asset_uid = ANY (%s::uuid[]) ORDER BY asset_uid FOR UPDATE", (asset_uids,))
             before = {"assets": _asset_state(cur, asset_uids), "candidates": _candidate_state(cur, cand)}
             evidence = {"proposal": {k: p[k] for k in p if k != "config"}, "matching_config": p["config"],
                         "bound_to": {"evidence_fingerprint": p["evidence_fingerprint"],
@@ -414,8 +450,22 @@ def _apply_once(engine, request_uid: str, reviewer_roles: tuple) -> dict:
             refusal, result = None, {"lineage": [], "assets": []}
             cur.execute("SELECT state, adjudicated_outcome FROM v_match_proposal_state WHERE proposal_uid = %s", (p["proposal_uid"],))
             state, decided = cur.fetchone()
+            stale = _stale_evidence(cur, p)
+            invalid = None
+            try:                              # the request is data: it is validated again where it takes effect
+                if not isinstance(req["payload"], dict):
+                    raise ValueError("payload is an object")
+                validate(req["outcome"], req["merge_kind"], req["reason"], req["payload"])
+            except ValueError as exc:
+                invalid = str(exc)
+            if state == "superseded" and stale is None and _same_evidence_is_latest(cur, p):
+                state = "open"                # re-proposed under another matcher configuration: the evidence is the same
             if req["reviewer_role"] not in reviewer_roles:
                 refusal = f"twin adjudication: role {req['reviewer_role']!r} does not decide identity reviews"
+            elif invalid is not None:
+                refusal = f"twin adjudication: the request is not a valid decision ({invalid})"
+            elif state == "open" and stale is not None:
+                refusal = stale
             elif state == "adjudicated":
                 refusal = f"twin adjudication: this evidence was already adjudicated as '{decided}'; a decision is not overwritten"
             elif state != "open":
@@ -435,10 +485,21 @@ def _apply_once(engine, request_uid: str, reviewer_roles: tuple) -> dict:
                     msg = (exc.diag.message_primary if getattr(exc, "diag", None) else None) or str(exc)
                     if isinstance(exc, (psycopg2.errors.SerializationFailure, psycopg2.errors.DeadlockDetected)):
                         raise
-                    if not (msg.startswith("twin") or isinstance(exc, psycopg2.errors.IntegrityError)):
-                        raise
+                    if isinstance(exc, (psycopg2.OperationalError, psycopg2.InterfaceError)):
+                        raise                 # the connection or the server, not the request: it is tried again
                     cur.execute("ROLLBACK TO SAVEPOINT adjudication")
-                    refusal = msg
+                    if msg.startswith("twin") or isinstance(exc, psycopg2.errors.IntegrityError):
+                        refusal = msg
+                    else:
+                        # A request the database cannot execute (a value of the wrong type, a geometry it cannot
+                        # process) is REFUSED and recorded. Left undecided it would be the oldest pending request for
+                        # ever, and every later decision would wait behind it.
+                        logger.error("twin.adjudication.unexpected_error request_uid=%s kind=%s", request_uid, type(exc).__name__)
+                        refusal = f"twin adjudication: the request could not be applied ({type(exc).__name__}); nothing was changed"
+                except (KeyError, TypeError, AttributeError, IndexError) as exc:
+                    cur.execute("ROLLBACK TO SAVEPOINT adjudication")
+                    logger.error("twin.adjudication.unexpected_error request_uid=%s kind=%s", request_uid, type(exc).__name__)
+                    refusal = f"twin adjudication: the request could not be applied ({type(exc).__name__}); nothing was changed"
             if refusal is not None:
                 result = {"lineage": [], "assets": []}
                 _record(cur, req, p, "refused", refusal, evidence, before, result)
@@ -450,6 +511,33 @@ def _apply_once(engine, request_uid: str, reviewer_roles: tuple) -> dict:
             raise
     finally:
         raw.close()
+
+
+def _stale_evidence(cur, p: dict) -> Optional[str]:
+    """None when every asset of the proposal still has the geometry version the proposal was computed from; the
+    refusal otherwise. Version binding must not depend on the matcher having run since the change: a decision is
+    about the evidence the reviewer saw, and that evidence names these versions. (The candidate side is sealed M4
+    evidence and cannot change; the caller holds the asset row locks, which a geometry refinement also takes.)"""
+    for side in ("a", "b"):
+        uid = p[f"{side}_asset_uid"]
+        if uid is None:
+            continue
+        cur.execute("SELECT s.wsp_id, g.version, g.geometry_sha256 FROM asset s LEFT JOIN v_asset_current_geometry g "
+                    "ON g.asset_uid = s.asset_uid WHERE s.asset_uid = %s", (uid,))
+        wsp_id, version, sha = cur.fetchone()
+        if version != p[f"{side}_geometry_version"] or sha != p[f"{side}_geometry_sha256"]:
+            return (f"twin adjudication: the geometry of {wsp_id} changed after this proposal was computed (version "
+                    f"{p[f'{side}_geometry_version']} was reviewed, version {version} is current); the decision is about "
+                    "evidence that is no longer current — review the current proposal")
+    return None
+
+
+def _same_evidence_is_latest(cur, p: dict) -> bool:
+    cur.execute("""SELECT n.evidence_fingerprint FROM match_proposal n
+                    WHERE n.pair_key = (SELECT pair_key FROM match_proposal WHERE proposal_uid = %s)
+                    ORDER BY n.proposal_seq DESC LIMIT 1""", (p["proposal_uid"],))
+    row = cur.fetchone()
+    return row is not None and row[0] == p["evidence_fingerprint"]
 
 
 def _record(cur, req: dict, p: dict, status: str, refusal: Optional[str], evidence: dict, before: dict, result: dict) -> None:
@@ -491,15 +579,30 @@ def pending(conn, limit: int = 100) -> list[str]:
 def apply_pending(engine, *, limit: int = 100, reviewer_roles: Sequence[str] = REVIEWER_ROLES) -> list[dict]:
     with engine.connect() as conn:
         todo = pending(conn, limit)
-    return [{"request_uid": uid, **apply(engine, uid, reviewer_roles=reviewer_roles)} for uid in todo]
+    out = []
+    for uid in todo:
+        try:
+            out.append({"request_uid": uid, **apply(engine, uid, reviewer_roles=reviewer_roles)})
+        except Exception as exc:              # noqa: BLE001 — one request must not stop the ones behind it
+            # Not decided (the database was unreachable, or a fault this code does not know): it stays pending and
+            # is tried again on the next pass — AFTER the requests behind it, which are decided now.
+            logger.error("twin.adjudication.apply_failed request_uid=%s kind=%s", uid, type(exc).__name__)
+            out.append({"request_uid": uid, "status": "error", "refusal": None, "error": type(exc).__name__})
+    return out
 
 
 def serve(engine, *, poll_s: float = 0.25, stop=None, reviewer_roles: Sequence[str] = REVIEWER_ROLES, log=None) -> None:
     """Apply requests as they arrive, until `stop()` is true. The worker side of the reviewer write path."""
     while not (stop and stop()):
-        for res in apply_pending(engine, reviewer_roles=reviewer_roles):
+        try:
+            results = apply_pending(engine, reviewer_roles=reviewer_roles)
+        except Exception as exc:              # noqa: BLE001 — the database is away: wait, do not die
+            logger.error("twin.adjudication.worker_pass_failed kind=%s", type(exc).__name__)
+            results = []
+        for res in results:
             if log:
-                log(f"adjudication {res['request_uid']}: {res['status']}" + (f" ({res['refusal']})" if res.get("refusal") else ""))
+                log(f"adjudication {res['request_uid']}: {res['status']}" + (f" ({res['refusal']})" if res.get("refusal") else "")
+                    + (f" ({res['error']}; still pending)" if res.get("error") else ""))
         time.sleep(poll_s)
 
 
@@ -541,7 +644,7 @@ def history(conn, *, wsp_id: Optional[str] = None, proposal_uid: Optional[str] =
                q.evidence_fingerprint, d.after_state -> 'effects'
           FROM adjudication_request q JOIN match_proposal p ON p.proposal_uid = q.proposal_uid
           LEFT JOIN identity_adjudication d ON d.request_uid = q.request_uid
-         WHERE {where} ORDER BY q.submitted_at, q.request_uid LIMIT %s""", (*arg, limit))   # nosec B608: constants
+         WHERE {where} ORDER BY q.submitted_at DESC, q.request_uid DESC LIMIT %s""", (*arg, limit))   # nosec B608: constants
     cols = ("request_uid", "proposal_uid", "outcome", "merge_kind", "reason", "reviewer_subject", "reviewer_role", "submitted_at",
             "status", "refusal", "decided_at", "adjudication_uid", "evidence_fingerprint", "effects")
-    return [dict(zip(cols, r)) for r in cur.fetchall()]
+    return [dict(zip(cols, r)) for r in reversed(cur.fetchall())]      # the newest `limit`, oldest first

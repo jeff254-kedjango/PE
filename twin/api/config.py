@@ -33,6 +33,10 @@ from PE.twin.db import ConfigurationError, is_production
 PAGE_DEFAULT, PAGE_MAX = 50, 200
 MAX_GEOMETRY_VERTICES = 2000
 MAX_POINT_RADIUS_M = 500.0
+MAX_BODY_BYTES = 262_144        # a decision or a search geometry: never larger (the gateway's limit, enforced here too)
+READY_CACHE_S = 2.0             # /readyz answers from its last check for this long
+DETAIL_MAX = 500                # rows of a per-asset list that has no cursor (versions, lineage, attributes, relations)
+REVIEWER_ROLES_ALLOWED = ("staff", "admin")
 
 
 def _float(env: Mapping[str, str], key: str, default: float, lo: float, hi: float) -> float:
@@ -109,6 +113,13 @@ def load(env: Optional[Mapping[str, str]] = None) -> Settings:
     if "professional" in s.reviewer_roles:
         # 06 §4: the professional role is admin-granted without credential evidence today (M13 adds it).
         problems.append("TWIN_REVIEWER_ROLES must not include 'professional' (no verified credential exists for it yet)")
+    other = sorted(set(s.reviewer_roles) - set(REVIEWER_ROLES_ALLOWED) - {"professional"})
+    if other:
+        # 06 §3: review queues are decided by platform staff. Any other Weespas role (user, agent, …) deciding
+        # identity is a policy change — an owner decision recorded in code, not an environment variable.
+        problems.append(f"TWIN_REVIEWER_ROLES may only name {', '.join(REVIEWER_ROLES_ALLOWED)} (found: {', '.join(other)})")
+    if s.authority_url and not s.authority_url.lower().startswith(("http://", "https://")):
+        problems.append("TWIN_WEESPAS_URL must be an http(s) URL")
     if prod:
         if not s.auth_configured:
             problems.append("TWIN_JWT_PUBLIC_KEY_PATH is not set")

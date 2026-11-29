@@ -224,4 +224,19 @@ describe("IdentityWorkbench", () => {
     await user.click(within(box).getByRole("button", { name: WSP_B }));
     await waitFor(() => expect(screen.getByTestId("asset-wsp-id")).toHaveTextContent(WSP_B));
   });
+  it("says that dwelling records are withheld only to a session that was told so", async () => {
+    // WS1.b: the API no longer tells other sessions whether a building has dwelling records
+    navigate({ wsp: WSP_A }, true);
+    identityAnswers(WSP_A);
+    api.hierarchy.mockResolvedValue({ wsp_id: WSP_A, kind: "building", parents: [], children: [], restricted_relations: "not_disclosed", note: "" });
+    const first = render(<IdentityWorkbench />);
+    await screen.findByTestId("asset-wsp-id");
+    await waitFor(() => expect(api.hierarchy).toHaveBeenCalled());
+    expect(screen.queryByText(/Dwelling records exist/)).toBeNull();
+    expect(screen.queryByTestId("asset-hierarchy")).toBeNull();
+    first.unmount();
+    api.hierarchy.mockResolvedValue({ wsp_id: WSP_A, kind: "building", parents: [], children: [], restricted_relations: "withheld", note: "" });
+    render(<IdentityWorkbench />);
+    expect(await screen.findByText(/Dwelling records exist and are restricted/)).toBeInTheDocument();
+  });
 });

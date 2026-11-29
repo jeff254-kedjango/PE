@@ -346,6 +346,81 @@ test('a role withdrawn mid-session stops the next decision; nothing is recorded'
   await done();
 });
 
+test('"different" recorded in the interface changes no identity and releases the candidate', async ({ page }, testInfo) => {
+  const done = capture(page, testInfo);
+  const tok = await token('weespas-user-0042', 'staff');
+  const before = await api(tok, `/v1/assets/${state.assets.E2E_DIFFERENT}`);
+  await open(page, tok, `&proposal=${state.proposals.E2E_DIFFERENT}`);
+  await expect(page.getByTestId('evidence-panel')).toBeVisible();
+  await decide(page, 'Different buildings', 'e2e: two separate houses side by side');
+  await expect(page.getByTestId('decision-status')).toContainText('DECIDED — Different buildings');
+  const p = await api(tok, `/v1/match-proposals/${state.proposals.E2E_DIFFERENT}`);
+  expect([p.body.state, p.body.decisions.length, p.body.decisions[0].outcome, p.body.decisions[0].status]).toEqual(
+    ['adjudicated', 1, 'different', 'applied']);
+  const after = await api(tok, `/v1/assets/${state.assets.E2E_DIFFERENT}`);
+  expect([after.body.status, after.body.open_source_references]).toEqual([before.body.status, before.body.open_source_references]);
+  const lin = await api(tok, `/v1/assets/${state.assets.E2E_DIFFERENT}/lineage`);
+  expect(lin.body.events).toEqual([]);                                       // 'different' is a decision, not a lifecycle event
+  const cand = await api(tok, `/v1/candidates/${state.processing_run_id}/${state.candidates.E2E_DIFFERENT}`);
+  expect(cand.status).toBe(200);
+  expect(cand.body.wsp_id ?? null).toBeNull();                              // not attached to the asset: it is another building
+  const log = await done();
+  expect(log.page_errors).toEqual([]);
+});
+
+test('"not a building" recorded in the interface rejects the candidate and leaves the identity alone', async ({ page }, testInfo) => {
+  const done = capture(page, testInfo);
+  const tok = await token('weespas-admin-0001', 'admin');
+  await open(page, tok, `&proposal=${state.proposals.E2E_NOT_A_BUILDING}`);
+  await page.getByRole('radio', { name: /^Not a building/ }).check();
+  await expect(page.getByLabel('What is not a building')).toHaveValue('candidate');
+  await page.getByTestId('decision-reason').fill('e2e: the outline is a shipping container');
+  await page.getByTestId('decision-review').click();
+  await page.getByTestId('decision-confirm-button').click();
+  await expect(page.getByTestId('decision-status')).toContainText('DECIDED — Not a building');
+  const p = await api(tok, `/v1/match-proposals/${state.proposals.E2E_NOT_A_BUILDING}`);
+  expect([p.body.state, p.body.decisions[0].outcome, p.body.decisions[0].status, p.body.decisions[0].reviewer_role]).toEqual(
+    ['adjudicated', 'not_a_building', 'applied', 'admin']);
+  const asset = await api(tok, `/v1/assets/${state.assets.E2E_NOT_A_BUILDING}`);
+  expect(asset.body.status).toBe('active');                                  // the candidate was rejected, not the building
+  const cand = await api(tok, `/v1/candidates/${state.processing_run_id}/${state.candidates.E2E_NOT_A_BUILDING}`);
+  expect(JSON.stringify(cand.body)).toContain('rejected');
+  const log = await done();
+  expect(log.page_errors).toEqual([]);
+});
+
+test('a physical merge recorded in the interface ends both identities and creates one new identity', async ({ page }, testInfo) => {
+  const done = capture(page, testInfo);
+  const tok = await token('weespas-user-0042', 'staff');
+  await open(page, tok, `&proposal=${state.proposals.MERGE_A}`);
+  await expect(page.getByTestId('evidence-panel')).toContainText('one to many');
+  await page.getByRole('radio', { name: /^Physically merged into one new building/ }).check();
+  const boxes = page.getByTestId('decision-form').getByRole('checkbox');
+  await expect(boxes).toHaveCount(2);                                        // the two identities the candidate covers — nothing else is offered
+  for (let i = 0; i < 2; i++) await boxes.nth(i).check();
+  await page.getByTestId('decision-reason').fill('e2e: two houses were joined into one building');
+  await page.getByTestId('decision-review').click();
+  await expect(page.getByRole('alert').filter({ hasText: 'date of the change' })).toBeVisible();     // a physical change has a date
+  await page.getByLabel('Date of the change').fill('2026-09-01');
+  await page.getByTestId('decision-review').click();
+  await page.getByTestId('decision-confirm-button').click();
+  await expect(page.getByTestId('decision-status')).toContainText('DECIDED — Merge');
+  const a = await api(tok, `/v1/assets/${state.assets.MERGE_A}`), b = await api(tok, `/v1/assets/${state.assets.MERGE_B}`);
+  expect([a.body.status, b.body.status]).toEqual(['merged', 'merged']);
+  expect(a.body.identity.current).toEqual(b.body.identity.current);
+  const successor = a.body.identity.current[0];
+  expect(successor).toMatch(/^wsp:building:/);
+  expect([state.assets.MERGE_A, state.assets.MERGE_B]).not.toContain(successor);      // a NEW identity, not one of the old ones
+  const lin = await api(tok, `/v1/assets/${successor}/lineage`);
+  expect(lin.body.events.map((e) => [e.event_type, e.change_class])).toEqual([['merge', 'physical_change']]);
+  expect(a.body.open_source_references).toBe(1);                             // not a duplicate correction: references stay where they were
+  await page.locator(`[data-testid="open-identity"][data-wsp="${state.assets.MERGE_A}"]`).click();
+  await expect(page.getByTestId('asset-status')).toHaveText('merged');
+  await expect(page.getByTestId('asset-successors').getByRole('button')).toHaveText([successor]);
+  const log = await done();
+  expect(log.page_errors).toEqual([]);
+});
+
 test('a session that ends while the workbench is open is told so and sees no more data', async ({ page }, testInfo) => {
   const done = capture(page, testInfo);
   const sub = 'weespas-user-0200';

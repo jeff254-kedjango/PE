@@ -91,7 +91,14 @@ def seed(work: Path) -> dict:
     provision(cluster, "twin_e2e")
     db = TwinDB(cluster, "twin_e2e", P.TWIN)
     db.migrate()
-    info = F.build_raw(work / "raw", ws1_extra())
+    # Two more synthetic pairs for the browser tests only (WS1.b: 'different' and 'not a building' are recorded in
+    # the interface too): a Google square and a Microsoft square shifted 4 m — the review band, like SAME.
+    extra = ws1_extra()
+    e2e_pairs = {"E2E_DIFFERENT": (1500, 1450, 20, 10), "E2E_NOT_A_BUILDING": (1700, 1450, 20, 10)}
+    for i, (name, (x, y, wd, h)) in enumerate(e2e_pairs.items()):
+        extra["google_183"].append((f"W_{name}", f"6GCRPR00+E{i:03d}", 0.90, F.wkt(F.rect("nairobi", x, y, wd, h))))
+        extra["ms_102"].append(F.ms_feature(F.rect("nairobi", x + 4, y, wd, h)))
+    info = F.build_raw(work / "raw", extra)
     run_dir, _, _ = build_m4_run(work, raw=work / "raw", info=info)
     runs = {"a": run_dir, "manifest_a": json.loads((Path(run_dir) / "run-manifest.json").read_text())}
     ops = Ops(db, runs)
@@ -115,13 +122,30 @@ def seed(work: Path) -> dict:
     def proposal(cand=None, a=None, b=None) -> str:
         return ops.proposal(candidate_id=cand, a_wsp=a, b_wsp=b)["proposal_uid"]
     cands = {name: ops.candidate(name, "microsoft") for name in ("SAME", "SPLIT_1", "SPLIT_2", "MERGE")}
+
+    def at(box, source: str, table: str):
+        """The Microsoft candidate / the Google-side identity of an e2e-only pair, found where it was drawn."""
+        x, y, wd, h = box
+        lon, lat = point((x + (4 if source == "microsoft" else 0), y, wd, h))
+        if table == "candidate":
+            return ops.scalar("""SELECT c.candidate_id FROM m4_candidate c JOIN m4_run r USING (run_no)
+                                  WHERE r.processing_run_id = :run AND c.member_sources = ARRAY['microsoft']
+                                    AND ST_Intersects(c.geom, ST_SetSRID(ST_MakePoint(:lon, :lat), 4326))""", run=ops.rid, lon=lon + 0.00003, lat=lat)
+        return ops.scalar("""SELECT s.wsp_id FROM asset s JOIN v_asset_current_geometry g USING (asset_uid)
+                              WHERE s.kind = 'building' AND ST_Intersects(g.geom, ST_SetSRID(ST_MakePoint(:lon, :lat), 4326))""",
+                          lon=lon - 0.00003, lat=lat)
+    for name, box in e2e_pairs.items():
+        cands[name], assets[name] = at(box, "microsoft", "candidate"), at(box, "google", "asset")
+        if not cands[name] or not assets[name]:
+            raise RuntimeError(f"e2e fixture: pair {name} was not built as expected")
     state = {
         "label": "SYNTHETIC FIXTURE — no real building, no real account",
         "processing_run_id": ops.rid, "assets": assets, "candidates": cands,
         "points": {name: point(box) for name, box in SCENARIO.items()},
         "ms_points": {name: point(box) for name, box in MS_SCENARIO.items()},
         "proposals": {"SAME": proposal(cands["SAME"], b=assets["SAME"]), "SPLIT_1": proposal(cands["SPLIT_1"], b=assets["SPLIT"]),
-                      "MERGE_A": proposal(cands["MERGE"], b=assets["MERGE_A"]), "DUP": proposal(a=assets["DUP"], b=assets["DUP_M"])},
+                      "MERGE_A": proposal(cands["MERGE"], b=assets["MERGE_A"]), "DUP": proposal(a=assets["DUP"], b=assets["DUP_M"]),
+                      **{name: proposal(cands[name], b=assets[name]) for name in e2e_pairs}},
         "units": {"part": part["wsp_id"], "dwelling": dwelling["wsp_id"]},
         "counts": {"identities": ops.scalar("SELECT count(*) FROM asset WHERE kind = 'building'"),
                    "open_review_items": ops.scalar("""SELECT count(*) FROM match_proposal p JOIN v_match_proposal_state v USING (proposal_uid)

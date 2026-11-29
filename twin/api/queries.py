@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from typing import Optional, Sequence
 
+from . import config
 from .errors import ApiError
+
+_TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\Z")
 
 BUILDING = "building"          # the only kind spatial lookup returns: never a dwelling or another restricted kind
 
@@ -20,15 +24,22 @@ def encode_cursor(key: Sequence) -> str:
     return base64.urlsafe_b64encode(json.dumps(list(key), separators=(",", ":")).encode()).decode().rstrip("=")
 
 
-def decode_cursor(cursor: Optional[str], n: int) -> Optional[list]:
+def decode_cursor(cursor: Optional[str], shape: str) -> Optional[list]:
+    """`shape` names the key of the page the cursor belongs to: one letter per slot — s: text, i: integer,
+    t: the timestamp text this module writes. A cursor is opaque to a client but it is still input: one that
+    decodes to another shape is refused here (422), never passed to the database to fail there."""
     if cursor is None or cursor == "":
         return None
     try:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
         key = json.loads(raw)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         raise ApiError(422, "invalid_input", "cursor is not a cursor of this API") from None
-    if not isinstance(key, list) or len(key) != n or not all(isinstance(k, (str, int)) for k in key):
+    ok = isinstance(key, list) and len(key) == len(shape) and all(
+        (isinstance(k, int) and not isinstance(k, bool) and 0 <= k < 2 ** 62) if kind == "i" else
+        (isinstance(k, str) and len(k) <= 400 and "\x00" not in k and (kind != "t" or bool(_TS.fullmatch(k))))
+        for k, kind in zip(key, shape))
+    if not ok:
         raise ApiError(422, "invalid_input", "cursor is not a cursor of this API")
     return key
 
@@ -63,7 +74,7 @@ _FEATURE_SQL = f"""
 
 
 def _features(cur, spatial: str, params: dict, status: Optional[str], cursor: Optional[str], limit: int) -> dict:
-    after = decode_cursor(cursor, 1)
+    after = decode_cursor(cursor, "s")
     cur.execute(_FEATURE_SQL.format(spatial=spatial),
                 {**params, "status": status, "after": after[0] if after else None, "limit": limit + 1})
     rows = [dict(zip(_FEATURE_COLS, r)) for r in cur.fetchall()]
@@ -82,8 +93,13 @@ def assets_in_bbox(cur, bbox: Sequence[float], *, status: Optional[str], cursor:
 
 def assets_near_point(cur, lon: float, lat: float, radius_m: float, *, status: Optional[str], cursor: Optional[str],
                       limit: int) -> dict:
-    # geodesic distance (geography): metres are never measured in degrees
-    return _features(cur, "ST_DWithin(v.geom::geography, ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography, %(r)s)",
+    # geodesic distance (geography): metres are never measured in degrees. The distance test alone casts the column
+    # and therefore cannot use the GiST index on geom — every current footprint would be read for one click. The
+    # first condition is an index-supported box that CONTAINS the search circle (the circle, buffered on the spheroid
+    # and 10 % wider than asked: a superset by construction), the second decides exactly.
+    return _features(cur, "v.geom && ST_Envelope(ST_Buffer(ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography, "
+                          "%(r)s * 1.1 + 1)::geometry) "
+                          "AND ST_DWithin(v.geom::geography, ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography, %(r)s)",
                      {"lon": lon, "lat": lat, "r": radius_m}, status, cursor, limit)
 
 
@@ -146,7 +162,7 @@ def successors(cur, asset_uid: str) -> list[dict]:
 
 
 def xrefs(cur, asset_uid: str, *, cursor: Optional[str], limit: int) -> dict:
-    after = decode_cursor(cursor, 3)
+    after = decode_cursor(cursor, "sst")
     cur.execute("""
         SELECT x.source_id, x.external_id, x.source_version, x.match_method, x.match_confidence, x.review_state, x.valid_from,
                x.valid_to, x.valid_to IS NULL, r.source_native_id, ds.name, ds.licence_verified,
@@ -173,10 +189,10 @@ def geometry_versions(cur, asset_uid: str) -> list[dict]:
                v.superseded_at, v.superseded_at IS NULL, CASE WHEN pr.provenance_uid IS NULL THEN NULL ELSE {_PROVENANCE} END,
                ST_Area(v.geom::geography)
           FROM asset_geometry_version v LEFT JOIN provenance pr ON pr.provenance_uid = v.provenance_uid
-         WHERE v.asset_uid = %s ORDER BY v.version""", (asset_uid,))   # nosec B608: constants only
+         WHERE v.asset_uid = %s ORDER BY v.version DESC LIMIT %s""", (asset_uid, config.DETAIL_MAX))   # nosec B608: constants only
     cols = ("version", "geometry", "geometry_sha256", "valid_from", "valid_to", "recorded_at", "superseded_at", "current",
             "provenance", "area_m2")
-    out = [dict(zip(cols, r)) for r in cur.fetchall()]
+    out = [dict(zip(cols, r)) for r in reversed(cur.fetchall())]       # the newest DETAIL_MAX versions, oldest first
     for r in out:
         r["provenance"] = r["provenance"] or "PROVENANCE MISSING"
     return out
@@ -188,12 +204,12 @@ def lineage(cur, asset_uid: str) -> list[dict]:
                l.adjudication_request_uid::text, l.evidence_ref,
                ARRAY(SELECT s.wsp_id FROM asset s WHERE s.asset_uid = ANY (l.from_assets) ORDER BY 1),
                ARRAY(SELECT s.wsp_id FROM asset s WHERE s.asset_uid = ANY (l.to_assets) ORDER BY 1)
-          FROM asset_lineage l WHERE %s::uuid = ANY (l.from_assets || l.to_assets) ORDER BY l.recorded_at, l.event_uid""",
-                (asset_uid,))
+          FROM asset_lineage l WHERE %s::uuid = ANY (l.from_assets || l.to_assets)
+         ORDER BY l.recorded_at DESC, l.event_seq DESC LIMIT %s""", (asset_uid, config.DETAIL_MAX))
     cols = ("event_uid", "event_type", "change_class", "effective_date", "recorded_at", "actor_subject",
             "adjudication_request_uid", "evidence_ref", "from", "to")
     out = []
-    for r in cur.fetchall():
+    for r in reversed(cur.fetchall()):         # the newest DETAIL_MAX events, oldest first
         e = dict(zip(cols, r))
         try:                                   # M5.1 / M5.2 write {"actor", "reason", "evidence_ref"} as JSON text
             ref = json.loads(e.pop("evidence_ref"))
@@ -209,7 +225,7 @@ def attributes(cur, asset_uid: str) -> list[dict]:
         SELECT c.attribute, c.value, c.unit, c.confidence, c.evidence_state, c.origin_class::text, c.tier, c.has_conflict,
                c.live_assertions, c.valid_from, c.valid_to, c.recorded_at, pr.source_id, pr.review_state, pr.rests_on_simulation
           FROM v_attribute_current c LEFT JOIN provenance pr ON pr.provenance_uid = c.provenance_uid
-         WHERE c.asset_uid = %s ORDER BY c.attribute""", (asset_uid,))
+         WHERE c.asset_uid = %s ORDER BY c.attribute LIMIT %s""", (asset_uid, config.DETAIL_MAX))
     cols = ("attribute", "value", "unit", "confidence", "evidence_state", "origin_class", "precedence_tier", "has_conflict",
             "live_assertions", "valid_from", "valid_to", "recorded_at", "source_id", "provenance_review_state",
             "rests_on_simulation")
@@ -295,7 +311,7 @@ _PROPOSAL_SQL = """
 
 def proposals(cur, *, state: Optional[str], band: Optional[str], kind: Optional[str], county: Optional[str],
               review_required: Optional[bool], wsp_id: Optional[str], cursor: Optional[str], limit: int) -> dict:
-    after = decode_cursor(cursor, 1)
+    after = decode_cursor(cursor, "i")
     cur.execute(_PROPOSAL_SQL + """
      WHERE (%(state)s::text IS NULL OR v.state = %(state)s)
        AND (%(band)s::text IS NULL OR p.band = %(band)s)

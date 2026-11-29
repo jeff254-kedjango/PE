@@ -136,7 +136,7 @@ export function AssetPanel({ wspId, isReviewer, refresh, onSelect }: { wspId: st
         </ul>
       </Section>
 
-      {hierarchy && (hierarchy.parents.length > 0 || hierarchy.children.length > 0 || hierarchy.restricted_relations !== "none") && (
+      {hierarchy && (hierarchy.parents.length > 0 || hierarchy.children.length > 0 || hierarchy.restricted_relations === "withheld") && (
         <Section title="Property hierarchy">
           <ul className="space-y-0.5 text-[11px] text-slate-300" data-testid="asset-hierarchy">
             {hierarchy.parents.map((r) => <li key={r.relation_uid}>on {r.parent_kind} <span className="break-all text-slate-200">{r.parent_wsp_id}</span></li>)}

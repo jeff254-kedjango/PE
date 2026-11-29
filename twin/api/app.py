@@ -5,11 +5,13 @@ Every path under /v1 requires a Weespas session. Reviewer-only paths are marked.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import logging
 import os
 import re
 import time
+import threading
 import uuid
 from contextlib import contextmanager
 from typing import Any, Literal, Optional
@@ -18,6 +20,7 @@ from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+import psycopg2
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -35,8 +38,8 @@ from .errors import ApiError
 from .session_authority import SessionAuthority
 
 logger = logging.getLogger("twin.api")
-_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-_SOURCE_ID = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$")
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+_SOURCE_ID = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+\Z")
 
 
 # ---- request / response models (the OpenAPI contract) --------------------------------------------------------------
@@ -126,6 +129,96 @@ class _Json(JSONResponse):
         return json.dumps(content, default=_json_default, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
+class _BodyLimit:
+    """Refuses a request body larger than `max_bytes` BEFORE anything reads or parses it — and therefore before
+    authentication, which FastAPI resolves after the body. A declared Content-Length is refused at once; a body
+    without one (chunked) is cut off when it passes the limit. Pure ASGI: the body is never buffered here."""
+
+    def __init__(self, app, max_bytes: int):
+        self.app, self.max_bytes = app, max_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        declared = dict(scope.get("headers") or ()).get(b"content-length")
+        state = {"seen": 0, "refused": False}
+
+        async def refuse():
+            state["refused"] = True
+            rid = (scope.get("state") or {}).get("request_id") or uuid.uuid4().hex
+            body = json.dumps(ApiError(413, "request_too_large", f"The request body is larger than {self.max_bytes} bytes")
+                              .body(rid)).encode()
+            await send({"type": "http.response.start", "status": 413,
+                        "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()),
+                                    (b"connection", b"close")]})
+            await send({"type": "http.response.body", "body": body})
+
+        if declared is not None:
+            try:
+                too_large = int(declared) > self.max_bytes
+            except ValueError:
+                too_large = True
+            if too_large:
+                return await refuse()
+
+        async def limited_receive():
+            if state["refused"]:
+                return {"type": "http.disconnect"}
+            message = await receive()
+            if message["type"] == "http.request":
+                state["seen"] += len(message.get("body", b""))
+                if state["seen"] > self.max_bytes:
+                    await refuse()
+                    return {"type": "http.disconnect"}
+            return message
+
+        async def guarded_send(message):
+            if not state["refused"]:
+                await send(message)
+
+        await self.app(scope, limited_receive, guarded_send)
+
+
+_WRITE_PRIVILEGES = """
+    SELECT c.relname::text, array_remove(ARRAY[
+               CASE WHEN has_table_privilege(c.oid, 'INSERT') THEN 'INSERT' END,
+               CASE WHEN has_table_privilege(c.oid, 'UPDATE') THEN 'UPDATE' END,
+               CASE WHEN has_table_privilege(c.oid, 'DELETE') THEN 'DELETE' END,
+               CASE WHEN has_table_privilege(c.oid, 'TRUNCATE') THEN 'TRUNCATE' END], NULL)
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+       AND has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+     ORDER BY 1"""
+REVIEW_WRITE_TABLES = {"adjudication_request": ["INSERT"], "restricted_access_audit": ["INSERT"]}
+
+
+def verify_credentials(read_engine, review_engine) -> list[str]:
+    """What is wrong with the two database credentials of the API, as the DATABASE reports it (empty: nothing).
+    The read credential may write nothing at all; the review credential may INSERT into the two request tables and
+    nothing else. 'The API is read-only' is a property of the role — this is where it is checked, not assumed."""
+    problems = []
+    for name, eng, allowed in (("TWIN_DATABASE_URL", read_engine, {}), ("TWIN_REVIEW_DATABASE_URL", review_engine, REVIEW_WRITE_TABLES)):
+        if eng is None:
+            continue
+        with eng.connect() as conn:
+            user, is_super = conn.exec_driver_sql(
+                "SELECT current_user::text, (SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls FROM pg_roles "
+                "WHERE rolname = current_user)").one()
+            have = {r[0]: list(r[1]) for r in conn.exec_driver_sql(_WRITE_PRIVILEGES)}
+            conn.rollback()
+        if is_super:
+            problems.append(f"{name}: role {user} is a superuser or may create roles / databases / bypass row security")
+        extra = {t: v for t, v in have.items() if v != allowed.get(t)}
+        if extra:
+            shown = ", ".join(f"{t} ({'/'.join(v)})" for t, v in sorted(extra.items())[:5])
+            problems.append(f"{name}: role {user} holds write privileges it must not have — {shown}"
+                            + (f" and {len(extra) - 5} more table(s)" if len(extra) > 5 else ""))
+        missing = sorted(set(allowed) - set(have))
+        if missing:
+            problems.append(f"{name}: role {user} cannot INSERT into {', '.join(missing)}")
+    return problems
+
+
 def create_app(env=None, *, read_engine=None, review_engine=None, authority=None) -> FastAPI:
     """The application. `read_engine` / `review_engine` / `authority` are injected by tests; a deployment passes
     nothing and everything is built from the environment, with the readiness gate of twin/db.py."""
@@ -142,11 +235,21 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         authority = SessionAuthority(settings.authority_url, settings.authority_secret, required=settings.authority_required,
                                      timeout_s=settings.authority_timeout_s)
 
+    # The role separation is verified against the database, for injected engines as for configured ones: an API
+    # started with the worker's (or an owner's) credential would work — and would not be read-only.
+    problems = verify_credentials(read_engine, review_engine)
+    if problems:
+        raise twin_db.ConfigurationError("twin API database credentials: " + "; ".join(problems))
+
     app = FastAPI(title="Weespas twin API", version=API_VERSION, default_response_class=_Json,
+                  # the interactive documentation loads scripts from a public CDN: development only. The contract
+                  # itself (/openapi.json) stays available.
+                  docs_url=None if settings.production else "/docs", redoc_url=None if settings.production else "/redoc",
                   description=__doc__ + "\n\nIdentity is permanent (`wsp:<kind>:<ULID>`). A match PROPOSAL is never an "
                                         "identity decision; scores are an uncalibrated rule baseline.")
     app.state.settings, app.state.read_engine, app.state.review_engine, app.state.authority = (
         settings, read_engine, review_engine, authority)
+    app.add_middleware(_BodyLimit, max_bytes=config.MAX_BODY_BYTES)      # innermost: the request id exists by then
     if settings.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"],
                            allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Access-Reason", "X-Request-ID"],
@@ -158,7 +261,17 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         rid = request.headers.get("x-request-id", "")
         request.state.request_id = rid if re.fullmatch(r"[A-Za-z0-9._-]{8,64}", rid) else uuid.uuid4().hex
         t0 = time.perf_counter()
-        response = await call_next(request)
+        if b"%00" in request.scope.get("query_string", b""):
+            # a NUL cannot be stored or compared by the database: refuse it here rather than fail somewhere inside
+            response = _Json(ApiError(422, "invalid_input", "The request contains a character that is not accepted")
+                             .body(request.state.request_id), status_code=422)
+        else:
+            try:
+                response = await call_next(request)
+            except Exception as exc:              # noqa: BLE001 — the error contract holds for faults too
+                logger.error("twin.api.unhandled_error request_id=%s kind=%s", request.state.request_id, type(exc).__name__)
+                response = _Json(ApiError(500, "internal_error", "The request could not be processed").body(request.state.request_id),
+                                 status_code=500)
         response.headers["X-Request-ID"] = request.state.request_id
         response.headers["Server-Timing"] = f"app;dur={(time.perf_counter() - t0) * 1000:.1f}"
         response.headers["Cache-Control"] = "no-store"          # identity state and evidence are never cached by a browser
@@ -189,6 +302,15 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         return _Json(ApiError(503, "database_unavailable", "The twin database is not available").body(_rid(request)),
                      status_code=503, headers={"Retry-After": "2"})
 
+    @app.exception_handler(psycopg2.Error)
+    async def _driver(request: Request, exc: psycopg2.Error):
+        # the paths that use a DB-API cursor directly (decisions, hierarchy, history) raise the driver's errors
+        if isinstance(exc, psycopg2.DataError):
+            return _Json(ApiError(422, "invalid_input", "The request is not valid").body(_rid(request)), status_code=422)
+        logger.error("twin.api.database_error request_id=%s kind=%s", _rid(request), type(exc).__name__)
+        return _Json(ApiError(503, "database_unavailable", "The twin database is not available").body(_rid(request)),
+                     status_code=503, headers={"Retry-After": "2"})
+
     @contextmanager
     def reading():
         """A cursor of the READ credential, in a read-only transaction that is always rolled back."""
@@ -198,7 +320,10 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
             cur.execute("SET TRANSACTION READ ONLY")
             yield cur
         except Exception as exc:
-            import psycopg2
+            if isinstance(exc, psycopg2.DataError):
+                # a value the database cannot read as what the query needs (a forged cursor, an id of another shape):
+                # the caller's input, not an outage
+                raise ApiError(422, "invalid_input", "The request is not valid") from None
             if isinstance(exc, psycopg2.Error):
                 logger.error("twin.api.database_error kind=%s", type(exc).__name__)
                 raise ApiError(503, "database_unavailable", "The twin database is not available",
@@ -211,12 +336,12 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
                 raw.close()
 
     def _wsp(wsp_id: str) -> str:
-        if not K.WSP_ID_RE.match(wsp_id):
+        if not K.WSP_ID_RE.fullmatch(wsp_id):
             raise ApiError(422, "invalid_input", "wsp_id is not a permanent identifier (wsp:<kind>:<ULID>)")
         return wsp_id
 
     def _uuid(value: str, what: str) -> str:
-        if not _UUID.match(value):
+        if not _UUID.fullmatch(value):
             raise ApiError(422, "invalid_input", f"{what} is not an identifier of this API")
         return value
 
@@ -236,18 +361,45 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
             raise ApiError(404, "not_found", "No asset has this identifier")
         return a
 
+    def _audit_restricted(p: Principal, action: str, asset_uid: str, reason: str, request: Request) -> None:
+        """The read is recorded BEFORE anything restricted is returned; no record, no data."""
+        eng = _require_review_engine()
+        with eng.begin() as conn:
+            conn.exec_driver_sql(
+                "INSERT INTO restricted_access_audit (subject, role, action, asset_uid, reason, request_id) "
+                "VALUES (%s, %s, %s, %s, %s, %s)", (p.subject, p.role, action, asset_uid, reason.strip(), _rid(request)))
+
+    def _restricted_gate(a: dict, p: Principal, request: Request, reason: Optional[str], action: str) -> None:
+        """A dwelling (C3) by its identifier. Anyone but a reviewer learns nothing — the same 404 as an identifier
+        that does not exist. A reviewer states why, and the read is on record."""
+        if a["kind"] not in H.RESTRICTED_KINDS:
+            return
+        if not p.is_reviewer:
+            raise ApiError(404, "not_found", "No asset has this identifier")
+        if not reason or len(reason.strip()) < 3:
+            raise ApiError(400, "invalid_request", "Reading a restricted record needs a reason (X-Access-Reason)")
+        _audit_restricted(p, action, a["asset_uid"], reason, request)
+
     def _require_review_engine():
         if review_engine is None:
             raise ApiError(503, "review_writes_unavailable", "The reviewer write path is not configured on this instance")
         return review_engine
 
     # ---- service ----------------------------------------------------------------------------------------------------
+    # /readyz is unauthenticated and touches the database and the session authority: its answer is reused for
+    # READY_CACHE_S, so a flood of probes costs one check per interval, not one per request.
+    ready_cache, ready_lock = {"at": None, "body": None, "status": 503}, threading.Lock()
+
     @app.get("/healthz", tags=["service"], summary="Liveness (no dependency is touched)")
     def healthz():
         return {"status": "ok", "version": API_VERSION}
 
     @app.get("/readyz", tags=["service"], summary="Readiness: the database answers and the session authority is reachable")
     def readyz():
+        now = time.monotonic()
+        with ready_lock:
+            if ready_cache["at"] is not None and now - ready_cache["at"] < config.READY_CACHE_S:
+                return _Json(ready_cache["body"], status_code=ready_cache["status"])
         checks = {}
         try:
             with reading() as cur:
@@ -256,12 +408,19 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         except ApiError:
             checks["database"] = {"ok": False}
         ok, detail = authority.health()
+        # production: reachable or not; the reason (a status code, an exception name) stays in the log
+        if not ok and settings.production:
+            logger.warning("twin.api.session_authority_not_ready state=%s", detail)
+            detail = "unavailable"
         checks["session_authority"] = {"ok": ok, "state": detail}
         checks["reviewer_write_path"] = {"ok": review_engine is not None,
                                          "state": "configured" if review_engine is not None else "not configured"}
         checks["token_verification"] = {"ok": settings.auth_configured}
         ready = checks["database"]["ok"] and ok and settings.auth_configured
-        return _Json({"status": "ready" if ready else "not_ready", "checks": checks}, status_code=200 if ready else 503)
+        body, status = {"status": "ready" if ready else "not_ready", "checks": checks}, 200 if ready else 503
+        with ready_lock:
+            ready_cache.update(at=now, body=body, status=status)
+        return _Json(body, status_code=status)
 
     @app.get("/v1/me", tags=["session"], response_model=Me, responses=_ERRORS,
              summary="Who the session is and what it may do")
@@ -325,7 +484,6 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
             raise ApiError(413, "query_too_large", "geometry is too large")
         n = _limit(body.limit, cap=settings.max_features, default=min(500, settings.max_features))
         with reading() as cur:
-            import psycopg2
             try:
                 cur.execute("SAVEPOINT g")
                 facts = Q.geometry_facts(cur, text)
@@ -354,11 +512,11 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
 
     @app.get("/v1/assets/{wsp_id}", tags=["assets"], responses=_ERRORS,
              summary="An asset by permanent identity: status, validity, current geometry, where an ended identity leads")
-    def asset(wsp_id: str, p: Principal = Depends(authenticate)):
+    def asset(wsp_id: str, request: Request, p: Principal = Depends(authenticate),
+                 x_access_reason: Optional[str] = Header(None, max_length=500)):
         with reading() as cur:
             a = _asset_or_404(cur, wsp_id)
-            if a["kind"] in H.RESTRICTED_KINDS and not p.is_reviewer:
-                raise ApiError(404, "not_found", "No asset has this identifier")     # existence of a dwelling is not disclosed
+            _restricted_gate(a, p, request, x_access_reason, "asset.read_restricted")
             uid = a.pop("asset_uid")
             succ = Q.successors(cur, uid)
         a["identity"] = {"wsp_id": a["wsp_id"], "status": a["status"], "created_at": a["created_at"], "issued_at": a["issued_at"],
@@ -372,30 +530,30 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
 
     @app.get("/v1/assets/{wsp_id}/xrefs", tags=["assets"], responses=_ERRORS,
              summary="Source references of an asset, open and closed, with their validity intervals")
-    def asset_xrefs(wsp_id: str, p: Principal = Depends(authenticate), limit: Optional[int] = Query(None, ge=1),
-                    cursor: Optional[str] = Query(None, max_length=600)):
+    def asset_xrefs(wsp_id: str, request: Request, p: Principal = Depends(authenticate), limit: Optional[int] = Query(None, ge=1),
+                    cursor: Optional[str] = Query(None, max_length=600),
+                    x_access_reason: Optional[str] = Header(None, max_length=500)):
         with reading() as cur:
             a = _asset_or_404(cur, wsp_id)
-            if a["kind"] in H.RESTRICTED_KINDS and not p.is_reviewer:
-                raise ApiError(404, "not_found", "No asset has this identifier")
+            _restricted_gate(a, p, request, x_access_reason, "xrefs.read_restricted")
             return {"wsp_id": wsp_id, **Q.xrefs(cur, a["asset_uid"], cursor=cursor, limit=_limit(limit))}
 
     @app.get("/v1/assets/{wsp_id}/geometry-versions", tags=["assets"], responses=_ERRORS,
              summary="Every geometry version of an asset (a refinement never overwrites one), with provenance")
-    def asset_geometry_versions(wsp_id: str, p: Principal = Depends(authenticate)):
+    def asset_geometry_versions(wsp_id: str, request: Request, p: Principal = Depends(authenticate),
+                                   x_access_reason: Optional[str] = Header(None, max_length=500)):
         with reading() as cur:
             a = _asset_or_404(cur, wsp_id)
-            if a["kind"] in H.RESTRICTED_KINDS and not p.is_reviewer:
-                raise ApiError(404, "not_found", "No asset has this identifier")
+            _restricted_gate(a, p, request, x_access_reason, "geometry_versions.read_restricted")
             return {"wsp_id": wsp_id, "versions": Q.geometry_versions(cur, a["asset_uid"])}
 
     @app.get("/v1/assets/{wsp_id}/lineage", tags=["assets"], responses=_ERRORS,
              summary="Lifecycle and lineage events of an asset, oldest first")
-    def asset_lineage(wsp_id: str, p: Principal = Depends(authenticate)):
+    def asset_lineage(wsp_id: str, request: Request, p: Principal = Depends(authenticate),
+                         x_access_reason: Optional[str] = Header(None, max_length=500)):
         with reading() as cur:
             a = _asset_or_404(cur, wsp_id)
-            if a["kind"] in H.RESTRICTED_KINDS and not p.is_reviewer:
-                raise ApiError(404, "not_found", "No asset has this identifier")
+            _restricted_gate(a, p, request, x_access_reason, "lineage.read_restricted")
             events = Q.lineage(cur, a["asset_uid"])
             succ = Q.successors(cur, a["asset_uid"])
         if not p.is_reviewer:
@@ -406,11 +564,11 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
 
     @app.get("/v1/assets/{wsp_id}/attributes", tags=["assets"], responses=_ERRORS,
              summary="Current attribute values by the documented precedence, with provenance and conflicts made visible")
-    def asset_attributes(wsp_id: str, p: Principal = Depends(authenticate)):
+    def asset_attributes(wsp_id: str, request: Request, p: Principal = Depends(authenticate),
+                            x_access_reason: Optional[str] = Header(None, max_length=500)):
         with reading() as cur:
             a = _asset_or_404(cur, wsp_id)
-            if a["kind"] in H.RESTRICTED_KINDS and not p.is_reviewer:
-                raise ApiError(404, "not_found", "No asset has this identifier")
+            _restricted_gate(a, p, request, x_access_reason, "attributes.read_restricted")
             return {"wsp_id": wsp_id, "attributes": Q.attributes(cur, a["asset_uid"]),
                     "note": "an attribute that is absent was not observed; absence is never 'low' or 'safe'"}
 
@@ -432,18 +590,15 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
                 raise ApiError(404, "not_found", "No asset has this identifier")
             asset_uid = a["asset_uid"]
         if include_restricted:
-            # the read is recorded BEFORE anything restricted is returned; no record, no data
-            eng = _require_review_engine()
-            with eng.begin() as conn:
-                conn.exec_driver_sql(
-                    "INSERT INTO restricted_access_audit (subject, role, action, asset_uid, reason, request_id) "
-                    "VALUES (%s, %s, %s, %s, %s, %s)",
-                    (p.subject, p.role, "hierarchy.read_restricted", asset_uid, x_access_reason.strip(), _rid(request)))
+            _audit_restricted(p, "hierarchy.read_restricted", asset_uid, x_access_reason, request)
         with read_engine.connect() as conn:
             kw = {"include_restricted": include_restricted, "valid_at": valid_at, "known_at": known_at}
             out = {"wsp_id": wsp_id, "kind": a["kind"], "parents": H.parents(conn, wsp_id, **kw),
                    "children": H.children(conn, wsp_id, **kw),
+                   # Whether a building HAS dwelling records is itself restricted: only a reviewer is told
+                   # ("withheld" / "none"); every other session gets the same answer for every building.
                    "restricted_relations": ("included" if include_restricted else
+                                            "not_disclosed" if not p.is_reviewer else
                                             "withheld" if H.restricted_children_exist(conn, wsp_id) else "none"),
                    "as_of": {"valid_at": valid_at, "known_at": known_at},
                    "note": "relations state structure only: no ownership, title, tenure or occupant is recorded"}
@@ -455,7 +610,7 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
                      "Weespas / Commerce identifiers once they are registered as sources)")
     def xref_resolve(p: Principal = Depends(authenticate), source_id: str = Query(..., max_length=120),
                      external_id: str = Query(..., min_length=1, max_length=300)):
-        if not _SOURCE_ID.match(source_id):
+        if not _SOURCE_ID.fullmatch(source_id):
             raise ApiError(422, "invalid_input", "source_id is a data-source identifier of the catalogue")
         with reading() as cur:
             return {"source_id": source_id, "external_id": external_id, "assets": Q.resolve_xref(cur, source_id, external_id),
@@ -465,7 +620,7 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
     @app.get("/v1/candidates/{processing_run_id}/{candidate_id}", tags=["review"], responses=_ERRORS,
              summary="[reviewer] An M4 candidate with its member source records and the identity it resolves to, if any")
     def candidate(processing_run_id: str, candidate_id: str, p: Principal = Depends(reviewer)):
-        if not K.PROCESSING_RUN_ID_RE.match(processing_run_id) or not K.CANDIDATE_ID_RE.match(candidate_id):
+        if not K.PROCESSING_RUN_ID_RE.fullmatch(processing_run_id) or not K.CANDIDATE_ID_RE.fullmatch(candidate_id):
             raise ApiError(422, "invalid_input", "not a run / candidate identifier")
         with reading() as cur:
             c = Q.candidate(cur, processing_run_id, candidate_id)
@@ -506,7 +661,7 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
     @app.get("/v1/review-queue/rate", tags=["review"], responses=_ERRORS,
              summary="[reviewer] The review-queue rate of a run, with numerator, denominator and breakdowns")
     def review_queue_rate(processing_run_id: str = Query(..., max_length=60), p: Principal = Depends(reviewer)):
-        if not K.PROCESSING_RUN_ID_RE.match(processing_run_id):
+        if not K.PROCESSING_RUN_ID_RE.fullmatch(processing_run_id):
             raise ApiError(422, "invalid_input", "not a run identifier")
         with read_engine.connect() as conn:
             out = M.review_queue_rate(conn, processing_run_id)
@@ -528,15 +683,31 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
 
     @app.get("/v1/assets/{wsp_id}/adjudications", tags=["review"], responses=_ERRORS,
              summary="[reviewer] Every decision request about an asset with its outcome, including refused ones")
-    def asset_adjudications(wsp_id: str, p: Principal = Depends(reviewer)):
+    def asset_adjudications(wsp_id: str, request: Request, p: Principal = Depends(reviewer),
+                            x_access_reason: Optional[str] = Header(None, max_length=500)):
         with reading() as cur:
-            _asset_or_404(cur, wsp_id)
+            _restricted_gate(_asset_or_404(cur, wsp_id), p, request, x_access_reason, "adjudications.read_restricted")
         with read_engine.connect() as conn:
             out = J.history(conn, wsp_id=wsp_id)
             conn.rollback()
         return {"wsp_id": wsp_id, "decisions": out}
 
     # ---- adjudication (reviewers; the only write) -------------------------------------------------------------------
+    def _stored_key(subject: str, key: str) -> str:
+        """The idempotency key as stored: namespaced by the reviewer, so one reviewer cannot collide with — or replay
+        — another's. The column holds 200 characters; a longer combination is stored as its SHA-256 (the same
+        request gives the same key, which is all idempotency needs)."""
+        full = f"{subject}:{key}"
+        return full if len(full) <= 200 else "sha256:" + hashlib.sha256(full.encode("utf-8")).hexdigest()
+
+    def _redact(d: dict) -> dict:
+        """The token hash and session id of the deciding reviewer are audit data in the database, never echoed."""
+        for holder in (d.get("authorization_evidence"), (d.get("evidence") or {}).get("authorization")):
+            if isinstance(holder, dict):
+                holder.pop("token_sha256", None)
+                holder.pop("session_id", None)
+        return d
+
     def _decision_view(request_uid: str, replay: bool) -> dict:
         with read_engine.connect() as conn:
             d = J.decision(conn, request_uid=request_uid)
@@ -558,7 +729,7 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         eng = _require_review_engine()
         try:
             payload = J.validate(body.outcome, body.merge_kind, body.reason, body.payload)
-        except ValueError as exc:
+        except (ValueError, TypeError) as exc:
             raise ApiError(422, "invalid_input", str(exc)) from None
         with reading() as cur:
             known = Q.proposal_fingerprint(cur, proposal_uid)
@@ -571,7 +742,7 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
             filed = J.submit(eng, proposal_uid=proposal_uid, evidence_fingerprint=body.evidence_fingerprint, outcome=body.outcome,
                              merge_kind=body.merge_kind, reason=body.reason.strip(), payload=payload, reviewer_subject=p.subject,
                              reviewer_role=p.role, authorization_evidence=p.authorization_evidence(_rid(request)),
-                             idempotency_key=f"{p.subject}:{idempotency_key}")
+                             idempotency_key=_stored_key(p.subject, idempotency_key))
         except IdempotencyConflict:
             raise ApiError(409, "idempotency_conflict", "This Idempotency-Key was already used for another decision") from None
         except J.AdjudicationRefused as exc:
@@ -598,8 +769,7 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
             conn.rollback()
         if d is None:
             raise ApiError(404, "not_found", "No such decision request")
-        d["authorization_evidence"].pop("token_sha256", None)        # kept in the database for audit; not echoed
-        return d
+        return _redact(d)
 
     return app
 

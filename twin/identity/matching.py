@@ -183,9 +183,15 @@ WITH cur AS (
       FROM asset_geometry_version v JOIN asset a ON a.asset_uid = v.asset_uid
      WHERE v.superseded_at IS NULL AND a.kind = 'building' AND a.status = 'active'),
 pairs AS (
+    -- The second side is read from the TABLE, not from `cur` again: a CTE that is referenced twice is materialised,
+    -- and a materialised CTE has no index — every active building would be tested against every other (WS1.a).
+    -- Joined to the table, the GiST index on geom finds the neighbours of each building. The pairs are the same.
     SELECT a.asset_uid AS a_uid, a.version AS a_version, a.sha AS a_sha, a.geom AS a_geom,
-           b.asset_uid AS b_uid, b.version AS b_version, b.sha AS b_sha, b.geom AS b_geom
-      FROM cur a JOIN cur b ON a.asset_uid < b.asset_uid AND ST_Intersects(a.geom, b.geom)),
+           vb.asset_uid AS b_uid, vb.version AS b_version, encode(sha256(ST_AsEWKB(vb.geom)), 'hex') AS b_sha, vb.geom AS b_geom
+      FROM cur a
+      JOIN asset_geometry_version vb ON vb.superseded_at IS NULL AND vb.geom && a.geom AND ST_Intersects(a.geom, vb.geom)
+                                    AND a.asset_uid < vb.asset_uid
+      JOIN asset ab ON ab.asset_uid = vb.asset_uid AND ab.kind = 'building' AND ab.status = 'active'),
 e AS (
     SELECT p.*, twin_match_evaluate(p.a_geom, p.b_geom, %(cfg)s::jsonb, {_ASSET_HEIGHT.format(uid='p.a_uid')},
                                     {_ASSET_HEIGHT.format(uid='p.b_uid')}, NULL, NULL) AS f

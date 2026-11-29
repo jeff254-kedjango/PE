@@ -34,7 +34,7 @@ def _category_for(shop_id: str) -> str:
     """A stable, evenly-spread category for a shop, derived from its id so the same shop always
     gets the same category across re-runs (idempotent). Deterministic — no RNG (which the project
     bans for reproducibility) — via a sha1 of the id modulo the taxonomy size."""
-    digest = hashlib.sha1(str(shop_id).encode("utf-8")).hexdigest()
+    digest = hashlib.sha1(str(shop_id).encode("utf-8"), usedforsecurity=False).hexdigest()   # a spread, not a secret
     return SHOP_CATEGORIES[int(digest, 16) % len(SHOP_CATEGORIES)]
 
 

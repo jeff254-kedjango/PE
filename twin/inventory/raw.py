@@ -133,7 +133,7 @@ def verify_osm(raw_root: Path, snap: dict) -> dict:
         return {**out, "status": "FAIL", "detail": "OSM PBF not found"}
     pbf = raw_root / OSM_PBF
     out.update(bytes=snap[OSM_PBF]["bytes"], sha256=snap[OSM_PBF]["sha256"])
-    md5 = hashlib.md5()
+    md5 = hashlib.md5(usedforsecurity=False)   # the provider's own corruption check; integrity is the SHA-256 above
     with open(pbf, "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 22), b""):
             md5.update(chunk)

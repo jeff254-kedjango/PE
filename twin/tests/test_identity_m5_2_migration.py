@@ -25,25 +25,56 @@ NEW_TABLES = ("match_run", "match_proposal", "adjudication_request", "identity_a
               "identity_resolution_member", "asset_registration", "asset_hierarchy", "restricted_access_audit")
 
 
-def test_migration_0009_is_the_only_new_migration_and_earlier_files_are_untouched():
+def test_migrations_0009_and_0010_are_the_only_new_migrations_and_earlier_files_are_untouched():
     import hashlib
+    import re
     import subprocess
     from pathlib import Path
     repo = Path(__file__).resolve().parents[2]
     files = sorted(p.name for p in (repo / "twin" / "migrations").glob("*.sql"))
-    assert files[-1] == "0009_m5_2_identity_operations.sql" and len(files) == 9 and MG.latest_version() == 9
-    # 0001 … 0008 are byte-identical to the starting commit (migration checksums and history are preserved)
+    assert files[-2:] == ["0009_m5_2_identity_operations.sql", "0010_m5_2_identity_hardening.sql"]
+    assert len(files) == 10 and MG.latest_version() == 10
+    # 0001 … 0008 are byte-identical to the M5.1c commit, and 0009 to the WS1.a commit that introduced it: a
+    # migration that may have been applied somewhere is never edited (its recorded checksum would stop the runner)
     for name in files[:-1]:
-        committed = subprocess.run(["git", "-C", str(repo), "show", f"fe86151951f84fef8f09b12dcc3f9b8b6e887858:twin/migrations/{name}"],
-                                   capture_output=True, check=True).stdout
+        rev = "00525e129891497f67146f86ddf0bd493ef26083" if name.startswith("0009") else "fe86151951f84fef8f09b12dcc3f9b8b6e887858"
+        committed = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:twin/migrations/{name}"], capture_output=True, check=True).stdout
         assert hashlib.sha256(committed).hexdigest() == hashlib.sha256((repo / "twin" / "migrations" / name).read_bytes()).hexdigest(), name
-    import re
-    sql = re.sub(r"--[^\n]*", "", (repo / "twin" / "migrations" / files[-1]).read_text())       # statements only, no comments
-    for destructive in ("DROP TABLE", "DROP COLUMN", "DROP INDEX", "DROP TRIGGER", "DROP FUNCTION", "DROP VIEW", "TRUNCATE ", "DELETE FROM",
-                        "DISABLE TRIGGER", "GRANT ", "SECURITY DEFINER"):
-        assert destructive not in sql.upper().replace("BEFORE UPDATE OR DELETE OR TRUNCATE ON", ""), destructive
-    # the one DROP is the event-type CHECK, re-created at once as a superset (as 0007 did)
-    assert sql.count("DROP CONSTRAINT") == 1 and "DROP CONSTRAINT asset_lineage_event_type_check" in sql
+    drops = 0
+    for name in files[-2:]:
+        sql = re.sub(r"--[^\n]*", "", (repo / "twin" / "migrations" / name).read_text())       # statements only, no comments
+        for destructive in ("DROP TABLE", "DROP COLUMN", "DROP INDEX", "DROP TRIGGER", "DROP FUNCTION", "DROP VIEW", "TRUNCATE ", "DELETE FROM",
+                            "DISABLE TRIGGER", "GRANT ", "SECURITY DEFINER"):
+            assert destructive not in sql.upper().replace("BEFORE UPDATE OR DELETE OR TRUNCATE ON", ""), (name, destructive)
+        drops += sql.count("DROP CONSTRAINT")
+        if name.startswith("0010"):
+            # the one change of a table: the order column of asset_lineage
+            assert re.findall(r"ALTER TABLE[^;]*;", sql) == ["ALTER TABLE asset_lineage ADD COLUMN event_seq bigint GENERATED ALWAYS AS IDENTITY;"]
+        if name.startswith("0009"):
+            # the one DROP is the event-type CHECK, re-created at once as a superset (as 0007 did)
+            assert "DROP CONSTRAINT asset_lineage_event_type_check" in sql
+    assert drops == 1
+
+
+def test_the_recorded_migration_history_matches_the_files(new_twin):
+    """What the runner recorded is what is on disk: one row per file, in order, each with the file's SHA-256 — after
+    a fresh install and after an upgrade alike. Applying again changes nothing."""
+    import hashlib
+    from pathlib import Path
+    mig = Path(__file__).resolve().parents[1] / "migrations"
+    want = [(int(p.name[:4]), hashlib.sha256(p.read_bytes()).hexdigest()) for p in sorted(mig.glob("*.sql"))]
+    for start in (None, 8, 9):
+        db = new_twin(target=start) if start is not None else new_twin()
+        if start is not None:
+            assert db.migrate() == list(range(start + 1, 11))
+        eng = db.superuser()
+        with eng.connect() as c:
+            cols = {r[0] for r in c.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'twin_schema_migrations'"))}
+            sha = next(n for n in ("sha256", "checksum", "file_sha256") if n in cols)
+            got = [(r[0], r[1]) for r in c.execute(text(f"SELECT version, {sha} FROM twin_schema_migrations WHERE version > 0 ORDER BY version"))]
+        eng.dispose()
+        assert got == want, start
+        assert db.migrate() == []                                        # re-execution is a no-op
 
 
 def test_an_m5_1_database_with_identities_upgrades_to_m5_2_without_touching_a_row(new_twin, ws1_runs):
@@ -83,7 +114,7 @@ def test_an_m5_1_database_with_identities_upgrades_to_m5_2_without_touching_a_ro
                               "recorded_at FROM asset_lineage ORDER BY 1")
     before = catalog_lines(sup)
 
-    assert db.migrate() == [9]
+    assert db.migrate() == [9, 10]
 
     assert table_counts(sup) == before_counts                            # no row moved, changed or removed
     for t, digest in before_rows.items():
@@ -158,7 +189,7 @@ def test_the_unique_current_geometry_index_refuses_an_upgrade_of_inconsistent_da
     with db.worker().begin() as c:
         c.execute(text("UPDATE asset_geometry_version SET superseded_at = now(), valid_to = now() WHERE version = 1 AND asset_uid IN "
                        "(SELECT asset_uid FROM asset_geometry_version WHERE version = 2)"))
-    assert db.migrate() == [9]
+    assert db.migrate() == [9, 10]
     eng.dispose()
 
 
@@ -171,7 +202,7 @@ def test_an_incomplete_import_made_before_the_upgrade_is_still_unusable_and_stil
             raise KeyboardInterrupt("simulated stop")
     with pytest.raises(KeyboardInterrupt):
         I.import_run(eng, ws1_runs["a"], evidence_class="artificial_test_fixture", options=I.Options(log=lambda m: None, batch_rows=20, fault=stop))
-    assert db.migrate() == [9]
+    assert db.migrate() == [9, 10]
     install_policies(db)
     rid = ws1_runs["manifest_a"]["processing_run_id"]
     # nothing of an incomplete import is registered or matched
@@ -183,3 +214,169 @@ def test_an_incomplete_import_made_before_the_upgrade_is_still_unusable_and_stil
     assert done["resumed"] and done["status"] == "PASS"
     assert R.register_run(eng, rid, policy_id=SYSTEM_POLICY[0], policy_version=SYSTEM_POLICY[1], actor="x")["identities_created"] > 20
     eng.dispose()
+
+
+# ---- WS1.b: interrupted and failed migrations, and the upgrade of a database that already runs WS1.a ----------------
+def _doctored(tmp_path, monkeypatch, version: int, tail: str):
+    """A copy of the migration directory in which migration `version` ends with `tail` — the runner is pointed at it."""
+    import shutil
+    d = tmp_path / f"migrations-{version}"
+    shutil.copytree(MG.MIGRATIONS_DIR, d)
+    f = next(d.glob(f"{version:04d}_*.sql"))
+    f.write_text(f.read_text() + "\n" + tail + "\n")
+    monkeypatch.setattr(MG, "MIGRATIONS_DIR", d)
+
+
+@pytest.mark.parametrize("version", [9, 10])
+def test_a_migration_that_fails_at_its_very_end_leaves_no_trace_and_is_applied_on_retry(new_twin, tmp_path, monkeypatch, version):
+    """The failure is injected AFTER the last statement of the migration, so everything it creates has been created
+    when it fails: the catalogue must be exactly what it was (one transaction), no version recorded, and the
+    genuine file applies afterwards."""
+    real_dir = MG.MIGRATIONS_DIR
+    db = new_twin(target=version - 1)
+    sup = db.superuser()
+    before, before_counts = catalog_lines(sup), table_counts(sup)
+    _doctored(tmp_path, monkeypatch, version, "DO $$ BEGIN RAISE EXCEPTION 'injected failure at the end of the migration'; END $$;")
+    with pytest.raises(Exception, match="injected failure at the end of the migration"):
+        db.migrate(version)
+    with sup.connect() as c:
+        assert c.execute(text("SELECT max(version) FROM twin_schema_migrations")).scalar() == version - 1
+    assert catalog_lines(sup) == before and table_counts(sup) == before_counts          # not one object, not one row
+    for role in ("twin_worker", "twin_api"):                             # the database is still a working version-(n-1) database
+        with db.engine(role).connect() as c:
+            assert schema_check.findings(c, db.model, expected_version=version - 1) == [], role
+    monkeypatch.setattr(MG, "MIGRATIONS_DIR", real_dir)
+    assert db.migrate() == list(range(version, 11))
+    assert catalog_lines(sup) == catalog_lines(new_twin().superuser())
+    sup.dispose()
+
+
+def test_a_migration_whose_session_is_killed_is_rolled_back_and_the_lock_is_released(new_twin, tmp_path, monkeypatch):
+    """An interrupted migration: the migrating backend is terminated while migration 0010 is still running (its
+    objects exist inside the open transaction). PostgreSQL discards the transaction; the advisory lock that
+    serialises runners goes with the session; the next run applies the migration."""
+    import threading
+    import time
+    real_dir = MG.MIGRATIONS_DIR
+    db = new_twin(target=9)
+    sup = db.superuser()
+    before = catalog_lines(sup)
+    _doctored(tmp_path, monkeypatch, 10, "SELECT pg_sleep(30);")
+    outcome = {}
+
+    def run():
+        try:
+            outcome["done"] = db.migrate()
+        except Exception as exc:                                         # noqa: BLE001 — the point of the test
+            outcome["error"] = exc
+    t = threading.Thread(target=run)
+    t.start()
+    killed = 0
+    for _ in range(100):
+        time.sleep(0.1)
+        with sup.begin() as c:
+            killed = c.execute(text("SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = current_database() "
+                                    "AND pid <> pg_backend_pid() AND wait_event = 'PgSleep' AND state = 'active'")).scalar()
+        if killed:
+            break
+    t.join(timeout=30)
+    assert killed == 1 and not t.is_alive() and "error" in outcome and "done" not in outcome
+    with sup.connect() as c:
+        assert c.execute(text("SELECT max(version) FROM twin_schema_migrations")).scalar() == 9
+        assert c.execute(text("SELECT to_regproc('twin_asset_unit_final_state')")).scalar() is None
+        assert c.execute(text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")).scalar() == 0
+    assert catalog_lines(sup) == before
+    monkeypatch.setattr(MG, "MIGRATIONS_DIR", real_dir)
+    assert db.migrate() == [10] and db.migrate() == []
+    sup.dispose()
+
+
+def test_a_database_that_runs_ws1a_upgrades_to_0010_without_touching_a_row_and_gains_the_new_rules(new_twin, ws1_runs):
+    """Version 9 is what WS1.a (commit 00525e1) deployed. A database with registrations, proposals, decisions of
+    several outcomes and a property hierarchy made there is upgraded: every row digest is unchanged, the schema is
+    that of a fresh install, exactly the documented definitions differ, the privilege audit is clean — and the rules
+    0010 adds are in force on the old data."""
+    import datetime as dt
+    from PE.twin.identity import adjudication as J
+    from PE.twin.identity import hierarchy as H
+    from .operations_support import simulated_provenance
+    from .test_identity_adjudication import cand_ref
+    from .test_identity_matching import setup_scenarios
+    from .test_identity_registry_ops import decide
+    db = new_twin(target=9)
+    ops = Ops(db, ws1_runs)
+    ops.import_run("a")
+    install_policies(db)
+    s = setup_scenarios(ops)
+    assert decide(ops, ops.proposal(candidate_id=ops.candidate("SAME", "microsoft"), b_wsp=s["assets"]["SAME"].wsp_id), "same",
+                  key="decision-same-before-upgrade")["status"] == "applied"
+    assert decide(ops, ops.proposal(a_wsp=s["assets"]["DUP"].wsp_id, b_wsp=s["assets"]["DUP_M"].wsp_id), "merge", key="decision-duplicate-before-upgrade",
+                  merge_kind="duplicate_correction")["status"] == "applied"
+    assert decide(ops, ops.proposal(candidate_id=ops.candidate("SPLIT_1", "microsoft"), b_wsp=s["assets"]["SPLIT"].wsp_id), "split",
+                  key="decision-split-before-upgrade", payload={"children": [cand_ref(ops, "SPLIT_1"), cand_ref(ops, "SPLIT_2")]})["status"] == "applied"
+    prov = simulated_provenance(db)
+    far = s["assets"]["FAR"]
+    w = db.worker()
+    parcel = H.register_unit(w, kind="parcel", provenance_uid=prov, basis="synthetic", actor_subject="s", idempotency_key="parcel-before-upgrade",
+                             geometry="SRID=4326;POLYGON((36.8 -1.3, 36.801 -1.3, 36.801 -1.299, 36.8 -1.299, 36.8 -1.3))")
+    H.link(w, parent_wsp_id=parcel["wsp_id"], child_wsp_id=far.wsp_id, provenance_uid=prov, basis="synthetic", actor_subject="s",
+           valid_from=dt.date(2020, 1, 1))
+    dwelling = H.register_unit(w, kind="dwelling", provenance_uid=prov, basis="synthetic", actor_subject="s", idempotency_key="dwelling-before-upgrade",
+                               parent_wsp_id=far.wsp_id)
+    pending_p = ops.proposal(candidate_id=ops.candidate("MERGE", "microsoft"), b_wsp=s["assets"]["MERGE_A"].wsp_id)
+    from .operations_support import REVIEWER, reviewer_engine
+    re = reviewer_engine(db)
+    pending = J.submit(re, proposal_uid=pending_p["proposal_uid"], evidence_fingerprint=pending_p["evidence_fingerprint"], outcome="different",
+                       reason="filed before the upgrade (synthetic)", idempotency_key="pending-before-upgrade", **REVIEWER)["request_uid"]
+    re.dispose()
+    sup = db.superuser()
+    tables = [r[0] for r in ops.rows("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT LIKE 'm4_stage%' "
+                                     "AND tablename <> 'twin_schema_migrations' AND tablename <> 'spatial_ref_sys' ORDER BY 1")]
+    # asset_lineage gains its order column: its rows are compared column by column (every value they had)
+    lineage_cols = [r[0] for r in ops.rows("SELECT column_name FROM information_schema.columns WHERE table_name = 'asset_lineage' "
+                                          "ORDER BY ordinal_position")]
+    row = lambda t: "x::text" if t != "asset_lineage" else "ROW(" + ", ".join(f"x.{c}" for c in lineage_cols) + ")::text"   # noqa: E731
+    digest = lambda: {t: ops.rows(f'SELECT count(*), md5(coalesce(string_agg(md5({row(t)}), \'\' ORDER BY md5({row(t)})), \'\')) '   # noqa: E731
+                                  f'FROM "{t}" x')[0] for t in tables}
+    before_rows, before = digest(), catalog_lines(sup)
+    assert before_rows["identity_adjudication"][0] == 3 and before_rows["asset_hierarchy"][0] == 2
+
+    assert db.migrate() == [10]
+
+    assert digest() == before_rows                                       # every row of every table, value for value
+    after = catalog_lines(sup)
+    assert after == catalog_lines(new_twin().superuser())                # fresh install ≡ upgrade
+    changed = sorted({" ".join(x.split(" ")[:2]) for x in (before - after)})
+    assert changed == ["fn twin_adjudication_request_check", "fn twin_asset_hierarchy_check", "fn twin_asset_lineage_check",
+                       "fn twin_identity_adjudication_check", "fn twin_identity_resolution_check"]
+    added = sorted({" ".join(x.split(" ")[:2]) for x in (after - before)} - set(changed))
+    assert [x for x in added if x.startswith("fn ")] == ["fn twin_asset_unit_final_state", "fn twin_restricted_access_audit_stamp"]
+    # no table and no view; one column with its index: the order of lineage events
+    assert not [x for x in added if x.startswith(("tbl ", "view "))]
+    assert [x for x in (after - before) if x.startswith(("col ", "idx ")) and "event_seq" not in x] == []
+    # events written before the upgrade are numbered once, each with its own position
+    seq = [r[0] for r in ops.rows("SELECT event_seq FROM asset_lineage ORDER BY event_seq")]
+    assert len(set(seq)) == len(seq) > 0
+    assert not [x for x in after if x.startswith("fn ") and "secdef=true" in x]
+    with sup.begin() as c:
+        assert P.audit(c, db.model) == []
+    for role in ("twin_worker", "twin_api", "twin_reviewer"):
+        with db.engine(role).connect() as c:
+            assert schema_check.ready(c, db.model) == [], role
+    # the request filed before the upgrade is decided after it; the decisions made before it read as they did
+    assert J.apply(w, pending)["status"] == "applied"
+    assert ops.scalar("SELECT count(*) FROM identity_adjudication WHERE status = 'applied'") == 4
+    # the new rules hold on the old rows
+    with pytest.raises(H.HierarchyRefused, match="in that period"):
+        other = H.register_unit(w, kind="parcel", provenance_uid=prov, basis="synthetic", actor_subject="s", idempotency_key="parcel-after-upgrade",
+                                geometry="SRID=4326;POLYGON((36.8 -1.3, 36.801 -1.3, 36.801 -1.299, 36.8 -1.299, 36.8 -1.3))")
+        H.link(w, parent_wsp_id=other["wsp_id"], child_wsp_id=far.wsp_id, provenance_uid=prov, basis="synthetic", actor_subject="s",
+               valid_from=dt.date(2021, 1, 1))
+    L.demolish(w, far.wsp_id, actor="county", reason="demolished (synthetic)", effective_date=dt.date(2026, 8, 1))
+    with pytest.raises(DBAPIError, match="a final state"):
+        with w.begin() as c:
+            c.execute(text("UPDATE asset SET status = 'active', valid_to = NULL WHERE wsp_id = :w"), {"w": dwelling["wsp_id"]})
+    with w.connect() as c:
+        assert R.registry_integrity(c)["status"] == "PASS"
+    w.dispose()
+    sup.dispose()

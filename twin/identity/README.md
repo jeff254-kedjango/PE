@@ -74,8 +74,17 @@ decision is bound to the evidence it was made on and equals the request an authe
 decision applies per state of the evidence; a candidate resolved to an asset cannot be admitted as another; a
 parcel, part or dwelling exists only with its provenance and a dwelling is restricted.
 
+M5.2 WS1.b adds (migration 0010 and the worker): a decision is refused when an asset of its proposal has another
+current geometry than the proposal was computed from, whether or not the matcher has run since; a request that
+cannot be executed is refused and recorded, never left to block the queue; the assets of a decision are locked for
+its duration; a physical merge ends only structures its successor covers; a corrected duplicate is not reinstated
+and its units move to the surviving identity; hierarchy relations of one kind do not overlap in valid time and a
+dwelling is in one building; an identifier has one spelling and nothing after it. `integrity` counts nine
+invariants (three of the hierarchy).
+
 Tests: `twin/tests/test_identity_evidence.py`, `test_identity_admission.py`, `test_identity_hardening.py`, and for
 M5.2 `test_identity_registry_ops.py`, `test_identity_matching.py`, `test_identity_adjudication.py`,
-`test_property_hierarchy.py`, `test_twin_api.py` (run by `ci/test-backend.sh twin`); the browser suite `twin/e2e/`
+`test_property_hierarchy.py`, `test_twin_api.py`, `test_identity_ws1b_hardening.py`, `test_twin_api_hardening.py`,
+`test_identity_m5_2_migration.py` (run by `ci/test-backend.sh twin`); the browser suite `twin/e2e/`
 (`ci/test-twin-e2e.sh`). Acceptance and benchmark scripts: `dev/m5/` (disposable clusters; evidence written
 outside the repository or under its ignored `.ci-work/`).

@@ -785,7 +785,7 @@ def test_an_m5_1a_database_with_evidence_an_admission_and_an_interrupted_import_
     before = table_counts(sup)
     checkpointed = scalar(sup, "SELECT sum(rows_read) FROM m4_import_batch b JOIN m4_import i USING (import_uid) WHERE i.completed_at IS NULL")
     assert checkpointed > 0
-    assert db.migrate() == [8, 9]                                          # 0009 (M5.2) follows 0008 on the same upgrade path
+    assert db.migrate() == [8, 9, 10]                                      # 0009 (M5.2) and 0010 (WS1.b) follow 0008 on the same upgrade path
     assert table_counts(sup) == before                                     # the upgrade moved, changed or removed no row
     assert catalog_lines(sup) == catalog_lines(new_twin().superuser())     # and ends in the schema of a fresh install
     with sup.begin() as c:
@@ -1238,7 +1238,15 @@ def test_m5_1c_closure_an_interrupted_comparison_stops_its_unit_and_cluster_and_
     pg = out / "work" / "pg"
     assert not pg.exists() or not any(pg.iterdir()), list(pg.iterdir())    # the cluster directory is gone
     assert not (out / "work" / "src").exists() or not any((out / "work" / "src").iterdir())
-    left = subprocess.run(["pgrep", "-f", str(out)], capture_output=True, text=True).stdout.split()
+    # A signalled process group is gone when the kernel has reaped it, which is not the instant the driver exits: in
+    # a full suite run on a loaded host one process was still listed for a moment (WS1.b: 1 failure in 432 at commit
+    # 00525e1, 4 passes of 4 alone). The property is unchanged — NO process survives — and is given 15 s to hold.
+    deadline = _t.monotonic() + 15
+    while True:
+        left = subprocess.run(["pgrep", "-f", str(out)], capture_output=True, text=True).stdout.split()
+        if not left or _t.monotonic() > deadline:
+            break
+        _t.sleep(0.25)
     assert left == [], left                                                 # no process of this comparison survives
     assert not (out / "import-comparison-w1.json").exists()                 # nothing is reported as measured
     report = json.loads((out / "interrupted-w1.json").read_text())

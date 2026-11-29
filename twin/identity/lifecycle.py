@@ -110,6 +110,9 @@ def retire_tx(cur, wsp_id: str, *, actor: str, reason: str, evidence_ref: Option
     _must_be_active(wsp_id, a)
     event = _lineage(cur, "retirement", [a["asset_uid"]], [], ev, effective_date, actor_subject=subject, request_uid=request_uid)
     _set_status(cur, a["asset_uid"], "retired", effective_date or dt.date.today())
+    # the units registered under an identity that is withdrawn are withdrawn with it (WS1.b: they stayed 'active',
+    # current parts and dwellings of a building that is not one)
+    _retire_dependants(cur, a["asset_uid"], effective_date or dt.date.today(), status="retired")
     return event
 
 
@@ -130,13 +133,23 @@ def reinstate(engine, wsp_id: str, *, actor: str, reason: str, evidence_ref: Opt
         a = _assets(cur, [wsp_id])[wsp_id]
         if a["status"] != "retired":
             raise LifecycleRefused(f"{wsp_id} is {a['status']}; only a retired asset can be reinstated")
+        # A duplicate correction moved this identity's source references to the surviving asset. Reinstating it would
+        # put a second live identity on the same building — with no reference, and with the pair already decided, so
+        # that no further review could ever separate them.
+        cur.execute("""SELECT s.wsp_id FROM asset_lineage e JOIN asset s ON s.asset_uid = e.to_assets[1]
+                        WHERE e.event_type = 'duplicate_correction' AND e.from_assets = ARRAY[%s::uuid]
+                        ORDER BY e.recorded_at DESC LIMIT 1""", (a["asset_uid"],))
+        row = cur.fetchone()
+        if row is not None:
+            raise LifecycleRefused(f"{wsp_id} was retired as a duplicate of {row[0]}; a corrected duplicate is not reinstated "
+                                   "(its references belong to the surviving identity)")
         event = _lineage(cur, "reinstatement", [a["asset_uid"]], [], ev, None)
         _set_status(cur, a["asset_uid"], "active", None)
         return event
     return _run(engine, fn)
 
 
-def _retire_dependants(cur, building_uid: str, effective_date: dt.date) -> int:
+def _retire_dependants(cur, building_uid: str, effective_date: dt.date, status: str = "demolished") -> int:
     """04 §3.4: a part cannot outlive its building, and a demolition retires its dwellings. Their current relations
     are closed and they become 'demolished' with the building (they are outside the building registry: no lineage
     rule applies to them, their history stays)."""
@@ -149,9 +162,9 @@ def _retire_dependants(cur, building_uid: str, effective_date: dt.date) -> int:
             SELECT h.relation_uid, h.child_uid FROM asset_hierarchy h JOIN tree t ON h.parent_uid = t.child_uid
              WHERE h.relation = 'part_has_dwelling' AND h.valid_to IS NULL AND h.superseded_at IS NULL),
         closed AS (UPDATE asset_hierarchy h SET valid_to = %s FROM tree t WHERE h.relation_uid = t.relation_uid RETURNING 1)
-        UPDATE asset a SET status = 'demolished', valid_to = %s
+        UPDATE asset a SET status = %s, valid_to = %s
          WHERE a.asset_uid IN (SELECT child_uid FROM tree) AND a.status = 'active' RETURNING 1""",
-                (building_uid, effective_date, effective_date))
+                (building_uid, effective_date, status, effective_date))
     return cur.rowcount
 
 
@@ -205,8 +218,35 @@ def correct_duplicate_tx(cur, *, duplicate_wsp_id: str, surviving_wsp_id: str, a
                                 review_state, valid_from)
         SELECT %s, source_id, external_id, source_version, %s, match_confidence, 'reviewed', clock_timestamp() FROM closed""",
                 (dup["asset_uid"], keep["asset_uid"], "duplicate_correction:" + event))
+    _carry_hierarchy(cur, dup["asset_uid"], keep["asset_uid"], event)
     _set_status(cur, dup["asset_uid"], "retired", dt.date.today())
     return event
+
+
+def _carry_hierarchy(cur, dup_uid: str, keep_uid: str, event: str) -> None:
+    """The duplicate and the survivor are ONE building: the parts and dwellings registered under the duplicate are
+    that building's. Their relations are corrected in system time (superseded — they never held of a second
+    building) and recorded on the survivor; the units keep their identities. Parts first: a dwelling of a part
+    follows its part. The duplicate's parcel relation is carried only when the survivor has none of its own.
+    (WS1.b: these relations stayed current on a retired identity.)"""
+    note = f" [carried over by duplicate correction {event}]"
+    ins = """INSERT INTO asset_hierarchy (parent_uid, child_uid, relation, access_class, provenance_uid, basis, actor_subject, valid_from)
+             VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"""
+    close = """UPDATE asset_hierarchy SET superseded_at = clock_timestamp()
+                WHERE {side} = %s AND relation = %s AND valid_to IS NULL AND superseded_at IS NULL
+            RETURNING parent_uid::text, child_uid::text, relation, access_class, provenance_uid::text, basis, actor_subject, valid_from"""
+    for relation in ("building_has_part", "building_has_dwelling"):
+        cur.execute(close.format(side="parent_uid"), (dup_uid, relation))
+        for _, child, rel, access, prov, basis, actor, valid_from in cur.fetchall():
+            cur.execute(ins, (keep_uid, child, rel, access, prov, basis + note, actor, valid_from))
+    cur.execute(close.format(side="child_uid"), (dup_uid, "parcel_contains_building"))
+    for parcel, _, rel, access, prov, basis, actor, valid_from in cur.fetchall():
+        cur.execute("""SELECT NOT EXISTS (SELECT 1 FROM asset_hierarchy k WHERE k.child_uid = %s AND k.relation = 'parcel_contains_building'
+                                             AND k.superseded_at IS NULL
+                                             AND daterange(k.valid_from, k.valid_to, '[)') && daterange(%s::date, NULL, '[)'))""",
+                    (keep_uid, valid_from))
+        if cur.fetchone()[0]:                 # the survivor has no parcel of its own in that period
+            cur.execute(ins, (parcel, keep_uid, rel, access, prov, basis + note, actor, valid_from))
 
 
 def correct_duplicate(engine, *, duplicate_wsp_id: str, surviving_wsp_id: str, actor: str, reason: str,
@@ -397,7 +437,7 @@ def history(conn, wsp_id: str) -> list[dict]:
                ARRAY(SELECT s.wsp_id FROM asset s WHERE s.asset_uid = ANY (l.to_assets) ORDER BY 1),
                l.actor_subject, l.adjudication_request_uid::text
           FROM asset_lineage l JOIN asset a ON a.asset_uid = ANY (l.from_assets || l.to_assets)
-         WHERE a.wsp_id = %s ORDER BY l.recorded_at, l.event_uid""", (wsp_id,))
+         WHERE a.wsp_id = %s ORDER BY l.recorded_at, l.event_seq""", (wsp_id,))
     cols = ("event_uid", "event_type", "change_class", "effective_date", "evidence_ref", "recorded_at", "from", "to",
             "actor_subject", "adjudication_request_uid")
     return [dict(zip(cols, r)) for r in cur.fetchall()]

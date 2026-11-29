@@ -84,7 +84,7 @@ def test_every_data_path_needs_a_weespas_session(api, keys):
     # liveness and readiness are the only anonymous paths, and they disclose nothing about data
     assert api.client.get("/healthz").json() == {"status": "ok", "version": "1.0.0"}
     ready = api.client.get("/readyz")
-    assert ready.status_code == 200 and ready.json()["checks"]["database"]["schema_version"] == 9
+    assert ready.status_code == 200 and ready.json()["checks"]["database"]["schema_version"] == 10
     assert set(ready.json()["checks"]) == {"database", "session_authority", "reviewer_write_path", "token_verification"}
 
 
@@ -405,7 +405,9 @@ def test_restricted_dwellings_never_leave_through_lookup_and_reading_them_is_aud
     # the hierarchy of the building: the part is public structure; the dwelling is withheld and only its existence class is stated
     h = api.get(f"/v1/assets/{b.wsp_id}/hierarchy", headers=api.user()).json()
     assert [(c["relation"], c["child_wsp_id"]) for c in h["children"]] == [("building_has_part", part["wsp_id"])]
-    assert h["restricted_relations"] == "withheld" and dw["wsp_id"] not in json.dumps(h) and "no ownership" in h["note"]
+    # (WS1.b: whether dwelling records exist is itself restricted — a user is told nothing, a reviewer "withheld")
+    assert h["restricted_relations"] == "not_disclosed" and dw["wsp_id"] not in json.dumps(h) and "no ownership" in h["note"]
+    assert api.get(f"/v1/assets/{b.wsp_id}/hierarchy").json()["restricted_relations"] == "withheld"
     assert err(api.get(f"/v1/assets/{b.wsp_id}/hierarchy", headers=api.user(), include_restricted="true")) == (403, "forbidden")
     # a reviewer needs a stated reason; the read is recorded before the data is returned
     assert err(api.get(f"/v1/assets/{b.wsp_id}/hierarchy", include_restricted="true")) == (400, "invalid_request")

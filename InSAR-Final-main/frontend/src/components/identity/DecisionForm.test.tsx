@@ -180,6 +180,44 @@ describe("DecisionForm", () => {
     expect(decide.mock.calls[0][1]).toMatchObject({ outcome: "not_a_building", payload: { applies_to: WSP_A } });
   });
 
+  it("builds a physical merge from the identities and the date the reviewer gives, and nothing without them", async () => {
+    // WS1.b: the one outcome no interface test ever submitted
+    decide.mockResolvedValue(applied({ outcome: "merge", merge_kind: "physical_merge" }));
+    const WSP_B = "wsp:building:01M8HR6FWM27TH6T93MWHCHKDD";
+    const { user } = setup(proposal({ related_open_assets: [
+      { wsp_id: WSP_A, band: "review_band", score: 0.7, proposal_uid: PROPOSAL_UID },
+      { wsp_id: WSP_B, band: "review_band", score: 0.7, proposal_uid: "22222222-2222-4222-8222-222222222222" }] }));
+    await user.click(screen.getByLabelText(/Physically merged into one new building/));
+    await user.type(screen.getByTestId("decision-reason"), "two houses were joined");
+    await user.click(screen.getByTestId("decision-review"));
+    expect(screen.getByTestId("decision-problem")).toHaveTextContent("at least two identities and the date of the change");
+    const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes).toHaveLength(2);                                          // the identities of this evidence — no free-text identifier
+    for (const box of boxes) if (!box.checked) await user.click(box);
+    await user.click(screen.getByTestId("decision-review"));
+    expect(screen.getByTestId("decision-problem")).toHaveTextContent("date of the change");          // still no date
+    await user.type(screen.getByLabelText(/Date of the change/), "2026-09-01");
+    await user.click(screen.getByTestId("decision-review"));
+    expect(decide).not.toHaveBeenCalled();                                  // nothing is sent before the confirmation
+    await user.click(screen.getByTestId("decision-confirm-button"));
+    await screen.findByTestId("decision-success");
+    expect(decide.mock.calls[0][1]).toMatchObject({ outcome: "merge", merge_kind: "physical_merge", evidence_fingerprint: FINGERPRINT });
+    expect([...(decide.mock.calls[0][1].payload.merged_wsp_ids as string[])].sort()).toEqual([WSP_A, WSP_B].sort());
+    expect(decide.mock.calls[0][1].payload.effective_date).toBe("2026-09-01");
+  });
+
+  it("records 'different' with no payload at all", async () => {
+    decide.mockResolvedValue(applied({ outcome: "different", affected_wsp_ids: [] }));
+    const { user } = setup();
+    await user.click(screen.getByLabelText(/Different buildings/));
+    await user.type(screen.getByTestId("decision-reason"), "two separate houses");
+    await user.click(screen.getByTestId("decision-review"));
+    await user.click(screen.getByTestId("decision-confirm-button"));
+    await screen.findByTestId("decision-success");
+    expect(decide.mock.calls[0][1]).toEqual({ outcome: "different", merge_kind: undefined, reason: "two separate houses",
+      evidence_fingerprint: FINGERPRINT });
+  });
+
   it("renders nothing to decide for a proposal that is not open", () => {
     setup(proposal({ state: "adjudicated", allowed_outcomes: [] }));
     expect(screen.queryByTestId("decision-form")).toBeNull();

@@ -53,7 +53,8 @@ class HierarchyRefused(RuntimeError):
 
 
 def _asset(cur, wsp_id: str) -> dict:
-    cur.execute("SELECT asset_uid::text, kind, status, origin_class::text FROM asset WHERE wsp_id = %s", (wsp_id,))
+    # FOR SHARE: an end of life of this asset in another transaction is waited for, not overtaken
+    cur.execute("SELECT asset_uid::text, kind, status, origin_class::text FROM asset WHERE wsp_id = %s FOR SHARE", (wsp_id,))
     row = cur.fetchone()
     if row is None:
         raise NotFound(f"no asset {wsp_id}")
@@ -200,7 +201,7 @@ _REL_SQL = """
                                            AND (h.valid_to IS NULL OR h.valid_to > %(valid_at)s::date)))
        AND h.recorded_at <= coalesce(%(known_at)s::timestamptz, 'infinity')
        AND (h.superseded_at IS NULL OR h.superseded_at > coalesce(%(known_at)s::timestamptz, now()))
-     ORDER BY h.relation, c.wsp_id, h.recorded_at"""
+     ORDER BY h.relation, c.wsp_id, h.recorded_at LIMIT 500"""
 
 
 def _relations(conn, anchor: str, wsp_id: str, include_restricted: bool, valid_at, known_at) -> list[dict]:

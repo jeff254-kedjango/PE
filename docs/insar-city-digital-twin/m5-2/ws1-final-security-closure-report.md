@@ -5,6 +5,10 @@
 > that task's brief: 4 fixed in code and 1 reviewed suppression; `sast-bandit` exits 0. The proposed patch of §9.5 was
 > not applied; a stricter remediation replaced it. See `ws1-bandit-closure-report.md` (same directory). The text
 > below is unchanged, as the historical record of this trajectory.
+>
+> **Acceptance verification (2026-11-30, starting commit `0524a6b`): `M5.2 WS1 NOT COMPLETE`.** One criterion is
+> unmet: the CHIRPS download-size limit is still an estimate, because the official data server is unreachable. All
+> other acceptance checks passed in fresh runs; see `ws1-bandit-closure-report.md` §16.
 
 **Date:** 2026-11-30 · **Starting commit:** `d55b59ed1a672c91ef84a8c34e1fbdc32c38c12e` (`main`) · **State of this
 work:** uncommitted changes in the working tree; nothing staged, committed, pushed, merged or promoted.

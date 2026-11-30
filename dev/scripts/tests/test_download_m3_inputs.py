@@ -172,6 +172,45 @@ def stalled(declared: int, sent: bytes, stall_s: float):
     return respond
 
 
+class RecordingProxy:
+    """A local forward proxy that records every request (CONNECT or absolute-URI) and forwards nothing: 403."""
+
+    def __init__(self) -> None:
+        self.requests: list = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def log_message(self, *args):
+                pass
+
+            def _record(self):
+                outer.requests.append((self.command, self.path, dict(self.headers)))
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_CONNECT = do_GET = do_HEAD = _record
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd.daemon_threads = True
+        self.url = f"http://proxyuser:PROXYSECRET@127.0.0.1:{self.httpd.server_address[1]}"
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def close(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(5)
+
+
+def proxy_environment(proxy_url: str, no_proxy: str = "") -> dict:
+    env = {k: proxy_url for k in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")}
+    env["NO_PROXY"] = env["no_proxy"] = no_proxy
+    return env
+
+
 class NetworkCase(unittest.TestCase):
     """The real request path of the script, with the three seams pointed at a local server."""
 
@@ -600,6 +639,33 @@ class SizeLimits(NetworkCase):
         self.assertFalse((root / "hb.zip").exists())
         self.assertNotIn("hb.zip", json.dumps(M.load_manifest(manifest_path, root).get("files", {})))
 
+    def test_chirps_limit_exact_and_plus_one_through_stage_download(self):
+        """The REAL configured CHIRPS limit (12 MiB, an ESTIMATE: no CHIRPS v3 Africa artifact has been measured),
+        through the production stage_download path, with and without Content-Length."""
+        limit = M.DOWNLOAD_LIMITS["chirps_v3_monthly_africa"]
+        self.assertEqual(limit, 12 * 1024 * 1024)
+        url = M.CHIRPS_INDEX + "chirps-v3.0.1981.01.tif"
+        tiff_at_limit = b"II*\x00" + b"\x00" * (limit - 4)
+        root = self.tmp / "root"
+        root.mkdir()
+        manifest_path = root / "manifest.json"
+        peak = self.spy_writes()
+        for length in (True, False):
+            with self.subTest(content_length=length):
+                manifest = M.load_manifest(manifest_path, root)
+                at, over = root / f"at-{length}.tif", root / f"over-{length}.tif"
+                self.route(url, body(tiff_at_limit, length=length))
+                self.assertEqual(M.stage_download("chirps_v3_monthly_africa", "CHIRPS", url, at, "tif", "v3.0",
+                                                  manifest, manifest_path, root, 30, 1, False), limit)
+                self.assertEqual(at.stat().st_size, limit)
+                self.route(url, body(tiff_at_limit + b"\x00", length=length))
+                with self.assertRaises(M.DownloadSizeError):
+                    M.stage_download("chirps_v3_monthly_africa", "CHIRPS", url, over, "tif", "v3.0",
+                                     manifest, manifest_path, root, 30, 3, False)
+                self.assertFalse(over.exists())
+                self.assertFalse(over.with_name(over.name + ".part").exists())
+        self.assertEqual(peak["bytes"], limit, "no byte beyond the CHIRPS limit was ever written")
+
     def test_metadata_limit_exact_and_plus_one(self):
         api = M.GEBOUNDARIES_API
         self.route(api, body(b"{" + b" " * 98 + b"}"))
@@ -693,6 +759,184 @@ class Diagnostics(NetworkCase):
         self.assertEqual(self.server.hosts_contacted(), {"data.chc.ucsb.edu"})
 
 
+class TimeoutValidation(NetworkCase):
+    """M5.2 WS1 acceptance: the CLI bounds, and what the connect timeout actually does."""
+
+    def parsed(self, argv):
+        """main()'s parsed arguments if they were accepted (main stops right after validation), else the exit code."""
+        captured = {}
+        real_parse = M.argparse.ArgumentParser.parse_args
+
+        def spy(parser, *a, **k):
+            captured["args"] = real_parse(parser, *a, **k)
+            return captured["args"]
+
+        class Accepted(Exception):
+            pass
+
+        with mock.patch.object(sys, "argv", ["download_m3_inputs.py", *argv]), \
+                mock.patch.object(M.argparse.ArgumentParser, "parse_args", spy), \
+                mock.patch.object(M, "make_dirs", side_effect=Accepted), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                M.main()
+            except Accepted:
+                return captured["args"]
+            except SystemExit as exc:
+                return exc.code
+        self.fail("main() neither accepted nor rejected the arguments")
+
+    def test_defaults_are_30s_and_15s(self):
+        args = self.parsed([])
+        self.assertEqual((args.timeout, args.metadata_timeout), (30, 15))
+
+    def test_boundaries_are_accepted(self):
+        for argv in (["--timeout", "5"], ["--timeout", "30"], ["--metadata-timeout", "3"], ["--metadata-timeout", "30"]):
+            with self.subTest(argv=argv):
+                self.assertNotIsInstance(self.parsed(argv), int)
+
+    def test_negative_zero_small_large_and_non_numeric_values_are_rejected(self):
+        for argv in (["--timeout", "-1"], ["--timeout", "0"], ["--timeout", "4"], ["--timeout", "31"],
+                     ["--timeout", "abc"], ["--timeout", "10.5"], ["--metadata-timeout", "-5"],
+                     ["--metadata-timeout", "0"], ["--metadata-timeout", "2"], ["--metadata-timeout", "31"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.parsed(argv), 2)
+
+    def test_help_states_the_implemented_rule(self):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["download_m3_inputs.py", "--help"]), contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit):
+                M.main()
+        text = " ".join(out.getvalue().split())
+        self.assertIn("5-30 (default: 30)", text)
+        self.assertIn("3-30 (default: 15)", text)
+        self.assertIn("times out after 10s or this value, whichever is shorter", text)
+
+    def test_connect_timeout_is_min_of_10s_and_the_read_timeout(self):
+        self.route(HB, body(b"PK\x03\x04 ok"))
+        for requested, connect, read in ((30, 10.0, 30.0), (15, 10.0, 15.0), (5, 5.0, 5.0), (3, 3.0, 3.0)):
+            with self.subTest(requested=requested):
+                self.dialled.clear()
+                self.sock_timeouts.clear()
+                M.download_resumable(HB, self.tmp / f"c{requested}.zip", requested, 1)
+                self.assertEqual(self.dialled[0][1], connect)
+                self.assertEqual(self.sock_timeouts[0], read, "the read timeout is set before the TLS handshake")
+
+    def test_connect_timeout_fails_safely_with_a_useful_redacted_diagnostic(self):
+        def timing_out(address, timeout):
+            self.dialled.append((address, timeout))
+            raise TimeoutError("timed out")
+
+        self.dns["data.hydrosheds.org"] = [GLOBAL_V4, GLOBAL_V6]
+        url = "https://data.hydrosheds.org/file/hydrobasins/x.zip?token=TOPSECRETVALUE"
+        dest = self.tmp / "ct.zip"
+        with mock.patch.object(M, "_dial", timing_out), self.assertLogs(level="WARNING") as logs:
+            with self.assertRaises(M.DownloadError) as ctx:
+                M.download_resumable(url, dest, 30, 2)
+        message = str(ctx.exception)
+        self.assertIn("timed out", message)
+        self.assertIn("data.hydrosheds.org/file/hydrobasins/x.zip", message)
+        self.assertNotIn("TOPSECRETVALUE", message + "\n".join(logs.output))
+        # every validated address is tried once per attempt, each with the 10 s limit; 2 attempts
+        self.assertEqual(self.dialled, [((GLOBAL_V4, 443), 10.0), ((GLOBAL_V6, 443), 10.0)] * 2)
+        self.assertFalse(dest.exists())
+        self.assertFalse(dest.with_name(dest.name + ".part").exists())
+        self.assertEqual(self.server.requests, [])
+
+
+class EnvironmentProxy(NetworkCase):
+    """M5.2 WS1 acceptance: proxy variables in the environment do not change where the downloader connects.
+    The policy is "proxies are not used": every connection goes directly to the validated address of the approved
+    host, so the address checks and TLS verification apply to the real destination, not to a proxy."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.proxy = RecordingProxy()
+        self.addCleanup(self.proxy.close)
+
+    def run_with_proxy(self, fn, no_proxy: str = "", proxy_url: str | None = None):
+        env = proxy_environment(proxy_url or self.proxy.url, no_proxy)
+        with mock.patch.dict(os.environ, env), mock.patch.object(M, "_OPENER", M.build_opener()):
+            return fn()          # the opener is rebuilt INSIDE the proxy environment
+
+    def test_opener_built_in_a_proxy_environment_has_no_proxy_handler(self):
+        opener = self.run_with_proxy(M.build_opener)
+        self.assertFalse(any(isinstance(h, urllib.request.ProxyHandler) for h in opener.handlers))
+
+    def test_configured_https_proxy_is_not_used_the_destination_is_reached_directly(self):
+        data = small_zip()
+        self.route(HB, body(data))
+        dest = self.tmp / "p.zip"
+        size, _ = self.run_with_proxy(lambda: M.download_resumable(HB, dest, 30, 1))
+        self.assertEqual((size, dest.read_bytes()), (len(data), data))
+        self.assertEqual(self.proxy.requests, [])
+        self.assertEqual(self.dialled[0][0], (GLOBAL_V4, 443))
+        self.assertEqual(self.resolved, ["data.hydrosheds.org"])
+
+    def test_malformed_proxy_configuration_does_not_change_the_connection(self):
+        self.route(HB, body(b"PK\x03\x04 ok"))
+        for bad in ("::::not a url", "http://[bad", "socks5://127.0.0.1:1", "http://127.0.0.1:0", "http://:@:"):
+            with self.subTest(proxy=bad):
+                self.dialled.clear()
+                self.run_with_proxy(lambda: M.download_resumable(HB, self.tmp / "m.zip", 30, 1), proxy_url=bad)
+                self.assertEqual(self.dialled[0][0], (GLOBAL_V4, 443))
+                (self.tmp / "m.zip").unlink()
+
+    def test_no_proxy_for_a_permitted_destination_gives_the_same_direct_connection(self):
+        self.route(HB, body(b"PK\x03\x04 ok"))
+        for no_proxy in ("data.hydrosheds.org", ".hydrosheds.org", "*", ""):
+            with self.subTest(no_proxy=no_proxy):
+                self.dialled.clear()
+                self.run_with_proxy(lambda: M.download_resumable(HB, self.tmp / "n.zip", 30, 1), no_proxy=no_proxy)
+                self.assertEqual(self.dialled[0][0], (GLOBAL_V4, 443))
+                (self.tmp / "n.zip").unlink()
+        self.assertEqual(self.proxy.requests, [])
+
+    def test_prohibited_destinations_are_refused_and_nothing_reaches_the_proxy(self):
+        self.dns["evil.example"] = [GLOBAL_V4]
+        for url in ("https://evil.example/x.zip", "http://data.hydrosheds.org/file/hydrobasins/x.zip",
+                    "https://data.hydrosheds.org:8443/file/hydrobasins/x.zip", "https://127.0.0.1/file/hydrobasins/x.zip"):
+            with self.subTest(url=url):
+                with self.assertRaises(M.UnsafeURLError):
+                    self.run_with_proxy(lambda: M.download_resumable(url, self.tmp / "x.zip", 30, 3))
+        self.dns["data.hydrosheds.org"] = ["10.0.0.7"]           # approved name, internal address
+        with self.assertRaises(M.UnsafeURLError):
+            self.run_with_proxy(lambda: M.download_resumable(HB, self.tmp / "x.zip", 30, 3))
+        self.assertEqual((self.proxy.requests, self.dialled, self.server.requests), ([], [], []))
+
+    def test_tls_verification_stays_enabled_in_a_proxy_environment(self):
+        self.route(HB, body(b"PK\x03\x04 ok"))
+        self.run_with_proxy(lambda: M.download_resumable(HB, self.tmp / "t.zip", 30, 1))
+        self.assertEqual(self.tls_hosts, ["data.hydrosheds.org"])
+        self.assertEqual(M._TLS_CONTEXT.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(M._TLS_CONTEXT.check_hostname)
+
+    def test_credentials_reach_neither_the_proxy_nor_the_logs_nor_the_server(self):
+        self.route(HB, body(b"PK\x03\x04 ok"))
+        with self.assertLogs(level="DEBUG") as logs:
+            with self.assertRaises(M.UnsafeURLError) as ctx:
+                self.run_with_proxy(lambda: M.download_resumable(
+                    "https://user:URLSECRET@data.hydrosheds.org/file/hydrobasins/x.zip", self.tmp / "c.zip", 30, 1))
+            logging.getLogger().warning("marker")              # assertLogs needs one record even if none leaked
+            self.run_with_proxy(lambda: M.download_resumable(HB, self.tmp / "c.zip", 30, 1))
+        text = "\n".join(logs.output) + str(ctx.exception)
+        for secret in ("URLSECRET", "PROXYSECRET", "proxyuser"):
+            self.assertNotIn(secret, text)
+        self.assertEqual(self.proxy.requests, [])
+        for _m, _host, _path, headers in self.server.requests:
+            self.assertFalse({k.lower() for k in headers} & {"proxy-authorization", "authorization"})
+
+    def test_unsafe_redirect_cannot_use_the_proxy_to_bypass_the_policy(self):
+        for target in ("http://media.githubusercontent.com/media/wmgeolab/geoBoundaries/x.zip",
+                       "https://evil.example/x.zip", "https://169.254.169.254/latest/meta-data/"):
+            with self.subTest(target=target):
+                self.route(GB_LINK, redirect(target))
+                with self.assertRaises(M.UnsafeURLError):
+                    self.run_with_proxy(lambda: M.download_resumable(GB_LINK, self.tmp / "r.zip", 30, 3))
+        self.assertEqual(self.proxy.requests, [])
+        self.assertEqual({address for (address, _port), _t in self.dialled}, {GLOBAL_V4}, "only github.com was dialled")
+
+
 # ---- 4. B110 / B311 -----------------------------------------------------------------------------------------------
 class RetryDelay(unittest.TestCase):
     def test_unparsable_retry_after_is_logged_and_the_backoff_applies(self):
@@ -756,6 +1000,15 @@ class PreFixBehaviour(unittest.TestCase):
     def test_unparsable_retry_after_is_not_silently_dropped(self):
         with self.assertLogs(level="DEBUG"):
             M.retry_delay(1, "garbage")
+
+    def test_environment_proxy_is_not_contacted(self):
+        """d3539c2 and earlier: urllib's default opener sent every request through HTTP(S)_PROXY."""
+        proxy = RecordingProxy()
+        self.addCleanup(proxy.close)
+        with mock.patch.dict(os.environ, proxy_environment(proxy.url)):
+            with self.assertRaises(M.DownloadError):
+                M.fetch_bytes("https://data.hydrosheds.org/file/hydrobasins/x.zip", 5, 1)
+        self.assertEqual(proxy.requests, [])
 
     def test_cli_rejects_read_timeout_above_30s(self):
         with mock.patch.object(sys, "argv", ["download_m3_inputs.py", "--timeout", "60"]), \

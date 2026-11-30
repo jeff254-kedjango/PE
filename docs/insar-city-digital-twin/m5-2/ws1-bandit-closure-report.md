@@ -395,3 +395,264 @@ ci/security.sh sast                                  # exit 0
 /usr/bin/python3 -m unittest discover -s dev/scripts/tests -p test_download_m3_inputs.py   # 51 OK
 env PYTHONPATH=dev /usr/bin/python3 -m unittest discover -s dev/m3qa/tests -t dev          # 58 OK
 ```
+
+---
+
+## 16. Acceptance-verification addendum (2026-11-30, 12:24–12:45 UTC; starting commit `0524a6b`)
+
+**Outcome of the acceptance verification: `M5.2 WS1 NOT COMPLETE`.** One required criterion is not met: **the CHIRPS
+size limit is not derived from a measured legitimate artifact** (§16.2). The official data server is still
+unreachable from this host, and no authoritative measurement exists elsewhere. Every other criterion was verified
+with fresh runs. Sections 1–15 above are the historical record of the implementation task and are not rewritten;
+where this addendum corrects one of them, it says so.
+
+Evidence: `.ci-work/m5-2/ws1-final-security-closure/m5-2-ws1-acceptance-0524a6b/evidence/`, with its own SHA-256
+manifest (`MANIFEST.sha256`, verified). The implementation task's evidence directory was not modified.
+
+### 16.1 Identity
+
+| | |
+|---|---|
+| Workspace / branch | `/home/christinendungu/src/PE`, `main`, the only worktree, 0 stash entries |
+| Starting HEAD | `0524a6b7798f979380bacbe7ee6e080910fa57f5` ("security(m5.2): close downloader Bandit findings", parent `d3539c2`), clean tree, object readable |
+| Committed files vs the implementation task's manifest | all 9 repository files listed in the previous `MANIFEST.sha256` are byte-identical in `0524a6b` (`evidence/00-startup.txt`) |
+| Final HEAD | `0524a6b7798f979380bacbe7ee6e080910fa57f5`: unchanged, nothing staged, committed or pushed |
+
+### 16.2 CHIRPS size limit — NOT VERIFIED (criterion not met)
+
+- **Downloader.** The index is `https://data.chc.ucsb.edu/products/CHIRPS/v3.0/monthly/africa/tifs/`. File URLs
+  are links directly inside that directory named `chirps-v3.0.YYYY.MM.tif`, on host `data.chc.ucsb.edu`
+  (128.111.100.31) under allowlist prefix `/products/CHIRPS/v3.0/`.
+- **Configured limit.** 12 MiB = **12,582,912 bytes**: 9,600,000 × 1.25 = 12,000,000 B = 11.44 MiB, rounded up to
+  12 MiB. The 9,600,000 is the raster size of a 1500 × 1600 float32 grid. It is **an estimate, not a measured
+  artifact**.
+- **Attempts in this session:**
+  - HTTPS HEAD of the index and README: connect timeout at 20 s.
+  - TCP 443 and TCP 80: timed out at 20 s.
+  - `ftp.chc.ucsb.edu:21` and rsync `:873`: timed out.
+  - Only `www.chc.ucsb.edu:443` (the website, not the data server) connects.
+  - The hardened downloader itself: connect timeout at 10.00 s.
+  - Earlier attempts are listed in §5. Web search finds no published per-file size.
+- **Local and repository evidence examined; none establishes the size:**
+  - Both legacy Africa directories in the data root are empty.
+  - The 1,100 CHIRPS files in the acquisition manifest are ~35–37 KB *windowed extracts* of the *global* COGs,
+    read by HTTP range requests from a third-party mirror. The mirror's published source size (e.g. 30,142,896 B for
+    1981.01) belongs to a different product, and its SHA-256 was not verified locally.
+  - The downloader comment "~4.5–5.8 MiB" (commit 5bff617) is unsourced.
+- **What is tested at the real configured value.** New test
+  `SizeLimits.test_chirps_limit_exact_and_plus_one_through_stage_download` runs through `stage_download`, with and
+  without Content-Length: 12,582,912 B accepted, 12,582,913 B refused, and the peak bytes written equal the limit.
+  The streaming enforcement is unchanged and verified (§4 F).
+- **Risk.**
+  - A legitimate file above 12,582,912 B would be **refused** (fail closed, with a named limit). That needs about
+    2.98 MB of TIFF structure beyond the raw raster, which the documented plain LZW GeoTIFF does not suggest, but
+    internal overviews (~+33 %) would exceed it.
+  - In the other direction, at most 12 MiB of unexpected content per file is written before refusal.
+- **To close.** When `data.chc.ucsb.edu` is reachable:
+  1. HEAD all 550 monthly files and take the largest Content-Length, plus a full GET and TIFF check of that file.
+  2. Set `VERIFIED_SIZES["chirps_v3_monthly_africa"]`.
+  3. Update the pinned value in `test_per_source_limits_are_largest_verified_plus_25_percent_in_whole_mib`.
+- Evidence: `evidence/chirps/01-reachability.txt`, `02-other-endpoints.txt`, `03-summary.txt`.
+
+### 16.3 Environment proxies — evidence-backed, no weakening; the operational question is recorded (OD-20)
+
+**What the original downloader did.** At `d55b59e` (byte-identical at `d3539c2`) the downloader called
+`urllib.request.urlopen`. Its default opener contains a `ProxyHandler` that reads the environment. Measured with a
+local recording proxy and synthetic credentials (`evidence/proxy/01-d55b59e-proxy-behaviour.txt`; nothing left the
+host, and an external-lookup guard blocked any direct attempt):
+
+| Case | Original behaviour |
+|---|---|
+| `HTTPS_PROXY` / `https_proxy`, https URL (`fetch_bytes`, `head_size`) | `CONNECT data.hydrosheds.org:443` sent to the proxy, **with Proxy-Authorization** |
+| `HTTP_PROXY`, http URL | absolute-URI `GET http://data.hydrosheds.org/…` sent to the proxy |
+| `HTTP_PROXY` + `NO_PROXY=127.0.0.1` | proxy bypassed, origin contacted directly |
+
+The support was **implicit and undocumented**: no parameter, comment or document of the downloader mentions proxies.
+
+**What the current downloader does.** It never uses a proxy. `build_opener()` installs no `ProxyHandler`, and
+`_PolicyHTTPSConnection` connects only to the validated address of an approved host.
+
+**Does any checked-in configuration depend on proxies?** **No.** `git grep` finds no `HTTP(S)_PROXY` / `NO_PROXY` /
+`ALL_PROXY` in workflows, CI scripts, deployment templates, env examples, Dockerfiles or documentation. The only
+occurrences are the two downloader test files, which clear them. Every "proxy" in configuration is the *inbound*
+reverse-proxy setting `TRUSTED_PROXY_HOPS` of the web services, which is unrelated. No proxy variable is set on
+this host, and the recorded real acquisitions ran without one.
+
+**Decision rule applied (brief §4):** no project configuration depends on environment proxies. The current policy is
+therefore documented and tested, and proxy support was **not** re-enabled.
+
+**Threat model, for the owner.** A proxy moves name resolution and the outbound connection to the proxy.
+- With an HTTPS `CONNECT` tunnel, the client could still enforce the scheme, port and exact host allowlist,
+  validate every redirect, and verify TLS end to end against the host name (the proxy sees only the host and port).
+- The client **cannot** enforce the resolved-address (SSRF) checks: it never learns the address the proxy connects
+  to. Restoring proxy support therefore means **trusting the proxy** to refuse loopback, private, link-local and
+  metadata addresses. That is a change of the security model, which is the owner's decision.
+
+Recorded as **OD-20** in the owner-decision register. It is not blocking: no configured environment needs it.
+
+**Tests (new, `EnvironmentProxy`, local recording proxy).** The opener is rebuilt inside the proxy environment for
+each test.
+
+| Brief requirement | Test | Result |
+|---|---|---|
+| valid configured HTTPS proxy | `test_configured_https_proxy_is_not_used_the_destination_is_reached_directly` (download succeeds direct to the validated address; proxy receives nothing) and `test_opener_built_in_a_proxy_environment_has_no_proxy_handler` | pass |
+| malformed proxy configuration | `test_malformed_proxy_configuration_does_not_change_the_connection` (5 values) | pass |
+| `NO_PROXY` for a permitted destination | `test_no_proxy_for_a_permitted_destination_gives_the_same_direct_connection` (4 values) | pass |
+| prohibited destination | `test_prohibited_destinations_are_refused_and_nothing_reaches_the_proxy` (foreign host, http, port 8443, IP literal, approved name resolving to 10.0.0.7) | pass |
+| TLS validation stays enabled | `test_tls_verification_stays_enabled_in_a_proxy_environment` | pass |
+| no credential leakage to the proxy, the logs or the server | `test_credentials_reach_neither_the_proxy_nor_the_logs_nor_the_server` (URL credentials, proxy credentials; no Authorization / Proxy-Authorization header reaches the server) | pass |
+| unsafe redirect cannot bypass the policy through the proxy | `test_unsafe_redirect_cannot_use_the_proxy_to_bypass_the_policy` (http, foreign host, 169.254.169.254) | pass |
+| original behaviour | `PreFixBehaviour.test_environment_proxy_is_not_contacted` | **FAILS on d55b59e** (the proxy received `CONNECT data.hydrosheds.org:443`), passes now |
+
+Two fixture defects were found and corrected during this work. Both failed runs are kept as labelled records in
+`evidence/proxy/00-…` and `00b-…`.
+- **First run.** Blank lower-case `*_proxy` values cancelled the upper-case ones, so two cases went **directly to
+  the public `data.hydrosheds.org`** and received HTTP 404 for a nonexistent path. Nothing was downloaded. The
+  corrected script removes unset variables and blocks every non-loopback lookup.
+- **Second run.** urllib caches its default opener and its proxy settings per process, which invalidated the HTTP
+  rows. The corrected script resets the opener per case.
+
+### 16.4 Timeouts — verified; one help-text inaccuracy corrected
+
+How each value is enforced (`_PolicyHTTPSConnection.connect`, `effective_read_timeout`):
+
+| Requirement | Implementation | Verified by |
+|---|---|---|
+| CLI default 30 s | `--timeout` default `MAX_READ_TIMEOUT_S` = 30; `--metadata-timeout` default 15 | `TimeoutValidation.test_defaults_are_30s_and_15s` |
+| CLI maximum 30 s | `not 5 <= timeout <= 30` and `not 3 <= metadata_timeout <= 30` → `parser.error` (exit 2) | `…test_boundaries_are_accepted` (5, 30, 3, 30) |
+| negative / zero / below minimum / above maximum / non-integer rejected | the same check, plus argparse `type=int` | `…test_negative_zero_small_large_and_non_numeric_values_are_rejected` (−1, 0, 4, 31, `abc`, `10.5`; metadata −5, 0, 2, 31: all exit 2) |
+| connection timeout ≤ 10 s | `socket.create_connection(address, timeout=min(10, read timeout))`, **per validated address** (a name with two addresses can take 2 × 10 s per attempt) | `…test_connect_timeout_is_min_of_10s_and_the_read_timeout` (30→10, 15→10, 5→5, 3→3); `…test_connect_timeout_fails_safely_with_a_useful_redacted_diagnostic`; **live**: 10.00 s (`--timeout 30`) and 5.00 s (`--timeout 5`) against the unreachable CHC host (`evidence/timeouts/01-live-connect-timeout.txt`) |
+| read inactivity timeout ≤ 30 s | `sock.settimeout(read timeout)` **before** the TLS handshake. It bounds the handshake and every individual read, not the total transfer duration | `…test_connect_timeout_is_min_of_10s_and_the_read_timeout` (socket timeout 30/15/5/3); `TimeoutsAndInterruptions.test_read_inactivity_fails_safely_and_is_not_reported_complete` |
+| diagnostics without credential leakage | the failure message names "timed out" and the redacted URL; no `.part` file is created when the connection fails | `…test_connect_timeout_fails_safely_with_a_useful_redacted_diagnostic` |
+
+**Correction.** The help text said "connections time out after 10s", which is wrong for `--timeout` values below 10.
+For example, with `--timeout 5` the connect limit is 5 s. The two help strings now say "each connection attempt
+times out after 10s or this value, whichever is shorter" (`dev/scripts/download_m3_inputs.py:879`, `:881`; help
+text only, no behaviour change). A test pins the wording (`…test_help_states_the_implemented_rule`). The §4 E row
+above ("Connect: `CONNECT_TIMEOUT_S = 10`, per validated address") is completed by this: the connect limit is
+`min(10 s, read timeout)`, and the TLS handshake falls under the read timeout.
+
+Not changed, noted only: the retry warning prints "retry 1/1 in N s" on the last attempt, where no wait follows. That
+wording comes from the original code and is cosmetic.
+
+### 16.5 Bandit reconciliation, baseline and inventory — verified
+
+Source: `evidence/gates/02-ledger-reconciliation.txt` and `03-baseline-and-exclusions.txt`, against this session's
+`ci/security.sh sast` scan files (copied into `evidence/gates/`).
+
+- **Five ledger rows, one per original finding:**
+  - B110 at d3539c2 line 111 (`except Exception:`): fixed.
+  - B311 at line 113 (`random.uniform`): verified false positive.
+  - B310 at lines 121, 149 and 296 (each `urllib.request.urlopen`): fixed.
+- **Each row is complete.** Every row has all of: what, root cause, input path, exploitability, change, evidence,
+  test and result.
+- **The cited evidence exists.** Every cited test exists. Every evidence line range contains its fix
+  (`except (TypeError, ValueError, OverflowError, IndexError)`, `nosec B311`, `open_url(`).
+- **Fixed means fixed, not moved.**
+  - The final file has 0 `urllib.request.urlopen` calls and no `except Exception: pass`.
+  - It has exactly one `random.` use, at line 379.
+  - A finding is not counted as resolved merely because its line number moved.
+- **Scan results match the ledger.**
+  - Fresh scan: **0 findings** in the file. `--ignore-nosec`: 1 finding (B311 at 379), equal to the inventory's
+    single entry (B311, count 1, `REVIEWED:`).
+  - The ledger's `counts` equal a recount, and no `owner_decision` row remains.
+- **Baselines unchanged.**
+  - `ci/baselines/bandit.json` SHA-256 is `2edbd94c…6d37b`, unchanged.
+  - The Bandit task (`0524a6b`) and this verification changed nothing in `ci/baselines/`, `ci/security.sh`,
+    `ci/scripts/nosec_gate.py`, `ci/scripts/ratchet.py`, or any bandit configuration file (`git diff d3539c2` is
+    empty).
+  - The only differences since `d55b59e` are Trajectory B's checkpoint `d3539c2`, and both strengthen the gates: the
+    twin test floor was **raised** from 551 to 571, and a step was renamed.
+- **No blanket exclusions.** The bandit `-x` list is unchanged
+  (`*/.venv/*,*/node_modules/*,*/tests/*,*/e2e/*`).
+- **Audit.** The nosec audit reports 335 suppressions recorded, 0 without a reason, and 0 problems.
+
+### 16.6 CI integration — verified locally (hosted CI not available)
+
+**Invocation chain:**
+1. `.github/workflows/ci.yml` (on pull requests, on push to `main`, and on manual dispatch) calls
+   `./.github/workflows/_pipeline.yml`, as do `release.yml` and `extended.yml`.
+2. `_pipeline.yml` job `twin` has no `if:`, so it runs in every tier. It runs `ci/test-backend.sh twin`.
+3. In case `twin`, after `m3qa-unittest`, the script runs
+   `pe_step m3-downloader-unittest /usr/bin/python3 -X faulthandler -m unittest discover -v -s "$PE_REPO_ROOT/dev/scripts/tests" -p test_download_m3_inputs.py`.
+4. `pe_step` records a failure, and `pe_finish` fails the job.
+
+**Demonstration.** The real `ci/test-backend.sh twin -k test_twin_api_rate_limit_atomicity` was run locally
+(`evidence/ci/01-test-backend-twin-filtered.txt`, exit 0, 161 s). The pytest step was filtered to one
+database-free module (16 tests) to keep the run bounded, so the twin test floor was not checked; the script itself
+says so. The unittest steps take no filter:
+- `m3qa-unittest`: 58 OK;
+- **`m3-downloader-unittest`: 67 OK**.
+
+**Not available.** No hosted CI result exists: the account billing lock recorded earlier is unchanged, and
+`0524a6b` is not pushed.
+
+### 16.7 Evidence manifest of the implementation task — verified
+
+`.ci-work/m5-2/ws1-final-security-closure/m5-2-ws1-bandit-closure-d3539c2/evidence/MANIFEST.sha256`: `sha256sum -c`
+gives **22 / 22 OK**, exit 0 (`evidence/01-previous-manifest-verify.txt`). Composition: 13 evidence files and 9
+repository files, the latter at their `0524a6b` content. The §14 text above calls them "every evidence file … and
+the changed files"; the "22 evidence files" in the acceptance brief counts both kinds. No file in that directory is
+unlisted, and nothing in it was changed.
+
+Note for later sessions: the files that changed in this verification (the downloader, the test file, and the three
+documents) now differ from their entries in that historical manifest. They are recorded with their new hashes in
+the acceptance manifest; the historical manifest was deliberately not regenerated.
+
+### 16.8 Owner-decision identifiers — reconciled
+
+| Identifier | What it is (canonical source) | State |
+|---|---|---|
+| **OD-12** | owner decision: dwelling-level privacy controls (register §OD-12; related to D-5 / D-6 in `m5-1/owner-decisions.md`) | open |
+| **D13** | **not an owner decision.** It is deliverable 13 of the final-security-closure acceptance matrix (`ws1-final-security-closure-report.md` §19: "database access matrix and all unresolved owner decisions recorded", PASS for reporting), which points to the OD-12 packet. Unrelated: defect `D13` in `01-current-state-audit.md` | not interchangeable with OD-12; §12 above correctly cites OD-12 / D-5 / D-6 |
+| **OD-18** | change to the downloader | resolved by the implementation brief (register update) |
+| **OD-19** | the deployed Weespas runtime on Python 3.12 | open; the deployment was not inspected |
+| **OD-9** | the inherited dependency advisories | open; no status was changed |
+| **OD-20 (new)** | environment-proxy support for the M3 downloader (§16.3) | open, not blocking |
+
+### 16.9 Fresh gate results (final tree, this session)
+
+| Command | Start (UTC) | Exit | Tests | Result | Log (`evidence/…`) |
+|---|---|---|---|---|---|
+| `ci/security.sh sast` | 12:37 | **0** | — | bandit 198 vs 199 baseline, 0 pairs worse; nosec 335 / 335, 0 problems; ruff 0 | `gates/01-security-sast.txt` |
+| `/usr/bin/python3 -m unittest discover -v -s dev/scripts/tests -p test_download_m3_inputs.py` | 12:39 | **0** | 67 | 67 passed, 0 failed, 0 errors, 0 skipped | `gates/04-downloader-tests.txt` |
+| `env PYTHONPATH=dev /usr/bin/python3 -m unittest discover -v -s dev/m3qa/tests -t dev` | 12:40 | **0** | 58 | 58 passed, 0 failed, 0 errors, 0 skipped | `gates/05-m3qa.txt` |
+| `python3 -m unittest discover -s ci/tests` | 12:41 | **0** | 50 | 50 passed | `gates/06-ci-tests.txt` |
+| `ci/test-backend.sh twin -k test_twin_api_rate_limit_atomicity` (bounded) | 12:34 | **0** | 58 + 67 + 16 | all steps passed | `ci/01-test-backend-twin-filtered.txt` |
+| same downloader suite against the `d55b59e` script | 12:41 | 1 | 67 | 3 pass, 5 fail, 49 error (absent controls) — the expected direction | `gates/07-downloader-tests-against-d55b59e.txt` |
+| `ci/security.sh secrets` | 12:44 (after this addendum was written) | **0** | — | secrets-history pass, secrets-working-tree pass (0 findings) | `gates/08-security-secrets.txt` |
+
+Exact start and end times are in each log's first and last lines. The downloader suite grew from 51 to 67 tests:
+6 `TimeoutValidation`, 8 `EnvironmentProxy`, 1 CHIRPS boundary test, and 1 `PreFixBehaviour` proxy test. No test
+or assertion was removed.
+
+Not re-run (no dependency on the downloader): the full Twin PostgreSQL suite, Weespas, Commerce, InSAR, Mobility,
+and the browser suites. Mobility and the browser suites also need the absent development key pair. Their earlier
+results remain historical.
+
+### 16.10 Changed files in this verification (uncommitted)
+
+| File | Change | Why it was necessary |
+|---|---|---|
+| `dev/scripts/download_m3_inputs.py` | +2 / −2: two `--help` strings | the help text misstated the connect timeout (§16.4). No behaviour change |
+| `dev/scripts/tests/test_download_m3_inputs.py` | +253 / −0: 16 tests and a local recording-proxy fixture | the acceptance criteria require proxy, CLI-bound, connect-timeout and CHIRPS-limit tests that did not exist |
+| this report | §16 appended | acceptance record |
+| `ws1-final-security-closure-report.md` | dated pointer at the top | so that the historical report points to this outcome |
+| `owner-decision-register.md` | update section: OD-20 added, identifier note | proxy decision; OD-12 / D13 reconciliation |
+
+### 16.11 Remaining owner decisions and external blockers
+
+- **Engineering criterion not met:** the CHIRPS size limit is still estimated. The external blocker is that
+  `data.chc.ucsb.edu` is unreachable from this host.
+- **Owner decisions:**
+  - OD-20 (new): proxy support.
+  - OD-12: dwelling privacy.
+  - OD-19: the Weespas production runtime.
+  - OD-9: inherited advisories.
+  - OD-1 / OD-2 / OD-14: exposure and shared limits.
+  - OD-3, OD-4 / OD-8, OD-6 / OD-16, OD-7, OD-13 / OD-15, D-4.
+  - OD-10 / OD-17: acknowledgement.
+  - None was decided here.
+- **External:**
+  - **Hosted CI:** blocked by billing, not run, and not claimed.
+  - **Development JWT keys:** absent; none was generated.

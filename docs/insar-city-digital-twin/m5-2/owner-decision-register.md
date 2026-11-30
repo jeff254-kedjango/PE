@@ -375,3 +375,36 @@ The text above is unchanged. Evidence: `ws1-bandit-closure-report.md` (same dire
 | — | Behaviour changes the operator should know: the downloader no longer uses environment proxies, and `--timeout` defaults to 30 s (maximum 30). The CHIRPS per-file limit (12 MiB) is derived from the raster dimensions, not from an observed file (`data.chc.ucsb.edu` unreachable); confirm it once the host is reachable | Awareness |
 
 No other entry was decided, closed or changed.
+
+---
+
+# Update — M5.2 WS1 acceptance verification (2026-11-30)
+
+The text above is unchanged. Evidence: `ws1-bandit-closure-report.md` §16 and
+`.ci-work/m5-2/ws1-final-security-closure/m5-2-ws1-acceptance-0524a6b/`.
+
+**Identifier note.** `D13` is not an entry of this register. It is deliverable 13 of the final-security-closure
+acceptance matrix (`ws1-final-security-closure-report.md` §19: "database access matrix and all unresolved owner
+decisions recorded"), and it points to the OD-12 packet. OD-12 is the owner decision. The two are not
+interchangeable.
+
+## OD-20 — Environment-proxy support for the M3 input downloader
+
+1. **Facts.** Until `d3539c2` the downloader honoured `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` implicitly, through
+   urllib's default opener. This was measured; it was never documented. Since `0524a6b` it never uses a proxy.
+   Every connection goes to the validated address of an approved host, so the address (SSRF) checks and TLS
+   verification apply to the real destination. No checked-in workflow, CI script, deployment template, env example
+   or document sets or requires an outbound proxy.
+2. **Decision.** Whether running the downloader on a network that only allows outbound traffic through a proxy is a
+   supported operation.
+3. **Alternatives.**
+   - (a) Keep "no proxy" (current). On such a network the downloader fails with connection timeouts.
+   - (b) Add an explicit, opt-in HTTPS `CONNECT` proxy setting. The client keeps the scheme, port, exact-host and
+     redirect checks, and verifies TLS end to end against the host name. The resolved-address checks move to the
+     proxy, which must then be **trusted** to refuse loopback, private, link-local and metadata destinations.
+   - (c) Re-enable urllib's default environment-proxy behaviour. **Not recommended:** it would also route plain-HTTP
+     and redirect traffic through settings the policy does not see.
+4. **Recommendation.** (a) until a proxy-only network is actually needed; then (b), with the proxy's destination
+   filtering verified.
+5. **Blocked?** No. No configured environment depends on a proxy.
+

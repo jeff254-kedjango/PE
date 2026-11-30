@@ -129,7 +129,7 @@ def _verify_sequences(url: str, expected: dict) -> int:
             for name, want in expected.items():
                 if not c.execute(text("SELECT to_regclass(:n)"), {"n": f"public.{name}"}).scalar():
                     raise DrillFailed(f"sequence {name} missing after restore")
-                last, called = c.execute(text("SELECT last_value, is_called FROM public." + q(name))).one()  # nosec B608
+                last, called = c.execute(text("SELECT last_value, is_called FROM public." + q(name))).one()  # nosec B608: name (a manifest key) is quoted by the dialect's identifier preparer; nothing else is interpolated
                 if (int(last), bool(called)) < (want["last_value"], want["is_called"]):
                     raise DrillFailed(f"sequence {name} restored behind the backup: {last}/{called} < "
                                       f"{want['last_value']}/{want['is_called']}")
@@ -332,7 +332,7 @@ def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, pas
                 q = c.dialect.identifier_preparer.quote
                 for t, n in manifest["row_counts"].items():
                     # names come from the manifest FILE: quoted as identifiers, never trusted as SQL
-                    got = c.execute(text("SELECT count(*) FROM public." + q(t))).scalar()  # nosec B608
+                    got = c.execute(text("SELECT count(*) FROM public." + q(t))).scalar()  # nosec B608: t (a manifest key) is quoted by the dialect's identifier preparer; nothing else is interpolated
                     if got != n:
                         diffs[t] = {"backup": n, "restored": got}
                 rev = (c.execute(text("SELECT version_num FROM alembic_version")).scalar()
@@ -374,7 +374,7 @@ def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, pas
                 argv += ["--media-root", report["media_destination"], "--media-inventory", str(inventory_file)]
             else:
                 env.pop("UPLOAD_DIR", None)
-            r = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=1800, cwd=str(work))  # nosec B603
+            r = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=1800, cwd=str(work))  # nosec B603: this interpreter running PE.ops.backup.app_check; service is an argparse choice, the rest are paths; no shell
             lines = [ln for ln in r.stdout.splitlines() if ln.startswith("{")]
             out = json.loads(lines[-1]) if lines else {"error": r.stderr[-1500:]}
             if with_media:

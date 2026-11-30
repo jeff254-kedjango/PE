@@ -290,7 +290,7 @@ def server_findings(conn) -> tuple[list[str], list[str], dict]:
     if (st["password_encryption"] or "").lower() != "scram-sha-256":
         out.append(f"password_encryption is {st['password_encryption']!r} (require scram-sha-256)")
     la = (st["listen_addresses"] or "").replace(" ", "")
-    if la in ("*", "0.0.0.0", "::") or "*" in la.split(","):
+    if la in ("*", "0.0.0.0", "::") or "*" in la.split(","):  # nosec B104: compares the server's listen_addresses setting (read with current_setting above) to report a finding; nothing is bound here
         out.append(f"listen_addresses={st['listen_addresses']!r}: the server listens on every interface; "
                    "bind only the interfaces the approved networks reach (host firewall still required)")
     # PostgreSQL < 18: a boolean; 18: a list of aspects ('' = off). Anything else is on.

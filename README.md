@@ -298,6 +298,17 @@ table above describes commit `616a882`; this is what changed after it — M5.2 W
 | Performance, matching accuracy | evidence audited; both labelling plans recalculated (under-powered as published); **BLOCKED** — no approved target, reference environment or labelled data |
 | Hosted CI | **not run**: the account is still locked for billing and the candidate is not on the remote |
 
+**Final security closure (2026-11-30)** — `docs/insar-city-digital-twin/m5-2/ws1-final-security-closure-report.md`
+(what changed after `d55b59e`; M5.2 WS1 is still **not accepted**):
+
+| Item | Status |
+|---|---|
+| Rate limiting (twin API, per process) | admission is atomic: 100 simultaneous requests against a limit of 10 admit exactly 10 (the code of `d55b59e` admitted all 100); authentication attempts reserve allowance before any work and settle or release it afterwards; a full key table shares one strict overflow bucket instead of failing open. Still a per-process backstop; the gateway route stays disabled |
+| Vulnerability gate | only `ACCEPTED[ pending upgrade\|, no fix available]: <rationale>` authorises an advisory; `--write-baseline` resets an advisory whose severity rose to `TRIAGE` and never adds a lock to an approval |
+| Dependencies | **gate passes.** Pillow 13.0.0 (fixes the HIGH advisory and 42 others) — Weespas now runs on **Python 3.12** (`ci/lib.sh pe_python_version`; the other services stay on 3.10); tornado 6.6.1; twin pytest 9.2.0. 82 inherited advisories remain under the CI author's dispositions — not owner-approved. Deploying Weespas needs Python 3.12 (OD-19) |
+| Bandit | 267 inherited findings reviewed one by one: 46 fixed (including three SQL-injection paths in the identity importer and sampler), 216 verified false positives with reviewed suppressions, **5 open** in `dev/scripts/download_m3_inputs.py`, which was not modified — **`sast-bandit` still fails on that file** until the owner decides (OD-18). Baseline not raised |
+| Database access to dwelling rows | role-by-table matrix and a least-privilege recommendation delivered; **nothing changed** — owner decision OD-12 |
+
 **Reference data and calibration** — all open, none started: an approved reference-data schema and file standard;
 staff upload and data-management interfaces; independent labelling with quality control; the automated evaluation
 and calibration pipeline; versioned calibration profiles; approval, monitoring, rollback and drift handling;

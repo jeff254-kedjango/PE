@@ -9,7 +9,7 @@ environment.
 
 | Service | Port | Venv | Launcher |
 |---|---|---|---|
-| Weespas backend (FastAPI) | **8000** | `weespas/.venv` | `weespas-backend.sh` |
+| Weespas backend (FastAPI) | **8000** | `weespas/.venv` — **Python 3.12** (`weespas/requirements.txt` pins Pillow 13, which needs ≥ 3.11) | `weespas-backend.sh` |
 | Weespas Celery workers | — (broker `/1`) | `weespas/.venv` | `weespas-celery.sh` |
 | Weespas frontend (Vite) | **5174** | node | `weespas-frontend.sh` |
 | InSAR read app (FastAPI) | **8002** | `InSAR-Final-main/backend/.venv` | `insar-backend.sh` |

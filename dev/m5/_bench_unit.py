@@ -27,7 +27,7 @@ import hashlib
 import json
 import math
 import os
-import subprocess
+import subprocess  # nosec B404: starts only this interpreter on the driver's --bootstrap script (the importer children); list argv, no shell
 import sys
 import threading
 import time
@@ -119,7 +119,7 @@ def verify_initial_state(con, expected_version: int) -> dict:
         version = cur.fetchone()[0]
         counts = {}
         for t in MUST_BE_EMPTY:
-            cur.execute(f"SELECT count(*) FROM {t}")                                      # nosec B608: constant table names
+            cur.execute(f"SELECT count(*) FROM {t}")                                      # nosec B608: t iterates the module literal MUST_BE_EMPTY (table names written above, incl. STAGING); no value from outside
             counts[t] = cur.fetchone()[0]
     rows = sum(counts.values())
     return {"status": "PASS" if version == expected_version and rows == 0 else "FAIL", "schema_version": version,
@@ -215,7 +215,7 @@ def main() -> int:
                    PYTHONUNBUFFERED="1")
         out_f, err_f = open(logs / f"{a.label}.w{i}.stdout", "wb"), open(logs / f"{a.label}.w{i}.stderr", "wb")
         cmd = [sys.executable, str(a.bootstrap), "PE.twin.identity", "import", str(a.run_dir), *a.import_args]
-        proc = subprocess.Popen(cmd, env=env, cwd=str(a.bootstrap.parent), stdout=out_f, stderr=err_f, stdin=subprocess.DEVNULL)
+        proc = subprocess.Popen(cmd, env=env, cwd=str(a.bootstrap.parent), stdout=out_f, stderr=err_f, stdin=subprocess.DEVNULL)  # nosec B603: cmd (line above) is a list, no shell: sys.executable, the --bootstrap script and --run-dir given by the driver, literal module and command, the importer arguments the operator passed after "--"
         children.append({"worker": i, "database": names[i], "pid": proc.pid, "cmd": cmd, "origins_file": str(origins),
                          "stdout": out_f.name, "stderr": err_f.name, "_files": (out_f, err_f)})
     watcher = threading.Thread(target=watch, daemon=True)
@@ -279,21 +279,21 @@ def main() -> int:
             batches = cur.fetchall()
             stored = {}
             for ds, table in TABLE_OF.items():
-                cur.execute(f"SELECT count(*) FROM {table}")
+                cur.execute(f"SELECT count(*) FROM {table}")  # nosec B608: table is a value of the module literal TABLE_OF (table names written above)
                 stored[ds] = cur.fetchone()[0]
             cur.execute("SELECT dataset, count(*) FROM m4_diagnostic_record GROUP BY 1")
             stored.update({k: v for k, v in cur.fetchall()})
             dup = {}
             for label, sql in DUPLICATES.items():
-                cur.execute(f"SELECT count(*) FROM ({sql}) x")
+                cur.execute(f"SELECT count(*) FROM ({sql}) x")  # nosec B608: sql is one of the literal SELECT statements of the module constant DUPLICATES
                 dup[label] = cur.fetchone()[0]
             staging = 0
             for t in STAGING:
-                cur.execute(f"SELECT count(*) FROM {t}")
+                cur.execute(f"SELECT count(*) FROM {t}")  # nosec B608: t iterates the module literal STAGING (staging table names written above)
                 staging += cur.fetchone()[0]
             identity = {}
             for t in IDENTITY:
-                cur.execute(f"SELECT count(*) FROM {t}")
+                cur.execute(f"SELECT count(*) FROM {t}")  # nosec B608: t iterates the module literal IDENTITY (identity table names written above)
                 identity[t] = cur.fetchone()[0]
             # transactions still open by a CLIENT (the importer has exited: none may remain). Background workers
             # (autovacuum) are not clients; a backend that is just ending gets a few seconds to go.

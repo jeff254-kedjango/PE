@@ -150,7 +150,7 @@ def export_parquet(con, select_sql: str, order_by: str, path: Path) -> dict:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     con.execute(f"COPY (SELECT * FROM ({select_sql}) ORDER BY {order_by}) TO {sql_str(tmp)} "
-                "(FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 100000)")
+                "(FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 100000)")  # nosec B608: select_sql/order_by are SQL text by contract (the caller's own statement, e.g. pipeline._export: literals + sql_str values); the path is quoted by sql_str
     os.replace(tmp, path)
     n, digest = content_digest(con, path)
     return {"path": str(path), "rows": n, "bytes": path.stat().st_size, "sha256": sha256_file(path),
@@ -162,9 +162,9 @@ def content_digest(con, path: Path, exclude: tuple = ()) -> tuple[int, str]:
     (compare_runs: the pipeline_version column, when two executions of different releases are compared)."""
     src = f"read_parquet({sql_str(path)})"
     if exclude:
-        src = f"(SELECT * EXCLUDE ({', '.join(exclude)}) FROM {src})"
+        src = f"(SELECT * EXCLUDE ({', '.join(exclude)}) FROM {src})"  # nosec B608: exclude holds column names from the only caller, pipeline.compare_runs, which passes the constant VERSION_COLUMN
     n, digest = con.execute(
-        f"SELECT count(*), coalesce(bit_xor(md5_number_lower(t::VARCHAR)), 0)::VARCHAR FROM {src} t").fetchone()
+        f"SELECT count(*), coalesce(bit_xor(md5_number_lower(t::VARCHAR)), 0)::VARCHAR FROM {src} t").fetchone()  # nosec B608: src is read_parquet(sql_str(path)) built above, optionally wrapped with the constant EXCLUDE column list
     return n, f"xor-md5-lower64:{digest}"
 
 

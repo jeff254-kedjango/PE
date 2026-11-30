@@ -48,14 +48,17 @@ def main() -> int:
         db = X.new_database(cluster, "twin_concurrency")
         run_dir = build_bulk_run(work, max(200, a.trials + 20))
         eng = db.worker()
-        assert I.import_run(eng, run_dir, evidence_class="artificial_test_fixture", options=I.Options(log=lambda m: None))["status"] == "PASS"
+        imported = I.import_run(eng, run_dir, evidence_class="artificial_test_fixture", options=I.Options(log=lambda m: None))
+        if imported["status"] != "PASS":
+            raise RuntimeError(f"the artificial run was not imported: status {imported['status']!r}")
         eng.dispose()
         add_policy(db)
         with db.superuser().connect() as c:
             rid = c.execute(text("SELECT processing_run_id FROM m4_run")).scalar()
             cands = [r[0] for r in c.execute(text("SELECT candidate_id FROM m4_candidate WHERE candidate_status = 'single_source' "
                                                   "AND NOT review_required ORDER BY 1 LIMIT :n"), {"n": a.trials})]
-        assert len(cands) == a.trials
+        if len(cands) != a.trials:
+            raise RuntimeError(f"the artificial run has {len(cands)} clean single-source candidates, {a.trials} trials need one each")
         engines = [db.engine("twin_worker") for _ in range(a.requests)]
         for e in engines:                                      # NullPool: every request opens its own connection
             with e.connect() as c:
@@ -102,7 +105,7 @@ def main() -> int:
         for e in engines:
             e.dispose()
         with db.superuser().connect() as c:
-            totals = {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in (
+            totals = {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in (  # nosec B608: t iterates the literal tuple of table names that follows in this statement
                 "asset", "wsp_identity_ledger", "identity_decision", "identity_admission", "identity_admission_member", "asset_xref",
                 "asset_geometry_version", "asset_lineage")}
             dup = c.execute(text("SELECT count(*) FROM (SELECT 1 FROM asset_xref WHERE valid_to IS NULL GROUP BY external_id HAVING count(*) > 1) x")).scalar()

@@ -257,7 +257,7 @@ def run_measured(tree: Path, argv: list[str], env_extra: dict | None = None, tim
     import resource
     ru0 = resource.getrusage(resource.RUSAGE_CHILDREN)
     t0 = time.monotonic()
-    proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *argv, "--marker-fd", str(w)],  # nosec B603
+    proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *argv, "--marker-fd", str(w)],  # nosec B603: this interpreter re-running this file; argv is built by the cmd_* functions from the operator's own CLI, no shell
                             cwd=tree, env=env, pass_fds=(w,), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     os.close(w)
     mon = Monitor(proc.pid)
@@ -364,7 +364,7 @@ for t in ds.TABLES:
 c.finalize(producer={{"tool": "insar_memory_bench"}}, aoi_entries={{a: ds.seeded_entry(aois.by_code(a), "synthetic") for a in {AOIS!r}}})
 print(c.dir)
 """
-    r = subprocess.run([sys.executable, "-c", code], cwd=tree, capture_output=True, text=True, check=True)  # nosec B603
+    r = subprocess.run([sys.executable, "-c", code], cwd=tree, capture_output=True, text=True, check=True)  # nosec B603: this interpreter running the snippet above; the two paths are embedded with repr(), no shell
     return Path(r.stdout.strip().splitlines()[-1])
 
 
@@ -378,7 +378,7 @@ def cmd_stability(a) -> dict:
         if a.activate:      # pinned by the pointer: validations may reuse its own receipts
             code = ("import sys; sys.path.insert(0, '.'); from pathlib import Path; from scripts import datasets as ds; "
                     f"ds.activate(Path({str(work / 'data')!r}), {gen.name!r}, validated=True)")
-            subprocess.run([sys.executable, "-c", code], cwd=tree, check=True, capture_output=True)  # nosec B603
+            subprocess.run([sys.executable, "-c", code], cwd=tree, check=True, capture_output=True)  # nosec B603: this interpreter running the snippet above; path and generation name are embedded with repr(), no shell
         common.wait_quiet()
         res = run_measured(tree, ["_stability", str(gen), str(a.warmup), str(a.cycles)],
                            dict(x.split("=", 1) for x in a.env))
@@ -425,7 +425,7 @@ def cmd_startup(a) -> dict:
             gen = _prepare_generation(tree, fixture, d)
             code = ("import sys; sys.path.insert(0, '.'); from pathlib import Path; from scripts import datasets as ds; "
                     f"ds.activate(Path({str(d)!r}), {gen.name!r}, validated=True)")
-            subprocess.run([sys.executable, "-c", code], cwd=tree, check=True, capture_output=True)  # nosec B603
+            subprocess.run([sys.executable, "-c", code], cwd=tree, check=True, capture_output=True)  # nosec B603: this interpreter running the snippet above; path and generation name are embedded with repr(), no shell
             data[name] = d
         names = list(variants)
         for rnd in range(a.rounds):
@@ -474,7 +474,7 @@ def cmd_concurrent(a) -> dict:
 
 def workload_concurrent(gens: list[str], marker_fd: int) -> dict:
     """Launch one validation process per generation at the same time and wait for all."""
-    procs = [subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_validate", g, "--marker-fd", str(marker_fd)],  # nosec B603
+    procs = [subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_validate", g, "--marker-fd", str(marker_fd)],  # nosec B603: this interpreter re-running this file on the generations cmd_concurrent prepared; no shell
                               cwd=os.getcwd(), pass_fds=(marker_fd,), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
              for g in gens]
     outs = []

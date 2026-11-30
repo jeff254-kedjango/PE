@@ -12,9 +12,22 @@ developer machine. Nothing in a workflow file does work that a local command can
 
 ## Running it locally
 
-Requirements: Python 3.10, Node 22, PostgreSQL 14 server + PostGIS 3, `redis-server`, `tc`
+Requirements: Python 3.10 **and Python 3.12**, Node 22, PostgreSQL 14 server + PostGIS 3, `redis-server`, `tc`
 (`ci/install-system-deps.sh` checks and prints the install command). Nothing else: virtualenvs,
-`node_modules`, dev keys and test data are built by the scripts.
+`node_modules` and test data are built by the scripts.
+
+Two Pythons, one per lock: every service's lock (`ci/constraints/<svc>.txt`) is generated for ONE Python and says
+which in its first line. Weespas runs on **3.12** (Pillow 13.0.0, the only release that fixes its open advisories,
+needs ≥ 3.11); commerce, mobility, InSAR, twin and the tools stay on 3.10 (`ci/lib.sh pe_python_version`). The
+scripts find `python3.12` / `python3.10` on `PATH` (hosted CI installs both), `$PE_PYTHON`, or a project-local
+interpreter under `.ci-work/python/` — on a machine without 3.12, without touching the system:
+
+```bash
+pip install uv && UV_PYTHON_INSTALL_DIR=.ci-work/python uv python install 3.12
+```
+
+The development RS256 key pair (`dev/keys/`) is NOT created by the scripts on a developer machine (only on a CI
+runner, or with `PE_ALLOW_DEV_KEYGEN=1`).
 
 ```bash
 ci/verify.sh pr              # the whole PR tier exactly as CI runs it, in a clean snapshot

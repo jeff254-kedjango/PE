@@ -97,7 +97,7 @@ def select_sql(col: Column, schema: str | None = "public") -> str:
     qualifies the table — "public" on PostgreSQL, None for a schema-less database such as SQLite)."""
     size = f'"{col.size_col}"' if col.size_col else "NULL"
     table = f'"{schema}"."{col.table}"' if schema else f'"{col.table}"'
-    return (f'SELECT CAST("{col.id_col}" AS TEXT), "{col.url_col}", {size} FROM {table} '
+    return (f'SELECT CAST("{col.id_col}" AS TEXT), "{col.url_col}", {size} FROM {table} '  # nosec B608: identifiers are the literals of COLUMNS / COMMERCE_COLUMNS above (every caller iterates those through collect()); schema is the literal "public" or None; no value from the database or a CLI is interpolated
             f'WHERE "{col.url_col}" IS NOT NULL AND "{col.url_col}" <> \'\' ORDER BY 1')
 
 
@@ -272,7 +272,6 @@ def main(argv=None) -> int:
     restored media root — read-only SELECTs; the URL comes from an environment variable (credentials
     never on the command line)."""
     import argparse
-    import sys
     ap = argparse.ArgumentParser(description=main.__doc__)
     ap.add_argument("command", choices=("check",))
     ap.add_argument("--service", required=True, choices=sorted(SERVICE_COLUMNS))

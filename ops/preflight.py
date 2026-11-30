@@ -70,7 +70,8 @@ class Results:
         self.rows: list[tuple[str, str, str]] = []
 
     def add(self, name: str, status: str, detail: str) -> None:
-        assert status in STATUSES, status
+        if status not in STATUSES:
+            raise AssertionError(status)
         self.rows.append((name, status, detail))
 
     def status(self, name: str) -> str | None:

@@ -31,14 +31,13 @@ import os
 import random
 import shutil
 import socket
-import subprocess
+import subprocess  # nosec B404: runs only the GDAL tools gdalinfo / gdal_translate, as argument lists without a shell
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import re
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -111,8 +110,8 @@ def backoff(attempt: int, retry_after: Optional[str] = None) -> float:
                     when = when.replace(tzinfo=dt.timezone.utc)
                 return min(max((when - dt.datetime.now(dt.timezone.utc)).total_seconds(), 1.0), 120.0)
             except Exception:
-                pass
-    return min(2 ** attempt + random.random() * 2, 90.0)
+                pass  # nosec B110: a Retry-After header that is neither a number nor a date is ignored; the computed backoff of the next line applies
+    return min(2 ** attempt + random.random() * 2, 90.0)  # nosec B311: jitter of a retry delay, not a secret or an identifier
 
 
 def sha256(path: Path) -> str:
@@ -186,9 +185,22 @@ def add_record(manifest: dict, root: Path, path: Path, url: str,
         items.append(rel)
 
 
+_TOOLS: Dict[str, str] = {}
+
+
+def tool_path(name: str) -> str:
+    """Absolute path of a GDAL command-line tool, resolved once through PATH; AcquisitionError when it is missing."""
+    if name not in _TOOLS:
+        found = shutil.which(name)
+        if not found:
+            raise AcquisitionError(f"{name} was not found on PATH (the GDAL command-line tools are required)")
+        _TOOLS[name] = found
+    return _TOOLS[name]
+
+
 def gdal_validate(path: Path) -> str:
-    result = subprocess.run(
-        ["gdalinfo", "-json", str(path)],
+    result = subprocess.run(  # nosec B603: gdalinfo by its absolute path (tool_path), argument list without a shell; the argument is a local file path of this script
+        [tool_path("gdalinfo"), "-json", str(path)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         timeout=90,
     )
@@ -211,7 +223,7 @@ def gdal_validate(path: Path) -> str:
 def probe_head(url: str, timeout: int = 15) -> Optional[bool]:
     """True exists, False 404/403, None when provider/network cannot confirm."""
     try:
-        with urllib.request.urlopen(req(url, "HEAD"), timeout=timeout) as r:
+        with urllib.request.urlopen(req(url, "HEAD"), timeout=timeout) as r:  # nosec B310: callers (main) pass only https URLs built from the constants COPERNICUS_BASE / WORLDCOVER_BASE and computed tile names
             return 200 <= r.status < 300
     except urllib.error.HTTPError as exc:
         if exc.code in (403, 404, 410):
@@ -249,7 +261,7 @@ def download(url: str, target: Path, root: Path, manifest: dict,
         offset = part.stat().st_size if part.exists() else 0
         headers = {"Range": f"bytes={offset}-"} if offset else {}
         try:
-            with urllib.request.urlopen(req(url, headers=headers), timeout=timeout) as response:
+            with urllib.request.urlopen(req(url, headers=headers), timeout=timeout) as response:  # nosec B310: callers (main) pass only https URLs built from the constants COPERNICUS_BASE / WORLDCOVER_BASE / SOIL_WCS_BASE and computed tile names or WCS parameters
                 status = getattr(response, "status", response.getcode())
                 if offset and status == 206:
                     content_range = response.headers.get("Content-Range", "")
@@ -511,10 +523,12 @@ class MirrorManifestError(AcquisitionError):
 
 def fetch_mirror_manifest(url: str, timeout: int = 60, retries: int = 4) -> bytes:
     """The mirror manifest's bytes (retries with the shared backoff); raises AcquisitionError."""
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):     # the URL can come from --chirps-manifest-url
+        raise AcquisitionError(f"CHIRPS mirror manifest URL is not an http(s) URL: {url}")
     last = None
     for attempt in range(1, retries + 1):
         try:
-            with urllib.request.urlopen(req(url), timeout=timeout) as r:
+            with urllib.request.urlopen(req(url), timeout=timeout) as r:  # nosec B310: scheme checked above (http/https only); the URL is the constant CHIRPS_MIRROR_MANIFEST_URL or --chirps-manifest-url
                 data = r.read()
             if not data:
                 raise AcquisitionError("empty mirror manifest response")
@@ -655,7 +669,7 @@ def source_window(grid: SourceGrid, bounds: Tuple[float, float, float, float]) -
 def probe_range(url: str, published_size: int, timeout: int = 30) -> int:
     """Prove the server honours byte ranges for `url` and serves the published size, reading ONE byte.
     A server that ignores Range would make GDAL fetch whole files: that is refused, never tolerated."""
-    with urllib.request.urlopen(req(url, headers={"Range": "bytes=0-0"}), timeout=timeout) as r:
+    with urllib.request.urlopen(req(url, headers={"Range": "bytes=0-0"}), timeout=timeout) as r:  # nosec B310: run_chirps_stage passes retrieval_base (main: the https constant CHIRPS_MIRROR_BASE) + a file name parse_mirror_manifest accepted only as chirps-v3.0.YYYY.MM.tif
         status = getattr(r, "status", r.getcode())
         content_range = r.headers.get("Content-Range", "")
         r.read(1)
@@ -714,10 +728,10 @@ def parse_network_stats(stderr: str) -> Optional[dict]:
 def extract_remote_window(url: str, out_path: Path, window: dict, timeout: int = 180) -> dict:
     """gdal_translate the source-pixel window of the remote COG (/vsicurl/: HTTP range reads) into
     `out_path`, declaring NoData -9999 (metadata only: values are copied unchanged; Float32 kept)."""
-    cmd = ["gdal_translate", "-q", "-of", "GTiff", "-ot", "Float32",
+    cmd = [tool_path("gdal_translate"), "-q", "-of", "GTiff", "-ot", "Float32",
            "-srcwin", str(window["xoff"]), str(window["yoff"]), str(window["xsize"]), str(window["ysize"]),
            "-a_nodata", "-9999", f"/vsicurl/{url}", str(out_path)]
-    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,  # nosec B603: gdal_translate by its absolute path (tool_path), argument list without a shell; integer window, the mirror URL and a local output path
                          timeout=timeout + 60, env=gdal_remote_env(timeout))
     if res.returncode != 0:
         tail = "\n".join(l for l in res.stderr.splitlines() if "Network statistics" not in l)[-1200:]
@@ -783,7 +797,7 @@ _REQUIRED_PROVENANCE = ("upstream_dataset", "upstream_provider", "upstream_url",
 
 def chirps_record(path: Path, root: Path, entry: dict, retrieval_url: str, window: dict, bounds, mirror: dict,
                   validation: dict, extraction: dict, remote_size: int) -> dict:
-    gdal_version = subprocess.run(["gdalinfo", "--version"], stdout=subprocess.PIPE, text=True).stdout.strip()
+    gdal_version = subprocess.run([tool_path("gdalinfo"), "--version"], stdout=subprocess.PIPE, text=True).stdout.strip()  # nosec B603: gdalinfo by its absolute path (tool_path) with one literal argument, no shell
     return {
         "dataset_id": CHIRPS_DATASET_ID,
         "source_url": retrieval_url,
@@ -1246,7 +1260,7 @@ def main() -> int:
         try:
             lock.close()
         except Exception:
-            pass
+            pass  # nosec B110: closing the lock file while the process exits; the lock ends with the process and the exit status must not change
 
 if __name__ == "__main__":
     sys.exit(main())

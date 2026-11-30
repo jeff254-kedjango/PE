@@ -150,7 +150,7 @@ def insert_rows(con, table: str, columns: dict, rows: list) -> None:
     batch = pa.table({name: pa.array([r[k] for r in rows], type=kinds[kind]) for k, (name, kind) in enumerate(columns.items())})
     con.register("pe_m4_insert_rows", batch)
     try:
-        con.execute(f"INSERT INTO {table} ({', '.join(columns)}) SELECT {', '.join(columns)} FROM pe_m4_insert_rows")
+        con.execute(f"INSERT INTO {table} ({', '.join(columns)}) SELECT {', '.join(columns)} FROM pe_m4_insert_rows")  # nosec B608: table and column names are literals at both call sites in _load_and_measure ('cell', 'm11'); the rows travel as a registered Arrow table
     finally:
         con.unregister("pe_m4_insert_rows")
 
@@ -299,7 +299,7 @@ def assess(run_dir: Path, ref_dir: Path | None, out_root: Path | None = None, me
     con = connect(":memory:", out / ".tmp", memory_limit, threads)
     try:
         frame_rows = rows(con, f"SELECT county_key, h3_r9, stratum_provisional, centre_in_baseline "
-                               f"FROM read_parquet({sql_str(run_dir / 'reference/h3_r9_frame.parquet')})")
+                               f"FROM read_parquet({sql_str(run_dir / 'reference/h3_r9_frame.parquet')})")  # nosec B608: only the frame parquet path under the run directory is interpolated, quoted by sql_str
         frame = load_frame(frame_rows)
         strata_exist = sorted({(r["county_key"], r["stratum_provisional"]) for r in frame_rows})
         if ref_dir is None:
@@ -346,7 +346,7 @@ def _load_and_measure(con, run_dir: Path, buildings: Path, cells: list[dict], re
     insert_rows(con, "cell", {"h3_r9": "VARCHAR", "county": "VARCHAR", "stratum": "VARCHAR"},
                 [(c["h3_r9"], c["county"], c["stratum"]) for c in cells])
     try:
-        con.execute(f"CREATE TABLE ref_raw AS SELECT * EXCLUDE (geom), geom::GEOMETRY AS g0 FROM ST_Read({sql_str(buildings)})")
+        con.execute(f"CREATE TABLE ref_raw AS SELECT * EXCLUDE (geom), geom::GEOMETRY AS g0 FROM ST_Read({sql_str(buildings)})")  # nosec B608: only the reference buildings file path is interpolated, quoted by sql_str
     except Exception as exc:   # a file GDAL cannot read is a contract violation, reported — not a crash
         return [f"buildings file unreadable: {exc}"]
     cols = {r[0] for r in con.execute("DESCRIBE ref_raw").fetchall()}
@@ -359,7 +359,7 @@ def _load_and_measure(con, run_dir: Path, buildings: Path, cells: list[dict], re
                ST_Transform(g, '{STORAGE_CRS}', '{METRIC_CRS}', always_xy := true) AS g,
                h3_h3_to_string(h3_latlng_to_cell(ST_Y(ST_Centroid(g)), ST_X(ST_Centroid(g)), {p.h3_coverage_res})) AS cell
         FROM (SELECT *, {normalise_sql('g1', p.coord_grid_deg)} FROM (SELECT *, ST_Force2D(g0) AS g1 FROM ref_raw))
-        WHERE g IS NOT NULL AND NOT ST_IsEmpty(g)""")
+        WHERE g IS NOT NULL AND NOT ST_IsEmpty(g)""")  # nosec B608: CRS codes are config constants; h3_coverage_res and coord_grid_deg come from the Params() defaults instantiated in this function
     n_raw, n_ok, n_ids = con.execute("SELECT (SELECT count(*) FROM ref_raw), count(*), count(DISTINCT rid) FROM ref").fetchone()
     problems = []
     if n_ok != n_raw:
@@ -375,7 +375,7 @@ def _load_and_measure(con, run_dir: Path, buildings: Path, cells: list[dict], re
         SELECT candidate_id AS cid, h3_r9 AS cell, ST_Transform(geometry::GEOMETRY, '{STORAGE_CRS}', '{METRIC_CRS}', always_xy := true) AS g
         FROM read_parquet([{', '.join(sql_str(f) for f in files)}])
         WHERE county_key IN ({counties}) AND h3_string_to_h3(h3_r9) IN (
-            SELECT unnest(h3_grid_disk(h3_string_to_h3(h3_r9), 2)) FROM cell)""")
+            SELECT unnest(h3_grid_disk(h3_string_to_h3(h3_r9), 2)) FROM cell)""")  # nosec B608: candidate file paths and county keys (checked against config.COUNTIES by read_cells) are quoted by sql_str; CRS codes are config constants
     con.execute("""CREATE TABLE cr AS
                    SELECT c.cid, r.rid, ST_Area(ST_Intersection(c.g, r.g)) AS inter, ST_Area(c.g) AS ca, ST_Area(r.g) AS ra,
                           ST_Distance(ST_Centroid(c.g), ST_Centroid(r.g)) AS cd
@@ -385,7 +385,7 @@ def _load_and_measure(con, run_dir: Path, buildings: Path, cells: list[dict], re
                    SELECT a.cid AS a, b.cid AS b, ST_Area(ST_Intersection(a.g, b.g)) AS inter, ST_Area(a.g) AS aa, ST_Area(b.g) AS ba
                    FROM cand a JOIN cand b ON ST_Intersects(a.g, b.g)""")
     # one-to-one assignment (MATCHING_STRATEGY), computed once over every eligible pair
-    eligible = con.execute(f"SELECT cid, rid, iou, cd FROM crm WHERE iou >= {MATCH_IOU}").fetchall()
+    eligible = con.execute(f"SELECT cid, rid, iou, cd FROM crm WHERE iou >= {MATCH_IOU}").fetchall()  # nosec B608: only the module constant MATCH_IOU is interpolated
     m11, matching_summary = assignment.solve(eligible)
     matching_summary["greedy_r1_selected_pairs"] = len(greedy_one_to_one(eligible))
     matching_summary["additional_pairs_over_greedy_r1"] = len(m11) - matching_summary["greedy_r1_selected_pairs"]
@@ -405,7 +405,7 @@ def _load_and_measure(con, run_dir: Path, buildings: Path, cells: list[dict], re
                        WHERE x.cid = cc.a AND y.cid = cc.b AND x.iou >= {MATCH_IOU} AND y.iou >= {MATCH_IOU}) AS same_reference
         FROM cc
         WHERE cc.a <> cc.b AND cc.inter / (cc.aa + cc.ba - cc.inter) >= {MATCH_IOU}
-          AND (cc.a < cc.b OR cc.b NOT IN (SELECT cid FROM cand JOIN cell ON cell.h3_r9 = cand.cell))""")
+          AND (cc.a < cc.b OR cc.b NOT IN (SELECT cid FROM cand JOIN cell ON cell.h3_r9 = cand.cell))""")  # nosec B608: only the module constant MATCH_IOU is interpolated
     # per-candidate and per-reference facts, each attributed to its sampled cell
     con.execute(f"""
         CREATE TABLE cand_fact AS
@@ -415,13 +415,13 @@ def _load_and_measure(con, run_dir: Path, buildings: Path, cells: list[dict], re
                (SELECT count(*) FROM crm m WHERE m.cid = c.cid AND m.ref_cover >= {MERGE_COVER_FRACTION}) >= 2 AS merge_error,
                (SELECT count(*) FROM cpair p WHERE p.a = c.cid AND p.same_reference) AS dup_pairs,
                (SELECT count(*) FROM cpair p WHERE p.a = c.cid AND NOT p.same_reference) AS overlap_pairs_unsupported
-        FROM cand c JOIN cell s ON s.h3_r9 = c.cell""")
+        FROM cand c JOIN cell s ON s.h3_r9 = c.cell""")  # nosec B608: only the module constants MATCH_IOU and MERGE_COVER_FRACTION are interpolated
     con.execute(f"""
         CREATE TABLE ref_fact AS
         SELECT r.rid, s.county, s.stratum, b.cid, b.iou, b.cd, b.cid IS NOT NULL AS matched,
                (SELECT count(*) FROM crm m WHERE m.rid = r.rid AND m.iou >= {MATCH_IOU}) AS eligible_candidates
         FROM ref r JOIN cell s ON s.h3_r9 = r.cell
-        LEFT JOIN m11 b ON b.rid = r.rid""")
+        LEFT JOIN m11 b ON b.rid = r.rid""")  # nosec B608: only the module constant MATCH_IOU is interpolated
     outside = con.execute("SELECT count(*) FROM ref r ANTI JOIN cell s ON s.h3_r9 = r.cell").fetchone()[0]
     mismatch = con.execute("SELECT count(*) FROM ref WHERE declared_cell <> cell").fetchone()[0]
     report["reference"]["buildings"] = {"features": n_raw, "centroid_in_a_usable_sampled_cell": n_ok - outside,
@@ -437,13 +437,13 @@ def _load_and_measure(con, run_dir: Path, buildings: Path, cells: list[dict], re
                    count(*) FILTER (WHERE match_eligible) AS cand_match_eligible,
                    count(*) FILTER (WHERE merge_error) AS merge_errors, sum(dup_pairs) AS dup_pairs,
                    sum(overlap_pairs_unsupported) AS overlap_unsupported
-            FROM cand_fact GROUP BY ALL""")}
+            FROM cand_fact GROUP BY ALL""")}  # nosec B608: cexpr/sexpr are the literal column expressions of the `groups` list defined just above
         rf = {(r["c"], r["s"]): r for r in rows(con, f"""
             SELECT {cexpr} AS c, {sexpr} AS s, count(*) AS n_ref, count(*) FILTER (WHERE matched) AS ref_matched,
                    count(*) FILTER (WHERE eligible_candidates > 1) AS ref_contested,
                    list(cd ORDER BY rid) FILTER (WHERE matched) AS offsets, list(iou ORDER BY rid) FILTER (WHERE matched) AS ious
-            FROM ref_fact GROUP BY ALL""")}
-        nc = {(r["c"], r["s"]): r["n"] for r in rows(con, f"SELECT {cexpr} AS c, {sexpr} AS s, count(*) AS n FROM cell GROUP BY ALL")}
+            FROM ref_fact GROUP BY ALL""")}  # nosec B608: cexpr/sexpr are the literal column expressions of the `groups` list defined just above
+        nc = {(r["c"], r["s"]): r["n"] for r in rows(con, f"SELECT {cexpr} AS c, {sexpr} AS s, count(*) AS n FROM cell GROUP BY ALL")}  # nosec B608: cexpr/sexpr are the literal column expressions of the `groups` list defined just above
         for key in sorted(set(cf) | set(rf) | set(nc)):
             c, r = cf.get(key, {}), rf.get(key, {})
             n_cand, n_ref = int(c.get("n_cand") or 0), int(r.get("n_ref") or 0)
@@ -616,7 +616,7 @@ def design_sample(run_dir: Path, seed: str, out_root: Path | None = None, per_st
                          greatest({per_stratum_target}, ceil({per_county_target} / n.n_strata)) AS target
                   FROM f JOIN n USING (county_key) WINDOW w AS (PARTITION BY f.county_key, f.stratum_provisional ORDER BY k))
             SELECT county_key, stratum_provisional, h3_r9, draw_order, n_candidates, target
-            FROM o WHERE before < target AND draw_order <= {max_cells_per_stratum}""")
+            FROM o WHERE before < target AND draw_order <= {max_cells_per_stratum}""")  # nosec B608: seed (CLI) and the frame path are quoted by sql_str; the three targets are this function's integer defaults, which the CLI does not expose
         cells = rows(con, "SELECT * FROM draw ORDER BY county_key, stratum_provisional, draw_order")
         summary = rows(con, """SELECT county_key, stratum_provisional, count(*) AS cells, sum(n_candidates) AS expected_buildings_proxy,
                                       any_value(target) AS target_buildings, sum(n_candidates) >= 75 AS proxy_reaches_75
@@ -629,7 +629,7 @@ def design_sample(run_dir: Path, seed: str, out_root: Path | None = None, per_st
         con.execute(f"""COPY (SELECT h3_r9, county_key AS county, stratum_provisional AS stratum, draw_order,
                                      ST_GeomFromText(h3_cell_to_boundary_wkt(h3_string_to_h3(h3_r9))) AS geom
                               FROM draw ORDER BY county_key, stratum_provisional, draw_order)
-                        TO {sql_str(out / 'sample-cells.geojson')} WITH (FORMAT GDAL, DRIVER 'GeoJSON')""")
+                        TO {sql_str(out / 'sample-cells.geojson')} WITH (FORMAT GDAL, DRIVER 'GeoJSON')""")  # nosec B608: only the output GeoJSON path is interpolated, quoted by sql_str
     finally:
         con.close()
         import shutil

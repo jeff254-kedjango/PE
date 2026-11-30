@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-LOCK_PATHS = ["/tmp/pe-host-bench.lock", "/tmp/pe-bench-host.lock"]  # nosec B108: the host-wide lock protocol (product_bench.py)
+LOCK_PATHS = ["/tmp/pe-host-bench.lock", "/tmp/pe-bench-host.lock"]  # nosec B108: fixed names on purpose (host-wide lock shared with product_bench.py); host_lock opens them O_NOFOLLOW
 QUIET_CPU, DISTURBED_CPU, MAX_ATTEMPTS = 1.3, 1.5, 3
 _HZ = os.sysconf("SC_CLK_TCK")
 
@@ -28,7 +28,7 @@ def host_lock():
         return [], 0.0
     fds, t0 = [], time.monotonic()
     for path in LOCK_PATHS:
-        fd = open(path, "a+")
+        fd = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o666), "a+")
         fcntl.flock(fd, fcntl.LOCK_EX)
         fds.append(fd)
     fds[-1].seek(0)

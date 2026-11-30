@@ -508,7 +508,7 @@ SELECT aoi_code, count(*), count(*) - count(DISTINCT building_id),
        count(*) FILTER (WHERE osm_id IS NULL)
   FROM (SELECT aoi_code, building_id, velocity_sigma_mm_yr, velocity_ew_sigma_mm_yr, decomposition_mode,
                classification, footprint_source, open_buildings_id, osm_id FROM buildings{{w}})
- GROUP BY aoi_code""".format(stable=CLASS_STABLE_ANCHOR)  # nosec B608: a constant integer
+ GROUP BY aoi_code""".format(stable=CLASS_STABLE_ANCHOR)  # nosec B608: only the module constant CLASS_STABLE_ANCHOR (the int 3) is formatted in
 _B_KEYS = ("buildings", "building_duplicates", "sigma_finite", "ew_sigma_finite", "decomposed_2look",
            "unmeasured_stable", "footprint_sources", "open_buildings_id_null", "osm_id_null")
 
@@ -783,7 +783,7 @@ def _geometry_stats(cur, workers: int = 1, *, where: str = "", params=None, batc
     import numpy as np
     import shapely
     out: dict[str, dict] = {}
-    reader = arrow_batches(cur.execute(f"SELECT aoi_code, ST_AsWKB(geom) AS wkb FROM buildings{where}",  # nosec B608: constant filter
+    reader = arrow_batches(cur.execute(f"SELECT aoi_code, ST_AsWKB(geom) AS wkb FROM buildings{where}",  # nosec B608: `where` is "" or the literal _AOI_FILTER (units() in _row_checks); the AOI is bound as $aoi
                                        params or []), batch)
     for rb in reader:
         codes = rb.column(0).to_numpy(zero_copy_only=False)
@@ -1209,7 +1209,7 @@ def _row_checks(con, codes: Iterable[str], parquet_dir: Optional[Path] = None, *
         try:
             out = []
             for view in ("buildings", "subsidence_time_series", "environmental_index", "coh_series"):
-                out += [(r[0], {}) for r in cur.execute(f"SELECT DISTINCT aoi_code FROM {view}").fetchall()]  # nosec B608: constant view names
+                out += [(r[0], {}) for r in cur.execute(f"SELECT DISTINCT aoi_code FROM {view}").fetchall()]  # nosec B608: view is one of the four literals of the tuple on the line above
             return out
         finally:
             cur.close()

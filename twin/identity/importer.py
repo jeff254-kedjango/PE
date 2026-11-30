@@ -158,7 +158,7 @@ def check_run_files(run_dir: Path, entries: list[dict]) -> list[str]:
 
 
 def file_columns(con, path: Path) -> list[str]:
-    return [r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{_q(path)}')").fetchall()]
+    return [r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{_q(path)}')").fetchall()]   # nosec B608: DuckDB statement; only the file path (run_dir / manifest path) is interpolated, as a string literal with quotes doubled by _q
 
 
 def _q(value) -> str:
@@ -171,6 +171,10 @@ def check_columns(con, run_dir: Path, entries: list[dict]) -> None:
             continue
         ds = D.DATASETS[e["dataset"]]
         if ds.json_row:
+            # every column of such a file is rendered by name (D.load_select): the names must be plain identifiers
+            bad = D.unsafe_file_columns(file_columns(con, Path(run_dir) / e["path"]))
+            if bad:
+                raise Refused(f"{e['path']} has column name(s) that are not plain identifiers: {bad!r}")
             continue
         have = set(file_columns(con, Path(run_dir) / e["path"]))
         missing = [c for c in ds.file_columns() if c not in have]
@@ -186,7 +190,7 @@ def source_files(con, run_dir: Path, entries: list[dict]) -> list[dict]:
     files = "[" + ", ".join(f"'{_q(p)}'" for p in paths) + "]"
     cur = con.execute(f"""SELECT source_key, source_file, source_file_sha256, any_value(source_tile_id), any_value(locator_kind),
                                  count(DISTINCT locator_kind), count(*)
-                            FROM read_parquet({files}) GROUP BY 1, 2, 3 ORDER BY 1, 2""")
+                            FROM read_parquet({files}) GROUP BY 1, 2, 3 ORDER BY 1, 2""")   # nosec B608: DuckDB statement; `files` is a list of string literals (run_dir / manifest paths), each with quotes doubled by _q
     out = []
     for key, path, sha, tile, kind, kinds, n in cur.fetchall():
         if kinds != 1:
@@ -199,7 +203,7 @@ def stream(con, path: Path, select: str, start_row: int, batch_rows: int):
     """File rows from `start_row` on, in file order, as (first_row, pyarrow.Table) of at most `batch_rows` rows."""
     import pyarrow as pa
     import pyarrow.compute as pc
-    res = con.execute(f"SELECT {select}, file_row_number AS _row FROM read_parquet('{_q(path)}', file_row_number = true) "
+    res = con.execute(f"SELECT {select}, file_row_number AS _row FROM read_parquet('{_q(path)}', file_row_number = true) "   # nosec B608: DuckDB statement; `select` is D.load_select (module column definitions; file column names only after the plain-identifier check there), path quoted by _q, start row int()
                       f"WHERE file_row_number >= {int(start_row)}")
     reader = res.to_arrow_reader(batch_rows) if hasattr(res, "to_arrow_reader") else res.fetch_record_batch(batch_rows)
     buf, n, first = [], 0, start_row
@@ -599,7 +603,7 @@ def _table_counts(cur, run_no: int) -> dict:
     out = {}
     for t in ("m4_source_occurrence", "m4_source_footprint", "m4_rejected_record", "m4_candidate", "m4_candidate_member",
               "m4_match_pair", "m4_shared_origin_pair", "m4_coverage_flag"):
-        out[t] = _one(cur, f"SELECT count(*) FROM {t} WHERE run_no = %s", (run_no,))      # nosec B608: constant table names
+        out[t] = _one(cur, f"SELECT count(*) FROM {t} WHERE run_no = %s", (run_no,))   # nosec B608: t is one of the literal table names of the tuple above; run_no is bound
     for name, n in _all(cur, "SELECT dataset, count(*) FROM m4_diagnostic_record WHERE run_no = %s GROUP BY 1", (run_no,)):
         out[f"m4_diagnostic_record:{name}"] = n
     return out
@@ -758,7 +762,7 @@ def _load_dataset(engine, con, run_dir: Path, entry: dict, ctx: dict, options: O
                 csv = to_csv(chunk[1])
                 chunk = None
                 t0 = timings.add("extraction", t0)
-                cur.copy_expert(f"COPY {ds.stage} ({copy_cols}) FROM STDIN WITH (FORMAT csv)", csv)   # nosec B608: constants
+                cur.copy_expert(f"COPY {ds.stage} ({copy_cols}) FROM STDIN WITH (FORMAT csv)", csv)   # nosec B608: stage table and column names are those of the Dataset definitions in datasets.py (module literals); rows travel as COPY data
                 if cur.rowcount != rows_:
                     raise ImportFailed(f"{entry['path']} batch {batch_no}: {cur.rowcount} of {rows_} rows reached staging")
                 del csv
@@ -775,11 +779,11 @@ def _load_dataset(engine, con, run_dir: Path, entry: dict, ctx: dict, options: O
             found = []
             if ds.checks:                 # every row-level check in ONE pass over the staged batch
                 cur.execute("SELECT " + ", ".join(f"count(*) FILTER (WHERE {pred})" for _label, pred in ds.checks)
-                            + f" FROM {ds.stage} s WHERE {batch}", params)                        # nosec B608: constants
+                            + f" FROM {ds.stage} s WHERE {batch}", params)   # nosec B608: predicates and stage table are module literals of datasets.py (ds.checks, ds.stage), `batch` is the literal above; values are bound
                 found = [(bad, label) for bad, (label, _pred) in zip(cur.fetchone(), ds.checks) if bad]
             if ds.unique:
                 bad = _one(cur, f"SELECT count(*) FROM (SELECT 1 FROM {ds.stage} s WHERE {batch} GROUP BY {ds.unique[1]} "
-                                "HAVING count(*) > 1) x", params)                                 # nosec B608: constants
+                                "HAVING count(*) > 1) x", params)   # nosec B608: stage table and GROUP BY column list are module literals of datasets.py (ds.stage, ds.unique), `batch` is the literal above; values are bound
                 if bad:
                     found.append((bad, ds.unique[0]))
             if found:
@@ -802,7 +806,7 @@ def _load_dataset(engine, con, run_dir: Path, entry: dict, ctx: dict, options: O
                 cur.execute("INSERT INTO m4_import_batch (import_uid, path, batch_no, first_row, rows_read, rows_inserted, "
                             "rows_existing) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                             (ctx["import_uid"], entry["path"], batch_no, first_row, n, inserted, n - inserted))
-            cur.execute(f"DELETE FROM {ds.stage} WHERE import_uid = %(import_uid)s AND batch_no = %(batch_no)s", params)  # nosec B608
+            cur.execute(f"DELETE FROM {ds.stage} WHERE import_uid = %(import_uid)s AND batch_no = %(batch_no)s", params)   # nosec B608: ds.stage is a staging table name literal of datasets.py; import_uid and batch_no are bound
             t0 = timings.add("insertion", t0)
             if options.fault:
                 options.fault("before_commit", {"path": entry["path"], "batch_no": batch_no, "dataset": ds.name})
@@ -961,7 +965,7 @@ def import_run(engine, run_dir: Path, *, evidence_class: Optional[str] = None, o
                 cur.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", ("twin.m4.import:" + rid,))
                 lock_conn.connection.commit()
             except Exception:                                    # noqa: BLE001 — the session may already be gone
-                pass
+                pass   # nosec B110: releasing the run's advisory lock is best effort; the session is discarded two lines below (invalidate), which releases the lock when the unlock could not be sent
             lock_conn.invalidate()
             lock_conn.close()
         finally:
@@ -999,7 +1003,7 @@ def record_correction(engine, processing_run_id: str, *, note: str, actor: str) 
 
 # ---- verification -----------------------------------------------------------------------------------------------
 def _digest(con, relation: str) -> tuple[int, str]:
-    n, d = con.execute(f"SELECT count(*), coalesce(bit_xor(md5_number_lower(r::VARCHAR)), 0)::VARCHAR FROM {relation} r").fetchone()
+    n, d = con.execute(f"SELECT count(*), coalesce(bit_xor(md5_number_lower(r::VARCHAR)), 0)::VARCHAR FROM {relation} r").fetchone()   # nosec B608: DuckDB statement; `relation` is built only by deep_verify: read_csv of its own temp file (name is a hex digest, column spec from datasets.py) or a SELECT over D.verify_file_select with the path quoted by _q
     return int(n), str(d)
 
 
@@ -1010,6 +1014,9 @@ def deep_verify(engine, run_dir: Path, manifest: dict, run_no: int, entries: lis
     con = open_duck(options.memory_limit, options.threads)
     case = "CASE sr.source_id " + " ".join(
         f"WHEN '{_q(s['source_id'])}' THEN '{_q(k)}'" for k, s in sorted(manifest["sources"].items())) + " END"
+    # The CASE text is passed through cur.mogrify with the query below: a '%' in a manifest source id or key must
+    # stay a literal character there, never be read as a placeholder.
+    case = case.replace("%", "%%")
     out = []
     try:
         for e in entries:
@@ -1024,7 +1031,7 @@ def deep_verify(engine, run_dir: Path, manifest: dict, run_no: int, entries: lis
                 where.append(("t.source_key" if ds.name == "source_footprints" else case) + " = %(source_key)s")
             if "county_key" in ds.partition:
                 where.append("t.county_key = %(county_key)s")
-            sql = f"SELECT {D.verify_db_select(ds, case)} FROM {ds.db_from} WHERE {' AND '.join(where)}"   # nosec B608
+            sql = f"SELECT {D.verify_db_select(ds, case)} FROM {ds.db_from} WHERE {' AND '.join(where)}"   # nosec B608: select list, FROM and WHERE are module literals of datasets.py / the lines above; the only manifest text is the CASE of source ids/keys, as string literals with quotes doubled (_q) and % doubled; values are bound by mogrify
             params = {"run_no": run_no, "dataset": ds.name, "source_key": e["source_key"], "county_key": e["county_key"],
                       "row_run_id": _row_run_id(manifest)}
             csv_path = tmp_dir / (hashlib.sha256(e["path"].encode()).hexdigest()[:16] + ".csv")
@@ -1042,7 +1049,7 @@ def deep_verify(engine, run_dir: Path, manifest: dict, run_no: int, entries: lis
             if e["rows"] == 0:       # an empty file has no typed geometry column to render; there is nothing to compare
                 f_n, f_d = 0, "0"
             else:
-                f_n, f_d = _digest(con, f"(SELECT {D.verify_file_select(ds, file_columns(con, path))} "
+                f_n, f_d = _digest(con, f"(SELECT {D.verify_file_select(ds, file_columns(con, path))} "   # nosec B608: DuckDB statement; D.verify_file_select renders module column definitions (file column names only after the plain-identifier check in D.load_select), path quoted by _q
                                         f"FROM read_parquet('{_q(path)}'))")
             out.append({"path": e["path"], "rows_file": f_n, "rows_database": db_n, "digest_file": f_d, "digest_database": db_d,
                         "status": "PASS" if (f_n, f_d) == (db_n, db_d) else "FAIL"})

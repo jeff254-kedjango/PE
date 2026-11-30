@@ -92,8 +92,9 @@ def backfill(dry_run: bool = False) -> dict[str, int]:
                     # Only the formats the avatar upload route accepts are ever re-encoded. A file that is
                     # really something else (a TIFF stored under a .jpg name — the route trusts the declared
                     # content type) is reported and left untouched: this script writes "the same format as
-                    # the file", and Pillow 12.3.0's TIFF writer is the subject of GHSA-xcvg-w56q-r89m (no
-                    # fixed release exists for Python 3.10). Counted as unreadable: the run exits non-zero.
+                    # the file", and a TIFF writer has no business here (Pillow's was the subject of
+                    # GHSA-xcvg-w56q-r89m until 13.0.0, which weespas now pins). Counted as unreadable: the run
+                    # exits non-zero.
                     raise ValueError(f"format {fmt!r} is not an avatar format ({', '.join(sorted(WRITABLE_FORMATS))}); left untouched")
                 out = img.convert("RGB")
                 out.thumbnail((AVATAR_MAX_EDGE, AVATAR_MAX_EDGE), Image.LANCZOS)

@@ -301,3 +301,63 @@ full access token. It now accepts only what it mints as an access token (HS256, 
    repository's own `git archive` in a benchmark — low risk).
 6. **Evidence needed.** `ci/security/nosec-inventory.json` (every pair, with its disposition).
 7. **Blocked?** No — it is review work. The gate that keeps the number from growing is in place.
+
+---
+
+# Update — M5.2 WS1 final security closure (2026-11-30)
+
+**Still nothing in this register is decided by engineering.** No entry is closed, renamed or merged; the text above is
+unchanged. This update records what the final security closure changed technically, and adds OD-18 and OD-19.
+Evidence: `ws1-final-security-closure-report.md` (same directory) and
+`.ci-work/m5-2/ws1-final-security-closure/`.
+
+| ID | What changed technically (the decision itself stays the owner's) | Still needs the owner? |
+|---|---|---|
+| OD-9 | **`pillow` is fixed, not accepted**: Weespas moved to Python 3.12 and Pillow 13.0.0 (the only release that fixes GHSA-xcvg-w56q-r89m); tornado 6.6.1; the twin lock's pytest 9.2.0. The dependency gate passes with nothing new; 44 baseline entries were removed as resolved. The other inherited runtime advisories (PyJWT 2.9.0, python-jose, starlette / fastapi, maplibre-gl, the Weespas frontend toolchain — 82 entries) are unchanged and still rest on the CI author's "ACCEPTED pending upgrade", **not on an owner approval** | Yes — the 82 inherited entries; and OD-19 |
+| OD-10 | The bandit backlog was worked through finding by finding: 267 findings above the baseline → 46 fixed, 216 verified false positives with a reviewed suppression, **5 not closed** (OD-18). The ratchet baseline was not raised. The gitleaks exceptions are unchanged | Yes — OD-18; approval of the two secret-scan exceptions |
+| OD-12 | The role-by-table privilege matrix was measured (85 relations × 6 roles; report §17): `twin_api`, `twin_reviewer` and `twin_worker` can each SELECT all 11 relations that hold or expose a dwelling record. A least-privilege design is recommended in the report. **No grant, policy or migration was changed** | Yes — the access policy |
+| OD-14 | The per-process limits are now exact under concurrency (atomic admission; reservations for authentication attempts) and never fail open when their table is full. They are still per-process backstops; the gateway directives are still proposals; the route is still disabled | Yes — the shared limit and its rates |
+| OD-17 | The review asked for here was carried out: the 72 inherited suppressions were read one by one (66 verified, 6 fixed in code — e.g. a git option-injection path and an unescaped manifest identifier in a benchmark); every suppression in the scanned tree now names its rule and reason, and the audit fails on any pair that is not `REVIEWED`. The record is `ci/security/bandit-closure-ledger.json` | Acknowledgement only: the dispositions are engineering conclusions, open to challenge — not risk acceptances |
+
+## OD-18 — Changing `dev/scripts/download_m3_inputs.py` (the last five Bandit findings)
+
+1. **Decision.** Whether the M3 input downloader may be modified by 4 lines of code and 5 comments.
+2. **Why it is needed.** The file was to be preserved, and the edit was refused when attempted in this task; it is
+   byte-identical to `d55b59e`. Five findings of the inherited backlog are in it, so `sast-bandit` still exits 1 on
+   exactly three (file, rule) pairs. Two of the five are a real, low-severity weakness: `head_size()` (line 149)
+   and `download_resumable()` (line 296) open URLs that remote responses name — the geoBoundaries API's
+   `staticDownloadLink` and the hrefs of the CHIRPS directory index (`urljoin` keeps an absolute href's scheme and
+   host) — with no scheme check, so a hostile or compromised response could point the tool at `file://` or `ftp://`.
+   The other three are false positives (a Retry-After header that does not parse falls through to the computed
+   backoff; `random.uniform` is retry jitter; `fetch_bytes` is only called with https constants).
+3. **Alternatives.** (a) apply the prepared patch
+   (`.ci-work/m5-2/ws1-final-security-closure/…/evidence/owner-decisions/PROPOSED-download_m3_inputs.patch`: one
+   http/https check in `make_request()`, which all three `urlopen` calls go through, and five `# nosec B###: reason`
+   annotations; verified on a scratch copy: 0 findings); (b) annotations only, without the check — the two real
+   findings would then be suppressed, not fixed (not recommended); (c) leave the file and accept that the SAST gate
+   fails on it; (d) record the three pairs in the bandit baseline — that is raising the baseline to pass the gate
+   and was not done.
+4. **Recommendation.** (a). Behaviour is identical for every URL the tool legitimately fetches (all are https).
+5. **Consequences and risks.** (a): the file's bytes change (nothing records its checksum: M3 provenance refers to
+   its log and lock names only); the M3 QA suite must be re-run. (c): the gate stays red and the scheme weakness
+   stays.
+6. **Evidence needed.** The patch; the M3 QA suite after applying it.
+7. **Blocked?** Yes — D8 / D9 of the final security closure stay BLOCKED on this alone.
+
+## OD-19 — The Weespas production runtime (Python 3.12)
+
+1. **Decision.** Move the deployed Weespas (API and Celery workers) to Python 3.12 together with this lock.
+2. **Why it is needed.** `weespas/requirements.txt` now pins Pillow 13.0.0, which does not install on Python 3.10.
+   CI and the lock are on 3.12 (`ci/lib.sh pe_python_version`); the other services stay on 3.10. A deployment that
+   keeps Python 3.10 cannot install this lock — it fails at install time, it does not run with the old Pillow
+   silently.
+3. **Alternatives.** (a) deploy Weespas on Python 3.12 (recommended; 3.12 receives security fixes until 2028-10);
+   (b) Python 3.11 (also satisfies Pillow 13; shorter support); (c) keep 3.10 and Pillow 12.3.0 — reopens one HIGH
+   and 42 other advisories.
+4. **Recommendation.** (a).
+5. **Consequences and risks.** Verified here: the full Weespas suite and the Weespas-PostgreSQL suite on 3.12 with
+   every other pin unchanged; flower, celery, uvloop and httptools import. **Not verified:** the deployed
+   environment, production process managers, any host-level package that assumes 3.10.
+6. **Evidence needed.** A staging deployment on 3.12; the suites above.
+7. **Blocked?** The code and CI are done; the deployment is the owner's / operations' action.
+

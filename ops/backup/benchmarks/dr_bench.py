@@ -40,10 +40,9 @@ import json
 import os
 import platform
 import random
-import shutil
 import signal
 import statistics
-import subprocess  # nosec B404
+import subprocess  # nosec B404: runs this interpreter (PE.ops.backup modules) and read-only system fact commands with argv lists, never a shell string built from input
 import sys
 import threading
 import time
@@ -283,7 +282,7 @@ def run_measured(argv: list[str], *, env=None, cwd=None, interval: float = 0.02,
                  guard: SpaceGuard | None = None) -> dict:
     """Run argv; return {rc, stdout, stderr, seconds, peak_rss_tree, cpu_seconds, cpu_util, min_free}."""
     t0 = time.monotonic()
-    proc = subprocess.Popen(argv, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)  # nosec B603
+    proc = subprocess.Popen(argv, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)  # nosec B603: argv is built by bench_media / bench_drills only — sys.executable -m PE.ops.backup.<module> with paths inside the owned run directory; no shell
     peak = [0]
     stop = threading.Event()
 
@@ -336,7 +335,7 @@ def stats(xs: list[float]) -> dict:
 def fixture_plan(name: str) -> list[tuple[str, int, int]]:
     """[(relative path, size, content index)] of a workload — deterministic."""
     w = WORKLOADS[name]
-    rng = random.Random(w["seed"])
+    rng = random.Random(w["seed"])  # nosec B311: seeded generator of the deterministic fixture plan (file sizes / names) from the WORKLOADS constant; no secret
     n_rest = w["files"] - len(w["big"]) - w["zero"] - 1          # -1: the deep-nesting file
     deep = "/".join(f"n{i:02d}" for i in range(40))
     remaining = w["total"] - sum(w["big"]) - 4096
@@ -398,7 +397,7 @@ def make_fixture(name: str, root: Path, guard: SpaceGuard) -> dict:
     for rel, size, idx in plan:
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        rng = random.Random(f"{w['seed']}/{idx}")
+        rng = random.Random(f"{w['seed']}/{idx}")  # nosec B311: seeded generator of reproducible fixture file content; the passphrase in _heavy uses os.urandom
         h = hashlib.sha256()
         with open(p, "wb") as f:
             left = size
@@ -479,7 +478,7 @@ def environment(work: Path, *, probe: bool = False) -> dict:
     in-memory SHA-256 measurement on `work` — disk-heavy, so only the locked `probe` command uses it."""
     def sh(cmd):
         try:
-            return subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout.strip()  # nosec B603
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout.strip()  # nosec B603: cmd is one of the literal argv lists below in environment() (lscpu, findmnt -T <work>, $PG_BIN/postgres --version, gpg --version, a fixed sh -c string); no shell on input
         except OSError:
             return None
     cpu = next((ln.split(":", 1)[1].strip() for ln in sh(["lscpu"]).splitlines() if ln.startswith("Model name")), None)
@@ -851,10 +850,11 @@ def bench_dbonly(baseline_root: str, candidate_root: str, work: Path, n: int, pf
             return e
         benv = {"BACKUP_DATABASE_URL": sep.url(sep.model.backup), "BACKUP_PASSPHRASE_FILE": pf}
         # One fixed set (written by the BASELINE) is the input of every verify and restore measurement.
-        r = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_backup", "--service", "weespas", "--dest",
+        r = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_backup", "--service", "weespas", "--dest",  # nosec B603: this interpreter, fixed module; --dest is a directory made by owned.mkdir inside the run directory
                             str(dests["baseline"])], env=env_for("baseline", benv), capture_output=True, text=True)
         st = json.loads((dests["baseline"] / "latest.json").read_text())
-        assert r.returncode == 0, st
+        if r.returncode != 0:
+            raise AssertionError(st)
         fixed = dests["baseline"] / st["manifest"]
         out["fixed_set"] = {"manifest": fixed.name, "dump_bytes": json.loads(fixed.read_text())["bytes"]}
         time.sleep(1.1)
@@ -870,7 +870,7 @@ def bench_dbonly(baseline_root: str, candidate_root: str, work: Path, n: int, pf
             for k in order:
                 guard.check(f"dbonly backup {i} {k}", 256 * MiB)
                 t0 = time.monotonic()
-                r = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_backup", "--service", "weespas", "--dest",
+                r = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_backup", "--service", "weespas", "--dest",  # nosec B603: this interpreter, fixed module; --dest is a directory made by owned.mkdir inside the run directory
                                     str(dests[k])], env=env_for(k, benv), capture_output=True, text=True)
                 obs["backup"][k].append(round(time.monotonic() - t0, 4))
                 if r.returncode != 0:
@@ -882,7 +882,7 @@ def bench_dbonly(baseline_root: str, candidate_root: str, work: Path, n: int, pf
                 time.sleep(1.05)                                    # set names have 1-second resolution
             for k in order:
                 t0 = time.monotonic()
-                r = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_backup", "--verify-manifest", str(fixed)],
+                r = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_backup", "--verify-manifest", str(fixed)],  # nosec B603: this interpreter, fixed module; fixed is the manifest the baseline backup above wrote inside the run directory
                                    env=env_for(k, {"BACKUP_PASSPHRASE_FILE": pf}), capture_output=True, text=True)
                 obs["verify"][k].append(round(time.monotonic() - t0, 4))
                 if r.returncode != 0:
@@ -890,7 +890,7 @@ def bench_dbonly(baseline_root: str, candidate_root: str, work: Path, n: int, pf
             for k in order:
                 tdb = f"reg_{k[0]}_{i}_{uuid.uuid4().hex[:6]}"
                 t0 = time.monotonic()
-                r = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_restore_drill", "--manifest", str(fixed),
+                r = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_restore_drill", "--manifest", str(fixed),  # nosec B603: this interpreter, fixed module; tdb is "reg_" + b/c + index + uuid hex, prefix the role prefix of the test fixture _new_separated
                                     "--service", "weespas", "--target-db", tdb, "--prefix", prefix, "--drop-after"],
                                    env=env_for(k, denv), capture_output=True, text=True, cwd=str(work))
                 obs["restore"][k].append(round(time.monotonic() - t0, 4))
@@ -949,7 +949,7 @@ def _needs(a, work: Path) -> dict:
     peak = PEAK_ESTIMATE.get(a.workload) if a.command in ("media", "drills") else PEAK_ESTIMATE[a.command]
     needs = {str(work): peak, str(a.out.parent): 1 << 20}
     if a.command in PG_ESTIMATE:
-        tmp = os.environ.get("TMPDIR", "/tmp")
+        tmp = os.environ.get("TMPDIR", "/tmp")  # nosec B108: $TMPDIR (default /tmp) is only named here for the free-space preflight (os.stat / os.statvfs in preflight()); no file is created or opened in it
         needs[tmp] = needs.get(tmp, 0) + PG_ESTIMATE[a.command]
     return needs
 
@@ -982,7 +982,7 @@ def main(argv=None, *, lock_path: str | None = None) -> int:
     if a.command == "plan":
         _write_report(a.out, {w: make_plan_summary(w) for w in WORKLOADS})
         return 0
-    work = a.work or Path(os.environ.get("TMPDIR", "/tmp"))
+    work = a.work or Path(os.environ.get("TMPDIR", "/tmp"))  # nosec B108: $TMPDIR (default /tmp) is only the parent: _heavy creates drbench-<command>-<uuid hex> in it with mkdir(mode=0o700) (fails if the name exists, identity recorded) and works inside that
     if a.command == "env":
         _write_report(a.out, {"command": "env", "environment": environment(work), "status": "PASS",
                               "lock": "not taken (light command)"})
@@ -1022,7 +1022,7 @@ def _heavy(a, work: Path, lock) -> int:
     st = run_dir.lstat()
     run_ident = (st.st_dev, st.st_ino)
     result["run_dir"] = str(run_dir)
-    guard = SpaceGuard(run_dir, others=[Path(os.environ.get("TMPDIR", "/tmp")), a.out.parent]).start()
+    guard = SpaceGuard(run_dir, others=[Path(os.environ.get("TMPDIR", "/tmp")), a.out.parent]).start()  # nosec B108: $TMPDIR (default /tmp) is only watched for free space (os.stat / os.statvfs in SpaceGuard); no file is created or opened in it
     owned = Owned(run_dir)
     result["initial_free_bytes"] = guard.initial
     pf = a.passphrase_file

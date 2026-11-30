@@ -29,7 +29,7 @@ and extended tiers, and the extended tier runs each backend suite three times.
 | 13 | repeatability | rows 1–6a, three consecutive runs each, no retries | all | as above | `ci/repeat.sh 3 <suite>` | Extended |
 | 14 | security | gitleaks: full history + working tree (default rules + the content-bound allowlists of `.gitleaks.toml`; the working-tree copy is verified complete before it is scanned) | repo | — | `ci/security.sh secrets` | PR |
 | 15 | security | gate self-test (`ci/tests`), then OSV-Scanner over every lock with `--all-packages` and the baseline gate (lock scope, legacy entries, severity changes; refuses an empty or incomplete scan) | all | network (OSV) | `ci/security.sh deps` | PR |
-| 16 | static | gate self-test (`ci/tests`); bandit + ruff ratchets; bandit again with `--ignore-nosec` and the suppression gate (`ci/security/nosec-inventory.json`); config checks; actionlint + gate parity; `bash -n` / shellcheck | all | — | `ci/security.sh sast config workflows` | PR |
+| 16 | static | gate self-test (`ci/tests`); bandit + ruff ratchets (`sast-bandit`, `sast-ruff`); bandit again with `--ignore-nosec` and the suppression audit (`sast-nosec-audit`, `ci/security/nosec-inventory.json`); config checks; actionlint + gate parity; `bash -n` / shellcheck | all | — | `ci/security.sh sast config workflows` | PR |
 | 16a | static | `ci/tests` (4 files, 33 tests, `unittest`): the dependency gate, the suppression gate, the bandit ratchet's input check, the development key-path helper and launchers, the CI key helper — each on disposable fixtures | CI scripts, `dev/*.sh` | — | `python3 -m unittest discover -s ci/tests` (run by rows 15 and 16) | PR |
 | 17 | locks | each Python env installed from its lock, then lock-checked; `npm ci` | all | — | every job | PR |
 
@@ -299,4 +299,26 @@ Not run in this work, and why: `mobility/tests` and the Weespas browser suites n
 in `dev/keys`, which is absent from the checkout the work ran in and was not generated (`ci/lib.sh pe_dev_keys`
 no longer creates one on a developer machine); `commerce/tests` and the InSAR backend suite — no code of theirs
 changed.
+
+## Follow-up of 2026-11-30 (later) — M5.2 WS1 final security closure
+
+Added, none removed or weakened; the Twin floor is raised from 551 to 571.
+
+| Suite | File | Tests | Purpose |
+|---|---|---:|---|
+| twin (row 6a) | `twin/tests/test_twin_api_rate_limit_atomicity.py` | 16 | the per-process limits are exact under concurrency: 100 simultaneous callers / limit 10 → exactly 10 (ordinary admission, reservations, and through the API: 10 × 401 + 90 × 429 with exactly 10 signature checks); successes and 503s release their reservation; expiry of events and abandoned reservations; the key table's bound and its overflow bucket (never a free pass); client isolation, trusted proxies, IPv6 /64 keys. Barriers only — no sleeps |
+| twin (row 6a) | `twin/tests/test_identity_import_injection.py` | 4 | column names of an imported file and source keys of a manifest never become SQL (importer, sampler, `verify --deep`) |
+| static (row 16a) | `ci/tests/test_vuln_gate.py` | 29 (was 14) | + the acceptance rule for dispositions (every recognised form; 51 values that block), + baseline refresh C1–C6 (severity rises reset to TRIAGE and keep blocking; no lock gained; unapproved stays unapproved) — each through the real command line |
+| static (row 16a) | `ci/tests/test_nosec_gate.py` | 8 (was 6) | + untriaged dispositions fail; + every `# nosec` comment in the scanned tree names its rule and reason |
+
+`ci/tests` now holds 50 tests in 4 files (was 33).
+
+Existing expectations changed, each following a deliberate tightening: two assertions on the gate's message text
+(`baseline entry has no disposition (TRIAGE)` → `baseline disposition is not an approval`); the suppression audit's
+test of the former "legacy" allowance now asserts that the allowance no longer exists (an unexplained comment fails;
+an inventory that still carries the allowance is refused); `test_database_privilege_boundary.py` gained assertions
+(role-by-table matrix, no column-level grants).
+
+Runtime: `weespas` and `weespas-postgres` (rows 1, 2) now run on **Python 3.12** (`ci/lib.sh pe_python_version`);
+`twin` runs on pytest 9.2.0.
 

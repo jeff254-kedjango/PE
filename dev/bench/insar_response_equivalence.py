@@ -66,7 +66,7 @@ def main() -> int:
         name, tree = spec.split("=", 1)
         env = {k: v for k, v in os.environ.items() if not k.startswith("INSAR_")}
         env.update(INSAR_DATA_DIR=a.data, INSAR_ENV="development", PYTHONDONTWRITEBYTECODE="1")
-        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--_collect"], cwd=tree, env=env,  # nosec B603
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--_collect"], cwd=tree, env=env,  # nosec B603: this interpreter re-running this file with the literal --_collect; no shell
                            capture_output=True, text=True, check=True)
         res[name] = json.loads(p.stdout.strip().splitlines()[-1])
     names = list(res)

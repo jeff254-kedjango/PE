@@ -33,6 +33,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from . import config
 from .errors import ApiError
+from .limits import Reservation, limit_key
 from .session_authority import AuthorityUnavailable
 
 _bearer = HTTPBearer(auto_error=False, description="The RS256 token Weespas mints for a signed-in user")
@@ -100,18 +101,36 @@ def review_grant(settings, subject: str, role: str, capabilities) -> str:
 
 
 def authenticate(request: Request, credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer)) -> Principal:
+    """Who is asking. Failed authentications are limited per client address, atomically (limits.WindowLimit):
+
+        admit     one unit of the client's allowance is RESERVED before any work — or the request is answered 429
+                  without a signature being verified or the session authority being asked;
+        settle    the attempt failed as an authentication (401: no credentials, a token that is invalid, expired,
+                  of another scope / issuer / audience, or a session the authority says is not in force): the
+                  reservation becomes one counted failure;
+        release   everything else — success, the authority could not be asked (503), a fault: the reservation is
+                  given back and nothing is counted.
+
+    Every path out of the function ends the reservation (the `with` block releases what was not settled)."""
     st = request.app.state
     settings = st.settings
     if not settings.auth_configured:
         raise ApiError(503, "authentication_not_configured", "This service has no token verification key configured")
     client, limited = st.client_of(request)
-    if limited and st.auth_failures.exceeded(client):
+    reservation = st.auth_failures.reserve(limit_key(client)) if limited else Reservation(None, None, 0)
+    if reservation is None:
         raise ApiError(429, "rate_limited", "Too many failed authentication attempts; retry later",
                        headers={"Retry-After": "60"}, audit={"reason": "auth_failure_limit"})
+    with reservation:
+        return _authenticate(request, credentials, reservation)
+
+
+def _authenticate(request: Request, credentials: Optional[HTTPAuthorizationCredentials], reservation: Reservation) -> Principal:
+    st = request.app.state
+    settings = st.settings
 
     def refuse(reason: str, message: str = "Invalid or expired token", **audit) -> ApiError:
-        if limited:
-            st.auth_failures.record(client)
+        reservation.settle()                    # a counted authentication failure
         return _denied(reason, message, **audit)
 
     if credentials is None or not credentials.credentials:
@@ -136,6 +155,7 @@ def authenticate(request: Request, credentials: Optional[HTTPAuthorizationCreden
     try:
         answer = st.authority.introspect(token, payload)
     except AuthorityUnavailable:
+        # not a credential failure: the reservation is released by the caller's `with`, nothing is counted
         raise ApiError(503, "authorization_unavailable", "Authentication is temporarily unavailable",
                        headers={"Retry-After": "2"}, audit={"reason": "authority_unavailable", **known}) from None
     if answer is None:

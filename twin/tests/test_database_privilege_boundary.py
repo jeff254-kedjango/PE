@@ -109,7 +109,42 @@ def privilege_matrix(su) -> dict:
     m["views"] = [{"view": v, "owner": o, "options": opt} for v, o, opt in q(su, """
         SELECT c.relname, pg_get_userbyid(c.relowner), coalesce(c.reloptions::text, '') FROM pg_class c
           JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'v' AND c.relname LIKE 'v\\_%' ORDER BY 1""")]
+    # role by table / view: every relation of the twin with what each role may do to it (r SELECT, a INSERT, w UPDATE,
+    # d DELETE, D TRUNCATE) — the matrix the owner's access-policy decision (OD-12) is taken on
+    m["relations"] = {}
+    for rel, kind in q(su, """SELECT c.relname, c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                               WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v')
+                                 AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = 'twin_owner') ORDER BY 1"""):
+        m["relations"][rel] = {"kind": "view" if kind == "v" else "table", "roles": {}}
+    for role in roles + ("public",):
+        for rel, r_, a_, w_, d_, t_ in q(su, """
+                SELECT c.relname, has_table_privilege(:r, c.oid, 'SELECT'), has_table_privilege(:r, c.oid, 'INSERT'),
+                       has_table_privilege(:r, c.oid, 'UPDATE'), has_table_privilege(:r, c.oid, 'DELETE'),
+                       has_table_privilege(:r, c.oid, 'TRUNCATE')
+                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v')
+                   AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = 'twin_owner')""", r=role):
+            m["relations"][rel]["roles"][role] = ("r" if r_ else "") + ("a" if a_ else "") + ("w" if w_ else "") + \
+                ("d" if d_ else "") + ("D" if t_ else "")
+    # privileges granted on single COLUMNS (none are expected: access is decided per table)
+    m["column_level_grants"] = q(su, """SELECT count(*) FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND a.attacl IS NOT NULL""")[0][0]
+    # where a restricted (dwelling) record lives: the relations that hold or expose its rows, with their columns
+    m["restricted_record_relations"] = {}
+    for rel in RESTRICTED_RELATIONS:
+        m["restricted_record_relations"][rel] = {
+            "columns": [c for (c,) in q(su, """SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid = CAST(:t AS regclass)
+                                               AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum""", t=rel)],
+            "select": sorted(role for role in roles if "r" in m["relations"][rel]["roles"][role]),
+            "write": {role: m["relations"][rel]["roles"][role].replace("r", "") for role in roles
+                      if m["relations"][rel]["roles"][role].replace("r", "")}}
     return m
+
+
+# Relations in which a dwelling (a restricted record) has a row, or through which one is exposed.
+RESTRICTED_RELATIONS = ("asset", "asset_registration", "asset_hierarchy", "asset_geometry_version", "attribute_assertion",
+                        "asset_xref", "asset_lineage", "wsp_identity_ledger", "v_asset_current_geometry", "v_attribute_current",
+                        "restricted_access_audit")
 
 
 def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
@@ -165,6 +200,14 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     assert "twin_api=r/" in acl[("twin_owner", "r")] and "twin_worker=arwd/" in acl[("twin_owner", "r")]
     assert "=r/twin_owner" in acl[("twin_owner", "r")] and not acl[("twin_owner", "r")].startswith("{=")      # no PUBLIC entry
     assert m["row_security"] == {"tables_with_row_security": 0, "policies": 0}            # the gap pinned below
+    # role by table: nothing is granted on single columns, nothing to PUBLIC; and — the open owner decision — every
+    # service credential can SELECT every relation that holds a restricted (dwelling) record
+    assert m["column_level_grants"] == 0
+    assert all(rel["roles"]["public"] == "" for rel in m["relations"].values())
+    for rel, info in m["restricted_record_relations"].items():
+        assert {"twin_api", "twin_reviewer", "twin_worker"} <= set(info["select"]), rel
+        assert "twin_api" not in info["write"], rel
+    assert m["restricted_record_relations"]["restricted_access_audit"]["write"].get("twin_reviewer") == "a"
 
 
 def test_no_service_credential_can_become_another_role_or_escape_its_rights(ops):

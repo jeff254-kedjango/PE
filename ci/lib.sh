@@ -15,7 +15,8 @@ set -euo pipefail
 PE_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PE_REPO_ROOT
 export PE_WORK="${PE_WORK:-$PE_REPO_ROOT/.ci-work}"          # gitignored
-export PE_PYTHON_VERSION="${PE_PYTHON_VERSION:-3.10}"         # the version every venv was proven on
+export PE_PYTHON_VERSION="${PE_PYTHON_VERSION:-3.10}"         # the default: the version the locks were proven on
+# … except where a service's lock was generated for another version (pe_python_version, below).
 # One reports directory per invocation (script + its arguments), emptied at the start, so a run's
 # step table and JUnit files are its own. CI uploads it as the job's artifact.
 PE_JOB="${PE_JOB:-$(basename "$0" .sh)${*:+-$(echo "$*" | tr -c 'A-Za-z0-9_\n-' '-')}}"
@@ -189,15 +190,30 @@ pe_service_dir() {
 pe_requirements() { [ "$1" = tools ] && echo "$PE_REPO_ROOT/ci/requirements-tools.txt" || echo "$(pe_service_dir "$1")/requirements.txt"; }
 pe_constraints()  { echo "$PE_REPO_ROOT/ci/constraints/$1.txt"; }
 
+# pe_python_version SVC → the Python that service's lock (ci/constraints/SVC.txt) was generated and proven on.
+# Weespas runs on 3.12: Pillow 13.0.0 — the only release that fixes GHSA-xcvg-w56q-r89m and the 42 other Pillow
+# advisories — needs Python >= 3.11 (M5.2 WS1 final security closure). Every other service stays on PE_PYTHON_VERSION.
+# The first line of each lock states its version; pe_setup_venv refuses a lock that disagrees with this table.
+pe_python_version() {
+  case "$1" in
+    weespas) echo "${PE_PYTHON_VERSION_WEESPAS:-3.12}" ;;
+    *)       echo "$PE_PYTHON_VERSION" ;;
+  esac
+}
+
+# pe_base_python [SVC] → an interpreter of exactly that service's version. Looked for, in order: $PE_PYTHON (when it
+# is that version), pythonX.Y on PATH (hosted CI: actions/setup-python installs both versions), python3, and a
+# project-local interpreter under $PE_WORK/python/ (a developer machine without that version:
+# `uv python install --install-dir .ci-work/python 3.12` puts one there; nothing is installed system-wide).
 pe_base_python() {
-  local py
-  for py in "${PE_PYTHON:-}" "python$PE_PYTHON_VERSION" python3; do
-    [ -n "$py" ] && command -v "$py" >/dev/null || continue
-    if [ "$("$py" -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "$PE_PYTHON_VERSION" ]; then
+  local want py; want="$(pe_python_version "${1:-}")"
+  for py in "${PE_PYTHON:-}" "python$want" python3 "$PE_WORK"/python/cpython-"$want"-*/bin/python"$want"; do
+    [ -n "$py" ] && command -v "$py" >/dev/null 2>&1 || continue
+    if [ "$("$py" -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "$want" ]; then
       echo "$py"; return
     fi
   done
-  pe_die "Python $PE_PYTHON_VERSION not found (the constraint locks are for $PE_PYTHON_VERSION)"
+  pe_die "Python $want not found (the lock of ${1:-this job} is for $want; see ci/README.md)"
 }
 
 # pe_venv SVC → path of that service's CI virtualenv (created + lock-checked by pe_setup_venv).
@@ -207,12 +223,16 @@ pe_setup_venv() {
   local svc="$1" venv req con stamp want
   venv="$(pe_venv "$svc")"; req="$(pe_requirements "$svc")"; con="$(pe_constraints "$svc")"
   [ -f "$con" ] || pe_die "no lock for $svc at $con (generate with ci/lock-python.sh $svc)"
-  want="$(cat "$req" "$con" | sha256sum | cut -c1-16)-$PE_PYTHON_VERSION"
+  local pyver; pyver="$(pe_python_version "$svc")"
+  # a lock is for ONE Python: installing it on another would be an environment nobody proved
+  head -1 "$con" | grep -q -- "— Python $pyver\. " \
+    || pe_die "ci/constraints/$svc.txt is not a lock for Python $pyver (its first line says: $(head -1 "$con" | cut -c1-90))"
+  want="$(cat "$req" "$con" | sha256sum | cut -c1-16)-$pyver"
   stamp="$venv/.pe-lock"
   if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$want" ]; then
     pe_log "creating $svc virtualenv from $(basename "$req") + ci/constraints/$svc.txt"
     rm -rf "$venv"
-    "$(pe_base_python)" -m venv "$venv"
+    "$(pe_base_python "$svc")" -m venv "$venv"
     "$venv/bin/python" -m pip install --quiet --disable-pip-version-check --no-input \
       -r "$req" -c "$con"
     echo "$want" > "$stamp"

@@ -27,7 +27,7 @@ import os
 import platform
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404: used only by code_identity() to run git: absolute path from shutil.which, fixed argument list, no shell
 import tempfile
 import traceback
 from pathlib import Path
@@ -49,9 +49,12 @@ def code_identity() -> dict:
         h.update(p.name.encode() + b"\0" + p.read_bytes() + b"\0")
     out = {"code_sha256": h.hexdigest(), "files": [p.name for p in files], "git_sha": "UNKNOWN", "git_dirty": None}
     try:
-        out["git_sha"] = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True,
+        git = shutil.which("git")        # resolved once to an absolute path; without git the identity stays UNKNOWN
+        if git is None:
+            raise FileNotFoundError("git executable not found on PATH")
+        out["git_sha"] = subprocess.run([git, "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True,  # nosec B603: argument list, no shell: git resolved by shutil.which, fixed options and this package's own REPO path
                                         check=True, timeout=20).stdout.strip()
-        st = subprocess.run(["git", "-C", str(REPO), "status", "--porcelain", "--", str(PKG)], capture_output=True,
+        st = subprocess.run([git, "-C", str(REPO), "status", "--porcelain", "--", str(PKG)], capture_output=True,  # nosec B603: argument list, no shell: git resolved by shutil.which, fixed options and this package's own REPO / PKG paths
                             text=True, check=True, timeout=20).stdout.strip()
         out["git_dirty"] = bool(st)
     except (OSError, subprocess.SubprocessError):
@@ -367,7 +370,7 @@ class Run:
             for county in sorted(COUNTIES):
                 emit("source_footprints",
                      f"SELECT * EXCLUDE (g_utm, geometry), {geo} FROM footprint "
-                     f"WHERE source_key = {sql_str(s)} AND county_key = {sql_str(county)}",
+                     f"WHERE source_key = {sql_str(s)} AND county_key = {sql_str(county)}",  # nosec B608: geo is built from the STORAGE_CRS constant; the source key and the config.COUNTIES key are quoted by sql_str
                      "h3_r5, footprint_id", f"inventory/source_footprints/source={s}/county={county}.parquet",
                      source_key=s, county_key=county, licence_id=SOURCES[s]["licence_id"])
             write_json(self.dir / f"inventory/source_footprints/source={s}/LICENCE.json", {
@@ -377,18 +380,18 @@ class Run:
                 **LICENSING_STATE,
                 "note": "These files hold records of this one source only. Recorded licence statements are not a legal "
                         "determination and no redistribution right is claimed (ADR-0008: OPEN)."})
-            emit("source_occurrences", f"SELECT * FROM source_occurrence WHERE source_key = {sql_str(s)}",
+            emit("source_occurrences", f"SELECT * FROM source_occurrence WHERE source_key = {sql_str(s)}",  # nosec B608: only the source key (google/microsoft/osm from the run configuration) is interpolated, quoted by sql_str
                  "source_file, locator_value, occurrence_key", f"inventory/source_occurrences/source={s}/occurrences.parquet",
                  source_key=s, licence_id=SOURCES[s]["licence_id"])
             write_json(self.dir / f"inventory/source_occurrences/source={s}/LICENCE.json",
                        json.loads((self.dir / f"inventory/source_footprints/source={s}/LICENCE.json").read_text()))
         for county in sorted(COUNTIES):
             w = f"WHERE county_key = {sql_str(county)}"
-            emit("building_candidates", f"SELECT * EXCLUDE (geometry), {geo} FROM candidate {w}", "h3_r5, candidate_id",
+            emit("building_candidates", f"SELECT * EXCLUDE (geometry), {geo} FROM candidate {w}", "h3_r5, candidate_id",  # nosec B608: geo is built from the STORAGE_CRS constant; w is WHERE county_key = sql_str(a config.COUNTIES key)
                  f"inventory/building_candidates/county={county}.parquet", county_key=county)
-            emit("candidate_members", f"SELECT * FROM candidate_member {w}", "candidate_id, footprint_id",
+            emit("candidate_members", f"SELECT * FROM candidate_member {w}", "candidate_id, footprint_id",  # nosec B608: w is WHERE county_key = sql_str(a config.COUNTIES key)
                  f"inventory/candidate_members/county={county}.parquet", county_key=county)
-            emit("match_pairs", f"SELECT * FROM match_pair {w}", "pair_id",
+            emit("match_pairs", f"SELECT * FROM match_pair {w}", "pair_id",  # nosec B608: w is WHERE county_key = sql_str(a config.COUNTIES key)
                  f"diagnostics/match_pairs/county={county}.parquet", county_key=county)
         emit("coverage_flags", "SELECT * FROM coverage_flag", "footprint_id, other_source_key", "diagnostics/coverage_flags.parquet")
         emit("shared_origin_pairs", "SELECT * FROM shared_origin_pair", "pair_id", "diagnostics/shared_origin_pairs.parquet")
@@ -399,7 +402,7 @@ class Run:
         emit("rejected_records", "SELECT * FROM rejected_record", "source_key, record_key", "diagnostics/rejected_records.parquet")
         emit("h3_r9_frame", "SELECT * FROM h3_frame", "county_key, h3_r9", "reference/h3_r9_frame.parquet")
         emit("county_boundaries",
-             f"SELECT county_key, name, iso, shape_id, 'baseline' AS role, geom::GEOMETRY('{STORAGE_CRS}') AS geometry FROM county",
+             f"SELECT county_key, name, iso, shape_id, 'baseline' AS role, geom::GEOMETRY('{STORAGE_CRS}') AS geometry FROM county",  # nosec B608: only the STORAGE_CRS constant is interpolated
              "county_key", "reference/county_boundaries.parquet")
         return out
 
@@ -448,7 +451,7 @@ def compare_runs(a_dir: Path, b_dir: Path) -> dict:
             try:
                 for r in recheck:
                     files = [d / r["path"] for d in (a_dir, b_dir)]
-                    cols = [{c[0] for c in con.execute(f"DESCRIBE SELECT * FROM read_parquet({sql_str(f)})").fetchall()}
+                    cols = [{c[0] for c in con.execute(f"DESCRIBE SELECT * FROM read_parquet({sql_str(f)})").fetchall()}  # nosec B608: only the parquet path (run directory + the path recorded in that run's manifest) is interpolated, quoted by sql_str
                             for f in files]
                     if all(VERSION_COLUMN in c for c in cols):
                         da, db = (content_digest(con, f, exclude=(VERSION_COLUMN,)) for f in files)

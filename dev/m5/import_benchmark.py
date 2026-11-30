@@ -22,7 +22,7 @@ import argparse
 import json
 import os
 import signal
-import subprocess
+import subprocess  # nosec B404: starts only this interpreter on dev/m5/_child_bootstrap.py (the importer child, cli_import); list argv, no shell
 import sys
 import time
 from pathlib import Path
@@ -53,7 +53,7 @@ def cli_import(db, run_dir: Path, log: Path, *extra: str, wait: bool = True):
     env = X.child_env(TWIN_DATABASE_URL=db.url("twin_worker"), PE_IMPORT_ORIGINS_OUT=str(origins))
     cmd = [PY, str(Path(__file__).resolve().parent / "_child_bootstrap.py"), "PE.twin.identity", "import", str(run_dir), *extra]
     with open(log, "a") as err:
-        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=err, text=True, cwd=str(log.parent))
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=err, text=True, cwd=str(log.parent))  # nosec B603: cmd (two lines above) is a list, no shell: sys.executable, _child_bootstrap.py beside this file, literal module and command, --run-dir and the importer options main() builds from its own arguments
     if not wait:
         return proc
     out, _ = proc.communicate()
@@ -215,8 +215,8 @@ def main() -> int:
         with db.superuser().connect() as c:
             c.execute(text("SET statement_timeout = 0"))
             doc["duplicate_logical_records"] = {t: c.execute(text(
-                f"SELECT count(*) FROM (SELECT 1 FROM {t} GROUP BY {k} HAVING count(*) > 1) x")).scalar() for t, k in dup_sql.items()}
-            doc["staging_rows_left"] = {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in STAGING_TABLES}
+                f"SELECT count(*) FROM (SELECT 1 FROM {t} GROUP BY {k} HAVING count(*) > 1) x")).scalar() for t, k in dup_sql.items()}  # nosec B608: t and k are the keys and values of the literal dict dup_sql defined a few lines above (table names and column lists)
+            doc["staging_rows_left"] = {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in STAGING_TABLES}  # nosec B608: t iterates STAGING_TABLES, the literal tuple of staging table names in twin/tests/identity_support.py
             doc["admitted_assets_and_xrefs"] = {t: after_replay[t] for t in ("asset", "asset_xref", "identity_admission", "wsp_identity_ledger")}
         ok = ok and not any(doc["duplicate_logical_records"].values()) and not any(doc["staging_rows_left"].values())
         X.write_json(out / f"import-benchmark-{a.label}.partial.json", doc)
@@ -259,8 +259,8 @@ def main() -> int:
                          "batches_committed_when_killed": c.execute(text("SELECT count(*) FROM m4_import_batch")).scalar(),
                          "rows_checkpointed_when_killed": int(c.execute(text("SELECT coalesce(sum(rows_read), 0) FROM m4_import_batch")).scalar()),
                          "import_status": c.execute(text("SELECT status FROM v_m4_import_status")).scalar(),
-                         "staging_rows_left": sum(c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in STAGING_TABLES)}
-                stored = sum(c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in (
+                         "staging_rows_left": sum(c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in STAGING_TABLES)}  # nosec B608: t iterates STAGING_TABLES, the literal tuple of staging table names in twin/tests/identity_support.py
+                stored = sum(c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in (  # nosec B608: t iterates the literal tuple of evidence table names that follows in this statement
                     "m4_source_occurrence", "m4_source_footprint", "m4_rejected_record", "m4_candidate", "m4_candidate_member",
                     "m4_match_pair", "m4_shared_origin_pair", "m4_coverage_flag", "m4_diagnostic_record"))
                 state["evidence_rows_stored_when_killed"] = stored

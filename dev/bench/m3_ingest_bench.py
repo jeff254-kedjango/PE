@@ -79,7 +79,7 @@ def counts(conn) -> dict:
     for k, t in (("rivers", "hydro_river"), ("catchment_river_status", "hydro_catchment_river_status"), ("raster_assets", "raster_asset")):
         if conn.execute(text(f"SELECT to_regclass('{t}') IS NOT NULL")).scalar():
             q[k] = t
-    out = {k: int(conn.execute(text(f"SELECT count(*) FROM {t}")).scalar()) for k, t in q.items()}
+    out = {k: int(conn.execute(text(f"SELECT count(*) FROM {t}")).scalar()) for k, t in q.items()}  # nosec B608: t is one of the table-name literals of q / the tuple above in this function; nothing external is interpolated
     if "raster_assets" in q:
         out["raster_assets_by_layer"] = dict(conn.execute(text("SELECT layer, count(*) FROM raster_asset GROUP BY 1 ORDER BY 1")).all())
     out["boundary_versions_by_source"] = dict(conn.execute(text("""SELECT p.source_id, count(*) FROM admin_boundary_version b
@@ -110,7 +110,7 @@ def queries(db: TwinDB, n: int, warm: int) -> dict:
             cov = [tuple(r) for r in c.execute(text("SELECT admin_unit_uid::text, layer, dimension::text FROM coverage_record")).all()]
             if not units:
                 return {"status": "NOT_VERIFIED", "reason": "no accepted boundary records: the gates withheld them (no owner approvals)"}
-            rnd = random.Random(20261124)
+            rnd = random.Random(20261124)  # nosec B311: fixed-seed generator of benchmark query parameters (points, unit choice), reproducible on purpose; no secret or identifier
             res = {}
             has_area = bool(c.execute(text("""SELECT 1 FROM information_schema.columns WHERE table_name = 'admin_boundary_version'
                                                 AND column_name = 'geodesic_area_m2'""")).scalar())

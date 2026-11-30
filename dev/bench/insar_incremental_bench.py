@@ -76,7 +76,7 @@ def run_measured(tree: Path, argv: list[str], env_extra: dict | None = None, tim
     oom0, swap0 = mb.oom_kills(), mb.swap_free_kb()
     ru0 = resource.getrusage(resource.RUSAGE_CHILDREN)
     t0 = time.monotonic()
-    proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *argv, "--marker-fd", str(w)],  # nosec B603
+    proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *argv, "--marker-fd", str(w)],  # nosec B603: this interpreter re-running this file; argv is built by cmd_run from the operator's own CLI, no shell
                             cwd=tree, env=env, pass_fds=(w,), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     os.close(w)
     mon = IOMonitor(proc.pid)
@@ -192,7 +192,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     ds.activate(d, c.dir, validated=True, reason="bench-base")
 print(c.dir.name)
 """
-    r = subprocess.run([sys.executable, "-c", code], cwd=tree, capture_output=True, text=True, check=True)  # nosec B603
+    r = subprocess.run([sys.executable, "-c", code], cwd=tree, capture_output=True, text=True, check=True)  # nosec B603: this interpreter running the snippet above; the two paths are embedded with repr(), no shell
     return r.stdout.strip().splitlines()[-1]
 
 

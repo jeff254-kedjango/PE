@@ -10,6 +10,7 @@ Column kinds:  s text · d double · i integer · b boolean · a text[] · G geo
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 # How a column of each kind is rendered for COPY (load) and for the order-independent digest (verify).
@@ -21,6 +22,13 @@ _VERIFY_DB = {"a": "array_to_string({c}, chr(31))", "G": "upper(encode(ST_AsBina
 DUCK_TYPE = {"s": "VARCHAR", "d": "DOUBLE", "i": "BIGINT", "b": "BOOLEAN", "a": "VARCHAR", "G": "VARCHAR", "w": "VARCHAR",
              "j": "VARCHAR"}
 _GEOM = "ST_GeomFromWKB(s.geom_wkb)"       # the staged WKB as a geometry (its SRID is set when it is moved)
+# A column name READ FROM A FILE may be written into a statement only when it is a plain identifier.
+FILE_COLUMN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def unsafe_file_columns(file_columns) -> list[str]:
+    """The names among a Parquet file's columns that are not plain identifiers (never interpolated into SQL)."""
+    return [c for c in file_columns if not isinstance(c, str) or not FILE_COLUMN_RE.fullmatch(c)]
 
 
 @dataclass(frozen=True)
@@ -82,7 +90,7 @@ OCCURRENCE = Dataset(
         ("occurrence of another processing run",
          f"processing_run_id IS DISTINCT FROM %(row_run_id)s"),
         ("occurrence in a file that is not a registered input of the run",
-         f"NOT EXISTS (SELECT 1 FROM source_file f "
+         f"NOT EXISTS (SELECT 1 FROM source_file f "   # nosec B608: literal text of this module, nothing interpolated (f-prefix only); values are bound as %(name)s
          "WHERE f.file_sha256 = s.source_file_sha256 AND f.release_no = ANY (%(release_nos)s))"),
         ("occurrence whose file path or locator kind differs from the registered file",
          "EXISTS (SELECT 1 FROM source_file f WHERE f.file_sha256 = s.source_file_sha256 AND f.release_no = ANY (%(release_nos)s) "
@@ -119,7 +127,7 @@ OCCURRENCE = Dataset(
         INSERT INTO m4_source_occurrence (run_no, source_record_key, footprint_id, occurrence_role, duplicate_of, record_disposition,
                                           county_key)
         SELECT %(run_no)s, key, record_key, occurrence_role, duplicate_of, record_disposition, county_key FROM k ORDER BY key
-        ON CONFLICT (run_no, source_record_key) DO NOTHING""",
+        ON CONFLICT (run_no, source_record_key) DO NOTHING""",   # nosec B608: literal text of this module, nothing interpolated (f-prefix only); values are bound as %(name)s
     db_from="""m4_source_occurrence t JOIN source_record r ON r.source_record_key = t.source_record_key
                JOIN source_file f ON f.file_no = r.file_no JOIN source_release sr ON sr.release_no = f.release_no""",
 )
@@ -154,7 +162,7 @@ FOOTPRINT = Dataset(
         ("footprint with a missing, empty or invalid geometry",
          f"(s.geom_wkb IS NULL OR ST_IsEmpty({_GEOM}) OR NOT ST_IsValid({_GEOM}))"),
         ("footprint whose primary source occurrence was not imported",
-         f"NOT EXISTS (SELECT 1 FROM m4_source_occurrence o "
+         f"NOT EXISTS (SELECT 1 FROM m4_source_occurrence o "   # nosec B608: only the module constant _KEY (a literal column expression) is formatted in; run_no is bound
          f"WHERE o.run_no = %(run_no)s AND o.source_record_key = {_KEY.format(sha='source_record_sha256')})"),
     ),
     unique=("footprint id repeated in the batch", "footprint_id"),
@@ -169,7 +177,7 @@ FOOTPRINT = Dataset(
             RETURNING footprint_id)
         INSERT INTO m4_footprint_key (run_no, footprint_id)
         SELECT %(run_no)s, footprint_id FROM stored ORDER BY footprint_id
-        ON CONFLICT (run_no, footprint_id) DO NOTHING""",
+        ON CONFLICT (run_no, footprint_id) DO NOTHING""",   # nosec B608: interpolates only module constants (_FP_TARGET_COLS from the literal _FP_PLAIN, _KEY, _GEOM, _BATCH); values are bound
     db_from="""m4_source_footprint t JOIN source_record r ON r.source_record_key = t.source_record_key
                JOIN source_file f ON f.file_no = r.file_no JOIN source_release sr ON sr.release_no = f.release_no
                JOIN data_source ds ON ds.source_id = t.source_id""",
@@ -188,7 +196,7 @@ REJECTED = Dataset(
     move=f"""
         INSERT INTO m4_rejected_record (run_no, {', '.join(c.name for c in _cols(_REJ))})
         SELECT %(run_no)s, {', '.join('s.' + c.name for c in _cols(_REJ))} FROM m4_stage_rejected s
-         WHERE s.{_BATCH.replace(' AND ', ' AND s.')} ON CONFLICT (run_no, record_key) DO NOTHING""",
+         WHERE s.{_BATCH.replace(' AND ', ' AND s.')} ON CONFLICT (run_no, record_key) DO NOTHING""",   # nosec B608: column list is the literal _REJ above, _BATCH is a module constant; values are bound
     db_from="m4_rejected_record t",
 )
 
@@ -212,7 +220,7 @@ CANDIDATE = Dataset(
         ("candidate with a missing, empty or invalid geometry",
          f"(s.geom_wkb IS NULL OR ST_IsEmpty({_GEOM}) OR NOT ST_IsValid({_GEOM}))"),
         ("candidate whose representative footprint was not imported",
-         f"NOT EXISTS (SELECT 1 FROM m4_footprint_key f "
+         f"NOT EXISTS (SELECT 1 FROM m4_footprint_key f "   # nosec B608: literal text of this module, nothing interpolated (f-prefix only); values are bound as %(name)s
          "WHERE f.run_no = %(run_no)s AND f.footprint_id = s.representative_footprint_id)"),
         ("candidate carrying a permanent identity (an M4 candidate never does)",
          f"identity_status IS DISTINCT FROM "
@@ -222,7 +230,7 @@ CANDIDATE = Dataset(
         INSERT INTO m4_candidate (run_no, {', '.join(_CAND_COLS)}, pipeline_version, geom)
         SELECT %(run_no)s, {', '.join('s.' + c for c in _CAND_COLS)}, s.pipeline_version, ST_SetSRID({_GEOM}, 4326)
           FROM m4_stage_candidate s WHERE s.{_BATCH.replace(' AND ', ' AND s.')} ORDER BY s.candidate_id
-        ON CONFLICT (run_no, candidate_id) DO NOTHING""",
+        ON CONFLICT (run_no, candidate_id) DO NOTHING""",   # nosec B608: column list is the literal _CAND above, _GEOM and _BATCH are module constants; values are bound
     db_from="m4_candidate t",
 )
 
@@ -233,17 +241,17 @@ MEMBER = Dataset(
     cols=_cols(_MEM),
     checks=(
         ("member of a candidate that was not imported",
-         f"NOT EXISTS (SELECT 1 FROM m4_candidate c "
+         f"NOT EXISTS (SELECT 1 FROM m4_candidate c "   # nosec B608: literal text of this module, nothing interpolated (f-prefix only); values are bound as %(name)s
          "WHERE c.run_no = %(run_no)s AND c.candidate_id = s.candidate_id)"),
         ("member footprint that was not imported",
-         f"NOT EXISTS (SELECT 1 FROM m4_footprint_key f "
+         f"NOT EXISTS (SELECT 1 FROM m4_footprint_key f "   # nosec B608: literal text of this module, nothing interpolated (f-prefix only); values are bound as %(name)s
          "WHERE f.run_no = %(run_no)s AND f.footprint_id = s.footprint_id)"),
     ),
     move=f"""
         INSERT INTO m4_candidate_member (run_no, {', '.join(c.name for c in _cols(_MEM))})
         SELECT %(run_no)s, {', '.join('s.' + c.name for c in _cols(_MEM))} FROM m4_stage_member s
          WHERE s.{_BATCH.replace(' AND ', ' AND s.')} ORDER BY s.candidate_id, s.footprint_id
-        ON CONFLICT (run_no, candidate_id, footprint_id) DO NOTHING""",
+        ON CONFLICT (run_no, candidate_id, footprint_id) DO NOTHING""",   # nosec B608: column list is the literal _MEM above, _BATCH is a module constant; values are bound
     db_from="m4_candidate_member t",
 )
 
@@ -256,14 +264,14 @@ PAIR = Dataset(
     name="match_pairs", stage="m4_stage_pair", target="m4_match_pair", order=60, partition=("county_key",), cols=_cols(_PAIR),
     checks=(
         ("pair with a footprint that was not imported",
-         f"(NOT EXISTS (SELECT 1 FROM m4_footprint_key f "
+         f"(NOT EXISTS (SELECT 1 FROM m4_footprint_key f "   # nosec B608: literal text of this module, nothing interpolated (f-prefix only); values are bound as %(name)s
          "WHERE f.run_no = %(run_no)s AND f.footprint_id = s.a_footprint_id) OR NOT EXISTS (SELECT 1 FROM m4_footprint_key f "
          "WHERE f.run_no = %(run_no)s AND f.footprint_id = s.b_footprint_id))"),
     ),
     move=f"""
         INSERT INTO m4_match_pair (run_no, {', '.join(c.name for c in _cols(_PAIR))})
         SELECT %(run_no)s, {', '.join('s.' + c.name for c in _cols(_PAIR))} FROM m4_stage_pair s
-         WHERE s.{_BATCH.replace(' AND ', ' AND s.')} ORDER BY s.pair_id ON CONFLICT (run_no, pair_id) DO NOTHING""",
+         WHERE s.{_BATCH.replace(' AND ', ' AND s.')} ORDER BY s.pair_id ON CONFLICT (run_no, pair_id) DO NOTHING""",   # nosec B608: column list is the literal _PAIR above, _BATCH is a module constant; values are bound
     db_from="m4_match_pair t",
 )
 
@@ -276,14 +284,14 @@ SHARED_ORIGIN = Dataset(
                 "a_source_locator b_source_locator"),
     checks=(
         ("shared-origin record of a pair that was not imported",
-         f"NOT EXISTS (SELECT 1 FROM m4_match_pair p "
+         f"NOT EXISTS (SELECT 1 FROM m4_match_pair p "   # nosec B608: literal text of this module, nothing interpolated (f-prefix only); values are bound as %(name)s
          "WHERE p.run_no = %(run_no)s AND p.pair_id = s.pair_id AND p.a_footprint_id = s.a_footprint_id "
          "AND p.b_footprint_id = s.b_footprint_id)"),
     ),
     move=f"""
         INSERT INTO m4_shared_origin_pair (run_no, {', '.join(c.name for c in _cols(_SO))})
         SELECT %(run_no)s, {', '.join('s.' + c.name for c in _cols(_SO))} FROM m4_stage_shared_origin s
-         WHERE s.{_BATCH.replace(' AND ', ' AND s.')} ON CONFLICT (run_no, pair_id) DO NOTHING""",
+         WHERE s.{_BATCH.replace(' AND ', ' AND s.')} ON CONFLICT (run_no, pair_id) DO NOTHING""",   # nosec B608: column list is the literal _SO above, _BATCH is a module constant; values are bound
     db_from="""m4_shared_origin_pair t
                JOIN m4_source_footprint fa ON fa.run_no = t.run_no AND fa.footprint_id = t.a_footprint_id
                JOIN source_record ra ON ra.source_record_key = fa.source_record_key JOIN source_file ffa ON ffa.file_no = ra.file_no
@@ -299,13 +307,13 @@ COVERAGE_FLAG = Dataset(
     name="coverage_flags", stage="m4_stage_coverage_flag", target="m4_coverage_flag", order=80, cols=_cols(_COV),
     checks=(
         ("coverage flag on a footprint that was not imported",
-         f"NOT EXISTS (SELECT 1 FROM m4_footprint_key f "
+         f"NOT EXISTS (SELECT 1 FROM m4_footprint_key f "   # nosec B608: literal text of this module, nothing interpolated (f-prefix only); values are bound as %(name)s
          "WHERE f.run_no = %(run_no)s AND f.footprint_id = s.footprint_id)"),
     ),
     move=f"""
         INSERT INTO m4_coverage_flag (run_no, {', '.join(c.name for c in _cols(_COV))})
         SELECT %(run_no)s, {', '.join('s.' + c.name for c in _cols(_COV))} FROM m4_stage_coverage_flag s
-         WHERE s.{_BATCH.replace(' AND ', ' AND s.')} ON CONFLICT (run_no, footprint_id, other_source_key) DO NOTHING""",
+         WHERE s.{_BATCH.replace(' AND ', ' AND s.')} ON CONFLICT (run_no, footprint_id, other_source_key) DO NOTHING""",   # nosec B608: column list is the literal _COV above, _BATCH is a module constant; values are bound
     db_from="m4_coverage_flag t",
 )
 
@@ -315,7 +323,7 @@ _DIAG_KEY = {"osm_relations": "relation_id::VARCHAR", "osm_relation_members": "r
 _DIAG_MOVE = f"""
     INSERT INTO m4_diagnostic_record (run_no, dataset, record_key, record)
     SELECT %(run_no)s, s.dataset, s.record_key, s.record FROM m4_stage_diagnostic s
-     WHERE s.{_BATCH.replace(' AND ', ' AND s.')} ON CONFLICT (run_no, dataset, record_key) DO NOTHING"""
+     WHERE s.{_BATCH.replace(' AND ', ' AND s.')} ON CONFLICT (run_no, dataset, record_key) DO NOTHING"""   # nosec B608: only the module constant _BATCH is interpolated; values are bound
 _DIAG_CHECKS = (("diagnostic record without a key", "record_key IS NULL"),)
 _DIAG_UNIQUE = ("diagnostic record key repeated in the batch", "record_key")
 DIAGNOSTICS = tuple(
@@ -338,6 +346,10 @@ _DB_OVERRIDES = {"source_occurrences": _OCC_DB, "source_footprints": _FP_DB, "sh
 def load_select(ds: Dataset, file_columns: list[str]) -> str:
     """DuckDB SELECT list that renders one file row as the staging table's COPY columns."""
     if ds.json_row:
+        # the only place a name taken from the imported file is written into a statement
+        bad = unsafe_file_columns(file_columns)
+        if bad:
+            raise ValueError(f"dataset {ds.name}: file column name(s) {bad!r} are not plain identifiers")
         row = "to_json({" + ", ".join(f"'{c}': {c}" for c in file_columns) + "})::VARCHAR"
         return f"'{ds.name}' AS dataset, {_DIAG_KEY[ds.name]} AS record_key, {row} AS record"
     return ", ".join(f"{_LOAD.get(c.kind, '{c}').format(c=c.file_col)} AS {c.name}" for c in ds.cols)

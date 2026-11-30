@@ -18,8 +18,18 @@ and each npm package-lock.json. This compares its advisories with the recorded b
     recorded) accepts the advisory in NO lock: it is reported as needing re-triage and blocks at CRITICAL / HIGH.
     It is never read as "accepted everywhere" (M5.2 WS1 residual hardening);
   * an entry accepts the advisory AT THE SEVERITY IT RECORDS: an advisory that is now more severe than the entry
-    says (re-scored upstream, or no longer determinable) is new again; an entry whose disposition is missing or
-    still the placeholder TRIAGE accepts nothing;
+    says (re-scored upstream, or no longer determinable) is new again;
+  * an entry accepts the advisory ONLY when its disposition is an explicit approval in the one recognised form
+    (case-sensitive; `accepted_disposition()` below is the whole rule):
+
+        ACCEPTED: <rationale>
+        ACCEPTED pending upgrade: <rationale>
+        ACCEPTED, no fix available: <rationale>
+
+    — the status token ACCEPTED, optionally one of the two listed qualifiers, a colon, a space, and a rationale
+    that is not empty. Everything else accepts nothing: TRIAGE, REJECTED, UNKNOWN, PENDING, an empty or missing
+    value, lower case, ACCEPTED without a rationale, ACCEPTED followed by anything but a listed qualifier and
+    the colon, a value that is not a string, any other word. A non-empty string is not an approval;
   * reports, without failing, new MODERATE/LOW advisories and baseline entries no longer present;
   * writes the full table to <report-dir>/vulnerabilities.md.
 
@@ -28,9 +38,17 @@ a report that is not an OSV-Scanner result document, a baseline that is not one 
 twice), and — with --expect-lock, which ci/security.sh passes for every lock it scanned with --all-packages — a
 report that does not show packages for each of those locks.
 
---write-baseline records what the scan found; it never grants an acceptance. A new advisory is written with the
-disposition TRIAGE (which accepts nothing); an existing entry keeps its disposition for the locks it already
-listed and gains no lock.
+--write-baseline records what the scan found; it NEVER grants an acceptance and is not an approval operation:
+
+  * a new advisory is written with the disposition TRIAGE (which accepts nothing);
+  * an entry whose advisory is now MORE SEVERE than the severity it was approved at (by the ordering below —
+    UNKNOWN ranks above CRITICAL), or whose recorded severity is not a severity, is written with the severity
+    now observed and the disposition TRIAGE; what it said before is kept beside it as `previous_disposition` /
+    `previous_severity` for the person who triages it, and is never read by the gate;
+  * an entry at the same or a lower severity keeps a VALID approval — for the locks it already listed, never for
+    a lock the advisory has newly appeared in;
+  * a disposition that was not an approval (TRIAGE, REJECTED, PENDING, malformed …) is not turned into one: a
+    string is kept as it is, anything else becomes TRIAGE.
 
 Severity: the GitHub-reviewed severity of the advisory (database_specific.severity of a GHSA
 record), else OSV-Scanner's max CVSS score for the advisory group, else UNKNOWN.
@@ -39,12 +57,30 @@ from __future__ import annotations
 
 import json
 import posixpath
+import re
 import sys
 from pathlib import Path
 
 ORDER = {"UNKNOWN": 5, "CRITICAL": 4, "HIGH": 3, "MODERATE": 2, "LOW": 1}
 BLOCKING = {"CRITICAL", "HIGH", "UNKNOWN"}
-PLACEHOLDER_DISPOSITIONS = {"", "TRIAGE"}
+TRIAGE = "TRIAGE"
+# The whole acceptance rule. Case-sensitive. The two qualifiers are the ones the recorded baseline uses; a new
+# qualifier is added here, in a reviewed change, or it does not exist.
+_ACCEPTED = re.compile(r"ACCEPTED(?: pending upgrade|, no fix available)?: (?P<rationale>\S.*)", re.DOTALL)
+
+
+def accepted_disposition(value) -> bool:
+    """Whether a baseline entry's disposition is an explicit approval: ACCEPTED[ pending upgrade|, no fix
+    available]: <non-empty rationale>. Anything else — any other word, any other shape, any other type — is not."""
+    return isinstance(value, str) and _ACCEPTED.fullmatch(value) is not None
+
+
+def _shown(value) -> str:
+    """A disposition as it may be quoted in the gate's output (one short line, whatever it is)."""
+    if not isinstance(value, str):
+        return f"not a string ({type(value).__name__})"
+    text = " ".join(value.split())
+    return repr(text[:40] + ("…" if len(text) > 40 else "")) if text else "empty"
 
 
 class Unusable(Exception):
@@ -153,8 +189,9 @@ def judge(found: dict, known: dict) -> dict[tuple, dict]:
         if b is None:
             new[k] = {**v, "why": "not in the baseline"}
             continue
-        if str(b.get("disposition", "")).strip() in PLACEHOLDER_DISPOSITIONS:
-            new[k] = {**v, "why": "baseline entry has no disposition (TRIAGE)"}
+        if not accepted_disposition(b.get("disposition")):
+            new[k] = {**v, "why": "baseline disposition is not an approval — " + _shown(b.get("disposition"))
+                                  + " (an approval reads `ACCEPTED: <rationale>`)"}
             continue
         recorded = str(b.get("severity", "")).upper()
         if recorded not in ORDER or ORDER[v["severity"]] > ORDER[recorded]:
@@ -206,19 +243,36 @@ def main() -> int:
         return 2
 
     if write:
-        entries = []
+        entries, reset, unapproved, withheld = [], 0, 0, 0
         for key in sorted(found):
             e, old = found[key], known.get(key)
-            kept = sorted(_accepted_locks(old) & set(e["scopes"])) if old else []
-            entries.append({"ecosystem": key[0], "package": key[1], "version": key[2], "id": key[3],
-                            "severity": e["severity"], "summary": e["summary"][:160],
-                            "aliases": sorted(e["aliases"]), "locks": kept if old else sorted(e["scopes"]),
-                            "dev_only": e["dev_only"], "fixed_in": sorted(e["fixed"]),
-                            "disposition": old.get("disposition", "TRIAGE") if old else "TRIAGE"})
+            entry = {"ecosystem": key[0], "package": key[1], "version": key[2], "id": key[3],
+                     "severity": e["severity"], "summary": e["summary"][:160], "aliases": sorted(e["aliases"]),
+                     "locks": sorted(e["scopes"]), "dev_only": e["dev_only"], "fixed_in": sorted(e["fixed"]),
+                     "disposition": TRIAGE}
+            if old is not None:
+                was, recorded = old.get("disposition"), str(old.get("severity", "")).upper()
+                if not accepted_disposition(was):
+                    # never an approval, and not made one: a string stays what it was, anything else is TRIAGE
+                    entry["disposition"] = was if isinstance(was, str) and was.strip() else TRIAGE
+                    unapproved += 1
+                elif recorded not in ORDER or ORDER[e["severity"]] > ORDER[recorded]:
+                    # approved at a lower severity than is observed now: that approval does not carry over
+                    entry["previous_disposition"], entry["previous_severity"] = was, old.get("severity")
+                    entry["triage_reason"] = (f"severity rose from {recorded or 'an unrecorded value'} to "
+                                              f"{e['severity']}: approve again or fix")
+                    reset += 1
+                else:
+                    kept = sorted(_accepted_locks(old) & set(e["scopes"]))
+                    withheld += len(set(e["scopes"]) - set(kept))
+                    entry["locks"], entry["disposition"] = kept, was       # no lock is gained by a refresh
+            entries.append(entry)
         baseline_path.write_text(json.dumps({**{k: v for k, v in base.items() if k != "entries"},
                                              "entries": entries}, indent=1) + "\n")
-        print(f"baseline written: {len(entries)} advisories (new ones as TRIAGE, which accepts nothing; "
-              "no entry gained a lock)")
+        fresh = sum(1 for k in found if k not in known)
+        print(f"baseline written: {len(entries)} advisories — {fresh} new as TRIAGE; {reset} reset to TRIAGE because "
+              f"their severity rose; {unapproved} kept unapproved; {withheld} lock(s) not added to an existing "
+              "approval. A refresh approves nothing: TRIAGE and unapproved entries block until a person decides.")
         return 0
 
     new = judge(found, known)

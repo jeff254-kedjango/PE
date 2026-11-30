@@ -1,435 +1,798 @@
 {
- "recorded": "2026-11-29, M5.2 WS1 residual hardening — bandit 1.9.4, the tree after 616a882 with this work applied",
- "policy": "Every finding a `# nosec` comment hides from the bandit ratchet, per file and rule. This is a record, not an acceptance: REVIEWED entries carry the conclusion of a source-level review (report: docs/insar-city-digital-twin/m5-2/ws1-residual-hardening-report.md §3); INHERITED entries were not reviewed. ci/scripts/nosec_gate.py fails when a pair suppresses more than is recorded here, when a comment names no rule, or gives no reason (outside unexplained_legacy). A count may only go down.",
- "unexplained_legacy": {
-  "dev/bench/backup_credential_bench.py": 5,
-  "dev/bench/insar_dataset_bench.py": 2,
-  "dev/bench/insar_incremental_bench.py": 2,
-  "dev/bench/insar_load_bench.py": 1,
-  "dev/bench/insar_memory_bench.py": 5,
-  "dev/bench/insar_response_equivalence.py": 1,
-  "dev/bench/insar_scale_bench.py": 5,
-  "ops/backup/benchmarks/dr_bench.py": 3,
-  "ops/backup/media_archive.py": 2,
-  "ops/backup/pg_backup.py": 4,
-  "ops/backup/pg_restore_drill.py": 3,
-  "twin/identity/importer.py": 2,
-  "weespas/scripts/legacy_adoption.py": 1
- },
+ "recorded": "2026-11-30, M5.2 WS1 final security closure — bandit 1.9.4, the tree after d55b59e with this work applied",
+ "policy": "Every finding a `# nosec` comment hides from the bandit ratchet, per file and rule, with the conclusion of a source-level review. ci/scripts/nosec_gate.py (ci/security.sh sast, step sast-nosec-audit) fails when a pair suppresses more than is recorded here, when a pair's disposition is not `REVIEWED: <conclusion>`, when a suppressed HIGH finding is not marked high_severity_reviewed, and when any `# nosec` comment names no rule or gives no reason. A count may only go down. The finding-by-finding record is bandit-closure-ledger.json. A suppression is a reviewed false positive, not a risk the owner accepted: it stays open to challenge.",
  "entries": [
   {
    "file": "InSAR-Final-main/backend/app/main.py",
    "rule": "B110",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) _return_freed_memory(): try/except/pass around pa.default_memory_pool().release_unused(), a best-effort return of freed Arrow memory to the OS; no result is used and a failure must not fail bundle building."
   },
   {
    "file": "InSAR-Final-main/backend/scripts/check_coverage.py",
    "rule": "B608",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) _audit_footprints(): f-string interpolates id_col, the value of the literal dict {'open_buildings': 'open_buildings_id', 'osm': 'osm_id'} indexed by aoi.footprint_source (any other value raises KeyError before the query); the parq…"
   },
   {
    "file": "InSAR-Final-main/backend/scripts/datasets.py",
    "rule": "B103",
    "count": 2,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) unseal_copy(): os.chmod(root, 0o755) on directories of a candidate's own copy of sealed partitions (sealed mode is DIR_MODE 0o555, already world-readable); only owner write is added back, no group/other write. | Candidate.fail(): os.chmod(self.dir, 0o755) on an unfinished candidate directory (only when a candidate/failed marker exists and it is not writable) so the failure marker can be written; 0o755 adds owner write only."
   },
   {
    "file": "InSAR-Final-main/backend/scripts/datasets.py",
    "rule": "B110",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) _release_memory(): try/except/pass around importing pyarrow and release_unused(), a best-effort memory release between validation scans; nothing sensible to do on failure."
   },
   {
    "file": "InSAR-Final-main/backend/scripts/datasets.py",
    "rule": "B608",
    "count": 3,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 3 finding(s), each in bandit-closure-ledger.json) _B_STATS: str.format() inserts only stable=CLASS_STABLE_ANCHOR, the module constant int 3; the remaining {w} placeholder is later filled with '' or _AOI_FILTER. | _geometry_stats(): f-string appends `where`; the only caller (_row_checks.job) passes w from units(), which is '' or the literal _AOI_FILTER (' WHERE aoi_code = $aoi'); the AOI code itself is bound via params. | aoi_sets(): f-string interpolates `view`, the loop variable over the literal tuple ('buildings', 'subsidence_time_series', 'environmental_index', 'coh_series')."
   },
   {
    "file": "dev/bench/backup_credential_bench.py",
    "rule": "B202",
    "count": 1,
-   "disposition": "INHERITED, HIGH — REVIEWED (M5.2 WS1 residual hardening): tarfile.extractall of the output of `git archive` of THIS repository into a fresh temporary directory, in a benchmark script; the archive is not external input. Low risk; retained.",
-   "introduced": "before M5.2 WS1 (present at fe86151)",
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) _extract(): tarfile.extractall of dest/src.tar, which is exactly the stdout of `git -C REPO archive --format=tar <rev> weespas ops` written two lines above in the same function, in a fresh mkdtemp directory (0700). git tree entrie…",
    "high_severity_reviewed": true
   },
   {
    "file": "dev/bench/backup_credential_bench.py",
    "rule": "B404",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import subprocess; used to start initdb / pg_ctl / psql / pg_restore / gpg / git and the backup modules with list argv (no shell anywhere in the file)."
   },
   {
    "file": "dev/bench/backup_credential_bench.py",
    "rule": "B603",
    "count": 4,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
-  },
-  {
-   "file": "dev/bench/backup_credential_bench.py",
-   "rule": "B607",
-   "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 4 finding(s), each in bandit-closure-ledger.json) _sh(argv): subprocess.run of a list (no shell). Every caller in main() builds argv from PG_BIN tools (pgbin / name), sys.executable -m <repo module>, or 'gpg', with literals, the mkdtemp work dir, a kernel-assigned port and argpar… | _extract(): git archive of this repository at rev = --before (CLI, default c3493b4). A rev starting with '-' would have been parsed by git as an option (e.g. --remote/--exec/--output). Now refused before the call; argv[0] is the a… | subprocess.run([sys.executable, '-m', 'PE.ops.backup.pg_backup', '--service', 'weespas', '--dest', str(dest)]): literals plus dest = work / f'bk-{v}-{i}' under this run's mkdtemp; no shell. | … 1 more distinct note(s) in ci/security/bandit-closure-ledger.json"
   },
   {
    "file": "dev/bench/backup_credential_bench.py",
    "rule": "B608",
    "count": 3,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 3 finding(s), each in bandit-closure-ledger.json) INSERT ... generate_series(1, {a.rows}): a.rows is argparse type=int (--rows); everything else is literal SQL passed to psql -c against the scratch cluster. | WHERE r.rolname = '{v}_weespas_backup': v iterates the literal tuple ('pre', 'post'). | SELECT count(*) FROM public.\"{t}\": t is a key of row_counts in the manifest FILE written by the backup tool under test (a file's content); it was placed between double quotes without escaping embedded quotes."
+  },
+  {
+   "file": "dev/bench/db_readiness_bench.py",
+   "rule": "B404",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) Import of subprocess. The module starts initdb / pg_ctl from pg_bin, redis-server and sys.executable; every call passes an argv list, none uses shell=True."
+  },
+  {
+   "file": "dev/bench/db_readiness_bench.py",
+   "rule": "B603",
+   "count": 9,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 9 finding(s), each in bandit-closure-ledger.json) Executes <pg_bin>/initdb -D <self.dir>/data with literal flags. pg_bin is Path(--pg-bin) or, when the option is empty, the parent of the last /usr/lib/postgresql/*/bin/initdb (main, db_readiness_bench.py 'pg_bin = Path(a.pg_bin) i… | Executes <pg_bin>/pg_ctl start with an -o option string made of self.port (int from socket.getsockname()) and self.dir (mkdtemp). pg_ctl hands -o to a shell, but neither value is operator- or remote-controlled text. | Executes <pg_bin>/pg_ctl -D <self.dir>/data -m fast stop; same pg_bin and mkdtemp directory as above. | … 6 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "dev/bench/db_verification_bench.py",
+   "rule": "B404",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) Import of subprocess; used for this interpreter and <--pg-bin>/pg_restore --version, argv lists, no shell."
+  },
+  {
+   "file": "dev/bench/db_verification_bench.py",
+   "rule": "B603",
+   "count": 3,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 3 finding(s), each in bandit-closure-ledger.json) Executes this interpreter with -c on the module literal _WORKER; kind is one of the literals 'readiness' / 'settings' / 'verify' / 'verify-checksum-only' passed in main, warm / n are int literals there. | Executes <--pg-bin>/pg_restore --version (required CLI option of the bench operator) to record the client version. | Executes this interpreter -m PE.ops.backup.pg_backup --service weespas --dest <dest> --media <media>; both paths are under work = tempfile.mkdtemp(prefix='pevb')."
   },
   {
    "file": "dev/bench/insar_bench_common.py",
    "rule": "B108",
    "count": 2,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) LOCK_PATHS: two fixed /tmp lock file names, fixed on purpose (host-wide flock protocol shared with dev/bench/product_bench.py). host_lock() opened them with open(path, 'a+'), which follows a symlink planted in /tmp, and truncates …"
   },
   {
    "file": "dev/bench/insar_dataset_bench.py",
    "rule": "B404",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import subprocess; used at :146 and :181 with list argv, no shell."
   },
   {
    "file": "dev/bench/insar_dataset_bench.py",
    "rule": "B603",
    "count": 2,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) bench_startup(): [sys.executable, '-c', _STARTUP], _STARTUP being the module's literal snippet; cwd BACKEND (this checkout or --backend of the operator). | bench_bundle(): [sys.executable, '-m', 'uvicorn', 'app.main:app', '--port', str(port), ...] with port from _port() (kernel-assigned) and literals."
   },
   {
    "file": "dev/bench/insar_incremental_bench.py",
    "rule": "B103",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) _rm_generation(): os.chmod(root, 0o755) on the directories of the benchmark's own sealed (0o555) scratch generation so rmtree can delete it; owner write only is added."
   },
   {
    "file": "dev/bench/insar_incremental_bench.py",
    "rule": "B404",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import subprocess; used at :79 and :195 with list argv, no shell."
   },
   {
    "file": "dev/bench/insar_incremental_bench.py",
    "rule": "B603",
    "count": 2,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) run_measured(): [sys.executable, <this file>, *argv, '--marker-fd', str(w)]; argv is built by cmd_run from fixture / work paths and scenario names of the operator's own command line; w is a pipe fd. | _setup_base(): [sys.executable, '-c', code]; code is a literal template in which only the fixture and data paths (embedded with repr()) and the module constant AOIS are interpolated."
   },
   {
    "file": "dev/bench/insar_load_bench.py",
    "rule": "B311",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) random.Random(seed) picks the request mix of the load generator (names/weights of MIX) reproducibly; no identifier, token or secret is derived from it."
   },
   {
    "file": "dev/bench/insar_load_bench.py",
    "rule": "B404",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import subprocess; used at :314 with list argv, no shell."
   },
   {
    "file": "dev/bench/insar_load_bench.py",
    "rule": "B603",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) [sys.executable, '-m', 'uvicorn', 'app.main:app', '--port', str(port), '--workers', str(a.workers), ...]: a.workers is argparse type=int, port kernel-assigned, cwd a.tree (the operator's --tree)."
   },
   {
    "file": "dev/bench/insar_memory_bench.py",
    "rule": "B103",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) _rmtree(): os.chmod(root, 0o755) on the benchmark's own sealed scratch generations under mkdtemp(dir=--work) before rmtree; owner write only is added."
   },
   {
    "file": "dev/bench/insar_memory_bench.py",
    "rule": "B404",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import subprocess; used at :260, :367, :381, :428, :477 with list argv, no shell."
   },
   {
    "file": "dev/bench/insar_memory_bench.py",
    "rule": "B603",
    "count": 5,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 5 finding(s), each in bandit-closure-ledger.json) run_measured(): [sys.executable, <this file>, *argv, '--marker-fd', str(w)]; argv built by cmd_generation / cmd_stability / cmd_startup / cmd_concurrent from literal sub-command names, paths and argparse ints. | _prepare_generation(): [sys.executable, '-c', code]; literal template, fixture and data paths embedded with repr(), plus the constant AOIS. | cmd_stability(): [sys.executable, '-c', code]; literal snippet with str(work / 'data') and gen.name embedded with repr(). | … 2 more distinct note(s) in ci/security/bandit-closure-ledger.json"
   },
   {
    "file": "dev/bench/insar_response_equivalence.py",
    "rule": "B404",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import subprocess; used at :69 with list argv, no shell."
   },
   {
    "file": "dev/bench/insar_response_equivalence.py",
    "rule": "B603",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) [sys.executable, <this file>, '--_collect'] with cwd = the operator's --tree; fully literal argv."
   },
   {
    "file": "dev/bench/insar_scale_bench.py",
    "rule": "B103",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) _rmtree(): os.chmod(root, 0o755) on the benchmark's own sealed scratch generations before rmtree; owner write only is added."
   },
   {
    "file": "dev/bench/insar_scale_bench.py",
    "rule": "B404",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import subprocess; used at :196, :213, :224, :241, :294 with list argv, no shell."
   },
   {
    "file": "dev/bench/insar_scale_bench.py",
    "rule": "B603",
    "count": 5,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 5 finding(s), each in bandit-closure-ledger.json) _prepare_api_data() (orig): [sys.executable, '-c', code]; literal snippet with the fixture path embedded with repr(). | _prepare_api_data(): [sys.executable, '-c', code]; literal template with fixture and data paths embedded with repr(), plus the constant AOIS. | _api_child(): [sys.executable, '-c', _STARTUP], the module's literal snippet. | … 2 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "dev/bench/m3_ingest_bench.py",
+   "rule": "B311",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) random.Random(20261124) draws query parameters (points in a bounding box, a unit / coverage row to look up) for the timed queries; the fixed seed reproduces the baseline's parameter stream. Nothing security-relevant is generated."
+  },
+  {
+   "file": "dev/bench/m3_ingest_bench.py",
+   "rule": "B608",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) f-string 'SELECT count(*) FROM {t}': t iterates the values of the local dict q, all table-name literals written in counts() itself (the three optional ones are added from a literal tuple after to_regclass says they exist)."
+  },
+  {
+   "file": "dev/bench/m4_r2_bench.py",
+   "rule": "B311",
+   "count": 5,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 5 finding(s), each in bandit-closure-ledger.json) random.Random(seed) in sparse_graph: builds the synthetic candidate/reference pair graph of a matching workload; seed is an int literal of the WORKLOADS table. Reproducible on purpose; names like 'c12' are graph labels, not identi… | random.Random(seed) in dense_graph: builds the synthetic candidate/reference pair graph of a matching workload; seed is an int literal of the WORKLOADS table. Reproducible on purpose; names like 'c12' are graph labels, not identif… | random.Random(seed) in multi_component_graph: builds the synthetic candidate/reference pair graph of a matching workload; seed is an int literal of the WORKLOADS table. Reproducible on purpose; names like 'c12' are graph labels, n… | … 2 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "dev/bench/m4_r2_bench.py",
+   "rule": "B404",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) Import of subprocess; used for git / tar (now absolute paths) and for re-running this file with sys.executable; argv lists, no shell."
+  },
+  {
+   "file": "dev/bench/m4_r2_bench.py",
+   "rule": "B603",
+   "count": 5,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 5 finding(s), each in bandit-closure-ledger.json) Executes git -C <REPO> archive <commit> twin/inventory; REPO = Path(__file__).resolve().parents[2], commit is one of the three hash literals of BASELINES. | Executes tar -x -C <base> --strip-components=1 --wildcards 'twin/inventory/*.py' on the bytes of the git archive above; base is <TemporaryDirectory of main>/baselines/<pkg literal>. | Re-runs this file (sys.executable, __file__) as --osm-worker <variant>; variant comes from the literal tuples main passes to bench_osm (and argparse restricts --osm-worker to the same choices), pbf is the fixture bench_osm just wr… | … 2 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "dev/bench/twin_spatial_bench.py",
+   "rule": "B311",
+   "count": 3,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 3 finding(s), each in bandit-closure-ledger.json) rounds(): warm-up stream — seeded random.Random producing benchmark query parameters (random_bbox within COUNTY_TEST_BBOXES, random_point_near_data around the simulated points) and, in concurrent_round, the identify/bbox mix; seed… | rounds(): measured rounds — seeded random.Random producing benchmark query parameters (random_bbox within COUNTY_TEST_BBOXES, random_point_near_data around the simulated points) and, in concurrent_round, the identify/bbox mix; see… | concurrent_round(): seeded random.Random producing benchmark query parameters (random_bbox within COUNTY_TEST_BBOXES, random_point_near_data around the simulated points) and, in concurrent_round, the identify/bbox mix; seeds are i…"
+  },
+  {
+   "file": "dev/bench/twin_spatial_bench.py",
+   "rule": "B404",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) Import of subprocess; used for initdb / pg_ctl of the test Cluster's bin directory, argv lists, no shell=True."
+  },
+  {
+   "file": "dev/bench/twin_spatial_bench.py",
+   "rule": "B603",
+   "count": 2,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) Executes <cl.bin>/initdb -D <cl.dir>/data with literal flags; cl = twin.tests.conftest.Cluster('bench'): bin = pg_bin() (PE_PG_BIN if it holds initdb, else /usr/lib/postgresql/*/bin with PostGIS), dir = tempfile.mkdtemp(prefix='tp… | Executes <cl.bin>/pg_ctl start with an -o option string made of cl.port (free_port()), cl.dir (mkdtemp) and the CLI option --shared-buffers. pg_ctl passes -o to the server command line through a shell, so an arbitrary --shared-buf…"
+  },
+  {
+   "file": "dev/m3qa/licences.py",
+   "rule": "B310",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) licences.fetch(): GET of a licence document. url iterates the values of the module dict DOCUMENTS (licences.py:45-63): all https literals; no argument, file or response supplies a URL (redirects are followed by urllib's default ha…"
+  },
+  {
+   "file": "dev/m3qa/soil_native.py",
+   "rule": "B310",
+   "count": 2,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) soil_native._head(url): HEAD of a SoilGrids VRT. Only caller _one_layer (soil_native.py:113) passes layer_url(prop, depth, stat) = f\"{BASE_URL}/{prop}/{prop}_{depth}_{stat}.vrt\": BASE_URL is the https literal at :32 and prop/depth… | soil_native._download(url): GET of a SoilGrids VRT. Callers _one_layer (:114) and _verify_layer (:214) pass layer_url(…) as above — https constant BASE_URL plus names from spec.SOIL_* constants. (The tile references INSIDE the dow…"
+  },
+  {
+   "file": "dev/m5/_bench_unit.py",
+   "rule": "B404",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import of subprocess; its only use is the Popen at line 218 (the importer children)."
+  },
+  {
+   "file": "dev/m5/_bench_unit.py",
+   "rule": "B603",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) Popen(cmd): cmd is a list built on line 217 = sys.executable, str(a.bootstrap), the literals \"PE.twin.identity\" and \"import\", str(a.run_dir), *a.import_args. No shell. The values are this unit's own command-line arguments, which t…"
   },
   {
    "file": "dev/m5/_bench_unit.py",
    "rule": "B608",
+   "count": 5,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 5 finding(s), each in bandit-closure-ledger.json) verify_initial_state(): SELECT count(*) FROM {t}; t iterates the module literal MUST_BE_EMPTY (table names, including the literal STAGING tuple). Nothing from outside the module. | SELECT count(*) FROM {table}: table is a value of the module literal TABLE_OF. | SELECT count(*) FROM ({sql}) x: sql is a value of the module literal DUPLICATES (four constant SELECT statements). | … 2 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "dev/m5/common.py",
+   "rule": "B404",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import of subprocess; used for initdb / pg_ctl of BenchCluster (lines 72-86) and git in environment() (198-199)."
+  },
+  {
+   "file": "dev/m5/common.py",
+   "rule": "B603",
+   "count": 6,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 6 finding(s), each in bandit-closure-ledger.json) BenchCluster.restart(): argv list [self.bin/\"pg_ctl\", -D, self.dir/\"data\", -w, -l, self.dir/\"log\", -o, opts, \"start\"], no shell. self.bin is PE.twin.tests.conftest.pg_bin() (twin/tests/conftest.py:43-51: $PE_PG_BIN if it holds ini… | BenchCluster.start(): argv list [self.bin/\"initdb\", -D, self.dir/\"data\", -U, \"pgbench\", literal options], no shell. self.bin is PE.twin.tests.conftest.pg_bin() (twin/tests/conftest.py:43-51: $PE_PG_BIN if it holds initdb, else /us… | BenchCluster.start(): argv list [self.bin/\"pg_ctl\", … -o, opts, \"start\"], no shell. self.bin is PE.twin.tests.conftest.pg_bin() (twin/tests/conftest.py:43-51: $PE_PG_BIN if it holds initdb, else /usr/lib/postgresql/*/bin with Post… | … 3 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "dev/m5/compare_import.py",
+   "rule": "B105",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) the dict literal {\"PASS\": 0, \"FAIL\": 1, \"NOT VERIFIED\": 3} maps the overall gate status to the process exit code; bandit reads the key \"PASS\" with value 0 as a password."
+  },
+  {
+   "file": "dev/m5/compare_import.py",
+   "rule": "B404",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import of subprocess; used for initdb / pg_ctl of Cluster (165-177) and the unit process (402)."
+  },
+  {
+   "file": "dev/m5/compare_import.py",
+   "rule": "B603",
+   "count": 5,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 5 finding(s), each in bandit-closure-ledger.json) Cluster.start(): argv list [self.bin/\"initdb\", -D, self.dir/\"data\", -U, SUPERUSER (\"pgbench\"), literal options], no shell. self.bin is the module's own pg_bin() (compare_import.py:140-148: $PE_PG_BIN if it holds initdb, else /usr/… | Cluster.start(): argv list [self.bin/\"pg_ctl\", … -o, opts, \"start\"], no shell. self.bin is the module's own pg_bin() (compare_import.py:140-148: $PE_PG_BIN if it holds initdb, else /usr/lib/postgresql/*/bin with PostGIS); opts = t… | Cluster.stop(): argv list [self.bin/\"pg_ctl\", -D, self.dir/\"data\", -m, fast, -w, -t, 60, stop], no shell. self.bin is the module's own pg_bin() (compare_import.py:140-148: $PE_PG_BIN if it holds initdb, else /usr/lib/postgresql/*/… | … 2 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "dev/m5/concurrency_benchmark.py",
+   "rule": "B608",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) SELECT count(*) FROM {t}: t iterates the literal tuple of eight table names inside the same statement."
+  },
+  {
+   "file": "dev/m5/identity_benchmark.py",
+   "rule": "B311",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) random.Random(20261127): a fixed-seed generator used only by rng.shuffle(subjects) and rng.sample(...) to pick which benchmark candidates / lookup keys are measured, reproducibly. It produces no identifier, token, key, password or…"
+  },
+  {
+   "file": "dev/m5/identity_benchmark.py",
+   "rule": "B608",
+   "count": 6,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 6 finding(s), each in bandit-closure-ledger.json) SELECT count(*) FROM {t}: t iterates the literal tuple of five table names on the line above. | SELECT count(*) FROM {source} WHERE {where}: drawn() is a function local to main(), called only at lines 143-145 with literal column / table names and literal predicates (run_no is the literal sub-select of line 142 with a %s plac… | SELECT {column} FROM {source} WHERE {where} AND abs(hashtext({column})) %% {k} = 0: column / source / where are the literals of the three drawn() calls; k = max(1, count(*) // 20000) is an int computed in Python; the run id is bou… | … 3 more distinct note(s) in ci/security/bandit-closure-ledger.json"
   },
   {
    "file": "dev/m5/identity_db_acceptance.py",
    "rule": "B314",
    "count": 1,
-   "disposition": "REVIEWED: safe — parses the JUnit file that this script's own pytest run wrote. Retained.",
-   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)",
+   "disposition": "REVIEWED: safe — parses the JUnit file that this script's own pytest run wrote. Retained."
   },
   {
    "file": "dev/m5/identity_db_acceptance.py",
    "rule": "B404",
    "count": 1,
-   "disposition": "REVIEWED: safe — the import; every call is an argument vector without a shell (see B603). Retained.",
-   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)",
+   "disposition": "REVIEWED: safe — the import; every call is an argument vector without a shell (see B603). Retained."
   },
   {
    "file": "dev/m5/identity_db_acceptance.py",
    "rule": "B405",
    "count": 1,
-   "disposition": "REVIEWED: safe — the import that B314's parse needs; same input. Retained.",
-   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)",
+   "disposition": "REVIEWED: safe — the import that B314's parse needs; same input. Retained."
   },
   {
    "file": "dev/m5/identity_db_acceptance.py",
    "rule": "B603",
    "count": 3,
-   "disposition": "REVIEWED: safe — argument vectors, no shell; the executable is this interpreter or git; arguments are literals, argparse-typed values or a verified 40-hex commit id. Retained.",
-   "introduced": "M5.2 WS1 (3 of 3 after fe86151)"
+   "introduced": "M5.2 WS1 (3 of 3 after fe86151)",
+   "disposition": "REVIEWED: safe — argument vectors, no shell; the executable is this interpreter or git; arguments are literals, argparse-typed values or a verified 40-hex commit id. Retained."
   },
   {
    "file": "dev/m5/identity_db_acceptance.py",
    "rule": "B607",
    "count": 2,
-   "disposition": "REVIEWED: low risk, retained — git is resolved through PATH (developer / CI tooling, the operator's own environment); no input reaches the command line unverified.",
-   "introduced": "M5.2 WS1 (2 of 2 after fe86151)"
+   "introduced": "M5.2 WS1 (2 of 2 after fe86151)",
+   "disposition": "REVIEWED: low risk, retained — git is resolved through PATH (developer / CI tooling, the operator's own environment); no input reaches the command line unverified."
   },
   {
    "file": "dev/m5/identity_ops_benchmark.py",
    "rule": "B310",
    "count": 2,
-   "disposition": "REVIEWED: safe — the URL is http://127.0.0.1:<port> of a server this benchmark started; the client now refuses any other base. Retained.",
-   "introduced": "M5.2 WS1 (2 of 2 after fe86151)"
+   "introduced": "M5.2 WS1 (2 of 2 after fe86151)",
+   "disposition": "REVIEWED: safe — the URL is http://127.0.0.1:<port> of a server this benchmark started; the client now refuses any other base. Retained."
   },
   {
    "file": "dev/m5/identity_ops_benchmark.py",
    "rule": "B311",
    "count": 1,
-   "disposition": "REVIEWED: safe — a seeded generator for reproducible fixtures / request mixes; never an identifier, key or token. Retained.",
-   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)",
+   "disposition": "REVIEWED: safe — a seeded generator for reproducible fixtures / request mixes; never an identifier, key or token. Retained."
   },
   {
    "file": "dev/m5/identity_ops_benchmark.py",
    "rule": "B404",
    "count": 1,
-   "disposition": "REVIEWED: safe — the import; every call is an argument vector without a shell (see B603). Retained.",
-   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)",
+   "disposition": "REVIEWED: safe — the import; every call is an argument vector without a shell (see B603). Retained."
   },
   {
    "file": "dev/m5/identity_ops_benchmark.py",
    "rule": "B603",
    "count": 1,
-   "disposition": "REVIEWED: safe — argument vectors, no shell; the executable is this interpreter or git; arguments are literals, argparse-typed values or a verified 40-hex commit id. Retained.",
-   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)",
+   "disposition": "REVIEWED: safe — argument vectors, no shell; the executable is this interpreter or git; arguments are literals, argparse-typed values or a verified 40-hex commit id. Retained."
   },
   {
    "file": "dev/m5/identity_ops_benchmark.py",
    "rule": "B608",
    "count": 5,
-   "disposition": "REVIEWED (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input.",
-   "introduced": "M5.2 WS1 (5 of 5 after fe86151)"
+   "introduced": "M5.2 WS1 (5 of 5 after fe86151)",
+   "disposition": "REVIEWED: (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input."
   },
   {
    "file": "dev/m5/identity_ops_compare.py",
    "rule": "B404",
    "count": 1,
-   "disposition": "REVIEWED: safe — the import; every call is an argument vector without a shell (see B603). Retained.",
-   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)",
+   "disposition": "REVIEWED: safe — the import; every call is an argument vector without a shell (see B603). Retained."
   },
   {
    "file": "dev/m5/identity_ops_compare.py",
    "rule": "B603",
    "count": 4,
-   "disposition": "REVIEWED: safe — argument vectors, no shell; the executable is this interpreter or git; arguments are literals, argparse-typed values or a verified 40-hex commit id. Retained.",
-   "introduced": "M5.2 WS1 (4 of 4 after fe86151)"
+   "introduced": "M5.2 WS1 (4 of 4 after fe86151)",
+   "disposition": "REVIEWED: safe — argument vectors, no shell; the executable is this interpreter or git; arguments are literals, argparse-typed values or a verified 40-hex commit id. Retained."
   },
   {
    "file": "dev/m5/identity_ops_compare.py",
    "rule": "B607",
    "count": 2,
-   "disposition": "REVIEWED: low risk, retained — git is resolved through PATH (developer / CI tooling, the operator's own environment); no input reaches the command line unverified.",
-   "introduced": "M5.2 WS1 (2 of 2 after fe86151)"
+   "introduced": "M5.2 WS1 (2 of 2 after fe86151)",
+   "disposition": "REVIEWED: low risk, retained — git is resolved through PATH (developer / CI tooling, the operator's own environment); no input reaches the command line unverified."
+  },
+  {
+   "file": "dev/m5/import_benchmark.py",
+   "rule": "B404",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import of subprocess; its only use is the Popen of cli_import() (line 56)."
+  },
+  {
+   "file": "dev/m5/import_benchmark.py",
+   "rule": "B603",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) Popen(cmd): cmd is the list of line 54 = sys.executable (PY), _child_bootstrap.py beside this file, the literals \"PE.twin.identity\" \"import\", str(run_dir) (--run-dir), *extra — the importer options main() builds at 137-138 from it…"
+  },
+  {
+   "file": "dev/m5/import_benchmark.py",
+   "rule": "B608",
+   "count": 4,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 4 finding(s), each in bandit-closure-ledger.json) SELECT count(*) FROM (SELECT 1 FROM {t} GROUP BY {k} …): t, k are the keys / values of the literal dict dup_sql (lines 211-214). | SELECT count(*) FROM {t}: t iterates STAGING_TABLES, a literal tuple of table names imported from PE.twin.tests.identity_support (a constant of the repository, not input). | SELECT count(*) FROM {t}: t iterates STAGING_TABLES (literal tuple in twin/tests/identity_support.py). | … 1 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "dev/m5/migration_acceptance.py",
+   "rule": "B608",
+   "count": 10,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 11 finding(s), each in bandit-closure-ledger.json) INSERT INTO asset … VALUES ('{WSP}', 'parcel', …): the only interpolated value is the module constant WSP = \"wsp:building:01ARZ3NDEKTSV4RRFFQ69G5FAV\". | INSERT INTO asset … VALUES ('{WSP}', 'building', 'provisional', …): the only interpolated value is the module constant WSP = \"wsp:building:01ARZ3NDEKTSV4RRFFQ69G5FAV\". | INSERT INTO asset … VALUES ('{WSP}', …) RETURNING asset_uid::text: the only interpolated value is the module constant WSP = \"wsp:building:01ARZ3NDEKTSV4RRFFQ69G5FAV\". | … 7 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "dev/m5/security_acceptance.py",
+   "rule": "B404",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import of subprocess; used only for the two `git ls-files` calls of main() (288, 291)."
+  },
+  {
+   "file": "dev/m5/security_acceptance.py",
+   "rule": "B603",
+   "count": 2,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) argv list [X.executable(\"git\"), -C, str(X.REPO), ls-files, -z, --, seven literal paths], no shell; X.REPO is the checkout of dev/m5/common.py. | argv list [X.executable(\"git\"), -C, str(X.REPO), ls-files, -z, --others, --exclude-standard], no shell."
+  },
+  {
+   "file": "dev/m5/security_acceptance.py",
+   "rule": "B608",
+   "count": 8,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 12 finding(s), each in bandit-closure-ledger.json) probe(... f\"DELETE FROM {t}\" ...) — the statement: t iterates the literal tuple of twelve table names of the for statement at 129-130. | the same line's second f\"DELETE FROM {t}\" — the human-readable 'attempt' label, never executed; same literal t. | probe(... f\"DELETE FROM {t}\" ...) — the statement: t iterates the literal tuple of thirteen table names of the for statement at 156-158. | … 9 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "dev/m5/source_identity.py",
+   "rule": "B404",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import of subprocess; used for git (_git, line 81; git archive, 189) and tar (190)."
+  },
+  {
+   "file": "dev/m5/source_identity.py",
+   "rule": "B603",
+   "count": 3,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 3 finding(s), each in bandit-closure-ledger.json) _git(repo, *args): argv list [_tool(\"git\"), -C, str(repo), *args], no shell. Every caller is in this module and passes literal sub-commands / options; the only non-literal argument is rev in materialise_baseline (rev^{commit}, ls-… | argv list [_tool(\"git\"), -C, str(repo), archive, --format=tar, rev], no shell; rev validated at 179 (40 hex digits) and at 181-183 (resolves to itself). | argv list [_tool(\"tar\"), -x, -C, str(pkg)], no shell; pkg = Path(dest).resolve()/\"PE\", created two lines above; stdin is the bytes `git archive` returned for the validated commit."
   },
   {
    "file": "dev/m5/synthetic_pairs.py",
    "rule": "B311",
    "count": 1,
-   "disposition": "REVIEWED: safe — a seeded generator for reproducible fixtures / request mixes; never an identifier, key or token. Retained.",
-   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)",
+   "disposition": "REVIEWED: safe — a seeded generator for reproducible fixtures / request mixes; never an identifier, key or token. Retained."
+  },
+  {
+   "file": "dev/scripts/download_m3_environmental.py",
+   "rule": "B110",
+   "count": 2,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) backoff(): the Retry-After header of an HTTP error (a remote value) is parsed as a number, then as an HTTP date; when it is neither, the exception is dropped and the function falls through to its last line, the computed exponentia… | main() finally: lock.close() on the process lock file, any exception swallowed. It runs while main() is returning its exit status; the flock ends with the process whatever close() does, and raising there would replace the exit sta…"
+  },
+  {
+   "file": "dev/scripts/download_m3_environmental.py",
+   "rule": "B310",
+   "count": 4,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 4 finding(s), each in bandit-closure-ledger.json) probe_head(url): HEAD request. Called only from main() with f\"{COPERNICUS_BASE}/{key}/{key}.tif\" and f\"{WORLDCOVER_BASE}/{name}\": both bases are https literals of the module and key/name are computed from integer tile coordinates. | download(url, …): GET with Range. Called only from main() with the Copernicus / WorldCover URLs above and the SoilGrids WCS URL f\"{SOIL_WCS_BASE}?map=/map/{prop}.map&{query}\" where SOIL_WCS_BASE is an https literal, prop/depth/sta… | fetch_mirror_manifest(url): GET of the CHIRPS mirror manifest. The URL is the module constant CHIRPS_MIRROR_MANIFEST_URL by default but can be replaced on the command line (--chirps-manifest-url → main() and run_chirps_stage(manif… | … 1 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "dev/scripts/download_m3_environmental.py",
+   "rule": "B311",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) backoff(): random.random() adds up to 2 s of jitter to a retry delay. It produces no identifier, token, key or salt."
+  },
+  {
+   "file": "dev/scripts/download_m3_environmental.py",
+   "rule": "B404",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) `import subprocess`: the module uses it for three calls only — gdalinfo -json <local file> (gdal_validate), gdal_translate … /vsicurl/<mirror url> <local file> (extract_remote_window), gdalinfo --version (chirps_record) — all argu…"
+  },
+  {
+   "file": "dev/scripts/download_m3_environmental.py",
+   "rule": "B603",
+   "count": 3,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 3 finding(s), each in bandit-closure-ledger.json) gdal_validate(): subprocess.run([<gdalinfo>, '-json', str(path)]) — an argument list, no shell; `path` is a local raster path built by this script (target / .part file under the data root). | extract_remote_window(): subprocess.run(cmd) with cmd = [gdal_translate, fixed options, four window integers, '/vsicurl/<retrieval url>', <local output path>] — an argument list, no shell; the URL is the validated mirror URL of th… | chirps_record(): subprocess.run([<gdalinfo>, '--version']) — a fixed argument list, no shell, no external value."
+  },
+  {
+   "file": "ops/backup/benchmarks/bench_lock.py",
+   "rule": "B108",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) The constant path /tmp/weespas-disaster-recovery-benchmark.lock, shared on purpose by every worktree / suite (twin/tests/conftest.py, weespas/tests/postgres). acquire_benchmark_lock opens it with os.open(O_RDONLY|O_CREAT|O_NOFOLLO…"
+  },
+  {
+   "file": "ops/backup/benchmarks/dr_bench.py",
+   "rule": "B108",
+   "count": 3,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 3 finding(s), each in bandit-closure-ledger.json) _needs: $TMPDIR (default '/tmp') is used as a dictionary key naming a filesystem for preflight(), which only calls os.stat / os.statvfs / realpath on it. Nothing is created or opened there by this code. | main: the default PARENT of the run directory. _heavy creates <work>/drbench-<command>-<workload>-<uuid4 hex[:8]> with Path.mkdir(mode=0o700) (no exist_ok: an existing name or a planted symlink makes it fail), records its (dev, in… | _heavy: $TMPDIR (default '/tmp') is one of the filesystems SpaceGuard watches — os.stat / os.statvfs only."
+  },
+  {
+   "file": "ops/backup/benchmarks/dr_bench.py",
+   "rule": "B311",
+   "count": 2,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) random.Random(w['seed']) in fixture_plan: sizes and names of the synthetic media fixture; seed is a literal of the WORKLOADS constant. Deterministic plan, nothing secret. | random.Random('<seed>/<idx>') in make_fixture: the bytes of each synthetic fixture file (reproducible so that hashes are comparable). The only secret of the run, the passphrase, is os.urandom(24).hex() in _heavy."
   },
   {
    "file": "ops/backup/benchmarks/dr_bench.py",
    "rule": "B404",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) Import of subprocess; used for sys.executable -m PE.ops.backup.* children and read-only system fact commands in environment(); argv lists, no shell=True."
   },
   {
    "file": "ops/backup/benchmarks/dr_bench.py",
    "rule": "B603",
-   "count": 2,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "count": 6,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 6 finding(s), each in bandit-closure-ledger.json) run_measured(argv) executes the argv its callers build: bench_media — [sys.executable, '-m', 'PE.ops.backup.benchmarks.dr_bench', '_backup_child', root, d, pf, stem] and [sys.executable, '-m', 'PE.ops.backup.media_archive', 'verif… | environment().sh(cmd) runs the literal argv lists written below it: ['lscpu'], ['findmnt', '-T', str(work), …], [$PG_BIN/postgres, '--version'], ['gpg', '--version'], ['sh', '-c', '. /etc/os-release; echo $PRETTY_NAME'] (a constan… | bench_dbonly: sys.executable -m PE.ops.backup.pg_backup --service weespas --dest <dests['baseline']>; dests are owned.mkdir('dbonly-<k>-sets') inside the run directory. PYTHONPATH of the child is --baseline-root / the candidate ro… | … 3 more distinct note(s) in ci/security/bandit-closure-ledger.json"
   },
   {
    "file": "ops/backup/media_archive.py",
    "rule": "B404",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import subprocess; used at :703 and :948 to run gpg with list argv, no shell."
   },
   {
    "file": "ops/backup/media_archive.py",
    "rule": "B603",
    "count": 2,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) write_encrypted_archive(): Popen(gpg_cmd) — a list, no shell. Production caller ops/backup/pg_backup.py:846-847 passes ['gpg', *MEDIA_GPG_ARGS, '--passphrase-file', pf, '--output', str(menc)] (literal options, passphrase file path… | verify_encrypted(): Popen(gpg_decrypt_cmd) — a list, no shell. Callers pass pg_backup._gpg_decrypt_cmd(f, pf): literal gpg options + passphrase file path + artifact path."
+  },
+  {
+   "file": "ops/backup/media_refs.py",
+   "rule": "B608",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) select_sql(col, schema) formats col.id_col, col.url_col, col.size_col, col.table and schema into a SELECT as double-quoted identifiers. col is always a member of the module-level registries COLUMNS / COMMERCE_COLUMNS (literal Colu…"
   },
   {
    "file": "ops/backup/pg_backup.py",
    "rule": "B404",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import subprocess; runs pg_dump / pg_restore / gpg with list argv, no shell."
   },
   {
    "file": "ops/backup/pg_backup.py",
    "rule": "B603",
    "count": 4,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 4 finding(s), each in bandit-closure-ledger.json) run(argv): subprocess.run of a list, no shell. Callers: [path, '--version'] (:120), gpg with GPG_ARGS and file paths (:630, :634), pg_dump / pg_restore from pg_tool() with literal options (:736, :743); the database password travel… | decrypt context manager: Popen(_gpg_decrypt_cmd(src, passphrase_file)), stdout to a 0600 file in a fresh 0700 directory; argv is the literal gpg option list plus the two paths. The comment also lists B607 (gpg is found through PAT… | archive_toc_entries(): [pg_restore, '--list', str(dump)]; pg_restore is the path chosen by pg_tool(), dump the decrypted clear-text file. | … 1 more distinct note(s) in ci/security/bandit-closure-ledger.json"
   },
   {
    "file": "ops/backup/pg_restore_drill.py",
    "rule": "B404",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import subprocess; used at :377 with list argv, no shell."
   },
   {
    "file": "ops/backup/pg_restore_drill.py",
    "rule": "B603",
    "count": 1,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) drill.app(): [sys.executable, '-m', 'PE.ops.backup.app_check', service, (--media-root <restored root>, --media-inventory <file>)]; service is an argparse choice of sorted(P.MODELS); no shell."
   },
   {
    "file": "ops/backup/pg_restore_drill.py",
    "rule": "B608",
    "count": 2,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) _verify_sequences(): 'SELECT last_value, is_called FROM public.' + q(name); name is a key of the manifest's sequence map (a file's content) and q is the SQLAlchemy dialect's identifier_preparer.quote (quotes and doubles embedded q… | drill.data(): 'SELECT count(*) FROM public.' + q(t); t is a key of manifest['row_counts'] (the manifest file), quoted by identifier_preparer.quote."
+  },
+  {
+   "file": "ops/db/connection_security.py",
+   "rule": "B104",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) server_findings compares la — the PostgreSQL setting listen_addresses read with SELECT current_setting(:n, true) (bound parameter) — against '*', '0.0.0.0', '::' in order to REPORT a finding that the server listens on every interf…"
   },
   {
    "file": "ops/monitoring/probe.py",
    "rule": "B310",
    "count": 2,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) check_http(): urlopen(Request(c['url'])); c is a check of the JSON file given by the operator with --config (_load). The URL is never taken from a response, a redirect target chosen by this code, or any request. No scheme check ex… | _post(): urlopen(Request(url, data=...)); url is os.environ[hook['url_env']] read in notify() — an operator-set environment variable. No scheme check exists."
   },
   {
    "file": "twin/api/queries.py",
    "rule": "B608",
    "count": 6,
-   "disposition": "REVIEWED (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input.",
-   "introduced": "M5.2 WS1 (6 of 6 after fe86151)"
+   "introduced": "M5.2 WS1 (6 of 6 after fe86151)",
+   "disposition": "REVIEWED: (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input."
+  },
+  {
+   "file": "twin/crs_validation.py",
+   "rule": "B608",
+   "count": 2,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) Only the local literal `pt` (a fragment with :lon/:lat placeholders) is interpolated; lon, lat and srid are bound. | Only the local literal `pt` (a fragment with :lon/:lat placeholders) is interpolated; all coordinates are bound."
   },
   {
    "file": "twin/identity/adjudication.py",
    "rule": "B608",
    "count": 2,
-   "disposition": "REVIEWED (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input.",
-   "introduced": "M5.2 WS1 (2 of 2 after fe86151)"
+   "introduced": "M5.2 WS1 (2 of 2 after fe86151)",
+   "disposition": "REVIEWED: (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input."
   },
   {
    "file": "twin/identity/admission.py",
    "rule": "B608",
    "count": 2,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) _existing(cur, where, params): `… WHERE {where}` — `where` is passed only by admit_in_transaction, as one of two literals: \"a.idempotency_key = %s\" (admission.py:183) and \"a.run_no = %s AND a.candidate_id = %s\" (:189); the key / r… | xrefs(): `… WHERE {where} ORDER BY …` — `where` is chosen at admission.py:371 between the literals \"s.wsp_id = %s\" and \"x.source_id = %s AND x.external_id = %s\"; wsp_id / source_id / external_id are bound."
+  },
+  {
+   "file": "twin/identity/datasets.py",
+   "rule": "B608",
+   "count": 17,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 17 finding(s), each in bandit-closure-ledger.json) OCCURRENCE check predicate 'occurrence in a file that is not a registered input': an f-string that contains NO placeholder (the f prefix is the only reason bandit reports it); the text is a module-level literal of datasets.py. Run… | OCCURRENCE.move (WITH k … INSERT INTO source_record … INSERT INTO m4_source_occurrence): an f-string that contains NO placeholder (the f prefix is the only reason bandit reports it); the text is a module-level literal of datasets.… | FOOTPRINT check predicate 'primary source occurrence was not imported': the only interpolation is _KEY.format(sha='source_record_sha256') — _KEY is the module literal at datasets.py:76 and the format argument is a literal column n… | … 14 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "twin/identity/importer.py",
+   "rule": "B110",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) import_run() finally block: `SELECT pg_advisory_unlock(...)` on the lock connection is attempted and any exception is swallowed. Nothing more can be done at that point: the next statements invalidate and close the connection (impo…"
   },
   {
    "file": "twin/identity/importer.py",
    "rule": "B608",
-   "count": 4,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "count": 9,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 9 finding(s), each in bandit-closure-ledger.json) file_columns(): DuckDB (in-memory reader, not PostgreSQL) `DESCRIBE SELECT * FROM read_parquet('<path>')`. The only interpolated value is the file path = run_dir (CLI argument) / manifest output path, written as a single-quoted Du… | source_files(): DuckDB SELECT over read_parquet([...]). `files` is a DuckDB list of string literals, one per source_occurrences file path (run_dir / manifest path), each quoted with _q; the column names in the statement are litera… | stream(): DuckDB `SELECT {select}, file_row_number … FROM read_parquet('<path>') WHERE file_row_number >= <int>`. path is quoted by _q, the start row is int(). `select` is D.load_select(ds, file_columns(con, path)) (only caller: _… | … 6 more distinct note(s) in ci/security/bandit-closure-ledger.json"
   },
   {
    "file": "twin/identity/lifecycle.py",
    "rule": "B608",
    "count": 2,
-   "disposition": "REVIEWED (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input.",
-   "introduced": "M5.2 WS1 (2 of 2 after fe86151)"
+   "introduced": "M5.2 WS1 (2 of 2 after fe86151)",
+   "disposition": "REVIEWED: (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input."
   },
   {
    "file": "twin/identity/matching.py",
    "rule": "B608",
    "count": 2,
-   "disposition": "REVIEWED (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input.",
-   "introduced": "M5.2 WS1 (2 of 2 after fe86151)"
+   "introduced": "M5.2 WS1 (2 of 2 after fe86151)",
+   "disposition": "REVIEWED: (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input."
+  },
+  {
+   "file": "twin/identity/sample.py",
+   "rule": "B608",
+   "count": 13,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 13 finding(s), each in bandit-closure-ledger.json) build_sample(): DuckDB (in-memory) statement — CREATE TABLE cand … FROM read_parquet('{r}/inventory/building_candidates/*.parquet'). Interpolated: `r` = _q(run_dir) (sample.py:51): the run directory path given on the command line,… | build_sample(): DuckDB (in-memory) statement — CREATE TABLE mem … FROM read_parquet('{r}/inventory/candidate_members/*.parquet'). Interpolated: `r` = _q(run_dir) (sample.py:51): the run directory path given on the command line, wi… | build_sample(): DuckDB CREATE TABLE core … — interpolated: `h` = md5('<seed>' || '|' || with the seed (CLI --seed) quoted by _q (sample.py:52); int(min_per_stratum), int(candidates) (int() applied in place) and `total`, the count(… | … 10 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "twin/inventory/engine.py",
+   "rule": "B608",
+   "count": 3,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 3 finding(s), each in bandit-closure-ledger.json) Select_sql/order_by are SQL text by contract (the caller's own statement, e.g. pipeline._export: literals + sql_str values); the path is quoted by sql_str. | Exclude holds column names from the only caller, pipeline.compare_runs, which passes the constant VERSION_COLUMN. | Src is read_parquet(sql_str(path)) built above, optionally wrapped with the constant EXCLUDE column list."
+  },
+  {
+   "file": "twin/inventory/ingest.py",
+   "rule": "B608",
+   "count": 33,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 33 finding(s), each in bandit-closure-ledger.json) Only the boundary file path (raw_root / raw.BOUNDARY_FILE) is interpolated, quoted by sql_str. | ISO codes and county keys are the config.COUNTIES constants and the file path; each is quoted by sql_str. | Pcodes and county keys are the config.COUNTIES constants, src is the cross-check file path; each is quoted by sql_str. | … 26 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "twin/inventory/matching.py",
+   "rule": "B608",
+   "count": 6,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 7 finding(s), each in bandit-closure-ledger.json) County is a config.COUNTIES key (pipeline passes sorted(COUNTIES)), quoted by sql_str. | Thresholds are numeric config.Params defaults (none CLI-settable), rule ids/confidences the RULES constant; county is quoted by sql_str. | T is Params.containment_overlap, a numeric config.Params default with no CLI or file input. | … 4 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "twin/inventory/pipeline.py",
+   "rule": "B404",
+   "count": 1,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 1 finding(s), each in bandit-closure-ledger.json) Used only by code_identity() to run git: absolute path from shutil.which, fixed argument list, no shell."
+  },
+  {
+   "file": "twin/inventory/pipeline.py",
+   "rule": "B603",
+   "count": 2,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) subprocess.run with an argument list and no shell in code_identity(): argv[0] is the git path resolved by shutil.which, the rest are fixed options plus REPO / PKG, which derive from this module's __file__. Nothing comes from input…"
+  },
+  {
+   "file": "twin/inventory/pipeline.py",
+   "rule": "B608",
+   "count": 7,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 7 finding(s), each in bandit-closure-ledger.json) Geo is built from the STORAGE_CRS constant; the source key and the config.COUNTIES key are quoted by sql_str. | Only the source key (google/microsoft/osm from the run configuration) is interpolated, quoted by sql_str. | Geo is built from the STORAGE_CRS constant; w is WHERE county_key = sql_str(a config.COUNTIES key). | … 3 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "twin/inventory/quality.py",
+   "rule": "B608",
+   "count": 14,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 14 finding(s), each in bandit-closure-ledger.json) Table and column names are literals at both call sites in _load_and_measure ('cell', 'm11'); the rows travel as a registered Arrow table. | Only the frame parquet path under the run directory is interpolated, quoted by sql_str. | Only the reference buildings file path is interpolated, quoted by sql_str. | … 7 more distinct note(s) in ci/security/bandit-closure-ledger.json"
+  },
+  {
+   "file": "twin/inventory/reports.py",
+   "rule": "B608",
+   "count": 3,
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 4 finding(s), each in bandit-closure-ledger.json) Only the thresholds CSV path under raw_root is interpolated, quoted by sql_str. | Only the google/tiles.geojson path under raw_root is interpolated, quoted by sql_str. | Ids are the acquisition manifest's google tile ids, each quoted by sql_str. | … 1 more distinct note(s) in ci/security/bandit-closure-ledger.json"
   },
   {
    "file": "weespas/scripts/legacy_adoption.py",
    "rule": "B608",
    "count": 2,
-   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
-   "introduced": "before M5.2 WS1 (present at fe86151)"
+   "introduced": "at or before d55b59e — reviewed finding by finding in the final security closure",
+   "disposition": "REVIEWED: (M5.2 WS1 final security closure; 2 finding(s), each in bandit-closure-ledger.json) refingerprint(): SELECT {sel} FROM {q(schema)}.{q(t)} ORDER BY {order}; sel/order are column names from pg_attribute / pg_index (_columns, _primary_key), t from pg_class (_tables) or the caller's `before` dict, schema the function… | otp_scrub_counts(): SELECT count(*) FROM {q(schema)}.users WHERE {q(c)} IS NOT NULL; c iterates the literal tuple SCRUBBED_COLUMNS['users'], schema is identifier-quoted."
   }
  ]
 }

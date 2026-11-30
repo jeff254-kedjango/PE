@@ -27,7 +27,7 @@ import os
 import secrets
 import shutil
 import statistics
-import subprocess
+import subprocess  # nosec B404: runs this interpreter and pg_restore --version of --pg-bin with argv lists, never a shell
 import sys
 import tempfile
 import time
@@ -74,7 +74,7 @@ print("SAMPLES " + json.dumps(samples))
 
 
 def _run_worker(root: str, kind: str, warm: int, n: int, **env) -> tuple[list[float], list[str]]:
-    r = subprocess.run([sys.executable, "-c", _WORKER, kind, str(warm), str(n)],
+    r = subprocess.run([sys.executable, "-c", _WORKER, kind, str(warm), str(n)],  # nosec B603: this interpreter runs the _WORKER literal above; kind is one of the literals passed by main, warm / n are int literals
                        env=RB._env(root, DATABASE_SCHEMA_STARTUP="verify", **env), capture_output=True, text=True,
                        timeout=3600, cwd=tempfile.gettempdir())
     lines = {ln.split(" ", 1)[0]: ln.split(" ", 1)[1] for ln in r.stdout.splitlines() if " " in ln}
@@ -121,7 +121,7 @@ def main(argv=None) -> int:
     work = Path(tempfile.mkdtemp(prefix="pevb"))
     try:
         out["server"] = cl.settings()
-        out["client"] = {"pg_bin": str(pg_bin), "pg_restore": subprocess.run(
+        out["client"] = {"pg_bin": str(pg_bin), "pg_restore": subprocess.run(  # nosec B603: pg_restore --version from the operator's required --pg-bin directory, argv list
             [str(pg_bin / "pg_restore"), "--version"], capture_output=True, text=True).stdout.strip(),
             "python": sys.version.split()[0]}
         name, mig, app = RB._build_db(cl, a.new_root)
@@ -150,7 +150,7 @@ def main(argv=None) -> int:
 
         def backup_once(root, dest):
             t = time.perf_counter()
-            r = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_backup", "--service", "weespas",
+            r = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_backup", "--service", "weespas",  # nosec B603: this interpreter, fixed module; --dest / --media are under this run's mkdtemp directory
                                 "--dest", str(dest), "--media", str(media)], env=RB._env(root, **bk_env),
                                capture_output=True, text=True, timeout=900)
             el = (time.perf_counter() - t) * 1000

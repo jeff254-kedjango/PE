@@ -173,7 +173,7 @@ def sha256(path: Path) -> str:
 
 
 def run(argv: list[str], env: dict | None = None, timeout: int = 7200) -> subprocess.CompletedProcess:
-    r = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout)  # nosec B603
+    r = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout)  # nosec B603: argv list, no shell; callers pass pg_tool() binaries or gpg with literal options and file paths, secrets via env / files
     if r.returncode != 0:
         # stderr of these tools names files, roles and objects — never the password (it is not in argv)
         raise RuntimeError(f"{Path(argv[0]).name} failed (exit {r.returncode}): {r.stderr.strip()[-800:]}")
@@ -379,7 +379,7 @@ def private_decrypt(src: Path, passphrase_file: str, *, work_root: Path | None =
         try:
             fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             try:
-                proc = subprocess.Popen(_gpg_decrypt_cmd(src, passphrase_file), stdout=fd,  # nosec B603 B607
+                proc = subprocess.Popen(_gpg_decrypt_cmd(src, passphrase_file), stdout=fd,  # nosec B603 B607: argv list from _gpg_decrypt_cmd (literal gpg options + two paths), no shell; gpg is the operator's PATH gpg
                                         stderr=subprocess.PIPE, start_new_session=True)
                 dog = _Watchdog(proc, timeout)
                 try:
@@ -409,7 +409,7 @@ def archive_toc_entries(dump: Path, pg_restore: str, *, timeout: float = VERIFY_
     """`pg_restore --list` on the clear-text dump: the number of TOC entries. Raises RuntimeError if
     pg_restore cannot read it as an archive (or lists nothing)."""
     try:
-        proc = subprocess.Popen([pg_restore, "--list", str(dump)], stdout=subprocess.PIPE,  # nosec B603
+        proc = subprocess.Popen([pg_restore, "--list", str(dump)], stdout=subprocess.PIPE,  # nosec B603: pg_restore is the pg_tool() path, --list is literal, dump is a file path; no shell
                                 stderr=subprocess.PIPE, text=True, start_new_session=True)
     except OSError as exc:
         raise RuntimeError(f"pg_restore could not be run ({type(exc).__name__})") from None
@@ -590,7 +590,7 @@ def verify_set(manifest_path: Path, passphrase_file: str | None = None, *, pg_re
 
 def _verify_media(f: Path, a: dict, passphrase_file: str, timeout: float) -> dict:
     import tarfile as _tar
-    proc = subprocess.Popen(_gpg_decrypt_cmd(f, passphrase_file), stdout=subprocess.PIPE,  # nosec B603 B607
+    proc = subprocess.Popen(_gpg_decrypt_cmd(f, passphrase_file), stdout=subprocess.PIPE,  # nosec B603 B607: argv list from _gpg_decrypt_cmd (literal gpg options + two paths), no shell; gpg is the operator's PATH gpg
                             stderr=subprocess.PIPE, start_new_session=True)
     dog = _Watchdog(proc, timeout)
     reader = _HashingReader(proc.stdout)

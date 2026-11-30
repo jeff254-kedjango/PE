@@ -124,7 +124,7 @@ print(sum(1 for f in sys.stdin.buffer.read().split(b"\0") if f and os.path.lexis
         python3 ci/scripts/nosec_gate.py "$PE_REPORTS/bandit.json" "$PE_REPORTS/bandit-ignore-nosec.json" \
           ci/security/nosec-inventory.json "$PE_REPO_ROOT" "$PE_REPORTS"
       }
-      pe_step sast-bandit-suppressions nosec_run
+      pe_step sast-nosec-audit nosec_run
       ruff_run() {
         local rc=0
         "$tools/ruff" check --no-cache --select E9,F63,F7,F82 --output-format json \

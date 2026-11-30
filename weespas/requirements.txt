@@ -41,5 +41,5 @@ httpx==0.27.2
 alembic>=1.13
 duckdb>=1.0  # P4a: read InSAR footprints for the listing->building resolver
 requests==2.34.2  # billing: M-Pesa Daraja STK Push / STK Query
-Pillow==12.3.0  # services/image_processing (imported at app start: media + avatar downscale)
+Pillow==13.0.0  # services/image_processing (imported at app start: media + avatar downscale). 13.0.0 needs Python >= 3.11: weespas runs on 3.12 (ci/lib.sh pe_python_version)
 python-multipart==0.0.32  # FastAPI UploadFile/Form parsing (media + avatar uploads)

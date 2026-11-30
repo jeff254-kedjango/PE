@@ -165,3 +165,42 @@ Nothing in this section accepts a finding. Details and evidence:
   `deps` and `sast` checks.
 * **No key is generated on a developer machine unasked**: `ci/lib.sh pe_dev_keys` creates the throwaway RS256 pair
   only when `CI` is set or `PE_ALLOW_DEV_KEYGEN=1`; an existing pair is never touched.
+
+## Status of 2026-11-30 (later) — M5.2 WS1 final security closure
+
+Report and evidence: `docs/insar-city-digital-twin/m5-2/ws1-final-security-closure-report.md`. Nothing here is an
+owner approval.
+
+* **Bandit backlog closed, except one file.** At `d55b59e` the ratchet failed on 82 (file, rule) pairs holding 267
+  findings (465 in the scan, 199 recorded). Each of the 267 was read in the source
+  (`ci/security/bandit-closure-ledger.json`, one row per finding): **46 fixed in code** (asserts used as runtime
+  checks, executables found through `PATH`, SQL values that could be bound, three injection paths in the identity
+  importer and sampler, unchecked URL schemes), **216 verified false positives** annotated `# nosec B###: reason`
+  on their line and recorded per pair in `nosec-inventory.json`, **5 not closed** — all in
+  `dev/scripts/download_m3_inputs.py`, a file that was not modified (owner decision OD-18). The scan now holds 203
+  findings: the 198 that the recorded baseline has always covered (triaged in "Static analysis" above — every HIGH
+  and MEDIUM read, LOW by category; not re-read one by one here) and those 5. **The baseline
+  (`ci/baselines/bandit.json`) was not changed**; the ratchet therefore still fails, on exactly
+  `download_m3_inputs.py :: B110 / B310 / B311`.
+* **Suppression audit** (step renamed `sast-nosec-audit`; `ci/scripts/nosec_gate.py`): the 72 suppressions that were
+  recorded as "inherited, not reviewed" were reviewed too (66 verified, 6 fixed). An inventory disposition must
+  now read `REVIEWED: <conclusion>`; anything else — `INHERITED`, `TRIAGE`, empty — fails as untriaged, and the
+  allowance for older comments without a reason is gone (there are none left). Recorded: 334 suppressed findings in
+  113 pairs, one of them HIGH (`dev/bench/backup_credential_bench.py` B202: extraction of this repository's own
+  `git archive` output), marked reviewed.
+* **Dependencies: the gate passes.** `pillow` 12.3.0 → **13.0.0** (fixes GHSA-xcvg-w56q-r89m, HIGH, and 42 other
+  advisories). Pillow 13 needs Python ≥ 3.11, so **Weespas moved to Python 3.12** — its lock was regenerated on
+  3.12 with every other pin unchanged except `tornado` 6.5.10 → 6.6.1 (4 advisories) and `tomli` (not installed on
+  3.12); the other services stay on 3.10 (`ci/lib.sh pe_python_version`; each lock states its Python and a mismatch
+  is refused). The twin lock's `pytest` 8.3.4 → 9.2.0 (the advisory the lock-scope rule had flagged there). 129 →
+  82 advisories, 0 not accepted; 44 baseline entries removed because their package version is no longer in any
+  lock. The remaining 82 are the inherited entries, unchanged ("ACCEPTED pending upgrade" by the CI author — not
+  owner-approved).
+* **What counts as an accepted advisory** (`ci/scripts/vuln_gate.py`): only `ACCEPTED: <rationale>`,
+  `ACCEPTED pending upgrade: <rationale>` or `ACCEPTED, no fix available: <rationale>` — case-sensitive, a colon and
+  a space, a rationale that is not empty. `REJECTED`, `PENDING`, `UNKNOWN`, `TRIAGE`, an empty value, another type,
+  any other text accept nothing.
+* **`--write-baseline` approves nothing**: an advisory that became more severe than it was approved at is written
+  with the new severity and `TRIAGE` (the former disposition kept beside it as `previous_disposition`, never read
+  by the gate); an approval is kept only at the same or a lower severity and only for the locks it already listed;
+  a disposition that was not an approval stays unapproved.

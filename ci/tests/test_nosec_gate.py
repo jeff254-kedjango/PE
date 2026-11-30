@@ -42,7 +42,7 @@ class Gate(unittest.TestCase):
 
     @staticmethod
     def inv(*entries, legacy=None):
-        return {"unexplained_legacy": legacy or {}, "entries": [
+        return {**({"unexplained_legacy": legacy} if legacy is not None else {}), "entries": [
             {"file": f, "rule": r, "count": c, "disposition": d, **extra} for f, r, c, d, extra in entries]}
 
     def test_recorded_suppressions_pass_and_a_new_one_fails(self):
@@ -81,14 +81,14 @@ class Gate(unittest.TestCase):
     def test_a_suppressed_high_severity_finding_needs_a_recorded_review(self):
         hidden = [finding("a.py", "B202", 1, "HIGH")]
         src = {"a.py": "x = 1  # nosec B202: our own archive\n"}
-        rc, out = self.run_gate([], hidden, self.inv(("a.py", "B202", 1, "INHERITED", {})), src)
+        rc, out = self.run_gate([], hidden, self.inv(("a.py", "B202", 1, "REVIEWED: looked at, but not marked", {})), src)
         self.assertEqual(rc, 1)
         self.assertIn("suppresses a HIGH-severity finding", out)
-        self.assertEqual(self.run_gate([], hidden, self.inv(("a.py", "B202", 1, "REVIEWED", {"high_severity_reviewed": True})), src)[0], 0)
-        self.assertEqual(self.run_gate([], hidden, self.inv(("a.py", "B202", 1, "REVIEWED", {"high_severity_reviewed": "yes"})), src)[0], 1)
+        self.assertEqual(self.run_gate([], hidden, self.inv(("a.py", "B202", 1, "REVIEWED: our own archive", {"high_severity_reviewed": True})), src)[0], 0)
+        self.assertEqual(self.run_gate([], hidden, self.inv(("a.py", "B202", 1, "REVIEWED: our own archive", {"high_severity_reviewed": "yes"})), src)[0], 1)
 
     def test_a_comment_must_name_its_rule_and_give_a_reason(self):
-        inv = self.inv(("a.py", "B608", 1, "REVIEWED", {}))
+        inv = self.inv(("a.py", "B608", 1, "REVIEWED: constant fragments", {}))
         hidden = [finding("a.py", "B608", 1)]
         for text, expect, message in (("x = 1  # nosec\n", 1, "names no rule"),
                                       ("x = 1  #nosec\n", 1, "names no rule"),
@@ -102,14 +102,38 @@ class Gate(unittest.TestCase):
                 rc, out = self.run_gate([], hidden, inv, {"a.py": text})
                 self.assertEqual(rc, expect, out)
                 self.assertIn(message, out)
-        # legacy comments without a reason: allowed up to the recorded number, never more
+        # there is no allowance for older comments: a comment without a reason fails whatever the inventory says,
+        # and an inventory that still carries the former `unexplained_legacy` allowance is refused outright
         two = "x = 1  # nosec B608\ny = 2  # nosec B608\n"
         both = [finding("a.py", "B608", 1), finding("a.py", "B608", 2)]
-        self.assertEqual(self.run_gate([], both, self.inv(("a.py", "B608", 2, "INHERITED", {}), legacy={"a.py": 2}), {"a.py": two})[0], 0)
-        self.assertEqual(self.run_gate([], both, self.inv(("a.py", "B608", 2, "INHERITED", {}), legacy={"a.py": 1}), {"a.py": two})[0], 1)
+        rc, out = self.run_gate([], both, self.inv(("a.py", "B608", 2, "REVIEWED: constants", {})), {"a.py": two})
+        self.assertEqual(rc, 1)
+        self.assertIn("2 `# nosec` comment(s) without a reason", out)
+        rc, out = self.run_gate([], both, self.inv(("a.py", "B608", 2, "REVIEWED: constants", {}), legacy={"a.py": 2}), {"a.py": two})
+        self.assertEqual(rc, 2)
+        self.assertIn("that allowance no longer exists", out)
+
+    def test_a_suppression_nobody_reviewed_is_untriaged_and_fails(self):
+        """Old is not reviewed: INHERITED, TRIAGE, an empty or malformed disposition never accept a suppression."""
+        hidden = [finding("a.py", "B608", 1)]
+        for disposition in ("INHERITED — recorded so that it cannot grow; not reviewed", "INHERITED", "TRIAGE", "", "  ",
+                            "REVIEWED", "REVIEWED:", "REVIEWED: ", "REVIEWED - fine", "reviewed: constants", "Reviewed: constants",
+                            "ACCEPTED: constants", "safe", None, 7, ["REVIEWED: constants"]):
+            with self.subTest(disposition=disposition):
+                rc, out = self.run_gate([], hidden, self.inv(("a.py", "B608", 1, disposition, {})))
+                self.assertEqual(rc, 1, out)
+                self.assertIn("UNTRIAGED", out)
+        self.assertEqual(self.run_gate([], hidden, self.inv(("a.py", "B608", 1, "REVIEWED: a constant fragment only", {})))[0], 0)
+        # a higher recorded count does not rescue an untriaged pair, and a reviewed pair does not cover another one
+        rc, out = self.run_gate([], hidden + [finding("b.py", "B603", 1)],
+                                self.inv(("a.py", "B608", 9, "INHERITED", {}), ("b.py", "B603", 1, "REVIEWED: fixed argument vector", {})),
+                                {"a.py": "x = 1  # nosec B608: a constant fragment only\n", "b.py": "y = 2  # nosec B603: fixed argument vector\n"})
+        self.assertEqual(rc, 1)
+        self.assertIn("a.py: B608", out)
+        self.assertNotIn("b.py: B603", out)
 
     def test_scans_that_cannot_be_compared_are_not_a_pass(self):
-        inv = self.inv(("a.py", "B608", 1, "REVIEWED", {}))
+        inv = self.inv(("a.py", "B608", 1, "REVIEWED: constant fragments", {}))
         good = json.dumps({"metrics": METRICS, "results": []})
         for kw in ({"normal_doc": ""}, {"ignoring_doc": ""}, {"ignoring_doc": "{}"}, {"normal_doc": "[]"},
                    {"ignoring_doc": json.dumps({"metrics": {"_totals": {}}, "results": []})},      # a scan of no file
@@ -129,23 +153,36 @@ class Gate(unittest.TestCase):
 
 
 class RepositoryInventory(unittest.TestCase):
-    def test_every_recorded_pair_has_a_disposition_and_names_a_file_of_the_repository(self):
+    def test_every_recorded_pair_is_reviewed_and_names_a_file_of_the_repository(self):
+        import importlib.util
         repo = Path(__file__).resolve().parents[2]
+        spec = importlib.util.spec_from_file_location("nosec_gate", GATE)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
         inv = json.loads((repo / "ci" / "security" / "nosec-inventory.json").read_text())
+        self.assertNotIn("unexplained_legacy", inv)                                       # no allowance left
         seen = set()
         for e in inv["entries"]:
             self.assertNotIn((e["file"], e["rule"]), seen)
             seen.add((e["file"], e["rule"]))
             self.assertTrue((repo / e["file"]).is_file(), e["file"])
             self.assertGreater(e["count"], 0)
-            self.assertTrue(e["disposition"].startswith(("REVIEWED", "INHERITED")), e)
-        for f in inv["unexplained_legacy"]:
-            self.assertTrue((repo / f).is_file(), f)
-        # the files of M5.2 WS1 carry no unexplained suppression
-        for f in inv["unexplained_legacy"]:
-            self.assertFalse(f.startswith(("twin/api/", "dev/m5/identity_", "dev/m5/synthetic_")), f)
-            self.assertNotIn(f, ("twin/identity/adjudication.py", "twin/identity/lifecycle.py", "twin/identity/matching.py",
-                                 "twin/identity/admission.py"))
+            self.assertTrue(gate.reviewed(e["disposition"]), e)                           # zero untriaged suppressions
+
+    def test_every_suppression_comment_in_the_scanned_tree_names_its_rule_and_reason(self):
+        import importlib.util
+        import subprocess
+        repo = Path(__file__).resolve().parents[2]
+        spec = importlib.util.spec_from_file_location("nosec_gate", GATE)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        files = subprocess.run(["git", "-C", str(repo), "ls-files", "-co", "--exclude-standard", "--", "weespas", "commerce", "mobility",
+                                "InSAR-Final-main/backend", "twin", "dev", "ops"], capture_output=True, text=True).stdout.split("\n")
+        scanned = [f for f in files if f.endswith(".py") and "/tests/" not in f and "/e2e/" not in f and "node_modules" not in f]
+        self.assertGreater(len(scanned), 300)
+        bare, unexplained = gate.comments(repo, scanned)
+        self.assertEqual(bare, [])
+        self.assertEqual(dict(unexplained), {})
 
 
 if __name__ == "__main__":

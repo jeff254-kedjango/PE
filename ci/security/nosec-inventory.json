@@ -557,6 +557,13 @@
    "disposition": "REVIEWED: (M5.2 WS1 final security closure; 3 finding(s), each in bandit-closure-ledger.json) gdal_validate(): subprocess.run([<gdalinfo>, '-json', str(path)]) — an argument list, no shell; `path` is a local raster path built by this script (target / .part file under the data root). | extract_remote_window(): subprocess.run(cmd) with cmd = [gdal_translate, fixed options, four window integers, '/vsicurl/<retrieval url>', <local output path>] — an argument list, no shell; the URL is the validated mirror URL of th… | chirps_record(): subprocess.run([<gdalinfo>, '--version']) — a fixed argument list, no shell, no external value."
   },
   {
+   "file": "dev/scripts/download_m3_inputs.py",
+   "rule": "B311",
+   "count": 1,
+   "introduced": "M5.2 WS1 final security hardening (2026-11-30), working tree on d3539c2",
+   "disposition": "REVIEWED: (M5.2 WS1 final security hardening; 1 finding, bandit-closure-ledger.json) retry_delay(): random.uniform(0.0, 2.0) is the jitter of a retry backoff; it is never a secret, token, identifier, nonce or file name, and it is the only use of random in the file (asserted by dev/scripts/tests/test_download_m3_inputs.py RetryDelay.test_jitter_is_bounded_backoff_and_the_only_use_of_random)."
+  },
+  {
    "file": "ops/backup/benchmarks/bench_lock.py",
    "rule": "B108",
    "count": 1,

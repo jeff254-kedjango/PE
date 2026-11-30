@@ -14,6 +14,17 @@ Resumability: .part files + HTTP Range, retries/backoff, atomic rename, per-file
 atomic manifest updates, single-process lock and continued processing after individual
 file failures. Re-running the same command resumes incomplete items and skips verified
 files.
+
+Network policy (M5.2 WS1). Every request — the first one and every redirect hop — goes through
+one opener that accepts only https://, port 443, no user information, no IP literal, and only
+an exact host + path prefix from ALLOWED_SOURCES. The host name is resolved once per
+connection; every address must be globally routable (no loopback, private, link-local,
+multicast, unspecified or reserved address, IPv4 or IPv6) and the connection is made to that
+validated address, with TLS certificate and host-name verification against the original name.
+At most MAX_REDIRECTS redirects are followed. The connection timeout is CONNECT_TIMEOUT_S; the
+read inactivity timeout is at most MAX_READ_TIMEOUT_S. Every source has a finite byte limit,
+enforced while streaming. Proxies are not used (no ProxyHandler): the policy is applied to the
+real destination, which a proxy would hide.
 """
 from __future__ import annotations
 
@@ -24,6 +35,7 @@ import email.utils
 import hashlib
 import html.parser
 import http.client
+import ipaddress
 import json
 import logging
 import math
@@ -32,6 +44,7 @@ import random
 import re
 import shutil
 import socket
+import ssl
 import sys
 import time
 import urllib.error
@@ -61,6 +74,255 @@ class PermanentHTTPError(DownloadError):
 
 class StorageError(DownloadError):
     pass
+
+class RefusedDownload(DownloadError):
+    """A request the network policy does not allow, or a response over its size limit. Never retried: the same
+    request would be refused again, and repeating a request to a refused destination is what must not happen."""
+
+class UnsafeURLError(RefusedDownload):
+    pass
+
+class DownloadSizeError(RefusedDownload):
+    pass
+
+
+# ---- network policy (M5.2 WS1 final security hardening) -------------------------------------------------------------
+MIB = 1024 * 1024
+HTTPS_PORT = 443
+CONNECT_TIMEOUT_S = 10       # TCP connection establishment, per validated address
+MAX_READ_TIMEOUT_S = 30      # read inactivity: the longest wait for the next bytes once connected
+MAX_REDIRECTS = 5            # five redirects are followed; a sixth is refused
+
+# EXACT host names (no suffix or sub-domain matching) and the path prefixes each may serve. Evidence for every row
+# (observed 2026-11-30, redirects not followed automatically; the real acquisition record ~/.local/share/
+# pe-m3-inputs/manifest.json): docs/insar-city-digital-twin/m5-2/ws1-bandit-closure-report.md, section 5.
+ALLOWED_SOURCES: Dict[str, Tuple[str, ...]] = {
+    "www.geoboundaries.org": ("/api/current/gbOpen/KEN/ADM1/",             # GEBOUNDARIES_API (metadata JSON)
+                              "/data/snapshots/"),                         # the API's current staticDownloadLink
+    "github.com": ("/wmgeolab/geoBoundaries/",),                           # the staticDownloadLink of the acquired
+    "media.githubusercontent.com": ("/media/wmgeolab/geoBoundaries/",),    # release, and where it redirects (302)
+    "data.hydrosheds.org": ("/file/hydrobasins/", "/file/HydroRIVERS/"),   # HYDROBASINS_URL, HYDRORIVERS_URL
+    "data.chc.ucsb.edu": ("/products/CHIRPS/v3.0/",),                      # CHIRPS_INDEX, CHIRPS_README, the TIFFs
+}
+
+
+def size_limit(largest_verified_bytes: int) -> int:
+    """The download limit of a source: its largest verified legitimate artifact + 25 %, rounded up to a whole MiB."""
+    with_margin = -(-largest_verified_bytes * 5 // 4)
+    return -(-with_margin // MIB) * MIB
+
+
+# Largest verified legitimate artifact per source, in bytes (evidence: the report, section 14).
+VERIFIED_SIZES: Dict[str, int] = {
+    "geoboundaries_ken_adm1": 6_029_757,       # the API's current ZIP (live Content-Length); the acquired one: 5,728,988
+    "hydrobasins_africa_v1c": 549_296_874,     # manifest.json; live Content-Length
+    "hydrorivers_africa_v10": 116_303_789,     # manifest.json; live Content-Length
+    # NOT OBSERVED (data.chc.ucsb.edu unreachable from the build host): the upper bound of one monthly Africa
+    # GeoTIFF, 1500 x 1600 float32 = 9,600,000 bytes of raster before LZW compression.
+    "chirps_v3_monthly_africa": 9_600_000,
+}
+DOWNLOAD_LIMITS: Dict[str, int] = {key: size_limit(value) for key, value in VERIFIED_SIZES.items()}
+DEFAULT_DOWNLOAD_LIMIT = max(DOWNLOAD_LIMITS.values())   # a caller that names no source still has a finite limit
+GEBOUNDARIES_API_LIMIT = size_limit(2_098)               # the live response (the stored copy is 1,777 bytes)
+CHIRPS_INDEX_LIMIT = 15 * MIB                             # unchanged existing caps: not observable (host unreachable)
+CHIRPS_README_LIMIT = 5 * MIB
+
+_UNSAFE_URL_CHARS = re.compile(r"[\x00-\x20\x7f\\]")
+
+
+def redact_url(url: Any) -> str:
+    """A URL for logs and messages: user information and the query are removed, control characters replaced."""
+    text = str(url)[:512]
+    try:
+        parts = urllib.parse.urlsplit(text)
+    except ValueError:
+        return "<unparseable URL>"
+    netloc = parts.netloc
+    if "@" in netloc:
+        netloc = "<credentials-removed>@" + netloc.rsplit("@", 1)[1]
+    shown = urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "<redacted>" if parts.query else "", ""))
+    return "".join(ch if ch.isprintable() else "?" for ch in shown)
+
+
+def validate_url(url: Any) -> urllib.parse.SplitResult:
+    """Refuse (UnsafeURLError) anything but an https:// URL on port 443, with no user information and no IP
+    literal, whose host is EXACTLY one in ALLOWED_SOURCES and whose path is under one of that host's prefixes."""
+    shown = redact_url(url)
+    if not isinstance(url, str) or not url or len(url) > 2048 or not url.isascii() or _UNSAFE_URL_CHARS.search(url):
+        raise UnsafeURLError(f"Refused malformed URL: {shown}")
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError as exc:
+        raise UnsafeURLError(f"Refused malformed URL: {shown}") from exc
+    if parts.scheme.lower() != "https":
+        raise UnsafeURLError(f"Refused URL scheme {parts.scheme!r} (only https is allowed): {shown}")
+    if "@" in parts.netloc:
+        raise UnsafeURLError(f"Refused URL with embedded credentials: {shown}")
+    host = parts.hostname
+    if not host:
+        raise UnsafeURLError(f"Refused URL without a host: {shown}")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise UnsafeURLError(f"Refused IP-literal host (a host name from the allowlist is required): {shown}")
+    if port is not None and port != HTTPS_PORT:
+        raise UnsafeURLError(f"Refused port {port} (only {HTTPS_PORT}): {shown}")
+    prefixes = ALLOWED_SOURCES.get(host)
+    if prefixes is None:
+        raise UnsafeURLError(f"Refused host {host!r}: not an approved source: {shown}")
+    decoded = urllib.parse.unquote(parts.path)
+    if any(segment in (".", "..") for segment in decoded.split("/")) or "\\" in decoded:
+        raise UnsafeURLError(f"Refused path with dot segments: {shown}")
+    if not (parts.path.startswith(prefixes) and decoded.startswith(prefixes)):
+        raise UnsafeURLError(f"Refused path outside the approved prefixes of {host}: {shown}")
+    return parts
+
+
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def address_refusal(ip: Any) -> Optional[str]:
+    """Why a resolved address may not be connected to, or None for a globally routable unicast address. IPv6
+    forms that carry an IPv4 address (IPv4-mapped, NAT64, 6to4, Teredo) are judged by that address as well."""
+    embedded: List[Any] = []
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            embedded.append(ip.ipv4_mapped)
+        if ip in _NAT64:
+            embedded.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+        if ip.sixtofour is not None:
+            embedded.append(ip.sixtofour)
+        if ip.teredo is not None:
+            embedded.extend(ip.teredo)
+    for candidate in [ip] + embedded:
+        for name in ("is_unspecified", "is_loopback", "is_link_local", "is_multicast", "is_private", "is_reserved"):
+            if getattr(candidate, name):
+                return f"{name[3:].replace('_', '-')} address {candidate}"
+        if not candidate.is_global:
+            return f"non-global address {candidate}"
+    return None
+
+
+_RESOLVE = socket.getaddrinfo          # replaced in the tests only (no external DNS is used there)
+
+
+def resolve_destination(host: str, port: int) -> List[Tuple[str, int]]:
+    """The addresses to connect to: ALL A/AAAA answers must be acceptable, otherwise the destination is refused."""
+    try:
+        answers = _RESOLVE(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError) as exc:
+        raise UnsafeURLError(f"Refused {host}: the name does not resolve ({exc.__class__.__name__})") from exc
+    addresses: List[Tuple[str, int]] = []
+    for family, _type, _proto, _canon, sockaddr in answers:
+        if family not in (socket.AF_INET, socket.AF_INET6):
+            raise UnsafeURLError(f"Refused {host}: unexpected address family {family}")
+        try:
+            ip = ipaddress.ip_address(str(sockaddr[0]).split("%", 1)[0])
+        except ValueError as exc:
+            raise UnsafeURLError(f"Refused {host}: unparseable resolved address") from exc
+        reason = address_refusal(ip)
+        if reason:
+            raise UnsafeURLError(f"Refused {host}: it resolves to a {reason}")
+        if (str(ip), port) not in addresses:
+            addresses.append((str(ip), port))
+    if not addresses:
+        raise UnsafeURLError(f"Refused {host}: the name resolves to no address")
+    return addresses
+
+
+_TLS_CONTEXT = ssl.create_default_context()   # CERT_REQUIRED + check_hostname; never relaxed
+
+
+def _dial(address: Tuple[str, int], timeout: float) -> socket.socket:
+    return socket.create_connection(address, timeout=timeout)
+
+
+def _wrap_tls(sock: socket.socket, host: str) -> Any:
+    return _TLS_CONTEXT.wrap_socket(sock, server_hostname=host)
+
+
+def effective_read_timeout(timeout: Any) -> float:
+    if isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and 0 < timeout:
+        return float(min(timeout, MAX_READ_TIMEOUT_S))
+    return float(MAX_READ_TIMEOUT_S)
+
+
+class _PolicyHTTPSConnection(http.client.HTTPSConnection):
+    """Connects only to an approved host on 443, to an address validated in this call (the name is not looked up
+    a second time), within CONNECT_TIMEOUT_S; then verifies TLS against the host name; reads time out after the
+    read inactivity timeout."""
+
+    def connect(self) -> None:
+        if self.port != HTTPS_PORT or self.host not in ALLOWED_SOURCES:
+            raise UnsafeURLError(f"Refused connection to {self.host}:{self.port}")
+        addresses = resolve_destination(self.host, self.port)
+        read_timeout = effective_read_timeout(self.timeout)
+        connect_timeout = min(float(CONNECT_TIMEOUT_S), read_timeout)
+        last_error: Optional[OSError] = None
+        for address in addresses:
+            try:
+                sock = _dial(address, connect_timeout)
+            except OSError as exc:
+                last_error = exc
+                continue
+            try:
+                sock.settimeout(read_timeout)
+                self.sock = _wrap_tls(sock, self.host)
+            except BaseException:
+                sock.close()
+                raise
+            return
+        raise last_error or OSError(f"no address of {self.host} accepted a connection")
+
+
+class _PolicyHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self) -> None:
+        super().__init__(context=_TLS_CONTEXT)
+
+    def https_open(self, req: urllib.request.Request) -> Any:
+        validate_url(req.full_url)
+        return self.do_open(_PolicyHTTPSConnection, req, context=_TLS_CONTEXT)
+
+
+class _PolicyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Every redirect target passes validate_url() before it is requested; at most MAX_REDIRECTS are followed."""
+    max_redirections = MAX_REDIRECTS
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        hops = getattr(req, "policy_redirects", 0) + 1
+        try:
+            if hops > MAX_REDIRECTS:
+                raise UnsafeURLError(f"Refused redirect {hops}: more than {MAX_REDIRECTS} redirects, "
+                                     f"starting from {redact_url(req.full_url)}")
+            validate_url(newurl)
+        except UnsafeURLError:
+            fp.close()
+            raise
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            new.policy_redirects = hops
+        return new
+
+
+def build_opener() -> urllib.request.OpenerDirector:
+    """HTTPS only: no HTTP, file, FTP, data or proxy handler is installed."""
+    opener = urllib.request.OpenerDirector()
+    for handler in (_PolicyHTTPSHandler(), _PolicyRedirectHandler(), urllib.request.HTTPDefaultErrorHandler(),
+                    urllib.request.HTTPErrorProcessor(), urllib.request.UnknownHandler()):
+        opener.add_handler(handler)
+    return opener
+
+
+_OPENER = build_opener()
+
+
+def open_url(request: urllib.request.Request, timeout: Any) -> Any:
+    """The only way this script makes a request."""
+    validate_url(request.full_url)
+    return _OPENER.open(request, timeout=effective_read_timeout(timeout))
 
 class DirectoryIndexParser(html.parser.HTMLParser):
     def __init__(self) -> None:
@@ -100,7 +362,9 @@ def retry_delay(attempt: int, retry_after: Optional[str] = None) -> float:
     if retry_after:
         try:
             seconds = float(retry_after)
-            return min(max(seconds, 1.0), 180.0)
+            if math.isfinite(seconds):
+                return min(max(seconds, 1.0), 180.0)
+            logging.debug("Ignoring non-finite Retry-After header %r; using computed backoff", retry_after[:64])
         except ValueError:
             try:
                 parsed = email.utils.parsedate_to_datetime(retry_after)
@@ -108,9 +372,12 @@ def retry_delay(attempt: int, retry_after: Optional[str] = None) -> float:
                     parsed = parsed.replace(tzinfo=dt.timezone.utc)
                 seconds = (parsed - dt.datetime.now(dt.timezone.utc)).total_seconds()
                 return min(max(seconds, 1.0), 180.0)
-            except Exception:
-                pass
-    return min(3.0 * (2 ** max(0, attempt - 1)) + random.uniform(0.0, 2.0), 120.0)
+            except (TypeError, ValueError, OverflowError, IndexError) as exc:
+                # Neither a number nor an HTTP date: the header is ignored, the computed backoff below applies.
+                logging.debug("Ignoring unparsable Retry-After header %r (%s); using computed backoff",
+                              retry_after[:64], exc.__class__.__name__)
+    jitter = random.uniform(0.0, 2.0)  # nosec B311: retry-delay jitter that spreads reconnects; it is never a secret, token, identifier or file name
+    return min(3.0 * (2 ** max(0, attempt - 1)) + jitter, 120.0)
 
 
 def fetch_bytes(url: str, timeout: int, retries: int = 7, limit: int = 25 * 1024 * 1024) -> bytes:
@@ -118,35 +385,37 @@ def fetch_bytes(url: str, timeout: int, retries: int = 7, limit: int = 25 * 1024
     last_error: Optional[BaseException] = None
     for attempt in range(1, retries + 1):
         try:
-            with urllib.request.urlopen(make_request(url), timeout=timeout) as response:
+            with open_url(make_request(url), timeout) as response:
                 data = response.read(limit + 1)
                 if len(data) > limit:
-                    raise DownloadError(f"Metadata response exceeded {human_bytes(limit)}: {url}")
+                    raise DownloadSizeError(f"Metadata response exceeded {human_bytes(limit)}: {redact_url(url)}")
                 return data
+        except RefusedDownload:
+            raise
         except urllib.error.HTTPError as exc:
             if exc.code in (408, 425, 429, 500, 502, 503, 504):
                 last_error = exc
                 wait = retry_delay(attempt, exc.headers.get("Retry-After"))
-                logging.warning("HTTP %s for metadata; retry %d/%d in %.1fs: %s", exc.code, attempt, retries, wait, url)
+                logging.warning("HTTP %s for metadata; retry %d/%d in %.1fs: %s", exc.code, attempt, retries, wait, redact_url(url))
                 if attempt < retries:
                     time.sleep(wait)
                     continue
-            raise PermanentHTTPError(f"HTTP {exc.code} while fetching {url}: {exc.reason}") from exc
+            raise PermanentHTTPError(f"HTTP {exc.code} while fetching {redact_url(url)}: {exc.reason}") from exc
         except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, OSError) as exc:
             last_error = exc
             wait = retry_delay(attempt)
-            logging.warning("Network/metadata error; retry %d/%d in %.1fs: %s (%s)", attempt, retries, wait, url, exc)
+            logging.warning("Network/metadata error; retry %d/%d in %.1fs: %s (%s)", attempt, retries, wait, redact_url(url), exc)
             if attempt < retries:
                 time.sleep(wait)
                 continue
-    raise DownloadError(f"Metadata fetch failed after {retries} attempts: {url}: {last_error}")
+    raise DownloadError(f"Metadata fetch failed after {retries} attempts: {redact_url(url)}: {last_error}")
 
 
 def head_size(url: str, timeout: int, retries: int = 3) -> Optional[int]:
     for attempt in range(1, retries + 1):
         try:
             req = make_request(url, method="HEAD")
-            with urllib.request.urlopen(req, timeout=timeout) as response:
+            with open_url(req, timeout) as response:
                 raw = response.headers.get("Content-Length")
                 return int(raw) if raw and raw.isdigit() else None
         except urllib.error.HTTPError as exc:
@@ -155,6 +424,10 @@ def head_size(url: str, timeout: int, retries: int = 3) -> Optional[int]:
             if exc.code in (408, 425, 429, 500, 502, 503, 504) and attempt < retries:
                 time.sleep(retry_delay(attempt, exc.headers.get("Retry-After")))
                 continue
+            return None
+        except RefusedDownload as exc:
+            # No size estimate for a refused destination; the download itself is refused (and reported) later.
+            logging.warning("Size estimate skipped: %s", exc)
             return None
         except Exception:
             if attempt < retries:
@@ -271,11 +544,20 @@ def validate_download(path: Path, kind: str) -> str:
 
 
 def download_resumable(url: str, destination: Path, timeout: int, retries: int,
-                       expected_size: Optional[int] = None) -> Tuple[int, bool]:
+                       expected_size: Optional[int] = None,
+                       max_bytes: int = DEFAULT_DOWNLOAD_LIMIT) -> Tuple[int, bool]:
     """Download to .part and atomically promote only after size/stream completion.
+
+    The URL (and every redirect) must pass the network policy, and the file may not exceed `max_bytes`: a declared
+    size above it is refused before any byte is written, and the stream is stopped before a byte beyond it is
+    written. A refusal (RefusedDownload) is not retried; a refused file's .part is removed.
 
     Returns (bytes_written_or_present, was_already_complete).
     """
+    if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes <= 0:
+        raise ValueError("max_bytes must be a positive whole number of bytes")
+    validate_url(url)
+    shown = redact_url(url)
     destination.parent.mkdir(parents=True, exist_ok=True)
     part = destination.with_name(destination.name + ".part")
     if destination.exists():
@@ -293,13 +575,13 @@ def download_resumable(url: str, destination: Path, timeout: int, retries: int,
             headers["Range"] = f"bytes={offset}-"
         try:
             request = make_request(url, headers=headers)
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with open_url(request, timeout) as response:
                 status = getattr(response, "status", response.getcode())
                 append = False
                 if offset and status == 206:
                     content_range = response.headers.get("Content-Range", "")
                     if not content_range.startswith(f"bytes {offset}-"):
-                        raise DownloadError(f"Server returned an unexpected Content-Range while resuming {url}: {content_range!r}")
+                        raise DownloadError(f"Server returned an unexpected Content-Range while resuming {shown}: {content_range[:80]!r}")
                     append = True
                 elif offset and status == 200:
                     # Server ignored Range. Restart safely rather than append a full body.
@@ -307,7 +589,7 @@ def download_resumable(url: str, destination: Path, timeout: int, retries: int,
                     offset = 0
                     append = False
                 elif status not in (200, 206):
-                    raise DownloadError(f"Unexpected HTTP status {status} for {url}")
+                    raise DownloadError(f"Unexpected HTTP status {status} for {shown}")
 
                 content_length = response.headers.get("Content-Length")
                 response_length = int(content_length) if content_length and content_length.isdigit() else None
@@ -317,16 +599,25 @@ def download_resumable(url: str, destination: Path, timeout: int, retries: int,
                     total_from_range = int(cr.rsplit("/", 1)[1])
                 total_expected = expected_size or total_from_range or ((offset + response_length) if response_length is not None else None)
                 if expected_size is not None and total_expected is not None and total_expected != expected_size:
-                    raise DownloadError(f"Server size changed for {url}: expected {expected_size}, response indicates {total_expected}")
+                    raise DownloadError(f"Server size changed for {shown}: expected {expected_size}, response indicates {total_expected}")
+                declared = [v for v in (total_expected, total_from_range,
+                                        (offset + response_length) if response_length is not None else None) if v is not None]
+                if declared and max(declared) > max_bytes:
+                    raise DownloadSizeError(f"Refused {shown}: the server declares {max(declared)} bytes, above this "
+                                            f"source's limit of {max_bytes} bytes; nothing was written")
 
                 mode = "ab" if append else "wb"
                 bytes_now = offset if append else 0
                 last_report = time.monotonic()
                 with part.open(mode) as output:
                     while True:
-                        chunk = response.read(1024 * 1024)
+                        # Ask for at most one byte more than the limit allows, so an overrun is seen before it is written.
+                        chunk = response.read(min(MIB, max_bytes - bytes_now + 1))
                         if not chunk:
                             break
+                        if bytes_now + len(chunk) > max_bytes:
+                            raise DownloadSizeError(f"Refused {shown}: the response exceeds this source's limit of "
+                                                    f"{max_bytes} bytes; the transfer was stopped at the limit")
                         output.write(chunk)
                         bytes_now += len(chunk)
                         # Periodic durable checkpoint: on interruption, resume from this point.
@@ -344,18 +635,22 @@ def download_resumable(url: str, destination: Path, timeout: int, retries: int,
 
                 actual = part.stat().st_size
                 if total_expected is not None and actual != total_expected:
-                    raise DownloadError(f"Incomplete response for {url}: expected {total_expected} bytes, received {actual}; partial file retained for resume")
+                    raise DownloadError(f"Incomplete response for {shown}: expected {total_expected} bytes, received {actual}; partial file retained for resume")
                 if actual == 0:
-                    raise DownloadError(f"Server returned an empty file: {url}")
+                    raise DownloadError(f"Server returned an empty file: {shown}")
                 os.replace(part, destination)
                 return actual, False
 
+        except RefusedDownload:
+            # Refused by policy or over the limit: not retried, and no partial file of a refused transfer is kept.
+            part.unlink(missing_ok=True)
+            raise
         except urllib.error.HTTPError as exc:
             if exc.code == 416 and part.exists():
                 range_header = exc.headers.get("Content-Range", "")
                 match = re.search(r"bytes \*/(\d+)", range_header)
                 total = int(match.group(1)) if match else expected_size
-                if total is not None and part.stat().st_size == total:
+                if total is not None and total <= max_bytes and part.stat().st_size == total:
                     os.replace(part, destination)
                     return total, False
                 logging.warning("Range resume rejected (416); restarting this file from zero: %s", destination.name)
@@ -370,7 +665,7 @@ def download_resumable(url: str, destination: Path, timeout: int, retries: int,
                 time.sleep(wait)
                 continue
             else:
-                raise PermanentHTTPError(f"HTTP {exc.code} downloading {url}: {exc.reason}") from exc
+                raise PermanentHTTPError(f"HTTP {exc.code} downloading {shown}: {exc.reason}") from exc
         except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, ConnectionResetError,
                 BrokenPipeError, http.client.IncompleteRead, http.client.RemoteDisconnected, http.client.HTTPException) as exc:
             last_error = exc
@@ -399,11 +694,11 @@ def download_resumable(url: str, destination: Path, timeout: int, retries: int,
                 time.sleep(wait)
                 continue
 
-    raise DownloadError(f"Download failed after {retries} attempts: {url}: {last_error}; partial file is retained as {part}")
+    raise DownloadError(f"Download failed after {retries} attempts: {shown}: {last_error}; partial file is retained as {part}")
 
 
 def get_geo_boundaries(timeout: int, retries: int) -> Dict[str, Any]:
-    raw = fetch_bytes(GEBOUNDARIES_API, timeout, retries)
+    raw = fetch_bytes(GEBOUNDARIES_API, timeout, retries, limit=GEBOUNDARIES_API_LIMIT)
     try:
         metadata = json.loads(raw.decode("utf-8-sig"))
     except Exception as exc:
@@ -418,7 +713,7 @@ def get_geo_boundaries(timeout: int, retries: int) -> Dict[str, Any]:
 
 
 def chirps_listing(timeout: int, retries: int, start_year: int, end_year: Optional[int]) -> Tuple[List[Tuple[str, str]], bytes]:
-    raw = fetch_bytes(CHIRPS_INDEX, timeout, retries, limit=15 * 1024 * 1024)
+    raw = fetch_bytes(CHIRPS_INDEX, timeout, retries, limit=CHIRPS_INDEX_LIMIT)
     parser = DirectoryIndexParser()
     parser.feed(raw.decode("utf-8", errors="replace"))
     pattern = re.compile(r"^chirps-v3\.0\.(\d{4})\.(\d{2})\.tif$")
@@ -433,7 +728,17 @@ def chirps_listing(timeout: int, retries: int, start_year: int, end_year: Option
             continue
         if end_year is not None and year > end_year:
             continue
-        found.append((name, urllib.parse.urljoin(CHIRPS_INDEX, href)))
+        url = urllib.parse.urljoin(CHIRPS_INDEX, href)
+        # The index is remote input: a link is used only if it names a file directly inside the index directory.
+        try:
+            parts = validate_url(url)
+        except UnsafeURLError as exc:
+            logging.warning("Ignoring CHIRPS index link outside the policy: %s", exc)
+            continue
+        if parts.query or urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")) != CHIRPS_INDEX + name:
+            logging.warning("Ignoring CHIRPS index link outside the index directory: %s", redact_url(url))
+            continue
+        found.append((name, url))
     found.sort(key=lambda item: item[0])
     if not found:
         raise DownloadError("No CHIRPS v3 monthly Africa TIFFs were found in the official directory listing")
@@ -493,12 +798,15 @@ def stage_download(dataset_id: str, title: str, url: str, destination: Path, kin
                    root: Path, timeout: int, retries: int, dry_run: bool,
                    expected_size: Optional[int] = None) -> Optional[int]:
     if dry_run:
-        logging.info("DRY RUN [%s] %s\n    URL: %s\n    TARGET: %s\n    SIZE: %s", dataset_id, title, url, destination, human_bytes(expected_size))
+        logging.info("DRY RUN [%s] %s\n    URL: %s\n    TARGET: %s\n    SIZE: %s", dataset_id, title, redact_url(url), destination, human_bytes(expected_size))
         return expected_size
     logging.info("[%s] %s", dataset_id, title)
-    logging.info("    Source: %s", url)
+    logging.info("    Source: %s", redact_url(url))
     logging.info("    Target: %s", destination)
-    size, already = download_resumable(url, destination, timeout, retries, expected_size)
+    if dataset_id not in DOWNLOAD_LIMITS:
+        raise DownloadSizeError(f"No verified download limit is recorded for source {dataset_id!r}; refusing to download it")
+    size, already = download_resumable(url, destination, timeout, retries, expected_size,
+                                       max_bytes=DOWNLOAD_LIMITS[dataset_id])
     if already:
         logging.info("    Existing file retained (%s); calculating local integrity record", human_bytes(size))
     else:
@@ -568,26 +876,27 @@ def main() -> int:
     parser.add_argument("--skip-chirps", action="store_true", help="Download only county boundaries and hydrology; omit the full CHIRPS archive")
     parser.add_argument("--chirps-start-year", type=int, default=1981, help="First CHIRPS year (default: 1981)")
     parser.add_argument("--chirps-end-year", type=int, default=None, help="Optional last CHIRPS year; default is latest year listed by UCSB")
-    parser.add_argument("--timeout", type=int, default=60, help="Per-connection/read timeout for file downloads in seconds (default: 60)")
+    parser.add_argument("--timeout", type=int, default=MAX_READ_TIMEOUT_S, help=f"Read inactivity timeout for file downloads in seconds, 5-{MAX_READ_TIMEOUT_S} (default: {MAX_READ_TIMEOUT_S}); connections time out after {CONNECT_TIMEOUT_S}s")
     parser.add_argument("--retries", type=int, default=8, help="Attempts per file download (default: 8)")
-    parser.add_argument("--metadata-timeout", type=int, default=15, help="Short timeout for API, directory-index and HEAD requests (default: 15)")
+    parser.add_argument("--metadata-timeout", type=int, default=15, help=f"Read inactivity timeout for API, directory-index and HEAD requests, 3-{MAX_READ_TIMEOUT_S} (default: 15)")
     parser.add_argument("--metadata-retries", type=int, default=2, help="Retries for metadata/index requests (default: 2)")
     parser.add_argument("--chirps-request-delay", type=float, default=1.0, help="Minimum delay between CHIRPS file requests, respecting CHC guidance (default: 1 second)")
     parser.add_argument("--reserve-gb", type=float, default=2.0, help="Keep this much free disk space after estimated downloads (default: 2 GB)")
     args = parser.parse_args()
 
-    if (args.timeout < 5 or args.retries < 1 or args.metadata_timeout < 3
+    if (not 5 <= args.timeout <= MAX_READ_TIMEOUT_S or args.retries < 1
+            or not 3 <= args.metadata_timeout <= MAX_READ_TIMEOUT_S
             or args.metadata_retries < 1 or args.chirps_request_delay < 0.5
             or args.chirps_start_year < 1981):
-        parser.error("timeout must be >=5, retries >=1, metadata-timeout >=3, metadata-retries >=1, CHIRPS request delay >=0.5s, and CHIRPS start year >=1981")
+        parser.error(f"timeout must be 5-{MAX_READ_TIMEOUT_S}, retries >=1, metadata-timeout 3-{MAX_READ_TIMEOUT_S}, metadata-retries >=1, CHIRPS request delay >=0.5s, and CHIRPS start year >=1981")
     root = Path(args.data_root).expanduser().resolve()
     make_dirs(root)
     configure_logging(root)
     logging.info("M3 real-data acquisition starting")
     logging.info("WSL data root: %s", root)
     logging.info("Repository should remain separate: original data will NOT be written into Git")
-    logging.info("Metadata timeout/retries: %ss / %s; file timeout/retries: %ss / %s",
-                 args.metadata_timeout, args.metadata_retries, args.timeout, args.retries)
+    logging.info("Metadata timeout/retries: %ss / %s; file timeout/retries: %ss / %s; connect timeout %ss",
+                 args.metadata_timeout, args.metadata_retries, args.timeout, args.retries, CONNECT_TIMEOUT_S)
 
     manifest_path = root / "manifest.json"
     lock_path = root / ".download_m3_inputs.lock"
@@ -600,7 +909,8 @@ def main() -> int:
 
             # Resolve the current pinned geoBoundaries release from its official API.
             logging.info("Resolving current geoBoundaries Kenya ADM1 metadata...")
-            gb_metadata = json.loads(fetch_bytes(GEBOUNDARIES_API, args.metadata_timeout, args.metadata_retries).decode("utf-8-sig"))
+            gb_metadata = json.loads(fetch_bytes(GEBOUNDARIES_API, args.metadata_timeout, args.metadata_retries,
+                                                 limit=GEBOUNDARIES_API_LIMIT).decode("utf-8-sig"))
             meta_path = root / "boundaries/geoboundaries/geoBoundaries-KEN-ADM1-metadata.json"
             if not args.dry_run:
                 if not meta_path.exists():
@@ -641,7 +951,7 @@ def main() -> int:
                     try:
                         chirps_readme_bytes = fetch_bytes(
                             CHIRPS_README, args.metadata_timeout,
-                            args.metadata_retries, limit=5 * 1024 * 1024
+                            args.metadata_retries, limit=CHIRPS_README_LIMIT
                         )
                     except Exception as readme_exc:
                         logging.warning("CHIRPS listing is available, but README retrieval failed; continuing without it: %s", readme_exc)
@@ -733,7 +1043,7 @@ def main() -> int:
                     if ds == "chirps_v3_monthly_africa":
                         chirps_count += 1
                     else:
-                        logging.info("DRY RUN [%s] %s -> %s (%s)", ds, url, dest, human_bytes(size))
+                        logging.info("DRY RUN [%s] %s -> %s (%s)", ds, redact_url(url), dest, human_bytes(size))
                 if chirps_count:
                     logging.info("DRY RUN [CHIRPS] %d monthly Africa TIFFs -> %s", chirps_count,
                                  root / "rainfall/chirps-v3/monthly-africa")

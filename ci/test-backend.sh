@@ -15,7 +15,8 @@
 #   twin               twin/tests: the digital-twin spatial core on real PostgreSQL + PostGIS —
 #                      provisioning, privileges, migrations, PostGIS capability, CRS accuracy, the
 #                      InSAR publication boundary (generations built by the InSAR seeder), backup + drill,
-#                      M3 ingestion (synthetic validator bundle); plus the dev/m3qa validator's offline tests
+#                      M3 ingestion (synthetic validator bundle); plus the dev/m3qa validator's offline tests,
+#                      the M3 input downloader's network-policy tests (dev/scripts/tests/test_download_m3_inputs.py)
 #                      and the M4 building inventory (twin/inventory: DuckDB + spatial/h3 extensions, artificial fixtures);
 #                      M5.1 identity (twin/identity): evidence import (repeat, resume, replay, refusal), source-record
 #                      keys, controlled admission (idempotency, 25 concurrent attempts), lifecycle and lineage safeguards
@@ -119,6 +120,10 @@ case "$suite" in
     # The step crashed once with 139 and no trace (M5.2 WS1; not reproduced in later repetitions): the next occurrence
     # must name its test and frame. -v names each test as it starts. Outcome and coverage are unchanged.
     pe_step m3qa-unittest env PYTHONPATH="$PE_REPO_ROOT/dev" /usr/bin/python3 -X faulthandler -m unittest discover -v -s "$PE_REPO_ROOT/dev/m3qa/tests" -t "$PE_REPO_ROOT/dev"
+    # The M3 input downloader's network-policy regression tests (dev/scripts/download_m3_inputs.py: HTTPS-only
+    # allowlist, redirect and resolved-address checks, timeouts, size limits). Standard library only, a local server
+    # on 127.0.0.1, no external DNS or network. -p: the sibling environmental-downloader suite needs GDAL and is not part of this step.
+    pe_step m3-downloader-unittest /usr/bin/python3 -X faulthandler -m unittest discover -v -s "$PE_REPO_ROOT/dev/scripts/tests" -p test_download_m3_inputs.py
     export TWIN_PG_KEEP_LOG="$PE_REPORTS/twin-cluster.log"
     pe_pytest "$suite" twin "$dir" tests "$@"
     pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"

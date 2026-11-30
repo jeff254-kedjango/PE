@@ -2,9 +2,8 @@
  "recorded": "2026-11-30, M5.2 WS1 final security closure — bandit 1.9.4; starting commit d55b59e",
  "what": "Every bandit finding that stood above the SAST ratchet baseline at d55b59e (267 findings in 82 file/rule pairs — origin above_baseline) and every finding a `# nosec` comment already suppressed in the same and the neighbouring files without a recorded review (origin existing_suppression), each with the outcome of a source-level review: fixed (code changed), verified_false_positive (a `# nosec B###: reason` on the line, recorded in nosec-inventory.json), or owner_decision (NOT closed: still visible to the ratchet). start_line is the line at d55b59e, line the line after this work.",
  "counts": {
-  "above_baseline / fixed": 46,
-  "above_baseline / owner_decision": 5,
-  "above_baseline / verified_false_positive": 216,
+  "above_baseline / fixed": 50,
+  "above_baseline / verified_false_positive": 217,
   "existing_suppression / fixed": 6,
   "existing_suppression / verified_false_positive": 66
  },
@@ -2039,10 +2038,16 @@
    "start_line": 111,
    "line": 111,
    "origin": "above_baseline",
-   "outcome": "owner_decision",
+   "outcome": "fixed",
    "what": "retry_delay(): Retry-After header (remote value) parsed as number, then as HTTP date; when neither parses the exception is dropped and the function falls through to the computed backoff on line 113. Assessment: false positive (same pattern as download_m3_environmental.py backoff()).",
-   "change": "NOT EDITED: .gitleaks.toml:26 records an owner instruction that dev/scripts/download_m3_inputs.py 'must stay byte-identical'; even a comment changes its bytes, so the annotation/fix is left to the owner. Proposed, comment only, on line 112: `pass  # nosec B110: a Retry-After header that is neither a number nor a date is ignored; the computed backoff of the next line applies`",
-   "evidence": "dev/scripts/download_m3_inputs.py:99-113; .gitleaks.toml:25-30"
+   "change": "except narrowed to (TypeError, ValueError, OverflowError, IndexError) — the exceptions the parse raises — and the ignored value is logged at DEBUG (truncated to 64 characters, repr). Non-finite numbers are ignored the same way. No suppression.",
+   "evidence": "dev/scripts/download_m3_inputs.py:361-380 (working tree)",
+   "root_cause": "retry_delay() wrapped the HTTP-date parse in `except Exception: pass`: any exception at all (including a programming error) was hidden, and the remote header value was dropped without a trace. A non-finite number ('nan') also passed float() and made time.sleep() raise ValueError (a retry failed instead of waiting).",
+   "input_path": "Retry-After header of an HTTP 408/425/429/5xx response (remote) -> fetch_bytes / head_size / download_resumable -> retry_delay().",
+   "exploitability": "Low: no security boundary; a server could only influence the wait (bounded 1-180 s). The defect was hidden failure, not an exploit.",
+   "test": "dev/scripts/tests/test_download_m3_inputs.py: RetryDelay.test_unparsable_retry_after_is_logged_and_the_backoff_applies, RetryDelay.test_parsable_retry_after_is_honoured_and_bounded, PreFixBehaviour.test_unparsable_retry_after_is_not_silently_dropped (FAILS on d3539c2: .ci-work/m5-2/ws1-final-security-closure/m5-2-ws1-bandit-closure-d3539c2/evidence/tests/downloader-tests-against-d3539c2.txt)",
+   "result": "pass (fixed); bandit B110 on the file: 0",
+   "closed_in": "M5.2 WS1 final security hardening (2026-11-30), working tree on d3539c2"
   },
   {
    "file": "dev/scripts/download_m3_inputs.py",
@@ -2050,10 +2055,16 @@
    "start_line": 113,
    "line": 113,
    "origin": "above_baseline",
-   "outcome": "owner_decision",
+   "outcome": "verified_false_positive",
    "what": "retry_delay(): random.uniform(0.0, 2.0) is jitter added to a retry delay; no identifier, token or key. Assessment: false positive.",
-   "change": "NOT EDITED: .gitleaks.toml:26 records an owner instruction that dev/scripts/download_m3_inputs.py 'must stay byte-identical'; even a comment changes its bytes, so the annotation/fix is left to the owner. Proposed, comment only, on line 113: `# nosec B311: jitter of a retry delay, not a secret or an identifier`",
-   "evidence": "dev/scripts/download_m3_inputs.py:113"
+   "change": "`# nosec B311: <reason>` on the single line (dev/scripts/download_m3_inputs.py:379); recorded in nosec-inventory.json (count 1, REVIEWED).",
+   "evidence": "dev/scripts/download_m3_inputs.py:379 (working tree)",
+   "root_cause": "random.uniform(0.0, 2.0) is the jitter added to a retry backoff so that retries do not synchronise. Not security relevant: the value is never a secret, token, identifier, nonce or file name and is not disclosed; predicting it gains nothing (it only spreads a delay the client chooses).",
+   "input_path": "retry_delay(attempt) -> time.sleep(); no other use of random in the file (asserted by the test).",
+   "exploitability": "None. A CSPRNG would add nothing.",
+   "test": "dev/scripts/tests/test_download_m3_inputs.py: RetryDelay.test_jitter_is_bounded_backoff_and_the_only_use_of_random",
+   "result": "pass; visible to sast-nosec-audit (bandit --ignore-nosec finds it, the inventory records it)",
+   "closed_in": "M5.2 WS1 final security hardening (2026-11-30), working tree on d3539c2"
   },
   {
    "file": "dev/scripts/download_m3_inputs.py",
@@ -2061,10 +2072,16 @@
    "start_line": 121,
    "line": 121,
    "origin": "above_baseline",
-   "outcome": "owner_decision",
+   "outcome": "fixed",
    "what": "fetch_bytes(url): GET of a metadata/index document. All four call sites pass module constants that are https literals: GEBOUNDARIES_API (lines 406, 603), CHIRPS_INDEX (421), CHIRPS_README (642-643). Assessment: false positive.",
-   "change": "NOT EDITED: .gitleaks.toml:26 records an owner instruction that dev/scripts/download_m3_inputs.py 'must stay byte-identical'; even a comment changes its bytes, so the annotation/fix is left to the owner. Proposed, comment only, on line 121: `# nosec B310: every caller passes one of the https constants GEBOUNDARIES_API / CHIRPS_INDEX / CHIRPS_README`",
-   "evidence": "dev/scripts/download_m3_inputs.py:50-52, :116-121, :406, :421, :603, :642"
+   "change": "Fixed: urllib.request.urlopen (default opener: http, https, file, ftp, data and proxy handlers, redirects to any http/https/ftp host, no address checks, no size limit on downloads) is replaced by open_url() (line 322), the only request path: validate_url() (147: https only, port 443, no user information, no IP literal, EXACT host + path prefix from ALLOWED_SOURCES 99); an opener with no HTTP/file/FTP/data/proxy handler (build_opener 310); every redirect validated, at most 5 (_PolicyRedirectHandler 290); the host resolved once per connection, every A/AAAA answer required to be globally routable, the connection made to that validated address with a 10 s connect timeout, TLS verified against the host name, read inactivity timeout <= 30 s (_PolicyHTTPSConnection 253, resolve_destination 212). Policy refusals (RefusedDownload) are never retried. fetch_bytes keeps its in-memory limit (geoBoundaries API now 1 MiB, CHIRPS index 15 MiB, README 5 MiB).",
+   "evidence": "dev/scripts/download_m3_inputs.py:383-412 (working tree)",
+   "root_cause": "fetch_bytes() called urllib.request.urlopen: the four call sites pass https constants, but the default opener would follow a redirect to any http/https/ftp destination (including loopback/private addresses) and accepts file:// — fetch_bytes(file URL) returned the local file (measured on d3539c2).",
+   "input_path": "GEBOUNDARIES_API, CHIRPS_INDEX, CHIRPS_README (constants) and the redirects their servers return (remote).",
+   "exploitability": "Medium-low: needs a compromised/hijacked approved server or a network attacker able to inject a redirect (plain-http redirects were followed); impact: requests to internal addresses from the build host, local file read into the data root.",
+   "test": "dev/scripts/tests/test_download_m3_inputs.py: UrlPolicy.*, AddressPolicy.*, DownloadFlow.test_disallowed_url_is_never_contacted, SizeLimits.test_metadata_limit_exact_and_plus_one, PreFixBehaviour.test_file_url_is_not_fetched (FAILS on d3539c2)",
+   "result": "pass (fixed); bandit B310 on the file: 0",
+   "closed_in": "M5.2 WS1 final security hardening (2026-11-30), working tree on d3539c2"
   },
   {
    "file": "dev/scripts/download_m3_inputs.py",
@@ -2072,10 +2089,16 @@
    "start_line": 149,
    "line": 149,
    "origin": "above_baseline",
-   "outcome": "owner_decision",
+   "outcome": "fixed",
    "what": "head_size(url): HEAD request for the size estimate, called from main() line 718 for the non-CHIRPS jobs (geoBoundaries staticDownloadLink, HydroBASINS, HydroRIVERS). The URL is NOT always a module constant. It is the 3rd element of a `jobs` entry in main(): (1) HYDROBASINS_URL and HYDRORIVERS_URL — https constants; (2) gb_metadata['staticDownloadLink'] — a field of the JSON document returned by the geoBoundaries API (GEBOUNDARIES_API), checked only for being non-empty (boundaryISO/boundaryType are checked, the link is not); (3) for CHIRPS, urllib.parse.urljoin(CHIRPS_INDEX, href) where href is an <a href> of the remote directory index — only the last path component is matched against ^chirps-v3\\.0\\.YYYY\\.MM\\.tif$, and urljoin keeps the scheme/host of an absolute href. So a remote response can name a file:// or ftp:// URL that urlopen would open (file:// → a local file copied into the data root and recorded in the manifest as if downloaded). Assessment: genuine but low weakness (requires the remote https endpoint or its response to be hostile); here only response headers are read.",
-   "change": "NOT EDITED: .gitleaks.toml:26 records an owner instruction that dev/scripts/download_m3_inputs.py 'must stay byte-identical'; even a comment changes its bytes, so the annotation/fix is left to the owner. Proposed minimal executable change (one check covering lines 149 and 296): in make_request (line 92) or at the top of head_size/download_resumable, `if urllib.parse.urlsplit(url).scheme not in (\"http\", \"https\"): raise DownloadError(...)`, then `# nosec B310: scheme checked (http/https only); URL is a module constant, the geoBoundaries staticDownloadLink or a CHIRPS index link`.",
-   "evidence": "dev/scripts/download_m3_inputs.py:145-149, :603-616 (staticDownloadLink), :718"
+   "change": "Fixed: urllib.request.urlopen (default opener: http, https, file, ftp, data and proxy handlers, redirects to any http/https/ftp host, no address checks, no size limit on downloads) is replaced by open_url() (line 322), the only request path: validate_url() (147: https only, port 443, no user information, no IP literal, EXACT host + path prefix from ALLOWED_SOURCES 99); an opener with no HTTP/file/FTP/data/proxy handler (build_opener 310); every redirect validated, at most 5 (_PolicyRedirectHandler 290); the host resolved once per connection, every A/AAAA answer required to be globally routable, the connection made to that validated address with a 10 s connect timeout, TLS verified against the host name, read inactivity timeout <= 30 s (_PolicyHTTPSConnection 253, resolve_destination 212). Policy refusals (RefusedDownload) are never retried. A refused destination returns None (no estimate) with a warning; the download of the same URL is refused and reported per item.",
+   "evidence": "dev/scripts/download_m3_inputs.py:414-435 (working tree)",
+   "root_cause": "head_size() called urllib.request.urlopen with job URLs, one of which (geoBoundaries staticDownloadLink) is a field of a remote JSON document checked only for being non-empty: the API (or anything able to alter its answer) chose the destination of the HEAD request, any scheme, any host.",
+   "input_path": "GEBOUNDARIES_API JSON 'staticDownloadLink' (remote) / HYDROBASINS_URL / HYDRORIVERS_URL -> main() size estimate -> head_size().",
+   "exploitability": "Medium: SSRF-shaped (HEAD to an internal address or plain-http host from the build host) if the API answer is tampered with; measured on d3539c2: head_size(http://127.0.0.1:...) contacted the server. The geoBoundaries API's link changed host between the acquisition (github.com) and 2026-11-30 (www.geoboundaries.org/data/snapshots/): the destination really is chosen remotely.",
+   "test": "dev/scripts/tests/test_download_m3_inputs.py: Diagnostics.test_head_size_of_refused_destination_is_skipped_with_a_warning, DownloadFlow.test_disallowed_url_is_never_contacted, PreFixBehaviour.test_plain_http_to_loopback_is_not_contacted (FAILS on d3539c2)",
+   "result": "pass (fixed); bandit B310 on the file: 0",
+   "closed_in": "M5.2 WS1 final security hardening (2026-11-30), working tree on d3539c2"
   },
   {
    "file": "dev/scripts/download_m3_inputs.py",
@@ -2083,10 +2106,16 @@
    "start_line": 296,
    "line": 296,
    "origin": "above_baseline",
-   "outcome": "owner_decision",
+   "outcome": "fixed",
    "what": "download_resumable(url, …): the file download itself, called from stage_download (line 501) for every job. The URL is NOT always a module constant. It is the 3rd element of a `jobs` entry in main(): (1) HYDROBASINS_URL and HYDRORIVERS_URL — https constants; (2) gb_metadata['staticDownloadLink'] — a field of the JSON document returned by the geoBoundaries API (GEBOUNDARIES_API), checked only for being non-empty (boundaryISO/boundaryType are checked, the link is not); (3) for CHIRPS, urllib.parse.urljoin(CHIRPS_INDEX, href) where href is an <a href> of the remote directory index — only the last path component is matched against ^chirps-v3\\.0\\.YYYY\\.MM\\.tif$, and urljoin keeps the scheme/host of an absolute href. So a remote response can name a file:// or ftp:// URL that urlopen would open (file:// → a local file copied into the data root and recorded in the manifest as if downloaded). Assessment: genuine but low weakness (requires the remote https endpoint or its response to be hostile); here the body is written to the destination file.",
-   "change": "NOT EDITED: .gitleaks.toml:26 records an owner instruction that dev/scripts/download_m3_inputs.py 'must stay byte-identical'; even a comment changes its bytes, so the annotation/fix is left to the owner. Proposed: the same scheme check as for line 149 (before the retry loop of download_resumable, so a refused URL is not retried), then the same annotation.",
-   "evidence": "dev/scripts/download_m3_inputs.py:273-296, :421-436 (chirps_listing / urljoin), :491-501 (stage_download), :603-616"
+   "change": "Fixed: urllib.request.urlopen (default opener: http, https, file, ftp, data and proxy handlers, redirects to any http/https/ftp host, no address checks, no size limit on downloads) is replaced by open_url() (line 322), the only request path: validate_url() (147: https only, port 443, no user information, no IP literal, EXACT host + path prefix from ALLOWED_SOURCES 99); an opener with no HTTP/file/FTP/data/proxy handler (build_opener 310); every redirect validated, at most 5 (_PolicyRedirectHandler 290); the host resolved once per connection, every A/AAAA answer required to be globally routable, the connection made to that validated address with a 10 s connect timeout, TLS verified against the host name, read inactivity timeout <= 30 s (_PolicyHTTPSConnection 253, resolve_destination 212). Policy refusals (RefusedDownload) are never retried. Plus: a finite per-source limit (DOWNLOAD_LIMITS 124: largest verified artifact + 25 %, whole MiB), refused before writing when declared, and enforced while streaming (at most limit+1 bytes read, nothing beyond the limit written; the refused .part is removed); stage_download refuses a source with no recorded limit; chirps_listing() keeps only links naming a file directly in the official index directory.",
+   "evidence": "dev/scripts/download_m3_inputs.py:546-697, 715-745, 796-819 (working tree)",
+   "root_cause": "download_resumable() called urllib.request.urlopen with the same remote-chosen URLs (geoBoundaries staticDownloadLink; CHIRPS links taken from the remote directory index — urljoin keeps an absolute href's own scheme and host), followed any redirect, had no address checks and NO size limit: a response of any length was written to disk.",
+   "input_path": "geoBoundaries API JSON (remote) and CHIRPS index HTML hrefs (remote) -> jobs -> stage_download() -> download_resumable().",
+   "exploitability": "Medium: SSRF to internal addresses, plain-http downloads, disk exhaustion by an unbounded response (ended only by the free-space check per item).",
+   "test": "dev/scripts/tests/test_download_m3_inputs.py: DownloadFlow.* (allowed, valid official redirect, unapproved/http/IP/file redirect, private-address redirect, 5 redirects allowed, 6th refused, DNS failure, prohibited answers), SizeLimits.* (exact limit accepted, limit+1 refused, stream stopped at limit, declared size refused, resume total, per-source values), TimeoutsAndInterruptions.*, Diagnostics.*, PreFixBehaviour.test_plain_http_to_loopback_is_not_contacted (FAILS on d3539c2)",
+   "result": "pass (fixed); bandit B310 on the file: 0",
+   "closed_in": "M5.2 WS1 final security hardening (2026-11-30), working tree on d3539c2"
   },
   {
    "file": "ops/backup/benchmarks/bench_lock.py",
@@ -3738,5 +3767,6 @@
    "change": "comment only",
    "evidence": "weespas/scripts/legacy_adoption.py:77-80, :311-318"
   }
- ]
+ ],
+ "updated": "2026-11-30, M5.2 WS1 final security hardening (start d3539c2): the five dev/scripts/download_m3_inputs.py rows closed (4 fixed, 1 verified_false_positive); no owner_decision row remains."
 }

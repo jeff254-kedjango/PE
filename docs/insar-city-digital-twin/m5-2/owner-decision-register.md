@@ -361,3 +361,17 @@ Evidence: `ws1-final-security-closure-report.md` (same directory) and
 6. **Evidence needed.** A staging deployment on 3.12; the suites above.
 7. **Blocked?** The code and CI are done; the deployment is the owner's / operations' action.
 
+---
+
+# Update — M5.2 WS1 final security hardening and Bandit closure (2026-11-30)
+
+The text above is unchanged. Evidence: `ws1-bandit-closure-report.md` (same directory) and
+`.ci-work/m5-2/ws1-final-security-closure/m5-2-ws1-bandit-closure-d3539c2/`.
+
+| ID | What happened | Still needs the owner? |
+|---|---|---|
+| OD-18 | **Resolved by the owner's brief for this task**, which authorised modifying `dev/scripts/download_m3_inputs.py` for the security remediation. Option (a)'s patch was not applied; a stricter fix replaced it: HTTPS-only exact-host allowlist, validated redirects (max 5), resolved-address checks, a 10 s connect / ≤ 30 s read inactivity timeout, per-source size limits. Result: 4 findings fixed, 1 reviewed suppression (B311 retry jitter); `sast-bandit` exits 0; M3 QA 58 pass | No |
+| OD-10 / OD-17 | One suppression added: `dev/scripts/download_m3_inputs.py` B311 (count 1, `REVIEWED`), with a test | Acknowledgement, as for the others |
+| — | Behaviour changes the operator should know: the downloader no longer uses environment proxies, and `--timeout` defaults to 30 s (maximum 30). The CHIRPS per-file limit (12 MiB) is derived from the raster dimensions, not from an observed file (`data.chc.ucsb.edu` unreachable); confirm it once the host is reachable | Awareness |
+
+No other entry was decided, closed or changed.

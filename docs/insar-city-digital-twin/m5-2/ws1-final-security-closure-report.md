@@ -1,5 +1,11 @@
 # M5.2 WS1 — Final Residual Security Closure and Corrective Hardening Report
 
+> **Later update (2026-11-30, M5.2 WS1 final security hardening).** The five `dev/scripts/download_m3_inputs.py`
+> findings that this report leaves BLOCKED on OD-18 (§9.5, D8 / D9) were closed afterwards, under an authorisation in
+> that task's brief: 4 fixed in code and 1 reviewed suppression; `sast-bandit` exits 0. The proposed patch of §9.5 was
+> not applied; a stricter remediation replaced it. See `ws1-bandit-closure-report.md` (same directory). The text
+> below is unchanged, as the historical record of this trajectory.
+
 **Date:** 2026-11-30 · **Starting commit:** `d55b59ed1a672c91ef84a8c34e1fbdc32c38c12e` (`main`) · **State of this
 work:** uncommitted changes in the working tree; nothing staged, committed, pushed, merged or promoted.
 

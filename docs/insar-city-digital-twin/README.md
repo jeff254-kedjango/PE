@@ -11,9 +11,10 @@ territories of Nairobi, Mombasa and Nakuru counties**.
 > | M1 — architecture | documents 01–07: the **proposed** architecture; not every part is built | 01–07, ADRs |
 > | M2 — spatial core | **implemented** (the `twin` PostGIS database, roles, migrations, InSAR publication boundary) | [08](08-m2-spatial-foundation.md) |
 > | M3 — environmental foundation | technical **ACCEPTED WITH LIMITATIONS** (2026-11-24); external distribution **NOT CLEARED** (legal review pending) | [09](09-m3-environmental-acceptance.md) §F |
+> | M3 rainfall providers (ADR-0013) | TAMSAT 3.1 **implemented and verified**; NASA GPM IMERG V07B **implemented but not fully verified** (needs an Earthdata account); CHIRPS kept as the M3 record only | [`dev/rainfall/README.md`](../../dev/rainfall/README.md) |
 > | M4 — building inventory | **implemented and executed on the acquired real data** (Stage 3, 2026-11-27); **not accepted** — no independent reference sample, thresholds provisional | [`twin/inventory/README.md`](../../twin/inventory/README.md) (no separate `10-…` document was written) |
 > | M5.1 — identity foundation | **implemented** (backend); no admission policy approved | [11](11-m5-1-identity-foundation.md), [m5-1/](m5-1/) |
-> | M5.2 Workstream 1 — identity operations | **implemented**; engineering acceptance **NOT COMPLETE** (one open criterion: the CHIRPS download-size limit is unverified); matching quality on real data and performance **NOT VERIFIED**; **not owner-accepted** | [12](12-m5-2-identity-operations.md), [m5-2/](m5-2/ws1-bandit-closure-report.md) §16 |
+> | M5.2 Workstream 1 — identity operations | **implemented**; engineering acceptance tracked in the [acceptance register](engineering-acceptance-register.md) (the CHIRPS criterion of 2026-11-30 is superseded by ADR-0013); real-world matching quality and performance **deferred to the evaluation phase**; **not owner-accepted** | [12](12-m5-2-identity-operations.md), [m5-2/](m5-2/ws1-bandit-closure-report.md) §16 |
 > | M5.2 Workstream 2 and later (M6–M16) | **not started** | [07](07-milestone-dependencies-and-risk-register.md) |
 >
 > - Statements about existing code in [01-current-state-audit.md](01-current-state-audit.md) are as of baseline
@@ -43,8 +44,9 @@ territories of Nairobi, Mombasa and Nakuru counties**.
 | 12a | [m5-2/](m5-2/ws1-acceptance-gap-closure-report.md) | **M5.2 WS1 acceptance-gap closure:** [report](m5-2/ws1-acceptance-gap-closure-report.md) (security attribution and remediation, M3 QA stability, paired WS1.a / WS1.b performance, matching accuracy status, exposure review, browser E2E history, acceptance matrix) · [owner decision register OD-1 … OD-12](m5-2/owner-decision-register.md) · [real-world ground-truth plan](m5-2/ground-truth-acquisition-plan.md) (proposal) |
 | 12b | [m5-2/ws1-residual-hardening-report.md](m5-2/ws1-residual-hardening-report.md) | **M5.2 WS1 residual security, identity-integrity and acceptance hardening:** reconciliation of the two trajectories' evidence; the `# nosec` audit and suppression gate; the cross-service JWT trust matrix (and the Weespas access-token fix); the twin API's route / control matrices (explicit environment, https to the session authority, no contract in production, explicit review grant, audit events, limits); database role / privilege matrix and the dwelling-privacy gap with a tested row-security prototype; idempotency review; vulnerability-gate and secret-scan corrections; key-path record; M3 crash, performance and sample-size reviews; the updated [owner decision register](m5-2/owner-decision-register.md) (OD-1 … OD-17). **M5.2 WS1 remains not accepted.** |
 | 12c | [m5-2/ws1-final-security-closure-report.md](m5-2/ws1-final-security-closure-report.md) | **M5.2 WS1 final residual security closure:** atomic rate limiting, strict vulnerability-acceptance format, safe baseline refresh, the inherited Bandit backlog reviewed finding by finding, Pillow 13.0.0 / Weespas on Python 3.12, the database access matrix for dwelling records (OD-12); new owner decisions OD-18, OD-19 |
-| 12d | [m5-2/ws1-bandit-closure-report.md](m5-2/ws1-bandit-closure-report.md) | **M5.2 WS1 Bandit closure and acceptance verification:** the last five Bandit findings closed in the M3 input downloader (HTTPS-only allowlist, redirect and resolved-address checks, timeouts, size limits); §16 the acceptance verification — outcome **NOT COMPLETE** (CHIRPS size limit unverified), environment-proxy decision OD-20. The [owner decision register](m5-2/owner-decision-register.md) now runs OD-1 … OD-20 |
-| — | [decisions/](decisions/README.md) | Architecture decision records ADR-0001 to ADR-0012 |
+| 12d | [m5-2/ws1-bandit-closure-report.md](m5-2/ws1-bandit-closure-report.md) | **M5.2 WS1 Bandit closure and acceptance verification:** the last five Bandit findings closed in the M3 input downloader (HTTPS-only allowlist, redirect and resolved-address checks, timeouts, size limits); §16 the acceptance verification — outcome **NOT COMPLETE** (CHIRPS size limit unverified), environment-proxy decision OD-20. The [owner decision register](m5-2/owner-decision-register.md) now runs OD-1 … OD-21 |
+| 13 | [engineering-acceptance-register.md](engineering-acceptance-register.md) | **The engineering acceptance register:** every engineering requirement of the current phase with its numerical target, test conditions, command, measured result, status and evidence; the requirements deferred to real-world evaluation; ADC-01 … ADC-12 |
+| — | [decisions/](decisions/README.md) | Architecture decision records ADR-0001 to ADR-0014 (0013 rainfall providers, 0014 adaptive data contribution) |
 | — | Diagrams: [system context](diagrams/01-system-context.md) · [containers](diagrams/02-container-architecture.md) · [data lifecycle](diagrams/03-data-lifecycle.md) · [identity ERD](diagrams/04-asset-identity-erd.md) · [trust boundaries](diagrams/05-security-trust-boundaries.md) | Mermaid |
 
 ## Ground rules this package enforces
@@ -67,8 +69,8 @@ and left for the named milestone to fix.
 
 ## Where to start now
 
-1. The status table above, then the newest report: [m5-2/ws1-bandit-closure-report.md](m5-2/ws1-bandit-closure-report.md) §16.
-2. The open owner decisions: [m5-2/owner-decision-register.md](m5-2/owner-decision-register.md) (OD-1 … OD-20) and
+1. The status table above, then the [engineering acceptance register](engineering-acceptance-register.md).
+2. The open owner decisions: [m5-2/owner-decision-register.md](m5-2/owner-decision-register.md) (OD-1 … OD-21, reviewed 2026-11-30) and
    [m5-1/owner-decisions.md](m5-1/owner-decisions.md) (D-1 … D-12).
 3. The next milestones and their dependencies: [07 §2](07-milestone-dependencies-and-risk-register.md#2-milestone-mapping).
 4. The licence verification backlog in [03 §4](03-data-source-catalogue.md#4-verification-backlog-blocking-items).

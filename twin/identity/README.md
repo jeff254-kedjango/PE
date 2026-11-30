@@ -7,6 +7,12 @@ cross-source match proposals, reviewer adjudication, lifecycle, the property hie
 identity-review workbench of the twin web client (`InSAR-Final-main/frontend`). Design, rules and limits of M5.2:
 `docs/insar-city-digital-twin/12-m5-2-identity-operations.md`.
 
+**Real-world matching accuracy and performance evaluation are deferred until completion of the software engineering
+phase. They will require independently labelled reference data and approved performance targets.** For identity this means the matcher's precision and recall on real buildings and the identity-stability
+checks across real releases. The synthetic evaluation below is engineering validation, not real-world accuracy. The
+reference labels (`match_label_set`, `match_label`) are the first purpose of the planned data-contribution platform
+(ADR-0014, ADC-08 … ADC-11).
+
 Design, schema, rules and limits: `docs/insar-city-digital-twin/11-m5-1-identity-foundation.md`.
 Schema: `twin/migrations/0006_m5_identity_evidence.sql`, `0007_m5_identity_admission.sql`,
 `0008_m5_identity_hardening.sql` (M5.1b; verified in M5.1c: `docs/insar-city-digital-twin/m5-1/m5-1c-verification.md`).

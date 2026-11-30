@@ -1,5 +1,9 @@
 # M3 environmental acquisition — CHIRPS v3 stage
 
+> **2026-11-30: CHIRPS is no longer the supported rainfall source.** Rainfall now comes from TAMSAT 3.1 and NASA GPM
+> IMERG V07B (ADR-0013, [`../rainfall/README.md`](../rainfall/README.md)). This stage and its crops are kept as the
+> record of the accepted M3 generation: backward compatibility, not a dependency of rainfall ingestion.
+
 `dev/scripts/download_m3_environmental.py` acquires the M3 environmental inputs. This note covers
 only the CHIRPS v3 rainfall stage. The DEM, WorldCover and SoilGrids stages are unchanged.
 

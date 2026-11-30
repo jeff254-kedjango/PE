@@ -1,7 +1,12 @@
 # CI — automated regression and release gates
 
-Every check in GitHub Actions is a script in this directory, and the scripts run unchanged on a
-developer machine. Nothing in a workflow file does work that a local command cannot reproduce.
+Every check is a script in this directory and runs on the local development machine. **Development and verification
+are local** (owner decision of 2026-11-30): a change is verified by running these scripts locally (`ci/verify.sh
+<tier>` runs a whole tier exactly as the workflows define it), and the results are recorded in
+[`../docs/insar-city-digital-twin/engineering-acceptance-register.md`](../docs/insar-city-digital-twin/engineering-acceptance-register.md).
+GitHub is the remote repository only. The workflow files in `.github/` describe the same gates declaratively.
+Development does not depend on GitHub Actions or on hosted runs, and their absence is not a blocker. Nothing in a
+workflow file does work that a local command cannot reproduce.
 
 | Document | Contents |
 |---|---|
@@ -150,6 +155,10 @@ The `gate` job runs `if: always()` and passes only if **every** job its tier req
 the gate's per-tier expectations differ from the jobs that actually run.
 
 ## Release policy
+
+The rules below are written for GitHub's branch protection, should hosted runs be used. Under the local-only policy,
+the same gates are applied by running `ci/verify.sh pr` (before merging into `main`) and `ci/verify.sh release`
+(before a release) locally, and their recorded results are the evidence.
 
 ### Required before merge into `main`
 

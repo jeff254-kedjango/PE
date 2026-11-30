@@ -16,6 +16,7 @@ from PE.twin.api.session_authority import AuthorityUnavailable, SessionAuthority
 from PE.twin.db import ConfigurationError
 from PE.twin.identity import hierarchy as H
 from PE.twin.identity import importer as I
+from PE.twin.migrate import latest_version as _latest_version
 from PE.twin.identity import keys as K
 from PE.twin.identity import lifecycle as L
 from PE.twin.identity import matching as M
@@ -84,7 +85,7 @@ def test_every_data_path_needs_a_weespas_session(api, keys):
     # liveness and readiness are the only anonymous paths, and they disclose nothing about data
     assert api.client.get("/healthz").json() == {"status": "ok", "version": "1.0.0"}
     ready = api.client.get("/readyz")
-    assert ready.status_code == 200 and ready.json()["checks"]["database"]["schema_version"] == 10
+    assert ready.status_code == 200 and ready.json()["checks"]["database"]["schema_version"] == _latest_version()
     assert set(ready.json()["checks"]) == {"database", "session_authority", "reviewer_write_path", "token_verification"}
 
 

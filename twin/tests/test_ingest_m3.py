@@ -72,7 +72,9 @@ def test_migrations_0003_to_0005_are_ready_audited_and_register_the_m3_sources(t
     with twin.superuser().connect() as c:
         st = c.execute(text("""SELECT DISTINCT internal_use, distribution_clearance, legal_review FROM data_source
                                 WHERE source_id LIKE 'm3.%'""")).all()
-        other = c.execute(text("SELECT DISTINCT internal_use FROM data_source WHERE source_id NOT LIKE 'm3.%'")).all()
+        # rain.* (migration 0011) carries its own owner authorisation (the rainfall-provider decision of 2026-11-30)
+        other = c.execute(text("SELECT DISTINCT internal_use FROM data_source WHERE source_id NOT LIKE 'm3.%' "
+                               "AND source_id NOT LIKE 'rain.%'")).all()
     # internal engineering use is authorised (owner decision); distribution clearance and legal review stay PENDING
     assert st == [("authorized_internal_engineering", "pending_legal_review", "pending")]
     assert other == [("not_authorized",)]             # nothing outside M3 is touched by the M3 authorisation

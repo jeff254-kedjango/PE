@@ -16,6 +16,25 @@ reviewer.
 > **not** a predictive collapse model — that needs construction-quality data the
 > radar cannot see.
 
+## Status (2026-11-30)
+
+| Area | State |
+|---|---|
+| Read-only risk API, dataset generations, session-authority checks, map UI | **Implemented and verified** (`ci/test-backend.sh insar`, floor 478; `ci/test-frontend.sh insar-frontend`, floor 49) |
+| Active dataset | **synthetic** for all five areas of interest (`docs/DATASETS.md` §8); no real observation is served |
+| Real InSAR pipeline (HyP3 → MintPy → join) | implemented as build-time scripts; producing a real, validated generation for the counties is **M7** (not started) |
+| Identity-review workbench of the twin (`?view=identity`) | **Implemented and verified** (`ci/test-twin-e2e.sh`); it talks to the twin API |
+| Rainfall context | reads TAMSAT 3.1 / NASA GPM IMERG V07B (not CHIRPS); not used in scoring |
+
+**Real-world matching accuracy and performance evaluation are deferred until completion of the software engineering
+phase. They will require independently labelled reference data and approved performance targets.** For InSAR this
+covers two things:
+- the per-building score's agreement with field-verified ground movement;
+- the listing ↔ building and building ↔ permanent-identity links.
+
+A structural flag is engineer-contributed data. When the Weespas data-contribution platform exists (ADR-0014), flags
+and field observations will arrive through it rather than through a fixed export.
+
 ---
 
 ## Screenshots
@@ -56,7 +75,11 @@ Key pipeline scripts (`backend/scripts/`):
 - `reproject_hyp3.py`, `clip_to_common_grid.py` — align ASC/DESC stacks to one grid.
 - `decompose.py` — decompose ascending+descending into vertical / east-west motion.
 - `fetch_gacos.py` — GACOS atmospheric correction.
-- `fetch_env_context.py` — soil, shoreline, riparian, reclaimed-land context.
+- `fetch_env_context.py` — soil, shoreline, riparian, reclaimed-land context; the rainfall-anomaly series reads the
+  validated TAMSAT 3.1 or NASA GPM IMERG V07B monthly crops of the PE rainfall data root (`dev/rainfall/`, ADR-0013;
+  one provider per series, `INSAR_RAINFALL_PROVIDER`, default `tamsat`). It no longer downloads CHIRPS. The production
+  join (`join_insar.py`) leaves `rainfall_anom_mm` NULL rather than fabricate it: rainfall is **not** an input of
+  the collapse score.
 - `open_buildings_footprints.py`, `osm_footprints.py` — building footprints.
 - `join_insar.py`, `postprocess.py` — join InSAR pixels to buildings, score them.
 - `seed_synthetic.py` — generate a plausible synthetic dataset for a dry run.

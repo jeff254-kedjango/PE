@@ -8,6 +8,10 @@ Design, schemas, contracts, evidence: **this README** (the planned `docs/insar-c
 was never written; see "Known limitations (R2)"). The reference-data contract `pe-m4-reference-sample/1` is specified in
 the module docstring of `quality.py`. The permanent identity built on these runs is M5: `twin/identity/README.md`.
 
+**Real-world matching accuracy and performance evaluation are deferred until completion of the software engineering
+phase. They will require independently labelled reference data and approved performance targets.** For the inventory this means completeness,
+precision, recall and positional accuracy (Stage 4, `assess`), which need an independent reference sample.
+
 | Module | Purpose |
 |---|---|
 | `config.py` | counties, source registry (source id, catalogue ref, licence record), parameters — all PROVISIONAL / PROPOSED |

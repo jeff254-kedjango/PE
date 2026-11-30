@@ -45,7 +45,7 @@ flowchart LR
 | M | Name | Prerequisites | Architectural dependencies | Key outputs | Verification requirements |
 |---|---|---|---|---|---|
 | 2 | County-Wide Geospatial Infrastructure | M1 package; licence verification of DS-ADM-001/002 (03 §4) | ADR-0001, 0002, 0005, 0006, 0009, 0010, 0012 | `twin` PostGIS DB (reviewed migration), object storage, STAC catalogue, boundary + hierarchy load for 3 counties, coverage registry, `twin-api` identify/features/coverage, MVT tiles, doc/link/Mermaid CI checks, ODPC registration decision | 05 P-01–P-05 measured on RD-1; boundary QC (05 §6.4); 100% boundary provenance; coverage state reported for 3/3 counties |
-| 3 | Environmental and Geographic Base Layers | M2 | ADR-0002 (CRS/grid), 0005 (COG/STAC), 0009 | DEM (DSM labelled), hydrology over full upstream extent, land cover, soils, rainfall; slope derivatives | 05 §6.5; processing extent ⊇ upstream catchments; nodata reported per county |
+| 3 | Environmental and Geographic Base Layers | M2 | ADR-0002 (CRS/grid), 0005 (COG/STAC), 0009 | DEM (DSM labelled), hydrology over full upstream extent, land cover, soils, rainfall (TAMSAT 3.1 + NASA GPM IMERG V07B as separate layers, ADR-0013; CHIRPS kept as the M3 record); slope derivatives | 05 §6.5; processing extent ⊇ upstream catchments; nodata reported per county |
 | 4 | County-Wide Building Inventory | M2; VHR reference imagery (R-03); ODbL strategy (ADR-0008) | ADR-0001 (DuckDB batch), 0004 | Multi-source candidate footprints for 3 counties; QC reference sample ≥ 300/county | 05 §6.1 precision/recall/duplicates/positional by stratum and county |
 | 5 | Permanent Asset Identity and Property Hierarchy | M4 | ADR-0003, 0004 | Identity registry, xrefs (incl. InSAR `building_id`, Weespas listings, commerce shops), lineage, parts, dwellings (restricted), review queue; Weespas resolver re-pointed from DuckDB file to API | 05 §6.2; ID stability test across two source releases; DPIA for dwellings |
 | 6 | 3D Digital Twin Baseline | M3, M5 | ADR-0007, 0011 | LoD1 3D Tiles county-wide; terrain; selection by `wsp_id`; deck.gl vs CesiumJS benchmark | 05 P-07–P-10 on LC and SC; height labelling rules (02 §7.2) |
@@ -55,7 +55,7 @@ flowchart LR
 | 10 | Critical Infrastructure Intelligence | M5; partner agreements (R-01) | ADR-0003, 06 §2 C4 | Roads, bridges, dams, utilities, facilities with sensitivity classes | 05 §6.8; 100% sensitivity class |
 | 11 | Urban Planning and Living-Conditions Intelligence | M5, M6 | 02 §7.4 | Sunlight/shadow/separation as geometric measures; ward indicators | Geometric-vs-legal labelling review; height σ gating |
 | 12 | Building Condition and Property Intelligence | M5, M7 | ADR-0004, 06 | Condition attributes as assertions; BIM ingest (IFC) | Provenance 100%; DPIA |
-| 13 | Field Intelligence and Professional Verification | M12; credential source (R-04) | 06 §6 | Credential records, assignments, evidence workflow, object-storage evidence, general audit log in use | 05 §6.9; access-control tests per category |
+| 13 | Field Intelligence and Professional Verification | M12; credential source (R-04) | 06 §6 | Credential records, assignments, evidence workflow, object-storage evidence, general audit log in use. **Proposed extension (ADR-0014, owner confirmation OD-21):** the adaptive data-contribution platform — purpose-declared uploads, automated validation, quarantine, registration with provenance, automatic downstream availability and refresh (ADC-01 … ADC-07, ADC-10) | 05 §6.9; access-control tests per category |
 | 14 | Neighbourhood and Commerce Intelligence | M5 | ADR-0003 (xref commerce `shops`) | Business/service locations linked to buildings; licence-filtered places | Per-feature licence check 100% (DS-COM-001) |
 | 15 | 4D Digital Twin and Integrated Risk Intelligence | M6, M7, M8, M9, M10, M13 | ADR-0004 bi-temporal | History APIs, temporal comparison, integrated risk with coverage-aware composition | Bi-temporal correctness tests; never "safe" from missing inputs |
 | 16 | Complete UX, Production Hardening and County-Wide Release | All | All | Containerised deployment, gateway wiring (incl. commerce), HA, SLO monitoring, security review, removal of dev seed credentials | 05 P-01–P-13 all measured and passing; DR drill; pen test |
@@ -64,7 +64,7 @@ flowchart LR
 
 | Kind | Items |
 |---|---|
-| Agreed decisions | Retain existing services, InSAR pipeline and frontends; M1 is documentation-only (brief §15) |
+| Agreed decisions | Retain existing services, InSAR pipeline and frontends; M1 is documentation-only (brief §15); ADR-0013 rainfall providers; ADR-0014 adaptive data contribution (principle); local-only development and verification (owner directive 2026-11-30) |
 | Recommended, awaiting validation | ADR-0001 … ADR-0007, ADR-0009 … ADR-0011 |
 | Open questions | Q-01 … Q-08 (below), ADR-0008 (licensing strategy), ADR-0012 (authoritative boundary source) |
 | External dependencies | Survey of Kenya, county governments, KeNHA/KURA/KeRRA, NWHSA/WRA, KSA, water utilities, professional bodies, VHR imagery vendor, legal counsel |

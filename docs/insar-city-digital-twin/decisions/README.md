@@ -34,5 +34,7 @@ Status vocabulary:
 | [ADR-0010](ADR-0010-vector-tile-delivery.md) | MVT from PostGIS plus PMTiles for static layers | Recommended — server implementation open (Q-03) |
 | [ADR-0011](ADR-0011-3d-tiles-citymodel.md) | OGC 3D Tiles 1.1 for delivery; CityJSON for exchange | Recommended — awaiting validation (M6) |
 | [ADR-0012](ADR-0012-authoritative-boundary-source.md) | County boundary source | OPEN — external dependency (Q-01, R-01) |
+| [ADR-0013](ADR-0013-rainfall-providers-tamsat-imerg.md) | Rainfall providers: TAMSAT 3.1 and NASA GPM IMERG V07B (CHIRPS kept for M3 history only) | Agreed (owner, 2026-11-30) |
+| [ADR-0014](ADR-0014-adaptive-data-contribution.md) | Weespas as an adaptive, multi-purpose geospatial data-contribution platform | Agreed (owner, 2026-11-30) as a principle — not implemented |
 
 The **agreed** baseline from the Milestone 1 brief, §15, is that M1 is documentation-only and existing services, pipelines and frontends are retained. It is recorded here and is not a separate ADR.

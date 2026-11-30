@@ -1,6 +1,6 @@
 # Weespas Backend — Current State (authoritative)
 
-_Last reconciled: 2026-06-22; corrected 2026-11-30 (routers, schema management, runtime, tests)._
+_Last reconciled: 2026-06-22; corrected 2026-11-30 (routers, schema management, runtime, tests, direction). Application overview: [`README.md`](README.md)._
 
 This is the single source of truth for what the backend **actually is today**.
 The older docs (`README_V2.md`, `BACKEND_ARCHITECTURE.md`, `MIGRATION_GUIDE.md`,
@@ -40,6 +40,20 @@ describes.
   synchronous fallback. Analytics caching uses stale-while-revalidate.
 - **Analytics:** per-visitor session middleware, GeoIP (MaxMind), engagement /
   heatmap / funnel aggregations.
+
+## Direction — adaptive, multi-purpose data contribution (agreed principle; not implemented)
+
+Weespas is to become a platform where authorised professionals contribute datasets for declared purposes, and
+accepted data flows automatically, traceably and reversibly to the services that use it:
+- survey, ground control, footprints, infrastructure, reference labels, training and validation data, rainfall;
+- automated purpose-specific validation, quarantine, registration with provenance, automatic downstream availability
+  and refresh;
+- gated, versioned recalibration or retraining with rollback.
+
+Decision, requirements ADC-01 … ADC-12 and their status:
+[`../docs/insar-city-digital-twin/decisions/ADR-0014-adaptive-data-contribution.md`](../docs/insar-city-digital-twin/decisions/ADR-0014-adaptive-data-contribution.md).
+Nothing of the upload, validation or adaptation path exists in this backend yet. The proposed milestone is M13
+(extended), pending owner decision OD-21.
 
 ## Configuration (env-driven)
 Settings load via `pydantic-settings` from `.env` (git-ignored). See

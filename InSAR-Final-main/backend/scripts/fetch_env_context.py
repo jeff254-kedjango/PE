@@ -7,7 +7,7 @@ Each fetcher:
   - downloads the source data into `backend/data/raw/env/<source>/<aoi>/...`
     so reruns are cache hits, not network calls
   - returns per-building arrays (riparian/shoreline/soil/NDVI) or per-AOI
-    quarterly scalars (CHIRPS/GRACE)
+    quarterly scalars (rainfall/GRACE)
 
 The integration point is `assemble_env_context(aoi, lons, lats, periods)` which
 calls every fetcher and returns a single dict ready to drop into the parquet
@@ -17,7 +17,8 @@ the pipeline still completes and the UI can label the column missing.
 Honesty:
   - SoilGrids ISRIC WRB Reference Soil Groups: real, 250 m raster, sampled at centroid
   - OSM Overpass waterways / coastline: real, distance-to-nearest from centroid
-  - CHIRPS-2.0 monthly precip: real, ~5 km, sampled at AOI center, z-score per quarter
+  - Rainfall: TAMSAT 3.1 (0.0375°) or NASA GPM IMERG V07B (0.1°) monthly crops from the PE rainfall data root
+    (dev/rainfall, ADR-0013), ONE provider per series, sampled at AOI center, anomaly per quarter
   - GRACE-FO mascons (JPL RL06): real, ~300 km, AOI-wide TWS anomaly
   - Sentinel-2 L2A NDVI via Microsoft Planetary Computer: real, monthly median
   - `reclaimed_land`: derived downstream from the real `soil_class` — SoilGrids
@@ -411,13 +412,16 @@ def fetch_soil_class(
 
 
 # ============================================================================
-# CHIRPS — monthly rainfall anomaly
+# Rainfall — monthly anomaly from the PE rainfall data root (TAMSAT 3.1 / NASA GPM IMERG V07B; ADR-0013)
 # ============================================================================
+# The CHIRPS-2.0 download this replaced fetched from data.chc.ucsb.edu, which is unreachable from the build host.
+# The rainfall layers are now acquired, cropped and validated by dev/rainfall into PE_RAINFALL_DATA_ROOT; this reads
+# those crops. ONE provider per series (INSAR_RAINFALL_PROVIDER, default "tamsat"): the two are different
+# satellite-derived estimates and are never mixed in one anomaly. IMERG's monthly mean rate (mm/hr) is converted to a
+# monthly total with the factor its manifest record carries (hours in the month); TAMSAT is already a total in mm.
+# The production join leaves rainfall_anom_mm NULL (join_insar.build_parquets); this is used by assemble_env_context.
 
-CHIRPS_MONTHLY_URL = (
-    "https://data.chc.ucsb.edu/products/CHIRPS-2.0/global_monthly/cogs/"
-    "chirps-v2.0.{year}.{month:02d}.cog"
-)
+RAINFALL_PROVIDERS = ("tamsat", "imerg")
 
 
 @dataclass
@@ -440,69 +444,77 @@ def _months_in_window(periods: Iterable[date]) -> list[tuple[int, int]]:
     return sorted(months)
 
 
-def fetch_chirps_anomaly(
+def rainfall_root() -> Path:
+    import os
+    return Path(os.environ.get("PE_RAINFALL_DATA_ROOT") or Path.home() / ".local" / "share" / "pe-rainfall")
+
+
+def rainfall_crops(root: Path, provider: str) -> dict[tuple[int, int], dict]:
+    """(year, month) -> the manifest record of that month's validated crop for `provider` (dev/rainfall)."""
+    if provider not in RAINFALL_PROVIDERS:
+        raise ValueError(f"rainfall provider must be one of {RAINFALL_PROVIDERS}, got {provider!r}")
+    path = root / "manifest.json"
+    if not path.exists():
+        return {}
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if doc.get("format") != "pe-rainfall-manifest/1":
+        raise ValueError(f"{path}: not a pe-rainfall-manifest/1 manifest")
+    out = {}
+    for rel, rec in doc.get("files", {}).items():
+        if rec.get("role") == "processed_crop" and rec.get("provider") == provider:
+            y, m = int(rec["month"][:4]), int(rec["month"][5:7])
+            out[(y, m)] = {**rec, "path": root / rel}
+    return out
+
+
+def _rasterio_sampler(path: Path, lon: float, lat: float) -> float | None:
+    import rasterio
+    with rasterio.open(path) as src:
+        v = float(next(src.sample([(lon, lat)]))[0])
+        nodata = src.nodata
+    return None if (nodata is not None and v == nodata) or not math.isfinite(v) or v < 0 else v
+
+
+def fetch_rainfall_anomaly(
     aoi: AOI,
     periods: list[date],
-) -> list[QuarterlyValue]:
-    """Per-quarter rainfall z-score anomaly at AOI center.
+    *,
+    provider: str | None = None,
+    root: Path | None = None,
+    sampler=None,
+) -> tuple[list[QuarterlyValue], str]:
+    """Per-quarter rainfall anomaly (mm) at the AOI center from ONE provider's validated monthly crops.
 
-    CHIRPS-2.0 monthly grid is 5 km. We download one COG per (year, month)
-    in the observation window, sample at the AOI center, and compute a
-    z-score per quarter using the climatology of the whole 24/60-month
-    window as the reference distribution.
-
-    Real signal, real source. Cached per (year, month) under
-    `data/raw/env/chirps/`. Returns one value per period; None if the
-    download or sample fails.
+    The value is the quarter's total minus three times the mean monthly total of the months found in the
+    window — the same definition the CHIRPS fetcher used. Returns (values, provider); a quarter with no
+    month available is None. Nothing is downloaded here: run dev/rainfall first.
     """
-    cache_dir = RAW_ENV_DIR / "chirps"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-
-    months = _months_in_window(periods)
-    monthly_mm: dict[tuple[int, int], float] = {}
-
-    import requests
-    try:
-        import rasterio
-    except ImportError:
-        print("  ! rasterio not available for CHIRPS sampling", file=sys.stderr)
-        return [QuarterlyValue(p, None) for p in periods]
-
-    for (y, m) in months:
-        cog = cache_dir / f"chirps_{y}_{m:02d}.cog"
-        if not cog.exists() or cog.stat().st_size == 0:
-            url = CHIRPS_MONTHLY_URL.format(year=y, month=m)
-            try:
-                print(f"  → CHIRPS: {y}-{m:02d}", file=sys.stderr)
-                r = requests.get(url, timeout=120)
-                r.raise_for_status()
-                cog.write_bytes(r.content)
-            except Exception as e:
-                print(f"  ! CHIRPS {y}-{m:02d} fetch failed: {e}", file=sys.stderr)
-                continue
+    import os
+    provider = provider or os.environ.get("INSAR_RAINFALL_PROVIDER", "tamsat")
+    root = root or rainfall_root()
+    if sampler is None:
         try:
-            with rasterio.open(cog) as src:
-                vals = list(src.sample([(aoi.center_lon, aoi.center_lat)]))
-            v = float(vals[0][0])
-            if v < 0:  # CHIRPS nodata is typically -9999
-                continue
-            monthly_mm[(y, m)] = v
-        except Exception as e:
-            print(f"  ! CHIRPS {y}-{m:02d} sample failed: {e}", file=sys.stderr)
+            import rasterio  # noqa: F401
+        except ImportError:
+            print("  ! rasterio not available for rainfall sampling", file=sys.stderr)
+            return [QuarterlyValue(p, None) for p in periods], provider
+        sampler = _rasterio_sampler
+    crops = rainfall_crops(root, provider)
+    monthly_mm: dict[tuple[int, int], float] = {}
+    for ym in _months_in_window(periods):
+        rec = crops.get(ym)
+        if rec is None:
+            print(f"  ! rainfall {provider} {ym[0]}-{ym[1]:02d}: no validated crop in {root}", file=sys.stderr)
             continue
-
+        v = sampler(rec["path"], aoi.center_lon, aoi.center_lat)
+        if v is not None:
+            monthly_mm[ym] = v * float(rec["to_monthly_total_mm_factor"])
     if not monthly_mm:
-        return [QuarterlyValue(p, None) for p in periods]
-
-    series = np.array(list(monthly_mm.values()), dtype=np.float64)
-    mean_mm = float(series.mean())
-    std_mm = float(series.std()) or 1.0
-
+        return [QuarterlyValue(p, None) for p in periods], provider
+    mean_mm = float(np.mean(list(monthly_mm.values())))
     out: list[QuarterlyValue] = []
     for p in periods:
-        # Quarter total = sum of the three months starting at p.
-        total = 0.0
-        n_have = 0
+        total, n_have = 0.0, 0
         for k in range(3):
             mm = p.month + k
             yy = p.year + (mm - 1) // 12
@@ -510,15 +522,9 @@ def fetch_chirps_anomaly(
             if (yy, mm) in monthly_mm:
                 total += monthly_mm[(yy, mm)]
                 n_have += 1
-        if n_have == 0:
-            out.append(QuarterlyValue(p, None))
-            continue
-        # Reported value: rainfall anomaly in mm — quarter total minus the
-        # equivalent climatology total. Composite-risk treats positive values
-        # as "wetter than average".
-        clim_total = mean_mm * 3.0
-        out.append(QuarterlyValue(p, total - clim_total))
-    return out
+        # Reported value: quarter total minus the equivalent climatology total; positive = wetter than average.
+        out.append(QuarterlyValue(p, None if n_have == 0 else total - mean_mm * 3.0))
+    return out, provider
 
 
 # ============================================================================
@@ -689,6 +695,7 @@ class EnvBundle:
     rainfall_anom_mm:  dict[date, float | None]  # per-quarter, AOI-scalar
     groundwater_anom:  dict[date, float | None]  # per-quarter, AOI-scalar
     ndvi_per_quarter:  dict[date, np.ndarray]    # per-quarter, per-building
+    rainfall_provider: str | None = None          # the ONE provider rainfall_anom_mm came from (ADR-0013)
 
 
 def assemble_env_context(
@@ -711,7 +718,8 @@ def assemble_env_context(
     soil = fetch_soil_class(aoi, centroid_lons, centroid_lats)
     ripa = fetch_riparian_dist_m(aoi, centroid_lons, centroid_lats)
     shor = fetch_shoreline_dist_m(aoi, centroid_lons, centroid_lats)
-    chirps = {q.period: q.value for q in fetch_chirps_anomaly(aoi, periods)}
+    rain_values, rain_provider = fetch_rainfall_anomaly(aoi, periods)
+    rain = {q.period: q.value for q in rain_values}
     grace = {q.period: q.value for q in fetch_grace_anomaly(aoi, periods)}
 
     ndvi: dict[date, np.ndarray] = {}
@@ -726,7 +734,8 @@ def assemble_env_context(
         soil_class=soil,
         riparian_dist_m=ripa,
         shoreline_dist_m=shor,
-        rainfall_anom_mm=chirps,
+        rainfall_anom_mm=rain,
+        rainfall_provider=rain_provider,
         groundwater_anom=grace,
         ndvi_per_quarter=ndvi,
     )

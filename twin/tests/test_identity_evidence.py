@@ -44,19 +44,27 @@ def test_upgrade_from_the_m2_m3_baseline_keeps_every_object_and_row(new_twin):
     before = catalog_lines(db.superuser())
     counts = table_counts(db.superuser(), ("asset", "asset_geometry_version", "observation", "provenance", "data_source"))
     ids = rows(db.superuser(), "SELECT wsp_id, asset_uid::text, status FROM asset ORDER BY 1")
-    assert db.migrate() == [6, 7, 8, 9, 10]                  # 0008 (M5.1b), 0009 (M5.2), 0010 (WS1.b) are additive: still ONE changed line below
+    assert db.migrate() == list(range(6, M.latest_version() + 1))   # 0008 (M5.1b), 0009 (M5.2), 0010 (WS1.b), 0011 (rainfall) are additive
     after = catalog_lines(db.superuser())
     lost = sorted(before - after)
-    # The ONE definition that changed: the event-type list of asset_lineage, re-created as a superset.
-    assert len(lost) == 1 and lost[0].startswith("con asset_lineage asset_lineage_event_type_check ")
+    # The TWO definitions that changed, each re-created as a superset: the event-type list of asset_lineage (0009)
+    # and the storage-area list of raster_asset (0011, rainfall).
+    lineage = [x for x in lost if x.startswith("con asset_lineage asset_lineage_event_type_check ")]
+    storage = [x for x in lost if x.startswith("con raster_asset raster_asset_storage_area_check ")]
+    assert len(lost) == 2 and len(lineage) == 1 and len(storage) == 1
     widened = [x for x in after if x.startswith("con asset_lineage asset_lineage_event_type_check ")]
     assert len(widened) == 1
     for value in ("split", "merge", "demolished", "replaced_by", "geometry_refined", "extension"):
-        assert f"'{value}'" in lost[0] and f"'{value}'" in widened[0]          # nothing that was allowed is refused now
+        assert f"'{value}'" in lineage[0] and f"'{value}'" in widened[0]       # nothing that was allowed is refused now
+    areas = [x for x in after if x.startswith("con raster_asset raster_asset_storage_area_check ")]
+    assert len(areas) == 1
+    for value in ("PE_M3_DATA_ROOT", "PE_M3_DERIVED_ROOT"):
+        assert f"'{value}'" in storage[0] and f"'{value}'" in areas[0]
+    assert "'PE_RAINFALL_DATA_ROOT'" in areas[0] and "'PE_RAINFALL_DATA_ROOT'" not in storage[0]
     after_counts = table_counts(db.superuser(), ("asset", "asset_geometry_version", "observation", "provenance", "data_source"))
     assert {k: after_counts[k] for k in ("asset", "asset_geometry_version", "observation", "provenance")} == \
            {k: counts[k] for k in ("asset", "asset_geometry_version", "observation", "provenance")}
-    assert after_counts["data_source"] == counts["data_source"] + 2            # Microsoft footprints, M4 candidates
+    assert after_counts["data_source"] == counts["data_source"] + 4            # Microsoft footprints, M4 candidates; TAMSAT, IMERG
     assert rows(db.superuser(), "SELECT wsp_id, asset_uid::text, status FROM asset ORDER BY 1") == ids
     # identities issued before the upgrade are on the ledger
     assert rows(db.superuser(), "SELECT wsp_id, asset_uid::text FROM wsp_identity_ledger ORDER BY 1") == [(w, u) for w, u, _ in ids]
@@ -70,7 +78,7 @@ def test_fresh_install_and_upgrade_give_the_same_schema(new_twin):
     fresh, upgraded = new_twin(), new_twin(target=5)
     upgraded.migrate()
     assert catalog_lines(fresh.superuser()) == catalog_lines(upgraded.superuser())
-    assert M.latest_version() == 10         # 0010: M5.2 WS1.b hardening (9: M5.2 identity operations; 8: M5.1b; 7: M5.1a)
+    assert M.latest_version() == 11         # 0011: rainfall providers (10: M5.2 WS1.b; 9: M5.2 identity operations; 8: M5.1b; 7: M5.1a)
 
 
 def test_asset_identity_columns_keep_their_m2_semantics(twin):

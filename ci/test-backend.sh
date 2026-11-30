@@ -16,7 +16,8 @@
 #                      provisioning, privileges, migrations, PostGIS capability, CRS accuracy, the
 #                      InSAR publication boundary (generations built by the InSAR seeder), backup + drill,
 #                      M3 ingestion (synthetic validator bundle); plus the dev/m3qa validator's offline tests,
-#                      the M3 input downloader's network-policy tests (dev/scripts/tests/test_download_m3_inputs.py)
+#                      the M3 input downloader's network-policy tests (dev/scripts/tests/test_download_m3_inputs.py),
+#                      the rainfall providers' tests (dev/rainfall/tests: TAMSAT 3.1, NASA GPM IMERG V07B)
 #                      and the M4 building inventory (twin/inventory: DuckDB + spatial/h3 extensions, artificial fixtures);
 #                      M5.1 identity (twin/identity): evidence import (repeat, resume, replay, refusal), source-record
 #                      keys, controlled admission (idempotency, 25 concurrent attempts), lifecycle and lineage safeguards
@@ -124,6 +125,10 @@ case "$suite" in
     # allowlist, redirect and resolved-address checks, timeouts, size limits). Standard library only, a local server
     # on 127.0.0.1, no external DNS or network. -p: the sibling environmental-downloader suite needs GDAL and is not part of this step.
     pe_step m3-downloader-unittest /usr/bin/python3 -X faulthandler -m unittest discover -v -s "$PE_REPO_ROOT/dev/scripts/tests" -p test_download_m3_inputs.py
+    # The rainfall providers (dev/rainfall: TAMSAT 3.1, NASA GPM IMERG V07B; ADR-0013): HTTPS policy, Earthdata Login
+    # flow, resume and size limits against a local server; reading, orientation and cropping of provider-structured
+    # SYNTHETIC files with the system GDAL; validation and bundles. No external network, DNS or credentials.
+    pe_step rainfall-unittest env PYTHONPATH="$PE_REPO_ROOT/dev" /usr/bin/python3 -X faulthandler -m unittest discover -v -s "$PE_REPO_ROOT/dev/rainfall/tests" -t "$PE_REPO_ROOT/dev"
     export TWIN_PG_KEEP_LOG="$PE_REPORTS/twin-cluster.log"
     pe_pytest "$suite" twin "$dir" tests "$@"
     pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"

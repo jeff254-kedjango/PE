@@ -408,3 +408,58 @@ interchangeable.
    filtering verified.
 5. **Blocked?** No. No configured environment depends on a proxy.
 
+
+---
+
+# Update — engineering-phase directive (2026-11-30): what is settled, and what is still the owner's
+
+The owner's directive of 2026-11-30 **settles** five matters. They are recorded here so that no later document treats
+them as open:
+
+| Settled | How | Where recorded |
+|---|---|---|
+| Development and verification are **local only**; GitHub is the remote and backup only | the absence of hosted CI is **not** a development blocker, and no document asks for billing to be resolved | root `README.md` §Development policy; `ci/README.md` |
+| **Rainfall providers: TAMSAT 3.1 and NASA GPM IMERG V07B**; CHIRPS is not a dependency | ADR-0013 | `dev/rainfall/README.md`; migration 0011 |
+| **Real-world matching accuracy and performance evaluation follow the software engineering phase** | it is sequenced, not cancelled: it needs independently labelled data and approved targets | root `README.md`; `engineering-acceptance-register.md` §Deferred |
+| **Weespas becomes an adaptive, multi-purpose data-contribution platform** (principle) | ADR-0014, requirements ADC-01 … ADC-12 | ADR-0014; `weespas/README.md`, `weespas/STATE.md` |
+| Measurable acceptance criteria for every engineering requirement | the engineering acceptance register | `engineering-acceptance-register.md` |
+
+**Consequence for D-2, D-3, D-11, OD-4, OD-7 and OD-8.** These remain owner decisions, but they belong to the
+**real-world evaluation phase**:
+- matching thresholds and automatic merging;
+- the reference sample and its labelling;
+- approved performance targets.
+
+They no longer block the software engineering phase. Their safe defaults stay in force: every match is reviewed,
+nothing is merged automatically, and every target is PROPOSED.
+
+## Still the owner's — review of each outstanding decision
+
+Each entry gives:
+- **Issue:** the question to decide.
+- **Why it matters:** its consequence.
+- **Options**, with their consequences.
+- **Recommendation.**
+- **Continues meanwhile:** engineering that proceeds without the decision.
+
+Nothing here is decided by engineering.
+
+| ID | Issue | Why it matters | Options → consequences | Recommendation | Continues meanwhile |
+|---|---|---|---|---|---|
+| **OD-12** (with D-5, D-6) | Who may read dwelling-level records at the **database** level | `twin_api` can read every dwelling row directly. The API hides them; the database does not (pinned by `test_database_privilege_boundary.py`) | (a) application-only enforcement for a pilot → simplest, but a stolen read credential exposes dwellings; (b) row-level security on the dwelling tables (prototype tested, not shipped) → closes the gap; one migration and a role change; (c) separate schema → strongest, larger change | **(b)** before any real dwelling data is loaded | everything; real dwelling records stay refused at registration |
+| **OD-9** | 82 inherited dependency advisories carry the CI author's `ACCEPTED pending upgrade` dispositions | an approval by the person who wrote the gate is not an owner approval | (a) approve them as they are → recorded acceptance; (b) require upgrades by service, on a schedule → engineering work per service; (c) leave them unapproved → the gate passes, but the risk is not owned | **(b)**, with (a) for advisories that have no fix | every gate passes today; upgrades can be planned per service |
+| **OD-19** | Deploy Weespas on Python 3.12 | Pillow 13.0.0 (the fix for a HIGH advisory and 42 others) does not install on 3.10. A 3.10 deployment fails at install time | (a) 3.12 → supported until 2028-10; verified locally; (b) 3.11 → shorter support; (c) stay on 3.10 with Pillow 12.3.0 → reopens the advisories | **(a)** | all local work; the deployment environment has not been inspected |
+| **OD-20** | May the M3 downloader run behind an outbound proxy | it no longer uses environment proxies. No checked-in configuration needs one | (a) no proxy (current); (b) an explicit HTTPS `CONNECT` proxy that the proxy itself must trust for address filtering; (c) urllib's environment proxies → not recommended | **(a)** until a proxy-only network exists | everything (the rainfall client follows the same rule) |
+| **OD-21 (new)** | Where the adaptive data-contribution platform (ADR-0014) is built | it must be traceable to a milestone with scope and criteria; no milestone number may be invented | (a) extend **M13** (credentials, evidence workflow) with ADC-01 … ADC-07 and ADC-10, put ADC-08 … ADC-11's first use (reference data, calibration) in the real-world evaluation phase, and put production operation in M16 → no new milestone; (b) a dedicated workstream → clearer ownership, roadmap change | **(a)** | requirements and criteria are recorded; nothing is built before the milestone starts |
+| **D-1 / OD-5** | The production admission policy: which candidates may become permanent identities | without a policy row no real candidate is admitted; with a careless one, wrong identities are minted permanently | (a) no policy (current) → no real identities; (b) single-source admission above a confidence floor → identities for well-evidenced buildings, review for the rest; (c) broader → more identities, more risk | (b) once D-3's reference sample exists | all software; registration is fully implemented and tested on synthetic runs |
+| **OD-1 / OD-2 / OD-14** | Exposure of the twin API beyond the internal network, its boundaries, and the gateway rate limits | the API is cleared for nothing yet; per-process limits are backstops only | (a) internal only (current); (b) expose behind the gateway with the proposed `limit_req` rates after D-4 → reviewer access from outside | (a) until D-4 and OD-12 are decided | all; the gateway block exists, disabled |
+| **OD-3** | Who holds the review grant in production | production requires an explicit grant, and nobody is named | name the reviewers / an operating role | name at least two reviewers (needed for OD-16) | all; tests use test reviewers |
+| **OD-6 / OD-16** | Physical merges and splits: who authorises them, and whether a second person must confirm | they change identities permanently | (a) refused (current); (b) one reviewer; (c) two-person rule | (c) | all |
+| **OD-13** | The token contract: `iss` / `aud`, a twin scope, one key per service | the verifier side exists, switched off | switch it on with a key-rotation plan, or keep today's tokens | switch on before external exposure | all |
+| **OD-15** | Revocation for Mobility tokens | Mobility verifies offline: a signed-out session's token works until it expires | (a) session-authority check like Commerce and InSAR (engineering work; one round trip per request); (b) short token lifetime; (c) as is | (a) before Mobility handles real rides | all other work |
+| **D-4** | Licence review of the footprint sources (and of the M3 and rainfall sources: distribution pending) | nothing may be shown or exported outside internal engineering before it | legal review | complete it before any exposure (OD-1) | all internal engineering |
+| **OD-10 / OD-17** | Acknowledge the secret-scan exceptions and the 335 reviewed `# nosec` suppressions | they are engineering conclusions, not owner acceptances | acknowledge / ask for changes | acknowledge | all |
+| **OD-11** | The M3 QA native crash (once, 2026-11-28; not reproduced in 80+ runs) as a known risk | an unexplained crash in a QA tool | accept as monitored, or fund a dedicated reliability task | accept as monitored; the CI step prints the stack of any recurrence | all |
+| **D-7, D-12** | Confirm the M5.1 database rules (an identity only through an admission; sealed evidence) | they are on; confirmation makes them policy | confirm / relax | confirm | all |
+| **D-8, D-9, D-10** | A separate identity-writer role; which run is current; the full-scale acceptance run on a fresh cluster | operational design | per each entry in `m5-1/owner-decisions.md` | as recommended there (D-8 split, D-9 explicit activation, D-10 fresh cluster) | all |
+| **IMERG credentials** (not a policy decision) | a NASA Earthdata Login account for the project, with the GES DISC application approved | without it no real IMERG granule can be downloaded (ADR-0013) | create the account / decide whose account it is | create a project account; keep its credentials out of the repository (`~/.netrc`, mode 600) | everything; IMERG is tested against a local server |

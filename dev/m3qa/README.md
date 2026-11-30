@@ -3,6 +3,10 @@
 `dev/m3qa` validates the acquired M3 inputs and the products derived from them, and writes the structured
 acceptance results and the database ingestion bundle.
 
+> Rainfall after M3: the M3 acceptance validated the CHIRPS crops, and they remain part of that accepted generation.
+> The supported rainfall providers are now TAMSAT 3.1 and NASA GPM IMERG V07B (ADR-0013). They are validated and
+> ingested by [`../rainfall/`](../rainfall/README.md), in their own data root, not by `m3qa`.
+
 - Results and decision: `docs/insar-city-digital-twin/09-m3-environmental-acceptance.md`.
 - Evidence: `dev/bench/results/m3/` (original acceptance run) and `dev/bench/results/m3/remediation/` (remediation).
 

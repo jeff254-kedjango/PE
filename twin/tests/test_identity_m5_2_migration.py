@@ -25,15 +25,17 @@ NEW_TABLES = ("match_run", "match_proposal", "adjudication_request", "identity_a
               "identity_resolution_member", "asset_registration", "asset_hierarchy", "restricted_access_audit")
 
 
-def test_migrations_0009_and_0010_are_the_only_new_migrations_and_earlier_files_are_untouched():
+def test_migrations_0009_and_0010_are_the_m5_2_migrations_and_earlier_files_are_untouched():
     import hashlib
     import re
     import subprocess
     from pathlib import Path
     repo = Path(__file__).resolve().parents[2]
-    files = sorted(p.name for p in (repo / "twin" / "migrations").glob("*.sql"))
+    all_files = sorted(p.name for p in (repo / "twin" / "migrations").glob("*.sql"))
+    files = all_files[:10]
     assert files[-2:] == ["0009_m5_2_identity_operations.sql", "0010_m5_2_identity_hardening.sql"]
-    assert len(files) == 10 and MG.latest_version() == 10
+    # later migrations (0011 rainfall providers, …) follow; they are tested with their own feature
+    assert all(int(n[:4]) > 10 for n in all_files[10:]) and MG.latest_version() == len(all_files)
     # 0001 … 0008 are byte-identical to the M5.1c commit, and 0009 to the WS1.a commit that introduced it: a
     # migration that may have been applied somewhere is never edited (its recorded checksum would stop the runner)
     for name in files[:-1]:
@@ -66,7 +68,7 @@ def test_the_recorded_migration_history_matches_the_files(new_twin):
     for start in (None, 8, 9):
         db = new_twin(target=start) if start is not None else new_twin()
         if start is not None:
-            assert db.migrate() == list(range(start + 1, 11))
+            assert db.migrate() == list(range(start + 1, MG.latest_version() + 1))
         eng = db.superuser()
         with eng.connect() as c:
             cols = {r[0] for r in c.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'twin_schema_migrations'"))}
@@ -114,7 +116,7 @@ def test_an_m5_1_database_with_identities_upgrades_to_m5_2_without_touching_a_ro
                               "recorded_at FROM asset_lineage ORDER BY 1")
     before = catalog_lines(sup)
 
-    assert db.migrate() == [9, 10]
+    assert db.migrate(target=10) == [9, 10]                             # the M5.2 migrations (later ones are tested with their features)
 
     assert table_counts(sup) == before_counts                            # no row moved, changed or removed
     for t, digest in before_rows.items():
@@ -125,7 +127,7 @@ def test_an_m5_1_database_with_identities_upgrades_to_m5_2_without_touching_a_ro
     assert ops.scalar("SELECT count(*) FROM asset_lineage WHERE actor_subject IS NOT NULL OR adjudication_request_uid IS NOT NULL") == 0
     assert all(ops.scalar(f"SELECT count(*) FROM {t}") == 0 for t in NEW_TABLES)                  # nothing was invented
     after = catalog_lines(sup)
-    assert after == catalog_lines(new_twin().superuser())                # the schema of a fresh install
+    assert after == catalog_lines(new_twin(target=10).superuser())                # the schema of a fresh install
     # what the upgrade changed of the EXISTING schema — exactly three definitions, nothing lost otherwise
     lost = sorted(before - after)
     assert [x.split(" ")[:3 if x.startswith("con ") else 2] for x in lost] == [
@@ -140,7 +142,10 @@ def test_an_m5_1_database_with_identities_upgrades_to_m5_2_without_touching_a_ro
         assert P.audit(c, db.model) == []
     for role in ("twin_worker", "twin_api", "twin_reviewer"):
         with db.engine(role).connect() as c:
-            assert schema_check.ready(c, db.model) == [], role
+            # ready() at the 0010 state: the schema at version 10 AND no more than runtime privileges
+            assert schema_check.findings(c, db.model, expected_version=10) + P.runtime_self_check(
+                c, append_only=db.model.append_only, guards=db.model.guards, schema=db.model.schema,
+                migration_only=db.model.migration_only) == [], role
 
     # M5.1 rules still hold after the upgrade …
     with w.connect() as c:
@@ -189,7 +194,7 @@ def test_the_unique_current_geometry_index_refuses_an_upgrade_of_inconsistent_da
     with db.worker().begin() as c:
         c.execute(text("UPDATE asset_geometry_version SET superseded_at = now(), valid_to = now() WHERE version = 1 AND asset_uid IN "
                        "(SELECT asset_uid FROM asset_geometry_version WHERE version = 2)"))
-    assert db.migrate() == [9, 10]
+    assert db.migrate(target=10) == [9, 10]                             # the M5.2 migrations (later ones are tested with their features)
     eng.dispose()
 
 
@@ -202,7 +207,7 @@ def test_an_incomplete_import_made_before_the_upgrade_is_still_unusable_and_stil
             raise KeyboardInterrupt("simulated stop")
     with pytest.raises(KeyboardInterrupt):
         I.import_run(eng, ws1_runs["a"], evidence_class="artificial_test_fixture", options=I.Options(log=lambda m: None, batch_rows=20, fault=stop))
-    assert db.migrate() == [9, 10]
+    assert db.migrate(target=10) == [9, 10]                             # the M5.2 migrations (later ones are tested with their features)
     install_policies(db)
     rid = ws1_runs["manifest_a"]["processing_run_id"]
     # nothing of an incomplete import is registered or matched
@@ -246,7 +251,7 @@ def test_a_migration_that_fails_at_its_very_end_leaves_no_trace_and_is_applied_o
         with db.engine(role).connect() as c:
             assert schema_check.findings(c, db.model, expected_version=version - 1) == [], role
     monkeypatch.setattr(MG, "MIGRATIONS_DIR", real_dir)
-    assert db.migrate() == list(range(version, 11))
+    assert db.migrate() == list(range(version, MG.latest_version() + 1))
     assert catalog_lines(sup) == catalog_lines(new_twin().superuser())
     sup.dispose()
 
@@ -336,10 +341,10 @@ def test_a_migration_whose_backend_is_terminated_is_rolled_back_and_the_lock_is_
             assert schema_check.findings(c, db.model, expected_version=9) == [], role
     # retry, then idempotent re-execution
     monkeypatch.setattr(MG, "MIGRATIONS_DIR", real_dir)
-    assert db.migrate() == [10]
-    assert db.migrate() == []
+    assert db.migrate(target=10) == [10]                                # the WS1.b migration
+    assert db.migrate(target=10) == []
     assert _one(sup, "SELECT max(version) FROM twin_schema_migrations") == 10
-    assert catalog_lines(sup) == catalog_lines(new_twin().superuser())
+    assert catalog_lines(sup) == catalog_lines(new_twin(target=10).superuser())
     assert _all(sup, "SELECT event_seq FROM asset_lineage ORDER BY event_seq") == [(1,), (2,), (3,)]      # the rows survived and are numbered
     assert {t: v for t, v in rows().items() if t not in ("asset_lineage", "twin_schema_migrations")} == {
         t: v for t, v in before_rows.items() if t not in ("asset_lineage", "twin_schema_migrations")}
@@ -406,11 +411,11 @@ def test_a_database_that_runs_ws1a_upgrades_to_0010_without_touching_a_row_and_g
     before_rows, before = digest(), catalog_lines(sup)
     assert before_rows["identity_adjudication"][0] == 3 and before_rows["asset_hierarchy"][0] == 2
 
-    assert db.migrate() == [10]
+    assert db.migrate(target=10) == [10]                                # the WS1.b migration
 
     assert digest() == before_rows                                       # every row of every table, value for value
     after = catalog_lines(sup)
-    assert after == catalog_lines(new_twin().superuser())                # fresh install ≡ upgrade
+    assert after == catalog_lines(new_twin(target=10).superuser())                # fresh install ≡ upgrade
     changed = sorted({" ".join(x.split(" ")[:2]) for x in (before - after)})
     assert changed == ["fn twin_adjudication_request_check", "fn twin_asset_hierarchy_check", "fn twin_asset_lineage_check",
                        "fn twin_identity_adjudication_check", "fn twin_identity_resolution_check"]
@@ -444,7 +449,10 @@ def test_a_database_that_runs_ws1a_upgrades_to_0010_without_touching_a_row_and_g
         assert P.audit(c, db.model) == []
     for role in ("twin_worker", "twin_api", "twin_reviewer"):
         with db.engine(role).connect() as c:
-            assert schema_check.ready(c, db.model) == [], role
+            # ready() at the 0010 state: the schema at version 10 AND no more than runtime privileges
+            assert schema_check.findings(c, db.model, expected_version=10) + P.runtime_self_check(
+                c, append_only=db.model.append_only, guards=db.model.guards, schema=db.model.schema,
+                migration_only=db.model.migration_only) == [], role
     # the request filed before the upgrade is decided after it; the decisions made before it read as they did
     assert J.apply(w, pending)["status"] == "applied"
     assert ops.scalar("SELECT count(*) FROM identity_adjudication WHERE status = 'applied'") == 4

@@ -1,6 +1,6 @@
 # Weespas Backend — Current State (authoritative)
 
-_Last reconciled: 2026-06-22._
+_Last reconciled: 2026-06-22; corrected 2026-11-30 (routers, schema management, runtime, tests)._
 
 This is the single source of truth for what the backend **actually is today**.
 The older docs (`README_V2.md`, `BACKEND_ARCHITECTURE.md`, `MIGRATION_GUIDE.md`,
@@ -16,15 +16,21 @@ describes.
 ## Architecture
 - **Layers:** `models/` · `schemas/` · `services/` · `routers/` · `middleware/`
   · `core/`.
-- **15 routers** (`main.py`), all under `/api/v1`: properties, auth, contact,
-  agents, admin, staff, media, analytics, favorites, dismissals, sessions, me,
-  saved_searches, role_applications.
+- **25 routers** (`main.py`): properties, auth, contact, agents, admin, staff, media, analytics, favorites,
+  dismissals, sessions, me, saved_searches, role_applications, billing, metering, notifications, policy,
+  reveal, commerce, insar, insar_telemetry, structural_flags, flag_reviews and internal_auth (the
+  service-to-service session introspection, `POST /internal/auth/introspect`, SECURITY.md §11.12).
 - **Database: PostgreSQL is the live DB.** `core/config.py` → `core/database.py`
   builds a SQLAlchemy engine from `DATABASE_URL` (e.g.
   `postgresql://…@localhost:5432/commercial`), pool_size=10, max_overflow=20.
-  Schema is created via `Base.metadata.create_all` (`create_tables()`), **not**
-  Alembic. The legacy `weespas.db` SQLite file has been removed (was unused).
-- **Auth:** JWT (HS256, `python-jose`) + bcrypt (`passlib`); OTP login via
+  Schema: **Alembic** (`migrations/versions/`, 15 revisions, `25fdd2cab350` baseline → `e8f9a0b1c2d3`).
+  Start-up behaviour is `DATABASE_SCHEMA_STARTUP`: `create` (development / test: `create_all`) or `verify`
+  (the default with `APP_ENV=production`: refuses to serve unless the schema is at this release). In production
+  the schema changes only through `python -m PE.weespas.scripts.db_migrate` with its own credential
+  (`ci/README.md`, `ops/README.md`). The legacy `weespas.db` SQLite file has been removed (was unused).
+- **Auth:** access tokens are JWT (HS256, `python-jose`) + bcrypt (`passlib`); the tokens other services
+  verify (Commerce, InSAR telemetry) are RS256, verified there with the public key only. Every signed-in
+  request is checked against the session authority (per-device sessions, SECURITY.md §11.12). OTP login via
   Africa's Talking SMS. Helpers in `services/auth_service.py`.
 - **RBAC:** roles user/agent/staff/admin; `require_agent/staff/admin`
   dependencies + `verify_property_ownership` (admins bypass). Multi-role via the
@@ -47,13 +53,12 @@ Settings load via `pydantic-settings` from `.env` (git-ignored). See
   `REDIS_URL`, `CELERY_*`.
 
 ## Run
+Python **3.12** (Pillow 13.0.0 needs ≥ 3.11). Imports are rooted at `PE.weespas`, so run through the launcher:
 ```bash
 cd weespas
-python -m venv .venv && source .venv/bin/activate   # (.venv already present)
-pip install -r requirements.txt
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cp .env.example .env        # then fill in DATABASE_URL + SECRET_KEY
-uvicorn main:app --reload --port 8000
-# docs at /docs, health at /health
+../dev/weespas-backend.sh   # uvicorn PE.weespas.main:app on :8000; docs at /docs, health at /health
 ```
 
 Seed data: `seed.py` → `seed_expanded.py` → `seed_stats.py` (see `setup_db.sh`);
@@ -61,15 +66,15 @@ analytics demo data: `seed_analytics_edges.py`, `seed_heatmaps.py`.
 
 ## Test
 ```bash
-cd weespas && pytest        # starter suite under tests/ (DB-independent)
+ci/test-backend.sh weespas            # main suite (≥ 787 tests; SQLite file + private Redis)
+ci/test-backend.sh weespas-postgres   # tests/postgres (≥ 468 tests; real PostgreSQL)
 ```
-See `tests/README.md`. Covers app boot, JWT/bcrypt, and RBAC logic.
+See `tests/README.md`.
 
 ## Known follow-ups (not done — tracked for later)
-1. **Migrations.** ~14 ad-hoc `add_*.py` / `backfill_*.py` / `migrate_*.py`
-   scripts at the repo root act as an informal migration history. Replace with
-   **Alembic** (init, baseline current schema, retire the scripts). Deferred
-   because they run against the live `commercial` DB.
+1. ~~**Migrations.**~~ **Done:** Alembic is in use (baseline `25fdd2cab350`); production schema changes go
+   through `scripts/db_migrate.py`. Still open: the 12 older ad-hoc `add_*.py` / `backfill_*.py` /
+   `migrate_*.py` scripts are still in the directory and have not been retired.
 2. **Secret rotation.** The values now in `.env` are the previously-leaked ones.
    Rotate the Postgres password and regenerate `SECRET_KEY` before any shared
    deploy (rotating `SECRET_KEY` logs all users out).
@@ -85,7 +90,7 @@ See `tests/README.md`. Covers app boot, JWT/bcrypt, and RBAC logic.
    --email <address> --phone-last4 <DDDD>` against an account that already signed
    up and verified its phone; later admins are granted by an admin in the admin panel. See
    `SECURITY.md` §11.
-5. **Production CORS.** `main.py` allows a localhost origin list with
-   `allow_methods=["*"]`/`allow_headers=["*"]` — restrict origins/methods in prod.
-6. **Test depth.** Current suite is starter-level; add HTTP-layer integration
-   tests against a transactional session fixture.
+5. **Production CORS.** Origins come from `CORS_ORIGINS` (default: the local Vite ports) — set it to the real
+   frontend origin(s) in production; `main.py` still allows `allow_methods=["*"]` / `allow_headers=["*"]`.
+6. ~~**Test depth.**~~ Two CI suites now run (≥ 787 + ≥ 468 tests), including HTTP-layer journeys
+   (`tests/README.md`).

@@ -20,7 +20,7 @@ acceptance results and the database ingestion bundle.
 |---|---|---|
 | System Python with the GDAL bindings (`python3-gdal`) and numpy | Python 3.10.12, GDAL 3.4.1, PROJ 8.2.1, GEOS 3.10.2, numpy 1.21.5 | no virtualenv, no new dependency |
 | Network | only for `fetch-licences` and `acquire-soilgrids` | ISRIC files.isric.org, provider licence pages |
-| For database integration | the twin virtualenv (`ci/constraints/twin.txt`) and a twin database at schema version 5 | `python -m PE.twin.migrate apply` |
+| For database integration | the twin virtualenv (`ci/constraints/twin.txt`) and a twin database migrated to the current release (migrations 0001–0010; the M3 tables come from 0003–0005) — the readiness gate refuses any other version set | `python -m PE.twin.migrate apply` |
 
 ## Commands
 
@@ -41,7 +41,7 @@ python3 -m m3qa validate --out /path/outside/the/data/root/m3-qa-YYYYMMDD [--ski
 #    exit 0 = ACCEPTED (every gate PASS or owner-approved), 1 = INCOMPLETE, 2 = usage
 #    owner approvals are read from dev/m3qa/owner-decisions.json (or $PE_M3_OWNER_DECISIONS)
 
-# database integration (runtime credential; schema version 5)
+# database integration (runtime credential; a twin database at the current release)
 export TWIN_DATABASE_URL=postgresql+psycopg2://twin_worker@db:5432/twin
 python -m PE.twin.ingest_m3 /path/.../ingest-bundle.json
 python -m PE.twin.ingest_m3 /path/.../ingest-bundle.json --verify-only
@@ -52,7 +52,7 @@ python -m PE.twin.ingest_m3 /path/.../ingest-bundle.json --verify-only
 
 # tests (offline, synthetic fixtures)
 cd dev && python3 -m unittest discover -s m3qa/tests -t .
-ci/test-backend.sh twin            # the m3qa tests + the twin suite incl. the M3 ingestion tests
+ci/test-backend.sh twin            # the m3qa tests, the M3 input downloader's network-policy tests, then the twin suite incl. the M3 ingestion tests
 ```
 
 Order for a fresh remediation: `build-extents` → `fetch-licences` → `acquire-soilgrids` → `verify-soilgrids` →
@@ -99,7 +99,7 @@ Migration `0005_m3_integration.sql` adds, all append-only and guarded, written b
 |---|---|
 | `acceptance.json` | `meta` (decision, gates with dependencies and approvals, versions, methods), `summary`, `checks[]`, `sections` (per-dataset and per-county measurements, the SoilGrids completeness matrix, catchment associations, slope per county), `errors` |
 | `acceptance.md` | the same, human-readable |
-| `ingest-bundle.json` | input of `twin.ingest_m3` (format `pe-m3-ingest-bundle/2`): boundaries (both sources), crosswalk, corrected extents, union-policy catchments, layer gates (inventory + technical + licence + dependencies) with approval references, hashed files (inputs and derived products), coverage; authenticated by its own SHA-256 |
+| `ingest-bundle.json` | input of `twin.ingest_m3` (format `pe-m3-ingest-bundle/3`; format 2 is still accepted): boundaries (both sources), crosswalk, corrected extents, union-policy catchments, layer gates (inventory + technical + licence + dependencies) with approval references, hashed files (inputs and derived products), coverage; authenticated by its own SHA-256 |
 | `stac/` | static STAC 1.0 catalogue of the acquired rasters (the derived rasters have theirs in the derived area) |
 | `performance.json` | per-phase seconds and peak RSS, per-dataset bytes read, hashing throughput, environment |
 
@@ -112,7 +112,10 @@ Each check records `id`, `requirement`, `threshold`, **`authority`** (`APPROVED`
 
 `status` is `PASS`, `PASS_WITH_LIMITATIONS`, `FAIL`, `NOT_VERIFIED` or `BLOCKED`. **A `PASS_WITH_LIMITATIONS`
 stands only with an explicit owner approval** (`owner-decisions.json`); without it the check is reported
-`NOT_VERIFIED` ("AWAITING OWNER APPROVAL"). The committed register contains no approvals: tooling never adds one.
+`NOT_VERIFIED` ("AWAITING OWNER APPROVAL"). The committed register holds the owner's six approvals of 2026-11-24
+(`boundary_authority_adr0012`, `buffer_tolerance_1m`, `soilgrids_provider_mask_policy`,
+`dem_vertical_accuracy_not_obtainable`, `hydrorivers_unattributed_catchments`, `internal_engineering_use_authorized`),
+transcribed from the owner's decisions; the tooling only reads the register and never adds an approval.
 
 A **gate** takes the worst status of its own checks and of the gates it depends on (extents depend on boundaries
 and hydrobasins; slope on the DEM and the extents). The **decision** is `ACCEPTED` only when every gate is PASS or

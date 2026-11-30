@@ -11,7 +11,7 @@ the provisional targets is an empirical question that only a genuine reference d
   independent_reference, too small    → values reported, status NOT_VERIFIED (insufficient sample)
   independent_reference, sufficient   → PASS / FAIL per target
 
-Input contract `pe-m4-reference-sample/1` (docs/insar-city-digital-twin/10-m4-building-inventory.md §8):
+Input contract `pe-m4-reference-sample/1` (specified here; the planned 10-m4-building-inventory.md was never written):
 a directory with reference-manifest.json, cells.csv and buildings.geojson.
 """
 from __future__ import annotations

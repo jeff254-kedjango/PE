@@ -177,7 +177,8 @@ owner approval.
   checks, executables found through `PATH`, SQL values that could be bound, three injection paths in the identity
   importer and sampler, unchecked URL schemes), **216 verified false positives** annotated `# nosec B###: reason`
   on their line and recorded per pair in `nosec-inventory.json`, **5 not closed** — all in
-  `dev/scripts/download_m3_inputs.py`, a file that was not modified (owner decision OD-18). The scan now holds 203
+  `dev/scripts/download_m3_inputs.py`, a file that was not modified (owner decision OD-18). *Closed afterwards:
+  see "Status of 2026-11-30 (latest)" below.* The scan now holds 203
   findings: the 198 that the recorded baseline has always covered (triaged in "Static analysis" above — every HIGH
   and MEDIUM read, LOW by category; not re-read one by one here) and those 5. **The baseline
   (`ci/baselines/bandit.json`) was not changed**; the ratchet therefore still fails, on exactly
@@ -204,3 +205,23 @@ owner approval.
   with the new severity and `TRIAGE` (the former disposition kept beside it as `previous_disposition`, never read
   by the gate); an approval is kept only at the same or a lower severity and only for the locks it already listed;
   a disposition that was not an approval stays unapproved.
+
+## Status of 2026-11-30 (latest) — Bandit closure of the M3 input downloader (`0524a6b`, `42eb0d2`)
+
+Report and evidence: `docs/insar-city-digital-twin/m5-2/ws1-bandit-closure-report.md` (§16: the acceptance
+verification). Nothing here is an owner approval.
+
+* **The last five findings are closed; `sast-bandit` passes.** `dev/scripts/download_m3_inputs.py`, under the owner's
+  authorisation (OD-18): B110 ×1 and B310 ×3 **fixed in code** (every request goes through one HTTPS-only opener: exact
+  host + path allowlist, port 443, no credentials or IP literals, every redirect validated and at most 5, every
+  resolved address globally routable and the connection made to it, TLS verified, connect timeout ≤ 10 s, read
+  inactivity ≤ 30 s, a finite per-source size limit enforced while streaming, no environment proxy); B311 ×1 a
+  **verified false positive** (retry jitter; `# nosec B311: <reason>`, recorded in `nosec-inventory.json`). Fresh
+  scan: 198 findings against the 199 of the baseline, 0 pairs worse. **The baseline was not changed**
+  (`ci/baselines/bandit.json` SHA-256 `2edbd94c…6d37b`).
+* **Suppression audit:** 335 suppressed findings in 114 pairs, all recorded and `REVIEWED`, 0 problems.
+* **The downloader's tests run in CI**: step `m3-downloader-unittest` of `ci/test-backend.sh twin` (67 tests,
+  local servers only — no external network or DNS).
+* **Open:** the CHIRPS per-file size limit (12 MiB) is an estimate — the official host was unreachable, so no
+  artifact was measured (fails closed). Environment-proxy support is an owner decision (OD-20).
+

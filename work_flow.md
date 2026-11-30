@@ -1,5 +1,20 @@
 # work_flow.md — Weespas ↔ InSAR: how the system runs, end to end
 
+> **Read this first (2026-11-30).** This document was written on 2026-06-22 for the two-product system (Weespas +
+> InSAR) and is still the reference for the flag → rebuild loop (§3) and its threat model (§4). Since then:
+> - three more processes exist — **Commerce** (:8003), **Mobility** (:8004) and the **twin API** (:8005) with its
+>   adjudication worker. The current launchers, ports and required secrets are in [`dev/README.md`](dev/README.md);
+>   §6.0 below lists them too;
+> - **Weespas runs on Python 3.12** (Pillow 13.0.0); the other services on 3.10;
+> - every signed-in request to Commerce, InSAR and the twin API is checked with the Weespas session authority
+>   (`SECURITY.md` §11.12), and once a public key is configured — always in production — the InSAR data endpoints
+>   require a Weespas RS256 token;
+> - the InSAR app serves a versioned **dataset generation** (`InSAR-Final-main/docs/DATASETS.md`), currently
+>   synthetic for all five AOIs;
+> - tests run through `ci/` (`ci/README.md`), not by hand.
+>
+> The roadmap in §5 is the June plan: P4b–P4d and the auto-feed are **not implemented**.
+
 > **Scope.** This document explains the *whole* two-product system as it exists today
 > (2026-06-22): what each process is, how data flows between them, where the security
 > exposure lives, what to build next, and the exact commands to install and run every
@@ -274,7 +289,7 @@ Build order is deliberate; each phase is independently shippable and safe.
 
 ## 6. Install & run locally on one PC — every process, every port
 
-> **Platform note.** Developed on WSL2/Linux, Python **3.10**, Node 18+. PostgreSQL 14+ and
+> **Platform note.** Developed on WSL2/Linux, Python **3.10** (Weespas: **3.12**), Node 22 (CI). PostgreSQL 14+ and
 > Redis must be running. Each numbered block below is a **separate terminal** (a separate
 > "portal"). The InSAR read app and Weespas backend both default to 8000 — we move InSAR's
 > read app to **8002** locally to avoid the clash.
@@ -290,6 +305,9 @@ Build order is deliberate; each phase is independently shippable and safe.
 | InSAR control API (uvicorn) | **8001** | E |
 | InSAR build Celery worker | — | F |
 | InSAR frontend (Vite) | **5173** | G |
+| Commerce backend (uvicorn) — `dev/commerce-backend.sh` | **8003** | (not in this June walkthrough) |
+| Mobility backend (uvicorn) — `dev/mobility-backend.sh` | **8004** | (not in this June walkthrough) |
+| Twin API (uvicorn) — `dev/twin-api.sh` + `dev/twin-adjudications.sh` | **8005** | (not in this June walkthrough) |
 | Redis | 6379 | (service) |
 | PostgreSQL | 5432 | (service) |
 

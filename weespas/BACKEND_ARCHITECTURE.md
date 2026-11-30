@@ -1,3 +1,7 @@
+> **⚠️ HISTORICAL (v2.0, April 2026) — see [`STATE.md`](STATE.md) for the current backend.** Kept for context only;
+> do not follow its setup commands. The database is PostgreSQL with Alembic migrations (no SQLite `weespas.db`),
+> Weespas runs on Python 3.12 through `dev/weespas-backend.sh`, and tests run through `ci/test-backend.sh weespas`.
+
 # Weespas Backend Architecture v2.0
 
 ## 🏗️ Overview

@@ -126,7 +126,7 @@ decision request and an access-audit record — nothing else; the worker applies
 `twin_migrator` → `twin_owner`.
 It never shares a credential or a database with Weespas or commerce, and its processes never read
 `DATABASE_URL`. Its `migration_only` tables (`twin_schema_migrations`, `twin_database_identity`,
-`data_source`) are readable but not writable by the runtime roles.
+`data_source`, `identity_policy`, `match_validation`) are readable but not writable by the runtime roles.
 
 Legacy top-level scripts that ALTER the schema directly (`weespas/add_*.py`, `migrate_*.py`) run on
 `DATABASE_URL`; under this model they fail with *permission denied* — by design. Schema changes go
@@ -310,7 +310,8 @@ unaffected. If a migration committed but the release is bad: Alembic
 From any release with the `pg_read_all_data` backup role (≤ `c3493b4`):
 
 1. Deploy this release's `ops/` to the hosts that run provisioning and backups.
-2. `python -m PE.ops.db provision --service weespas` (and `--service commerce`) as the superuser. In one
+2. `python -m PE.ops.db provision --service weespas --database <name>` (and `--service commerce --database <name>`)
+   as the superuser. In one
    transaction it revokes `pg_read_all_data` from the backup role, sets NOINHERIT + BYPASSRLS, grants
    SELECT on every existing table / sequence / large object, installs the default privileges, and
    restricts large-object creation. Idempotent (two consecutive runs: identical effective privileges,
@@ -757,8 +758,8 @@ agreed (§3.3) and no production media volume is known.
 
 | Signal | Where | Alert |
 |---|---|---|
-| Liveness | `GET /health` (all services) | — (orchestrator restarts) |
-| Readiness | `GET /health/ready` — Weespas: database primary, Redis, verified schema; authority process: database; Commerce: database, Redis, schema | probe `http`, critical |
+| Liveness | `GET /health` (Weespas, Commerce, InSAR, Mobility); the twin API: `GET /healthz` | — (orchestrator restarts) |
+| Readiness | `GET /health/ready` — Weespas: database primary, Redis, verified schema; authority process: database; Commerce: database, Redis, schema. The twin API: `GET /readyz` (database and session authority) — not in `ops/monitoring/probe.example.json`; the twin route is not exposed by default | probe `http`, critical |
 | Session authority | `GET /health/authority` (Weespas, Commerce, InSAR) | probe `http`, critical (SECURITY.md §11.12) |
 | Request rate, errors, latency | Weespas `GET /metrics` (`weespas_http_requests_total`, `…_duration_seconds`); every service: one JSON `http.request` record per request (route template, status, duration_ms, request_id) | Prometheus / log pipeline (hosting) |
 | DB pool saturation | `weespas_db_pool_connections{pool,state}` | hosting |

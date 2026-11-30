@@ -3,6 +3,10 @@
 End-to-end tests for sign-up, phone verification, sign-in and account lifecycle:
 a real browser against the real frontend and the real Weespas API.
 
+In CI these run through `ci/test-e2e.sh pr` (desktop; at least 47 tests) and `ci/test-e2e.sh release` (desktop +
+mobile; at least 94), with a locked Playwright install (`ci/e2e-tools`) and `E2E_REQUIRE_POSTGRES=1`. The commands
+below are the manual equivalent.
+
 ```bash
 # once: a Playwright install OUTSIDE this package (same NODE_PATH convention as commerce/e2e)
 mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null
@@ -53,6 +57,7 @@ finds one.
   change (a wrong old password keeps the session), "sign out other devices", and a session
   revoked on another device; each checks what the page shows, which token it holds afterwards,
   and that the revoked token is never sent again (see "Account-security and downstream specs").
+- `device-sessions.e2e.cjs` — per-device sessions across Weespas, commerce and InSAR (see the section on it below).
 - `downstream.e2e.cjs` — commerce and InSAR from a signed-in browser; needs `E2E_DOWNSTREAM=1`
   (otherwise reported as skipped). `dev/e2e/insar_nodata_fixture.py` builds its InSAR data.
 - `helpers.cjs` — outbox reader, API helpers, page helpers.

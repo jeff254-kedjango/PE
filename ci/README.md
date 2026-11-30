@@ -34,7 +34,7 @@ ci/verify.sh pr              # the whole PR tier exactly as CI runs it, in a cle
 ci/verify.sh release         # the release tier
 ci/verify.sh pr weespas      # one job of a tier
 
-ci/test-backend.sh weespas            # weespas | weespas-postgres | commerce | insar | mobility
+ci/test-backend.sh weespas            # weespas | weespas-postgres | commerce | insar | mobility | twin
 ci/test-frontend.sh weespas-frontend  # weespas-frontend | insar-frontend
 ci/test-e2e.sh pr                     # pr (desktop) | release (desktop + mobile)
 ci/test-twin-e2e.sh                   # the twin identity-review workbench in a browser (throwaway twin stack)
@@ -127,6 +127,7 @@ anywhere can break any of them, and every tier runs every job it lists.
 | `commerce` | `ci/test-backend.sh commerce` (SQLite + PostgreSQL/PostGIS passes) | ✔ | ✔ | ✔ |
 | `insar` | `ci/test-backend.sh insar` | ✔ | ✔ | ✔ |
 | `mobility` | `ci/test-backend.sh mobility` | ✔ | ✔ | ✔ |
+| `twin` | `ci/test-backend.sh twin` (M3 QA unittest, the M3 downloader's network-policy tests, then the twin suite on PostgreSQL / PostGIS) | ✔ | ✔ | ✔ |
 | `weespas-frontend` | `ci/test-frontend.sh weespas-frontend` | ✔ | ✔ | ✔ |
 | `insar-frontend` | `ci/test-frontend.sh insar-frontend` | ✔ | ✔ | ✔ |
 | `browser-e2e` | `ci/test-e2e.sh pr` / `release` | desktop | desktop + mobile | desktop + mobile |
@@ -195,7 +196,8 @@ Until the rulesets exist, these checks report results but **do not block** merge
 | a Python dependency | edit `requirements.txt`, then `ci/lock-python.sh <svc> --seed <svc>/.venv` and review the lock diff |
 | an npm dependency | `npm install` in the project, then commit `package-lock.json` (CI uses `npm ci`) |
 | a new advisory blocks CI | upgrade the package, or record it in `ci/security/vulnerability-baseline.json` with evidence and a disposition (`SECURITY_BASELINE.md`) |
-| a verified secret false positive | add its fingerprint to `.gitleaksignore`, with the evidence in a comment above it |
+| a verified secret false positive | in the working tree: a content-bound allowlist in `.gitleaks.toml` (one rule AND one file AND the exact matched text); in history: its commit-bound fingerprint in `.gitleaksignore` — both with the evidence in a comment |
+| a reviewed bandit false positive | `# nosec B###: <reason>` on its line, and the (file, rule) pair with a `REVIEWED: <conclusion>` disposition in `ci/security/nosec-inventory.json` (`sast-nosec-audit` fails otherwise) |
 | fixed lint / bandit / ruff findings | rerun the ratchet with `--write` (`ci/scripts/ratchet.py`) to tighten the baseline |
 | a test that genuinely cannot run in CI | do not skip it: provide its dependency. Only a property of the test itself (e.g. one viewport) goes into `ci/skip-allowlist.txt` |
 | a new CI job | add it to `_pipeline.yml`, to the `gate` job's `needs`, and to `ci/scripts/gate.py` `TIERS` (the parity check enforces all three) |

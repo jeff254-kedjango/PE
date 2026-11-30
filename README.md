@@ -25,10 +25,14 @@ seller is found because they are *next door* — no following required, no cold-
 | `mobility/` | Realtime **ride dispatch** — bargain-before-dispatch, live GPS, driver state machine. Earliest stage of the four. | FastAPI, Redis |
 | `weespas-frontend/` | Shared React frontend for Weespas + commerce (`/trade`, `/trade/sell`). | React, TypeScript, Vite |
 
-Supporting directories: `dev/` (per-service local run scripts), `deploy/` (gateway config
-and production env templates), `uploads/` (runtime media mount point), `twin/` (the digital-twin
-spatial-core database: migrations, readiness checks and the InSAR publication boundary — no server;
-`docs/insar-city-digital-twin/08-m2-spatial-foundation.md`).
+Supporting directories:
+
+- `twin/` — the **digital twin**: its own PostgreSQL / PostGIS database (migrations, readiness checks, the InSAR
+  publication boundary, the M3 environmental layers), the M4 building inventory (`twin/inventory/`), the M5
+  permanent identity registry (`twin/identity/`) and the **twin API** (`twin/api/`, :8005 locally) — `twin/README.md`;
+- `dev/` (per-service local launchers — `dev/README.md`), `ci/` (every CI check as a local script — `ci/README.md`),
+  `ops/` (database provisioning, backups, monitoring — `ops/README.md`), `deploy/` (gateway config and production env
+  templates), `docs/` (the digital-twin documentation package), `uploads/` (runtime media mount point).
 
 ### Why services, not modules
 
@@ -70,17 +74,19 @@ Read these before changing behaviour in the areas they cover.
 
 | Document | Covers |
 |---|---|
-| `work_flow.md` | How the whole system runs end to end; every process, port, and local run command. **Start here.** |
+| `work_flow.md` | How the Weespas ↔ InSAR system runs end to end: the flag → rebuild loop, its threat model and the original local setup (written 2026-06; its banner lists what changed since). **Start here**, then `dev/README.md` for every current process and port |
 | `weespas_trade_architecture.md` | The trading layer (mobility + commerce): dispatch, bargain state machine, settlement, the §8 social-marketplace requirement. |
 | `commercial_model.md` | Business model and phasing. |
 | `billing_architecture.md` | The no-wallet / zero-float settlement rule. |
 | `SECURITY.md` | Cross-service trust boundary, data-API access control, shipped controls. |
 | `analysis_one.md` … `analysis_three.md` | Design analyses feeding the above. |
-| `docs/insar-city-digital-twin/` | County-wide digital twin architecture package (Milestone 1): current-state audit, target architecture, data catalogue, specifications, ADRs. **Proposed, not implemented.** |
+| `docs/insar-city-digital-twin/` | County-wide digital twin documentation: the Milestone 1 architecture (documents 01–07 and the ADRs — proposed, not all built) and the record of every milestone implemented since (M2, M3, M4, M5.1, M5.2 WS1); its `README.md` has the status of each milestone |
 | `docs/insar-city-digital-twin/09-m3-environmental-acceptance.md` | M3 environmental and geographic foundation: acceptance decision, evidence and limitations |
+| `twin/inventory/README.md` | M4 county-wide building inventory: method, remediations, the first real-data execution, what acceptance still needs |
 | `docs/insar-city-digital-twin/geospatial-data-quality-framework.md` | Weespas Geospatial Data Quality Framework (initial, provisional edition) |
 | `docs/insar-city-digital-twin/11-m5-1-identity-foundation.md`, `12-m5-2-identity-operations.md` | M5 permanent asset identity: evidence import and admission (M5.1); registration, matching, adjudication, hierarchy, the twin API, hardening, synthetic validation, planned reference-data workflow (M5.2) |
 | `docs/insar-city-digital-twin/m5-1/owner-decisions.md` | The owner decisions the identity work depends on (D-1 … D-12) — all open |
+| `docs/insar-city-digital-twin/m5-2/owner-decision-register.md` | The M5.2 owner decision register (OD-1 … OD-20): exposure, roles, privacy, tokens, dependencies, runtime, proxies — OD-18 resolved, the rest open |
 
 ---
 
@@ -179,13 +185,28 @@ Full register: framework §10.
 
 ---
 
+## M4 — county-wide building inventory (digital twin)
+
+**Status: implemented and executed on the acquired real footprint sources (Stage 3, 2026-11-27); NOT accepted.**
+A batch pipeline (DuckDB over GeoParquet, no database server) turns the footprint sources into a traceable
+multi-source **candidate** inventory for the three counties, with full accounting and match / duplicate diagnostics.
+Acceptance still needs an independent reference sample and its quality assessment, approved thresholds in place of
+the provisional ones, the owner's decisions and a legal review before any distribution. Record: `twin/inventory/README.md`
+(§ "What acceptance still needs").
+
+---
+
 ## M5 — permanent asset identity and property hierarchy (digital twin)
 
 **Engineering status (M5.2 WS1 + WS1.b): implemented; verified by automated tests on disposable PostgreSQL / PostGIS
 databases and by evaluation on SYNTHETIC data.**
 **Operational matching quality on real data: `NOT VERIFIED`. No production admission policy is installed, automatic
 matching does not exist as an operating mode, and the identity API is not cleared for exposure — owner decisions
-D-1 … D-4 are open.** Full description: `docs/insar-city-digital-twin/12-m5-2-identity-operations.md` (and `11-…` for
+D-1 … D-4 (and the M5.2 register OD-1 … OD-20, except OD-18) are open.**
+**Engineering acceptance of M5.2 WS1 (2026-11-30, `42eb0d2`): NOT COMPLETE** — every security and regression gate
+passes locally, but one acceptance criterion is open (the CHIRPS download-size limit is an estimate: the official
+host was unreachable); hosted CI has never run (account locked for billing); the owner has not accepted the
+workstream (`m5-2/ws1-bandit-closure-report.md` §16). Full description: `docs/insar-city-digital-twin/12-m5-2-identity-operations.md` (and `11-…` for
 the M5.1 foundation).
 
 ### What is implemented
@@ -306,8 +327,20 @@ table above describes commit `616a882`; this is what changed after it — M5.2 W
 | Rate limiting (twin API, per process) | admission is atomic: 100 simultaneous requests against a limit of 10 admit exactly 10 (the code of `d55b59e` admitted all 100); authentication attempts reserve allowance before any work and settle or release it afterwards; a full key table shares one strict overflow bucket instead of failing open. Still a per-process backstop; the gateway route stays disabled |
 | Vulnerability gate | only `ACCEPTED[ pending upgrade\|, no fix available]: <rationale>` authorises an advisory; `--write-baseline` resets an advisory whose severity rose to `TRIAGE` and never adds a lock to an approval |
 | Dependencies | **gate passes.** Pillow 13.0.0 (fixes the HIGH advisory and 42 others) — Weespas now runs on **Python 3.12** (`ci/lib.sh pe_python_version`; the other services stay on 3.10); tornado 6.6.1; twin pytest 9.2.0. 82 inherited advisories remain under the CI author's dispositions — not owner-approved. Deploying Weespas needs Python 3.12 (OD-19) |
-| Bandit | 267 inherited findings reviewed one by one: 46 fixed (including three SQL-injection paths in the identity importer and sampler), 216 verified false positives with reviewed suppressions, **5 open** in `dev/scripts/download_m3_inputs.py`, which was not modified — **`sast-bandit` still fails on that file** until the owner decides (OD-18). Baseline not raised |
+| Bandit | 267 inherited findings reviewed one by one: 46 fixed (including three SQL-injection paths in the identity importer and sampler), 216 verified false positives with reviewed suppressions, **5 open** in `dev/scripts/download_m3_inputs.py`, which was not modified — `sast-bandit` failed on that file pending OD-18. Baseline not raised. *Closed afterwards — see the next table* |
 | Database access to dwelling rows | role-by-table matrix and a least-privilege recommendation delivered; **nothing changed** — owner decision OD-12 |
+
+**Bandit closure and acceptance verification (2026-11-30, `0524a6b` and `42eb0d2`)** —
+`docs/insar-city-digital-twin/m5-2/ws1-bandit-closure-report.md` (this is the current state):
+
+| Item | Status |
+|---|---|
+| Bandit | **gate passes.** The last five findings, in the M3 input downloader, closed under the owner's authorisation (OD-18): 4 fixed in code (HTTPS-only exact-host allowlist, validated redirects, resolved-address (SSRF) checks, connect ≤ 10 s / read inactivity ≤ 30 s, per-source size limits enforced while streaming), 1 reviewed false positive (retry jitter). Baseline unchanged |
+| Suppressions, Ruff, secrets | nosec audit 335 / 335 recorded, 0 problems; Ruff 0; secret scans pass |
+| Downloader regression tests | 67, run in CI by `ci/test-backend.sh twin` (local servers only) |
+| CHIRPS download-size limit | **NOT VERIFIED** — 12 MiB is an estimate from the raster size; the official host is unreachable from the build machine. Fails closed. **The one open engineering criterion** |
+| Environment proxies | the downloader no longer uses them (it did implicitly before); no checked-in configuration needs one — owner decision OD-20 |
+| Hosted CI | `42eb0d2` is on the remote; its run failed in every job **without starting** ("account is locked due to a billing issue"). No hosted result exists |
 
 **Reference data and calibration** — all open, none started: an approved reference-data schema and file standard;
 staff upload and data-management interfaces; independent labelling with quality control; the automated evaluation
@@ -371,8 +404,8 @@ for the required values.
 
 ## Running locally
 
-Every service has a launcher in `dev/`, and `work_flow.md` documents the exact ports and
-the order to start things in. Each backend has its own `requirements.txt` and expects its
+Every service has a launcher in `dev/`; `dev/README.md` lists every port and the secrets each needs
+(`work_flow.md` §6 walks through the original Weespas + InSAR setup). Each backend has its own `requirements.txt` and expects its
 own virtualenv; the frontend is a standard Vite app.
 
 Test suites (all must be green before a change lands). CI runs every one of them on real
@@ -380,9 +413,10 @@ PostgreSQL + PostGIS and Redis, with no skips. The same commands run locally (`c
 
 ```bash
 ci/verify.sh pr                            # the whole PR gate, exactly as CI runs it
-ci/test-backend.sh weespas                 # one suite: weespas | weespas-postgres | commerce | insar | mobility
-ci/test-frontend.sh weespas-frontend       # tsc, lint ratchet, vitest, production build + CSP check
+ci/test-backend.sh weespas                 # one suite: weespas | weespas-postgres | commerce | insar | mobility | twin
+ci/test-frontend.sh weespas-frontend       # weespas-frontend | insar-frontend: tsc, lint ratchet, vitest, production build
 ci/test-e2e.sh pr                          # Playwright against a throwaway full stack
+ci/test-twin-e2e.sh                        # the twin identity-review workbench in a browser
 ci/security.sh                             # secrets, dependency advisories, static analysis, config
 ```
 

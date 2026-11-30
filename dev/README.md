@@ -1,9 +1,8 @@
-# PE/dev — local launchers for the 4-codebase stack
+# PE/dev — local launchers for the whole stack
 
-Two backends + two frontends + two Celery workers, each on its own port and (for the
-backends) its own Python venv. The venvs are **mandatory**: Weespas pins
-`fastapi==0.104.1` while InSAR needs `fastapi>=0.110` — they cannot share one
-environment.
+Weespas, InSAR, Commerce, Mobility and the twin API, each on its own port and (for the backends) its own Python
+venv. The venvs are **mandatory**: the services pin different FastAPI / Pydantic versions, and Weespas needs
+Python 3.12 while the others run on 3.10 — they cannot share one environment.
 
 ## Ports (no collisions)
 
@@ -15,7 +14,13 @@ environment.
 | InSAR read app (FastAPI) | **8002** | `InSAR-Final-main/backend/.venv` | `insar-backend.sh` |
 | InSAR control API (FastAPI) | **8001** | InSAR venv | `insar-control.sh` |
 | InSAR pipeline Celery | — (broker `/2`) | InSAR venv | `insar-celery.sh` |
-| InSAR frontend (Vite) | **5173** | node | `insar-frontend.sh` |
+| InSAR frontend (Vite) — also the twin web client (identity-review workbench, `?view=identity`) | **5173** | node | `insar-frontend.sh` |
+| Commerce backend (FastAPI) | **8003** | `commerce/.venv` | `commerce-backend.sh` |
+| Commerce expiry sweeper (not Celery) | — | `commerce/.venv` | `commerce-sweeper.sh` |
+| Commerce demo seeders (LOCAL / DEMO ONLY; double-gated off in production) | — | `commerce/.venv` | `commerce-trending-demo.sh`, `commerce-viewer-demo.sh` |
+| Mobility backend (FastAPI, Redis) | **8004** | `mobility/.venv` | `mobility-backend.sh` |
+| Twin API (FastAPI; a LOCAL, DISPOSABLE twin database only) | **8005** | `.ci-work/venvs/twin` (`TWIN_VENV`) | `twin-api.sh` |
+| Twin adjudication worker (applies reviewer decisions as `twin_worker`) | — | twin venv | `twin-adjudications.sh` |
 
 `8000` stays Weespas because **ngrok already forwards there** for the M-Pesa STK
 callback (`/api/v1/billing/mpesa/callback`). Redis is shared but DB-separated:
@@ -38,12 +43,22 @@ weespas cache `/0`, weespas celery `/1`, InSAR celery `/2`.
 cp dev.env.example dev.env   # then edit
 ```
 
-Commerce and InSAR authorize every signed-in request by asking Weespas whether the session is
+Commerce, InSAR and the twin API authorize every signed-in request by asking Weespas whether the session is
 still signed in (`POST /internal/auth/introspect`, SECURITY.md §11.12). Set
-`PE_COMMERCE_INTROSPECTION_SECRET` and `PE_INSAR_INTROSPECTION_SECRET` in `dev.env` (two
-different random values, e.g. `openssl rand -hex 32`); the launchers hand each to both ends.
-Without them, Trade and the risk map answer 503 to every signed-in request: they fail closed. They
-do not fall back to accepting tokens. Weespas must be running for either to serve signed-in users.
+`PE_COMMERCE_INTROSPECTION_SECRET`, `PE_INSAR_INTROSPECTION_SECRET` and `PE_TWIN_INTROSPECTION_SECRET` in `dev.env`
+(three different random values, e.g. `openssl rand -hex 32`); the launchers hand each to both ends.
+Without them, Trade, the risk map and the twin API answer 503 to every signed-in request: they fail closed. They
+do not fall back to accepting tokens. Weespas must be running for any of them to serve signed-in users.
+
+The twin API also needs `PE_TWIN_API_DATABASE_URL` (role `twin_api`) and `PE_TWIN_REVIEW_DATABASE_URL` (role
+`twin_reviewer`), the worker `PE_TWIN_WORKER_DATABASE_URL` (role `twin_worker`) — all pointing at a local,
+disposable twin database (`dev.env.example`).
+
+**Development key pair.** Weespas signs the tokens that Commerce, Mobility, InSAR and the twin API verify with an
+RS256 key pair under `dev/keys/` (`dev/keys/.gitignore` says how to create it once). The pair is never committed and
+the CI scripts do not create it on a developer machine. Without it, Weespas signs those tokens HS256 and every
+verifying service refuses them (Commerce answers 503 to protected requests; `twin-api.sh` refuses to start without
+the public key). This checkout currently holds no pair (`dev/keys/` has only its `.gitignore`).
 
 ## Run (one terminal per server)
 
@@ -55,6 +70,9 @@ do not fall back to accepting tokens. Weespas must be running for either to serv
 ./insar-control.sh       # :8001  (needs INSAR_ADMIN_TOKEN for rebuilds)
 ./weespas-celery.sh      # only if testing async weespas tasks / billing reconcile
 ./insar-celery.sh        # only if running a pipeline rebuild
+./commerce-backend.sh    # :8003  (Trade; plus ./commerce-sweeper.sh for negotiation expiry)
+./mobility-backend.sh    # :8004
+./twin-api.sh            # :8005  (plus ./twin-adjudications.sh to apply reviewer decisions)
 ```
 
 For the M-Pesa flow you only need: **weespas-backend** (ngrok → 8000) +

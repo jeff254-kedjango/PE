@@ -4,7 +4,9 @@ Batch pipeline (DuckDB over GeoParquet, ADR-0001) that turns the acquired footpr
 traceable, multi-source **candidate** inventory for Nairobi, Nakuru and Mombasa counties, plus the
 05 §6.1 quality assessor. It writes files only — no database server, no permanent identity (M5).
 
-Design, schemas, contracts, evidence: `docs/insar-city-digital-twin/10-m4-building-inventory.md`.
+Design, schemas, contracts, evidence: **this README** (the planned `docs/insar-city-digital-twin/10-m4-building-inventory.md`
+was never written; see "Known limitations (R2)"). The reference-data contract `pe-m4-reference-sample/1` is specified in
+the module docstring of `quality.py`. The permanent identity built on these runs is M5: `twin/identity/README.md`.
 
 | Module | Purpose |
 |---|---|
@@ -359,8 +361,8 @@ PBF); peak RSS unchanged (266 MB); built geometry byte-identical.
 - Both element counts of the OSM reconciliation still use the same reader (`ST_ReadOSM`) — R1 limitation.
 - `docs/insar-city-digital-twin/10-m4-building-inventory.md`, referenced at the top of this file, is not
   in the repository; this README is the M4 methodology document until it exists.
-- `ci/baselines/test-floors.json` still holds 164 for `twin`; it was not raised here (a CI baseline change
-  is the owner's to make).
+- `ci/baselines/test-floors.json` still held 164 for `twin` at this stage; it was not raised here (a CI baseline
+  change is the owner's to make). It has since been raised: 571 (2026-11-30).
 
 ## R2 hardening (pipeline 1.2.1, `pe-m4-inventory/2`, `pe-m4-quality-assessment/3` — both unchanged)
 
@@ -747,8 +749,8 @@ measurement noise against which the OSM numbers above should be read.
   stored footprint (same expression). Handing the first result on would save ≈ 40 µs per relation; it was
   left because relations are a small fraction of the footprints and it would couple two stages.
 - Extension installation on first use still needs the network; there is no offline bundle.
-- The hardening limitations still apply; the test floor (`ci/baselines/test-floors.json`, 164) was again
-  not raised although the suite now runs 233 tests.
+- The hardening limitations still apply; the test floor (`ci/baselines/test-floors.json`, 164 at the time) was
+  again not raised although the suite then ran 233 tests. It is now 571 (2026-11-30).
 
 ## Stage 3 — first real-data execution (Nairobi, Nakuru, Mombasa; pipeline 1.2.2 + two memory fixes)
 

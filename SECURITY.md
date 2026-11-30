@@ -12,7 +12,7 @@ to date. It is a living document — update it when a control changes.
 
 ## 1. Trust model & identity
 
-- **One identity provider.** Weespas owns identity: phone-OTP / email-password / social
+- **One identity provider.** Weespas owns identity: phone-OTP / phone-or-email + password
   login → HS256 JWT access token (`auth_service.create_access_token`) + a `weespas_session`
   cookie. InSAR has **no login of its own**; it rides Weespas identity.
 - **The bridge token is scoped and asymmetric.** When a signed-in user opens InSAR, Weespas
@@ -47,13 +47,15 @@ the map UI left this `curl`-able; that is now closed.
   `/buildings/{id}/timeseries`, `/risk-summary` all require a valid RS256 telemetry token
   (`app/auth.py::require_telemetry_token`). `/health` stays open for liveness probes.
 - **Fail-closed.** Missing / malformed / expired / bad-signature / wrong-scope → 401, opaque
-  (the caller is not told which check failed). Verification is O(1): a signature check and a
-  scope comparison, no DB, no network.
+  (the caller is not told which check failed). The offline checks are O(1): a signature check and a
+  scope comparison. **After them every request is decided by the Weespas session authority** (§11.12):
+  a revoked or signed-out session → 401; the authority unavailable → 503.
 - **Inert when unconfigured — but fail-closed at boot in prod.** With no public key set, the
   data endpoints stay public (dev default, lets the dep deploy before keys exist). To stop a
   forgotten key env from *silently* re-exposing the dataset in prod, the app **refuses to
-  start** when `INSAR_ENV=production` and no key is configured (boot guard in `app/main.py`
-  lifespan). So prod is either authenticated or down — never silently open.
+  start** when `INSAR_ENV=production` and no key is configured, or when the session authority is not
+  configured (boot guard in `app/main.py` lifespan). So prod is either authenticated or down — never
+  silently open.
 - **Bulk pulls are visible to §8.** A valid-token holder can still pull within the rate limit
   — but a full bundle pull now emits a server-side `insar_bundle_fetch` to Weespas's metering
   sink (`app/usage_meter.py`, best-effort background task, only on a fresh 200, not a 304
@@ -528,8 +530,10 @@ A request whose decision was taken **before** the commit is in flight. What it c
 
 #### Trust boundary and credentials
 
-- `COMMERCE_INTROSPECTION_SECRET` and `INSAR_INTROSPECTION_SECRET` (Weespas) are distinct,
-  ≥ 32 characters in production (boot fails otherwise), and compared in constant time. The secret
+- `COMMERCE_INTROSPECTION_SECRET`, `INSAR_INTROSPECTION_SECRET` and `TWIN_INTROSPECTION_SECRET` (Weespas) are
+  pairwise distinct, ≥ 32 characters in production (boot fails otherwise), and compared in constant time. The
+  twin API (M5.2) is the third caller: its web client is the InSAR client, so it may introspect only
+  `insar_telemetry` tokens (`weespas/routers/internal_auth.py`). The secret
   identifies the caller, which may introspect only its own audience's tokens. A compromised InSAR
   can neither validate commerce tokens through it nor mint anything: Weespas re-verifies the
   signature and only answers about tokens it signed.
@@ -1128,6 +1132,18 @@ the schema is not at the release's revision, or when a guard is missing or disab
 Commerce schema tool refuse to fall back to the runtime credential. Model, procedures and rotation:
 [`ops/README.md`](ops/README.md); proof: `weespas/tests/postgres/test_privilege_separation.py`,
 `commerce/tests/test_privilege_separation_postgres.py`.
+
+**The twin database** (M2 onwards; added to this section 2026-11-30) has its own role set
+(`ops/db/privileges.py` `TWIN`, `ops/README.md` §1): NOLOGIN `twin_owner`, `twin_migrator` (SET ROLE only),
+`twin_worker` (publication, ingestion, identity registration and the adjudication worker), read-only `twin_api`,
+`twin_reviewer` (may only INSERT into `adjudication_request` and `restricted_access_audit`) and `twin_backup`. The
+twin API refuses to start if its read credential can write or its review credential holds more than those two
+INSERT grants. Its own controls — explicit `TWIN_ENV`, https to the session authority in production, an explicit
+review grant (`TWIN_IDENTITY_REVIEW_GRANT`), audit events, per-process limits
+(`TWIN_API_AUTH_FAILURES_PER_MINUTE`, `TWIN_API_DECISIONS_PER_MINUTE`, `TWIN_API_TRUSTED_PROXIES`) — are documented
+in `twin/README.md` and `docs/insar-city-digital-twin/m5-2/ws1-residual-hardening-report.md`. Known gap, pinned by a
+test and left for the owner (OD-12): `twin_api` can read dwelling rows directly; the API hides them, the database
+does not (`twin/tests/test_database_privilege_boundary.py`).
 
 **Backups** are taken by a per-database backup role — member of no role (no longer `pg_read_all_data`,
 which read every database of the cluster), explicit SELECT on its own database's tables, sequences and

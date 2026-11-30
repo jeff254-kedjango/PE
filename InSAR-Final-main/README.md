@@ -40,8 +40,9 @@ reviewer.
 ### 1. Data acquisition (build-time only)
 Sentinel-1 SAR scenes are searched with `asf_search`, interferograms are
 processed on ASF **HyP3**, and stacks are time-series-inverted with **MintPy**.
-This happens offline, ahead of any demo — the running app never touches the
-network.
+This happens offline, ahead of any demo — the running app never contacts the
+satellite data sources. At runtime it reaches only Weespas: session introspection for every
+signed-in request, and optional usage telemetry (`WEESPAS_TELEMETRY_URL`).
 
 ```
 asf_search  →  HyP3 (interferograms)  →  MintPy (time-series velocity)
@@ -82,17 +83,26 @@ Output tiers map to occupant action: **Act now / Soon / Later / Watch /
 Insufficient evidence**. See `docs/risk_model.md` and `docs/Ref_One.md`.
 
 ### 3. API (FastAPI + DuckDB)
-A single read-only FastAPI process serves a DuckDB file (`backend/app/main.py`):
+A single read-only FastAPI process (`backend/app/main.py`) serves the **active dataset generation**
+(`backend/data/active.json` → `backend/data/generations/<id>/demo.duckdb`; `docs/DATASETS.md`):
 
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | Liveness check |
+| `GET /health/dataset` | The active generation and its validation state |
+| `GET /health/authority` | Whether the Weespas session authority is reachable |
 | `GET /aois` | List areas of interest |
 | `GET /aoi/{code}/bundle` | Pre-baked binary bundle for fast frontend load |
 | `GET /buildings` | Buildings in a bbox |
 | `GET /buildings/at-date` | Building states at a given date (time slider) |
 | `GET /buildings/{id}/timeseries` | Per-building displacement time series |
 | `GET /risk-summary` | AOI-level threat counts |
+
+Every data endpoint requires a Weespas-issued RS256 telemetry token (verified with the public key
+`INSAR_JWT_PUBLIC_KEY` / `INSAR_JWT_PUBLIC_KEY_PATH`, scope `insar_telemetry`), and the session behind it is
+checked with Weespas on every request (`POST /internal/auth/introspect`, `INSAR_WEESPAS_URL` +
+`INSAR_WEESPAS_INTROSPECTION_SECRET`; root `SECURITY.md` §11.12). Without a key, a development run serves the
+data endpoints unauthenticated; with `INSAR_ENV=production` the app refuses to start without one.
 
 ### 4. Frontend (MapLibre + deck.gl)
 A React + TypeScript app (`frontend/src/`) renders footprints as data-driven
@@ -110,7 +120,8 @@ play switches to the **velocity story**; the legend switches with it.
 
 ## Areas of interest
 
-Five neighborhoods are processed on real Sentinel-1 InSAR:
+Five neighborhoods are configured for Sentinel-1 InSAR processing. **The active dataset is currently
+synthetic for all five** (`docs/DATASETS.md` §8): no real observation is being served.
 
 - **Huruma**, Nairobi (informal settlement)
 - **South C**, Nairobi
@@ -152,8 +163,8 @@ screenshots/             README images
 cd backend
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-(cd backend && python -m scripts.seed_synthetic --publish)   # synthetic demo generation, activated (docs/DATASETS.md)
-uvicorn backend.app.main:app --port 8000
+python -m scripts.seed_synthetic --publish        # synthetic demo generation, activated (docs/DATASETS.md)
+uvicorn app.main:app --port 8002                  # or: ../../dev/insar-backend.sh (8000 is Weespas)
 
 # 2. Frontend
 cd ../frontend
@@ -172,7 +183,9 @@ npm run fetch:pmtiles        # installs pmtiles CLI locally, writes public/tiles
 ### Running the real InSAR pipeline
 The pipeline scripts in `backend/scripts/` produce GeoParquet with the same
 schema as the seeder, so the DuckDB schema (`backend/scripts/init_db.sql`) and
-the app load identically whether the data is synthetic or real. See
+the app load identically whether the data is synthetic or real. Pipeline output becomes a
+**validated candidate** generation, not the served one: activate it with
+`python -m scripts.datasets activate <id>` and restart the API (`docs/DATASETS.md`). See
 `docs/opensarlab_runbook.md` and `docs/insar_alignment_plan.md`.
 
 ---
@@ -196,8 +209,10 @@ files ship with zero install.
 ## Tests
 
 ```bash
-cd backend && pytest
+ci/test-backend.sh insar               # from the repository root: seeds + publishes a synthetic generation, then pytest (≥ 478 tests)
+ci/test-frontend.sh insar-frontend     # vitest (≥ 49 tests), tsc, production build
 ```
 
-The suite checks scoring invariants and the defensibility gate. Some tests skip
-when an AOI is synthetic-only.
+The backend suite checks scoring invariants and the defensibility gate. CI fails on any
+skipped test that is not listed in `ci/skip-allowlist.txt` (none is listed for InSAR). After
+seeding, `cd backend && pytest` works for a quick local run.

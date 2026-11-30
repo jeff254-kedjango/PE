@@ -6,8 +6,9 @@ observable, retryable, schedulable task graph.
 
 **This does not touch the serving app.** `app/main.py` stays a single FastAPI
 process serving an in-RAM bundle. Celery orchestrates *build-time* work only; a
-refresh ends with an atomic `demo.duckdb` swap that the live reader picks up on
-its next connection. Nothing here is on the request hot path.
+refresh ends in a **validated candidate** dataset generation, which is not served until an
+operator activates it (`python -m scripts.datasets activate <id>`) and restarts the API; only the
+flag-triggered rebuild re-publishes (`docs/DATASETS.md`). Nothing here is on the request hot path.
 
 ## What it wraps (no logic reimplemented)
 
@@ -22,9 +23,11 @@ logging, idempotency, and self-healing:
 | `insar.clip` | `scripts.clip_to_common_grid` | CPU |
 | `insar.reproject` | `scripts.reproject_hyp3` | CPU |
 | `insar.mintpy_gate` | (gate — see below) | human gate |
-| `insar.join` | `scripts.join_insar --rebuild-db` | CPU + atomic DB swap |
+| `insar.join` | `scripts.join_insar --rebuild-db` | CPU; builds a validated candidate generation (publishes only on the flag-triggered rebuild) |
 | `insar.refresh_aoi` | full chain | composition |
 | `insar.rebuild_from_sbas` | gate → join | resume after SBAS |
+| `insar.request_rebuild` | debounce → `insar._debounced_rebuild` | the seam Weespas calls after a structural flag; a burst of flags coalesces into one rebuild |
+| `insar.rebuild_aoi` | re-join of already published data | re-scores and publishes (flag-triggered) |
 
 ## The OpenSARLab gate
 
@@ -36,7 +39,7 @@ OpenSARLab, copy `velocity.h5` + `timeseries.h5` back into that dir, then
 enqueue `insar.rebuild_from_sbas` to resume.
 
 > If OpenSARLab submit+poll is later automated, this task becomes that call and
-> the chain runs unattended (see `analysis_two.md`, Phase 0 decision #3).
+> the chain runs unattended (see the repository root's `analysis_two.md`, Phase 0 decision #3).
 
 ## Running it (laptop / on-demand)
 
@@ -94,6 +97,7 @@ INSAR_ADMIN_TOKEN=... uvicorn scripts.pipeline.control_api:app --port 8001
 |---|---|---|
 | `GET /health` | none | liveness + broker url |
 | `POST /admin/refresh` | `X-Admin-Token` | enqueue refresh (`{aoi, track?, tracks?, from_sbas?}`) → `{task_id}` |
+| `POST /admin/request-rebuild` | `X-Admin-Token` | debounced rebuild of one AOI (`{aoi, track?}`) — what Weespas calls after a structural flag |
 | `GET /admin/refresh/{id}` | none | task state / result / error |
 
 Fail-closed: if `INSAR_ADMIN_TOKEN` is unset, `POST /admin/refresh` returns 503

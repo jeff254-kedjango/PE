@@ -1,11 +1,16 @@
-Put your 6 screenshots here with these exact filenames so the README image links resolve:
+# Screenshots
 
-  01-risk-map.png       Idle risk map (composite-risk percentile, green to red)
-  02-velocity-story.png Time slider playing the velocity/deformation story
-  03-threat-sidebar.png Threat sidebar with worst-first building list
-  04-building-detail.png Selected building: time series + confidence pill
-  05-watch-cohort.png   WATCH / mixed-signal amber overlay toggle
-  06-aoi-overview.png   AOI picker / multi-neighborhood overview
+Images used by the top-level `README.md`. They are UI captures; they are not evidence about any dataset
+(the active dataset is synthetic — `docs/DATASETS.md` §8).
 
-PNG or JPG both fine; if you use .jpg, update the extensions in README.md.
-Recommended width ~1400px.
+| File | Shows |
+|---|---|
+| `kil.png` | the idle risk map (composite-risk percentile, green to red) |
+| `ed.png` | the time slider playing the velocity / deformation story; also used as the AOI overview |
+| `sx.png` | the drift map |
+| `b.png` | a selected building: time series and confidence pill |
+| `lm.png` | the WATCH / mixed-signal overlay |
+
+Not referenced by the README: `bd.png` and the three `Screenshot 2026-06-14 *.png` captures.
+
+To add one: PNG or JPG, about 1400 px wide; reference it from `README.md` by its file name.

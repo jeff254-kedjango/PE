@@ -1,13 +1,23 @@
 # Backend tests
 
-Starter pytest suite — smoke + security-critical logic, **not** exhaustive
-coverage. It is deliberately database-independent so it can run in CI without
-Postgres.
+Two pytest suites. The main suite (`tests/`, 60 files) uses a throwaway SQLite file and a private Redis;
+`tests/postgres/` (17 files) needs real PostgreSQL. CI requires at least **787** and **468** executed tests
+respectively (`ci/baselines/test-floors.json`). The table below lists the main files, not every file.
+
+Weespas runs on **Python 3.12** (Pillow 13.0.0 needs ≥ 3.11; `ci/lib.sh pe_python_version`). The reliable way
+to run either suite is the CI script, from the repository root:
+
+```bash
+ci/test-backend.sh weespas            # tests/ without postgres/
+ci/test-backend.sh weespas-postgres   # tests/postgres/
+```
+
+For a quick local run of the main suite in an existing Python 3.12 virtualenv:
 
 ```bash
 cd weespas
-pip install -r requirements.txt
-pytest
+pip install -r requirements.txt -c ../ci/constraints/weespas.txt
+pytest --ignore=tests/postgres
 ```
 
 `conftest.py` sets `DATABASE_URL` (a throwaway SQLite file) and `SECRET_KEY`
@@ -33,7 +43,7 @@ before the app imports, so tests never connect to the live Postgres
 
 ### Authentication tests need Redis
 
-`test_otp_service.py`, `test_auth_flows.py` and `test_admin_bootstrap.py` exercise
+`test_otp_service.py`, `test_auth_flows.py`, `test_admin_bootstrap.py` and `test_media_policy.py` exercise
 the production Lua scripts, so they run against a real Redis rather than a fake:
 
 - by default they start a private `redis-server` on a unix socket in pytest's temp
@@ -49,12 +59,13 @@ in `conftest.py`). The browser-level journeys live in
 
 ## In CI
 
-`ci/test-backend.sh weespas` and `ci/test-backend.sh weespas-postgres` (see `ci/README.md`) run
-these with both `WEESPAS_REQUIRE_*` flags set, a private Redis behind `REDIS_URL` for the event bus,
-PostgreSQL 14 on `PATH`, the full git history, and `ci/pytest_pe_guard.py`. That plugin fails the
-run on ANY skip, so `test_event_bus.py` and the git-history migration tests cannot quietly not run.
+`ci/test-backend.sh weespas` (see `ci/README.md`) runs the main suite with `WEESPAS_REQUIRE_AUTH_TESTS=1` and a
+private Redis behind `REDIS_URL` for the event bus. `ci/test-backend.sh weespas-postgres` runs `tests/postgres/`
+with `WEESPAS_REQUIRE_PG_TESTS=1` and `WEESPAS_REQUIRE_AUTH_TESTS=1`, PostgreSQL 14 (`PE_PG_MAJOR`) and the full
+git history. Both load `ci/pytest_pe_guard.py`, which fails the run on any skip not listed in
+`ci/skip-allowlist.txt` (none is listed for Weespas), so `test_event_bus.py` and the git-history migration tests
+cannot quietly not run.
 
 ## Worth adding next
-- Endpoint-level integration tests against a transactional SQLite/Postgres
-  session fixture (register → login → protected route).
-- Property CRUD ownership enforcement through the HTTP layer.
+- Property CRUD ownership enforcement through the HTTP layer, as a dedicated test file (sign-up, sign-in and
+  protected-route journeys are already covered by `test_auth_flows.py` and `test_authority_coverage.py`).

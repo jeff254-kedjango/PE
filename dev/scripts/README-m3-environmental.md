@@ -30,8 +30,10 @@ The stage works in this order:
    Level-12 catchment + 2 km processing extents built at runtime. Nothing is hardcoded.
 3. **Source-grid window.** The smallest whole-pixel window of the source grid covering the extent
    (outward rounding), extracted with `gdal_translate -srcwin`. There is no reprojection and no
-   resampling. The 0.05° grid is kept exactly (stored cell size 0.05000000074505806°). For the
-   current extent that is 92 × 95 px at pixel offset (4304, 1191).
+   resampling. The 0.05° grid is kept exactly (stored cell size 0.05000000074505806°). This stage's
+   crops (`monthly_m3_extent/`, 92 × 95 px at pixel offset (4304, 1191)) cover the **superseded**
+   extents; the corrected extents were re-cropped by `python3 -m m3qa recrop-chirps` into
+   `monthly_m3_extent_v2/` (94 × 98 px; `dev/m3qa/README.md`).
 4. **Range reads only.** Each month is processed as follows:
    1. A 1-byte `Range: bytes=0-0` probe must return `206` with a `Content-Range` total equal to the
       published size. A server that ignores Range is refused; a whole global file is never fetched.
@@ -117,8 +119,13 @@ python3 dev/scripts/download_m3_environmental.py --skip-dem --skip-worldcover --
 ## Tests
 
 ```bash
-# isolated (temporary roots, local range-capable HTTP server, synthetic test COGs only)
-python3 -m unittest discover -s dev/scripts/tests -v
+# isolated (temporary roots, local range-capable HTTP server, synthetic test COGs only; needs GDAL)
+python3 -m unittest discover -s dev/scripts/tests -p test_download_m3_environmental.py -v
+
+# the same directory also holds test_download_m3_inputs.py: the network-policy tests of the OTHER M3
+# downloader, dev/scripts/download_m3_inputs.py (HTTPS-only allowlist, redirects, resolved-address checks,
+# timeouts, size limits, environment proxies). CI runs that file in `ci/test-backend.sh twin`:
+/usr/bin/python3 -m unittest discover -s dev/scripts/tests -p test_download_m3_inputs.py -v
 
 # opt-in, real network + the locally verified January file
 cd dev/scripts/tests && PE_CHIRPS_MIRROR_MANIFEST=/path/to/manifest.json PE_CHIRPS_REAL_JANUARY=1 \

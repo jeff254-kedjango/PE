@@ -8,15 +8,15 @@ enforcement (SQLite ignores it).
 ## Run everything: `run_all.js` (the standing loop)
 
 One entry point runs every fast live check in sequence and exits non-zero if any fails — the
-"always run Playwright alongside vitest + pytest" rule as a single command. It preflights the three
-services (weespas :8000, commerce :8003, FE :5173) and **skips** (does not fail) any script whose
-services are down; a script that actually runs and fails does fail the loop. Every child inherits a
+"always run Playwright alongside vitest + pytest" rule as a single command. It preflights the
+services (weespas :8000, commerce :8003, the weespas FE :5174, the InSAR FE :5173, mobility :8004 — it also
+runs mobility's `dispatch.e2e.js`) and **skips** (does not fail) any script whose services are down; a script that actually runs and fails does fail the loop. Every child inherits a
 fully-populated env (base URLs + bridge-login creds), so no per-script env line is needed.
 
 ```bash
 NODE_PATH=/home/jeff/PE/InSAR-Final-main/frontend/node_modules node PE/commerce/e2e/run_all.js
 #   --with-perf    also run trending.perf.js  (~120s, seeds ~200 boosted listings)
-#   --with-sweep   flags expiry_sweep_live.py (DB-direct — see "Expiry sweep" below; run per its recipe)
+#   --with-sweep   also runs expiry_sweep_live.py (DB-direct; needs the commerce .env DB credentials — see "Expiry sweep" below)
 ```
 
 The heavy/DB checks are excluded from the default loop by design (slow, or need non-HTTP DB creds).
@@ -142,20 +142,21 @@ on failure. The sweeper itself runs in production as a standalone process: `PE/d
 
 ## Emoji-palette portal verify (`emoji_portal.verify.js` — real browser, not API)
 
-The only **browser-driven** check here (the others are API-level `request.newContext()`). It drives a
-real chromium against the live **weespas** frontend (`:5173`), logs in, opens the Trade composer and a
+One of the 18 **browser-driven** checks here (the `*.fe.e2e.js`, `*.visual.js` and `*.touch.e2e.js` scripts;
+the rest are API-level `request.newContext()`). It drives a real chromium against the live **weespas** frontend
+(`:5174`; `:5173` is the InSAR frontend), logs in, opens the Trade composer and a
 feed comment thread, and asserts the `EmojiPalette` portals to `<body>` with `position: fixed`, stays
 fully inside the viewport, and isn't clipped by `.product-card { overflow: hidden }` — the regression
 the portal fix addresses. It auto-resolves the installed full chromium (no `npx playwright install`).
-Use `http://localhost:5173` (not `127.0.0.1`) so it matches a CORS origin — though both are now allowed.
+The script defaults to `http://127.0.0.1:5174`; both the `localhost` and `127.0.0.1` forms are allowed CORS origins.
 
 ```bash
 cd PE/commerce/e2e
 NODE_PATH=/home/jeff/PE/InSAR-Final-main/frontend/node_modules \
-  WEESPAS_FE_URL=http://localhost:5173 \
+  WEESPAS_FE_URL=http://127.0.0.1:5174 \
   WEESPAS_EMAIL=admin@weespas.com WEESPAS_PASSWORD=admin123 \
   node emoji_portal.verify.js
 ```
 
-Needs the weespas frontend (`:5173`) and backend (`:8000`) + commerce (`:8003`) up (the feed must load
+Needs the weespas frontend (`:5174`) and backend (`:8000`) + commerce (`:8003`) up (the feed must load
 for the comment-thread scenario).

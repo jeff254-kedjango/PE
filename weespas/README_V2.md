@@ -1,7 +1,17 @@
 > **⚠️ HISTORICAL — see [`STATE.md`](STATE.md) for the current backend.**
-> This document reflects the v2.0 redesign phase and is out of date in places
-> (e.g. it lists PostgreSQL as a future step, but Postgres is now the live DB).
-> Kept for context only.
+> This document reflects the v2.0 redesign phase (April 2026) and is kept for context only. Do not follow its
+> commands. Known to be out of date:
+> - **Database:** PostgreSQL only (`DATABASE_URL` has no default); there is no SQLite `weespas.db`; the schema is
+>   managed by Alembic (`migrations/versions/`) and, in production, only by `python -m PE.weespas.scripts.db_migrate`.
+> - **Running it:** `dev/weespas-backend.sh` (runs `uvicorn PE.weespas.main:app` on :8000 on **Python 3.12**);
+>   `cd weespas; python seed.py` and `uvicorn main:app` no longer work from this directory.
+> - **Checklist and "future" items** — PostgreSQL, Redis, Celery, rate limiting and authentication are
+>   implemented (`SECURITY.md` §3 and §11, `STATE.md`).
+> - **Pool sizes:** request pool 10 + 20 overflow; a separate session-authority pool of 20 with no overflow.
+> - **Endpoints:** the list below is incomplete (25 routers today; `STATE.md`); create, update and delete of a
+>   property need the agent role and ownership.
+> - **CORS** comes from `CORS_ORIGINS`, not a list in `main.py`.
+> - "README.md (this file)" below means this file, `README_V2.md`.
 
 # Weespas Backend v2.0 - Complete Redesign
 

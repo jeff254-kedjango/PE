@@ -3,7 +3,8 @@
 Persists the M4 inventory evidence in the twin database and admits candidates into the canonical asset registry
 under an approved policy (M5.1). M5.2 Workstream 1 makes the registry operational: registration and reconciliation,
 cross-source match proposals, reviewer adjudication, lifecycle, the property hierarchy — served by the twin API
-(`twin/api/`) and the identity-review workbench of the twin web client. Design, rules and limits of M5.2:
+(`twin/api/`, launched by `dev/twin-api.sh` on :8005, with the decision worker `dev/twin-adjudications.sh`) and the
+identity-review workbench of the twin web client (`InSAR-Final-main/frontend`). Design, rules and limits of M5.2:
 `docs/insar-city-digital-twin/12-m5-2-identity-operations.md`.
 
 Design, schema, rules and limits: `docs/insar-city-digital-twin/11-m5-1-identity-foundation.md`.
@@ -49,6 +50,9 @@ $PY -m PE.twin.identity queue-rate --run RUN_ID                        # review-
 $PY -m PE.twin.identity adjudications --watch                          # the worker that applies reviewers' decisions
 $PY -m PE.twin.identity integrity                                      # the registry's invariants, counted
 $PY -m PE.twin.identity --help
+# also: sample (a deterministic sample of a run as a run directory; no database), admit (one candidate under an
+# approved policy), decide (reject, hold as unresolved, or reopen a candidate), continuity (what two imported runs
+# have in common, level by level), identity (status, validity, history and successors of a permanent identity)
 ```
 
 Rules the code and the database enforce:
@@ -91,6 +95,8 @@ exists (12 §12b). A staff-operated reference-data upload and calibration workfl
 Tests: `twin/tests/test_identity_evidence.py`, `test_identity_admission.py`, `test_identity_hardening.py`, and for
 M5.2 `test_identity_registry_ops.py`, `test_identity_matching.py`, `test_identity_adjudication.py`,
 `test_property_hierarchy.py`, `test_twin_api.py`, `test_identity_ws1b_hardening.py`, `test_twin_api_hardening.py`,
-`test_identity_m5_2_migration.py`, `test_synthetic_pairs.py` (run by `ci/test-backend.sh twin`); the browser suite `twin/e2e/`
+`test_identity_m5_2_migration.py`, `test_synthetic_pairs.py`, and for the M5.2 WS1 hardening
+`test_identity_import_injection.py`, `test_twin_api_residual_hardening.py`, `test_twin_api_rate_limit_atomicity.py`,
+`test_database_privilege_boundary.py` (run by `ci/test-backend.sh twin`); the browser suite `twin/e2e/`
 (`ci/test-twin-e2e.sh`). Acceptance and benchmark scripts: `dev/m5/` (disposable clusters; evidence written
 outside the repository or under its ignored `.ci-work/`).

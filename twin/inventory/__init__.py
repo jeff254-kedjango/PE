@@ -2,7 +2,7 @@
 
     python -m PE.twin.inventory --help
 
-Design, contracts and evidence: docs/insar-city-digital-twin/10-m4-building-inventory.md.
+Design, contracts and evidence: twin/inventory/README.md (the planned 10-m4-building-inventory.md was never written).
 Nothing here mints a permanent identity (`wsp:` IDs belong to M5) or writes to a database server.
 """
 

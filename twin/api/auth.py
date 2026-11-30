@@ -3,15 +3,21 @@
     1. the bearer token is an RS256 token of Weespas, verified with the PUBLIC key: signature, expiry, a subject,
        and the scope this API accepts (a correctly signed token of another kind is refused);
     2. the Weespas session authority says the session is in force NOW and names the account's current role;
-    3. the role decides: any signed-in user may look up assets; only a reviewer role (TWIN_REVIEWER_ROLES — Weespas
-       staff / admin, 06 §3) sees candidates and match evidence, opens the review queue, reads restricted
-       relations and files a decision.
+    3. any signed-in user may look up assets; only an IDENTITY REVIEWER sees candidates and match evidence, opens
+       the review queue, reads restricted relations and files a decision. A reviewer role (TWIN_REVIEWER_ROLES —
+       Weespas staff / admin, 06 §3) is necessary. Under TWIN_IDENTITY_REVIEW_GRANT=explicit (production) it is not
+       sufficient: the account must be named in TWIN_IDENTITY_REVIEWER_SUBJECTS or carry the capability
+       `twin:identity_review` in the session authority's answer — deny by default.
+
+`iss` / `aud`: Weespas issues neither today. A token that carries an `aud` this API was not configured for, or an
+`iss` / `aud` other than the configured one, is refused; with TWIN_JWT_REQUIRE_ISS_AUD=true a token without them is
+refused too (config.py).
 
 A source identifier, a candidate id or a wsp_id is never an identity of the caller, and a role is never taken
 from the request. `professional` is not a reviewer role: Weespas grants it without credential evidence today.
 
 Every failure of 1 or 2 is 401 with one opaque message; a missing permission is 403; no answer from the
-authority is 503. When no public key is configured outside production the API refuses every data request (503):
+authority is 503; every one of them is an audit event (audit.py) that names the reason and never the token. When no public key is configured outside production the API refuses every data request (503):
 there is no anonymous mode.
 """
 from __future__ import annotations
@@ -25,11 +31,14 @@ import jwt
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from . import config
 from .errors import ApiError
 from .session_authority import AuthorityUnavailable
 
 _bearer = HTTPBearer(auto_error=False, description="The RS256 token Weespas mints for a signed-in user")
-_DECODE_OPTIONS = {"require": ["exp", "sub"]}
+# `iss` / `aud` are compared below (they may be absent during the migration); everything else PyJWT verifies:
+# signature, `exp` (required), `nbf` and `iat` when present. No leeway: a token is valid inside its own interval.
+_DECODE_OPTIONS = {"require": ["exp", "sub"], "verify_aud": False, "verify_iss": False}
 
 
 @dataclass(frozen=True)
@@ -42,14 +51,52 @@ class Principal:
     scope: str
     authority: str
     verified_at: float
+    review_grant: str = "none"    # why this session may review: role | subject | capability — or none
 
     def authorization_evidence(self, request_id: str) -> dict:
         """What a decision records about how its reviewer was authenticated and authorised. No credential."""
-        return {"issuer": "weespas", "authority": self.authority, "token_alg": "RS256", "token_scope": self.scope,   # nosec B105: an algorithm name, not a credential
+        return {"issuer": "weespas", "authority": self.authority, "token_alg": config.JWT_ALGORITHM, "token_scope": self.scope,
                 "token_sha256": self.token_sha256, "session_id": self.session_id, "role_at_decision": self.role,
                 "role_source": "weespas session authority (introspection)" if self.authority == "weespas" else
                                "token claim (session authority disabled — not a production mode)",
+                "review_grant": self.review_grant,
                 "verified_at_unix": round(self.verified_at, 3), "request_id": request_id}
+
+
+def _denied(reason: str, message: str = "Invalid or expired token", **audit) -> ApiError:
+    return ApiError(401, "unauthenticated", message, headers={"WWW-Authenticate": "Bearer"}, audit={"reason": reason, **audit})
+
+
+def _claims_problem(payload: dict, settings) -> Optional[str]:
+    """Why the token's `iss` / `aud` are not acceptable (None: they are)."""
+    iss, aud = payload.get("iss"), payload.get("aud")
+    if iss is None:
+        if settings.jwt_require_iss_aud:
+            return "issuer_missing"
+    elif not settings.jwt_issuer or iss != settings.jwt_issuer:
+        return "wrong_issuer"
+    if aud is None:
+        if settings.jwt_require_iss_aud:
+            return "audience_missing"
+    else:
+        audiences = [aud] if isinstance(aud, str) else aud if isinstance(aud, list) else []
+        # a token addressed to an audience is never accepted by a service that was not told it is that audience
+        if not settings.jwt_audience or settings.jwt_audience not in audiences:
+            return "wrong_audience"
+    return None
+
+
+def review_grant(settings, subject: str, role: str, capabilities) -> str:
+    """Why an account may decide identity reviews — "none" when it may not. Deny by default."""
+    if role not in settings.reviewer_roles:
+        return "none"
+    if settings.review_grant == "role":
+        return "role"
+    if subject in settings.reviewer_subjects:
+        return "subject"
+    if config.IDENTITY_REVIEW_CAPABILITY in (capabilities or ()):
+        return "capability"
+    return "none"
 
 
 def authenticate(request: Request, credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer)) -> Principal:
@@ -57,29 +104,53 @@ def authenticate(request: Request, credentials: Optional[HTTPAuthorizationCreden
     settings = st.settings
     if not settings.auth_configured:
         raise ApiError(503, "authentication_not_configured", "This service has no token verification key configured")
+    client, limited = st.client_of(request)
+    if limited and st.auth_failures.exceeded(client):
+        raise ApiError(429, "rate_limited", "Too many failed authentication attempts; retry later",
+                       headers={"Retry-After": "60"}, audit={"reason": "auth_failure_limit"})
+
+    def refuse(reason: str, message: str = "Invalid or expired token", **audit) -> ApiError:
+        if limited:
+            st.auth_failures.record(client)
+        return _denied(reason, message, **audit)
+
     if credentials is None or not credentials.credentials:
-        raise ApiError(401, "unauthenticated", "A Weespas session token is required", headers={"WWW-Authenticate": "Bearer"})
+        raise refuse("missing_token", "A Weespas session token is required")
     token = credentials.credentials
     try:
         payload = jwt.decode(token, settings.jwt_public_key, algorithms=[settings.jwt_algorithm], options=_DECODE_OPTIONS)
+    except jwt.ExpiredSignatureError:
+        raise refuse("expired_token") from None
     except jwt.PyJWTError:
-        raise ApiError(401, "unauthenticated", "Invalid or expired token", headers={"WWW-Authenticate": "Bearer"}) from None
-    if payload.get("scope") != settings.jwt_scope or not isinstance(payload.get("sub"), str):
-        raise ApiError(401, "unauthenticated", "Invalid or expired token", headers={"WWW-Authenticate": "Bearer"})
+        raise refuse("invalid_token") from None
+    # from here on the signature is Weespas's: the subject and a fingerprint of the token may be recorded
+    known = {"subject": payload.get("sub") if isinstance(payload.get("sub"), str) else None,
+             "token_fp": hashlib.sha256(token.encode()).hexdigest()[:16]}
+    if not isinstance(payload.get("sub"), str):
+        raise refuse("invalid_subject", **known)
+    if payload.get("scope") != settings.jwt_scope:
+        raise refuse("wrong_scope", **known)
+    problem = _claims_problem(payload, settings)
+    if problem:
+        raise refuse(problem, **known)
     try:
         answer = st.authority.introspect(token, payload)
     except AuthorityUnavailable:
         raise ApiError(503, "authorization_unavailable", "Authentication is temporarily unavailable",
-                       headers={"Retry-After": "2"}) from None
+                       headers={"Retry-After": "2"}, audit={"reason": "authority_unavailable", **known}) from None
     if answer is None:
-        raise ApiError(401, "unauthenticated", "Session revoked", headers={"WWW-Authenticate": "Bearer"})
+        raise refuse("session_inactive", "Session revoked", **known)
     role = answer["role"]
-    return Principal(subject=answer["sub"], role=role, session_id=answer.get("sid"), is_reviewer=role in settings.reviewer_roles,
-                     token_sha256=hashlib.sha256(token.encode()).hexdigest(), scope=payload["scope"],
-                     authority=answer["authority"], verified_at=time.time())
+    grant = review_grant(settings, answer["sub"], role, answer.get("capabilities"))
+    principal = Principal(subject=answer["sub"], role=role, session_id=answer.get("sid"), is_reviewer=grant != "none",
+                          token_sha256=hashlib.sha256(token.encode()).hexdigest(), scope=payload["scope"],
+                          authority=answer["authority"], verified_at=time.time(), review_grant=grant)
+    request.state.principal = principal
+    return principal
 
 
 def reviewer(principal: Principal = Depends(authenticate)) -> Principal:
     if not principal.is_reviewer:
-        raise ApiError(403, "forbidden", "Identity review is limited to Weespas staff")
+        raise ApiError(403, "forbidden", "Identity review is limited to Weespas staff",
+                       audit={"reason": "not_identity_reviewer"})
     return principal

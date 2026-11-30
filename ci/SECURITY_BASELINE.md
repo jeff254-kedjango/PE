@@ -138,3 +138,30 @@ Baselines changed only by removing these verified-resolved entries: ESLint 356 �
 `rules-of-hooks` ×1, StatsPage `rules-of-hooks` ×4, StatsPage `exhaustive-deps` ×1); bandit
 201 → 200 (the `relink_eunice.py` parse error); ruff 2 → 0. Parsing the script produced no new
 bandit finding. The vulnerability baseline and its dispositions are unchanged.
+
+## Status of 2026-11-30 — M5.2 WS1 residual hardening: the gates themselves
+
+Nothing in this section accepts a finding. Details and evidence:
+`docs/insar-city-digital-twin/m5-2/ws1-residual-hardening-report.md` (§3, §9, §10, §16).
+
+* **Suppressions are now gated** (`sast-bandit-suppressions`). `ci/security.sh sast` runs bandit a second time with
+  `--ignore-nosec`; what `# nosec` comments hide from the ratchet is held to `ci/security/nosec-inventory.json` by
+  `ci/scripts/nosec_gate.py`: no (file, rule) pair may suppress more than is recorded; every comment names its rule
+  and gives a reason (36 older comments without a reason are recorded per file and may only decrease); a suppressed
+  HIGH finding needs a recorded review. Recorded today: 110 suppressed findings in 59 pairs — 38 from M5.2 WS1
+  (each reviewed, disposition in the inventory), 72 older ones recorded as **inherited, not reviewed**. The ratchet
+  and its baseline (`ci/baselines/bandit.json`) are unchanged and the ratchet still fails on the 82 inherited pairs.
+* **The dependency gate fails closed in four more cases** (`ci/scripts/vuln_gate.py`): a baseline entry without a
+  usable `locks` list accepts the advisory in no lock (before: in every lock); an advisory that became more severe
+  than its entry records is new again; an entry whose disposition is missing or `TRIAGE` accepts nothing; and a scan
+  that is empty, malformed or does not show packages for every lock that was scanned (`--all-packages` +
+  `--expect-lock`) is not judged at all (exit 2). `--write-baseline` no longer extends an existing acceptance to a
+  new lock and writes new advisories as `TRIAGE`.
+* **Secret-scan exceptions for the working tree are bound to content.** A fingerprint without a commit
+  (`file:rule:line`) ignored any value the same rule matched on that line; the two such entries were replaced by
+  allowlists in `.gitleaks.toml` (default rules unchanged; one rule AND one file AND the exact matched text). The
+  working-tree scan also verifies that its temporary copy holds every file before it scans.
+* **The gates test themselves first** (`gate-selftest`: `python3 -m unittest discover -s ci/tests`, 33 tests) in the
+  `deps` and `sast` checks.
+* **No key is generated on a developer machine unasked**: `ci/lib.sh pe_dev_keys` creates the throwaway RS256 pair
+  only when `CI` is set or `PE_ALLOW_DEV_KEYGEN=1`; an existing pair is never touched.

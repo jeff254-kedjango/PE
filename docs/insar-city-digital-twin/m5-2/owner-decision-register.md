@@ -25,6 +25,11 @@ footprint source).
 | OD-10 | Security-scan exceptions recorded in this closure, and the bandit ratchet baseline | — | exceptions recorded with evidence; bandit ratchet left failing |
 | OD-11 | Acceptance of the intermittent M3 QA native crash as a known risk | — | open reliability concern; diagnostics added to CI |
 | OD-12 | Dwelling-level privacy controls (application-only vs. database-enforced) | D-5, D-6 | application gate + audit; no real dwelling data |
+| OD-13 | The token contract between Weespas and its consumers: issuer / audience claims, a dedicated twin scope, one signing key for every service | OD-1, OD-3 | verifiers unchanged in what they accept today; the twin API can check `iss` / `aud` once told to; nothing is switched on |
+| OD-14 | Shared request limits for the twin API (gateway rates) | OD-1, OD-7 | per-process backstops in the API; gateway block commented out; proposed rates not approved |
+| OD-15 | Revocation for Mobility tokens (offline verification today) | — | Mobility unchanged; no issuer of Mobility tokens exists in this repository |
+| OD-16 | Second-person authorisation and audit policy for destructive identity operations | OD-3, OD-6 | one reviewer decides; physical merge and split refused (no reviewer admission policy) |
+| OD-17 | Review of the suppressed static-analysis findings that predate M5.2 (72 `# nosec`) | OD-10 | recorded so they cannot grow; not reviewed, not accepted |
 
 ## OD-1 — Exposure of the twin identity API
 
@@ -166,3 +171,133 @@ county (≈ 2 000–3 000 labelled pairs), more than the ≥ 500-per-county mini
    (row-level security / a separate schema) before any real dwelling data is loaded (D-5 / D-6, DPIA).
 3. **Recommendation.** Database-enforced controls before real dwelling data; none exists today.
 4. **Safe default.** No real dwelling data; synthetic units only.
+
+---
+
+# Update — M5.2 WS1 residual hardening (2026-11-30)
+
+**Still nothing in this register is decided.** No entry above is closed, renamed or merged; the text of OD-1 … OD-12
+is unchanged. This update records, per entry, what the residual-hardening work changed in the *safe default* (never
+in the decision), and adds OD-13 … OD-17. Evidence: `ws1-residual-hardening-report.md` (same directory) and
+`.ci-work/m5-2/ws1-residual-hardening/`. For every entry the seven points asked of this register are given: the exact
+decision, why it is needed, the alternatives, the recommendation, consequences and risks, the evidence needed to
+approve, and whether implementation is blocked.
+
+## Status of OD-1 … OD-12 after this work
+
+| ID | What changed technically (the decision itself is still open) | Implementation blocked pending approval? |
+|---|---|---|
+| OD-1 | Nothing about exposure. The gateway block is still commented out; the API still binds 127.0.0.1:8005. Added to the (disabled) block: proposed `limit_req` directives (OD-14). | Yes — exposure stays off |
+| OD-2 | Three of its recommendations are now enforced by the code rather than left to the operator: the API refuses to start without an explicit `TWIN_ENV`; production refuses plain `http://` to the session authority unless it is a loopback address (the template now uses `https://`, with an optional private-CA bundle; verification cannot be disabled); production serves no `/docs`, `/redoc` **or `/openapi.json`**. Still to decide and to verify on the real host: bind address, port, access-log policy, the TLS termination in front of the authority. **Deployed environment: NOT VERIFIED — DEPLOYED ENVIRONMENT NOT INSPECTED.** | No for the code; yes for the deployment |
+| OD-3 | A reviewer **role is no longer sufficient in production**: `TWIN_IDENTITY_REVIEW_GRANT=explicit` is the only value production accepts, and the list of granted subjects ships empty — nobody reviews in production until the owner names who does (or Weespas reports the capability `twin:identity_review` for an account, which it does not do today). No reviewer grant was created. Development keeps the role mapping, stated explicitly. | Yes — who reviews is the owner's to name |
+| OD-4 | Unchanged: no automatic mode exists; every proposed match is reviewed. | Yes |
+| OD-5 | Unchanged: no production policy row. | Yes |
+| OD-6 | Unchanged: physical merge and split are refused without a reviewer admission policy. See OD-16 for the approval design. | Yes |
+| OD-7 | The paired measurements were audited against their raw files (report §13): every figure reproduces; the measured candidate tree is byte-identical to commit `616a882`. New observation: registration throughput was bimodal across rounds (≈ 11.7 /s in rounds 1–7, ≈ 20.6 /s in rounds 8–10, on both sides) — the 4.4-day extrapolation is the median of that, 2.6 days at the faster mode. The API as hardened here was **not** re-measured. Targets T-1 … T-7 remain PROPOSED. | Yes — no target, no reference environment |
+| OD-8 | Both labelling plans were recalculated (report §14). Neither sample size is sufficient as published: A's are the first point of a saw-tooth power curve (stable figures are ≈ 13 % larger; ≈ 30 % with an exact bound); B's have about 53 % power. Real-world accuracy: **NOT VERIFIED — APPROVED LABELLED DATA NOT AVAILABLE.** | Yes — no labelled data |
+| OD-9 | Re-scanned (report §9). The gate itself was corrected (legacy entries, severity changes, incomplete scans, `--write-baseline`). `pillow` and `maplibre-gl` are unchanged: no compatible fixed release / owner decision. | Yes for the upgrades |
+| OD-10 | The two working-tree fingerprints recorded in the gap closure were found to be weaker than described (a credential-shaped value on the same line was ignored) and were replaced by content-bound allowlists (`.gitleaks.toml`: one rule AND one file AND the exact text). They remain scanner exceptions for text that is not a secret — **not owner-approved**. The bandit ratchet still fails on the inherited pairs; the baseline was not regenerated. New: a suppression gate and inventory (OD-17). | No for the controls; yes for accepting the baseline |
+| OD-11 | 32 more fresh-process runs, including forced garbage collection with memory debugging: none failed. The crash was in test 28 (both archived copies of the original log are byte-identical and show 27 completed tests). **NOT REPRODUCED — ROOT CAUSE UNRESOLVED.** | No (nothing to implement without a reproduction) |
+| OD-12 | The gap is now pinned by a test (the API's read credential reads every dwelling row straight from the database) and a row-security design was prototyped and tested on a disposable database (report §7). The safest default available without the decision was implemented: **a real dwelling record is refused at registration** (only simulated records are accepted) until D-6 and OD-12 are decided. No migration was added. | Yes — the database-enforced separation needs the decision |
+
+## OD-13 — The token contract between Weespas and its consumers
+
+1. **Decision.** Whether to (a) add `iss` and `aud` claims to the tokens Weespas mints for other services and require
+   them in each verifier; (b) give the twin API its own scope (and token) instead of accepting the InSAR telemetry
+   token; (c) sign each service's tokens with its own key pair instead of the single `insar_jwt_*` pair; (d) make
+   RS256 mandatory in production for downstream tokens (today a missing private key silently falls back to HS256
+   with `SECRET_KEY`).
+2. **Why.** Today (report §4): no token carries `iss`, `aud`, `iat`, `nbf`, `jti` or a type; one RS256 key pair signs
+   the InSAR, commerce and (future) mobility tokens; what separates services is a scope string. The token the InSAR
+   web client receives in a URL (`?wt=`) is accepted by the twin API — including reviewer writes for an account
+   that may review. A minter bug, or anyone able to use the one private key, crosses every service boundary.
+3. **Alternatives.** (i) keep the contract and rely on scope + session authority (today); (ii) staged claims
+   migration: every verifier is told the expected issuer and audience and accepts their absence (implemented and
+   tested in the twin API: `TWIN_JWT_ISSUER`, `TWIN_JWT_AUDIENCE`, `TWIN_JWT_REQUIRE_ISS_AUD=false`), then Weespas
+   mints the claims, then — after the longest token lifetime (120 minutes) — verifiers require them; (iii) as (ii)
+   plus a dedicated `twin_identity` scope and token route; (iv) as (iii) plus one key pair per audience.
+4. **Recommendation.** (iii) now, (iv) when a key-management process exists. Order matters: a verifier that requires
+   a claim before the issuer mints it refuses every session; a token that carries an audience a verifier was not
+   told about is refused by the twin API by design.
+5. **Consequences and risks.** Staying at (i): cross-service replay within the InSAR/twin pair is by design, and a
+   leaked telemetry token of a staff account is a reviewer session until it expires or the session is revoked.
+   Moving: a coordinated release of Weespas, Commerce, InSAR, Mobility and the twin API; a mis-ordered step is an
+   outage, not a breach.
+6. **Evidence needed to approve.** The trust matrix of report §4; the twin API's tests of all three stages; an
+   inventory of every deployed verifier (the deployed environment was not inspected); a rollback plan.
+7. **Blocked?** The global contract — yes. The twin API's side is implemented, tested and switched **off**.
+
+**Corrected without waiting for this decision** (a verification defect, not a contract change): Weespas accepted any
+correctly signed token whose scope was not on a two-entry deny-list — including an RS256 token with no scope — as a
+full access token. It now accepts only what it mints as an access token (HS256, no scope). Report §4.
+
+## OD-14 — Shared request limits for the twin API
+
+1. **Decision.** The request rates the gateway enforces for `/twin-api/v1/` (per client address; a stricter rate for
+   the decision endpoint), and whether a shared store (Redis) is to back application-level limits.
+2. **Why.** The API runs as several processes; a counter in one process cannot enforce a shared limit. The API now
+   has per-process backstops only (failed authentications per client address, decisions per reviewer) and says so.
+3. **Alternatives.** (a) gateway `limit_req` only (proposed directives are in the disabled block of
+   `deploy/insar-gateway.conf`: 20 requests/s per address, 30 decisions/minute — PROPOSED values); (b) gateway plus a
+   Redis-backed limiter in the API keyed on the authenticated subject; (c) per-process backstops only.
+4. **Recommendation.** (a) at exposure, (b) if reviewer traffic is ever routed through shared addresses (NAT).
+5. **Consequences and risks.** (c) alone: with N workers the effective limit is N times the configured one, and
+   expensive spatial queries are bounded only by the pool, the statement timeout and the query-size limits.
+6. **Evidence needed.** A capacity measurement on the reference environment (OD-7); the gateway's real topology
+   (which addresses the API sees: `TWIN_API_TRUSTED_PROXIES`).
+7. **Blocked?** The rates — yes. The backstops are implemented and tested.
+
+## OD-15 — Revocation for Mobility tokens
+
+1. **Decision.** Whether Mobility keeps verifying tokens offline only, and if so with what maximum token lifetime —
+   or consults the session authority like Commerce, InSAR and the twin API.
+2. **Why.** Mobility checks a signature and a scope and nothing else: no introspection, no credential epoch, no
+   session. A disabled account, a revoked session or a withdrawn eligibility keeps working until the token expires.
+   No code in this repository issues Mobility tokens, so their lifetime is undefined; the verifier imposes no
+   maximum. A Redis deny-list covers ride requests only.
+3. **Alternatives.** (a) offline, with an enforced maximum lifetime in the verifier (for example 5–10 minutes) and
+   the deny-list extended to every authenticated route; (b) introspection on every request (the Commerce client is
+   the model; Weespas must add a `mobility` caller and secret); (c) introspection on connect and periodically for
+   the long-lived event stream; (d) unchanged.
+4. **Recommendation.** (b) for request/response routes, (c) for the event stream; until then (a).
+5. **Consequences and risks.** (d): the revocation window equals the token lifetime nobody has defined. (b) adds a
+   network call per request to a service designed for none.
+6. **Evidence needed.** Who will mint Mobility tokens and with what lifetime; latency budget of the dispatch path.
+7. **Blocked?** Yes — the authentication model of a service is not changed without its owner. Nothing in Mobility
+   was modified; its suite was **NOT RUN** here (it needs the development key pair, which is absent from this
+   checkout and was not generated).
+
+## OD-16 — Second-person authorisation and audit policy for destructive identity operations
+
+1. **Decision.** Whether a split, a physical merge or a retirement needs two people; who may be the second; how
+   long security audit events are kept and where they are shipped.
+2. **Why.** One reviewer's decision changes permanent identities. The database records who decided
+   (`adjudication_request`, `identity_adjudication`); nothing requires a second person.
+3. **Alternatives.** (a) one reviewer (today); (b) two-person rule for `split` and `physical_merge`: the first
+   reviewer files a request, a second — a different subject, also granted — files an approval bound to the same
+   evidence fingerprint; the worker applies only a request with a matching approval; (c) as (b) for every outcome.
+4. **Recommendation.** (b). Proposed design (not implemented): an `adjudication_approval` table (request,
+   approver subject ≠ requester, evidence fingerprint, authorisation evidence), INSERT-only for the reviewer
+   credential; a database trigger on `identity_adjudication` refusing `applied` for the two outcomes without an
+   approval; an API route `POST /v1/adjudications/{request_uid}/approvals`; both people in the lineage evidence.
+5. **Consequences and risks.** (a): one compromised or mistaken reviewer session ends identities — bounded today
+   by the refusal of both destructive outcomes while no reviewer admission policy exists (OD-6). (b) needs a
+   forward migration and doubles reviewer effort for those outcomes.
+6. **Evidence needed.** The reviewer staffing (OD-3); the expected volume of splits and merges (unknown without
+   real data, OD-8).
+7. **Blocked?** Yes. No second-person rule was introduced. What exists now: structured audit events for every
+   refusal and every reviewer operation (logs, for detection), beside the durable database records.
+
+## OD-17 — The suppressed static-analysis findings that predate M5.2
+
+1. **Decision.** Who reviews the 72 findings that `# nosec` comments hid before M5.2 WS1 (36 of them without a
+   stated reason), and by when.
+2. **Why.** A suppression is invisible to the bandit ratchet. M5.2 WS1 added 39 (all reviewed in this work: 38
+   retained with a rule and a reason, 1 removed by changing the code); the 72 older ones were never listed anywhere.
+3. **Alternatives.** (a) review them file by file (dev/bench, ops/backup, twin/identity/importer.py, weespas
+   scripts); (b) accept them as recorded; (c) leave them recorded and unreviewed (today).
+4. **Recommendation.** (a), starting with `ops/backup` (it runs with backup credentials).
+5. **Consequences and risks.** (c): unknown; one is HIGH severity (reviewed here: a `tarfile.extractall` of the
+   repository's own `git archive` in a benchmark — low risk).
+6. **Evidence needed.** `ci/security/nosec-inventory.json` (every pair, with its disposition).
+7. **Blocked?** No — it is review work. The gate that keeps the number from growing is in place.

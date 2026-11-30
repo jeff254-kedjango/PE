@@ -1,6 +1,7 @@
 """The twin API application. See twin/api/__init__.py for the trust model, errors.py for the error shape.
 
-Every path under /v1 requires a Weespas session. Reviewer-only paths are marked. OpenAPI: /openapi.json, /docs.
+Every path under /v1 requires a Weespas session. Reviewer-only paths are marked. OpenAPI (/openapi.json, /docs,
+/redoc) is served in development only.
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ import psycopg2
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from PE.twin import db as twin_db
 from PE.twin.identity import adjudication as J
@@ -32,7 +34,7 @@ from PE.twin.identity import keys as K
 from PE.twin.identity import matching as M
 from PE.twin.identity.admission import IdempotencyConflict
 
-from . import API_VERSION, config, queries as Q
+from . import API_VERSION, audit, config, limits, queries as Q
 from .auth import Principal, authenticate, reviewer
 from .errors import ApiError
 from .session_authority import SessionAuthority
@@ -60,6 +62,7 @@ class Me(BaseModel):
     is_reviewer: bool
     permissions: list[str]
     reviewer_roles: list[str]
+    review_grant: str = Field(default="none", description="Why this session may review: role | subject | capability | none")
 
 
 class Feature(BaseModel):
@@ -113,7 +116,7 @@ class DecisionResult(BaseModel):
     links: dict
 
 
-_ERRORS = {c: {"model": ErrorResponse} for c in (400, 401, 403, 404, 409, 413, 422, 503)}
+_ERRORS = {c: {"model": ErrorResponse} for c in (400, 401, 403, 404, 409, 413, 422, 429, 503)}
 
 
 def _json_default(o):
@@ -210,6 +213,22 @@ _WRITER_MEMBERSHIPS = """
 REVIEW_WRITE_TABLES = {"adjudication_request": ["INSERT"], "restricted_access_audit": ["INSERT"]}
 
 
+def stored_idempotency_key(subject: str, key: str) -> str:
+    """The idempotency key as stored: namespaced by the reviewer, so one reviewer cannot collide with — or replay —
+    another's. The column holds 200 characters.
+
+      * `<subject>:<key>` when it fits, and its SHA-256 (`sha256:<hex>`) when it does not — exactly as before, so
+        every key already stored, and every retry of a request filed before this change, still matches;
+      * that form is unambiguous only while a subject contains no ':' (a key may: `a:b` + `c` and `a` + `b:c` would
+        both read `a:b:c`). Weespas subjects are identifiers without ':' today. A subject that does contain one, or
+        that spells the hashed form's prefix, is stored as `sha256v2:<hex>` of a length-prefixed encoding — a
+        namespace of its own, which no plain or legacy-hashed key can enter."""
+    if ":" in subject or subject in ("sha256", "sha256v2"):
+        return "sha256v2:" + hashlib.sha256(f"{len(subject)}:{subject}:{key}".encode("utf-8")).hexdigest()
+    full = f"{subject}:{key}"
+    return full if len(full) <= 200 else "sha256:" + hashlib.sha256(full.encode("utf-8")).hexdigest()
+
+
 def verify_credentials(read_engine, review_engine) -> list[str]:
     """What is wrong with the two database credentials of the API, as the DATABASE reports it (empty: nothing).
     The read credential may write nothing at all; the review credential may INSERT into the two request tables and
@@ -265,7 +284,7 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
                                                application_name="twin-api-review", pool_size=2)
     if authority is None:
         authority = SessionAuthority(settings.authority_url, settings.authority_secret, required=settings.authority_required,
-                                     timeout_s=settings.authority_timeout_s)
+                                     timeout_s=settings.authority_timeout_s, ca_bundle=settings.authority_ca_bundle)
 
     # The role separation is verified against the database, for injected engines as for configured ones: an API
     # started with the worker's (or an owner's) credential would work — and would not be read-only.
@@ -274,14 +293,27 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         raise twin_db.ConfigurationError("twin API database credentials: " + "; ".join(problems))
 
     app = FastAPI(title="Weespas twin API", version=API_VERSION, default_response_class=_Json,
-                  # the interactive documentation loads scripts from a public CDN: development only. The contract
-                  # itself (/openapi.json) stays available.
+                  # Development only — all three. The interactive pages load scripts from a public CDN, and the
+                  # contract lists every reviewer route and model to anyone who can reach the port: a production
+                  # instance serves none of them (the contract is read from a development instance).
                   docs_url=None if settings.production else "/docs", redoc_url=None if settings.production else "/redoc",
+                  openapi_url=None if settings.production else "/openapi.json",
                   description=__doc__ + "\n\nIdentity is permanent (`wsp:<kind>:<ULID>`). A match PROPOSAL is never an "
                                         "identity decision; scores are an uncalibrated rule baseline.")
     app.state.settings, app.state.read_engine, app.state.review_engine, app.state.authority = (
         settings, read_engine, review_engine, authority)
+    # per-process backstops (limits.py says what they are not) and the budgeted log of refusals (audit.py)
+    app.state.auth_failures = limits.WindowLimit(settings.auth_failures_per_minute)
+    app.state.decisions = limits.WindowLimit(settings.decisions_per_minute)
+    app.state.denials = audit.DenialLog()
+
+    def client_of(request: Request) -> tuple[str, bool]:
+        return limits.client_address(request.client.host if request.client else None,
+                                     request.headers.get("x-forwarded-for"), settings.trusted_proxies)
+    app.state.client_of = client_of
     app.add_middleware(_BodyLimit, max_bytes=config.MAX_BODY_BYTES)      # innermost: the request id exists by then
+    if settings.allowed_hosts:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.allowed_hosts))
     if settings.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"],
                            allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Access-Reason", "X-Request-ID"],
@@ -313,8 +345,26 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
     def _rid(request: Request) -> str:
         return getattr(request.state, "request_id", "unknown")
 
+    def _route(request: Request) -> str:
+        """The route TEMPLATE (/v1/assets/{wsp_id}) — never the path a client typed."""
+        return getattr(request.scope.get("route"), "path", None) or "(unmatched)"
+
+    def _audit_fields(request: Request) -> dict:
+        p = getattr(request.state, "principal", None)
+        out = {"request_id": _rid(request), "method": request.method, "route": _route(request)}
+        if p is not None:
+            out.update(subject=p.subject, role=p.role, session_id=p.session_id, token_fp=p.token_sha256[:16])
+        return out
+
+    _DENIAL_EVENTS = {401: "auth.denied", 403: "authz.denied", 429: "ratelimit.denied", 503: "auth.unavailable"}
+
     @app.exception_handler(ApiError)
     async def _api_error(request: Request, exc: ApiError):
+        if exc.audit is not None or exc.status in (401, 403):
+            fields = {**_audit_fields(request), **(exc.audit or {})}
+            reason = fields.pop("reason", exc.code)
+            app.state.denials.denied(_DENIAL_EVENTS.get(exc.status, "request.denied"), client=client_of(request)[0],
+                                     reason=reason, status=exc.status, code=exc.code, **fields)
         return _Json(exc.body(_rid(request)), status_code=exc.status, headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
@@ -407,10 +457,14 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         if a["kind"] not in H.RESTRICTED_KINDS:
             return
         if not p.is_reviewer:
-            raise ApiError(404, "not_found", "No asset has this identifier")
+            # answered as "not found" — and recorded as what it is: a refused read of a restricted record
+            raise ApiError(404, "not_found", "No asset has this identifier",
+                           audit={"reason": "restricted_record_not_disclosed", "action": action, "asset_uid": a["asset_uid"]})
         if not reason or len(reason.strip()) < 3:
             raise ApiError(400, "invalid_request", "Reading a restricted record needs a reason (X-Access-Reason)")
         _audit_restricted(p, action, a["asset_uid"], reason, request)
+        # the durable record is the row above; this line is for detection (the stated reason stays in the database)
+        audit.emit("review.restricted_read", action=action, asset_uid=a["asset_uid"], **_audit_fields(request))
 
     def _require_review_engine():
         if review_engine is None:
@@ -460,7 +514,7 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         perms = ["assets:read"] + (["candidates:read", "proposals:read", "review-queue:read", "adjudications:write",
                                     "restricted:read"] if p.is_reviewer else [])
         return {"subject": p.subject, "role": p.role, "is_reviewer": p.is_reviewer, "permissions": perms,
-                "reviewer_roles": list(settings.reviewer_roles)}
+                "reviewer_roles": list(settings.reviewer_roles), "review_grant": p.review_grant}
 
     # ---- assets -----------------------------------------------------------------------------------------------------
     def _check_bbox(cur, bbox: str) -> list[float]:
@@ -613,16 +667,20 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
                         x_access_reason: Optional[str] = Header(None, max_length=500)):
         if include_restricted:
             if not p.is_reviewer:
-                raise ApiError(403, "forbidden", "Restricted relations are limited to Weespas staff with a recorded reason")
+                raise ApiError(403, "forbidden", "Restricted relations are limited to Weespas staff with a recorded reason",
+                               audit={"reason": "not_identity_reviewer", "action": "hierarchy.read_restricted"})
             if not x_access_reason or len(x_access_reason.strip()) < 3:
                 raise ApiError(400, "invalid_request", "Reading restricted relations needs a reason (X-Access-Reason)")
         with reading() as cur:
             a = _asset_or_404(cur, wsp_id)
             if a["kind"] in H.RESTRICTED_KINDS and not (p.is_reviewer and include_restricted):
-                raise ApiError(404, "not_found", "No asset has this identifier")
+                raise ApiError(404, "not_found", "No asset has this identifier",
+                               audit=None if p.is_reviewer else {"reason": "restricted_record_not_disclosed",
+                                                                 "action": "hierarchy.read", "asset_uid": a["asset_uid"]})
             asset_uid = a["asset_uid"]
         if include_restricted:
             _audit_restricted(p, "hierarchy.read_restricted", asset_uid, x_access_reason, request)
+            audit.emit("review.restricted_read", action="hierarchy.read_restricted", asset_uid=asset_uid, **_audit_fields(request))
         with read_engine.connect() as conn:
             kw = {"include_restricted": include_restricted, "valid_at": valid_at, "known_at": known_at}
             out = {"wsp_id": wsp_id, "kind": a["kind"], "parents": H.parents(conn, wsp_id, **kw),
@@ -725,13 +783,6 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         return {"wsp_id": wsp_id, "decisions": out}
 
     # ---- adjudication (reviewers; the only write) -------------------------------------------------------------------
-    def _stored_key(subject: str, key: str) -> str:
-        """The idempotency key as stored: namespaced by the reviewer, so one reviewer cannot collide with — or replay
-        — another's. The column holds 200 characters; a longer combination is stored as its SHA-256 (the same
-        request gives the same key, which is all idempotency needs)."""
-        full = f"{subject}:{key}"
-        return full if len(full) <= 200 else "sha256:" + hashlib.sha256(full.encode("utf-8")).hexdigest()
-
     def _redact(d: dict) -> dict:
         """The token hash and session id of the deciding reviewer are audit data in the database, never echoed."""
         for holder in (d.get("authorization_evidence"), (d.get("evidence") or {}).get("authorization")):
@@ -759,6 +810,9 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         if not idempotency_key or not re.fullmatch(r"[A-Za-z0-9._:\-]{8,200}", idempotency_key):
             raise ApiError(400, "invalid_request", "An Idempotency-Key header (8–200 characters: letters, digits, . _ : -) is required")
         eng = _require_review_engine()
+        if not app.state.decisions.allow(p.subject):
+            raise ApiError(429, "rate_limited", "Too many decision requests; retry later", headers={"Retry-After": "60"},
+                           audit={"reason": "decision_limit", "proposal_uid": proposal_uid})
         try:
             payload = J.validate(body.outcome, body.merge_kind, body.reason, body.payload)
         except (ValueError, TypeError) as exc:
@@ -774,13 +828,16 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
             filed = J.submit(eng, proposal_uid=proposal_uid, evidence_fingerprint=body.evidence_fingerprint, outcome=body.outcome,
                              merge_kind=body.merge_kind, reason=body.reason.strip(), payload=payload, reviewer_subject=p.subject,
                              reviewer_role=p.role, authorization_evidence=p.authorization_evidence(_rid(request)),
-                             idempotency_key=_stored_key(p.subject, idempotency_key))
+                             idempotency_key=stored_idempotency_key(p.subject, idempotency_key))
         except IdempotencyConflict:
             raise ApiError(409, "idempotency_conflict", "This Idempotency-Key was already used for another decision") from None
         except J.AdjudicationRefused as exc:
             raise ApiError(409, "stale_evidence", str(exc)) from None
         logger.info("twin.api.adjudication_filed request_id=%s request_uid=%s subject=%s outcome=%s replay=%s", _rid(request),
                     filed["request_uid"], p.subject, body.outcome, filed["replay"])
+        # who filed what about which proposal — the idempotency key and the reviewer's reason stay in the database
+        audit.emit("review.decision_filed", proposal_uid=proposal_uid, request_uid=filed["request_uid"], outcome=body.outcome,
+                   merge_kind=body.merge_kind, replay=filed["replay"], **_audit_fields(request))
         deadline = time.monotonic() + settings.decision_wait_s
         view = _decision_view(filed["request_uid"], filed["replay"])
         while view["status"] == "pending" and time.monotonic() < deadline:

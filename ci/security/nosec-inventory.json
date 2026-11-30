@@ -1,0 +1,435 @@
+{
+ "recorded": "2026-11-29, M5.2 WS1 residual hardening — bandit 1.9.4, the tree after 616a882 with this work applied",
+ "policy": "Every finding a `# nosec` comment hides from the bandit ratchet, per file and rule. This is a record, not an acceptance: REVIEWED entries carry the conclusion of a source-level review (report: docs/insar-city-digital-twin/m5-2/ws1-residual-hardening-report.md §3); INHERITED entries were not reviewed. ci/scripts/nosec_gate.py fails when a pair suppresses more than is recorded here, when a comment names no rule, or gives no reason (outside unexplained_legacy). A count may only go down.",
+ "unexplained_legacy": {
+  "dev/bench/backup_credential_bench.py": 5,
+  "dev/bench/insar_dataset_bench.py": 2,
+  "dev/bench/insar_incremental_bench.py": 2,
+  "dev/bench/insar_load_bench.py": 1,
+  "dev/bench/insar_memory_bench.py": 5,
+  "dev/bench/insar_response_equivalence.py": 1,
+  "dev/bench/insar_scale_bench.py": 5,
+  "ops/backup/benchmarks/dr_bench.py": 3,
+  "ops/backup/media_archive.py": 2,
+  "ops/backup/pg_backup.py": 4,
+  "ops/backup/pg_restore_drill.py": 3,
+  "twin/identity/importer.py": 2,
+  "weespas/scripts/legacy_adoption.py": 1
+ },
+ "entries": [
+  {
+   "file": "InSAR-Final-main/backend/app/main.py",
+   "rule": "B110",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "InSAR-Final-main/backend/scripts/check_coverage.py",
+   "rule": "B608",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "InSAR-Final-main/backend/scripts/datasets.py",
+   "rule": "B103",
+   "count": 2,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "InSAR-Final-main/backend/scripts/datasets.py",
+   "rule": "B110",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "InSAR-Final-main/backend/scripts/datasets.py",
+   "rule": "B608",
+   "count": 3,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/backup_credential_bench.py",
+   "rule": "B202",
+   "count": 1,
+   "disposition": "INHERITED, HIGH — REVIEWED (M5.2 WS1 residual hardening): tarfile.extractall of the output of `git archive` of THIS repository into a fresh temporary directory, in a benchmark script; the archive is not external input. Low risk; retained.",
+   "introduced": "before M5.2 WS1 (present at fe86151)",
+   "high_severity_reviewed": true
+  },
+  {
+   "file": "dev/bench/backup_credential_bench.py",
+   "rule": "B404",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/backup_credential_bench.py",
+   "rule": "B603",
+   "count": 4,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/backup_credential_bench.py",
+   "rule": "B607",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/backup_credential_bench.py",
+   "rule": "B608",
+   "count": 3,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_bench_common.py",
+   "rule": "B108",
+   "count": 2,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_dataset_bench.py",
+   "rule": "B404",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_dataset_bench.py",
+   "rule": "B603",
+   "count": 2,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_incremental_bench.py",
+   "rule": "B103",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_incremental_bench.py",
+   "rule": "B404",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_incremental_bench.py",
+   "rule": "B603",
+   "count": 2,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_load_bench.py",
+   "rule": "B311",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_load_bench.py",
+   "rule": "B404",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_load_bench.py",
+   "rule": "B603",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_memory_bench.py",
+   "rule": "B103",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_memory_bench.py",
+   "rule": "B404",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_memory_bench.py",
+   "rule": "B603",
+   "count": 5,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_response_equivalence.py",
+   "rule": "B404",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_response_equivalence.py",
+   "rule": "B603",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_scale_bench.py",
+   "rule": "B103",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_scale_bench.py",
+   "rule": "B404",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/bench/insar_scale_bench.py",
+   "rule": "B603",
+   "count": 5,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/m5/_bench_unit.py",
+   "rule": "B608",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "dev/m5/identity_db_acceptance.py",
+   "rule": "B314",
+   "count": 1,
+   "disposition": "REVIEWED: safe — parses the JUnit file that this script's own pytest run wrote. Retained.",
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+  },
+  {
+   "file": "dev/m5/identity_db_acceptance.py",
+   "rule": "B404",
+   "count": 1,
+   "disposition": "REVIEWED: safe — the import; every call is an argument vector without a shell (see B603). Retained.",
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+  },
+  {
+   "file": "dev/m5/identity_db_acceptance.py",
+   "rule": "B405",
+   "count": 1,
+   "disposition": "REVIEWED: safe — the import that B314's parse needs; same input. Retained.",
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+  },
+  {
+   "file": "dev/m5/identity_db_acceptance.py",
+   "rule": "B603",
+   "count": 3,
+   "disposition": "REVIEWED: safe — argument vectors, no shell; the executable is this interpreter or git; arguments are literals, argparse-typed values or a verified 40-hex commit id. Retained.",
+   "introduced": "M5.2 WS1 (3 of 3 after fe86151)"
+  },
+  {
+   "file": "dev/m5/identity_db_acceptance.py",
+   "rule": "B607",
+   "count": 2,
+   "disposition": "REVIEWED: low risk, retained — git is resolved through PATH (developer / CI tooling, the operator's own environment); no input reaches the command line unverified.",
+   "introduced": "M5.2 WS1 (2 of 2 after fe86151)"
+  },
+  {
+   "file": "dev/m5/identity_ops_benchmark.py",
+   "rule": "B310",
+   "count": 2,
+   "disposition": "REVIEWED: safe — the URL is http://127.0.0.1:<port> of a server this benchmark started; the client now refuses any other base. Retained.",
+   "introduced": "M5.2 WS1 (2 of 2 after fe86151)"
+  },
+  {
+   "file": "dev/m5/identity_ops_benchmark.py",
+   "rule": "B311",
+   "count": 1,
+   "disposition": "REVIEWED: safe — a seeded generator for reproducible fixtures / request mixes; never an identifier, key or token. Retained.",
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+  },
+  {
+   "file": "dev/m5/identity_ops_benchmark.py",
+   "rule": "B404",
+   "count": 1,
+   "disposition": "REVIEWED: safe — the import; every call is an argument vector without a shell (see B603). Retained.",
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+  },
+  {
+   "file": "dev/m5/identity_ops_benchmark.py",
+   "rule": "B603",
+   "count": 1,
+   "disposition": "REVIEWED: safe — argument vectors, no shell; the executable is this interpreter or git; arguments are literals, argparse-typed values or a verified 40-hex commit id. Retained.",
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+  },
+  {
+   "file": "dev/m5/identity_ops_benchmark.py",
+   "rule": "B608",
+   "count": 5,
+   "disposition": "REVIEWED (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input.",
+   "introduced": "M5.2 WS1 (5 of 5 after fe86151)"
+  },
+  {
+   "file": "dev/m5/identity_ops_compare.py",
+   "rule": "B404",
+   "count": 1,
+   "disposition": "REVIEWED: safe — the import; every call is an argument vector without a shell (see B603). Retained.",
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+  },
+  {
+   "file": "dev/m5/identity_ops_compare.py",
+   "rule": "B603",
+   "count": 4,
+   "disposition": "REVIEWED: safe — argument vectors, no shell; the executable is this interpreter or git; arguments are literals, argparse-typed values or a verified 40-hex commit id. Retained.",
+   "introduced": "M5.2 WS1 (4 of 4 after fe86151)"
+  },
+  {
+   "file": "dev/m5/identity_ops_compare.py",
+   "rule": "B607",
+   "count": 2,
+   "disposition": "REVIEWED: low risk, retained — git is resolved through PATH (developer / CI tooling, the operator's own environment); no input reaches the command line unverified.",
+   "introduced": "M5.2 WS1 (2 of 2 after fe86151)"
+  },
+  {
+   "file": "dev/m5/synthetic_pairs.py",
+   "rule": "B311",
+   "count": 1,
+   "disposition": "REVIEWED: safe — a seeded generator for reproducible fixtures / request mixes; never an identifier, key or token. Retained.",
+   "introduced": "M5.2 WS1 (1 of 1 after fe86151)"
+  },
+  {
+   "file": "ops/backup/benchmarks/dr_bench.py",
+   "rule": "B404",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "ops/backup/benchmarks/dr_bench.py",
+   "rule": "B603",
+   "count": 2,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "ops/backup/media_archive.py",
+   "rule": "B404",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "ops/backup/media_archive.py",
+   "rule": "B603",
+   "count": 2,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "ops/backup/pg_backup.py",
+   "rule": "B404",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "ops/backup/pg_backup.py",
+   "rule": "B603",
+   "count": 4,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "ops/backup/pg_restore_drill.py",
+   "rule": "B404",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "ops/backup/pg_restore_drill.py",
+   "rule": "B603",
+   "count": 1,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "ops/backup/pg_restore_drill.py",
+   "rule": "B608",
+   "count": 2,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "ops/monitoring/probe.py",
+   "rule": "B310",
+   "count": 2,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "twin/api/queries.py",
+   "rule": "B608",
+   "count": 6,
+   "disposition": "REVIEWED (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input.",
+   "introduced": "M5.2 WS1 (6 of 6 after fe86151)"
+  },
+  {
+   "file": "twin/identity/adjudication.py",
+   "rule": "B608",
+   "count": 2,
+   "disposition": "REVIEWED (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input.",
+   "introduced": "M5.2 WS1 (2 of 2 after fe86151)"
+  },
+  {
+   "file": "twin/identity/admission.py",
+   "rule": "B608",
+   "count": 2,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "twin/identity/importer.py",
+   "rule": "B608",
+   "count": 4,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  },
+  {
+   "file": "twin/identity/lifecycle.py",
+   "rule": "B608",
+   "count": 2,
+   "disposition": "REVIEWED (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input.",
+   "introduced": "M5.2 WS1 (2 of 2 after fe86151)"
+  },
+  {
+   "file": "twin/identity/matching.py",
+   "rule": "B608",
+   "count": 2,
+   "disposition": "REVIEWED (M5.2 WS1 residual hardening): safe — every interpolated fragment is a module constant or one of a fixed set of literals chosen in the same function; every value is a bound parameter. Retained: the scanner cannot tell a constant fragment from input.",
+   "introduced": "M5.2 WS1 (2 of 2 after fe86151)"
+  },
+  {
+   "file": "weespas/scripts/legacy_adoption.py",
+   "rule": "B608",
+   "count": 2,
+   "disposition": "INHERITED — recorded so that it cannot grow; not reviewed in M5.2 WS1 and not accepted by this record",
+   "introduced": "before M5.2 WS1 (present at fe86151)"
+  }
+ ]
+}

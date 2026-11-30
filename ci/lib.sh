@@ -86,11 +86,22 @@ pe_forbid_live_providers() {
 }
 
 # ---- dev RS256 keypair (gitignored; CI has none) ------------------------------------------------
+# An existing pair in dev/keys is used as it is — never read, replaced or rotated here.
+# When there is none, a THROWAWAY pair is generated only where that is safe to do unasked: on a CI runner (CI is set:
+# an ephemeral checkout), or when the caller asks for it (PE_ALLOW_DEV_KEYGEN=1). On a developer's machine nothing is
+# generated silently: the launchers (dev/*.sh) use dev/keys as the signing pair of the local stack, and a key that a
+# test run invented must not become that pair by accident. Suites that need the pair (mobility, the browser stacks)
+# then fail and say why; suites that do not (twin, most of weespas) run as usual.
 pe_dev_keys() {
   local d="$PE_REPO_ROOT/dev/keys"
-  if [ -f "$d/insar_jwt_private.pem" ] && [ -f "$d/insar_jwt_public.pem" ]; then return; fi
-  [ -f "$d/insar_jwt_private.pem" ] || [ -f "$d/insar_jwt_public.pem" ] \
-    && pe_die "dev/keys has half a keypair; refusing to overwrite it"
+  if [ -f "$d/insar_jwt_private.pem" ] && [ -f "$d/insar_jwt_public.pem" ]; then return 0; fi
+  if [ -f "$d/insar_jwt_private.pem" ] || [ -f "$d/insar_jwt_public.pem" ]; then
+    pe_die "dev/keys has half a keypair; refusing to overwrite it"
+  fi
+  if [ -z "${CI:-}" ] && [ "${PE_ALLOW_DEV_KEYGEN:-0}" != "1" ]; then
+    pe_log "dev/keys holds no RS256 key pair and none is generated on a developer machine (set PE_ALLOW_DEV_KEYGEN=1 for a throwaway pair, or create one as dev/keys/.gitignore says); suites that need it will fail"
+    return 0
+  fi
   pe_log "generating a throwaway dev RS256 keypair in dev/keys (gitignored)"
   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$d/insar_jwt_private.pem" 2>/dev/null
   openssl rsa -in "$d/insar_jwt_private.pem" -pubout -out "$d/insar_jwt_public.pem" 2>/dev/null

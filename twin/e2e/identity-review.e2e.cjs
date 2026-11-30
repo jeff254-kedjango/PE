@@ -446,18 +446,38 @@ test('a session that ends while the workbench is open is told so and sees no mor
   });
   await open(page, tok);
   await expect(page.getByTestId('queue-item').first()).toBeVisible();
-  const told = page.waitForFunction(() => {
-    const el = document.querySelector('[data-access-state="revoked"]');
-    return el && { text: document.body.innerText, workbench: document.querySelectorAll('[data-testid="identity-workbench"]').length,
-                   queueItems: document.querySelectorAll('[data-testid="queue-item"]').length, url: location.href };
-  }, null, { polling: 25, timeout: 30_000 });
+  // The snapshot is handed to this process BY VALUE at the moment it is taken (an exposed function called from a
+  // MutationObserver), so it survives the redirect that follows. (History: it used to be a JSHandle from
+  // waitForFunction, read with jsonValue() after the tab click below. When that click waited — the tab is gone once
+  // the session-ended screen is shown — the 1.6 s redirect destroyed the page's execution context first and
+  // jsonValue() failed: 2 failures in 3 runs of the M5.2 residual hardening, evidence twin-e2e-run2 / run3 there.
+  // Every assertion below is unchanged.)
+  let deliver;
+  const told = new Promise((resolve, reject) => {
+    deliver = resolve;
+    setTimeout(() => reject(new Error('the session-ended state was not rendered within 30 s')), 30_000);
+  });
+  await page.exposeFunction('__sessionEndedSnapshot', (snap) => deliver(snap));
+  await page.evaluate(() => {
+    const take = () => {
+      if (!document.querySelector('[data-access-state="revoked"]')) return false;
+      window.__sessionEndedSnapshot({ text: document.body.innerText, workbench: document.querySelectorAll('[data-testid="identity-workbench"]').length,
+                                      queueItems: document.querySelectorAll('[data-testid="queue-item"]').length, url: location.href });
+      return true;
+    };
+    if (!take()) {
+      const observer = new MutationObserver(() => { if (take()) observer.disconnect(); });
+      observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true });
+    }
+  });
   await setAccount(sub, { active: false });                                 // signed out in Weespas; the token is unchanged
   // the next request of the workbench is refused with 401 (whichever it is: the click below, or the map loading).
   // The click may wait — for actionability, or for a tab the session-ended screen has already removed: the snapshot
-  // above is taken in the page meanwhile, so the wait cannot let the redirect overtake it. (A 300 ms timeout here
-  // gave up before the tab was clickable, so no request was made at all — final run 1 of the gap closure.)
+  // above is taken in the page meanwhile and already delivered, so neither the wait nor the redirect can lose it.
+  // (A 300 ms timeout here gave up before the tab was clickable, so no request was made at all — final run 1 of the
+  // gap closure.)
   await page.getByRole('tab', { name: 'Decided' }).click({ timeout: 5_000 }).catch(() => undefined);
-  const snapshot = await (await told).jsonValue();
+  const snapshot = await told;
   expect(snapshot.text).toContain('Your session has ended');
   expect(snapshot.workbench).toBe(0);                                       // nothing keeps showing identity data
   expect(snapshot.queueItems).toBe(0);

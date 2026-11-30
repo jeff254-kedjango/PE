@@ -286,7 +286,8 @@ def test_the_role_the_authority_reports_decides_and_nothing_is_filed_while_it_ca
     api.authority.account("weespas-pro-0009", "professional")
     pro = {"Authorization": "Bearer " + mint(api.keys, "weespas-pro-0009", role="admin")}      # the token even claims admin
     assert api.get("/v1/me", headers=pro).json() == {"subject": "weespas-pro-0009", "role": "professional", "is_reviewer": False,
-                                                     "permissions": ["assets:read"], "reviewer_roles": ["staff", "admin"]}
+                                                     "permissions": ["assets:read"], "reviewer_roles": ["staff", "admin"],
+                                                     "review_grant": "none"}
     for path in ("/v1/review-queue", "/v1/match-proposals", f"/v1/match-proposals/{p['proposal_uid']}",
                  f"/v1/candidates/{api.ops.rid}/{api.ops.candidate('SAME', 'microsoft')}", f"/v1/review-queue/rate?processing_run_id={api.ops.rid}"):
         assert err(api.client.get(path, headers=pro)) == (403, "forbidden"), path
@@ -407,14 +408,16 @@ def test_readiness_is_checked_at_most_once_per_interval_and_production_serves_no
     assert checks["n"] == 1
     assert api.client.get("/docs").status_code == 200                    # development: the interactive documentation exists
     prod_env = {"TWIN_ENV": "production", "TWIN_JWT_PUBLIC_KEY_PATH": str(keys["public_path"]), "TWIN_JWT_SCOPE": SCOPE,
-                "TWIN_WEESPAS_URL": "http://weespas.invalid", "TWIN_WEESPAS_INTROSPECTION_SECRET": "x" * 40}
+                "TWIN_WEESPAS_URL": "https://weespas.invalid", "TWIN_WEESPAS_INTROSPECTION_SECRET": "x" * 40}
     read, review = api.ops.db.api(), reviewer_engine(api.ops.db)
     try:
         from fastapi.testclient import TestClient
         api.authority.down = True
         with TestClient(create_app(prod_env, read_engine=read, review_engine=review, authority=api.authority)) as client:
             assert client.get("/docs").status_code == 404 and client.get("/redoc").status_code == 404
-            assert client.get("/openapi.json").status_code == 200       # the contract itself stays available
+            # M5.2 residual hardening: the contract is a development facility too — it lists every reviewer route and
+            # model to whoever reaches the port (twin/tests/test_twin_api_residual_hardening.py covers every method)
+            assert client.get("/openapi.json").status_code == 404
             ready = client.get("/readyz")
             assert ready.status_code == 503 and ready.json()["checks"]["session_authority"] == {"ok": False, "state": "unavailable"}
     finally:

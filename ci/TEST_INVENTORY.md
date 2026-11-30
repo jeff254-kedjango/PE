@@ -27,9 +27,10 @@ and extended tiers, and the extended tier runs each backend suite three times.
 | 11 | cross-service | `dev/e2e/downstream_revocation_e2e.py`, `concurrent_startup_check.py` (1 trial) | all three | real processes, PostgreSQL ×2 (+PostGIS), Redis | `ci/test-cross-service.sh release` | Release |
 | 12 | cross-service | the above + `--with-m2`, 3 startup trials, `db_partition_check.py` (tc netem in a user+net namespace) | Weespas, Commerce | + git history, `unshare`, `tc` | `ci/test-cross-service.sh extended` | Extended |
 | 13 | repeatability | rows 1–6a, three consecutive runs each, no retries | all | as above | `ci/repeat.sh 3 <suite>` | Extended |
-| 14 | security | gitleaks: full history + working tree | repo | — | `ci/security.sh secrets` | PR |
-| 15 | security | OSV-Scanner over every lock, baseline gate | all | network (OSV) | `ci/security.sh deps` | PR |
-| 16 | static | bandit + ruff ratchets; config checks; actionlint + gate parity; `bash -n` / shellcheck | all | — | `ci/security.sh sast config workflows` | PR |
+| 14 | security | gitleaks: full history + working tree (default rules + the content-bound allowlists of `.gitleaks.toml`; the working-tree copy is verified complete before it is scanned) | repo | — | `ci/security.sh secrets` | PR |
+| 15 | security | gate self-test (`ci/tests`), then OSV-Scanner over every lock with `--all-packages` and the baseline gate (lock scope, legacy entries, severity changes; refuses an empty or incomplete scan) | all | network (OSV) | `ci/security.sh deps` | PR |
+| 16 | static | gate self-test (`ci/tests`); bandit + ruff ratchets; bandit again with `--ignore-nosec` and the suppression gate (`ci/security/nosec-inventory.json`); config checks; actionlint + gate parity; `bash -n` / shellcheck | all | — | `ci/security.sh sast config workflows` | PR |
+| 16a | static | `ci/tests` (4 files, 33 tests, `unittest`): the dependency gate, the suppression gate, the bandit ratchet's input check, the development key-path helper and launchers, the CI key helper — each on disposable fixtures | CI scripts, `dev/*.sh` | — | `python3 -m unittest discover -s ci/tests` (run by rows 15 and 16) | PR |
 | 17 | locks | each Python env installed from its lock, then lock-checked; `npm ci` | all | — | every job | PR |
 
 ## How each infrastructure-dependent test is kept from skipping silently
@@ -275,4 +276,27 @@ subject is SQLite itself or a SQLite-only harness, and each of those runs in the
 | `weespas-frontend-unit` | `src/pages/StaffPage.test.tsx` (5), `src/pages/StatsPage.test.tsx` (5): authorized view; sign-out while open without a hook-order error and with no request afterwards; a late response never shown; no protected request for a user without the role; the page unmounted BEFORE `logout()` clears the query cache. Helpers `src/test-utils/protectedPageHarness.tsx`, `src/test-utils/ProtectedPage.tsx`. Floor 1583 → **1593** | PR (and release, extended) |
 
 No skip was added to `ci/skip-allowlist.txt`; no test was removed or deselected.
+
+## Follow-up of 2026-11-30 (M5.2 WS1 residual hardening)
+
+Added, none removed or weakened; floors raised to the suites as they stand (`ci/baselines/test-floors.json`): Twin 520 → 551, InSAR frontend unit 45 → 49.
+
+| Suite | File | Tests | Purpose |
+|---|---|---:|---|
+| twin (row 6a) | `twin/tests/test_twin_api_residual_hardening.py` | 26 | the API's security boundary: explicit environment; https to the session authority; no contract or documentation page in production; the route inventory and every method without a session; `iss` / `aud` staging; token validity interval; identity review as an explicit grant; audit events (content, one line, flood budget); client address behind proxies; per-process limits; host names; idempotency keys (collisions, races, retries) |
+| twin (row 6a) | `twin/tests/test_database_privilege_boundary.py` | 5 | role / privilege matrix from the catalogue; no credential can become another role; real dwelling records refused; the pinned known gap (the read credential reads dwelling rows); a row-security PROTOTYPE applied to the test database only |
+| weespas (row 1) | `weespas/tests/test_access_token_boundary.py` | 9 | only a Weespas access token (HS256, no scope) authenticates a Weespas endpoint: unknown scopes, `scopes[]` and RS256 tokens of a live session are refused |
+| weespas (row 1) | `weespas/tests/test_avatar_backfill_formats.py` | 2 | the avatar backfill rewrites only the formats the upload route accepts; anything else is left byte-identical |
+| insar-frontend (row 8) | `InSAR-Final-main/frontend/src/lib/idempotency.test.ts` | 4 | the decision form's Idempotency-Key comes from the platform's cryptographic generator (`randomUUID`, else `getRandomValues`), never `Math.random()` where Web Crypto exists |
+| static (row 16a) | `ci/tests/test_vuln_gate.py`, `test_nosec_gate.py`, `test_ratchet.py`, `test_dev_key_paths.py` | 33 | see row 16a |
+
+Existing tests whose expectation changed with a deliberate behaviour change (coverage of the requirement kept or
+extended): `twin/tests/test_twin_api.py` (`/v1/me` and the authority client's answer gain a field; the production
+fixture uses https; plain http to another host is now a refused setting) and `twin/tests/test_twin_api_hardening.py`
+(`/v1/me` gains a field; a production instance answers 404 for `/openapi.json`, where it answered 200).
+
+Not run in this work, and why: `mobility/tests` and the Weespas browser suites need the development RS256 key pair
+in `dev/keys`, which is absent from the checkout the work ran in and was not generated (`ci/lib.sh pe_dev_keys`
+no longer creates one on a developer machine); `commerce/tests` and the InSAR backend suite — no code of theirs
+changed.
 

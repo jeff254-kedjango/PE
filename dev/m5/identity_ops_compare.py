@@ -42,6 +42,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
 import statistics
 import subprocess  # nosec B404: runs git and this checkout's own benchmark with fixed argument vectors
@@ -79,8 +80,11 @@ for _k in ("register_building_part", "register_dwelling", "register_parcel", "li
                 (f"hierarchy {_k}: p95 ms", ("hierarchy", _k, "p95_ms"), "lower")]
 
 
+_COMMIT_ID = re.compile(r"[0-9a-f]{40}\Z")
+
+
 def git(*a: str, binary: bool = False):
-    r = subprocess.run(["git", "-C", str(REPO), *a], capture_output=True)   # nosec B603 B607
+    r = subprocess.run(["git", "-C", str(REPO), *a], capture_output=True)   # nosec B603 B607: git from PATH, argument vector, no shell
     return r.stdout if binary else r.stdout.decode()
 
 
@@ -97,14 +101,17 @@ def export(rev: str, dest: Path) -> Path:
     read-only (`git clone --shared --no-checkout`), detached at the commit — the benchmark's own environment record
     asks git which commit it is in, so the tree must be a repository whose HEAD is that commit. Nothing is checked
     out, staged or written in THIS repository. This checkout's harness is then copied over the revision's."""
+    if not _COMMIT_ID.fullmatch(rev):
+        # `rev` becomes a git argument: only a full commit id is one (never a name that could be read as an option)
+        raise SystemExit(f"not a commit id: {rev!r}")
     tree = dest / "PE"
     if tree.exists():
         shutil.rmtree(tree)
     dest.mkdir(parents=True, exist_ok=True)
     for cmd in (["git", "clone", "--quiet", "--shared", "--no-checkout", str(REPO), str(tree)],
                 ["git", "-C", str(tree), "checkout", "--quiet", "--detach", rev]):
-        subprocess.run(cmd, check=True, capture_output=True)   # nosec B603 B607
-    head = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()   # nosec B603 B607
+        subprocess.run(cmd, check=True, capture_output=True)   # nosec B603 B607: git from PATH, no shell; rev is a verified 40-hex commit id
+    head = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()   # nosec B603 B607: git from PATH, fixed vector, no shell
     if head != rev:
         raise SystemExit(f"the clone for {rev} is at {head}")
     shutil.copyfile(HARNESS, tree / "dev" / "m5" / "identity_ops_benchmark.py")
@@ -146,7 +153,7 @@ def one_run(tree: Path, alias: Path, out: Path, work: Path, a) -> tuple[dict | N
            "--decisions-per-caller", str(a.decisions_per_caller)]
     t0 = time.perf_counter()
     with open(out.parent / (out.name + ".log"), "w") as log:
-        rc = subprocess.run(cmd, env=env, cwd=str(tree), stdout=log, stderr=subprocess.STDOUT).returncode  # nosec B603
+        rc = subprocess.run(cmd, env=env, cwd=str(tree), stdout=log, stderr=subprocess.STDOUT).returncode  # nosec B603: this interpreter running the benchmark; argparse-typed values, no shell
     wall = time.perf_counter() - t0
     f = out / "identity-ops-benchmark.json"
     doc = json.loads(f.read_text()) if rc == 0 and f.exists() else None
@@ -184,7 +191,10 @@ def main() -> int:
     sides: dict = {}
     for spec in (a.revision or DEFAULT_REVISIONS):
         label, _, commit = spec.partition("=")
-        rev = git("rev-parse", commit + "^{commit}").strip()
+        # --verify: exactly one object or nothing; --end-of-options: a COMMIT that starts with '-' is not an option
+        rev = git("rev-parse", "--verify", "--quiet", "--end-of-options", commit + "^{commit}").strip()
+        if not _COMMIT_ID.fullmatch(rev):
+            raise SystemExit(f"--revision {label}: {commit!r} does not name a commit of this repository")
         if not label or not rev or label == "candidate":
             raise SystemExit(f"--revision {spec!r}: LABEL=COMMIT with a commit of this repository")
         sides[label] = {"tree": export(rev, scratch / label), "alias": scratch / label, "revision": rev, "expected": expected_files(rev)}

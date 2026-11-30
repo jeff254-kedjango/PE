@@ -1,0 +1,31 @@
+# gitleaks configuration — the default rules, unchanged, plus content-bound allowlists for VERIFIED false positives.
+#
+# ci/security.sh passes this file to both secret scans (history and working tree). It adds no rule, removes no rule
+# and lowers no threshold. An allowlist here is the narrowest exception gitleaks can express for a finding in the
+# WORKING TREE: one rule AND one file AND the exact matched text. A working-tree fingerprint in .gitleaksignore
+# (file:rule:line) is weaker — it names a line number, not a content: any other value that the same rule matches on
+# that line of that file is ignored with it (measured: M5.2 WS1 residual hardening, report §10). Findings in HISTORY
+# stay in .gitleaksignore, where a fingerprint names the commit and therefore the content.
+#
+# Each allowlist states what the text is and why it is not a credential. Nothing here is an owner-approved risk
+# acceptance: these are scanner exceptions for text that is not a secret (owner-decision-register OD-10).
+title = "PE — default gitleaks rules + content-bound false-positive allowlists"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "InSAR dataset documentation: the NAME of an environment variable and the literal value 'off' in a table row that tells the reader how to switch a validation mode off. Not a credential. The exact text only."
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^InSAR-Final-main/docs/DATASETS\.md$''']
+regexes = ['''^API: `INSAR_VALIDATION_RECEIPTS=off`$''']
+
+[[allowlists]]
+description = "M3 input downloader: the name of a module constant (a public geoBoundaries API URL) followed by a dataset key string, in an argument list. Not a credential. The exact text only; the file must stay byte-identical (owner instruction)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^dev/scripts/download_m3_inputs\.py$''']
+regexes = ['''^GEBOUNDARIES_API, "geoboundaries_ken_adm1"$''']

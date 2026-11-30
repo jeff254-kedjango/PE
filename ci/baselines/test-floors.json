@@ -6,9 +6,9 @@
  "commerce-postgres": 1015,
  "insar": 478,
  "mobility": 19,
- "twin": 520,
+ "twin": 551,
  "weespas-frontend-unit": 1593,
- "insar-frontend-unit": 45,
+ "insar-frontend-unit": 49,
  "twin-e2e": 14,
  "e2e-pr": 47,
  "e2e-release": 94

@@ -30,6 +30,7 @@ import argparse
 import json
 import os
 import random
+import re
 import resource
 import signal
 import subprocess  # nosec B404: starts this checkout's own API, worker and test authority with fixed argument vectors
@@ -285,6 +286,9 @@ def vm_hwm_mb(pid: int):
 
 class Client:
     def __init__(self, base: str, token: str):
+        if not re.fullmatch(r"http://127\.0\.0\.1:\d{1,5}", base):
+            # the bearer token of the run is sent to `base`: only the server this benchmark started on loopback
+            raise ValueError(f"the benchmark client talks to http://127.0.0.1:<port> only (got {base!r})")
         self.base, self.token = base, token
 
     def call(self, path: str, method: str = "GET", body=None, headers=None):
@@ -475,7 +479,7 @@ def main() -> int:
         secret = "bench-" + os.urandom(12).hex()
 
         def spawn(name, cmd, env):
-            p = subprocess.Popen([str(x) for x in cmd], env={**CM.child_env(), **env}, stdout=open(out / f"{name}.log", "w"),   # nosec B603
+            p = subprocess.Popen([str(x) for x in cmd], env={**CM.child_env(), **env}, stdout=open(out / f"{name}.log", "w"),   # nosec B603: this interpreter, module names and ports from this function; no shell
                                  stderr=subprocess.STDOUT, start_new_session=True)
             procs.append(p)
             return p
@@ -487,7 +491,10 @@ def main() -> int:
                          {"TWIN_ENV": "development", "TWIN_DATABASE_URL": db.url(db.model.readonly[0]),
                           "TWIN_REVIEW_DATABASE_URL": db.url(db.model.submitter_roles[0]), "TWIN_JWT_PUBLIC_KEY_PATH": str(pub),
                           "TWIN_JWT_SCOPE": ST.SCOPE, "TWIN_WEESPAS_URL": f"http://127.0.0.1:{p_auth}",
-                          "TWIN_WEESPAS_INTROSPECTION_SECRET": secret, "TWIN_API_DECISION_WAIT_S": "15"})
+                          "TWIN_WEESPAS_INTROSPECTION_SECRET": secret, "TWIN_API_DECISION_WAIT_S": "15",
+                          # one synthetic reviewer files every decision of the run: the per-reviewer backstop
+                          # (twin/api/limits.py, 30 a minute) is not what is being measured
+                          "TWIN_API_DECISIONS_PER_MINUTE": "100000"})
         worker_proc = spawn("adjudication-worker", [py, "-m", "PE.twin.identity", "adjudications", "--watch", "--poll-s", "0.05"],
                             {"TWIN_ENV": "development", "TWIN_DATABASE_URL": db.url(db.model.readwrite[0])})
         ST.wait_http(f"http://127.0.0.1:{p_auth}/login", name="test authority")

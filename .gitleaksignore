@@ -15,10 +15,15 @@
 # validation mode off: the match is `<ENVIRONMENT_VARIABLE_NAME>=off` — an upper-case setting name (25 characters,
 # A–Z and _) and the literal value `off`. The same line is in the working tree.
 92fe7d622da9ebb9a1629c59098e1331476a5804:InSAR-Final-main/docs/DATASETS.md:generic-api-key:570
-InSAR-Final-main/docs/DATASETS.md:generic-api-key:570
 #
 # Commit 5bff617 (2026-11-27, "chore:"), dev/scripts/download_m3_inputs.py line 608: an argument list of
 # record_file(): a module constant (an upper-case URL constant's name) followed by a lower-case dataset key string
 # (`"geoboundaries_ken_adm1"`). No secret is involved; the file must be preserved unchanged (owner instruction).
 5bff61740eca95511c58bf61864be586b0d0acae:dev/scripts/download_m3_inputs.py:generic-api-key:608
-dev/scripts/download_m3_inputs.py:generic-api-key:608
+#
+# M5.2 WS1 residual hardening (2026-11-30): the two WORKING-TREE fingerprints that stood here
+# (`<file>:generic-api-key:<line>`, no commit) were removed. A fingerprint without a commit names a line number, not
+# a content: a credential-shaped value put on that line of that file was ignored with it (measured). The same two
+# texts are now excepted by content in .gitleaks.toml (one rule AND one file AND the exact matched text), which
+# also covers these two commits' findings; the commit-bound fingerprints above are kept as the record of where the
+# text entered the history. Scanner exceptions for text that is not a secret — not an owner-approved risk acceptance.

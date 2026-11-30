@@ -4,11 +4,14 @@
 #   ci/security.sh [secrets] [deps] [sast] [config] [workflows]      (no argument = all five)
 #
 #   secrets    gitleaks over the WHOLE git history and over the working tree (tracked + new files);
-#              findings are redacted in every log. Verified false positives: .gitleaksignore.
+#              findings are redacted in every log. Verified false positives: .gitleaksignore (history, by
+#              commit) and .gitleaks.toml (content-bound allowlists; the default rules are unchanged).
 #   deps       OSV-Scanner over every lock (ci/constraints/*.txt, each package-lock.json); new
 #              CRITICAL/HIGH advisories fail — ci/scripts/vuln_gate.py, ci/security/vulnerability-baseline.json
 #   sast       bandit (security) + ruff (syntax errors, undefined names) over the Python services,
-#              each held to a ratchet (ci/baselines/) — no file may gain a finding
+#              each held to a ratchet (ci/baselines/) — no file may gain a finding; and bandit again with
+#              --ignore-nosec: no file may gain a SUPPRESSED finding either (ci/scripts/nosec_gate.py,
+#              ci/security/nosec-inventory.json)
 #   config     every env-template key is a real setting; production templates pin safe values; the
 #              Weespas production boot guard refuses the template unfilled; media origins agree
 #   workflows  actionlint over .github/workflows (+ shellcheck of run: blocks where installed),
@@ -46,36 +49,57 @@ for check in "${checks[@]}"; do
     secrets)
       gl="$(pe_tool gitleaks "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" "$GITLEAKS_SHA256" gitleaks)"
       git rev-parse --is-shallow-repository | grep -q false || pe_die "shallow clone: the secret scan needs the full history (fetch-depth: 0)"
-      pe_step secrets-history "$gl" git "$PE_REPO_ROOT" --redact --no-banner --log-level warn \
+      rm -f "$PE_REPORTS/gitleaks-history.json"
+      # .gitleaks.toml: the default rules plus content-bound allowlists (one rule AND one file AND the exact text).
+      [ -f "$PE_REPO_ROOT/.gitleaks.toml" ] || pe_die ".gitleaks.toml is missing: the secret scan would run with another configuration"
+      pe_step secrets-history "$gl" git "$PE_REPO_ROOT" -c "$PE_REPO_ROOT/.gitleaks.toml" --redact --no-banner --log-level warn \
         --gitleaks-ignore-path "$PE_REPO_ROOT/.gitleaksignore" -f json -r "$PE_REPORTS/gitleaks-history.json"
       tree() {
         # The files a commit of this working tree would contain (tracked + new, minus ignored).
         mkdir -p "$PE_TMP/tree"
         git ls-files -z -co --exclude-standard | tar --null -T - -cf - 2>/dev/null | tar -xf - -C "$PE_TMP/tree"
+        # The copy is what gets scanned: a copy that lost files (a failed tar, a full disk) would be a scan of
+        # less than the tree — and a pass. Every listed file that exists must be in it.
+        local want have
+        want=$(git ls-files -z -co --exclude-standard | python3 -c 'import os, sys
+print(sum(1 for f in sys.stdin.buffer.read().split(b"\0") if f and os.path.lexists(f) and (os.path.islink(f) or not os.path.isdir(f))))')
+        have=$(find "$PE_TMP/tree" \( -type f -o -type l \) | wc -l)
+        if [ "$want" -lt 1 ] || [ "$have" -ne "$want" ]; then
+          echo "working-tree copy holds $have of $want files: not scanned"; return 2
+        fi
+        rm -f "$PE_REPORTS/gitleaks-tree.json"
         # Scanned from INSIDE the copy, so that a finding's fingerprint is the repository-relative path
         # (file:rule:line) — the same in every run, and therefore recordable in .gitleaksignore. Scanned by its
         # absolute temporary path, every fingerprint began with a random /tmp directory and a verified false
         # positive could never be recorded (M5.2 WS1 acceptance-gap closure). The files scanned are unchanged.
-        (cd "$PE_TMP/tree" && "$gl" dir . --redact --no-banner --log-level warn \
+        (cd "$PE_TMP/tree" && "$gl" dir . -c "$PE_REPO_ROOT/.gitleaks.toml" --redact --no-banner --log-level warn \
           --gitleaks-ignore-path "$PE_REPO_ROOT/.gitleaksignore" -f json -r "$PE_REPORTS/gitleaks-tree.json")
       }
       pe_step secrets-working-tree tree
       ;;
     deps)
       osv="$(pe_tool osv-scanner "https://github.com/google/osv-scanner/releases/download/v$OSV_VERSION/osv-scanner_linux_amd64" "$OSV_SHA256")"
+      # The gates judge themselves first: a gate that cannot tell a blocked case from a passing one is not run.
+      pe_step gate-selftest python3 -m unittest discover -s ci/tests
       deps() {
-        local args=() f rc=0
-        for f in ci/constraints/*.txt; do args+=(-L "requirements.txt:$f"); done
-        for f in $(git ls-files '*package-lock.json'); do args+=(-L "package-lock.json:$f"); done
+        local args=() expect=() f rc=0
+        for f in ci/constraints/*.txt; do args+=(-L "requirements.txt:$f"); expect+=(--expect-lock "$f"); done
+        for f in $(git ls-files '*package-lock.json'); do args+=(-L "package-lock.json:$f"); expect+=(--expect-lock "$f"); done
+        [ ${#args[@]} -gt 0 ] || { echo "no lock found to scan"; return 2; }
+        # A report left by an earlier run is never judged: the scanner writes this one or the gate has nothing.
+        rm -f "$PE_REPORTS/osv-scanner.json"
         # osv-scanner exits 1 when it finds anything; the gate decides. >1 = it could not scan.
-        "$osv" scan source --format json --output-file "$PE_REPORTS/osv-scanner.json" "${args[@]}" || rc=$?
+        # --all-packages: the report lists every package of every lock, so the gate can tell "this lock has no
+        # advisory" from "this lock was not scanned" (--expect-lock) — an empty or partial report cannot pass.
+        "$osv" scan source --format json --all-packages --output-file "$PE_REPORTS/osv-scanner.json" "${args[@]}" || rc=$?
         [ "$rc" -le 1 ] || { echo "osv-scanner failed (exit $rc)"; return "$rc"; }
         python3 ci/scripts/vuln_gate.py "$PE_REPORTS/osv-scanner.json" ci/security/vulnerability-baseline.json \
-          "$PE_REPO_ROOT" "$PE_REPORTS"
+          "$PE_REPO_ROOT" "$PE_REPORTS" "${expect[@]}"
       }
       pe_step deps-vulnerabilities deps
       ;;
     sast)
+      pe_step gate-selftest python3 -m unittest discover -s ci/tests
       pe_step lock-tools pe_setup_venv tools
       tools="$(pe_venv tools)/bin"
       py_targets=(weespas commerce mobility InSAR-Final-main/backend twin dev ops)
@@ -87,6 +111,20 @@ for check in "${checks[@]}"; do
         python3 ci/scripts/ratchet.py bandit "$PE_REPORTS/bandit.json" ci/baselines/bandit.json "$PE_REPO_ROOT"
       }
       pe_step sast-bandit bandit_run
+      # The same scan with --ignore-nosec: what `# nosec` comments hide from the ratchet above. A suppression is
+      # not a fix; ci/scripts/nosec_gate.py holds the suppressed findings to the recorded inventory
+      # (ci/security/nosec-inventory.json) so that annotating a new finding is not a way past the ratchet.
+      nosec_run() {
+        local rc=0
+        rm -f "$PE_REPORTS/bandit-ignore-nosec.json"
+        [ -s "$PE_REPORTS/bandit.json" ] || { echo "no bandit report to compare with"; return 2; }
+        "$tools/bandit" -q -r "${py_targets[@]}" -x '*/.venv/*,*/node_modules/*,*/tests/*,*/e2e/*' --ignore-nosec \
+          -f json -o "$PE_REPORTS/bandit-ignore-nosec.json" || rc=$?
+        [ "$rc" -le 1 ] || return "$rc"
+        python3 ci/scripts/nosec_gate.py "$PE_REPORTS/bandit.json" "$PE_REPORTS/bandit-ignore-nosec.json" \
+          ci/security/nosec-inventory.json "$PE_REPO_ROOT" "$PE_REPORTS"
+      }
+      pe_step sast-bandit-suppressions nosec_run
       ruff_run() {
         local rc=0
         "$tools/ruff" check --no-cache --select E9,F63,F7,F82 --output-format json \

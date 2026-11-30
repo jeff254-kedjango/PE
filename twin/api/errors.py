@@ -7,6 +7,7 @@
     403 forbidden              the role may not do this        404 not_found
     409 conflict | stale_evidence | idempotency_conflict | decision_refused
     413 query_too_large        a spatial query over the bound  422 invalid_input        a value that cannot be accepted
+    429 rate_limited           a per-process limit was reached (twin/api/limits.py)
     503 authorization_unavailable | review_writes_unavailable | database_unavailable | authentication_not_configured
 """
 from __future__ import annotations
@@ -15,8 +16,12 @@ from typing import Optional
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, code: str, message: str, *, details: Optional[dict] = None, headers: Optional[dict] = None):
+    def __init__(self, status: int, code: str, message: str, *, details: Optional[dict] = None, headers: Optional[dict] = None,
+                 audit: Optional[dict] = None):
         self.status, self.code, self.message, self.details, self.headers = status, code, message, details, headers or {}
+        # fields for the audit event of a refusal (twin/api/audit.py): the reason and who was refused — never sent
+        # to the client, never a credential
+        self.audit = audit
         super().__init__(message)
 
     def body(self, request_id: str) -> dict:

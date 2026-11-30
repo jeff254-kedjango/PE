@@ -1,0 +1,396 @@
+"""M5.2 WS1 residual hardening — the database boundary of the twin's service credentials, and dwelling privacy.
+
+What the DATABASE says each credential can do (catalogue queries and real statements on a disposable database):
+
+  * the role / privilege matrix of twin_api, twin_reviewer, twin_worker, twin_backup, twin_migrator and PUBLIC —
+    tables, views, sequences, functions, schema and database rights, memberships, default privileges for future
+    objects, SECURITY DEFINER functions, row-security bypass (set TWIN_PRIVILEGE_MATRIX_OUT to keep it as JSON);
+  * real dwelling records are refused by default (twin/identity/hierarchy.py) — the safest setting available while
+    the two owner decisions below are open;
+  * KNOWN GAP, pinned: the API's read credential reads dwelling rows straight from the database. The API hides
+    them (404) and audits a reviewer's read; the database does not. Closing it is owner decision OD-12;
+  * PROTOTYPE, not shipped: row-level security that closes the gap on PostgreSQL 14, with the pitfalls measured
+    (views owned by the table owner, the owner itself, the backup role, `SET row_security`). It is applied to the
+    test database only; no migration of this repository contains it.
+"""
+from __future__ import annotations
+
+import json
+import os
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+
+from PE.twin.identity import hierarchy as H
+
+from .api_support import Api, api, keys  # noqa: F401
+from .operations_support import SCENARIO, ops, point, reviewer_engine, simulated_provenance, ws1_runs, ws1_template  # noqa: F401
+from .test_identity_matching import setup_scenarios
+
+RUNTIME = ("twin_api", "twin_reviewer", "twin_worker")
+
+
+def q(engine, sql: str, **kw) -> list:
+    with engine.connect() as c:
+        out = [tuple(r) for r in c.execute(text(sql), kw)]
+        c.rollback()
+    return out
+
+
+def refused(engine, sql: str, match: str, **kw) -> None:
+    with pytest.raises(DBAPIError, match=match):
+        with engine.begin() as c:
+            c.execute(text(sql), kw)
+
+
+# ---- the matrix ------------------------------------------------------------------------------------------------------
+def privilege_matrix(su) -> dict:
+    roles = ("twin_api", "twin_reviewer", "twin_worker", "twin_backup", "twin_migrator", "twin_owner")
+    m: dict = {"server_version": q(su, "SHOW server_version")[0][0], "roles": {}}
+    for name, sup, inherit, createrole, createdb, login, bypass, repl in q(su, """
+            SELECT rolname, rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin, rolbypassrls, rolreplication
+              FROM pg_roles WHERE rolname = ANY (:r) ORDER BY 1""", r=list(roles)):
+        m["roles"][name] = {"superuser": sup, "inherit": inherit, "createrole": createrole, "createdb": createdb,
+                            "login": login, "bypassrls": bypass, "replication": repl}
+    for role in roles:
+        r = m["roles"][role]
+        r["member_of"] = [x[0] for x in q(su, """SELECT g.rolname FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid
+                                                 JOIN pg_roles u ON u.oid = a.member WHERE u.rolname = :r ORDER BY 1""", r=role)]
+        r["can_set_role_to"] = [x[0] for x in q(su, """SELECT g.rolname FROM pg_roles g WHERE g.rolname <> :r
+                                                       AND pg_has_role(:r, g.oid, 'MEMBER') ORDER BY 1""", r=role)]
+        rel = q(su, """SELECT c.relkind::text, count(*),
+                              count(*) FILTER (WHERE has_table_privilege(:r, c.oid, 'SELECT')),
+                              count(*) FILTER (WHERE has_table_privilege(:r, c.oid, 'INSERT')),
+                              count(*) FILTER (WHERE has_table_privilege(:r, c.oid, 'UPDATE')),
+                              count(*) FILTER (WHERE has_table_privilege(:r, c.oid, 'DELETE')),
+                              count(*) FILTER (WHERE has_table_privilege(:r, c.oid, 'TRUNCATE')),
+                              count(*) FILTER (WHERE has_table_privilege(:r, c.oid, 'REFERENCES')),
+                              count(*) FILTER (WHERE has_table_privilege(:r, c.oid, 'TRIGGER')),
+                              count(*) FILTER (WHERE c.relowner = (SELECT oid FROM pg_roles WHERE rolname = :r))
+                         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v') GROUP BY 1 ORDER BY 1""", r=role)
+        r["relations"] = {("views" if k == "v" else "tables"): dict(zip(
+            ("total", "select", "insert", "update", "delete", "truncate", "references", "trigger", "owned"), row)) for k, *row in rel}
+        r["insert_tables"] = [x[0] for x in q(su, """SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND has_table_privilege(:r, c.oid, 'INSERT') ORDER BY 1""", r=role)] \
+            if role in ("twin_api", "twin_reviewer", "twin_backup") else "(see relations)"
+        r["sequences_usage_or_update"] = q(su, """SELECT count(*) FROM pg_sequence s JOIN pg_class c ON c.oid = s.seqrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'
+             AND has_sequence_privilege(:r, s.seqrelid, 'USAGE, UPDATE')""", r=role)[0][0]
+        r["schema_public"] = {p: q(su, "SELECT has_schema_privilege(:r, 'public', :p)", r=role, p=p)[0][0] for p in ("USAGE", "CREATE")}
+        r["database"] = {p: q(su, "SELECT has_database_privilege(:r, current_database(), :p)", r=role, p=p)[0][0]
+                         for p in ("CONNECT", "CREATE", "TEMPORARY")}
+        r["functions_owned"] = q(su, """SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public' AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = :r)""", r=role)[0][0]
+    m["public"] = {
+        "database": {p: q(su, "SELECT has_database_privilege('public', current_database(), :p)", p=p)[0][0]
+                     for p in ("CONNECT", "CREATE", "TEMPORARY")},
+        "schema_public": {p: q(su, "SELECT has_schema_privilege('public', 'public', :p)", p=p)[0][0] for p in ("USAGE", "CREATE")},
+        "twin_relations_with_any_privilege": q(su, """SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'S') AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = 'twin_owner')
+              AND has_table_privilege('public', c.oid, 'SELECT')""")[0][0],
+        "twin_functions_executable": q(su, """SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public' AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = 'twin_owner')
+              AND has_function_privilege('public', p.oid, 'EXECUTE')""")[0][0]}
+    m["security_definer_functions"] = [{"function": f, "owner": o, "extension": e, "search_path_set": cfg} for f, o, e, cfg in q(su, """
+        SELECT p.oid::regprocedure::text, pg_get_userbyid(p.proowner),
+               (SELECT x.extname FROM pg_depend d JOIN pg_extension x ON x.oid = d.refobjid
+                 WHERE d.objid = p.oid AND d.deptype = 'e' LIMIT 1),
+               coalesce(array_to_string(p.proconfig, ','), '') LIKE '%search_path%'
+          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+         WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1""")]
+    m["default_privileges"] = [{"grantor": g, "schema": s, "object_type": t, "acl": a} for g, s, t, a in q(su, """
+        SELECT pg_get_userbyid(defaclrole), coalesce(defaclnamespace::regnamespace::text, '(all)'), defaclobjtype::text, defaclacl::text
+          FROM pg_default_acl ORDER BY 1, 2, 3""")]
+    m["row_security"] = {"tables_with_row_security": q(su, """SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                                                              WHERE n.nspname = 'public' AND c.relrowsecurity""")[0][0],
+                         "policies": q(su, "SELECT count(*) FROM pg_policy")[0][0]}
+    m["views"] = [{"view": v, "owner": o, "options": opt} for v, o, opt in q(su, """
+        SELECT c.relname, pg_get_userbyid(c.relowner), coalesce(c.reloptions::text, '') FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'v' AND c.relname LIKE 'v\\_%' ORDER BY 1""")]
+    return m
+
+
+def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
+    su = ops.db.superuser()
+    try:
+        m = privilege_matrix(su)
+    finally:
+        su.dispose()
+    out = os.environ.get("TWIN_PRIVILEGE_MATRIX_OUT", "").strip()
+    if out:
+        with open(out, "w") as f:
+            json.dump(m, f, indent=1, default=str)
+    R = m["roles"]
+    # no service credential is a superuser, creates roles or databases, replicates, or is a member of anything
+    for role in RUNTIME:
+        r = R[role]
+        assert not (r["superuser"] or r["createrole"] or r["createdb"] or r["replication"] or r["bypassrls"]), role
+        assert r["member_of"] == [] and r["can_set_role_to"] == [], role                  # no SET ROLE, to anything
+        assert r["schema_public"] == {"USAGE": True, "CREATE": False}, role
+        assert r["database"] == {"CONNECT": True, "CREATE": False, "TEMPORARY": False}, role
+        assert r["functions_owned"] == 0 and r["relations"]["tables"]["owned"] == 0 and r["relations"]["views"]["owned"] == 0, role
+        t = r["relations"]["tables"]
+        assert (t["truncate"], t["references"], t["trigger"]) == (0, 0, 0), role          # nobody truncates or attaches triggers
+    # twin_api: SELECT and nothing else — no write, no sequence
+    api_t = R["twin_api"]["relations"]["tables"]
+    assert (api_t["insert"], api_t["update"], api_t["delete"]) == (0, 0, 0) and R["twin_api"]["sequences_usage_or_update"] == 0
+    assert R["twin_api"]["insert_tables"] == []
+    # twin_reviewer: INSERT into exactly two tables; no UPDATE / DELETE; no sequence. (It can READ every table —
+    # the same reach as twin_api: the name says what it may write, not what it may read.)
+    rev_t = R["twin_reviewer"]["relations"]["tables"]
+    assert R["twin_reviewer"]["insert_tables"] == ["adjudication_request", "restricted_access_audit"]
+    assert (rev_t["update"], rev_t["delete"]) == (0, 0) and R["twin_reviewer"]["sequences_usage_or_update"] == 0
+    assert rev_t["select"] == rev_t["total"] == api_t["select"]
+    # twin_worker: writes rows (the triggers decide which); owns and administers nothing
+    assert R["twin_worker"]["relations"]["tables"]["insert"] > 0
+    # the only role that bypasses row security is the backup role; the only membership is migrator → owner
+    assert [n for n, r in R.items() if r["bypassrls"]] == ["twin_backup"]
+    assert {n: r["member_of"] for n, r in R.items() if r["member_of"]} == {"twin_migrator": ["twin_owner"]}
+    assert R["twin_migrator"]["inherit"] is False                                         # … and only through SET ROLE
+    assert R["twin_owner"]["login"] is False
+    # PUBLIC: nothing in the database, nothing on a twin relation. It CAN execute the twin's functions (PostgreSQL's
+    # default) — they are SECURITY INVOKER, so they do only what the caller's own table privileges allow.
+    assert m["public"]["database"] == {"CONNECT": False, "CREATE": False, "TEMPORARY": False}
+    assert m["public"]["schema_public"]["CREATE"] is False and m["public"]["twin_relations_with_any_privilege"] == 0
+    assert m["public"]["twin_functions_executable"] > 0
+    # SECURITY DEFINER: none of the twin's own; the ones present belong to the PostGIS extension
+    assert m["security_definer_functions"] and all(f["extension"] == "postgis" for f in m["security_definer_functions"])
+    assert not [f for f in m["security_definer_functions"] if f["owner"].startswith("twin_")]
+    # future objects created by the owner: the same rights as today's (a new table is readable by the API role,
+    # writable by the worker) — nothing to PUBLIC, nothing for functions or types
+    acl = {(d["grantor"], d["object_type"]): d["acl"] for d in m["default_privileges"]}
+    assert set(acl) == {("twin_owner", "r"), ("twin_owner", "S")}
+    assert "twin_api=r/" in acl[("twin_owner", "r")] and "twin_worker=arwd/" in acl[("twin_owner", "r")]
+    assert "=r/twin_owner" in acl[("twin_owner", "r")] and not acl[("twin_owner", "r")].startswith("{=")      # no PUBLIC entry
+    assert m["row_security"] == {"tables_with_row_security": 0, "policies": 0}            # the gap pinned below
+
+
+def test_no_service_credential_can_become_another_role_or_escape_its_rights(ops):
+    db = ops.db
+    engines = {"twin_api": db.api(), "twin_reviewer": reviewer_engine(db), "twin_worker": db.worker()}
+    db_su = db.superuser()
+    try:
+        for name, eng in engines.items():
+            for target in ("twin_owner", "twin_worker", "twin_migrator", "twin_backup", "twin_reviewer", "twin_api", "pgtest"):
+                if target != name:
+                    refused(eng, f'SET ROLE "{target}"', "permission denied to set role")
+            refused(eng, "SET SESSION AUTHORIZATION twin_owner", "permission denied")
+            refused(eng, "CREATE TEMPORARY TABLE scratch (x int)", "permission denied")
+            refused(eng, "CREATE TABLE public.scratch (x int)", "permission denied")
+            refused(eng, "CREATE FUNCTION public.f() RETURNS int LANGUAGE sql AS 'SELECT 1'", "permission denied")
+            refused(eng, "CREATE SCHEMA mine", "permission denied")
+            refused(eng, "ALTER TABLE asset DISABLE TRIGGER ALL", "must be owner")
+            # a grant by a role without the grant option is not an error in PostgreSQL (a warning) — it grants nothing
+            with eng.begin() as c:
+                c.execute(text("GRANT SELECT ON asset TO PUBLIC"))
+                c.execute(text("GRANT ALL ON asset TO twin_api"))
+            assert q(db_su, "SELECT has_table_privilege('public', 'asset', 'SELECT'), has_table_privilege('twin_api', 'asset', 'INSERT')") \
+                == [(False, False)], name
+            refused(eng, "COPY asset TO PROGRAM 'cat'", "must be superuser|permission denied|pg_execute_server_program")
+            refused(eng, "SELECT pg_read_file('/etc/hostname')", "permission denied")
+            refused(eng, "SELECT set_config('session_replication_role', 'replica', false)", "permission denied")
+        # the read credential and the reviewer credential cannot touch an identity, a proposal or a decision
+        for name in ("twin_api", "twin_reviewer"):
+            for sql in ("UPDATE asset SET status = 'retired'", "DELETE FROM asset", "INSERT INTO asset_lineage DEFAULT VALUES",
+                        "UPDATE match_proposal SET band = 'auto_match_band'", "DELETE FROM adjudication_request",
+                        "UPDATE adjudication_request SET outcome = 'same'", "INSERT INTO identity_adjudication DEFAULT VALUES",
+                        "TRUNCATE restricted_access_audit", "DELETE FROM restricted_access_audit",
+                        "UPDATE restricted_access_audit SET reason = 'x'", "SELECT nextval(pg_get_serial_sequence('asset_lineage', 'event_seq'))"):
+                refused(engines[name], sql, "permission denied")
+    finally:
+        for e in (*engines.values(), db_su):
+            e.dispose()
+
+
+# ---- dwellings -------------------------------------------------------------------------------------------------------
+def real_provenance(db) -> str:
+    """A provenance record that does NOT rest on simulation (an external reference) — a test row, about no person."""
+    w = db.worker()
+    try:
+        with w.begin() as c:
+            gen = c.execute(text("""
+                INSERT INTO dataset_generation (source_system, external_generation_id, manifest_sha256, manifest_schema_version,
+                                                created_at, producer, origin_summary, manifest)
+                VALUES ('test', 'gen-real-unit', repeat('0', 64), 0, now(), '{"tool": "test"}', '{external_reference}', '{"fixture": true}')
+                RETURNING generation_uid::text""")).scalar()
+            source = c.execute(text("SELECT source_id FROM data_source ORDER BY 1 LIMIT 1")).scalar()
+            return c.execute(text("""
+                INSERT INTO provenance (generation_uid, scope, layer, origin_class, basis_origins, source_id, source_classification,
+                                        method, limitations)
+                VALUES (CAST(:g AS uuid), 'test:real-unit', 'units', 'external_reference', '{external_reference}', :s, 'reference',
+                        'test fixture', '{}') RETURNING provenance_uid::text"""), {"g": gen, "s": source}).scalar()
+    finally:
+        w.dispose()
+
+
+def dwelling(ops, building, idem: str = "privacy-dwelling-0001") -> dict:
+    w = ops.worker()
+    try:
+        return H.register_unit(w, kind="dwelling", provenance_uid=simulated_provenance(ops.db, label=idem), basis="synthetic",
+                               actor_subject="weespas-user-0042", idempotency_key=idem, parent_wsp_id=building.wsp_id,
+                               attributes={"level": 3, "unit_label": "3B"}, geometry="SRID=4326;POINT(%s %s)" % point(SCENARIO["FAR"]))
+    finally:
+        w.dispose()
+
+
+def test_a_real_dwelling_record_is_refused_until_the_owner_decides(ops):
+    b = ops.admit(ops.candidate("FAR"))
+    prov = real_provenance(ops.db)
+    assert ops.scalar("SELECT rests_on_simulation FROM provenance WHERE provenance_uid = CAST(:p AS uuid)", p=prov) is False
+    w = ops.worker()
+    try:
+        common = dict(provenance_uid=prov, basis="a real record", actor_subject="weespas-user-0042", parent_wsp_id=b.wsp_id)
+        with pytest.raises(H.HierarchyRefused, match="a real dwelling record is not registered"):
+            H.register_unit(w, kind="dwelling", idempotency_key="real-dwelling-0001", **common)
+        assert ops.scalar("SELECT count(*) FROM asset WHERE kind = 'dwelling'") == 0      # nothing was written, no identity issued
+        assert ops.scalar("SELECT count(*) FROM wsp_identity_ledger WHERE wsp_id LIKE 'wsp:dwl:%' OR wsp_id LIKE 'wsp:dwelling:%'") == 0
+        # the same record for a kind that is not restricted is accepted: the refusal is about dwellings
+        part = H.register_unit(w, kind="building_part", idempotency_key="real-part-0000001", **common)
+        assert part["created"] and ops.scalar("SELECT origin_class::text FROM asset WHERE wsp_id = :w", w=part["wsp_id"]) == "external_reference"
+        # a simulated dwelling (every fixture of this repository) is registered as before
+        d = dwelling(ops, b)
+        assert d["created"] and ops.scalar("SELECT origin_class::text FROM asset WHERE wsp_id = :w", w=d["wsp_id"]) == "simulated"
+        # the explicit switch exists for the day the owner decides — and nothing in the code base passes it
+        ok = H.register_unit(w, kind="dwelling", idempotency_key="real-dwelling-0002", allow_real_restricted=True, **common)
+        assert ok["created"]
+    finally:
+        w.dispose()
+    from .conftest import REPO
+    import subprocess
+    users = subprocess.run(["git", "-C", str(REPO), "grep", "-l", "--untracked", "allow_real_restricted", "--", "*.py"], capture_output=True,
+                           text=True).stdout.split()
+    assert sorted(users) == ["twin/identity/hierarchy.py", "twin/tests/test_database_privilege_boundary.py"]
+
+
+PATHS = {
+    "direct": "SELECT count(*) FROM asset WHERE kind = 'dwelling'",
+    "by identifier": "SELECT count(*) FROM asset WHERE wsp_id = :w",
+    "registration": "SELECT count(*) FROM asset_registration WHERE kind = 'dwelling'",
+    "relation": "SELECT count(*) FROM asset_hierarchy WHERE access_class = 'restricted'",
+    "join to the building": "SELECT count(*) FROM asset_hierarchy h JOIN asset c ON c.asset_uid = h.child_uid WHERE c.wsp_id = :w",
+    "geometry": "SELECT count(*) FROM asset_geometry_version v JOIN asset s ON s.asset_uid = v.asset_uid WHERE s.wsp_id = :w",
+    "spatial function": """SELECT count(*) FROM asset_geometry_version v JOIN asset s ON s.asset_uid = v.asset_uid
+                            WHERE s.kind = 'dwelling' AND ST_DWithin(v.geom::geography, ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography, 5)""",
+    "view of current geometry": "SELECT count(*) FROM v_asset_current_geometry g JOIN asset s USING (asset_uid) WHERE s.wsp_id = :w",
+    "attributes": "SELECT count(*) FROM attribute_assertion a JOIN asset s ON s.asset_uid = a.asset_uid WHERE s.wsp_id = :w",
+    "view of current attributes": "SELECT count(*) FROM v_attribute_current a JOIN asset s USING (asset_uid) WHERE s.wsp_id = :w",
+    "issuance ledger": "SELECT count(*) FROM wsp_identity_ledger WHERE wsp_id = :w",
+}
+
+
+def reads(engine, wsp_id: str) -> dict:
+    lon, lat = point(SCENARIO["FAR"])
+    return {name: q(engine, sql, w=wsp_id, lon=lon, lat=lat)[0][0] for name, sql in PATHS.items()}
+
+
+def test_KNOWN_GAP_the_api_hides_a_dwelling_and_its_read_credential_reads_it_from_the_database(api):
+    """Pinned so that it cannot be forgotten or quietly changed: the restriction on dwellings is enforced by the API
+    process, not by the database. Whoever holds the twin_api credential reads every dwelling row. (No real dwelling
+    record can be registered — the test above — so today these rows are synthetic.) When the database enforces the
+    restriction (OD-12), this test is replaced by the prototype's assertions below."""
+    s = setup_scenarios(api.ops)
+    d = dwelling(api.ops, s["assets"]["FAR"])
+    # the API: a user learns nothing; a reviewer must state a reason, and the read is recorded
+    assert api.client.get(f"/v1/assets/{d['wsp_id']}", headers=api.user()).status_code == 404
+    assert api.client.get(f"/v1/assets/{d['wsp_id']}", headers=api.staff()).status_code == 400
+    lon, lat = point(SCENARIO["FAR"])
+    found = api.client.get("/v1/assets", headers=api.user(), params={"lon": lon, "lat": lat, "radius_m": 50}).json()
+    assert d["wsp_id"] not in [f["wsp_id"] for f in found["features"]]
+    assert api.ops.scalar("SELECT count(*) FROM restricted_access_audit") == 0
+    # the database, with the API's own read credential: every path returns the row
+    got = reads(api.read_engine, d["wsp_id"])
+    assert all(n >= 1 for n in got.values()), got
+    assert q(api.read_engine, "SELECT a.attribute, a.value FROM v_attribute_current a JOIN asset s USING (asset_uid) "
+                              "WHERE s.wsp_id = :w ORDER BY 1", w=d["wsp_id"])                 # … with its attributes
+    # and nothing recorded it: the audit of restricted reads lives in the API
+    assert api.ops.scalar("SELECT count(*) FROM restricted_access_audit") == 0
+
+
+# PROTOTYPE — applied to the test database only. Policies name the roles that MAY read restricted rows (an allow-list:
+# a role nobody thought of sees nothing). FORCE makes the policies bind the table owner too: the twin's views are owned
+# by the table owner, and without FORCE a view would read every row on the caller's behalf. `current_user` in a policy
+# is the role that runs the statement, also through a view. Works on PostgreSQL 14 (no security_invoker views needed).
+PROTOTYPE_READERS = "ARRAY['twin_worker', 'twin_reviewer', 'twin_owner', 'twin_migrator']"
+PROTOTYPE = [
+    f"CREATE POLICY p_asset_restricted ON asset USING (kind <> 'dwelling' OR current_user = ANY ({PROTOTYPE_READERS}))",
+    f"CREATE POLICY p_registration_restricted ON asset_registration USING (access_class = 'public' OR current_user = ANY ({PROTOTYPE_READERS}))",
+    f"CREATE POLICY p_hierarchy_restricted ON asset_hierarchy USING (access_class = 'public' OR current_user = ANY ({PROTOTYPE_READERS}))",
+    # rows that hang on an asset are visible when the asset is (the sub-query is itself filtered by the asset policy)
+    *(f"CREATE POLICY p_{t}_restricted ON {t} USING (EXISTS (SELECT 1 FROM asset a WHERE a.asset_uid = {t}.asset_uid))"
+      for t in ("asset_geometry_version", "attribute_assertion", "asset_xref")),
+    "CREATE POLICY p_ledger_restricted ON wsp_identity_ledger USING (EXISTS (SELECT 1 FROM asset a WHERE a.wsp_id = wsp_identity_ledger.wsp_id))",
+]
+PROTOTYPE_TABLES = ("asset", "asset_registration", "asset_hierarchy", "asset_geometry_version", "attribute_assertion", "asset_xref",
+                    "wsp_identity_ledger")
+
+
+def test_PROTOTYPE_row_security_closes_the_gap_and_shows_what_a_migration_must_get_right(api):
+    s = setup_scenarios(api.ops)
+    d = dwelling(api.ops, s["assets"]["FAR"])
+    building = s["assets"]["FAR"].wsp_id
+    db = api.ops.db
+    su, worker, backup, review = db.superuser(), db.worker(), db.engine("twin_backup"), reviewer_engine(db)
+    try:
+        before = reads(api.read_engine, d["wsp_id"])
+        assert all(n >= 1 for n in before.values())
+        buildings_before = q(api.read_engine, "SELECT count(*) FROM asset WHERE kind = 'building'")[0][0]
+
+        # step 1 — policies and ENABLE, without FORCE: direct reads are closed, the owner's views still leak
+        with su.begin() as c:
+            for sql in PROTOTYPE:
+                c.execute(text(sql))
+            for t in PROTOTYPE_TABLES:
+                c.execute(text(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY"))
+        half = reads(api.read_engine, d["wsp_id"])
+        assert half["direct"] == 0 and half["by identifier"] == 0 and half["geometry"] == 0
+        leak = q(api.read_engine, "SELECT count(*) FROM v_asset_current_geometry g WHERE g.asset_uid = "
+                                  "(SELECT asset_uid FROM v_asset_current_geometry ORDER BY asset_uid LIMIT 1)")[0][0]
+        via_view = q(api.read_engine, "SELECT count(*) FROM v_asset_current_geometry")[0][0]
+        visible_assets = q(api.read_engine, "SELECT count(*) FROM asset a JOIN asset_geometry_version v ON v.asset_uid = a.asset_uid "
+                                            "AND v.superseded_at IS NULL")[0][0]
+        assert leak == 1 and via_view == visible_assets + 1                               # PITFALL: the view returns the dwelling's row
+
+        # step 2 — FORCE: the policies bind the views' owner as well
+        with su.begin() as c:
+            for t in PROTOTYPE_TABLES:
+                c.execute(text(f"ALTER TABLE {t} FORCE ROW LEVEL SECURITY"))
+        closed = reads(api.read_engine, d["wsp_id"])
+        assert closed == {name: 0 for name in PATHS}, closed                              # every path, including both views
+        assert q(api.read_engine, "SELECT count(*) FROM v_asset_current_geometry")[0][0] == visible_assets
+        # what is public stays readable: buildings, their geometry, public relations
+        assert q(api.read_engine, "SELECT count(*) FROM asset WHERE kind = 'building'")[0][0] == buildings_before
+        assert q(api.read_engine, "SELECT count(*) FROM asset WHERE wsp_id = :w", w=building)[0][0] == 1
+        # the read credential cannot switch the filter off or step around it
+        refused(api.read_engine, "SET row_security = off; SELECT count(*) FROM asset",
+                "query would be affected by row-level security policy")
+        refused(api.read_engine, "SET ROLE twin_worker", "permission denied to set role")
+        refused(api.read_engine, "ALTER TABLE asset DISABLE ROW LEVEL SECURITY", "must be owner")
+        refused(api.read_engine, "DROP POLICY p_asset_restricted ON asset", "must be owner")
+        # a predicate that would reveal the row through an error or a side effect is evaluated after the policy
+        assert q(api.read_engine, "SELECT count(*) FROM asset WHERE wsp_id = :w AND 1 / (length(kind) - length(kind)) = 1",
+                 w=d["wsp_id"])[0][0] == 0                                                # no division-by-zero: the row was never read
+
+        # the worker still sees and writes dwellings; the triggers (run as the worker) still work
+        assert all(n >= 1 for n in reads(worker, d["wsp_id"]).values())
+        again = dwelling(api.ops, s["assets"]["FAR"], "privacy-dwelling-0002")
+        assert again["created"] and reads(api.read_engine, again["wsp_id"])["direct"] == 0
+        # the reviewer credential reads them (the path a reviewer's audited read would have to use) …
+        assert reads(review, d["wsp_id"])["by identifier"] == 1
+        # … the backup role bypasses row security (it holds BYPASSRLS today): a dump is still complete
+        assert q(backup, "SELECT count(*) FROM asset WHERE kind = 'dwelling'")[0][0] == 2
+        assert q(backup, "SHOW row_security")[0][0] in ("on", "off")
+        with backup.begin() as c:
+            c.execute(text("SET row_security = off"))                                     # what pg_dump does
+            assert c.execute(text("SELECT count(*) FROM asset WHERE kind = 'dwelling'")).scalar() == 2
+
+        # CONSEQUENCE for the API: a reviewer's restricted read goes through the READ credential today — under the
+        # prototype it finds nothing. The reviewer path must read with a credential that is allowed to (an
+        # architecture change of the API, with the audit row written by the same credential).
+        r = api.client.get(f"/v1/assets/{d['wsp_id']}", headers={**api.staff(), "X-Access-Reason": "prototype check"})
+        assert r.status_code == 404
+        assert api.client.get(f"/v1/assets/{building}", headers=api.user()).status_code == 200
+    finally:
+        for e in (su, worker, backup, review):
+            e.dispose()

@@ -38,6 +38,11 @@ def _eslint(data, root):
 
 def _bandit(data, root):
     counts = Counter()
+    # A document that is not bandit's report of a scanned tree (`{}`, a list, a scan of no file) has no finding
+    # in it — and would otherwise read as "every recorded finding was fixed". Fatal, never a pass.
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list) or not isinstance(data.get("metrics"), dict) \
+            or len(data["metrics"]) < 2:
+        return counts, ["the report is not a bandit report of a scanned tree (no results list / no file metrics)"]
     for r in data.get("results", []):
         counts[f"{_rel(r['filename'], root)} :: {r['test_id']} ({r['issue_severity']}/{r['issue_confidence']})"] += 1
     # A file bandit cannot parse was not scanned at all. Counted (so a known-broken file can be

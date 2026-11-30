@@ -33,4 +33,12 @@ else
   echo "    request will answer 503 (fail closed). See dev/dev.env.example." >&2
 fi
 
+# The PUBLIC key that verifies Weespas-minted commerce tokens (dev/keys/, see lib.sh). An inline key or a path in
+# the environment or in commerce/.env wins.
+if [ -z "${COMMERCE_JWT_PUBLIC_KEY_INLINE:-}" ] \
+   && ! pe_default_key_path COMMERCE_JWT_PUBLIC_KEY_PATH "$PE_DEV_JWT_PUBLIC_KEY" "$COMMERCE_DIR/.env"; then
+  echo "  ⓘ COMMERCE_JWT_PUBLIC_KEY_PATH unset and dev/keys/insar_jwt_public.pem absent — every protected commerce" >&2
+  echo "    request will answer 503 (fail closed). Create the pair once as dev/keys/.gitignore describes." >&2
+fi
+
 exec "$COMMERCE_VENV/uvicorn" PE.commerce.main:app --reload --port "$PORT"

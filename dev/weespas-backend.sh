@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Weespas backend — FastAPI on :8000 (ngrok forwards here for the M-Pesa callback).
 # Two constraints pull in opposite directions:
-#   • imports are rooted at PE.weespas.* → the repo root (/home/jeff) must be on
+#   • imports are rooted at PE.weespas.* → the parent of this checkout must be on
 #     PYTHONPATH, and
 #   • pydantic-settings reads weespas/.env relative to the CWD → we must run from
 #     inside weespas/.
@@ -33,6 +33,15 @@ if [ -n "${PE_INSAR_INTROSPECTION_SECRET:-}" ]; then
 fi
 if [ -n "${PE_TWIN_INTROSPECTION_SECRET:-}" ]; then
   export TWIN_INTROSPECTION_SECRET="$PE_TWIN_INTROSPECTION_SECRET"
+fi
+
+# RS256 signing key pair for the tokens Commerce, Mobility, InSAR and the twin API verify (dev/keys/, see lib.sh).
+# Without the PRIVATE key Weespas falls back to HS256 for those tokens — and every downstream service refuses them.
+if ! pe_default_key_path INSAR_JWT_PRIVATE_KEY_PATH "$PE_DEV_JWT_PRIVATE_KEY" "$WEESPAS_DIR/.env" \
+   || ! pe_default_key_path INSAR_JWT_PUBLIC_KEY_PATH "$PE_DEV_JWT_PUBLIC_KEY" "$WEESPAS_DIR/.env"; then
+  echo "  ⓘ no RS256 key pair (INSAR_JWT_PRIVATE_KEY_PATH / INSAR_JWT_PUBLIC_KEY_PATH unset and dev/keys/*.pem absent):" >&2
+  echo "    downstream tokens are signed HS256 and commerce / InSAR / mobility / the twin API will refuse them." >&2
+  echo "    Create the pair once as dev/keys/.gitignore describes." >&2
 fi
 
 exec "$WEESPAS_VENV/uvicorn" PE.weespas.main:app --reload --port "$PORT"

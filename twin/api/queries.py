@@ -256,7 +256,7 @@ def candidate(cur, processing_run_id: str, candidate_id: str) -> Optional[dict]:
                c.review_reasons, c.member_sources, c.detection_confidence, c.match_confidence, c.source_corroboration,
                c.identity_status, {_geojson('c.geom')}, c.geometry_sha256, c.run_no
           FROM v_candidate_resolution v JOIN m4_candidate c ON c.run_no = v.run_no AND c.candidate_id = v.candidate_id
-         WHERE v.processing_run_id = %s AND v.candidate_id = %s""", (processing_run_id, candidate_id))   # nosec B608
+         WHERE v.processing_run_id = %s AND v.candidate_id = %s""", (processing_run_id, candidate_id))   # nosec B608: _geojson() of a literal column; values are bound
     row = cur.fetchone()
     if row is None:
         return None
@@ -281,7 +281,7 @@ def candidate_members(cur, run_no: int, candidate_id: str) -> list[dict]:
           JOIN m4_source_footprint f ON f.run_no = m.run_no AND f.footprint_id = m.footprint_id
           JOIN source_record r ON r.source_record_key = f.source_record_key
           JOIN source_file sf ON sf.file_no = r.file_no JOIN source_release sr ON sr.release_no = sf.release_no
-         WHERE m.run_no = %s AND m.candidate_id = %s ORDER BY f.source_key, f.source_record_key""", (run_no, candidate_id))  # nosec B608
+         WHERE m.run_no = %s AND m.candidate_id = %s ORDER BY f.source_key, f.source_record_key""", (run_no, candidate_id))  # nosec B608: _geojson() of a literal column; values are bound
     cols = ("footprint_id", "source_id", "source_key", "source_record_key", "source_native_id", "source_release", "source_file",
             "source_locator", "is_representative", "source_confidence", "source_height_m", "geometry_sha256", "geometry_ops",
             "geometry_valid_in_source", "area_m2", "licence_id", "geometry", "referenced_by_wsp_id")

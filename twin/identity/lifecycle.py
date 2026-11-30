@@ -352,7 +352,7 @@ def _new_geometry_version(cur, asset_uid: str, geometry: str, provenance_uid: st
     (another declared CRS is transformed, an undeclared one is refused), must be valid and polygonal."""
     text = geometry.strip()
     expr = "ST_GeomFromGeoJSON(%s)" if text.startswith("{") else "ST_GeomFromEWKT(%s)"
-    cur.execute(f"""SELECT ST_SRID(g), ST_IsValid(g), ST_IsEmpty(g), GeometryType(g) FROM (SELECT {expr} AS g) x""", (text,))  # nosec B608
+    cur.execute(f"""SELECT ST_SRID(g), ST_IsValid(g), ST_IsEmpty(g), GeometryType(g) FROM (SELECT {expr} AS g) x""", (text,))  # nosec B608: expr is one of the two literals above; the geometry is bound
     srid, valid, empty, gtype = cur.fetchone()
     if srid == 0:
         raise LifecycleRefused("twin identity: the geometry declares no CRS; it is not guessed")
@@ -369,7 +369,7 @@ def _new_geometry_version(cur, asset_uid: str, geometry: str, provenance_uid: st
                 "WHERE asset_uid = %s AND version = %s", (valid_from, asset_uid, row[0]))
     cur.execute(f"""INSERT INTO asset_geometry_version (asset_uid, version, geom, provenance_uid, valid_from)
                     SELECT %s, %s, CASE WHEN ST_SRID(g) = 4326 THEN g ELSE ST_Transform(g, 4326) END, %s, %s
-                      FROM (SELECT {expr} AS g) x""", (asset_uid, row[0] + 1, provenance_uid, valid_from, text))  # nosec B608
+                      FROM (SELECT {expr} AS g) x""", (asset_uid, row[0] + 1, provenance_uid, valid_from, text))  # nosec B608: expr is one of the two literals above; values are bound
     return row[0] + 1
 
 

@@ -293,8 +293,10 @@ Known limits that WS1.b did **not** change (each needs a decision, not a patch):
 - A reviewer's request id in the audit record is the client's `X-Request-ID` when one is sent.
 - The registration lock is a session lock on its own connection; if that connection is lost mid-run a second run
   could start (identities are still unique per candidate and per source record by constraint).
-- `TWIN_ENV` defaults to `development` when unset (M2 behaviour); the production template uses `http://` to the
-  internal session authority.
+- ~~`TWIN_ENV` defaults to `development` when unset (M2 behaviour); the production template uses `http://` to the
+  internal session authority.~~ Corrected by the residual hardening (m5-2/ws1-residual-hardening-report.md §6): the
+  API requires an explicit `TWIN_ENV`, and production requires `https` to the authority (loopback excepted).
+  (`twin/db.py` — migrations, workers — still reads an unset `TWIN_ENV` as development.)
 
 Tests: `twin/tests/test_identity_ws1b_hardening.py`, `test_twin_api_hardening.py`, the additions to
 `test_identity_m5_2_migration.py` (interrupted and failed migrations, the 9 → 10 upgrade of a database that already
@@ -435,6 +437,14 @@ not WS2.
 
 ## 12d. Acceptance closure: what was verified, how to reproduce it, what remains
 
+> **Superseded in part by the residual hardening** ([m5-2/ws1-residual-hardening-report.md](m5-2/ws1-residual-hardening-report.md)):
+> the twin API now refuses to start without an explicit `TWIN_ENV`; production requires `https` to the session authority
+> (loopback excepted) and serves no `/docs`, `/redoc` or `/openapi.json`; identity review is an explicit grant in
+> production (a staff / admin role is necessary, not sufficient — no reviewer is named by default); refusals and
+> reviewer operations are audit events; real dwelling records are refused at registration until D-6 / OD-12 are
+> decided; Weespas accepts only its own access tokens on its API. Statements below that say otherwise describe
+> `616a882`.
+>
 > **Superseded in part by the acceptance-gap closure** ([m5-2/ws1-acceptance-gap-closure-report.md](m5-2/ws1-acceptance-gap-closure-report.md)):
 > security findings attributed per revision (WS1.a introduced three CRITICAL dev-only dependency advisories — remediated;
 > the dependency gate is now lock-aware); the M3 crash located in test 28 and not reproduced in 48 fresh-process runs

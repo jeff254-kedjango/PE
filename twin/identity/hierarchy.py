@@ -42,6 +42,8 @@ RELATIONS = {"parcel_contains_building": ("parcel", "building"), "building_has_p
              "building_has_dwelling": ("building", "dwelling"), "part_has_dwelling": ("building_part", "dwelling")}
 RESTRICTED_RELATIONS = ("building_has_dwelling", "part_has_dwelling")
 RESTRICTED_KINDS = ("dwelling",)
+REAL_RESTRICTED_REFUSAL = ("twin hierarchy: a real dwelling record is not registered — the DPIA (owner decision D-6) and the "
+                           "database-level access restriction (OD-12) are not decided; only simulated records are accepted")
 # Attributes a unit may carry as provenance-bearing assertions (attribute_assertion). Deliberately structural only.
 UNIT_ATTRIBUTES = ("level", "unit_label", "levels", "height_m", "use")
 FORBIDDEN_ATTRIBUTES = ("owner", "owner_name", "tenant", "occupant", "tenure", "title", "title_number", "phone", "email",
@@ -82,11 +84,15 @@ def _relation_for(parent_kind: str, child_kind: str) -> str:
 
 def register_unit(engine, *, kind: str, provenance_uid: str, basis: str, actor_subject: str, idempotency_key: str,
                   parent_wsp_id: Optional[str] = None, geometry: Optional[str] = None, valid_from: Optional[dt.date] = None,
-                  attributes: Optional[dict] = None) -> dict:
+                  attributes: Optional[dict] = None, allow_real_restricted: bool = False) -> dict:
     """Create a parcel, a building part or a dwelling with its provenance, and — when a parent is named — its
     relation to it, in one transaction. Idempotent on `idempotency_key`. `geometry` (EWKT in EPSG:4326, optional:
     a dwelling usually has none) becomes geometry version 1. `attributes` are stored as assertions with the same
-    provenance (UNIT_ATTRIBUTES only; anything about a person is refused). Returns {wsp_id, created, relation_uid}."""
+    provenance (UNIT_ATTRIBUTES only; anything about a person is refused). Returns {wsp_id, created, relation_uid}.
+
+    A RESTRICTED kind (a dwelling) is registered only from a record that rests on simulation: a real dwelling record
+    is refused unless `allow_real_restricted` is passed — which is an owner decision (D-6: the DPIA; OD-12: the
+    restriction enforced in the database), not a default and not something a caller of this function decides."""
     if kind not in KINDS:
         raise ValueError(f"kind is one of {', '.join(KINDS)}")
     if not 8 <= len(idempotency_key or "") <= 200:
@@ -117,6 +123,12 @@ def register_unit(engine, *, kind: str, provenance_uid: str, basis: str, actor_s
         origin = "simulated" if prov[1] else prov[0]
         if origin not in ("simulated", "satellite_derived", "field_observation", "external_reference"):
             raise HierarchyRefused(f"twin hierarchy: an asset cannot have origin {origin!r}")
+        if kind in RESTRICTED_KINDS and origin != "simulated" and not allow_real_restricted:
+            # 06 §2 / owner decision D-6: no real dwelling record before the DPIA; and (M5.2 WS1 residual hardening,
+            # OD-12) the read credential of the API can read a dwelling row straight from the database — the
+            # restriction is enforced by the API, not yet by the database. Until both are decided, only records
+            # that rest on simulation are registered. Nothing in this repository passes allow_real_restricted.
+            raise HierarchyRefused(REAL_RESTRICTED_REFUSAL)
         parent = _asset(cur, parent_wsp_id) if parent_wsp_id else None
         relation = _relation_for(parent["kind"], kind) if parent and kind != "parcel" else None
         if parent and kind == "parcel":

@@ -282,6 +282,22 @@ report and in `12-…` §12d):
 | API exposure | reviewed (repository configuration only); **not authorised**; decisions in `m5-2/owner-decision-register.md` |
 | Independent acceptance review and formal owner sign-off | **not done** — outside engineering |
 
+**Residual hardening (2026-11-30)** — `docs/insar-city-digital-twin/m5-2/ws1-residual-hardening-report.md` (the
+table above describes commit `616a882`; this is what changed after it — M5.2 WS1 is still **not accepted**):
+
+| Item | Status |
+|---|---|
+| Cross-service tokens | a real defect fixed: Weespas accepted any correctly signed token whose scope was not on a two-entry deny-list (and RS256 tokens without a scope) as a full access token — now an allow-list. Issuer / audience claims, a dedicated twin scope and per-service keys: design and the twin API's verifier side done, **switched off**, owner decision OD-13. Mobility has no revocation path (OD-15) |
+| Twin API | refuses to start without an explicit `TWIN_ENV`; production requires `https` to the session authority and serves no `/docs`, `/redoc`, `/openapi.json`; identity review is an explicit grant in production (nobody is named by default — OD-3); every refusal and reviewer operation is an audit event; per-process limits only — the shared limit is the gateway's (OD-14) |
+| Database boundary | role / privilege matrix verified on a disposable database; **known gap pinned by a test**: the API's read credential can read dwelling rows directly (the API hides them, the database does not); real dwelling records are refused at registration until the owner decides (D-6, OD-12); a row-security design was prototyped and tested, not shipped |
+| Static analysis | 39 findings hidden by `# nosec` in WS1 code reviewed one by one (38 retained with a rule and a reason, 1 removed); suppressions are now gated; the bandit ratchet **still fails** on 82 inherited pairs |
+| Dependencies | the gate was failing open for legacy entries, severity changes and empty scans — fixed and tested; it **still fails** on `pillow` 12.3.0 (no fixed release for Python 3.10) |
+| Secret scan | the two working-tree exceptions were not bound to content — replaced by exact-text allowlists; passes; exceptions not owner-approved |
+| Development keys | launchers and examples made portable and consistent; the CI helper no longer generates a key pair on a developer machine; **the existing pair could not be verified — it is absent from the checkout this work ran in** |
+| M3 QA crash | 32 more fresh-process runs (forced garbage collection, memory debugging): **not reproduced — root cause unresolved** |
+| Performance, matching accuracy | evidence audited; both labelling plans recalculated (under-powered as published); **BLOCKED** — no approved target, reference environment or labelled data |
+| Hosted CI | **not run**: the account is still locked for billing and the candidate is not on the remote |
+
 **Reference data and calibration** — all open, none started: an approved reference-data schema and file standard;
 staff upload and data-management interfaces; independent labelling with quality control; the automated evaluation
 and calibration pipeline; versioned calibration profiles; approval, monitoring, rollback and drift handling;

@@ -16,7 +16,8 @@ export PYTHONPATH="$ALIAS"
 export TWIN_ENV=development
 export TWIN_DATABASE_URL="$PE_TWIN_API_DATABASE_URL"
 [ -n "${PE_TWIN_REVIEW_DATABASE_URL:-}" ] && export TWIN_REVIEW_DATABASE_URL="$PE_TWIN_REVIEW_DATABASE_URL"
-export TWIN_JWT_PUBLIC_KEY_PATH="${TWIN_JWT_PUBLIC_KEY_PATH:-$PE_ROOT/dev/keys/insar_jwt_public.pem}"
+export TWIN_JWT_PUBLIC_KEY_PATH="${TWIN_JWT_PUBLIC_KEY_PATH:-$PE_DEV_JWT_PUBLIC_KEY}"
+[ -f "$TWIN_JWT_PUBLIC_KEY_PATH" ] || { echo "✗ $TWIN_JWT_PUBLIC_KEY_PATH does not exist — the twin API verifies every token with the Weespas PUBLIC key (dev/keys/.gitignore says how the pair is created)." >&2; exit 1; }
 export TWIN_JWT_SCOPE="${TWIN_JWT_SCOPE:-insar_telemetry}"
 export TWIN_WEESPAS_URL="${PE_WEESPAS_INTERNAL_URL:-http://127.0.0.1:8000}"
 [ -n "${PE_TWIN_INTROSPECTION_SECRET:-}" ] && export TWIN_WEESPAS_INTROSPECTION_SECRET="$PE_TWIN_INTROSPECTION_SECRET"

@@ -1,20 +1,36 @@
 """Dependency-vulnerability gate over an OSV-Scanner report.
 
-    python3 ci/scripts/vuln_gate.py <osv-scanner.json> <baseline.json> <repo-root> <report-dir> [--write-baseline]
+    python3 ci/scripts/vuln_gate.py <osv-scanner.json> <baseline.json> <repo-root> <report-dir>
+                                    [--expect-lock <repo-relative lock>]... [--write-baseline]
 
 OSV-Scanner (ci/security.sh deps) scans every lock — the Python constraint locks in ci/constraints/
 and each npm package-lock.json. This compares its advisories with the recorded baseline
-(ci/security/vulnerability-baseline.json: package, version, advisory, severity, disposition):
+(ci/security/vulnerability-baseline.json: package, version, advisory, severity, locks, disposition):
 
-  * FAILS on any CRITICAL or HIGH advisory not in the baseline — or one whose severity cannot be
-    determined (fail closed). A newly PUBLISHED advisory against an existing pin fails too: it must
+  * FAILS (exit 1) on any CRITICAL or HIGH advisory that the baseline does not accept — or one whose severity
+    cannot be determined (fail closed). A newly PUBLISHED advisory against an existing pin fails too: it must
     be triaged (fixed, or recorded with a disposition) before the next merge;
-  * an advisory accepted in the baseline for SOME locks is new — and blocking at CRITICAL / HIGH — in a lock the
-    baseline entry does not list: a disposition is a judgement about where a package is used (runtime, reachable,
-    dev-only), so a vulnerable version brought into another lock is triaged again (M5.2 WS1 acceptance-gap
-    closure: vitest 1.6.1 / tinypool 0.8.4 entered the twin web client's lock unnoticed this way);
+  * a baseline entry accepts an advisory FOR THE LOCKS IT LISTS, nowhere else: a disposition is a judgement about
+    where a package is used (runtime, reachable, dev-only), so a vulnerable version brought into another lock is
+    triaged again (M5.2 WS1 acceptance-gap closure: vitest 1.6.1 / tinypool 0.8.4 entered the twin web client's
+    lock unnoticed this way);
+  * an entry WITHOUT a usable lock list (absent, empty, not a list of paths — a record from before locks were
+    recorded) accepts the advisory in NO lock: it is reported as needing re-triage and blocks at CRITICAL / HIGH.
+    It is never read as "accepted everywhere" (M5.2 WS1 residual hardening);
+  * an entry accepts the advisory AT THE SEVERITY IT RECORDS: an advisory that is now more severe than the entry
+    says (re-scored upstream, or no longer determinable) is new again; an entry whose disposition is missing or
+    still the placeholder TRIAGE accepts nothing;
   * reports, without failing, new MODERATE/LOW advisories and baseline entries no longer present;
   * writes the full table to <report-dir>/vulnerabilities.md.
+
+It REFUSES TO JUDGE (exit 2) input it cannot trust — a gate must not pass because a scanner wrote nothing:
+a report that is not an OSV-Scanner result document, a baseline that is not one (or holds the same advisory
+twice), and — with --expect-lock, which ci/security.sh passes for every lock it scanned with --all-packages — a
+report that does not show packages for each of those locks.
+
+--write-baseline records what the scan found; it never grants an acceptance. A new advisory is written with the
+disposition TRIAGE (which accepts nothing); an existing entry keeps its disposition for the locks it already
+listed and gains no lock.
 
 Severity: the GitHub-reviewed severity of the advisory (database_specific.severity of a GHSA
 record), else OSV-Scanner's max CVSS score for the advisory group, else UNKNOWN.
@@ -22,11 +38,38 @@ record), else OSV-Scanner's max CVSS score for the advisory group, else UNKNOWN.
 from __future__ import annotations
 
 import json
+import posixpath
 import sys
 from pathlib import Path
 
 ORDER = {"UNKNOWN": 5, "CRITICAL": 4, "HIGH": 3, "MODERATE": 2, "LOW": 1}
 BLOCKING = {"CRITICAL", "HIGH", "UNKNOWN"}
+PLACEHOLDER_DISPOSITIONS = {"", "TRIAGE"}
+
+
+class Unusable(Exception):
+    """The input cannot be judged — exit 2, never a pass."""
+
+
+def _scope(path: str, root: Path) -> str:
+    """A lock as the baseline names it: the repository-relative POSIX path. A lock outside the repository keeps
+    its absolute path — which no baseline entry lists."""
+    src = Path(path)
+    if src.is_absolute():
+        try:
+            return src.resolve().relative_to(root).as_posix()
+        except ValueError:
+            return src.as_posix()
+    return posixpath.normpath(src.as_posix())
+
+
+def _accepted_locks(entry: dict) -> set:
+    """The locks a baseline entry accepts its advisory for. Anything that is not a non-empty list of paths
+    accepts nothing (a legacy or malformed record is re-triaged, not generalised)."""
+    locks = entry.get("locks")
+    if not isinstance(locks, list) or not locks or not all(isinstance(x, str) and x.strip() for x in locks):
+        return set()
+    return {posixpath.normpath(x.strip()) for x in locks}
 
 
 def _bucket(score: str) -> str:
@@ -37,12 +80,22 @@ def _bucket(score: str) -> str:
     return "CRITICAL" if s >= 9 else "HIGH" if s >= 7 else "MODERATE" if s >= 4 else "LOW" if s > 0 else "UNKNOWN"
 
 
-def collect(report: dict, root: Path) -> dict[tuple, dict]:
+def collect(report, root: Path, seen: dict | None = None) -> dict[tuple, dict]:
+    """Advisories by (ecosystem, package, version, id). `seen` receives {lock: number of packages reported}."""
+    if not isinstance(report, dict) or not isinstance(report.get("results"), list):
+        raise Unusable("the scanner report is not an OSV-Scanner result document (no 'results' list)")
     found: dict[tuple, dict] = {}
-    for result in report.get("results", []):
-        src = Path(result["source"]["path"])
-        scope = str(src.relative_to(root)) if src.is_absolute() and root in src.parents else str(src)
-        for pkg in result.get("packages", []):
+    for result in report["results"]:
+        try:
+            scope = _scope(result["source"]["path"], root)
+            packages = result.get("packages", [])
+            if not isinstance(packages, list):
+                raise TypeError
+        except (KeyError, TypeError):
+            raise Unusable("the scanner report holds a result without a source path or package list") from None
+        if seen is not None:
+            seen[scope] = seen.get(scope, 0) + len(packages)
+        for pkg in packages:
             p = pkg["package"]
             records = {v["id"]: v for v in pkg.get("vulnerabilities", [])}
             for group in pkg.get("groups", []):
@@ -71,42 +124,112 @@ def collect(report: dict, root: Path) -> dict[tuple, dict]:
     return found
 
 
-def main() -> int:
-    report, baseline_path, root, report_dir = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]).resolve(), Path(sys.argv[4])
-    found = collect(json.loads(report.read_text()), root)
-    base = json.loads(baseline_path.read_text()) if baseline_path.exists() else {"entries": []}
-    known = {(b["ecosystem"], b["package"], b["version"], b["id"]): b for b in base["entries"]}
+def load_baseline(path: Path) -> tuple[dict, dict]:
+    if not path.exists():
+        return {"entries": []}, {}
+    try:
+        base = json.loads(path.read_text())
+    except ValueError:
+        raise Unusable(f"{path} is not JSON") from None
+    if not isinstance(base, dict) or not isinstance(base.get("entries"), list):
+        raise Unusable(f"{path} is not a vulnerability baseline (no 'entries' list)")
+    known: dict[tuple, dict] = {}
+    for n, b in enumerate(base["entries"]):
+        try:
+            key = (b["ecosystem"], str(b["package"]).lower(), b["version"], b["id"])
+        except (KeyError, TypeError):
+            raise Unusable(f"{path}: entry {n} lacks ecosystem / package / version / id") from None
+        if key in known:
+            raise Unusable(f"{path}: {' '.join(key)} is recorded twice — one advisory, one disposition")
+        known[key] = b
+    return base, known
 
-    if "--write-baseline" in sys.argv:
+
+def judge(found: dict, known: dict) -> dict[tuple, dict]:
+    """The advisories the baseline does not accept: {key: {..., "scopes": where, "why": text}}."""
+    new: dict[tuple, dict] = {}
+    for k, v in found.items():
+        b = known.get(k)
+        if b is None:
+            new[k] = {**v, "why": "not in the baseline"}
+            continue
+        if str(b.get("disposition", "")).strip() in PLACEHOLDER_DISPOSITIONS:
+            new[k] = {**v, "why": "baseline entry has no disposition (TRIAGE)"}
+            continue
+        recorded = str(b.get("severity", "")).upper()
+        if recorded not in ORDER or ORDER[v["severity"]] > ORDER[recorded]:
+            new[k] = {**v, "why": f"severity is now {v['severity']}; the baseline accepted it as {recorded or 'nothing'}"}
+            continue
+        accepted = _accepted_locks(b)
+        if not accepted:
+            new[k] = {**v, "why": "baseline entry lists no locks (legacy or malformed): re-triage per lock"}
+            continue
+        uncovered = set(v["scopes"]) - accepted
+        if uncovered:
+            new[k] = {**v, "scopes": uncovered, "why": "accepted for other locks; new in " + ", ".join(sorted(uncovered))}
+    return new
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    expect = [posixpath.normpath(args[i + 1]) for i, a in enumerate(args) if a == "--expect-lock" and i + 1 < len(args)]
+    write = "--write-baseline" in args
+    positional, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+        elif a == "--expect-lock":
+            skip = True
+        elif not a.startswith("--"):
+            positional.append(a)
+    if len(positional) != 4:
+        print(__doc__)
+        return 2
+    report, baseline_path, root, report_dir = Path(positional[0]), Path(positional[1]), Path(positional[2]).resolve(), Path(positional[3])
+    try:
+        try:
+            document = json.loads(report.read_text())
+        except (OSError, ValueError) as exc:
+            raise Unusable(f"the scanner report cannot be read ({type(exc).__name__})") from None
+        seen: dict[str, int] = {}
+        try:
+            found = collect(document, root, seen)
+        except (KeyError, TypeError, AttributeError, IndexError) as exc:
+            raise Unusable(f"the scanner report is malformed ({type(exc).__name__}: {exc})") from None
+        missing = sorted(lock for lock in expect if not seen.get(lock))
+        if missing:
+            raise Unusable("the scanner report shows no packages for " + ", ".join(missing)
+                           + " — the scan is incomplete (every lock is scanned with --all-packages)")
+        base, known = load_baseline(baseline_path)
+    except Unusable as exc:
+        print(f"vulnerability gate: CANNOT JUDGE — {exc}")
+        return 2
+
+    if write:
         entries = []
         for key in sorted(found):
-            e, old = found[key], known.get(key, {})
+            e, old = found[key], known.get(key)
+            kept = sorted(_accepted_locks(old) & set(e["scopes"])) if old else []
             entries.append({"ecosystem": key[0], "package": key[1], "version": key[2], "id": key[3],
                             "severity": e["severity"], "summary": e["summary"][:160],
-                            "aliases": sorted(e["aliases"]), "locks": sorted(e["scopes"]),
+                            "aliases": sorted(e["aliases"]), "locks": kept if old else sorted(e["scopes"]),
                             "dev_only": e["dev_only"], "fixed_in": sorted(e["fixed"]),
-                            "disposition": old.get("disposition", "TRIAGE")})
+                            "disposition": old.get("disposition", "TRIAGE") if old else "TRIAGE"})
         baseline_path.write_text(json.dumps({**{k: v for k, v in base.items() if k != "entries"},
                                              "entries": entries}, indent=1) + "\n")
-        print(f"baseline written: {len(entries)} advisories")
+        print(f"baseline written: {len(entries)} advisories (new ones as TRIAGE, which accepts nothing; "
+              "no entry gained a lock)")
         return 0
 
-    new = {k: v for k, v in found.items() if k not in known}
-    # the same advisory, accepted for other locks only
-    new_scope = {k: sorted(set(v["scopes"]) - set(known[k].get("locks", [])))
-                 for k, v in found.items() if k in known and known[k].get("locks") and set(v["scopes"]) - set(known[k]["locks"])}
-    for k, scopes in new_scope.items():
-        new[k] = {**found[k], "scopes": set(scopes), "new_lock_only": True}
+    new = judge(found, known)
     blocking = {k: v for k, v in new.items() if v["severity"] in BLOCKING}
     gone = sorted(k for k in known if k not in found)
     rows = ["| ecosystem | package | version | advisory | severity | dev-only | locks | fixed in | status |",
             "|---|---|---|---|---|---|---|---|---|"]
     for k in sorted(found, key=lambda k: (-ORDER[found[k]["severity"]], k)):
         e = found[k]
-        status = ("baseline: " + known[k]["disposition"]) if k in known and k not in new else (
-            "**NEW — BLOCKING**" if k in blocking else "new (non-blocking)")
-        if k in new_scope:
-            status += f" (accepted for other locks; new in {', '.join(new_scope[k])})"
+        status = ("baseline: " + known[k]["disposition"]) if k not in new else (
+            ("**NEW — BLOCKING**" if k in blocking else "new (non-blocking)") + f" ({new[k]['why']})")
         rows.append(f"| {k[0]} | {k[1]} | {k[2]} | {k[3]} | {e['severity']} | {'yes' if e['dev_only'] else 'no'} "
                     f"| {', '.join(sorted(e['scopes']))} | {', '.join(sorted(e['fixed'])) or '—'} | {status} |")
     report_dir.mkdir(parents=True, exist_ok=True)
@@ -116,14 +239,14 @@ def main() -> int:
         by_sev[e["severity"]] = by_sev.get(e["severity"], 0) + 1
     print(f"vulnerabilities: {len(found)} advisories "
           f"{ {s: by_sev[s] for s in sorted(by_sev, key=lambda s: -ORDER[s])} }; {len(known)} in the baseline; "
-          f"{len(new)} new ({len(blocking)} blocking); {len(gone)} baseline entries no longer present")
+          f"{len(new)} new ({len(blocking)} blocking); {len(gone)} baseline entries no longer present"
+          + (f"; {len(expect)} locks verified as scanned" if expect else ""))
     for k in sorted(blocking):
         b = blocking[k]
-        print(f"  BLOCKING  {k[0]} {k[1]} {k[2]} {k[3]} [{b['severity']}] in {sorted(b['scopes'])} — "
-              f"fixed in {sorted(b['fixed']) or 'no release yet'}: {b['summary'][:100]}")
+        print(f"  BLOCKING  {k[0]} {k[1]} {k[2]} {k[3]} [{b['severity']}] in {sorted(b['scopes'])} — {b['why']} — "
+              f"fixed in {sorted(found[k]['fixed']) or 'no release yet'}: {b['summary'][:100]}")
     for k in sorted(set(new) - set(blocking)):
-        where = f" — accepted elsewhere, new in {', '.join(new_scope[k])}" if k in new_scope else ""
-        print(f"  new       {k[0]} {k[1]} {k[2]} {k[3]} [{new[k]['severity']}]{where}")
+        print(f"  new       {k[0]} {k[1]} {k[2]} {k[3]} [{new[k]['severity']}] — {new[k]['why']}")
     for k in gone:
         print(f"  resolved  {k[0]} {k[1]} {k[2]} {k[3]} — remove it from the baseline")
     print(f"full table: {report_dir / 'vulnerabilities.md'}")

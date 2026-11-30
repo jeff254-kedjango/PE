@@ -38,6 +38,10 @@ from PE.weespas.services.image_processing import AVATAR_MAX_EDGE
 _PREFIX = "/uploads/avatars/"
 
 
+# The formats this script may write: what POST /me/avatar accepts (routers/me.py ALLOWED_AVATAR_TYPES).
+WRITABLE_FORMATS = frozenset({"JPEG", "PNG", "WEBP", "AVIF"})
+
+
 def _safe_path(avatar_url: str) -> Path | None:
     """Map a stored avatar URL to a real file inside AVATAR_DIR, or None if it doesn't qualify.
 
@@ -84,6 +88,13 @@ def backfill(dry_run: bool = False) -> dict[str, int]:
                 # matching the bytes served. Re-encoding a WebP at q=80 is fine; these are being
                 # downscaled ~16x, so generational loss is irrelevant next to the resample.
                 fmt = img.format
+                if fmt not in WRITABLE_FORMATS:
+                    # Only the formats the avatar upload route accepts are ever re-encoded. A file that is
+                    # really something else (a TIFF stored under a .jpg name — the route trusts the declared
+                    # content type) is reported and left untouched: this script writes "the same format as
+                    # the file", and Pillow 12.3.0's TIFF writer is the subject of GHSA-xcvg-w56q-r89m (no
+                    # fixed release exists for Python 3.10). Counted as unreadable: the run exits non-zero.
+                    raise ValueError(f"format {fmt!r} is not an avatar format ({', '.join(sorted(WRITABLE_FORMATS))}); left untouched")
                 out = img.convert("RGB")
                 out.thumbnail((AVATAR_MAX_EDGE, AVATAR_MAX_EDGE), Image.LANCZOS)
 

@@ -3,6 +3,13 @@ request — the same protocol the InSAR read API and Commerce use (InSAR-Final-m
 
     POST {TWIN_WEESPAS_URL}/internal/auth/introspect      X-Service-Secret: TWIN_WEESPAS_INTROSPECTION_SECRET
          {"token": "<the bearer>"}  →  {"active": true, "sub", "sid", "ae", "role"} | {"active": false}
+         (optionally "capabilities": ["twin:identity_review", …] — not sent by Weespas today; read when present)
+
+Transport: the URL is https in production (config.py refuses plain http to anything but loopback). The server
+certificate is always verified — against the system trust store, or TWIN_WEESPAS_CA_BUNDLE for a private CA; there
+is no switch that turns verification off. The token travels in the request body and the secret in a header, never
+in the URL; neither is logged (the reason of a failure is an exception name or a status code). Redirects are not
+followed: an authority that answers 3xx is unavailable, and the token is not sent anywhere else.
 
 The token is verified offline first (RS256 public key, twin/api/auth.py); that cannot see a revocation, a sign-out
 or a role that was withdrawn after the token was minted. The authority answers from one read of the Weespas database
@@ -30,9 +37,10 @@ class AuthorityUnavailable(Exception):
 
 class SessionAuthority:
     def __init__(self, base_url: str, secret: str, *, required: bool = True, timeout_s: float = 1.5,
-                 transport: Optional[httpx.BaseTransport] = None):
+                 transport: Optional[httpx.BaseTransport] = None, ca_bundle: str = ""):
         self.base_url, self._secret, self.required, self.timeout_s = base_url.rstrip("/"), secret, required, timeout_s
         self._transport = transport
+        self._verify = ca_bundle or True              # never False: there is no unverified mode
         self._local = threading.local()
         self._lock = threading.Lock()
         self._stats = {"decisions": 0, "active": 0, "inactive": 0, "unavailable": 0}
@@ -46,6 +54,7 @@ class SessionAuthority:
         if client is None:
             client = self._local.client = httpx.Client(
                 timeout=httpx.Timeout(self.timeout_s, connect=0.5, pool=0.5), transport=self._transport,
+                verify=self._verify, follow_redirects=False, trust_env=False,
                 limits=httpx.Limits(max_connections=1, max_keepalive_connections=1))
         return client
 
@@ -99,8 +108,10 @@ class SessionAuthority:
         role = body.get("role")
         if not isinstance(role, str) or not role:
             raise self._unavailable("answer carries no role")
+        caps = body.get("capabilities")
+        caps = tuple(c for c in caps if isinstance(c, str))[:50] if isinstance(caps, list) else ()
         self._count("active")
-        return {"sub": body["sub"], "sid": body.get("sid"), "role": role, "authority": "weespas"}
+        return {"sub": body["sub"], "sid": body.get("sid"), "role": role, "authority": "weespas", "capabilities": caps}
 
     def health(self) -> tuple[bool, str]:
         if not self.required:

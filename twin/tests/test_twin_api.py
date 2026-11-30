@@ -92,6 +92,7 @@ def test_the_session_authority_decides_on_every_request_and_the_api_fails_closed
     token = mint(keys)
     assert api.client.get("/v1/me", headers=bearer(token)).json() == {
         "subject": "weespas-user-0042", "role": "staff", "is_reviewer": True, "reviewer_roles": ["staff", "admin"],
+        "review_grant": "role",                 # development: the role alone (residual hardening: explicit in production)
         "permissions": ["assets:read", "candidates:read", "proposals:read", "review-queue:read", "adjudications:write", "restricted:read"]}
     before = api.authority.calls
     for _ in range(3):
@@ -133,7 +134,8 @@ def test_the_real_authority_client_speaks_the_weespas_protocol_and_fails_closed(
     auth = SessionAuthority("http://weespas.internal:8000/", "twin-secret", transport=httpx.MockTransport(weespas))
     payload = {"sub": "u-1", "sid": "s-1"}
     seen["answer"] = httpx.Response(200, json={"active": True, "sub": "u-1", "sid": "s-1", "ae": 0, "role": "staff"})
-    assert auth.introspect("the-token", payload) == {"sub": "u-1", "sid": "s-1", "role": "staff", "authority": "weespas"}
+    assert auth.introspect("the-token", payload) == {"sub": "u-1", "sid": "s-1", "role": "staff", "authority": "weespas",
+                                                     "capabilities": ()}      # Weespas sends none today
     assert (seen["path"], seen["secret"], seen["body"]) == ("/internal/auth/introspect", "twin-secret", {"token": "the-token"})
     seen["answer"] = httpx.Response(200, json={"active": False})
     assert auth.introspect("the-token", payload) is None
@@ -161,13 +163,14 @@ def test_the_real_authority_client_speaks_the_weespas_protocol_and_fails_closed(
 
 def test_configuration_is_refused_when_it_would_weaken_authentication(keys, tmp_path):
     base = {"TWIN_ENV": "production", "TWIN_JWT_PUBLIC_KEY_PATH": str(keys["public_path"]), "TWIN_JWT_SCOPE": SCOPE,
-            "TWIN_WEESPAS_URL": "http://weespas.internal:8000", "TWIN_WEESPAS_INTROSPECTION_SECRET": "x" * 40}
+            "TWIN_WEESPAS_URL": "https://weespas.internal:8010", "TWIN_WEESPAS_INTROSPECTION_SECRET": "x" * 40}
     s = api_config.load(base)
     assert s.production and s.authority_required and s.reviewer_roles == ("staff", "admin") and s.jwt_algorithm == "RS256"
     private = tmp_path / "private.pem"
     private.write_text(keys["private"])
     for change, msg in (({"TWIN_JWT_ALGORITHM": "HS256"}, "must be RS256"),
                         ({"TWIN_SESSION_AUTHORITY": "disabled"}, "not allowed in production"),
+                        ({"TWIN_WEESPAS_URL": "http://weespas.internal:8000"}, "must be https in production"),
                         ({"TWIN_JWT_PUBLIC_KEY_PATH": ""}, "TWIN_JWT_PUBLIC_KEY_PATH is not set"),
                         ({"TWIN_JWT_PUBLIC_KEY_PATH": str(private)}, "PUBLIC key"),
                         ({"TWIN_JWT_PUBLIC_KEY_PATH": str(tmp_path / "missing.pem")}, "cannot be read"),

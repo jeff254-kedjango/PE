@@ -14,10 +14,11 @@ import {
   type AllowedOutcome, type DecisionInput, type DecisionResult, type MergeKind, type Outcome, type Proposal,
 } from "../../lib/twinApi";
 import { ErrorNote, OUTCOME_LABEL, Spinner, shortId } from "./ui";
+import { newIdempotencyKey } from "../../lib/idempotency";
 
 type Phase = "editing" | "confirming" | "submitting" | "pending" | "done" | "refused" | "error";
 const optionKey = (o: AllowedOutcome) => (o.merge_kind ? `${o.outcome}:${o.merge_kind}` : o.outcome);
-const newKey = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+const newKey = () => newIdempotencyKey();
 
 export function DecisionForm({ proposal, onDecided, onShowAsset }: {
   proposal: Proposal;

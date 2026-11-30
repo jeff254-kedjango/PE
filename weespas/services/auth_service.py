@@ -218,9 +218,26 @@ def create_insar_telemetry_token(user_id: str, role: str = "user", epoch: int = 
 COMMERCE_TRADE_SCOPE = "commerce_trade"
 
 # Scopes that belong to OTHER services and must never authenticate a Weespas endpoint.
-# Centralized so adding a future service scope (e.g. mobility) updates both reject guards
-# in get_current_user / get_current_user_optional at once.
+# Kept as the named list of the scopes Weespas mints for others — but it is no longer what
+# decides (see _is_access_token): a deny-list only refuses the scopes somebody remembered
+# to put on it.
 _FOREIGN_SCOPES = frozenset({INSAR_TELEMETRY_SCOPE, COMMERCE_TRADE_SCOPE})
+
+
+def _is_access_token(token: str, payload: dict) -> bool:
+    """Whether a VERIFIED token is a Weespas access token — the only kind that may authenticate a
+    Weespas endpoint. An allow-list of exactly what create_access_token() mints:
+
+      * signed HS256 with SECRET_KEY. RS256 is the key pair of the DOWNSTREAM tokens (telemetry,
+        commerce, and whatever service is added next); nothing signed with it is an access token,
+        whatever it claims — otherwise whoever can use that private key could mint Weespas sessions;
+      * no service scope at all: neither `scope` nor `scopes`. A token minted for another service
+        carries one; a scope nobody has heard of yet is still not "no scope".
+
+    Call it only after _decode_token() has verified the signature (the header is then trustworthy)."""
+    if jwt.get_unverified_header(token).get("alg") != "HS256":
+        return False
+    return "scope" not in payload and "scopes" not in payload
 
 
 def create_commerce_token(
@@ -816,11 +833,12 @@ def get_current_user(
         user_id: str = payload.get("sub")
         if user_id is None:
             raise HTTPException(status_code=401, detail="Invalid token")
-        # A cross-service-scoped token (telemetry or commerce) must never authenticate a
-        # normal request. The telemetry token may only reach POST /insar-telemetry/event;
-        # the commerce token belongs to the :8003 service only. Reject both everywhere
-        # else so a token leaked in a deep-link URL can't spend money or read PII.
-        if payload.get("scope") in _FOREIGN_SCOPES:
+        # Only an ACCESS token authenticates a normal request (_is_access_token: an allow-list).
+        # A cross-service token — telemetry, commerce, or any scope added later — must never do
+        # so: the telemetry token may only reach POST /insar-telemetry/event; the commerce token
+        # belongs to the :8003 service only. Everything else is refused here so a token leaked in
+        # a deep-link URL, or minted with the downstream key pair, can't spend money or read PII.
+        if not _is_access_token(token, payload):
             raise HTTPException(status_code=401, detail="Invalid token scope")
     except JWTError:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
@@ -916,10 +934,9 @@ def get_current_user_optional(
         payload = _decode_token(credentials.credentials)
     except JWTError:
         return None
-    # Same reject as get_current_user: a cross-service-scoped token (telemetry or
-    # commerce) is not an identity here (it would otherwise quietly personalize
-    # money/feed endpoints).
-    if payload.get("scope") in _FOREIGN_SCOPES:
+    # Same rule as get_current_user: only an access token is an identity here (a
+    # cross-service token would otherwise quietly personalize money/feed endpoints).
+    if not _is_access_token(credentials.credentials, payload):
         return None
     if not payload.get("sub"):
         return None

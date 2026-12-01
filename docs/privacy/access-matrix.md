@@ -40,10 +40,12 @@ Evidence: `twin/tests/test_dwelling_access_matrix.py::test_every_actor_and_opera
 | `twin_backup` | allow (backup; `BYPASSRLS`) | — | — | deny | deny | deny | n/a | n/a | backup only | — |
 | `twin_migrator` → `twin_owner` | schema owner: migrations only; never a runtime credential | | | | | | | | | the only identity that can change the gate or a policy |
 
-Measured outcomes for this matrix (run of 2026-12-01, register PRIV-01 … PRIV-05): unauthorised reads or writes that
-succeeded through the API — **0**; cells without an explicit outcome — **0**; granted reads without an audit row —
-**0**; revoked-grant and revoked-session reads that succeeded — **0**; real dwelling rows any runtime credential
-could create — **0**. Database read restriction — **not in place** (⚠, OD-12).
+Measured outcomes for this matrix (twin suite of 2026-12-01 at commit `82017e2`, 584 / 584 passed; register PRIV-01 …
+PRIV-07): 13 actors and 100 asserted cells; unauthorised reads or writes that succeeded through the API — **0**;
+cells without an explicit outcome — **0**; granted reads without an audit row — **0**; revoked-grant and
+revoked-session reads that succeeded — **0**; real dwelling rows any runtime credential could create — **0**.
+Database read restriction — **not in place** (⚠, OD-12): register PRIV-05 records it as a FAIL against the policy
+target, pinned by a test, with the implementation blocked on the owner's decision.
 
 ## 2. Weespas (accounts, contact, listings) — baseline for its workstreams
 

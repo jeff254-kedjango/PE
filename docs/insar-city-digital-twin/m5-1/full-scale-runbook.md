@@ -1,6 +1,9 @@
 # M5.1 — full-scale evidence import: runbook and final acceptance requirements
 
-> Status of the full-scale real-data import: **NOT VERIFIED.** No attempt has completed. This document is the
+> Status of the full-scale real-data import: **NOT VERIFIED.** No attempt has completed. Gate status after selection
+> (2026-12-01): [acceptance register §2](../engineering-acceptance-register.md#2-m51--full-scale-three-county-evidence-import)
+> — the audit and the no-database preflight pass again; the run itself was **not started** (owner decision D-10 is
+> open, M5.1c is not closed, and the host was measuring Stage II). This document is the
 > procedure for the **one** full-scale execution that M5.1 final sign-off needs, and the exact evidence that
 > execution must leave. It was written in M5.1b; **M5.1b did not run a full-scale import** (assignment §9: the run
 > is executed once, with the selected and integrated implementation, after the implementation review).
@@ -121,6 +124,12 @@ Go / no-go:
 therefore holds a lock on a path every session sees (`~/.local/share/pe-host-locks/`), and a second full-scale import
 or a Stage II comparison started anywhere on the host is refused for as long as it runs. The lock makes two runs at
 once impossible; it does not replace the decision of **which one session** runs it, or the checks of load and memory.
+
+**Where to start it.** `nohup` / `setsid` inside an agent session do **not** outlive that session: its processes
+live in the session's sandbox and are stopped with it (observed twice: the W1 comparison of 2026-11-28 and every
+background process of the session of 2026-12-01). The one full-scale run is started from the owner's own terminal,
+inside `tmux`, and its evidence directory is outside the checkout. A long `$EVID` path also breaks the cluster's Unix
+socket (limit ≈ 107 characters): keep `$WORK` short.
 
 WAL: the cluster runs with `wal_level = replica`, no archiving and no replication slot, `max_wal_size = 4GB`,
 `checkpoint_timeout = 5min` — WAL is recycled at checkpoints and cannot grow without bound. Do not enable

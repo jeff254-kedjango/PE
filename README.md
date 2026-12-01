@@ -11,7 +11,9 @@ The through-line is proximity:
 - **The digital twin** gives every building a permanent identity and every layer its provenance, so that all of this
   rests on traceable evidence.
 
-> **Status (2026-12-01): software engineering phase.** Everything runs locally on one machine; nothing is
+> **Status (2026-12-01): software engineering phase.** One implementation trajectory continues after the
+> selection of 2026-12-01; what both earlier trajectories produced is reconciled, claim by claim, in the
+> [engineering acceptance register](docs/insar-city-digital-twin/engineering-acceptance-register.md) §1. Everything runs locally on one machine; nothing is
 > production-deployed. This README is the authoritative project overview. Each application's own README has that
 > application's status. Documents marked **(locked)** were settled in design sessions and are not re-litigated
 > without cause.
@@ -104,7 +106,7 @@ the trading layer has its own locked sequencing (`weespas_trade_architecture.md`
 | M3 — environmental and geographic base layers | technical **ACCEPTED WITH LIMITATIONS** (2026-11-24); distribution **NOT CLEARED** (legal review) | [09](docs/insar-city-digital-twin/09-m3-environmental-acceptance.md) |
 | M3 rainfall providers — TAMSAT 3.1, NASA GPM IMERG V07B (ADR-0013) | TAMSAT **implemented and verified on real acquired data** (2020, 12 months; 2026-12-01); IMERG **implemented, verified on synthetic fixtures only** (real granules need an Earthdata account) | [`dev/rainfall/README.md`](dev/rainfall/README.md) |
 | M4 — county-wide building inventory | **implemented and executed on real data; not accepted** (needs a reference sample) | [`twin/inventory/README.md`](twin/inventory/README.md) |
-| M5.1 — permanent identity foundation | **implemented**; the full-scale three-county evidence import is **NOT COMPLETE / NOT VERIFIED** (15 of 27 files reported loaded by the most advanced attempt; no completion report) and M5.1c Stage II (the measured importer comparison) is **open** — neither is signed off | [11](docs/insar-city-digital-twin/11-m5-1-identity-foundation.md), [runbook](docs/insar-city-digital-twin/m5-1/full-scale-runbook.md), [M5.1c](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md) |
+| M5.1 — permanent identity foundation | **implemented**; the full-scale three-county evidence import is **NOT COMPLETE / NOT VERIFIED** (15 of 27 files reported loaded by the most advanced attempt; no completion report) and M5.1c is **open**: its Stage I checks were rerun on the integrated tree on 2026-12-01 (acceptance register §3), Stage II (the measured importer comparison) is being measured, and its original acceptance contract is missing from the machine, so the lettered gates cannot be closed yet — none of it is signed off | [11](docs/insar-city-digital-twin/11-m5-1-identity-foundation.md), [runbook](docs/insar-city-digital-twin/m5-1/full-scale-runbook.md), [M5.1c](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md) |
 | M5.2 Workstream 1 — identity operations, twin API, review workbench, security hardening | **implemented**; engineering acceptance in progress (register) | [12](docs/insar-city-digital-twin/12-m5-2-identity-operations.md), [`m5-2/`](docs/insar-city-digital-twin/m5-2/ws1-bandit-closure-report.md) |
 | M5.2 Workstream 2 — Weespas listings, Commerce shops, InSAR references → `wsp:` identities | **not started**; begins after this phase and the owner decisions it needs | [12 §11](docs/insar-city-digital-twin/12-m5-2-identity-operations.md) |
 | M6 – M16 (3D, real InSAR, hazards, infrastructure, field intelligence, 4D, production release) | **not started** | [07](docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md) |
@@ -197,8 +199,13 @@ Status (evidence of 2026-12-01; register RAIN-01 … RAIN-12):
   - The 12 monthly files of 2020 were acquired from the provider, each at exactly its published size.
   - They crop cell-for-cell (checked against the provider's netCDF), pass all seven validation checks, and bundle
     reproducibly: two independent runs give byte-identical crops and the same bundle.
-  - The bundle ingests into a disposable twin database (12 raster assets; a repeat ingest registers nothing).
-  - A real interrupted download resumed from its partial file to the published size.
+  - The bundle ingests into a disposable twin database (12 raster assets; a repeat ingest registers nothing). No
+    operational twin database exists yet; nothing was ingested into one.
+  - A real interrupted download resumed from its partial file to the published size, conditionally (`If-Range`): a
+    file replaced on the server in between would be taken whole, not spliced.
+  - Each file's own declared product version is checked (`title … Version 3.1`); another version is refused.
+  - Two independent acquisitions of the same 12 months (by the two engineering trajectories) are identical file for
+    file, and their crops are byte-identical.
 - **IMERG: implemented; verified on synthetic fixtures only.**
   - Its 333-granule archive metadata is measured, and a real NASA CMR granule record is read.
   - Its download, NASA login flow, checksum comparison and reader are tested on files and a server reproducing the
@@ -275,9 +282,13 @@ information.
   OD-25, with a review of each open one: options, consequences, recommendation, and what continues meanwhile) and
   [`m5-1/owner-decisions.md`](docs/insar-city-digital-twin/m5-1/owner-decisions.md) (D-1 … D-12).
 - **Measured runs still owed (M5.1):** the full-scale evidence import
-  ([runbook](docs/insar-city-digital-twin/m5-1/full-scale-runbook.md): audit and preflight pass; needs D-10 and one
-  designated session) and M5.1c Stage II
-  ([record](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md): `dev/m5/stage2_chain.sh`).
+  ([runbook](docs/insar-city-digital-twin/m5-1/full-scale-runbook.md): audit and preflight pass; needs D-10, an idle
+  host and the owner's own terminal — an agent session cannot keep a multi-hour run alive past its own end) and
+  M5.1c Stage II ([record](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md): `dev/m5/stage2_chain.sh`, run
+  from a clean clone of one commit).
+- **Missing record:** the original M5.1c acceptance contract and its acceptance builder were kept only in an ignored
+  directory and are gone. Until the contract is restored or re-issued, checks can be reported but the lettered gates
+  A1 … F2 cannot be closed. Evidence now lives outside the checkout (`~/.local/share/pe-evidence/`).
 - **Status that is preserved, not reopened:** M3 is technically **accepted with limitations**; its external
   distribution is not cleared (legal review of dataset licences) — a distribution boundary, not a development
   blocker. The M4 inventory pipeline is implemented and was executed on real data; its real-world matching accuracy

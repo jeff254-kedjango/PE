@@ -32,13 +32,20 @@ the third.
 | Discovery, published sizes, download limits | **Verified on real provider metadata**: the 526-file archive was measured on 2026-11-30 (the figures are constants in `providers.py`; the listing itself is not kept in the repository) | **Verified on real provider metadata**: 333 granules via NASA CMR (2026-11-30); the CMR record of 2020-01 retrieved again on 2026-12-01 (17 953 168 bytes; **it publishes no checksum**) |
 | Download: HTTPS policy, resume, size limit, exact-size check | **Verified on real acquired data (2026-12-01)**: 2020-01 … 2020-12, 12 of 12 files, 58 198 346 bytes, each at exactly its published size, first attempt; and a real interrupted download (killed at 786 432 bytes) resumed to the published size | **Implemented; verified on synthetic fixtures only**: the Earthdata login flow, redirects, resume and checksum comparison are tested against a local server. **Blocked for real data**: no NASA Earthdata Login account on the build host (the acquisition stops with exit status 3 before anything is sent to the login host — observed 2026-12-01) |
 | Reading, orientation, cropping, NoData | **Verified on real acquired data**: the 12 files of 2020; `Grid.test_real_tamsat_file` compares the crop cell for cell with the provider's netCDF | **Implemented; verified on synthetic fixtures only** — files with IMERG's published structure (HDF5 name, `[time, lon, lat]`, south-first, float32 coordinates). **No real granule has been read.** The reader refuses a file whose unit, axes, lattice or time differ, so a real granule that deviates is refused, not misread |
-| Validation, bundle, twin ingestion | **Verified on real acquired data**: validation PASS on all 7 checks for 2020; bundle `rainfall-bundle-600c05f4e530.json`; ingested into a disposable twin database (12 raster assets, 5 verification counts 0, repeat ingest a no-op) | **Implemented; verified on synthetic fixtures and synthetic bundles only** |
+| Validation, bundle, twin ingestion | **Verified on real acquired data**: validation PASS on all 7 checks for 2020 (measured values 0 – 792.3 mm; worst NoData inside the extents 0.0652 %, December); bundle `rainfall-bundle-7158ebc37352.json` (tool 1.2.0); ingested into a disposable twin database at schema 12 (12 raster assets, 5 verification counts 0, repeat ingest a no-op) | **Implemented; verified on synthetic fixtures and synthetic bundles only** |
 | Reproducibility | **Verified on real acquired data**: the 12 files processed in two independent data roots give byte-identical crops and the same bundle (GDAL 3.4.1) | **Verified on synthetic fixtures only** |
 
-The real TAMSAT evidence of 2026-12-01 is that day's acquisition. An earlier real 2020 acquisition is described in
-the commit of 2026-11-30, but none of its files or reports were present on 2026-12-01 (the shared data root held an
-empty manifest and a 0-byte partial file); the statements above rest only on what was produced and kept on
-2026-12-01.
+The real TAMSAT evidence is of 2026-12-01: **two independent acquisitions** of the same 12 months were made that day
+by the two engineering trajectories, and both data roots survive. Their 12 provider files are identical (SHA-256),
+58 198 346 bytes each set, and the crops made from them are byte-identical across three data roots and two tool
+versions (1.0.0 and 1.2.0). An earlier acquisition described in the commit of 2026-11-30 left no file or report and
+is not relied on. One figure reported at the hand-over between the trajectories (58 206 538 bytes) does not match the
+files on disk; the files give 58 198 346.
+
+Since 1.2.0 the reader also checks what a file **says about itself**: the provider's real v3.1 files carry the root
+attribute `title = "TAMSAT Rainfall Estimate (RFE) - Version 3.1"`, and a file whose title declares another version is
+refused whatever its name or URL. The declaration is recorded with each crop. For IMERG nothing is asserted about a
+granule's own attributes until a real one has been read.
 
 **What closes IMERG:**
 1. Create a free NASA Earthdata Login account.
@@ -54,7 +61,12 @@ deviates is therefore refused, not misread.
 
 - **Acquire.**
   1. Read the provider's published size.
-  2. Download to `.part` and resume with `Range` after an interruption.
+  2. Download to `.part` and resume with `Range` after an interruption. The resume is **conditional**: the validator
+     of the response the partial came from (a strong `ETag`, else `Last-Modified`) is kept beside the partial and
+     sent as `If-Range`, so a file that changed on the server in between is taken whole, never completed with bytes
+     of another file. (The TAMSAT server sends `Last-Modified` and honours `If-Range`; a real interrupted download
+     resumed this way on 2026-12-01.) A partial without a recorded validator is resumed on size alone, and the
+     manifest says so (`resume_validated: false`).
   3. Keep the file only when it has exactly the published size and stays within the download limit.
   4. Compare it with the provider's **published checksum** when there is one (the NASA CMR granule record's
      `Checksum`: MD5, SHA-1, SHA-256, SHA-384 or SHA-512). A file of the published size whose content differs is
@@ -143,15 +155,15 @@ CMR and NASA Earthdata Login. No external network, DNS or credentials are used.
 
 Measured results and the acceptance criteria RAIN-01 … RAIN-12 are in
 [`docs/insar-city-digital-twin/engineering-acceptance-register.md`](../../docs/insar-city-digital-twin/engineering-acceptance-register.md).
-The logs and reports of the run of 2026-12-01 are in `.ci-work/engineering-phase/evidence/rainfall/` (git-ignored:
-they exist in the checkout that produced them), and the data root of that run is
-`~/.local/share/pe-rainfall-a41c504f/` (the 12 provider files, the crops, the manifest, the validation report, the
-bundle):
-- `acquire-tamsat-2020.log`: the real acquisition, with time and peak memory;
-- `process-`, `validate-`, `bundle-tamsat-2020.log`; `real-tamsat-cell-for-cell-test.log`;
-- `reproducibility-real-tamsat.json`; `twin-ingest-real-tamsat-2020.json`;
-- `interrupt-1.log`, `interrupt-2-resume.log`: the interrupted real download and its resume;
-- `acquire-imerg-2020-blocked.log` and the real CMR granule record: IMERG stops at the credentials.
+Evidence is kept **outside the checkout** (the ignored `.ci-work/` does not survive a fresh checkout — the first
+evidence copy was lost that way):
+
+| Where | What |
+|---|---|
+| `~/.local/share/pe-rainfall-traj-a41c504f/` and `…-repro/` | Trajectory A's acquisition of 2026-12-01: the 12 provider files, crops (tool 1.0.0), manifest, validation report, bundle; and its independent reproduction root. Its logs (acquisition time, peak memory) were not kept |
+| `~/.local/share/pe-rainfall-a41c504f/` | Trajectory B's acquisition of the same day: the 12 files plus 2021-01 (the first interrupted-download test), crops (1.1.0), validation, bundle, and `evidence/` (acquisition, processing, validation and bundling logs with time and peak memory; reproducibility; the first twin ingestion; the IMERG CMR record) |
+| `~/.local/share/pe-rainfall-continuation-92c4be6/` | the 12 files processed again by the committed tool 1.2.0, its validation and bundle `rainfall-bundle-7158ebc37352.json`, and 2021-02 (the conditional-resume test) |
+| `~/.local/share/pe-evidence/engineering-phase-2026-12-01/rainfall/` | the logs and reports of the continuation: reprocessing, real-file reader test, twin ingestion of the real bundle, the interrupted download and its conditional resume, the IMERG acquisition stopping at the credentials |
 
 The archive survey of 2026-11-30 (`01-archive-sizes.json`) was not present on 2026-12-01 and was not repeated: its
 figures (526 files, 333 granules, the largest file of each) are the constants in `providers.py`.
@@ -162,9 +174,11 @@ figures (526 files, 333 granules, the largest file of each) are the constants in
   said about IMERG data handling rests on synthetic fixtures; its fixture is a netCDF-4 file under an `.HDF5` name
   with invented values, and the time epoch, fill value and attributes of a real V07B granule are confirmed only when
   one is read.
-- A resumed download is appended to the partial file without an `If-Range` check. A file replaced on the server by
-  one of the **same size** between two attempts would be accepted for TAMSAT (which publishes no checksum); for a
-  provider that publishes one, the checksum comparison refuses it.
+- A partial file left by a version before 1.2.0, or by a server that sends neither a strong `ETag` nor
+  `Last-Modified`, is resumed on size alone. For TAMSAT (which publishes no checksum) a file replaced on the server
+  by one of the same size would then go unnoticed; the manifest records such a resume as `resume_validated: false`.
+- "Twin ingestion verified" means: the real bundle was ingested into a **disposable** twin database provisioned and
+  migrated as a deployment is. No operational twin database exists on this machine; nothing was ingested into one.
 - The crop file name of IMERG carries `v07` (the product version's first token); the layer, the manifest and the
   bundle carry the full `07 (V07B)`.
 - The NoData thresholds and the plausibility ceilings are **proposed** engineering values, not owner-approved targets.

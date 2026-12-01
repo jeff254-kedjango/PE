@@ -7,21 +7,309 @@ entry gives:
 - **conditions:** the test environment and workload;
 - **how:** the command or procedure that verifies it;
 - **result:** the measured result of the latest execution;
-- **status:** pass or fail;
+- **status:** see below;
 - **evidence:** where the logs are;
 - **depends on:** any dependency or owner approval.
 
 A requirement is complete only when its criterion has passed and its evidence is recorded.
 
 **Environment for every entry unless stated:**
-- local development machine: WSL2 Ubuntu 22.04, PostgreSQL 14 + PostGIS 3, Redis 6;
-- Python 3.10.12 (system: GDAL 3.4.1) and Python 3.12 (Weespas); Node 22;
+- local development machine: WSL2 Ubuntu 22.04 (kernel 6.6.87.2), Intel Core i7-8665U, 8 logical CPUs, 7.6 GB RAM,
+  2 GB swap; PostgreSQL 14.24 + PostGIS 3.2, Redis 6.0.16;
+- Python 3.10.12 (system: GDAL 3.4.1) and Python 3.12.16 (Weespas, project-local under `.ci-work/python`); Node 22.23;
 - class **DEV** (05 §1.2): shared with other work, so never SRV-REF acceptance evidence.
 
-**Evidence root:** `.ci-work/engineering-phase/evidence/` (git-ignored; SHA-256 manifest `MANIFEST.sha256` there).
-Verification is local only. GitHub is the remote and is not part of verification.
+**Evidence root:** `~/.local/share/pe-evidence/engineering-phase-2026-12-01/` on the development machine, written
+below as `$EV`. It is **outside the checkout on purpose**: the earlier root `.ci-work/engineering-phase/evidence/` is
+ignored by Git and did not survive a fresh checkout — the first populated register's evidence, the M5.1c Stage I
+evidence and the M5.1c acceptance contract were lost with it (§1). Evidence is local; GitHub holds the source and this
+register, not the logs. Verification is local only.
 
-**Status values:** PASS · FAIL · NOT RUN (with the reason) · MEASURED — TARGET AWAITING OWNER APPROVAL ·
-PLANNED · DEFERRED TO REAL-WORLD EVALUATION.
+**Status values.**
 
-<!-- sections below are filled from executed runs only -->
+| Status | Meaning |
+|---|---|
+| **PASS** | the check was executed in the run named in the row, passed, and its evidence is at the path given |
+| **FAIL** | an executed check failed |
+| **NOT RUN** | the check was not executed |
+| **BLOCKED** | a named prerequisite prevents execution |
+| **NOT VERIFIED** | the available information does not establish acceptance (including: reported earlier, evidence not accessible) |
+| **MEASURED — TARGET AWAITING OWNER APPROVAL** | a measurement exists; the number it is compared with is a proposal |
+| **PLANNED** · **DEFERRED TO REAL-WORLD EVALUATION** | not part of this phase's executed work |
+
+A result reported by an earlier session or trajectory is **HISTORICAL** until the check is run again or its original
+evidence is examined; the row says which. A milestone is not complete because some of its component checks pass.
+
+All results below are of **2026-12-01**, executed at the commit named in each section, unless the row says HISTORICAL.
+
+---
+
+## 1. Reconciliation of the pre-selection hand-over
+
+[`pre-selection-evidence-handover-2026-12-01.md`](pre-selection-evidence-handover-2026-12-01.md) preserved findings of
+two trajectories (A and B) from conversation text. Each claim was checked against what is actually on the machine.
+
+### 1.1 Trajectory A — TAMSAT (data root `~/.local/share/pe-rainfall-traj-a41c504f/`, found intact)
+
+| Hand-over claim | What the accessible evidence shows | Status |
+|---|---|---|
+| 2020 acquisition: 12/12 files, **58,206,538 bytes**, zero failures, 1,324 s | A's manifest records 12 provider files, every one on disk with its recorded size and SHA-256 (re-hashed), first attempt each, no failure. Their sizes sum to **58,198,346 bytes**, not 58,206,538 (8,192 less): the reported byte figure is **not supported** by the files. All 12 are SHA-256-identical to B's independent acquisition of the same day. The 1,324 s has no surviving log; the manifest's retrieval times (06:42:13 → 07:03:27 UTC, root created 06:39:59) are consistent with it | **PASS** for 12/12 files and integrity (verified now); byte figure corrected; duration HISTORICAL |
+| Real-file reader test passed on `rfe2020_01.v3.1.nc` | A's log is not accessible. The same test was run again on that file (identical SHA-256) with tool 1.2.0: 1 test, OK | **PASS** (re-executed: RAIN-04); A's own run HISTORICAL |
+| Real crop validation: 7/7 checks, 12/12 months, zero source/crop mismatches | A's validation report is on disk (`reports/tamsat_v3_1_monthly/validation-2020-01_2020-12.json`, tool 1.0.0): PASS, 7 checks, 12 months, `mismatched: []` | **PASS** (original evidence examined) |
+| Finite values in 0–3,000 mm; worst NoData 0.0652 % (December 2020) | Report: no non-finite, none out of range; `worst_pct 0.0652`, `worst_month 2020-12`. 0–3,000 mm is the proposed plausibility ceiling, not the measured range: the measured values are **0 – 792.3 mm** | **PASS** against the *proposed* thresholds (RAIN-06, RAIN-07) |
+| Reproducibility: 12/12 crops byte-identical across independent roots | A's root and A's `-repro` root: 12/12 crop SHA-256 equal (re-hashed). Also equal to B's crops (tool 1.1.0) and to the re-processing with tool 1.2.0 | **PASS** (verified now, extended to four roots) |
+| Processing 3.2 s / 102 MB; validation 1.7 s; bundling 1.2 s | No log of A's survives. B's logs of the same workload: 2.61 s / 105 MB, 1.21 s, 1.25 s; re-run with 1.2.0: 1.19 s / 106 MB, 0.64 s, 0.62 s (page cache warm) | A's figures HISTORICAL; comparable measurements in RAIN-10 |
+| Real TAMSAT twin ingestion: NOT RUN | Run since: the real bundle ingested into a disposable twin database (RAIN-09) | **PASS** (new) |
+| IMERG real acquisition/read: NOT RUN (no credentials) | Still no credentials (`~/.netrc` absent, no `EARTHDATA_*`): the acquisition stops with exit status 3 | **BLOCKED** (RAIN-12) |
+| Rainfall unit tests: 33 passed, 1 skipped | The suite is now 45 tests; run again: see RAIN-01 | superseded; **PASS** (re-executed) |
+| A's populated register | not recovered anywhere on the machine | **NOT VERIFIED** — rebuilt here from evidence |
+| A's privacy findings on migration `0012`; its migration performance benchmark (invalidated by variability) | no file of A's on these survives. Nothing is recorded as a performance pass; the gate's cost is measured in PRIV-PERF-01, with its noise | HISTORICAL; not a pass |
+
+A's bundle (`rainfall-bundle-3ed8d1b9cfb3.json`, tool 1.0.0) embeds a creation time, so the same content bundled twice
+got two hashes; that was fixed in tool 1.1.0. The bundle of record is now `rainfall-bundle-7158ebc37352.json` (1.2.0).
+
+### 1.2 Trajectory B — integration, provenance, cross-service and browser evidence
+
+| Hand-over claim | What the accessible evidence shows | Status |
+|---|---|---|
+| Stage I was verified on an earlier tree; 13 identity files differ, incl. `importer.py`, `datasets.py`; migration `0012` added | Confirmed: `git diff --stat fe86151 HEAD -- twin/identity` = 13 files (+2 218 / −186); `twin/inventory` 9 files; migrations 0009 – 0012 are new. In `importer.py` / `datasets.py` the changes are a file-column identifier check and static-analysis annotations | **PASS** (finding verified) → Stage I rerun: §3 |
+| Workload provenance PASS, 10/10 acquisition files | B's original report file was not found. Run again: PASS, 10/10 files (3 584 802 911 bytes), 17/17 raw inputs, sample parent and manifest, 2 288 771 rows per import | **PASS** (re-executed: M51C-PROV) |
+| Cross-service JWT logs, rerun-after-fix logs, browser E2E logs, backend summaries were located | The surviving logs were read (`$EV/prior-session/`). **They are not passes:** `test-cross-service.sh release` failed three times (first: no PostgreSQL server binary chosen; after the harness fixes: `cross-service-revocation FAIL(2)` twice — the session-authority process did not start); `test-e2e.sh pr` never ran a test (the Chromium download stopped at 50 %); `weespas-postgres` was refused (shared lock held) and then cut off. Mobility 19/19, Commerce 1 022 + 1 018, Weespas 1 069, InSAR frontend 49 did pass in those logs | HISTORICAL for the passes; the failures were real — see §4 for the fix and the current results |
+
+---
+
+## 2. M5.1 — full-scale three-county evidence import
+
+**Milestone status: NOT COMPLETE / NOT VERIFIED. The import was not run in this work, by rule** (§2.2).
+
+### 2.1 What was executed (read-only; commit `82017e2`)
+
+| ID | Requirement | How | Result | Status | Evidence |
+|---|---|---|---|---|---|
+| M51-AUD-01 | Establish from the authoritative manifest and the earlier attempts which datasets were ever reported loaded | `dev/m5/fullscale_audit.py --run-dir <M4 run> --evidence ~/.local/share/pe-m5-identity/b12d2391/evidence --out $EV/m5-1 --hash-files` | 15 of 27 files reported loaded (16 771 324 rows) by the most advanced attempt; **12 files, 15 277 380 rows outstanding**; no completion report from any attempt | **PASS** (the audit ran; its finding is that the import is NOT VERIFIED) | `$EV/m5-1/full-scale-audit.{json,md}` |
+| M51-AUD-02 | Input manifest and checksums agree | same command (`--hash-files`) and `python -m PE.twin.identity preflight <run> --evidence-class real_data --no-database` | 28/28 dataset files: size and SHA-256 equal the manifest (3 376 921 565 bytes); 11 raw source files match; `manifest`, `key_components`, `files`, `columns`, `source_files` = PASS | **PASS** | `$EV/m5-1/preflight-no-database.json` |
+| M51-AUD-03 | Historical database condition, without starting it | `pg_controldata` on the historical data directory (reads one file) | 19 GB; cluster state `in production`, last checkpoint 2026-11-28 05:03:50, control file 05:08:21; stale `postmaster.pid`; not shut down cleanly → a start would run crash recovery, i.e. **write to it** | **PASS** (inspection); cluster untouched | `$EV/m5-1/historical-cluster-pg_controldata.txt` |
+| M51-PRE-01 | Disk ≥ 60 GB at the import location | `df` | 895 GB free | **PASS** | preflight JSON (`disk`) |
+| M51-PRE-02 | Memory ≥ 4.5 GB available before the start | `free -m` | 4.7 – 5.4 GB available while idle (7.6 GB machine) — met only with nothing else running | **PASS** at inspection time; to be re-checked at the start | — |
+| M51-PRE-03 | Host sufficiently idle; one designated run; no competing heavy workload | `dev/m5/host_lock.py` (taken by `import_benchmark.py --full`), load average | lock mechanism tested (`test_two_measured_runs_never_share_the_host…`, `test_a_measured_comparison_and_a_full_scale_import_are_refused…`: PASS in the twin suite); the host was running this work's suites and the M5.1c comparison | **NOT RUN** as a precondition of an actual start | twin suite report |
+| M51-PRE-04 | Database connection preflight (`database` check, 0 admission policies) | preflight **with** a database | needs the fresh cluster the run itself creates | **NOT RUN** | — |
+| M51-PRE-05 | Owner decision **D-10** (fresh dedicated cluster, or continue the historical one) | [owner-decisions.md](m5-1/owner-decisions.md) D-10 | **open**. Recommendation on record: fresh cluster. A recommendation is not an approval | **BLOCKED** | — |
+
+### 2.2 Why the import was not run
+
+The runbook admits one run, on a designated cluster, on an idle host, after the implementation is integrated and its
+verification (M5.1c) is closed. On 2026-12-01: D-10 is undecided; M5.1c Stage II was still being measured on the same
+host (§3.3), and two measured runs must never overlap; and the session that would start a multi-hour import cannot
+keep a process alive beyond its own end (the W1 failure mode — `setsid`/`nohup` inside an agent session does not
+survive the session's sandbox). The run needs the owner's terminal (`tmux`), D-10, and an idle machine.
+
+### 2.3 Acceptance conditions of the runbook (§5) — all outstanding
+
+| # | Condition | Status |
+|---|---|---|
+| 1–3 | all source records, footprints, candidates, members and related evidence loaded (27 datasets, 32 048 704 rows) | **NOT RUN** |
+| 4 | every rejected record accounted for | **NOT RUN** |
+| 5 | no unexplained missing rows (`rows_expected = rows_checkpointed = rows_stored`) | **NOT RUN** |
+| 6 | no unexpected duplicates | **NOT RUN** |
+| 7 | no orphan relationships (20 integrity counts = 0) | **NOT RUN** |
+| 8 | manifest-to-database reconciliation, also against M4's accounting | **NOT RUN** |
+| 9 | completion state `complete` | **NOT RUN** |
+| 10 | two repeat invocations change nothing; a replay inserts nothing | **NOT RUN** |
+| 11 | deep row-for-row verification, 27/27 datasets | **NOT RUN** |
+| 12 | checksums of all 28 files at the import and at the deep verification | input side **PASS** today (M51-AUD-02); at the run **NOT RUN** |
+| 13 | runtime and resources recorded | **NOT RUN** (historical attempt 3, shared host, for orientation only: occurrences ≈ 5 570 rows/s, footprints ≈ 1 670, candidates ≈ 3 240; 16.77 M rows in 92.8 min) |
+| 14 | no identity or asset created as a side effect | **NOT RUN** |
+
+---
+
+## 3. M5.1c — verification closure
+
+**Status: OPEN.** Stage I was produced on tree `fe86151` (2026-11-28). The integrated tree differs (§1.2), so its
+checks were run again on the integrated tree (§3.2). Stage II: §3.3.
+
+### 3.1 The acceptance contract is not available — what that limits
+
+The contract (`.ci-work/m5-1c/contract/m5-1c-original-acceptance-contract.md`), the script that computed every gate
+status from evidence (`build_acceptance.py`), the Stage I evidence and its acceptance report existed only in an
+ignored directory of an earlier checkout. A search of the whole Linux filesystem and of the Windows user profile found
+none of them (2026-12-01). What the tracked record still defines is the **group** each check serves
+([m5-1c-verification.md §1](m5-1/m5-1c-verification.md)): A1–A2, A3, B1–B3, C1–C3, C4, D1–D8, E1–E4, F1–F2, and the
+fixed thresholds in `dev/m5/compare_import.py` (which cite "the M5.1c contract §5.6").
+
+Consequences, applied below:
+- a **check** is reported PASS when it was executed and passed;
+- an individual lettered **gate** (for example "B2") is not reported as met where its exact wording is unknown: it is
+  **NOT VERIFIED — contract text unavailable**. No criterion is inferred;
+- **F1 and F2** ("final acceptance closure") cannot be computed at all without the contract and the builder.
+
+**Needed from the owner:** the contract file (a copy from another machine or backup), or a re-issued contract. Once
+it is back it belongs in a tracked location.
+
+### 3.2 Stage I checks, rerun on the integrated tree (commit `82017e2`)
+
+| Gate group | Check (as documented) | Command | Result on the integrated tree | Check status | Gate status | Evidence |
+|---|---|---|---|---|---|---|
+| A1, A2 | OSM relations 74 / 76 at 1e-7° and 1e-4°, measured independently of the production code | original script lost; reconstruction: `/usr/bin/python3 dev/m5/osm_74_76_check.py --out $EV/m5-1c/stage1/osm` (fixture ring coordinates, vertex rounding, OGR assembly — no pipeline code) | 74: 1 polygon / 2 holes at 1e-7° (1 399.7 m², fixture 1 400) → 1 polygon / **1 hole** at 1e-4°; 76: 2 polygons / 1 hole (1 231.6 m², fixture 1 232) → **1 polygon** / 1 hole; all valid; every outcome equals what the pipeline's tests assert | **PASS** (reconstructed check) | **NOT VERIFIED** — not the original script; contract text unavailable | `$EV/m5-1c/stage1/osm/osm-74-76-independent-check.json` |
+| A3 | the two targeted regression tests | within the full twin suite: `test_r3_osm_relations_whose_rings_only_touch_are_built_at_the_default_grid_with_their_members`, `test_r3_osm_normalisation_that_changes_polygons_or_holes_is_excluded_with_evidence` | both pass (584-test run of the full suite) | **PASS** | NOT VERIFIED as a lettered gate (contract text unavailable) | `$EV/reports/test-backend-twin/twin.junit.xml` |
+| B1–B3 | full twin suite, test floor enforced | `bash ci/test-backend.sh twin` | 584 tests · 584 passed · 0 failed · 0 skipped (1 825 s); steps `m3qa-unittest`, `m3-downloader-unittest`, `rainfall-unittest`, `twin`, `twin-floor` all pass; floor 571 | **PASS** | NOT VERIFIED per individual gate (contract text unavailable) | `$EV/suites/backend-twin.log`, `$EV/reports/test-backend-twin/` |
+| C1–C3 | 3 fresh installations and 3 upgrades, probes each, ledger identities preserved | `dev/m5/migration_acceptance.py --out $EV/m5-1c/stage1/migration` | **Run 1, tool as written: FAIL** — 3 fresh installs PASS; 3 upgrades FAIL ("changed or lost 2, unexplained 1; rows preserved False"): the tool allowed one re-created definition and two new reference rows, and migration `0011` adds a second documented widening and two more rows. **Run 2, tool corrected (`82017e2`): PASS** — 3 fresh + 3 upgrades; 26/26 probes each; versions 0–12; 0 audit and 0 readiness findings; 85 tables; one final catalog (`d80e3b2a…`); each widening verified as a superset; pre-existing reference rows unchanged, 4 added; 150 of 150 pre-existing identities on the ledger | **PASS** after a correction to the check (run 1 **FAIL** is kept) | NOT VERIFIED per individual gate | `$EV/m5-1c/stage1/migration/`, `$EV/suites/stage1-migration-acceptance.log` |
+| C4 | security probes and the privilege matrix | `dev/m5/security_acceptance.py --out $EV/m5-1c/stage1/security` | 131 probes (owner 19, `twin_worker` 50, `twin_api` 31, `twin_backup` 31), 0 failed; privilege matrix 48 objects × 4 roles = 192 cells, 0 mismatches; 0 audit findings before and after; 0 SECURITY DEFINER functions; default privileges PASS; secrets scan 102 files, 0 hits; schema 12 | **PASS** | NOT VERIFIED as a lettered gate | `$EV/m5-1c/stage1/security/`, `$EV/suites/stage1-security-acceptance.log` |
+
+Tree: the twin suite ran at `cecf077`; `82017e2` differs from it only in `dev/m5/migration_acceptance.py` (the tool itself) and documentation, so the suite result holds for `82017e2`. The first start of both acceptance tools died before any check ran (`pg_ctl start` failed: the evidence path was too long for a Unix socket) — a harness condition, kept as `…DID-NOT-START…log`, not a check result. `twin_reviewer` is not among the four roles of the security acceptance tool; it is covered by the twin suite.
+
+| ID | Requirement | How | Result | Status | Evidence |
+|---|---|---|---|---|---|
+| M51C-PROV | The representative workload has its documented provenance (acquisition → M4 run → sample) | `dev/m5/workload_provenance.py --acquisition … --m4-run … --sample ~/.local/share/pe-m5-identity/b12d2391/sample-120k --out $EV/m5-1c/workload` | PASS: 10/10 acquisition files (3 584 802 911 bytes); 17/17 raw inputs of the M4 run; sample parent and manifest `cf8d086a…6e29`; 2 288 771 rows per import; nothing written to the inputs | **PASS** (workload provenance only — not a performance result) | `$EV/m5-1c/workload/workload-provenance.json` |
+| M51C-LOCK | Two measured runs never overlap, across sessions | twin suite tests of `dev/m5/host_lock.py` | `test_two_measured_runs_never_share_the_host_and_a_killed_holder_leaves_no_lock` and `test_a_measured_comparison_and_a_full_scale_import_are_refused_while_another_measured_run_holds_the_host`: pass; and in use: the Stage II run holds the lock (holder note recorded in each report) | **PASS** | twin suite report |
+
+### 3.3 Stage II — representative importer comparison and concurrency comparison
+
+Baseline `e56e2e9ad9d1c3e47566028e85d9a0845692ee8e`; candidate: a clean clone of commit `82017e2e552d80dce4e5011ddc66f9ba6463f784`; workload: the
+120k sample (2 288 771 rows per import); 1, 2 and 4 importers, serially; thresholds fixed in the harness — candidate
+median throughput ≥ 90 % of the baseline's, median peak RSS ≤ 110 %, median P95 batch-commit interval ≤ 110 %;
+relative range of throughput and of wall time ≤ **15 %** per variant, else one extension batch, else NOT VERIFIED.
+Procedure: `dev/m5/stage2_chain.sh` (preflight, provenance, then `dev/m5/compare_import.py --workers N`).
+
+**Started 2026-12-01 10:56 UTC; in progress when this register was written.** Preflight: clean clone (0 uncommitted paths), 894 GB free, 5.9 GB memory available, load average 1.3, host lock free, workload provenance PASS. An unfinished level is not a result; nothing is reported as measured until its `import-comparison-wN.json` exists.
+
+| Gates | Status | Basis |
+|---|---|---|
+| D1–D8 (representative importer comparison) | **NOT VERIFIED** | level 1 running; no report yet |
+| E1–E4 (concurrency comparison) | **NOT VERIFIED** | levels 2 and 4 follow level 1; no report yet |
+| F1, F2 (final acceptance closure) | **BLOCKED** | needs the Stage II reports **and** the acceptance contract and builder (§3.1) |
+
+---
+
+## 4. Suites: backend, cross-service, frontend, browser, security
+
+Commands are run from the repository root; each is one invocation with the test floor enforced and no test filter.
+"Skipped" counts tests the guard would have refused unless allow-listed.
+
+| ID | Suite | Command | Tests · passed · failed · skipped | Exit | Status | Evidence |
+|---|---|---|---|---|---|---|
+| SUITE-01 | Mobility backend | `ci/test-backend.sh mobility` | mobility: 19 · 19 · 0 · 0 | 0 | **PASS** | `$EV/reports/test-backend-mobility/`, `$EV/suites/backend-mobility.log` |
+| SUITE-02 | Commerce backend (SQLite + PostGIS pass, then the whole suite on PostgreSQL as `commerce_app`) | `ci/test-backend.sh commerce` | commerce-postgres: 1018 · 1018 · 0 · 0<br>commerce: 1022 · 1022 · 0 · 0 | 0 | **PASS** | `$EV/reports/test-backend-commerce/`, `$EV/suites/backend-commerce.log` |
+| SUITE-03 | Weespas backend | `ci/test-backend.sh weespas` | weespas: 1070 · 1070 · 0 · 0 | 0 | **PASS** (run with the authority fix uncommitted; the committed `e5ef998` is the same content) | `$EV/reports/test-backend-weespas/`, `$EV/suites/backend-weespas.log` |
+| SUITE-04 | Weespas on PostgreSQL (privilege separation, migrations, backup credential) | `ci/test-backend.sh weespas-postgres` | — | — | **NOT RUN** to completion: a first run was stopped by the operator after about 70 of 468 tests (≈ 17 min; 2 failures shown, not yet identified — no summary was written) so that Stage I and Stage II could run; re-queued after Stage II. Not a result | — |
+| SUITE-05 | InSAR backend | `ci/test-backend.sh insar` | insar: 491 · 491 · 0 · 0 | 0 | **PASS** | `$EV/reports/test-backend-insar/`, `$EV/suites/backend-insar.log` |
+| SUITE-06 | Twin backend (incl. m3qa, M3 downloader and rainfall unit steps) | `ci/test-backend.sh twin` | twin: 584 · 584 · 0 · 0 | 0 | **PASS** | `$EV/reports/test-backend-twin/`, `$EV/suites/backend-twin.log` |
+| XSV-01 | Cross-service: session revocation across Weespas, Commerce, InSAR and the dedicated authority process (real processes), and concurrent start-up | `PE_ALLOW_DEV_KEYGEN=1 ci/test-cross-service.sh release` | revocation: **61 / 61 checks** in 137 s (the M2 rollout scenario is the `extended` tier: not run); concurrent start-up: 4 + 4 processes, all exit 0 | 0 | **PASS** (after fix `e5ef998`; the two runs before it: FAIL, kept) | `$EV/suites/cross-service-release-run2-after-authority-fix.log`, `$EV/cross-service/run2/` |
+| FE-01 | Weespas frontend: typecheck, lint ratchet, unit tests, production build + image CSP | `ci/test-frontend.sh weespas-frontend` | — | — | **NOT RUN** in this session (queued after Stage II). HISTORICAL, earlier the same day at `b5f6e46`: 1 593 tests, 1 592 passed, **1 failed** (`RegisterPage.test.tsx › an expired sign-up returns to the form…`: timed out at 5 000 ms on a loaded host) — a FAIL in that run, not yet re-run | — |
+| FE-02 | InSAR frontend: unit tests, build | `ci/test-frontend.sh insar-frontend` | — | — | **NOT RUN** in this session (queued after Stage II). HISTORICAL, earlier the same day at `b5f6e46`: 49 / 49 passed, build passed (`$EV/prior-session/test-frontend-sh-insar-frontend.log`) | — |
+| E2E-01 | Twin identity-review workbench in a browser | `ci/test-twin-e2e.sh` | — | — | **BLOCKED**: no Chromium binary on the machine. Playwright's installer restarted its 191 MB download 11 times without finishing; the same build is being fetched with a resumable download from the upstream bucket (in progress) | — |
+| E2E-02 | Weespas + Commerce + InSAR browser journeys (desktop) | `ci/test-e2e.sh pr` | — | — | **BLOCKED**: the same missing Chromium binary. No browser test has executed in this project's local environment yet; the earlier log shows only the interrupted download | — |
+| SEC-01 | Security: secrets, dependency advisories, static analysis and suppression audit, configuration, workflows | `ci/security.sh` | — | — | **NOT RUN** in this session (queued after Stage II) | — |
+
+**Local JWT prerequisite (XSV-KEY).** `dev/keys/insar_jwt_private.pem` and `insar_jwt_public.pem` were absent at the
+start. A development-only pair was created through the documented opt-in (`PE_ALLOW_DEV_KEYGEN=1`, `ci/lib.sh
+pe_dev_keys`): RSA 2048, private key mode 600; `openssl rsa -check` reports the key consistent, and the public key
+derived from the private key equals the public file; both are ignored by Git (`dev/keys/.gitignore:7`) and
+`git status` shows neither. No key was printed, copied or committed, and no production key exists on the machine.
+**PASS.** The trust model is unchanged: Weespas signs, the services verify with the public key and ask the Weespas
+session authority about every signed-in request.
+
+**Defect found by the cross-service check (XSV-01) and fixed.** The dedicated session-authority process
+(`PE.weespas.authority_app`) could not start: a route function named `health` shadowed the imported `core.health`
+module (`AttributeError` in the startup hook; `/health/ready` unusable). Runs before the fix: FAIL (kept:
+`$EV/prior-session/final-test-cross-service-sh-release.log`, `$EV/suites/cross-service-release-run1.log`). Fixed in
+`e5ef998` with a test that starts the app; the row above is the run after the fix.
+
+---
+
+## 5. Rainfall — TAMSAT 3.1 and NASA GPM IMERG V07B (ADR-0013)
+
+Four kinds of evidence are kept apart: **S** synthetic fixtures (unit tests) · **M** real provider metadata ·
+**R** real acquired provider data · **T** real data ingested into a twin database. A row is R or T only when it says so.
+Tool: `dev/rainfall` 1.2.0 at commit `82017e2`; system Python 3.10.12, GDAL 3.4.1.
+
+| ID | Requirement | Target | How | Result | Kind | Status | Evidence |
+|---|---|---|---|---|---|---|---|
+| RAIN-01 | Unit suite of both providers (policy, login flow, resume, size limit, checksum, reader, crop, validation, bundle, reproducibility) | all pass; the only skip is the opt-in real-file test | `cd dev && /usr/bin/python3 -m unittest discover -s rainfall/tests -t .` (also step `rainfall-unittest` of the twin suite) | 45 tests: 44 passed, 1 skipped (`test_real_tamsat_file`, run separately in RAIN-04), 0 failed | S | **PASS** | twin suite log, step `rainfall-unittest` |
+| RAIN-02 | Archive discovery and download limits | every file of both archives measured | survey of 2026-11-30 | 526 TAMSAT files (largest 6 401 934 B → limit 8 MiB); 333 IMERG granules (largest 19 573 535 B → limit 24 MiB). The survey file is not on the machine; the figures are constants in `providers.py`. A CMR record retrieved on 2026-12-01 gives 17 953 168 B for 2020-01 and publishes **no checksum** | M | **NOT VERIFIED** (HISTORICAL survey; one record re-read) | `~/.local/share/pe-rainfall-a41c504f/source/imerg_v07b_monthly/_metadata/` |
+| RAIN-03 | TAMSAT real acquisition: every file at exactly its published size, within the limit, SHA-256 recorded | 12/12 for 2020; 0 failures | `python3 -m rainfall acquire --provider tamsat --start 2020-01 --end 2020-12` | two independent acquisitions (A and B), each 12/12, first attempt, 58 198 346 bytes, 0 failures; the two sets are SHA-256-identical; B's run 1 378.9 s, peak RSS 76 MB (≈ 41 KiB/s — the provider link, not the tool) | R | **PASS** | both data roots' `manifest.json`; `~/.local/share/pe-rainfall-a41c504f/acquire-tamsat-2020.log` |
+| RAIN-04 | Reader: the crop equals the provider's file cell for cell; the file declares the product version | every cell equal (4 decimals); NoData mapped; `title` contains "Version 3.1" | `PE_RAINFALL_REAL_TAMSAT=<…>/rfe2020_01.v3.1.nc /usr/bin/python3 -m unittest rainfall.tests.test_rainfall.Grid.test_real_tamsat_file` | 1 test, OK; all 12 files declare `TAMSAT Rainfall Estimate (RFE) - Version 3.1` | R | **PASS** | `$EV/rainfall/real-file-reader-test-1.2.0.log`, `real-tamsat-2020-reprocess-1.2.0.json` |
+| RAIN-05 | Validation of the real crops | 7/7 checks PASS, 12/12 months | `python3 -m rainfall validate --provider tamsat --start 2020-01 --end 2020-12` | PASS 7/7: months complete 12/12; source integrity 0 mismatched; crop integrity 0; 1 grid; values finite and in range; NoData within limit; unit `mm` | R | **PASS** | `~/.local/share/pe-rainfall-continuation-92c4be6/reports/…/validation-2020-01_2020-12.json` (and A's and B's reports) |
+| RAIN-06 | Plausible values | every valid value in [0, 3000] mm per month — **PROPOSED** ceiling | part of RAIN-05 | measured 0.0 – 792.3 mm | R | **MEASURED — TARGET AWAITING OWNER APPROVAL** (passes the proposal) | same |
+| RAIN-07 | NoData inside the corrected M3 extents | TAMSAT ≤ 2 % per month, IMERG 0 % — **PROPOSED** | part of RAIN-05 | TAMSAT worst 0.0652 % (2020-12): 1 of 1 534 cells, on the Mombasa coast. IMERG: not measured | R (TAMSAT) | **MEASURED — TARGET AWAITING OWNER APPROVAL** (TAMSAT passes the proposal); IMERG **BLOCKED** | same |
+| RAIN-08 | Reproducibility of processed outputs | the same provider files give byte-identical crops and the same bundle | process the 12 files in independent data roots; bundle twice | 12/12 crops byte-identical across four roots (A, A-repro, B, continuation) and three tool versions; since 1.1.0 the bundle carries no clock value — same content, same bundle | R | **PASS** | `$EV/rainfall/real-tamsat-2020-reprocess-1.2.0.json`; `~/.local/share/pe-rainfall-a41c504f/evidence/reproducibility-real-tamsat.json` |
+| RAIN-09 | Twin ingestion of a real bundle | ingested as `twin_worker`; 5 verification counts 0 as `twin_api`; a repeat registers nothing | `dev/rainfall/twin_ingest_check.py <bundle> --data-root <root>` on a **disposable** database provisioned and migrated as a deployment (schema 12) | 24 files re-hashed; 1 generation, 12 raster assets (`rain.tamsat_v3_1`, `mm`, 2020-01 … 2020-12), 24 processing inputs; 5/5 counts 0; repeat: `already ingested`; 0.17 s | T (disposable database) | **PASS** — no operational twin database exists; nothing was ingested into one | `$EV/rainfall/twin-ingest-real-tamsat-2020-tool-1.2.0.json` |
+| RAIN-10 | Processing throughput and memory | no approved target | `/usr/bin/time -v python3 -m rainfall process / validate / bundle` on the 12 real files (58.2 MB in, 12 crops, 342 925 B out) | process 2.61 s, 105 MB peak RSS (cold) / 1.19 s, 106 MB (warm); validate 1.21 s / 0.64 s, 81 MB; bundle 1.25 s / 0.62 s, 81 MB. Proposed target for discussion: process ≤ 1 s per file and ≤ 256 MB — the crop reads one window, so cost should not grow with the provider's grid | R | **MEASURED — TARGET AWAITING OWNER APPROVAL** | `~/.local/share/pe-rainfall-a41c504f/evidence/*.log`; `$EV/rainfall/*-tool-1.2.0.log` |
+| RAIN-11 | Interrupted download: resume to the published size; a changed file is not spliced | resumed file = published size; resume conditional on the server's validator | kill the acquisition mid-file, run it again | 2021-01: killed at 786 432 B, resumed, 4 804 802 B = published, 121 s (tool 1.1.0, unconditional). 2021-02: killed at 524 288 B with `Last-Modified` recorded, resumed with `If-Range`, 4 853 724 B = published, `resume_validated: true`, 173 s. Replaced-file case: unit test (S) | R (resume) · S (replaced file) | **PASS** | `$EV/rainfall/real-interrupt-*.log`; manifest of the continuation root |
+| RAIN-12 | IMERG V07B real acquisition, read, validation, ingestion | as RAIN-03 … RAIN-09 for IMERG | `python3 -m rainfall acquire --provider imerg …` | exit status 3: "NASA Earthdata Login credentials are required … nothing was sent to the login host". No real granule has been downloaded or read. Everything known about IMERG data handling is S | — | **BLOCKED** — a NASA Earthdata Login account with the GES DISC application approved | `$EV/rainfall/imerg-acquire-blocked.log` |
+
+CHIRPS is not a provider of this register and no CHIRPS access problem blocks anything: it remains only as the record of
+the accepted M3 generation. TAMSAT and IMERG are separate layers with their own source, unit and resolution; nothing
+merges or substitutes them (unit tests and the twin ingester's checks).
+
+---
+
+## 6. Privacy and access control (cross-cutting; policy: [`docs/privacy/`](../privacy/README.md))
+
+In scope of the **current milestone** (twin M5.2 Workstream 1): dwelling-level records. Requirement IDs are those of the
+[traceability record](../privacy/privacy-traceability.md); the matrix is [access-matrix.md §1](../privacy/access-matrix.md).
+All dwelling records in these tests are **synthetic**; no real dwelling record exists or can be created.
+
+| ID | Requirement (measurable outcome) | Target | How | Result | Status | Evidence |
+|---|---|---|---|---|---|---|
+| PRIV-01 | Every actor × operation on a dwelling record has an explicit outcome (PRIV-DWL-01) | 100 % of cells allow or deny, each asserted | `twin/tests/test_dwelling_access_matrix.py::test_every_actor_and_operation_on_a_dwelling_record_has_an_explicit_outcome` (API in the production explicit-grant mode) | 13 actors, 100 asserted cells, every one an explicit allow or deny (measured matrix kept as JSON) | **PASS** | `$EV/privacy/dwelling-access-matrix.json`; twin suite report |
+| PRIV-02 | Zero unauthorised reads or writes through the API | 0 | same test: unauthenticated; user; agent; professional; property owner; shop owner; staff and administrator without a grant | 0 succeeded: 401 unauthenticated; 404 (as a missing record) for every signed-in actor without a grant, with or without a stated reason; not listed in spatial search; no create / change / delete / export operation exists | **PASS** | same |
+| PRIV-03 | A granted read is audited; a revoked grant or session is denied | 1 audit row per read; 0 reads after revocation | same test | each of 5 routes: 400 without a reason, 200 with one and exactly one `restricted_access_audit` row (subject, role, action, reason, request id — no token or credential); after the grant is withdrawn: 404; after the session is revoked at the authority: 401 | **PASS** | same |
+| PRIV-04 | A real dwelling record cannot be admitted, at the database (PRIV-DWL-02) | 0 real dwelling rows creatable by any runtime credential | `test_database_privilege_boundary.py::test_the_database_refuses_a_real_dwelling_record_whatever_the_application_passes` and `::test_a_real_dwelling_record_is_refused_until_the_owner_decides` | refused for `twin_worker` by direct `INSERT`, `INSERT … SELECT`, multi-row and `COPY`, for every real origin; `twin_api` / `twin_reviewer` cannot insert at all; origin and kind cannot be changed afterwards; no runtime credential can disable, drop or replace the trigger or switch roles; a database with the trigger disabled is reported not ready by every runtime credential | **PASS** | twin suite report |
+| PRIV-05 | Dwelling rows are protected against direct database reads (PRIV-DWL-03; **OD-12**) | `twin_api` reads 0 dwelling rows on all 11 paths | pinned gap test `…::test_KNOWN_GAP_…`; prototype test `…::test_PROTOTYPE_row_security_…` (test database only) | **not met by the shipped schema**: `twin_api` (and `twin_reviewer`, `twin_worker`) read dwelling rows on all 11 paths. The prototype (row-level security with `FORCE`) closes all 11 on a test database | **FAIL** against the policy target (known, pinned) → implementation **BLOCKED** on owner decision OD-12 | twin suite report; `$EV/privacy/twin-privilege-matrix.json` |
+| PRIV-06 | Service identities hold least privilege on dwelling tables | no write of any kind by `twin_api` / `twin_reviewer`; no export to a program | access-matrix test (database part); `test_database_privilege_boundary.py` (role matrix) | create / change / delete / registration change / audit rewrite / `COPY … TO PROGRAM`: all refused for both; `twin_reviewer` inserts only requests and audit rows; no runtime role is a superuser, owner, or member of another role | **PASS** | same |
+| PRIV-07 | Dwelling records carry nothing about a person (PRIV-DWL-04) | personal attributes refused | `test_property_hierarchy.py::test_no_legal_ownership_tenure_or_personal_data_is_stored` | owner, tenant, occupant, phone, email, national-id and similar attributes refused; structural attributes only | **PASS** | twin suite report |
+| PRIV-PERF-01 | Latency of the dwelling gate (authorisation overhead) | none approved — a baseline | `…::test_the_latency_of_the_dwelling_gate_is_measured`, 300 sequential requests per case after 10 warm-ups, in-process client, throwaway cluster | p50 / p95 / p99 in ms — public building read 31.3 / 40.1 / 56.4; dwelling denied 34.4 / 60.9 / 96.5; reviewer without a reason 30.5 / 41.4 / 61.2; granted reviewer with audit 47.7 / 68.3 / 114.4 (≈ +16 ms at p50: the audit insert on a second connection); 0 errors; 20 – 31 sequential requests/s. Database gate on the allowed write path (register a simulated dwelling, 150 each): p50 24.6 ms with the trigger, 23.9 ms without (+0.7 ms; within the run's noise). Load average during the run 7 – 9 on 8 CPUs (the full suite was running): indicative only | **MEASURED — TARGET AWAITING OWNER APPROVAL** (no limit is proposed from one noisy DEV run) | `$EV/privacy/dwelling-gate-latency.json` |
+| PRIV-08 | Shop financial isolation; cross-owner denial (PRIV-SHOP-01, -02) | 0 cross-party / cross-owner reads | Commerce suite (`test_settlement.py::test_non_party_cannot_view_order`, `test_receipts.py::test_non_party_cannot_view_receipt`, `test_weesstock_endpoint.py::…never_sees_another_sellers_numbers`, …) | Commerce suite: 1 022 + 1 018 tests, all pass, incl. the cited isolation tests | **PASS** (application level; database-level isolation between shops is not implemented — PRIV-SHOP-06) | `$EV/reports/test-backend-commerce/` |
+| PRIV-09 | Human roles are not database identities; services are isolated from each other's databases (PRIV-STAFF-05, PRIV-ENF-01) | per-service roles; no cross-database read | `weespas/tests/postgres/`, `commerce/tests/test_privilege_separation_postgres.py`, `twin/tests/test_provisioning.py`, `test_privileges.py` | twin: pass (584-test suite; security acceptance 192 cells, 0 mismatches). Commerce: pass (`commerce-postgres` pass runs the whole suite as `commerce_app`). Weespas PostgreSQL suite: see XSV row `weespas-postgres` | **PASS** for twin and Commerce; Weespas per its row | suite reports |
+
+Not in the current milestone and **not implemented** (recorded gaps of the Weespas and Commerce work areas, with the
+owner decisions they need — OD-22 … OD-25): general audit record and exceptional-access process; staff job scopes;
+enforcement of `is_public_profile`; data export; retention jobs; financial delegates. Nothing is deleted
+automatically; the 24-month figure is an inactivity review, not a deletion deadline
+([retention-schedule.md](../privacy/retention-schedule.md): RECOMMENDED, NOT APPROVED).
+
+---
+
+## 7. Deferred, planned, and proposed-versus-approved
+
+### §Deferred — to the real-world evaluation phase (not cancelled, not waived)
+
+| Item | Why deferred | Needs |
+|---|---|---|
+| M4 real-world matching accuracy (precision, recall, by county and setting) | needs independently labelled reference data; the M4 pipeline itself is implemented and was executed on real data | reference sample (D-3, OD-8), approved targets (D-2) |
+| M5 matching quality and automatic-match thresholds | same | D-2, D-3, OD-4 |
+| Service-performance targets on a reference server (SRV-REF) | every figure here is DEV class | D-11, OD-7 |
+| Accuracy of the rainfall estimates against gauges | not an engineering-phase criterion | evaluation phase |
+
+M3 remains **accepted with limitations**: the technical foundation is accepted; external distribution is not cleared
+(legal review of dataset licences, D-4). That is a distribution boundary, not a development blocker.
+
+### §ADC — adaptive data contribution (ADR-0014)
+
+ADC-01 … ADC-12 are **PLANNED**: no upload, purpose catalogue, quarantine or adaptation path exists. The provenance and
+generation model and the validate-then-register pattern exist in the twin (exercised by RAIN-05, RAIN-09). The
+milestone mapping is owner decision OD-21.
+
+### Thresholds: proposed versus owner-approved
+
+| Threshold | Value | Source | Approved? |
+|---|---|---|---|
+| Stage II: median throughput ≥ 90 %, peak RSS ≤ 110 %, P95 batch interval ≤ 110 % of the baseline; relative range ≤ 15 % | constants of `compare_import.py` | the M5.1c contract (unavailable; the harness cites its §5.6) | part of the M5.1c contract; D-11 (budget as a standing target) is **open** |
+| Full-scale import: ≥ 60 GB disk, ≥ 4.5 GB memory | runbook §3 | engineering extrapolation from the 120k sample | runbook rule; not a measured requirement of this run |
+| TAMSAT monthly ceiling 3 000 mm; IMERG 10 mm/hr | `providers.py` | engineering proposal | **no** |
+| NoData inside the extents: TAMSAT ≤ 2 %, IMERG 0 % | `pipeline.py` | engineering proposal | **no** |
+| Rainfall processing ≤ 1 s per file, ≤ 256 MB | this register | proposal from RAIN-10 | **no** |
+| Dwelling-gate latency | none | PRIV-PERF-01 is a baseline | **no target proposed** |
+| Retention periods; 24-month inactivity review | [retention-schedule.md](../privacy/retention-schedule.md) | recommendation | **no** (OD-24) |
+
+## 8. Open items that block acceptance
+
+| Item | Status | What unblocks it |
+|---|---|---|
+| M5.1 full-scale import | NOT COMPLETE / NOT VERIFIED | owner decision D-10; an idle host; the owner's terminal (`tmux`); M5.1c closed |
+| M5.1c F1 / F2 and every individual lettered gate | BLOCKED | the original acceptance contract (or a re-issued one) |
+| M5.1c Stage II | running (not a result) | completion of the three levels on an undisturbed host; if the session that started it ends first, a restart from the owner's terminal |
+| OD-12 database read restriction for dwellings | FAIL against the policy target; implementation BLOCKED | owner approval of an option and its sub-decisions; then D-6 (DPIA) before any real dwelling record |
+| IMERG real data | BLOCKED | NASA Earthdata Login account |
+| Browser suites | BLOCKED (no Chromium binary) | the browser download completing |
+| Proposed thresholds above | awaiting approval | owner |

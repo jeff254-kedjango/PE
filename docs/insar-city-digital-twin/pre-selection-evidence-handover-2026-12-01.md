@@ -129,3 +129,23 @@ After winner selection and promotion:
 **Handover principle:** Preserve valid work from both trajectories, but never promote a reported result to verified acceptance without the underlying evidence.
 
 **Winner selection remains pending until this handover is secured.**
+
+---
+
+## Addendum — reconciliation after selection (2026-12-01)
+
+The text above is kept as written. It was reconciled against the machine after selection; the result, claim by claim,
+is in the [engineering acceptance register §1](engineering-acceptance-register.md#1-reconciliation-of-the-pre-selection-hand-over).
+What changed against the statements above:
+
+- **Trajectory A's TAMSAT data root was found intact** (`~/.local/share/pe-rainfall-traj-a41c504f/` and its `-repro`
+  root): 12 provider files, crops, manifest, validation report and bundle. A's acquisition, validation, value-range,
+  NoData and reproducibility results are therefore verified from original evidence, not only preserved as reported.
+  One figure is corrected: the 12 files total **58,198,346** bytes on disk, not 58,206,538. A's logs (durations,
+  peak memory) and A's populated register were not found; those figures stay as historically reported.
+- **The surviving cross-service and browser logs were failures, not passes**: the cross-service revocation check
+  failed in every earlier run, and the browser suite never executed a test. The cause of the first was a defect in
+  the Weespas session-authority process, fixed after selection.
+- **The M5.1c acceptance contract, its acceptance builder and the Stage I evidence are not on the machine.** Stage I
+  checks were run again on the integrated tree; individual lettered gates and F1 / F2 cannot be evaluated until the
+  contract is restored.

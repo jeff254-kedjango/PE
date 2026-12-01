@@ -86,6 +86,10 @@ ci/test-e2e.sh pr                      # browser journeys against a throwaway st
 - 12 older ad-hoc schema scripts (`add_*.py`, `migrate_*.py`, `backfill_*.py`) remain in this directory; under the
   role model they fail with *permission denied* by design.
 - `main.py` allows all CORS methods and headers; restrict them in production (`STATE.md`).
+- The dedicated session-authority process (`PE.weespas.authority_app`, the `weespas_authority` credential) could not
+  start until 2026-12-01: a route function named `health` shadowed the `core.health` module its startup hook uses.
+  Fixed (`authority_app.py`), with a test that starts the app; `ci/test-cross-service.sh release` exercises the real
+  process (61 / 61 revocation checks).
 - **Privacy (platform policy, `../docs/privacy/`).** Weespas holds the accounts and contact data the policy is
   mostly about. What exists: per-account roles with a property-ownership check, private-by-default
   `is_public_profile`, fuzzed public coordinates with an entitlement-gated reveal, self-service profile and device

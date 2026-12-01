@@ -1,6 +1,10 @@
 # M5.1c — verification closure
 
-Status: **OPEN (NOT COMPLETE).** Stage I (implementation and evidence hardening) is done on top of
+Status: **OPEN (NOT COMPLETE).** State after selection, 2026-12-01: §6.2 and §6.3, and the
+[acceptance register §3](../engineering-acceptance-register.md#3-m51c--verification-closure). The text from here to §6
+is the Stage I record of 2026-11-28 and is kept as written.
+
+Stage I (implementation and evidence hardening) is done on top of
 `85bfbad8c62d0ef458912cae647d4803ebc0c3d6`. The representative importer comparison (D1–D8) and the concurrency
 comparison (E1–E4) have **not** been measured. They stay NOT VERIFIED until Stage II has run them serially, with this
 trajectory alone on the host (§6). `full_scale_three_county_import` is NOT VERIFIED, as a separate gate.
@@ -162,6 +166,51 @@ engineering session, load average 6–20).
    The thresholds, the run design and the reports are unchanged.
 
 D1–D8, E1–E4, F1 and F2 remain **NOT VERIFIED**. Nothing was measured in this inspection.
+
+### 6.2 After selection (2026-12-01): Stage I checks rerun on the integrated tree
+
+Results, commands and evidence paths are in the
+[engineering acceptance register §3](../engineering-acceptance-register.md#3-m51c--verification-closure). In short:
+
+| Check | Gate group | On the integrated tree |
+|---|---|---|
+| Independent measurement of OSM relations 74 / 76 at 1e-7° and 1e-4° | A1, A2 | the original script is lost; the tracked reconstruction `dev/m5/osm_74_76_check.py` agrees with the documented outcome at both grids |
+| The two targeted regression tests | A3 | pass (inside the full suite) |
+| Full twin suite with the floor | B1–B3 | 584 tests, 584 passed, 0 skipped |
+| Migration acceptance: 3 fresh installs, 3 upgrades | C1–C3 | **failed as written**, then passes after the tool was corrected — see below |
+| Security acceptance | C4 | 131 probes, 0 failed; privilege matrix 48 objects × 4 roles, 0 mismatches |
+
+Three things a reader must not miss:
+
+1. **The acceptance contract, `build_acceptance.py` and the Stage I evidence no longer exist** (they were in the
+   ignored `.ci-work/m5-1c/` of an earlier checkout; neither the Linux filesystem nor the Windows profile has a
+   copy). The table above reports *checks*. Whether an individual lettered gate is met in the contract's own words,
+   and F1 / F2, cannot be established until the contract is restored. Nothing is inferred in its place.
+2. **The migration acceptance failed on the integrated tree as it was written.** It allowed exactly one re-created
+   definition and two new reference rows on an upgrade. Migration `0011` (rainfall providers, added after Stage I)
+   re-creates `raster_asset.storage_area` as a superset and adds two `data_source` rows; the tool had not been
+   updated (the twin tests had). The failing run is kept. The tool now verifies each documented widening — the new
+   `CHECK` must still allow every value the old one allowed — and that every pre-existing reference row is
+   unchanged, instead of counting. This is a change to a Stage I check, made in the open: what it accepts is exactly
+   the two widenings their migrations document, and anything else still fails.
+3. **The security acceptance covers `twin_owner`, `twin_worker`, `twin_api` and `twin_backup`.** `twin_reviewer`
+   (added by M5.2) is not in that tool; its privileges are covered by the twin suite
+   (`test_database_privilege_boundary.py`, `test_dwelling_access_matrix.py`). The object count of its matrix is now
+   48 (it was 45 on the Stage I tree).
+
+The runs' evidence is kept outside the checkout (`~/.local/share/pe-evidence/engineering-phase-2026-12-01/m5-1c/`).
+Both acceptance tools need a **short** `--out` path: the disposable cluster's Unix socket lives under it, and a long
+path makes `pg_ctl start` fail before any check runs (seen on the first attempt; not a check failure).
+
+### 6.3 Stage II after selection
+
+Run from a **clean clone of one commit**, so that the measured candidate is exactly a commit and later documentation
+commits do not change it between levels: `M5_PY=<main checkout>/.ci-work/venvs/twin/bin/python
+M5_STAGE2_OUT=<short path> bash <clone>/dev/m5/stage2_chain.sh`. Status and measurements: register §3.3.
+
+An agent session cannot keep the chain alive beyond its own end: `setsid` / `nohup` do not escape the session's
+sandbox (the processes of the previous session were stopped with it). A run that must outlive a session is started
+from the owner's own terminal (`tmux`).
 
 ## 7. Limits
 

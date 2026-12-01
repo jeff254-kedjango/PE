@@ -44,6 +44,18 @@ a server (now `PE_PG_BIN`, else the newest directory with `initdb`, `pg_ctl` and
 `ci/tests/test_e2e_pg_bin.py`); and `test-cross-service.sh` / `test-e2e.sh` seeded the InSAR dataset without
 publishing it, so the InSAR app had no active generation to serve (now the same rule as `test-backend.sh insar`).
 
+A third defect surfaced once those two were out of the way, and it was in the product, not the harness: the
+dedicated session-authority process (`PE.weespas.authority_app`) could not start at all — a route function named
+`health` shadowed the imported `core.health` module, so its startup hook raised `AttributeError`. Only
+`test-cross-service.sh` starts that process for real; the unit test used a `TestClient` outside a `with` block and
+never ran the startup hook. Fixed 2026-12-01 (`weespas/authority_app.py`), with a test that starts the app
+(`test_the_dedicated_authority_process_starts_and_reports_readiness`). Lesson kept: a suite that cannot run hides
+whatever it alone exercises — the cross-service check had been unable to run since the key pair went missing.
+
+Evidence that must outlive a checkout does not belong in `.ci-work/`: it is ignored by Git and is gone with the
+checkout (the M5.1c acceptance contract and Stage I evidence were lost that way). Keep it under
+`~/.local/share/pe-evidence/` and name the path in the acceptance register.
+
 Disk-heavy suites are serial by design: `twin` and `weespas-postgres` take the shared benchmark lock and one is
 refused (exit 75) while the other runs — run them one after the other. On this host that lock (`/tmp/…`) and `pgrep`
 do not reach another engineering session (separate `/tmp` and PID namespaces); measured M5 runs therefore also hold

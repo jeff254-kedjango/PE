@@ -9,9 +9,12 @@ deferred to its workstream, or awaiting approval. It is updated in the same chan
   owner or legal decision is needed first).
 - **Workstream** is an existing milestone or work area. No milestone number is invented; where the roadmap has no
   numbered milestone for a Weespas or Commerce work area, the area is named and its scheduling is part of OD-22.
-- **Evidence** was read in the code on 2026-12-01 (commit `b5f6e46` plus this change). "Executed" means the cited
-  suite was run in this change and its result is in the
-  [engineering acceptance register](../insar-city-digital-twin/engineering-acceptance-register.md).
+- **Evidence** was read in the code on 2026-12-01. "Executed" means the cited suite was run on the integrated tree
+  (commit `82017e2`, 2026-12-01) and its result — counts, command, evidence path — is in the
+  [engineering acceptance register](../insar-city-digital-twin/engineering-acceptance-register.md) §4 and §6
+  (PRIV-01 … PRIV-09). One suite named below had **not** completed when the register was written: the Weespas
+  PostgreSQL suite (`weespas/tests/postgres`); rows that cite it say "executed" only for the twin and Commerce parts
+  until its register row shows a result.
 - Nothing here marks planned functionality as implemented, and a `GAP` is not closed by hiding it in an interface.
 
 Owner decisions referenced: [M5.2 register](../insar-city-digital-twin/m5-2/owner-decision-register.md) (OD-12,

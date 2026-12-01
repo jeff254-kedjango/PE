@@ -314,6 +314,18 @@ Commands are run from the repository root; each is one invocation with the test 
 | E2E-02 | Weespas + Commerce + InSAR browser journeys (desktop) | `ci/test-e2e.sh pr` | e2e-pr: 47 · 47 · 0 · 0 | 0 | **PASS** — 47 tests, 47 passed first time, 0 allow-listed skips, 0 refused; the log scan found 0 of 39 issued sign-in codes in the API log. The `release` tier (desktop + mobile, floor 94) was **NOT RUN** | `$EV/reports/test-e2e-pr/`, `$EV/suites/e2e-pr.log` |
 | SEC-01 | Security: secrets, dependency advisories, static analysis and suppression audit, configuration, workflows | `ci/security.sh` | run at `160e4ba`: 24 steps — secrets (history, working tree), gate self-tests (55), bandit ratchet, suppression audit, ruff, 9 configuration checks, workflow lint and gate parity, script syntax: all pass; **`deps-vulnerabilities` FAIL: 83 advisories, 82 in the baseline, 1 new and blocking** (`cross-spawn` 7.0.6, GHSA-ghv9-86vm-4v8m, CRITICAL). After the upgrade (`b95ba1d`), `ci/security.sh deps`: 82 advisories, 82 in the baseline, **0 new** — pass | 1, then 0 for the failed check | **PASS** after the fix — as two runs: every other check at `160e4ba`, the dependency check at `b95ba1d`. A single complete run at the final commit was **NOT RUN** (the host was measuring Stage II). The two attempts before these could not start (tool download reset by the network; made resumable in `160e4ba`) | `$EV/suites/security.run3-FAIL-new-advisory-cross-spawn.log`, `$EV/reports/security.run3-…/`, `$EV/suites/security-deps.after-upgrade.log` |
 
+**Checkpoint verification at `8c7058f` (2026-12-01/02; the M5.1 sequencing reconciliation and the §2.1 results).**
+`8c7058f` changes documentation only. Its code equals `160e4ba` (+ `dev/m5/plan_stability_experiment.py`, a
+measurement tool). Run there on a clean tree (`$EV/final-8c7058f/run.log`):
+
+| Suite | Command | Tests · passed · failed · skipped | Exit | Status | Evidence |
+|---|---|---|---|---|---|
+| Twin backend: importer, migrations, identity, the dwelling privacy controls (access matrix, database gate, pinned OD-12 gap); with m3qa, the M3 downloader and rainfall unit steps | `ci/test-backend.sh twin` | twin: 584 · 584 · 0 · 0; all unit steps pass; floor 571 | 0 | **PASS** | `$EV/final-8c7058f/report-twin/`; the access and privilege matrices and the gate latency as JSON in `$EV/final-8c7058f/` |
+| Secrets: history and working tree (incl. the new standard document) | `ci/security.sh secrets` | 2 steps · 2 passed | 0 | **PASS** | `$EV/final-8c7058f/report-security-secrets/` |
+
+The other suites of this section were not re-run for this documentation-only checkpoint. Their results above stand
+for the commits named in their rows.
+
 **Local JWT prerequisite (XSV-KEY).** `dev/keys/insar_jwt_private.pem` and `insar_jwt_public.pem` were absent at the
 start. A development-only pair was created through the documented opt-in (`PE_ALLOW_DEV_KEYGEN=1`, `ci/lib.sh
 pe_dev_keys`): RSA 2048, private key mode 600; `openssl rsa -check` reports the key consistent, and the public key

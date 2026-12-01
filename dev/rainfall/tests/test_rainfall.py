@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import hashlib
 import io
 import json
 import logging
@@ -484,9 +485,12 @@ class Earthdata(Net):
 
 
 # ---- pipeline: acquire → process → validate → bundle -----------------------------------------------------------------
-def cmr_record(name: str, nbytes: int) -> bytes:
+def cmr_record(name: str, nbytes: int, checksum=None) -> bytes:
+    info = {"Name": "Not provided", "Size": nbytes / 1048576, "SizeUnit": "MB"}
+    if checksum is not None:
+        info["Checksum"] = checksum
     return json.dumps({"hits": 1, "items": [{"umm": {"GranuleUR": f"GPM_3IMERGM.07:{name}", "DataGranule": {
-        "ArchiveAndDistributionInformation": [{"Name": "Not provided", "Size": nbytes / 1048576, "SizeUnit": "MB"}]}}}]}).encode()
+        "ArchiveAndDistributionInformation": [info]}}}]}).encode()
 
 
 class Pipeline(Net):
@@ -613,6 +617,169 @@ class Pipeline(Net):
         self.assertEqual({a["attributes"]["units"] for a in doc["raster_assets"] if a["layer"] == P.IMERG.layer}, {"mm/hr"})
         self.assertEqual(pipeline.body_sha256(json.loads(path.read_text())), doc["bundle_sha256"])
         self.assertIn("never merged", doc["rule"])
+
+
+    # ---- published checksum (IMERG: NASA CMR granule record) ---------------------------------------------------------
+    def _serve_one_imerg(self, checksum_for):
+        data = F.imerg_file(self.tmp / "srv" / P.IMERG.file_name(2020, 1), 2020, 1).read_bytes()
+        self.route(P.IMERG.url(2020, 1), body(data))
+        self.route(P.IMERG.metadata_url(2020, 1), body(cmr_record(P.IMERG.file_name(2020, 1), len(data), checksum_for(data)),
+                                                       ranges=False))
+        root = self.tmp / "root"
+        out = pipeline.acquire(P.IMERG, (2020, 1), (2020, 1), root,
+                               session=pipeline.session_for(P.IMERG, credentials=fetch.Credentials(USER, PASSWORD)))
+        return root, out, pipeline.load_manifest(root)["files"].get(pipeline.source_rel(P.IMERG, 2020, 1))
+
+    def test_a_published_checksum_is_verified_and_recorded(self):
+        for algorithm, name in (("MD5", "md5"), ("SHA-256", "sha256"), ("SHA-512", "sha512")):
+            with self.subTest(algorithm=algorithm):
+                self.setUp()
+                root, out, rec = self._serve_one_imerg(
+                    lambda d: {"Value": hashlib.new(name, d, usedforsecurity=False).hexdigest().upper(), "Algorithm": algorithm})
+                self.assertEqual(out["failed"], {})
+                self.assertIs(rec["published_checksum_verified"], True)
+                self.assertTrue(rec["published_checksum"].startswith(algorithm + ":"))
+                self.assertEqual((rec["provider"], rec["version"], rec["product"], rec["published_size_source"]),
+                                 ("imerg", P.IMERG.version, P.IMERG.product, "NASA CMR granule record"))
+                self.doCleanups()
+
+    def test_a_file_of_the_published_size_but_not_the_published_content_is_not_kept(self):
+        root, out, rec = self._serve_one_imerg(lambda d: {"Value": "0" * 32, "Algorithm": "MD5"})
+        self.assertIn("content differs from the published checksum MD5:" + "0" * 32, out["failed"]["2020-01"])
+        self.assertIsNone(rec)                                                        # not recorded …
+        self.assertFalse((root / pipeline.source_rel(P.IMERG, 2020, 1)).exists())     # … and not on disk
+        self.assertEqual(pipeline.process(P.IMERG, (2020, 1), (2020, 1), root, extent=extent())["not_acquired"], ["2020-01"])
+
+    def test_no_checksum_or_an_unknown_algorithm_is_recorded_as_not_verified_never_as_verified(self):
+        root, out, rec = self._serve_one_imerg(lambda d: None)
+        self.assertEqual((out["failed"], rec["published_checksum"], rec["published_checksum_verified"]), ({}, "not published", None))
+        self.doCleanups()
+        self.setUp()
+        root, out, rec = self._serve_one_imerg(lambda d: {"Value": "abc", "Algorithm": "Fletcher-64"})
+        self.assertEqual((out["failed"], rec["published_checksum"], rec["published_checksum_verified"]),
+                         ({}, "Fletcher-64:abc", None))
+        self.assertIn("not verified", rec["published_checksum_detail"])
+
+    # ---- reproducibility ---------------------------------------------------------------------------------------------
+    def test_the_same_provider_files_give_the_same_crops_and_the_same_bundle(self):
+        self.serve_tamsat()
+        self.serve_imerg()
+        shas, bundles = [], []
+        for name in ("root-a", "root-b"):                                   # two independent data roots, processed separately
+            root = self.tmp / name
+            self.run_all(P.TAMSAT, root)
+            self.run_all(P.IMERG, root)
+            man = pipeline.load_manifest(root)
+            shas.append({rel: r["sha256"] for rel, r in man["files"].items() if r["role"] in ("processed_crop", "provider_original")})
+            path, doc = pipeline.bundle([(P.TAMSAT, (2020, 1), (2020, 3)), (P.IMERG, (2020, 1), (2020, 3))], root)
+            bundles.append((path.name, doc["bundle_sha256"], path.read_bytes()))
+            self.assertTrue(all(r.get("gdal_version") == gdal.__version__ for r in man["files"].values() if r["role"] == "processed_crop"))
+        self.assertEqual(len(shas[0]), 12)
+        self.assertEqual(shas[0], shas[1])                                  # byte-identical crops
+        self.assertEqual(bundles[0], bundles[1])                            # one bundle: same name, SHA-256 and bytes
+        # bundling again in the same root writes the same file — the twin sees "already ingested", not a new generation
+        root = self.tmp / "root-a"
+        with mock.patch.object(pipeline, "utc_now", return_value="2099-01-01T00:00:00+00:00"):   # any later time: no clock value is part of the bundle
+            path, doc = pipeline.bundle([(P.TAMSAT, (2020, 1), (2020, 3)), (P.IMERG, (2020, 1), (2020, 3))], root)
+        self.assertEqual((path.name, doc["bundle_sha256"], path.read_bytes()), bundles[0])
+        self.assertEqual(len(list((root / "bundles").iterdir())), 1)
+        self.assertNotIn("created_utc", doc)
+        self.assertNotIn("generated_utc", json.dumps(doc))
+
+    # ---- the validation gate -----------------------------------------------------------------------------------------
+    def test_validation_is_recorded_with_the_crops_it_checked_and_a_changed_crop_is_no_longer_validated(self):
+        self.serve_tamsat()
+        root = self.tmp / "root"
+        self.assertEqual(pipeline.validated_crops(pipeline.load_manifest(root), "tamsat"), {})
+        pipeline.acquire(P.TAMSAT, (2020, 1), (2020, 3), root, session=pipeline.session_for(P.TAMSAT))
+        pipeline.process(P.TAMSAT, (2020, 1), (2020, 3), root, extent=extent())
+        self.assertEqual(pipeline.validated_crops(pipeline.load_manifest(root), "tamsat"), {})      # processed is not validated
+        rep = pipeline.validate(P.TAMSAT, (2020, 1), (2020, 3), root)
+        man = pipeline.load_manifest(root)
+        rec = man["validations"]["tamsat_v3_1_monthly:2020-01_2020-03"]
+        self.assertEqual((rec["status"], rec["failing_checks"], rec["provider"]), ("PASS", [], "tamsat"))
+        self.assertEqual(rec["report_sha256"], fetch.sha256_file(root / rec["report"]))
+        good = pipeline.validated_crops(man, "tamsat")
+        self.assertEqual(good, {f"2020-0{m}": man["files"][pipeline.processed_rel(P.TAMSAT, 2020, m)]["sha256"] for m in (1, 2, 3)})
+        self.assertEqual(pipeline.validated_crops(man, "imerg"), {})                                # the other provider: nothing
+        # a crop edited after validation: its integrity check fails, and the FAIL takes the months out of the gate
+        crop = root / pipeline.processed_rel(P.TAMSAT, 2020, 2)
+        crop.write_bytes(crop.read_bytes() + b"x")
+        rep = pipeline.validate(P.TAMSAT, (2020, 1), (2020, 3), root)
+        self.assertEqual([c["id"] for c in rep["checks"] if c["status"] == "FAIL"], ["tamsat.crop_integrity"])
+        self.assertEqual(pipeline.validated_crops(pipeline.load_manifest(root), "tamsat"), {})
+
+    def test_a_provider_file_changed_after_it_was_recorded_fails_source_integrity_and_is_not_reprocessed(self):
+        self.serve_tamsat()
+        root = self.tmp / "root"
+        self.run_all(P.TAMSAT, root)
+        src = root / pipeline.source_rel(P.TAMSAT, 2020, 1)
+        data = bytearray(src.read_bytes())
+        data[-1] ^= 0xFF                                                    # same size, other content
+        src.write_bytes(bytes(data))
+        rep = pipeline.validate(P.TAMSAT, (2020, 1), (2020, 3), root)
+        self.assertIn("tamsat.source_integrity", [c["id"] for c in rep["checks"] if c["status"] == "FAIL"])
+        (root / pipeline.processed_rel(P.TAMSAT, 2020, 1)).unlink()
+        proc = pipeline.process(P.TAMSAT, (2020, 1), (2020, 1), root, extent=extent())
+        self.assertEqual(proc["failed"], {"2020-01": "source file missing or changed since it was recorded"})
+
+    def test_nodata_inside_the_extent_above_the_limit_fails_for_imerg_and_within_the_limit_passes_for_tamsat(self):
+        # IMERG is global: any NoData cell inside the extents is a defect (limit 0 %). TAMSAT is NoData over the ocean.
+        n = F.IMERG_N
+        v = np.array([[F.imerg_value(i, j) for j in range(n)] for i in range(n)], dtype="float32")
+        v[:, :] = np.where(np.arange(n * n).reshape(n, n) % 7 == 0, -9999.9, v)      # provider fill scattered over the grid
+        for y, m in self.MONTHS:
+            data = F.imerg_file(self.tmp / "srv" / P.IMERG.file_name(y, m), y, m, values=v).read_bytes()
+            self.route(P.IMERG.url(y, m), body(data))
+            self.route(P.IMERG.metadata_url(y, m), body(cmr_record(P.IMERG.file_name(y, m), len(data)), ranges=False))
+        root = self.tmp / "root"
+        _, proc, rep = self.run_all(P.IMERG, root)
+        self.assertEqual(proc["failed"], {})
+        self.assertEqual([c["id"] for c in rep["checks"] if c["status"] == "FAIL"], ["imerg.nodata_in_extent"])
+        crop = pipeline.load_manifest(root)["files"][pipeline.processed_rel(P.IMERG, 2020, 1)]
+        self.assertGreater(crop["nodata_cells_inside_extent"], 0)
+        a = grid.read_band(root / pipeline.processed_rel(P.IMERG, 2020, 1))
+        self.assertTrue(np.all((a == grid.NODATA) | (a >= 0)))               # the fill became NoData, never a rainfall value
+
+    def test_imerg_wrong_month_and_truncated_files_are_refused_and_leave_no_crop(self):
+        self.serve_imerg()
+        root = self.tmp / "root"
+        acq = pipeline.acquire(P.IMERG, (2020, 1), (2020, 3), root,
+                               session=pipeline.session_for(P.IMERG, credentials=fetch.Credentials(USER, PASSWORD)))
+        self.assertEqual(acq["failed"], {})
+        man = pipeline.load_manifest(root)
+        # 2020-01's record now points at a file whose time is March: recorded consistently, so only the reader can tell
+        jan, mar = root / pipeline.source_rel(P.IMERG, 2020, 1), root / pipeline.source_rel(P.IMERG, 2020, 3)
+        jan.write_bytes(mar.read_bytes())
+        man["files"][pipeline.source_rel(P.IMERG, 2020, 1)].update(bytes=jan.stat().st_size, sha256=fetch.sha256_file(jan))
+        # 2020-02 is cut in half (recorded consistently too): not a readable granule
+        feb = root / pipeline.source_rel(P.IMERG, 2020, 2)
+        feb.write_bytes(feb.read_bytes()[: feb.stat().st_size // 2])
+        man["files"][pipeline.source_rel(P.IMERG, 2020, 2)].update(bytes=feb.stat().st_size, sha256=fetch.sha256_file(feb))
+        pipeline.save_manifest(root, man)
+        proc = pipeline.process(P.IMERG, (2020, 1), (2020, 3), root, extent=extent())
+        self.assertEqual(proc["processed"], ["2020-03"])
+        self.assertEqual(sorted(proc["failed"]), ["2020-01", "2020-02"])
+        for m in (1, 2):
+            self.assertFalse((root / pipeline.processed_rel(P.IMERG, 2020, m)).exists())
+        rep = pipeline.validate(P.IMERG, (2020, 1), (2020, 3), root)
+        self.assertEqual(next(c for c in rep["checks"] if c["id"] == "imerg.months_complete")["status"], "FAIL")
+
+    def test_imerg_download_resumes_after_an_interruption(self):
+        data = F.imerg_file(self.tmp / "srv" / P.IMERG.file_name(2020, 1), 2020, 1).read_bytes()
+        self.route(P.IMERG.url(2020, 1), body(data))
+        self.route(P.IMERG.metadata_url(2020, 1), body(cmr_record(P.IMERG.file_name(2020, 1), len(data),
+                                                                  {"Value": hashlib.sha256(data).hexdigest(), "Algorithm": "SHA-256"}),
+                                                       ranges=False))
+        root = self.tmp / "root"
+        part = root / (pipeline.source_rel(P.IMERG, 2020, 1) + ".part")
+        part.parent.mkdir(parents=True)
+        part.write_bytes(data[:777])                                         # what an interrupted run left
+        out = pipeline.acquire(P.IMERG, (2020, 1), (2020, 1), root,
+                               session=pipeline.session_for(P.IMERG, credentials=fetch.Credentials(USER, PASSWORD)))
+        rec = pipeline.load_manifest(root)["files"][pipeline.source_rel(P.IMERG, 2020, 1)]
+        self.assertEqual((out["failed"], rec["resumed_from"], rec["published_checksum_verified"]), ({}, 777, True))
+        self.assertEqual((root / pipeline.source_rel(P.IMERG, 2020, 1)).read_bytes(), data)
 
 
 class Cli(Tmp):

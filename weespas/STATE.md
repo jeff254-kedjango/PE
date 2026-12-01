@@ -55,6 +55,16 @@ Decision, requirements ADC-01 … ADC-12 and their status:
 Nothing of the upload, validation or adaptation path exists in this backend yet. The proposed milestone is M13
 (extended), pending owner decision OD-21.
 
+## Privacy and data access (cross-cutting requirement; partly implemented)
+
+The platform policy is [`../docs/privacy/README.md`](../docs/privacy/README.md). It keeps this backend's role model
+(`user` / `agent` / `staff` / `admin`, multi-role through `user_roles`, `verify_property_ownership`) and builds on it
+with resource-scoped grants rather than new global roles. What this backend does and does not yet do for each
+requirement is in [`privacy-traceability.md`](../docs/privacy/privacy-traceability.md) (PRIV-OWN, PRIV-DEF, PRIV-PROP,
+PRIV-RLT, PRIV-STAFF, PRIV-RET) and the [access matrix](../docs/privacy/access-matrix.md) §2. No privacy change was
+made to this backend on 2026-12-01: the gaps are recorded for the work that next touches each area, and the
+decisions they need are OD-22 … OD-25.
+
 ## Configuration (env-driven)
 Settings load via `pydantic-settings` from `.env` (git-ignored). See
 `.env.example` for the full contract.

@@ -77,7 +77,9 @@ Key pipeline scripts (`backend/scripts/`):
 - `fetch_gacos.py` — GACOS atmospheric correction.
 - `fetch_env_context.py` — soil, shoreline, riparian, reclaimed-land context; the rainfall-anomaly series reads the
   validated TAMSAT 3.1 or NASA GPM IMERG V07B monthly crops of the PE rainfall data root (`dev/rainfall/`, ADR-0013;
-  one provider per series, `INSAR_RAINFALL_PROVIDER`, default `tamsat`). It no longer downloads CHIRPS. The production
+  one provider per series, `INSAR_RAINFALL_PROVIDER`, default `tamsat`). "Validated" is checked, not assumed: a crop
+  is read only while a passing validation recorded in the rainfall manifest names its current SHA-256 — a crop that
+  was never validated, failed validation, or was re-made since is skipped. It no longer downloads CHIRPS. The production
   join (`join_insar.py`) leaves `rainfall_anom_mm` NULL rather than fabricate it: rainfall is **not** an input of
   the collapse score.
 - `open_buildings_footprints.py`, `osm_footprints.py` — building footprints.

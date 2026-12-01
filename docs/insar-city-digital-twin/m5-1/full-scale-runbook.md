@@ -42,6 +42,29 @@ reconciliation, the integrity checks at full scale, a repeat invocation and the 
 evidenced. The historical cluster (`…/b12d2391/pg-full/pg2ub2nlx5/`, 19 GB, schema version 7) was not started or
 read by the audit and is not used by this runbook.
 
+### 1.1 Audit repeated on 2026-12-01 (read-only; same result)
+
+The audit and the no-database preflight were run again from a clean checkout of `b5f6e46`
+(`dev/m5/fullscale_audit.py … --hash-files`; `python -m PE.twin.identity preflight … --no-database`). Nothing was
+started, and no database was opened.
+
+| Question | Finding | Evidence |
+|---|---|---|
+| Which files were reported loaded | the same 15 of 27 (16 771 324 rows); the last line of `import-benchmark-full.log` is the Nairobi candidates | `full-scale-audit.json` → `datasets`, `most_advanced_log` |
+| Which files are outstanding | the same 12 (15 277 380 rows), beginning with the Nakuru candidates | `outstanding` |
+| Was a file partially processed | the Nakuru candidates (2 530 113 rows) were in progress when the server stopped: the cluster's last checkpoint is 05:03:50 and `pg_control` was last written 05:08:21 EAT on 2026-11-28, after the last log line. Whole committed batches of that file may be stored; the log cannot say how many | `pg_controldata` (read-only) on `…/pg-full/pg2ub2nlx5/data` |
+| Is the M4 input intact | yes — all 28 files re-hashed, size and SHA-256 equal the manifest (0 problems, 3 376 921 565 bytes); the 11 raw source files match | `full-scale-audit.json`; `preflight-no-database-20261201.json` (`files`, `source_files`, `columns`, `key_components` = PASS) |
+| Is the historical database still there | yes — 19 GB (15 GB `base`, 3.4 GB `pg_wal`), untouched since 2026-11-28 05:09 | `du`, `ls` |
+| Is it complete, corrupt or recoverable | **incomplete**, and **not cleanly shut down**: cluster state `in production` with a stale `postmaster.pid` (pid 14260) and nothing listening on port 46451 — the server was killed, not stopped. PostgreSQL would replay its WAL on the next start (crash recovery), after which the import could resume at batch granularity. No corruption is indicated, and none can be excluded without starting it. **Starting it writes to the historical cluster**: that is owner decision D-10, not taken | `pg_controldata`; `postmaster.pid`; `ss -ltn` |
+| Does a completion report exist anywhere | **no** — none in `…/b12d2391/evidence`, none in `~/.local/share/pe-m5-identity-b12d2391/evidence` (the two earlier build-A attempts: both `FAIL`, statement timeout), none in `~/.local/share/pe-evidence` | `completion_report_present: []`; file listing |
+| Were reconciliation, repeat imports, duplicate checks or deep verification ever performed at full scale | **no** — never by any attempt | `never_evidenced` |
+
+Conclusion: **M5.1 full-scale import — NOT COMPLETE, NOT VERIFIED.** Every item of §5 is outstanding. The one
+execution described below is still required.
+
+The audit files live in the ignored `.ci-work/m5-1b/evidence/` of the checkout that produced them; another checkout
+or session does not have them and regenerates them with the same command (a few minutes; read-only).
+
 Earlier attempts and why they stopped (existing evidence, unchanged): attempt 1 — 50 000-row transactions in file
 order slowed as the hash-keyed indexes outgrew the buffer cache; attempt 2 — stopped in the candidate stage
 (candidates in hashed-id order reached the GiST index in random spatial order, ≈ 1 000 rows/s); attempt 3 — the
@@ -88,8 +111,16 @@ Go / no-go:
 | Free disk at `$WORK` | **≥ 60 GB** (the benchmark refuses to start below it) | estimated database ≈ 24 GB (32.05 M rows × ≈ 760 B, extrapolated from the 120k sample); WAL kept between checkpoints ≤ `max_wal_size` 4 GB; staging bloat; deep-verification CSV files (largest dataset, a few GB, under `$EVID`). The estimate is an extrapolation, not a measurement |
 | Available memory | ≥ 4.5 GB before the start | `shared_buffers` 2 GB + importer ≈ 0.5 GB + DuckDB ≤ 1 GB + sorts (256 MB) + page cache |
 | Other load | no other importer, benchmark or CI on the machine | the measurements are meaningless otherwise, and two full-scale databases have exhausted the disk before |
+| Host lock | free: `~/.local/share/pe-host-locks/heavy-workload.holder.json` absent | `import_benchmark.py --full` takes the host lock before it creates the cluster and is refused (exit 75) while another measured run holds it (`dev/m5/host_lock.py`) |
 | Historical cluster | stopped (`pgrep` shows no `postgres -D …pg-full…`) | it is not part of the run |
 | Admission policies | 0 | evidence import only |
+
+**`pgrep` is not sufficient on this host.** Each engineering session runs in its own PID namespace with its own
+`/tmp`: the `pgrep` line above shows "no importer" while another session's importer is running, and the
+`/tmp/weespas-disaster-recovery-benchmark.lock` of one session is invisible to another (found 2026-12-01). The run
+therefore holds a lock on a path every session sees (`~/.local/share/pe-host-locks/`), and a second full-scale import
+or a Stage II comparison started anywhere on the host is refused for as long as it runs. The lock makes two runs at
+once impossible; it does not replace the decision of **which one session** runs it, or the checks of load and memory.
 
 WAL: the cluster runs with `wal_level = replica`, no archiving and no replication slot, `max_wal_size = 4GB`,
 `checkpoint_timeout = 5min` — WAL is recycled at checkpoints and cannot grow without bound. Do not enable

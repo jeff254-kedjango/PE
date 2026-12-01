@@ -21,6 +21,18 @@ from PE.twin.identity import registration as R
 from .identity_support import catalog_lines, table_counts
 from .operations_support import SYSTEM_POLICY, Ops, install_policies, ws1_runs  # noqa: F401
 
+def GUARDS_AT_0010(model) -> tuple:
+    """The guards a database at version 10 has: every guard of the model except the ones later migrations add
+    (0012: the dwelling admission gate, tested in test_database_privilege_boundary.py)."""
+    return tuple(g for g in model.guards if g.trigger != "trg_asset_real_dwelling_gate")
+
+
+def MODEL_AT_0010(model):
+    """The role model as a database at version 10 satisfies it (for the privilege audit of that state)."""
+    import dataclasses
+    return dataclasses.replace(model, guards=GUARDS_AT_0010(model))
+
+
 NEW_TABLES = ("match_run", "match_proposal", "adjudication_request", "identity_adjudication", "identity_resolution",
               "identity_resolution_member", "asset_registration", "asset_hierarchy", "restricted_access_audit")
 
@@ -139,12 +151,12 @@ def test_an_m5_1_database_with_identities_upgrades_to_m5_2_without_touching_a_ro
         assert f"'{value}'" in widened
     assert not [x for x in after if x.startswith("fn ") and "secdef=true" in x]                    # no SECURITY DEFINER code
     with sup.begin() as c:
-        assert P.audit(c, db.model) == []
+        assert P.audit(c, MODEL_AT_0010(db.model)) == []
     for role in ("twin_worker", "twin_api", "twin_reviewer"):
         with db.engine(role).connect() as c:
             # ready() at the 0010 state: the schema at version 10 AND no more than runtime privileges
             assert schema_check.findings(c, db.model, expected_version=10) + P.runtime_self_check(
-                c, append_only=db.model.append_only, guards=db.model.guards, schema=db.model.schema,
+                c, append_only=db.model.append_only, guards=GUARDS_AT_0010(db.model), schema=db.model.schema,
                 migration_only=db.model.migration_only) == [], role
 
     # M5.1 rules still hold after the upgrade …
@@ -446,12 +458,12 @@ def test_a_database_that_runs_ws1a_upgrades_to_0010_without_touching_a_row_and_g
     assert len(set(seq)) == len(seq) > 0
     assert not [x for x in after if x.startswith("fn ") and "secdef=true" in x]
     with sup.begin() as c:
-        assert P.audit(c, db.model) == []
+        assert P.audit(c, MODEL_AT_0010(db.model)) == []
     for role in ("twin_worker", "twin_api", "twin_reviewer"):
         with db.engine(role).connect() as c:
             # ready() at the 0010 state: the schema at version 10 AND no more than runtime privileges
             assert schema_check.findings(c, db.model, expected_version=10) + P.runtime_self_check(
-                c, append_only=db.model.append_only, guards=db.model.guards, schema=db.model.schema,
+                c, append_only=db.model.append_only, guards=GUARDS_AT_0010(db.model), schema=db.model.schema,
                 migration_only=db.model.migration_only) == [], role
     # the request filed before the upgrade is decided after it; the decisions made before it read as they did
     assert J.apply(w, pending)["status"] == "applied"

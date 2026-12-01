@@ -202,6 +202,14 @@ none of them, installed no policy, labelled no pair and enabled nothing.
    attempt 3 logged) and ≥ 60 GB of free disk are required while both clusters exist (892 GB were free in M5.1b).
    Continued: less time, but the import was started by importer 1.0.0 and finished by 1.1.0, its performance
    figures are per invocation and not comparable with a single run, and the historical cluster is modified.
+6. **State on 2026-12-01 (read-only inspection; the decision is still open).** The historical cluster was **not
+   stopped cleanly**: `pg_controldata` reports `in production`, `postmaster.pid` is stale and nothing listens on its
+   port — the server was killed while the Nakuru candidates were loading. Continuing it therefore begins with crash
+   recovery, which rewrites the historical cluster before the import even resumes; and the tree that would resume it
+   is no longer importer 1.1.0 alone (M5.2 Workstream 1 and migration `0012` followed). Both strengthen the
+   recommendation: **fresh**. 895 GB were free. The audit and the preflight of the fresh run pass
+   ([full-scale-runbook.md §1.1](full-scale-runbook.md)); what is missing is the authorisation and the designation
+   of the **one** session that executes it — the host is shared, and the run now holds a host-wide lock.
 
 ## D-11 Performance targets and the regression budget for evidence import and identity operations
 

@@ -86,3 +86,11 @@ ci/test-e2e.sh pr                      # browser journeys against a throwaway st
 - 12 older ad-hoc schema scripts (`add_*.py`, `migrate_*.py`, `backfill_*.py`) remain in this directory; under the
   role model they fail with *permission denied* by design.
 - `main.py` allows all CORS methods and headers; restrict them in production (`STATE.md`).
+- **Privacy (platform policy, `../docs/privacy/`).** Weespas holds the accounts and contact data the policy is
+  mostly about. What exists: per-account roles with a property-ownership check, private-by-default
+  `is_public_profile`, fuzzed public coordinates with an entitlement-gated reveal, self-service profile and device
+  sessions, a deletion-request workflow, service-level database roles. Recorded gaps, to be closed in this
+  application's own work, not yet implemented: no general audit record; an administrator changes any listing and
+  reads or deletes any account with no record; every staff account reads every user's phone and email (no job
+  scope); `is_public_profile` is stored but consulted nowhere; no data export; no retention jobs. Requirement by
+  requirement: [`privacy-traceability.md`](../docs/privacy/privacy-traceability.md); decisions needed: OD-22 … OD-25.

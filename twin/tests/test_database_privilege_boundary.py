@@ -5,8 +5,8 @@ What the DATABASE says each credential can do (catalogue queries and real statem
   * the role / privilege matrix of twin_api, twin_reviewer, twin_worker, twin_backup, twin_migrator and PUBLIC —
     tables, views, sequences, functions, schema and database rights, memberships, default privileges for future
     objects, SECURITY DEFINER functions, row-security bypass (set TWIN_PRIVILEGE_MATRIX_OUT to keep it as JSON);
-  * real dwelling records are refused by default (twin/identity/hierarchy.py) — the safest setting available while
-    the two owner decisions below are open;
+  * real dwelling records are refused by default (twin/identity/hierarchy.py) and, since migration 0012, by the
+    DATABASE itself for every caller — the safest setting available while the two owner decisions below are open;
   * KNOWN GAP, pinned: the API's read credential reads dwelling rows straight from the database. The API hides
     them (404) and audits a reviewer's read; the database does not. Closing it is owner decision OD-12;
   * PROTOTYPE, not shipped: row-level security that closes the gap on PostgreSQL 14, with the pitfalls measured
@@ -295,9 +295,12 @@ def test_a_real_dwelling_record_is_refused_until_the_owner_decides(ops):
         # a simulated dwelling (every fixture of this repository) is registered as before
         d = dwelling(ops, b)
         assert d["created"] and ops.scalar("SELECT origin_class::text FROM asset WHERE wsp_id = :w", w=d["wsp_id"]) == "simulated"
-        # the explicit switch exists for the day the owner decides — and nothing in the code base passes it
-        ok = H.register_unit(w, kind="dwelling", idempotency_key="real-dwelling-0002", allow_real_restricted=True, **common)
-        assert ok["created"]
+        # the application switch exists for the day the owner decides — nothing in the code base passes it, and since
+        # migration 0012 passing it is not enough: the database itself refuses the record (the test below)
+        with pytest.raises(H.HierarchyRefused, match="twin privacy: a real dwelling record is not admitted"):
+            H.register_unit(w, kind="dwelling", idempotency_key="real-dwelling-0002", allow_real_restricted=True, **common)
+        assert ops.scalar("SELECT count(*) FROM asset WHERE kind = 'dwelling' AND origin_class <> 'simulated'") == 0
+        assert ops.scalar("SELECT count(*) FROM asset_registration WHERE idempotency_key = 'real-dwelling-0002'") == 0
     finally:
         w.dispose()
     from .conftest import REPO
@@ -305,6 +308,94 @@ def test_a_real_dwelling_record_is_refused_until_the_owner_decides(ops):
     users = subprocess.run(["git", "-C", str(REPO), "grep", "-l", "--untracked", "allow_real_restricted", "--", "*.py"], capture_output=True,
                            text=True).stdout.split()
     assert sorted(users) == ["twin/identity/hierarchy.py", "twin/tests/test_database_privilege_boundary.py"]
+
+
+REAL_DWELLING_INSERTS = {
+    # every way a credential with INSERT on asset could try to create a dwelling that does not rest on simulation
+    "plain insert": "INSERT INTO asset (wsp_id, kind, origin_class) VALUES (twin_mint_wsp_id('dwelling'), 'dwelling', '{origin}'::data_origin)",
+    "insert from a select": "INSERT INTO asset (wsp_id, kind, origin_class) SELECT twin_mint_wsp_id('dwelling'), 'dwelling', '{origin}'::data_origin",
+    "several rows, one of them real": "INSERT INTO asset (wsp_id, kind, origin_class) VALUES "
+                                      "(twin_mint_wsp_id('dwelling'), 'dwelling', 'simulated'), "
+                                      "(twin_mint_wsp_id('dwelling'), 'dwelling', '{origin}'::data_origin)",
+}
+GATE = "twin privacy: a real dwelling record is not admitted"
+
+
+def test_the_database_refuses_a_real_dwelling_record_whatever_the_application_passes(ops):
+    """Privacy requirement PRIV-DWL-02 (docs/privacy/privacy-traceability.md): the prohibition on real dwelling records
+    is enforced by the DATABASE (migration 0012), not only by register_unit(). It holds for direct SQL with the
+    worker's credential, for every real origin, and no runtime credential can switch it off. It is the safe default of
+    OD-12 / D-6 — NOT the access policy those decisions are about (the read gap stays pinned below)."""
+    b = ops.admit(ops.candidate("FAR"))
+    db = ops.db
+    su, worker = db.superuser(), db.worker()
+    engines = {name: db.engine(name) for name in RUNTIME}
+    try:
+        for origin in ("satellite_derived", "field_observation", "external_reference"):
+            for name, sql in REAL_DWELLING_INSERTS.items():
+                refused(worker, sql.format(origin=origin), GATE)                     # twin_worker: the only runtime writer of asset
+        # the credentials that cannot write an asset at all are refused before the gate is reached — also a refusal
+        for name in ("twin_api", "twin_reviewer"):
+            refused(engines[name], REAL_DWELLING_INSERTS["plain insert"].format(origin="external_reference"), "permission denied")
+        # COPY fires row triggers as well
+        raw = worker.raw_connection()
+        try:
+            cur = raw.cursor()
+            import io
+            import psycopg2
+            cur.execute("SELECT twin_mint_wsp_id('dwelling')")
+            wsp = cur.fetchone()[0]
+            with pytest.raises(psycopg2.Error, match=GATE):
+                cur.copy_expert("COPY asset (wsp_id, kind, origin_class) FROM STDIN", io.StringIO(f"{wsp}\tdwelling\texternal_reference\n"))
+            raw.rollback()
+        finally:
+            raw.close()
+        assert ops.scalar("SELECT count(*) FROM asset WHERE kind = 'dwelling'") == 0          # nothing was written by any of it
+        assert ops.scalar("SELECT count(*) FROM wsp_identity_ledger l WHERE NOT EXISTS (SELECT 1 FROM asset a WHERE a.wsp_id = l.wsp_id)") == 0
+
+        # an asset cannot BECOME a real dwelling afterwards: kind and origin are fixed at the insert (trg_asset_guard, 0002)
+        d = dwelling(ops, b)
+        refused(worker, "UPDATE asset SET origin_class = 'external_reference' WHERE wsp_id = :w", "twin", w=d["wsp_id"])
+        refused(worker, "UPDATE asset SET kind = 'dwelling' WHERE wsp_id = :w", "twin", w=b.wsp_id)
+
+        # no runtime credential can remove, disable or step around the gate
+        for name, eng in engines.items():
+            refused(eng, "ALTER TABLE asset DISABLE TRIGGER trg_asset_real_dwelling_gate", "must be owner")
+            refused(eng, "DROP TRIGGER trg_asset_real_dwelling_gate ON asset", "must be owner")
+            refused(eng, "CREATE OR REPLACE FUNCTION twin_real_dwelling_gate() RETURNS trigger LANGUAGE plpgsql AS "
+                         "'BEGIN RETURN NEW; END'", "must be owner|permission denied")
+            refused(eng, "SELECT set_config('session_replication_role', 'replica', false)", "permission denied")
+            refused(eng, "SET ROLE twin_owner", "permission denied to set role")
+        # the trigger is an ordinary, always-on row trigger owned by the schema owner; the function is not SECURITY DEFINER
+        assert q(su, """SELECT t.tgenabled::text, p.prosecdef, pg_get_userbyid(c.relowner), pg_get_userbyid(p.proowner)
+                          FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_proc p ON p.oid = t.tgfoid
+                         WHERE t.tgname = 'trg_asset_real_dwelling_gate'""") == [("O", False, "twin_owner", "twin_owner")]
+
+        # a database without the gate is not a ready twin database: the start-up check of every runtime credential says so
+        from PE.twin import schema_check
+        for name, eng in engines.items():
+            with eng.connect() as c:
+                assert schema_check.ready(c, db.model) == [], name
+        with su.begin() as c:
+            c.execute(text("ALTER TABLE asset DISABLE TRIGGER trg_asset_real_dwelling_gate"))
+        try:
+            for name, eng in engines.items():
+                with eng.connect() as c:
+                    found = schema_check.ready(c, db.model)
+                assert found == ["guard trg_asset_real_dwelling_gate on asset is DISABLED (tgenabled=D)"], (name, found)
+        finally:
+            with su.begin() as c:
+                c.execute(text("ALTER TABLE asset ENABLE TRIGGER trg_asset_real_dwelling_gate"))
+
+        # what is allowed still works: simulated dwellings, and real units of the kinds that are not restricted
+        again = dwelling(ops, b, "privacy-dwelling-0003")
+        assert again["created"]
+        part = H.register_unit(worker, kind="building_part", idempotency_key="real-part-gate-0001", provenance_uid=real_provenance(db),
+                               basis="a real record", actor_subject="weespas-user-0042", parent_wsp_id=b.wsp_id)
+        assert part["created"]
+    finally:
+        for e in (*engines.values(), su, worker):
+            e.dispose()
 
 
 PATHS = {

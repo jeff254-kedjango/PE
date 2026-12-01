@@ -13,13 +13,21 @@ from scripts import fetch_env_context as fe
 from scripts.aois import by_code
 
 
-def _root(tmp_path: Path, crops: dict) -> Path:
-    files = {}
+def _root(tmp_path: Path, crops: dict, *, validated: str = "PASS", stale: tuple = ()) -> Path:
+    """A SYNTHETIC rainfall manifest. `validated`: the status of the validation that covers every crop ("PASS",
+    "FAIL", or None for no validation record at all); `stale`: (provider, month) crops re-made after validation."""
+    files, validations = {}, {}
     for (provider, month), factor in crops.items():
         rel = f"processed/{provider}/{provider}.{month}.tif"
+        sha = f"{provider}-{month}".encode().hex().ljust(64, "0")[:64]
         files[rel] = {"role": "processed_crop", "provider": provider, "month": month, "to_monthly_total_mm_factor": factor,
-                      "units": "mm" if provider == "tamsat" else "mm/hr"}
-    (tmp_path / "manifest.json").write_text(json.dumps({"format": "pe-rainfall-manifest/1", "files": files}))
+                      "units": "mm" if provider == "tamsat" else "mm/hr",
+                      "sha256": "f" * 64 if (provider, month) in stale else sha}
+        if validated is not None:
+            v = validations.setdefault(f"{provider}:all", {"provider": provider, "status": validated, "crops": {}})
+            v["crops"][month] = sha
+    (tmp_path / "manifest.json").write_text(json.dumps({"format": "pe-rainfall-manifest/1", "files": files,
+                                                        "validations": validations}))
     return tmp_path
 
 
@@ -55,6 +63,32 @@ def test_missing_months_give_none_and_an_unknown_provider_or_chirps_is_refused(t
     assert out[0].value is None
     with pytest.raises(ValueError):
         fe.rainfall_crops(tmp_path, "chirps")
+
+
+@pytest.mark.parametrize("validated", [None, "FAIL"])
+def test_a_crop_that_is_not_covered_by_a_passing_validation_is_not_used(tmp_path, validated):
+    """A file in the data root is not rainfall evidence: the series reads only crops that dev/rainfall validated
+    (PASS) — not crops that were never validated, and not crops whose validation failed."""
+    months = [f"2020-{m:02d}" for m in range(1, 4)]
+    root = _root(tmp_path, {("tamsat", m): 1.0 for m in months}, validated=validated)
+    assert fe.rainfall_crops(root, "tamsat") == {}
+    out, _ = fe.fetch_rainfall_anomaly(by_code("huruma"), [date(2020, 1, 1)], provider="tamsat", root=root,
+                                       sampler=lambda *a: 50.0)
+    assert out[0].value is None
+
+
+def test_a_crop_changed_after_its_validation_is_not_used_and_the_others_are(tmp_path):
+    months = [f"2020-{m:02d}" for m in range(1, 4)]
+    root = _root(tmp_path, {("tamsat", m): 1.0 for m in months}, stale=(("tamsat", "2020-02"),))
+    assert sorted(fe.rainfall_crops(root, "tamsat")) == [(2020, 1), (2020, 3)]
+
+
+def test_one_providers_validation_does_not_cover_the_other(tmp_path):
+    root = _root(tmp_path, {("tamsat", "2020-01"): 1.0, ("imerg", "2020-01"): 744.0})
+    doc = json.loads((root / "manifest.json").read_text())
+    del doc["validations"]["imerg:all"]                       # only TAMSAT was validated
+    (root / "manifest.json").write_text(json.dumps(doc))
+    assert sorted(fe.rainfall_crops(root, "tamsat")) == [(2020, 1)] and fe.rainfall_crops(root, "imerg") == {}
 
 
 def test_no_chirps_download_remains():

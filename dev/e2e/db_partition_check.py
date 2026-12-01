@@ -17,7 +17,6 @@ the TCP retransmission timeout is ~15 min — dev/bench/RESULTS.md.)
 from __future__ import annotations
 
 import argparse
-import glob
 import os
 import shutil
 import subprocess
@@ -28,7 +27,10 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-BIN = Path(sorted(glob.glob("/usr/lib/postgresql/*/bin"))[-1])
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pgbin import pg_bin  # noqa: E402
+
+BIN = pg_bin()          # the server of this run (PE_PG_BIN), else the newest directory that holds a server
 AS_USER = ["unshare", "--user", "--map-user=1001", "--map-group=1001", "--"]   # postgres refuses root
 PORT = 25432
 BOUND_S = 10.0

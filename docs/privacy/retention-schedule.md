@@ -1,0 +1,74 @@
+# Retention schedule — recommendation awaiting approval
+
+> **Status: RECOMMENDED, NOT APPROVED.** Owner decision **OD-24** (with counsel). Nothing in this document is
+> implemented, and **no data is deleted automatically** on the strength of it. The legal references are engineering's
+> reading of Kenyan law as understood on 2026-12-01; they are **NOT VERIFIED by counsel** and must be confirmed before
+> any period is adopted. This is not legal advice.
+
+## 1. Rules that hold whatever periods are approved
+
+1. **The 24-month figure is an inactivity *review*, not a deletion deadline.** After 24 months without account
+   activity, the account enters a review: the holder is notified, a grace period runs, and then each data category is
+   treated by **its own** rule below.
+2. **Inactivity never removes** financial records, tax information, active transactions, records of an investigation,
+   dispute or legal proceeding, audit records, or anything a law requires to be kept. Where such a record must be kept
+   after a deletion request, its use is **restricted** to the purpose that justifies keeping it.
+3. **No table-wide or database-wide sweep.** A retention job is written per category, after the data inventory for
+   that category is confirmed, with a test that it removes only that category past its period.
+4. **Deletion is complete only when** search indexes, caches, downstream copies in other services, analytical
+   snapshots and the backup-expiry schedule are addressed. A backup is not edited; the record expires with the
+   backup's own retention, and a restore re-applies pending deletions.
+5. **Anonymise rather than delete** where the record has continuing statistical or integrity value without the
+   person (aggregated analytics, an audit chain whose subject is pseudonymised).
+
+## 2. Legal references to confirm (counsel)
+
+| Reference | What engineering understands it to require | Bears on |
+|---|---|---|
+| Data Protection Act, 2019 (Kenya), s. 25, s. 39 | personal data kept no longer than necessary for its purpose, unless retention is required or authorised by law, reasonably necessary for a lawful purpose, authorised by the data subject, or for historical / statistical / research purposes | every personal category |
+| Data Protection Act, 2019, s. 40; Data Protection (General) Regulations, 2021 | rights to rectification and erasure; a response to an erasure request within a short statutory period (understood as 14 days); a retention schedule and periodic review are expected of a controller | deletion workflow, this schedule |
+| Tax Procedures Act, 2015, s. 23 | records needed to determine tax liability kept for 5 years from the end of the reporting period | receipts, commission, settlements |
+| Companies Act, 2015 (accounting records) | accounting records kept for 7 years | ledger, settlements, payouts |
+| Proceeds of Crime and Anti-Money Laundering Act, 2009 | transaction and identification records kept for at least 7 years **if** the platform is a reporting institution for the payment activity | payment rail, KYC-type records |
+| Limitation of Actions Act (Cap. 22) | contract claims 6 years; most tort claims 3 years | dispute evidence, structural-flag records |
+| Engineers Act, 2011 / professional-record norms | retention of professional inspection records (period not established here) | structural flags, inspection evidence |
+
+The existing provisional table in [06 §5](../insar-city-digital-twin/06-security-privacy-governance.md#5-retention-and-deletion)
+(twin-scoped; "account and contact: while active + 12 months"; "audit logs: 7 years") is **superseded as a
+recommendation** by this schedule and stays as the historical record. The two differ on the account period (12 months
+after activity there, a 24-month review here): that difference is part of OD-24.
+
+## 3. Recommended schedule by category
+
+"Store" names where the data lives today (verified in the code on 2026-12-01).
+
+| # | Category | Store | Recommended retention | On inactivity review (24 months) | On a deletion request | Reasoning | Approval |
+|---|---|---|---|---|---|---|---|
+| R-01 | Account identity and contact (name, phone, email, avatar) | Weespas `users` | while the account is active | notify; after a 90-day grace period, delete — unless R-05 … R-09 need a pseudonymous key | delete; keep a pseudonymous subject key where R-05 … R-09 require linkage | minimum necessary for an account the holder no longer uses | owner + counsel |
+| R-02 | Authentication and device sessions (IP address, user agent, session ids) | Weespas `auth_sessions`, revocation log | 90 days after the session ends; revocation log until the longest token lifetime has passed | covered by the period | deleted with the account | security investigation value falls quickly; IP addresses are personal data | owner |
+| R-03 | Contact-form submissions (name, email, phone, message, IP) | Weespas `contact_submissions` | 12 months from submission | n/a (not tied to an account) | delete on request by the submitter | purpose is answering an enquiry; none is read after it is handled | owner |
+| R-04 | Behavioural analytics (visitor sessions, searches, property views, GeoIP) | Weespas analytics tables | identifiable rows 13 months; then aggregated or anonymised | anonymise | anonymise | year-on-year comparison needs 13 months; aggregates carry no person | owner |
+| R-05 | Billing, entitlements, payment ledger, metering | Weespas `payment_ledger` (append-only) and billing tables | **7 years** from the end of the financial year | **not affected by inactivity** | **retained**; use restricted to tax, accounting and dispute purposes; subject pseudonymised where the law allows | tax (5 years) and accounting (7 years) records; the longer period governs | counsel |
+| R-06 | Commerce orders, order events, receipts, settlements, payouts | Commerce `orders`, `order_events`, `receipts` (append-only) | **7 years** from the end of the financial year | **not affected by inactivity** | **retained** and restricted, as R-05; the buyer's display name removed from shop-facing views | the shop owner's and the platform's accounting records; also the customer's own receipts | counsel |
+| R-07 | Shop business data (catalogue, stock, shop profile) | Commerce | while the shop exists; 12 months after it is closed | review with the account | delete, except what R-06 retains | the owner's business data; no purpose after closure beyond a short recovery window | owner |
+| R-08 | Shop viewer events (viewer id, last position) | Commerce `shop_view_events` | 90 days | covered by the period | delete | location-bearing behavioural data; the live-viewer feature needs only recent events | owner |
+| R-09 | Audit records (restricted-access audit, notification audit chain, role and privilege changes when built) | twin `restricted_access_audit`; Weespas `notification_audit` | **7 years**; never editable | **not affected** | **retained**; the subject pseudonymised after account deletion | accountability for access to confidential data; limitation periods | counsel |
+| R-10 | Disputes, investigations, legal holds | to be built | until the matter is closed + the applicable limitation period (6 years for contract) | **not affected** | **retained** under hold | evidence must outlast the claim period | counsel |
+| R-11 | Structural flags and inspection evidence | Weespas flags; twin evidence (planned) | **7 years** after the inspection (provisional), then review | **not affected** | not deletable unilaterally where a professional or public-safety record duty applies; access restricted instead | building-safety record; the professional-record period is not established | counsel |
+| R-12 | Listings and listing media | Weespas listings, uploads | while published; 12 months after withdrawal | review with the account | delete media and listing; aggregated statistics kept | no purpose once withdrawn, beyond dispute handling | owner |
+| R-13 | Private property documents (floor plans, ownership documents) — when built | not built | while the owner keeps them shared or stored; deleted on withdrawal | notify the owner; never published | delete at once | the owner's confidential documents | owner |
+| R-14 | Dwelling-level records | twin (synthetic only; real records refused) | not applicable until OD-12 and D-6 are decided | — | — | no real record exists | OD-12, D-6 |
+| R-15 | Deletion-request records | Weespas `deletion_requests` (keeps a name snapshot and reason) | 12 months, then the name snapshot removed (the fact and date of deletion kept) | n/a | — | proof that a request was honoured, without keeping the identity | owner |
+| R-16 | Contributed datasets (future) | contribution platform (ADR-0014) | per the contribution's declared purpose and permitted use | — | withdrawal handled per the permitted-use record; derived products versioned | separate permissions for publication and training use | OD-21, owner |
+| R-17 | Backups | `ops/backup` (encrypted archives) | the disaster-recovery retention already documented (`ops/README.md`) | — | not edited; deletions re-applied on restore; the record expires with the backup | a backup is a point-in-time copy | owner |
+| R-18 | Operational logs (application, gateway) | files / journald | 90 days; must not contain secrets or personal contact data | — | — | diagnosis value is short-lived | owner |
+
+## 4. What approval is needed, and what engineering does meanwhile
+
+- **OD-24 (owner, with counsel):** confirm or change each period; confirm the legal references; decide the grace
+  period of the inactivity review and its notification channel.
+- **Proceeds independently:** the data inventory per category (this table is its first version), the audit-safe
+  deletion design (R-05, R-06, R-09 are append-only tables with database guards — a retention job must never weaken
+  those guards), and the tests each job will need.
+- **Does not proceed:** any deletion or anonymisation job, any change to the append-only guards, any automatic
+  account removal.

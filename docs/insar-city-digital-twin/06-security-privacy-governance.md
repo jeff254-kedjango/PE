@@ -4,6 +4,14 @@
 > model §1, data-API access §2, session introspection §11.12) and does not weaken any of them.
 > Trust diagram: [diagrams/05-security-trust-boundaries.md](diagrams/05-security-trust-boundaries.md).
 >
+> **Platform policy (2026-12-01).** The canonical privacy and data-access policy of the whole Weespas platform is
+> [`docs/privacy/README.md`](../privacy/README.md), with its requirements
+> [traceability record](../privacy/privacy-traceability.md), [access matrix](../privacy/access-matrix.md) and
+> recommended [retention schedule](../privacy/retention-schedule.md). This document remains the **digital twin's**
+> design: its data classes C0–C5 and access categories apply that policy to twin data. Where the two differ, the
+> platform policy governs; §5 below (retention, provisional) is kept as the earlier record and is superseded as a
+> recommendation by the platform schedule (owner decision OD-24).
+>
 > **Legal note:** this is an engineering design, not legal advice. Legal obligations under the Kenya
 > Data Protection Act, 2019 and the ODPC regulations must be confirmed by qualified counsel. The
 > regulatory facts below are graded `S` (search-attributed, page not read; see

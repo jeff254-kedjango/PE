@@ -103,7 +103,9 @@ Prerequisites:
 - The runs are started from a terminal that outlives the agent session (for example `nohup` or `tmux`), so that the
   W1 failure cannot recur.
 
-Commands, run one after another and never in parallel (or `LEVELS="1 2 4" bash .ci-work/m5-1c/scripts/bench_chain.sh`):
+Commands, run one after another and never in parallel. `dev/m5/stage2_chain.sh` runs exactly this loop after its
+preflight, detached from the terminal (the earlier `.ci-work/m5-1c/scripts/bench_chain.sh` exists only in the checkout
+that created it):
 
 ```sh
 cd /tmp
@@ -129,6 +131,37 @@ Each level must leave:
 
 Then set `STAGE = "II"` in `.ci-work/m5-1c/scripts/build_acceptance.py` and run it. M5.1c is COMPLETE only if every
 A1–F2 gate is then PASS.
+
+### 6.1 State on 2026-12-01, and what must be settled before the runs
+
+Read-only inspection from a clean checkout of `b5f6e46`; no benchmark was started (the host was shared with a second
+engineering session, load average 6–20).
+
+1. **The evidence directory is per checkout.** `.ci-work/m5-1c/` (the original acceptance contract, the Stage I
+   evidence, `build_acceptance.py`, `bench_chain.sh`) is ignored by Git and exists only in the checkout that produced
+   it. A fresh checkout or another session has none of it. Until the contract and `build_acceptance.py` are kept
+   somewhere every checkout can read (a tracked copy is recommended), the gate-by-gate status can be computed only
+   in the original checkout. The chain itself is now tracked: `dev/m5/stage2_chain.sh` (`--preflight` runs the
+   checks only).
+2. **The candidate is no longer the Stage I tree.** The harness measures the working tree. Stage I was recorded on
+   top of `85bfbad`; `main` is now `b5f6e46` (M5.2 Workstream 1 and later), and `twin/identity/` differs from the
+   Stage I tree in 13 files (`git diff --stat fe86151 HEAD -- twin/identity`), including `importer.py` and
+   `datasets.py`; this change adds migration `0012` to the candidate as well. A Stage II run
+   from today's tree therefore records a different candidate digest from the one in the Stage I reports, and
+   `build_acceptance.py` compares the two. Either Stage II is measured on the **integrated** tree and the Stage I
+   checks (A1–C4) are rerun on that same tree, or Stage II is measured on the Stage I tree (`fe86151`) in a separate
+   checkout. The first is recommended: it is the implementation that will be kept. The choice is recorded before the
+   run, not after it.
+3. **Workload provenance: PASS** on 2026-12-01 (`dev/m5/workload_provenance.py`): 10 of 10 acquisition files
+   (3 584 802 911 bytes), 17 of 17 raw inputs of the M4 run, the sample's parent run and manifest
+   (`cf8d086a…6e29`), 2 288 771 rows per import.
+4. **`pgrep` cannot see another session** on this host (separate PID namespaces and `/tmp`). `compare_import.py`
+   now takes a host lock for a measured run (no `--import-arg`) and is refused (exit 75) while another measured run,
+   or a disk-heavy suite of the same session, holds it (`dev/m5/host_lock.py`; tests
+   `test_two_measured_runs_never_share_the_host…`, `test_a_measured_comparison_and_a_full_scale_import_are_refused…`).
+   The thresholds, the run design and the reports are unchanged.
+
+D1–D8, E1–E4, F1 and F2 remain **NOT VERIFIED**. Nothing was measured in this inspection.
 
 ## 7. Limits
 

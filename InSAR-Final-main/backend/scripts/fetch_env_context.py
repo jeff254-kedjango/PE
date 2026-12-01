@@ -459,9 +459,20 @@ def rainfall_crops(root: Path, provider: str) -> dict[tuple[int, int], dict]:
     doc = json.loads(path.read_text(encoding="utf-8"))
     if doc.get("format") != "pe-rainfall-manifest/1":
         raise ValueError(f"{path}: not a pe-rainfall-manifest/1 manifest")
+    # The validation gate (dev/rainfall pipeline.validate records it): a crop is used only while a PASS validation
+    # names its CURRENT SHA-256, and no FAIL validation names it. A crop that was never validated, failed, or was
+    # re-made since is not rainfall evidence — its presence in the data root is not enough.
+    passed, failed = set(), set()
+    for v in (doc.get("validations") or {}).values():
+        if v.get("provider") != provider:
+            continue
+        pairs = {(month, sha) for month, sha in (v.get("crops") or {}).items()}
+        (passed if v.get("status") == "PASS" else failed).update(pairs)
     out = {}
     for rel, rec in doc.get("files", {}).items():
         if rec.get("role") == "processed_crop" and rec.get("provider") == provider:
+            if (rec.get("month"), rec.get("sha256")) not in passed - failed:
+                continue
             y, m = int(rec["month"][:4]), int(rec["month"][5:7])
             out[(y, m)] = {**rec, "path": root / rel}
     return out

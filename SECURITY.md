@@ -1143,7 +1143,17 @@ review grant (`TWIN_IDENTITY_REVIEW_GRANT`), audit events, per-process limits
 (`TWIN_API_AUTH_FAILURES_PER_MINUTE`, `TWIN_API_DECISIONS_PER_MINUTE`, `TWIN_API_TRUSTED_PROXIES`) — are documented
 in `twin/README.md` and `docs/insar-city-digital-twin/m5-2/ws1-residual-hardening-report.md`. Known gap, pinned by a
 test and left for the owner (OD-12): `twin_api` can read dwelling rows directly; the API hides them, the database
-does not (`twin/tests/test_database_privilege_boundary.py`).
+does not (`twin/tests/test_database_privilege_boundary.py`). Since migration `0012` (2026-12-01) the **database**
+refuses a real (non-simulated) dwelling record for every caller — the prohibition no longer rests on the application
+alone, and a twin database without that trigger is reported as not ready; the read restriction itself is still the
+open decision. Every actor's outcome on a dwelling record is in `docs/privacy/access-matrix.md` §1
+(`twin/tests/test_dwelling_access_matrix.py`).
+
+**Privacy.** The platform privacy and data-access policy, its requirement traceability, the access matrix and the
+recommended retention schedule are in `docs/privacy/` (engineering direction since 2026-12-01; formal and legal
+approval: OD-22). It is applied inside the existing milestones, and the controls this document describes are its
+implementation where they exist; the traceability record names the gaps (for example: no general audit record in
+Weespas, an unaudited administrator bypass of listing ownership, staff directory access without a job scope).
 
 **Backups** are taken by a per-database backup role — member of no role (no longer `pg_read_all_data`,
 which read every database of the cluster), explicit SELECT on its own database's tables, sequences and

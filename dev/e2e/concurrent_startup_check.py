@@ -14,7 +14,6 @@ imports), and requires every one to exit 0. `--trials` repeats it on a new datab
 from __future__ import annotations
 
 import argparse
-import glob
 import shutil
 import socket
 import subprocess
@@ -23,7 +22,10 @@ import tempfile
 import time
 from pathlib import Path
 
-BIN = Path(sorted(glob.glob("/usr/lib/postgresql/*/bin"))[-1])
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pgbin import pg_bin  # noqa: E402
+
+BIN = pg_bin()          # the server of this run (PE_PG_BIN), else the newest directory that holds a server
 WORKER = r'''
 import os, sys, time
 sys.path.insert(0, os.environ["PE_ROOT"])

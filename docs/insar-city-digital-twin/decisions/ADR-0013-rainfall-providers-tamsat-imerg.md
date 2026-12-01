@@ -59,9 +59,19 @@ Rules:
 ## Risks
 - **IMERG is not verified on a real granule.** No Earthdata credentials exist on the build host, so only the archive's
   metadata (sizes, names) is verified for real; the IMERG reader and the login flow are verified on files and a server
-  that reproduce the published structure.
+  that reproduce the published structure — synthetic fixtures, not provider data. The real CMR record of the 2020-01
+  granule publishes no checksum (observed 2026-12-01): when a provider publishes one it is verified, otherwise the
+  integrity checks are the exact published size and the reader's structural checks.
+- **CHIRPS access is not a blocker and is not worked on.** CHIRPS remains only as the record of the accepted M3
+  generation (its data source row, its raster assets, the M3 validator's inventory): backward compatibility, not a
+  rainfall dependency.
 - **Legal review of both sources is pending.**
 
 ## Evidence
 - `dev/rainfall/README.md` §Evidence.
-- `.ci-work/engineering-phase/evidence/rainfall/`: archive size survey, real TAMSAT acquisition, processing and validation.
+- `.ci-work/engineering-phase/evidence/rainfall/` (git-ignored; present in the checkout that produced it): the real
+  TAMSAT 2020 acquisition, processing, validation, reproducibility, twin ingestion and the interrupted-download
+  recovery of 2026-12-01; the IMERG acquisition stopped at the credentials. Register rows RAIN-01 … RAIN-12.
+- Implementation since the decision (2026-12-01, `dev/rainfall` 1.1.0): a published checksum is verified when the
+  provider publishes one; the validation result is recorded with the crops it covers and consumers read only validated
+  crops; the bundle is reproducible (no wall-clock time), so a repeated bundle is the same generation in the twin.

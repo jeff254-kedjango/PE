@@ -31,6 +31,7 @@ from sqlalchemy import text
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as X  # noqa: E402
+import host_lock as HL  # noqa: E402
 import source_identity as SI  # noqa: E402
 
 from PE.ops.db import privileges as P  # noqa: E402
@@ -125,10 +126,14 @@ def main() -> int:
                     help="continue in the cluster an earlier --full run left (its import is resumed, not started again)")
     a = ap.parse_args()
     X.require_own_checkout()
-    out = X.guard_out(a.out)
-    work = X.guard_out(a.work or out / "pg")
     if a.attach and not a.full:
         raise SystemExit("--attach continues a --full run")
+    # The one full-scale run holds the host lock from before it creates its cluster until it ends: no second
+    # full-scale import and no Stage II comparison, in this or another session, and no disk-heavy suite of this
+    # session (host_lock.py; full-scale-runbook.md §3). Sample runs of the test tools take none.
+    held = HL.acquire(f"M5.1 full-scale evidence import, label {a.label} (import_benchmark.py --full)") if a.full else None
+    out = X.guard_out(a.out)
+    work = X.guard_out(a.work or out / "pg")
     # Disk first: a full run needs the database (≈ 25 GB estimated), its WAL between checkpoints and staging bloat;
     # the sample needs one 1.7 GB database at a time plus WAL.
     X.require_free(work, (60 if a.full else 12) * 1024 ** 3, "evidence import benchmark")
@@ -152,6 +157,8 @@ def main() -> int:
                                    "ORDER BY the primary key … ON CONFLICT DO NOTHING, checkpoint row, staging emptied); "
                                    "registration and completion one transaction each",
            "environment": X.environment(cluster)}
+    if held is not None:
+        doc["environment"]["host_lock"] = {k: v for k, v in held.record.items() if k != "token"}
     for o in manifest["outputs"]:
         doc["expected_rows"][o["dataset"]] = doc["expected_rows"].get(o["dataset"], 0) + o["rows"]
     ok = True

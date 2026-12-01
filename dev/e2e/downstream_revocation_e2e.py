@@ -90,7 +90,9 @@ def note(text: str) -> None:
 
 
 def _pgbin() -> Path:
-    return Path(sorted(Path("/usr/lib/postgresql").glob("*/bin"))[-1])
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from pgbin import pg_bin              # the server of this run (PE_PG_BIN), else the newest directory that holds a server
+    return pg_bin()
 
 
 def require_free(*names: str) -> None:

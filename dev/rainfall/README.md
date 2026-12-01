@@ -22,12 +22,23 @@ or substitutes one for the other.
 
 ## Status
 
+Three kinds of evidence are kept apart everywhere in this directory: **synthetic fixtures** (the unit tests: files
+with each provider's structure and invented values), **real provider metadata** (archive listings, NASA CMR granule
+records) and **real acquired provider data** (files downloaded from the provider). A row says "real data" only for
+the third.
+
 | Capability | TAMSAT 3.1 | IMERG V07B |
 |---|---|---|
-| Discovery, published sizes, download limits | **Implemented and verified** on the real archive (526 files) | **Implemented and verified** on the real archive (333 granules via CMR; exact sizes confirmed by HEAD) |
-| Download: HTTPS policy, resume, size limit, exact-size check | **Implemented and verified** on real downloads (2020) | **Implemented but not fully verified**: the Earthdata login flow and download are tested against a local server reproducing NASA's redirects. **Blocked for real data** by a missing NASA Earthdata Login account on the build host |
-| Reading, orientation, cropping, NoData | **Implemented and verified** on real files (cell-for-cell check against the netCDF) | **Implemented but not fully verified**: verified on files with IMERG's published structure (HDF5, `[time, lon, lat]`, south-first, float32 coordinates). No real granule has been read |
-| Validation, bundle, twin ingestion | **Implemented and verified** on the real 2020 crops (report and twin generation in Evidence) | **Implemented and verified** on structural fixtures and synthetic bundles |
+| Discovery, published sizes, download limits | **Verified on real provider metadata**: the 526-file archive was measured on 2026-11-30 (the figures are constants in `providers.py`; the listing itself is not kept in the repository) | **Verified on real provider metadata**: 333 granules via NASA CMR (2026-11-30); the CMR record of 2020-01 retrieved again on 2026-12-01 (17 953 168 bytes; **it publishes no checksum**) |
+| Download: HTTPS policy, resume, size limit, exact-size check | **Verified on real acquired data (2026-12-01)**: 2020-01 … 2020-12, 12 of 12 files, 58 198 346 bytes, each at exactly its published size, first attempt; and a real interrupted download (killed at 786 432 bytes) resumed to the published size | **Implemented; verified on synthetic fixtures only**: the Earthdata login flow, redirects, resume and checksum comparison are tested against a local server. **Blocked for real data**: no NASA Earthdata Login account on the build host (the acquisition stops with exit status 3 before anything is sent to the login host — observed 2026-12-01) |
+| Reading, orientation, cropping, NoData | **Verified on real acquired data**: the 12 files of 2020; `Grid.test_real_tamsat_file` compares the crop cell for cell with the provider's netCDF | **Implemented; verified on synthetic fixtures only** — files with IMERG's published structure (HDF5 name, `[time, lon, lat]`, south-first, float32 coordinates). **No real granule has been read.** The reader refuses a file whose unit, axes, lattice or time differ, so a real granule that deviates is refused, not misread |
+| Validation, bundle, twin ingestion | **Verified on real acquired data**: validation PASS on all 7 checks for 2020; bundle `rainfall-bundle-600c05f4e530.json`; ingested into a disposable twin database (12 raster assets, 5 verification counts 0, repeat ingest a no-op) | **Implemented; verified on synthetic fixtures and synthetic bundles only** |
+| Reproducibility | **Verified on real acquired data**: the 12 files processed in two independent data roots give byte-identical crops and the same bundle (GDAL 3.4.1) | **Verified on synthetic fixtures only** |
+
+The real TAMSAT evidence of 2026-12-01 is that day's acquisition. An earlier real 2020 acquisition is described in
+the commit of 2026-11-30, but none of its files or reports were present on 2026-12-01 (the shared data root held an
+empty manifest and a 0-byte partial file); the statements above rest only on what was produced and kept on
+2026-12-01.
 
 **What closes IMERG:**
 1. Create a free NASA Earthdata Login account.
@@ -45,7 +56,13 @@ deviates is therefore refused, not misread.
   1. Read the provider's published size.
   2. Download to `.part` and resume with `Range` after an interruption.
   3. Keep the file only when it has exactly the published size and stays within the download limit.
-  4. Record its SHA-256 in `manifest.json`.
+  4. Compare it with the provider's **published checksum** when there is one (the NASA CMR granule record's
+     `Checksum`: MD5, SHA-1, SHA-256, SHA-384 or SHA-512). A file of the published size whose content differs is
+     **not kept**. No checksum, or an algorithm that is not computed here, is recorded as *not verified* — never as
+     verified. (TAMSAT publishes none; the real CMR record of IMERG 2020-01 carries none either, so for a real IMERG
+     granule today the integrity checks are the exact published size and the reader's structural checks.)
+  5. Record its SHA-256, the published size and its source, the checksum result, the URL, the retrieval time, the
+     attempts and the resume offset in `manifest.json`.
 
   Network rules are the same as `dev/scripts/download_m3_inputs.py`:
   - https only, port 443, exact host and path allowlist;
@@ -68,6 +85,15 @@ deviates is therefore refused, not misread.
   - values: finite and within physical plausibility (TAMSAT ≤ 3000 mm per month, IMERG ≤ 10 mm/hr);
   - NoData inside the extents (proposed: TAMSAT ≤ 2 %, because the Mombasa extent touches the coast; IMERG 0 %);
   - units.
+
+  The result is also recorded in `manifest.json` (`validations`) with the SHA-256 of every crop it checked. **A crop
+  is "validated" only while a PASS record names its current SHA-256**, and no FAIL record does
+  (`pipeline.validated_crops`). The InSAR consumer (`scripts/fetch_env_context.py`) reads only such crops: a crop
+  that was never validated, failed, or was re-made after validation is not used.
+- **Reproducibility.** The same provider files give the same crops, byte for byte, with the same GDAL build (the
+  GDAL version is recorded per crop). The bundle holds no wall-clock time, so its SHA-256 names its content: bundling
+  the same validated files again writes the same file, and the twin answers "already ingested". Times (retrieved,
+  processed, validated) are kept in the manifest and the validation report.
 - **Bundle and ingest.** `bundle` writes `pe-rainfall-bundle/1`, which authenticates itself with a SHA-256 over its own
   content. `python -m PE.twin.ingest_rainfall` registers one generation in the twin database:
   - one provenance record per provider (`rain.tamsat_v3_1`, `rain.gpm_imerg_v07b`; migration 0011);
@@ -102,6 +128,11 @@ The whole TAMSAT archive is 526 files, about 2.4 GB. At the 20 KB/s measured fro
 cd dev && /usr/bin/python3 -m unittest discover -s rainfall/tests -t . -v      # CI: step rainfall-unittest of ci/test-backend.sh twin
 PE_RAINFALL_REAL_TAMSAT=/path/rfe2020_01.v3.1.nc /usr/bin/python3 -m unittest rainfall.tests.test_rainfall.Grid.test_real_tamsat_file
 ci/test-backend.sh twin tests/test_ingest_rainfall.py                       # twin integration on throwaway PostgreSQL / PostGIS
+ci/test-backend.sh insar tests/test_rainfall_context.py                     # the InSAR consumer: one provider, validated crops only
+
+# a real bundle into a DISPOSABLE twin database (provision, migrate, ingest, verify, repeat) — nothing live is touched
+ALIAS=$(mktemp -d); ln -s "$PWD/.." "$ALIAS/PE"; export PYTHONPATH=$ALIAS
+../.ci-work/venvs/twin/bin/python rainfall/twin_ingest_check.py <data root>/bundles/rainfall-bundle-<sha12>.json --data-root <data root>
 ```
 
 The unit tests use files with each provider's exact structure, filled with **synthetic** values that encode each cell's
@@ -112,14 +143,30 @@ CMR and NASA Earthdata Login. No external network, DNS or credentials are used.
 
 Measured results and the acceptance criteria RAIN-01 … RAIN-12 are in
 [`docs/insar-city-digital-twin/engineering-acceptance-register.md`](../../docs/insar-city-digital-twin/engineering-acceptance-register.md).
-Logs are in `.ci-work/engineering-phase/evidence/rainfall/`:
-- `01-archive-sizes.json`: every file of both archives;
-- `02-…`: the real TAMSAT 2020 acquisition;
-- `03-…` onwards: processing, validation, bundle and twin ingestion.
+The logs and reports of the run of 2026-12-01 are in `.ci-work/engineering-phase/evidence/rainfall/` (git-ignored:
+they exist in the checkout that produced them), and the data root of that run is
+`~/.local/share/pe-rainfall-a41c504f/` (the 12 provider files, the crops, the manifest, the validation report, the
+bundle):
+- `acquire-tamsat-2020.log`: the real acquisition, with time and peak memory;
+- `process-`, `validate-`, `bundle-tamsat-2020.log`; `real-tamsat-cell-for-cell-test.log`;
+- `reproducibility-real-tamsat.json`; `twin-ingest-real-tamsat-2020.json`;
+- `interrupt-1.log`, `interrupt-2-resume.log`: the interrupted real download and its resume;
+- `acquire-imerg-2020-blocked.log` and the real CMR granule record: IMERG stops at the credentials.
+
+The archive survey of 2026-11-30 (`01-archive-sizes.json`) was not present on 2026-12-01 and was not repeated: its
+figures (526 files, 333 granules, the largest file of each) are the constants in `providers.py`.
 
 ## Limitations
 
-- IMERG has not been downloaded or read on real data: no Earthdata account exists on the build host.
+- IMERG has not been downloaded or read on real data: no Earthdata account exists on the build host. Everything
+  said about IMERG data handling rests on synthetic fixtures; its fixture is a netCDF-4 file under an `.HDF5` name
+  with invented values, and the time epoch, fill value and attributes of a real V07B granule are confirmed only when
+  one is read.
+- A resumed download is appended to the partial file without an `If-Range` check. A file replaced on the server by
+  one of the **same size** between two attempts would be accepted for TAMSAT (which publishes no checksum); for a
+  provider that publishes one, the checksum comparison refuses it.
+- The crop file name of IMERG carries `v07` (the product version's first token); the layer, the manifest and the
+  bundle carry the full `07 (V07B)`.
 - The NoData thresholds and the plausibility ceilings are **proposed** engineering values, not owner-approved targets.
 - Accuracy of either estimate against ground truth is not assessed here. Rain-gauge comparison belongs to the
   real-world evaluation phase.

@@ -294,6 +294,9 @@ TWIN = RoleModel(
         Guard("restricted_access_audit", "trg_restricted_access_audit_stamp", "twin_restricted_access_audit_stamp",
               ROW_BEFORE_INSERT_TGTYPE),
         Guard("asset", "trg_asset_unit_final_state", "twin_asset_unit_final_state", ROW_BEFORE_UPDATE_ONLY_TGTYPE),
+        # 0012 (dwelling privacy, OD-12 / D-6 open): the database refuses a dwelling that does not rest on simulation.
+        # A twin database without this trigger is not ready: start-up and the deployment check report it.
+        Guard("asset", "trg_asset_real_dwelling_gate", "twin_real_dwelling_gate", ROW_BEFORE_INSERT_TGTYPE),
     ),
     # PostGIS is not a trusted extension: the provisioning superuser creates it.
     extensions=("postgis",),

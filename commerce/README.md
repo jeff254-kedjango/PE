@@ -46,6 +46,13 @@ node commerce/e2e/run_all.js     # live checks against a running stack (commerce
 ## Limitations
 
 - The payment rail is a stub, so no real money moves.
+- **Privacy (platform policy, `../docs/privacy/`).** A shop's orders, receipts and settlement are readable only by
+  the parties; one owner never reads another's shop; staff and administrators have no route to a shop's finances;
+  a shop is listed on WeStock only by its owner's switch (default off) — all enforced in the application and tested.
+  Not implemented: financial delegates and shop managers (resource-level grants); database-level isolation between
+  shops (one runtime role reads every shop's rows). Awaiting the owner: which figures a WeStock listing publishes,
+  and an explicit viewer setting for sharing a phone number with a shop (today: following the shop). See
+  [`privacy-traceability.md`](../docs/privacy/privacy-traceability.md) PRIV-SHOP-01 … 07.
 - The demo seeders (`dev/commerce-*-demo.sh`) fabricate synthetic sellers and are double-gated off in production.
 - Commerce does no matching or identity resolution, so the project's deferred real-world evaluation phase does not
   apply to it. Engineering performance targets are listed in the project's acceptance register.

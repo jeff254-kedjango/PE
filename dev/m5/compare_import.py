@@ -60,6 +60,7 @@ import psycopg2
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
+import host_lock as HL  # noqa: E402  (no package import: flock on two fixed paths)
 import source_identity as SI  # noqa: E402  (no package import: it hashes and copies files)
 
 # The durable settings of the M5 benchmark clusters — the same values as dev/m5/common.py BENCH_SETTINGS (that
@@ -307,6 +308,10 @@ def main() -> int:
                     help="an argument passed to every importer of BOTH variants (e.g. --evidence-class=artificial_test_fixture for a "
                          "smoke test on an artificial run); the acceptance comparison uses none: the importer's defaults")
     a = ap.parse_args()
+    # A measured comparison (no --import-arg: the acceptance workload) holds the host lock for its whole duration: no
+    # other measured run, in this or another session, and no disk-heavy suite of this session runs beside it
+    # (host_lock.py). A smoke run on an artificial fixture (--import-arg …) is not a measurement and takes none.
+    held = None if a.import_arg else HL.acquire(f"M5 importer comparison, {a.workers} importer(s) (compare_import.py)")
     out = a.out.expanduser().resolve()
     ignored = REPO / ".ci-work"
     if (REPO == out or REPO in out.parents) and not (ignored == out or ignored in out.parents):
@@ -382,6 +387,8 @@ def main() -> int:
     try:
         cluster = state["cluster"] = Cluster(work / "pg").start()
         env_doc = environment(cluster)
+        env_doc["host_lock"] = ({k: v for k, v in held.record.items() if k != "token"} if held else
+                                "not taken: a smoke run with --import-arg is not a measurement")
 
         def unit(variant: str, label: str) -> dict:
             target = runs_dir / f"{label}.json"

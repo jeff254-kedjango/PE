@@ -92,7 +92,9 @@ def register_unit(engine, *, kind: str, provenance_uid: str, basis: str, actor_s
 
     A RESTRICTED kind (a dwelling) is registered only from a record that rests on simulation: a real dwelling record
     is refused unless `allow_real_restricted` is passed — which is an owner decision (D-6: the DPIA; OD-12: the
-    restriction enforced in the database), not a default and not something a caller of this function decides."""
+    restriction enforced in the database), not a default and not something a caller of this function decides.
+    Passing it is not enough: since migration 0012 the DATABASE refuses a dwelling that does not rest on simulation
+    (trg_asset_real_dwelling_gate), until the migration that implements the owner's OD-12 decision replaces it."""
     if kind not in KINDS:
         raise ValueError(f"kind is one of {', '.join(KINDS)}")
     if not 8 <= len(idempotency_key or "") <= 200:

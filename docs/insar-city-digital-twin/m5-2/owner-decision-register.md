@@ -463,3 +463,123 @@ Nothing here is decided by engineering.
 | **D-7, D-12** | Confirm the M5.1 database rules (an identity only through an admission; sealed evidence) | they are on; confirmation makes them policy | confirm / relax | confirm | all |
 | **D-8, D-9, D-10** | A separate identity-writer role; which run is current; the full-scale acceptance run on a fresh cluster | operational design | per each entry in `m5-1/owner-decisions.md` | as recommended there (D-8 split, D-9 explicit activation, D-10 fresh cluster) | all |
 | **IMERG credentials** (not a policy decision) | a NASA Earthdata Login account for the project, with the GES DISC application approved | without it no real IMERG granule can be downloaded (ADR-0013) | create the account / decide whose account it is | create a project account; keep its credentials out of the repository (`~/.netrc`, mode 600) | everything; IMERG is tested against a local server |
+
+---
+
+# Update — platform privacy directive of 2026-12-01 (OD-12 state; OD-22 … OD-25 added)
+
+Still nothing is decided here. The owner directive of 2026-12-01 established the
+[Weespas platform privacy and data-access policy](../../privacy/README.md) as a cross-cutting engineering requirement
+(not a milestone) and asked for the decisions it needs to be recorded with options. This update records what
+engineering did without a decision, and the four decisions the policy adds.
+
+## OD-12 — state on 2026-12-01: OPEN (not approved). The prohibition now holds in the database; the read gap does not
+
+| | Before | Now |
+|---|---|---|
+| A real dwelling record can be created | refused by `register_unit` (application only): a holder of the `twin_worker` credential could insert one with SQL | **refused by the database for every caller** (migration `0012`, `trg_asset_real_dwelling_gate`; a guard of the role model, so a database without it is reported as not ready). No runtime credential can disable it. Tested with direct SQL, `COPY`, every real origin |
+| A dwelling row can be read by `twin_api`, `twin_reviewer`, `twin_worker` straight from the database | yes (pinned `KNOWN_GAP` test) | **yes — unchanged.** No grant, policy or schema object about reading was changed: that is the decision |
+| Explicit outcome for every actor and operation | spread over several tests | one access matrix test (`twin/tests/test_dwelling_access_matrix.py`) and [`privacy/access-matrix.md` §1](../../privacy/access-matrix.md) |
+
+Why this much and no more: refusing real dwelling records is the safe default both registers already state, and the
+policy requires it to hold at the database level; it chooses nothing about access. Who may read is the owner's.
+
+**The decision, restated for approval** (unchanged in substance from the review above):
+
+| Option | What is built | Consequences |
+|---|---|---|
+| (a) Application-only enforcement for a pilot | nothing | simplest; a stolen `twin_api` credential, a SQL console or a backup restore to a wrong role reads every dwelling; contradicts policy §2.8 ("hiding in the interface is not sufficient") — and real dwelling records stay refused by `0012` until it is replaced, so a pilot would still need a migration |
+| **(b) Row-level security on the dwelling-bearing tables — recommended** | one forward-only migration: policies with `FORCE` on `asset`, `asset_registration`, `asset_hierarchy`, `asset_geometry_version`, `attribute_assertion`, `asset_xref`, `wsp_identity_ledger`; a reviewer read through an audited `SECURITY DEFINER` function (the audit row and the read in one transaction); `SELECT` on `restricted_access_audit` revoked from `twin_reviewer`; start-up credential check extended; the `KNOWN_GAP` test replaced by the prototype's assertions; the API's reviewer path changed to call the function | closes all eleven read paths (prototype measured on PostgreSQL 14, incl. the owner-owned views); public rows unaffected; one more round trip per reviewer read (baseline in the acceptance register); `twin_backup` keeps `BYPASSRLS` |
+| (c) A separate schema (or database) for restricted records | new schema, moved tables, new credentials | strongest separation; largest change; foreign keys across the boundary need redesign |
+
+**Sub-decisions that (b) needs from the owner:** which roles may read a restricted row at all (recommended:
+`twin_worker` for writing, the audited function for a granted reviewer, nobody else); whether a second person must
+approve a restricted read (OD-16); who may read the audit trail; how long audit rows are kept (OD-24, R-09); whether
+the *existence* of a dwelling record is itself restricted (today: yes — not disclosed).
+
+**Also required before a real dwelling record:** the DPIA (D-6), and D-5 (what a dwelling record may be and who may
+own or represent it). Approval of OD-12 alone does not lift the gate.
+
+**Exact approval needed:** "Option (b) is approved, with readers = …, second-person approval = yes / no, audit
+readers = …" — or another option. Engineering then implements the migration and the independent tests, and only then
+replaces `0012`'s gate.
+
+**Continues meanwhile:** everything on synthetic units. Real dwelling records stay refused, now by the database.
+
+## OD-22 — Formal status of the platform privacy policy, and where its Weespas and Commerce work is scheduled
+
+1. **Issue.** The policy is the engineering direction. It has not been reviewed by counsel or formally approved as a
+   legal or contractual policy, and the roadmap has numbered milestones for the digital twin only: the Weespas
+   (accounts, contact, staff, lifecycle) and Commerce privacy requirements have a work area but no scheduled slot.
+2. **Affected.** Every requirement marked `GAP` or `FUTURE` for Weespas and Commerce in the
+   [traceability record](../../privacy/privacy-traceability.md); user-facing terms; the legal basis per purpose.
+3. **Options.** (a) approve the policy as engineering direction now, legal review later, and schedule each gap in the
+   work area that owns it when that area is next changed → no roadmap change, gaps close opportunistically;
+   (b) the same, plus a named owner and an order for the open gaps (recommended order: PRIV-STAFF-03 audit and
+   exceptional access, PRIV-OWN-03 sharing settings, PRIV-OWN-04 export, PRIV-RET-02 retention jobs) → predictable,
+   still no new milestone; (c) wait for the legal review before any of it → slowest; the gaps stay open.
+4. **Recommendation.** (b).
+5. **Proceeds independently.** The traceability record, tests that pin the present behaviour, and the dwelling work.
+6. **Approval needed.** The option; the accountable owner per requirement group; who performs the legal review.
+
+## OD-23 — Exceptional (privileged) access to confidential data, and the audit record behind it
+
+1. **Issue.** The policy requires exceptional access to have a recorded reason, minimum scope, approval, a time
+   limit and an audit trail. Today: staff read every user's phone and email; an administrator changes any listing,
+   reads every account and hard-deletes accounts — none of it recorded (Weespas has no general audit record). The
+   twin has reason + audit for dwellings, with no approval step and no time limit.
+2. **Affected.** `weespas/routers/staff.py`, `admin.py`, `verify_property_ownership`; any future support access to
+   Commerce finances; twin dwelling reads (OD-12, OD-16).
+3. **Options.** (a) audit only: a durable, append-only record of every privileged read and change, no approval step →
+   smallest change, accountability after the fact; (b) audit **and** a break-glass grant (reason, approver, expiry)
+   for the confidential categories (shop finances, private documents, dwellings, bulk contact data) → matches the
+   policy; needs an approver role and a small workflow; (c) remove the access entirely → breaks support work.
+4. **Recommendation.** (a) first — it removes the "unaudited" problem and is needed by (b) anyway — then (b) for the
+   confidential categories. An append-only audit table belongs with the existing append-only guards
+   (`notification_audit`, `payment_ledger`).
+5. **Proceeds independently.** Design and the tests; nothing is removed from staff or administrators meanwhile, and
+   no new bypass is added.
+6. **Approval needed.** The option; who approves an exceptional access; the default expiry; who may read the audit
+   record.
+
+## OD-24 — Category-specific retention periods and the inactivity review
+
+1. **Issue.** The policy proposes an inactivity **review** after 24 months. It is not a deletion deadline, and the
+   periods per category need the owner's and counsel's approval. The earlier provisional twin table (06 §5) says
+   "account and contact: while active + 12 months".
+2. **Affected.** Every stored category: [`privacy/retention-schedule.md`](../../privacy/retention-schedule.md).
+3. **Options.** (a) approve the recommended schedule (accounts: review at 24 months, then a 90-day grace period;
+   financial, tax and audit records 7 years and never removed by inactivity; analytics 13 months then anonymised; …);
+   (b) approve with other periods per category; (c) keep everything until a legal review → no deletion risk, growing
+   exposure and no answer to an erasure request beyond the present account delete.
+4. **Recommendation.** (a) after counsel confirms the statutory periods it cites.
+5. **Proceeds independently.** The data inventory and the design of audit-safe deletion. **No deletion or
+   anonymisation job is written or run before approval.**
+6. **Approval needed.** Each period; the grace period and notification of the review; the legal references.
+
+## OD-25 — Contact disclosure and what a role or a publication reveals
+
+1. **Issue.** Five present behaviours disclose contact or business information by rule rather than by the person's
+   setting: staff see every user's phone and email (no job scope); a listing's exact location and street address are
+   revealed to any signed-in user inside an entitlement window; a viewer's phone reaches a shop owner when the viewer
+   follows the shop (Weespas sends the phone to Commerce unconditionally; Commerce filters); an agent's business phone
+   and email are public; and a WeStock-listed shop shows its full credit profile to signed-in users.
+2. **Affected.** PRIV-STAFF-01, PRIV-DEF-02, PRIV-SHOP-07, PRIV-DEF-05, PRIV-SHOP-04.
+3. **Options, per behaviour.** Keep as a documented product rule with its lawful basis recorded; or add the person's
+   explicit, revocable setting (default private) and enforce it at the source; for staff, add job-specific scopes on
+   the existing `staff` role (customer support, property verification, moderation, commerce support, privacy
+   administration) rather than new global roles.
+4. **Recommendation.** Explicit settings for the viewer's phone and for the reveal of a private owner's address;
+   job scopes for staff; agents' business contact and a listed shop's published figures confirmed as intended
+   publication, with the published field list written down.
+5. **Proceeds independently.** Nothing is changed in these behaviours without the decision — they are business rules;
+   tests that pin them exist.
+6. **Approval needed.** Per behaviour: rule or setting; for staff: the list of scopes.
+
+| ID | Decision | Depends on | Safe default in force |
+|---|---|---|---|
+| OD-12 | Database-level read restriction for dwelling records | D-5, D-6 | real dwelling records refused **by the database** (migration 0012); synthetic units only |
+| OD-22 | Formal status of the privacy policy; scheduling of the Weespas / Commerce privacy work | counsel | policy applied as engineering direction; gaps recorded, not hidden |
+| OD-23 | Exceptional access and the audit record | OD-3, OD-16 | no new bypass; existing privileged reads unchanged and recorded as gaps |
+| OD-24 | Retention periods and the inactivity review | counsel | nothing is deleted automatically |
+| OD-25 | Contact disclosure rules and staff scopes | OD-22 | present behaviour unchanged and documented |

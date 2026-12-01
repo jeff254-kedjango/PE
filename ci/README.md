@@ -32,7 +32,22 @@ pip install uv && UV_PYTHON_INSTALL_DIR=.ci-work/python uv python install 3.12
 ```
 
 The development RS256 key pair (`dev/keys/`) is NOT created by the scripts on a developer machine (only on a CI
-runner, or with `PE_ALLOW_DEV_KEYGEN=1`).
+runner, or with `PE_ALLOW_DEV_KEYGEN=1`). Mobility, **Commerce** (its tests sign tokens with it at import), the
+cross-service checks and the Weespas browser suites need it; the twin suites make their own keys.
+
+What a clean checkout on this machine needed before every suite could run (2026-12-01), in order: the project-local
+Python 3.12 above (the Weespas virtualenv points at it; without it `weespas`, `weespas-postgres`, the cross-service
+checks, the browser suite and `security.sh config` cannot start); the key pair; and nothing else. Two defects that the
+missing key pair had hidden were fixed the first time the suites ran: the real-process checks of `dev/e2e` chose "the
+highest `/usr/lib/postgresql/*/bin`" — a client-only PostgreSQL 18 directory here — instead of a directory that holds
+a server (now `PE_PG_BIN`, else the newest directory with `initdb`, `pg_ctl` and `postgres`: `dev/e2e/pgbin.py`,
+`ci/tests/test_e2e_pg_bin.py`); and `test-cross-service.sh` / `test-e2e.sh` seeded the InSAR dataset without
+publishing it, so the InSAR app had no active generation to serve (now the same rule as `test-backend.sh insar`).
+
+Disk-heavy suites are serial by design: `twin` and `weespas-postgres` take the shared benchmark lock and one is
+refused (exit 75) while the other runs — run them one after the other. On this host that lock (`/tmp/…`) and `pgrep`
+do not reach another engineering session (separate `/tmp` and PID namespaces); measured M5 runs therefore also hold
+a host lock every session sees (`dev/m5/host_lock.py`).
 
 ```bash
 ci/verify.sh pr              # the whole PR tier exactly as CI runs it, in a clean snapshot

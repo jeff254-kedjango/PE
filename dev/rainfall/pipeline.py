@@ -11,6 +11,14 @@ the M3 validator's inventory of that root is not changed:
   bundles/rainfall-bundle-<sha12>.json            input of `python -m PE.twin.ingest_rainfall`
 
 Re-running a command resumes: a month whose file is recorded with a matching size and SHA-256 is skipped.
+
+Reproducibility: the same provider files give the same crops (byte for byte, for one GDAL build — recorded per crop) and
+the same bundle: the bundle carries no wall-clock time, so its SHA-256 names its content and bundling twice writes one
+file. The manifest keeps the times (retrieved, processed, validated); they are provenance, not content.
+
+The validation gate: `validate` records its result in the manifest (`validations`) with the SHA-256 of every crop it
+checked. A crop counts as VALIDATED only while a PASS record names its current SHA-256 (validated_crops) — a consumer
+checks that, not the mere presence of a file.
 """
 from __future__ import annotations
 
@@ -35,7 +43,10 @@ MANIFEST_FORMAT = "pe-rainfall-manifest/1"
 BUNDLE_FORMAT = "pe-rainfall-bundle/1"
 METADATA_LIMIT = 64 * 1024
 TOOL = "dev/rainfall"
-TOOL_VERSION = "1.0.0"
+TOOL_VERSION = "1.1.0"                # 1.1.0: published checksums verified; validation recorded in the manifest; reproducible bundle
+# The checksum algorithms NASA CMR (UMM-G) names that the standard library computes. A granule record with another
+# algorithm is kept and reported as not verified — never treated as verified.
+CHECKSUM_ALGORITHMS = {"MD5": "md5", "SHA-1": "sha1", "SHA-256": "sha256", "SHA-384": "sha384", "SHA-512": "sha512"}
 # PROPOSED engineering thresholds (acceptance-criteria register RAIN-*); not owner-approved.
 MAX_NODATA_IN_EXTENT_PCT = {"tamsat": 2.0, "imerg": 0.0}
 
@@ -135,6 +146,30 @@ def parse_cmr_granule(raw: bytes, expected_name: str, collection: str) -> dict:
     return {"granule_ur": umm["GranuleUR"], "bytes": int(exact), "checksum": info.get("Checksum")}
 
 
+def file_digest(path: Path, algorithm: str) -> str:
+    h = hashlib.new(algorithm, usedforsecurity=False)      # an integrity comparison with the provider's value, not a security control
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(8 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def check_published_checksum(path: Path, checksum) -> dict:
+    """Compare a downloaded file with the checksum its provider published (the CMR granule record's `Checksum`:
+    {"Value": hex, "Algorithm": name}). Returns {published, verified, detail}: verified is True (equal), False (the
+    file is NOT the published one) or None (nothing published, or an algorithm this tool does not compute)."""
+    if not isinstance(checksum, dict) or not checksum.get("Value") or not checksum.get("Algorithm"):
+        return {"published": "not published", "verified": None, "detail": "the provider published no checksum for this file"}
+    algorithm, value = str(checksum["Algorithm"]), str(checksum["Value"]).strip().lower()
+    published = f"{algorithm}:{value}"
+    name = CHECKSUM_ALGORITHMS.get(algorithm.upper())
+    if name is None:
+        return {"published": published, "verified": None, "detail": f"algorithm {algorithm!r} is not computed here: not verified"}
+    got = file_digest(path, name)
+    return {"published": published, "verified": got == value,
+            "detail": "equal to the published checksum" if got == value else f"computed {algorithm}:{got}"}
+
+
 def session_for(p: Provider, credentials=None) -> fetch.Session:
     creds = credentials if credentials is not None else (fetch.earthdata_credentials() if p.auth == "earthdata" else None)
     return fetch.Session(fetch.Policy(p.hosts), creds, fetch.EARTHDATA_HOST if p.auth == "earthdata" else None)
@@ -175,11 +210,20 @@ def acquire(p: Provider, start, end, root: Path, *, timeout=30, retries=6, sessi
         except (fetch.FetchError, OSError) as exc:
             failed[month_key(y, m)] = str(exc)
             continue
+        published = check_published_checksum(root / rel, meta.get("checksum"))
+        if published["verified"] is False:
+            # Exactly the published size, but not the published content: not the provider's file. It is not kept.
+            (root / rel).unlink(missing_ok=True)
+            failed[month_key(y, m)] = (f"{p.file_name(y, m)}: content differs from the published checksum "
+                                       f"{published['published']} ({published['detail']}); the file was not kept")
+            continue
         manifest["files"][rel] = {"bytes": got["bytes"], "sha256": got["sha256"], "role": "provider_original",
                                   "dataset_id": p.dataset_id, "provider": p.key, "product": p.product, "version": p.version,
                                   "month": month_key(y, m), "source_url": url, "published_size": size,
                                   "published_size_source": "NASA CMR granule record" if meta else "Content-Range of the provider",
-                                  "published_checksum": (meta.get("checksum") or "not published") if meta else "not published",
+                                  "published_checksum": published["published"],
+                                  "published_checksum_verified": published["verified"],
+                                  "published_checksum_detail": published["detail"],
                                   "retrieved_utc": utc_now(), "attempts": got["attempts"], "resumed_from": got["resumed_from"],
                                   "immutable_original": True}
         save_manifest(root, manifest)
@@ -257,7 +301,7 @@ def process(p: Provider, start, end, root: Path, *, extent=None) -> dict:
             "to_monthly_total_mm_factor": p.to_monthly_total_factor(y, m), "nodata": grid.NODATA,
             "crs": "EPSG:4326", "resolution_deg": p.resolution_deg, "period": list(grid.month_period(y, m)),
             "bounds_source": ext_info, "processing_bounds": list(bounds), "cells_inside_extent": int(inside.sum()),
-            "nodata_cells_inside_extent": nd_in, "tool": f"{TOOL} {TOOL_VERSION}",
+            "nodata_cells_inside_extent": nd_in, "tool": f"{TOOL} {TOOL_VERSION}", "gdal_version": gdal.__version__,
             "method": "native-cell window (no resampling, reprojection, interpolation or unit conversion)",
             "processed_utc": utc_now(), **{k: facts[k] for k in ("window", "geotransform", "cells", "cells_nodata", "min",
                                                                  "max", "mean", "source_file_facts")}}
@@ -322,10 +366,35 @@ def validate(p: Provider, start, end, root: Path) -> dict:
     report = {"provider": p.key, "dataset_id": p.dataset_id, "range": [want[0], want[-1]], "generated_utc": utc_now(),
               "tool": f"{TOOL} {TOOL_VERSION}", "checks": checks,
               "status": "PASS" if all(c["status"] == "PASS" for c in checks) else "FAIL"}
-    out = root / "reports" / p.dataset_id / f"validation-{want[0]}_{want[-1]}.json"
+    rel = f"reports/{p.dataset_id}/validation-{want[0]}_{want[-1]}.json"
+    out = root / rel
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
+    # The gate a consumer reads: which crops (by SHA-256) this run checked, and with what result. A later FAIL of
+    # the same range replaces a PASS; a crop that is re-made has another SHA-256 and is no longer covered.
+    manifest = load_manifest(root)
+    manifest.setdefault("validations", {})[f"{p.dataset_id}:{want[0]}_{want[-1]}"] = {
+        "dataset_id": p.dataset_id, "provider": p.key, "range": [want[0], want[-1]], "status": report["status"],
+        "failing_checks": [c["id"] for c in checks if c["status"] != "PASS"], "report": rel,
+        "report_sha256": fetch.sha256_file(out), "validated_utc": report["generated_utc"], "tool": report["tool"],
+        "crops": {k: r["sha256"] for k, (_, r) in sorted(crops.items())}}
+    save_manifest(root, manifest)
     return report
+
+
+def validated_crops(manifest: dict, provider_key: str) -> dict:
+    """month -> SHA-256 of the crops of `provider_key` that a PASS validation covers. A month that any FAIL
+    validation also covers with the same crop is not validated: the stricter result wins."""
+    passed, failed = {}, set()
+    for v in (manifest.get("validations") or {}).values():
+        if v.get("provider") != provider_key:
+            continue
+        for month, sha in (v.get("crops") or {}).items():
+            if v.get("status") == "PASS":
+                passed[(month, sha)] = True
+            else:
+                failed.add((month, sha))
+    return {month: sha for (month, sha) in passed if (month, sha) not in failed}
 
 
 # ---- bundle ---------------------------------------------------------------------------------------------------------
@@ -336,11 +405,15 @@ def body_sha256(doc: dict) -> str:
 
 def bundle(requests: List[Tuple[Provider, Tuple[int, int], Tuple[int, int]]], root: Path) -> Tuple[Path, dict]:
     """A twin-ingestion bundle of validated layers. A provider whose validation FAILS is recorded with its failing
-    checks and no raster asset (the ingester registers its provenance only)."""
-    manifest = load_manifest(root)
+    checks and no raster asset (the ingester registers its provenance only).
+
+    The bundle is a function of its content only — no wall-clock time is part of it — so bundling the same validated
+    files again gives the same SHA-256 and the same file, and the twin recognises it as already ingested."""
     layers, assets, files = {}, [], {}
     for p, start, end in requests:
         rep = validate(p, start, end, root)
+        rep = {k: v for k, v in rep.items() if k != "generated_utc"}        # when it was checked is in the manifest and the report
+        manifest = load_manifest(root)
         want = {month_key(y, m) for y, m in months(start, end)}
         crops = sorted(((rel, r) for rel, r in manifest["files"].items()
                         if r.get("role") == "processed_crop" and r.get("provider") == p.key and r.get("month") in want),
@@ -371,7 +444,7 @@ def bundle(requests: List[Tuple[Provider, Tuple[int, int], Tuple[int, int]]], ro
                                                             "nodata", "resolution_deg", "source", "source_sha256",
                                                             "min", "max", "mean", "cells", "cells_nodata")}
                                          | {"provider": p.key, "version": p.version}})
-    doc = {"format": BUNDLE_FORMAT, "created_utc": utc_now(), "tool": f"{TOOL} {TOOL_VERSION}", "layers": layers,
+    doc = {"format": BUNDLE_FORMAT, "tool": f"{TOOL} {TOOL_VERSION}", "layers": layers,
            "files": files, "raster_assets": assets,
            "rule": "providers are separate layers: never merged, averaged or substituted for each other"}
     doc["bundle_sha256"] = body_sha256(doc)

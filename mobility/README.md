@@ -34,6 +34,7 @@ ci/test-backend.sh mobility        # real Redis; floor 19 tests
 ## Limitations
 
 - The service is Redis-only: no ride history survives a Redis restart.
-- There is no revocation path (OD-15).
+- There is no revocation path (OD-15). It is also the open item of the platform privacy policy for this service
+  (`../docs/privacy/privacy-traceability.md` PRIV-ENF-03); Mobility holds no durable personal store today.
 - Its matching is nearest-driver geometry, not a learned model, so the project's deferred real-world evaluation phase
   does not apply to it. Dispatch latency targets are in the project's acceptance register.

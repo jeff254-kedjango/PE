@@ -29,8 +29,13 @@ for svc in weespas commerce insar; do
   fi
 done
 insar_dir="$(pe_service_dir insar)"
-if [ ! -f "$insar_dir/data/demo.duckdb" ] || [ "${PE_INSAR_RESEED:-0}" = "1" ]; then
-  pe_step insar-seed bash -c 'cd "$0" && exec "$1" -m scripts.seed_synthetic' "$insar_dir" "$(pe_venv insar)/bin/python"
+# The InSAR read app serves the ACTIVE dataset generation (data/active.json) and refuses to start without one. Seed and
+# PUBLISH a synthetic generation when there is none (the same rule as ci/test-backend.sh insar) — an existing active
+# generation, or a legacy data/demo.duckdb, is used as it is and never clobbered. (Seeding without --publish, as this
+# script did, leaves an unpublished candidate: the stack then cannot start. Found 2026-12-01, the first run of this
+# suite since the generation model, which the missing dev key pair had hidden.)
+if { [ ! -f "$insar_dir/data/active.json" ] && [ ! -f "$insar_dir/data/demo.duckdb" ]; } || [ "${PE_INSAR_RESEED:-0}" = "1" ]; then
+  pe_step insar-seed bash -c 'cd "$0" && exec "$1" -m scripts.seed_synthetic --publish' "$insar_dir" "$(pe_venv insar)/bin/python"
 fi
 [ ${#_PE_FAILED[@]} -eq 0 ] || pe_finish
 

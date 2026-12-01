@@ -785,7 +785,7 @@ def test_an_m5_1a_database_with_evidence_an_admission_and_an_interrupted_import_
     before = table_counts(sup)
     checkpointed = scalar(sup, "SELECT sum(rows_read) FROM m4_import_batch b JOIN m4_import i USING (import_uid) WHERE i.completed_at IS NULL")
     assert checkpointed > 0
-    assert db.migrate() == [8, 9, 10, 11]                                  # 0009 (M5.2), 0010 (WS1.b), 0011 (rainfall) follow 0008
+    assert db.migrate() == [8, 9, 10, 11, 12]                              # 0009 (M5.2), 0010 (WS1.b), 0011 (rainfall), 0012 (dwelling gate) follow 0008
     assert table_counts(sup) == before                                     # the upgrade moved, changed or removed no row
     assert catalog_lines(sup) == catalog_lines(new_twin().superuser())     # and ends in the schema of a fresh install
     with sup.begin() as c:
@@ -1251,3 +1251,96 @@ def test_m5_1c_closure_an_interrupted_comparison_stops_its_unit_and_cluster_and_
     assert not (out / "import-comparison-w1.json").exists()                 # nothing is reported as measured
     report = json.loads((out / "interrupted-w1.json").read_text())
     assert report["status"] == "NOT VERIFIED" and report["signal"] == "SIGTERM" and report["cleanup"]["cluster_removed"]
+
+
+# ---- the host lock of measured runs (dev/m5/host_lock.py) -------------------------------------------------------------
+def _lock_env(tmp_path) -> dict:
+    return {**{k: v for k, v in os.environ.items() if k != "PYTHONPATH"}, "PE_HOST_LOCK_DIR": str(tmp_path / "locks")}
+
+
+HOLDER = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import host_lock
+held = host_lock.acquire("a measured run of another session (test)", suite_lock=False)
+print("held", flush=True)
+time.sleep(600)
+"""
+
+
+def test_two_measured_runs_never_share_the_host_and_a_killed_holder_leaves_no_lock(tmp_path):
+    """Sessions on this host do not see each other's processes or /tmp (separate PID namespaces): `pgrep` finds no
+    other importer although one runs. The host lock is a flock on a path every session sees — held by the kernel for
+    exactly as long as the holder lives."""
+    import signal
+    import subprocess
+    import sys
+    HL = _m5_tool("host_lock")
+    env = _lock_env(tmp_path)
+    m5 = str(Path(__file__).resolve().parents[2] / "dev" / "m5")
+    holder = subprocess.Popen([sys.executable, "-c", HOLDER, m5], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "held", holder.stderr.read()
+        note = json.loads((tmp_path / "locks" / "heavy-workload.holder.json").read_text())
+        assert note["purpose"] == "a measured run of another session (test)" and "pid" not in note
+        # a second run — another process, as another session would be — is refused at once and says who holds the host
+        second = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import host_lock; "
+                                                       "host_lock.acquire('second', suite_lock=False)", m5],
+                                env=env, capture_output=True, text=True, timeout=60)
+        assert second.returncode == 75, second.stderr
+        assert "REFUSED" in second.stderr and "a measured run of another session (test)" in second.stderr
+        with pytest.raises(SystemExit) as refused:
+            HL.acquire("third, in this process", suite_lock=False, env=env)
+        assert refused.value.code == 75
+        # SIGKILL cannot be handled: the kernel releases the lock with the process, and the next run starts
+        holder.send_signal(signal.SIGKILL)
+        holder.wait(timeout=30)
+        held = HL.acquire("the next run", suite_lock=False, env=env)
+        try:
+            assert json.loads((tmp_path / "locks" / "heavy-workload.holder.json").read_text())["purpose"] == "the next run"
+        finally:
+            held.release()
+        assert not (tmp_path / "locks" / "heavy-workload.holder.json").exists()        # its own note is removed with it
+        assert (tmp_path / "locks" / "heavy-workload.lock").exists()                    # the lock file itself is never unlinked
+    finally:
+        if holder.poll() is None:
+            holder.kill()
+
+
+def test_a_measured_comparison_and_a_full_scale_import_are_refused_while_another_measured_run_holds_the_host(m4runs, tmp_path):
+    """The acceptance comparison (no --import-arg) and the full-scale import take the lock BEFORE they create a
+    directory, a snapshot or a cluster: a refused run leaves nothing behind and reports nothing. There is no option
+    that skips the lock."""
+    import subprocess
+    import sys
+    HL = _m5_tool("host_lock")
+    env = _lock_env(tmp_path)
+    repo = Path(__file__).resolve().parents[2]
+    held = HL.acquire("the designated Stage II run (test)", suite_lock=False, env=env)
+    try:
+        out = tmp_path / "cmp"
+        cmp_ = subprocess.run([sys.executable, str(repo / "dev/m5/compare_import.py"), "--run-dir", str(m4runs["a"]), "--baseline-rev",
+                               "e56e2e9ad9d1c3e47566028e85d9a0845692ee8e", "--out", str(out), "--workers", "1", "--min-free-gb", "1"],
+                              cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=120)
+        assert cmp_.returncode == 75, cmp_.stdout + cmp_.stderr
+        assert "REFUSED" in cmp_.stderr and "the designated Stage II run (test)" in cmp_.stderr
+        assert not out.exists()                                                        # no runs-w1, no snapshot, no cluster, no report
+        full_out = tmp_path / "full"
+        full = subprocess.run([sys.executable, str(repo / "dev/m5/import_benchmark.py"), "--run-dir", str(m4runs["a"]), "--out",
+                               str(full_out), "--full", "--label", "full"], cwd=str(tmp_path), capture_output=True, text=True, timeout=120,
+                              env={**env, "PYTHONPATH": os.environ.get("PYTHONPATH", "")})
+        assert full.returncode == 75, full.stdout + full.stderr
+        assert "REFUSED" in full.stderr and not full_out.exists()
+    finally:
+        held.release()
+    # with the host free, the same comparison is refused by the SUITE lock: this test session holds it (conftest), as
+    # a running twin or weespas-postgres suite does — a measured run never starts beside a disk-heavy suite either
+    cmp_ = subprocess.run([sys.executable, str(repo / "dev/m5/compare_import.py"), "--run-dir", str(m4runs["a"]), "--baseline-rev",
+                           "e56e2e9ad9d1c3e47566028e85d9a0845692ee8e", "--out", str(tmp_path / "cmp2"), "--workers", "1", "--min-free-gb", "1"],
+                          cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=120)
+    assert cmp_.returncode == 75 and "disk-heavy test suite or benchmark is running in this session" in cmp_.stderr, cmp_.stderr
+    assert not (tmp_path / "cmp2").exists()
+    assert not (tmp_path / "locks" / "heavy-workload.holder.json").exists()            # the refused run released the host lock it had taken
+    for name in ("compare_import.py", "import_benchmark.py", "host_lock.py"):
+        src = (repo / "dev" / "m5" / name).read_text()
+        assert "--no-lock" not in src and "skip_lock" not in src and "SKIP_LOCK" not in src

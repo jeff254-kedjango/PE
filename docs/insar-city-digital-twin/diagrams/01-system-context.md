@@ -21,7 +21,7 @@ flowchart TB
   hyp3["ASF HyP3 processing"]
   gacos["GACOS atmospheric correction"]
   open["Open vector sources: geoBoundaries, COD-AB, Overture, OSM, Google and Microsoft buildings"]
-  env["Environmental sources: Copernicus DEM, HydroSHEDS, WorldCover, SoilGrids, CHIRPS"]
+  env["Environmental sources: Copernicus DEM, HydroSHEDS, WorldCover, SoilGrids; rainfall: TAMSAT 3.1, NASA GPM IMERG V07B (CHIRPS: accepted M3 record only)"]
   gov["Survey of Kenya, counties, KeNHA, KURA, NWHSA, WRA, utilities"]
   prof["Professional registration bodies"]
   sms["SMS provider"]

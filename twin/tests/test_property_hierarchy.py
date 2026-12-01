@@ -161,9 +161,11 @@ def test_a_unit_exists_only_with_its_provenance_and_never_claims_a_better_origin
     with pytest.raises(H.HierarchyRefused, match="PROVENANCE MISSING"):
         unit(ops, "building_part", "00000000-0000-0000-0000-000000000000", "no-provenance-01", parent_wsp_id=b.wsp_id)
     w = ops.worker()
-    # a parcel, part or dwelling that is not simulated cannot exist without a registration (checked at COMMIT) …
-    for kind in ("parcel", "building_part", "dwelling"):
-        with pytest.raises(DBAPIError, match="has no registration record"):
+    # a parcel or part that is not simulated cannot exist without a registration (checked at COMMIT); a dwelling that
+    # is not simulated cannot exist at all — the database refuses it at the INSERT (migration 0012; OD-12 / D-6 open)
+    for kind, refusal in (("parcel", "has no registration record"), ("building_part", "has no registration record"),
+                          ("dwelling", "twin privacy: a real dwelling record is not admitted")):
+        with pytest.raises(DBAPIError, match=refusal):
             with w.begin() as c:
                 c.execute(text("INSERT INTO asset (wsp_id, kind, origin_class) VALUES (twin_mint_wsp_id(:k), :k, 'external_reference')"),
                           {"k": kind})

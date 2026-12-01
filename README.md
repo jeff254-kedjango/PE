@@ -11,7 +11,7 @@ The through-line is proximity:
 - **The digital twin** gives every building a permanent identity and every layer its provenance, so that all of this
   rests on traceable evidence.
 
-> **Status (2026-11-30): software engineering phase.** Everything runs locally on one machine; nothing is
+> **Status (2026-12-01): software engineering phase.** Everything runs locally on one machine; nothing is
 > production-deployed. This README is the authoritative project overview. Each application's own README has that
 > application's status. Documents marked **(locked)** were settled in design sessions and are not re-litigated
 > without cause.
@@ -28,7 +28,7 @@ The through-line is proximity:
 | **Commerce** (`commerce/`) | Neighbour commerce: shops, POS, proximity feed, trending, reviews, receipts, a settlement ledger | FastAPI, PostgreSQL + PostGIS, Redis | implemented; payment rail is a stub | [`commerce/README.md`](commerce/README.md) |
 | **Mobility** (`mobility/`) | Realtime ride dispatch: GPS pings, nearest-driver matching, SSE downlink | FastAPI, Redis | dispatch spine implemented; bargaining, settlement and the durable store planned | [`mobility/README.md`](mobility/README.md) |
 | **Frontends** (`weespas-frontend/`, `InSAR-Final-main/frontend/`) | Weespas + Commerce UI (`/trade`); the InSAR map and the twin workbench | React, TypeScript, Vite | implemented | [`weespas-frontend/e2e/README.md`](weespas-frontend/e2e/README.md) |
-| **Rainfall** (`dev/rainfall/`) | TAMSAT 3.1 and NASA GPM IMERG V07B acquisition, processing and validation for the twin | Python 3.10, GDAL | TAMSAT verified; IMERG awaiting credentials | [`dev/rainfall/README.md`](dev/rainfall/README.md) |
+| **Rainfall** (`dev/rainfall/`) | TAMSAT 3.1 and NASA GPM IMERG V07B acquisition, processing and validation for the twin | Python 3.10, GDAL | TAMSAT verified on real 2020 data; IMERG implemented, real data awaiting credentials | [`dev/rainfall/README.md`](dev/rainfall/README.md) |
 
 Supporting directories:
 
@@ -39,6 +39,7 @@ Supporting directories:
 | `ops/` | database provisioning, backups, monitoring | [`ops/README.md`](ops/README.md) |
 | `deploy/` | gateway configuration and production environment templates | — |
 | `docs/insar-city-digital-twin/` | the architecture package, milestone records, ADRs, the owner decision registers and the engineering acceptance register | [`docs/insar-city-digital-twin/README.md`](docs/insar-city-digital-twin/README.md) |
+| `docs/privacy/` | the platform privacy and data-access policy, its requirements traceability record, the access matrix and the recommended retention schedule | [`docs/privacy/README.md`](docs/privacy/README.md) |
 
 ## How they fit together
 
@@ -101,9 +102,9 @@ the trading layer has its own locked sequencing (`weespas_trade_architecture.md`
 | M1 — architecture, data readiness, specifications | **done** (documents 01–07, ADRs) | [docs package](docs/insar-city-digital-twin/README.md) |
 | M2 — spatial core (twin database, roles, provenance, InSAR publication boundary) | **implemented and verified** | [08](docs/insar-city-digital-twin/08-m2-spatial-foundation.md) |
 | M3 — environmental and geographic base layers | technical **ACCEPTED WITH LIMITATIONS** (2026-11-24); distribution **NOT CLEARED** (legal review) | [09](docs/insar-city-digital-twin/09-m3-environmental-acceptance.md) |
-| M3 rainfall providers — TAMSAT 3.1, NASA GPM IMERG V07B (ADR-0013) | TAMSAT **implemented and verified**; IMERG **implemented but not fully verified** (needs an Earthdata account) | [`dev/rainfall/README.md`](dev/rainfall/README.md) |
+| M3 rainfall providers — TAMSAT 3.1, NASA GPM IMERG V07B (ADR-0013) | TAMSAT **implemented and verified on real acquired data** (2020, 12 months; 2026-12-01); IMERG **implemented, verified on synthetic fixtures only** (real granules need an Earthdata account) | [`dev/rainfall/README.md`](dev/rainfall/README.md) |
 | M4 — county-wide building inventory | **implemented and executed on real data; not accepted** (needs a reference sample) | [`twin/inventory/README.md`](twin/inventory/README.md) |
-| M5.1 — permanent identity foundation | **implemented** | [11](docs/insar-city-digital-twin/11-m5-1-identity-foundation.md) |
+| M5.1 — permanent identity foundation | **implemented**; the full-scale three-county evidence import is **NOT COMPLETE / NOT VERIFIED** (15 of 27 files reported loaded by the most advanced attempt; no completion report) and M5.1c Stage II (the measured importer comparison) is **open** — neither is signed off | [11](docs/insar-city-digital-twin/11-m5-1-identity-foundation.md), [runbook](docs/insar-city-digital-twin/m5-1/full-scale-runbook.md), [M5.1c](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md) |
 | M5.2 Workstream 1 — identity operations, twin API, review workbench, security hardening | **implemented**; engineering acceptance in progress (register) | [12](docs/insar-city-digital-twin/12-m5-2-identity-operations.md), [`m5-2/`](docs/insar-city-digital-twin/m5-2/ws1-bandit-closure-report.md) |
 | M5.2 Workstream 2 — Weespas listings, Commerce shops, InSAR references → `wsp:` identities | **not started**; begins after this phase and the owner decisions it needs | [12 §11](docs/insar-city-digital-twin/12-m5-2-identity-operations.md) |
 | M6 – M16 (3D, real InSAR, hazards, infrastructure, field intelligence, 4D, production release) | **not started** | [07](docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md) |
@@ -139,11 +140,14 @@ phase. They will require independently labelled reference data and approved perf
 accuracy.
 
 **Current engineering priorities:**
-1. Close every blocking criterion of the acceptance register.
-2. Real IMERG acquisition, as soon as a NASA Earthdata account exists.
-3. The owner decisions that change software: OD-12 (database-enforced dwelling privacy), OD-15 (Mobility revocation),
-   OD-21 (the milestone of the data-contribution platform).
-4. Then move into real-world evaluation and M5.2 Workstream 2.
+1. The two measured runs M5.1 still owes, each executed **once, by one designated session, on an otherwise idle
+   host**: the full-scale three-county evidence import on a fresh cluster (owner decision D-10) and the M5.1c Stage II
+   importer comparison at 1, 2 and 4 importers. Both now refuse to start while another measured run holds the host.
+2. Close every blocking criterion of the acceptance register.
+3. Real IMERG acquisition, as soon as a NASA Earthdata account exists.
+4. The owner decisions that change software: OD-12 (database-enforced dwelling privacy), OD-15 (Mobility revocation),
+   OD-21 (the milestone of the data-contribution platform), OD-22 … OD-25 (the privacy policy's decisions).
+5. Then move into real-world evaluation and M5.2 Workstream 2 (not started).
 
 ## Development and verification policy (local only)
 
@@ -171,6 +175,7 @@ command was executed and its output recorded.
 | [ADR-0013](docs/insar-city-digital-twin/decisions/ADR-0013-rainfall-providers-tamsat-imerg.md) | rainfall from TAMSAT 3.1 and NASA GPM IMERG V07B, as separate layers; CHIRPS kept only as the M3 record |
 | [ADR-0014](docs/insar-city-digital-twin/decisions/ADR-0014-adaptive-data-contribution.md) | Weespas as an adaptive, multi-purpose geospatial data-contribution platform (principle; not implemented) |
 | Engineering before evaluation | real-world accuracy and performance evaluation follow the software engineering phase |
+| [Platform privacy policy](docs/privacy/README.md) (2026-12-01) | private by default; access by purpose, permission and least privilege; enforced in the database as well as the application; a **cross-cutting requirement implemented inside the existing milestones**, not a milestone of its own. Engineering direction — formal and legal approval is OD-22 |
 | Local-only development | as above |
 
 ## Rainfall strategy: TAMSAT 3.1 and NASA GPM IMERG V07B
@@ -187,15 +192,21 @@ Both are **satellite-derived estimates**. They are kept as separate layers with 
 resolution and time stamps, and they are **never merged, averaged or substituted for each other**. Each monthly crop
 keeps the provider's own cells on the corrected M3 extents (no resampling).
 
-Status:
-- **TAMSAT: implemented and verified.**
-  - It is acquired from the provider; its 526-file archive is measured.
-  - A real January 2020 file crops cell-for-cell, checked against the provider's netCDF.
-  - A 12-month real acquisition is the open item (`dev/rainfall/README.md`; register RAIN-11).
-- **IMERG: implemented but not fully verified.**
-  - Its 333-granule archive metadata is measured.
-  - Its download, NASA login flow and reader are tested on files and a server reproducing the provider's structure.
-  - Real granules need a NASA Earthdata Login account, which the build host does not have.
+Status (evidence of 2026-12-01; register RAIN-01 … RAIN-12):
+- **TAMSAT: implemented and verified on real acquired data.**
+  - The 12 monthly files of 2020 were acquired from the provider, each at exactly its published size.
+  - They crop cell-for-cell (checked against the provider's netCDF), pass all seven validation checks, and bundle
+    reproducibly: two independent runs give byte-identical crops and the same bundle.
+  - The bundle ingests into a disposable twin database (12 raster assets; a repeat ingest registers nothing).
+  - A real interrupted download resumed from its partial file to the published size.
+- **IMERG: implemented; verified on synthetic fixtures only.**
+  - Its 333-granule archive metadata is measured, and a real NASA CMR granule record is read.
+  - Its download, NASA login flow, checksum comparison and reader are tested on files and a server reproducing the
+    provider's structure — **synthetic** values, not provider data.
+  - Real granules need a NASA Earthdata Login account, which the build host does not have: the acquisition stops
+    before anything is sent to the login host. No real IMERG granule has been downloaded or read.
+- A consumer uses a crop only while a passing validation names its current content; a file in the data root is not
+  evidence by itself.
 
 The earlier CHIRPS source (the provider's server is unreachable from here) remains only as the record of the accepted M3
 generation and is no longer a rainfall dependency.
@@ -231,14 +242,48 @@ This is a **core architectural principle**, recorded in
 The provenance and generation model, and the validate-then-register pattern, already exist in the twin. No upload,
 purpose catalogue or adaptation path exists yet.
 
+## Privacy and data access (cross-cutting)
+
+The [platform privacy and data-access policy](docs/privacy/README.md) governs every application, service, database
+and integration: information stays private unless its owner authorised the disclosure or another lawful basis
+permits the processing, and a platform role grants no ownership of, or unrestricted access to, another person's
+information.
+
+- **It is not a milestone.** Each requirement is implemented in the existing milestone or workstream that owns the
+  functionality, when that functionality is built or changed. The
+  [traceability record](docs/privacy/privacy-traceability.md) says, per requirement, what is implemented, tested,
+  a recorded gap, future work, or awaiting approval; the [access matrix](docs/privacy/access-matrix.md) says who may
+  do what; the [retention schedule](docs/privacy/retention-schedule.md) is a recommendation awaiting approval —
+  nothing is deleted automatically, and the 24-month figure is an inactivity *review*, not a deletion deadline.
+- **Roles.** The existing `user` / `agent` / `staff` / `admin` roles stay. Property and shop ownership are ownership
+  of a resource, and delegates (shop manager, financial delegate, property manager, …) are resource-level grants —
+  not new global roles. A human role is never a database identity.
+- **One immediate rule: dwelling-level records.** No real dwelling record is admitted until the database-level
+  access policy is approved (OD-12), implemented and independently tested, and the DPIA is done (D-6). Since
+  migration `0012` the twin **database** refuses a real dwelling record for every caller. The read restriction in the
+  database is **not** in place yet: it is the open decision.
+- **State.** The policy is the engineering direction; it has not had legal review (OD-22). Recorded gaps include an
+  unaudited administrator bypass and directory access for staff in Weespas, no data export, and no retention jobs.
+  They are fixed in the workstreams that own them, not hidden.
+
 ## Outstanding engineering work and owner decisions
 
 - **Engineering:** the
   [acceptance register](docs/insar-city-digital-twin/engineering-acceptance-register.md) lists every requirement with
   its target, its measured result and whether it blocks completion of this phase.
 - **Owner decisions:** the [M5.2 register](docs/insar-city-digital-twin/m5-2/owner-decision-register.md) (OD-1 …
-  OD-21, with a review of each open one: options, consequences, recommendation, and what continues meanwhile) and
+  OD-25, with a review of each open one: options, consequences, recommendation, and what continues meanwhile) and
   [`m5-1/owner-decisions.md`](docs/insar-city-digital-twin/m5-1/owner-decisions.md) (D-1 … D-12).
+- **Measured runs still owed (M5.1):** the full-scale evidence import
+  ([runbook](docs/insar-city-digital-twin/m5-1/full-scale-runbook.md): audit and preflight pass; needs D-10 and one
+  designated session) and M5.1c Stage II
+  ([record](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md): `dev/m5/stage2_chain.sh`).
+- **Status that is preserved, not reopened:** M3 is technically **accepted with limitations**; its external
+  distribution is not cleared (legal review of dataset licences) — a distribution boundary, not a development
+  blocker. The M4 inventory pipeline is implemented and was executed on real data; its real-world matching accuracy
+  against independently labelled reference data is **deferred to the evaluation phase**, which is not an unfinished
+  pipeline. The M4 design document `10-m4-building-inventory.md` does not exist; the methodology is
+  [`twin/inventory/README.md`](twin/inventory/README.md).
 
 ## Direction and next steps
 
@@ -324,7 +369,7 @@ ci/security.sh                             # secrets, dependency advisories, sta
 cd dev && python3 -m unittest discover -s rainfall/tests -t .   # the rainfall providers (also run by ci/test-backend.sh twin)
 ```
 
-Suites that sign tokens (Mobility, the browser suites, cross-service) need the development RS256 key pair in
+Suites that sign tokens (Mobility, Commerce, the browser suites, cross-service) need the development RS256 key pair in
 `dev/keys/`. Create it once as `dev/keys/.gitignore` describes, or let the scripts create a throwaway pair with
 `PE_ALLOW_DEV_KEYGEN=1`. It is git-ignored and never committed.
 

@@ -170,12 +170,55 @@ median throughput ≥ 90 % of the baseline's, median peak RSS ≤ 110 %, median 
 relative range of throughput and of wall time ≤ **15 %** per variant, else one extension batch, else NOT VERIFIED.
 Procedure: `dev/m5/stage2_chain.sh` (preflight, provenance, then `dev/m5/compare_import.py --workers N`).
 
-**Started 2026-12-01 10:56 UTC; in progress when this register was written.** Preflight: clean clone (0 uncommitted paths), 894 GB free, 5.9 GB memory available, load average 1.3, host lock free, workload provenance PASS. An unfinished level is not a result; nothing is reported as measured until its `import-comparison-wN.json` exists.
+Run of 2026-12-01, started 10:56 UTC from a clean clone (0 uncommitted paths). Preflight: 894 GB free, 5.9 GB memory
+available, load average 1.3, host lock free, workload provenance PASS. One PostgreSQL 14.24 cluster per level with
+durable settings (`fsync`, `synchronous_commit`, `full_page_writes` on; `shared_buffers` 2 GB; `max_wal_size` 4 GB);
+importer defaults (500 000-row batches, 50 000-row COPY chunks). Host condition: the laptop was otherwise idle from
+this session's side (one resumable ≈ 50 KB/s download; documentation edits); load from outside the session's view was
+present at times (below). Each level is one invocation; no run was dropped, no threshold touched.
+
+**Harness gates per level** (the eight checks `compare_import.py` evaluates; their mapping onto the individual lettered
+gates is in the unavailable contract):
+
+| Harness gate | Threshold | 1 importer (`w1`) | 2 importers (`w2`) | 4 importers (`w4`) |
+|---|---|---|---|---|
+| measured runs per variant | ≥ 3 | 6 + 6 (extension batch ran) — PASS | 3 + 3 — PASS | running |
+| source identity (every process ran the snapshot it was given; snapshots unchanged) | all checks | 28 / 28; 30 snapshot re-verifications unchanged — PASS | 24 / 24; 18 unchanged — PASS | running |
+| workload equivalence (same manifest, rows, batch sizes, one cluster) | equal | 2 288 771 rows; PASS | PASS | running |
+| candidate median throughput / baseline | ≥ 0.90 | **1.058** (10 781 vs 10 187 rows/s) — PASS | **1.008** (13 378 vs 13 272 rows/s, sum of both importers) — PASS | running |
+| candidate median peak RSS / baseline | ≤ 1.10 | **1.010** (434 vs 430 MB) — PASS | **0.954** (437 vs 458 MB per importer) — PASS | running |
+| candidate median P95 batch-commit interval / baseline | ≤ 1.10 | **1.011** — PASS | **1.024** — PASS | running |
+| imports succeed and reconcile | 0 lost rows, 0 duplicates, 0 failed, 0 reconciliation failures | 12 imports: 0 / 0 / 0 / 0 — PASS | 12 imports: 0 / 0 / 0 / 0 — PASS | running |
+| variability: relative range of throughput and of wall time, per variant | ≤ 0.15, after at most one extension batch | first three rounds: baseline 0.88 / 4.29, candidate 0.45 / 0.73 → extension → all 12 runs: baseline **0.93 / 4.62**, candidate **0.48 / 0.76** — **NOT VERIFIED** | baseline **0.040 / 0.038**, candidate **0.065 / 0.069**; no extension needed — PASS | running |
+| **Level result (exit status)** | | **NOT VERIFIED** (3) | **PASS** (0) | **NOT VERIFIED** — in progress when this was written (not a result) |
+
+WAL and temporary bytes per stored row: ratio 1.000 and 0.998 (levels 1, 2); no temporary files; nothing flagged for
+explanation.
+
+**Why level 1 is NOT VERIFIED.** Ten of its twelve measured units ran at 9 630 – 11 554 rows/s. In round 3 the
+baseline unit took 1 240 s instead of ≈ 220 s (1 845 rows/s) and the candidate unit that followed 359 s (6 379
+rows/s), while swap was in use and the load average rose to 4 – 6 with no process of this session accounting for it
+(sessions on this host cannot see each other's processes). The harness did what the contract's repeatability rule
+requires: it kept every valid run, ran its one extension batch, and reported the level NOT VERIFIED. The medians are
+barely moved by the two slow units (which is why the three ratio gates pass), but a level that fails the
+repeatability limit is not an acceptance result, and it is not presented as one. Note also that the ten undisturbed
+units alone spread by ≈ 17 % (baseline) and ≈ 18 % (candidate): on this shared laptop the 15 % limit is at the edge of
+what a one-importer level can meet even when nothing else interferes. The limit was not changed.
+
+**Next for level 1:** one repeat of the level as a new, fully recorded invocation on a host verified idle from the
+owner's side — both invocations stay in the evidence. That is a decision about when the host is quiet, not an
+automatic retry.
+
+**Level 4** started at 13:00 UTC and was still running when this register was written: four importers and a 2 GB buffer pool on a 7.6 GB machine keep it in swap, and one unit takes over twenty minutes. An unfinished level is not a result.
+
+Evidence: `~/.local/share/pe-s2/out/` (`import-comparison-w{1,2,4}.{json,md}`, `runs-wN/` with every unit record and
+per-process origin file, `source-identity.json`, `stage2-chain.{log,tsv}`, `stage2-preflight.txt`); the reports are
+copied to `$EV/m5-1c/`. Clean clone measured: `~/.local/share/pe-s2/src/PE` at `82017e2`.
 
 | Gates | Status | Basis |
 |---|---|---|
-| D1–D8 (representative importer comparison) | **NOT VERIFIED** | level 1 running; no report yet |
-| E1–E4 (concurrency comparison) | **NOT VERIFIED** | levels 2 and 4 follow level 1; no report yet |
+| D1–D8 (representative importer comparison) | **NOT VERIFIED** | the one-importer comparison ran completely and passed its seven other harness checks, but failed the 15 % repeatability limit on a disturbed host (level result NOT VERIFIED). Individual gates D1–D8 additionally need the contract text |
+| E1–E4 (concurrency comparison) | **NOT VERIFIED** | 2 importers: all eight harness checks **PASS**; 4 importers: running. The group needs both levels, and individual gates E1–E4 need the contract text |
 | F1, F2 (final acceptance closure) | **BLOCKED** | needs the Stage II reports **and** the acceptance contract and builder (§3.1) |
 
 ---
@@ -308,7 +351,7 @@ milestone mapping is owner decision OD-21.
 |---|---|---|
 | M5.1 full-scale import | NOT COMPLETE / NOT VERIFIED | owner decision D-10; an idle host; the owner's terminal (`tmux`); M5.1c closed |
 | M5.1c F1 / F2 and every individual lettered gate | BLOCKED | the original acceptance contract (or a re-issued one) |
-| M5.1c Stage II | running (not a result) | completion of the three levels on an undisturbed host; if the session that started it ends first, a restart from the owner's terminal |
+| M5.1c Stage II | level 1 NOT VERIFIED (repeatability); level 2 PASS; level 4 running | level 4 completing; one repeat of level 1 on an idle host; the contract for the lettered gates |
 | OD-12 database read restriction for dwellings | FAIL against the policy target; implementation BLOCKED | owner approval of an option and its sub-decisions; then D-6 (DPIA) before any real dwelling record |
 | IMERG real data | BLOCKED | NASA Earthdata Login account |
 | Browser suites | BLOCKED (no Chromium binary) | the browser download completing |

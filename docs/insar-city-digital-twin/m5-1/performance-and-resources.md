@@ -232,3 +232,71 @@ Nothing in this section is a performance result.
 | Harness test (small artificial fixture, 2 importers) | every gate worked; variability 22–77 % on a host shared with another trajectory → NOT VERIFIED, as the rule requires. Not a performance result |
 
 Commands, prerequisites and the evidence each run must leave: [m5-1c-verification.md §6](m5-1c-verification.md#6-stage-ii-the-serial-performance-runs).
+
+### 10.1 Stage II measurements of 2026-12-01 (class DEV)
+
+Candidate: a clean clone of commit `82017e2`; baseline `e56e2e9`; the 120k sample (2 288 771 rows per import); one
+PostgreSQL 14.24 cluster per level with the durable benchmark settings. The gate table, statuses and evidence paths are
+in the [acceptance register §3.3](../engineering-acceptance-register.md#33-stage-ii--representative-importer-comparison-and-concurrency-comparison);
+this section keeps the engineering reading of the numbers.
+
+| Level | Baseline median | Candidate median | Throughput ratio | Peak RSS ratio | P95 batch-interval ratio | Relative range (throughput): baseline / candidate | Result |
+|---|---:|---:|---:|---:|---:|---|---|
+| 1 importer, invocation 1 (12 runs) | 10 187 rows/s | 10 781 rows/s | 1.058 | 1.010 | 1.011 | 0.93 / 0.48 | NOT VERIFIED (repeatability) |
+| 2 importers (6 runs) | 13 272 rows/s | 13 378 rows/s | 1.008 | 0.954 | 1.024 | 0.040 / 0.065 | PASS |
+
+Read with care: these are a developer laptop's figures. Nothing in them shows the candidate slower, heavier or less
+regular than the baseline; and nothing in them is an acceptance result for level 1.
+
+### 10.2 Finding: the load time of one import is not deterministic — planner statistics during a load
+
+Two different things made single units slow on 2026-12-01, and they must not be confused.
+
+**(a) A general slowdown (invocation 1, round 3).** The baseline unit took 1 240 s instead of ≈ 220 s and *every*
+dataset was slower from the first one on (occurrences × 4.6, footprints × 6.4, candidates × 9), while swap was in use.
+The candidate unit after it was slow only in its first dataset. This is a disturbed host.
+
+**(b) A plan change inside the import (repeat of level 1, round 3, candidate).** On a quiet host (load average 1.4
+before the unit) one candidate unit took 922 s instead of ≈ 215 s. Its first sixteen datasets — occurrences,
+footprints, rejected records, candidates — loaded at normal speed (0.6 – 1.5 × a normal unit). Then:
+
+| Dataset | Normal unit | Slow unit | Factor |
+|---|---:|---:|---:|
+| `candidate_members` (3 files) | 20.4 s | 222.4 s | 9 – 12 × |
+| `match_pairs` (3 files) | 36.7 s | 470.4 s | 5 – 21 × |
+| `coverage_flags` | 2.0 s | 15.9 s | 8 × |
+| `h3_r9_frame` | 0.7 s | 7.0 s | 10 × |
+| whole import | 212 s | 868 s | 4.1 × |
+
+Those are exactly the datasets whose batch checks and inserts join against tables the same import has just filled
+(`m4_candidate`, `m4_footprint_key`, `m4_match_pair`). While they ran, the importer's PostgreSQL backend and its
+parallel workers were the busiest processes on the machine — the load was the query, not something beside it.
+
+**Most probable cause (consistent with every observation; not yet proven by a controlled experiment).** The
+importer never refreshes planner statistics (`twin/identity/importer.py` issues no `ANALYZE`). A table that was empty
+when the import began is planned as empty until PostgreSQL's background auto-analyze happens to process it (it wakes
+once a minute). Whether a later dataset's statement is planned before or after that moment decides between a hash
+join and a nested loop over hundreds of thousands of rows. It applies to the baseline and the candidate alike — the
+statements are the same — which is why it shows up as variability, not as a regression.
+
+**Why it matters beyond the benchmark.**
+- **M5.1c:** on this evidence the 15 % repeatability limit can fail on an idle machine. Level 1 was NOT VERIFIED
+  twice — once by (a), once by (b). The limit is right to reject such a run; it was not changed.
+- **M5.1 full-scale import:** the two earliest full-scale attempts ended in *statement timeouts* in a batch
+  statement, and attempt 2 crawled in the candidate stage; those were explained at the time by index and
+  buffer-cache effects. A stale-statistics plan on tables of millions of rows would produce the same symptom. This
+  is a risk to the one full-scale run and should be closed, or at least bounded, before it is started.
+
+**Options (an engineering decision with a security-model side; nothing was changed in the importer):**
+
+| Option | What it takes | Trade-off |
+|---|---|---|
+| A. The import refreshes statistics itself after each dataset | on PostgreSQL 14 only a table's owner may `ANALYZE` it and the importer runs as `twin_worker`: needs a migration with a narrowly scoped `SECURITY DEFINER` function owned by `twin_owner` (an allow-list of the `m4_*` evidence tables, `EXECUTE` to `twin_worker` only) | deterministic plans; but it adds the schema's first `SECURITY DEFINER` function — the privilege tests and the security acceptance assert there is none today, so it is a reviewed change to the role model |
+| B. The operator's run refreshes statistics between datasets | the import benchmark / runbook runs `ANALYZE` as the migration role at dataset boundaries | no schema change; only helps runs driven by that tool, not the plain `import` command |
+| C. Statements that do not depend on statistics | pin the join strategy of the check and insert statements (for example `SET LOCAL enable_nestloop = off` inside the batch transaction) | no schema change; blunt — must be measured on small and large batches before it is trusted |
+| D. Leave as is | — | Stage II stays hostage to timing; the full-scale run carries the risk, mitigated only by a longer statement timeout |
+
+Recommendation: confirm the cause first with a controlled comparison on the 120k sample (the same import with
+auto-analyze disabled, and with an explicit `ANALYZE` after each dataset), then A — with the function reviewed as a
+change to the role model — before the full-scale run. Any change to the importer makes a new candidate: the Stage I
+checks and Stage II are then run again on it.

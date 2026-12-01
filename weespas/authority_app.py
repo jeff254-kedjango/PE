@@ -63,7 +63,11 @@ def prometheus_metrics(authorization: str | None = Header(default=None)):
     return metrics.metrics_endpoint(authorization)
 
 
+# Not named `health`: that name is the imported core.health module, which startup() and readiness() above use.
+# A route function called `health` replaced it at import time, so this process failed at startup
+# ("'function' object has no attribute 'STATE'") and /health/ready could never answer (found 2026-12-01 by
+# dev/e2e/downstream_revocation_e2e.py, the first real start of this process since c3493b4).
 @app.get("/health")
-def health(db=Depends(get_authority_db)):
+def health_endpoint(db=Depends(get_authority_db)):
     """Readiness of this authority process: 200 when the primary answers, 503 otherwise."""
     return health_body(db)

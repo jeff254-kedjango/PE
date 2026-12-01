@@ -185,3 +185,24 @@ def test_the_dedicated_authority_process_answers_identically_and_serves_nothing_
             assert c.get(path).status_code == 404, path
     finally:
         authority_app.dependency_overrides.clear()
+
+
+def test_the_dedicated_authority_process_starts_and_reports_readiness(ctx, world):
+    """The process must START: its startup hook and /health/ready use the core.health module. A route function named
+    `health` once shadowed that module, so the real process died at startup while every test passed — the test above
+    never ran the startup hook (a TestClient outside a `with` block does not)."""
+    from fastapi.testclient import TestClient
+    from PE.weespas import authority_app as module
+    from PE.weespas.core import health as health_module
+    from PE.weespas.core.database import get_authority_db
+    from PE.weespas.main import app as main_app
+    assert module.health is health_module                      # the name still means the module
+    module.app.dependency_overrides[get_authority_db] = main_app.dependency_overrides[get_authority_db]
+    try:
+        with TestClient(module.app) as c:                      # runs the startup hook
+            assert health_module.STATE["schema"] in ("development", "verified")
+            assert c.get("/health").status_code == 200
+            ready = c.get("/health/ready")
+            assert ready.status_code in (200, 503) and ready.headers["content-type"].startswith("application/json"), ready.text
+    finally:
+        module.app.dependency_overrides.clear()

@@ -106,7 +106,7 @@ the trading layer has its own locked sequencing (`weespas_trade_architecture.md`
 | M3 — environmental and geographic base layers | technical **ACCEPTED WITH LIMITATIONS** (2026-11-24); distribution **NOT CLEARED** (legal review) | [09](docs/insar-city-digital-twin/09-m3-environmental-acceptance.md) |
 | M3 rainfall providers — TAMSAT 3.1, NASA GPM IMERG V07B (ADR-0013) | TAMSAT **implemented and verified on real acquired data** (2020, 12 months; 2026-12-01); IMERG **implemented, verified on synthetic fixtures only** (real granules need an Earthdata account) | [`dev/rainfall/README.md`](dev/rainfall/README.md) |
 | M4 — county-wide building inventory | **implemented and executed on real data; not accepted** (needs a reference sample) | [`twin/inventory/README.md`](twin/inventory/README.md) |
-| M5.1 — permanent identity foundation | **implemented**; the full-scale three-county evidence import is **NOT COMPLETE / NOT VERIFIED** (15 of 27 files reported loaded by the most advanced attempt; no completion report) and M5.1c is **open**: its Stage I checks were rerun on the integrated tree on 2026-12-01 (acceptance register §3), Stage II (the measured importer comparison) is being measured, and its original acceptance contract is missing from the machine, so the lettered gates cannot be closed yet — none of it is signed off | [11](docs/insar-city-digital-twin/11-m5-1-identity-foundation.md), [runbook](docs/insar-city-digital-twin/m5-1/full-scale-runbook.md), [M5.1c](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md) |
+| M5.1 — permanent identity foundation | **implemented**; the full-scale three-county evidence population is **NOT VERIFIED** and **DEFERRED — POST-ENGINEERING DATA POPULATION** (it follows the engineering phase; 15 of 27 files reported loaded by the most advanced attempt, no completion report); the importer's engineering is verified on the representative 120k sample (acceptance register §2.1); M5.1c is **open**: its Stage I checks were rerun on the integrated tree on 2026-12-01 (acceptance register §3), Stage II (the measured importer comparison) is being measured, and its original acceptance contract is missing from the machine, so the lettered gates cannot be closed yet — none of it is signed off | [11](docs/insar-city-digital-twin/11-m5-1-identity-foundation.md), [runbook](docs/insar-city-digital-twin/m5-1/full-scale-runbook.md), [M5.1c](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md) |
 | M5.2 Workstream 1 — identity operations, twin API, review workbench, security hardening | **implemented**; engineering acceptance in progress (register) | [12](docs/insar-city-digital-twin/12-m5-2-identity-operations.md), [`m5-2/`](docs/insar-city-digital-twin/m5-2/ws1-bandit-closure-report.md) |
 | M5.2 Workstream 2 — Weespas listings, Commerce shops, InSAR references → `wsp:` identities | **not started**; begins after this phase and the owner decisions it needs | [12 §11](docs/insar-city-digital-twin/12-m5-2-identity-operations.md) |
 | M6 – M16 (3D, real InSAR, hazards, infrastructure, field intelligence, 4D, production release) | **not started** | [07](docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md) |
@@ -141,10 +141,17 @@ phase. They will require independently labelled reference data and approved perf
 **pending**: it has not been cancelled, completed or waived. Synthetic results are never reported as real-world
 accuracy.
 
+**Sequencing (owner direction of 2026-12-01, established; not reopened):** complete the software engineering phase
+and its required engineering verification **first**; then the full-scale project data population (the M5.1
+three-county population, 27 datasets, 32 048 704 rows); then real-world matching accuracy evaluation. The deferred
+population keeps its acceptance criteria and is not a prerequisite for finishing the engineering phase. Future
+professional data contributions (ADR-0014) are a separate planned capability, not this population. Rules for every
+assignment: [engineering collaboration standard](docs/engineering-collaboration-standard.md).
+
 **Current engineering priorities:**
-1. The two measured runs M5.1 still owes, each executed **once, by one designated session, on an otherwise idle
-   host**: the full-scale three-county evidence import on a fresh cluster (owner decision D-10) and the M5.1c Stage II
-   importer comparison at 1, 2 and 4 importers. Both now refuse to start while another measured run holds the host.
+1. M5.1c Stage II on one designated host, serially: level 1 is NOT VERIFIED twice (repeatability windows on this
+   laptop; the importer passed every check), level 2 passes, level 4 is still to be measured (4 – 7 h). The lettered
+   gates also need the missing M5.1c contract.
 2. Close every blocking criterion of the acceptance register.
 3. Real IMERG acquisition, as soon as a NASA Earthdata account exists.
 4. The owner decisions that change software: OD-12 (database-enforced dwelling privacy), OD-15 (Mobility revocation),
@@ -281,11 +288,14 @@ information.
 - **Owner decisions:** the [M5.2 register](docs/insar-city-digital-twin/m5-2/owner-decision-register.md) (OD-1 …
   OD-25, with a review of each open one: options, consequences, recommendation, and what continues meanwhile) and
   [`m5-1/owner-decisions.md`](docs/insar-city-digital-twin/m5-1/owner-decisions.md) (D-1 … D-12).
-- **Measured runs still owed (M5.1):** the full-scale evidence import
-  ([runbook](docs/insar-city-digital-twin/m5-1/full-scale-runbook.md): audit and preflight pass; needs D-10, an idle
-  host and the owner's own terminal — an agent session cannot keep a multi-hour run alive past its own end) and
-  M5.1c Stage II ([record](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md): `dev/m5/stage2_chain.sh`, run
-  from a clean clone of one commit).
+- **Measured runs still owed (engineering phase):** M5.1c Stage II
+  ([record](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md): `dev/m5/stage2_chain.sh`, run from a clean
+  clone of one commit). Long levels need the owner's own terminal: an agent session cannot keep a multi-hour run
+  alive past its own end.
+- **Deferred to after the engineering phase:** the M5.1 full-scale population
+  ([runbook](docs/insar-city-digital-twin/m5-1/full-scale-runbook.md); its audit and preflight pass; its destination,
+  D-10, is decided when it is scheduled; the historical cluster is preserved untouched), then real-world matching
+  evaluation.
 - **Missing record:** the original M5.1c acceptance contract and its acceptance builder were kept only in an ignored
   directory and are gone. Until the contract is restored or re-issued, checks can be reported but the lettered gates
   A1 … F2 cannot be closed. Evidence now lives outside the checkout (`~/.local/share/pe-evidence/`).
@@ -314,6 +324,7 @@ information.
 | `commercial_model.md`, `billing_architecture.md` | Business model and phasing; the no-wallet / zero-float settlement rule |
 | `SECURITY.md` | Cross-service trust boundary, data-API access control, every shipped control |
 | `analysis_one.md` … `analysis_three.md` | Design analyses feeding the above |
+| `docs/engineering-collaboration-standard.md` | The owner's permanent engineering collaboration standard (ownership, prompts, regression and privacy acceptance, defect verification, evidence, human review, publication approval) with the dated assignment of 2026-12-01 |
 | `docs/insar-city-digital-twin/` | Architecture (01–07), milestone records (08, 09, 11, 12, `m5-1/`, `m5-2/`), ADRs, the data-quality framework, the owner decision registers, the engineering acceptance register |
 
 ---

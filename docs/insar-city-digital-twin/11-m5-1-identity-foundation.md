@@ -1,8 +1,11 @@
 # 11 — Milestone 5.1: permanent asset identity foundation, candidate evidence and controlled admission
 
 > Status: **IMPLEMENTED, backend only** (M5.1a), **hardened in M5.1b** (migration `0008`, importer 1.1.0 —
-> [§12](#12-m51b-hardening)). **M5.1 is not signed off:** the full-scale real-data import is NOT VERIFIED and is
-> executed once, after review ([full-scale runbook](m5-1/full-scale-runbook.md)). The schema, services and importer
+> [§12](#12-m51b-hardening)). **M5.1 is not signed off:** the full-scale real-data population is NOT VERIFIED and
+> is **DEFERRED — POST-ENGINEERING DATA POPULATION** (owner sequencing direction of 2026-12-01: it follows the
+> software engineering phase, and real-world matching evaluation follows it). It is executed once, then
+> ([full-scale runbook](m5-1/full-scale-runbook.md)). The importer's engineering is verified now, on the
+> representative sample ([acceptance register §2.1](engineering-acceptance-register.md)). The schema, services and importer
 > described here exist and are tested. Nothing in this document is a policy approval, a licence clearance or an
 > accuracy result.
 > What M5.1 does **not** contain is listed in [§11](#11-limits-of-m51-and-what-m52-builds-on).
@@ -527,7 +530,7 @@ Known limits of what is implemented:
 | No admission policy and no validation evidence exist; no real candidate is admitted | The registry stays empty until the owner approves a policy ([owner-decisions](m5-1/owner-decisions.md) D-1, D-2) |
 | `source_record_key` changes with every changed file; nothing links an asset to the next release's records | M5.2 must add persistent matching before `wsp_id` stability can be measured |
 | A candidate of a new run containing an admitted source record is refused, not linked | M5.2 defines the explicit continuity link; the refusal is the safe default until then |
-| The full-scale real-data import has not completed (NOT VERIFIED) | M5.1 cannot be signed off until the one full-scale run passes ([runbook](m5-1/full-scale-runbook.md)); M5.2 work that needs the full inventory waits for it |
+| The full-scale real-data import has not completed (NOT VERIFIED; **DEFERRED — POST-ENGINEERING DATA POPULATION**) | M5.1 cannot be signed off until the one full-scale run passes ([runbook](m5-1/full-scale-runbook.md)); it runs after the engineering phase, and M5.2 work that needs the full inventory waits for it. It is not a prerequisite of the engineering phase |
 | M4's `processing_run_id` does not hash the source release label: the same files under a new release label, with the same parameters, give the same run id — the importer refuses it as a non-identical execution of the imported run | An M4 matter (run identity); the refusal is safe. A new release that changes any file gives a new run id |
 | Admission rules for asset kinds other than `building` do not exist; other kinds can still be inserted directly | Each later kind needs its own admission basis |
 | Simulated assets can be inserted directly (M2 test and simulation fixtures) | Documented exemption; they are never real buildings (0002) |
@@ -550,4 +553,4 @@ its evidence, is [m5-1/m5-1c-verification.md](m5-1/m5-1c-verification.md).) In s
 | Identifiers | `keys.py`: canonical ULID encode / decode / validate, verified against what the database mints |
 | Tests | 22 new tests (`twin/tests/test_identity_hardening.py`), among them the importer as a real child process killed with SIGKILL, resumed by a new process and repeated; the Twin test floor is raised from 164 to the suite's actual count |
 | Acceptance tooling | `dev/m5/`: migration acceptance to `0008`, security acceptance (privilege matrix and probes per role), import comparison against a baseline commit (not completed in M5.1b, and unable to prove which code it ran — replaced in M5.1c), full-scale audit; evidence under the ignored `.ci-work/m5-1b/` |
-| Not done, by scope | no full-scale import (one run, after review); no policy, no admission of real data, no calibration; nothing of M5.2 |
+| Not done, by scope | no full-scale import (one run, deferred to after the engineering phase); no policy, no admission of real data, no calibration; nothing of M5.2 |

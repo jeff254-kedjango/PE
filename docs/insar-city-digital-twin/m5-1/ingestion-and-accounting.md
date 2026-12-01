@@ -44,7 +44,7 @@ it. Context candidates carry all their members and only the pairs inside the sam
 |---|---|---|---|
 | 1 | Record actual M4 output counts and input checksums | §1; stored per import in `m4_import_dataset` and `processing_input` | PASS |
 | 2 | Ingestion for the full available M4 evidence schema | 27 of 28 datasets loaded; `county_boundaries` (3 rows) registered with checksum and reason, not loaded | PASS |
-| 3 | Full-scale ingestion attempt | §5: three attempts, none completed | **NOT VERIFIED** |
+| 3 | Full-scale ingestion attempt | §5: three attempts, none completed; the one acceptance run is **DEFERRED — POST-ENGINEERING DATA POPULATION** | **NOT VERIFIED** |
 | 4 | Sample ≥ 100 000 candidate groups, all three counties, all source types | 120 124 core groups, 37 / 37 strata | PASS |
 | 5 | Import the same dataset at least three times | 3 imports into fresh databases, then 2 further imports and 3 replays on one database | PASS |
 | 6 | Second and third import create zero additional logical duplicates | every table's row count unchanged; 0 duplicate keys in 9 key checks | PASS |
@@ -141,8 +141,11 @@ validation, a second importer on the same run, and admission from an incomplete 
 
 ## 5. Full-scale ingestion
 
-**Status: NOT VERIFIED.** No full-scale import has completed, and none was run in M5.1b (the one acceptance run is
-executed after the implementation review). This section previously held an unfilled placeholder; it now states
+**Status: NOT VERIFIED — DEFERRED — POST-ENGINEERING DATA POPULATION.** No full-scale import has completed, and none
+was run in M5.1b. Under the owner's sequencing direction of 2026-12-01 the one acceptance run follows the software
+engineering phase; it is not a prerequisite for completing that phase, and its acceptance conditions
+([runbook §5](full-scale-runbook.md)) are unchanged. The importer's accounting is verified now on the 120k sample
+([acceptance register §2.1](../engineering-acceptance-register.md)). This section previously held an unfilled placeholder; it now states
 what the existing evidence does and does not show (audit: `dev/m5/fullscale_audit.py`, M5.1b, read-only).
 
 | | |

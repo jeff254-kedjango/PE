@@ -1,11 +1,23 @@
 # M5.1 — full-scale evidence import: runbook and final acceptance requirements
 
-> Status of the full-scale real-data import: **NOT VERIFIED.** No attempt has completed. Gate status after selection
-> (2026-12-01): [acceptance register §2](../engineering-acceptance-register.md#2-m51--full-scale-three-county-evidence-import)
-> — the audit and the no-database preflight pass again; the run itself was **not started** (owner decision D-10 is
-> open, M5.1c is not closed, and the host was measuring Stage II). This document is the
-> procedure for the **one** full-scale execution that M5.1 final sign-off needs, and the exact evidence that
-> execution must leave. It was written in M5.1b; **M5.1b did not run a full-scale import** (assignment §9: the run
+> Status of the full-scale real-data population: **DEFERRED — POST-ENGINEERING DATA POPULATION** (owner sequencing
+> direction of 2026-12-01: the software engineering phase and its verification are completed first; the full-scale
+> population, and then real-world matching evaluation, follow —
+> [engineering-collaboration-standard.md §16](../../engineering-collaboration-standard.md#16-authoritative-owner-sequencing-decision)).
+> It is **not** a prerequisite for completing the engineering phase. It is still required: no attempt has completed,
+> and every acceptance condition of §5 is outstanding, unchanged and not PASS. Its destination (owner decision D-10)
+> is deferred until the population is scheduled ([owner-decisions.md](owner-decisions.md) D-10, item 7).
+>
+> **What is verified now instead, as engineering:** the importer itself — accounting, reconciliation, integrity,
+> interruption and resume, repeat and replay, deep verification and resources — on the representative 120k sample
+> and in the test suites ([acceptance register §2.1](../engineering-acceptance-register.md)). That verifies the
+> software within the sample's scope. It is **not** a full-scale result.
+>
+> The audit and the no-database preflight of 2026-12-01 pass (register §2.2). The historical cluster is preserved
+> untouched (§1.1); nothing in this assignment starts, recovers or reuses it.
+>
+> This document is the procedure for the **one** full-scale execution that M5.1 final sign-off needs, and the
+> exact evidence that execution must leave — kept for when the population is scheduled. It was written in M5.1b; **M5.1b did not run a full-scale import** (assignment §9: the run
 > is executed once, with the selected and integrated implementation, after the implementation review).
 >
 > The import writes **evidence only**. It admits nothing, mints no identifier and creates no asset; no admission
@@ -180,7 +192,7 @@ checkpoint row, the staging cleanup — so an interruption leaves exactly the ch
 | Machine rebooted / cluster stopped | The same `--attach` command: it starts the kept cluster (crash recovery replays the WAL; unlogged staging tables come back empty) and resumes |
 | `ImportFailed … batch N … was not stored` | A row of that batch failed a check, or rows were already stored under the same keys. Nothing of the batch is stored. The message names the file, the rows and the count. This is a defect of the input or of the database state, not a transient: **stop and investigate**; do not edit data |
 | `the checkpoints … do not form one chain` | The checkpoint rows were tampered with or written by something else. Stop |
-| A batch that is many times slower than the ones before it, from `candidate_members` on (or a statement timeout there) | Probably a query plan made on stale statistics: the import does not refresh planner statistics, and a table it has just filled is planned as empty until auto-analyze reaches it ([performance-and-resources.md §10.2](performance-and-resources.md#102-finding-the-load-time-of-one-import-is-not-deterministic--planner-statistics-during-a-load), measured 2026-12-01 on the sample: × 10 – 20 on the dependent datasets). The import is still correct and resumable; the open question is time. This risk should be closed or bounded **before** the one full-scale run |
+| A batch that is many times slower than the ones before it, from `candidate_members` on (or a statement timeout there) | Seen on the 120k sample on 2026-12-01: occasional imports × 4 slower overall, × 5 – 21 on the datasets that join against tables the same import has just filled. **Cause not established** ([performance-and-resources.md §10.2 – §10.3](performance-and-resources.md#102-finding-the-load-time-of-one-import-is-not-deterministic--planner-statistics-during-a-load)): a controlled experiment did **not** support the stale-statistics explanation first suspected. The import stays correct and resumable; the open question is time. Watch the per-batch rates; if a batch exceeds the statement timeout, use the row below. Investigate before the population is scheduled |
 | Statement timeout in a batch or in the reconciliation | Re-run with `--statement-timeout-s 3600` (the import resumes; if only the reconciliation was left, only it runs) |
 | Reconciliation `FAIL` | The import stays `incomplete` with a `verification_failed` event listing the failing counts. Stop and investigate; a repeat runs the reconciliation again |
 | Disk full | PostgreSQL stops. Free space (never by deleting `pg_wal` or evidence), then `--attach` |

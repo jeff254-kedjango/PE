@@ -11,6 +11,20 @@
 > policy; unresolved identity questions stay unresolved; unvalidated cross-source matching never merges
 > automatically; permanent ids are immutable, idempotent and never reused.
 
+> **Owner direction of 2026-12-01 — sequencing (established; not a decision of this register, and not reopened).**
+> *Complete the software engineering phase and its required engineering verification before full-scale project
+> data population and subsequent real-world matching accuracy evaluation*
+> ([engineering-collaboration-standard.md §16](../../engineering-collaboration-standard.md#16-authoritative-owner-sequencing-decision)).
+> For this register it means:
+> - the full-scale M5.1 population (27 datasets, 32 048 704 rows) is **DEFERRED — POST-ENGINEERING DATA
+>   POPULATION**. It is still required, and its acceptance criteria are unchanged
+>   ([full-scale-runbook.md §5](full-scale-runbook.md)). It is not a prerequisite for completing the engineering phase;
+> - **D-10** (its destination) is **deferred until that population is scheduled** (entry below);
+> - the importer itself — contracts, validation, integrity, resumability, replay safety — is engineering, and is
+>   verified **now** on the representative 120k sample and in the test suites
+>   ([acceptance register §2](../engineering-acceptance-register.md));
+> - real-world matching evaluation (D-2, D-3, D-11 and the related OD entries) stays in the phase after.
+
 How a decision takes effect: an admission policy is a row of `identity_policy`, a validation approval a row of
 `match_validation`. Both are written by a reviewed migration carrying the owner's approval reference
 (`approval_ref`); the runtime credentials cannot write them. Until a row exists, nothing is admitted.
@@ -210,6 +224,15 @@ none of them, installed no policy, labelled no pair and enabled nothing.
    recommendation: **fresh**. 895 GB were free. The audit and the preflight of the fresh run pass
    ([full-scale-runbook.md §1.1](full-scale-runbook.md)); what is missing is the authorisation and the designation
    of the **one** session that executes it — the host is shared, and the run now holds a host-wide lock.
+7. **Status from 2026-12-01: DEFERRED until the full-scale population is scheduled** (owner sequencing direction
+   above). D-10 is **not** a blocker of the engineering phase, and no choice is asked of the owner now; item 6 is
+   kept as the record of that day's inspection, and its last sentence no longer describes a current need. When the
+   population is scheduled, the destination is reassessed from the evidence of that day — the condition of the
+   historical cluster, any recovery evidence, the availability of the M4 run files (they are intact and match their
+   manifest: M51-AUD-02), the resources of the host and the runbook's safeguards — and whatever then needs the owner
+   is presented with that evidence. Until then the historical cluster is preserved exactly as it is: not started,
+   recovered, migrated, modified or deleted. Its state (not cleanly shut down) says nothing about the Weespas
+   application database and does not by itself establish whether its contents are complete or recoverable.
 
 ## D-11 Performance targets and the regression budget for evidence import and identity operations
 
@@ -250,6 +273,6 @@ These are not choices between options; they are things only the owner can supply
 | Needed | Why | What is blocked | What continues |
 |---|---|---|---|
 | The original M5.1c acceptance contract (`m5-1c-original-acceptance-contract.md`) — a copy from a backup or another machine — or a re-issued contract | it existed only in an ignored directory of an earlier checkout and is not on the development machine; the script that computed gate statuses from evidence (`build_acceptance.py`) went with it | closing any individual lettered gate A1 … F2, and F1 / F2 as a whole. Engineering does not reconstruct acceptance criteria from memory | every check is still run and reported with its evidence ([register §3](../engineering-acceptance-register.md#3-m51c--verification-closure)) |
-| A terminal of the owner's (`tmux`) for runs that must outlive an agent session | an agent session's processes are stopped when the session ends | the one full-scale import (after D-10); a Stage II level that a session could not finish | preparation, preflight and evidence handling |
+| A terminal of the owner's (`tmux`) for runs that must outlive an agent session | an agent session's processes are stopped when the session ends | a Stage II level that a session cannot finish (level 4 takes 4 – 7 hours here); later, the deferred full-scale population | preparation, preflight and evidence handling |
 | A NASA Earthdata Login account with the GES DISC application approved, credentials in `~/.netrc` (mode 600) | IMERG granules are not downloadable without it | every real-data statement about IMERG | IMERG stays implemented and tested on synthetic fixtures |
-| Merge of branch `post-selection-continuation-2026-12-01` into `main` on GitHub | the development environment may push new branches only | `origin/main` showing the work | local `main` holds it |
+| ~~Merge of branch `post-selection-continuation-2026-12-01` into `main` on GitHub~~ | **done by the owner**: `origin/main` is at `9703103` (checked 2026-12-01). Under the collaboration standard (§13) engineering pushes nothing until the owner authorises it | — | — |

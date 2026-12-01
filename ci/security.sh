@@ -32,7 +32,17 @@ pe_tool() {
   local name="$1" url="$2" sha="$3" member="${4:-}" dir="$PE_WORK/tools/$1-$3"
   if [ ! -x "$dir/$name" ]; then
     mkdir -p "$dir"
-    curl -sSfL --retry 3 -o "$dir/download" "$url" || pe_die "download failed: $url"
+    # Resumable: on a link that resets long transfers (seen 2026-12-01: every attempt at a 7 MB archive died with
+    # "Connection reset by peer"), each attempt continues from the bytes already on disk. curl is started again for
+    # every attempt on purpose: with `--retry`, curl 7.81 goes back to the offset it computed at its start, so a
+    # transfer that is reset again and again never gets further. What is accepted is unchanged — only an archive
+    # with the pinned SHA-256 below is ever unpacked or run.
+    local attempt
+    for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+      curl -sSfL -C - -o "$dir/download" "$url" && break
+      [ "$attempt" -lt 12 ] || pe_die "download failed: $url"
+      sleep 2
+    done
     echo "$sha  $dir/download" | sha256sum -c --quiet - || { rm -rf "$dir"; pe_die "CHECKSUM MISMATCH for $url"; }
     if [ -n "$member" ]; then tar -xzf "$dir/download" -C "$dir" "$member"; rm "$dir/download"
     else mv "$dir/download" "$dir/$name"; fi

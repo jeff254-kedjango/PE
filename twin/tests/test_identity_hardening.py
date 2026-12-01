@@ -1292,15 +1292,25 @@ def test_two_measured_runs_never_share_the_host_and_a_killed_holder_leaves_no_lo
         with pytest.raises(SystemExit) as refused:
             HL.acquire("third, in this process", suite_lock=False, env=env)
         assert refused.value.code == 75
+        assert HL.status(env)["held"] is True and HL.status(env)["stale_note"] is False     # asked of the kernel, not of the note
         # SIGKILL cannot be handled: the kernel releases the lock with the process, and the next run starts
         holder.send_signal(signal.SIGKILL)
         holder.wait(timeout=30)
+        # … its note is still there, and is reported as what it is: stale — the lock itself is free
+        st = HL.status(env)
+        assert (st["held"], st["stale_note"]) == (False, True) and st["note"]["purpose"] == "a measured run of another session (test)"
         held = HL.acquire("the next run", suite_lock=False, env=env)
         try:
             assert json.loads((tmp_path / "locks" / "heavy-workload.holder.json").read_text())["purpose"] == "the next run"
         finally:
             held.release()
         assert not (tmp_path / "locks" / "heavy-workload.holder.json").exists()        # its own note is removed with it
+        assert HL.status(env) == {"held": False, "note": None, "stale_note": False}
+        # an orderly exit removes the note without an explicit release (a comparison stopped by a signal exits this way)
+        tidy = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import host_lock; "
+                                                     "host_lock.acquire('exits normally', suite_lock=False)", m5],
+                              env=env, capture_output=True, text=True, timeout=60)
+        assert tidy.returncode == 0 and not (tmp_path / "locks" / "heavy-workload.holder.json").exists(), tidy.stderr
         assert (tmp_path / "locks" / "heavy-workload.lock").exists()                    # the lock file itself is never unlinked
     finally:
         if holder.poll() is None:

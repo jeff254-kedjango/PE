@@ -27,6 +27,7 @@ must never happen — two measured runs at once — impossible rather than merel
 """
 from __future__ import annotations
 
+import atexit
 import datetime as dt
 import importlib.util
 import json
@@ -114,4 +115,35 @@ def acquire(purpose: str, *, suite_lock: bool = True, env=None) -> Held:
     tmp = note.with_name(note.name + ".tmp")
     tmp.write_text(json.dumps(record, indent=1) + "\n")
     os.replace(tmp, note)
-    return Held(locks, note, record)
+    held = Held(locks, note, record)
+    # The kernel drops the lock when the process ends, however it ends. The NOTE is only a file: remove it on every
+    # orderly exit as well (a comparison stopped by SIGTERM returns through its cleanup and exits normally — it left
+    # its note behind, 2026-12-01). After SIGKILL the note stays; status() says whether the lock itself is held.
+    atexit.register(held.release)
+    return held
+
+
+def status(env=None) -> dict:
+    """Whether the host lock is HELD right now (asked of the kernel, not of the note), and what the note says.
+    A note without a held lock is stale: its run ended without removing it (killed)."""
+    B = _bench_lock()
+    path = host_lock_path(env)
+    note = path.with_suffix(".holder.json")
+    try:
+        holder = json.loads(note.read_text())
+    except (OSError, ValueError):
+        holder = None
+    if not path.exists():
+        return {"held": False, "note": holder, "stale_note": holder is not None}
+    try:
+        probe = B.acquire_benchmark_lock("status probe", str(path))
+    except B.LockHeld:
+        return {"held": True, "note": holder, "stale_note": False}
+    except B.LockError as exc:
+        return {"held": None, "note": holder, "stale_note": False, "error": str(exc)}
+    probe.release()
+    return {"held": False, "note": holder, "stale_note": holder is not None}
+
+
+if __name__ == "__main__":
+    print(json.dumps(status(), indent=1))

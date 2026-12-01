@@ -59,7 +59,8 @@ preflight() {
     say "load average        $(cut -d' ' -f1-3 /proc/loadavg)   (host-wide; another session's processes are NOT visible to pgrep here)"
     say "logical CPUs        $(nproc)"
     say "host lock           $("$PY" -c "import sys; sys.path.insert(0, '$REPO/dev/m5'); import host_lock; print(host_lock.host_lock_path())")"
-    say "host lock holder    $(cat "${PE_HOST_LOCK_DIR:-$HOME/.local/share/pe-host-locks}/heavy-workload.holder.json" 2>/dev/null | tr '\n' ' ' || true)"
+    # asked of the kernel, not of the holder note: a note left by a killed run is reported as stale, not as a holder
+    say "host lock state     $("$PY" -c "import sys, json; sys.path.insert(0, '$REPO/dev/m5'); import host_lock; s = host_lock.status(); print('HELD by ' + json.dumps(s['note']) if s['held'] else ('free (a stale note of an ended run is present)' if s['stale_note'] else 'free'))")"
   } | tee "$report"
   [ "$free_gb" -ge "$MIN_FREE_GB" ] || die "free disk ${free_gb} GB is below ${MIN_FREE_GB} GB — not started"
   say "provenance          verifying (hashes the acquisition, the M4 run and the sample; read-only) …"

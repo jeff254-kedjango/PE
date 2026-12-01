@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
 import sys
 import time
 from pathlib import Path
@@ -32,6 +33,38 @@ WSP = "wsp:building:01ARZ3NDEKTSV4RRFFQ69G5FAV"
 # The migrations accepted for M5.1a (migration-acceptance.md): they are never edited.
 ACCEPTED_M5_1A = {"0006": "e53bfa394d3d172c08db151d2a260b4653a11c03514a62614244b496e1ea8875",
                   "0007": "c2f2714c6f7f4b4f366d255bd8cfc54309153cd020bb3f3ba1a3cddcbd4dc52d"}
+
+
+# The definitions of the version-5 schema that later migrations re-create — each as a SUPERSET of what it allowed, and
+# each documented in its migration. Anything else that an upgrade changes or removes is unexplained and fails.
+#   0009 (M5.2)      asset_lineage.event_type: event types added
+#   0011 (rainfall)  raster_asset.storage_area: PE_RAINFALL_DATA_ROOT added (ADR-0013)
+# Until 0011 there was one; the check below was written for exactly one and failed every upgrade from the day 0011
+# was added (found 2026-12-01, when Stage I was run again on the integrated tree). It now verifies each widening
+# instead of counting them: every value the old definition allowed is still allowed by the new one.
+DOCUMENTED_WIDENINGS = {
+    "con asset_lineage asset_lineage_event_type_check ": "0009: asset_lineage.event_type CHECK re-created as a superset (event types added)",
+    "con raster_asset raster_asset_storage_area_check ": "0011: raster_asset.storage_area CHECK re-created as a superset (PE_RAINFALL_DATA_ROOT added)",
+}
+# The reference rows (data_source) migrations 0006 … latest add to a version-5 database; nothing else may be added,
+# and no existing row may change.
+DATA_SOURCES_ADDED_SINCE_V5 = 4          # 0006/0007: Microsoft footprints, M4 candidates · 0011: TAMSAT, IMERG
+_LITERAL = re.compile(r"'((?:[^']|'')*)'")
+
+
+def widening(lost_line: str, after: set) -> dict | None:
+    """If `lost_line` is one of the documented widenings: what it became, and whether the new definition still allows
+    every value the old one allowed (a superset). None when the line is not a documented widening."""
+    for prefix, what in DOCUMENTED_WIDENINGS.items():
+        if lost_line.startswith(prefix):
+            new = [x for x in after if x.startswith(prefix)]
+            old_values = set(_LITERAL.findall(lost_line[len(prefix):]))
+            new_values = set(_LITERAL.findall(new[0][len(prefix):])) if len(new) == 1 else set()
+            return {"what": what, "still_present": len(new) == 1, "values_before": len(old_values), "values_after": len(new_values),
+                    "values_no_longer_allowed": sorted(old_values - new_values),
+                    "values_added": sorted(new_values - old_values),
+                    "superset": len(new) == 1 and bool(old_values) and old_values <= new_values}
+    return None
 
 
 def refused(engine, sql: str, expect: str, params=None, commit: bool = True) -> dict:
@@ -129,20 +162,27 @@ def run_instance(root: Path, path: str, n: int) -> dict:
             with db.superuser().connect() as c:
                 counts = {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in M2_TABLES}  # nosec B608: t iterates the module constant M2_TABLES (literal table names, defined above)
                 ids = c.execute(text("SELECT md5(string_agg(wsp_id || asset_uid::text || status, ',' ORDER BY wsp_id)) FROM asset")).scalar()
+                sources = {r[0]: r[1] for r in c.execute(text("SELECT source_id, md5(CAST(d AS text)) FROM data_source d"))}
             applied = db.migrate()
             after = catalog_lines(db.superuser())
             with db.superuser().connect() as c:
                 counts2 = {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in M2_TABLES}  # nosec B608: t iterates the module constant M2_TABLES (literal table names, defined above)
                 ids2 = c.execute(text("SELECT md5(string_agg(wsp_id || asset_uid::text || status, ',' ORDER BY wsp_id)) FROM asset")).scalar()
                 ledger = c.execute(text("SELECT count(*) FROM asset a JOIN wsp_identity_ledger l USING (wsp_id, asset_uid)")).scalar()
+                sources2 = {r[0]: r[1] for r in c.execute(text("SELECT source_id, md5(CAST(d AS text)) FROM data_source d"))}
             lost = sorted(before - after)
-            explained = [l for l in lost if l.startswith("con asset_lineage asset_lineage_event_type_check ")]
+            widened = {l: widening(l, after) for l in lost}
+            explained = [l for l, w in widened.items() if w is not None and w["superset"]]
+            added_sources = sorted(set(sources2) - set(sources))
             rec.update(applied=f"0..5, seeded, then {applied}", catalog_lines_before=len(before), catalog_lines_after=len(after),
                        objects_lost_or_changed=lost, objects_lost_unexplained=[l for l in lost if l not in explained],
-                       explained_change="asset_lineage.event_type CHECK re-created as a superset (three event types added)",
+                       explained_changes=[w for w in widened.values() if w is not None],
                        m2_row_counts_before=counts, m2_row_counts_after=counts2,
+                       data_source_rows_unchanged=all(sources2.get(k) == v for k, v in sources.items()),
+                       data_sources_added=added_sources,
                        rows_preserved=all(counts2[t] == counts[t] for t in M2_TABLES if t != "data_source")
-                       and counts2["data_source"] == counts["data_source"] + 2 and ids == ids2,
+                       and all(sources2.get(k) == v for k, v in sources.items())
+                       and len(added_sources) == DATA_SOURCES_ADDED_SINCE_V5 and ids == ids2,
                        data_source_rows_added=counts2["data_source"] - counts["data_source"],
                        preexisting_identities_on_ledger=f"{ledger} of {counts['asset']}")
         lines = catalog_lines(db.superuser())
@@ -162,7 +202,9 @@ def run_instance(root: Path, path: str, n: int) -> dict:
               and not rec["readiness_findings_twin_worker"] and not rec["readiness_findings_twin_api"]
               and not rec["privilege_audit_findings_after_probes"] and all(p["status"] == "PASS" for p in rec["probes"]))
         if path == "upgrade":
-            ok = ok and not rec["objects_lost_unexplained"] and rec["rows_preserved"] and len(rec["objects_lost_or_changed"]) == 1 \
+            ok = ok and not rec["objects_lost_unexplained"] and rec["rows_preserved"] \
+                and len(rec["objects_lost_or_changed"]) == len(rec["explained_changes"]) <= len(DOCUMENTED_WIDENINGS) \
+                and all(w["superset"] for w in rec["explained_changes"]) \
                 and rec["preexisting_identities_on_ledger"] == "150 of 150"
         rec["status"] = "PASS" if ok else "FAIL"
     finally:
@@ -209,6 +251,10 @@ def main() -> int:
             md.append(f"- upgrade {r['instance']}: catalog lines {r['catalog_lines_before']} → {r['catalog_lines_after']}; changed or lost "
                       f"{len(r['objects_lost_or_changed'])}, unexplained {len(r['objects_lost_unexplained'])}; rows preserved {r['rows_preserved']}; "
                       f"ledger {r['preexisting_identities_on_ledger']}")
+            for w in r["explained_changes"]:
+                md.append(f"  - documented widening — {w['what']}: superset {w['superset']}; values added {w['values_added']}; "
+                          f"values no longer allowed {w['values_no_longer_allowed']}")
+            md.append(f"  - reference rows: existing data_source rows unchanged {r['data_source_rows_unchanged']}; added {r['data_sources_added']}")
     (out / "migration-acceptance.md").write_text("\n".join(md) + "\n")
     print(f"migration acceptance: {doc['status']} ({doc['summary']})")
     return 0 if ok else 1

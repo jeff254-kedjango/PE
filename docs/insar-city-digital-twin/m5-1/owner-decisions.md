@@ -242,3 +242,14 @@ none of them, installed no policy, labelled no pair and enabled nothing.
 5. **Consequences of the alternative.** Dropping (a): a completed run can grow after its reconciliation — a
    correction of imported evidence would then be possible, but so would a forged candidate. With (a), a corrected
    M4 output is a new run (a new `processing_run_id`), which is how M4 identifies its outputs anyway.
+
+## Records needed from the owner (not decisions; recorded 2026-12-01)
+
+These are not choices between options; they are things only the owner can supply, and work is blocked on them.
+
+| Needed | Why | What is blocked | What continues |
+|---|---|---|---|
+| The original M5.1c acceptance contract (`m5-1c-original-acceptance-contract.md`) — a copy from a backup or another machine — or a re-issued contract | it existed only in an ignored directory of an earlier checkout and is not on the development machine; the script that computed gate statuses from evidence (`build_acceptance.py`) went with it | closing any individual lettered gate A1 … F2, and F1 / F2 as a whole. Engineering does not reconstruct acceptance criteria from memory | every check is still run and reported with its evidence ([register §3](../engineering-acceptance-register.md#3-m51c--verification-closure)) |
+| A terminal of the owner's (`tmux`) for runs that must outlive an agent session | an agent session's processes are stopped when the session ends | the one full-scale import (after D-10); a Stage II level that a session could not finish | preparation, preflight and evidence handling |
+| A NASA Earthdata Login account with the GES DISC application approved, credentials in `~/.netrc` (mode 600) | IMERG granules are not downloadable without it | every real-data statement about IMERG | IMERG stays implemented and tested on synthetic fixtures |
+| Merge of branch `post-selection-continuation-2026-12-01` into `main` on GitHub | the development environment may push new branches only | `origin/main` showing the work | local `main` holds it |

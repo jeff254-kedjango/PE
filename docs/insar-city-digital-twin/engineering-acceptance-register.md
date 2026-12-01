@@ -36,6 +36,13 @@ register, not the logs. Verification is local only.
 | **NOT VERIFIED** | the available information does not establish acceptance (including: reported earlier, evidence not accessible) |
 | **MEASURED — TARGET AWAITING OWNER APPROVAL** | a measurement exists; the number it is compared with is a proposal |
 | **PLANNED** · **DEFERRED TO REAL-WORLD EVALUATION** | not part of this phase's executed work |
+| **DEFERRED — POST-ENGINEERING DATA POPULATION** | a data-population operation that follows this phase by the owner's sequencing direction of 2026-12-01; still required, its acceptance conditions unchanged and not PASS |
+
+**Sequencing (owner direction of 2026-12-01, established; not reopened):** this phase is completed and verified
+first; the full-scale project data population follows it, then real-world matching evaluation
+([collaboration standard §16](../engineering-collaboration-standard.md#16-authoritative-owner-sequencing-decision)).
+Engineering completion of this phase is judged on the rows of this register that belong to the phase. The deferred
+population (§2.3) is not among them.
 
 A result reported by an earlier session or trajectory is **HISTORICAL** until the check is run again or its original
 evidence is examined; the row says which. A milestone is not complete because some of its component checks pass.
@@ -78,32 +85,78 @@ got two hashes; that was fixed in tool 1.1.0. The bundle of record is now `rainf
 
 ---
 
-## 2. M5.1 — full-scale three-county evidence import
+## 2. M5.1 — the M4-to-Twin importer, and the deferred full-scale population
 
-**Milestone status: NOT COMPLETE / NOT VERIFIED. The import was not run in this work, by rule** (§2.2).
+Two different things, kept apart as the owner's direction requires:
+- **§2.1 the importer — engineering, verified now.** Its data contracts, database behaviour, accounting,
+  reconciliation, integrity, resumability, replay safety and resources, on the representative 120k real-data sample
+  and in the test suites.
+- **§2.3 the full-scale population of the three counties — DEFERRED — POST-ENGINEERING DATA POPULATION.** 27
+  datasets, 32 048 704 rows. Still required; its conditions are unchanged and none is PASS. It is not a prerequisite
+  for completing this phase.
 
-### 2.1 What was executed (read-only; commit `82017e2`)
+A §2.1 result verifies the software within the sample's scope. It is not a full-scale result.
+
+### 2.1 Importer engineering — representative real-data verification (this phase)
+
+Run of 2026-12-01, **commit `9703103`** measured as a clean clone (`git status --porcelain` empty, recorded in the
+report), with source identity recorded: the package was imported from the clone. Workload: the representative 120k
+real-data sample `m4run-315a9a014dfc261d+sample-c4d530ac34c0`, a deterministic subset of the three-county M4 run
+covering all three counties and every source combination. Per import: 120 124 core candidates (361 439 with context),
+426 280 footprints, 441 314 occurrences, 539 851 pairs; 12 dataset kinds, 27 files, **2 288 771 rows** (3 more,
+`county_boundaries`, registered only). Its provenance back to the 10 acquired source files is PASS (M51C-PROV).
+Disposable PostgreSQL 14.24 + PostGIS 3.2.0 cluster with the durable benchmark settings; importer defaults
+(500 000-row batches, 50 000-row COPY chunks); the importer ran as a separate process, as `twin_worker`, through the
+readiness gate. Host: DEV laptop (§ environment), idle apart from this run.
+
+Command (from the clone; `ALIAS` makes the clone importable as `PE`):
+
+```
+PYTHONPATH=$ALIAS .ci-work/venvs/twin/bin/python dev/m5/import_benchmark.py \
+    --run-dir ~/.local/share/pe-m5-identity/b12d2391/sample-120k --out ~/.local/share/pe-ib/out --label sample-120k-at-9703103
+```
+
+Exit status 0, overall **PASS**. Report: `$EV/m5-1-importer/import-benchmark-sample-120k-at-9703103.{json,log}`.
+A first start was refused by the importer before any database was written, because it was passed
+`--evidence-class real_data` for a sample whose class is `real_data_sample`. That was the operator's error, and the
+refusal is correct behaviour. Kept: `$EV/m5-1-importer/attempt0-operator-error-evidence-class.stdout.log`.
+
+| ID | §18 item | Requirement (existing design source) | Result | Status |
+|---|---|---|---|---|
+| M51-ENG-01 | 1, 2 | The importer loads the M4 evidence schema through the production path: provisioning and migration as in production, readiness gate, runtime role ([11](11-m5-1-identity-foundation.md); [ingestion-and-accounting §1](m5-1/ingestion-and-accounting.md)) | 3 measured imports, each into a fresh database at schema 12: `PASS`; 27 / 27 files, 2 288 771 rows read = rows stored, 27 batches each | **PASS** |
+| M51-ENG-02 | 3 | Manifest reconciliation and accounting: every dataset `rows_expected = rows_stored`; rejected records accounted for by reason; manifest SHA-256 and every file's size and SHA-256 checked | reconciliation `PASS` in all 3 imports; 28 / 28 files checked at the deep verification (0 problems); rejected records listed by source and reason in the report. The comparison with M4's own `source-accounting.json` is NOT_APPLICABLE on a sample (a sample carries its counts in its manifest) — it is a full-scale check (§2.3 #8) | **PASS** (sample scope) |
+| M51-ENG-03 | 6 | No duplicate logical records; no orphan relationships; no staging rows left | duplicate-key counts 0 in all 9 checked tables; the **20 integrity counts** 0 in every import and at the deep verification; staging tables 0 rows | **PASS** |
+| M51-ENG-04 | 5 | Idempotency: a repeat invocation changes nothing; a replay re-stages every row and stores none | 2 repeats: `already_complete`, 2.3 s and 2.4 s, tables changed: none. 3 replays: 2 288 771 rows read, **0 inserted** each (≈ 103 s), tables changed: none | **PASS** |
+| M51-ENG-05 | 4 | Interruption and recovery: SIGKILL of the importer mid-load leaves an incomplete, consistent import; the same command finishes it | killed (exit −9) after 13 committed batches; 867 628 rows checkpointed = 867 628 stored; status `incomplete`; staging empty; resume skipped the 867 628 and read the remaining 1 421 143 (0 found already stored), events `started, resumed, completed`, reconciliation PASS, row counts equal to an uninterrupted import, deep verification after resume PASS (27 / 27) | **PASS** |
+| M51-ENG-06 | 2, 3 | Deep verification: every stored row read back and compared with the files | 27 / 27 datasets, **2 288 771 rows** compared, 0 failed, 84.4 s | **PASS** |
+| M51-ENG-07 | 9, 10 | The evidence import admits nothing: no asset, cross-reference, admission or ledger entry; no personal data (privacy PRIV-DWL-02, PRIV-ENF-01; [security-and-privileges §6](m5-1/security-and-privileges.md)) | `asset`, `asset_xref`, `identity_admission`, `wsp_identity_ledger`: 0 rows after all imports, repeats and replays; the importer ran as `twin_worker` (least privilege; its privilege matrix: C4 in §3.2) | **PASS** |
+| M51-ENG-08 | 8 | Performance and resources, recorded (no owner-approved target: D-11 is in the real-world evaluation phase) | wall time 202.2 / 227.2 / 204.7 s → **10 114 – 11 359 rows/s**. Importer phases (import 1): insertion 120.5 s, staging 33.1, validation 22.7, extraction 12.5, finalisation 11.2, checksums 0.8. Rates by kind (import 1): source records 12 867/s, footprints 8 824/s, candidates 8 370/s, members 18 607/s, pair evidence 14 499/s. Importer peak RSS **431 – 440 MB**. WAL **2.17 GB** per import (≈ 948 B/row). Database after load 1.73 GB | **MEASURED — TARGET AWAITING OWNER APPROVAL** |
+| M51-ENG-09 | 7 | Migrations and schema compatibility | 3 fresh installs and 3 upgrades from version 5, 26 / 26 probes each, one final catalogue (C1–C3 check, §3.2); twin suite 584 / 584 (§4) | **PASS** |
+
+HISTORICAL comparison, not a pass or fail: the same sample on 2026-11-28, at `68b03bf` with 50 000-row batches,
+took 453.6 / 480.2 / 407.1 s per import. The present importer with 500 000-row batches takes ≈ 47 % of that time on
+the same machine. Both are DEV-class figures.
+
+What this does **not** establish: anything at full scale. Rows, table sizes, WAL, index depth and run time all grow
+by ≈ 14 × at full scale; the outcome there is §2.3.
+
+### 2.2 Read-only audit and preflight of the full-scale run (2026-12-01; kept for when it is scheduled)
 
 | ID | Requirement | How | Result | Status | Evidence |
 |---|---|---|---|---|---|
 | M51-AUD-01 | Establish from the authoritative manifest and the earlier attempts which datasets were ever reported loaded | `dev/m5/fullscale_audit.py --run-dir <M4 run> --evidence ~/.local/share/pe-m5-identity/b12d2391/evidence --out $EV/m5-1 --hash-files` | 15 of 27 files reported loaded (16 771 324 rows) by the most advanced attempt; **12 files, 15 277 380 rows outstanding**; no completion report from any attempt | **PASS** (the audit ran; its finding is that the import is NOT VERIFIED) | `$EV/m5-1/full-scale-audit.{json,md}` |
 | M51-AUD-02 | Input manifest and checksums agree | same command (`--hash-files`) and `python -m PE.twin.identity preflight <run> --evidence-class real_data --no-database` | 28/28 dataset files: size and SHA-256 equal the manifest (3 376 921 565 bytes); 11 raw source files match; `manifest`, `key_components`, `files`, `columns`, `source_files` = PASS | **PASS** | `$EV/m5-1/preflight-no-database.json` |
-| M51-AUD-03 | Historical database condition, without starting it | `pg_controldata` on the historical data directory (reads one file) | 19 GB; cluster state `in production`, last checkpoint 2026-11-28 05:03:50, control file 05:08:21; stale `postmaster.pid`; not shut down cleanly → a start would run crash recovery, i.e. **write to it** | **PASS** (inspection); cluster untouched | `$EV/m5-1/historical-cluster-pg_controldata.txt` |
+| M51-AUD-03 | Historical database condition, without starting it | `pg_controldata` on the historical data directory (reads one file) | 19 GB; cluster state `in production`, last checkpoint 2026-11-28 05:03:50, control file 05:08:21; stale `postmaster.pid`; not shut down cleanly → a start would run crash recovery, i.e. **write to it** | **PASS** (inspection only); cluster preserved untouched — not started, recovered, modified or reused. The inspection establishes its control state, not whether its contents are complete or recoverable | `$EV/m5-1/historical-cluster-pg_controldata.txt` |
 | M51-PRE-01 | Disk ≥ 60 GB at the import location | `df` | 895 GB free | **PASS** | preflight JSON (`disk`) |
 | M51-PRE-02 | Memory ≥ 4.5 GB available before the start | `free -m` | 4.7 – 5.4 GB available while idle (7.6 GB machine) — met only with nothing else running | **PASS** at inspection time; to be re-checked at the start | — |
-| M51-PRE-03 | Host sufficiently idle; one designated run; no competing heavy workload | `dev/m5/host_lock.py` (taken by `import_benchmark.py --full`), load average | lock mechanism tested (`test_two_measured_runs_never_share_the_host…`, `test_a_measured_comparison_and_a_full_scale_import_are_refused…`: PASS in the twin suite); the host was running this work's suites and the M5.1c comparison | **NOT RUN** as a precondition of an actual start | twin suite report |
-| M51-PRE-04 | Database connection preflight (`database` check, 0 admission policies) | preflight **with** a database | needs the fresh cluster the run itself creates | **NOT RUN** | — |
-| M51-PRE-05 | Owner decision **D-10** (fresh dedicated cluster, or continue the historical one) | [owner-decisions.md](m5-1/owner-decisions.md) D-10 | **open**. Recommendation on record: fresh cluster. A recommendation is not an approval | **BLOCKED** | — |
+| M51-PRE-03 | Host sufficiently idle; one designated run; no competing heavy workload | `dev/m5/host_lock.py` (taken by `import_benchmark.py --full`), load average | the lock mechanism is tested (`test_two_measured_runs_never_share_the_host…`, `test_a_measured_comparison_and_a_full_scale_import_are_refused…`: PASS in the twin suite) | **NOT RUN** — checked when the population is scheduled | twin suite report |
+| M51-PRE-04 | Database connection preflight (`database` check, 0 admission policies) | preflight **with** a database | needs the destination database of the run | **NOT RUN** — at scheduling | — |
+| M51-PRE-05 | Destination of the run — owner decision **D-10** (fresh dedicated cluster, or continue the historical one) | [owner-decisions.md](m5-1/owner-decisions.md) D-10, item 7 | **deferred until the population is scheduled**; then reassessed from that day's evidence. Not an engineering-phase blocker; nothing is asked of the owner now | **DEFERRED — POST-ENGINEERING DATA POPULATION** | — |
 
-### 2.2 Why the import was not run
+### 2.3 The deferred full-scale population — its acceptance conditions (runbook §5), unchanged
 
-The runbook admits one run, on a designated cluster, on an idle host, after the implementation is integrated and its
-verification (M5.1c) is closed. On 2026-12-01: D-10 is undecided; M5.1c Stage II was still being measured on the same
-host (§3.3), and two measured runs must never overlap; and the session that would start a multi-hour import cannot
-keep a process alive beyond its own end (the W1 failure mode — `setsid`/`nohup` inside an agent session does not
-survive the session's sandbox). The run needs the owner's terminal (`tmux`), D-10, and an idle machine.
-
-### 2.3 Acceptance conditions of the runbook (§5) — all outstanding
+**Status: DEFERRED — POST-ENGINEERING DATA POPULATION.** None of these is PASS. Each is NOT RUN until the
+population runs. Not running it in this phase is the owner's sequencing, not a waiver.
 
 | # | Condition | Status |
 |---|---|---|
@@ -120,7 +173,6 @@ survive the session's sandbox). The run needs the owner's terminal (`tmux`), D-1
 | 13 | runtime and resources recorded | **NOT RUN** (historical attempt 3, shared host, for orientation only: occurrences ≈ 5 570 rows/s, footprints ≈ 1 670, candidates ≈ 3 240; 16.77 M rows in 92.8 min) |
 | 14 | no identity or asset created as a side effect | **NOT RUN** |
 
----
 
 ## 3. M5.1c — verification closure
 
@@ -214,9 +266,21 @@ automatic retry.
 pool on a 7.6 GB machine run in swap: the warm-up unit alone took over 30 minutes, so the level needs 4 – 7 hours of
 an otherwise idle host, and the suites of §4 were still owed. Nothing of it is a measurement.
 
-**Repeat of level 1, then level 4** — started 15:45 UTC from the same clean clone into a second evidence directory
+**Repeat of level 1** — started 15:45 UTC from the same clean clone into a second evidence directory
 (`~/.local/share/pe-s2/out2/`), after every suite of §4 had finished and the host was quiet (load 1.6, 6.0 GB
-available). **In progress when this register was written; not a result.**
+available). Result: **NOT VERIFIED (exit 3)**. Seven harness checks pass: 6 + 6 runs; source identity 28 / 28 and 30
+snapshot checks unchanged; workload equivalent; throughput ratio **0.962**; peak RSS **0.991**; P95 batch interval
+**1.010**; 12 imports, 0 lost, 0 duplicates, 0 failed, 0 reconciliation failures. Variability fails: the baseline
+spread 0.136 / 0.142, inside the limit, but the candidate spread 0.882 / 3.288. Two consecutive candidate units
+were slow (922 s, then 375 s), and the slowdown spanned the boundary between them: the end of one unit and the start
+of the next ([performance-and-resources.md §10.3](m5-1/performance-and-resources.md)). The queued level 4 was
+cancelled before it started (the chain was stopped; `stage2-chain.tsv` records level 1 only).
+
+**Diagnosis of the slow units.** A controlled experiment
+(`dev/m5/plan_stability_experiment.py`; 9 imports with planner statistics never, always, and as shipped) did not
+support the first hypothesis, stale planner statistics: every import was normal speed and passed. The slow episodes
+follow wall-clock windows across unit boundaries, which points to the host, not the importer. The source is
+not observable from the session, so it is recorded as a **suspicion** (§10.3). No importer change is made.
 
 Evidence: `~/.local/share/pe-s2/out/` (`import-comparison-w{1,2,4}.{json,md}`, `runs-wN/` with every unit record and
 per-process origin file, `source-identity.json`, `stage2-chain.{log,tsv}`, `stage2-preflight.txt`); the reports are
@@ -224,8 +288,8 @@ copied to `$EV/m5-1c/`. Clean clone measured: `~/.local/share/pe-s2/src/PE` at `
 
 | Gates | Status | Basis |
 |---|---|---|
-| D1–D8 (representative importer comparison) | **NOT VERIFIED** | the one-importer comparison ran completely and passed its seven other harness checks, but failed the 15 % repeatability limit on a disturbed host (level result NOT VERIFIED). Individual gates D1–D8 additionally need the contract text |
-| E1–E4 (concurrency comparison) | **NOT VERIFIED** | 2 importers: all eight harness checks **PASS**; 4 importers: running. The group needs both levels, and individual gates E1–E4 need the contract text |
+| D1–D8 (representative importer comparison) | **NOT VERIFIED** | two complete invocations of the one-importer comparison. Both passed the seven other harness checks (throughput 1.058 and 0.962, RSS 1.010 and 0.991, P95 interval 1.011 and 1.010, every import reconciled). Both failed the 15 % repeatability limit in host slowdown windows. Individual gates D1–D8 also need the contract text |
+| E1–E4 (concurrency comparison) | **NOT VERIFIED** | 2 importers: all eight harness checks **PASS**. 4 importers: **NOT RUN** to a result (first start stopped in its warm-up; the level needs 4 – 7 h and swaps on this 7.6 GB machine). The group needs both levels, and individual gates E1–E4 also need the contract text |
 | F1, F2 (final acceptance closure) | **BLOCKED** | needs the Stage II reports **and** the acceptance contract and builder (§3.1) |
 
 ---
@@ -356,9 +420,9 @@ milestone mapping is owner decision OD-21.
 
 | Item | Status | What unblocks it |
 |---|---|---|
-| M5.1 full-scale import | NOT COMPLETE / NOT VERIFIED | owner decision D-10; an idle host; the owner's terminal (`tmux`); M5.1c closed |
+| *(not an engineering-phase blocker)* M5.1 full-scale population | **DEFERRED — POST-ENGINEERING DATA POPULATION**; conditions §2.3 NOT RUN | scheduling after this phase; then D-10 reassessed from evidence, an idle host, the owner's terminal |
 | M5.1c F1 / F2 and every individual lettered gate | BLOCKED | the original acceptance contract (or a re-issued one) |
-| M5.1c Stage II | level 1 NOT VERIFIED (repeatability); level 2 PASS; level 4 running | level 4 completing; one repeat of level 1 on an idle host; the contract for the lettered gates |
+| M5.1c Stage II | level 1 NOT VERIFIED twice (repeatability, host windows); level 2 PASS; level 4 NOT RUN | level 4 (4 – 7 h, from the owner's terminal); a level-1 result on a host without slowdown windows; the contract for the lettered gates |
 | OD-12 database read restriction for dwellings | FAIL against the policy target; implementation BLOCKED | owner approval of an option and its sub-decisions; then D-6 (DPIA) before any real dwelling record |
 | IMERG real data | BLOCKED | NASA Earthdata Login account |
 | Browser suites | PASS: twin workbench 14 / 14, journeys (desktop) 47 / 47. The `release` tier (mobile) NOT RUN | — (run `ci/test-e2e.sh release` when the host is free) |

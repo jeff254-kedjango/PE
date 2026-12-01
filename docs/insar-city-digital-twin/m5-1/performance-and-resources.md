@@ -111,7 +111,10 @@ Database resources after one import of the sample:
 
 ## 4. Full-scale import
 
-**NOT VERIFIED.** No full-scale import has completed, so there is no full-scale performance result. (This section
+**DEFERRED — POST-ENGINEERING DATA POPULATION** (owner sequencing direction of 2026-12-01; see the
+[runbook](full-scale-runbook.md) banner). The importer's engineering performance is measured now on the
+representative 120k sample (§3, §10 and the acceptance register §2.1); the full-scale figures of runbook §5 item 13
+are recorded when the population runs. **NOT VERIFIED** until then. No full-scale import has completed, so there is no full-scale performance result. (This section
 held an unfilled placeholder in M5.1a; M5.1b replaced it with what the existing logs record. `import-benchmark-full.json`,
 named in the header as evidence, does not exist: the third attempt left a log without a completion report.)
 
@@ -244,11 +247,20 @@ this section keeps the engineering reading of the numbers.
 |---|---:|---:|---:|---:|---:|---|---|
 | 1 importer, invocation 1 (12 runs) | 10 187 rows/s | 10 781 rows/s | 1.058 | 1.010 | 1.011 | 0.93 / 0.48 | NOT VERIFIED (repeatability) |
 | 2 importers (6 runs) | 13 272 rows/s | 13 378 rows/s | 1.008 | 0.954 | 1.024 | 0.040 / 0.065 | PASS |
+| 1 importer, invocation 2 — the recorded repeat on a quiet host (12 runs) | 10 789 rows/s | 10 376 rows/s | 0.962 | 0.991 | 1.010 | 0.136 / 0.882 | NOT VERIFIED (repeatability) |
+| 4 importers | — | — | — | — | — | — | NOT RUN to a result: first start stopped by the operator in its unmeasured warm-up (exit 130); the level needs 4 – 7 h on this 7.6 GB machine, which swaps at 4 importers |
 
 Read with care: these are a developer laptop's figures. Nothing in them shows the candidate slower, heavier or less
 regular than the baseline; and nothing in them is an acceptance result for level 1.
 
 ### 10.2 Finding: the load time of one import is not deterministic — planner statistics during a load
+
+> **Correction (2026-12-01, after §10.3).** The title and the "most probable cause" below were a hypothesis written
+> before it was tested. The controlled experiment of §10.3 did **not** support it, and the timing of the slow units
+> points elsewhere. The text is kept as written so the reasoning stays visible; its conclusions are replaced by §10.3.
+> Classification under the [collaboration standard §7](../../engineering-collaboration-standard.md#7-mandatory-defect-verification-before-reporting):
+> no defect of the importer is suspected or confirmed. Every one of the 33 imports involved (24 in Stage II, 9 in the
+> experiment) completed, reconciled and passed.
 
 Two different things made single units slow on 2026-12-01, and they must not be confused.
 
@@ -300,3 +312,51 @@ Recommendation: confirm the cause first with a controlled comparison on the 120k
 auto-analyze disabled, and with an explicit `ANALYZE` after each dataset), then A — with the function reviewed as a
 change to the role model — before the full-scale run. Any change to the importer makes a new candidate: the Stage I
 checks and Stage II are then run again on it.
+
+*(Superseded by §10.3: the comparison was run; options A – D are withdrawn — their premise is not supported, and no
+importer change is proposed.)*
+
+### 10.3 The controlled experiment, and what the slow units actually have in common
+
+**Experiment** (`dev/m5/plan_stability_experiment.py`, commit `9703103`; the 120k sample; one PostgreSQL 14.24
+cluster per arm with the durable benchmark settings; a fresh database provisioned and migrated as production for
+every import; the importer's defaults, in-process as `twin_worker`; host load 1.1 – 1.8):
+
+| Arm | Planner statistics during the import | Imports | Import time (s) | Dependent datasets (s) | Status |
+|---|---|---:|---|---|---|
+| c — always | autovacuum off; `ANALYZE` after **every** committed batch (27, superuser connection) | 2 | 220.6, 220.9 | 69.9, 66.5 | PASS, PASS |
+| b — never | autovacuum off; **no** statistics at all | 2 | 252.9, 232.2 | 75.3, 67.4 | PASS, PASS |
+| a — as shipped | autovacuum on | 2 | 242.4, 212.1 | 76.0, 62.4 | PASS, PASS |
+| d — as shipped, captured | autovacuum on; plans of statements ≥ 15 s and every auto-vacuum / auto-analyze logged | 3 of 7 (the session ended) | 227.9, 205.1, 202.8 | 68.3, 58.2, 59.7 | PASS × 3 |
+
+"Dependent datasets" are `candidate_members`, `match_pairs`, `coverage_flags` and `h3_r9_frame`, the ones that
+were 5 – 21 × slower in the slow Stage II units. With no statistics at all they load in the same time as with
+statistics refreshed after every batch (ratio 0.96). In arm d's three imports exactly one statement crossed 15 s:
+the 259 042-row `match_pairs` insert of Nairobi, at 15.8 s, with an ordinary plan (bitmap scan of its own staging
+batch, sort, insert). It was normal speed for that batch, not an outlier. **The stale-statistics hypothesis is
+not supported.**
+
+**What the slow units have in common is wall-clock time, not datasets.** Each episode spans two consecutive
+units, whichever variant they belong to:
+
+| Episode | Unit | Slow part | Then |
+|---|---|---|---|
+| Stage II invocation 1 | round 3, baseline | every dataset, from the first (× 4.6 – 9) | — |
+| | round 3, candidate (next unit) | its first dataset only (occurrences × 4.6) | normal |
+| Stage II invocation 2 (repeat, quiet host) | round 3, candidate | its last datasets only (members, pairs, flags, frame: × 5 – 21), from ≈ 3 min in | — |
+| | round 4, candidate (next unit) | its first datasets only (occurrences 109.5 s vs ≈ 45; footprints 139.1 s vs ≈ 57) | normal (members 25.6 s, pairs 37.9 s) |
+
+A slowdown that starts partway through one import and ends partway through the next, regardless of which datasets
+are loading, is a property of the machine during that window. The importer's own planning would not produce that
+pattern. The source was not visible from this session: it may be the Windows host or the WSL virtual disk, or
+another session on the host, but none of these was observed. This is a **suspicion, not a finding**.
+
+**Consequences.**
+- **Importer:** VERIFIED WORKING within these runs. 33 of 33 imports were complete, reconciled and without
+  duplicates, and the candidate-to-baseline ratios are 0.96 – 1.06 for throughput and 0.95 – 1.01 for memory. No
+  change is proposed.
+- **M5.1c level 1:** NOT VERIFIED in both invocations because of these windows (relative range 0.48 and 0.88
+  against the 15 % limit). The limit is unchanged. On this DEV laptop, repeating the level does not reliably give a
+  clean result.
+- **The deferred full-scale population:** windows of this kind cost time, not correctness. The runbook's per-batch
+  monitoring and resume procedure (§4.1 – §4.2) apply.

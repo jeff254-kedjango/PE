@@ -43,7 +43,9 @@ MANIFEST_FORMAT = "pe-rainfall-manifest/1"
 BUNDLE_FORMAT = "pe-rainfall-bundle/1"
 METADATA_LIMIT = 64 * 1024
 TOOL = "dev/rainfall"
-TOOL_VERSION = "1.1.0"                # 1.1.0: published checksums verified; validation recorded in the manifest; reproducible bundle
+# 1.1.0: published checksums verified; validation recorded in the manifest; reproducible bundle
+# 1.2.0: the file's declared product version is checked and recorded; a resume is conditional on the server's validator
+TOOL_VERSION = "1.2.0"
 # The checksum algorithms NASA CMR (UMM-G) names that the standard library computes. A granule record with another
 # algorithm is kept and reported as not verified — never treated as verified.
 CHECKSUM_ALGORITHMS = {"MD5": "md5", "SHA-1": "sha1", "SHA-256": "sha256", "SHA-384": "sha384", "SHA-512": "sha512"}
@@ -225,6 +227,7 @@ def acquire(p: Provider, start, end, root: Path, *, timeout=30, retries=6, sessi
                                   "published_checksum_verified": published["verified"],
                                   "published_checksum_detail": published["detail"],
                                   "retrieved_utc": utc_now(), "attempts": got["attempts"], "resumed_from": got["resumed_from"],
+                                  "resume_validated": got["resume_validated"],
                                   "immutable_original": True}
         save_manifest(root, manifest)
         done.append(month_key(y, m))

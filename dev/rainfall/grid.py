@@ -105,6 +105,37 @@ def _decode_time(arr, value: float) -> dt.datetime:
     return base + dt.timedelta(**{m.group(1): float(value)})
 
 
+def declared_identity(p: Provider, root, name: str) -> dict:
+    """What the file says about itself (root attributes `title`, `institution`), checked against the provider:
+    a file that DECLARES another product version is refused; one that declares nothing is recorded as such."""
+    out = {}
+    for key in ("title", "institution"):
+        try:
+            a = root.GetAttribute(key)
+            v = a.Read() if a is not None else None
+        except RuntimeError:
+            v = None
+        if v is not None:
+            out[key] = str(v).strip()[:200]
+    if p.identity_attribute is None:
+        out["version_check"] = "not asserted: no real file of this provider has been read yet"
+        return out
+    attr, must_contain = p.identity_attribute
+    try:
+        a = root.GetAttribute(attr)
+        value = a.Read() if a is not None else None
+    except RuntimeError:
+        value = None
+    if value is None:
+        out["version_check"] = f"not declared: the file has no root attribute {attr!r}"
+    elif must_contain not in str(value):
+        raise GridError(f"{name}: the file declares {attr} = {str(value)[:120]!r}; {p.key} {p.version} files declare "
+                        f"{must_contain!r} — another product or version, refused")
+    else:
+        out["version_check"] = f"declared: {attr} contains {must_contain!r}"
+    return out
+
+
 def read(p: Provider, path: Path, year: int, month: int):
     """(lat[desc], lon[asc], field[lat, lon] float64 with NaN for missing, info). Only metadata is read in full."""
     try:
@@ -114,6 +145,7 @@ def read(p: Provider, path: Path, year: int, month: int):
     if ds is None:
         raise GridError(f"{path.name}: cannot be opened as {p.driver}")
     root = ds.GetRootGroup()
+    declared = declared_identity(p, root, path.name)
     try:
         arr = root.OpenMDArrayFromFullname(p.array)
         lat = root.OpenMDArrayFromFullname(p.lat).ReadAsArray()
@@ -157,7 +189,8 @@ def read(p: Provider, path: Path, year: int, month: int):
     fill = _fill(arr)
     return arr, (t_ax, lat_ax, lon_ax), lat, lon, lat_step, fill, {"time": when.isoformat(), "unit": unit,
                                                                   "fill_value": fill, "dims": names,
-                                                                  "driver": ds.GetDriver().ShortName}
+                                                                  "driver": ds.GetDriver().ShortName,
+                                                                  "declared_identity": declared}
 
 
 def window_for(lat_desc: np.ndarray, lon: np.ndarray, res: float, bounds: Tuple[float, float, float, float]) -> Window:

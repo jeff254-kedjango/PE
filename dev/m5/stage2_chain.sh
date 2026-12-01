@@ -19,12 +19,14 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-PY="$REPO/.ci-work/venvs/twin/bin/python"
+PY="${M5_PY:-$REPO/.ci-work/venvs/twin/bin/python}"      # M5_PY: the locked twin interpreter of another checkout (a clean clone has no .ci-work)
 BASELINE="e56e2e9ad9d1c3e47566028e85d9a0845692ee8e"
 SAMPLE="${M5_SAMPLE:-$HOME/.local/share/pe-m5-identity/b12d2391/sample-120k}"
 ACQUISITION="${M5_ACQUISITION:-$HOME/.local/share/pe-m4-building-inventory}"
 M4_RUN="${M5_M4_RUN:-$HOME/.local/share/pe-m4-building-inventory-stage3/trajectory-unresolved-e72daafb/runs/m4run-315a9a014dfc261d-20261127T110745Z}"
-OUT="${M5_STAGE2_OUT:-$REPO/.ci-work/m5-1c/benchmark}"
+# Evidence goes OUTSIDE the checkout by default: `.ci-work/` is ignored by Git and does not survive a fresh checkout —
+# the Stage I evidence, the acceptance contract and the first chain script were lost that way (2026-12-01).
+OUT="${M5_STAGE2_OUT:-$HOME/.local/share/pe-evidence/m5-1c-stage2/$(git -C "$REPO" rev-parse --short=12 HEAD)}"
 LEVELS="${LEVELS:-1 2 4}"
 MIN_FREE_GB=25                      # m5-1c-verification.md §6: "allow at least 25 GB for 4 concurrent databases"
 mode="${1:-detach}"
@@ -47,6 +49,7 @@ preflight() {
     say "M5.1c Stage II preflight — $(date -u +%FT%TZ)"
     say "checkout            $REPO"
     say "candidate HEAD      $(git -C "$REPO" rev-parse HEAD)  (+ $dirty uncommitted path(s); the candidate is the working tree, digested by the harness)"
+    [ "$dirty" = 0 ] || say "WARNING             the working tree is not clean: the measured candidate is NOT exactly a commit. Run from a clean clone of the commit to be accepted."
     say "baseline            $BASELINE"
     say "sample              $SAMPLE"
     say "sample manifest     $(sha256sum "$SAMPLE/run-manifest.json" | cut -d' ' -f1)"

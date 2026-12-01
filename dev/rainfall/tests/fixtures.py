@@ -41,11 +41,16 @@ def _str_attr(arr, name, value):
     arr.CreateAttribute(name, [], STR).Write(value)
 
 
+TAMSAT_TITLE = "TAMSAT Rainfall Estimate (RFE) - Version 3.1"        # the title of the provider's real v3.1 files
+
+
 def tamsat_file(path: Path, year: int, month: int, *, unit="mm", values=None, lat_step=-0.0375, time_day=None,
-                nan_cells=(), fill_cells=()) -> Path:
+                nan_cells=(), fill_cells=(), title=TAMSAT_TITLE) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     ds = gdal.GetDriverByName("netCDF").CreateMultiDimensional(str(path), [], ["FORMAT=NC4"])
     rg = ds.GetRootGroup()
+    if title is not None:
+        _str_attr(rg, "title", title)
     n = TAMSAT_N
     dt_, dlat, dlon = (rg.CreateDimension("time", None, None, 1), rg.CreateDimension("lat", None, None, n),
                        rg.CreateDimension("lon", None, None, n))

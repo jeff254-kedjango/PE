@@ -203,6 +203,28 @@ class Grid(Tmp):
             ref = rfe[i, j]
             self.assertEqual(v, grid.NODATA) if ref == -9999 else self.assertAlmostEqual(v, float(ref), places=4)
         self.assertEqual(facts["source_file_facts"]["unit"], "mm")
+        # the provider's own file declares the version this tool is for
+        self.assertEqual(facts["source_file_facts"]["declared_identity"]["version_check"], "declared: title contains 'Version 3.1'")
+
+    def test_a_file_that_declares_another_product_version_is_refused_and_an_undeclared_one_is_recorded(self):
+        ok = grid.crop(P.TAMSAT, F.tamsat_file(self.tmp / "a" / "rfe2020_01.v3.1.nc", 2020, 1), self.tmp / "a.tif", 2020, 1, BOUNDS)
+        self.assertEqual(ok["source_file_facts"]["declared_identity"],
+                         {"title": F.TAMSAT_TITLE, "version_check": "declared: title contains 'Version 3.1'"})
+        # the same name and URL, but the file says it is version 3.0: the name is not the identity
+        other = F.tamsat_file(self.tmp / "b" / "rfe2020_01.v3.1.nc", 2020, 1, title="TAMSAT Rainfall Estimate (RFE) - Version 3.0")
+        with self.assertRaisesRegex(grid.GridError, "another product or version, refused"):
+            grid.crop(P.TAMSAT, other, self.tmp / "b.tif", 2020, 1, BOUNDS)
+        self.assertFalse((self.tmp / "b.tif").exists())
+        # no title at all: read, and recorded as not declared — never as declared
+        bare = F.tamsat_file(self.tmp / "c" / "rfe2020_01.v3.1.nc", 2020, 1, title=None)
+        facts = grid.crop(P.TAMSAT, bare, self.tmp / "c.tif", 2020, 1, BOUNDS)
+        self.assertIn("not declared", facts["source_file_facts"]["declared_identity"]["version_check"])
+        # IMERG: nothing is asserted about a real granule's attributes until one has been read
+        self.assertIsNone(P.IMERG.identity_attribute)
+        f2 = grid.crop(P.IMERG, F.imerg_file(self.tmp / "d" / P.IMERG.file_name(2020, 1), 2020, 1), self.tmp / "d.tif", 2020, 1, BOUNDS)
+        self.assertIn("not asserted", f2["source_file_facts"]["declared_identity"]["version_check"])
+        # the crop itself is unchanged by the check: identity lives in the manifest, not in the pixels or the TIFF tags
+        self.assertEqual((self.tmp / "a.tif").read_bytes(), (self.tmp / "c.tif").read_bytes())
 
 
 # ---- network: local server playing the providers ---------------------------------------------------------------------
@@ -249,7 +271,7 @@ class Server:
         return {h for _, h, _, _ in self.requests}
 
 
-def body(data: bytes, ranges=True, declare=None, cookie=None, login=None):
+def body(data: bytes, ranges=True, declare=None, cookie=None, login=None, last_modified=None, etag=None):
     def respond(h):
         if cookie and cookie not in (h.headers.get("Cookie") or ""):
             h.send_response(302)
@@ -258,6 +280,9 @@ def body(data: bytes, ranges=True, declare=None, cookie=None, login=None):
             h.end_headers()
             return
         rng = h.headers.get("Range")
+        cond = h.headers.get("If-Range")
+        if cond is not None and cond not in (etag, last_modified):
+            rng = None                                   # RFC 9110 §13.1.5: the validator does not match — the whole file
         if ranges and rng and rng.startswith("bytes="):
             a, _, b = rng[6:].partition("-")
             start, end = int(a), (int(b) if b else len(data) - 1)
@@ -268,6 +293,10 @@ def body(data: bytes, ranges=True, declare=None, cookie=None, login=None):
             h.send_response(200)
             part = data
         h.send_header("Content-Length", str(declare if declare is not None else len(part)))
+        if last_modified:
+            h.send_header("Last-Modified", last_modified)
+        if etag:
+            h.send_header("ETag", etag)
         h.end_headers()
         if h.command != "HEAD":
             h.wfile.write(part)
@@ -381,6 +410,59 @@ class Download(Net):
         self.assertEqual((self.tmp / "f.nc").read_bytes(), data)
         self.assertEqual(got["resumed_from"], 1000)
         self.assertEqual(self.server.requests[-1][3].get("Range"), "bytes=1000-")
+
+    def test_a_resume_is_conditional_and_a_file_replaced_on_the_server_is_restarted_never_spliced(self):
+        """An interrupted transfer leaves the partial AND the validator of the response it came from. If the server's
+        file is replaced by another of the SAME size before the resume, completing the partial would splice two files
+        (TAMSAT publishes no checksum that would catch it): the resume sends If-Range, and the whole new file is taken."""
+        old, new = b"A" * 6000, b"B" * 6000
+        LM1, LM2 = "Sat, 11 Apr 2020 18:02:10 GMT", "Sun, 12 Apr 2020 09:00:00 GMT"
+        state = {"cut": True}
+
+        def first_then_cut(h):                                         # 200, declares 6000 bytes, sends 2500, closes
+            if state["cut"]:
+                state["cut"] = False
+                h.send_response(200)
+                h.send_header("Content-Length", "6000")
+                h.send_header("Last-Modified", LM1)
+                h.end_headers()
+                h.wfile.write(old[:2500])
+                return
+            body(new, last_modified=LM2)(h)                            # the file was replaced meanwhile
+        self.route(self.URL, first_then_cut)
+        dest = self.tmp / "v.nc"
+        got = fetch.download(pipeline.session_for(P.TAMSAT), self.URL, dest, expected_size=6000, limit=8192, retries=3)
+        self.assertEqual(dest.read_bytes(), new)                       # the new file, whole — not 2500 old + 3500 new bytes
+        resume = self.server.requests[-1][3]
+        self.assertEqual((resume.get("Range"), resume.get("If-Range")), ("bytes=2500-", LM1))
+        self.assertEqual(got["resumed_from"], 0)                       # nothing of the old partial was kept
+        self.assertFalse((self.tmp / "v.nc.part.validator").exists())  # no sidecar is left behind
+        self.assertFalse((self.tmp / "v.nc.part").exists())
+
+    def test_an_unchanged_file_is_resumed_with_its_validator_and_an_old_partial_without_one_is_reported(self):
+        data = bytes(range(256)) * 40
+        for name, validator in (("etag", {"etag": '"abc123"'}), ("lm", {"last_modified": "Sat, 11 Apr 2020 18:02:10 GMT"})):
+            with self.subTest(validator=name):
+                part = self.tmp / f"{name}.nc.part"
+                part.write_bytes(data[:1000])
+                (self.tmp / f"{name}.nc.part.validator").write_text(next(iter(validator.values())))
+                self.route(self.URL, body(data, **validator))
+                got = fetch.download(pipeline.session_for(P.TAMSAT), self.URL, self.tmp / f"{name}.nc", expected_size=len(data),
+                                     limit=P.TAMSAT.download_limit)
+                self.assertEqual((self.tmp / f"{name}.nc").read_bytes(), data)
+                self.assertEqual((got["resumed_from"], got["resume_validated"]), (1000, True))
+                self.assertEqual(self.server.requests[-1][3].get("If-Range"), next(iter(validator.values())))
+        # a weak ETag is not a resume validator (RFC 9110): Last-Modified is used, or nothing
+        self.assertEqual(fetch._validator({"ETag": 'W/"x"', "Last-Modified": "LM"}), "LM")
+        self.assertEqual(fetch._validator({"ETag": 'W/"x"'}), "")
+        # a partial left by an earlier version (no validator recorded): resumed on size alone — and said so
+        part = self.tmp / "old.nc.part"
+        part.write_bytes(data[:1000])
+        self.route(self.URL, body(data, last_modified="Sat, 11 Apr 2020 18:02:10 GMT"))
+        got = fetch.download(pipeline.session_for(P.TAMSAT), self.URL, self.tmp / "old.nc", expected_size=len(data),
+                             limit=P.TAMSAT.download_limit)
+        self.assertEqual((got["resumed_from"], got["resume_validated"]), (1000, False))
+        self.assertIsNone(self.server.requests[-1][3].get("If-Range"))
 
     def test_wrong_published_size_and_over_limit_are_refused_and_nothing_is_kept(self):
         data = b"x" * 5000

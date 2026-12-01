@@ -63,6 +63,11 @@ class Provider:
     citation: str
     doi: str
     notes: Tuple[str, ...] = field(default_factory=tuple)
+    # (root attribute, text it must contain): what a file of THIS product version says about itself. A file whose
+    # attribute says something else is another product or version and is refused; a file without the attribute is
+    # read and recorded as "not declared" (the name and URL are then its only identity). None: no attribute of the
+    # provider's files has been observed on a real file yet, so nothing is asserted about it.
+    identity_attribute: Optional[Tuple[str, str]] = None
 
     @property
     def download_limit(self) -> int:
@@ -138,6 +143,8 @@ TAMSAT = _Tamsat(
     doi="10.1038/sdata.2017.63",
     notes=("the unfilled estimate `rfe` is used; `rfe_filled` (gaps recovered) is not, so a missing month stays missing",
            "ocean and areas outside Africa are NoData (-9999) by design"),
+    # observed on the real files of 2020 (2026-12-01): title = "TAMSAT Rainfall Estimate (RFE) - Version 3.1"
+    identity_attribute=("title", "Version 3.1"),
 )
 
 IMERG = _Imerg(

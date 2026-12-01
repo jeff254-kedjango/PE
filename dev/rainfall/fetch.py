@@ -317,6 +317,14 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _validator(headers) -> str:
+    """The value to send as If-Range on a later resume: a strong ETag, else Last-Modified, else nothing."""
+    etag = (headers.get("ETag") or "").strip()
+    if etag and not etag.startswith("W/"):
+        return etag
+    return (headers.get("Last-Modified") or "").strip()
+
+
 def download(session: Session, url: str, dest: Path, *, expected_size: int, limit: int, timeout=30,
              retries=6, sleep=time.sleep) -> dict:
     """Download `url` to `dest` via `dest.part`. Exact size `expected_size` (the provider's published size) is
@@ -328,7 +336,12 @@ def download(session: Session, url: str, dest: Path, *, expected_size: int, limi
     session.policy.check(url)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
-    resumed_from, last = 0, None
+    # The validator (strong ETag, else Last-Modified) of the response the partial bytes came from. A resume sends it
+    # as If-Range: a server whose file changed since then answers 200 with the whole new file — the partial is
+    # replaced, never completed with bytes of another file. A partial without a recorded validator (the server sent
+    # none, or the partial predates this) is resumed on size alone, as before, and that is reported.
+    vfile = part.with_name(part.name + ".validator")
+    resumed_from, last, validated_resume = 0, None, None
     for attempt in range(1, retries + 1):
         have = part.stat().st_size if part.exists() else 0
         if have > expected_size:
@@ -337,9 +350,16 @@ def download(session: Session, url: str, dest: Path, *, expected_size: int, limi
         if have == expected_size:
             break
         headers = {"Range": f"bytes={have}-"} if have else {}
+        known = vfile.read_text(encoding="utf-8").strip() if have and vfile.exists() else ""
+        if known:
+            headers["If-Range"] = known
         try:
             with session.open(url, timeout, headers) as r:
                 status = r.status
+                if not (have and status == 206):
+                    vfile.write_text(_validator(r.headers), encoding="utf-8")      # of the response the bytes now come from
+                else:
+                    validated_resume = bool(known) if validated_resume is None else (validated_resume and bool(known))
                 if have and status == 206:
                     cr = r.headers.get("Content-Range", "")
                     if not cr.startswith(f"bytes {have}-") or cr.rsplit("/", 1)[-1] != str(expected_size):
@@ -370,10 +390,12 @@ def download(session: Session, url: str, dest: Path, *, expected_size: int, limi
             last = f"incomplete: {part.stat().st_size} of {expected_size} bytes"
         except Refused:
             part.unlink(missing_ok=True)
+            vfile.unlink(missing_ok=True)
             raise
         except urllib.error.HTTPError as exc:
             if exc.code == 416:
                 part.unlink(missing_ok=True)
+                vfile.unlink(missing_ok=True)
                 last = "HTTP 416 on resume; restarting"
             elif exc.code not in RETRY_STATUS:
                 raise FetchError(f"HTTP {exc.code} for {redact(url)}") from None
@@ -394,4 +416,7 @@ def download(session: Session, url: str, dest: Path, *, expected_size: int, limi
         raise FetchError(f"{redact(url)}: {part.stat().st_size} of {expected_size} bytes")
     digest = sha256_file(part)
     os.replace(part, dest)
-    return {"bytes": expected_size, "sha256": digest, "attempts": attempt, "resumed_from": resumed_from}
+    vfile.unlink(missing_ok=True)
+    return {"bytes": expected_size, "sha256": digest, "attempts": attempt, "resumed_from": resumed_from,
+            # None: never resumed · True: every resume was conditional on the validator · False: a resume on size alone
+            "resume_validated": validated_resume}

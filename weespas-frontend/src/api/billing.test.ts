@@ -11,7 +11,7 @@ function mockFetch(status: number, body: unknown) {
   } as Response);
 }
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 describe('revealListing', () => {
   it('200 → revealed with exact coords', async () => {

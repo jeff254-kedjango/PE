@@ -5,7 +5,7 @@
 // silently), and hosts the proximity feed + the tap-to-open public storefront panel.
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams, useNavigate } from 'react-router';
 import { useAuth } from '../context/AuthContext';
 import { useGeolocation } from '../hooks/useGeolocation';
 import { useCommerceSession } from '../hooks/useCommerceSession';

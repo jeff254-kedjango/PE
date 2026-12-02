@@ -499,7 +499,9 @@ class RepositoryBaseline(unittest.TestCase):
         heads = {e["disposition"].split(":", 1)[0] for e in base["entries"]}
         self.assertTrue(heads <= {"ACCEPTED", "ACCEPTED pending upgrade", "ACCEPTED, no fix available"}, heads)
         distinct = {e["disposition"] for e in base["entries"]}
-        self.assertGreaterEqual(len(distinct), 1)
+        # An entry always carries a disposition. (Since 2026-12-02 the recorded baseline is EMPTY — every
+        # accepted advisory was remediated — so "at least one form" holds only when there are entries.)
+        self.assertEqual(bool(distinct), bool(base["entries"]))
         for d in distinct:
             self.assertTrue(self.gate.accepted_disposition(d), d[:80])
 

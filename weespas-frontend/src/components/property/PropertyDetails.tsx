@@ -5,7 +5,7 @@
    ========================================================================== */
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { Property, PropertyImage } from '../../types/propertyApi';
 import { useFavorites } from '../../hooks/useFavorites';
 import { formatPrice, formatDistance, getVibeTags } from '../../utils/format';

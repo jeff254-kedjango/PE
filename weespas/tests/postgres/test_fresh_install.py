@@ -188,7 +188,8 @@ def test_fresh_install_is_create_all_then_stamp_head(pg_cluster):
             tables = set(inspect(eng).get_table_names())
         eng.dispose()
         assert {"pe_auth_sessions_guard", "pe_users_auth_epoch_guard",
-                "trg_notification_audit_no_update", "trg_payment_ledger_no_update"} <= triggers
+                "trg_notification_audit_no_update", "trg_payment_ledger_no_update",
+                "trg_property_document_events_no_update", "trg_property_document_events_no_truncate"} <= triggers
         assert _managed_tables() <= tables, sorted(_managed_tables() - tables)
         _assert_append_only(url)
     finally:

@@ -20,7 +20,8 @@ so it runs in every service's locked virtualenv). Evidence for every claim below
 ### Why
 
 The database guards — the append-only triggers on `notification_audit` (legal audit chain) and
-`payment_ledger`, the revocation invariants on `auth_sessions` and `users.auth_epoch` — bind every
+`payment_ledger`, the append-only triggers on `property_document_events` (the document availability history),
+the revocation invariants on `auth_sessions` and `users.auth_epoch` — bind every
 role except the **owner** of the tables and superusers. Until this model the application connected as
 that owner (it created the tables at start-up), so one stolen application credential could
 `ALTER TABLE … DISABLE TRIGGER`, replace a guard function, or `TRUNCATE` the ledger. Commerce was the
@@ -32,7 +33,7 @@ same, and its order event log and receipts had no protection at all.
 |---|---|---|---|---|
 | `weespas_owner` | **NOLOGIN** | the database, schema `public`, every table / sequence / function / type | everything on its objects | nobody directly — reached only by `SET ROLE` |
 | `weespas_migrator` | yes, NOINHERIT | nothing | nothing until `SET ROLE weespas_owner` | `db_migrate` / Alembic jobs only |
-| `weespas_app` | yes | nothing | SELECT/INSERT/UPDATE/DELETE on tables except UPDATE/DELETE on `notification_audit`, `payment_ledger`; USAGE/SELECT on sequences | the API (`PE.weespas.main`) |
+| `weespas_app` | yes | nothing | SELECT/INSERT/UPDATE/DELETE on tables except UPDATE/DELETE on `notification_audit`, `payment_ledger`, `property_document_events`; USAGE/SELECT on sequences | the API (`PE.weespas.main`) |
 | `weespas_worker` | yes | nothing | same as `weespas_app` | Celery workers and beat |
 | `weespas_authority` | yes | nothing | SELECT only | the session authority process (`AUTHORITY_DATABASE_URL`) |
 | `weespas_backup` | yes, NOINHERIT, **BYPASSRLS** | nothing | member of **no** role; SELECT on this database's tables / views / sequences / large objects, USAGE on `public`, CONNECT on this database — nothing else (§1.1) | `pg_backup` |

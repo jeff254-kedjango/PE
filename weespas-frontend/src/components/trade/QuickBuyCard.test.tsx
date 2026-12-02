@@ -29,7 +29,7 @@ const order: OrderOut = {
 };
 
 beforeEach(() => { vi.clearAllMocks(); });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 describe('QuickBuyCard', () => {
   it('renders title, price and a cart button', () => {

@@ -3,7 +3,7 @@ import { directionsUrl, openDirections, safeHttpUrl } from './safeUrl';
 import { UNSAFE_URLS } from '../test-utils/xssPayloads';
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  vi.resetAllMocks(); vi.restoreAllMocks();
 });
 
 describe('safeHttpUrl', () => {

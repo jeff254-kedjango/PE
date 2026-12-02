@@ -8,7 +8,7 @@ two load-bearing properties of the weespas side:
 """
 from datetime import datetime, timedelta, timezone
 
-from jose import jwt
+import jwt
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 
@@ -52,7 +52,7 @@ def test_commerce_token_rejected_by_optional_auth_returns_none():
 def test_commerce_token_claims():
     token = _commerce_token("u-42", "agent")
     # Decode without verification just to assert claim shape (signing is exercised elsewhere).
-    payload = jwt.get_unverified_claims(token)
+    payload = jwt.decode(token, options={"verify_signature": False})
     assert payload["sub"] == "u-42"
     assert payload["role"] == "agent"
     assert payload["scope"] == auth_service.COMMERCE_TRADE_SCOPE
@@ -64,9 +64,9 @@ def test_commerce_token_carries_name_claim_when_provided():
     """The caller's display name rides as a `name` claim so commerce can snapshot it onto
     comments/inquiries (it owns no identity). Absent when no name is passed — never fabricated."""
     with_name = auth_service.create_commerce_token("u-7", "user", ["read:feed"], name="Asha Kimani")
-    assert jwt.get_unverified_claims(with_name)["name"] == "Asha Kimani"
+    assert jwt.decode(with_name, options={"verify_signature": False})["name"] == "Asha Kimani"
     without = auth_service.create_commerce_token("u-7", "user", ["read:feed"])
-    assert "name" not in jwt.get_unverified_claims(without)
+    assert "name" not in jwt.decode(without, options={"verify_signature": False})
 
 
 def test_session_token_requires_login():

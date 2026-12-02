@@ -161,6 +161,69 @@ def test_is_interested_is_the_single_rule(env):
     assert documents.is_interested(db, env["revealer"], listing) is True
 
 
+def test_the_unlock_path_is_decided_by_the_real_entitlement_store_and_ends_with_the_window(
+        env, auth_redis_url, monkeypatch):
+    """The established rule — signed in, and has saved the listing OR holds an ACTIVE location
+    unlock for it — with the unlock read from the real entitlement store (Redis; the other tests
+    replace that read with a set): an unlock counts for the listing it was made for and for no
+    other, and stops counting when its window ends or the store cannot be read."""
+    from redis import Redis
+    from redis.exceptions import RedisError
+    from PE.weespas.models.analytics import Favorite
+    from PE.weespas.services import entitlement_service as ent
+    from PE.weespas.services.billing_tiers import HOOK_TIER
+    from tests.building_identity_helpers import make_user
+
+    url, owned = auth_redis_url
+    client = Redis.from_url(url, decode_responses=True, socket_connect_timeout=2, socket_timeout=2)
+    if owned:
+        client.flushdb()
+    monkeypatch.undo()                       # the REAL is_revealed (make_env had replaced it) …
+    monkeypatch.setattr(ent, "redis_client", client)
+    monkeypatch.setattr(ent, "_redis", lambda: client)
+    try:
+        db, listing = env["db"], env["listing"]
+        other = make_listing(db, agent=env["owner_agent"], title="Another block")
+        buyer = make_user(db)
+        assert documents.is_interested(db, buyer, listing) is False          # signed in is not enough
+        ent.grant_window(buyer.id, HOOK_TIER.code, txn_id="t-1")
+        assert documents.is_interested(db, buyer, listing) is False          # a window without a reveal
+        assert ent.reveal(buyer.id, listing.id).outcome is ent.RevealOutcome.REVEALED
+        assert documents.is_interested(db, buyer, listing) is True           # the active unlock
+        assert documents.is_interested(db, buyer, other) is False            # … of THAT listing only
+        assert documents.is_interested(db, env["user"], listing) is False    # … of THAT user only
+        assert documents.is_interested(db, None, listing) is False           # never without an account
+        # Either condition is enough, and neither needs the other.
+        assert db.query(Favorite).filter_by(user_id=buyer.id).count() == 0
+        assert documents.is_interested(db, env["saver"], listing) is True
+        assert ent.is_revealed(env["saver"].id, listing.id) is False
+        # The window ends (its keys expire together): the unlock no longer counts.
+        for key in (ent._window_key(buyer.id), ent._unlocked_key(buyer.id)):
+            assert client.pexpire(key, 1) == 1
+        import time
+        deadline = time.monotonic() + 5
+        while client.exists(ent._window_key(buyer.id), ent._unlocked_key(buyer.id)):
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert documents.is_interested(db, buyer, listing) is False
+        # A store that cannot be read grants nothing (fail closed); the saved listing still counts.
+        ent.grant_window(buyer.id, HOOK_TIER.code, txn_id="t-2")
+        ent.reveal(buyer.id, listing.id)
+        assert documents.is_interested(db, buyer, listing) is True
+
+        class _Down:
+            def sismember(self, *a, **k):
+                raise RedisError("down")
+
+        monkeypatch.setattr(ent, "_redis", lambda: _Down())
+        assert documents.is_interested(db, buyer, listing) is False
+        assert documents.is_interested(db, env["saver"], listing) is True
+    finally:
+        if owned:
+            client.flushdb()
+        client.close()
+
+
 def test_unknown_listing_and_a_document_of_another_listing_are_the_same_404(env):
     doc_id = owner_upload(env, visibility="public")["id"]
     other = make_listing(env["db"], agent=env["owner_agent"])

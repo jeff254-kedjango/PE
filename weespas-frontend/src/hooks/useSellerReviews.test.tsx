@@ -53,7 +53,7 @@ function renderReviews(session: CommerceSession | null = SESSION, sellerId: stri
 }
 
 beforeEach(() => { vi.clearAllMocks(); });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 describe('useSellerReviews', () => {
   it('returns the first page items and the aggregate summary', async () => {

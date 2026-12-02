@@ -31,7 +31,7 @@ import {
   useDeleteSavedSearch,
   useTouchSavedSearch,
 } from '../../hooks/useSavedSearches';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import './PreferencesPanel.css';
 
 const DISMISSALS_KEY = ['me', 'dismissals'] as const;

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import AgentsPage from './AgentsPage';
 
 // Mock the data + env dependencies so the test targets the desktop/mobile
@@ -17,7 +17,7 @@ vi.mock('../components/shorts/VerticalVideoFeed', () => ({
   default: () => <div className="vertical-video-feed--embedded" data-testid="feed" />,
 }));
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 function renderPage() {
   return render(<MemoryRouter><AgentsPage /></MemoryRouter>);

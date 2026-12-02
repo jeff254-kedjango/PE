@@ -7,7 +7,7 @@
 // The page wrapper itself (SessionGate, error capture, sign-out control) is ProtectedPage.tsx.
 import { vi } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
-import { Route } from 'react-router-dom';
+import { Route } from 'react-router';
 import { VERIFIED_USER, type FakeReply } from './authHarness';
 
 export interface Call {

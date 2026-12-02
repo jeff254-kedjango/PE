@@ -1,7 +1,7 @@
 // Protected pages must not render from stale browser state.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
-import { Navigate, Route } from 'react-router-dom';
+import { Navigate, Route } from 'react-router';
 import SessionGate from './SessionGate';
 import { useAuth } from '../../context/AuthContext';
 import { VERIFIED_USER, deferred, mockApi, renderWithAuth } from '../../test-utils/authHarness';

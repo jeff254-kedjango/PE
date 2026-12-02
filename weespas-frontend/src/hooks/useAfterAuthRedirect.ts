@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router';
 import { resumeInsarAfterLogin } from '../api/insar';
 
 const TOKEN_KEY = 'weespas_token';

@@ -9,7 +9,6 @@ cffi==2.1.1
 click==8.5.0
 colorama==0.4.6
 cryptography==50.0.2
-ecdsa==0.19.2
 exceptiongroup==1.3.1
 fastapi==0.162.0
 greenlet==3.5.6
@@ -17,15 +16,17 @@ h11==0.16.0
 idna==3.20
 passlib==1.7.4
 psycopg2-binary==2.9.9
-pyasn1==0.6.5
+# JWT: access tokens (HS256) and the RS256 tokens minted for Commerce / InSAR / the twin / Mobility. PyJWT is the
+# library those services verify with (a shared pin). It replaced python-jose 3.5.0 on 2026-12-02: python-jose has
+# no release that fixes GHSA-3qf3-8w2g-rqmx, and it brought ecdsa (an accepted HIGH advisory with no fixed release),
+# rsa and pyasn1 with it.
+PyJWT==2.15.1
 pycparser==3.11
 pydantic==2.14.2
 pydantic-settings==2.1.0
 pydantic_core==2.50.2
 python-dotenv==1.2.4
-python-jose==3.5.0
 redis==7.4.0
-rsa==4.9.1
 six==1.17.0
 sniffio==1.3.1
 SQLAlchemy==2.0.23

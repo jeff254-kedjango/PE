@@ -5,6 +5,7 @@ import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { ALLOW_LOOPBACK_BUILD_ENV, resolveImagePolicy } from './src/utils/buildImagePolicy';
+import { isReactRouterModule, replaceRouterParseBase } from './src/utils/buildRouterParseBase';
 
 const CSP_HEADER = 'Content-Security-Policy';
 
@@ -57,8 +58,17 @@ function imageContentSecurityPolicy(): Plugin {
         allowLoopback: process.env[ALLOW_LOOPBACK_BUILD_ENV] === '1',
       }).policy;
     },
-    transformIndexHtml() {
-      return [{ tag: 'meta', attrs: { 'http-equiv': CSP_HEADER, content: policy }, injectTo: 'head-prepend' }];
+    transformIndexHtml(html) {
+      // Written into the document here, not returned as a tag descriptor: Vite 6 serialises a
+      // descriptor's attribute with `'` as `&#39;`, and everything that reads the artifact's policy
+      // (builtPolicy above, scripts/image-csp.mjs, a host's config rendered from it) reads the
+      // attribute text as it stands. In a double-quoted attribute `'self'` needs no escaping; a
+      // policy holding a character that would is not a source list, and is refused.
+      if (/["&<>]/.test(policy)) throw new Error(`image policy cannot be written to index.html: ${policy}`);
+      const head = /<head(\s[^>]*)?>/i.exec(html);
+      if (!head) throw new Error('index.html has no <head> to carry the image Content-Security-Policy');
+      const at = head.index + head[0].length;
+      return `${html.slice(0, at)}\n    <meta http-equiv="${CSP_HEADER}" content="${policy}">${html.slice(at)}`;
     },
     configureServer(server) {
       server.middlewares.use((_req, res, next) => {
@@ -76,8 +86,25 @@ function imageContentSecurityPolicy(): Plugin {
   };
 }
 
+/**
+ * A build carries no loopback URL — not even react-router's inert URL-parsing placeholder
+ * ("http://localhost"; see src/utils/buildRouterParseBase.ts). Builds only, react-router's own
+ * modules only; scripts/image-csp.test.mjs checks the artifact.
+ */
+function routerParseBase(): Plugin {
+  return {
+    name: 'weespas-router-parse-base',
+    apply: 'build',
+    transform(code, id) {
+      if (!isReactRouterModule(id)) return null;
+      const replaced = replaceRouterParseBase(code);
+      return replaced === null ? null : { code: replaced, map: null };
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), imageContentSecurityPolicy()],
+  plugins: [react(), imageContentSecurityPolicy(), routerParseBase()],
   // Dev server on 5174 so it never collides with the InSAR frontend (5173).
   // The Weespas backend CORS allow-list already includes 5174; the app talks to
   // the backend via VITE_API_BASE_URL (dev default: http://127.0.0.1:8000/api/v1 — a build

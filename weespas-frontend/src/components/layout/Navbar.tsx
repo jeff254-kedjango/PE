@@ -5,7 +5,7 @@
    ========================================================================== */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../context/AuthContext';
 import { useFavorites } from '../../hooks/useFavorites';
 import { useRoleApplicationBadge } from '../../hooks/useRoleApplicationBadge';

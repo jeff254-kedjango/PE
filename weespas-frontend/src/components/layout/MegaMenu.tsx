@@ -5,7 +5,7 @@
    ========================================================================== */
 
 import React, { useEffect, useRef } from 'react';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router';
 import Icon from '../ui/Icon';
 import { openInsarRiskMap } from '../../api/insar';
 import './MegaMenu.css';

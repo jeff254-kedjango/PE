@@ -11,7 +11,7 @@ function mockFetch(status: number, body: unknown) {
   } as Response);
 }
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 describe('fetchPolicyStatus', () => {
   it('sends the bearer token and returns the metered verdict + signals', async () => {

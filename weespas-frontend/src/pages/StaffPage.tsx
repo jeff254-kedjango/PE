@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate } from 'react-router';
 import { useAuth } from '../context/AuthContext';
 import Icon from '../components/ui/Icon';
 import UnifiedSearchPanel from '../components/ui/UnifiedSearchPanel';

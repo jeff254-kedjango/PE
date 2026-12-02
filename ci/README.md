@@ -17,7 +17,7 @@ workflow file does work that a local command cannot reproduce.
 
 ## Running it locally
 
-Requirements: **Python 3.12.16** (exactly — `ci/python-version`) and Python 3.10, Node 22, PostgreSQL 14 server +
+Requirements: **Python 3.12.16** (exactly — `ci/python-version`; every virtualenv is built on it — the helper scripts run on any `python3`), Node 22, PostgreSQL 14 server +
 PostGIS 3, `redis-server`, `tc` (`ci/install-system-deps.sh` checks and prints the install command). Nothing else:
 virtualenvs, `node_modules` and test data are built by the scripts.
 
@@ -28,7 +28,9 @@ Every service's lock (`ci/constraints/<svc>.txt`) is generated for ONE Python an
 | Services | Python | Why |
 |---|---|---|
 | **Weespas, Commerce, twin** — the services that run together (cross-service tier, browser tier, WS2 identity) | **3.12.16**, the patch release in `ci/python-version` | one interpreter for one environment. CPython 3.12 is in its security-fix phase until **2028-10**. Chosen on 2026-12-02 over 3.13 (security fixes until 2029-10) and 3.14 (2030-10): it is the newest supported release on which the project's pinned database layer works. Checked on a real 3.13.18: `SQLAlchemy 2.0.23` does not import there, and `psycopg2-binary 2.9.9`, `uvloop 0.19.0` and `httptools 0.6.1` publish no wheel for 3.13 or 3.14 — every other pin of the three locks does. Going further therefore means replacing the ORM and the database driver of all three services in the same step as the interpreter and the web stack; this change moved the interpreter and the web stack only. **Follow-up (not done): upgrade those four packages, then move to 3.14 — well before 2028-10** |
-| InSAR, mobility, tools | 3.10 (`PE_PYTHON_VERSION`) | **not moved yet** — 3.10 reached end of life on 2026-10-01; recorded as open work, not as a decision |
+| InSAR | 3.12 (its own entry in `ci/lib.sh pe_python_version`) | moved off 3.10 (end of life 2026-10-01) on 2026-12-02. Every pin of its lock as it stood on 3.10 installs unchanged on 3.12, so only the interpreter moved (the lock lost the three 3.10 backports `async-timeout`, `exceptiongroup`, `tomli`). Not 3.14: `numpy 2.2.6` and `scipy 1.15.3` publish wheels for 3.10–3.13 only — 3.14 means changing the numerical stack as well. 3.13 was not tried |
+| mobility | 3.12 (its own entry) | moved on 2026-12-02 together with its web / token stack (`mobility/requirements.txt`: fastapi 0.162.0, PyJWT 2.15.1, cryptography 50.0.2, anyio 4.16.0, pytest 9.2.0 … — the versions Commerce and the twin run, but mobility is NOT under the shared-pin rule below). Its offline token contract is pinned in `mobility/tests/test_token_contract.py` |
+| tools (bandit, ruff) | 3.12 (its own entry) | moved on 2026-12-02; same package versions as on 3.10 |
 
 Python publishes no "LTS" releases; the status of each version is the official lifecycle table
 (<https://devguide.python.org/versions/>).
@@ -41,7 +43,7 @@ runs it for these services, so no suite starts on diverging locks, and `ci/tests
 gate self-tests. To change a shared pin: change it in the three requirements files, regenerate the three locks
 (`ci/lock-python.sh <svc> --seed <the lock that already has the new version>`), run the suites.
 
-The scripts find `python3.12` / `python3.10` on `PATH` (hosted CI installs both), `$PE_PYTHON`, or a project-local
+The scripts find `python3.12` on `PATH` (hosted CI installs it), `$PE_PYTHON`, or a project-local
 interpreter under `$PE_WORK/python/`. For the three integration services a 3.12 with another patch release is refused
 (and a virtualenv built on one is rebuilt). On a machine without 3.12.16, without touching the system:
 

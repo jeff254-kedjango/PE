@@ -1190,16 +1190,24 @@ review; the frontend screens are not built.
   `acknowledged=true`; otherwise nothing is stored and the response (409 `confirmation_required`) carries the three
   choices with their consequences in plain language. `private` is the offered default.
 - **History, not a flag.** Every upload, change of choice, withdrawal or reactivation of the listing and deletion is
-  a row of `property_document_events` (insert-only in the application). Availability is computed from it; the
+  a row of `property_document_events` — append-only **in the database** since Alembic `b0c1d2e3f4a5`: a row trigger
+  refuses UPDATE and DELETE, a statement trigger refuses TRUNCATE, and the API and worker roles hold neither UPDATE
+  nor DELETE on it; both triggers are guards of the role model, so production start-up refuses a database without
+  them (`ops/db/privileges.py`; `weespas/tests/postgres/test_property_document_events_guard.py`, as every runtime
+  role). The one change a row can undergo is the clearing of its actor reference when that user account is erased.
+  A document row with history cannot be deleted (nor its listing): the cascade is refused. Availability is computed from it; the
   retention job (`documents.retention_sweep`) deletes only a floor plan that the history shows was never retrievable
   by users in its first six months, re-reads the row and its history before deleting, and changes no choice.
 - **What is returned to a non-owner:** id, kind, title, type, size, `public` | `interested`. Never the uploader, the
   original file name, the storage key or another document.
-- **Known limits (tracked):** downloads are not individually audited; the history table has no database-level
-  append-only guard (unlike `notification_audit`, `payment_ledger`); the Weespas service roles read the rows like
+- **Known limits (tracked):** downloads are not individually audited; the history is append-only but the document
+  row beside it (`uploaded_at`, `deleted_at`, which the availability calculation also reads) is an ordinary table the
+  API and worker roles may update; the table owner and a superuser can remove a guard (as on `notification_audit`,
+  `payment_ledger`); the Weespas service roles read the rows like
   every other Weespas table; backup / restore of the private directory is not integrated (`ops/README.md` §3.4);
-  no malware scanning; who counts as "interested" and the reminder lead times await the owner's confirmation
-  (decision register OD-26).
+  no malware scanning; the two reminder lead times (7 and 30 days) await the owner's confirmation (decision register
+  OD-26 b). Who counts as "interested" is established: signed in and has saved the listing or holds an active
+  location unlock for it.
 - **Tests:** `weespas/tests/test_property_documents_*.py` (visibility × caller × listing state on both the list and
   the download; the static mount cannot serve the store; no personal data in non-owner responses) and, over real
   processes, the documents section of `dev/e2e/ws2_identity_e2e.py` (`ci/test-cross-service.sh release`).

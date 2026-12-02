@@ -9,7 +9,7 @@
 //   * the COMMERCE session token (useCommerceSession) → every shop/listing/POS call.
 // This two-token split is the feature's main integration subtlety (see api/commerce.ts).
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useAuth } from '../context/AuthContext';
 import { useCommerceSession } from '../hooks/useCommerceSession';
 import { useMyStorefront } from '../hooks/useMyStorefront';

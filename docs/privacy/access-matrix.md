@@ -83,6 +83,7 @@ The owner chooses the column per document and is told the consequences before co
 | **Owner** (the listing's owning agent) | allow | allow | **allow** | **allow** — a choice is applied only with the consequences acknowledged | sees the record of a deleted document (no file); full access while the listing is withdrawn |
 | Retention job (`documents.retention_sweep`) | — | — | — | deletes only a floor plan never available in its six months; changes no choice | — |
 | Weespas service roles (database) | ⚠ read the rows (titles, choices, history) as they read every Weespas table (PRIV-ENF-02); the files are on disk, mode 0600 | | | `weespas_app`, `weespas_worker` write | |
+| …on the history table `property_document_events` (database, since 2026-12-02) | `weespas_app`, `weespas_worker`: **SELECT, INSERT only** — UPDATE, DELETE, TRUNCATE denied (privilege and trigger); `weespas_authority`, `weespas_backup`: SELECT only; no runtime role can disable, drop or replace the guard, or delete a document row that has history | | | | evidence: `weespas/tests/postgres/test_property_document_events_guard.py` |
 
 A non-owner is shown, per document: its id, kind, title, type, size and whether it is public or interested-only —
 never the uploader, the original file name, the storage location or the existence of a private document.

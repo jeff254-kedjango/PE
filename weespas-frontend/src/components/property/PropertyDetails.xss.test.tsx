@@ -17,7 +17,7 @@ vi.mock('../../context/RevealContext', () => ({
 vi.mock('../../hooks/useFavorites', () => ({
   useFavorites: () => ({ isFavorite: () => false, toggleFavorite: vi.fn() }),
 }));
-vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }));
 
 import { ToastProvider } from '../../context/ToastContext';
 import PropertyDetails from './PropertyDetails';

@@ -95,7 +95,7 @@ def test_the_backup_is_encrypted_checksummed_and_snapshot_consistent(source, bac
     st, m = backup["status"], json.loads(backup["manifest"].read_text())
     assert st["status"] == "ok" and st["offsite"] == "not configured"
     assert backup["before"] <= st["recovery_point_epoch"] <= st["finished_at"]
-    assert m["backup_role"] == source.model.backup and m["alembic_revision"] == "a0b1c2d3e4f5"
+    assert m["backup_role"] == source.model.backup and m["alembic_revision"] == "b0c1d2e3f4a5"
     assert m["row_counts"]["users"] >= 1 and m["row_counts"]["payment_ledger"] >= 1
     raw = backup["file"].read_bytes()
     assert raw[:1] in (b"\x8c", b"\xc3")                     # an OpenPGP symmetric-key packet
@@ -139,7 +139,7 @@ def test_a_full_restore_drill_into_an_isolated_cluster(source, backup, target_cl
     assert list(ph) == ["artifacts", "provision", "restore", "model", "data", "app"]
     assert ph["model"]["audit_findings"] == 0 and ph["app"]["ready_status"] == 200
     assert set(ph["app"]["integrity"].values()) == {0}
-    assert ph["data"]["alembic_revision"] == "a0b1c2d3e4f5"
+    assert ph["data"]["alembic_revision"] == "b0c1d2e3f4a5"
     assert report["rto_seconds"] < 4 * 3600                   # the proposed RTO; measured value in the report
     print("DRILL " + json.dumps({"rto_seconds": report["rto_seconds"],
                                  "phases": {k: v["seconds"] for k, v in ph.items()}}))
@@ -151,7 +151,7 @@ def test_a_full_restore_drill_into_an_isolated_cluster(source, backup, target_cl
         assert c.execute(text("""SELECT count(*) FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
                                  WHERE NOT t.tgisinternal AND t.tgenabled = 'O'
                                    AND pg_get_userbyid(p.proowner) = :o"""),
-                         {"o": source.model.owner}).scalar() == 4
+                         {"o": source.model.owner}).scalar() == len(source.model.guards) == 6
     eng.dispose()
     rt = create_engine(target_cluster.url(target).replace("pgtest@", f"{source.app}@"))
     with pytest.raises(DBAPIError) as exc:

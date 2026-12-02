@@ -17,7 +17,7 @@
 // own card shows. A market that quoted a different number than the shop's own card would be
 // lying in one of two places.
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useAuth } from '../context/AuthContext';
 import { useCommerceSession } from '../hooks/useCommerceSession';
 import { useMarkets, MARKETS_POLL_MS } from '../hooks/useMarkets';

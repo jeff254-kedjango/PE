@@ -243,6 +243,11 @@ Dwelling-level privacy is a prerequisite, not a later improvement.
 - **State on 2026-12-01.** The application hides dwellings and audits every reviewer read. The **database does not
   yet restrict reads**: `twin_api`, `twin_reviewer` and `twin_worker` hold table-level `SELECT` on the eleven relations
   that hold or expose a dwelling (pinned by `test_KNOWN_GAP_…`). **OD-12 is open: not approved, not implemented.**
+- **State on 2026-12-02** (after the clarification in §2.3; owner register, reconciliation of that date). Settled and
+  in force: the rule above, the API restriction with its audit, and "a dwelling record carries nothing about a
+  person". The rows that exist are synthetic and structural. What remains open under OD-12 is only *which* dwelling
+  rows — if any — the twin's service credentials are barred from reading in the database; it falls due when real
+  dwelling records are to be admitted (with D-5 and D-6), not before. No restriction was added or removed.
 - **What engineering resolved without the decision (migration `0012`).** The prohibition on real dwelling records is
   now enforced **by the database** for every caller, not only by the application; a twin database without that gate
   is reported as not ready. Details, options and the approval needed:

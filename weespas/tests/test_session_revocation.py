@@ -17,7 +17,7 @@ since the phone is the login factor). Now:
 
 Runs against a real Redis (one-time codes are Lua scripts), like test_auth_flows.
 """
-from jose import jwt as pyjwt
+import jwt as pyjwt
 import pytest
 from datetime import datetime, timedelta, timezone
 from fastapi.security import HTTPAuthorizationCredentials

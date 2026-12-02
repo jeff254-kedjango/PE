@@ -4,7 +4,7 @@
    ========================================================================== */
 
 import React from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../context/AuthContext';
 import { openInsarRiskMap } from '../../api/insar';
 import Icon from '../ui/Icon';

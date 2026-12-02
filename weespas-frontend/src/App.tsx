@@ -1,7 +1,7 @@
 // src/App.tsx
 import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { reportSessionGeo } from './api/analytics';
-import { BrowserRouter as Router, Routes, Route, Navigate, useMatch, useNavigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useMatch, useNavigate } from 'react-router';
 import Navbar from './components/layout/Navbar';
 import Hero from './components/layout/Hero';
 import SearchPanel from './components/layout/SearchPanel';

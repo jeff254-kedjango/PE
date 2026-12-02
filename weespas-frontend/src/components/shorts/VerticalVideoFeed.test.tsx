@@ -27,7 +27,7 @@ vi.mock('../../hooks/useShortsFeed', () => ({
 }));
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  vi.resetAllMocks(); vi.restoreAllMocks();
   document.body.style.overflow = '';
 });
 

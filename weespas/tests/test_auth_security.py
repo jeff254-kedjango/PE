@@ -5,7 +5,7 @@ signing or password verification is caught. No database involved.
 """
 
 import pytest
-from jose import jwt
+import jwt
 
 from PE.weespas.core.config import settings
 from PE.weespas.services.auth_service import (

@@ -17,7 +17,7 @@
 // calls use the COMMERCE session. Emoji insert at the caret via the shared EmojiPalette.
 import React, { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useToast } from '../../context/ToastContext';
 import { useMyStorefront } from '../../hooks/useMyStorefront';
 import { useCreatePost, useCreateListing } from '../../hooks/useSellerMutations';

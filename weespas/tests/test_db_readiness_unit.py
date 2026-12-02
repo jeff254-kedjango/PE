@@ -36,11 +36,21 @@ def test_role_model_counts_and_shape():
         pm = m.with_prefix("x_")
         assert all(r.startswith("x_") for r in pm.all_roles) and len(pm.all_roles) == len(m.all_roles)
     assert P.COMMERCE.extensions == ("postgis", "pg_trgm")
-    assert set(P.WEESPAS.append_only) == {"notification_audit", "payment_ledger"}
+    assert set(P.WEESPAS.append_only) == {"notification_audit", "payment_ledger", "property_document_events"}
     assert set(P.COMMERCE.append_only) == {"order_events", "receipts"}
     # every Weespas guard has its trigger SHAPE pinned (events + level), not only its name
     assert all(g.tgtype is not None for g in P.WEESPAS.guards)
-    assert {g.tgtype for g in P.WEESPAS.guards if g.table in P.WEESPAS.append_only} == {P.APPEND_ONLY_TGTYPE}
+    shapes = {}
+    for g in P.WEESPAS.guards:
+        if g.table in P.WEESPAS.append_only:
+            shapes.setdefault(g.table, set()).add(g.tgtype)
+    assert shapes == {
+        "notification_audit": {P.APPEND_ONLY_TGTYPE},
+        "payment_ledger": {P.APPEND_ONLY_TGTYPE},
+        # a row guard (UPDATE, DELETE) and a statement guard (TRUNCATE): together the same three events
+        "property_document_events": {P.ROW_BEFORE_UPDATE_DELETE_TGTYPE, P.STATEMENT_BEFORE_TRUNCATE_TGTYPE},
+    }
+    assert (P.ROW_BEFORE_UPDATE_DELETE_TGTYPE | P.STATEMENT_BEFORE_TRUNCATE_TGTYPE) & ~1 == P.APPEND_ONLY_TGTYPE
 
 
 def test_role_model_rejects_bad_or_duplicate_names():

@@ -41,7 +41,7 @@ function renderFS(onSelect = vi.fn()) {
 }
 
 beforeEach(() => { vi.clearAllMocks(); });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 describe('FlashSales', () => {
   it('renders the section header "Flash Sales" and the "expires in less than an hour" subtitle', () => {

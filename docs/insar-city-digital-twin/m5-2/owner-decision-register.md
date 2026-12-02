@@ -654,3 +654,66 @@ None of them blocks the feature.
 |---|---|---|---|
 | OD-12 | Which dwelling-level records of the twin are restricted, given owner-controlled sharing; database enforcement for those | D-5, D-6 | real dwelling records refused by the database; synthetic units only; API restriction unchanged |
 | OD-26 | Details of document sharing (a – g above) | — | the conservative reading above, implemented and tested |
+
+---
+
+# Update — reconciliation of 2026-12-02 (audit integrity, decisions, advisories, runtimes)
+
+Assignment *"Property document audit integrity, policy and security reconciliation, dependency lifecycle remediation
+and whole-application verification"*. Earlier handovers listed four items as "needing the owner". Each was
+re-examined against the policy, this register, the code and executed tests. The text above is unchanged; this section
+records what each item is **now**. Evidence: [engineering acceptance register §10](../engineering-acceptance-register.md).
+
+| # | Item as it was reported | What the records and the tests establish | Status now | Owner action |
+|---|---|---|---|---|
+| 1 | "Triage of three security advisories" | They were not three independent decisions and not all needed one: each advisory was verified against the resolved version and the code that uses the package, and remediated where a supported fixed release exists ([`ci/SECURITY_BASELINE.md`, status of 2026-12-02 (second entry)](../../../ci/SECURITY_BASELINE.md)) | **Incorrectly reported as an owner decision** — engineering triage and remediation, done | none, except where that entry names a remaining exception |
+| 2a | OD-26 a — who is an "interested user" | Established by the owner (this assignment, §8.1): *a signed-in user who has saved / favourited the listing, or holds an active location reveal / unlock entitlement for that listing* — either one. Policy §2.3 gives the same example. Implemented in one function (`property_document_service.is_interested`) and tested for both paths, for another listing, for a removed favourite and for an ended unlock window — the last now also against the real entitlement store, not only a stand-in | **Decided and implemented** | none |
+| 2b | OD-26 b — the two reminder lead times (7 days; 30 days) | No approval is recorded anywhere: this register calls them "implemented meanwhile", `core/config.py` calls them "defaults awaiting the owner's confirmation". The mechanism is implemented and tested (daily schedule, one notification per reminder, a failed document retried by the next run, the consequences stated in the text) | **Genuinely open — the two numbers only** | confirm 7 and 30, or give other values (two settings; no code change) |
+| 3 | OD-12 — "the restated decision" | See below | prohibition, API restriction and "no personal attribute": **decided and implemented**; scope of a database read restriction: **open, and not due** until real dwelling records are to be admitted | none now |
+| 4 | "Whether to schedule the InSAR and Mobility migration away from Python 3.10" | Not a product or architecture decision: 3.10 is end-of-life, the maintenance objective already authorises the move, and nothing in the applications prevents it | **No longer applicable as a decision** — carried out (acceptance register §10) | none |
+
+## OD-26 a — recorded as established
+
+The interested-user rule is no longer listed under "details the directive leaves open". OD-26 keeps its other rows
+(b: the two lead times; c – g as written above). The rule must not be narrowed (for example to unlock only, or to
+both conditions) or widened without a new owner decision.
+
+## OD-12 — what is settled and what is not (D-12 remains a different entry: M5.1 evidence sealing, established)
+
+| Part | Authoritative source | Implementation | Executed evidence | State |
+|---|---|---|---|---|
+| No real dwelling-level record is admitted until the access policy is approved, implemented and tested, and the DPIA (D-6) is complete | [privacy policy §5](../../privacy/README.md), "Rule in force" | twin migration `0012`, `trg_asset_real_dwelling_gate` (a guard of the role model) | `twin/tests/test_database_privilege_boundary.py`, `test_dwelling_access_matrix.py` | **decided, implemented, verified** |
+| The API does not disclose a dwelling record without an explicit grant, a stated reason and an audit row | policy §5; PRIV-DWL-01 | `twin/api/app.py` `_restricted_gate` | `test_dwelling_access_matrix.py`, `test_twin_api_hardening.py` | **decided, implemented, verified** |
+| A dwelling record carries nothing about a person | policy §2.3 (owner clarification of 2026-12-02); PRIV-DWL-04 | `twin/identity/hierarchy.py` refuses personal attributes | `test_property_hierarchy.py` | **decided, implemented, verified** |
+| Structural building and dwelling information is not private merely because it describes a dwelling; its owner chooses who sees it | policy §2.3 (owner clarification of 2026-12-02) | owner-shared documents live in Weespas (PRIV-PROP-02), not in the twin | Weespas property-document suites | **decided, implemented** |
+| Whether, and for which rows, the twin's service credentials are restricted from reading dwelling rows **in the database** | not established: the 2026-12-01 packet *recommended* row-level security on every dwelling-bearing row; the clarification of 2026-12-02 says a blanket restriction is not to be assumed | none (table-level `SELECT`, pinned by `test_KNOWN_GAP_…`); the rows that exist are synthetic and structural | the pinned test | **open — falls due when real dwelling records are to be admitted** (with D-5 and D-6) |
+
+Consequence for the records: the earlier label "PRIV-05 — FAIL against the policy target" measured the database
+against the 2026-12-01 *recommendation*, which was never approved and which the clarification of 2026-12-02 narrowed.
+Against the approved policy as it stands there is no failing requirement today: no real dwelling record exists or can
+be created, and the readable rows hold no personal information. It stays a recorded, pinned gap with an open decision
+behind it — not a current engineering failure, and not a question the owner is asked now. No restriction was added and
+none was removed.
+
+## New — what a deleted account's payment-ledger rows become (found while guarding the document history)
+
+Confirmed defect, older than this work: on PostgreSQL **no user row can be deleted**. `payment_ledger.user_id` is
+declared `ON DELETE CASCADE` (deleting the account would delete its ledger rows) while the ledger's append-only guard
+is a statement-level trigger that refuses every `DELETE` — and PostgreSQL runs the cascade's `DELETE` for every
+deleted user, whether or not that user has a ledger row. The administrator's delete, an approved deletion request and
+the `feeds.purge_user` task therefore all fail on PostgreSQL (they pass on SQLite, where the suites that cover them
+run). Reproduced on the unchanged tree and pinned:
+`weespas/tests/postgres/test_property_document_events_guard.py::test_KNOWN_GAP_any_account_deletion_is_refused_by_the_payment_ledger_guard_not_by_this_one`.
+
+The two declarations contradict each other, and choosing between them is a retention decision (OD-24; retention schedule R-05 —
+recommended, not yet approved: ledger rows "retained … subject pseudonymised where the law allows"), not an
+engineering one:
+
+| Option | Effect |
+|---|---|
+| (a) keep the ledger rows and detach them from the account (`user_id` nullable, `ON DELETE SET NULL`, the guard letting exactly that change through — the mechanism now used for the document history's actor reference) | an account can be erased; the payment record stays, without the link to the person |
+| (b) refuse to delete an account that has settled payments; allow the others (a row-level guard, the foreign key `RESTRICT`) | payment evidence keeps its link; such accounts can only be deactivated until the retention period ends |
+| (c) leave as is | no account can be deleted on PostgreSQL |
+
+Recommendation: (a), consistent with the recommended schedule ("financial records … never removed by inactivity")
+and with erasure of the person's link. Nothing was changed in the ledger, its guard or the deletion routes.

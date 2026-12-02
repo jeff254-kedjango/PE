@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import type { PropertyShort } from '../api/shorts';
 
 // TradePage's §8 Shops|Clips|Podcasts lane behaviour: Shops shows the image timeline (ProductFeed);
@@ -80,7 +80,7 @@ beforeEach(() => {
   videoWiden.nearestDistanceM = null;
   videoWiden.immediateCount = 0;
 });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 describe('TradePage — Shops|Clips|Podcasts lane toggle', () => {
   it('defaults to the Shops image timeline with no video overlay', () => {

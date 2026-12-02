@@ -13,8 +13,9 @@ document, who may open them. The files live in a PRIVATE directory (never under 
     The owner's choice is never changed by the system. A deleted document keeps its row (evidence
     of what happened and why): `deleted_at`, `deletion_reason`, and `storage_key` NULL once the
     file is gone.
-  * `property_document_events` — the availability / audit history. INSERT-only from application
-    code: never updated, never deleted. Each row says what holds FROM `effective_at`: the
+  * `property_document_events` — the availability / audit history. INSERT-only: never updated,
+    never deleted — enforced by PostgreSQL (the append-only guard at the end of this module and
+    migration b0c1d2e3f4a5; the runtime roles hold neither UPDATE nor DELETE on it). Each row says what holds FROM `effective_at`: the
     document's visibility and whether the listing is active. The availability numbers (four months
     within the six months after upload) are computed from this history, never from the
     `visibility` column alone.
@@ -40,7 +41,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
-from PE.weespas.core.database import Base
+from PE.weespas.core.database import Base, guard_on_create
 from PE.weespas.models.property import Property
 
 KIND_FLOOR_PLAN = "floor_plan"
@@ -125,6 +126,57 @@ class PropertyDocumentEvent(Base):
     __table_args__ = (
         Index("ix_property_document_events_document_effective", "document_id", "effective_at"),
     )
+
+
+# ---------------------------------------------------------------------------------------------
+# APPEND-ONLY guard for the history (PostgreSQL). Run when create_all CREATES the table — a fresh
+# install (core.database.guard_on_create); migration b0c1d2e3f4a5 carries the same SQL, byte for
+# byte, for a database that already has the table (equality and parity of the two installs:
+# tests/postgres/test_property_document_events_guard.py). The triggers are guards of the role model
+# (ops/db/privileges.py WEESPAS): production start-up refuses a database without them.
+#
+# UPDATE and DELETE are refused per ROW and TRUNCATE per statement. Not one statement trigger, as on
+# notification_audit / payment_ledger, because this table's foreign keys carry referential actions,
+# which PostgreSQL runs as statements on this table even when no row matches:
+#   * actor_user_id → users ON DELETE SET NULL: erasing a user account clears the actor reference
+#     of the rows that user wrote. That clearing — `actor_user_id` from a value to NULL, every other
+#     column unchanged — is the ONE change the guard lets through; a statement trigger would refuse
+#     every account deletion. Nothing availability is computed from can change.
+#   * document_id → property_documents ON DELETE CASCADE: deleting a document ROW (no application
+#     path does; a deleted document keeps its row) or its listing is refused while the document has
+#     history, instead of erasing that history.
+# ---------------------------------------------------------------------------------------------
+_EVENTS_APPEND_ONLY_SQL = (
+    """
+        CREATE OR REPLACE FUNCTION property_document_events_append_only()
+        RETURNS trigger AS $$
+        BEGIN
+            IF TG_LEVEL = 'ROW' AND TG_OP = 'UPDATE' THEN
+                -- The one permitted change: the actor reference is cleared when that user account
+                -- is erased (the foreign key's ON DELETE SET NULL). Every other column is unchanged.
+                IF OLD.actor_user_id IS NOT NULL AND NEW.actor_user_id IS NULL
+                   AND (to_jsonb(NEW) - 'actor_user_id') = (to_jsonb(OLD) - 'actor_user_id') THEN
+                    RETURN NEW;
+                END IF;
+            END IF;
+            RAISE EXCEPTION
+                'property_document_events is append-only: % is not permitted (document availability history)',
+                TG_OP;
+        END;
+        $$ LANGUAGE plpgsql;
+    """,
+    """
+        CREATE TRIGGER trg_property_document_events_no_update
+        BEFORE UPDATE OR DELETE ON property_document_events
+        FOR EACH ROW EXECUTE FUNCTION property_document_events_append_only();
+    """,
+    """
+        CREATE TRIGGER trg_property_document_events_no_truncate
+        BEFORE TRUNCATE ON property_document_events
+        FOR EACH STATEMENT EXECUTE FUNCTION property_document_events_append_only();
+    """,
+)
+guard_on_create(PropertyDocumentEvent.__table__, *_EVENTS_APPEND_ONLY_SQL)
 
 
 def _as_utc(value):

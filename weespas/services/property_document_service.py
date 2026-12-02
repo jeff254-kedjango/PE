@@ -314,11 +314,12 @@ def is_owner(user, prop) -> bool:
 def is_interested(db: Session, user, prop) -> bool:
     """Is `user` an eligible interested user of this listing?
 
-    THE SINGLE POINT TO CHANGE for what "interested" means — FLAGGED FOR THE OWNER'S
-    CONFIRMATION. Implemented rule: the user is signed in AND has either saved the listing (a
-    `favorites` row) or unlocked its location (entitlement_service.is_revealed — paid, temporary;
-    False when it cannot be checked). These are the two existing ways a user expresses interest
-    in, or obtains access to, a listing; there is no separate interest table."""
+    The established rule (owner decision register, reconciliation of 2026-12-02; OD-26 a): the
+    user is signed in AND has either saved the listing (a `favorites` row) OR holds an ACTIVE
+    location unlock for THIS listing (entitlement_service.is_revealed — it ends with its window,
+    and is False when it cannot be checked). Either one is enough; neither is required with the
+    other. This function is the single place the rule lives: narrowing or widening it is an owner
+    decision, not an engineering one."""
     if user is None:
         return False
     saved = (db.query(Favorite.id)

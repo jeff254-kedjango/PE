@@ -3,7 +3,10 @@
 Weespas, InSAR, Commerce, Mobility and the twin API, each on its own port and (for the backends) its own Python
 venv. The venvs are **mandatory**: each service has its own lock. Weespas, Commerce and the twin run on the same
 Python (3.12.16, `ci/python-version`) with the same version of every package they share (`ci/README.md`); InSAR and
-mobility still run on 3.10 with their own pins — they cannot share an environment with the others.
+mobility run on Python 3.12 too (since 2026-12-02; `ci/lib.sh pe_python_version`), each with its own pins — they cannot
+share an environment with the others. Create their `.venv` with `python3.12`, not the system `python3` (3.10 on
+Ubuntu 22.04, end of life), and install with the lock: `pip install -r requirements.txt -c ../ci/constraints/mobility.txt`
+(InSAR: `-c ../../ci/constraints/insar.txt`).
 
 ## Ports (no collisions)
 

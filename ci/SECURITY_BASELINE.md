@@ -278,3 +278,49 @@ Owner directive of 2026-12-02 (long-term supported environments, shared-package 
   walked `app.routes`: their "no unprotected route" assertion would have held on an almost empty list. They now
   enumerate through the framework's route iterator (`tests/route_inventory.py`); Commerce: 66 routes require the
   session authority, 1 is optional, 3 are public.
+
+## Status of 2026-12-02 (second entry) — advisory triage and remediation: the baseline is empty
+
+Assignment "Property document audit integrity … dependency lifecycle remediation". Working tree on top of `78f3508`,
+not committed. Evidence: `~/.local/share/pe-evidence/audit-integrity-2026-12-02/` (`security/`, `runtime-migration/`,
+`frontend/`). The earlier entry of this day reported "three advisories need a person's decision". Each finding was
+verified against the resolved version, the advisory text (OSV / GitHub advisory database) and the code that uses the
+package, and remediated where a supported fixed release exists. They were not three independent decisions.
+
+**Result of `ci/security.sh deps` (OSV-Scanner 2.7.0, pinned SHA-256, this day's database):** 9 locks verified as
+scanned, **0 advisories**; all **71** baseline entries reported `resolved` and removed by `--write-baseline` (which
+approves nothing). `ci/security/vulnerability-baseline.json` holds **0** entries: no advisory is accepted, by anyone.
+A scanner that reports nothing is not proof that nothing is wrong: it means no *published* advisory matches a pinned
+version today. A newly published HIGH / CRITICAL advisory fails the gate until it is fixed or a person accepts it.
+
+| Finding | Where | Severity | In the affected range? | Do the exploit conditions apply here? | Remediation |
+|---|---|---|---|---|---|
+| `python-jose` 3.5.0 — GHSA-3qf3-8w2g-rqmx (CVE-2026-85394; incomplete fix of CVE-2024-33663): a DER-encoded public key is accepted as an HMAC secret "when algorithms are not explicitly restricted" | Weespas backend, runtime, direct | CRITICAL | yes (all versions ≤ 3.5.0; **no fixed release**, last release 2025-05) | **No.** Reproduced in the library (`security/python-jose-GHSA-3qf3-8w2g-rqmx-probe-BEFORE.txt`: with `algorithms=["HS256","RS256"]` and the DER key, 3.5.0 accepts the forged token). Weespas never verifies that way: `_decode_token` picks one (key, algorithm) pair from the header, so an HS256 token is only checked against `SECRET_KEY`; the forged token was refused in every encoding | **Removed.** Weespas signs and verifies with **PyJWT 2.15.1** (the library Commerce, the twin, Mobility and InSAR already verify these tokens with — a shared pin). Token format, algorithms and claims unchanged. `weespas/tests/test_token_signing.py` (+3 tests) |
+| `ecdsa` 0.19.2 — GHSA-wj6h-64fc-37mp (Minerva timing attack; no fixed release) | Weespas backend, transitive of python-jose only | HIGH | yes | No (Weespas never used ECDSA) — previously "ACCEPTED, no fix available" | **Removed** with python-jose (also `rsa` 4.9.1, `pyasn1` 0.6.5: no advisory against these versions; they had no other dependant) |
+| `react-router` 6.30.3 — GHSA-x8j4-g9rr-8j87 | Weespas frontend, runtime, direct | HIGH | yes | **Yes** — path matching runs in the visitor's browser in declarative mode; measured: a 20 000-slash path took 3.9 s on 6.30.3 | **7.18.7** (the maintained 7.x line; 8.x needs React 19). `src/routerContract.test.tsx` (11 tests, 10 of them identical on 6.30.3) |
+| `react-router` / `react-router-dom` / `@remix-run/router` — GHSA-7m2v-44vx-v55w, GHSA-2j2x-hqr9-3h42, GHSA-337j-9hxr-rhxg, GHSA-wrjc-x8rr-h8h6, GHSA-jjmj-jmhj-qwj2 | same | MODERATE | yes | No / low (data-router `redirect()`, SSR hydration, open redirects: the app is declarative `<BrowserRouter>` and navigates to constants) | fixed by the same upgrade |
+| `ws` 8.21.0 — GHSA-37g9-w4hg-h9qr | Weespas frontend, **development only** (jsdom) | HIGH | yes | No (no WebSocket peer in unit tests; not in the built artifact) | 8.23.1 (lock update) |
+| `vitest` 1.6.1 (GHSA-5xrq-8626-4rwp), `tinypool` 0.8.4 (2), `vite` 5.4.21 (8), `esbuild` 0.21.5 (1) | Weespas frontend, development only | CRITICAL / HIGH / MODERATE | yes | No (test-runner UI / dev server not exposed; mostly Windows) | vitest 4.1.12, vite 6.4.6 — the versions the InSAR frontend already ran |
+| `brace-expansion`, `browserslist`, `js-yaml`, `nanoid`, `postcss`, `source-map-js`, `@babel/core`, `baseline-browser-mapping` (20 advisories) | Weespas frontend, development only, transitive | HIGH … LOW | yes | No (developer-authored input only) | lock update within the declared ranges |
+| `maplibre-gl` 4.7.1 — GHSA-jrc7-96c5-q579 (attribution-control sanitiser) | InSAR frontend / twin workbench, runtime, direct | CRITICAL | yes | No (both maps set `attributionControl: false`) | **5.24.1** (the maintained 5.x line carries the fix) |
+| `fastapi` 0.104.1 (1), `starlette` 0.27.0 (7), `PyJWT` 2.9.0 (17), `cryptography` 46.0.7 (4), `anyio` 3.7.1 (2), `pytest` 8.3.4 (1) | Mobility backend (runtime; pytest: test only) | CRITICAL … LOW (32 entries "ACCEPTED pending upgrade") | yes | not assessed one by one — a supported fixed version existed for all | the versions Commerce and the twin run (`mobility/requirements.txt`); `mobility/tests/test_token_contract.py` (16 tests) pins the token contract on old and new pins |
+
+Not an advisory, the same work: **InSAR, Mobility and the CI tools left Python 3.10** (end of life 2026-10-01) for
+3.12 — `ci/lib.sh pe_python_version`, one entry per service; InSAR changed no package version.
+
+**Compatibility corrections these upgrades needed** (details: acceptance register §10):
+PyJWT refuses a non-string `sub` (fail-closed; Weespas mints strings) · the historical release trees that the
+PostgreSQL suites run `import jose`: a PyJWT-backed stand-in is importable by those subprocesses only
+(`weespas/tests/postgres/legacy_release_compat/`) · react-router 7 ships an inert `"http://localhost"` parse base that
+the artifact guard refuses: rewritten at build time · Vite 6 escaped the CSP `<meta>` · vitest ≥ 3 no longer resets
+`vi.fn()` state on `restoreAllMocks`.
+
+**What remains** (nothing accepted in the baseline):
+* the GDAL tooling (`dev/m3qa`, `dev/rainfall`, the M3 downloader tests) runs on the operating system's Python 3.10
+  with Ubuntu 22.04's `python3-gdal` 3.4.1 — upstream end-of-life, patched by the distribution until 22.04's standard
+  support ends (2027-04). Moving it means GDAL bindings for another interpreter or a newer OS release: not done;
+* Python 3.12 is in its security-fix phase (until 2028-10). 3.13 / 3.14 are blocked for Weespas by
+  `SQLAlchemy 2.0.23`, `psycopg2-binary 2.9.9`, `uvloop 0.19.0`, `httptools 0.6.1` and for InSAR by `numpy 2.2.6` /
+  `scipy 1.15.3` (no wheels) — recorded follow-up, not a vulnerability;
+* Node 22 is in maintenance LTS until 2027-04-30; CI floats on `22`. This machine's 22.23.2 is behind 22.23.5;
+* packages with no published lifecycle (most PyPI / npm libraries) are classified from release activity only.

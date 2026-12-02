@@ -10,7 +10,7 @@ test_device_sessions.py and, across real processes, dev/e2e/downstream_revocatio
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from jose import jwt as pyjwt
+import jwt as pyjwt
 
 from PE.weespas.core.config import Settings, settings
 from PE.weespas.models.user import User
@@ -44,11 +44,11 @@ def test_each_caller_gets_an_active_answer_for_its_own_audience(ctx, world):
     c = _ask(ctx, world["commerce"], C_SECRET)
     assert c.status_code == 200
     body = c.json()
-    claims = pyjwt.get_unverified_claims(world["commerce"])
+    claims = pyjwt.decode(world["commerce"], options={"verify_signature": False})
     assert body == {"active": True, "sub": world["uid"], "sid": claims["sid"], "ae": 0, "role": "user"}
     i = _ask(ctx, world["insar"], I_SECRET)
     assert i.status_code == 200 and i.json()["active"] is True
-    assert i.json()["sid"] == pyjwt.get_unverified_claims(world["insar"])["sid"]
+    assert i.json()["sid"] == pyjwt.decode(world["insar"], options={"verify_signature": False})["sid"]
 
 
 def test_a_caller_cannot_introspect_another_services_tokens(ctx, world):
@@ -75,7 +75,7 @@ def test_nothing_configured_is_503_so_callers_fail_closed(ctx, world, monkeypatc
 
 
 def test_only_genuine_weespas_tokens_are_ever_active(ctx, world):
-    claims = pyjwt.get_unverified_claims(world["commerce"])
+    claims = pyjwt.decode(world["commerce"], options={"verify_signature": False})
     forged = pyjwt.encode(claims, "not-the-signing-key", algorithm="HS256")
     expired = pyjwt.encode({**claims, "exp": datetime.now(timezone.utc) - timedelta(seconds=1)},
                            settings.secret_key, algorithm="HS256")
@@ -89,7 +89,7 @@ def test_only_genuine_weespas_tokens_are_ever_active(ctx, world):
 
 def test_inactive_for_every_kind_of_dead_session(ctx, world):
     uid = world["uid"]
-    sid = pyjwt.get_unverified_claims(world["commerce"])["sid"]
+    sid = pyjwt.decode(world["commerce"], options={"verify_signature": False})["sid"]
     with ctx.SM() as db:
         assert session_service.revoke(db, uid, sid).outcome == session_service.REVOKED
     assert _ask(ctx, world["commerce"], C_SECRET).json() == {"active": False}
@@ -124,7 +124,7 @@ def test_the_twin_api_is_a_caller_of_its_own_for_the_telemetry_audience_only(ctx
     assert _ask(ctx, world["insar"], T_SECRET).status_code == 401            # not configured: unknown credential
     monkeypatch.setattr(settings, "twin_introspection_secret", T_SECRET)
     r = _ask(ctx, world["insar"], T_SECRET)
-    claims = pyjwt.get_unverified_claims(world["insar"])
+    claims = pyjwt.decode(world["insar"], options={"verify_signature": False})
     assert r.status_code == 200
     assert r.json() == {"active": True, "sub": world["uid"], "sid": claims["sid"], "ae": 0, "role": "user"}
     assert _ask(ctx, world["commerce"], T_SECRET).json() == {"active": False}

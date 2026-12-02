@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router';
 import { PropertyFilterParams } from '../types/propertyApi';
 
 const defaultFilters: PropertyFilterParams = {

@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
-from jose import jwt
+import jwt
 
 from PE.weespas.core.config import settings
 from PE.weespas.core.database import get_db
@@ -61,7 +61,7 @@ def session_claims():
     user_id = f"boundary-{uuid.uuid4().hex[:12]}"
     _ensure_user(user_id)
     token = device_token(user_id)
-    return token, jwt.get_unverified_claims(token)
+    return token, jwt.decode(token, options={"verify_signature": False})
 
 
 @pytest.fixture

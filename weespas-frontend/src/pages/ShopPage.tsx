@@ -16,7 +16,7 @@
 // with no history still has a way HOME. The sheet mount (used from /trade itself) doesn't need
 // this — it has its own close button, and closing returns to the feed underneath naturally.
 import React from 'react';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router';
 import { useCommerceSession } from '../hooks/useCommerceSession';
 import { useStorefront } from '../hooks/useStorefront';
 import Storefront from '../components/trade/Storefront';

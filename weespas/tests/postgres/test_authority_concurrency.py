@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt as pyjwt
+import jwt as pyjwt
 from sqlalchemy import text
 
 from PE.weespas.core.config import settings
@@ -229,7 +229,7 @@ def test_account_wide_and_device_revocations_racing(account):
         assert ra.status_code == 200, ra.text
         assert rc.status_code in (200, 401), rc.text       # 401: B was already signed out by A
         fresh = ra.json()["token"]
-        assert pyjwt.get_unverified_claims(fresh)["ae"] == epoch + 1
+        assert pyjwt.decode(fresh, options={"verify_signature": False})["ae"] == epoch + 1
         with SM() as db:
             assert int(db.get(User, uid).auth_epoch) == epoch + 1
             for k in "BC":
@@ -390,7 +390,7 @@ def test_a_sign_in_racing_an_account_wide_sign_out_never_outlives_it(account, pg
             fd, fo = pool.submit(sign_in), pool.submit(sign_out_others)
             d_tok, ro = fd.result(), fo.result()
         assert ro.status_code == 200
-        claims = pyjwt.get_unverified_claims(d_tok)
+        claims = pyjwt.decode(d_tok, options={"verify_signature": False})
         with SM() as db:
             final = int(db.get(User, uid).auth_epoch)
         expect = "accept" if claims["ae"] == final else "refuse"

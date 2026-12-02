@@ -18,7 +18,7 @@ function mockFetch(status: number, body: unknown) {
   } as Response);
 }
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 describe('buildInsarUrl', () => {
   it('encodes the token + deep-link target as query params', () => {

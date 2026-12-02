@@ -39,7 +39,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  vi.resetAllMocks(); vi.restoreAllMocks();
 });
 
 describe('ShopVideoStrip (thin shelf that reuses ShortsShelf)', () => {

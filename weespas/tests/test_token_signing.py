@@ -10,7 +10,8 @@ from __future__ import annotations
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
 
 from PE.weespas.core.config import settings
 from PE.weespas.services import auth_service
@@ -62,3 +63,80 @@ def test_a_rotated_key_signs_from_its_first_token(rs256):
     assert jwt.decode(after, keys["b"][1], algorithms=["RS256"])["sub"] == "u1"
     with pytest.raises(JWTError):
         jwt.decode(after, keys["a"][1], algorithms=["RS256"])     # never the old key
+
+
+# ---- algorithm confusion (GHSA-3qf3-8w2g-rqmx and its predecessor) --------------------------------
+# The verifier holds an RSA PUBLIC key. A token signed HS256 with that public key as the HMAC secret
+# — in PEM, or as the bare DER bytes the 2026 advisory is about — must never verify. Weespas picks
+# exactly one (key, algorithm) pair from the token's header, so an HS256 token is only ever checked
+# against SECRET_KEY; the JWT library (PyJWT since 2026-12-02) is the second line.
+
+def _forged_hs256(secret: bytes, claims: dict | None = None) -> str:
+    import base64
+    import hashlib
+    import hmac
+    import json
+    import time
+
+    def b64(raw: bytes) -> bytes:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=")
+
+    head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+    body = b64(json.dumps(claims or {"sub": "attacker", "role": "admin",
+                                     "exp": int(time.time()) + 600}).encode())
+    return (head + b"." + body + b"." + b64(hmac.new(secret, head + b"." + body, hashlib.sha256).digest())).decode()
+
+
+def _public_key_encodings(pem: str) -> dict[str, bytes]:
+    key = serialization.load_pem_public_key(pem.encode())
+    return {
+        "PEM": pem.encode(),
+        "PEM without the trailing newline": pem.strip().encode(),
+        "DER (SubjectPublicKeyInfo)": key.public_bytes(serialization.Encoding.DER,
+                                                       serialization.PublicFormat.SubjectPublicKeyInfo),
+        "DER (PKCS#1)": key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.PKCS1),
+        "OpenSSH": key.public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH),
+    }
+
+
+def test_a_token_signed_hs256_with_the_public_key_never_verifies(rs256, tmp_path):
+    keys, monkeypatch = rs256
+    public_path = tmp_path / "a.pub.pem"
+    public_path.write_text(keys["a"][1])
+    monkeypatch.setattr(settings, "insar_jwt_public_key_path", str(public_path))
+    assert settings.insar_jwt_public_key == keys["a"][1]       # the verifier really holds the public key
+    for name, secret in _public_key_encodings(keys["a"][1]).items():
+        forged = _forged_hs256(secret)
+        with pytest.raises(JWTError):
+            auth_service._decode_token(forged)
+        assert auth_service._is_access_token(forged, {"sub": "attacker"}) is True, name   # (it LOOKS like one)
+    # What is accepted, unchanged: an access token under SECRET_KEY, a downstream token under the key pair.
+    access = auth_service.create_access_token("u1", sid="s1")
+    assert jwt.get_unverified_header(access)["alg"] == "HS256"
+    assert auth_service._decode_token(access)["sub"] == "u1"
+    assert auth_service._decode_token(auth_service.create_commerce_token("u1", sid="s1"))["sub"] == "u1"
+    # … and an HS256 token under any other secret, or an unsigned one, is not.
+    with pytest.raises(JWTError):
+        auth_service._decode_token(_forged_hs256(b"not-the-secret"))
+    unsigned = _forged_hs256(b"x").rsplit(".", 1)[0] + "."
+    with pytest.raises(JWTError):
+        auth_service._decode_token(unsigned.replace("eyJhbGciOiAiSFMyNTYi", "eyJhbGciOiAibm9uZSIs", 1))
+
+
+def test_the_jwt_library_itself_refuses_a_public_key_as_an_hmac_secret(rs256):
+    """Second line of defence, and the reason python-jose was replaced: python-jose 3.5.0 accepted
+    the DER encoding when a verifier did not restrict `algorithms` (evidence: the probe recorded with
+    the 2026-12-02 advisory triage). The token is rejected whichever algorithms are allowed."""
+    keys, _ = rs256
+    for name, secret in _public_key_encodings(keys["a"][1]).items():
+        forged = _forged_hs256(secret)
+        for algorithms in (["RS256"], ["HS256", "RS256"]):
+            with pytest.raises(JWTError):
+                jwt.decode(forged, keys["a"][1], algorithms=algorithms)
+
+
+def test_python_jose_is_not_importable_in_this_environment():
+    """The lock no longer carries python-jose (nor ecdsa / rsa / pyasn1, which only it required)."""
+    import importlib.util
+    for module in ("jose", "ecdsa", "rsa", "pyasn1"):
+        assert importlib.util.find_spec(module) is None, module

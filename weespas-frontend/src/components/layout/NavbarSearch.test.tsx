@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 
 // The component composes several hooks; mock each so the test drives pure UI behaviour (no network,
 // no react-query, no geolocation prompt). Each mock is a vi.fn we retarget per test.

@@ -8,7 +8,7 @@ vi.mock('../../api/contact', () => ({ submitContactForm: vi.fn() }));
 import { submitContactForm } from '../../api/contact';
 const mockSubmit = vi.mocked(submitContactForm);
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 const USER = { id: 'u1', name: 'Asha', email: 'asha@kcbgroup.com', phone: '0700000000' } as User;
 const SIGNALS: PolicySignals = {

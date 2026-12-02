@@ -15,7 +15,7 @@
 // the backend), so the failure copy here is deliberately neutral — "isn't on the market",
 // never "doesn't exist".
 import React from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { useAuth } from '../context/AuthContext';
 import { useCommerceSession } from '../hooks/useCommerceSession';
 import { useMarketDetail } from '../hooks/useMarketDetail';

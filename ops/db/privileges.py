@@ -92,6 +92,10 @@ class Guard:
 APPEND_ONLY_TGTYPE = 2 | 8 | 16 | 32
 # FOR EACH ROW, BEFORE UPDATE (the revocation invariants: d7e8f9a0b1c2).
 ROW_BEFORE_UPDATE_TGTYPE = 1 | 2 | 16
+# FOR EACH ROW, BEFORE UPDATE OR DELETE (twin: the mutable identity tables; weespas: the document history).
+ROW_BEFORE_UPDATE_DELETE_TGTYPE = 1 | 2 | 8 | 16
+# FOR EACH STATEMENT, BEFORE TRUNCATE (TRUNCATE has no row-level trigger: the companion of a row guard).
+STATEMENT_BEFORE_TRUNCATE_TGTYPE = 2 | 32
 
 
 class UnsafeLegacyRole(ValueError):
@@ -166,12 +170,22 @@ WEESPAS = RoleModel(
     # The session authority process (authority_app; AUTHORITY_DATABASE_URL): it only reads.
     readonly=("weespas_authority",),
     backup="weespas_backup",
-    append_only=("notification_audit", "payment_ledger"),
+    # property_document_events (b0c1d2e3f4a5): the history a document's availability to users is computed
+    # from, and on which the six-month floor-plan rule decides a deletion.
+    append_only=("notification_audit", "payment_ledger", "property_document_events"),
     guards=(
         Guard("notification_audit", "trg_notification_audit_no_update", "notification_audit_append_only",
               APPEND_ONLY_TGTYPE),
         Guard("payment_ledger", "trg_payment_ledger_no_update", "payment_ledger_append_only",
               APPEND_ONLY_TGTYPE),
+        # A ROW guard plus a TRUNCATE guard, not one statement trigger: the table's foreign keys carry
+        # referential actions, which PostgreSQL runs as statements on this table even when they match no
+        # row (erasing ANY user account issues `UPDATE … SET actor_user_id = NULL`). The row guard lets
+        # only that clearing of the actor reference through; a cascade that would DELETE history is refused.
+        Guard("property_document_events", "trg_property_document_events_no_update",
+              "property_document_events_append_only", ROW_BEFORE_UPDATE_DELETE_TGTYPE),
+        Guard("property_document_events", "trg_property_document_events_no_truncate",
+              "property_document_events_append_only", STATEMENT_BEFORE_TRUNCATE_TGTYPE),
         Guard("auth_sessions", "pe_auth_sessions_guard", "pe_auth_sessions_guard", ROW_BEFORE_UPDATE_TGTYPE),
         Guard("users", "pe_users_auth_epoch_guard", "pe_users_auth_epoch_guard", ROW_BEFORE_UPDATE_TGTYPE),
     ),
@@ -214,8 +228,7 @@ _TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publicatio
                      # candidate → asset resolutions, registrations and the audit of restricted reads
                      "match_proposal", "adjudication_request", "identity_adjudication", "identity_resolution",
                      "identity_resolution_member", "asset_registration", "restricted_access_audit")
-# Row guard on the mutable identity tables: BEFORE UPDATE OR DELETE, FOR EACH ROW.
-ROW_BEFORE_UPDATE_DELETE_TGTYPE = 1 | 2 | 8 | 16
+# (ROW_BEFORE_UPDATE_DELETE_TGTYPE — the row guard on the mutable identity tables — is defined above.)
 # Deferred lineage checks: CONSTRAINT TRIGGER AFTER INSERT, FOR EACH ROW.
 ROW_AFTER_INSERT_TGTYPE = 1 | 4
 # M5.1 identity guards (twin 0007): BEFORE INSERT / BEFORE UPDATE row checks, the AFTER INSERT statement

@@ -8,7 +8,12 @@ import secrets
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from jose import JWTError, jwk, jwt
+import jwt
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
+# PyJWT (the library Commerce, the twin, Mobility and InSAR verify these tokens with). `JWTError`
+# is the name this module and its callers have always caught: every decode / signature / claim
+# failure of PyJWT derives from PyJWTError.
+from jwt import PyJWTError as JWTError
 from passlib.context import CryptContext
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -181,8 +186,9 @@ def _rs256_signing_key(pem: str, algorithm: str):
     jwt.encode(payload, <PEM string>) re-parses the PEM on every call, and `cryptography`
     validates the RSA key on each load: ~45 ms of CPU per token on the dev host, against ~1 ms to
     sign with the parsed key (dev/bench/RESULTS.md). Same key, same signature — keyed on the PEM
-    so a rotated key is picked up on its first use."""
-    return jwk.construct(pem, algorithm)
+    so a rotated key is picked up on its first use. (`algorithm` is part of the cache key only:
+    the parsed key is the same object for any RSA algorithm.)"""
+    return load_pem_private_key(pem.encode() if isinstance(pem, str) else pem, password=None)
 
 
 def _sign_rs256(payload: dict) -> str:

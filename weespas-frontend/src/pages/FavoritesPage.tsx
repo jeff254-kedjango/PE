@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueries } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useFavorites } from '../hooks/useFavorites';
 import { useRelatedProperties } from '../hooks/useRelatedProperties';
 import { fetchPropertyDetails } from '../api/properties';

@@ -1,6 +1,7 @@
 """property_documents / property_document_events: model == migration == Alembic bookkeeping.
 
-  1. revision a0b1c2d3e4f5 is the single head and descends from f9a0b1c2d3e4;
+  1. revision a0b1c2d3e4f5 descends from f9a0b1c2d3e4 and is followed by the head, b0c1d2e3f4a5
+     (the append-only guard on the history: tests/postgres/test_property_document_events_guard.py);
   2. it creates exactly the models' tables — columns, nullability, keys, indexes (SQLite parity,
      the pattern of tests/test_building_references_apply.py) — is a no-op after a `create_all`
      that got there first, and its downgrade drops exactly what it added;
@@ -22,6 +23,7 @@ from PE.weespas.models.user import User
 
 WEESPAS = Path(__file__).resolve().parents[1]
 REVISION, PREVIOUS = "a0b1c2d3e4f5", "f9a0b1c2d3e4"
+HEAD = "b0c1d2e3f4a5"
 MIGRATION = WEESPAS / "migrations" / "versions" / f"{REVISION}_property_documents.py"
 TABLES = ("property_documents", "property_document_events")
 
@@ -118,10 +120,12 @@ def test_the_new_revision_is_the_single_head_and_follows_the_previous_one():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(Config(str(WEESPAS / "alembic.ini")))
-    assert script.get_heads() == [REVISION]
+    # The head is the revision that guards the history table; it follows this one directly.
+    assert script.get_heads() == [HEAD]
+    assert script.get_revision(HEAD).down_revision == REVISION
     assert script.get_revision(REVISION).down_revision == PREVIOUS
     assert script.get_revision(PREVIOUS).down_revision == "e8f9a0b1c2d3"
-    assert len(list(script.walk_revisions())) == 17
+    assert len(list(script.walk_revisions())) == 18
     assert len(script.get_bases()) == 1                               # one unbranched chain
 
 

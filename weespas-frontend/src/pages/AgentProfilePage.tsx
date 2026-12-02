@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router';
 import Icon from '../components/ui/Icon';
 import VerifiedBadge from '../components/ui/VerifiedBadge';
 import ListingTypeBadge from '../components/ui/ListingTypeBadge';

@@ -40,7 +40,7 @@ from PE.ops.backup.pg_backup import decrypt, libpq_env, pg_tool, run as run_tool
 from PE.ops.db import privileges as P
 
 from .conftest import PgCluster, _pg_bin
-from .test_migration_upgrade import _extract, _import_root
+from .test_migration_upgrade import _extract, _import_root, _pythonpath
 from .test_privilege_separation import Sep, _env, _migrate, _seed
 
 SERVICES = {"weespas": P.WEESPAS, "commerce": P.COMMERCE}
@@ -608,7 +608,7 @@ def test_an_existing_installation_is_upgraded_safely_and_idempotently(tmp_path):
         sep = Sep(legacy, "weespas", P.WEESPAS)
 
         def old_tool(*args, **extra):
-            env = {**_env(sep), "PYTHONPATH": old, **extra}
+            env = {**_env(sep), "PYTHONPATH": _pythonpath(old), **extra}
             r = subprocess.run([sys.executable, "-m", *args], env=env, capture_output=True, text=True, timeout=300,
                                cwd=str(Path(old) / "PE" / "weespas"))
             assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
@@ -622,12 +622,20 @@ def test_an_existing_installation_is_upgraded_safely_and_idempotently(tmp_path):
         roles = [*P.WEESPAS.all_roles, "reporting_ro"]
         before, data_before = _privileges(url, roles), _data(url)
 
+        # The previous release's schema predates the document history (a0b1c2d3e4f5 / b0c1d2e3f4a5):
+        # until the schema migration runs (below), the audit names exactly that table and its two
+        # guards as outstanding — and nothing else.
+        awaiting_migration = [
+            "append-only table property_document_events does not exist",
+            "guard trg_property_document_events_no_update on property_document_events is MISSING",
+            "guard trg_property_document_events_no_truncate on property_document_events is MISSING",
+        ]
         runs = []
         for _ in range(2):                                                     # 2 consecutive applications
             eng = create_engine(url)
             with eng.begin() as c:
                 P.provision(c, P.WEESPAS, log=lambda *_: None)
-                assert P.audit(c, P.WEESPAS) == []
+                assert P.audit(c, P.WEESPAS) == awaiting_migration
             eng.dispose()
             runs.append(_privileges(url, roles))
         assert runs[0] == runs[1]                       # the second application changed nothing at all
@@ -649,6 +657,20 @@ def test_an_existing_installation_is_upgraded_safely_and_idempotently(tmp_path):
         dest = tmp_path / "bk"
         _backup(legacy, "weespas", dest, _passfile(tmp_path))
         assert json.loads((dest / "latest.json").read_text())["status"] == "ok"
+        # The deployment's next step — the schema migration of this release — leaves nothing
+        # outstanding: the model is met in full, the guards that existed are the same objects, and
+        # no pre-existing row changed.
+        r = _migrate(sep, "upgrade")
+        assert r.returncode == 0 and "upgrade: OK" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+        eng = create_engine(url)
+        with eng.connect() as c:
+            assert P.audit(c, P.WEESPAS) == []
+        eng.dispose()
+        migrated = _privileges(url, roles)
+        assert set(before["guards"]) <= set(migrated["guards"])
+        assert {g[1] for g in set(migrated["guards"]) - set(before["guards"])} == {
+            "trg_property_document_events_no_update", "trg_property_document_events_no_truncate"}
+        assert _data(url) == data_before
     finally:
         legacy.stop()
         shutil.rmtree(base, ignore_errors=True)

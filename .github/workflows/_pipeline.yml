@@ -25,7 +25,6 @@ permissions:
 
 env:
   PE_PG_MAJOR: "14"
-  PE_PYTHON_VERSION: "3.10"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:

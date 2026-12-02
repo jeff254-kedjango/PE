@@ -7,7 +7,7 @@
 // mechanics of ShopHoverCard (the app's canonical popover): pointer:coarse ⇒ tap-toggle, Esc +
 // outside-pointerdown dismiss, a short close-delay so the cursor can travel avatar → panel.
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import ShopAvatar from '../trade/ShopAvatar';
 import type { User } from '../../types/auth';
 import './ProfileMenu.css';

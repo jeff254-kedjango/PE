@@ -41,7 +41,7 @@ function renderQB(onSelect = vi.fn()) {
 }
 
 beforeEach(() => { vi.clearAllMocks(); });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 describe('QuickBuys', () => {
   it('renders the section header "Quick Buys" and a filter button', () => {

@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 
 import pytest
-from jose import jwt
+import jwt
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker

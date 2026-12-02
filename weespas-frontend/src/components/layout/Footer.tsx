@@ -3,7 +3,7 @@
    ========================================================================== */
 
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { submitContactForm } from '../../api/contact';
 import CustomSelect from '../ui/CustomSelect';
 import Icon from '../ui/Icon';

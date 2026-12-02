@@ -29,7 +29,7 @@ const order: OrderOut = {
 };
 
 beforeEach(() => { vi.clearAllMocks(); });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 describe('FlashSaleCard', () => {
   it('renders title, flash price, the struck reference and the discount badge', () => {

@@ -22,7 +22,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { useDebounce } from '../../hooks/useDebounce';
 import { useTextSearch } from '../../hooks/useTextSearch';
 import { useTradeSearch } from '../../hooks/useTradeSearch';

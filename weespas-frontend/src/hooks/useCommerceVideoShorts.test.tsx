@@ -45,7 +45,7 @@ function renderVideoShorts(session: CommerceSession | null = SESSION) {
 }
 
 beforeEach(() => { vi.clearAllMocks(); });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 describe('useCommerceVideoShorts', () => {
   it('keeps items carrying a video and drops image-only items; maps id→seller', async () => {

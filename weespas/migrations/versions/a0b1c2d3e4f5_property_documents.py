@@ -34,7 +34,8 @@ history included; the files in the private document directory are NOT removed by
 
 PRIVACY: the documents are confidential to their listing's owner unless the owner chose otherwise.
 The tables are granted to the runtime roles like every table (ops/db/privileges.py default
-privileges); the INSERT-only rule on the history is enforced by the application, not by a trigger.
+privileges). The INSERT-only rule on the history was the application's alone at this revision; the
+next one, b0c1d2e3f4a5, makes PostgreSQL enforce it (append-only triggers; UPDATE / DELETE revoked).
 
 Revision ID: a0b1c2d3e4f5
 Revises: f9a0b1c2d3e4
@@ -110,5 +111,9 @@ def downgrade() -> None:
     op.drop_index('ix_property_document_events_document_id',
                   table_name='property_document_events')
     op.drop_table('property_document_events')
+    # The table's append-only triggers (b0c1d2e3f4a5, or the model's guard after a create_all) went
+    # with it; their function would be left behind.
+    if op.get_bind().dialect.name == 'postgresql':
+        op.execute('DROP FUNCTION IF EXISTS property_document_events_append_only()')
     op.drop_index('ix_property_documents_property_id', table_name='property_documents')
     op.drop_table('property_documents')

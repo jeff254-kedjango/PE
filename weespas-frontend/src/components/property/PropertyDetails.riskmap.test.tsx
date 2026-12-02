@@ -44,7 +44,7 @@ vi.mock('../../hooks/useFavorites', () => ({
 vi.mock('../map/PropertyLocationMap', () => ({ default: () => <div data-testid="loc-map" /> }));
 
 const navigate = vi.fn();
-vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }));
+vi.mock('react-router', () => ({ useNavigate: () => navigate }));
 
 import { ToastProvider } from '../../context/ToastContext';
 import PropertyDetails from './PropertyDetails';

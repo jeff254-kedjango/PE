@@ -23,7 +23,7 @@ describes.
 - **Database: PostgreSQL is the live DB.** `core/config.py` → `core/database.py`
   builds a SQLAlchemy engine from `DATABASE_URL` (e.g.
   `postgresql://…@localhost:5432/commercial`), pool_size=10, max_overflow=20.
-  Schema: **Alembic** (`migrations/versions/`, 17 revisions, `25fdd2cab350` baseline → `a0b1c2d3e4f5`).
+  Schema: **Alembic** (`migrations/versions/`, 18 revisions, `25fdd2cab350` baseline → `b0c1d2e3f4a5`).
   `f9a0b1c2d3e4` adds `listing_building_identity` (M5.2 Workstream 2): the twin-issued permanent building
   identity (`wsp_id`) of a listing, written only by `python -m PE.weespas.scripts.building_references apply`
   from a twin result (`export` writes the reference bundle, mode 0600, outside the repository). The `wsp_id` is
@@ -37,11 +37,15 @@ describes.
   never made available to users in the six months after upload. Verified on SQLite (the `weespas`
   suite) and on PostgreSQL 14 (`weespas-postgres`: fresh install, upgrade of a previous release, legacy adoption,
   privilege separation, backup and restore — 2026-12-02). Backup / restore of the private directory is not integrated.
+  `b0c1d2e3f4a5` makes `property_document_events` append-only in PostgreSQL (row trigger: no UPDATE / DELETE;
+  statement trigger: no TRUNCATE; UPDATE / DELETE revoked from `weespas_app` / `weespas_worker`; both triggers are
+  guards the production start-up requires). Only the actor reference of a row can be cleared, when that account
+  is erased. Proven as each runtime role in `tests/postgres/test_property_document_events_guard.py`.
   Start-up behaviour is `DATABASE_SCHEMA_STARTUP`: `create` (development / test: `create_all`) or `verify`
   (the default with `APP_ENV=production`: refuses to serve unless the schema is at this release). In production
   the schema changes only through `python -m PE.weespas.scripts.db_migrate` with its own credential
   (`ci/README.md`, `ops/README.md`). The legacy `weespas.db` SQLite file has been removed (was unused).
-- **Auth:** access tokens are JWT (HS256, `python-jose`) + bcrypt (`passlib`); the tokens other services
+- **Auth:** access tokens are JWT (HS256, `PyJWT` — `python-jose` until 2026-12-02) + bcrypt (`passlib`); the tokens other services
   verify (Commerce, InSAR telemetry) are RS256, verified there with the public key only. Every signed-in
   request is checked against the session authority (per-device sessions, SECURITY.md §11.12). OTP login via
   Africa's Talking SMS. Helpers in `services/auth_service.py`.

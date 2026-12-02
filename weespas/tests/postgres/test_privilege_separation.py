@@ -188,7 +188,7 @@ def test_an_installed_database_complies_with_the_model(separated):
         assert len(owners) >= 30 and set(owners.values()) == {separated.model.owner}
         assert c.execute(text("SELECT rolcanlogin FROM pg_roles WHERE rolname = :r"),
                          {"r": separated.model.owner}).scalar() is False
-        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "a0b1c2d3e4f5"
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "b0c1d2e3f4a5"
         fn_owners = {r[0] for r in c.execute(text("""SELECT pg_get_userbyid(p.proowner) FROM pg_trigger t
                      JOIN pg_proc p ON p.oid = t.tgfoid WHERE NOT t.tgisinternal"""))}
         assert fn_owners == {separated.model.owner}
@@ -234,6 +234,20 @@ def _matrix(model: P.RoleModel, seed: dict) -> list[tuple[str, str, str]]:
             (f"drop-table-{t}", f"DROP TABLE {t} CASCADE", "42501"),
             (f"rls-{t}", f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY", "42501"),
         ]
+    # A table may carry more than one guard (property_document_events: a row guard and a TRUNCATE
+    # guard, one function). Each distinct statement is kept once; a statement about the second
+    # trigger of a table gets that trigger's name in its id.
+    unique, statements = [], {}
+    per_guard = 14
+    for n, g in enumerate(model.guards):
+        for case, stmt, code in rows[n * per_guard:(n + 1) * per_guard]:
+            if stmt in statements.values():
+                continue
+            if case in statements:
+                case = f"{case}-{g.trigger}"
+            statements[case] = stmt
+            unique.append((case, stmt, code))
+    rows = unique
     for t in model.append_only:
         rows += [(f"update-{t}", f"UPDATE {t} SET id = id", "42501"),
                  (f"delete-{t}", f"DELETE FROM {t}", "42501")]
@@ -467,9 +481,9 @@ def test_production_start_up_refuses_an_unmigrated_or_unguarded_database(fresh_s
     with eng.begin() as c:
         c.execute(text("UPDATE alembic_version SET version_num = 'd7e8f9a0b1c2'"))
     r = _boot(sep)
-    assert r.returncode == 3 and "requires a0b1c2d3e4f5" in r.stdout, r.stdout[-2000:]
+    assert r.returncode == 3 and "requires b0c1d2e3f4a5" in r.stdout, r.stdout[-2000:]
     with eng.begin() as c:
-        c.execute(text("UPDATE alembic_version SET version_num = 'a0b1c2d3e4f5'"))
+        c.execute(text("UPDATE alembic_version SET version_num = 'b0c1d2e3f4a5'"))
         c.execute(text("ALTER TABLE payment_ledger DISABLE TRIGGER trg_payment_ledger_no_update"))
     r = _boot(sep)
     assert r.returncode == 3 and "trg_payment_ledger_no_update on payment_ledger is DISABLED" in r.stdout

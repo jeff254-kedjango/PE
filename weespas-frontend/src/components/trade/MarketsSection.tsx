@@ -17,7 +17,7 @@
  * the path to the whole board.
  */
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useMarkets } from '../../hooks/useMarkets';
 import type { CommerceSession, MarketEntryOut } from '../../api/commerce';
 import MarketSparkline from './market/MarketSparkline';

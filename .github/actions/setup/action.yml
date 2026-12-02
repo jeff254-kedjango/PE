@@ -1,8 +1,8 @@
 name: PE CI setup
 description: >-
   The toolchain every CI job shares — Python 3.12.16 exactly (ci/python-version: the ONE interpreter of
-  Weespas, Commerce and the twin — ci/lib.sh pe_python_version) and Python 3.10 (the default `python3`;
-  the InSAR, mobility and tools locks, not yet moved off it),
+  Weespas, Commerce and the twin; the InSAR, mobility and tools locks are for 3.12 too, each by its own entry
+  in ci/lib.sh pe_python_version — Python 3.10, end of life since 2026-10-01, is no longer installed),
   Node 22, and optionally the system services the suites start privately
   (PostgreSQL + PostGIS, Redis — ci/install-system-deps.sh). Virtualenvs and node_modules are
   built by the ci/*.sh scripts themselves from the locks, exactly as on a developer machine.
@@ -18,12 +18,11 @@ runs:
   steps:
     - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
-        # both are installed; the LAST one listed is the default `python3` (setup-python). ci/lib.sh finds
-        # each service's interpreter by name (python3.12 / python3.10) and refuses a 3.12 whose patch
-        # release is not the one in ci/python-version — keep the two in step.
-        python-version: |
-          3.12.16
-          3.10
+        # the one interpreter, and the default `python3` of the job. ci/lib.sh finds each service's interpreter
+        # by name (python3.12) and refuses, for Weespas / Commerce / twin, a 3.12 whose patch release is not the
+        # one in ci/python-version — keep the two in step. A service that moves to another Python
+        # (ci/lib.sh pe_python_version) needs that version listed here as well.
+        python-version: "3.12.16"
         cache: pip
         cache-dependency-path: |
           **/requirements*.txt

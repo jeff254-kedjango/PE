@@ -34,8 +34,10 @@ The through-line is proximity:
 
 Weespas, Commerce and the digital twin run on **one Python — 3.12.16 (`ci/python-version`) — with one version of every
 package they share** (FastAPI, Starlette, Pydantic, SQLAlchemy, psycopg2, …), enforced before every test run
-(`ci/scripts/check_shared_pins.py`; rule and reasons in [`ci/README.md`](ci/README.md)). InSAR and Mobility are still
-on Python 3.10, which is end-of-life: moving them is open work.
+(`ci/scripts/check_shared_pins.py`; rule and reasons in [`ci/README.md`](ci/README.md)). InSAR, Mobility and the CI
+tools moved from Python 3.10 (end-of-life) to 3.12 on 2026-12-02 — each on its own lock and its own entry in
+`ci/lib.sh pe_python_version`, not under the shared-package rule. The GDAL-based tooling (`dev/rainfall`, `dev/m3qa`)
+still runs on the operating system's Python 3.10, because it uses Ubuntu 22.04's GDAL 3.4 binding.
 
 Supporting directories:
 

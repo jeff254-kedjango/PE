@@ -13,7 +13,8 @@ worktree, nothing in the repository touched):
      (incarnation + checkpoint) in a REAL Redis; plus a revocation left PENDING (store was down);
   4. the current tree: `alembic upgrade head` → d7e8f9a0b1c2 (M3) → e8f9a0b1c2d3 (append-only guards)
      → f9a0b1c2d3e4 (listing_building_identity, M5.2 Workstream 2)
-     → a0b1c2d3e4f5 (property_documents + property_document_events).
+     → a0b1c2d3e4f5 (property_documents + property_document_events)
+     → b0c1d2e3f4a5 (append-only guard on property_document_events).
 
 Then: existing data intact; schema == models for the tables this work manages; the invariant
 triggers bite; the session authority decides every pre-existing session correctly; and, with
@@ -70,8 +71,21 @@ def _extract(rev: str, dest: Path, *paths: str) -> Path:
     return dest
 
 
+# What a HISTORICAL release tree needs and the current environment no longer has (python-jose was
+# removed on 2026-12-02): a stand-in on PyJWT, importable ONLY by a subprocess that runs such a tree.
+# See legacy_release_compat/README.md.
+LEGACY_RELEASE_COMPAT = str(Path(__file__).resolve().parent / "legacy_release_compat")
+
+
+def _pythonpath(root: str) -> str:
+    """`root` alone for the current tree; `root` + the stand-in directory for a historical one."""
+    if Path(root).resolve() == Path(_import_root()).resolve():
+        return root
+    return os.pathsep.join([root, LEGACY_RELEASE_COMPAT])
+
+
 def _env(url: str, root: str, **extra) -> dict:
-    return {**os.environ, "PYTHONPATH": root, "DATABASE_URL": url, "ALEMBIC_DATABASE_URL": url,
+    return {**os.environ, "PYTHONPATH": _pythonpath(root), "DATABASE_URL": url, "ALEMBIC_DATABASE_URL": url,
             "SECRET_KEY": secrets.token_urlsafe(48), "APP_ENV": "test",
             "REVOCATION_WORKER_ENABLED": "false", "LEGACY_STORE_FENCE_ON_STARTUP": "false",
             "PYTHONDONTWRITEBYTECODE": "1", **extra}
@@ -236,7 +250,7 @@ def test_upgrade_from_m2_with_existing_data_and_m2_still_running(history_db, sto
     assert _m2_commerce_decision(s["m2"], url, store, "user-0", s["c"]) == "accept"
 
     _alembic(root, url, "upgrade", "head")
-    assert "a0b1c2d3e4f5 (head)" in _alembic(root, url, "current")
+    assert "b0c1d2e3f4a5 (head)" in _alembic(root, url, "current")
 
     # Existing data untouched.
     assert _snapshot(url) == before
@@ -333,7 +347,7 @@ def test_an_app_boot_before_the_migration_does_not_break_it(history_db):
         create_tables()
     """)
     _alembic(root, url, "upgrade", "head")
-    assert "a0b1c2d3e4f5 (head)" in _alembic(root, url, "current")
+    assert "b0c1d2e3f4a5 (head)" in _alembic(root, url, "current")
     eng = create_engine(url)
     with eng.connect() as c:
         triggers = {t for (t,) in c.execute(text("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal"))}

@@ -27,7 +27,7 @@ function installMatchMedia(initial: boolean) {
   };
 }
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 describe('useMediaQuery', () => {
   it('returns the initial match synchronously', () => {

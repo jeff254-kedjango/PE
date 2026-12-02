@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt as pyjwt
+import jwt as pyjwt
 
 from PE.weespas.core.config import settings
 from PE.weespas.main import app
@@ -43,7 +43,7 @@ def _sign_in(ctx, email, agent):
 
 
 def _claims(token):
-    return pyjwt.get_unverified_claims(token)
+    return pyjwt.decode(token, options={"verify_signature": False})
 
 
 def _epoch(ctx, uid):

@@ -5,7 +5,7 @@
 // and navigates to its deep-link. Authenticated-only — the navbar renders this just
 // for signed-in users, so the hooks' `enabled` guards never fire for anonymous users.
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import Icon from '../ui/Icon';
 import { formatDate } from '../../utils/format';
 import {

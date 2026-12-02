@@ -15,8 +15,8 @@ set -euo pipefail
 PE_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PE_REPO_ROOT
 export PE_WORK="${PE_WORK:-$PE_REPO_ROOT/.ci-work}"          # gitignored
-export PE_PYTHON_VERSION="${PE_PYTHON_VERSION:-3.10}"         # insar, mobility, tools (see pe_python_version)
-# … except where a service's lock was generated for another version (pe_python_version, below).
+# Each service's Python is recorded in ONE place: pe_python_version, below. (There is no PE_PYTHON_VERSION any more:
+# until 2026-12-02 it selected 3.10 for InSAR, mobility and the tools.)
 # One reports directory per invocation (script + its arguments), emptied at the start, so a run's
 # step table and JUnit files are its own. CI uploads it as the job's artifact.
 PE_JOB="${PE_JOB:-$(basename "$0" .sh)${*:+-$(echo "$*" | tr -c 'A-Za-z0-9_\n-' '-')}}"
@@ -191,21 +191,33 @@ pe_requirements() { [ "$1" = tools ] && echo "$PE_REPO_ROOT/ci/requirements-tool
 pe_constraints()  { echo "$PE_REPO_ROOT/ci/constraints/$1.txt"; }
 
 # pe_python_version SVC → the Python (major.minor) that service's lock (ci/constraints/SVC.txt) was generated and
-# proven on. The services of the shared integration environment — Weespas, Commerce and the twin — run on ONE Python,
-# pinned to the patch release in ci/python-version (3.12.16: CPython 3.12 receives security fixes until 2028-10;
-# 3.10, which Commerce and the twin ran on until 2026-12-02, reached end of life on 2026-10-01 —
-# https://devguide.python.org/versions/). InSAR, mobility and the tools are still on PE_PYTHON_VERSION (3.10): they
-# are not part of that environment and their move is recorded as open in ci/README.md.
+# proven on. Every service has its OWN entry: they are independent applications and none moves because another did.
+#   weespas, commerce, twin   the services of the shared integration environment run on ONE Python, pinned to the
+#                             patch release in ci/python-version (3.12.16).
+#   insar                     3.12 — every package of its lock as it stood on 3.10 (numpy 2.2.6, scipy 1.15.3,
+#                             pandas 2.3.3, pyarrow 25.0.1, duckdb 1.5.6, shapely 2.1.2, statsmodels 0.15.0 …) publishes
+#                             a wheel for 3.12, so the interpreter moved and no package did. numpy 2.2.6 and
+#                             scipy 1.15.3 publish none for 3.14: going there means changing the numerical stack too.
+#   mobility                  3.12 — moved together with its web / token stack (mobility/requirements.txt).
+#   tools                     3.12 — bandit + ruff (ci/requirements-tools.txt), same versions as on 3.10.
+# CPython 3.12 receives security fixes until 2028-10. 3.10, which InSAR, mobility and the tools ran on until
+# 2026-12-02, reached end of life on 2026-10-01 (https://devguide.python.org/versions/).
 # The first line of each lock states its version; pe_setup_venv refuses a lock that disagrees with this table.
 PE_INTEGRATION_SERVICES="weespas commerce twin"
 PE_INTEGRATION_PYTHON="$(tr -d '[:space:]' < "$PE_REPO_ROOT/ci/python-version")"     # exact, e.g. 3.12.16
 pe_is_integration_service() { case " $PE_INTEGRATION_SERVICES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 pe_python_version() {
-  if pe_is_integration_service "${1:-}"; then echo "${PE_INTEGRATION_PYTHON%.*}"; else echo "$PE_PYTHON_VERSION"; fi
+  if pe_is_integration_service "${1:-}"; then echo "${PE_INTEGRATION_PYTHON%.*}"; return; fi
+  case "${1:-}" in
+    insar)    echo "3.12" ;;
+    mobility) echo "3.12" ;;
+    tools)    echo "3.12" ;;
+    *) pe_die "no Python is recorded for '${1:-}' (ci/lib.sh pe_python_version)" ;;
+  esac
 }
 
 # pe_base_python [SVC] → an interpreter of exactly that service's version. Looked for, in order: $PE_PYTHON (when it
-# is that version), pythonX.Y on PATH (hosted CI: actions/setup-python installs both versions), python3, and a
+# is that version), pythonX.Y on PATH (hosted CI: actions/setup-python installs it), python3, and a
 # project-local interpreter under $PE_WORK/python/ (a developer machine without that version — see ci/README.md;
 # nothing is installed system-wide). For an integration service the PATCH release must match ci/python-version too:
 # "3.12" on two machines is not one environment.

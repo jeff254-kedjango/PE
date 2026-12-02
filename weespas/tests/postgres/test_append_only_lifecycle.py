@@ -40,7 +40,10 @@ TABLES = {  # table → (trigger, function, message the guard raises)
     "payment_ledger": ("trg_payment_ledger_no_update", "payment_ledger_append_only",
                        "payment_ledger is append-only"),
 }
-HEAD, PREVIOUS_HEAD = "e8f9a0b1c2d3", "d7e8f9a0b1c2"
+HEAD, PREVIOUS_HEAD = "e8f9a0b1c2d3", "d7e8f9a0b1c2"    # the guard migration under test, and the one before it
+# The head of the migration tree. Later revisions follow the guard migration (f9a0b1c2d3e4:
+# listing_building_identity, M5.2 Workstream 2), so "the tree's head" and "the guard revision" differ.
+TREE_HEAD = "f9a0b1c2d3e4"
 MIGRATION = REPO / "weespas/migrations/versions/e8f9a0b1c2d3_append_only_guards_on_existing_databases.py"
 
 
@@ -220,8 +223,9 @@ def test_exactly_one_head_and_it_follows_the_previous_one():
     from alembic.config import Config
     from alembic.script import ScriptDirectory
     script = ScriptDirectory.from_config(Config(str(REPO / "weespas/alembic.ini")))
-    assert script.get_heads() == [HEAD]
+    assert script.get_heads() == [TREE_HEAD]
     assert script.get_revision(HEAD).down_revision == PREVIOUS_HEAD
+    assert script.get_revision(TREE_HEAD).down_revision == HEAD
 
 
 # ---- the lifecycle -----------------------------------------------------------------------------
@@ -229,7 +233,7 @@ def test_exactly_one_head_and_it_follows_the_previous_one():
 def test_fresh_install_has_both_guards(new_db):
     url = new_db("fresh")
     _install(_import_root(), url)
-    assert f"{HEAD} (head)" in _alembic(_import_root(), url, "current")
+    assert f"{TREE_HEAD} (head)" in _alembic(_import_root(), url, "current")
     p = _protection(url)
     _assert_canonical(p)
     assert _assert_append_only(url) == 6
@@ -251,7 +255,7 @@ def test_a_pre_guard_install_stamped_at_the_old_head_gets_both_guards(new_db, re
     out = _alembic(_import_root(), url, "upgrade", "head")
     assert "append-only guard on notification_audit: was missing or wrong — installed" in out
     assert "append-only guard on payment_ledger: was missing or wrong — installed" in out
-    assert f"{HEAD} (head)" in _alembic(_import_root(), url, "current")
+    assert f"{TREE_HEAD} (head)" in _alembic(_import_root(), url, "current")
     assert _rows(url) == rows
     _assert_canonical(_protection(url))
     assert _assert_append_only(url) == 6
@@ -330,7 +334,7 @@ def test_the_historical_production_upgrade_ends_with_both_guards(history_db):
 
     out = _alembic(root, url, "upgrade", "head")
     assert out.count("present and correct") == 2      # e15260c80e9d / a1b2c3d4e5f6 installed them
-    assert f"{HEAD} (head)" in _alembic(root, url, "current")
+    assert f"{TREE_HEAD} (head)" in _alembic(root, url, "current")
     assert _rows(url) == rows
     _assert_canonical(_protection(url))
     assert _assert_append_only(url) == 6

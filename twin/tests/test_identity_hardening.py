@@ -785,7 +785,7 @@ def test_an_m5_1a_database_with_evidence_an_admission_and_an_interrupted_import_
     before = table_counts(sup)
     checkpointed = scalar(sup, "SELECT sum(rows_read) FROM m4_import_batch b JOIN m4_import i USING (import_uid) WHERE i.completed_at IS NULL")
     assert checkpointed > 0
-    assert db.migrate() == [8, 9, 10, 11, 12]                              # 0009 (M5.2), 0010 (WS1.b), 0011 (rainfall), 0012 (dwelling gate) follow 0008
+    assert db.migrate() == [8, 9, 10, 11, 12, 13]                          # 0009 (M5.2), 0010 (WS1.b), 0011 (rainfall), 0012 (dwelling gate), 0013 (WS2 references) follow 0008
     assert table_counts(sup) == before                                     # the upgrade moved, changed or removed no row
     assert catalog_lines(sup) == catalog_lines(new_twin().superuser())     # and ends in the schema of a fresh install
     with sup.begin() as c:

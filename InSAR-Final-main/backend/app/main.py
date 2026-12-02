@@ -33,7 +33,7 @@ import pyarrow.compute as pc
 import shapely
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from scripts.postprocess import _block_grid_meta, aggregate_blocks, defensibility_thresholds
-from scripts import datasets
+from scripts import building_references, datasets
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -58,6 +58,9 @@ class _DB:
     # The ONE generation every bundle, ETag and provenance answer of this process comes from.
     dataset: dict = {}                    # mode, generation_id, manifest_sha256, data_dir, …
     provenance: dict[str, dict] = {}      # aoi → {status, layers, processing_mode}
+    # (aoi_code, building_id) → wsp_id: the permanent building identities the twin LINKED for the
+    # loaded generation (scripts/building_references.py). Empty when there is no map for it.
+    identity: dict[tuple[str, int], str] = {}
 
     def cursor(self) -> duckdb.DuckDBPyConnection:
         if self.con is None:
@@ -600,6 +603,10 @@ def _load_dataset() -> duckdb.DuckDBPyConnection:
                       "data_dir": str(data_dir), "startup_validation": validation.report,
                       "audit_at_startup": {"consistent": audit["consistent"], "problems": audit["problems"][:5],
                                            "pending_intent": audit["pending_intent"]}}
+        # Permanent building identities (M5.2 Workstream 2): a side-file OUTSIDE the sealed generation,
+        # valid for this generation only. Absent / corrupt / another generation's → none, never a failure.
+        db.identity, why = building_references.load_identity_map(data_dir, db_gen)
+        print(f"[startup] building identities: {len(db.identity)} linked" + (f" ({why})" if why else ""))
         _STARTUP["finish_ms"] = (time.perf_counter() - t_finish) * 1000
         print(f"[startup] serving dataset generation {db_gen} "
               "(" + ", ".join(f"{c}={p['status']}" for c, p in sorted(db.provenance.items())) + ")")
@@ -752,6 +759,7 @@ def _open_unversioned(path: Path, why: str) -> duckdb.DuckDBPyConnection:
     db.dataset = {"mode": "unversioned", "generation_id": None, "database_generation_id": None,
                   "manifest_generation_id": None, "manifest_valid": False, "source": why}
     db.provenance = {}            # every AOI → 'synthetic' in its bundle: no manifest, no claim
+    db.identity = {}              # building_id is generation-scoped: no generation, no identities
     return con
 
 
@@ -816,7 +824,7 @@ async def lifespan(_app: FastAPI):
             finish()                # ← the generation passed validation, or startup stops here
     except BaseException:
         con.close()
-        db.con, db.aoi_codes, db.dataset, db.provenance = None, set(), {}, {}
+        db.con, db.aoi_codes, db.dataset, db.provenance, db.identity = None, set(), {}, {}, {}
         raise
     db.con = con
     for code, payload in zip(codes, payloads):
@@ -837,6 +845,7 @@ async def lifespan(_app: FastAPI):
         db.bundle_etags.clear()
         db.dataset = {}
         db.provenance = {}
+        db.identity = {}
 
 
 app = FastAPI(title="infra-proptech MVP", version="0.2.0", lifespan=lifespan)
@@ -919,6 +928,9 @@ class Building(BaseModel):
     latest_displacement_mm: float | None
     latest_coherence: float | None
     latest_composite_risk: float | None
+    # Permanent building identity issued by the twin (M5.2 Workstream 2) — additive. None unless the
+    # twin LINKED this building of the loaded generation; building_id stays a generation-scoped index.
+    wsp_id: str | None = None
 
 
 class BuildingAtDate(BaseModel):
@@ -930,6 +942,7 @@ class BuildingAtDate(BaseModel):
     displacement_mm: float | None
     velocity_mm_yr: float | None
     coherence: float | None
+    wsp_id: str | None = None      # see Building.wsp_id
 
 
 class TimeSeriesPoint(BaseModel):
@@ -946,6 +959,7 @@ class BuildingTimeSeries(BaseModel):
     riparian_dist_m: float | None
     shoreline_dist_m: float | None
     series: list[TimeSeriesPoint]
+    wsp_id: str | None = None      # see Building.wsp_id
 
 
 # ---------- endpoints ----------
@@ -1000,6 +1014,8 @@ def _dataset_state() -> dict:
         "startup_validation": db.dataset.get("startup_validation"),
         "startup_ms": db.dataset.get("startup_ms"),
         "provenance": {c: p["status"] for c, p in sorted(db.provenance.items())},
+        # Buildings of the loaded generation the twin linked to a permanent identity (wsp_id); 0 = no map.
+        "identity_links": len(db.identity),
     }
 
 
@@ -1130,6 +1146,7 @@ def buildings_in_bbox(
             latest_displacement_mm=_finite_or_none(r[9]),
             latest_coherence=_finite_or_none(r[10]),
             latest_composite_risk=_finite_or_none(r[11]),
+            wsp_id=db.identity.get((r[1], r[0])),
         )
         for r in rows
     ]
@@ -1183,6 +1200,7 @@ def buildings_at_date(
             geometry=json.loads(r[2]),
             height_m=r[3], soil_class=r[4],
             displacement_mm=r[5], velocity_mm_yr=r[6], coherence=r[7],
+            wsp_id=db.identity.get((r[1], r[0])),
         )
         for r in rows
     ]
@@ -1221,6 +1239,7 @@ def building_timeseries(building_id: int, aoi: str = Query(...)) -> BuildingTime
             )
             for r in rows
         ],
+        wsp_id=db.identity.get((aoi, building_id)),
     )
 
 

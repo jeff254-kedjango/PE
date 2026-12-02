@@ -20,6 +20,7 @@ no pins, exactly like every other bridge on this codebase.
 from __future__ import annotations
 
 import logging
+from urllib.parse import quote
 
 import requests
 
@@ -33,6 +34,12 @@ logger = logging.getLogger(__name__)
 _SHOPS_BY_PROPERTY_PATH = "/api/v1/shops/by-property"
 # The single-shop → owning-seller lookup (§8.1b pair-radiate). Same source-of-path convention.
 _SHOP_SELLER_PATH = "/api/v1/shops/{shop_id}/seller"
+# M5.2 Workstream 2 — shops by the twin's permanent building identity (`wsp_id`), and one shop's
+# building. Same source-of-path convention.
+_SHOPS_BY_BUILDING_PATH = "/api/v1/shops/by-building"
+_SHOP_BUILDING_PATH = "/api/v1/shops/{shop_id}/building"
+# The commerce-side batch cap of POST /shops/by-building (commerce schemas/catalog.py).
+SHOPS_BY_BUILDING_BATCH_MAX = 50
 
 
 class CommerceReadError(RuntimeError):
@@ -43,7 +50,10 @@ class CommerceReadError(RuntimeError):
 def shops_by_property(user_id: str, role: str, property_uuids: list[str], *,
                       sid: str | None = None, epoch: int = 0) -> list[dict]:
     """Ask commerce which of ``property_uuids`` are shops; return the raw shop dicts
-    (``property_uuid``, ``shop_id``, ``name``, ``category``).
+    (``property_uuid``, ``shop_id``, ``name``, ``category``, and — M5.2 Workstream 2, additive —
+    ``wsp_id``: the shop's permanent building identity per commerce, or null. The key is passed
+    through as commerce sent it and is ABSENT on a commerce that predates it: callers read it
+    with ``.get`` and treat absent like null).
 
     ``user_id``/``role`` come from the verified telemetry token — the minted commerce token
     is scoped to that user (least-privilege, auditable), never a service-wide superuser token.
@@ -116,3 +126,83 @@ def seller_uuid_for_shop(user_id: str, role: str, shop_id: str, *,
     if seller_uuid is not None and not isinstance(seller_uuid, str):
         raise CommerceReadError("seller_uuid_for_shop response 'seller_uuid' is not a string/null")
     return seller_uuid or None
+
+
+def shops_by_building(user_id: str, role: str, wsp_ids: list[str], *,
+                      sid: str | None = None, epoch: int = 0) -> list[dict]:
+    """Ask commerce which shops are in the buildings ``wsp_ids`` (the twin's permanent building
+    identities); return the raw shop dicts (``wsp_id``, ``shop_id``, ``name``, ``category``,
+    ``property_uuid``). Commerce returns only shops the twin LINKED to one of those buildings —
+    never a nearest-building guess; a building without shops is simply absent.
+
+    At most ``SHOPS_BY_BUILDING_BATCH_MAX`` identifiers per call (the commerce-side cap; more is a
+    caller bug → ``ValueError``, no network call). Empty input short-circuits to ``[]``. Token
+    minting (least-privilege ``read:feed``, bound to the caller's ``sid``/``epoch``), the bounded
+    timeout and NO retry are exactly as ``shops_by_property``.
+
+    Raises ``CommerceReadError`` on any failure so the caller can degrade to an empty, partial
+    answer. The error text never carries a ``wsp_id``."""
+    if not wsp_ids:
+        return []
+    if len(wsp_ids) > SHOPS_BY_BUILDING_BATCH_MAX:
+        raise ValueError(f"shops_by_building takes at most {SHOPS_BY_BUILDING_BATCH_MAX} wsp_ids")
+    token = create_commerce_token(user_id, role, scopes=["read:feed"], epoch=epoch, sid=sid)
+    url = f"{settings.commerce_public_url}{_SHOPS_BY_BUILDING_PATH}"
+    try:
+        resp = requests.post(
+            url,
+            json={"wsp_ids": list(wsp_ids)},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=settings.commerce_read_timeout_s,
+        )
+        resp.raise_for_status()
+        body = resp.json()
+    except requests.RequestException as e:
+        # The exception TYPE only: the request names a building, and the caller logs this text.
+        raise CommerceReadError(f"shops_by_building request failed: {type(e).__name__}") from None
+    except ValueError:  # non-JSON body
+        raise CommerceReadError("shops_by_building returned non-JSON") from None
+    shops = body.get("shops") if isinstance(body, dict) else None
+    if not isinstance(shops, list):
+        raise CommerceReadError("shops_by_building response missing a 'shops' list")
+    # Defensive: keep only well-formed dict entries (as shops_by_property).
+    return [s for s in shops if isinstance(s, dict)]
+
+
+def shop_building(user_id: str, role: str, shop_id: str, *,
+                  sid: str | None = None, epoch: int = 0) -> dict | None:
+    """One shop's permanent building identity per commerce: ``{"shop_id", "wsp_id": str | None,
+    "status"}`` — ``status`` is commerce's outcome of the last applied twin result (``linked`` |
+    ``unresolved`` | ``ambiguous`` | ``conflict`` | ``invalid`` | ``unlinked`` | ``unchecked``);
+    only ``linked`` means ``wsp_id`` is the shop's building.
+
+    Returns ``None`` when commerce does not know the shop (404), or for an empty ``shop_id`` (no
+    network call). Same token minting, timeout and no-retry posture as ``seller_uuid_for_shop``.
+    Raises ``CommerceReadError`` on any other failure (network, timeout, non-OK, malformed body)."""
+    if not shop_id:
+        return None
+    token = create_commerce_token(user_id, role, scopes=["read:feed"], epoch=epoch, sid=sid)
+    # quote: the id is ONE path segment — it must not be able to address another commerce route.
+    url = f"{settings.commerce_public_url}{_SHOP_BUILDING_PATH.format(shop_id=quote(shop_id, safe=''))}"
+    try:
+        resp = requests.get(
+            url,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=settings.commerce_read_timeout_s,
+        )
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        body = resp.json()
+    except requests.RequestException as e:
+        raise CommerceReadError(f"shop_building request failed: {type(e).__name__}") from None
+    except ValueError:  # non-JSON body
+        raise CommerceReadError("shop_building returned non-JSON") from None
+    if not isinstance(body, dict):
+        raise CommerceReadError("shop_building response is not an object")
+    wsp_id, status = body.get("wsp_id"), body.get("status")
+    if wsp_id is not None and not isinstance(wsp_id, str):
+        raise CommerceReadError("shop_building response 'wsp_id' is not a string/null")
+    if not isinstance(status, str):
+        raise CommerceReadError("shop_building response 'status' is not a string")
+    return {"shop_id": shop_id, "wsp_id": wsp_id, "status": status}

@@ -375,6 +375,14 @@ _ADDITIVE_DDL: tuple[str, ...] = (
     ")",
     "CREATE INDEX IF NOT EXISTS ix_neighbourhoods_bbox "
     "ON neighbourhoods (min_lat, max_lat)",
+    # M5.2 Workstream 2 (models/seller.py Shop.wsp_id): the permanent building identity the twin
+    # resolved for a shop, the outcome of the last applied reference result, and when it was stored.
+    # All nullable — an existing shop is simply "never checked" (no backfill, nothing is guessed).
+    # wsp_id is NOT unique (several shops in one building); indexed for POST /shops/by-building.
+    "ALTER TABLE shops ADD COLUMN IF NOT EXISTS wsp_id VARCHAR(64)",
+    "ALTER TABLE shops ADD COLUMN IF NOT EXISTS building_identity_status VARCHAR(16)",
+    "ALTER TABLE shops ADD COLUMN IF NOT EXISTS building_identity_checked_at TIMESTAMPTZ",
+    "CREATE INDEX IF NOT EXISTS ix_shops_wsp_id ON shops (wsp_id)",
 )
 
 

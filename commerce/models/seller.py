@@ -84,6 +84,18 @@ class Shop(Base):
     # Stitch key to an InSAR/weespas building footprint (Confirmed safety badge). Optional:
     # a shop may not sit on a monitored footprint.
     property_uuid = Column(String, nullable=True, index=True)
+    # Permanent building identity (M5.2 Workstream 2). ``wsp_id`` is ISSUED BY THE TWIN and only ever
+    # written here by applying a twin reference result (services/building_identity.py) — commerce never
+    # derives, guesses or mints one. The shop's identifier stays ``id``: a shop id is a REFERENCE to a
+    # building, never an identity, and several shops may sit in one building (not unique).
+    #   * building_identity_status — the outcome of the last applied result for this shop:
+    #     linked | unlinked | conflict | unresolved | ambiguous | invalid; NULL ⇒ never checked.
+    #     Only ``linked`` means ``wsp_id`` is the shop's building; under ``conflict`` it is the reference
+    #     the twin still holds open (in dispute), and it is NULL for every other status.
+    #   * building_identity_checked_at — when that outcome was last stored (changed), UTC.
+    wsp_id = Column(String(64), nullable=True, index=True)
+    building_identity_status = Column(String(16), nullable=True)
+    building_identity_checked_at = Column(DateTime(timezone=True), nullable=True)
     # Dual-path location: floats (fallback + stitch payload) + PostGIS geography (prod).
     lat = Column(Float, nullable=False)
     lng = Column(Float, nullable=False)

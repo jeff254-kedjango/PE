@@ -297,6 +297,10 @@ TWIN = RoleModel(
         # 0012 (dwelling privacy, OD-12 / D-6 open): the database refuses a dwelling that does not rest on simulation.
         # A twin database without this trigger is not ready: start-up and the deployment check report it.
         Guard("asset", "trg_asset_real_dwelling_gate", "twin_real_dwelling_gate", ROW_BEFORE_INSERT_TGTYPE),
+        # 0013 (M5.2 Workstream 2): a native application reference (Weespas listing, Commerce shop, InSAR building
+        # record) names an active BUILDING — never a dwelling, never an identity that has ended
+        Guard("asset_xref", "trg_asset_xref_native_reference", "twin_asset_xref_native_reference_check",
+              ROW_BEFORE_INSERT_TGTYPE),
     ),
     # PostGIS is not a trusted extension: the provisioning superuser creates it.
     extensions=("postgis",),

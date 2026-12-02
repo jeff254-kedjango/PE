@@ -20,7 +20,7 @@ from pydantic import AfterValidator, BaseModel, Field, model_validator
 from PE.commerce.core.categories import is_valid_category
 from PE.commerce.core.config import settings
 from PE.commerce.core.media_policy import validated_media_url
-from PE.commerce.services import flash_sales, ranking
+from PE.commerce.services import building_identity, flash_sales, ranking
 
 # A listing prices either at a fixed sticker (order locks immediately) or via bargain (order
 # opens a §7 negotiation). Single source of truth for the legal values, used by create + out.
@@ -282,6 +282,11 @@ class ShopOut(BaseModel):
     # day one. Case-insensitive-unique in the DB (functional index on lower(handle)).
     handle: str | None = None
     property_uuid: str | None = None
+    # Permanent building identity (M5.2 Workstream 2) — additive. ``wsp_id`` is set only while the
+    # twin's last applied result LINKED the shop; ``building_identity_status`` is that result's
+    # outcome (None ⇒ never checked). The shop's identifier is still ``id``.
+    wsp_id: str | None = None
+    building_identity_status: str | None = None
     lat: float
     lng: float
     created_at: datetime
@@ -498,10 +503,66 @@ class ShopByPropertyOut(BaseModel):
     name: str
     # Trade category slug (§8) — None when un-categorised; the map maps it to a pin color.
     category: str | None = None
+    # The shop's permanent building identity (M5.2 Workstream 2) — additive; None unless the twin
+    # LINKED the shop (an unresolved / ambiguous / conflicting reference is never shown as a building).
+    wsp_id: str | None = None
 
 
 class ShopsByPropertyResponse(BaseModel):
     shops: list[ShopByPropertyOut] = Field(default_factory=list)
+
+
+# ----------------------------- shops by permanent building identity (M5.2 Workstream 2) -----------
+#
+# "Which shops are in these buildings?" keyed by the twin's permanent ``wsp_id`` — the successor of
+# the property_uuid stitch above. Same trust class and the same LEAN, coordinate-free shape. Only a
+# shop the twin LINKED is returned; a wsp_id that matches no shop is simply absent (never an error,
+# never a nearest-building guess). The request is bounded and every id must be canonical (422
+# otherwise — an identifier has one spelling); the result is bounded too, and says when it was cut.
+
+SHOPS_BY_BUILDING_BATCH_MAX = 50
+SHOPS_BY_BUILDING_RESULT_MAX = 500
+
+
+def _canonical_wsp_id(value: str) -> str:
+    if not building_identity.is_canonical_wsp_id(value):
+        raise ValueError("not a canonical wsp: identifier")
+    return value
+
+
+class ShopsByBuildingRequest(BaseModel):
+    wsp_ids: list[Annotated[str, AfterValidator(_canonical_wsp_id)]] = Field(
+        min_length=1, max_length=SHOPS_BY_BUILDING_BATCH_MAX,
+    )
+
+
+class ShopByBuildingOut(BaseModel):
+    wsp_id: str
+    shop_id: str
+    name: str
+    category: str | None = None
+    # No property_uuid here: a listing id next to a wsp_id would say which permanent building a
+    # Weespas listing is in — private to the listing's owner (privacy PRIV-PROP-05).
+
+
+class ShopsByBuildingResponse(BaseModel):
+    shops: list[ShopByBuildingOut] = Field(default_factory=list)
+    # True when more than SHOPS_BY_BUILDING_RESULT_MAX shops matched and the list was cut there.
+    truncated: bool = False
+
+
+# GET /shops/{shop_id}/building — a shop's building identity and how sure it is. ``wsp_id`` is the
+# linked building (status "linked"), the reference the twin still holds open (status "conflict"),
+# or None. "unchecked" ⇒ no twin result was ever applied for this shop.
+BuildingIdentityStatus = Literal[
+    "linked", "unresolved", "ambiguous", "conflict", "invalid", "unlinked", "unchecked",
+]
+
+
+class ShopBuildingOut(BaseModel):
+    shop_id: str
+    wsp_id: str | None = None
+    status: BuildingIdentityStatus
 
 
 # ----------------------------- shop → owning-seller lookup (§8.1b — pair-radiate) -----------------
@@ -565,6 +626,8 @@ def to_shop_out(shop) -> ShopOut:
         category=shop.category,
         handle=shop.handle,
         property_uuid=shop.property_uuid,
+        wsp_id=building_identity.linked_wsp_id(shop),
+        building_identity_status=shop.building_identity_status,
         lat=shop.lat,
         lng=shop.lng,
         created_at=shop.created_at,

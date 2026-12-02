@@ -154,6 +154,14 @@ def main(argv=None) -> int:
     p.add_argument("--poll-s", type=float, default=0.25)
     p.add_argument("--reviewer-role", action="append", default=None, help="roles that decide reviews (default staff, admin)")
 
+    p = sub.add_parser("link-references", help="register the native references of an application's reference bundle "
+                                               "(M5.2 WS2: Weespas listings, Commerce shops, InSAR building records)")
+    p.add_argument("bundle", type=Path)
+    p.add_argument("--out", type=Path, required=True, help="the result document (written with mode 0600)")
+    p.add_argument("--dry-run", action="store_true", help="decide every outcome and write nothing to the database")
+    p.add_argument("--replace", action="store_true",
+                   help="move an open reference that names ANOTHER building (default: report it as a conflict and leave it)")
+
     sub.add_parser("integrity", help="the registry's invariants, counted (every violation count must be 0)")
 
     p = sub.add_parser("identity", help="status, validity, history and successors of a permanent identity")
@@ -217,6 +225,16 @@ def main(argv=None) -> int:
                     return 2
                 _print(R.register_run(eng, a.run, policy_id=pid, policy_version=int(ver), actor=a.actor, counties=a.county,
                                       limit=a.limit))
+                return 0
+            if a.command == "link-references":
+                from . import references as XR
+                try:
+                    res = XR.apply_bundle(eng, XR.load_bundle(a.bundle), dry_run=a.dry_run, replace=a.replace)
+                except XR.Refused as exc:
+                    print(f"REFUSED: {exc}", file=sys.stderr)
+                    return 1
+                XR.write_private(a.out, res)
+                _print({k: res[k] for k in ("source_id", "references", "counts", "changed", "dry_run", "result_sha256")} | {"out": str(a.out)})
                 return 0
             if a.command == "match":
                 _print(MT.run_matching(eng, a.run, counties=a.county, asset_pairs=not a.no_asset_pairs))

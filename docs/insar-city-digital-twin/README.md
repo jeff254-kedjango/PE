@@ -15,7 +15,8 @@ territories of Nairobi, Mombasa and Nakuru counties**.
 > | M4 — building inventory | **implemented and executed on the acquired real data** (Stage 3, 2026-11-27); **not accepted** — no independent reference sample, thresholds provisional | [`twin/inventory/README.md`](../../twin/inventory/README.md) (no separate `10-…` document was written) |
 > | M5.1 — identity foundation | **implemented** (backend); no admission policy approved | [11](11-m5-1-identity-foundation.md), [m5-1/](m5-1/) |
 > | M5.2 Workstream 1 — identity operations | **implemented**; engineering acceptance tracked in the [acceptance register](engineering-acceptance-register.md) (the CHIRPS criterion of 2026-11-30 is superseded by ADR-0013); real-world matching quality and performance **deferred to the evaluation phase**; **not owner-accepted** | [12](12-m5-2-identity-operations.md), [m5-2/](m5-2/ws1-bandit-closure-report.md) §16 |
-> | M5.2 Workstream 2 and later (M6–M16) | **not started** | [07](07-milestone-dependencies-and-risk-register.md) |
+> | M5.2 Workstream 2 | **implemented, uncommitted — NOT ACCEPTED** (awaiting human review and owner approval; no real record linked) | [13](13-m5-2-ws2-application-integration.md) |
+> | M6–M16 | **not started** | [07](07-milestone-dependencies-and-risk-register.md) |
 >
 > - Statements about existing code in [01-current-state-audit.md](01-current-state-audit.md) are as of baseline
 >   commit `694fd0e` (Milestone 1); later documents cite their own commits.

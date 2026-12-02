@@ -161,7 +161,12 @@ def successors(cur, asset_uid: str) -> list[dict]:
     return [dict(zip(("wsp_id", "status", "via", "depth"), r)) for r in cur.fetchall()]
 
 
-def xrefs(cur, asset_uid: str, *, cursor: Optional[str], limit: int) -> dict:
+# Native references that say where a LISTING is (twin/identity/references.py RESTRICTED_SOURCES): which building a
+# listing is in is private by default (privacy policy PRIV-DEF-02). They are shown to identity reviewers only.
+RESTRICTED_REFERENCE_SOURCES = ["weespas.property"]
+
+
+def xrefs(cur, asset_uid: str, *, cursor: Optional[str], limit: int, restricted: bool = False) -> dict:
     after = decode_cursor(cursor, "sst")
     cur.execute("""
         SELECT x.source_id, x.external_id, x.source_version, x.match_method, x.match_confidence, x.review_state, x.valid_from,
@@ -169,11 +174,12 @@ def xrefs(cur, asset_uid: str, *, cursor: Optional[str], limit: int) -> dict:
                to_char(x.valid_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US')
           FROM asset_xref x JOIN data_source ds ON ds.source_id = x.source_id
           LEFT JOIN source_record r ON r.source_record_key = x.external_id
-         WHERE x.asset_uid = %(u)s
+         WHERE x.asset_uid = %(u)s AND (%(all)s OR x.source_id <> ALL (%(hidden)s))
            AND (%(a0)s::text IS NULL OR (x.source_id, x.external_id, x.valid_from) > (%(a0)s, %(a1)s, %(a2)s::timestamp AT TIME ZONE 'UTC'))
          ORDER BY x.source_id, x.external_id, x.valid_from LIMIT %(limit)s""",
                 {"u": asset_uid, "a0": after[0] if after else None, "a1": after[1] if after else None,
-                 "a2": after[2] if after else None, "limit": limit + 1})
+                 "a2": after[2] if after else None, "limit": limit + 1, "all": restricted,
+                 "hidden": RESTRICTED_REFERENCE_SOURCES})
     cols = ("source_id", "external_id", "source_version", "match_method", "match_confidence", "review_state", "valid_from",
             "valid_to", "open", "source_native_id", "source_name", "licence_verified", "_k")
     rows = [dict(zip(cols, r)) for r in cur.fetchall()]
@@ -198,7 +204,7 @@ def geometry_versions(cur, asset_uid: str) -> list[dict]:
     return out
 
 
-def lineage(cur, asset_uid: str) -> list[dict]:
+def lineage(cur, asset_uid: str, *, restricted: bool = False) -> list[dict]:
     cur.execute("""
         SELECT l.event_uid::text, l.event_type, l.change_class, l.effective_date, l.recorded_at, l.actor_subject,
                l.adjudication_request_uid::text, l.evidence_ref,
@@ -215,7 +221,14 @@ def lineage(cur, asset_uid: str) -> list[dict]:
             ref = json.loads(e.pop("evidence_ref"))
             e["reason"], e["actor"] = ref.get("reason"), ref.get("actor")
         except (ValueError, AttributeError):
-            e["reason"], e["actor"] = None, None
+            ref, e["reason"], e["actor"] = {}, None, None
+        if e["event_type"] in ("source_reference_added", "source_reference_removed"):
+            try:                               # M5.2 WS2: which identifier namespace the reference belongs to
+                e["reference_source"] = json.loads(ref.get("evidence_ref") or "{}").get("source_id")
+            except (ValueError, AttributeError):
+                e["reference_source"] = None
+            if not restricted and e["reference_source"] in RESTRICTED_REFERENCE_SOURCES:
+                continue                       # that a listing refers to this building is for identity reviewers only
         out.append(e)
     return out
 
@@ -238,7 +251,9 @@ def attributes(cur, asset_uid: str) -> list[dict]:
     return out
 
 
-def resolve_xref(cur, source_id: str, external_id: str) -> list[dict]:
+def resolve_xref(cur, source_id: str, external_id: str, *, restricted: bool = False) -> list[dict]:
+    if source_id in RESTRICTED_REFERENCE_SOURCES and not restricted:
+        return []                      # the same answer as an identifier that was never registered: nothing is confirmed
     cur.execute("""SELECT s.wsp_id, s.kind, s.status, x.source_version, x.match_method, x.review_state, x.valid_from, x.valid_to,
                           x.valid_to IS NULL
                      FROM asset_xref x JOIN asset s ON s.asset_uid = x.asset_uid
@@ -424,3 +439,29 @@ def proposal_fingerprint(cur, proposal_uid: str) -> Optional[tuple]:
     cur.execute("""SELECT p.evidence_fingerprint, v.state, v.adjudicated_outcome FROM match_proposal p
                      JOIN v_match_proposal_state v ON v.proposal_uid = p.proposal_uid WHERE p.proposal_uid = %s""", (proposal_uid,))
     return cur.fetchone()
+
+
+def insar_observations(cur, asset_uid: str, *, limit: int) -> dict:
+    """The InSAR observations of the building records that currently refer to this asset (M5.2 WS2). Read-time join:
+    observation rows are append-only and are never re-pointed — an observation belongs to the producer's subject
+    (`subject_ref`) in ONE dataset generation, and reaches the asset only through an OPEN `insar.building_id`
+    reference that names the same subject AND the same generation. Values, units, times and provenance are returned
+    exactly as stored. A superseded observation is not returned."""
+    cur.execute("""
+        SELECT o.observation_uid::text, o.subject_ref, g.external_generation_id, o.quantity, o.value, o.value_text, o.unit,
+               o.uncertainty, o.uncertainty_kind, o.observed_at, lower(o.observed_range), upper(o.observed_range),
+               o.origin_class::text, o.method, o.provenance_uid::text, x.match_method, x.review_state
+          FROM asset_xref x
+          JOIN observation o ON o.subject_ref = x.external_id
+          JOIN provenance p ON p.provenance_uid = o.provenance_uid
+          JOIN dataset_generation g ON g.generation_uid = p.generation_uid
+         WHERE x.asset_uid = %(u)s AND x.source_id = 'insar.building_id' AND x.valid_to IS NULL
+           AND g.source_system = 'insar' AND g.external_generation_id = x.source_version
+           AND NOT EXISTS (SELECT 1 FROM observation n WHERE n.supersedes_observation_uid = o.observation_uid)
+         ORDER BY g.external_generation_id, o.subject_ref, o.quantity, o.observation_uid LIMIT %(limit)s""",
+                {"u": asset_uid, "limit": limit + 1})
+    cols = ("observation_uid", "subject_ref", "generation_id", "quantity", "value", "value_text", "unit", "uncertainty",
+            "uncertainty_kind", "observed_at", "observed_from", "observed_to", "origin_class", "method", "provenance_uid",
+            "reference_match_method", "reference_review_state")
+    rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+    return {"observations": rows[:limit], "count": min(len(rows), limit), "truncated": len(rows) > limit}

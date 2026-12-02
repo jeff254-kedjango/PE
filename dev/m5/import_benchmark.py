@@ -92,6 +92,68 @@ def rates(rep: dict) -> dict:
     return out
 
 
+def state_at_attach(db) -> dict:
+    """What the attached database holds BEFORE this invocation writes anything: the schema versions applied, the
+    import's own record (started, completed?), and per dataset file the rows its committed checkpoints account for.
+    Read from the base tables of migration 0006, so it works on a database that is behind this release."""
+    with db.superuser().connect() as c:
+        versions = [r[0] for r in c.execute(text("SELECT version FROM twin_schema_migrations ORDER BY 1"))]
+        imports = [dict(r._mapping) for r in c.execute(text(
+            "SELECT import_uid::text, import_kind, execution_id, manifest_sha256, importer, started_at::text, "
+            "completed_at::text FROM m4_import ORDER BY started_at"))]
+        datasets = [dict(r._mapping) for r in c.execute(text("""
+            SELECT d.path, d.dataset, d.disposition, d.rows_expected,
+                   coalesce(sum(b.rows_read), 0)::bigint AS rows_checkpointed, count(b.batch_no) AS batches,
+                   max(b.committed_at)::text AS last_commit
+              FROM m4_import_dataset d LEFT JOIN m4_import_batch b USING (import_uid, path)
+             GROUP BY d.import_uid, d.path, d.dataset, d.disposition, d.rows_expected ORDER BY min(b.committed_at) NULLS LAST, d.path"""))]
+    load = [d for d in datasets if d["disposition"] == "load"]
+    return {"schema_versions": versions, "imports": imports, "datasets": datasets,
+            "files_to_load": len(load), "files_fully_checkpointed": sum(d["rows_checkpointed"] == d["rows_expected"] for d in load),
+            "files_partly_checkpointed": [d["path"] for d in load if 0 < d["rows_checkpointed"] < d["rows_expected"]],
+            "rows_expected": sum(d["rows_expected"] for d in load), "rows_checkpointed": sum(d["rows_checkpointed"] for d in load),
+            "rows_outstanding": sum(d["rows_expected"] - d["rows_checkpointed"] for d in load)}
+
+
+def upgrade_attached(db) -> dict:
+    """Bring an attached database to this release before its import is continued, exactly as a deployment would:
+    re-provision the role model as the superuser (idempotent; creates roles a later release added), then apply the
+    pending migrations through the migration credential. The readiness gate of the importer refuses a database that
+    is behind (that is what stopped the resume of 2026-12-01: schema 7, this release expects 12). The tested path:
+    test_an_m5_1a_database_with_evidence_an_admission_and_an_interrupted_import_upgrades_and_resumes.
+    Every table that existed before is counted before and after: the upgrade may not add, move or remove a row."""
+    from PE.twin import migrate as MG
+    with db.superuser().connect() as c:
+        before_versions = [r[0] for r in c.execute(text("SELECT version FROM twin_schema_migrations ORDER BY 1"))]
+        present = set(MG.own_tables(c))
+    want = list(range(0, MG.latest_version() + 1))
+    if before_versions == want:
+        return {"needed": False, "schema_versions": before_versions}
+    counted = tuple(t for t in EVIDENCE_TABLES + IDENTITY_TABLES + STAGING_TABLES if t in present)
+    before = table_counts(db.superuser(), counted)
+    t0 = time.time()
+    su = db.superuser()
+    try:
+        notes: list = []
+        with su.begin() as c:
+            P.provision(c, db.model, log=notes.append)
+    finally:
+        su.dispose()
+    applied = db.migrate()
+    after = table_counts(db.superuser(), counted)
+    with db.superuser().connect() as c:
+        after_versions = [r[0] for r in c.execute(text("SELECT version FROM twin_schema_migrations ORDER BY 1"))]
+        audit = P.audit(c, db.model)
+    changed = sorted(t for t in counted if before[t] != after[t])
+    rec = {"needed": True, "schema_versions_before": before_versions, "migrations_applied": applied,
+           "schema_versions_after": after_versions, "provisioning": notes, "seconds": round(time.time() - t0, 1),
+           "row_counts_before": before, "row_counts_after": after, "tables_whose_row_count_changed": changed,
+           "privilege_audit_findings_after": audit}
+    if after_versions != want or changed or audit:
+        raise SystemExit(f"the attached database was not brought to this release cleanly: {json.dumps(rec, default=str)[:1500]}")
+    return rec
+
+
 def measured_import(cluster, name: str, run_dir: Path, log: Path, args: list[str], existing: bool = False) -> tuple:
     db = C.TwinDB(cluster, name, P.TWIN) if existing else X.new_database(cluster, name)
     lsn0, s0, t0 = wal_lsn(db), db_stats(db), time.time()
@@ -163,6 +225,20 @@ def main() -> int:
         doc["expected_rows"][o["dataset"]] = doc["expected_rows"].get(o["dataset"], 0) + o["rows"]
     ok = True
     try:
+        if a.attach:
+            # Before the import is continued: what the database holds, and its upgrade to this release. Both are
+            # written to the partial report at once, so they survive whatever happens next.
+            adb = C.TwinDB(cluster, "twin_import_1", P.TWIN)
+            doc["attach"] = {"cluster": str(cluster.dir), "port": cluster.port, "state_before_this_invocation": state_at_attach(adb)}
+            X.write_json(out / f"import-benchmark-{a.label}.partial.json", doc)
+            st = doc["attach"]["state_before_this_invocation"]
+            print(f"attached: schema {st['schema_versions'][-1]}; {st['files_fully_checkpointed']} of {st['files_to_load']} files fully "
+                  f"checkpointed, {st['rows_checkpointed']:,} of {st['rows_expected']:,} rows; {st['rows_outstanding']:,} outstanding", file=sys.stderr)
+            doc["attach"]["schema_upgrade"] = upgrade_attached(adb)
+            X.write_json(out / f"import-benchmark-{a.label}.partial.json", doc)
+            up = doc["attach"]["schema_upgrade"]
+            print("schema upgrade: " + (f"applied {up['migrations_applied']} in {up['seconds']} s; no row count changed" if up["needed"]
+                                        else "not needed"), file=sys.stderr)
         if not a.full:
             warm = X.new_database(cluster, "twin_warmup")
             doc["environment"].update(X.postgis_versions(warm))

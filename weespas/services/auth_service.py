@@ -1083,3 +1083,15 @@ def verify_property_ownership(user: User, property_obj) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You can only modify your own properties"
         )
+
+
+def verify_property_owner_only(user: User, property_obj) -> None:
+    """Raise 403 unless the user is the listing's OWNING AGENT. Unlike
+    verify_property_ownership there is NO admin bypass: this guards data that is private to the
+    owner (the listing's permanent building identity — as sensitive as its exact coordinates),
+    for which admins and staff have no audited read path. Same refusal as the owner check above."""
+    if not user.agent_id or property_obj.agent_id != user.agent_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only modify your own properties"
+        )

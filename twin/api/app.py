@@ -622,7 +622,20 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         with reading() as cur:
             a = _asset_or_404(cur, wsp_id)
             _restricted_gate(a, p, request, x_access_reason, "xrefs.read_restricted")
-            return {"wsp_id": wsp_id, **Q.xrefs(cur, a["asset_uid"], cursor=cursor, limit=_limit(limit))}
+            # a reference that says where a LISTING is (weespas.property) is for identity reviewers only (PRIV-DEF-02)
+            return {"wsp_id": wsp_id, **Q.xrefs(cur, a["asset_uid"], cursor=cursor, limit=_limit(limit), restricted=p.is_reviewer)}
+
+    @app.get("/v1/assets/{wsp_id}/observations", tags=["assets"], responses=_ERRORS,
+             summary="InSAR observations of the building records that currently refer to this building (M5.2 WS2): "
+                     "values, units, times and provenance as stored; an observation is not an identity")
+    def asset_observations(wsp_id: str, request: Request, p: Principal = Depends(authenticate),
+                           limit: Optional[int] = Query(None, ge=1), x_access_reason: Optional[str] = Header(None, max_length=500)):
+        with reading() as cur:
+            a = _asset_or_404(cur, wsp_id)
+            _restricted_gate(a, p, request, x_access_reason, "observations.read_restricted")
+            return {"wsp_id": wsp_id, **Q.insar_observations(cur, a["asset_uid"], limit=_limit(limit)),
+                    "note": "observations reach a building only through an open insar.building_id reference of the same "
+                            "dataset generation; none is listed for a building no InSAR record refers to"}
 
     @app.get("/v1/assets/{wsp_id}/geometry-versions", tags=["assets"], responses=_ERRORS,
              summary="Every geometry version of an asset (a refinement never overwrites one), with provenance")
@@ -640,7 +653,7 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         with reading() as cur:
             a = _asset_or_404(cur, wsp_id)
             _restricted_gate(a, p, request, x_access_reason, "lineage.read_restricted")
-            events = Q.lineage(cur, a["asset_uid"])
+            events = Q.lineage(cur, a["asset_uid"], restricted=p.is_reviewer)
             succ = Q.successors(cur, a["asset_uid"])
         if not p.is_reviewer:
             for e in events:                         # who decided is audit data: reviewers only
@@ -703,7 +716,8 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         if not _SOURCE_ID.fullmatch(source_id):
             raise ApiError(422, "invalid_input", "source_id is a data-source identifier of the catalogue")
         with reading() as cur:
-            return {"source_id": source_id, "external_id": external_id, "assets": Q.resolve_xref(cur, source_id, external_id),
+            return {"source_id": source_id, "external_id": external_id,
+                    "assets": Q.resolve_xref(cur, source_id, external_id, restricted=p.is_reviewer),
                     "note": "an external identifier is a reference, never a permanent identity"}
 
     # ---- candidates, proposals, the review queue (reviewers) -------------------------------------------------------

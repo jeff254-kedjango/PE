@@ -1,10 +1,14 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Path, Body, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Path, Body, Request, Response, status
 from sqlalchemy.orm import Session
 from PE.weespas.core.database import get_db
 from PE.weespas.services.property_service import PropertyService
-from PE.weespas.services.auth_service import require_agent, require_admin, verify_property_ownership, get_current_user_optional
+from PE.weespas.services.auth_service import (
+    require_agent, require_admin, verify_property_ownership, verify_property_owner_only,
+    get_current_user_optional,
+)
+from PE.weespas.services import building_reference_service
 from PE.weespas.services.analytics_service import log_search
 from PE.weespas.services.personalization import PersonalFeedService
 from PE.weespas.services.celery_helpers import safe_delay
@@ -14,7 +18,8 @@ from PE.weespas.models.property import Property
 from PE.weespas.schemas.property import (
     PropertyCreateRequest, PropertyResponse, PropertyListResponse,
     PaginatedPropertyResponse, PropertyFilterParams, PropertyUpdateRequest,
-    PropertyCategory, RelatedPropertiesRequest, PaginatedShortsResponse
+    PropertyCategory, RelatedPropertiesRequest, PaginatedShortsResponse,
+    ListingBuildingIdentityResponse,
 )
 
 router = APIRouter()
@@ -385,6 +390,50 @@ def get_property(
         except Exception:
             PersonalFeedService.invalidate(current_user.id)
     return property_obj
+
+
+# ===================== PERMANENT BUILDING IDENTITY (owner only) =====================
+
+@router.get(
+    "/properties/{property_id}/building-identity",
+    response_model=ListingBuildingIdentityResponse,
+    summary="The listing's permanent building identity (owner only)",
+    tags=["Properties"]
+)
+def get_property_building_identity(
+    response: Response,
+    property_id: str = Path(..., description="Property UUID"),
+    current_user: User = Depends(require_agent),
+    db: Session = Depends(get_db),
+):
+    """
+    The permanent building identity (`wsp_id`, issued by the digital twin) of a listing.
+
+    **Owner only.** Which building a listing is in pins its exact location, so this is as
+    private as the exact coordinates: only the listing's owning agent may read it. There is
+    deliberately NO admin / staff bypass (unlike update / delete) — they have no audited path
+    to this data. Refusals mirror the owner-only InSAR candidates route: 404 for an unknown
+    listing, 403 for anyone who is not the owner.
+
+    `status` is the outcome of the last applied twin result — `linked` (the only status with a
+    `wsp_id`), `unresolved`, `ambiguous`, `conflict`, `invalid`, `unlinked` — or `unchecked`
+    when none was applied. A listing the twin could not resolve stays exactly that: nothing is
+    guessed.
+    """
+    property_obj = db.query(Property).filter(Property.id == property_id).first()
+    if not property_obj:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Property not found"
+        )
+    verify_property_owner_only(current_user, property_obj)
+    response.headers["Cache-Control"] = "no-store"   # private to the owner: no shared cache
+    row = building_reference_service.identity_row(db, property_id)
+    return ListingBuildingIdentityResponse(
+        listing_id=property_id,
+        status=row.status if row is not None else building_reference_service.RESOLUTION_UNCHECKED,
+        wsp_id=building_reference_service.established_wsp_id(row),
+    )
 
 
 # ===================== PROPERTY CREATION & MANAGEMENT =====================

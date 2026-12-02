@@ -123,6 +123,16 @@ A single read-only FastAPI process (`backend/app/main.py`) serves the **active d
 | `GET /buildings/{id}/timeseries` | Per-building displacement time series |
 | `GET /risk-summary` | AOI-level threat counts |
 
+**Permanent building identity (M5.2 Workstream 2; implemented here, not yet run against a twin).** `building_id`
+is a row index of one AOI in one dataset generation — a reference to a building, never an identity. From
+`backend/`: `python -m scripts.building_references export --out BUNDLE.json` writes one reference per building of
+the active generation (`insar:<aoi>:building:<id>` + a point inside its footprint, mode 0600); the twin's worker
+resolves it; `… apply RESULT.json` writes `backend/data/identity/<generation_id>.json` (linked buildings only —
+unresolved, ambiguous and conflicting ones get no identity; a result of another generation is refused). Sealed
+generations and the binary bundle are untouched. After a restart `/buildings`, `/buildings/at-date` and
+`/buildings/{id}/timeseries` carry an additive `wsp_id` (null when not linked) and `/health/dataset` reports
+`identity_links`. Every new generation needs a new export and apply.
+
 Every data endpoint requires a Weespas-issued RS256 telemetry token (verified with the public key
 `INSAR_JWT_PUBLIC_KEY` / `INSAR_JWT_PUBLIC_KEY_PATH`, scope `insar_telemetry`), and the session behind it is
 checked with Weespas on every request (`POST /internal/auth/introspect`, `INSAR_WEESPAS_URL` +

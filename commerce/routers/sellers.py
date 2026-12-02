@@ -24,7 +24,7 @@ from PE.commerce.schemas import boost as boost_schemas
 from PE.commerce.schemas import catalog as schemas
 from PE.commerce.schemas import weesstock as weesstock_schemas
 from PE.commerce.services import (
-    boost, boost_cap, catalog, credit_score, flash_sales, reviews, shops,
+    boost, boost_cap, building_identity, catalog, credit_score, flash_sales, reviews, shops,
 )
 
 router = APIRouter(tags=["sellers"])
@@ -530,9 +530,67 @@ def shops_by_property(
                 shop_id=str(r.id),
                 name=r.name,
                 category=r.category,
+                wsp_id=building_identity.linked_wsp_id(r),
             )
             for r in rows
         ]
+    )
+
+
+@router.post("/shops/by-building", response_model=schemas.ShopsByBuildingResponse)
+def shops_by_building(
+    body: schemas.ShopsByBuildingRequest,
+    db: Session = Depends(get_db),
+    # A read, same trust class as /shops/by-property: the audience scope suffices (NOT
+    # create:trades). Commerce fails closed (no token-less reads).
+    principal: CommercePrincipal = Depends(get_current_principal),
+) -> schemas.ShopsByBuildingResponse:
+    """Batch "which shops are in these buildings?" by permanent building identity (M5.2
+    Workstream 2). The batch is 1..``SHOPS_BY_BUILDING_BATCH_MAX`` CANONICAL wsp_ids (anything else
+    is a 422 at the schema edge); the query is a single indexed IN, bounded at
+    ``SHOPS_BY_BUILDING_RESULT_MAX`` rows (``truncated`` says when it was cut).
+
+    Only a shop whose stored ``wsp_id`` EQUALS a requested id and whose reference the twin LINKED is
+    returned — an unresolved, ambiguous, conflicting or never-checked shop is in no building here.
+    Several shops in one building all come back; an id that matches no shop is simply absent (never
+    an error, never a nearest-building guess). No lat/lng and no viewer data ride along (S6)."""
+    rows, truncated = building_identity.shops_by_building(
+        db, body.wsp_ids, limit=schemas.SHOPS_BY_BUILDING_RESULT_MAX,
+    )
+    return schemas.ShopsByBuildingResponse(
+        shops=[
+            schemas.ShopByBuildingOut(
+                wsp_id=r.wsp_id,
+                shop_id=str(r.id),
+                name=r.name,
+                category=r.category,
+            )
+            for r in rows
+        ],
+        truncated=truncated,
+    )
+
+
+@router.get("/shops/{shop_id}/building", response_model=schemas.ShopBuildingOut)
+def shop_building(
+    shop_id: str,
+    db: Session = Depends(get_db),
+    # A read (same trust class as /shops/by-property and the shop profile card): the audience
+    # scope suffices. A shop's building is not confidential — its lat/lng are already in ShopOut.
+    principal: CommercePrincipal = Depends(get_current_principal),
+) -> schemas.ShopBuildingOut:
+    """The permanent building identity of one shop and the outcome that put it there (M5.2
+    Workstream 2): ``linked`` (wsp_id is the building), ``conflict`` (wsp_id is the reference the
+    twin still holds open — in dispute), ``unresolved`` / ``ambiguous`` / ``invalid`` / ``unlinked``
+    (no building; wsp_id null) or ``unchecked`` (no twin result was applied yet). The shop keeps its
+    own id. 404 if the shop doesn't exist (same shape as the profile card)."""
+    shop = shops.get_shop(db, shop_id)
+    if shop is None:
+        raise HTTPException(status_code=404, detail="Shop not found")
+    return schemas.ShopBuildingOut(
+        shop_id=str(shop.id),
+        wsp_id=shop.wsp_id,
+        status=shop.building_identity_status or building_identity.UNCHECKED,
     )
 
 

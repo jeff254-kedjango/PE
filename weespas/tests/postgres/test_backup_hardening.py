@@ -80,7 +80,7 @@ def test_the_manifest_records_versions_and_every_artifact_verifies(source, passp
     assert m["manifest_version"] == 2 and m["decrypt_verified"] is True
     assert m["server_major"] >= 14 and m["server_version_num"] // 10000 == m["server_major"]
     assert m["pg_dump_major"] >= m["server_major"]
-    assert m["alembic_revision"] == "e8f9a0b1c2d3" and m["recovery_point"] and m["toc_entries"] > 30
+    assert m["alembic_revision"] == "f9a0b1c2d3e4" and m["recovery_point"] and m["toc_entries"] > 30
     assert m["media"]["files"] == 1 and (dest / m["media"]["file"]).is_file()
     # Independent re-verification of the set, with and without the passphrase.
     v = pg_backup.verify_set(dest / st["manifest"], str(passphrase))

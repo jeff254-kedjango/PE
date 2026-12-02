@@ -346,6 +346,20 @@ class PropertyUpdateRequest(BaseModel):
     is_active: Optional[bool] = None
 
 
+class ListingBuildingIdentityResponse(BaseModel):
+    """The listing's permanent building identity, for its OWNER only (M5.2 Workstream 2).
+
+    `wsp_id` is issued by the digital twin and stored by applying a twin result; it is set only
+    when `status` is "linked". Which building a listing is in pins its exact location, so this is
+    never part of PropertyResponse / PropertyListResponse or any other listing payload.
+    """
+    listing_id: str
+    # linked | unresolved | ambiguous | conflict | invalid | unlinked — or "unchecked" when no
+    # twin result has been applied for the listing.
+    status: str
+    wsp_id: Optional[str] = None
+
+
 class FeatureRequest(BaseModel):
     """Admin request to feature/unfeature a listing (the dedicated featured control).
 

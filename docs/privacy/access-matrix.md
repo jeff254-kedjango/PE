@@ -47,6 +47,24 @@ revoked-session reads that succeeded — **0**; real dwelling rows any runtime c
 Database read restriction — **not in place** (⚠, OD-12): register PRIV-05 records it as a FAIL against the policy
 target, pinned by a test, with the implementation blocked on the owner's decision.
 
+## 1a. Which building a listing is in (M5.2 Workstream 2) — uncommitted, not accepted
+
+Authorisation rules: Weespas `verify_property_owner_only` (owner agent, no administrator bypass); twin
+`RESTRICTED_REFERENCE_SOURCES` in `twin/api/queries.py` (identity reviewers only). Evidence: the tests named in
+PRIV-PROP-05; their execution status is in the Workstream 2 handover. Only synthetic records were used.
+
+| Actor | Read a listing's `wsp_id` (Weespas) | Listing reference of a building (twin `/xrefs`, `/lineage`) | Resolve a listing id (twin `/xrefs/resolve`) | Shops of a building by `listing_id` | Create / change a reference |
+|---|---|---|---|---|---|
+| Public / unauthenticated | deny | deny (401) | deny (401) | deny | deny |
+| Ordinary user, professional | deny | not included | answered as an identifier that refers to nothing | answered as an unknown listing | deny |
+| Agent who does not own the listing | deny (403) | not included | as above | answered as an unknown listing | deny |
+| Owning agent | **allow** | not included (no twin role) | as above | allow | deny (the export / apply commands are operator tools) |
+| Staff / administrator (Weespas) | deny — no bypass | — | — | answered as an unknown listing | deny |
+| Identity reviewer (twin) | — | allow | allow | — | deny (no API write) |
+| `twin_worker` | — | — | — | — | allow: the only writer (`link-references`) |
+| `twin_api`, `twin_reviewer` (database) | — | ⚠ allow with SQL — the OD-12 gap, unresolved | ⚠ allow | — | deny |
+| Weespas service roles (database) | ⚠ allow — they read `listing_building_identity` as they read `addresses` (PRIV-ENF-02) | — | — | — | `weespas_app` writes it |
+
 ## 2. Weespas (accounts, contact, listings) — baseline for its workstreams
 
 | Data category | Operation | Public | User | Agent | Staff | Admin | Service identity | Authorisation rule | Evidence |
@@ -79,5 +97,6 @@ target, pinned by a test, with the implementation blocked on the owner's decisio
 ## 4. Operations not yet mapped
 
 Mobility (rides) holds no durable personal store today (Redis dispatch state); its token revocation is OD-15. InSAR
-serves building-level screening data, not personal data; its publication rules are in `SECURITY.md` §2. Both are
+serves building-level screening data, not personal data; its publication rules are in `SECURITY.md` §2 (the optional
+`wsp_id` it now returns names a building, never a listing or a person). Both are
 added here when their functionality that touches personal information is built.

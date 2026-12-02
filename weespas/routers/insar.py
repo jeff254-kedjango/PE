@@ -28,7 +28,7 @@ from PE.weespas.core.database import get_db
 from PE.weespas.models.user import User, UserRole
 from PE.weespas.models.insar_link import BuildingLink, BuildingLinkCandidate
 from PE.weespas.services import commerce_read_client, contact_service, entitlement_service, insar_resolver
-from PE.weespas.services import event_bus, structural_flag_service
+from PE.weespas.services import building_reference_service, event_bus, structural_flag_service
 from PE.weespas.services.auth_service import (
     TelemetryPrincipal,
     create_insar_telemetry_token,
@@ -305,6 +305,9 @@ class ShopOnMap(BaseModel):
     # PER-BUILDING ground-confirmed provenance (a recorded structural assessment exists). This is
     # provenance, NOT a safety claim — same honest meaning as the listing-card shield.
     confirmed: bool = False
+    # No `wsp_id` here, by design (M5.2 Workstream 2): a pin already names the stitched LISTING
+    # (property_uuid). A kept pin's shop identity equals the listing's, so returning it would
+    # publish which permanent building a listing is in — private to the listing's owner.
 
 
 class ShopsOnMapResponse(BaseModel):
@@ -314,6 +317,10 @@ class ShopsOnMapResponse(BaseModel):
     # shop layer is therefore INCOMPLETE. The map still renders (never goes dark on a commerce
     # hiccup — a subsidence tool must not); the FE can surface a subtle "shops unavailable" hint.
     partial: bool = False
+    # Additive (M5.2 Workstream 2): how many shop pins were WITHHELD because the shop's permanent
+    # building identity and the stitched listing's are both known and differ — the property stitch
+    # would have placed the shop on a building the twin says it is not in. A count only.
+    identity_conflicts: int = 0
 
 
 @router.get("/shops/near", response_model=ShopsOnMapResponse)
@@ -331,7 +338,15 @@ def shops_near(
     shops; (3) per-building confirmed set from StructuralFlag. Coordinates never leave commerce.
 
     Graceful degradation (decided in the plan): if the commerce read fails, return the shops list
-    EMPTY with ``partial=true`` and log it — the map renders exactly as today rather than erroring."""
+    EMPTY with ``partial=true`` and log it — the map renders exactly as today rather than erroring.
+
+    Permanent building identity (M5.2 Workstream 2): when BOTH the SHOP's ``wsp_id`` per commerce
+    and the stitched listing's own established
+    identity (local status ``linked``, listing active) are known and they DIFFER, the pin is
+    withheld and counted in ``identity_conflicts`` — a shop is not placed on a building the twin
+    says it is not in. When either is unknown the behaviour is exactly as before. Both identities
+    are only compared here: no ``wsp_id`` is returned by this route (a pin names its listing, so
+    one would say which building that listing is in) and none is logged."""
     _sub = principal.sub
     # Per-sub throttle: each call fans out one bounded S2S read into commerce, so cap how fast a
     # single signed-in account can drive it (SECURITY.md §3/§9 posture on the weespas plane). O(1),
@@ -378,13 +393,28 @@ def shops_near(
     building_ids = [bid for lid, bid in links if lid in shops_by_uuid]
     confirmed = structural_flag_service.confirmed_building_ids(db, aoi, building_ids)
 
+    # The stitched listings' own established identities (linked + active), for the guard below.
+    # ONE indexed query, bounded by the link cap; compared server-side only, never serialized.
+    listing_wsp = building_reference_service.linked_wsp_ids(db, shops_by_uuid.keys())
+
     pins: list[ShopOnMap] = []
+    identity_conflicts = 0
     for listing_id, building_id in links:
         for s in shops_by_uuid.get(listing_id, ()):  # 0..n shops on this footprint
             shop_id = s.get("shop_id")
             name = s.get("name")
             if not isinstance(shop_id, str) or not isinstance(name, str):
                 continue  # skip a malformed row rather than emit a broken pin
+            # Absent (a commerce that predates it), null or malformed ⇒ unknown.
+            shop_wsp = s.get("wsp_id")
+            if not building_reference_service.is_canonical_wsp_id(shop_wsp):
+                shop_wsp = None
+            known = listing_wsp.get(listing_id)
+            if shop_wsp is not None and known is not None and shop_wsp != known:
+                # Both identities are established and name DIFFERENT buildings: the stitch is
+                # wrong for this shop — withhold the pin rather than place it on that building.
+                identity_conflicts += 1
+                continue
             pins.append(ShopOnMap(
                 property_uuid=listing_id,
                 insar_building_id=building_id,
@@ -393,7 +423,163 @@ def shops_near(
                 category=s.get("category"),
                 confirmed=building_id in confirmed,
             ))
-    return ShopsOnMapResponse(aoi_code=aoi, shops=pins, partial=False)
+    return ShopsOnMapResponse(aoi_code=aoi, shops=pins, partial=False,
+                              identity_conflicts=identity_conflicts)
+
+
+# ----------------------------------------------- shops by permanent building identity (M5.2 WS2)
+# "Which shops are in THIS building?" keyed by the twin's permanent identity (`wsp_id`) instead of
+# the property stitch. A reference is one of: the `wsp_id` itself, a listing (its owner only), or a
+# shop. The answer is the same whichever way the building is named — and there is NO fallback: a
+# reference that does not resolve to an established building returns no shops. Never by proximity,
+# never by AOI, never by the property stitch: services are not shown for a building that was not
+# established.
+
+
+class ShopInBuilding(BaseModel):
+    shop_id: str
+    name: str
+    category: Optional[str] = None
+    wsp_id: str
+
+
+class BuildingReference(BaseModel):
+    kind: str            # "wsp_id" | "listing" | "shop"
+    id: str
+
+
+class ShopsByBuildingResponse(BaseModel):
+    reference: BuildingReference
+    # resolved | unresolved | ambiguous | conflict | invalid | unchecked. Only "resolved" (a
+    # linked, canonical wsp_id) carries shops.
+    resolution: str
+    wsp_id: Optional[str] = None
+    shops: list[ShopInBuilding] = Field(default_factory=list)
+    # True when a commerce read could not be completed and the answer is therefore INCOMPLETE
+    # (same degrade convention as ShopsOnMapResponse.partial).
+    partial: bool = False
+
+
+# What commerce's shop status (GET /shops/{id}/building) means in this route's vocabulary.
+_SHOP_STATUS_RESOLUTION = {
+    "unresolved": "unresolved", "ambiguous": "ambiguous", "conflict": "conflict",
+    "invalid": "invalid", "unchecked": "unchecked", "unlinked": "unchecked",
+}
+
+
+def _owned_active_listing(db: Session, listing_id: str, user_id: str):
+    """The listing, iff it exists, is ACTIVE and the caller is its OWNING AGENT — else None.
+    One answer for "no such listing", "withdrawn" and "not yours": the caller cannot tell them
+    apart (no admin bypass — same owner rule as GET /properties/{id}/building-identity)."""
+    from PE.weespas.models.property import Property  # local import avoids a cycle
+
+    prop = db.query(Property).filter(Property.id == listing_id).first()
+    user = db.query(User).filter(User.id == user_id).first()
+    if prop is None or user is None or prop.is_active is not True:
+        return None
+    if not user.agent_id or prop.agent_id != user.agent_id:
+        return None
+    return prop
+
+
+@router.get("/shops/by-building", response_model=ShopsByBuildingResponse)
+def shops_by_building(
+    wsp_id: Optional[str] = Query(None, min_length=1, max_length=64),
+    listing_id: Optional[str] = Query(None, min_length=1, max_length=200),
+    shop_id: Optional[str] = Query(None, min_length=1, max_length=200),
+    db: Session = Depends(get_db),
+    principal: TelemetryPrincipal = Depends(require_insar_telemetry_principal),
+) -> ShopsByBuildingResponse:
+    """The shops in ONE building, named by exactly one of ``wsp_id`` / ``listing_id`` /
+    ``shop_id`` (none, or more than one → 422). Telemetry-scoped and per-sub rate-limited exactly
+    like /insar/shops/near.
+
+    Resolution — nothing is guessed:
+      * ``wsp_id``     must be canonical (else 422); it is the building.
+      * ``shop_id``    commerce's building for the shop (GET /shops/{id}/building); an unknown
+                       shop is ``unresolved``.
+      * ``listing_id`` the listing's local identity — ONLY for the listing's owning agent. For
+                       anyone else, and for an unknown or withdrawn listing, the answer is exactly
+                       that of a reference that does not resolve (``unresolved``, no shops): it
+                       does not say whether the listing exists or is linked.
+
+    Only ``resolved`` asks commerce for the building's shops. Every other resolution returns
+    ``shops: []`` — there is NO fallback by proximity, AOI or property stitch. A commerce failure
+    degrades to ``shops: []`` with ``partial=true``. The same building gives the same shops however
+    it was named. ``wsp_id`` in the response is the resolved building; for a listing it is returned
+    because the caller is its owner. A listing's identity is never logged."""
+    given = [(k, v) for k, v in (("wsp_id", wsp_id), ("listing", listing_id), ("shop", shop_id))
+             if v is not None]
+    if len(given) != 1:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "give exactly one of wsp_id, listing_id, shop_id")
+    kind, ref_id = given[0]
+    if kind == "wsp_id" and not building_reference_service.is_canonical_wsp_id(ref_id):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "wsp_id is not a canonical permanent identifier")
+    _sub = principal.sub
+    # Same throttle as shops-on-map (same budget, its own counter): each call fans out at most two
+    # bounded S2S reads into commerce. O(1), fail-open on a Redis error — auth already gated us.
+    if not entitlement_service.check_rate_limit(
+        "shops_by_building", _sub,
+        max_hits=settings.shops_on_map_rate_max,
+        window_seconds=settings.shops_on_map_rate_window_s,
+    ):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many requests. Please slow down.")
+
+    reference = BuildingReference(kind=kind, id=ref_id)
+
+    def answer(resolution: str, building: Optional[str] = None, shops=(), partial: bool = False):
+        return ShopsByBuildingResponse(reference=reference, resolution=resolution, wsp_id=building,
+                                       shops=list(shops), partial=partial)
+
+    building: Optional[str] = None
+    if kind == "wsp_id":
+        building = ref_id
+    elif kind == "listing":
+        if _owned_active_listing(db, ref_id, _sub) is None:
+            return answer("unresolved")
+        row = building_reference_service.identity_row(db, ref_id)
+        resolution = building_reference_service.resolution_of(row)
+        if resolution != building_reference_service.RESOLUTION_RESOLVED:
+            return answer(resolution)
+        building = building_reference_service.established_wsp_id(row)
+    else:
+        if not building_reference_service.is_native_id(ref_id):
+            return answer("unresolved")          # not an identifier commerce could hold: no call
+        try:
+            found = commerce_read_client.shop_building(
+                _sub, "user", ref_id, sid=principal.sid, epoch=principal.epoch)
+        except commerce_read_client.CommerceReadError as e:
+            logger.warning("shops-by-building commerce shop lookup failed: %s", e)
+            return answer("unresolved", partial=True)
+        if found is None:
+            return answer("unresolved")          # commerce does not know the shop
+        if found.get("status") != "linked":
+            return answer(_SHOP_STATUS_RESOLUTION.get(found.get("status"), "unresolved"))
+        if not building_reference_service.is_canonical_wsp_id(found.get("wsp_id")):
+            return answer("invalid")             # "linked" without a canonical identity
+        building = found["wsp_id"]
+
+    try:
+        raw = commerce_read_client.shops_by_building(
+            _sub, "user", [building], sid=principal.sid, epoch=principal.epoch)
+    except commerce_read_client.CommerceReadError as e:
+        logger.warning("shops-by-building commerce read failed: %s", e)
+        return answer("resolved", building, partial=True)
+
+    shops: dict[str, ShopInBuilding] = {}
+    for s in raw:
+        sid_, name = s.get("shop_id"), s.get("name")
+        # Only shops commerce attributes to THIS building; a malformed row is skipped.
+        if s.get("wsp_id") != building or not isinstance(sid_, str) or not isinstance(name, str):
+            continue
+        category = s.get("category")
+        shops.setdefault(sid_, ShopInBuilding(
+            shop_id=sid_, name=name, wsp_id=building,
+            category=category if isinstance(category, str) else None))
+    # Ordered by shop id: the same building gives the same list however it was named.
+    return answer("resolved", building, [shops[k] for k in sorted(shops)])
 
 
 # --------------------------------------------------------------------------- confirm flow

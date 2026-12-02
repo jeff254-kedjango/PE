@@ -23,7 +23,13 @@ describes.
 - **Database: PostgreSQL is the live DB.** `core/config.py` → `core/database.py`
   builds a SQLAlchemy engine from `DATABASE_URL` (e.g.
   `postgresql://…@localhost:5432/commercial`), pool_size=10, max_overflow=20.
-  Schema: **Alembic** (`migrations/versions/`, 15 revisions, `25fdd2cab350` baseline → `e8f9a0b1c2d3`).
+  Schema: **Alembic** (`migrations/versions/`, 16 revisions, `25fdd2cab350` baseline → `f9a0b1c2d3e4`).
+  `f9a0b1c2d3e4` adds `listing_building_identity` (M5.2 Workstream 2): the twin-issued permanent building
+  identity (`wsp_id`) of a listing, written only by `python -m PE.weespas.scripts.building_references apply`
+  from a twin result (`export` writes the reference bundle, mode 0600, outside the repository). The `wsp_id` is
+  as private as the listing's exact coordinates — owner-only (`GET /properties/{id}/building-identity`, no admin
+  bypass), absent from every public listing response. Tests are written; they and the PostgreSQL suite are
+  still to be run.
   Start-up behaviour is `DATABASE_SCHEMA_STARTUP`: `create` (development / test: `create_all`) or `verify`
   (the default with `APP_ENV=production`: refuses to serve unless the schema is at this release). In production
   the schema changes only through `python -m PE.weespas.scripts.db_migrate` with its own credential

@@ -9,7 +9,7 @@ Proven here:
   * the defect: the documented procedure (`alembic stamp 25fdd2cab350 && alembic upgrade head`) fails
     on it, and the failure rolls back completely; c9d0e1f2a3b4 now names the cause and the remedy;
   * the repair: `db_migrate adopt-legacy` — in the full production role model (provisioned roles,
-    migrator → SET ROLE owner) — reaches e8f9a0b1c2d3; every one of the 657 records is preserved with
+    migrator → SET ROLE owner) — reaches f9a0b1c2d3e4; every one of the 657 records is preserved with
     its id and every original non-secret value; every foreign-key relationship still holds; the only
     data change is the counted OTP scrub; the schema then matches 100 % of the model metadata; the
     privilege audit is clean; the application starts in production verify mode as its runtime role;
@@ -37,7 +37,7 @@ from PE.ops.db import privileges as P
 from . import legacy_fixture as LF
 from .test_migration_upgrade import _import_root
 
-HEAD = "e8f9a0b1c2d3"
+HEAD = "f9a0b1c2d3e4"
 BASELINE = "25fdd2cab350"
 
 

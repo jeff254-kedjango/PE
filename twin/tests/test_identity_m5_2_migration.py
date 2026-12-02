@@ -23,8 +23,9 @@ from .operations_support import SYSTEM_POLICY, Ops, install_policies, ws1_runs  
 
 def GUARDS_AT_0010(model) -> tuple:
     """The guards a database at version 10 has: every guard of the model except the ones later migrations add
-    (0012: the dwelling admission gate, tested in test_database_privilege_boundary.py)."""
-    return tuple(g for g in model.guards if g.trigger != "trg_asset_real_dwelling_gate")
+    (0012: the dwelling admission gate, tested in test_database_privilege_boundary.py; 0013: the native-reference
+    check of M5.2 WS2, tested in test_identity_references.py)."""
+    return tuple(g for g in model.guards if g.trigger not in ("trg_asset_real_dwelling_gate", "trg_asset_xref_native_reference"))
 
 
 def MODEL_AT_0010(model):

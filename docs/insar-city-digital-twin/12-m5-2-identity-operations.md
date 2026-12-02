@@ -232,6 +232,9 @@ the token the twin web client holds.
 
 ## 11. Contracts for Workstream 2
 
+> Workstream 2 has since been implemented against these contracts (not accepted): see
+> [13](13-m5-2-ws2-application-integration.md). The text below is the contract as WS1 left it.
+
 - `asset_xref` accepts any catalogued `source_id` with a non-`srk1:` `external_id`; the `0008` rule and the
   one-open-reference index apply to source records only. Registering `insar` `building_id`, Weespas `property.id`
   and Commerce `shop.id` needs their `data_source` rows (a migration) — none is added here, because nothing in this

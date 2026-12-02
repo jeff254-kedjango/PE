@@ -13,7 +13,7 @@ and 3D come later (docs/insar-city-digital-twin/07).
 | Rainfall: TAMSAT 3.1 and NASA GPM IMERG V07B as separate layers (migration 0011, `ingest_rainfall.py`, `../dev/rainfall/`) | TAMSAT **implemented and verified on real acquired data** (2020; 2026-12-01, incl. ingestion of the real bundle into a disposable twin database); IMERG **implemented, verified on synthetic fixtures only** (no NASA Earthdata account) — `../dev/rainfall/README.md` |
 | M4 building inventory | **implemented and executed on real data; not accepted** (no reference sample) — `inventory/README.md` |
 | M5.1 identity foundation, M5.2 WS1 identity operations, twin API, review workbench | **implemented**; engineering verification in progress (`../docs/insar-city-digital-twin/engineering-acceptance-register.md`); **not owner-accepted** |
-| M5.2 Workstream 2 (Weespas listings, Commerce shops, InSAR references → `wsp:` identities) | **not started** — begins after the engineering phase and the owner decisions it needs |
+| M5.2 Workstream 2 (Weespas listings, Commerce shops, InSAR references → `wsp:` identities) | **implemented, uncommitted — NOT ACCEPTED** (awaiting human review and owner approval; no real record linked) — [13](../docs/insar-city-digital-twin/13-m5-2-ws2-application-integration.md) |
 
 **Real-world matching accuracy and performance evaluation are deferred until completion of the software engineering
 phase. They will require independently labelled reference data and approved performance targets.** For the twin this
@@ -195,8 +195,9 @@ the M5.1 foundation).
 | Security boundaries | the API reads with a read-only database role and files decisions with a role that can insert a request and nothing else; a third role applies them; every request carries a Weespas session checked with the session authority on every call; dwellings are restricted, reading one needs a stated reason and is audited | API tests, role-matrix test |
 
 Not implemented, not verified, or deliberately absent: automatic matching or merging; a production admission policy;
-real-data registration; parcels and dwellings from real sources; cross-application integration (Workstream 2:
-Weespas listings, Commerce shops, InSAR references — those applications keep their own native identifiers).
+real-data registration; parcels and dwellings from real sources. Cross-application integration (Workstream 2:
+Weespas listings, Commerce shops, InSAR references — the applications keep their own native identifiers, tied to
+the permanent identity through `asset_xref`) is implemented and not accepted: no real record has been linked.
 
 #### How it is validated today: realistic synthetic data
 

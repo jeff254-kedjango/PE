@@ -16,6 +16,7 @@ backend/data/generations/
 backend/data/active.json
 backend/data/active.json.tmp-*
 backend/data/publications.log
+backend/data/identity/
 backend/data/.dataset.lock
 backend/data/parquet/
 backend/data/hyp3_work/

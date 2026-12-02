@@ -24,8 +24,14 @@ locked decisions). Project overview: [`../README.md`](../README.md).
 
 Outstanding within Commerce:
 - the live payment rail and its provider integration;
-- linking shops to permanent `wsp:` building identities. This is M5.2 Workstream 2, **not started**: shops keep
-  their own identifiers until then.
+- linking shops to permanent `wsp:` building identities (M5.2 Workstream 2): **implemented in this service, not
+  yet run against a twin or on PostgreSQL** (SQLite tests only). A shop keeps its own id — a shop id is a reference
+  to a building, never an identity. `python -m PE.commerce.scripts.building_references export --out BUNDLE.json`
+  writes one reference per shop (id + stored point, mode 0600); the twin's worker resolves it; `… apply RESULT.json`
+  stores `shops.wsp_id` / `building_identity_status` in one transaction. Unresolved, ambiguous and conflicting
+  shops stay explicitly not linked (nothing is guessed). Reads: `POST /api/v1/shops/by-building`,
+  `GET /api/v1/shops/{id}/building`, and `wsp_id` on `/shops/by-property` (`services/building_identity.py`).
+  The three new `shops` columns need `db_migrate apply` before a verify-mode start-up.
 
 ## Interfaces and dependencies
 

@@ -48,7 +48,7 @@ DOCUMENTED_WIDENINGS = {
 }
 # The reference rows (data_source) migrations 0006 … latest add to a version-5 database; nothing else may be added,
 # and no existing row may change.
-DATA_SOURCES_ADDED_SINCE_V5 = 4          # 0006/0007: Microsoft footprints, M4 candidates · 0011: TAMSAT, IMERG
+DATA_SOURCES_ADDED_SINCE_V5 = 7          # 0006/0007: Microsoft footprints, M4 candidates · 0011: TAMSAT, IMERG · 0013: the three native reference namespaces (M5.2 WS2)
 _LITERAL = re.compile(r"'((?:[^']|'')*)'")
 
 

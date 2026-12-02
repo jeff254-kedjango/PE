@@ -108,7 +108,7 @@ the trading layer has its own locked sequencing (`weespas_trade_architecture.md`
 | M4 — county-wide building inventory | **implemented and executed on real data; not accepted** (needs a reference sample) | [`twin/inventory/README.md`](twin/inventory/README.md) |
 | M5.1 — permanent identity foundation | **implemented**; the full-scale three-county evidence population is **NOT VERIFIED** and **DEFERRED — POST-ENGINEERING DATA POPULATION** (it follows the engineering phase; 15 of 27 files reported loaded by the most advanced attempt, no completion report); the importer's engineering is verified on the representative 120k sample (acceptance register §2.1); M5.1c is **open**: its Stage I checks were rerun on the integrated tree on 2026-12-01 (acceptance register §3), Stage II (the measured importer comparison) is being measured, and its original acceptance contract is missing from the machine, so the lettered gates cannot be closed yet — none of it is signed off | [11](docs/insar-city-digital-twin/11-m5-1-identity-foundation.md), [runbook](docs/insar-city-digital-twin/m5-1/full-scale-runbook.md), [M5.1c](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md) |
 | M5.2 Workstream 1 — identity operations, twin API, review workbench, security hardening | **implemented**; engineering acceptance in progress (register) | [12](docs/insar-city-digital-twin/12-m5-2-identity-operations.md), [`m5-2/`](docs/insar-city-digital-twin/m5-2/ws1-bandit-closure-report.md) |
-| M5.2 Workstream 2 — Weespas listings, Commerce shops, InSAR references → `wsp:` identities | **not started**; begins after this phase and the owner decisions it needs | [12 §11](docs/insar-city-digital-twin/12-m5-2-identity-operations.md) |
+| M5.2 Workstream 2 — Weespas listings, Commerce shops, InSAR references → `wsp:` identities | **implemented, uncommitted — NOT ACCEPTED** (awaiting human review and owner approval; no real record linked) | [13](docs/insar-city-digital-twin/13-m5-2-ws2-application-integration.md) |
 | M6 – M16 (3D, real InSAR, hazards, infrastructure, field intelligence, 4D, production release) | **not started** | [07](docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md) |
 | Trading layer: Commerce | **implemented** (live payment rail pending) | [`commerce/README.md`](commerce/README.md) |
 | Trading layer: Mobility | **dispatch spine implemented**; bargaining, settlement and durable store planned | [`mobility/README.md`](mobility/README.md) |
@@ -156,7 +156,7 @@ assignment: [engineering collaboration standard](docs/engineering-collaboration-
 3. Real IMERG acquisition, as soon as a NASA Earthdata account exists.
 4. The owner decisions that change software: OD-12 (database-enforced dwelling privacy), OD-15 (Mobility revocation),
    OD-21 (the milestone of the data-contribution platform), OD-22 … OD-25 (the privacy policy's decisions).
-5. Then move into real-world evaluation and M5.2 Workstream 2 (not started).
+5. Then move into real-world evaluation and the review of M5.2 Workstream 2 (implemented, not accepted).
 
 ## Development and verification policy (local only)
 

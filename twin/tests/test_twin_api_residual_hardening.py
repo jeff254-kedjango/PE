@@ -168,7 +168,8 @@ REVIEWER_ROUTES = {("GET", "/v1/candidates/{processing_run_id}/{candidate_id}"),
 SESSION_ROUTES = {("GET", "/v1/me"), ("GET", "/v1/assets"), ("POST", "/v1/assets/search"), ("GET", "/v1/assets/{wsp_id}"),
                   ("GET", "/v1/assets/{wsp_id}/xrefs"), ("GET", "/v1/assets/{wsp_id}/geometry-versions"),
                   ("GET", "/v1/assets/{wsp_id}/lineage"), ("GET", "/v1/assets/{wsp_id}/attributes"),
-                  ("GET", "/v1/assets/{wsp_id}/hierarchy"), ("GET", "/v1/xrefs/resolve")}
+                  ("GET", "/v1/assets/{wsp_id}/hierarchy"), ("GET", "/v1/xrefs/resolve"),
+                  ("GET", "/v1/assets/{wsp_id}/observations")}                   # M5.2 WS2
 OPEN_ROUTES = {("GET", "/healthz"), ("GET", "/readyz")}
 
 
@@ -181,7 +182,7 @@ def _dependencies(dependant, seen=None) -> set:
 
 
 def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_session(api):
-    """20 application routes: 18 under /v1 (10 for any session, 8 for an identity reviewer; 2 of the 20 are POST) and
+    """21 application routes: 19 under /v1 (11 for any session, 8 for an identity reviewer; 2 of the 21 are POST) and
     2 unauthenticated service probes. Development adds 4 framework routes (the contract and its pages). Nothing is
     mounted. A route added without a session dependency fails here."""
     from fastapi.routing import APIRoute
@@ -192,7 +193,7 @@ def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_ses
         if isinstance(r, APIRoute):
             for m in r.methods:
                 found[(m, r.path)] = _dependencies(r.dependant)
-    assert set(found) == REVIEWER_ROUTES | SESSION_ROUTES | OPEN_ROUTES and len(found) == 20
+    assert set(found) == REVIEWER_ROUTES | SESSION_ROUTES | OPEN_ROUTES and len(found) == 21
     for key in REVIEWER_ROUTES:
         assert {"reviewer", "authenticate"} <= found[key], key
     for key in SESSION_ROUTES:

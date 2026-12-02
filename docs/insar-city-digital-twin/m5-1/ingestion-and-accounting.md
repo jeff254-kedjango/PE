@@ -44,7 +44,7 @@ it. Context candidates carry all their members and only the pairs inside the sam
 |---|---|---|---|
 | 1 | Record actual M4 output counts and input checksums | §1; stored per import in `m4_import_dataset` and `processing_input` | PASS |
 | 2 | Ingestion for the full available M4 evidence schema | 27 of 28 datasets loaded; `county_boundaries` (3 rows) registered with checksum and reason, not loaded | PASS |
-| 3 | Full-scale ingestion attempt | §5: three attempts, none completed; the one acceptance run is **DEFERRED — POST-ENGINEERING DATA POPULATION** | **NOT VERIFIED** |
+| 3 | Full-scale ingestion | §5: the interrupted import was completed (2026-12-01) and verified (2026-12-02) — 32 048 704 rows reconciled, replay 0 stored, deep read-back 27 / 27 ([report](full-scale-verification-report.md)) | **PASS** |
 | 4 | Sample ≥ 100 000 candidate groups, all three counties, all source types | 120 124 core groups, 37 / 37 strata | PASS |
 | 5 | Import the same dataset at least three times | 3 imports into fresh databases, then 2 further imports and 3 replays on one database | PASS |
 | 6 | Second and third import create zero additional logical duplicates | every table's row count unchanged; 0 duplicate keys in 9 key checks | PASS |
@@ -141,12 +141,15 @@ validation, a second importer on the same run, and admission from an incomplete 
 
 ## 5. Full-scale ingestion
 
-**Status: NOT VERIFIED — DEFERRED — POST-ENGINEERING DATA POPULATION.** No full-scale import has completed, and none
-was run in M5.1b. Under the owner's sequencing direction of 2026-12-01 the one acceptance run follows the software
-engineering phase; it is not a prerequisite for completing that phase, and its acceptance conditions
-([runbook §5](full-scale-runbook.md)) are unchanged. The importer's accounting is verified now on the 120k sample
-([acceptance register §2.1](../engineering-acceptance-register.md)). This section previously held an unfilled placeholder; it now states
-what the existing evidence does and does not show (audit: `dev/m5/fullscale_audit.py`, M5.1b, read-only).
+**Status: VERIFIED — PASS (2026-12-02).** The import interrupted on 2026-11-28 was resumed in the historical
+cluster on the owner's instruction, completed on 2026-12-01 and verified on 2026-12-02: 27 files, **32 048 704 rows**
+stored once (17 771 324 from the committed checkpoints of the first attempt + 14 277 380 loaded by the resumption);
+every table equals the manifest; 20 integrity counts 0; M4's own source accounting restated from the stored rows:
+PASS; two repeat imports `already_complete`; a replay of all 27 files stored 0 rows; the deep read-back compared all
+32 048 704 rows with the files (27 / 27 datasets PASS); no asset, cross-reference, admission or ledger row exists.
+Numbers per table and per file, commands and evidence: [full-scale-verification-report.md](full-scale-verification-report.md).
+
+What the table below records is the state **before** the resumption (M5.1b audit) — kept as history:
 
 | | |
 |---|---|
@@ -158,8 +161,9 @@ what the existing evidence does and does not show (audit: `dev/m5/fullscale_audi
 | Never evidenced | completion of the import; reconciliation of every table with the manifest; the integrity counts at full scale; M4's own source accounting restated from stored rows; a repeat invocation; replay; deep verification |
 
 A log line "loaded …" is the importer's statement about one file, not a reconciliation: an import without a
-completion record is incomplete, and nothing of it can be admitted. Assignment item 3 of §2 ("full-scale ingestion
-attempt") therefore stays **NOT VERIFIED**.
+completion record is incomplete, and nothing of it can be admitted. That is why the attempts above did not count —
+and why the completed import was accepted only after its reconciliation, replay and deep read-back (report above).
+Assignment item 3 of §2 ("full-scale ingestion") is **PASS** since 2026-12-02.
 
 Procedure, preflight, monitoring, recovery and the exact evidence that will declare the full-scale import
 complete: [full-scale-runbook.md](full-scale-runbook.md).

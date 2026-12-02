@@ -486,6 +486,15 @@ serves `UPLOAD_DIR` at `/uploads` — the SAME directory the upload endpoints wr
 change the mount was hard-wired to `./uploads`, so a recovered deployment pointed at a restored
 `UPLOAD_DIR` would have served the process directory instead, silently).
 
+**Private property documents are a second, separate store — NOT in this recovery set yet.** Floor plans and other
+documents an owner uploads to a listing (privacy policy §2.3; `weespas/routers/property_documents.py`) are written to
+`PRIVATE_DOCUMENT_DIR` (default `private_documents`, relative to the process directory; mode 0700, files 0600). It
+must lie **outside** `UPLOAD_DIR` — the application refuses to start when it does not, because everything under
+`UPLOAD_DIR` is served publicly. The files leave only through the authorised download route. The API and the Celery
+worker that runs `documents.retention_sweep` need the same `PRIVATE_DOCUMENT_DIR`. `pg_backup --media` does **not**
+include this directory: until that is built, back it up with the database by the operator's own means (the rows are
+in `property_documents`; a row whose file is missing answers 404), and restore both together.
+
 #### 3.4.1 Backup: database + media into one set
 
 ```bash

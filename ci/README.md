@@ -17,26 +17,48 @@ workflow file does work that a local command cannot reproduce.
 
 ## Running it locally
 
-Requirements: Python 3.10 **and Python 3.12**, Node 22, PostgreSQL 14 server + PostGIS 3, `redis-server`, `tc`
-(`ci/install-system-deps.sh` checks and prints the install command). Nothing else: virtualenvs,
-`node_modules` and test data are built by the scripts.
+Requirements: **Python 3.12.16** (exactly — `ci/python-version`) and Python 3.10, Node 22, PostgreSQL 14 server +
+PostGIS 3, `redis-server`, `tc` (`ci/install-system-deps.sh` checks and prints the install command). Nothing else:
+virtualenvs, `node_modules` and test data are built by the scripts.
 
-Two Pythons, one per lock: every service's lock (`ci/constraints/<svc>.txt`) is generated for ONE Python and says
-which in its first line. Weespas runs on **3.12** (Pillow 13.0.0, the only release that fixes its open advisories,
-needs ≥ 3.11); commerce, mobility, InSAR, twin and the tools stay on 3.10 (`ci/lib.sh pe_python_version`). The
-scripts find `python3.12` / `python3.10` on `PATH` (hosted CI installs both), `$PE_PYTHON`, or a project-local
-interpreter under `.ci-work/python/` — on a machine without 3.12, without touching the system:
+### Python and shared packages (one integration environment)
+
+Every service's lock (`ci/constraints/<svc>.txt`) is generated for ONE Python and says which in its first line.
+
+| Services | Python | Why |
+|---|---|---|
+| **Weespas, Commerce, twin** — the services that run together (cross-service tier, browser tier, WS2 identity) | **3.12.16**, the patch release in `ci/python-version` | one interpreter for one environment. CPython 3.12 is in its security-fix phase until **2028-10**. Chosen on 2026-12-02 over 3.13 (security fixes until 2029-10) and 3.14 (2030-10): it is the newest supported release on which the project's pinned database layer works. Checked on a real 3.13.18: `SQLAlchemy 2.0.23` does not import there, and `psycopg2-binary 2.9.9`, `uvloop 0.19.0` and `httptools 0.6.1` publish no wheel for 3.13 or 3.14 — every other pin of the three locks does. Going further therefore means replacing the ORM and the database driver of all three services in the same step as the interpreter and the web stack; this change moved the interpreter and the web stack only. **Follow-up (not done): upgrade those four packages, then move to 3.14 — well before 2028-10** |
+| InSAR, mobility, tools | 3.10 (`PE_PYTHON_VERSION`) | **not moved yet** — 3.10 reached end of life on 2026-10-01; recorded as open work, not as a decision |
+
+Python publishes no "LTS" releases; the status of each version is the official lifecycle table
+(<https://devguide.python.org/versions/>).
+
+**Shared packages have one version.** A package that more than one of Weespas, Commerce and the twin uses is pinned to
+the same version in all three `requirements.txt` files and resolves to the same version in all three locks
+(`fastapi`, `starlette`, `pydantic`, `uvicorn`, `httpx`, `anyio`, `cryptography`, `SQLAlchemy`, `psycopg2-binary`,
+`pytest`, … — the full table is printed by the check). `ci/scripts/check_shared_pins.py` enforces it: `pe_setup_venv`
+runs it for these services, so no suite starts on diverging locks, and `ci/tests/test_shared_pins.py` runs it with the
+gate self-tests. To change a shared pin: change it in the three requirements files, regenerate the three locks
+(`ci/lock-python.sh <svc> --seed <the lock that already has the new version>`), run the suites.
+
+The scripts find `python3.12` / `python3.10` on `PATH` (hosted CI installs both), `$PE_PYTHON`, or a project-local
+interpreter under `$PE_WORK/python/`. For the three integration services a 3.12 with another patch release is refused
+(and a virtualenv built on one is rebuilt). On a machine without 3.12.16, without touching the system:
 
 ```bash
-pip install uv && UV_PYTHON_INSTALL_DIR=.ci-work/python uv python install 3.12
+pip install uv && UV_PYTHON_INSTALL_DIR="$HOME/.local/share/pe-python" uv python install 3.12.16
+# uv links ~/.local/bin/python3.12 to it; or: export PE_PYTHON="$HOME/.local/share/pe-python/cpython-3.12.16-linux-x86_64-gnu/bin/python3.12"
 ```
+
+(An interpreter under the checkout's ignored `.ci-work/python/` works too, but that directory is disposable: every
+virtualenv that points into it breaks when it is cleaned.)
 
 The development RS256 key pair (`dev/keys/`) is NOT created by the scripts on a developer machine (only on a CI
 runner, or with `PE_ALLOW_DEV_KEYGEN=1`). Mobility, **Commerce** (its tests sign tokens with it at import), the
 cross-service checks and the Weespas browser suites need it; the twin suites make their own keys.
 
 What a clean checkout on this machine needed before every suite could run (2026-12-01), in order: the project-local
-Python 3.12 above (the Weespas virtualenv points at it; without it `weespas`, `weespas-postgres`, the cross-service
+Python 3.12.16 above (the Weespas, Commerce and twin virtualenvs point at it; without it `weespas`, `weespas-postgres`, `commerce`, `twin`, the cross-service
 checks, the browser suite and `security.sh config` cannot start); the key pair; and nothing else. Two defects that the
 missing key pair had hidden were fixed the first time the suites ran: the real-process checks of `dev/e2e` chose "the
 highest `/usr/lib/postgresql/*/bin`" — a client-only PostgreSQL 18 directory here — instead of a directory that holds

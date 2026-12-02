@@ -584,3 +584,73 @@ replaces `0012`'s gate.
 | OD-23 | Exceptional access and the audit record | OD-3, OD-16 | no new bypass; existing privileged reads unchanged and recorded as gaps |
 | OD-24 | Retention periods and the inactivity review | counsel | nothing is deleted automatically |
 | OD-25 | Contact disclosure rules and staff scopes | OD-22 | present behaviour unchanged and documented |
+
+---
+
+# Update — owner directive of 2026-12-02 (privacy alignment; document sharing; D-12 and OD-12)
+
+The directive *"Long-term stable environments, D-12 privacy policy alignment and CI operational verification"* states
+that the project's privacy decisions are established, clarifies how owners share building documents, and asks that
+identifiers be verified from the records. What the records say, and what was done:
+
+## D-12 and OD-12 are two different entries
+
+| | **D-12** (M5.1 register, [`m5-1/owner-decisions.md`](../m5-1/owner-decisions.md)) | **OD-12** (this register) |
+|---|---|---|
+| Subject | sealing of completed import evidence, and the guard on source-record (`srk1:`) cross-references | database-level read restriction for dwelling-level records of the twin |
+| A privacy decision? | no — evidence integrity | yes |
+| Implemented | yes: migration `0008` (both rules on; they bind the owner role too) | the *prohibition* on real dwelling records: yes (migration `0012`). The *read restriction*: no |
+| Status after the directive | **established** — recorded as such in the M5.1 register; no longer listed as open | see below |
+
+## OD-12 — state on 2026-12-02
+
+Unchanged in the database: real dwelling records are refused by the database; `twin_api`, `twin_reviewer` and
+`twin_worker` can still read the (synthetic) dwelling rows with SQL; the API hides dwelling records from
+non-reviewers and audits reviewer reads. No option of the 2026-12-01 packet was applied — none was named.
+
+What the directive changes is the frame of the decision, and engineering records it rather than acting on it:
+
+- the owner states that building and dwelling **information** (layouts, floor plans, the arrangement of dwellings,
+  structural characteristics) is *not* automatically private, that its owner chooses who sees it, and that a database
+  restriction is not to be assumed appropriate "without establishing what the owner has chosen to make available";
+- the 2026-12-01 packet recommended row-level security on **every** dwelling-bearing row (option b) — a blanket
+  restriction. Under the clarification that recommendation is too broad as written: what must stay protected is
+  personal information and genuinely restricted records, not structural dwelling information the owner shares;
+- the twin's dwelling records today hold structural attributes only (level, unit label, geometry) and refuse personal
+  attributes; owner-shared documents live in Weespas (PRIV-PROP-02), not in the twin.
+
+**The one decision that remains under OD-12** (precise form): *when real dwelling-level records are admitted to the
+twin, is a dwelling record (a) visible like any other building structure unless its owner restricts it, (b) visible
+according to a per-record owner choice carried from Weespas (public / private / interested users only), or
+(c) restricted as today?* — and, for whichever rows remain restricted, the database-level enforcement of the
+2026-12-01 packet applies to those rows only. Until that is answered: nothing changes — no restriction is added and
+none is removed; real dwelling records stay refused (D-6, the DPIA, is still required).
+
+## Document sharing — established by the directive, implemented
+
+Per uploaded document the owner chooses **public**, **private** or **interested users only**; interested-users-only
+counts as available to users; the owner is told the consequences before confirming; a floor plan should be available
+four of its first six months; a floor plan never made available in those six months is deleted after six months.
+Policy text: [privacy README §2.3](../../privacy/README.md). Implementation and tests:
+[traceability PRIV-PROP-02](../../privacy/privacy-traceability.md), [access matrix §1b](../../privacy/access-matrix.md),
+[retention schedule R-13](../../privacy/retention-schedule.md).
+
+## OD-26 — Document sharing: details the directive leaves open
+
+Each is implemented in the most conservative way found, in one place, so the owner's answer is a small change.
+None of them blocks the feature.
+
+| # | Detail | Implemented meanwhile | Where | Needed from the owner |
+|---|---|---|---|---|
+| a | Who counts as an **interested user** of a listing | a signed-in user who has **saved the listing** (favourite) or holds an **active location unlock** for it — the two existing ways a user shows interest in a listing. There is no other interest record in the application (contact-form submissions carry no account) | `property_document_service.is_interested` | confirm, or name the condition (for example: only users who unlocked the location; only users the owner approved) |
+| b | **Reminder timing** | two configurable lead times: a warning when the four months are about to become unreachable (7 days before the last possible start), and a warning before the deletion date of a never-available floor plan (30 days). Inbox notifications only | `property_document_availability_warning_days`, `property_document_deletion_warning_days` | confirm or change the two numbers; say whether another channel (SMS, email) is wanted once those exist |
+| c | What happens when a floor plan **was available, but for less than four months** | the owner is told once, at the end of the six months; nothing is deleted and no choice is changed | `property_document_tasks._process` rule 2 | whether any further consequence applies |
+| d | Whether the four-month / six-month rules apply to **other document kinds** (building plans, other documents) | no: availability is recorded for all kinds, but the expectation, the warnings and the deletion apply to floor plans only | `KIND_FLOOR_PLAN` in the sweep | yes / no per kind |
+| e | How **fragmented availability** adds up to "four months", and where the six months start | total available time ≥ the length of the first four calendar months after the upload; the six months start at the upload and are not restarted by a change of choice | `property_document_service.required_available`, `availability` | confirm |
+| f | **Listing photos and videos** | unchanged: public with the listing, as before. The three-way choice applies to the new document store | `routers/media.py` (untouched) | whether existing photo / video uploads should get the same per-item choice |
+| g | **Administrator access** to a private document | none (no bypass); an administrator who needs one has no path today | `can_access` | covered by OD-23 (exceptional access with a record) — no separate decision |
+
+| ID | Decision | Depends on | Safe default in force |
+|---|---|---|---|
+| OD-12 | Which dwelling-level records of the twin are restricted, given owner-controlled sharing; database enforcement for those | D-5, D-6 | real dwelling records refused by the database; synthetic units only; API restriction unchanged |
+| OD-26 | Details of document sharing (a – g above) | — | the conservative reading above, implemented and tested |

@@ -23,13 +23,20 @@ describes.
 - **Database: PostgreSQL is the live DB.** `core/config.py` → `core/database.py`
   builds a SQLAlchemy engine from `DATABASE_URL` (e.g.
   `postgresql://…@localhost:5432/commercial`), pool_size=10, max_overflow=20.
-  Schema: **Alembic** (`migrations/versions/`, 16 revisions, `25fdd2cab350` baseline → `f9a0b1c2d3e4`).
+  Schema: **Alembic** (`migrations/versions/`, 17 revisions, `25fdd2cab350` baseline → `a0b1c2d3e4f5`).
   `f9a0b1c2d3e4` adds `listing_building_identity` (M5.2 Workstream 2): the twin-issued permanent building
   identity (`wsp_id`) of a listing, written only by `python -m PE.weespas.scripts.building_references apply`
   from a twin result (`export` writes the reference bundle, mode 0600, outside the repository). The `wsp_id` is
   as private as the listing's exact coordinates — owner-only (`GET /properties/{id}/building-identity`, no admin
   bypass), absent from every public listing response. Tests are written; they and the PostgreSQL suite are
   still to be run.
+  `a0b1c2d3e4f5` adds `property_documents` and `property_document_events`: floor plans and other building
+  documents uploaded by a listing's owning agent, who chooses who may open each one (public / private /
+  interested users only); files are kept in `PRIVATE_DOCUMENT_DIR`, outside the public `/uploads` mount, and
+  a daily Celery sweep (`documents.retention_sweep`) sends the owner's reminders and deletes a floor plan
+  never made available to users in the six months after upload. Verified on SQLite (the `weespas`
+  suite) and on PostgreSQL 14 (`weespas-postgres`: fresh install, upgrade of a previous release, legacy adoption,
+  privilege separation, backup and restore — 2026-12-02). Backup / restore of the private directory is not integrated.
   Start-up behaviour is `DATABASE_SCHEMA_STARTUP`: `create` (development / test: `create_all`) or `verify`
   (the default with `APP_ENV=production`: refuses to serve unless the schema is at this release). In production
   the schema changes only through `python -m PE.weespas.scripts.db_migrate` with its own credential

@@ -3,8 +3,10 @@
 #
 #   ci/lock-python.sh <weespas|commerce|insar|mobility|twin|tools> [--seed <existing-env-or-freeze-file>]
 #
-# The lock is generated with the Python of that service (ci/lib.sh pe_python_version: weespas 3.12, the others 3.10)
-# and says so in its first line.
+# The lock is generated with the Python of that service (ci/lib.sh pe_python_version: weespas, commerce and twin on
+# the exact release in ci/python-version; insar, mobility and tools on 3.10) and says so in its first line.
+# After changing a package that more than one of weespas / commerce / twin uses, regenerate all three:
+# ci/scripts/check_shared_pins.py refuses locks that disagree.
 #
 # Builds a FRESH virtualenv from the service's requirements.txt and freezes everything installed,
 # transitive dependencies included. --seed constrains the resolution to versions already proven in

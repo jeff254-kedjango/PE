@@ -437,6 +437,23 @@ class Settings(BaseSettings):
     # pathological account, never a real truncation. Ordered by building_id so a bite is deterministic.
     contact_footprint_cap: int = 50
 
+    # ---- Property documents (floor plans and other building documents) ----
+    # models/property_document.py, services/property_document_service.py. The files are stored in
+    # the PRIVATE directory named by the PRIVATE_DOCUMENT_DIR environment variable (default
+    # "private_documents"), which must never be inside UPLOAD_DIR — the public /uploads mount.
+    # Largest accepted document, enforced while the upload is streamed to disk.
+    property_document_max_bytes: int = 20 * 1024 * 1024      # 20 MB
+    # Most non-deleted documents one listing may hold.
+    property_document_max_per_listing: int = 30
+    # Reminder lead times of the daily retention sweep (services/property_document_tasks.py).
+    # The owner specified the periods themselves — available for four months within the six
+    # months after upload; a floor plan never made available is deleted after six months — but
+    # NOT these two lead times: they are configurable defaults awaiting the owner's confirmation.
+    # Warn the listing's owner this many days before the four-month expectation stops being reachable.
+    property_document_availability_warning_days: int = 7
+    # Warn the listing's owner this many days before a never-available floor plan is deleted.
+    property_document_deletion_warning_days: int = 30
+
     # ---- InSAR telemetry token: RS256 signing (asymmetric trust) ----
     # The bridge/telemetry token is moving from HS256 (shared secret_key) to RS256 so the
     # InSAR read app can VERIFY tokens with a public key WITHOUT ever holding a secret that

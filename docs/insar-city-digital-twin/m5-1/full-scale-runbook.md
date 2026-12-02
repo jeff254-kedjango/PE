@@ -1,20 +1,16 @@
 # M5.1 — full-scale evidence import: runbook and final acceptance requirements
 
-> Status of the full-scale real-data population: **DEFERRED — POST-ENGINEERING DATA POPULATION** (owner sequencing
-> direction of 2026-12-01: the software engineering phase and its verification are completed first; the full-scale
-> population, and then real-world matching evaluation, follow —
-> [engineering-collaboration-standard.md §16](../../engineering-collaboration-standard.md#16-authoritative-owner-sequencing-decision)).
-> It is **not** a prerequisite for completing the engineering phase. It is still required: no attempt has completed,
-> and every acceptance condition of §5 is outstanding, unchanged and not PASS. Its destination (owner decision D-10)
-> is deferred until the population is scheduled ([owner-decisions.md](owner-decisions.md) D-10, item 7).
+> Status of the full-scale real-data population: **EXECUTED AND VERIFIED — every condition of §5 is PASS**
+> (2026-12-02; [full-scale-verification-report.md](full-scale-verification-report.md)). The Project Owner ordered the resumption of the historical cluster
+> (directive "M5.2 Workstream 2 implementation and M5.1 full-scale import resumption"; [owner-decisions.md](owner-decisions.md)
+> D-10): the interrupted import was completed on 2026-12-01 (17 771 324 rows already checkpointed + 14 277 380 loaded
+> = 32 048 704) and verified on 2026-12-02 — reconciliation, 20 integrity counts, two repeat imports, a full replay
+> with 0 rows stored, and the deep read-back of all 32 048 704 rows. The earlier sequencing note (population deferred
+> until after the engineering phase) is superseded by that directive for this run. Final acceptance of M5.1 is the
+> owner's.
 >
-> **What is verified now instead, as engineering:** the importer itself — accounting, reconciliation, integrity,
-> interruption and resume, repeat and replay, deep verification and resources — on the representative 120k sample
-> and in the test suites ([acceptance register §2.1](../engineering-acceptance-register.md)). That verifies the
-> software within the sample's scope. It is **not** a full-scale result.
->
-> The audit and the no-database preflight of 2026-12-01 pass (register §2.2). The historical cluster is preserved
-> untouched (§1.1); nothing in this assignment starts, recovers or reuses it.
+> The procedure below is kept as written: it is what was followed (with the attach path of §4.2 instead of a fresh
+> cluster), and it is the procedure for any later population.
 >
 > This document is the procedure for the **one** full-scale execution that M5.1 final sign-off needs, and the
 > exact evidence that execution must leave — kept for when the population is scheduled. It was written in M5.1b; **M5.1b did not run a full-scale import** (assignment §9: the run

@@ -111,12 +111,19 @@ Database resources after one import of the sample:
 
 ## 4. Full-scale import
 
-**DEFERRED — POST-ENGINEERING DATA POPULATION** (owner sequencing direction of 2026-12-01; see the
-[runbook](full-scale-runbook.md) banner). The importer's engineering performance is measured now on the
-representative 120k sample (§3, §10 and the acceptance register §2.1); the full-scale figures of runbook §5 item 13
-are recorded when the population runs. **NOT VERIFIED** until then. No full-scale import has completed, so there is no full-scale performance result. (This section
-held an unfilled placeholder in M5.1a; M5.1b replaced it with what the existing logs record. `import-benchmark-full.json`,
-named in the header as evidence, does not exist: the third attempt left a log without a completion report.)
+**Completed and verified 2026-12-02** ([full-scale-verification-report.md](full-scale-verification-report.md) §5). The import was resumed, so its
+figures are per invocation and are **not** one continuous full-scale measurement (class DEV, shared host):
+
+| Step | Rows | Duration |
+|---|---:|---:|
+| Resumed load (Nakuru candidates onward, 12 files) | 14 277 380 | 2 474 s (≈ 5 770 rows/s; importer peak RSS 461 MB; 18.3 GB of WAL) |
+| Read-only reconciliation with the hashes of all 28 files | 32 048 704 | 414 s |
+| Replay of all 27 files (nothing stored) | 32 048 704 | 2 160 s (≈ 14 800 rows/s; importer peak RSS 617 MB) |
+| Deep read-back (every row compared with the files) | 32 048 704 | 1 819 s |
+
+Database after the load: 20.9 GB (`m4_source_footprint` 5.4 GB, `m4_candidate` 4.8 GB, `source_record` 3.1 GB,
+`m4_match_pair` 2.9 GB, `m4_source_occurrence` 2.0 GB, `m4_candidate_member` 1.7 GB). A single uninterrupted
+full-scale load has still not been measured; if that figure is wanted it needs its own run.
 
 What the logs of the stopped attempts record — wall time per file as the importer logged it, on the shared host,
 not a completed run and not a benchmark:

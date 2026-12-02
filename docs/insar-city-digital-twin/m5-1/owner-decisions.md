@@ -204,6 +204,14 @@ none of them, installed no policy, labelled no pair and enabled nothing.
 
 ## D-10 The full-scale acceptance run: a fresh cluster, or the historical one continued
 
+> **DECIDED by the Project Owner** (directive "M5.2 Workstream 2 implementation and M5.1 full-scale import
+> resumption", 2026-12-01): *continue the historical cluster*, including crash recovery, with the existing importer —
+> "Do not ask for this authorisation again". Executed 2026-12-01 / 02: the cluster recovered, was brought to the
+> current schema with no row changed, the interrupted import was completed and then verified
+> ([full-scale-runbook.md](full-scale-runbook.md), [ingestion-and-accounting.md §5](ingestion-and-accounting.md)).
+> A cold copy of the cluster as it was before the resumption is kept beside it. The text below is the record of the
+> options as they stood; items 3, 4 and 7 are superseded by this decision.
+
 1. **Decision needed.** Whether the one full-scale import that M5.1 sign-off needs starts in a fresh, dedicated
    cluster, or continues the import that attempt 3 left in the historical cluster
    (`~/.local/share/pe-m5-identity/b12d2391/pg-full/`, 19 GB, schema version 7, 15 of 27 files reported loaded).
@@ -251,6 +259,15 @@ none of them, installed no policy, labelled no pair and enabled nothing.
 5. **Consequences.** Without approved targets every performance statement stays a measurement.
 
 ## D-12 Sealing of completed evidence and the guard on source-record cross-references (M5.1b database rules)
+
+> **Status after the owner directive of 2026-12-02: ESTABLISHED — not awaiting approval.** The directive states that
+> D-12 "must not be repeatedly treated as an unresolved policy question" and is not to be classified "as awaiting
+> owner approval merely because an older document carries a stale status". Both rules below are in force since
+> migration `0008` and stay as they are; the text that follows is kept as the record of what was confirmed.
+> **D-12 is not OD-12.** D-12 (this entry) is about sealing imported evidence and guarding `srk1:` cross-references —
+> it is not a privacy decision. **OD-12** ([M5.2 register](../m5-2/owner-decision-register.md)) is the database-level
+> read restriction for dwelling-level records; it is a different entry with its own state. Where an older report
+> lists "D-1 … D-12" as open, D-12 is no longer part of that list.
 
 1. **Decision needed.** Confirm two rules migration `0008` turns on: (a) nothing can be added to the candidates,
    members, footprint keys or pairs of a run once its import is complete; (b) a cross-reference whose

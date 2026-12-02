@@ -45,6 +45,8 @@ celery_app = Celery(
         "PE.weespas.services.insar_verify_tasks",
         # Monitoring — the beat → broker → worker heartbeat (ops/monitoring/probe.py)
         "PE.weespas.services.monitoring_tasks",
+        # Property documents — the daily floor-plan retention sweep (reminders + the six-month rule)
+        "PE.weespas.services.property_document_tasks",
     ],
 )
 
@@ -137,6 +139,10 @@ celery_app.conf.update(
         "usage-profiles":             {"task": "policy.recompute_usage_profiles", "schedule": timedelta(minutes=30)},
         # ---- Monitoring: end-to-end liveness of beat + broker + a default-queue worker ----
         "monitoring-heartbeat":       {"task": "monitoring.heartbeat",            "schedule": timedelta(minutes=1)},
+        # ---- Property documents: floor-plan reminders and the six-month retention rule ----
+        # Daily, at a quiet minute (03:40 Africa/Nairobi). Idempotent: each reminder is sent once
+        # and a deletion happens once, so a missed or repeated run changes nothing else.
+        "documents-retention-sweep":  {"task": "documents.retention_sweep",       "schedule": crontab(hour=3, minute=40)},
     },
     # Result expiry — we mostly use ignore_result=True; keep what remains short.
     result_expires=3600,

@@ -15,7 +15,7 @@ set -euo pipefail
 PE_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PE_REPO_ROOT
 export PE_WORK="${PE_WORK:-$PE_REPO_ROOT/.ci-work}"          # gitignored
-export PE_PYTHON_VERSION="${PE_PYTHON_VERSION:-3.10}"         # the default: the version the locks were proven on
+export PE_PYTHON_VERSION="${PE_PYTHON_VERSION:-3.10}"         # insar, mobility, tools (see pe_python_version)
 # … except where a service's lock was generated for another version (pe_python_version, below).
 # One reports directory per invocation (script + its arguments), emptied at the start, so a run's
 # step table and JUnit files are its own. CI uploads it as the job's artifact.
@@ -190,30 +190,35 @@ pe_service_dir() {
 pe_requirements() { [ "$1" = tools ] && echo "$PE_REPO_ROOT/ci/requirements-tools.txt" || echo "$(pe_service_dir "$1")/requirements.txt"; }
 pe_constraints()  { echo "$PE_REPO_ROOT/ci/constraints/$1.txt"; }
 
-# pe_python_version SVC → the Python that service's lock (ci/constraints/SVC.txt) was generated and proven on.
-# Weespas runs on 3.12: Pillow 13.0.0 — the only release that fixes GHSA-xcvg-w56q-r89m and the 42 other Pillow
-# advisories — needs Python >= 3.11 (M5.2 WS1 final security closure). Every other service stays on PE_PYTHON_VERSION.
+# pe_python_version SVC → the Python (major.minor) that service's lock (ci/constraints/SVC.txt) was generated and
+# proven on. The services of the shared integration environment — Weespas, Commerce and the twin — run on ONE Python,
+# pinned to the patch release in ci/python-version (3.12.16: CPython 3.12 receives security fixes until 2028-10;
+# 3.10, which Commerce and the twin ran on until 2026-12-02, reached end of life on 2026-10-01 —
+# https://devguide.python.org/versions/). InSAR, mobility and the tools are still on PE_PYTHON_VERSION (3.10): they
+# are not part of that environment and their move is recorded as open in ci/README.md.
 # The first line of each lock states its version; pe_setup_venv refuses a lock that disagrees with this table.
+PE_INTEGRATION_SERVICES="weespas commerce twin"
+PE_INTEGRATION_PYTHON="$(tr -d '[:space:]' < "$PE_REPO_ROOT/ci/python-version")"     # exact, e.g. 3.12.16
+pe_is_integration_service() { case " $PE_INTEGRATION_SERVICES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 pe_python_version() {
-  case "$1" in
-    weespas) echo "${PE_PYTHON_VERSION_WEESPAS:-3.12}" ;;
-    *)       echo "$PE_PYTHON_VERSION" ;;
-  esac
+  if pe_is_integration_service "${1:-}"; then echo "${PE_INTEGRATION_PYTHON%.*}"; else echo "$PE_PYTHON_VERSION"; fi
 }
 
 # pe_base_python [SVC] → an interpreter of exactly that service's version. Looked for, in order: $PE_PYTHON (when it
 # is that version), pythonX.Y on PATH (hosted CI: actions/setup-python installs both versions), python3, and a
-# project-local interpreter under $PE_WORK/python/ (a developer machine without that version:
-# `uv python install --install-dir .ci-work/python 3.12` puts one there; nothing is installed system-wide).
+# project-local interpreter under $PE_WORK/python/ (a developer machine without that version — see ci/README.md;
+# nothing is installed system-wide). For an integration service the PATCH release must match ci/python-version too:
+# "3.12" on two machines is not one environment.
 pe_base_python() {
-  local want py; want="$(pe_python_version "${1:-}")"
-  for py in "${PE_PYTHON:-}" "python$want" python3 "$PE_WORK"/python/cpython-"$want"-*/bin/python"$want"; do
+  local want py full exact=""; want="$(pe_python_version "${1:-}")"
+  pe_is_integration_service "${1:-}" && exact="$PE_INTEGRATION_PYTHON"
+  for py in "${PE_PYTHON:-}" "python$want" python3 "$PE_WORK"/python/cpython-"$want"*/bin/python"$want"; do
     [ -n "$py" ] && command -v "$py" >/dev/null 2>&1 || continue
-    if [ "$("$py" -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "$want" ]; then
-      echo "$py"; return
-    fi
+    full="$("$py" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')"
+    [ "${full%.*}" = "$want" ] || continue
+    if [ -z "$exact" ] || [ "$full" = "$exact" ]; then echo "$py"; return; fi
   done
-  pe_die "Python $want not found (the lock of ${1:-this job} is for $want; see ci/README.md)"
+  pe_die "Python ${exact:-$want} not found (the lock of ${1:-this job} is for ${exact:-$want}; see ci/README.md)"
 }
 
 # pe_venv SVC → path of that service's CI virtualenv (created + lock-checked by pe_setup_venv).
@@ -233,12 +238,31 @@ pe_setup_venv() {
     pe_log "creating $svc virtualenv from $(basename "$req") + ci/constraints/$svc.txt"
     rm -rf "$venv"
     "$(pe_base_python "$svc")" -m venv "$venv"
-    "$venv/bin/python" -m pip install --quiet --disable-pip-version-check --no-input \
-      -r "$req" -c "$con"
+    # A failed install is never stamped: pe_step runs its command with errexit off, so the failure is handled
+    # here. (Until 2026-12-02 a network timeout left an EMPTY environment that was stamped and passed the lock
+    # check — the next step then died on a missing program.)
+    if ! "$venv/bin/python" -m pip install --quiet --disable-pip-version-check --no-input -r "$req" -c "$con"; then
+      rm -rf "$venv"
+      pe_die "pip install failed for $svc (network?): no virtualenv was kept — run again"
+    fi
     echo "$want" > "$stamp"
   fi
-  # The lock must describe EXACTLY what is installed: nothing unpinned, nothing drifted.
-  "$venv/bin/python" "$PE_REPO_ROOT/ci/scripts/check_python_lock.py" "$venv" "$con" "$req"
+  # The lock must describe EXACTLY what is installed: nothing unpinned, nothing drifted, nothing required missing.
+  if ! "$venv/bin/python" "$PE_REPO_ROOT/ci/scripts/check_python_lock.py" "$venv" "$con" "$req"; then
+    rm -f "$stamp"                       # the next run rebuilds it instead of trusting it
+    pe_die "the $svc virtualenv does not match its lock"
+  fi
+  if pe_is_integration_service "$svc"; then
+    # One environment: the exact interpreter of ci/python-version (a virtualenv made before a patch update is
+    # rebuilt), and every package shared with the other integration services at the same version in every lock.
+    local got; got="$("$venv/bin/python" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')"
+    if [ "$got" != "$PE_INTEGRATION_PYTHON" ]; then
+      pe_log "$svc virtualenv runs Python $got, not $PE_INTEGRATION_PYTHON: rebuilding it"
+      rm -rf "$venv"; pe_setup_venv "$svc"; return
+    fi
+    # shellcheck disable=SC2086
+    python3 "$PE_REPO_ROOT/ci/scripts/check_shared_pins.py" "$PE_INTEGRATION_PYTHON" $PE_INTEGRATION_SERVICES
+  fi
 }
 
 # ---- steps --------------------------------------------------------------------------------------

@@ -96,6 +96,9 @@ media_cache/
 secrets/
 credentials/
 
+## Private property documents (PRIVATE_DOCUMENT_DIR default) — confidential, never committed
+private_documents/
+
 # IDE specific
 .mypy_cache/
 .dmypy.json

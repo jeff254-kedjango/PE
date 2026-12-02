@@ -7,6 +7,10 @@
 #                                    the authority's database down (fail CLOSED) — over HTTP
 #     concurrent_startup_check.py    every worker of every instance runs the startup schema work at
 #                                    once on a fresh PostgreSQL+PostGIS: none may die (1 trial)
+#     ws2_identity_e2e.py            M5.2 WS2: listings and shops tied to wsp_id through the twin worker,
+#                                    Weespas service lookup by wsp_id / listing / shop over real Commerce,
+#                                    the twin API with real Weespas sessions, and the owner-controlled
+#                                    visibility of listing documents (92 checks)
 #   ci/test-cross-service.sh extended
 #     the same, plus: --with-m2 (the previous release's commerce against the rollout fence),
 #     3 startup trials, and db_partition_check.py — a database that vanishes mid-query (tc netem
@@ -20,8 +24,9 @@ pe_forbid_live_providers
 pe_dev_keys
 pe_pg_setup
 command -v redis-server >/dev/null || pe_die "redis-server not installed"
-for svc in weespas commerce insar; do
+for svc in weespas commerce insar twin; do
   pe_step "lock-$svc" pe_setup_venv "$svc"
+  [ "$svc" = twin ] && continue        # the twin has no service directory .venv link: ws2_identity_e2e.py runs on it directly
   link="$(pe_service_dir "$svc")/.venv"
   if [ ! -e "$link" ]; then ln -s "$(pe_venv "$svc")" "$link"; pe_on_exit "rm -f '$link'"
   elif [ "$(readlink -f "$link")" != "$(readlink -f "$(pe_venv "$svc")")" ]; then
@@ -45,6 +50,9 @@ case "$tier" in
   release)
     pe_step cross-service-revocation "$W" dev/e2e/downstream_revocation_e2e.py
     pe_step cross-service-concurrent-startup "$W" dev/e2e/concurrent_startup_check.py --workers 4 --trials 1
+    # M5.2 WS2: listings and shops → wsp_id → Weespas service lookup; the twin API against the REAL Weespas authority
+    pe_step cross-service-ws2-identity env WEESPAS_PYTHON="$W" COMMERCE_PYTHON="$C" \
+      "$(pe_venv twin)/bin/python" dev/e2e/ws2_identity_e2e.py --out "$PE_REPORTS/ws2-identity-e2e"
     ;;
   extended)
     pe_step cross-service-revocation-with-m2 "$W" dev/e2e/downstream_revocation_e2e.py --with-m2

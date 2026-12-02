@@ -515,10 +515,11 @@ def _routes_behind_get_current_user():
         return dependant.call is get_current_user or any(uses(d) for d in dependant.dependencies)
 
     found = []
-    for route in app.routes:
-        if isinstance(route, APIRoute) and uses(route.dependant):
-            path = re.sub(r"\{[^}]+\}", "1", route.path)
-            for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
+    from tests.route_inventory import api_routes
+    for methods, route_path, dependant in api_routes(app):
+        if uses(dependant):
+            path = re.sub(r"\{[^}]+\}", "1", route_path)
+            for method in sorted(methods - {"HEAD", "OPTIONS"}):
                 found.append((method, path))
     return found
 

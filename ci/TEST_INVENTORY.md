@@ -25,6 +25,7 @@ and extended tiers, and the extended tier runs each backend suite three times.
 | 9 | browser | `weespas-frontend/e2e/*.e2e.cjs` (6 specs), desktop project | all three + both SPAs | full throwaway stack (below) under the **production role model**: provisioned roles, schema by the migrators, API as `weespas_app`, authority pool as `weespas_authority`, Commerce as `commerce_app`, verify-only start-up | `ci/test-e2e.sh pr` | PR |
 | 10 | browser | the same 6 specs, desktop + mobile projects | | | `ci/test-e2e.sh release` | Release |
 | 11 | cross-service | `dev/e2e/downstream_revocation_e2e.py`, `concurrent_startup_check.py` (1 trial) | all three | real processes, PostgreSQL ×2 (+PostGIS), Redis | `ci/test-cross-service.sh release` | Release |
+| 11a | cross-service | `dev/e2e/ws2_identity_e2e.py` (M5.2 WS2, 92 checks — the script counts them; a run with any other number is not this suite): Weespas listings and Commerce shops exported, linked by the twin worker (`link-references`) and applied; Weespas service lookup by `wsp_id` / listing / shop over the real Commerce API (several shops in one building, unresolved / ambiguous / unknown references return no shops, another agent's listing indistinguishable from an unknown one, Commerce down → partial and empty, twin API down → unchanged answers); the twin API against the REAL Weespas session authority (shop resolution, listing references for reviewers only, dwelling not disclosed, missing / malformed / foreign-key / expired / wrong-scope / wrong-audience / wrong-issuer tokens, reviewer route, a signed-out session refused, read-only); **owner-controlled visibility of a listing document** (privacy policy §2.3): nothing stored without a confirmed choice, the consequences returned before confirmation, public / interested-users-only / private enforced on the list and the download for an anonymous visitor, a user, an interested user (saved the listing), another agent, staff and the owner, the uniform refusal, changes taking effect at once, the public file mount not serving the store | Weespas, Commerce, twin API + worker | real processes; one PostgreSQL + PostGIS cluster (twin provisioned and migrated as production; Weespas and Commerce on its superuser), Redis, a key pair generated for the run; SYNTHETIC buildings | `ci/test-cross-service.sh release` | Release |
 | 12 | cross-service | the above + `--with-m2`, 3 startup trials, `db_partition_check.py` (tc netem in a user+net namespace) | Weespas, Commerce | + git history, `unshare`, `tc` | `ci/test-cross-service.sh extended` | Extended |
 | 13 | repeatability | rows 1–6a, three consecutive runs each, no retries | all | as above | `ci/repeat.sh 3 <suite>` | Extended |
 | 14 | security | gitleaks: full history + working tree (default rules + the content-bound allowlists of `.gitleaks.toml`; the working-tree copy is verified complete before it is scanned) | repo | — | `ci/security.sh secrets` | PR |
@@ -106,11 +107,11 @@ CI environment billing is disabled (no credentials) and the Daraja host is `127.
 ## Backend suites, per file
 
 Every file runs in the PR tier (and therefore in release and extended), with no skips. Commerce
-runs twice: SQLite and PostgreSQL + PostGIS. Its PostgreSQL pass deselects exactly 4 tests whose
+runs twice: SQLite and PostgreSQL + PostGIS. Its PostgreSQL pass deselects exactly 3 tests whose
 subject is SQLite itself or a SQLite-only harness, and each of those runs in the SQLite pass
 (`ci/test-backend.sh`, with the reasons).
 
-### weespas (49 files, 526 test functions before parametrization)
+### weespas (49 files, 526 test functions before parametrization — as recorded 2026-11-06 — plus the 10 files and 189 functions added 2026-12-02 at the end of the table)
 
 | file | tests | purpose | dependencies |
 |---|---:|---|---|
@@ -163,6 +164,16 @@ subject is SQLite itself or a SQLite-only harness, and each of those runs in the
 | `test_trade_media_upload.py` | 5 | Generic commerce-listing media upload — POST /api/v1/media/trade | SQLite file, in-process |
 | `test_uploads_static_mime.py` | 4 | Static /uploads Content-Type correctness | SQLite file, in-process |
 | `test_users_lookup_bridge.py` | 11 | Commerce → weespas user-summary bridge (§8 Chunk C+) | SQLite file, in-process |
+| `test_building_references_export.py` | 13 | M5.2 WS2: export of listing references for the twin (active → link with the exact point, withdrawn → unlink; 0600; refused inside the repository) | SQLite memory, in-process |
+| `test_building_references_apply.py` | 21 | M5.2 WS2: applying the twin's result (every outcome, idempotent, tampered / foreign / dry-run refused); model ↔ migration parity; the Alembic chain | SQLite memory, in-process |
+| `test_building_identity_privacy.py` | 13 | M5.2 WS2: a listing's `wsp_id` is the owner's only (no admin bypass); absent from every public listing response | SQLite memory, in-process |
+| `test_shops_by_building.py` | 23 | M5.2 WS2: service lookup by `wsp_id` / listing / shop — no fallback, no oracle, Commerce failure → partial | SQLite memory, Commerce client monkeypatched |
+| `test_shops_near_identity.py` | 8 | M5.2 WS2: shops-on-map identity guard; the route returns no `wsp_id` | SQLite memory, Commerce client monkeypatched |
+| `test_property_documents_upload.py` | 19 | Owner-uploaded documents (privacy §2.3): the confirmation contract, the consequence texts, type / size limits, who may upload | SQLite memory, files under `tmp_path` |
+| `test_property_documents_access.py` | 30 | Visibility × caller × listing state on the list and the download (public / interested users only / private); uniform refusal; the static mount cannot serve the store | SQLite memory, files under `tmp_path` |
+| `test_property_documents_availability.py` | 28 | The four-of-six-months availability calculation from the event history (the owner's examples; withdrawn listings; fragmented periods) | SQLite memory, fixed clock |
+| `test_property_documents_sweep.py` | 29 | `documents.retention_sweep`: deletion exactly at six months for a never-available floor plan and in no other case; reminders once each; no choice changed | SQLite memory, fixed clock |
+| `test_property_documents_migration.py` | 5 | Alembic `a0b1c2d3e4f5`: single head, chain, model ↔ migration parity, `MANAGED_TABLES` | SQLite memory |
 
 ### weespas-postgres (8 files, 56 test functions before parametrization)
 
@@ -177,7 +188,7 @@ subject is SQLite itself or a SQLite-only harness, and each of those runs in the
 | `test_request_pool_bounds.py` | 9 | Weespas' OWN routes fail closed in bounded time, on REAL PostgreSQL | PostgreSQL 14 (throwaway clusters) |
 | `test_relink_eunice.py` | 6 (8 with parametrization) | `weespas/relink_eunice.py` (2026-11-06 follow-up): compiles; import opens no connection; the agent lookup on real PostgreSQL (ILIKE on `agents.agent_name`), refusing blank / no / several matches; the script run as an operator runs it, against a disposable database, and idempotent; nothing changed when it refuses | PostgreSQL 14 (throwaway clusters) |
 
-### commerce (49 files, 710 test functions before parametrization)
+### commerce (49 files, 710 test functions before parametrization — as recorded 2026-11-06 — plus `test_building_identity.py`, 2026-12-02)
 
 | file | tests | purpose | dependencies |
 |---|---:|---|---|
@@ -230,6 +241,7 @@ subject is SQLite itself or a SQLite-only harness, and each of those runs in the
 | `test_viewer_demo.py` | 20 | Live-viewer demo seeder — services/viewer_demo.py | SQLite (in-memory) |
 | `test_weesstock_endpoint.py` | 12 | GET /sellers/me/credit-profile (§WeesStock F2) — the seller's own credit profile | SQLite (in-memory) |
 | `test_weesstock_market.py` | 18 | WeesStock market endpoints (§WeesStock F4) — the investor discovery/analytics surface | SQLite (in-memory) |
+| `test_building_identity.py` | 47 | M5.2 WS2: shop → permanent building identity (`wsp_id`): export / apply (every outcome, idempotent, refusals), `POST /shops/by-building`, `GET /shops/{id}/building`, `wsp_id` on by-property | SQLite (in-memory); also in the PostGIS pass |
 
 ### insar (23 files, 162 test functions before parametrization)
 
@@ -319,6 +331,11 @@ test of the former "legacy" allowance now asserts that the allowance no longer e
 an inventory that still carries the allowance is refused); `test_database_privilege_boundary.py` gained assertions
 (role-by-table matrix, no column-level grants).
 
-Runtime: `weespas` and `weespas-postgres` (rows 1, 2) now run on **Python 3.12** (`ci/lib.sh pe_python_version`);
-`twin` runs on pytest 9.2.0.
+Runtime (2026-12-02): `weespas`, `weespas-postgres`, `commerce` and `twin` (rows 1 – 4, 6a) and the cross-service
+tier run on **Python 3.12.16** (`ci/python-version`) with one version of every shared package — FastAPI 0.162.0,
+Starlette 1.7.0, Pydantic 2.14.2, pytest 9.2.0, … (`ci/scripts/check_shared_pins.py`). InSAR, mobility and the tools
+are still on 3.10. The route-coverage tests enumerate routes through `tests/route_inventory.py`: on this FastAPI
+`app.routes` no longer lists the routes of an included router.
+Also added 2026-12-02 (not in the tables above): `InSAR-Final-main/backend/tests/test_building_references.py` (13
+functions), `twin/tests/test_identity_references.py` (18), `ci/tests/test_shared_pins.py` (5).
 

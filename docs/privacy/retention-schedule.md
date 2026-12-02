@@ -1,7 +1,9 @@
 # Retention schedule — recommendation awaiting approval
 
-> **Status: RECOMMENDED, NOT APPROVED.** Owner decision **OD-24** (with counsel). Nothing in this document is
-> implemented, and **no data is deleted automatically** on the strength of it. The legal references are engineering's
+> **Status: RECOMMENDED, NOT APPROVED** — with ONE exception: the floor-plan rule of **R-13** was established by the
+> owner on 2026-12-02 and is implemented (a per-category job with its tests, as rule 3 below requires). For everything
+> else: owner decision **OD-24** (with counsel); nothing else in this document is
+> implemented, and **no other data is deleted automatically** on the strength of it. The legal references are engineering's
 > reading of Kenyan law as understood on 2026-12-01; they are **NOT VERIFIED by counsel** and must be confirmed before
 > any period is adopted. This is not legal advice.
 
@@ -56,7 +58,7 @@ after activity there, a 24-month review here): that difference is part of OD-24.
 | R-10 | Disputes, investigations, legal holds | to be built | until the matter is closed + the applicable limitation period (6 years for contract) | **not affected** | **retained** under hold | evidence must outlast the claim period | counsel |
 | R-11 | Structural flags and inspection evidence | Weespas flags; twin evidence (planned) | **7 years** after the inspection (provisional), then review | **not affected** | not deletable unilaterally where a professional or public-safety record duty applies; access restricted instead | building-safety record; the professional-record period is not established | counsel |
 | R-12 | Listings and listing media | Weespas listings, uploads | while published; 12 months after withdrawal | review with the account | delete media and listing; aggregated statistics kept | no purpose once withdrawn, beyond dispute handling | owner |
-| R-13 | Private property documents (floor plans, ownership documents) — when built | not built | while the owner keeps them shared or stored; deleted on withdrawal | notify the owner; never published | delete at once | the owner's confidential documents | owner |
+| R-13 | Documents an owner uploads to a listing (floor plans, building plans, other documents) | Weespas `property_documents` + the private document directory | **Floor plans — ESTABLISHED by the owner (2026-12-02), implemented:** a floor plan that was never available to users (never public and never interested-users-only while users could retrieve it) in the six months after its upload is **deleted after six months**. A floor plan should be available for at least four months of those six; one that was available for less is **not** deleted under this rule — the owner is warned and the condition is reported. **Other kinds, and a floor plan after its six months:** while the owner keeps them; deleted when the owner deletes them (recommendation, not approved) | not affected by inactivity until OD-24 | the owner deletes at once (file removed; the row and its history kept as the record) | the owner's documents; the six-month rule keeps unused floor plans from accumulating | owner (rule established); OD-24 and OD-26 for the rest |
 | R-14 | Dwelling-level records | twin (synthetic only; real records refused) | not applicable until OD-12 and D-6 are decided | — | — | no real record exists | OD-12, D-6 |
 | R-15 | Deletion-request records | Weespas `deletion_requests` (keeps a name snapshot and reason) | 12 months, then the name snapshot removed (the fact and date of deletion kept) | n/a | — | proof that a request was honoured, without keeping the identity | owner |
 | R-16 | Contributed datasets (future) | contribution platform (ADR-0014) | per the contribution's declared purpose and permitted use | — | withdrawal handled per the permitted-use record; derived products versioned | separate permissions for publication and training use | OD-21, owner |
@@ -70,5 +72,5 @@ after activity there, a 24-month review here): that difference is part of OD-24.
 - **Proceeds independently:** the data inventory per category (this table is its first version), the audit-safe
   deletion design (R-05, R-06, R-09 are append-only tables with database guards — a retention job must never weaken
   those guards), and the tests each job will need.
-- **Does not proceed:** any deletion or anonymisation job, any change to the append-only guards, any automatic
-  account removal.
+- **Does not proceed:** any deletion or anonymisation job other than the floor-plan rule of R-13, any change to the
+  append-only guards, any automatic account removal.

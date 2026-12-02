@@ -15,7 +15,7 @@
 | this file | the policy, the role model, and how it is implemented |
 | [privacy-traceability.md](privacy-traceability.md) | every requirement: where it is implemented, tested, deferred or awaiting approval |
 | [access-matrix.md](access-matrix.md) | who may do what to which data category, with the authorisation rule and the test that proves it |
-| [retention-schedule.md](retention-schedule.md) | recommended category-specific retention (awaiting owner and legal approval; nothing is deleted automatically) |
+| [retention-schedule.md](retention-schedule.md) | recommended category-specific retention (awaiting owner and legal approval; nothing is deleted automatically, except under the one rule the owner established on 2026-12-02 — floor plans never made available, R-13) |
 
 ## 1. How the policy is applied (read this first)
 
@@ -76,6 +76,39 @@ individual document or dataset where appropriate.
 Floor plans, interior photographs, ownership documents, security-sensitive layouts and similar material are private by
 default. Publishing a listing does not publish confidential documents. Only verified owners or explicitly authorised
 representatives manage access to a property.
+
+**Owner clarification of 2026-12-02 — document sharing (established; applies to the paragraphs above).**
+
+- *The owner decides, per uploaded document.* For the building plans and other building information an owner or
+  landlord uploads, the owner selects who can access each item. Weespas does not make every uploaded document public
+  and does not make every one private. The three choices are:
+  **public** (platform users generally, under the platform's public-access rules);
+  **private** (not available to ordinary platform users);
+  **interested users only** (available only to users who meet the interest conditions for that building — for
+  example people who have expressed interest in it). Interested-users-only is the concrete form of "shared with
+  selected people or groups" above. It is not public to everyone, and it **counts as making the document available to
+  users**.
+- *"Private by default" means nothing is published without the owner's choice.* The choice is offered with private
+  pre-selected (§2.2); it is never applied silently, and the system never replaces the owner's choice with another one.
+- *The owner is told the consequences before confirming* — in plain language: who will be able to see the document,
+  whether the choice counts as availability to users, and what it means for the document's retention (below).
+  Reminders and warnings before the relevant dates use the existing notification mechanisms.
+- *Building information is not personal information.* Layouts, floor plans, the arrangement of apartments and other
+  dwellings and structural characteristics are not private merely because they describe an individual dwelling: the
+  owner may share them. What this policy protects is personal information (for example the names of owners, tenants
+  or occupants, phone numbers, email addresses, national identification numbers) and genuinely restricted records.
+  Sharing a document with users is never access to database credentials, administrative records or unrelated private
+  information.
+- *Availability and retention of floor plans.* A floor plan should be available to users for at least **four months
+  within the six months** that start at its upload; public and interested-users-only time both count, private time does
+  not, and only time during which eligible users could really retrieve it counts. A floor plan that was **never** made
+  available to eligible users in those six months is **deleted after six months**
+  ([retention schedule R-13](retention-schedule.md)). That deletion rule covers that case only: a floor plan that was
+  available for some time but less than four months is not deleted under it — the owner is warned and the condition is
+  reported. No document is made public to satisfy the expectation, and none is deleted earlier than the rule allows.
+
+Implementation, tests and the details this clarification leaves open: [traceability PRIV-PROP-02](privacy-traceability.md)
+and [access matrix §1b](access-matrix.md).
 
 ### 2.4 Realtor and professional access (PRIV-RLT)
 
@@ -142,6 +175,10 @@ Information with no continuing legitimate retention purpose is securely deleted,
 retention remains necessary despite a deletion request, its use is restricted to the purpose that justifies it.
 Deletion addresses search indexes, caches, downstream copies and backup-expiry schedules. **No automatic 24-month
 deletion is implemented across tables** without a data inventory, a category-specific schedule and approval.
+
+One category-specific rule is established by the owner (2026-12-02) and implemented: a floor plan that was never made
+available to users is deleted six months after its upload (§2.3; R-13). It is a per-category job, not a table-wide
+sweep, and it deletes nothing else.
 
 ### 2.10 Third-party sharing (PRIV-3P)
 

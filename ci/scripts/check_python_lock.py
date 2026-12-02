@@ -5,7 +5,9 @@
 Run with the environment's OWN interpreter. Fails (exit 1) unless:
   * every distribution installed in the environment is pinned in the constraints file, at exactly
     the installed version (nothing resolved freely, nothing drifted);
-  * every top-level requirement is pinned there, and the pin satisfies the requirement's specifier.
+  * every top-level requirement is pinned there, the pin satisfies the requirement's specifier, and the
+    requirement is INSTALLED (an environment whose `pip install` failed part-way — a network timeout — holds
+    nothing that contradicts the lock: without this check an empty environment passed. Found 2026-12-02).
 """
 from __future__ import annotations
 
@@ -63,6 +65,8 @@ def main() -> int:
             problems.append(f"{requirements.name}:{n}: {req} is not locked")
         elif req.specifier and not req.specifier.contains(pins[name], prereleases=True):
             problems.append(f"{requirements.name}:{n}: lock pins {name}=={pins[name]}, outside {req.specifier}")
+        if name not in installed and (req.marker is None or req.marker.evaluate()):
+            problems.append(f"{requirements.name}:{n}: {req.name} is required but not installed (incomplete environment)")
     unused = sorted(set(pins) - set(installed))
     print(f"lock {constraints.name}: {len(installed)} installed, {len(pins)} pinned"
           f"{f', {len(unused)} pinned but not needed here' if unused else ''} (env {venv})")

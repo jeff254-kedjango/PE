@@ -43,7 +43,7 @@ from .test_twin_api import err
 
 GHOST = "wsp:building:01M8HR6FWM27TH6T93MWHCHKDC"            # well-formed, never issued
 LISTING = "3f2c9a1e-7b54-4d0a-9c1e-5a6b7c8d9e0f"            # the shape of properties.id (a uuid string)
-STATE_TABLES = ("asset", "asset_geometry", "asset_registration", "asset_hierarchy", "identity_resolution")
+STATE_TABLES = ("asset", "asset_geometry_version", "asset_registration", "asset_hierarchy", "identity_resolution")
 
 
 def link(ops, **kw) -> dict:
@@ -92,13 +92,14 @@ def apply(ops, doc: dict, **kw) -> dict:
 
 # ---- the migration ---------------------------------------------------------------------------------------------------
 def test_migration_0013_adds_three_reference_namespaces_and_changes_nothing_else(ops):
-    assert M.latest_version() == 13
+    assert M.latest_version() == 14
     got = {r[0]: tuple(r[1:]) for r in ops.rows(
-        "SELECT source_id, origin_class::text, distribution_clearance, licence_verified FROM data_source "
-        "WHERE source_id IN ('weespas.property', 'commerce.shop', 'insar.building_id')")}
-    assert got == {"weespas.property": ("external_reference", "restricted", True),
-                   "commerce.shop": ("external_reference", "not_applicable", True),
-                   "insar.building_id": ("external_reference", "not_applicable", True)}
+        "SELECT source_id, origin_class::text, distribution_clearance, licence_verified, internal_use, legal_review "
+        "FROM data_source WHERE source_id IN ('weespas.property', 'commerce.shop', 'insar.building_id')")}
+    # 0014: nothing is marked licence-verified or owner-authorised that no review or decision covers (ADR-0008)
+    assert got == {"weespas.property": ("external_reference", "restricted", False, "not_authorized", "pending"),
+                   "commerce.shop": ("external_reference", "not_applicable", False, "not_authorized", "pending"),
+                   "insar.building_id": ("external_reference", "not_applicable", False, "not_authorized", "pending")}
     assert set(XR.NATIVE_SOURCES) == set(got) and set(XR.RESTRICTED_SOURCES) == {"weespas.property"} == set(Q.RESTRICTED_REFERENCE_SOURCES)
     # nothing was linked by the migration, and no permanent identity came from it
     assert open_refs(ops) == [] and ops.scalar("SELECT count(*) FROM asset") == 0
@@ -306,7 +307,8 @@ def test_the_database_enforces_the_rules_for_any_writer(ops):
         assert "names a building" in refused(s="weespas.property", e=LISTING, v="UNKNOWN", w=dw["wsp_id"])
         assert "not a native identifier" in refused(s="commerce.shop", e="srk1:x", v="UNKNOWN", w=a.wsp_id)
         assert "names its dataset generation" in refused(s="insar.building_id", e="insar:huruma:building:1", v="UNKNOWN", w=a.wsp_id)
-        assert "names its dataset generation" in refused(s="insar.building_id", e="huruma/1", v="gen-a", w=a.wsp_id)
+        assert "names its dataset generation" in refused(s="insar.building_id", e="huruma.1", v="gen-a", w=a.wsp_id)   # a native id, not an InSAR key
+        assert "not a native identifier" in refused(s="insar.building_id", e="huruma/1", v="gen-a", w=a.wsp_id)
         L.retire(w, b.wsp_id, actor="registrar", reason="admitted in error (synthetic)")
         assert "active identity only" in refused(s="commerce.shop", e="8", v="UNKNOWN", w=b.wsp_id)
         # the worker cannot remove the guard or the reference data

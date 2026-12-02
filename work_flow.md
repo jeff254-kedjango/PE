@@ -5,7 +5,7 @@
 > - three more processes exist — **Commerce** (:8003), **Mobility** (:8004) and the **twin API** (:8005) with its
 >   adjudication worker. The current launchers, ports and required secrets are in [`dev/README.md`](dev/README.md);
 >   §6.0 below lists them too;
-> - **Weespas runs on Python 3.12** (Pillow 13.0.0); the other services on 3.10;
+> - **Weespas, Commerce and the twin run on Python 3.12.16** (`ci/python-version`; one version of every shared package — `ci/README.md`); InSAR and mobility are still on 3.10;
 > - every signed-in request to Commerce, InSAR and the twin API is checked with the Weespas session authority
 >   (`SECURITY.md` §11.12), and once a public key is configured — always in production — the InSAR data endpoints
 >   require a Weespas RS256 token;
@@ -289,7 +289,7 @@ Build order is deliberate; each phase is independently shippable and safe.
 
 ## 6. Install & run locally on one PC — every process, every port
 
-> **Platform note.** Developed on WSL2/Linux, Python **3.10** (Weespas: **3.12**), Node 22 (CI). PostgreSQL 14+ and
+> **Platform note.** Developed on WSL2/Linux, Python **3.12.16** for Weespas, Commerce and the twin (InSAR, mobility: **3.10**, not moved yet), Node 22 (CI). PostgreSQL 14+ and
 > Redis must be running. Each numbered block below is a **separate terminal** (a separate
 > "portal"). The InSAR read app and Weespas backend both default to 8000 — we move InSAR's
 > read app to **8002** locally to avoid the clash.

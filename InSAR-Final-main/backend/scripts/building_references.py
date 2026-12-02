@@ -118,14 +118,34 @@ def write_private(path: Path, doc: dict) -> None:
 
 # ---- export ------------------------------------------------------------------------------------
 
-def _interior_point_fn(con) -> str:
+# The interior point of every footprint, rounded, with whether the footprint still contains the rounded point.
+# Two complete statements — no SQL is assembled from variables; the number of decimals is a bound parameter.
+_POINTS_ON_SURFACE = """
+    SELECT aoi_code, building_id, lon, lat,
+           coalesce(ST_Contains(geom, ST_Point(lon, lat)), false) AS inside
+      FROM (SELECT aoi_code, building_id, geom,
+                   round(ST_X(ST_PointOnSurface(geom)), CAST(? AS INTEGER)) AS lon,
+                   round(ST_Y(ST_PointOnSurface(geom)), CAST(? AS INTEGER)) AS lat
+              FROM buildings)
+     ORDER BY aoi_code, building_id"""
+_POINTS_CENTROID = """
+    SELECT aoi_code, building_id, lon, lat,
+           coalesce(ST_Contains(geom, ST_Point(lon, lat)), false) AS inside
+      FROM (SELECT aoi_code, building_id, geom,
+                   round(ST_X(ST_Centroid(geom)), CAST(? AS INTEGER)) AS lon,
+                   round(ST_Y(ST_Centroid(geom)), CAST(? AS INTEGER)) AS lat
+              FROM buildings)
+     ORDER BY aoi_code, building_id"""
+
+
+def _interior_points_sql(con) -> str:
     """ST_PointOnSurface where the installed DuckDB spatial has it; else the centroid. Either way a
-    point is exported only when the footprint contains it after rounding (the query below)."""
+    point is exported only when the footprint contains it after rounding (the statements above)."""
     try:
         con.execute("SELECT ST_PointOnSurface(ST_GeomFromText('POLYGON((0 0,1 0,1 1,0 1,0 0))'))").fetchall()
-        return "ST_PointOnSurface"
+        return _POINTS_ON_SURFACE
     except Exception:
-        return "ST_Centroid"
+        return _POINTS_CENTROID
 
 
 def export_bundle(data_dir: Optional[Path] = None, *, actor: str = EXPORT_ACTOR) -> tuple[dict, dict]:
@@ -134,15 +154,9 @@ def export_bundle(data_dir: Optional[Path] = None, *, actor: str = EXPORT_ACTOR)
     generation_id, gen_dir = _active(data_dir)
     con = _connect(gen_dir)
     try:
-        fn = _interior_point_fn(con)
-        rows = con.execute(f"""
-            SELECT aoi_code, building_id, lon, lat,
-                   coalesce(ST_Contains(geom, ST_Point(lon, lat)), false) AS inside
-              FROM (SELECT aoi_code, building_id, geom,
-                           round(ST_X({fn}(geom)), {COORD_DECIMALS}) AS lon,
-                           round(ST_Y({fn}(geom)), {COORD_DECIMALS}) AS lat
-                      FROM buildings)
-             ORDER BY aoi_code, building_id""").fetchall()
+        sql = _interior_points_sql(con)
+        fn = "ST_PointOnSurface" if sql is _POINTS_ON_SURFACE else "ST_Centroid"       # reported in the summary
+        rows = con.execute(sql, [COORD_DECIMALS, COORD_DECIMALS]).fetchall()
     finally:
         con.close()
     references, no_point, bad_id = [], 0, 0

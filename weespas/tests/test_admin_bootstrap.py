@@ -384,7 +384,9 @@ def test_cli_needs_a_target_and_the_phone_digits(SM):
 
 
 def test_script_exposes_no_http_route_and_no_credentials():
-    routes = {getattr(r, "path", "") for r in app.routes}
+    from tests.route_inventory import all_paths
+    routes = all_paths(app)
+    assert len(routes) > 100                                   # the real route table, not an empty one
     assert not any("bootstrap" in p for p in routes)
     source = Path(script.__file__).read_text()
     assert "hash_password" not in source and "password=" not in source.replace(" ", "")

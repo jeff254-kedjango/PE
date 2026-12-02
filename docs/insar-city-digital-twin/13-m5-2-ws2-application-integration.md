@@ -1,16 +1,11 @@
 # 13 — Milestone 5.2, Workstream 2: application integration with the permanent building identity
 
-> Status: **IMPLEMENTED — NOT ACCEPTED, NOT COMMITTED.** Written under the directive "M5.2 Workstream 2
-> implementation and M5.1 full-scale import resumption" on top of `31a5186`. Every change is uncommitted and awaits
-> human review and the Project Owner's approval. Test status per component is in §9; anything not listed there as
-> PASS has not been shown to work. No real listing, shop or InSAR record has been linked: the registry of permanent
-> identities is still empty on real data (no admission policy is approved — [owner decisions](m5-1/owner-decisions.md)
-> D-1), so every outcome on real data today would be `unresolved`.
-
-Workstream 1 ([12](12-m5-2-identity-operations.md)) issues the permanent building identity, `wsp_id`. This workstream
-ties the applications' own records to it. It adds **no** second identifier, **no** second registry and **no**
-application-side substitute: the twin stays the only place an identity is issued, and `asset_xref` stays the only
-place a native identifier is tied to one (ADR-0003; 12 §11).
+> Status: **IMPLEMENTED — NOT ACCEPTED.** The implementation of the directive "M5.2 Workstream 2 implementation and
+> M5.1 full-scale import resumption" was committed by the Project Owner as `1a7ef10`; the hardening of 2026-12-02
+> (Python 3.12.16 and one web stack for Weespas, Commerce and the twin; the cross-service check; the bandit fix in the
+> InSAR export) is uncommitted and awaits the owner's review. Test status: §9. No real listing, shop or InSAR record
+> has been linked: the registry of permanent identities is still empty on real data (no admission policy is approved —
+> [owner decisions](m5-1/owner-decisions.md) D-1), so every outcome on real data today would be `unresolved`.
 
 ## 1. Vocabulary
 
@@ -57,7 +52,7 @@ Outcomes per reference: `linked`, `already_linked`, `refreshed`, `relinked`, `un
 
 | Change | Where |
 |---|---|
-| three `data_source` namespaces (`weespas.property` restricted, `commerce.shop`, `insar.building_id`), the one-open-reference index, the reference trigger | `twin/migrations/0013_native_references.sql`; guard registered in `ops/db/privileges.py` |
+| three `data_source` namespaces (`weespas.property` restricted, `commerce.shop`, `insar.building_id`), the one-open-reference index, the reference trigger | `twin/migrations/0013_native_references.sql`; guard registered in `ops/db/privileges.py`. `0014_native_reference_source_status.sql` corrects the status columns 0013 wrote for the three namespaces: not licence-verified, no owner authorisation of a data source recorded (the catalogue's defaults — ADR-0008) |
 | link / unlink / resolve / bundle handling | `twin/identity/references.py`; `python -m PE.twin.identity link-references BUNDLE --out RESULT [--dry-run] [--replace]` |
 | listing references shown to identity reviewers only — in `/v1/assets/{wsp_id}/xrefs`, `/v1/xrefs/resolve` and `/v1/assets/{wsp_id}/lineage` | `twin/api/queries.py`, `twin/api/app.py` |
 | `GET /v1/assets/{wsp_id}/observations` — InSAR observations of the records that refer to the building | same |
@@ -124,8 +119,35 @@ disclosure this workstream avoids for `wsp_id`; whether it should remain is an o
 
 ## 9. Test status
 
-See the Workstream 2 handover for the commands and counts of the run that accompanies this document. Statuses use the
-standard vocabulary (PASS / FAIL / NOT RUN / BLOCKED / NOT VERIFIED).
+Statuses use the standard vocabulary (PASS / FAIL / NOT RUN / BLOCKED / NOT VERIFIED). Commands, counts, exit
+statuses and evidence paths of the runs of 2026-12-02 (working tree on `1a7ef10`, Python 3.12.16 for Weespas,
+Commerce and the twin): [engineering acceptance register §9](engineering-acceptance-register.md).
+
+### 9.1 What the cross-service check exercises — and what it does not
+
+`dev/e2e/ws2_identity_e2e.py` (`ci/test-cross-service.sh release`, step `cross-service-ws2-identity`) starts real
+processes — Weespas, Commerce, the twin API, Redis and one PostgreSQL + PostGIS cluster — and makes **92 checks**
+(it fails if fewer are made). By what each check touches:
+
+| What is exercised | How | Checks |
+|---|---|---|
+| Each application's own export / apply tool, and the twin worker's `link-references` | the three command-line tools, each with its service's own database credential (`twin_worker` for the twin) | 16: bundles and results, every outcome (linked / unresolved / ambiguous), idempotent second round, no asset / admission / ledger row created |
+| Weespas service lookup by canonical identity | HTTP to the Weespas process, which calls the **real Commerce process** over HTTP | 13: the same shops by `wsp_id`, by the owner's listing and by a shop; several shops in one building; no shops for unresolved / ambiguous / unknown references; no oracle for another agent's listing |
+| Who may read a listing's building | HTTP to Weespas | 5 |
+| Owner-chosen visibility of a listing document (privacy policy §2.3) | HTTP to Weespas: upload, confirmation contract, list and download as anonymous / user / interested user / other agent / staff / owner, changes of choice | 34 |
+| The twin API with real sessions | HTTP to the twin API, which asks the **real Weespas session authority** over HTTP on every request (no test authority) | 19: shop resolution; listing references and lineage for reviewers only; the dwelling answered as a never-issued identifier; no / malformed / foreign-key / expired / wrong-scope / wrong-audience / wrong-issuer credentials; reviewer route; a signed-out session refused; reads change nothing; `twin_api` cannot write |
+| Failure and recovery | the twin API stopped, then Commerce stopped and restarted | 5: lookups unaffected by the twin being down; Commerce down → empty and `partial`, never shops of another building; recovery |
+
+Not HTTP, and stated as such: the synthetic buildings are produced by the M4 pipeline fixture and admitted through
+the twin's Python API under `test_fixture` policies; account roles, the agent profile and the listing category are
+seeded with a script in the Weespas interpreter (no API grants a role); the registry row counts are read with SQL.
+
+**There is no Twin HTTP client inside Weespas or Commerce, by design** (§2): identities reach the applications
+through the export → `link-references` → apply files, and service lookup answers from the application's own stored
+`wsp_id`. The check calls the twin API itself, as a client would, to verify the API's side of the contract
+(authentication, authorisation, restricted references); that is not evidence of an application-side client, and
+none is claimed. The "twin API down" checks show that no synchronous dependency on the twin exists on the lookup
+path. If a synchronous client is wanted, it is a design change for the owner to direct (§7).
 
 ## 10. Known limitations and unverified assumptions
 

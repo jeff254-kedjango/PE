@@ -26,11 +26,16 @@ The through-line is proximity:
 |---|---|---|---|---|
 | **Weespas** (`weespas/`) | The front door. Identity, sessions and roles; listings and media; structural-flag intake from engineers and authorities; billing; notifications. **The session authority** for every other service. Will become the **adaptive data-contribution platform** (below) | FastAPI, PostgreSQL, Celery + Redis, Python 3.12 | implemented; contribution platform planned | [`weespas/README.md`](weespas/README.md) |
 | **InSAR** (`InSAR-Final-main/`) | Subsidence and collapse-risk producer: Sentinel-1 radar → per-building risk, a read-only risk API and a map UI; also hosts the twin web client (identity-review workbench) | Python, DuckDB, MapLibre + deck.gl | implemented; **active dataset synthetic** | [`InSAR-Final-main/README.md`](InSAR-Final-main/README.md) |
-| **Digital twin** (`twin/`) | Its own PostgreSQL / PostGIS database: environmental layers (M3, rainfall), the building inventory (M4), permanent asset identity and hierarchy (M5), the twin API | PostgreSQL + PostGIS, DuckDB (M4), FastAPI | M2–M5.2 WS1 implemented; evaluation deferred | [`twin/README.md`](twin/README.md) |
-| **Commerce** (`commerce/`) | Neighbour commerce: shops, POS, proximity feed, trending, reviews, receipts, a settlement ledger | FastAPI, PostgreSQL + PostGIS, Redis | implemented; payment rail is a stub | [`commerce/README.md`](commerce/README.md) |
+| **Digital twin** (`twin/`) | Its own PostgreSQL / PostGIS database: environmental layers (M3, rainfall), the building inventory (M4), permanent asset identity and hierarchy (M5), the twin API | PostgreSQL + PostGIS, DuckDB (M4), FastAPI, Python 3.12 | M2–M5.2 WS1 implemented; evaluation deferred | [`twin/README.md`](twin/README.md) |
+| **Commerce** (`commerce/`) | Neighbour commerce: shops, POS, proximity feed, trending, reviews, receipts, a settlement ledger | FastAPI, PostgreSQL + PostGIS, Redis, Python 3.12 | implemented; payment rail is a stub | [`commerce/README.md`](commerce/README.md) |
 | **Mobility** (`mobility/`) | Realtime ride dispatch: GPS pings, nearest-driver matching, SSE downlink | FastAPI, Redis | dispatch spine implemented; bargaining, settlement and the durable store planned | [`mobility/README.md`](mobility/README.md) |
 | **Frontends** (`weespas-frontend/`, `InSAR-Final-main/frontend/`) | Weespas + Commerce UI (`/trade`); the InSAR map and the twin workbench | React, TypeScript, Vite | implemented | [`weespas-frontend/e2e/README.md`](weespas-frontend/e2e/README.md) |
 | **Rainfall** (`dev/rainfall/`) | TAMSAT 3.1 and NASA GPM IMERG V07B acquisition, processing and validation for the twin | Python 3.10, GDAL | TAMSAT verified on real 2020 data; IMERG implemented, real data awaiting credentials | [`dev/rainfall/README.md`](dev/rainfall/README.md) |
+
+Weespas, Commerce and the digital twin run on **one Python — 3.12.16 (`ci/python-version`) — with one version of every
+package they share** (FastAPI, Starlette, Pydantic, SQLAlchemy, psycopg2, …), enforced before every test run
+(`ci/scripts/check_shared_pins.py`; rule and reasons in [`ci/README.md`](ci/README.md)). InSAR and Mobility are still
+on Python 3.10, which is end-of-life: moving them is open work.
 
 Supporting directories:
 
@@ -106,9 +111,9 @@ the trading layer has its own locked sequencing (`weespas_trade_architecture.md`
 | M3 — environmental and geographic base layers | technical **ACCEPTED WITH LIMITATIONS** (2026-11-24); distribution **NOT CLEARED** (legal review) | [09](docs/insar-city-digital-twin/09-m3-environmental-acceptance.md) |
 | M3 rainfall providers — TAMSAT 3.1, NASA GPM IMERG V07B (ADR-0013) | TAMSAT **implemented and verified on real acquired data** (2020, 12 months; 2026-12-01); IMERG **implemented, verified on synthetic fixtures only** (real granules need an Earthdata account) | [`dev/rainfall/README.md`](dev/rainfall/README.md) |
 | M4 — county-wide building inventory | **implemented and executed on real data; not accepted** (needs a reference sample) | [`twin/inventory/README.md`](twin/inventory/README.md) |
-| M5.1 — permanent identity foundation | **implemented**; the full-scale three-county evidence population is **NOT VERIFIED** and **DEFERRED — POST-ENGINEERING DATA POPULATION** (it follows the engineering phase; 15 of 27 files reported loaded by the most advanced attempt, no completion report); the importer's engineering is verified on the representative 120k sample (acceptance register §2.1); M5.1c is **open**: its Stage I checks were rerun on the integrated tree on 2026-12-01 (acceptance register §3), Stage II (the measured importer comparison) is being measured, and its original acceptance contract is missing from the machine, so the lettered gates cannot be closed yet — none of it is signed off | [11](docs/insar-city-digital-twin/11-m5-1-identity-foundation.md), [runbook](docs/insar-city-digital-twin/m5-1/full-scale-runbook.md), [M5.1c](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md) |
+| M5.1 — permanent identity foundation | **implemented**; the full-scale three-county evidence population is **loaded and verified** (2026-12-02: 27 datasets, 32 048 704 rows reconciled, replay 0 stored, deep read-back 27 / 27 — [report](docs/insar-city-digital-twin/m5-1/full-scale-verification-report.md); awaiting the owner's acceptance); the importer's engineering is verified on the representative 120k sample (acceptance register §2.1); M5.1c is **open**: its Stage I checks were rerun on the integrated tree on 2026-12-01 (acceptance register §3), Stage II (the measured importer comparison) is being measured, and its original acceptance contract is missing from the machine, so the lettered gates cannot be closed yet — none of it is signed off | [11](docs/insar-city-digital-twin/11-m5-1-identity-foundation.md), [runbook](docs/insar-city-digital-twin/m5-1/full-scale-runbook.md), [M5.1c](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md) |
 | M5.2 Workstream 1 — identity operations, twin API, review workbench, security hardening | **implemented**; engineering acceptance in progress (register) | [12](docs/insar-city-digital-twin/12-m5-2-identity-operations.md), [`m5-2/`](docs/insar-city-digital-twin/m5-2/ws1-bandit-closure-report.md) |
-| M5.2 Workstream 2 — Weespas listings, Commerce shops, InSAR references → `wsp:` identities | **implemented, uncommitted — NOT ACCEPTED** (awaiting human review and owner approval; no real record linked) | [13](docs/insar-city-digital-twin/13-m5-2-ws2-application-integration.md) |
+| M5.2 Workstream 2 — Weespas listings, Commerce shops, InSAR references → `wsp:` identities | **implemented (committed by the owner as `1a7ef10`) and verified in CI** — suites on SQLite and PostgreSQL, and the release-tier cross-service check over real processes (2026-12-02; hardening uncommitted); **NOT ACCEPTED**; no real record linked | [13](docs/insar-city-digital-twin/13-m5-2-ws2-application-integration.md) |
 | M6 – M16 (3D, real InSAR, hazards, infrastructure, field intelligence, 4D, production release) | **not started** | [07](docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md) |
 | Trading layer: Commerce | **implemented** (live payment rail pending) | [`commerce/README.md`](commerce/README.md) |
 | Trading layer: Mobility | **dispatch spine implemented**; bargaining, settlement and durable store planned | [`mobility/README.md`](mobility/README.md) |
@@ -143,8 +148,9 @@ accuracy.
 
 **Sequencing (owner direction of 2026-12-01, established; not reopened):** complete the software engineering phase
 and its required engineering verification **first**; then the full-scale project data population (the M5.1
-three-county population, 27 datasets, 32 048 704 rows); then real-world matching accuracy evaluation. The deferred
-population keeps its acceptance criteria and is not a prerequisite for finishing the engineering phase. Future
+three-county population, 27 datasets, 32 048 704 rows); then real-world matching accuracy evaluation. (The owner
+has since ordered that population: it was completed and verified on 2026-12-02 — M5.1 row above. Real-world
+evaluation remains deferred.) Future
 professional data contributions (ADR-0014) are a separate planned capability, not this population. Rules for every
 assignment: [engineering collaboration standard](docs/engineering-collaboration-standard.md).
 
@@ -156,7 +162,7 @@ assignment: [engineering collaboration standard](docs/engineering-collaboration-
 3. Real IMERG acquisition, as soon as a NASA Earthdata account exists.
 4. The owner decisions that change software: OD-12 (database-enforced dwelling privacy), OD-15 (Mobility revocation),
    OD-21 (the milestone of the data-contribution platform), OD-22 … OD-25 (the privacy policy's decisions).
-5. Then move into real-world evaluation and the review of M5.2 Workstream 2 (implemented, not accepted).
+5. Then move into real-world evaluation and the review of M5.2 Workstream 2 (implemented and verified in CI, not accepted).
 
 ## Development and verification policy (local only)
 

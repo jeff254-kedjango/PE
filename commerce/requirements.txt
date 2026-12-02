@@ -1,7 +1,10 @@
-# Commerce service — pinned to weespas's proven SYNC stack (commerce is request/response;
+# SHARED-PACKAGE RULE (ci/README.md "Python and shared packages"): Weespas, Commerce and the twin run on ONE
+# Python (ci/python-version) and resolve every package that more than one of them uses to the SAME version.
+# ci/scripts/check_shared_pins.py fails the run when a lock disagrees. Change a shared pin in all three at once.
+# Commerce service — the same SYNC stack as weespas (commerce is request/response;
 # async/asyncpg is reserved for the realtime mobility service per the architecture doc §4).
-fastapi==0.104.1
-uvicorn==0.24.0
+fastapi==0.162.0
+uvicorn==0.54.0
 # uvicorn's fast loop + HTTP parser — picked up automatically when installed. Measured: 10–25 %
 # less CPU per request on the authority, commerce and Weespas paths (dev/bench/RESULTS.md, A/B).
 uvloop==0.19.0
@@ -9,10 +12,10 @@ httptools==0.6.1
 SQLAlchemy==2.0.23
 psycopg2-binary==2.9.9
 GeoAlchemy2==0.14.3        # PostGIS Geometry/Geography column types for SQLAlchemy 2.0
-pydantic==2.5.0
+pydantic==2.14.2
 pydantic-settings==2.1.0
-PyJWT==2.9.0              # RS256 VERIFY only — matches the audited InSAR verifier (not jose)
-cryptography==46.0.7      # RSA primitives behind PyJWT RS256
+PyJWT==2.15.1             # RS256 VERIFY only — matches the audited InSAR verifier (not jose)
+cryptography==50.0.2      # RSA primitives behind PyJWT RS256
 redis==7.4.0             # pinned for the DEFERRED revocation denylist (settlement path); unused this increment
-pytest==8.3.4
-httpx==0.27.2
+pytest==9.2.0
+httpx==0.28.1

@@ -1,34 +1,37 @@
-annotated-types==0.7.0
-anyio==3.7.1
+# SHARED-PACKAGE RULE (ci/README.md "Python and shared packages"): Weespas, Commerce and the twin run on ONE
+# Python (ci/python-version) and resolve every package that more than one of them uses to the SAME version.
+# ci/scripts/check_shared_pins.py fails the run when a lock disagrees. Change a shared pin in all three at once.
+annotated-types==0.8.0
+anyio==4.16.0
 async-timeout==5.0.1
 bcrypt==4.0.1
-cffi==2.0.0
-click==8.3.2
+cffi==2.1.1
+click==8.5.0
 colorama==0.4.6
-cryptography==46.0.7
+cryptography==50.0.2
 ecdsa==0.19.2
 exceptiongroup==1.3.1
-fastapi==0.104.1
-greenlet==3.4.0
+fastapi==0.162.0
+greenlet==3.5.6
 h11==0.16.0
-idna==3.12
+idna==3.20
 passlib==1.7.4
 psycopg2-binary==2.9.9
-pyasn1==0.6.3
-pycparser==3.0
-pydantic==2.5.0
+pyasn1==0.6.5
+pycparser==3.11
+pydantic==2.14.2
 pydantic-settings==2.1.0
-pydantic_core==2.14.1
-python-dotenv==1.2.2
-python-jose==3.3.0
+pydantic_core==2.50.2
+python-dotenv==1.2.4
+python-jose==3.5.0
 redis==7.4.0
 rsa==4.9.1
 six==1.17.0
 sniffio==1.3.1
 SQLAlchemy==2.0.23
-starlette==0.27.0
-typing_extensions==4.15.0
-uvicorn==0.24.0
+starlette==1.7.0
+typing_extensions==4.16.0
+uvicorn==0.54.0
 # uvicorn's fast loop + HTTP parser — picked up automatically when installed. Measured: 10–25 %
 # less CPU per request on the authority, commerce and Weespas paths (dev/bench/RESULTS.md, A/B).
 uvloop==0.19.0
@@ -36,10 +39,10 @@ httptools==0.6.1
 geoip2==4.8.0
 celery==5.4.0
 flower==2.0.1
-pytest==8.3.4
-httpx==0.27.2
+pytest==9.2.0
+httpx==0.28.1
 alembic>=1.13
-duckdb>=1.0  # P4a: read InSAR footprints for the listing->building resolver
+duckdb==1.5.6  # P4a: read InSAR footprints for the listing->building resolver
 requests==2.34.2  # billing: M-Pesa Daraja STK Push / STK Query
-Pillow==13.0.0  # services/image_processing (imported at app start: media + avatar downscale). 13.0.0 needs Python >= 3.11: weespas runs on 3.12 (ci/lib.sh pe_python_version)
+Pillow==13.0.0  # services/image_processing (imported at app start: media + avatar downscale). 13.0.0 needs Python >= 3.11 (ci/python-version)
 python-multipart==0.0.32  # FastAPI UploadFile/Form parsing (media + avatar uploads)

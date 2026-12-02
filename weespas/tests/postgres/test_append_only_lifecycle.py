@@ -42,8 +42,11 @@ TABLES = {  # table → (trigger, function, message the guard raises)
 }
 HEAD, PREVIOUS_HEAD = "e8f9a0b1c2d3", "d7e8f9a0b1c2"    # the guard migration under test, and the one before it
 # The head of the migration tree. Later revisions follow the guard migration (f9a0b1c2d3e4:
-# listing_building_identity, M5.2 Workstream 2), so "the tree's head" and "the guard revision" differ.
-TREE_HEAD = "f9a0b1c2d3e4"
+# listing_building_identity, M5.2 Workstream 2; then a0b1c2d3e4f5: property documents), so "the
+# tree's head" and "the guard revision" differ. FOLLOWING_REVISIONS is the chain from the guard
+# revision's successor up to the head, in order.
+FOLLOWING_REVISIONS = ("f9a0b1c2d3e4", "a0b1c2d3e4f5")
+TREE_HEAD = FOLLOWING_REVISIONS[-1]
 MIGRATION = REPO / "weespas/migrations/versions/e8f9a0b1c2d3_append_only_guards_on_existing_databases.py"
 
 
@@ -225,7 +228,10 @@ def test_exactly_one_head_and_it_follows_the_previous_one():
     script = ScriptDirectory.from_config(Config(str(REPO / "weespas/alembic.ini")))
     assert script.get_heads() == [TREE_HEAD]
     assert script.get_revision(HEAD).down_revision == PREVIOUS_HEAD
-    assert script.get_revision(TREE_HEAD).down_revision == HEAD
+    # The head descends from the guard revision through an unbranched chain.
+    chain = (HEAD,) + FOLLOWING_REVISIONS
+    for parent, child in zip(chain, chain[1:]):
+        assert script.get_revision(child).down_revision == parent
 
 
 # ---- the lifecycle -----------------------------------------------------------------------------

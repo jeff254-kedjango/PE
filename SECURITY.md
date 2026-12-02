@@ -1168,3 +1168,38 @@ database only the owner role may create large objects (any role could, by Postgr
 
 Independent assessment status and scope: [`docs/production-readiness/SECURITY_ASSESSMENT_READINESS.md`](docs/production-readiness/SECURITY_ASSESSMENT_READINESS.md)
 — **not yet performed**.
+
+## 15. Documents an owner uploads to a listing: owner-chosen visibility (added 2026-12-02)
+
+Policy: [`docs/privacy/README.md` §2.3](docs/privacy/README.md). Code: `weespas/routers/property_documents.py`,
+`weespas/services/property_document_service.py`, `weespas/services/property_document_tasks.py`. Awaiting owner
+review; the frontend screens are not built.
+
+- **One access rule** (`can_access`) decides the list and the download: the owning agent always; anyone else only
+  while the listing is active and the document is `public`, or `interested` and the caller is an interested user
+  (signed in, and has saved the listing or holds an active location unlock). Role gives nothing: an administrator
+  or staff member who is not the owner is an ordinary caller. A refusal is the 404 of a document that does not
+  exist — a private document is not confirmed to exist.
+- **Not under the public mount.** Files are written to `PRIVATE_DOCUMENT_DIR` (0700 / 0600), never under
+  `UPLOAD_DIR`, which `/uploads` serves to everyone (§13). The application refuses to start, and every storage call
+  refuses, when the private directory is the upload directory or inside it. Storage keys are generated
+  (`<32 hex>.<ext>`) and matched against that pattern before they are joined to the directory; the client's file
+  name is never used as a path. Type is checked twice (declared content type and magic bytes: PDF, PNG, JPEG, WebP),
+  size while streaming (`property_document_max_bytes`).
+- **No silent choice.** A write that sets or changes the visibility is applied only with the choice named and
+  `acknowledged=true`; otherwise nothing is stored and the response (409 `confirmation_required`) carries the three
+  choices with their consequences in plain language. `private` is the offered default.
+- **History, not a flag.** Every upload, change of choice, withdrawal or reactivation of the listing and deletion is
+  a row of `property_document_events` (insert-only in the application). Availability is computed from it; the
+  retention job (`documents.retention_sweep`) deletes only a floor plan that the history shows was never retrievable
+  by users in its first six months, re-reads the row and its history before deleting, and changes no choice.
+- **What is returned to a non-owner:** id, kind, title, type, size, `public` | `interested`. Never the uploader, the
+  original file name, the storage key or another document.
+- **Known limits (tracked):** downloads are not individually audited; the history table has no database-level
+  append-only guard (unlike `notification_audit`, `payment_ledger`); the Weespas service roles read the rows like
+  every other Weespas table; backup / restore of the private directory is not integrated (`ops/README.md` §3.4);
+  no malware scanning; who counts as "interested" and the reminder lead times await the owner's confirmation
+  (decision register OD-26).
+- **Tests:** `weespas/tests/test_property_documents_*.py` (visibility × caller × listing state on both the list and
+  the download; the static mount cannot serve the store; no personal data in non-owner responses) and, over real
+  processes, the documents section of `dev/e2e/ws2_identity_e2e.py` (`ci/test-cross-service.sh release`).

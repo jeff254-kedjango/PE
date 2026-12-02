@@ -65,6 +65,28 @@ PRIV-PROP-05; their execution status is in the Workstream 2 handover. Only synth
 | `twin_api`, `twin_reviewer` (database) | — | ⚠ allow with SQL — the OD-12 gap, unresolved | ⚠ allow | — | deny |
 | Weespas service roles (database) | ⚠ allow — they read `listing_building_identity` as they read `addresses` (PRIV-ENF-02) | — | — | — | `weespas_app` writes it |
 
+## 1b. Documents an owner uploads to a listing (floor plans, building plans) — built 2026-12-02, awaiting owner review
+
+Authorisation rule: `weespas/services/property_document_service.py::can_access` (the one rule behind the list and
+the download) and `verify_property_owner_only` (owner = the listing's owning agent; no administrator bypass) for
+every write. Evidence: `weespas/tests/test_property_documents_access.py` (every cell below, for the list and for the
+download, with the listing active and withdrawn) and, over real processes, `dev/e2e/ws2_identity_e2e.py`.
+The owner chooses the column per document and is told the consequences before confirming ([policy §2.3](README.md)).
+
+| Actor | Document **public** | Document **interested users only** | Document **private** | Upload / change the choice / delete | Deleted document, or listing withdrawn |
+|---|---|---|---|---|---|
+| Public / unauthenticated | **allow** (list, download) | deny — 404, as a document that does not exist | deny (404) | deny | deny (404) |
+| Ordinary user | allow | deny (404) | deny (404) | deny | deny (404) |
+| **Interested user** — signed in and has saved the listing, or holds an active location unlock | allow | **allow** | deny (404) | deny | deny (404) |
+| Another agent | allow | deny (404) unless interested as a user | deny (404) | deny (403) | deny (404) |
+| Staff, administrator | allow | deny (404) unless interested as a user — **no bypass** | deny (404) — **no bypass** | deny (403) | deny (404) |
+| **Owner** (the listing's owning agent) | allow | allow | **allow** | **allow** — a choice is applied only with the consequences acknowledged | sees the record of a deleted document (no file); full access while the listing is withdrawn |
+| Retention job (`documents.retention_sweep`) | — | — | — | deletes only a floor plan never available in its six months; changes no choice | — |
+| Weespas service roles (database) | ⚠ read the rows (titles, choices, history) as they read every Weespas table (PRIV-ENF-02); the files are on disk, mode 0600 | | | `weespas_app`, `weespas_worker` write | |
+
+A non-owner is shown, per document: its id, kind, title, type, size and whether it is public or interested-only —
+never the uploader, the original file name, the storage location or the existence of a private document.
+
 ## 2. Weespas (accounts, contact, listings) — baseline for its workstreams
 
 | Data category | Operation | Public | User | Agent | Staff | Admin | Service identity | Authorisation rule | Evidence |
@@ -74,6 +96,7 @@ PRIV-PROP-05; their execution status is in the Workstream 2 handover. Only synth
 | Account | delete | deny | request only | request only | request (admin approves) | ⚠ allow — hard delete, no record | — | `require_admin`; `DeletionRequest` | `tests/test_deletion_requests.py` |
 | Roles | grant / revoke | deny | deny | deny | deny | allow (no durable record — PRIV-STAFF-04) | — | `require_admin` | `tests/test_rbac.py` |
 | Listing (property) | create / update / delete | deny | deny | allow — own listings only | allow as agent | ⚠ allow — any listing, no record (PRIV-PROP-04) | — | `require_agent` + `verify_property_ownership` | `tests/test_rbac.py` |
+| Listing documents (floor plans, building plans) | read | see §1b | | | | | — | `can_access` | `tests/test_property_documents_access.py` |
 | Listing exact location, street address | reveal | deny | allow inside an entitlement window (PRIV-DEF-02) | same | same | same | — | `routers/reveal.py` entitlement | `tests/test_reveal_endpoint.py` |
 | Agent business contact | read | ⚠ allow (PRIV-DEF-05, awaiting OD-25) | allow | allow | allow | allow | — | none (public route) | — |
 | Contact-form submissions | create / read | create only | create only | no read route | no read route | no read route | — | none for create; no read endpoint exists | — |

@@ -1,8 +1,9 @@
 # PE/dev — local launchers for the whole stack
 
 Weespas, InSAR, Commerce, Mobility and the twin API, each on its own port and (for the backends) its own Python
-venv. The venvs are **mandatory**: the services pin different FastAPI / Pydantic versions, and Weespas needs
-Python 3.12 while the others run on 3.10 — they cannot share one environment.
+venv. The venvs are **mandatory**: each service has its own lock. Weespas, Commerce and the twin run on the same
+Python (3.12.16, `ci/python-version`) with the same version of every package they share (`ci/README.md`); InSAR and
+mobility still run on 3.10 with their own pins — they cannot share an environment with the others.
 
 ## Ports (no collisions)
 

@@ -225,3 +225,56 @@ verification). Nothing here is an owner approval.
 * **Open:** the CHIRPS per-file size limit (12 MiB) is an estimate — the official host was unreachable, so no
   artifact was measured (fails closed). Environment-proxy support is an owner decision (OD-20).
 
+
+## Status of 2026-12-02 — one Python and one web stack for Weespas, Commerce and the twin
+
+Owner directive of 2026-12-02 (long-term supported environments, shared-package consistency). Working tree on top of
+`1a7ef10`, not committed. Rule and reasons: [`ci/README.md` — Python and shared packages](README.md).
+
+* **Interpreter.** Commerce and the twin ran on Python 3.10, end-of-life since 2026-10-01
+  (<https://devguide.python.org/versions/>, read 2026-12-02). All three now run on **3.12.16** (`ci/python-version`;
+  `ci/lib.sh` refuses another patch release for them). InSAR, mobility and the tools are still on 3.10 — open.
+* **Shared packages.** Weespas and Commerce were on FastAPI 0.104.1 / Starlette 0.27.0 / Pydantic 2.5.0 /
+  anyio 3.7.1 / cryptography 46.0.7 / PyJWT 2.9.0 / pytest 8.3.4 — the pins this file had recorded as "ACCEPTED
+  pending upgrade". They are now on the versions the twin already ran (FastAPI 0.162.0, Starlette 1.7.0,
+  Pydantic 2.14.2, anyio 4.16.0, cryptography 50.0.2, PyJWT 2.15.1, httpx 0.28.1, uvicorn 0.54.0, pytest 9.2.0, …):
+  35 packages shared by two or three of the locks, **one version each**, enforced by
+  `ci/scripts/check_shared_pins.py` (run by `pe_setup_venv`; self-tests in `ci/tests/test_shared_pins.py`).
+  Weespas only: `python-jose` 3.3.0 → 3.5.0 and `pyasn1` 0.6.3 → 0.6.5.
+* **Advisories per lock** (OSV-Scanner 2.7.0, this day's database). `ci/security/vulnerability-baseline.json` was
+  refreshed from the scan with `--write-baseline`, which approves nothing: 11 entries that no longer apply were
+  removed (`idna` 3.12.0, `pyasn1` 0.6.3 ×7, `python-jose` 3.3.0 ×3) and 45 entries now name fewer locks (32 no longer
+  apply to `commerce.txt` / `weespas.txt`; 13 npm entries no longer apply to the InSAR frontend lock). No entry was
+  added: the repository's baseline holds approvals only (its self-test refuses a `TRIAGE` entry), so the unapproved
+  advisories below are not in it and block at scan time. 82 → 71 entries:
+
+  | Lock | Before | After |
+  |---|---|---|
+  | `commerce.txt` | 32 (2 CRITICAL, 13 HIGH) | **0** |
+  | `weespas.txt` | 27 (2 CRITICAL, 15 HIGH) | **2**: `ecdsa` 0.19.2 (HIGH, no fixed release — accepted before) and `python-jose` 3.5.0 (CRITICAL, below) |
+  | `twin.txt` | 0 | 0 |
+  | `mobility.txt` | 32 | 32 — unchanged, not part of this change |
+
+* **`deps-vulnerabilities` FAILS — three advisories need a person's decision** (not in the baseline; nothing was
+  accepted on anyone's behalf):
+  1. `python-jose` 3.5.0, GHSA-3qf3-8w2g-rqmx, CRITICAL — the algorithm-confusion advisory this file had accepted for
+     3.3.0 "pending upgrade" was extended (DER-encoded public keys) and has **no fixed release**; 3.5.0 is the newest.
+     Moving to 3.5.0 removed the two other `python-jose` advisories. The lasting fix is to verify Weespas tokens with
+     PyJWT (2.15.1, already used by Commerce and the twin) — a change to Weespas' authentication code, not done here.
+  2. `react-router` 6.30.3 (weespas-frontend), GHSA-x8j4-g9rr-8j87, HIGH — published after the baseline; fixed only
+     in 7.18.3 / 8.3.1 (a major upgrade of the router). Also GHSA-7m2v-44vx-v55w (MODERATE).
+  3. `ws` 8.21.0 (weespas-frontend, development tooling), GHSA-37g9-w4hg-h9qr, HIGH — fixed in 8.23.0.
+  Items 2 and 3 are in the frontend's npm lock, which this change did not touch.
+* **`sast-bandit`, `sast-nosec-audit`, `sast-ruff` pass.** One new finding was introduced by the M5.2 WS2 work and is
+  fixed: `InSAR-Final-main/backend/scripts/building_references.py` assembled a DuckDB statement with an f-string
+  (B608); it now uses two literal statements and a bound parameter. 198 findings against the 199 of the baseline,
+  0 pairs worse; `ci/baselines/bandit.json` unchanged.
+* **A defect of the CI itself, found and fixed.** A `pip install` that timed out left an empty virtualenv which
+  `pe_setup_venv` stamped as good and `check_python_lock.py` passed ("0 installed, 8 pinned"); the next step died on
+  a missing program. A failed install is now fatal and leaves no virtualenv, and the lock check fails when a
+  required package is not installed (`ci/tests/test_python_lock_check.py`).
+* **A weakness of two coverage tests, found and fixed.** On FastAPI 0.162 `app.routes` no longer lists the routes of
+  an included router. `weespas/tests/test_authority_coverage.py` and `commerce/tests/test_authority_coverage.py`
+  walked `app.routes`: their "no unprotected route" assertion would have held on an almost empty list. They now
+  enumerate through the framework's route iterator (`tests/route_inventory.py`); Commerce: 66 routes require the
+  session authority, 1 is optional, 3 are public.

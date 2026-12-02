@@ -106,8 +106,16 @@ def authority(monkeypatch, db_session):
     monkeypatch.setattr(settings, "commerce_auth_epoch_redis_url", "redis://127.0.0.1:1/0")
     monkeypatch.setattr(session_authority, "_local", threading.local())   # fresh per-thread clients
 
+    # ONE db_session — one SQLite connection — serves every request of a test, also the 12 threads of
+    # test_concurrent_requests_…. A connection is not for concurrent use: Python 3.10's sqlite3 happened to
+    # tolerate it, 3.12's answers "bad parameter or other API misuse" (→ 503 database.unavailable), as psycopg2
+    # always did. So the requests take turns on the DATABASE; what these tests are about — every request being
+    # decided by the session authority — is unaffected, and the authority is still called from all threads.
+    db_turn = threading.Lock()
+
     def _override():
-        yield db_session
+        with db_turn:
+            yield db_session
     app.dependency_overrides[get_db] = _override
     yield a
     app.dependency_overrides.pop(get_db, None)

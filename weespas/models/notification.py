@@ -28,6 +28,9 @@ from PE.weespas.core.database import Base
 
 # Notification kinds (extensible — add a constant, no migration needed).
 KIND_LISTING_VERIFICATION = "listing_verification"
+# Reminders, warnings and deletion notices about a listing owner's documents
+# (services/property_document_tasks.py — the daily retention sweep).
+KIND_PROPERTY_DOCUMENT = "property_document"
 
 
 class Notification(Base):

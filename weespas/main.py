@@ -21,6 +21,7 @@ from PE.weespas.routers.agents import router as agents_router
 from PE.weespas.routers.admin import router as admin_router
 from PE.weespas.routers.staff import router as staff_router
 from PE.weespas.routers.media import router as media_router
+from PE.weespas.routers.property_documents import router as property_documents_router
 from PE.weespas.routers.analytics import router as analytics_router
 from PE.weespas.routers.favorites import router as favorites_router
 from PE.weespas.routers.dismissals import router as dismissals_router
@@ -175,6 +176,7 @@ app.include_router(agents_router, prefix="/api/v1", tags=["agents"])
 app.include_router(admin_router, prefix="/api/v1", tags=["admin"])
 app.include_router(staff_router, prefix="/api/v1", tags=["staff"])
 app.include_router(media_router, prefix="/api/v1", tags=["media"])
+app.include_router(property_documents_router, prefix="/api/v1", tags=["property-documents"])
 app.include_router(analytics_router, prefix="/api/v1", tags=["analytics"])
 app.include_router(favorites_router, prefix="/api/v1", tags=["favorites"])
 app.include_router(dismissals_router, prefix="/api/v1", tags=["dismissals"])

@@ -70,18 +70,18 @@ case "$suite" in
     pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"
     # Pass 2 — the SAME suite on PostgreSQL + PostGIS (COMMERCE_TEST_DB=postgres, tests/conftest.py):
     # every db_session is a fresh database with the production schema. SQLite results are never
-    # evidence for PostgreSQL. Not run here — each ran in pass 1 — are four tests whose subject is
+    # evidence for PostgreSQL. Not run here — each ran in pass 1 — are three tests whose subject is
     # SQLite itself or a SQLite-only harness:
     #   test_sqlite_tz_parity          tests the SQLite timestamptz shim in conftest.py
     #   test_shop_ranking (2 tests)    their fixture writes reviews for an order id that does not
     #                                  exist; SQLite does not enforce the foreign key, PostgreSQL does
-    #   test_concurrent_requests_…     12 threads share ONE db_session (one connection) — SQLite's
-    #                                  StaticPool tolerates it, a psycopg2 connection does not
+    # (Until 2026-12-02 a fourth was deselected: test_concurrent_requests_…, whose 12 threads shared ONE
+    # db_session. Its fixture now makes the requests take turns on that connection — Python 3.12's sqlite3
+    # refuses concurrent use of a connection as psycopg2 always did — so it runs in both passes.)
     COMMERCE_TEST_DB=postgres pe_pytest "$suite-postgres" commerce "$dir" tests \
       --deselect tests/test_sqlite_tz_parity.py::test_datetime_reads_back_tz_aware_utc \
       --deselect tests/test_shop_ranking.py::TestComputeShopScores::test_sales_dominates_composite \
       --deselect tests/test_shop_ranking.py::TestComputeShopScores::test_composite_settles_ties_when_no_sales \
-      --deselect tests/test_session_authority.py::test_concurrent_requests_are_each_decided_by_the_authority \
       "$@"
     pe_floor "$suite-postgres" "$PE_REPORTS/$suite-postgres.junit.xml" "$@"
     ;;

@@ -20,9 +20,10 @@ FastAPI + SQLAlchemy on PostgreSQL, Celery + Redis, **Python 3.12**.
 | Structural flags and their review (`structural_flags.py`, `flag_reviews.py`) and the InSAR bridge (`insar.py`, `insar_telemetry.py`, RS256 telemetry tokens) | **Implemented and verified** |
 | Billing and metering (`billing.py`, `metering.py`): the no-wallet settlement rule (`../billing_architecture.md`); M-Pesa STK callback | **Implemented**; the provider is exercised only against a local stub in tests |
 | Notifications (`notifications.py`, append-only `notification_audit`) | **Partially implemented**: delivery to owners, authorities and tenants (work_flow §5, P4c / P4d) is **not implemented** |
-| Database roles and schema | **Implemented and verified**: `weespas_owner` / `weespas_migrator` / `weespas_app` / `weespas_worker` / `weespas_authority`; Alembic (16 revisions, head `f9a0b1c2d3e4`); verify-only start-up in production (`ops/README.md`) |
+| Database roles and schema | **Implemented and verified**: `weespas_owner` / `weespas_migrator` / `weespas_app` / `weespas_worker` / `weespas_authority`; Alembic (17 revisions, head `a0b1c2d3e4f5`); verify-only start-up in production (`ops/README.md`) |
 | Listing → InSAR building resolution (`services/insar_resolver.py`) | **Implemented** as a geometric rule; unchanged by M5.2 Workstream 2 (the row below sits beside it) |
-| Listing → permanent building identity, M5.2 Workstream 2 (`models/building_identity.py`, `services/building_reference_service.py`, `scripts/building_references.py export / apply`, `GET /properties/{id}/building-identity`, `GET /insar/shops/by-building`, the identity guard in `GET /insar/shops/near`) | **Implemented; tests written but NOT yet executed** (no Python 3.12 interpreter was available when it was written; the PostgreSQL suite was not run either). The twin issues the `wsp_id`; Weespas exports references and applies the twin's result, never guesses one. A listing's `wsp_id` is as private as its exact coordinates: owner-only, in no public response, never logged; bundle / result files are mode 0600 and outside the repository |
+| Listing → permanent building identity, M5.2 Workstream 2 (`models/building_identity.py`, `services/building_reference_service.py`, `scripts/building_references.py export / apply`, `GET /properties/{id}/building-identity`, `GET /insar/shops/by-building`, the identity guard in `GET /insar/shops/near`) | **Implemented and tested** — SQLite and PostgreSQL suites, and the cross-service check over real processes (2026-12-02); not accepted. The twin issues the `wsp_id`; Weespas exports references and applies the twin's result, never guesses one. A listing's `wsp_id` is as private as its exact coordinates: owner-only, in no public response, never logged; bundle / result files are mode 0600 and outside the repository |
+| Documents an owner uploads to a listing — floor plans, building plans (`models/property_document.py`, `services/property_document_service.py`, `routers/property_documents.py`, `services/property_document_tasks.py`): the owner chooses **public / private / interested users only** per document and confirms after being shown the consequences; files in a private directory (`PRIVATE_DOCUMENT_DIR`, never under the public `/uploads` mount) served only through the authorised route; availability history; daily `documents.retention_sweep` (a floor plan never available to users in its first six months is deleted; inbox reminders). Privacy policy §2.3, `docs/privacy/` | **Backend implemented and tested** (SQLite, and over real processes in `dev/e2e/ws2_identity_e2e.py`); awaiting owner review. **Not built:** the frontend screens; backup / restore of the private directory; a database-level append-only guard on the history table. Details awaiting the owner: register OD-26 |
 | **Adaptive multi-purpose data contribution** (below) | **Planned for a future milestone**: architectural principle agreed (ADR-0014); **not implemented** |
 
 **Real-world matching accuracy and performance evaluation are deferred until completion of the software engineering
@@ -82,8 +83,9 @@ ci/test-e2e.sh pr                      # browser journeys against a throwaway st
 
 ## Limitations
 
-- The production runtime must be Python 3.12, because Pillow 13.0.0 does not install on 3.10. This is owner
-  decision OD-19.
+- The production runtime must be Python 3.12 (CI and development: exactly 3.12.16, `ci/python-version` — the same
+  interpreter as Commerce and the twin). Pillow 13.0.0 does not install on 3.10, which is end-of-life since
+  2026-10-01. This is owner decision OD-19.
 - 12 older ad-hoc schema scripts (`add_*.py`, `migrate_*.py`, `backfill_*.py`) remain in this directory; under the
   role model they fail with *permission denied* by design.
 - `main.py` allows all CORS methods and headers; restrict them in production (`STATE.md`).

@@ -158,6 +158,22 @@ def measured_import(cluster, name: str, run_dir: Path, log: Path, args: list[str
     db = C.TwinDB(cluster, name, P.TWIN) if existing else X.new_database(cluster, name)
     lsn0, s0, t0 = wal_lsn(db), db_stats(db), time.time()
     rep = cli_import(db, run_dir, log, *args)
+    if rep["outcome"] == "already_complete":
+        # --attach to an import an EARLIER invocation completed: the importer loads nothing and returns no
+        # reconciliation (it reconciles only an import it finishes itself). The record of this step is then the
+        # database as it is NOW, reconciled read-only against the manifest and the files (record=False: no event is
+        # written, nothing changes). Without this the harness stopped here with KeyError('reconciliation') and never
+        # reached the repeat imports, the replay and the deep verification (CONFIRMED 2026-12-02 on the full-scale
+        # cluster: full-scale-verify-20261202T065034Z/run.out).
+        eng = db.worker()
+        try:
+            v = I.verify(eng, rep["processing_run_id"], run_dir=run_dir, record=False,
+                         options=I.Options(statement_timeout_s=7200))
+        finally:
+            eng.dispose()
+        rep["reconciliation"] = v["reconciliation"]
+        rep["status"] = v["status"]          # PASS only if complete, reconciled and every file matches the manifest
+        rep["files_at_attach"] = v["files"]
     s1 = db_stats(db)
     rec = {"database": name, "outcome": rep["outcome"], "status": rep["status"], "wall_seconds": round(time.time() - t0, 2),
            "importer_seconds": rep["seconds"], "importer_peak_rss_mb": rep["peak_rss_mb"], "rates": rates(rep),
@@ -167,6 +183,10 @@ def measured_import(cluster, name: str, run_dir: Path, log: Path, args: list[str
            "database_delta": {k: s1[k] - s0[k] for k in s0}, "reconciliation_status": rep["reconciliation"]["status"],
            "integrity": rep["reconciliation"]["integrity"], "tables": rep["reconciliation"]["tables"],
            "load_average": list(os.getloadavg())}
+    if rep["outcome"] == "already_complete":
+        rec["files_at_attach"] = rep["files_at_attach"]
+        rec["note_already_complete"] = ("nothing was loaded: the import was already complete; reconciliation and "
+                                        "tables are the read-only reconciliation of the database at this step")
     return db, rec, rep
 
 

@@ -386,15 +386,19 @@ def test_the_migration_creates_exactly_the_models_table_and_downgrades_cleanly()
     assert not inspect(by_migration).has_table("listing_building_identity")
 
 
-def test_one_head_follows_the_previous_one_and_the_table_is_managed():
+def test_the_revision_follows_the_previous_one_and_the_table_is_managed():
     from alembic.config import Config
     from alembic.script import ScriptDirectory
     from PE.weespas.core.database import Base
 
     script = ScriptDirectory.from_config(Config(str(WEESPAS / "alembic.ini")))
-    assert script.get_heads() == [REVISION]
+    # No longer the head (a0b1c2d3e4f5, property documents, follows it — the head assertions live in
+    # tests/test_property_documents_migration.py); its own place in the chain is unchanged.
+    heads = script.get_heads()
+    assert len(heads) == 1 and heads != [REVISION]
     assert script.get_revision(REVISION).down_revision == "e8f9a0b1c2d3"
-    assert len(list(script.walk_revisions())) == 16
+    assert script.get_revision(heads[0]).down_revision == REVISION
+    assert len(list(script.walk_revisions())) == 17
 
     env = (WEESPAS / "migrations" / "env.py").read_text()
     managed = set(re.findall(r'"([a-z_]+)"', re.search(r"MANAGED_TABLES = \{(.*?)\}", env, re.S).group(1)))

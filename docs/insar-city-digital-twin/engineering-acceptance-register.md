@@ -85,15 +85,15 @@ got two hashes; that was fixed in tool 1.1.0. The bundle of record is now `rainf
 
 ---
 
-## 2. M5.1 — the M4-to-Twin importer, and the deferred full-scale population
+## 2. M5.1 — the M4-to-Twin importer, and the full-scale population
 
 Two different things, kept apart as the owner's direction requires:
 - **§2.1 the importer — engineering, verified now.** Its data contracts, database behaviour, accounting,
   reconciliation, integrity, resumability, replay safety and resources, on the representative 120k real-data sample
   and in the test suites.
-- **§2.3 the full-scale population of the three counties — DEFERRED — POST-ENGINEERING DATA POPULATION.** 27
-  datasets, 32 048 704 rows. Still required; its conditions are unchanged and none is PASS. It is not a prerequisite
-  for completing this phase.
+- **§2.3 the full-scale population of the three counties — EXECUTED AND VERIFIED, 2026-12-02.** 27 datasets,
+  32 048 704 rows; every condition PASS. The owner ordered the resumption of the historical cluster (D-10 decided);
+  until then this entry read "deferred".
 
 A §2.1 result verifies the software within the sample's scope. It is not a full-scale result.
 
@@ -153,25 +153,33 @@ by ≈ 14 × at full scale; the outcome there is §2.3.
 | M51-PRE-04 | Database connection preflight (`database` check, 0 admission policies) | preflight **with** a database | needs the destination database of the run | **NOT RUN** — at scheduling | — |
 | M51-PRE-05 | Destination of the run — owner decision **D-10** (fresh dedicated cluster, or continue the historical one) | [owner-decisions.md](m5-1/owner-decisions.md) D-10, item 7 | **deferred until the population is scheduled**; then reassessed from that day's evidence. Not an engineering-phase blocker; nothing is asked of the owner now | **DEFERRED — POST-ENGINEERING DATA POPULATION** | — |
 
-### 2.3 The deferred full-scale population — its acceptance conditions (runbook §5), unchanged
+### 2.3 The full-scale population — its acceptance conditions (runbook §5)
 
-**Status: DEFERRED — POST-ENGINEERING DATA POPULATION.** None of these is PASS. Each is NOT RUN until the
-population runs. Not running it in this phase is the owner's sequencing, not a waiver.
+**Status: PASS (2026-12-02), awaiting the owner's acceptance.** One verification run on the completed import:
+`~/.local/share/pe-m5-identity/full-scale-closure-20261202T101623Z/import-benchmark-full.json` (exit 0; base commit
+`1a7ef10` + the uncommitted working tree fingerprinted in its launch record; Python 3.12.16). Report with the
+per-table and per-file numbers: [m5-1/full-scale-verification-report.md](m5-1/full-scale-verification-report.md).
+The import itself was completed on 2026-12-01 (`full-scale-resume-20261201T224811Z/`) and was not repeated.
 
 | # | Condition | Status |
 |---|---|---|
-| 1–3 | all source records, footprints, candidates, members and related evidence loaded (27 datasets, 32 048 704 rows) | **NOT RUN** |
-| 4 | every rejected record accounted for | **NOT RUN** |
-| 5 | no unexplained missing rows (`rows_expected = rows_checkpointed = rows_stored`) | **NOT RUN** |
-| 6 | no unexpected duplicates | **NOT RUN** |
-| 7 | no orphan relationships (20 integrity counts = 0) | **NOT RUN** |
-| 8 | manifest-to-database reconciliation, also against M4's accounting | **NOT RUN** |
-| 9 | completion state `complete` | **NOT RUN** |
-| 10 | two repeat invocations change nothing; a replay inserts nothing | **NOT RUN** |
-| 11 | deep row-for-row verification, 27/27 datasets | **NOT RUN** |
-| 12 | checksums of all 28 files at the import and at the deep verification | input side **PASS** today (M51-AUD-02); at the run **NOT RUN** |
-| 13 | runtime and resources recorded | **NOT RUN** (historical attempt 3, shared host, for orientation only: occurrences ≈ 5 570 rows/s, footprints ≈ 1 670, candidates ≈ 3 240; 16.77 M rows in 92.8 min) |
-| 14 | no identity or asset created as a side effect | **NOT RUN** |
+| 1–3 | all source records, footprints, candidates, members and related evidence loaded (27 datasets, 32 048 704 rows) | **PASS** — 11 tables equal the manifest |
+| 4 | every rejected record accounted for | **PASS** — 34 |
+| 5 | no unexplained missing rows (`rows_expected = rows_checkpointed = rows_stored`) | **PASS** — 0 outstanding |
+| 6 | no unexpected duplicates | **PASS** — 0 in 9 relations |
+| 7 | no orphan relationships (20 integrity counts = 0) | **PASS** — 20 / 20 are 0 |
+| 8 | manifest-to-database reconciliation, also against M4's accounting | **PASS** |
+| 9 | completion state `complete` | **PASS** |
+| 10 | two repeat invocations change nothing; a replay inserts nothing | **PASS** — 2 × `already_complete`; replay 32 048 704 rows read, 0 inserted (Google, Microsoft, OSM and all other files) |
+| 11 | deep row-for-row verification, 27/27 datasets | **PASS** — 32 048 704 rows compared |
+| 12 | checksums of all 28 files at the import and at the deep verification | **PASS** — both |
+| 13 | runtime and resources recorded | **PASS** (recorded; a resumed import is not one continuous measurement) |
+| 14 | no identity or asset created as a side effect | **PASS** — 0 assets, cross-references, admissions, ledger rows; 0 staging rows |
+
+Confirmed defect found on the way, in the acceptance harness and not in the importer: `dev/m5/import_benchmark.py`
+failed with `KeyError('reconciliation')` when attached to an import that was already complete (reproduced:
+`full-scale-verify-20261202T065034Z/run.out`). Fixed (a read-only reconciliation at that step), rehearsed on a
+synthetic run, then used.
 
 
 ## 3. M5.1c — verification closure
@@ -432,10 +440,99 @@ milestone mapping is owner decision OD-21.
 
 | Item | Status | What unblocks it |
 |---|---|---|
-| *(not an engineering-phase blocker)* M5.1 full-scale population | **DEFERRED — POST-ENGINEERING DATA POPULATION**; conditions §2.3 NOT RUN | scheduling after this phase; then D-10 reassessed from evidence, an idle host, the owner's terminal |
+| M5.1 full-scale population | **PASS** — executed and verified 2026-12-02 (§2.3) | the owner's acceptance |
 | M5.1c F1 / F2 and every individual lettered gate | BLOCKED | the original acceptance contract (or a re-issued one) |
 | M5.1c Stage II | level 1 NOT VERIFIED twice (repeatability, host windows); level 2 PASS; level 4 NOT RUN | level 4 (4 – 7 h, from the owner's terminal); a level-1 result on a host without slowdown windows; the contract for the lettered gates |
 | OD-12 database read restriction for dwellings | FAIL against the policy target; implementation BLOCKED | owner approval of an option and its sub-decisions; then D-6 (DPIA) before any real dwelling record |
 | IMERG real data | BLOCKED | NASA Earthdata Login account |
 | Browser suites | PASS: twin workbench 14 / 14, journeys (desktop) 47 / 47. The `release` tier (mobile) NOT RUN | — (run `ci/test-e2e.sh release` when the host is free) |
 | Proposed thresholds above | awaiting approval | owner |
+
+---
+
+## 9. Verification of 2026-12-02 — one environment, document sharing, WS2 in CI, M5.1 closure
+
+Owner directive "Long-term stable environments, D-12 privacy policy alignment and CI operational verification".
+**Source state of every result below:** base commit `1a7ef10e0247a657a5ed3412d709ef3cddf77d70` (`main`) plus the
+uncommitted working tree (nothing staged, nothing committed); its file list and SHA-256 fingerprint are in
+`~/.local/share/pe-evidence/final-2026-12-02/source-fingerprint.txt`. Environment: WSL2 Ubuntu 22.04, PostgreSQL
+14.24 + PostGIS 3.2, Redis 6.0.16; Python **3.12.16** for Weespas, Commerce and the twin. Evidence root (`$F`):
+`~/.local/share/pe-evidence/final-2026-12-02/` — one console file per command and `reports/<job>/` (JUnit, step
+table, logs). Earlier runs of the day that failed and were corrected are kept beside the final ones
+(`*.first-run*`). Environment-alignment evidence: `~/.local/share/pe-evidence/env-alignment-2026-12-02/`.
+
+### 9.1 Environment (ENV)
+
+| ID | Requirement | Verification | Result | Evidence |
+|---|---|---|---|---|
+| ENV-01 | Weespas, Commerce and the twin run on one exact, supported Python | `ci/python-version` = 3.12.16; `ci/lib.sh pe_base_python` refuses another patch release; each virtualenv's own interpreter queried; the WS2 check records the interpreter of each service process | **PASS** — 3.12.16 ×3 (before: 3.12.16 / 3.10.12 / 3.10.12; 3.10 is end-of-life since 2026-10-01) | `env-alignment…/python-versions-BEFORE.txt`, `…-AFTER.txt`, `python-versions.html` (official lifecycle page as fetched); `$F/reports/test-cross-service-release/ws2-identity-e2e/ws2-identity-e2e.json` → `interpreters` |
+| ENV-02 | Every package shared by two or three of them resolves to one version | `python3 ci/scripts/check_shared_pins.py 3.12.16 weespas commerce twin` (run by `pe_setup_venv` before every suite) | **PASS** — 35 shared packages, one version each (before: FAIL, 18 packages at two versions) | `env-alignment…/shared-pins-BEFORE.json`, `shared-pins-AFTER.json` |
+| ENV-03 | The installed environment is exactly the lock, and complete | `ci/scripts/check_python_lock.py` per virtualenv | **PASS** — weespas 80 / 80, commerce 35 / 35, twin 31 / 31 installed = pinned. **Confirmed defect fixed:** an environment whose install had failed passed this check empty | `$F/reports/*/lock-*.log`; `ci/tests/test_python_lock_check.py` |
+| ENV-04 | Reproducible installation with the existing mechanism | locks regenerated with `ci/lock-python.sh <svc> --seed …`; virtualenvs built by `pe_setup_venv` | **PASS** for the three services. The InSAR fixture environment (3.10, lock unchanged) could not be downloaded again (a 21 MB wheel timed out repeatedly): the checkout's existing lock-verified environment was copied and re-checked against the lock (89 / 89) | `env-alignment…/lock-*.log`, `venv-*.log`; `$F/ci-twin.first-attempt-insar-env-download-failed.console` |
+| ENV-05 | Why 3.12 and not a later release | wheel availability of all 83 pins for 3.12 / 3.13 / 3.14 queried from PyPI; the pinned database layer tried on a real 3.13.18 | 3.12: every pin installable. 3.13 / 3.14: `psycopg2-binary 2.9.9`, `uvloop 0.19.0`, `httptools 0.6.1` have no wheel; `SQLAlchemy 2.0.23` does not import on 3.13 | `env-alignment…/wheel-availability-by-python.json`, `python313-pinned-db-layer.txt` |
+| ENV-06 | InSAR, mobility, tools | — | **NOT DONE** — still Python 3.10 (end-of-life) with the old web stack (mobility: 32 accepted advisories). Outside the three named services; recorded as open | `ci/README.md` |
+
+### 9.2 Suites on the new environment
+
+| Suite | Command | Tests | Passed | Failed | Skipped | Exit | Evidence |
+|---|---|---:|---:|---:|---:|---:|---|
+| Weespas (SQLite + Redis) | `ci/test-backend.sh weespas` | 1434 | 1434 | 0 | 0 | 0 | `$F/ci-weespas.console`, `reports/test-backend-weespas/` |
+| Weespas on PostgreSQL 14 | `ci/test-backend.sh weespas-postgres` | 542 | 542 | 0 | 0 | 0 | `$F/ci-weespas-postgres.console` (first run: 3 failed — §9.5 D-3) |
+| Commerce (SQLite + Redis) | `ci/test-backend.sh commerce` | 1121 | 1121 | 0 | 0 | 0 | `$F/ci-commerce.console` (first run: 1 failed — §9.5 D-4) |
+| Commerce on PostgreSQL + PostGIS | same command, pass 2 | 1118 | 1118 | 0 | 0 | 0 | same |
+| Twin (PostgreSQL + PostGIS), with `m3qa`, the M3 downloader and rainfall unit tests | `ci/test-backend.sh twin` | 602 | 602 | 0 | 0 | 0 | `$F/ci-twin.console` (first run: 596 of 602, 6 failed — §9.5 D-5, D-6) |
+| InSAR (Python 3.10, unchanged environment) | `ci/test-backend.sh insar` | 508 | 508 | 0 | 0 | 0 | `$F/ci-insar.console` |
+| **Cross-service, release tier** | `ci/test-cross-service.sh release` | revocation 61 checks · start-up 1 trial · WS2 identity 92 checks | 61 · pass · 92 | 0 | 0 | **0** | `$F/ci-cross-service-release.console`, `reports/test-cross-service-release/` (run twice: before and after the last change to the script; both exit 0) |
+| CI self-tests | `python3 -m unittest discover -s ci/tests` | 63 | 63 | 0 | 0 | 0 | `reports/security-secrets-sast-config-workflows/gate-selftest.log` |
+
+Floors (`ci/baselines/test-floors.json`) raised to these counts (weespas 1434, weespas-postgres 542, commerce 1121,
+commerce-postgres 1118, twin 602, insar 508). Frontend unit suites and the browser tiers were
+**NOT RUN** on this day: no frontend file changed.
+
+### 9.3 WS2 in CI (CI)
+
+| ID | Requirement | Result | Evidence |
+|---|---|---|---|
+| CI-01 | The release-tier command executes and exits 0 | **PASS** — 7 steps, all pass | `reports/test-cross-service-release/steps.tsv` |
+| CI-02 | The WS2 check executes every check, none skipped | **PASS** — 92 made, 92 passed, 0 failed, 0 skipped; the script fails below 92 | `…/ws2-identity-e2e/ws2-identity-e2e.json` |
+| CI-03 | What it exercises is real | real Weespas, Commerce and twin API processes, the twin worker's `link-references`, Redis, PostgreSQL + PostGIS; the twin API asks the real Weespas authority. Classification of the 92 checks and what is *not* HTTP: [13 §9.1](13-m5-2-ws2-application-integration.md) | same; service logs beside the JSON |
+| CI-04 | No Twin HTTP client is claimed for Weespas | the design is export → link → apply and local lookup; the "twin API down" checks pass | 13 §9.1 |
+
+### 9.4 Privacy (PRIV) — owner-chosen document visibility, and the boundaries around it
+
+| ID | Requirement | Verification | Result |
+|---|---|---|---|
+| PRIV-08 | The owner chooses public / private / interested users only per uploaded document; nothing is stored or changed without the choice confirmed after the consequences are shown | `weespas/tests/test_property_documents_upload.py` (41 cases); WS2 check, documents section | **PASS** |
+| PRIV-09 | The choice is enforced on the list and on the download for every kind of caller; refusals do not confirm existence; no administrator bypass | `test_property_documents_access.py` (101 cases: visibility × caller × listing state); WS2 check (anonymous, user, interested user, other agent, staff, owner — over HTTP) | **PASS** |
+| PRIV-10 | Availability counts public and interested-users-only time, not private time, and only while users can retrieve the document; four of six months | `test_property_documents_availability.py` (36 cases, the owner's five examples included) | **PASS** |
+| PRIV-11 | A floor plan never available in its six months is deleted after six months and in no other case; reminders through the inbox; no choice changed | `test_property_documents_sweep.py` (31 cases) | **PASS** |
+| PRIV-12 | Database privileges for the new tables follow the Weespas role model; fresh install, upgrade and legacy adoption reach the new schema | `ci/test-backend.sh weespas-postgres` | **PASS** (after D-3) |
+| PRIV-13 | Session authority: missing, malformed, foreign-key, expired, wrong-scope, wrong-audience, wrong-issuer credentials and a signed-out session are refused by the twin API; a committed revocation is refused by Weespas, Commerce and InSAR at once | WS2 check (twin API section); `downstream_revocation_e2e.py` | **PASS** — 19 and 61 checks |
+| PRIV-14 | Dwelling-level records of the twin: API restriction and audit; real dwelling records refused by the database | twin suite (`test_dwelling_access_matrix.py`, `test_database_privilege_boundary.py`) | **PASS** (unchanged controls; 602 / 602) |
+| PRIV-05 (unchanged) | Database-level read restriction for dwelling rows — **OD-12** | pinned gap test | **FAIL against the policy target, unchanged** — OD-12 is open; its remaining decision is restated in the owner register (update of 2026-12-02). D-12 is a different entry and is established |
+| — | Frontend screens for the choice and its confirmation; backup of the private document directory; database-level append-only guard on the history table | — | **NOT BUILT** |
+
+### 9.5 Defects confirmed and corrected on 2026-12-02
+
+| # | Defect (how it was confirmed) | Correction | Regression evidence |
+|---|---|---|---|
+| D-1 | The M5.1 acceptance harness failed with `KeyError('reconciliation')` when attached to an already complete import (`full-scale-verify-20261202T065034Z/run.out`) | `dev/m5/import_benchmark.py`: read-only reconciliation at that step | rehearsal on a synthetic run, then the full-scale run (§2.3) |
+| D-2 | CI: a failed `pip install` left an empty virtualenv that was stamped and passed the lock check (`$F/reports/security-sast-config/lock-tools.log`) | `ci/lib.sh`, `ci/scripts/check_python_lock.py` | `ci/tests/test_python_lock_check.py` |
+| D-3 | Weespas: upgrading a previous-release database failed — the legacy-adoption contract did not list the tables of the two newest migrations, one of them from the committed WS2 work (3 failures in `weespas-postgres`, first run) | `weespas/scripts/legacy_adoption.py` | `weespas-postgres` 542 / 542 |
+| D-4 | Commerce: one test shared a SQLite connection between 12 threads; Python 3.12 refuses that (1 failure, deterministic) — a test-harness defect, not a product defect | the fixture makes requests take turns on the connection; the test now also runs on PostgreSQL | `commerce` 1121 / 1121, `commerce-postgres` 1118 / 1118 |
+| D-5 | Twin migration `0013` (committed WS2 work) marked three identifier namespaces licence-verified and owner-authorised without a review or a decision (`test_ingest_m3.py`, first run) | forward migration `0014_native_reference_source_status.sql` | twin suite |
+| D-6 | Twin WS2 tests, never run before: a wrong table name in a helper, one wrong expected message, one hardcoded data-source count | tests corrected (no assertion weakened) | twin suite |
+| D-7 | Route-coverage tests of Weespas and Commerce walked `app.routes`, which on FastAPI 0.162 no longer lists included routers — "no unprotected route" would have held on an almost empty list (Commerce: 3 routes seen instead of 70) | `tests/route_inventory.py` in both services | both suites |
+| D-8 | `sast-bandit` ratchet: SQL assembled with an f-string in the InSAR reference export (WS2) | literal statements and a bound parameter | `sast-bandit` pass; InSAR reference tests 17 / 17 |
+
+### 9.6 Open after this day
+
+| Item | Status | Needs |
+|---|---|---|
+| `deps-vulnerabilities` | **FAIL** — three advisories without an approval (not in the baseline; they block at scan time): `python-jose` 3.5.0 (CRITICAL, no fixed release), `react-router` 6.30.3 (HIGH), `ws` 8.21.0 (HIGH) | the owner's triage; replacing `python-jose` by PyJWT in Weespas; a frontend dependency update |
+| Secrets scan, static analysis, configuration, workflow lint | **PASS** — `ci/security.sh secrets sast config workflows`, exit 0 (gitleaks over the whole history and the working tree: 0 findings; bandit 0 pairs worse; nosec audit; ruff; 9 configuration checks; actionlint). First run: one finding, a hardcoded test password in the new cross-service script — now generated per run | — |
+| Hosted CI | **NOT VERIFIED** — nothing was pushed; the setup action now requests Python 3.12.16 | a hosted run after the owner's commit |
+| InSAR, mobility, tools on Python 3.10 | open (ENV-06) | scheduling |
+| Move to Python 3.14 | planned follow-up | upgrade of SQLAlchemy, psycopg2-binary, uvloop, httptools first |
+| Document sharing: frontend, backup of the private directory, details OD-26 a – g | open | owner |
+| OD-12 | open, restated | owner |

@@ -1,5 +1,5 @@
 {
- "label": "SYNTHETIC \u2014 written by PE/twin/tiles3d (glb.encode); no real building",
+ "label": "SYNTHETIC \u2014 written by PE/twin/tiles3d (glb.encode, format pe-m6-lod1-tileset/2); no real building. Building 0 stands on 1600 m, building 1 on a genuine 0 m, building 2 has NO surface elevation and is drawn at the fallback 1600 m",
  "transform": [
   -0.5990235985155858,
   0.8007313709487335,
@@ -42,9 +42,15 @@
  ],
  "base": [
   1600.0,
-  1601.0,
-  1602.0
+  0.0,
+  null
  ],
+ "drawn": [
+  1600.0,
+  0.0,
+  1600.0
+ ],
+ "no_data": -9999.0,
  "height": [
   3.0,
   12.0,

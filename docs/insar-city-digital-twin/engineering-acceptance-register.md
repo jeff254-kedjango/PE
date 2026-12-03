@@ -562,3 +562,36 @@ No row here is an owner acceptance.
 | M6-P09 | 05 P-09 browser memory | P95 of run peaks ≤ 1.5 GB (proposed) | same | — | **NOT RUN** — no reference profile | 14 §7 |
 | M6-P10 | 05 P-10 selection response | P95 ≤ 500 ms (proposed, not owner-approved) | same | exploratory figures only | **NOT RUN** | 14 §7 |
 | M6-REN-01 | Renderer decision deck.gl vs CesiumJS | evidence on the LC profile | `dev/bench/twin/m6` | harness built; both renderers draw the same tiles; exploratory DEV figures only | **NOT DECIDED** — Stage 2 | 14 §6 |
+
+### 10.1 M6 continuation of 2026-12-03 (tree `45b19ef` + uncommitted changes) — current verification
+
+The table above is the Stage 1 record (tree `7d9b91d` + the then-uncommitted M6 files; pilot output, format
+`pe-m6-lod1-tileset/1`): its PASS rows stay attached to that tree and evidence. The rows below are the **current**
+state after the continuation (format `/2`, the full output). Where a row was re-verified on the changed code it says
+so; nothing above was edited.
+
+| ID | Requirement | Stage 1 (historical) | Current — what was run on the current tree | Current status | Evidence |
+|---|---|---|---|---|---|
+| M6-ADR-01 | ADR-0011: OGC 3D Tiles 1.1 + glTF / GLB data delivery | recommended | **approved by the Project Owner**; conformance: project validator 0 findings and CesiumGS validator 0 errors on the full output | **APPROVED (owner)**; conformance **PASS** | 14 §11.1, §11.4 |
+| M6-TER-01 | Terrain output intact, traceable to GLO-30 | PASS | re-run: 0 findings | **PASS** | 14 §11.4 |
+| M6-FULL-01 | Full three-county output built and validated; every candidate accounted for | NOT RUN | 4,563,860 / 4,563,860 drawn, 2,712 tiles; deep validation + M4 reconciliation 0 findings | **PASS** | 14 §11.3 |
+| M6-VAL-02 | Independent standards validation | PASS (pilot) | full output: 0 errors, 0 warnings | **PASS** | 14 §11.4 |
+| M6-GEO-01 | No triangle winding against its normal | PASS (pilot) / NOT VERIFIED (cause on the lost files) | 0 in all 2,712 tiles, Nakuru `r`, `r2`, `r3` included | **PASS** (current output); the cause on the original files stays **NOT VERIFIED** (files gone) | 14 §11.3 |
+| M6-TS-01 | No zero-byte or incomplete tileset is reported as built | — | no zero-byte file; manifest ↔ files exact; interruption tests | **PASS** | 14 §11.3, §11.8 |
+| M6-E01 | Missing / NoData elevation samples are tested and are not zero | — (finding) | CONFIRMED and corrected; 7 focused tests | **PASS** | 14 §11.2 |
+| M6-E02 | A building without a sampled surface elevation is emitted, marked unknown, counted; any visual fallback is identified as one | — (finding) | CONFIRMED DEFECT corrected; tests | **PASS** | 14 §11.2 |
+| M6-E03 | Missing elevation and a genuine 0 m stay distinguishable from grid to panel | — (finding) | CONFIRMED DEFECT corrected; backend, API, client and browser tests | **PASS** | 14 §11.2 |
+| M6-E04 | Placement with and without terrain; base elevation applied exactly once | — (finding) | with terrain VERIFIED WORKING; without terrain a defect for unknown elevations corrected; tests on both paths | **PASS** | 14 §11.2 |
+| M6-VD-01 | Vertical references compatible, or their limitation explicitly bounded | documented | no geoid model available; limitation stated in manifest, API and client; no correction applied | **BOUNDED LIMITATION** (not corrected) | 14 §11.2 |
+| M6-DUR-01 | Interrupted builds resume to the clean result | PASS | re-run in the twin suite on the changed builder | see 14 §11.8 | 14 §11.8 |
+| M6-ID-01 | Candidate and permanent identity never confused; nothing minted | PASS (test identities) | re-run (twin suite, browser suite) | see 14 §11.8 | 14 §11.8 |
+| M6-ID-02 | Real buildings selectable by `wsp_id` | BLOCKED | unchanged | **BLOCKED** — owner decisions D-1, D-2 (not reopened) | 14 §10 |
+| M6-API-01 | 3D content only to authenticated sessions; manifest-listed files only; production refuses uncleared content | PASS | re-run + compressed delivery, format check | see 14 §11.8 | 14 §11.8 |
+| M6-FE-01 | 3D view integrated; 2D preserved | PASS | re-run (unit, build, browser incl. the 14 identity-workbench tests) | see 14 §11.8 | 14 §11.8 |
+| M6-FE-02 | 3D view on the real output over real terrain | PASS (pilot, software WebGL) | full output, real GPU: 100 / 100 scenes usable and pickable at nine locations; 188 / 200 scripted selections | **PASS** for streaming, drawing and picking; selection reliability open (12 clicks) | 14 §11.5 – §11.6 |
+| M6-P07 | 05 P-07 — **approved target**: P75 ≤ 5 s, P95 ≤ 8 s, LC and SC | NOT RUN | LC-like machine, n = 100: P75 16.8 s, P95 21.8 s | **FAIL** as measured on LC; SC **BLOCKED**; reference environment **NOT VERIFIED** | 14 §11.6 |
+| M6-P08 | 05 P-08 — **approved target**: median ≥ 30 FPS, P95 ≤ 33.3 ms on LC | NOT RUN | 20 runs, 8,504 frames (< 30,000): 8.6 FPS, P95 233.5 ms | **FAIL** as measured (GPU via WSLg: stated confound); reference environment **NOT VERIFIED** | 14 §11.6 |
+| M6-P09 | 05 P-09 — **approved target**: P95 of run peaks ≤ 1.5 GB | NOT RUN | 20 runs: 856 MB (tab), 1,345 MB with the GPU process | within target as measured; reference environment **NOT VERIFIED** | 14 §11.6 |
+| M6-P10 | 05 P-10 — exploratory, not a gate | NOT RUN | 188 valid clicks: P95 225 ms | exploratory | 14 §11.6 |
+| M6-REN-01 | Renderer evaluation deck.gl vs CesiumJS | NOT DECIDED | same workload on the real GPU; neither meets the LC budgets | **NOT DECIDED** (technical evaluation; owner-level if a change is proposed) | 14 §11.7 |
+

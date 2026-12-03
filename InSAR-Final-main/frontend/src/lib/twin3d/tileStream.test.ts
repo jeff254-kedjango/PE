@@ -48,6 +48,18 @@ describe("building tile streaming", () => {
     expect(h.stream.stats()).toMatchObject({ wanted: 1, drawn: 1, cached: 5 });   // the children stay cached, not drawn
   });
 
+  it("does not wake the view while the camera moves within the same set of tiles", async () => {
+    const h = harness();
+    await h.stream.start();
+    h.stream.update(near);
+    await until(() => h.stream.settled() && h.stream.stats().drawn === 5);
+    const calls = h.onChange.mock.calls.length;
+    for (let i = 1; i <= 50; i++) h.stream.update({ ...near, lon: near.lon + i * 1e-6 });      // an orbit's frames
+    expect(h.onChange.mock.calls.length).toBe(calls);
+    h.stream.update(far);                                                                     // another set of tiles
+    expect(h.onChange.mock.calls.length).toBe(calls + 1);
+  });
+
   it("keeps at most the configured number of requests in flight", async () => {
     const h = harness({ hold: true, concurrency: 2 });
     await h.stream.start();

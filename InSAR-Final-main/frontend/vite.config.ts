@@ -32,6 +32,11 @@ export default defineConfig({
       },
     },
   },
+  // `vite preview` (a production build served locally; twin/e2e/stack.py --web-build): the dev proxy above applies to
+  // it as well. Cross-origin isolation is what performance.measureUserAgentSpecificMemory() needs (05 P-09).
+  preview: {
+    headers: { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "credentialless" },
+  },
   // Unit tests (vitest): the identity workbench's components against a mocked twin API.
   test: {
     environment: "jsdom",

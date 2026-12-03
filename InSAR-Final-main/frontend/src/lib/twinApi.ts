@@ -158,6 +158,8 @@ export interface Scene3D {
     identity_scope?: "none" | "test" | "registry"; distribution?: string; buildings?: number;
     counties?: Record<string, { buildings: number; tiles: number }>;
     height?: { nominal_height_m: number; nominal_is: string };
+    /** `no_data` is the value of an UNKNOWN surface elevation in the tiles (never 0); heights are orthometric. */
+    elevation?: { no_data: number; buildings_without_surface_elevation: number; vertical_reference: string };
   };
   terrain: {
     available: boolean; tiles?: string; tile_size?: number; encoding?: string; min_zoom?: number; max_zoom?: number;

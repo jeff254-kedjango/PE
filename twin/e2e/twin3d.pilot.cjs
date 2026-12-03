@@ -73,7 +73,7 @@ for (const county of ['nairobi', 'mombasa', 'nakuru']) {
       if (at && at.bbox[0] <= b.lon && b.lon <= at.bbox[2] && at.bbox[1] <= b.lat && b.lat <= at.bbox[3]) there++;
       else if (at) { const q = await hook(page, 'project', at.lon, at.lat, at.top); if (q && Math.hypot(q.x - p.x, q.y - p.y) < 60) there++; }
       const g = await hook(page, 'terrainElevation', b.lon, b.lat);
-      if (g !== null) ground.push(Math.abs(g - b.baseElevationM));
+      if (g !== null) ground.push(Math.abs(g - b.drawnBaseM));
     }
     expect(tried).toBeGreaterThan(15);
     expect(hits).toBeGreaterThan(3);                           // roof centres that resolve to their own building

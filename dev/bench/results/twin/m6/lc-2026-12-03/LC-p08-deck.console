@@ -1,0 +1,21 @@
+[p08 deck] run 1/20: 421 frames, median 116.73 ms (8.6 fps), p95 233.47 ms, renderer 844.3 MB, gpu 389.2 MB
+[p08 deck] run 2/20: 419 frames, median 116.73 ms (8.6 fps), p95 250.13 ms, renderer 831.3 MB, gpu 417.5 MB
+[p08 deck] run 3/20: 478 frames, median 100.06 ms (10 fps), p95 200.11 ms, renderer 820.6 MB, gpu 411.2 MB
+[p08 deck] run 4/20: 415 frames, median 116.73 ms (8.6 fps), p95 250.14 ms, renderer 839.5 MB, gpu 447.8 MB
+[p08 deck] run 5/20: 421 frames, median 116.73 ms (8.6 fps), p95 233.47 ms, renderer 840.4 MB, gpu 440.5 MB
+[p08 deck] run 6/20: 430 frames, median 116.73 ms (8.6 fps), p95 233.46 ms, renderer 830.6 MB, gpu 432.3 MB
+[p08 deck] run 7/20: 412 frames, median 116.73 ms (8.6 fps), p95 266.81 ms, renderer 852.1 MB, gpu 467.5 MB
+[p08 deck] run 8/20: 430 frames, median 116.73 ms (8.6 fps), p95 233.46 ms, renderer 843.2 MB, gpu 444.4 MB
+[p08 deck] run 9/20: 426 frames, median 116.73 ms (8.6 fps), p95 216.79 ms, renderer 844.8 MB, gpu 449.5 MB
+[p08 deck] run 10/20: 428 frames, median 116.73 ms (8.6 fps), p95 233.46 ms, renderer 832.8 MB, gpu 460.1 MB
+[p08 deck] run 11/20: 424 frames, median 116.73 ms (8.6 fps), p95 233.46 ms, renderer 843.2 MB, gpu 435.4 MB
+[p08 deck] run 12/20: 422 frames, median 116.73 ms (8.6 fps), p95 233.46 ms, renderer 824.8 MB, gpu 468.1 MB
+[p08 deck] run 13/20: 422 frames, median 116.73 ms (8.6 fps), p95 233.46 ms, renderer 842.8 MB, gpu 474 MB
+[p08 deck] run 14/20: 428 frames, median 116.73 ms (8.6 fps), p95 233.46 ms, renderer 839.6 MB, gpu 499.3 MB
+[p08 deck] run 15/20: 416 frames, median 116.73 ms (8.6 fps), p95 250.14 ms, renderer 856.8 MB, gpu 488.3 MB
+[p08 deck] run 16/20: 415 frames, median 116.73 ms (8.6 fps), p95 233.46 ms, renderer 837.4 MB, gpu 481 MB
+[p08 deck] run 17/20: 444 frames, median 116.73 ms (8.6 fps), p95 216.79 ms, renderer 856 MB, gpu 459.8 MB
+[p08 deck] run 18/20: 413 frames, median 116.73 ms (8.6 fps), p95 250.14 ms, renderer 837.8 MB, gpu 512.6 MB
+[p08 deck] run 19 FAILED TimeoutError: page.waitForFunction: Timeout 180000ms exceeded.
+[p08 deck] run 20 FAILED TimeoutError: page.waitForFunction: Timeout 180000ms exceeded.
+exit=0

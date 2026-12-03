@@ -41,6 +41,7 @@ export class TileStream {
   private requests = 0;
   private fatal: string | null = null;
   private disposed = false;
+  private signature: string | null = null;
   private readonly maxError: number;
   private readonly concurrency: number;
   private readonly cacheBytes: number;
@@ -78,7 +79,10 @@ export class TileStream {
     this.queue = draw.filter((n) => !this.cache.has(n.id) && !this.inFlight.has(n.id) && !this.failures.has(n.id));
     this.pump();
     this.evict(want);
-    this.opts.onChange();
+    // tell the view only when what it should draw changed: a camera that moves within the same set of tiles (every
+    // frame of an orbit) costs the view nothing
+    const signature = draw.map((n) => n.id).sort().join("|");
+    if (signature !== this.signature) { this.signature = signature; this.opts.onChange(); }
   }
 
   private async expand(node: TileNode): Promise<void> {
@@ -150,6 +154,7 @@ export class TileStream {
   retry(): void {
     this.failures.clear();
     this.fatal = null;
+    this.signature = null;
     if (this.camera) this.update(this.camera);
   }
 

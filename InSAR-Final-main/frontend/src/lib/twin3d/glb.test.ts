@@ -20,7 +20,21 @@ describe("M6 building tile reader", () => {
     expect(Array.from(t.columns.height_m as Float32Array)).toEqual([3, 12, 3]);
     expect(Array.from(t.columns.levels as Int16Array)).toEqual([-1, 4, -1]);
     expect(Array.from(t.columns.n_sources as Uint8Array)).toEqual([3, 1, 1]);
-    expect(t.extras).toMatchObject({ format: "pe-m6-lod1-tileset/1", county: "nairobi", identity_scope: "test" });
+    expect(t.extras).toMatchObject({ format: "pe-m6-lod1-tileset/2", county: "nairobi", identity_scope: "test" });
+    // M6-E03: a surface value, a genuine 0 m and "no value" arrive as three different things
+    expect(Array.from(t.columns.base_elevation_m as Float32Array)).toEqual([1600, 0, -9999]);
+    expect(Array.from(t.columns.drawn_base_m as Float32Array)).toEqual([1600, 0, 1600]);
+  });
+
+  it("refuses a tile of another format version", () => {
+    const data = tileBytes();
+    const bytes = new Uint8Array(data);
+    const needle = new TextEncoder().encode("pe-m6-lod1-tileset/2");
+    let at = -1;
+    for (let i = 0; i < bytes.length - needle.length && at < 0; i++) if (needle.every((c, k) => bytes[i + k] === c)) at = i;
+    expect(at).toBeGreaterThan(0);
+    bytes[at + needle.length - 1] = "1".charCodeAt(0);                             // …/1: wrote an unknown elevation as 0
+    expect(() => parseTile(data)).toThrow("tile format pe-m6-lod1-tileset/1 is not pe-m6-lod1-tileset/2");
   });
 
   it("refuses damaged or foreign content instead of drawing it", () => {

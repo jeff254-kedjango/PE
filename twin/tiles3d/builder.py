@@ -27,9 +27,12 @@ from pathlib import Path
 
 import numpy as np
 
-from . import (BUILDER_VERSION, COUNTIES, DISTRIBUTION, FORMAT, HEIGHT_SOURCE_REPORTED, LOD, STANDARD, Tiles3DError,
+from . import (BUILDER_VERSION, COUNTIES, DISTRIBUTION, FORMAT, HEIGHT_SOURCE_REPORTED, LOD, NO_ELEVATION, STANDARD,
+               VERTICAL_REFERENCE, Tiles3DError,
                durable, elevation, glb, heights, identity, inventory, mesh, quadtree, tileset, validate, wkb)
 
+FALLBACK_RULE = (f"the nearest surface value of the grid within {elevation.NEAREST_REACH_CELLS} cells of the "
+                 f"centroid, else 0")
 BATCH_BUILDINGS = 20000          # a worker task reads and builds about this many buildings at a time
 
 
@@ -110,7 +113,16 @@ def build_tile(rows, county: str, path: str, tile_no: int, plan_digest: str, par
     n = len(rows)
     lon = np.array([r[3] for r in rows], dtype=np.float64)
     lat = np.array([r[4] for r in rows], dtype=np.float64)
-    base, has_surface = grid.sample(lon, lat)
+    surface, has_surface = grid.sample(lon, lat)              # NaN where no surface value exists
+    # Where the surface elevation is unknown the prism still has to be drawn somewhere: at the nearest surface value
+    # of the grid (within elevation.NEAREST_REACH_CELLS cells), else at 0. That is a DRAWING fallback, recorded as
+    # such (`drawn_base_m`); the building's `base_elevation_m` stays noData.
+    base = np.where(has_surface, surface, 0.0)
+    at_zero = np.zeros(n, dtype=bool)
+    for k in np.nonzero(~has_surface)[0]:
+        value, found = grid.nearest_value(float(lon[k]), float(lat[k]))
+        base[k] = value if found else 0.0
+        at_zero[k] = not found
     geoms, unreadable = [], {}
     h_m, h_kind, levels, notes = np.zeros(n), [], np.full(n, heights.NO_LEVELS, dtype=np.int16), {}
     for k, r in enumerate(rows):
@@ -145,7 +157,9 @@ def build_tile(rows, county: str, path: str, tile_no: int, plan_digest: str, par
         "canonical_source": [rows[k][6] for k in kept], "canonical_footprint_id": [rows[k][5] for k in kept],
         "n_sources": np.array([rows[k][7] for k in kept], dtype=np.uint8),
         "height_m": h_m[kept].astype(np.float32), "height_kind": [h_kind[k] for k in kept],
-        "levels": levels[kept], "base_elevation_m": base[kept].astype(np.float32)}
+        "levels": levels[kept],
+        "base_elevation_m": np.where(has_surface[kept], surface[kept], NO_ELEVATION).astype(np.float32),
+        "drawn_base_m": base[kept].astype(np.float32)}
     extras = {"county": county, "tile": path, "processing_run_id": params.processing_run_id,
               "identity_scope": params.identity_scope}
     data = glb.encode(m.positions, m.normals, m.feature_ids, m.indices, table, extras)
@@ -174,6 +188,10 @@ def build_tile(rows, county: str, path: str, tile_no: int, plan_digest: str, par
                        "evidence_status": tally(table["evidence_status"]),
                        "height_kind": tally(table["height_kind"]), "identity_kind": tally(table["identity_kind"])},
                levels_asserted=int((levels[kept] >= 0).sum()), no_surface=int((~has_surface[kept]).sum()),
+               fallback_base=(None if has_surface[kept].all() else
+                              {"rule": FALLBACK_RULE,
+                               "drawn_at_nearest_surface_value": int((~has_surface[kept] & ~at_zero[kept]).sum()),
+                               "drawn_at_zero": int(at_zero[kept].sum())}),
                extent=[float(ext[:, 0].min()), float(ext[:, 1].min()), float(ext[:, 0].max()), float(ext[:, 1].max())],
                z=z, origin=list(origin), transform=mesh.geodesy.column_major(transform))
     return rec
@@ -354,9 +372,14 @@ def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, work
                                "(0, max_source_height_m]; unverified",
             "levels": "OSM building:levels when exactly one non-negative integer value exists; never derived from a "
                       "height"},
-        "terrain": {"grids": fp["elevation"],
-                    "vertical_datum_note": "EGM2008 orthometric elevations used as heights above the WGS 84 "
-                                           "ellipsoid; no geoid model applied (buildings and terrain tiles agree)"},
+        "terrain": {"grids": fp["elevation"], "vertical_reference": VERTICAL_REFERENCE},
+        "elevation": {
+            "base_elevation_m": "surface elevation at the building's centroid, bilinear in the county grid; "
+                                f"{NO_ELEVATION:g} (noData) where no surface value exists — unknown, never zero",
+            "no_data": NO_ELEVATION,
+            "drawn_base_m": "where the prism is drawn from: base_elevation_m when known, otherwise a drawing fallback "
+                            "(" + FALLBACK_RULE + ") that is not an elevation",
+            "buildings_without_surface_elevation": sum(m["no_surface"] for m in county_out.values())},
         "geometry": {"frame": "tile-local east-north-up at the tile origin (through ECEF), stored in glTF axes",
                      "orientation": "counter-clockwise seen from outside; roof + walls, no floor",
                      "operations": "vertices closer than the tolerance merged, near-collinear vertices dropped, "

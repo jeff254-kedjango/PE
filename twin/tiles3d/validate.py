@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 from . import (BUILDER_VERSION, EVIDENCE_STATUSES, FORMAT, HEIGHT_NOMINAL, HEIGHT_SOURCE_REPORTED, IDENTITY_CANDIDATE,
-               IDENTITY_WSP, Tiles3DError, durable, geodesy, glb, inventory, mesh, tileset)
+               IDENTITY_WSP, NO_ELEVATION, Tiles3DError, durable, geodesy, glb, inventory, mesh, tileset)
 from .identity import WSP_ID_RE
 
 DEGENERATE_ALTITUDE_M = 1e-4      # a stored triangle flatter than this has no orientation worth the name
@@ -129,11 +129,13 @@ def check_tile(t: glb.Tile, deep: bool = True, nominal_height_m=None, max_source
     if bad.any() or np.any(roof_area[used > 0] <= 0):
         f.append(f"{int(bad.sum() + np.sum(roof_area[used > 0] <= 0))} building(s) are not a closed outward-facing "
                  f"prism (first feature index {int(np.nonzero(bad | ((roof_area <= 0) & (used > 0)))[0][0])})")
-    f.extend(_check_table(t, height, nominal_height_m, max_source_height_m, skirt_m, identity_scope))
+    # the foot is measured in the tile frame; with the transform it is a height above the reference surface
+    f.extend(_check_table(t, height, nominal_height_m, max_source_height_m, skirt_m, identity_scope,
+                          foot if transform is not None else None))
     return f
 
 
-def _check_table(t, mesh_height, nominal, max_source, skirt, identity_scope) -> list:
+def _check_table(t, mesh_height, nominal, max_source, skirt, identity_scope, mesh_foot=None) -> list:
     f, tab, count = [], t.table, t.count
     cand = tab["candidate_id"]
     wsp = tab.get("wsp_id") or [""] * count
@@ -168,6 +170,19 @@ def _check_table(t, mesh_height, nominal, max_source, skirt, identity_scope) -> 
     if skirt is not None and np.any(np.abs(mesh_height - (hm + skirt)) > HEIGHT_TOL_M):
         f.append(f"{int(np.sum(np.abs(mesh_height - (hm + skirt)) > HEIGHT_TOL_M))} building(s) are not drawn at "
                  f"height_m (+ skirt)")
+    # elevation: the prism is drawn from drawn_base_m exactly once (minus the skirt); a known base IS the drawn base;
+    # an unknown one is the noData value, never a number that could be read as an elevation
+    drawn = np.asarray(tab["drawn_base_m"], dtype=np.float64)
+    known = np.asarray(tab.get("base_elevation_m", np.full(count, NO_ELEVATION)), dtype=np.float64)
+    is_known = known != NO_ELEVATION
+    if not np.all(np.isfinite(drawn)) or not np.all(np.isfinite(known)):
+        f.append("a base elevation is not a finite number")
+    elif np.any(np.abs(drawn[is_known] - known[is_known]) > 1e-3):
+        f.append(f"{int(np.sum(np.abs(drawn[is_known] - known[is_known]) > 1e-3))} building(s) with a known surface "
+                 f"elevation are not drawn from it")
+    if skirt is not None and mesh_foot is not None and np.any(np.abs(mesh_foot - (drawn - skirt)) > HEIGHT_TOL_M):
+        f.append(f"{int(np.sum(np.abs(mesh_foot - (drawn - skirt)) > HEIGHT_TOL_M))} building(s) do not stand at "
+                 f"drawn_base_m (- skirt): the base elevation is not applied exactly once")
     if "levels" in tab and np.any(np.asarray(tab["levels"]) < -1):
         f.append("a levels value is below the noData value")
     if any(s not in EVIDENCE_STATUSES for s in set(tab["evidence_status"])):
@@ -282,7 +297,7 @@ def validate(out_dir: Path, deep: bool = False, inventory_run: Path | None = Non
     f: list = []
     manifest = _load_json(out_dir / "tileset-manifest.json", f, "tileset-manifest.json")
     summary = {"format": None, "processing_run_id": None, "identity_scope": None, "buildings": 0, "tiles": 0,
-               "bytes": 0, "wsp_id_rows": None, "candidate_rows": None, "deep": bool(deep or inventory_run),
+               "bytes": 0, "wsp_id_rows": None, "candidate_rows": None, "no_surface_elevation_rows": None, "deep": bool(deep or inventory_run),
                "inventory_checked": bool(inventory_run), "builder_version": None, "findings": 0}
     if manifest is None:
         f.append("no manifest: the output was never completed (use `inspect` to look at what is there)")
@@ -321,7 +336,7 @@ def validate(out_dir: Path, deep: bool = False, inventory_run: Path | None = Non
             on_disk = {f"tiles/{p.name}" for p in (cdir / "tiles").iterdir()} if (cdir / "tiles").is_dir() else set()
             for extra in sorted(on_disk - set(listed)):
                 f.append(f"{county}/{extra}: file is not in the manifest")
-            n_build = 0
+            n_build = n_unknown = 0
             for uri, rec in sorted(listed.items()):
                 label = f"{county}/{uri}"
                 path = cdir / uri
@@ -340,6 +355,8 @@ def validate(out_dir: Path, deep: bool = False, inventory_run: Path | None = Non
                     f.append(f"{label}: {exc}")
                     continue
                 n_build += t.count
+                if deep and "base_elevation_m" in t.table:
+                    n_unknown += int(np.sum(np.asarray(t.table["base_elevation_m"]) == NO_ELEVATION))
                 if (t.count, len(t.positions), len(t.indices)) != (rec["features"], rec["vertices"], rec["triangles"]):
                     f.append(f"{label}: feature/vertex/triangle counts differ from the manifest")
                 ex = t.extras
@@ -355,6 +372,11 @@ def validate(out_dir: Path, deep: bool = False, inventory_run: Path | None = Non
             summary["buildings"] += n_build
             if n_build != cm["buildings"]:
                 f.append(f"{county}: tiles hold {n_build} buildings, the manifest says {cm['buildings']}")
+            if deep:
+                summary["no_surface_elevation_rows"] = (summary.get("no_surface_elevation_rows") or 0) + n_unknown
+                if n_unknown != cm.get("no_surface"):
+                    f.append(f"{county}: {n_unknown} building(s) carry no surface elevation in the tiles, the manifest "
+                             f"says {cm.get('no_surface')}")
             if max((t["features"] for t in cm["tiles"]), default=0) > params["max_per_tile"]:
                 f.append(f"{county}: a tile exceeds max_per_tile")
         tot = manifest["totals"]

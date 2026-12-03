@@ -225,14 +225,15 @@ def _mesh(polys_m, z0=1597.0, z1=1603.0, origin=ORIGIN, at=(0.0, 0.0)):
     return mesh.build(geoms, np.full(len(geoms), z0), np.full(len(geoms), z1), origin)
 
 
-def _as_tile(m, n_features=None):
+def _as_tile(m, n_features=None, base_m=1600.0):
     n = n_features if n_features is not None else len(m.kept)
     table = {"building_ref": [f"m4cand:{'0' * 12}:{k:020x}" for k in range(n)], "identity_kind": ["candidate"] * n,
              "wsp_id": [""] * n, "candidate_id": [f"m4cand:{'0' * 12}:{k:020x}" for k in range(n)],
              "evidence_status": ["single_source_record"] * n, "canonical_source": ["google"] * n,
              "canonical_footprint_id": ["gob:x"] * n, "n_sources": np.ones(n, np.uint8),
              "height_m": np.full(n, 3.0, np.float32), "height_kind": [HEIGHT_NOMINAL] * n,
-             "levels": np.full(n, -1, np.int16), "base_elevation_m": np.full(n, 1600.0, np.float32)}
+             "levels": np.full(n, -1, np.int16), "base_elevation_m": np.full(n, base_m, np.float32),
+             "drawn_base_m": np.full(n, base_m, np.float32)}
     return glb.decode(glb.encode(m.positions, m.normals, m.feature_ids, m.indices, table,
                                  {"county": N, "tile": "r", "processing_run_id": "m4run-0000000000000000",
                                   "identity_scope": "none"}))
@@ -358,7 +359,7 @@ def test_regression_no_triangle_winds_against_its_normal_far_from_the_tile_origi
         assert m.kept == [0], (shift, m.not_drawn)
         altitude, facing = mesh.measure(m.positions, m.normals, m.indices)
         assert facing.min() > 0 and altitude.min() >= m.stats["tolerance_m"] * 0.99, (shift, bulge_mm)
-        t = _as_tile(m)
+        t = _as_tile(m, base_m=1800.0)
         found = validate.check_tile(t, True, 3.0, 400.0, 3.0, "none", geodesy.enu_to_ecef_matrix(*FAR_ORIGIN))
         assert found == [], (shift, bulge_mm, found)
         # the tolerance grew with the distance: 4 float32 steps there, not the 5 mm used near the origin
@@ -384,7 +385,7 @@ def test_regression_dense_far_tile_of_awkward_footprints_validates_clean():
     assert m.stats["vertices_merged_or_collinear"] >= 300                          # the near-collinear vertices went
     altitude, facing = mesh.measure(m.positions, m.normals, m.indices)
     assert facing.min() > 0
-    found = validate.check_tile(_as_tile(m), True, 3.0, 400.0, 3.0, "none", geodesy.enu_to_ecef_matrix(*FAR_ORIGIN))
+    found = validate.check_tile(_as_tile(m, base_m=1800.0), True, 3.0, 400.0, 3.0, "none", geodesy.enu_to_ecef_matrix(*FAR_ORIGIN))
     assert found == []
 
 
@@ -421,7 +422,87 @@ def test_elevation_grid_bilinear_sampling_and_missing_values(tmp_path):
     lon0, lat0 = g.west + 0.5 * g.dx, g.north - 0.5 * g.dy                           # centre of cell (0, 0)
     v, ok = g.sample([lon0, lon0 + g.dx, lon0 + 0.5 * g.dx, lon0, 10.0], [lat0, lat0, lat0, lat0 - 0.5 * g.dy, 10.0])
     assert ok.tolist() == [True, True, True, True, False]
-    assert v.tolist() == pytest.approx([1500.0, 1500.5, 1500.25, 1500.125, 0.0])
+    assert v[:4].tolist() == pytest.approx([1500.0, 1500.5, 1500.25, 1500.125])
+    assert np.isnan(v[4])                                                          # no value is NaN — never 0
+
+
+# ---- M6-E01: what "no value" means, cell by cell -------------------------------------------------------------------
+def _holed_grid(tmp_path):
+    """A 1-arc-second grid whose cell (row 10, col 10) is NoData, cell (20, 20) is exactly 0 m, and the 3x3 block
+    around (30, 30) is 0 m; everything else is the tilted plane 1500 + 0.5 col + 0.25 row."""
+    d = S.write_grids(tmp_path / "el")
+
+    def change(data, _lon, _lat):
+        data[10, 10] = np.nan
+        data[20, 20] = 0.0
+        data[29:32, 29:32] = 0.0
+    S.edit_grid(d, N, change)
+    g = elevation.load_grid(d, N)
+    assert g.meta["nan_cells"] == 1
+
+    def at(row, col):                                              # lon, lat of a (fractional) cell-centre position
+        return g.west + (col + 0.5) * g.dx, g.north - (row + 0.5) * g.dy
+    return g, at
+
+
+def test_e01_a_nodata_cell_has_no_value_and_is_not_zero(tmp_path):
+    g, at = _holed_grid(tmp_path)
+    v, ok = g.sample(*[[c] for c in at(10, 10)])
+    assert ok.tolist() == [False] and np.isnan(v[0])
+    v, ok = g.sample(*[[c] for c in at(20, 20)])                                   # a genuine zero IS a value
+    assert ok.tolist() == [True] and v[0] == pytest.approx(0.0, abs=1e-6) and not np.isnan(v[0])
+
+
+def test_e01_interpolation_that_needs_a_nodata_neighbour_has_no_value(tmp_path):
+    """Nothing is filled in from the three cells that do have a value."""
+    g, at = _holed_grid(tmp_path)
+    pts = [at(10.4, 10.4), at(9.6, 9.6), at(10.0, 9.5), at(9.5, 10.0), at(10.5, 10.999)]
+    v, ok = g.sample([p[0] for p in pts], [p[1] for p in pts])
+    assert ok.tolist() == [False] * 5 and np.isnan(v).all()
+
+
+def test_e01_a_cell_with_zero_weight_does_not_contribute(tmp_path):
+    """Exactly on the centre of a valid cell next to the hole, that cell alone decides — on every side of the hole."""
+    g, at = _holed_grid(tmp_path)
+    pts = [at(10, 9), at(10, 11), at(9, 10), at(11, 10), at(9, 9), at(11, 11)]
+    v, ok = g.sample([p[0] for p in pts], [p[1] for p in pts])
+    assert ok.all()
+    assert v.tolist() == pytest.approx([1500 + 0.5 * c + 0.25 * r for r, c in
+                                        [(10, 9), (10, 11), (9, 10), (11, 10), (9, 9), (11, 11)]], abs=1e-6)
+    # and half-way along an edge that does not touch the hole: two cells, not four
+    v, ok = g.sample(*[[c] for c in at(9, 9.5)])
+    assert ok.tolist() == [True] and v[0] == pytest.approx(1500 + 0.5 * 9.5 + 0.25 * 9, abs=1e-6)
+
+
+def test_e01_interpolation_among_zeros_is_zero_and_towards_zero_is_a_value(tmp_path):
+    g, at = _holed_grid(tmp_path)
+    v, ok = g.sample(*[[c] for c in at(30.3, 30.6)])
+    assert ok.tolist() == [True] and v.tolist() == [0.0]                           # inside the 0 m block: exactly 0
+    v, ok = g.sample(*[[c] for c in at(20, 20.5)])                                 # half-way from 0 m to its neighbour
+    assert ok.tolist() == [True] and v[0] == pytest.approx(0.5 * (1500 + 0.5 * 21 + 0.25 * 20), abs=1e-6)
+
+
+def test_e01_partly_and_entirely_outside_the_grid(tmp_path):
+    g, at = _holed_grid(tmp_path)
+    # within the outer half cell: inside the grid's footprint, the nearest centres are used (no extrapolation)
+    inside = [at(-0.4, 5), at(5, -0.4), at(g.rows - 0.6, 5), at(5, g.cols - 0.6), at(-0.5, -0.5)]
+    v, ok = g.sample([p[0] for p in inside], [p[1] for p in inside])
+    assert ok.all()
+    assert v.tolist() == pytest.approx([1500 + 2.5, 1500 + 1.25, 1500 + 2.5 + 0.25 * (g.rows - 1),
+                                        1500 + 0.5 * (g.cols - 1) + 1.25, 1500.0], abs=1e-6)
+    # beyond the footprint — by a hair, by a lot, and on every side: no value, NaN
+    outside = [at(-0.51, 5), at(5, -0.51), at(g.rows - 0.49, 5), at(5, g.cols - 0.49), at(-100, -100), (0.0, 0.0),
+               (float("nan"), -1.29)]
+    v, ok = g.sample([p[0] for p in outside], [p[1] for p in outside])
+    assert not ok.any() and np.isnan(v).all()
+
+
+def test_e01_a_grid_without_any_value_gives_no_value_anywhere(tmp_path):
+    d = S.write_grids(tmp_path / "el")
+    S.edit_grid(d, N, lambda data, _lon, _lat: data.fill(np.nan))
+    g = elevation.load_grid(d, N)
+    v, ok = g.sample([g.west + 10 * g.dx, g.west + 20.3 * g.dx], [g.north - 10 * g.dy, g.north - 20.7 * g.dy])
+    assert not ok.any() and np.isnan(v).all()
 
 
 def test_elevation_grid_hash_is_of_the_array_and_a_changed_grid_is_refused(tmp_path):
@@ -692,9 +773,213 @@ def test_prisms_stand_on_the_surface_grid_and_are_as_tall_as_their_metadata_says
             assert ok[0]
             assert h[sel].max() - h[sel].min() == pytest.approx(t.table["height_m"][k] + 3.0, abs=0.02)   # + skirt
             assert h[sel].min() == pytest.approx(t.table["base_elevation_m"][k] - 3.0, abs=0.02)
+            assert t.table["drawn_base_m"][k] == t.table["base_elevation_m"][k]    # known: drawn from it, once
             assert t.table["base_elevation_m"][k] == pytest.approx(base[0], abs=0.6)   # sampled at the M4 centroid
             checked += 1
     assert checked > 20
+
+
+# ---- M6-E02 / E03 / E04: buildings without a surface elevation, a genuine 0 m, and where the prism is drawn ---------
+HOLE_EAST, ZERO_EAST = 36.8065, 36.8085          # west of HOLE_EAST: no surface value; then a band at exactly 0 m
+
+
+@pytest.fixture(scope="module")
+def holed(run):
+    """The fixture run built over a Nairobi grid with a hole (NoData) and a band at 0 m, and a Mombasa grid with no
+    value at all."""
+    grids = S.write_grids(run["base"] / "elevation-holed")
+
+    def change(data, lon, _lat):
+        data[:, lon < HOLE_EAST] = np.nan
+        data[:, (lon >= HOLE_EAST) & (lon < ZERO_EAST)] = 0.0
+    S.edit_grid(grids, N, change)
+    S.edit_grid(grids, "mombasa", lambda data, _lon, _lat: data.fill(np.nan))
+    out = run["base"] / "tiles-holed"
+    result = builder.build(run["run"], out, grids, workers=1, max_per_tile=6, parent_keep=3, log=lambda *_: None)
+    con = duckdb.connect()
+    try:
+        centroid = dict((r[0], (r[1], r[2])) for r in con.execute(
+            f"SELECT candidate_id, centroid_lon, centroid_lat FROM read_parquet('{run['run']}/inventory/building_candidates/*.parquet')").fetchall())
+    finally:
+        con.close()
+    return {**run, "out": out, "grids": grids, "result": result, "rows": S.table_rows(out), "centroid": centroid}
+
+
+def _classes(holed):
+    """candidate ids of Nairobi by what the grid holds at their centroid (clear of the class borders)."""
+    cell = 1.0 / 3600.0
+    unknown, zero, valued = [], [], []
+    for cand, row in holed["rows"].items():
+        if row["county"] != N:
+            continue
+        lon = holed["centroid"][cand][0]
+        if lon < HOLE_EAST - cell:
+            unknown.append(cand)
+        elif HOLE_EAST + 2 * cell < lon < ZERO_EAST - 2 * cell:
+            zero.append(cand)
+        elif lon > ZERO_EAST + 2 * cell:
+            valued.append(cand)
+    assert len(unknown) >= 2 and len(zero) >= 2 and len(valued) >= 2, (len(unknown), len(zero), len(valued))
+    return unknown, zero, valued
+
+
+def test_e02_a_building_without_a_surface_elevation_is_drawn_and_says_its_elevation_is_unknown(holed):
+    from PE.twin.tiles3d import NO_ELEVATION
+    unknown, _zero, _valued = _classes(holed)
+    rows, m = holed["rows"], S.manifest(holed["out"])
+    assert m["totals"]["not_extruded"] == 0 and set(unknown) <= set(rows)          # the geometry is still emitted
+    for cand in unknown:
+        assert rows[cand]["base_elevation_m"] == NO_ELEVATION == -9999.0           # unknown — not 0, not a guess
+    nairobi_unknown = sum(1 for r in rows.values() if r["county"] == N and r["base_elevation_m"] == NO_ELEVATION)
+    assert m["counties"][N]["no_surface"] == nairobi_unknown >= len(unknown)       # the count is the tiles' count
+    assert m["elevation"]["no_data"] == NO_ELEVATION
+    assert m["elevation"]["buildings_without_surface_elevation"] == sum(c["no_surface"] for c in m["counties"].values())
+    assert "unknown, never zero" in m["elevation"]["base_elevation_m"]
+    assert "not an elevation" in m["elevation"]["drawn_base_m"]
+    summary, findings = validate.validate(holed["out"], deep=True, inventory_run=holed["run"])
+    assert findings == [] and summary["no_surface_elevation_rows"] == m["elevation"]["buildings_without_surface_elevation"]
+    # the tile schema declares the noData value, so a standard reader reports "no value" for these buildings
+    _county, _rec, t = next(S.all_tiles(holed["out"]))
+    spec = t.doc["extensions"]["EXT_structural_metadata"]["schema"]["classes"]["building"]["properties"]
+    assert spec["base_elevation_m"]["noData"] == NO_ELEVATION and "required" not in spec["base_elevation_m"]
+    assert spec["drawn_base_m"]["required"] is True and "not an elevation" in spec["drawn_base_m"]["description"]
+
+
+def test_e03_a_genuine_zero_elevation_stays_zero_and_distinct_from_unknown(holed):
+    from PE.twin.tiles3d import NO_ELEVATION
+    unknown, zero, valued = _classes(holed)
+    rows = holed["rows"]
+    for cand in zero:
+        assert rows[cand]["base_elevation_m"] == 0.0 and rows[cand]["drawn_base_m"] == 0.0
+    for cand in valued:
+        assert rows[cand]["base_elevation_m"] > 1000 and rows[cand]["drawn_base_m"] == rows[cand]["base_elevation_m"]
+    assert {rows[c]["base_elevation_m"] for c in unknown} == {NO_ELEVATION}
+    assert not {rows[c]["base_elevation_m"] for c in zero} & {rows[c]["base_elevation_m"] for c in unknown}
+    # the built output of the plain grid has no unknown elevation and says so
+    plain = S.manifest(holed["base"] / "tiles")
+    assert plain["elevation"]["buildings_without_surface_elevation"] == 0
+
+
+def test_e02_the_drawing_fallback_is_the_nearest_surface_value_and_is_recorded(holed):
+    unknown, _zero, _valued = _classes(holed)
+    rows = holed["rows"]
+    g = elevation.load_grid(holed["grids"], N)
+    for cand in unknown:
+        lon, lat = holed["centroid"][cand]
+        value, found = g.nearest_value(lon, lat)
+        assert found and rows[cand]["drawn_base_m"] == pytest.approx(value, abs=1e-3)
+        assert rows[cand]["base_elevation_m"] == -9999.0                           # the fallback is not its elevation
+    journal, _ = durable.read_lines(holed["out"] / "_work" / f"{N}.journal.jsonl")
+    notes = [r["fallback_base"] for r in journal if not r.get("empty")]
+    with_unknown = [n for n in notes if n is not None]
+    assert with_unknown and any(n is None for n in notes)                          # only tiles that needed one say so
+    assert all(n["rule"].startswith("the nearest surface value of the grid within 64 cells") for n in with_unknown)
+    assert sum(n["drawn_at_nearest_surface_value"] for n in with_unknown) == S.manifest(holed["out"])["counties"][N]["no_surface"]
+    assert sum(n["drawn_at_zero"] for n in with_unknown) == 0
+
+
+def test_e02_nearest_value_search_is_bounded_and_deterministic(tmp_path):
+    d = S.write_grids(tmp_path / "el")
+
+    def change(data, _lon, _lat):
+        data[:, :] = np.nan
+        data[50, 50] = 7.0
+        data[50, 60] = 9.0
+    S.edit_grid(d, N, change)
+    g = elevation.load_grid(d, N)
+
+    def at(row, col):
+        return g.west + (col + 0.5) * g.dx, g.north - (row + 0.5) * g.dy
+    assert g.nearest_value(*at(50, 50)) == (7.0, True)
+    assert g.nearest_value(*at(52, 53)) == (7.0, True)
+    assert g.nearest_value(*at(50, 57)) == (9.0, True)
+    assert g.nearest_value(*at(50, 55)) == (7.0, True)                             # a tie: the lower column wins, always
+    assert g.nearest_value(*at(50, 60 + 64)) == (9.0, True)                        # exactly at the reach
+    v, found = g.nearest_value(*at(50, 60 + 65))                                   # beyond the reach of either
+    assert not found and np.isnan(v)
+    v, found = g.nearest_value(float("nan"), -1.29)
+    assert not found and np.isnan(v)
+    v, found = g.nearest_value(0.0, 0.0)                                           # far outside the grid
+    assert not found and np.isnan(v)
+    # a sampled NoData point is still NoData: the search is never used as an elevation
+    v, ok = g.sample(*[[c] for c in at(52, 53)])
+    assert ok.tolist() == [False] and np.isnan(v[0])
+
+
+def test_e02_where_no_surface_value_is_within_reach_the_building_is_drawn_at_zero_as_a_stated_fallback(holed):
+    rows = [r for r in holed["rows"].values() if r["county"] == "mombasa"]
+    assert rows and {r["base_elevation_m"] for r in rows} == {-9999.0} and {r["drawn_base_m"] for r in rows} == {0.0}
+    journal, _ = durable.read_lines(holed["out"] / "_work" / "mombasa.journal.jsonl")
+    (note,) = [r["fallback_base"] for r in journal if not r.get("empty")]
+    assert note["drawn_at_zero"] == len(rows) and note["drawn_at_nearest_surface_value"] == 0
+    assert S.manifest(holed["out"])["counties"]["mombasa"]["no_surface"] == len(rows)
+
+
+def test_e04_every_prism_stands_at_its_drawn_base_exactly_once_known_zero_or_unknown(holed):
+    """The base is applied ONCE: the wall foot is drawn_base_m - skirt and the roof drawn_base_m + height_m, measured
+    in the geometry itself through the tile transform — for valued, zero and unknown-elevation buildings alike."""
+    unknown, zero, valued = _classes(holed)
+    seen = set()
+    for county, rec, t in S.all_tiles(holed["out"]):
+        journal, _ = durable.read_lines(holed["out"] / "_work" / f"{county}.journal.jsonl")
+        m = geodesy.from_column_major(next(r["transform"] for r in journal if r.get("uri") == rec["uri"]))
+        p = t.positions.astype(float)
+        ecef = np.stack([p[:, 0], -p[:, 2], p[:, 1]], axis=1) @ m[:3, :3].T + m[:3, 3]
+        _lon, _lat, h = geodesy.ecef_to_geodetic(ecef)
+        fid = t.feature_ids.astype(int)
+        for k, cand in enumerate(t.table["candidate_id"]):
+            sel = fid == k
+            drawn = float(t.table["drawn_base_m"][k])
+            assert h[sel].min() == pytest.approx(drawn - 3.0, abs=0.02), cand
+            assert h[sel].max() == pytest.approx(drawn + float(t.table["height_m"][k]), abs=0.02), cand
+            seen.add(cand)
+    assert set(unknown) | set(zero) | set(valued) <= seen
+    zero_rows = [holed["rows"][c] for c in zero]
+    assert all(r["drawn_base_m"] == 0.0 for r in zero_rows)                        # a real 0 m building is drawn at 0 m
+
+
+def test_e04_validator_reports_a_base_elevation_applied_twice(holed, tmp_path):
+    out = S.copy_output(holed["out"], tmp_path / "o")
+    tiles = S.manifest(out)["counties"][N]["tiles"]
+    uri = next(t["uri"] for t in tiles
+               if any(v > 1000 for v in glb.decode((out / N / t["uri"]).read_bytes()).table["drawn_base_m"]))
+
+    def twice(arrays, table, _extras):
+        fid = arrays["feature_ids"].astype(int)
+        arrays["positions"][:, 1] += np.asarray(table["drawn_base_m"])[fid]        # the base added a second time
+    S.rewrite_tile(out, N, uri, twice)
+    text = "\n".join(validate.validate(out, deep=True)[1])
+    assert "do not stand at drawn_base_m (- skirt): the base elevation is not applied exactly once" in text
+
+
+@pytest.mark.parametrize("edit, message", [
+    # an unknown elevation rewritten as 0: the tiles no longer agree with the manifest's count
+    (lambda t: t.__setitem__("base_elevation_m", np.where(np.asarray(t["base_elevation_m"]) == -9999.0, 0.0,
+                                                          t["base_elevation_m"]).astype("f4")),
+     "carry no surface elevation in the tiles, the manifest says"),
+    # a known elevation that is not where the building is drawn
+    (lambda t: t.__setitem__("base_elevation_m", np.where(np.asarray(t["base_elevation_m"]) != -9999.0,
+                                                          np.asarray(t["base_elevation_m"]) + 5.0, -9999.0).astype("f4")),
+     "with a known surface elevation are not drawn from it"),
+    (lambda t: t.__setitem__("drawn_base_m", np.full(len(t["drawn_base_m"]), np.nan, "f4")),
+     "a base elevation is not a finite number"),
+])
+def test_e03_validator_reports_elevation_metadata_that_misstates_what_is_known(holed, tmp_path, edit, message):
+    out = S.copy_output(holed["out"], tmp_path / "o")
+    for rec in S.manifest(out)["counties"][N]["tiles"]:
+        S.rewrite_tile(out, N, rec["uri"], lambda _a, table, _e: edit(table))
+    assert message in "\n".join(validate.validate(out, deep=True)[1])
+
+
+def test_e02_resume_keeps_unknown_elevations_and_a_changed_grid_is_another_build(holed, run, tmp_path):
+    before = S.sha(holed["out"] / "tileset-manifest.json")
+    res = builder.build(run["run"], holed["out"], holed["grids"], workers=1, resume=True, max_per_tile=6, parent_keep=3,
+                        log=lambda *_: None)
+    assert all(c["tiles_built"] == 0 for c in res["report"]["counties"].values())
+    assert S.sha(holed["out"] / "tileset-manifest.json") == before
+    with pytest.raises(Tiles3DError, match="different inputs or parameters"):       # the plain grid: other elevations
+        builder.build(run["run"], holed["out"], run["grids"], workers=1, resume=True, max_per_tile=6, parent_keep=3,
+                      log=lambda *_: None)
 
 
 def test_hole_and_multipart_buildings_of_the_inventory_are_drawn_whole(built):

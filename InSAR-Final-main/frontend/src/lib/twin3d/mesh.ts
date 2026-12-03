@@ -23,8 +23,11 @@ const LIGHT = (() => { const v = [-0.45, 0.55, 0.7]; const n = Math.hypot(v[0], 
 
 export function buildTileMesh(tile: ParsedTile, transform: readonly number[], flatten = false): TileMesh {
   const n = tile.positions.length / 3;
-  // `flatten`: there is no terrain to stand on, so each building is lowered by its own base elevation
-  const base = flatten ? (tile.columns.base_elevation_m as ArrayLike<number> | undefined) : undefined;
+  // `flatten`: there is no terrain to stand on. Each building is lowered by the level it was DRAWN from
+  // (`drawn_base_m` — its surface elevation, or the drawing fallback when that is unknown), exactly once, so that
+  // every prism rises from the flat ground plane at 0. That 0 is a drawing plane, not an elevation.
+  const base = flatten ? (tile.columns.drawn_base_m as ArrayLike<number> | undefined) : undefined;
+  if (flatten && !base) throw new TileFormatError("the tile does not say where its buildings are drawn from");
   const m = transform;
   const positions = new Float64Array(n * 3);
   const shade = new Uint8Array(n);
@@ -37,7 +40,7 @@ export function buildTileMesh(tile: ParsedTile, transform: readonly number[], fl
     const y = m[1] * e + m[5] * nn + m[9] * u + m[13];
     const z = m[2] * e + m[6] * nn + m[10] * u + m[14];
     ecefToGeodetic(x, y, z, positions, i * 3);
-    if (base) positions[i * 3 + 2] -= Number(base[tile.featureIds[i]]) || 0;
+    if (base) positions[i * 3 + 2] -= Number(base[tile.featureIds[i]]);
     const lon = positions[i * 3], lat = positions[i * 3 + 1];
     if (lon < west) west = lon;
     if (lon > east) east = lon;

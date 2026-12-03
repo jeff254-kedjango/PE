@@ -1,0 +1,871 @@
+{
+ "profile": "LC",
+ "mode": "p10",
+ "renderer": "deck.gl — the twin client (MapLibre + deck.gl)",
+ "started_utc": "2026-12-03T16:38:56.301Z",
+ "finished_utc": "2026-12-03T16:42:28.935Z",
+ "environment": {
+  "client_host": {
+   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+   "logical_cpus": 8,
+   "memory_gb": 7.6,
+   "platform": "linux 6.6.87.2-microsoft-standard-WSL2"
+  },
+  "browser": {
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "webgl_renderer": "ANGLE (Microsoft Corporation, D3D12 (Intel(R) UHD Graphics 620), OpenGL 4.1)",
+   "logical_cpus": 8,
+   "device_memory_gb": null
+  },
+  "gl": "hardware (headed Chromium on the WSLg display)",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:58189) and the Cesium bench page (:52011)",
+  "server": "DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)",
+  "web_client": "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview",
+  "cache": "cold: a fresh browser context per observation / run; the API sends no-store",
+  "node": "v22.23.2"
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-tiles/m4run-315a9a014dfc261d-lod1-v2",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 4563860,
+  "tiles": 2712,
+  "counties": {
+   "mombasa": 481293,
+   "nairobi": 1552454,
+   "nakuru": 2530113
+  }
+ },
+ "locations": [
+  {
+   "key": "nairobi-core",
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  }
+ ],
+ "git": "45b19ef17cb8a78aba371bb2900fb8f46ad6280e+41-uncommitted-paths",
+ "measure": "P-10 (exploratory)",
+ "definition": "pointerdown on a building -> detail panel shows that building and two animation frames have passed (the highlight is drawn); random visible buildings, seeded",
+ "location": "nairobi-core",
+ "clicks": [
+  {
+   "ref_kind": "candidate",
+   "ms": 355.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 121.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 215.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 182.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 126.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 227.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 267.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 171.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 161.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 143.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 143.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 217.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 187.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 122.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 234.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 139.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 120.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 185.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 215.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 134
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 95.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 175.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 211.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 108.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 220.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 171.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 231
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 91
+  },
+  {
+   "failed": true,
+   "ref": "m4cand:9a014dfc261d:d464b6ffc9a3931e2886"
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 195.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 175.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 161.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 108.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 155.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 157.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 177.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 173.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 185.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 159.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 217.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 185.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 167.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 164.3
+  },
+  {
+   "failed": true,
+   "ref": "m4cand:9a014dfc261d:5ea694bd30f40330bfb2"
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 156.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 116.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 180.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 171.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 124
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 171.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 220.6
+  },
+  {
+   "failed": true,
+   "ref": "m4cand:9a014dfc261d:2c4ffa8d2b0c79ab9566"
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 125.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 224
+  },
+  {
+   "failed": true,
+   "ref": "m4cand:9a014dfc261d:bb8ff6565738d4e23394"
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 211.6
+  },
+  {
+   "failed": true,
+   "ref": "m4cand:9a014dfc261d:fb6683c44c793be9a588"
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 218.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 209.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 178
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 187.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 100.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 202.8
+  },
+  {
+   "failed": true,
+   "ref": "m4cand:9a014dfc261d:f60416140e8b563047dc"
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 225.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 109.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 181.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 83
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 199.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 184.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 208.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 162.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 178.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 259.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 125.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 116.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 179.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 221.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 116.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 233.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 128.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 181.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 163
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 181.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 142.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 192.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 162.4
+  },
+  {
+   "failed": true,
+   "ref": "m4cand:9a014dfc261d:73070ca60ece74917c03"
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 126.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 101.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 131.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 145.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 107
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 115.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 154
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 113.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 148.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 140.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 137.5
+  },
+  {
+   "failed": true,
+   "ref": "m4cand:9a014dfc261d:bc0feb6e0912afc4e4bb"
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 111.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 199.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 192.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 189.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 185.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 164.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 190.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 138.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 205.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 108.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 119.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 157.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 91.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 215.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 145.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 180.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 137.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 145.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 132
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 157.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 218.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 185.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 146
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 145.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 159.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 188.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 155.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 122.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 197.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 163.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 152.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 157.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 126.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 206.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 130
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 159.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 213.5
+  },
+  {
+   "failed": true,
+   "ref": "m4cand:9a014dfc261d:b6aaf43790ab5d19660e"
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 147.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 105
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 195.5
+  },
+  {
+   "failed": true,
+   "ref": "m4cand:9a014dfc261d:6ad3a6ed753a04bc492b"
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 217.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 179.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 208.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 126
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 233.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 144.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 144
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 158.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 116.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 108.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 190.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 129.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 188.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 122.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 141.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 139.1
+  },
+  {
+   "failed": true,
+   "ref": "m4cand:9a014dfc261d:3f6eb73fae405b1ac45b"
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 208.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 124.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 148.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 207.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 158.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 170.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 198
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 150.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 173.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 139.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 203.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 136.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 176.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 232.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 214.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 178.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 157.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 172.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 190.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 104.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 215.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 160
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 172.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 156.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 134.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 221.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 130.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 192.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 153.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 205.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 147.2
+  },
+  {
+   "failed": true,
+   "ref": "m4cand:9a014dfc261d:99a8c7ff7cf3ee238c67"
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 163.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 130.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 190.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 109.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 192.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 113.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 143.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 163.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 207.7
+  }
+ ],
+ "failed_clicks": 12,
+ "summary_ms": {
+  "n": 188,
+  "p50": 163,
+  "p75": 192.5,
+  "p95": 225.1,
+  "p99": 267.7,
+  "min": 83,
+  "max": 355.8
+ },
+ "p95_ci95": [
+  218.9,
+  233.4
+ ]
+}

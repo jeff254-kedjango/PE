@@ -14,18 +14,24 @@ identities are test identities (config.py TWIN_TILES3D_ROOT): serving them there
 
 Files. Only a file NAMED IN THE MANIFEST is ever opened: the request path is looked up in an index built from
 tileset-manifest.json / terrain-tiles.json at start-up, never joined to a directory, so there is no path to traverse.
-The manifest's SHA-256 of each file is its ETag.
+The manifest's SHA-256 of each file is its ETag. Tiles and tilesets are sent gzip-compressed to a client that accepts
+it (the files on disk stay as built and validated).
 """
 from __future__ import annotations
 
+import gzip
 import json
 import re
+import threading
+from collections import OrderedDict
 from pathlib import Path
 
 from fastapi import Depends, Request
 from fastapi.responses import FileResponse, Response
 
 from PE.twin.db import ConfigurationError
+
+from PE.twin.tiles3d import FORMAT as TILE_FORMAT
 
 from .auth import Principal, authenticate
 from .errors import ApiError
@@ -47,6 +53,11 @@ def _load_tiles(root: str, production: bool) -> _Index:
     base = Path(root)
     try:
         m = json.loads((base / "tileset-manifest.json").read_text())
+        if m.get("format") != TILE_FORMAT:
+            # an output of another format version carries other metadata (e.g. /1 wrote an unknown surface elevation
+            # as 0): it is not served as if it were the current one
+            raise ConfigurationError(f"TWIN_TILES3D_ROOT names an output of format {m.get('format')!r}; this API "
+                                     f"serves {TILE_FORMAT!r} — rebuild it with the current builder")
         scope = m["identity"]["scope"]
         distribution = str(m.get("distribution", ""))
         if production and (distribution.startswith(_NOT_CLEARED) or scope == "test"):
@@ -70,7 +81,11 @@ def _load_tiles(root: str, production: bool) -> _Index:
                     "distribution": distribution, "counties": counties, "buildings": m["totals"]["buildings"],
                     "height": {"nominal_height_m": m["height"]["nominal_height_m"],
                                "nominal_is": m["height"]["nominal_is"]},
-                    "skirt_m": m["parameters"]["skirt_m"]}
+                    "skirt_m": m["parameters"]["skirt_m"],
+                    "elevation": {"no_data": m["elevation"]["no_data"],
+                                  "buildings_without_surface_elevation":
+                                      m["elevation"]["buildings_without_surface_elevation"],
+                                  "vertical_reference": m["terrain"]["vertical_reference"]}}
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ConfigurationError(f"TWIN_TILES3D_ROOT: unreadable M6 manifest ({type(exc).__name__}: {exc})") from None
     return idx
@@ -103,17 +118,61 @@ def _load_terrain(root: str) -> _Index:
 _TILE_PATH = re.compile(r"(?:tileset\.json|[a-z]{1,20}/tileset\.json|[a-z]{1,20}/tiles/r[0-3]{0,24}\.glb)\Z")
 
 
-def _serve(idx: _Index, key: str, request: Request, what: str):
+class _Compressed:
+    """gzip bodies of tiles already asked for, least-recently-used within a byte budget. A building tile is ~1 kB
+    per building and compresses to under a third: over the LC reference link (10 Mbps) that decides whether a dense
+    view arrives in seconds (05 P-07). Compressing once per file, not once per request, keeps the API's CPU out of
+    the measurement."""
+    def __init__(self, budget_bytes: int = 256 * 1024 * 1024):
+        self.budget, self.used = budget_bytes, 0
+        self.items: "OrderedDict[str, bytes]" = OrderedDict()
+        self.lock = threading.Lock()
+
+    def get(self, etag: str, path: Path) -> bytes:
+        with self.lock:
+            data = self.items.get(etag)
+            if data is not None:
+                self.items.move_to_end(etag)
+                return data
+        data = gzip.compress(path.read_bytes(), compresslevel=4, mtime=0)       # outside the lock: it takes a while
+        with self.lock:
+            if etag not in self.items:
+                self.items[etag] = data
+                self.used += len(data)
+                while self.used > self.budget and len(self.items) > 1:
+                    _old, dropped = self.items.popitem(last=False)
+                    self.used -= len(dropped)
+        return data
+
+
+_GZIP_MEDIA = ("model/gltf-binary", "application/json")      # PNG terrain tiles are compressed already
+_GZIP_MIN_BYTES = 2048
+
+
+def _accepts_gzip(request: Request) -> bool:
+    for part in request.headers.get("accept-encoding", "").split(","):
+        name, _, params = part.strip().partition(";")
+        if name.strip().lower() in ("gzip", "*"):
+            q = params.strip().lower().replace(" ", "")
+            return not (q.startswith("q=0") and float(q[2:] or 0) == 0.0) if q.startswith("q=") else True
+    return False
+
+
+def _serve(idx: _Index, key: str, request: Request, what: str, compressed: "_Compressed | None" = None):
     entry = idx.files.get(key)
     if entry is None:
         raise ApiError(404, "not_found", f"No such {what}")
     path, media, etag = entry
-    headers = {"ETag": f'"{etag}"'}
+    headers = {"ETag": f'"{etag}"', "Vary": "Accept-Encoding"}
     if request.headers.get("if-none-match", "").strip() in (f'"{etag}"', f'W/"{etag}"'):
         return Response(status_code=304, headers=headers)
     if not path.is_file():
         # listed in the manifest but gone from disk: the output was damaged after it was published
         raise ApiError(503, "content_unavailable", f"The {what} is listed but not present on this server")
+    if compressed is not None and media in _GZIP_MEDIA and _accepts_gzip(request) and path.stat().st_size >= _GZIP_MIN_BYTES:
+        # the same representation, compressed for the wire: a weak validator (RFC 9110 §8.8.1)
+        return Response(compressed.get(etag, path), media_type=media,
+                        headers={"ETag": f'W/"{etag}"', "Vary": "Accept-Encoding", "Content-Encoding": "gzip"})
     return FileResponse(path, media_type=media, headers=headers)
 
 
@@ -121,6 +180,7 @@ def register(app, settings, responses=None) -> None:
     tiles = _load_tiles(settings.tiles3d_root, settings.production)
     terrain = _load_terrain(settings.terrain_root)
     app.state.tiles3d, app.state.terrain = tiles, terrain
+    compressed = _Compressed()
 
     @app.get("/v1/3d", tags=["3d"], responses=responses, summary="What 3D content this instance serves")
     def scene(p: Principal = Depends(authenticate)):
@@ -134,7 +194,7 @@ def register(app, settings, responses=None) -> None:
     def tile(path: str, request: Request, p: Principal = Depends(authenticate)):
         if not tiles.info["available"] or not _TILE_PATH.match(path):
             raise ApiError(404, "not_found", "No such tile")
-        return _serve(tiles, path, request, "tile")
+        return _serve(tiles, path, request, "tile", compressed)
 
     @app.get("/v1/3d/terrain/{z}/{x}/{y}.png", tags=["3d"], responses=responses, summary="A terrain tile (Terrarium PNG)")
     def terrain_tile(z: int, x: int, y: int, request: Request, p: Principal = Depends(authenticate)):

@@ -1,0 +1,6 @@
+[p08 cesium] run 1/5: 1157 frames, median 50 ms (20 fps), p95 66.7 ms, renderer 655.8 MB, gpu 268.7 MB
+[p08 cesium] run 2/5: 1183 frames, median 50 ms (20 fps), p95 66.7 ms, renderer 624.6 MB, gpu 272.9 MB
+[p08 cesium] run 3/5: 1175 frames, median 50 ms (20 fps), p95 66.7 ms, renderer 664.7 MB, gpu 277.7 MB
+[p08 cesium] run 4/5: 1171 frames, median 50 ms (20 fps), p95 66.7 ms, renderer 649.3 MB, gpu 279.1 MB
+[p08 cesium] run 5/5: 1138 frames, median 50 ms (20 fps), p95 66.7 ms, renderer 680.2 MB, gpu 280.8 MB
+exit=0

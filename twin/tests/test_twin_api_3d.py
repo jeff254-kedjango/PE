@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 
 import pytest
 
@@ -71,10 +72,51 @@ def test_any_signed_in_user_reads_the_scene_description_tilesets_and_tiles(api3d
     r = api3d.client.get(f"/v1/3d/tiles/{county}/{rec['uri']}", headers=user)
     assert r.status_code == 200 and r.headers["content-type"] == "model/gltf-binary"
     assert hashlib.sha256(r.content).hexdigest() == rec["sha256"] and glb.decode(r.content).count == rec["features"]
-    assert r.headers["cache-control"] == "no-store" and r.headers["etag"] == f'"{rec["sha256"]}"'
+    # (the test client accepts gzip: a tile large enough is sent compressed, with the weak form of the same ETag)
+    assert r.headers["cache-control"] == "no-store" and r.headers["etag"] in (f'"{rec["sha256"]}"', f'W/"{rec["sha256"]}"')
     assert r.headers["x-content-type-options"] == "nosniff"
     again = api3d.client.get(f"/v1/3d/tiles/{county}/{rec['uri']}", headers={**user, "If-None-Match": r.headers["etag"]})
     assert again.status_code == 304 and again.content == b""
+
+
+def test_tiles_are_compressed_for_a_client_that_accepts_it_and_identical_once_decoded(api3d, content):
+    """05 P-07: a tile is ~1 kB per building; over the LC link it has to travel compressed."""
+    import gzip as gz
+    county, cm = next((c, m) for c, m in sorted(content["manifest"]["counties"].items()) if m["tiles"])
+    rec = max(cm["tiles"], key=lambda t: t["bytes"])
+    assert rec["bytes"] >= 2048
+    url, user = f"/v1/3d/tiles/{county}/{rec['uri']}", api3d.user()
+    with api3d.client.stream("GET", url, headers={**user, "Accept-Encoding": "gzip"}) as r:      # the bytes on the wire
+        wire = b"".join(r.iter_raw())
+        assert r.status_code == 200 and r.headers["content-encoding"] == "gzip" and r.headers["vary"] == "Accept-Encoding"
+        assert r.headers["etag"] == f'W/"{rec["sha256"]}"' and r.headers["content-type"] == "model/gltf-binary"
+        assert r.headers["cache-control"] == "no-store"
+    assert len(wire) < rec["bytes"] and hashlib.sha256(gz.decompress(wire)).hexdigest() == rec["sha256"]
+    again = api3d.client.get(url, headers={**user, "Accept-Encoding": "gzip"})                # the cached body
+    assert hashlib.sha256(again.content).hexdigest() == rec["sha256"]
+    for refuse in ("identity", "gzip;q=0", "br"):                                             # … and plain otherwise
+        with api3d.client.stream("GET", url, headers={**user, "Accept-Encoding": refuse}) as r:
+            wire = b"".join(r.iter_raw())
+            assert "content-encoding" not in r.headers and r.headers["etag"] == f'"{rec["sha256"]}"', refuse
+        assert hashlib.sha256(wire).hexdigest() == rec["sha256"]
+    not_modified = api3d.client.get(url, headers={**user, "If-None-Match": f'W/"{rec["sha256"]}"'})
+    assert not_modified.status_code == 304 and not_modified.content == b""
+    # no session, no bytes — compressed or not
+    assert err(api3d.client.get(url, headers={"Accept-Encoding": "gzip"})) == (401, "unauthenticated")
+
+
+def test_the_compressed_tile_cache_is_bounded(tmp_path):
+    cache = api_tiles._Compressed(budget_bytes=1500)
+    files = []
+    for k in range(4):
+        p = tmp_path / f"{k}.bin"
+        p.write_bytes(random.Random(k).randbytes(1000))                             # 1 kB that does not compress
+        files.append(p)
+    bodies = [cache.get(str(k), p) for k, p in enumerate(files)]
+    assert all(len(b) > 900 for b in bodies) and cache.used <= 1500 and len(cache.items) == 1
+    assert "0" not in cache.items and "3" in cache.items                           # least recently used went first
+    import gzip as gz
+    assert gz.decompress(cache.get("0", files[0])) == files[0].read_bytes()         # asked again: compressed again
 
 
 def test_terrain_tiles_are_served_only_where_they_exist(api3d, content):
@@ -139,6 +181,26 @@ def test_configuration_refuses_roots_that_are_not_m6_outputs_and_uncleared_conte
     (out / "tileset-manifest.json").write_text(json.dumps(m))
     with pytest.raises(ConfigurationError, match="TEST identities"):
         api_tiles._load_tiles(str(out), production=True)
+
+
+def test_the_scene_description_states_the_elevation_rules_and_the_vertical_reference(api3d, content):
+    """M6-E03 at the API: what an unknown surface elevation looks like in the tiles, how many buildings have none,
+    and what the heights are measured from."""
+    e = api3d.client.get("/v1/3d", headers=api3d.user()).json()["buildings"]["elevation"]
+    assert e["no_data"] == -9999.0
+    assert e["buildings_without_surface_elevation"] == content["manifest"]["elevation"]["buildings_without_surface_elevation"] == 0
+    assert "EGM2008 orthometric" in e["vertical_reference"] and "WITHOUT a geoid correction" in e["vertical_reference"]
+
+
+def test_an_output_of_another_format_version_is_not_served(content, tmp_path):
+    """/1 tiles wrote an unknown surface elevation as 0: they are refused rather than read as /2."""
+    out = S.copy_output(content["tiles"], tmp_path / "t")
+    m = S.manifest(out)
+    assert m["format"] == "pe-m6-lod1-tileset/2"
+    m["format"] = "pe-m6-lod1-tileset/1"
+    (out / "tileset-manifest.json").write_text(json.dumps(m))
+    with pytest.raises(ConfigurationError, match="rebuild it with the current builder"):
+        api_tiles._load_tiles(str(out), production=False)
 
 
 def test_the_openapi_contract_documents_the_3d_paths(api3d):

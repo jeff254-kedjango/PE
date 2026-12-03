@@ -1,9 +1,16 @@
 # 14 — Milestone 6: 3D digital twin baseline
 
-> **Status (2026-12-03): M6 IMPLEMENTATION CANDIDATE — READY FOR OWNER COMPARISON.** Not accepted, not complete.
-> The software is implemented and verified on a bounded pilot of the **real** M4 inventory in all three counties.
-> The full three-county build, the performance campaign on the reference profiles and the renderer decision are
-> Stage 2 (§8) and have **not** been done. Baseline commit `7d9b91d`; the work is uncommitted.
+> **Status (2026-12-03, continuation — tree `45b19ef` + uncommitted changes): M6 implementation substantially
+> complete, with specific outstanding engineering blockers.** Built, validated and integrated on the **full**
+> three-county output (4,563,860 buildings); the elevation findings M6-E01 – E04 are corrected and tested. **Not
+> accepted:** the owner-approved performance targets P-07 and P-08 are missed by a wide margin on the one LC-like
+> machine available (§11.6), and the reference environment itself (SRV-REF, SC hardware) does not exist here.
+> **§11 is the current state.** §1 – §10 below are the Stage 1 record of the same day (pilot, baseline `7d9b91d`),
+> kept as written; where §11 supersedes a statement it says so.
+>
+> Status history: 2026-12-03 (Stage 1) "M6 IMPLEMENTATION CANDIDATE — READY FOR OWNER COMPARISON … verified on a
+> bounded pilot … the full three-county build, the performance campaign on the reference profiles and the renderer
+> decision … have not been done" · 2026-12-03 (continuation) as above.
 
 Scope: M6 only — LoD1 buildings from the accepted M4 inventory, the M3 terrain, selection through the existing
 identity model. No M7 processing, no new data acquisition, no change to M4 / M5 data.
@@ -255,3 +262,245 @@ The earlier outputs are not needed by any step and are not modified by any step.
 | **D-2** matching and canonical geometry | Google > Microsoft > OSM as a starting preference; validation gate (precision ≥ 97 %, recall ≥ 90 %, ≥ 500 labelled pairs per county) | **no** | the M4 representative footprint is drawn unmodified; no merging; original polygons untouched | reconciliation: every building drawn from its representative footprint | owner decision; independent evidence |
 | **D-3** independent quality evaluation | 1,500-pair reference design (design only, nothing labelled) | deferred by the owner | none — not an M6 prerequisite | — | after the engineering phase; accuracy stays NOT VERIFIED |
 | **D-4** licensing and distribution | — | **no** clearance for any use beyond internal engineering | every tileset and the manifest say `internal_engineering_only`; delivery is authenticated only; a production API refuses to start with such an output; no bulk export, no public route | `test_configuration_refuses…in_production`, `test_3d_content_needs_a_weespas_session` | Google: licence alternative to be chosen by the owner, bucket LICENSE / README not retrieved; Microsoft: licence of the 12-Nov-2026 release not retrieved; OSM: ODbL obligations of a combined product to be assessed with legal review |
+
+## 11. Continuation of 2026-12-03 — full output, elevation findings, performance campaign
+
+Starting point: `main` at `45b19ef` (the Stage 1 implementation, committed by the owner), equal to `origin/main`,
+clean. Work was done in the authoritative checkout; nothing was staged, committed or pushed. Evidence root:
+`~/.local/share/pe-evidence/m6-continuation-2026-12-03/` (`C/` below); measurements under
+`dev/bench/results/twin/m6/lc-2026-12-03/`.
+
+### 11.1 Owner decisions recorded (not reopened)
+
+| Decision | Recorded in | State |
+|---|---|---|
+| OGC 3D Tiles 1.1 with glTF / GLB is the 3D data-delivery architecture | ADR-0011 (status, scope table, validation record) | **APPROVED** by the Project Owner; conformance and integration demonstrated in §11.3 – §11.5 |
+| Frontend renderer | ADR-0007 (evaluation record) | technical evaluation; **not decided** (§11.7) |
+| P-07, P-08, P-09 | 05 (header note, Status column) | **APPROVED** initial M6 acceptance targets; thresholds, profiles and sample sizes unchanged |
+| P-10 | 05 | exploratory, **not** an acceptance gate |
+| D-1 – D-4 | §10 | unchanged; implemented as §10 describes |
+
+### 11.2 Elevation findings M6-E01 – E04, and the vertical reference
+
+| ID | Initial observation | Classification | Reproduction | Root cause | Correction | Regression tests | After |
+|---|---|---|---|---|---|---|---|
+| **M6-E01** missing-elevation test coverage | the one sampling test covered interpolation and an out-of-grid point, not NoData cells | **CONFIRMED** (coverage gap); and a defect behind it: a missing sample was returned as `0.0` | `C/elevation/repro-before-fix-45b19ef.txt`: sample over a hole → `0.0`, the same number as over a real 0 m | `Grid.sample` returned 0 for "no value" and let a NaN cell with weight 0 poison a valid sample | missing is NaN; a value exists only when every *contributing* cell has one; nothing is filled in from neighbours | `test_e01_*` (7): NoData cell; NoData neighbour; zero-weight cell; zeros; partly / entirely outside; grid with no value | pass |
+| **M6-E02** buildings without a sampled surface elevation | builder behaviour not verified | **CONFIRMED DEFECT** | same file: 3 buildings over a hole got `base_elevation_m = 0.0` and were drawn at 0 m (under the terrain) | the builder used the sampler's 0 as an elevation | geometry is still emitted; `base_elevation_m` = noData (−9999); the prism is drawn at the nearest surface value of the grid (else 0) and that level is its own property, `drawn_base_m`, described as a drawing fallback; counted per county (`no_surface`) and recounted by the validator | `test_e02_*` (5), validator tests | pass; `C/elevation/repro-after-fix.txt` |
+| **M6-E03** missing vs genuine zero | must survive the whole data path | **CONFIRMED DEFECT** (7 buildings with `0.0`: 3 unknown + 4 at a real 0 m, indistinguishable) | same file | one number for two facts | format `pe-m6-lod1-tileset/2`: noData in the tile schema (a standard reader reports "no value"); manifest and API state the noData value and the count; the client reads unknown as `null`, shows "Unknown" with no number, and 0 m as "0 m"; /1 outputs are refused by validator, API and client | backend `test_e03_*` (4), API (2), client unit (identity, glb, panel), browser test "M6-E03" | pass |
+| **M6-E04** terrain-present / terrain-absent placement | both paths unverified; is `base_elevation_m` applied exactly once? | **VERIFIED WORKING** with terrain (no double application found); **CONFIRMED DEFECT** without terrain for unknown elevations (the client subtracted `base_elevation_m`, i.e. 0, leaving those buildings at their absolute level) | browser and unit tests | the flattening used the *known* elevation, not the level the prism was drawn from | without terrain the client subtracts `drawn_base_m`, once; the validator checks foot = `drawn_base_m` − skirt for every building | backend `test_e04_*` (2); client `mesh.test.ts` (3); browser test "M6-E04" (terrain absent) and the placement block of the first 3D test (terrain present: the drawn base coincides on screen with MapLibre's ground point within 3 px; a doubled base would be > 200 px away) | pass |
+
+In the full real output no building lacks a surface elevation (the three county grids have no NoData cell and
+cover every candidate): the defects were latent there, and real for any grid with a gap.
+
+**Vertical reference — bounded, not corrected.** GLO-30 elevations are EGM2008 orthometric. 3D Tiles heights are
+above the WGS 84 ellipsoid. No EGM2008 geoid model is available to the build (the only grid on the system is
+EGM96 — another model — and it is not used), so no transformation is applied. Consequences, stated in the manifest,
+the API's scene description and the client: buildings and terrain share one convention and agree with each other
+(measured in the browser, §5.2, §11.5); an absolute ellipsoidal height is off by the local geoid undulation, which
+is not computed here. Combining these tiles with data in true ellipsoidal heights would need that correction.
+Classification: documented limitation; a geoid grid is a data acquisition for the owner to authorise.
+
+### 11.3 Full three-county build (supersedes §8 steps 1 – 2 and the "NOT RUN" rows of §9)
+
+`dev/m6/full-build.sh ~/.local/share/pe-m6-tiles/m4run-315a9a014dfc261d-lod1-v2 C/full-build` — exit 0.
+
+| | Mombasa | Nairobi | Nakuru | Total |
+|---|---:|---:|---:|---:|
+| Candidates in the accepted M4 run | 481,293 | 1,552,454 | 2,530,113 | 4,563,860 |
+| Drawn (not drawn: 0) | 481,293 | 1,552,454 | 2,530,113 | **4,563,860** |
+| Tiles (largest tile ≤ 5,000 buildings) | 297 | 868 | 1,547 | **2,712** |
+| GLB bytes | 475,095,764 | 1,612,939,140 | 2,413,274,192 | 4,501,309,096 |
+| Triangles | 5,663,405 | 19,719,050 | 28,350,481 | 53,732,936 |
+| Canonical source: Google / Microsoft / OSM | 300,554 / 140,345 / 40,394 | 841,426 / 267,442 / 443,586 | 1,323,323 / 572,298 / 634,492 | |
+| Single-source record (unflagged) / matched across sources / under review / ambiguous | 170,454 / 43,748 / 265,385 / 1,706 | 469,197 / 77,215 / 987,255 / 18,787 | 1,174,570 / 280,592 / 1,044,570 / 30,381 | |
+| Height: source-reported / nominal ("unknown") | 20 / 481,273 | 984 / 1,551,470 | 14 / 2,530,099 | 1,018 / 4,562,842 |
+| Source height statements not used (unparsed / out of range) | 0 | 3 / 1 | 1 / 1 | |
+| Without a surface elevation | 0 | 0 | 0 | 0 |
+| Sliver triangles removed / vertices merged for drawing | 1,209 / 2,546 | 6,406 / 17,508 | 5,581 / 5,986 | |
+| Identity | candidates only | candidates only | candidates only | 0 `wsp_id` |
+
+Build 5 min 44 s (4 workers), peak resident memory 2.6 GB; output 4.3 GB. County, tile and building counts equal
+the first (lost) full build's console record (2,712 tiles; 481,293 / 1,552,454 / 2,530,113).
+
+| Earlier report (7.1) | On the current output | Classification |
+|---|---|---|
+| 24 triangles winding against their normal in `nakuru/tiles/r`, `r2`, `r3` | 0 in all 1,547 Nakuru tiles, those three included (deep validation); 5,581 slivers were removed before publication | not reproducible on the original files (gone); **not present** in the current output; mechanism covered by regression tests (§3) |
+| Nairobi `tileset.json` zero bytes | 862,741 bytes, 868 references, all present; no zero-byte file anywhere in the output | **not present**; the old interrupted directory is preserved, unserved |
+| `identity_scope: none`, `wsp_id_rows: 0` | the same: 4,563,860 candidate rows, 0 `wsp_id` rows | **VERIFIED WORKING** — consistent with the identity contract: nothing has been admitted (D-1 / D-2) |
+| Was the build complete, stale or partial? Do manifests describe the files? | every listed tile exists with its recorded size and SHA-256; nothing unlisted; manifest written last | **VERIFIED** |
+
+### 11.4 Validation, API and terrain
+
+| Check | Command | Result | Status |
+|---|---|---|---|
+| Terrain output vs its manifest and the GLO-30 inputs | `terrain-verify` (first step of the build script) | 11 / 11 inputs, 440 / 440 tiles (256 × 256 Terrarium PNG, XYZ, EPSG:3857, zoom 8 – 12), 3 grids, county extents covered, 0 NoData cells; 0 findings | **PASS** |
+| Deep validation + reconciliation with the M4 run | `validate <out> --deep --inventory <run>` | 0 findings; 4,563,860 candidate rows; 3 min 47 s | **PASS** |
+| OGC 3D Tiles 1.1 / glTF 2.0, independent | CesiumGS `3d-tiles-validator` 0.6.1 on the root tileset (all 2,712 tiles) | 0 errors, 0 warnings | **PASS** — `C/standards/` |
+| API delivery | `twin/tests/test_twin_api_3d.py` | 29 tests | §11.8 |
+
+New in the API since Stage 1: tiles and tilesets are sent **gzip-compressed** to a client that accepts it (a
+bounded cache of compressed bodies; the files on disk stay as validated; weak ETag); the scene description states
+the elevation rules and the vertical reference; an output of another format version is refused at start-up.
+
+### 11.5 Client
+
+Since Stage 1: unknown elevation and exact-once placement (§11.2); tiles are culled against the ground the camera
+really sees, not its bounding box; the view is not re-rendered by React while the camera moves within one set of
+tiles; a start-place link (`?view=3d&at=lon,lat[,zoom]`); a production build can keep the test hook
+(`VITE_TWIN_E2E_HOOKS=1`) for the campaign. The 2D views are untouched (identity workbench browser tests: §11.8).
+
+On the full output, in a headed browser on the machine's GPU, through the real API and session: the nine campaign
+locations in all three counties load, draw over the real terrain and answer a pick (100 / 100 observations), and
+188 of 200 scripted clicks selected the building under the pointer and filled the panel (§11.6).
+
+### 11.6 Performance against the approved targets
+
+**Environment — what it is and is not.** One machine: Intel i7-8665U (4 cores / 8 threads), 7.6 GB visible to
+WSL2, Intel UHD Graphics 620 (integrated), Chromium 156 (Playwright build), 1366 × 768, device pixel ratio 1.
+Network: LC profile by `tc netem` (10 / 2 Mbps, 100 ms RTT, 1% loss) on the browser's connections. Web client: the
+production build. That is the **LC client profile in its listed characteristics** — with three departures from
+the reference environment of 05 §1, which is why nothing below is a formal acceptance:
+(1) the server is the same laptop (DEV, not SRV-REF), so client and server share the CPU;
+(2) the GPU is reached through WSLg (OpenGL translated to Direct3D 12), slower than a native browser on the same
+GPU by an unmeasured amount — this bears on P-08, hardly on P-07;
+(3) the **SC profile** (6 cores, 16 GB, 1920 × 1080) cannot be reproduced on this machine: **BLOCKED**.
+Tree: `45b19ef` + the uncommitted changes of this continuation.
+
+**P-07 — initial useful 3D scene (twin client, LC network, real integrated GPU).** 100 observations, 0 failed; cold cache; nine locations in rotation.
+
+| | P50 | P75 | P95 | P99 | min | max |
+|---|---:|---:|---:|---:|---:|---:|
+| Navigation → `twin:3d-usable` (s) | 10.7 | **16.8** | **21.8** | 22.8 | 6.1 | 36.2 |
+| Approved target | | ≤ 5 | ≤ 8 | | | |
+
+95% bootstrap CI: P75 14.2–19.9 s, P95 20.9–22.5 s.
+
+| Location | n | P50 (s) | min–max (s) | Buildings in view | Tiles | Transferred (MB) |
+|---|---:|---:|---|---:|---:|---:|
+| nairobi-core | 12 | 21.4 | 20.5–22.5 | 48,961 | 28 | 22.0 |
+| mombasa-core | 11 | 19.9 | 19.1–22.8 | 49,116 | 34 | 19.8 |
+| nakuru-core | 11 | 15.9 | 14.6–36.2 | 34,177 | 21 | 14.6 |
+| nairobi-periurban | 11 | 13.2 | 12.8–14.5 | 24,468 | 15 | 11.8 |
+| mombasa-periurban | 11 | 9.3 | 8.4–10.7 | 13,857 | 7 | 6.5 |
+| nakuru-periurban | 11 | 10.4 | 9.4–10.9 | 16,329 | 10 | 7.9 |
+| nairobi-rural | 11 | 7.7 | 7.3–11.7 | 7,700 | 5 | 5.1 |
+| mombasa-rural | 11 | 6.5 | 6.1–7.0 | 5,421 | 5 | 3.8 |
+| nakuru-rural | 11 | 9.2 | 8.2–10.1 | 12,176 | 8 | 6.5 |
+
+**P-08 — rendering, and P-09 — memory (60 s scripted path at the Nairobi core, first 5 s excluded; LC network, real integrated GPU).**
+
+| Renderer | Runs | Frames | Median frame | P95 frame | P99 frame | Worst run (median / P95) | Buildings in view at the end | P-09: P95 of run peaks, tab process | … tab + GPU process | Failed runs |
+|---|---:|---:|---|---|---|---|---|---|---|---:|
+| deck.gl — the twin client | 20 | 8,504 | 116.7 ms = **8.6 FPS** | **233.5 ms** | 383.5 ms | 8.6 FPS / 266.81 ms | 46,697–46,697 | **856 MB** (max 857) | 1345 MB | 0 |
+| CesiumJS 1.148.1 (comparison) | 5 | 5,824 | 50 ms = **20 FPS** | **66.7 ms** | 83.3 ms | 20 FPS / 66.7 ms | 10,497–10,497 | **680 MB** (max 680) | 961 MB | 0 |
+| Approved target (the client) | ≥ 20 | ≥ 30,000 | ≥ 30 FPS | ≤ 33.3 ms | | | | ≤ 1,500 MB | | |
+
+`performance.measureUserAgentSpecificMemory()` at the end of each client run: P50 277.1 MB, max 283.8 MB (n = 20).
+
+**P-10 — selection response (exploratory; not an acceptance gate).** 188 clicks on random visible buildings at the Nairobi core, 12 failed: P50 163 ms, P75 192 ms, **P95 225 ms** (95% CI 219–233), P99 268 ms, max 356 ms. Exploratory target: P95 ≤ 500 ms.
+
+**CesiumJS, initial scene (comparison only, 9 observations, one per location):** P50 15.6 s, P75 19.6 s, max 28.9 s.
+
+| Location | deck.gl client: buildings / MB / P50 s | CesiumJS: buildings / MB / s |
+|---|---|---|
+| nairobi-core | 48,961 / 22.0 / 21.4 | 20,831 / 19.2 / 19.7 |
+| mombasa-core | 49,116 / 19.8 / 19.9 | 59,926 / 29.3 / 28.9 |
+| nakuru-core | 34,177 / 14.6 / 15.9 | 22,627 / 17.9 / 19.6 |
+| nairobi-periurban | 24,468 / 11.8 / 13.2 | 15,528 / 15.7 / 15.6 |
+| mombasa-periurban | 13,857 / 6.5 / 9.3 | 17,352 / 14.1 / 14.3 |
+| nakuru-periurban | 16,329 / 7.9 / 10.4 | 19,595 / 16.1 / 18.1 |
+| nairobi-rural | 7,700 / 5.1 / 7.7 | 7,503 / 11.8 / 13.7 |
+| mombasa-rural | 5,421 / 3.8 / 6.5 | 5,421 / 10.1 / 12.2 |
+| nakuru-rural | 12,176 / 6.5 / 9.2 | 13,913 / 13.6 / 15.3 |
+
+
+| Measure | Approved target | Result (LC-like, as above) | Sample | Status |
+|---|---|---|---|---|
+| **P-07** | P75 ≤ 5 s; P95 ≤ 8 s; both profiles | P75 **16.8 s**; P95 **21.8 s**; best single observation 6.1 s | 100 (≥ 100 required), 0 failed | **FAIL** on LC as measured — the miss is 3×, network-bound and outside anything departures (1) – (2) could explain. SC: **BLOCKED**. Formal acceptance on the reference environment: **NOT VERIFIED** |
+| **P-08** | median ≥ 30 FPS and P95 frame ≤ 33.3 ms on LC | median **8.6 FPS**; P95 **233.5 ms** | 20 runs (≥ 20 required); **8,504 frames — fewer than the 30,000 required**, because at 8.6 FPS a 55 s window holds about 425 | **FAIL** as measured, with departure (2) as a stated confound: a native browser would be faster, but a 3.5× shortfall with 47,000 buildings in view is not a translation-layer effect alone. Formal: **NOT VERIFIED** |
+| **P-09** | P95 of run peaks ≤ 1.5 GB (LC) | tab (renderer process) **856 MB**; with the GPU process 1,345 MB; `measureUserAgentSpecificMemory` ≤ 284 MB | 20 runs | within the target as measured (**PASS-level result**); formal acceptance **NOT VERIFIED** (not the reference environment) |
+| P-10 (exploratory, not a gate) | P95 ≤ 500 ms | P95 **225 ms** | 188 valid of 200 clicks; 12 did not produce a selection within 10 s (not diagnosed) | exploratory; the 6% of clicks without a selection make its reliability an open question |
+
+Two runs of the first P-08 step failed for a harness reason (the benchmark's own session token, valid 30 minutes,
+expired in a 36-minute step). The harness now takes a token per run; the two runs were repeated
+(`p08-deck-rerun-of-runs-19-20/`); the failed originals stay in `LC-p08-deck.json`.
+
+**Why P-07 and P-08 miss — measured causes, in order.**
+1. **Bytes.** Time to usable follows megabytes transferred (≈ 0.8 s per MB at 10 Mbps, on top of ≈ 3 – 4 s for the
+   application, the session check, the tilesets and the terrain). A tile costs about 1 kB per building on disk and
+   about 0.43 kB on the wire with gzip (added in this continuation; without it the dense views would transfer about
+   50 MB). 5 s at 10 Mbps leaves room for roughly 2 – 3 MB of tiles.
+2. **Buildings pulled into a view.** The representative dense workload is 20,000 prisms (05 §4); the client draws
+   34,000 – 49,000 at the three cores. Leaf tiles hold up to 5,000 buildings and a tile that only clips the view
+   loads whole; every ancestor tile (1,000 buildings each) is drawn as well (additive refinement).
+3. **Frame cost scales with those buildings**: about 1 million vertices in 28 draw calls, over MapLibre's terrain
+   pass, on an integrated GPU.
+
+**What would close the gap (engineering options, none applied — each changes the tile format or the tiling and
+needs a rebuild and re-validation):** smaller leaf tiles and fewer buildings kept per parent; a compact tile
+payload (no per-vertex normals, shared vertices, quantised positions, identifiers fetched on selection instead of
+shipped with every tile); a coarser screen-space error for the first frame with refinement afterwards. The targets
+were not changed.
+
+### 11.7 Renderer evaluation — status: not decided
+
+Same tiles, terrain tiles, API, session, network profile, viewport, field of view, start camera and camera path;
+CesiumJS 1.148.1 with `maximumScreenSpaceError: 16`, the client with a 16 px budget (tables above).
+
+- **Rendering.** CesiumJS ran the path at 20 FPS (P95 66.7 ms) against the client's 8.6 FPS — but it was drawing
+  about 10,500 buildings where the client drew about 46,700 for the same camera (Cesium's own level-of-detail
+  policies: dynamic and foveated screen-space error). Per building drawn the two are of the same order. Neither
+  reaches 30 FPS here. 5 Cesium runs (5,824 frames), a comparison sample, not an acceptance sample.
+- **Initial scene.** CesiumJS was not faster: P50 15.6 s over the nine locations (one observation each), and
+  slower than the client where the client's view is small, because the engine itself is a 1.8 MB (gzip) download.
+- **Memory.** Both well under 1.5 GB.
+- **Integration cost** of CesiumJS is unchanged from §6: a second engine beside MapLibre for the 3D view.
+
+Reading against the decision rule (keep deck.gl if it meets the LC budgets; consider CesiumJS only if it fails and
+CesiumJS measurably does better): deck.gl **fails** the LC budgets as measured; CesiumJS **also fails** them, and
+its frame-rate lead comes from drawing a quarter of the buildings, which the client can also be made to do. The
+evidence therefore does not support adopting CesiumJS, and does not yet clear deck.gl. Recommendation (engineering,
+not a decision): keep the integrated MapLibre + deck.gl client, fix the data-side causes of §11.6, and re-run this
+comparison. A permanent renderer choice remains with the Project Owner.
+
+### 11.8 Verification of the continuation
+
+Tree: `45b19ef` + the uncommitted changes of this continuation (the list and a hash of the diff are in
+`C/regression/tested-tree.txt`). After the campaign, on the otherwise idle machine, one job at a time:
+
+| Requirement | Status | Command | Executed / passed / failed / skipped | Exit | Evidence |
+|---|---|---|---|---:|---|
+| Twin backend: tile builder, validator, elevation (E01 – E04), durable / resumable output, API delivery and access, identity contracts, PostgreSQL identity suites (M5 regression) | **PASS** | `ci/test-backend.sh twin` | 782 / 782 / 0 / 0 (floor 782); the M3 validator, downloader and rainfall unit steps before it pass | 0 | `C/regression/test-backend-twin.console` |
+| Web client: unit tests, TypeScript build, production build | **PASS** | `ci/test-frontend.sh insar-frontend` | 110 / 110 / 0 / 0 (floor 110) | 0 | `C/regression/test-frontend-insar.console` |
+| Browser, real twin API and database: the 2D identity workbench (14 tests — the 2D regression) and the 3D view (7 tests, incl. M6-E03 and M6-E04) | **PASS** | `ci/test-twin-e2e.sh` | 21 / 21 / 0 / 0, all first time (floor 21) | 0 | `C/regression/test-twin-e2e.console` |
+| Security and static gates: secrets, dependency advisories (10 locks, 0 advisories), bandit and ruff ratchets (no file gained a finding), nosec audit, configuration, workflows | **PASS** | `ci/security.sh` | 24 steps, all pass | 0 | `C/regression/security.console` |
+| Elevation defects reproduced before, absent after | **PASS** | `C/elevation/repro-*.txt` | — | — | `C/elevation/` |
+| Full build, deep validation, M4 reconciliation | **PASS** | `dev/m6/full-build.sh` | 0 findings | 0 | `C/full-build/` |
+| Independent standards validation of the full output | **PASS** | `npx 3d-tiles-validator` | 0 errors, 0 warnings | 0 | `C/standards/` |
+| Performance campaign | measured | `dev/bench/twin/m6/run-profile.sh LC …` | §11.6 | 0 | `dev/bench/results/twin/m6/lc-2026-12-03/` |
+
+Not run in this continuation: the Weespas, Commerce, InSAR-backend and mobility suites, the Weespas frontend, the
+cross-service tier and `e2e-pr` (no file of theirs was changed); `twin3d.pilot.cjs` on the full output (the
+campaign exercised the same view on the full output with the real GPU instead); the SC profile (BLOCKED).
+
+First attempts that failed, kept in the evidence: the first focused run of the 3D browser spec
+(`C/e2e-3d-focused.attempt1-fallback-at-zero-buried/`) — a building with no surface value in a tile where no
+building had one was drawn at 0 m, under the terrain; the drawing fallback was changed to the nearest surface value
+of the grid. Runs 19 – 20 of the first P-08 step (the bench's token; §11.6).
+
+### 11.9 What changed in the items of §9
+
+| Item of §9 | Now |
+|---|---|
+| Full three-county output does not exist yet | **exists and is validated** (§11.3 – §11.4) |
+| P-07 – P-10; renderer decision — NOT RUN | **measured** on an LC-like machine (§11.6); SC BLOCKED; renderer not decided (§11.7) |
+| Vertical datum | unchanged; now stated in manifest, API and client (§11.2) |
+| `identity-map` command line | unchanged: NOT VERIFIED (CLI wrapper only) |
+| Rural stratum thin in the pilot | covered by the full output; three rural locations measured |
+| Buildings not occluded by terrain; nothing below map zoom 9 | unchanged |
+| No real building has a `wsp_id` | unchanged — owner decisions D-1 / D-2 |
+
+New open items: P-07 and P-08 miss their approved targets (§11.6) — the outstanding engineering blocker of M6;
+12 of 200 scripted clicks produced no selection (not diagnosed); the benchmark shows a browser window on the
+desktop (only a headed browser reaches the GPU under WSL).
+

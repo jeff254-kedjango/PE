@@ -37,6 +37,21 @@ def write_grids(directory: Path, boxes: dict | None = None, margin: float = 0.01
     return directory
 
 
+def edit_grid(directory: Path, county: str, change) -> None:
+    """Change a written grid in place — `change(data, lon_of_columns, lat_of_rows)` — and re-record its hash, so that
+    it is a consistent grid again (with holes, zeros, …)."""
+    meta = json.loads((directory / f"{county}.json").read_text())
+    data = np.load(directory / f"{county}.npy")
+    lon = meta["west"] + (np.arange(data.shape[1]) + 0.5) * meta["dx"]
+    lat = meta["north"] - (np.arange(data.shape[0]) + 0.5) * meta["dy"]
+    change(data, lon, lat)
+    np.save(directory / f"{county}.npy", data)
+    meta.update(sha256=elevation.array_sha256(data), nan_cells=int(np.isnan(data).sum()),
+                min_m=float(np.nanmin(data)) if np.isfinite(data).any() else None,
+                max_m=float(np.nanmax(data)) if np.isfinite(data).any() else None)
+    (directory / f"{county}.json").write_text(json.dumps(meta))
+
+
 def terrarium_rgb(elevation_m: float) -> tuple[int, int, int]:
     """Terrarium encoding: elevation = R * 256 + G + B / 256 - 32768."""
     v = elevation_m + 32768.0

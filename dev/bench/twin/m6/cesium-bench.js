@@ -66,6 +66,24 @@
   const fit = () => { const a = scene.canvas.clientWidth / scene.canvas.clientHeight; scene.camera.frustum.fov = a > 1 ? 2 * Math.atan(Math.tan(FOVY / 2) * a) : FOVY; };
   fit();
 
+  // the starting place (`?at=lon,lat,zoom`), looked at like the twin client's camera, on the terrain surface
+  const at = (new URLSearchParams(location.search).get('at') || '').split(',').map(Number);
+  let startGround = 0;
+  const setCamera = ({ center, zoom, pitch, bearing }, groundM) => {
+    fit();
+    const lat = center[1] * Math.PI / 180;
+    const range = (0.5 * scene.canvas.clientHeight / Math.tan(FOVY / 2)) * (40075016.686 * Math.cos(lat) / (512 * 2 ** zoom));
+    scene.camera.lookAt(Cesium.Cartesian3.fromDegrees(center[0], center[1], groundM),
+      new Cesium.HeadingPitchRange(bearing * Math.PI / 180, -(90 - pitch) * Math.PI / 180, range));
+    scene.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+  };
+  if (at.length >= 2 && at.every(Number.isFinite)) {
+    if (terrain) {
+      try { startGround = (await Cesium.sampleTerrainMostDetailed(terrain, [Cesium.Cartographic.fromDegrees(at[0], at[1])]))[0].height || 0; } catch { startGround = 0; }
+    }
+    setCamera({ center: [at[0], at[1]], zoom: at[2] || 15.78, pitch: 60, bearing: -20 }, startGround);
+  }
+
   const tileset = await Cesium.Cesium3DTileset.fromUrl(new Cesium.Resource({ url: api(scene3d.buildings.tileset), headers }), { maximumScreenSpaceError: 16 });
   tileset.style = new Cesium.Cesium3DTileStyle({ color: { conditions: [["${height_kind} === 'source_reported'", "color('#d6aa60')"], ['true', "color('#788696')"]] } });
   scene.primitives.add(tileset);
@@ -76,17 +94,10 @@
   window.__bench = {
     renderer: `CesiumJS ${Cesium.VERSION}`,
     // the camera of the twin client: centre, zoom (512-px Web Mercator tiles), pitch from the nadir, bearing
-    setCamera: ({ center, zoom, pitch, bearing }, groundM) => {
-      fit();
-      const lat = center[1] * Math.PI / 180;
-      const range = (0.5 * scene.canvas.clientHeight / Math.tan(FOVY / 2)) * (40075016.686 * Math.cos(lat) / (512 * 2 ** zoom));
-      scene.camera.lookAt(Cesium.Cartesian3.fromDegrees(center[0], center[1], groundM),
-        new Cesium.HeadingPitchRange(bearing * Math.PI / 180, -(90 - pitch) * Math.PI / 180, range));
-      scene.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
-    },
+    setCamera, ground: () => startGround,
     settled: () => tileset.tilesLoaded && scene.globe.tilesLoaded,
     stats: () => ({ tiles_drawn: tileset.statistics.selected, buildings_in_view: tileset.statistics.numberOfFeaturesSelected,
-                    tiles_loaded: tileset.statistics.numberOfTilesWithContentReady, gpu_mb: +(tileset.totalMemoryUsageInBytes / 1e6).toFixed(1), errors }),
+                    tiles_loaded: tileset.statistics.numberOfTilesWithContentReady, failed: errors.length, mesh_mb: +(tileset.totalMemoryUsageInBytes / 1e6).toFixed(1) }),
     pickAt: (x, y) => { const f = scene.pick(new Cesium.Cartesian2(x, y)); return f && f.getProperty ? f.getProperty('building_ref') : null; },
     describe: (x, y) => { const f = scene.pick(new Cesium.Cartesian2(x, y)); return f && f.getProperty ? Object.fromEntries(f.getPropertyIds().map((k) => [k, f.getProperty(k)])) : null; },
     select: (x, y) => {
@@ -98,4 +109,10 @@
       return selected ? selected.getProperty('building_ref') : null;
     },
   };
+  // 05 P-07, as in the twin client: the mark is set when the terrain and the buildings of the view are drawn
+  const usable = () => {
+    if (tileset.tilesLoaded && scene.globe.tilesLoaded && tileset.statistics.selected > 0) { performance.mark('twin:3d-usable'); return; }
+    requestAnimationFrame(usable);
+  };
+  requestAnimationFrame(usable);
 })().catch((e) => { window.__benchError = String(e && e.stack || e); });

@@ -161,14 +161,18 @@ def seed(work: Path) -> dict:
 
 
 E2E_SURFACE_M = 1500.0      # the level surface of the synthetic terrain AND of the synthetic elevation grid
+E2E_HOLE_WEST = 36.8150     # east of this longitude the synthetic elevation grid has no value
 
 
 def content_3d(work: Path, db, state: dict, run_dir: Path) -> dict:
     """M6: LoD1 tiles of the synthetic run, with the identities of THIS disposable registry (identity scope 'test'),
     and a synthetic level terrain. Built with the real builder and checked with the real validator."""
     from PE.twin.tests import tiles3d_support as S
-    from PE.twin.tiles3d import builder, identity, validate
+    from PE.twin.tiles3d import NO_ELEVATION, builder, identity, validate
     grids = S.write_grids(work / "elevation", flat_m=E2E_SURFACE_M)
+    # M6-E02/E03: the building grid has NO value east of E2E_HOLE_WEST, so some synthetic buildings have an unknown
+    # surface elevation (the terrain tiles stay level: the hole is in what the builder knows, not in the scene)
+    S.edit_grid(grids, "nairobi", lambda data, lon, _lat: data.__setitem__((slice(None), lon >= E2E_HOLE_WEST), float("nan")))
     # zoom 12 like the real terrain output (its deepest level): the map over-zooms it at building scale
     terrain = S.write_terrain(work / "terrain", zoom=12, elevation_m=E2E_SURFACE_M)
     eng = db.engine(db.model.readonly[0])
@@ -195,6 +199,12 @@ def content_3d(work: Path, db, state: dict, run_dir: Path) -> dict:
         # an admitted building and a candidate the browser tests select (by reference; found in the tiles in view)
         "admitted": {"name": "FAR", "wsp_id": state["assets"]["FAR"], "candidate_id": by_wsp.get(state["assets"]["FAR"])},
         "candidate": {"candidate_id": candidates[0]} if candidates else None,
+        # building references (wsp_id or candidate) with an UNKNOWN and with a KNOWN surface elevation
+        "unknown_elevation": next((r["building_ref"] for c, r in sorted(rows.items())
+                                   if r["county"] == "nairobi" and r["base_elevation_m"] == NO_ELEVATION), None),
+        "known_elevation": next((r["building_ref"] for c, r in sorted(rows.items())
+                                 if r["county"] == "nairobi" and r["base_elevation_m"] != NO_ELEVATION), None),
+        "no_surface": summary["no_surface_elevation_rows"],
     }
     return {"tiles": tiles, "terrain": terrain}
 
@@ -206,6 +216,10 @@ def main(argv=None) -> int:
     ap.add_argument("--tiles3d-root", type=Path, default=None,
                     help="serve this M6 tile output instead of the synthetic one (the bounded REAL-data pilot check)")
     ap.add_argument("--terrain-root", type=Path, default=None, help="serve this M6 terrain output instead of the synthetic one")
+    ap.add_argument("--web-build", action="store_true",
+                    help="serve a PRODUCTION build of the web client (vite build + vite preview) instead of the dev "
+                         "server; built with VITE_TWIN_E2E_HOOKS=1 so the 3D view's test hook exists. For the M6 "
+                         "performance campaign (dev/bench/twin/m6): the bundle as shipped, plus that hook")
     ap.add_argument("--config", default="playwright.config.cjs",
                     help="Playwright configuration in twin/e2e (playwright.pilot.config.cjs for the pilot check)")
     ap.add_argument("playwright_args", nargs="*")
@@ -261,9 +275,19 @@ def main(argv=None) -> int:
                "TWIN_TILES3D_ROOT": str(content["tiles"]), "TWIN_TERRAIN_ROOT": str(content["terrain"])})
         spawn("adjudication-worker", [py, "-m", "PE.twin.identity", "adjudications", "--watch", "--poll-s", "0.1"],
               {**base, "TWIN_DATABASE_URL": db.url(db.model.readwrite[0])})
-        spawn("web", ["npm", "run", "dev", "--", "--port", web_port, "--strictPort", "--host", "127.0.0.1"],
-              {"VITE_WEESPAS_API": f"{authority}/api/v1", "VITE_WEESPAS_LOGIN_URL": f"{authority}/login", "VITE_TWIN_API_TARGET": api},
-              cwd=FRONTEND)
+        web_env = {"VITE_WEESPAS_API": f"{authority}/api/v1", "VITE_WEESPAS_LOGIN_URL": f"{authority}/login",
+                   "VITE_TWIN_API_TARGET": api}
+        if a.web_build:
+            dist = work / "web-dist"
+            with open(logs / "web-build.log", "w") as log:
+                subprocess.run(["npm", "run", "build", "--", "--outDir", str(dist), "--emptyOutDir"], cwd=FRONTEND, check=True,
+                               env={**os.environ, **web_env, "VITE_TWIN_E2E_HOOKS": "1"}, stdout=log, stderr=subprocess.STDOUT)
+            spawn("web", ["npx", "--no-install", "vite", "preview", "--outDir", dist, "--port", web_port, "--strictPort",
+                          "--host", "127.0.0.1"], web_env, cwd=FRONTEND)
+            state["web_build"] = "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview"
+        else:
+            spawn("web", ["npm", "run", "dev", "--", "--port", web_port, "--strictPort", "--host", "127.0.0.1"], web_env,
+                  cwd=FRONTEND)
         wait_http(f"{authority}/login", name="test authority")
         wait_http(f"{api}/readyz", name="twin API")
         wait_http(f"{web}/", name="web client")
@@ -271,7 +295,11 @@ def main(argv=None) -> int:
         (out / "state.json").write_text(json.dumps(state, indent=1, default=str) + "\n")
         print(f"[twin-e2e] stack ready in {time.monotonic() - t0:.1f}s: web {web} · twin API {api} · TEST authority {authority}", flush=True)
         if a.keep_running:
-            print("[twin-e2e] --keep-running: Ctrl-C to stop", flush=True)
+            # stoppable by SIGTERM too, and by SIGINT even when started in the background of a script (where the
+            # shell leaves SIGINT ignored): both end in the same teardown
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                signal.signal(sig, signal.default_int_handler)
+            print("[twin-e2e] --keep-running: Ctrl-C (or SIGTERM) to stop", flush=True)
             signal.pause()
             return 0
         node_path = os.environ.get("NODE_PATH") or str(REPO / "ci" / "e2e-tools" / "node_modules")

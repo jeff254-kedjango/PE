@@ -32,7 +32,20 @@ export interface BuildingProperties {
   heightM: number;
   heightKind: string;
   levels: number | null;
-  baseElevationM: number;
+  /** Surface elevation under the building, or null: NO surface value exists — unknown, which is not 0. */
+  baseElevationM: number | null;
+  /** Where the prism is drawn from. Equal to baseElevationM when that is known; otherwise a drawing fallback. */
+  drawnBaseM: number;
+}
+
+/** noData value of `base_elevation_m` in the tiles (PE/twin/tiles3d NO_ELEVATION). */
+export const NO_ELEVATION = -9999;
+
+/** A tile's `base_elevation_m` value as an elevation, or null when it is the noData value / absent / not a number. */
+export function asElevation(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const v = Number(value);
+  return Number.isFinite(v) && v !== NO_ELEVATION ? v : null;
 }
 
 export interface PickedBuilding { tileId: string; index: number; ref: BuildingRef; properties: BuildingProperties }
@@ -57,7 +70,8 @@ export function readBuilding(tileId: string, columns: Record<string, Column>, k:
     canonicalFootprintId: str(columns, "canonical_footprint_id", k), sources: num(columns, "n_sources", k),
     heightM: num(columns, "height_m", k), heightKind: str(columns, "height_kind", k),
     levels: (() => { const v = num(columns, "levels", k); return Number.isFinite(v) && v >= 0 ? v : null; })(),
-    baseElevationM: num(columns, "base_elevation_m", k),
+    baseElevationM: asElevation(columns.base_elevation_m ? (columns.base_elevation_m as ArrayLike<unknown>)[k] : null),
+    drawnBaseM: num(columns, "drawn_base_m", k),
   };
   const ref = classifyRef(properties.buildingRef);
   if (!ref) return null;
@@ -76,6 +90,17 @@ export function describeHeight(p: Pick<BuildingProperties, "heightKind" | "heigh
   }
   return { unknown: true, label: "Height unknown",
            detail: `No height has been asserted for this building. It is drawn at a nominal ${Number.isFinite(p.heightM) ? Number(p.heightM.toFixed(1)) : 3} m so that it is visible; that is not its height.` };
+}
+
+/** How the surface elevation may be worded. Unknown stays unknown: the level a building is drawn at is not shown as
+ *  its elevation, and a real 0 m is a value like any other. */
+export function describeElevation(p: Pick<BuildingProperties, "baseElevationM">): { unknown: boolean; label: string; detail: string } {
+  if (p.baseElevationM === null) {
+    return { unknown: true, label: "Unknown",
+             detail: "The surface model has no value here. The building is drawn at the level of a nearby building so that it is visible; that is not its elevation." };
+  }
+  return { unknown: false, label: `${Number(p.baseElevationM.toFixed(0))} m`,
+           detail: "Copernicus GLO-30 surface model (includes buildings and vegetation; not bare earth), EGM2008 orthometric." };
 }
 
 const EVIDENCE: Record<string, string> = {

@@ -40,7 +40,9 @@ describe("3D building panel", () => {
     expect(screen.getByTestId("building-levels")).toHaveTextContent("not stated");
     expect(screen.getByTestId("building-evidence")).toHaveTextContent("Matched across sources");
     expect(screen.getByTestId("building-sources")).toHaveTextContent("3 of 3 footprint sources");
-    expect(panel).toHaveTextContent("surface model, not bare earth");
+    expect(screen.getByTestId("building-elevation")).toHaveAttribute("data-unknown", "false");
+    expect(screen.getByTestId("building-elevation")).toHaveTextContent("1600 m (surface model, not bare earth)");
+    expect(screen.queryByTestId("building-elevation-note")).toBeNull();
     await userEvent.click(screen.getByTestId("open-identity-record"));
     expect(window.location.search).toBe(`?view=identity&wsp=${encodeURIComponent(TILE_INFO.wsp_id)}`);
   });
@@ -88,6 +90,22 @@ describe("3D building panel", () => {
     render(<BuildingPanel building={building(0)} identityScope="registry" onClose={() => {}} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("This identity is not in the registry");
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  // M6-E03 at the panel: a real 0 m is shown as 0 m; no surface value is shown as unknown, never as a number
+  it("shows a genuine 0 m elevation as 0 m and an unknown elevation as unknown", () => {
+    const zero = render(<BuildingPanel building={building(1)} identityScope="none" onClose={() => {}} />);
+    expect(screen.getByTestId("building-elevation")).toHaveAttribute("data-unknown", "false");
+    expect(screen.getByTestId("building-elevation")).toHaveTextContent("0 m (surface model, not bare earth)");
+    zero.unmount();
+    render(<BuildingPanel building={building(2)} identityScope="none" onClose={() => {}} />);
+    const el = screen.getByTestId("building-elevation");
+    expect(el).toHaveAttribute("data-unknown", "true");
+    expect(el).toHaveTextContent("Unknown — the surface model has no value here");
+    expect(el.textContent).not.toMatch(/\d/);                                     // no number: not 0, not the drawing level
+    expect(screen.getByTestId("building-elevation-note")).toHaveTextContent("that is not its elevation");
+    expect(screen.getByTestId("building-panel").textContent).not.toContain("1600");
+    expect(screen.getByTestId("building-panel").textContent).not.toContain("9999");
   });
 
   it("closes on request", async () => {

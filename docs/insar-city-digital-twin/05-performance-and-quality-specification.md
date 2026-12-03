@@ -1,8 +1,12 @@
 # 05 — Performance, capacity and data-quality specification
 
-> **Every target in this document is a PROPOSED requirement. None has been measured against the
-> county-wide twin, because the twin does not exist.**
+> **Every target in this document is a PROPOSED requirement, except where its Status column says otherwise.** When
+> the document was written none had been measured against the county-wide twin, because the twin did not exist.
 >
+> - **2026-12-03 — the Project Owner approved P-07, P-08 and P-09 as the initial M6 performance acceptance targets**
+>   (thresholds, profiles and sample sizes exactly as tabled in §3.2; none was changed). P-10 stays an exploratory
+>   engineering target and is **not** an acceptance gate. Their first measurements are in
+>   [14 §11.6](14-m6-3d-twin-baseline.md).
 > - Status column values: `PROPOSED / NOT MEASURED`, or `MEASURED` with an evidence path.
 > - The only measured figures in the repository are AOI-scale and synthetic-data benchmarks in
 >   `dev/bench/RESULTS.md`. They are quoted as **feasibility context**, not as evidence of
@@ -111,15 +115,15 @@ environment → sample → aggregation → procedure → acceptance → status.
 | ID | Area | Metric (measurement point) | Target | Workload | Env | Sample | Aggregation | Procedure | Acceptance | Status |
 |---|---|---|---|---|---|---|---|---|---|---|
 | P-06 | Initial usable 2D map | Navigation start → basemap rendered **and** primary features (boundaries + buildings at z14) painted **and** first click returns identify result (`twin:2d-usable` mark) | P75 ≤ 3 s; P95 ≤ 5 s | Cold cache; start view at z14 over 1 of 9 stratified locations (3 per county); JS bundle as shipped | LC and SC, separately | ≥ 100 per profile | Nearest-rank | Playwright, fresh profile per run | **Both** profiles meet P75 and P95 | PROPOSED / NOT MEASURED |
-| P-07 | Initial useful 3D scene | Navigation → terrain + LoD1 buildings in view visible and pickable (`twin:3d-usable`) | P75 ≤ 5 s; P95 ≤ 8 s | Representative 3D viewport (§4) | LC and SC | ≥ 100 per profile | Nearest-rank | As P-06 | Both profiles | PROPOSED / NOT MEASURED |
-| P-08 | 3D rendering | Frame time during a scripted 60 s camera path (orbit + 2 fly-tos + zoom) | Median ≥ 30 FPS **and** P95 frame time ≤ 33.3 ms | Representative 3D viewport (§4) | LC and SC | ≥ 20 runs per profile (≥ 30,000 frames) | Frame-time percentiles from `requestAnimationFrame` deltas; first 5 s excluded | Scripted path, identical across runs | Both conditions on LC | PROPOSED / NOT MEASURED |
-| P-09 | Browser memory | Peak tab memory during P-08 path + 5 selections | ≤ 1.5 GB | Representative 3D viewport (§4) | LC | ≥ 20 runs | Max per run; report P95 of maxima | `performance.measureUserAgentSpecificMemory()` + CDP process memory | P95 of run peaks ≤ 1.5 GB | PROPOSED / NOT MEASURED |
+| P-07 | Initial useful 3D scene | Navigation → terrain + LoD1 buildings in view visible and pickable (`twin:3d-usable`) | P75 ≤ 5 s; P95 ≤ 8 s | Representative 3D viewport (§4) | LC and SC | ≥ 100 per profile | Nearest-rank | As P-06 | Both profiles | **APPROVED** by the Project Owner 2026-12-03 as an initial M6 acceptance target (was PROPOSED). MEASURED on an LC-like machine, not on the reference environment: [14 §11.6](14-m6-3d-twin-baseline.md) |
+| P-08 | 3D rendering | Frame time during a scripted 60 s camera path (orbit + 2 fly-tos + zoom) | Median ≥ 30 FPS **and** P95 frame time ≤ 33.3 ms | Representative 3D viewport (§4) | LC and SC | ≥ 20 runs per profile (≥ 30,000 frames) | Frame-time percentiles from `requestAnimationFrame` deltas; first 5 s excluded | Scripted path, identical across runs | Both conditions on LC | **APPROVED** by the Project Owner 2026-12-03 as an initial M6 acceptance target (was PROPOSED). MEASURED on an LC-like machine, not on the reference environment: [14 §11.6](14-m6-3d-twin-baseline.md) |
+| P-09 | Browser memory | Peak tab memory during P-08 path + 5 selections | ≤ 1.5 GB | Representative 3D viewport (§4) | LC | ≥ 20 runs | Max per run; report P95 of maxima | `performance.measureUserAgentSpecificMemory()` + CDP process memory | P95 of run peaks ≤ 1.5 GB | **APPROVED** by the Project Owner 2026-12-03 as an initial M6 acceptance target (was PROPOSED). MEASURED on an LC-like machine, not on the reference environment: [14 §11.6](14-m6-3d-twin-baseline.md) |
 
 The brief does not set an interaction-latency target for selection. One is proposed:
 
 | ID | Area | Metric | Target | Workload | Env | Sample | Aggregation | Procedure | Acceptance | Status |
 |---|---|---|---|---|---|---|---|---|---|---|
-| P-10 | Selection response | Click → highlight + detail panel populated | P95 ≤ 500 ms | 3D workload | LC | ≥ 200 clicks | Nearest-rank | Scripted clicks on random visible buildings | P95 ≤ 500 ms | PROPOSED / NOT MEASURED |
+| P-10 | Selection response | Click → highlight + detail panel populated | P95 ≤ 500 ms | 3D workload | LC | ≥ 200 clicks | Nearest-rank | Scripted clicks on random visible buildings | P95 ≤ 500 ms | PROPOSED — **exploratory, not an M6 acceptance gate** (owner, 2026-12-03). Exploratory measurement: [14 §11.6](14-m6-3d-twin-baseline.md) |
 
 ### 3.3 Pipeline, storage and availability
 

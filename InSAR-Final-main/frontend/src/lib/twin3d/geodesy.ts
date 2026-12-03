@@ -70,3 +70,26 @@ export function regionIntersects(region: readonly number[], box: readonly number
 export function regionCentre(region: readonly number[]): [number, number] {
   return [((region[0] + region[2]) / 2) * DEG, ((region[1] + region[3]) / 2) * DEG];
 }
+
+/**
+ * Does a region (radians) intersect a convex polygon of lon/lat points in degrees (the ground the camera sees)?
+ * Separating-axis test in the lon/lat plane — exact for a rectangle against a convex polygon, and the extents here
+ * are a few kilometres, where that plane is as good as flat.
+ */
+export function regionIntersectsPolygon(region: readonly number[], polygon: readonly (readonly [number, number])[]): boolean {
+  const w = region[0] * DEG, s = region[1] * DEG, e = region[2] * DEG, n = region[3] * DEG;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of polygon) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
+  if (minX > e || maxX < w || minY > n || maxY < s) return false;              // the rectangle's own axes
+  const corners: [number, number][] = [[w, s], [e, s], [e, n], [w, n]];
+  for (let i = 0; i < polygon.length; i++) {                                    // the polygon's edge normals
+    const [ax, ay] = polygon[i], [bx, by] = polygon[(i + 1) % polygon.length];
+    const nx = by - ay, ny = ax - bx;
+    if (nx === 0 && ny === 0) continue;
+    let pMin = Infinity, pMax = -Infinity, rMin = Infinity, rMax = -Infinity;
+    for (const [x, y] of polygon) { const d = x * nx + y * ny; pMin = Math.min(pMin, d); pMax = Math.max(pMax, d); }
+    for (const [x, y] of corners) { const d = x * nx + y * ny; rMin = Math.min(rMin, d); rMax = Math.max(rMax, d); }
+    if (pMin > rMax || pMax < rMin) return false;
+  }
+  return true;
+}

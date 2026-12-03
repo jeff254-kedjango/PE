@@ -12,6 +12,9 @@ interface ImportMetaEnv {
   /** Base URL of the twin API (PE/twin/api). Default: same-origin `/twin-api` (dev proxy / gateway).
    *  Used by the identity-review workbench (?view=identity; see lib/twinApi.ts). */
   readonly VITE_TWIN_API?: string;
+  /** "1" keeps the 3D view's test / benchmark hook (window.__twin3dE2E) in a PRODUCTION build: the bench build of
+   *  the M6 performance campaign (dev/bench/twin/m6). Never set for a deployed build. */
+  readonly VITE_TWIN_E2E_HOOKS?: string;
 }
 
 interface ImportMeta {

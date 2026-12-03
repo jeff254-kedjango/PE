@@ -110,10 +110,12 @@ export function Twin3DView() {
                 : stats.wanted === 0 ? "No buildings in this view — zoom in or move to a county"
                 : `${stats.buildings.toLocaleString()} buildings in view`}
             </div>
-            <div className="w-fit max-w-full rounded bg-ink-950/85 px-2 py-1 text-[10px] leading-relaxed text-slate-400" data-testid="twin3d-notices">
+            <div className="w-fit max-w-full rounded bg-ink-950/85 px-2 py-1 text-[10px] leading-relaxed text-slate-400" data-testid="twin3d-notices" title={b.elevation?.vertical_reference}>
               {scene.terrain.available
                 ? "Terrain: Copernicus GLO-30 surface model (includes buildings and vegetation; not bare earth)."
-                : "No terrain is available: buildings stand on a flat plane."}
+                : "No terrain is available: buildings stand on a flat drawing plane; their place above it says nothing about their elevation."}
+              {(b.elevation?.buildings_without_surface_elevation ?? 0) > 0
+                ? ` ${b.elevation?.buildings_without_surface_elevation.toLocaleString()} buildings have no surface elevation (unknown): they are drawn at a nearby level.` : ""}
               {" "}Buildings: LoD1 prisms from the building inventory
               {b.identity_scope === "none" ? "; none has a permanent identity yet (candidates)." : b.identity_scope === "test" ? "; identities are TEST identities." : "."}
               {b.distribution?.startsWith("internal_engineering_only") ? " Internal engineering use only — not for publication." : ""}

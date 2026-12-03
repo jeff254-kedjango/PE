@@ -32,7 +32,7 @@ Status vocabulary:
 | [ADR-0008](ADR-0008-licensing-strategy.md) | Licensing and share-alike strategy for open sources | OPEN — needs legal review (Q-08) |
 | [ADR-0009](ADR-0009-coverage-state-model.md) | Explicit coverage states per layer, admin unit and dimension | Recommended — awaiting validation |
 | [ADR-0010](ADR-0010-vector-tile-delivery.md) | MVT from PostGIS plus PMTiles for static layers | Recommended — server implementation open (Q-03) |
-| [ADR-0011](ADR-0011-3d-tiles-citymodel.md) | OGC 3D Tiles 1.1 for delivery; CityJSON for exchange | Recommended — awaiting validation (M6) |
+| [ADR-0011](ADR-0011-3d-tiles-citymodel.md) | OGC 3D Tiles 1.1 for delivery; CityJSON for exchange | **Approved by the Project Owner (2026-12-03)** for 3D data delivery (3D Tiles 1.1 + glTF / GLB); CityJSON exchange part unchanged (recommended); the renderer is ADR-0007's question |
 | [ADR-0012](ADR-0012-authoritative-boundary-source.md) | County boundary source | OPEN — external dependency (Q-01, R-01) |
 | [ADR-0013](ADR-0013-rainfall-providers-tamsat-imerg.md) | Rainfall providers: TAMSAT 3.1 and NASA GPM IMERG V07B (CHIRPS kept for M3 history only) | Agreed (owner, 2026-11-30) |
 | [ADR-0014](ADR-0014-adaptive-data-contribution.md) | Weespas as an adaptive, multi-purpose geospatial data-contribution platform | Agreed (owner, 2026-11-30) as a principle — not implemented |

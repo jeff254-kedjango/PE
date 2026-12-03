@@ -81,12 +81,24 @@ test('3D opens from the 2D client, streams buildings over terrain, navigates, an
 
   // terrain and buildings are one scene: a building stands on the terrain surface the map reports under it
   const some = await hook(page, 'buildings', 3);
-  for (const b of some.slice(0, 6)) {
+  // (M6-E04, terrain present) — and the base elevation is in the drawn scene exactly once: the point deck.gl draws
+  // at (lon, lat, drawn base) is the point MapLibre itself puts that ground position at, on the terrain surface.
+  let placed = 0;
+  for (const b of some.slice(0, 8)) {
     const ground = await hook(page, 'terrainElevation', b.lon, b.lat);
     expect(Math.abs(ground - T.surface_m)).toBeLessThan(1.5);
-    expect(Math.abs(b.baseElevationM - ground)).toBeLessThan(1.5);
-    expect(b.top - b.baseElevationM).toBeCloseTo(b.heightM, 1);                    // the prism is as tall as its metadata
+    expect(Math.abs(b.drawnBaseM - ground)).toBeLessThan(1.5);
+    if (b.baseElevationM !== null) expect(b.baseElevationM).toBe(b.drawnBaseM);    // known: drawn from it
+    expect(b.top - b.drawnBaseM).toBeCloseTo(b.heightM, 1);                        // the prism is as tall as its metadata
+    expect(b.drawnBaseM - b.foot).toBeCloseTo(3, 1);                               // … and starts 3 m (the skirt) below
+    const drawn = await hook(page, 'project', b.lon, b.lat, b.drawnBaseM);
+    const onGround = await hook(page, 'groundPoint', b.lon, b.lat);
+    expect(Math.hypot(drawn.x - onGround.x, drawn.y - onGround.y)).toBeLessThan(3);
+    const twice = await hook(page, 'project', b.lon, b.lat, 2 * b.drawnBaseM);     // what a double application would draw
+    expect(Math.hypot(twice.x - onGround.x, twice.y - onGround.y)).toBeGreaterThan(200);
+    placed++;
   }
+  expect(placed).toBeGreaterThan(3);
 
   // camera navigation: rotate, tilt, zoom — through the map's own controls and through input
   await expect(page.locator('.maplibregl-ctrl-compass')).toBeVisible();
@@ -204,6 +216,83 @@ test('a candidate is selectable, is shown as a candidate, and is never sent to t
   const log = await done();
   expect(log.asset_lookups.filter((a) => a.startsWith('m4cand'))).toEqual([]);     // a candidate is not an identity
   expect(log.asset_lookups).toEqual([]);
+  expect(log.page_errors).toEqual([]);
+  expect(log.console_errors).toEqual([]);
+});
+
+test('M6-E03: an unknown surface elevation is shown as unknown — not 0, not the level it is drawn at', async ({ page }, testInfo) => {
+  const done = capture(page, testInfo);
+  expect(T.unknown_elevation, 'the synthetic grid has a hole').toBeTruthy();
+  expect(T.no_surface).toBeGreaterThan(0);
+  const tok = await token('weespas-user-0007', 'user');
+  await page.goto(`/?view=3d&ref=${encodeURIComponent(T.unknown_elevation)}&wt=${encodeURIComponent(tok)}`);
+  await settle(page, FIXTURE_VIEW);
+  await expect(page.getByTestId('twin3d-notices')).toContainText(`${T.no_surface} buildings have no surface elevation (unknown)`);
+  const panel = page.getByTestId('building-panel');
+  await expect(panel).toHaveAttribute('data-ref', T.unknown_elevation);
+  const el = page.getByTestId('building-elevation');
+  await expect(el).toHaveAttribute('data-unknown', 'true');
+  await expect(el).toHaveText('Unknown — the surface model has no value here');
+  await expect(page.getByTestId('building-elevation-note')).toContainText('that is not its elevation');
+  expect(await panel.textContent()).not.toContain('1500');                         // the drawing level is not shown
+  expect(await panel.textContent()).not.toContain('9999');                         // nor the noData value
+  // it is still drawn, at the terrain like its neighbours, and can be picked
+  const b = await hook(page, 'find', T.unknown_elevation);
+  expect(b.baseElevationM).toBeNull();
+  expect(b.drawnBaseM).toBe(T.surface_m);
+  expect(b.foot).toBeCloseTo(T.surface_m - 3, 1);
+  await page.getByTestId('building-panel-close').click();
+  const at = await locate(page, T.unknown_elevation);
+  await page.mouse.click(at.x, at.y);
+  await expect(panel).toHaveAttribute('data-ref', T.unknown_elevation);
+  // a building with a surface value says so, with the value
+  await page.goto(`/?view=3d&ref=${encodeURIComponent(T.known_elevation)}&wt=${encodeURIComponent(await token('weespas-user-0007', 'user'))}`);
+  await settle(page, FIXTURE_VIEW);
+  await expect(page.getByTestId('building-elevation')).toHaveAttribute('data-unknown', 'false');
+  await expect(page.getByTestId('building-elevation')).toHaveText('1500 m (surface model, not bare earth)');
+  const log = await done();
+  expect(log.page_errors).toEqual([]);
+  expect(log.console_errors).toEqual([]);
+});
+
+test('M6-E04: without terrain every building stands on the drawing plane, its base removed exactly once', async ({ page }, testInfo) => {
+  const done = capture(page, testInfo);
+  const tok = await token('weespas-user-0007', 'user');
+  // this instance serves no terrain: the scene description says so (everything else is the real answer)
+  await page.route('**/v1/3d', async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: { ...body, terrain: { available: false } } });
+  });
+  let terrainRequests = 0;
+  page.on('request', (r) => { if (r.url().includes('/v1/3d/terrain/')) terrainRequests++; });
+  await page.goto(`/?view=3d&wt=${encodeURIComponent(tok)}`);
+  const stats = await settle(page, FIXTURE_VIEW);
+  expect(stats.terrain).toBe(false);
+  expect(stats.failed).toBe(0);
+  expect(terrainRequests).toBe(0);
+  await expect(page.getByTestId('twin3d-notices')).toContainText('No terrain is available: buildings stand on a flat drawing plane; their place above it says nothing about their elevation');
+  const some = await hook(page, 'buildings', 3);
+  let unknown = 0;
+  for (const b of some) {
+    expect(b.foot).toBeCloseTo(-3, 1);                                             // the skirt, below the plane
+    expect(b.top).toBeCloseTo(b.heightM, 1);                                       // not height + base (1500): once
+    if (b.baseElevationM === null) unknown++; else expect(b.baseElevationM).toBe(T.surface_m);   // what is KNOWN is untouched
+  }
+  expect(unknown).toBeGreaterThan(0);                                              // unknown ones are placed the same way
+  for (const b of some.slice(0, 6)) {
+    const drawn = await hook(page, 'project', b.lon, b.lat, 0);
+    const onGround = await hook(page, 'groundPoint', b.lon, b.lat);
+    expect(Math.hypot(drawn.x - onGround.x, drawn.y - onGround.y)).toBeLessThan(3);
+    expect(await hook(page, 'terrainElevation', b.lon, b.lat)).toBeNull();         // the map claims no elevation
+  }
+  // picking and the panel work as with terrain; the panel still states the elevation the DATA has, not the plane
+  const at = await locate(page, T.known_elevation);
+  await page.mouse.click(at.x, at.y);
+  await expect(page.getByTestId('building-panel')).toHaveAttribute('data-ref', T.known_elevation);
+  await expect(page.getByTestId('building-elevation')).toHaveText('1500 m (surface model, not bare earth)');
+  await testInfo.attach('3d-no-terrain.png', { body: await page.screenshot(), contentType: 'image/png' });
+  const log = await done();
   expect(log.page_errors).toEqual([]);
   expect(log.console_errors).toEqual([]);
 });

@@ -1,8 +1,14 @@
 # ADR-0011: OGC 3D Tiles 1.1 for delivery; CityJSON for exchange
 
 - **Decision ID:** ADR-0011
-- **Status:** Recommended — awaiting validation (M6)
-- **Date:** 2026-11-24 (Milestone 1)
+- **Status:** **Approved by the Project Owner (2026-12-03)** for its 3D data-delivery part: OGC 3D Tiles 1.1 with
+  glTF / GLB building content is the Digital Twin's 3D data-delivery architecture. The other parts of the decision
+  text (CityJSON for exchange, CityGML on partner demand, IFC conversion) are unchanged: recommended, not built, not
+  part of that approval. The **frontend renderer is not decided by this ADR** — see ADR-0007 and "Scope of the
+  approval" below.
+- **Date:** 2026-11-24 (Milestone 1) — recommended; 2026-12-03 — data-delivery architecture approved by the owner
+- **Status history:** 2026-11-24 "Recommended — awaiting validation (M6)" · 2026-12-03 approved as above (the
+  owner's M6 continuation instruction), with conformance and integration demonstrated in M6 (validation record)
 
 ## Problem
 County-wide LoD1 plus LoD2 where data exists must stream to browsers.
@@ -28,12 +34,39 @@ Tileset size and build time.
 ## Evidence
 02 §5.
 
+## Scope of the approval (2026-12-03)
+
+| Part | Status |
+|---|---|
+| OGC 3D Tiles 1.1 as the standard for organising and streaming the twin's 3D building data | **Approved by the Project Owner** |
+| glTF / GLB as the building geometry payload | **Approved by the Project Owner** |
+| Terrain delivered into the same scene, keeping its source and vertical reference | required by the approval; implemented (14 §11.4) — the vertical reference is stated with its limitation, not corrected |
+| Conformance and integration | to be demonstrated, not assumed: validation record below |
+| Frontend renderer (MapLibre + deck.gl, or CesiumJS for the 3D view) | **not decided here**; under technical evaluation (ADR-0007; evidence in 14 §11.7) |
+| CityJSON / CityGML / IFC | unchanged from the original text; not built in M6 |
+
 ## Validation record (M6)
 
-The status above is unchanged: **Recommended — awaiting validation (M6)**. This section records what M6 has
-established so far; acceptance is the Project Owner's, after Stage 2 (14 §8).
+The first entry below was written on 2026-12-03 **before** the owner's approval, when the status was still
+"Recommended — awaiting validation (M6)"; it is kept as written. The second entry is the state after the approval.
 
-**2026-12-03 — implementation candidate (builder 2.0.0, `twin/tiles3d`; record: [14](../14-m6-3d-twin-baseline.md)).**
+**2026-12-03 (later) — after the approval, full three-county output (builder 2.1.0, format `pe-m6-lod1-tileset/2`;
+record: [14 §11](../14-m6-3d-twin-baseline.md)).**
+
+| Aspect | Evidence |
+|---|---|
+| Conformance: OGC 3D Tiles 1.1 + glTF 2.0 | Full output — 4,563,860 buildings, 2,712 tiles, three counties: project validator (deep, reconciled with the M4 run) 0 findings; CesiumGS `3d-tiles-validator` 0.6.1 (with the Khronos glTF-Validator) 0 errors, 0 warnings |
+| Integration: API | Authenticated delivery of tilesets, tiles (gzip on the wire) and terrain by the twin API; only manifest-listed files |
+| Integration: client | The MapLibre + deck.gl client streams, draws, picks and selects on the full output over the real terrain in a browser on a real GPU; CesiumJS reads the same tiles and metadata unchanged |
+| `wsp_id` feature metadata | Proven with identities of a disposable test registry; no real building has a `wsp_id` (owner decisions D-1 / D-2) |
+| Performance on the tiles as built | Measured, and short of the approved targets on the LC-like machine — a property of tile size and tiling granularity, not of the standard (14 §11.6) |
+
+**2026-12-03 (earlier) — implementation candidate, bounded pilot.**
+
+The status at the time was: **Recommended — awaiting validation (M6)**. This section records what M6 had
+established then; acceptance is the Project Owner's.
+
+(Builder 2.0.0, `twin/tiles3d`; record: [14 §1–§10](../14-m6-3d-twin-baseline.md).)
 
 | Aspect of the decision | What was built | Evidence so far | Open |
 |---|---|---|---|

@@ -28,6 +28,16 @@ export function asBuildingRef(value: string | null | undefined): string | null {
   return value && (WSP_ID.test(value) || CANDIDATE_ID.test(value)) ? value : null;
 }
 
+/** Where the 3D view starts: `at=lon,lat[,zoom]` in the URL (a link to a place), or null. Read once, when the scene
+ *  is created; out-of-range or malformed values are ignored. */
+export function initialCamera(search: string = typeof window === "undefined" ? "" : window.location.search): { center: [number, number]; zoom: number | null } | null {
+  const raw = new URLSearchParams(search).get("at");
+  if (!raw || !/^-?\d+(\.\d+)?,-?\d+(\.\d+)?(,\d+(\.\d+)?)?$/.test(raw)) return null;
+  const [lon, lat, zoom] = raw.split(",").map(Number);
+  if (!(lon >= -180 && lon <= 180 && lat >= -85 && lat <= 85)) return null;
+  return { center: [lon, lat], zoom: zoom !== undefined && zoom >= 9 && zoom <= 19 ? zoom : null };
+}
+
 function read(): ViewState {
   if (typeof window === "undefined") return { view: "map", proposal: null, wsp: null, ref: null };
   const p = new URLSearchParams(window.location.search);
@@ -55,9 +65,9 @@ if (typeof window !== "undefined") window.addEventListener("popstate", emit);
 export function navigate(next: { view?: View; proposal?: string | null; wsp?: string | null; ref?: string | null }, replace = false): void {
   const p = new URLSearchParams(window.location.search);
   if (next.view !== undefined) {
-    if (next.view === "identity") { p.set("view", "identity"); p.delete("ref"); }
+    if (next.view === "identity") { p.set("view", "identity"); p.delete("ref"); p.delete("at"); }
     else if (next.view === "3d") { p.set("view", "3d"); p.delete("proposal"); p.delete("wsp"); }
-    else { p.delete("view"); p.delete("proposal"); p.delete("wsp"); p.delete("ref"); }
+    else { p.delete("view"); p.delete("proposal"); p.delete("wsp"); p.delete("ref"); p.delete("at"); }
   }
   for (const key of ["proposal", "wsp", "ref"] as const) {
     const v = next[key];

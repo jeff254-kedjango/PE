@@ -1,0 +1,26 @@
+── p07-deck (LC, n=100)
+p07 deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/lc-2026-12-03/LC-p07-deck.json
+{"n":100,"p50":10683,"p75":16787,"p95":21771,"p99":22779,"min":6055,"max":36235}
+[p07 deck] 100/100 nairobi-core 21771 ms
+exit=0
+── p08-deck (LC, n=20)
+p08 deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/lc-2026-12-03/LC-p08-deck.json
+{"runs":18,"frames":7664,"median_frame_ms":116.7,"median_fps":8.6,"p95_frame_ms":233.5,"p99_frame_ms":383.5,"per_run_worst":{"lowest_median_fps":8.6,"highest_p95_ms":266.81}} {"runs":18,"definition":"max per run of the renderer (tab) process resident memory, sampled every second during the path and 5 selections; the GPU process is reported beside it","p95_of_run_peaks_tab_mb":856.8,"max_tab_mb":856.8,"p95_of_run_peaks_tab_plus_gpu_process_mb":1350.4}
+[p08 deck] run 20 FAILED TimeoutError: page.waitForFunction: Timeout 180000ms exceeded.
+exit=0
+── p10-deck (LC, n=200)
+p10 deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/lc-2026-12-03/LC-p10-deck.json
+{"n":188,"p50":163,"p75":192.5,"p95":225.1,"p99":267.7,"min":83,"max":355.8}
+[p10] 200/200
+exit=0
+── p08-cesium (LC, n=5)
+p08 cesium LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/lc-2026-12-03/LC-p08-cesium.json
+{"runs":5,"frames":5824,"median_frame_ms":50,"median_fps":20,"p95_frame_ms":66.7,"p99_frame_ms":83.3,"per_run_worst":{"lowest_median_fps":20,"highest_p95_ms":66.7}} {"runs":5,"definition":"max per run of the renderer (tab) process resident memory, sampled every second during the path and 5 selections; the GPU process is reported beside it","p95_of_run_peaks_tab_mb":680.2,"max_tab_mb":680.2,"p95_of_run_peaks_tab_plus_gpu_process_mb":961}
+[p08 cesium] run 5/5: 1138 frames, median 50 ms (20 fps), p95 66.7 ms, renderer 680.2 MB, gpu 280.8 MB
+exit=0
+── p07-cesium (LC, n=9)
+p07 cesium LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/lc-2026-12-03/LC-p07-cesium.json
+{"n":9,"p50":15618,"p75":19570,"p95":28902,"p99":28902,"min":12162,"max":28902}
+[p07 cesium] 9/9 nakuru-rural 15258 ms
+exit=0
+exit=0

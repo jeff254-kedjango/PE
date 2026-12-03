@@ -4,9 +4,11 @@ An offline batch job that turns one accepted M4 inventory run into OGC 3D Tiles 
 Nairobi, Mombasa and Nakuru, and a validator for what it wrote. It reads Parquet through DuckDB, writes files, and
 never touches the database or issues an identifier.
 
-> **Status (2026-12-03): implementation candidate.** Built and verified on a bounded pilot of the real inventory
-> (292,276 buildings, all three counties). The full three-county build and its acceptance are Stage 2
-> ([14 §8](../../docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md)). ADR-0011 stays "awaiting validation".
+> **Status (2026-12-03, builder 2.1.0, format `pe-m6-lod1-tileset/2`).** The full three-county output is built and
+> validated: 4,563,860 buildings, 2,712 tiles, 0 findings (project validator, deep, reconciled with the M4 run) and
+> 0 errors in the CesiumGS validator ([14 §11](../../docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md)).
+> OGC 3D Tiles 1.1 with glTF / GLB is the owner-approved 3D data-delivery architecture (ADR-0011). Not accepted as a
+> milestone: the approved performance targets are not met on the tiles as built (14 §11.6).
 
 ## Commands
 
@@ -26,7 +28,7 @@ $PY -m PE.twin.tiles3d identity-map <PROCESSING_RUN_ID> --out FILE         # pai
 Exit status: 0 success / no findings, 1 findings or a failed build, 2 usage. `--bbox` (repeatable) limits a build to
 candidates whose centroid is inside a box: that is how pilots are made. `--workers 1` runs in-process.
 
-## Output (`pe-m6-lod1-tileset/1`)
+## Output (`pe-m6-lod1-tileset/2`)
 
 ```
 <OUTPUT>/tileset.json                 root: one external tileset per county                     (3D Tiles 1.1)
@@ -48,7 +50,8 @@ candidates whose centroid is inside a box: that is how pilots are made. `--worke
   float on a slope.
 - **Metadata**: `EXT_mesh_features` feature ids + one `EXT_structural_metadata` property table row per building:
   `building_ref`, `identity_kind`, `wsp_id`, `candidate_id`, `evidence_status`, `canonical_source`,
-  `canonical_footprint_id`, `n_sources`, `height_m`, `height_kind`, `levels`, `base_elevation_m`.
+  `canonical_footprint_id`, `n_sources`, `height_m`, `height_kind`, `levels`, `base_elevation_m` (noData −9999 =
+  unknown), `drawn_base_m`.
 - **Determinism**: the same inputs and parameters give byte-identical tiles, tilesets and manifest.
 
 ## What is drawn, and what is not decided here
@@ -61,9 +64,27 @@ candidates whose centroid is inside a box: that is how pilots are made. `--worke
 | Identity map | `pe-m6-identity-map/1` JSON, scope `registry` (exported from a production registry after an owner-approved admission) or `test` (a disposable test registry). A `wsp_id` several candidates resolve to is not exported — which footprint is canonical is D-2. |
 | Height | A source's own statement (OSM `height` tag, Microsoft `height`) when the members state exactly one plain number in (0, 400 m] → `source_reported`, unverified. Otherwise a nominal 3 m prism, `nominal_height_unknown`: shown as "Height unknown". Nothing is estimated; the DSM is never used to derive a height. |
 | Floors | OSM `building:levels` when exactly one non-negative integer is stated; never derived from a height. |
-| Surface | `base_elevation_m` = Copernicus GLO-30 at the centroid — a digital **surface** model, not bare earth. |
-| Vertical datum | Elevations are EGM2008 orthometric and are used as heights above the WGS 84 ellipsoid: no geoid model is applied. Buildings and terrain tiles share that convention and agree with each other; absolute ellipsoidal heights are off by the local geoid undulation. |
+| Surface | `base_elevation_m` = Copernicus GLO-30 at the centroid — a digital **surface** model, not bare earth. See "Elevation" below for what happens where the grid has no value. |
+| Vertical datum | Elevations are EGM2008 orthometric and are written where 3D Tiles expects heights above the WGS 84 ellipsoid: **no geoid correction is applied** (no EGM2008 geoid model is available to the build; the only grid on this system is EGM96, a different model, and it is not used). Buildings and terrain tiles share that convention and agree with each other; an absolute ellipsoidal height differs by the local geoid undulation, which is neither applied nor stated. The manifest, the API's scene description and the client say so (`vertical_reference`). |
 | Distribution (D-4) | The manifest and every tileset say `internal_engineering_only`. A production twin API refuses to start with such an output ([twin/api/tiles3d.py](../api/tiles3d.py)). |
+
+## Elevation: unknown is not zero (`elevation.py`, format /2)
+
+| Situation | What the grid sampler returns | What the tile says | Where the prism is drawn |
+|---|---|---|---|
+| Every grid cell that contributes to the bilinear sample has a value (0 m included: Mombasa reaches sea level) | the value | `base_elevation_m` = the value; `drawn_base_m` = the same | from the value, once |
+| A contributing cell is NoData, or the centroid is outside the grid's footprint | **no value (NaN)** — never 0, and nothing is filled in from the cells that do have one | `base_elevation_m` = **noData (−9999)**: unknown | `drawn_base_m` = the nearest surface value of the grid within 64 cells (≈ 2 km), else 0 — a **drawing fallback**, described as such in the schema, the manifest and the client; it is not an elevation |
+
+- A cell with weight 0 does not contribute (a point exactly on a cell centre uses that cell alone); between the outer
+  cell centres and the grid's edge the nearest centres are used (no extrapolation).
+- The manifest counts the buildings without a surface elevation per county (`no_surface`) and in total
+  (`elevation.buildings_without_surface_elevation`); the validator recounts them from the tiles. In the full output
+  of 2026-12-03 the count is 0: the three county grids have no NoData cell and cover every candidate.
+- The validator checks, per building, that the wall foot is `drawn_base_m − skirt` (the base is applied exactly
+  once) and that a known `base_elevation_m` equals `drawn_base_m`.
+- Format /1 wrote an unknown elevation as `0.0` in `base_elevation_m`, indistinguishable from a real 0 m
+  (CONFIRMED DEFECT M6-E02 / E03, corrected in 2.1.0). /1 outputs are not read as /2: the validator, the API and
+  the client each refuse the other version.
 
 ## Durable, resumable output (`durable.py`, `builder.py`)
 
@@ -102,3 +123,7 @@ The independent standards check is the CesiumGS `3d-tiles-validator` (`dev/bench
   reproduced on the lost files; their mechanism can: far from a tile origin float32 coordinates step by millimetres,
   and rounding turns a near-degenerate triangle over (`test_tiles3d.py`, "historical winding mechanism"). The mesh is
   therefore finished on the stored values. The interrupted-write pattern is closed by the publication order above.
+- **Builder 2.1.0, format /2 (2026-12-03).** Unknown surface elevation is noData instead of 0, and the prism's
+  drawing level is its own property ("Elevation" above). The full three-county output was built with it:
+  `~/.local/share/pe-m6-tiles/m4run-315a9a014dfc261d-lod1-v2` — 0 triangles winding against their normal in any of
+  the 2,712 tiles (Nakuru's `r`, `r2`, `r3` included), no zero-byte tileset, every candidate reconciled.

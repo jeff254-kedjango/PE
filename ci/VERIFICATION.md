@@ -585,3 +585,20 @@ Details, first attempts and their causes: `docs/insar-city-digital-twin/14-m6-3d
 
 Not run for M6: the Weespas, Commerce, InSAR-backend and mobility suites, the Weespas frontend, the cross-service
 tier and `e2e-pr` (no file of theirs was changed).
+
+## 2026-12-03 (later) — M6 continuation (tree `45b19ef` + uncommitted changes)
+
+Run one at a time on an idle developer machine (WSL2, i7-8665U, 7.6 GB), Python 3.12.16, Node 22.23.2, after the
+performance campaign. Details: `docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md` §11.8.
+
+| Job | Executed | Result |
+|---|---:|---|
+| `ci/test-backend.sh twin` | 782 | 782 passed, 0 skipped; floor 782 |
+| `ci/test-frontend.sh insar-frontend` | 110 | 110 passed; floor 110; `tsc -b` + production build pass |
+| `ci/test-twin-e2e.sh` | 21 | 21 passed first time; gate and floor 21 pass |
+| `ci/security.sh` | 24 steps | all pass (10 locks scanned, 0 advisories; bandit: no file gained a finding) |
+
+The rows of the earlier entry of this day (761 / 99 / 19) belong to the tree they name and are unchanged.
+Not run: the Weespas, Commerce, InSAR-backend and mobility suites, the Weespas frontend, the cross-service tier and
+`e2e-pr` (no file of theirs was changed).
+

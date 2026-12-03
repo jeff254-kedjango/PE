@@ -147,13 +147,22 @@ describe("3D city model view", () => {
     api.scene3d.mockResolvedValue(scene({}, { available: false, tiles: undefined }));
     const first = render(<Twin3DView />);
     await screen.findByTestId("scene-stub");
-    expect(screen.getByTestId("twin3d-notices")).toHaveTextContent("No terrain is available: buildings stand on a flat plane");
+    expect(screen.getByTestId("twin3d-notices")).toHaveTextContent("No terrain is available: buildings stand on a flat drawing plane; their place above it says nothing about their elevation");
     first.unmount();
     api.scene3d.mockResolvedValue({ buildings: { available: false }, terrain: { available: false }, note: "" });
     render(<Twin3DView />);
     expect(await screen.findByTestId("twin3d-not-configured")).toHaveTextContent("No 3D building tiles are available here");
     expect(screen.getByTestId("twin3d-not-configured")).toHaveTextContent("The 2D views are not affected");
     expect(screen.queryByTestId("scene-stub")).toBeNull();
+  });
+
+  it("says how many buildings have no surface elevation, and what heights are measured from", async () => {
+    await open();
+    expect(screen.getByTestId("twin3d-notices").textContent).not.toContain("no surface elevation");
+    expect(screen.getByTestId("twin3d-notices")).toHaveAttribute("title", expect.stringContaining("WITHOUT a geoid correction"));
+    api.scene3d.mockResolvedValue(scene({ elevation: { no_data: -9999, buildings_without_surface_elevation: 1234, vertical_reference: "…" } }));
+    const again = render(<Twin3DView />);
+    await waitFor(() => expect(again.getAllByTestId("twin3d-notices").some((n) => n.textContent?.includes("1,234 buildings have no surface elevation (unknown)"))).toBe(true));
   });
 
   it("shows why the view could not be opened and retries; a refused account is not offered a retry", async () => {

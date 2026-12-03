@@ -17,6 +17,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { SolidPolygonLayer } from "@deck.gl/layers";
 import { twinFetch, twinUrl, type Scene3D } from "../../lib/twinApi";
+import { initialCamera } from "../../lib/view";
 import { HEIGHT_UNKNOWN, readBuilding, type PickedBuilding } from "../../lib/twin3d/identity";
 import { colourTile, type Rgb } from "../../lib/twin3d/mesh";
 import { TileStream, type LoadedTile, type StreamStats } from "../../lib/twin3d/tileStream";
@@ -27,6 +28,11 @@ const STATED_HEIGHT: Rgb = [214, 170, 96];
 const SELECTED: Rgb = [34, 211, 238];
 const LAYER_PREFIX = "twin3d-buildings:";
 const TERRAIN_PROTOCOL = "twin-terrain";
+
+/* The test / benchmark hook (window.__twin3dE2E) exists in a development build, and in a production build made with
+ * VITE_TWIN_E2E_HOOKS=1 — the "bench build" the performance campaign measures (05 P-07: the bundle as shipped, plus
+ * only this hook). A normal production build has neither. */
+const E2E_HOOKS = import.meta.env.DEV || import.meta.env.VITE_TWIN_E2E_HOOKS === "1";
 
 let flatTile: Promise<ArrayBuffer> | null = null;
 /** A Terrarium tile of elevation 0 (R 128, G 0, B 0), for map tiles outside the terrain's coverage. */
@@ -114,7 +120,9 @@ export function Twin3DMap({ scene, selectedRef, place, retry, onPick, onResolved
     if (!el.current || !scene.buildings.tileset) return;
     const hasTerrain = !!(scene.terrain.available && scene.terrain.tiles);
     if (hasTerrain) registerTerrainProtocol(scene.terrain);
-    const start = PLACES.find((p) => scene.buildings.counties?.[p.key]) ?? PLACES[0];
+    const place = PLACES.find((p) => scene.buildings.counties?.[p.key]) ?? PLACES[0];
+    const linked = initialCamera();                       // `at=lon,lat[,zoom]`: a link to a place
+    const start = { center: linked?.center ?? place.center, zoom: linked?.zoom ?? place.zoom };
     const map = new maplibregl.Map({
       container: el.current, style: styleFor(scene.terrain), center: start.center, zoom: start.zoom, pitch: INITIAL_PITCH,
       bearing: INITIAL_BEARING, maxPitch: 75, maxZoom: 19, minZoom: Math.max(8, (scene.terrain.min_zoom ?? 8) + 1), attributionControl: false,
@@ -149,8 +157,15 @@ export function Twin3DMap({ scene, selectedRef, place, retry, onPick, onResolved
       const tr = map.transform as unknown as { getCameraLngLat: () => maplibregl.LngLat; getCameraAltitude: () => number };
       const at = tr.getCameraLngLat();
       const b = map.getBounds();
-      stream.update({ lon: at.lng, lat: at.lat, height: tr.getCameraAltitude(), viewportHeight: map.getContainer().clientHeight || 1,
-                      fovy: (map.getVerticalFieldOfView() * Math.PI) / 180, box: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] });
+      // the ground the view really covers: its four corners on the ground. A corner at or above the horizon (a steep
+      // pitch) has no ground point: then only the box culls.
+      const { clientWidth: cw, clientHeight: ch } = map.getContainer();
+      const corners = ([[0, 0], [cw, 0], [cw, ch], [0, ch]] as [number, number][]).map((p) => map.unproject(p));
+      const inBox = corners.every((c) => Number.isFinite(c.lng) && Number.isFinite(c.lat)
+        && c.lng >= b.getWest() - 1e-9 && c.lng <= b.getEast() + 1e-9 && c.lat >= b.getSouth() - 1e-9 && c.lat <= b.getNorth() + 1e-9);
+      stream.update({ lon: at.lng, lat: at.lat, height: tr.getCameraAltitude(), viewportHeight: ch || 1,
+                      fovy: (map.getVerticalFieldOfView() * Math.PI) / 180, box: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()],
+                      footprint: inBox ? corners.map((c) => [c.lng, c.lat] as [number, number]) : null });
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(camera); };
     map.on("move", schedule);
@@ -221,21 +236,22 @@ export function Twin3DMap({ scene, selectedRef, place, retry, onPick, onResolved
     }
   }, [version, selectedRef]);
 
-  /* DEV-only e2e hook (the pattern of the 2D views): lets a browser test read what was really streamed and drawn,
-   * where a building is on screen, and what a pick at a pixel resolves to. Tree-shaken out of a production build. */
+  /* e2e hook (the pattern of the 2D views; see E2E_HOOKS): lets a browser test read what was really streamed and
+   * drawn, where a building is on screen, and what a pick at a pixel resolves to. Tree-shaken out of a normal
+   * production build. */
   useEffect(() => {
-    if (!import.meta.env.DEV || typeof window === "undefined") return;
+    if (!E2E_HOOKS || typeof window === "undefined") return;
     const viewport = () => (overlayRef.current as unknown as { _deck?: { getViewports: () => { project: (p: number[]) => number[] }[] } } | null)?._deck?.getViewports()[0];
     const describe = (t: LoadedTile, k: number) => {
       const m = t.mesh, a = m.startIndices[k], b = m.startIndices[k + 1];
-      let lon = 0, lat = 0, top = -Infinity, w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+      let lon = 0, lat = 0, top = -Infinity, foot = Infinity, w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
       for (let i = a; i < b; i++) {
         const x = m.positions[i * 3], y = m.positions[i * 3 + 1];
-        lon += x; lat += y; top = Math.max(top, m.positions[i * 3 + 2]);
+        lon += x; lat += y; top = Math.max(top, m.positions[i * 3 + 2]); foot = Math.min(foot, m.positions[i * 3 + 2]);
         w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y);
       }
       const row = readBuilding(t.id, t.columns, k);
-      return { tileId: t.id, index: k, ref: row?.properties.buildingRef ?? null, kind: row?.ref.kind ?? null, lon: lon / (b - a), lat: lat / (b - a), top, bbox: [w, s, e, n],
+      return { tileId: t.id, index: k, ref: row?.properties.buildingRef ?? null, kind: row?.ref.kind ?? null, lon: lon / (b - a), lat: lat / (b - a), top, foot, bbox: [w, s, e, n], drawnBaseM: row?.properties.drawnBaseM ?? null,
                heightKind: row?.properties.heightKind ?? null, heightM: row?.properties.heightM ?? null, baseElevationM: row?.properties.baseElevationM ?? null };
     };
     (window as unknown as { __twin3dE2E?: unknown }).__twin3dE2E = {
@@ -255,6 +271,8 @@ export function Twin3DMap({ scene, selectedRef, place, retry, onPick, onResolved
         } catch { return null; }
       },
       terrainElevation: (lon: number, lat: number) => mapRef.current?.queryTerrainElevation([lon, lat]) ?? null,
+      // where MapLibre itself puts a ground position on screen (on the terrain surface when there is terrain)
+      groundPoint: (lon: number, lat: number) => { const p = mapRef.current?.project([lon, lat]); return p ? { x: p.x, y: p.y } : null; },
       jumpTo: (o: maplibregl.JumpToOptions) => mapRef.current?.jumpTo(o),
       easeTo: (o: maplibregl.EaseToOptions) => mapRef.current?.easeTo(o),
       flyTo: (o: maplibregl.FlyToOptions) => mapRef.current?.flyTo(o),

@@ -8,7 +8,7 @@
  *   - a tile whose content is another tileset JSON (the root points at one tileset per county) is expanded when it
  *     is first needed.
  */
-import { IDENTITY, distanceToRegion, multiply, regionIntersects } from "./geodesy";
+import { IDENTITY, distanceToRegion, multiply, regionIntersects, regionIntersectsPolygon } from "./geodesy";
 
 export interface TileNode {
   id: string;
@@ -57,6 +57,10 @@ export interface Camera {
   viewportHeight: number;                       // CSS pixels
   fovy: number;                                 // vertical field of view, radians
   box: readonly number[] | null;                // visible ground box [w, s, e, n] in degrees, or null = everything
+  /** The ground the camera really sees: a convex polygon of [lon, lat] (the view's four corners on the ground).
+   *  Tiles outside it are not drawn even when they are inside `box` — at a pitched camera the box of that
+   *  trapezoid is about twice its area. Optional: without it only `box` culls. */
+  footprint?: readonly (readonly [number, number])[] | null;
 }
 
 export interface Selection { draw: TileNode[]; expand: TileNode[] }
@@ -75,6 +79,7 @@ export function selectTiles(root: TileNode, cam: Camera, maxError = 16, maxTiles
   const expand: TileNode[] = [];
   const visit = (node: TileNode) => {
     if (cam.box && !regionIntersects(node.region, cam.box)) return;
+    if (cam.footprint && cam.footprint.length >= 3 && !regionIntersectsPolygon(node.region, cam.footprint)) return;
     if (node.externalUrl) {
       if (node.external) visit(node.external);
       else expand.push(node);

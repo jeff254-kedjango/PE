@@ -20,6 +20,7 @@ export interface ParsedTile {
   extras: Record<string, unknown>;
 }
 
+export const TILE_FORMAT = "pe-m6-lod1-tileset/2";
 const GLTF_MAGIC = 0x46546c67, JSON_CHUNK = 0x4e4f534a, BIN_CHUNK = 0x004e4942;
 const META: Record<string, (b: ArrayBuffer) => Column> = {
   UINT8: (b) => new Uint8Array(b), INT8: (b) => new Int8Array(b), INT16: (b) => new Int16Array(b),
@@ -88,7 +89,10 @@ export function parseTile(data: ArrayBuffer): ParsedTile {
       }
     }
     for (const [name, s] of Object.entries(spec)) if (s.required && !(name in columns)) fail(`required property ${name} is absent`);
-    return { positions, normals, featureIds, indices, count, columns, extras: (doc.asset?.extras ?? {}) as Record<string, unknown> };
+    const extras = (doc.asset?.extras ?? {}) as Record<string, unknown>;
+    // another format version carries other metadata (/1 wrote an unknown surface elevation as 0): not read as this one
+    if (extras.format !== TILE_FORMAT) fail(`tile format ${String(extras.format)} is not ${TILE_FORMAT}`);
+    return { positions, normals, featureIds, indices, count, columns, extras };
   } catch (err) {
     if (err instanceof TileFormatError) throw err;
     return fail("malformed tile content");

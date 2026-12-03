@@ -52,6 +52,17 @@ describe("3D Tiles traversal", () => {
     expect(selectTiles(root, camera({ box: [10, 10, 11, 11] })).draw).toEqual([]);
   });
 
+  it("skips tiles the camera does not see even though they lie in the box around its view", () => {
+    const root = buildTree(countyTileset(), "/t/nairobi/tileset.json");
+    const box = [36.8, -1.31, 36.82, -1.29];
+    // a thin wedge along the south edge: of the four children only the two southern ones (r0, r1) are seen
+    const wedge: [number, number][] = [[36.8, -1.31], [36.82, -1.31], [36.82, -1.3005], [36.8, -1.3085]];
+    expect(selectTiles(root, camera({ box })).draw).toHaveLength(5);
+    expect(selectTiles(root, camera({ box, footprint: wedge })).draw.map((n) => n.contentUrl).sort())
+      .toEqual(["/t/nairobi/tiles/r.glb", "/t/nairobi/tiles/r0.glb", "/t/nairobi/tiles/r1.glb"]);
+    expect(selectTiles(root, camera({ box, footprint: null })).draw).toHaveLength(5);          // no footprint: the box alone
+  });
+
   it("computes the screen-space error from the geometric error and the distance", () => {
     const root = buildTree(countyTileset(), "/t/nairobi/tileset.json");
     const cam = camera({ height: 11700 });                                        // 10 km above the region's top

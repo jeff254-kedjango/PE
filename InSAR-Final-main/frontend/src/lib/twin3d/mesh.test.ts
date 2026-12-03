@@ -20,21 +20,45 @@ describe("tile mesh for the map", () => {
         expect(lon / (b - a)).toBeCloseTo(TILE_INFO.centres[k][0], 6);
         expect(lat / (b - a)).toBeCloseTo(TILE_INFO.centres[k][1], 6);
       }
-      expect(hi).toBeCloseTo(TILE_INFO.base[k] + TILE_INFO.height[k], 2);         // roof = surface + height
-      expect(lo).toBeCloseTo(TILE_INFO.base[k] - 3, 2);                           // walls reach 3 m below the surface
+      expect(hi).toBeCloseTo(TILE_INFO.drawn[k] + TILE_INFO.height[k], 2);        // roof = drawn base + height, once
+      expect(lo).toBeCloseTo(TILE_INFO.drawn[k] - 3, 2);                          // walls reach 3 m below it
     }
     expect(m.bounds[0]).toBeLessThan(m.bounds[2]);
     expect(m.bounds[0]).toBeCloseTo(36.8, 3);
     expect(m.indices).toBe(tile.indices);
   });
 
-  it("without terrain lowers each building by its own surface elevation", () => {
+  const span = (m: ReturnType<typeof buildTileMesh>, k: number) => {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = m.startIndices[k]; i < m.startIndices[k + 1]; i++) { lo = Math.min(lo, m.positions[i * 3 + 2]); hi = Math.max(hi, m.positions[i * 3 + 2]); }
+    return [lo, hi];
+  };
+
+  // M6-E04, terrain present: heights are absolute and the base is in them exactly once
+  it("with terrain keeps each building at the level it was drawn from: a surface value, a genuine 0 m, a fallback", () => {
+    const m = buildTileMesh(tile, TILE_INFO.transform);
+    expect(TILE_INFO.base).toEqual([1600, 0, null]);                              // known, a real zero, unknown
+    expect(span(m, 0).map((v) => +v.toFixed(2))).toEqual([1597, 1603]);
+    expect(span(m, 1).map((v) => +v.toFixed(2))).toEqual([-3, 12]);               // 0 m is an elevation like any other
+    expect(span(m, 2).map((v) => +v.toFixed(2))).toEqual([1597, 1603]);           // unknown: at the fallback level
+  });
+
+  // M6-E04, terrain absent: every prism rises from the drawing plane; the base is removed exactly once
+  it("without terrain stands every building on the drawing plane, whatever is known about its elevation", () => {
     const m = buildTileMesh(tile, TILE_INFO.transform, true);
     for (let k = 0; k < 3; k++) {
-      let hi = -Infinity;
-      for (let i = m.startIndices[k]; i < m.startIndices[k + 1]; i++) hi = Math.max(hi, m.positions[i * 3 + 2]);
-      expect(hi).toBeCloseTo(TILE_INFO.height[k], 2);
+      const [lo, hi] = span(m, k);
+      expect(lo).toBeCloseTo(-3, 2);                                              // the skirt, below the plane
+      expect(hi).toBeCloseTo(TILE_INFO.height[k], 2);                             // not height + base, not height - base
     }
+    // the tile's own statement of what is known is untouched by how it is drawn
+    expect(Array.from(tile.columns.base_elevation_m as Float32Array)).toEqual([1600, 0, TILE_INFO.no_data]);
+  });
+
+  it("refuses to flatten a tile that does not say where its buildings are drawn from", () => {
+    const { drawn_base_m: _gone, ...columns } = tile.columns;
+    expect(() => buildTileMesh({ ...tile, columns }, TILE_INFO.transform, true)).toThrow(TileFormatError);
+    expect(() => buildTileMesh({ ...tile, columns }, TILE_INFO.transform)).not.toThrow();   // absolute heights need no base
   });
 
   it("refuses a tile whose vertices are not grouped by building", () => {

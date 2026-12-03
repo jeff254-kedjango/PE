@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IDENTITY, WGS84_A, distanceToRegion, ecefToGeodetic, metresPerDegree, multiply, regionCentre, regionIntersects } from "./geodesy";
+import { IDENTITY, WGS84_A, distanceToRegion, ecefToGeodetic, metresPerDegree, multiply, regionCentre, regionIntersects, regionIntersectsPolygon } from "./geodesy";
 import { region } from "../../test-utils/twin3dFixtures";
 
 describe("3D geodesy", () => {
@@ -42,5 +42,21 @@ describe("3D geodesy", () => {
     expect(regionIntersects(r, [36.95, -1.25, 37, -1])).toBe(false);
     expect(regionIntersects(r, [36.0, -1.19, 37, -1])).toBe(false);
     expect(regionCentre(r).map((v) => +v.toFixed(6))).toEqual([36.85, -1.25]);
+  });
+
+  it("tests a region against the trapezoid of ground a pitched camera sees, not against that trapezoid's box", () => {
+    // a view looking north-east: narrow near the camera (south-west), wide far away
+    const view: [number, number][] = [[36.80, -1.30], [36.81, -1.31], [36.86, -1.27], [36.83, -1.24]];
+    expect(regionIntersectsPolygon(region(36.82, -1.28, 36.83, -1.27), view)).toBe(true);     // inside
+    expect(regionIntersectsPolygon(region(36.79, -1.305, 36.805, -1.295), view)).toBe(true);  // over a corner
+    expect(regionIntersectsPolygon(region(36.70, -1.40, 36.90, -1.20), view)).toBe(true);     // contains the view
+    // inside the view's bounding box [36.80, -1.31, 36.86, -1.24] but outside the trapezoid: not seen
+    expect(regionIntersects(region(36.845, -1.305, 36.855, -1.295), [36.80, -1.31, 36.86, -1.24])).toBe(true);
+    expect(regionIntersectsPolygon(region(36.845, -1.305, 36.855, -1.295), view)).toBe(false);
+    expect(regionIntersectsPolygon(region(36.801, -1.25, 36.81, -1.241), view)).toBe(false);
+    expect(regionIntersectsPolygon(region(36.90, -1.30, 36.91, -1.29), view)).toBe(false);    // outside everything
+    // the winding of the polygon does not matter
+    expect(regionIntersectsPolygon(region(36.845, -1.305, 36.855, -1.295), [...view].reverse())).toBe(false);
+    expect(regionIntersectsPolygon(region(36.82, -1.28, 36.83, -1.27), [...view].reverse())).toBe(true);
   });
 });

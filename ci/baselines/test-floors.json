@@ -1,15 +1,15 @@
 {
- "_about": "Minimum number of tests each suite must EXECUTE in CI (ci/scripts/test_floor.py). Recorded 2026-11-06 from the suites as they stood. Fewer means tests were deleted, deselected or not collected: that fails the run until this file is lowered in a reviewed change that says why. Raise it when tests are added. Raised 2026-12-02 to the counts executed that day (weespas 787 → 1434, weespas-postgres 468 → 542, commerce 1019 → 1121, commerce-postgres 1015 → 1118, twin 571 → 602, insar 478 → 508): the M5.2 WS2 suites, the property-document suites, and the commerce concurrency test that now also runs on PostgreSQL. mobility 19 → 35 the same day: the 16 token-contract tests (mobility/tests/test_token_contract.py) added with its move to Python 3.12. Raised 2026-12-03 for M6 (3D tiles): twin 602 → 761 (twin/tests/test_tiles3d.py 134, test_twin_api_3d.py 25), insar-frontend-unit 49 → 99 (the 3D view's unit tests), twin-e2e 14 → 19 (twin/e2e/twin3d.e2e.cjs).",
+ "_about": "Minimum number of tests each suite must EXECUTE in CI (ci/scripts/test_floor.py). Recorded 2026-11-06 from the suites as they stood. Fewer means tests were deleted, deselected or not collected: that fails the run until this file is lowered in a reviewed change that says why. Raise it when tests are added. Raised 2026-12-02 to the counts executed that day (weespas 787 → 1434, weespas-postgres 468 → 542, commerce 1019 → 1121, commerce-postgres 1015 → 1118, twin 571 → 602, insar 478 → 508): the M5.2 WS2 suites, the property-document suites, and the commerce concurrency test that now also runs on PostgreSQL. mobility 19 → 35 the same day: the 16 token-contract tests (mobility/tests/test_token_contract.py) added with its move to Python 3.12. Raised 2026-12-03 for M6 (3D tiles): twin 602 → 761 (twin/tests/test_tiles3d.py 134, test_twin_api_3d.py 25), insar-frontend-unit 49 → 99 (the 3D view's unit tests), twin-e2e 14 → 19 (twin/e2e/twin3d.e2e.cjs). Raised again 2026-12-03 for the M6 continuation (elevation findings M6-E01..E04, compressed tile delivery, view culling): twin 761 → 782 (test_tiles3d.py 134 → 151, test_twin_api_3d.py 25 → 29), insar-frontend-unit 99 → 110, twin-e2e 19 → 21.",
  "weespas": 1434,
  "weespas-postgres": 542,
  "commerce": 1121,
  "commerce-postgres": 1118,
  "insar": 508,
  "mobility": 35,
- "twin": 761,
+ "twin": 782,
  "weespas-frontend-unit": 1611,
- "insar-frontend-unit": 99,
- "twin-e2e": 19,
+ "insar-frontend-unit": 110,
+ "twin-e2e": 21,
  "e2e-pr": 47,
  "e2e-release": 94
 }

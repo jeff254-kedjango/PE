@@ -6,7 +6,7 @@ import type { Scene3D } from "../lib/twinApi";
 const dir = resolve(__dirname, "fixtures");
 export const TILE_INFO = JSON.parse(readFileSync(resolve(dir, "m6-tile.json"), "utf8")) as {
   transform: number[]; origin: [number, number, number]; count: number; vertices: number; triangles: number;
-  centres: [number, number][]; base: number[]; height: number[]; wsp_id: string; candidates: string[];
+  centres: [number, number][]; base: (number | null)[]; drawn: number[]; no_data: number; height: number[]; wsp_id: string; candidates: string[];
 };
 export function tileBytes(): ArrayBuffer {
   const b = readFileSync(resolve(dir, "m6-tile.glb"));
@@ -35,7 +35,8 @@ export function scene(over: Partial<Scene3D["buildings"]> = {}, terrain: Partial
     buildings: { available: true, tileset: "/v1/3d/tiles/tileset.json", format: "pe-m6-lod1-tileset/1", processing_run_id: "m4run-0123456789abcdef",
                  identity_scope: "none", distribution: "internal_engineering_only: …", buildings: 1234,
                  counties: { nairobi: { buildings: 1000, tiles: 3 }, mombasa: { buildings: 234, tiles: 1 } },
-                 height: { nominal_height_m: 3, nominal_is: "a fixed drawing height" }, ...over },
+                 height: { nominal_height_m: 3, nominal_is: "a fixed drawing height" },
+                 elevation: { no_data: -9999, buildings_without_surface_elevation: 0, vertical_reference: "EGM2008 orthometric … WITHOUT a geoid correction" }, ...over },
     terrain: { available: true, tiles: "/v1/3d/terrain/{z}/{x}/{y}.png", tile_size: 256, encoding: "terrarium", min_zoom: 8, max_zoom: 12,
                surface: "Copernicus GLO-30 DSM — a digital SURFACE model, not bare earth", bounds: [35.39, -4.18, 39.79, 0.26],
                counties: { nairobi: { extent: [36.64, -1.46, 37.13, -1.13] } }, ...terrain },

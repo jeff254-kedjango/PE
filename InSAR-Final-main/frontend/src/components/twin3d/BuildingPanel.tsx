@@ -13,7 +13,7 @@
 import { useEffect, useState } from "react";
 import { TwinApiError, twinApi, type Asset } from "../../lib/twinApi";
 import { navigate } from "../../lib/view";
-import { describeHeight, evidenceLabel, sourceLabel, type PickedBuilding } from "../../lib/twin3d/identity";
+import { describeElevation, describeHeight, evidenceLabel, sourceLabel, type PickedBuilding } from "../../lib/twin3d/identity";
 import { Chip, ErrorNote, Section, Spinner, fmt, shortId, statusTone, when } from "../identity/ui";
 
 export function BuildingPanel({ building, identityScope, onClose }: {
@@ -37,6 +37,7 @@ export function BuildingPanel({ building, identityScope, onClose }: {
   }, [wspId, attempt]);
 
   const height = describeHeight(p);
+  const elevation = describeElevation(p);
   return (
     <div className="h-full overflow-y-auto p-4 text-sm" data-testid="building-panel" data-ref={p.buildingRef} data-kind={building.ref.kind}>
       <div className="flex items-start justify-between gap-2">
@@ -102,10 +103,13 @@ export function BuildingPanel({ building, identityScope, onClose }: {
           <dt className="text-slate-500">Floors</dt>
           <dd data-testid="building-levels">{p.levels === null ? "not stated" : `${p.levels} (stated by OpenStreetMap, unverified)`}</dd>
           <dt className="text-slate-500">Surface elevation</dt>
-          <dd title="Copernicus GLO-30 is a surface model: it includes buildings and vegetation">
-            {Number.isFinite(p.baseElevationM) ? `${p.baseElevationM.toFixed(0)} m (surface model, not bare earth)` : "not available"}
+          <dd data-testid="building-elevation" data-unknown={elevation.unknown ? "true" : "false"} title={elevation.detail}>
+            {elevation.unknown ? "Unknown — the surface model has no value here" : `${elevation.label} (surface model, not bare earth)`}
           </dd>
         </dl>
+        {elevation.unknown && (
+          <p className="mt-1 text-xs leading-relaxed text-slate-400" data-testid="building-elevation-note">{elevation.detail}</p>
+        )}
       </Section>
 
       <Section title="Evidence">

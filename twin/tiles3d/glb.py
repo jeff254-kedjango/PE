@@ -11,7 +11,7 @@ import struct
 
 import numpy as np
 
-from . import FORMAT, GENERATOR, SCHEMA_ID, Tiles3DError
+from . import FORMAT, GENERATOR, NO_ELEVATION, SCHEMA_ID, Tiles3DError
 
 _FLOAT, _UINT, _ARRAY_BUFFER, _ELEMENT_ARRAY_BUFFER = 5126, 5125, 34962, 34963
 
@@ -35,9 +35,15 @@ PROPERTIES = (
     ("height_kind", "string", "source_reported (a source's height statement, unverified) | nominal_height_unknown "
                               "(fixed drawing height)", True),
     ("levels", ("<i2", "INT16"), "floors as asserted by OSM building:levels; never derived from a height", False),
-    ("base_elevation_m", ("<f4", "FLOAT32"), "elevation of the displayed surface (Copernicus GLO-30 DSM, a surface "
-                                             "model) at the centroid; 0 where no surface value exists", True),
+    ("base_elevation_m", ("<f4", "FLOAT32"), "elevation of the displayed surface at the building's centroid "
+                                             "(Copernicus GLO-30 DSM — a surface model, not bare earth; EGM2008 "
+                                             "orthometric metres). noData = no surface value exists: the elevation "
+                                             "is UNKNOWN, not zero", False),
+    ("drawn_base_m", ("<f4", "FLOAT32"), "the height the prism is drawn from. Equal to base_elevation_m when that is "
+                                         "known; otherwise a DRAWING FALLBACK (the nearest surface value of the "
+                                         "grid, or 0) — not an elevation of the building", True),
 )
+NO_DATA = {"levels": -1, "base_elevation_m": NO_ELEVATION}
 PROPERTY_NAMES = tuple(p[0] for p in PROPERTIES)
 _KIND = {p[0]: p[1] for p in PROPERTIES}
 _REQUIRED = {p[0] for p in PROPERTIES if p[3]}
@@ -53,8 +59,8 @@ def schema() -> dict:
             d["type"], d["componentType"] = "SCALAR", kind[1]
         if required:
             d["required"] = True
-        if name == "levels":
-            d["noData"] = -1
+        if name in NO_DATA:
+            d["noData"] = NO_DATA[name]
         props[name] = d
     return {"id": SCHEMA_ID, "classes": {"building": {"properties": props}}}
 

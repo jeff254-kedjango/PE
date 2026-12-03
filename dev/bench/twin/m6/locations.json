@@ -1,0 +1,68 @@
+{
+ "rule": "05 \u00a74: three per county. Dense core = the places the specification names (Nairobi CBD, Mombasa Island, Nakuru town). Peri-urban and rural = per county and M4 stratum, the 0.02-degree cell of the accepted inventory (m4run-315a9a014dfc261d) holding the most candidates of that stratum; centre = their mean position.",
+ "locations": {
+  "nairobi-core": {
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  },
+  "mombasa-core": {
+   "center": [
+    39.6682,
+    -4.0547
+   ],
+   "what": "dense core: Mombasa Island"
+  },
+  "nakuru-core": {
+   "center": [
+    36.0722,
+    -0.2876
+   ],
+   "what": "dense core: Nakuru town"
+  },
+  "nairobi-periurban": {
+   "center": [
+    36.6906,
+    -1.3294
+   ],
+   "what": "peri-urban (M4 stratum peri_urban)"
+  },
+  "mombasa-periurban": {
+   "center": [
+    39.6714,
+    -3.9697
+   ],
+   "what": "peri-urban (M4 stratum peri_urban)"
+  },
+  "nakuru-periurban": {
+   "center": [
+    35.9495,
+    -0.4898
+   ],
+   "what": "peri-urban (M4 stratum peri_urban)"
+  },
+  "nairobi-rural": {
+   "center": [
+    37.069,
+    -1.2321
+   ],
+   "what": "rural (M4 stratum rural)"
+  },
+  "mombasa-rural": {
+   "center": [
+    39.6883,
+    -3.9317
+   ],
+   "what": "rural (M4 stratum rural)"
+  },
+  "nakuru-rural": {
+   "center": [
+    36.4504,
+    -0.83
+   ],
+   "what": "rural / escarpment (M4 stratum rural)"
+  }
+ }
+}

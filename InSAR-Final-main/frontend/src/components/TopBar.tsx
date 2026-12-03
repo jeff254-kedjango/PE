@@ -41,6 +41,11 @@ export function TopBar({
           className="mt-1 text-[11px] text-slate-400 underline decoration-dotted hover:text-white">
           Building identities
         </button>
+        {/* The 3D city model of the twin client (M6): LoD1 buildings over the terrain, switched in place as well. */}
+        <button type="button" onClick={() => navigate({ view: "3d" })} data-testid="open-3d-view"
+          className="ml-3 mt-1 text-[11px] text-slate-400 underline decoration-dotted hover:text-white">
+          3D city model
+        </button>
         <div className="mt-1">
           <AoiDropdown aois={aois} activeCode={activeCode} onSelect={onSelect} />
         </div>

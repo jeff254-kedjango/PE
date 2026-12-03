@@ -1,0 +1,8 @@
+{
+  "name": "sharp",
+  "version": "0.0.0-pe-stub",
+  "private": true,
+  "description": "Stand-in for the native image library `sharp`, which the CesiumGS 3d-tiles-validator loads at start-up. The M6 tiles contain no image, so nothing is ever decoded; the real package (native binary, install script, known advisories) is deliberately not installed.",
+  "main": "index.js",
+  "license": "UNLICENSED"
+}

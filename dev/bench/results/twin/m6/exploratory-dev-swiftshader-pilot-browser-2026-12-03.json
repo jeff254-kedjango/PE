@@ -1,0 +1,102 @@
+{
+ "label": "EXPLORATORY — DEV machine, headless Chromium with software WebGL (SwiftShader); not LC/SC; not acceptance evidence",
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-rebuild-apKJgr/pilot-v1",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 292276,
+  "tiles": 182,
+  "counties": {
+   "mombasa": 84138,
+   "nairobi": 42302,
+   "nakuru": 165836
+  }
+ },
+ "viewport": "1366x768 DPR 1",
+ "counties": {
+  "nairobi": {
+   "tiles_drawn": 11,
+   "buildings_in_view": 18536,
+   "tile_requests": 12,
+   "cached_mb": 17.7,
+   "pick_checks": {
+    "tried": 41,
+    "roof_centre_resolves_to_itself": 11,
+    "pick_is_a_building_at_that_place": 40
+   },
+   "selection_click_to_panel_ms": 901,
+   "terrain_vs_building_base_m": {
+    "n": 40,
+    "p50": 1.25,
+    "p95": 4,
+    "max": 4.61
+   },
+   "navigation_to_usable_ms": 4448,
+   "wall_ms_to_settled": 66208,
+   "orbit_frames": {
+    "n": 9,
+    "median_ms": 783.3,
+    "p95_ms": 1833.2,
+    "median_fps": 1.3
+   },
+   "js_heap_mb": 139,
+   "console_or_page_errors": []
+  },
+  "mombasa": {
+   "tiles_drawn": 25,
+   "buildings_in_view": 48642,
+   "tile_requests": 45,
+   "cached_mb": 54.1,
+   "pick_checks": {
+    "tried": 41,
+    "roof_centre_resolves_to_itself": 6,
+    "pick_is_a_building_at_that_place": 40
+   },
+   "selection_click_to_panel_ms": 2083,
+   "terrain_vs_building_base_m": {
+    "n": 40,
+    "p50": 0.79,
+    "p95": 3.46,
+    "max": 5.05
+   },
+   "navigation_to_usable_ms": null,
+   "wall_ms_to_settled": 84241,
+   "orbit_frames": {
+    "n": 6,
+    "median_ms": 50,
+    "p95_ms": 5433.1,
+    "median_fps": 20
+   },
+   "js_heap_mb": 225,
+   "console_or_page_errors": []
+  },
+  "nakuru": {
+   "tiles_drawn": 21,
+   "buildings_in_view": 38023,
+   "tile_requests": 39,
+   "cached_mb": 37.5,
+   "pick_checks": {
+    "tried": 41,
+    "roof_centre_resolves_to_itself": 13,
+    "pick_is_a_building_at_that_place": 40
+   },
+   "selection_click_to_panel_ms": 1236,
+   "terrain_vs_building_base_m": {
+    "n": 40,
+    "p50": 0.97,
+    "p95": 3.39,
+    "max": 3.98
+   },
+   "navigation_to_usable_ms": null,
+   "wall_ms_to_settled": 73171,
+   "orbit_frames": {
+    "n": 7,
+    "median_ms": 100,
+    "p95_ms": 2499.9,
+    "median_fps": 10
+   },
+   "js_heap_mb": 188,
+   "console_or_page_errors": []
+  }
+ }
+}

@@ -78,3 +78,51 @@ describe("twin API client", () => {
     expect(refusedDecision(new Error("x"))).toBeNull();
   });
 });
+
+describe("twin API client — 3D content (M6)", () => {
+  const fetchMock = vi.fn();
+  beforeEach(() => { fetchMock.mockReset(); reportAccessRevoked.mockReset(); vi.stubGlobal("fetch", fetchMock); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("asks what 3D content the instance serves", async () => {
+    fetchMock.mockResolvedValue(json(200, { buildings: { available: false }, terrain: { available: false }, note: "" }));
+    const s = await twinApi.scene3d();
+    expect(s.buildings.available).toBe(false);
+    expect(fetchMock.mock.calls[0][0]).toBe("/twin-api/v1/3d");
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer test-token");
+  });
+
+  it("fetches tiles with the session and maps failures to the client's error type", async () => {
+    const { twinFetch, twinUrl } = await import("./twinApi");
+    expect(twinUrl("/v1/3d/tiles/tileset.json")).toBe("/twin-api/v1/3d/tiles/tileset.json");
+    fetchMock.mockResolvedValue(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+    const ok = await twinFetch(twinUrl("/v1/3d/tiles/nairobi/tiles/r.glb"));
+    expect(new Uint8Array(await ok.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
+    expect(fetchMock.mock.calls[0][0]).toBe("/twin-api/v1/3d/tiles/nairobi/tiles/r.glb");
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({ Authorization: "Bearer test-token" });
+    fetchMock.mockResolvedValue(json(503, { error: { code: "content_unavailable", message: "The tile is listed but not present on this server", request_id: "req-7" } }));
+    const err = await twinFetch(twinUrl("/v1/3d/tiles/nairobi/tiles/r0.glb")).catch((e) => e);
+    expect(err).toBeInstanceOf(TwinApiError);
+    expect([err.status, err.code, err.message, err.requestId]).toEqual([503, "content_unavailable", "The tile is listed but not present on this server", "req-7"]);
+    expect(reportAccessRevoked).not.toHaveBeenCalled();
+  });
+
+  it("ends the session for the whole client when a tile request is refused as unauthenticated", async () => {
+    const { twinFetch } = await import("./twinApi");
+    fetchMock.mockResolvedValue(json(401, { error: { code: "unauthenticated", message: "No valid session", request_id: "req-8" } }));
+    const err = await twinFetch("/twin-api/v1/3d/tiles/tileset.json").catch((e) => e);
+    expect(err.status).toBe(401);
+    expect(reportAccessRevoked).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports an unreachable service, and lets an aborted request stay an abort", async () => {
+    const { twinFetch } = await import("./twinApi");
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    const err = await twinFetch("/twin-api/v1/3d/tiles/tileset.json").catch((e) => e);
+    expect([err.status, err.code, err.unavailable]).toEqual([0, "network_error", true]);
+    fetchMock.mockRejectedValue(new DOMException("The operation was aborted", "AbortError"));
+    const aborted = await twinFetch("/twin-api/v1/3d/tiles/tileset.json").catch((e) => e);
+    expect(aborted).not.toBeInstanceOf(TwinApiError);
+    expect(aborted.name).toBe("AbortError");
+  });
+});

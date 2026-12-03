@@ -58,6 +58,29 @@ async function call<T>(method: "GET" | "POST", path: string, opts: { query?: Que
 
 const get = async <T,>(path: string, query?: Query, headers?: Record<string, string>) => (await call<T>("GET", path, { query, headers })).data;
 
+/** A twin API path as a URL of this client (`/v1/3d/tiles/…` -> `/twin-api/v1/3d/tiles/…`). */
+export function twinUrl(path: string): string { return `${TWIN_API}${path}`; }
+
+/**
+ * A raw GET for content that is not JSON (3D tiles, terrain tiles are fetched by the map itself): the same session,
+ * the same end of it on a 401, the same error type. `url` is a URL made with twinUrl().
+ */
+export async function twinFetch(url: string, signal?: AbortSignal): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: authHeaders(), signal });
+  } catch (err) {
+    if ((err as { name?: string } | null)?.name === "AbortError") throw err;
+    throw new TwinApiError(0, "network_error", "The 3D content could not be reached");
+  }
+  if (res.ok) return res;
+  if (res.status === 401) reportAccessRevoked();
+  let payload: { error?: { code?: string; message?: string; request_id?: string } } | null = null;
+  try { payload = await res.json(); } catch { /* not JSON */ }
+  throw new TwinApiError(res.status, payload?.error?.code ?? "error", payload?.error?.message ?? `The 3D content service answered ${res.status}`,
+    payload?.error?.request_id ?? res.headers.get("X-Request-ID"));
+}
+
 // ---- shapes (the parts of the contract this client reads; see /twin-api/openapi.json) ------------------------------
 export type Geometry = { type: string; coordinates: unknown };
 export interface Me { subject: string; role: string; is_reviewer: boolean; permissions: string[]; reviewer_roles: string[] }
@@ -128,9 +151,26 @@ export interface DecisionResult {
 }
 export interface DecisionInput { outcome: Outcome; merge_kind?: MergeKind; reason: string; evidence_fingerprint: string; payload?: Record<string, unknown> }
 
+/** GET /v1/3d — what 3D content the instance serves (PE/twin/api/tiles3d.py). Paths are twin API paths. */
+export interface Scene3D {
+  buildings: {
+    available: boolean; tileset?: string; format?: string; processing_run_id?: string;
+    identity_scope?: "none" | "test" | "registry"; distribution?: string; buildings?: number;
+    counties?: Record<string, { buildings: number; tiles: number }>;
+    height?: { nominal_height_m: number; nominal_is: string };
+  };
+  terrain: {
+    available: boolean; tiles?: string; tile_size?: number; encoding?: string; min_zoom?: number; max_zoom?: number;
+    surface?: string | null; vertical_datum?: string | null; bounds?: [number, number, number, number] | null;
+    counties?: Record<string, { extent: [number, number, number, number] }>;
+  };
+  note: string;
+}
+
 // ---- calls ---------------------------------------------------------------------------------------------------------
 export const twinApi = {
   me: () => get<Me>("/v1/me"),
+  scene3d: () => get<Scene3D>("/v1/3d"),
   assetsInBbox: (bbox: [number, number, number, number], limit = 500) =>
     get<FeaturePage>("/v1/assets", { bbox: bbox.map((v) => v.toFixed(7)).join(","), limit }),
   asset: (wspId: string) => get<Asset>(`/v1/assets/${encodeURIComponent(wspId)}`),

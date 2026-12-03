@@ -1,5 +1,6 @@
 /**
- * Which surface of the twin client is shown: the risk map (the default) or the identity-review workbench.
+ * Which surface of the twin client is shown: the risk map (the default), the identity-review workbench, or the 3D
+ * city model (`?view=3d`, M6).
  *
  * The client has no router and needs none for two views. The view lives in the URL (`?view=identity`, with the
  * optional deep-link targets `proposal` and `wsp`) so that a view can be linked to and survives a reload of the
@@ -8,25 +9,35 @@
  */
 import { useSyncExternalStore } from "react";
 
-export type View = "map" | "identity";
-export interface ViewState { view: View; proposal: string | null; wsp: string | null }
+export type View = "map" | "identity" | "3d";
+/** `ref` is the building selected in the 3D view: a permanent wsp_id, or an M4 candidate reference (which is not an
+ *  identity and is never accepted as `wsp`). */
+export interface ViewState { view: View; proposal: string | null; wsp: string | null; ref: string | null }
 
 const WSP_ID = /^wsp:[a-z_]+:[0-9A-HJKMNP-TV-Z]{26}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CANDIDATE_ID = /^m4cand:[0-9a-f]{12}:[0-9a-f]{20}$/;
 
 /** A permanent identifier, or null: nothing else is ever used to select a building in the identity view. */
 export function asWspId(value: string | null | undefined): string | null {
   return value && WSP_ID.test(value) ? value : null;
 }
 
+/** A building reference of the 3D view: a permanent identifier or a candidate reference; anything else is null. */
+export function asBuildingRef(value: string | null | undefined): string | null {
+  return value && (WSP_ID.test(value) || CANDIDATE_ID.test(value)) ? value : null;
+}
+
 function read(): ViewState {
-  if (typeof window === "undefined") return { view: "map", proposal: null, wsp: null };
+  if (typeof window === "undefined") return { view: "map", proposal: null, wsp: null, ref: null };
   const p = new URLSearchParams(window.location.search);
   const proposal = p.get("proposal");
+  const view = p.get("view");
   return {
-    view: p.get("view") === "identity" ? "identity" : "map",
+    view: view === "identity" ? "identity" : view === "3d" ? "3d" : "map",
     proposal: proposal && UUID.test(proposal) ? proposal : null,
     wsp: asWspId(p.get("wsp")),
+    ref: asBuildingRef(p.get("ref")),
   };
 }
 
@@ -41,13 +52,14 @@ function emit() {
 if (typeof window !== "undefined") window.addEventListener("popstate", emit);
 
 /** Change the view and / or its deep-link targets. `null` removes a parameter; `undefined` keeps it. */
-export function navigate(next: { view?: View; proposal?: string | null; wsp?: string | null }, replace = false): void {
+export function navigate(next: { view?: View; proposal?: string | null; wsp?: string | null; ref?: string | null }, replace = false): void {
   const p = new URLSearchParams(window.location.search);
   if (next.view !== undefined) {
-    if (next.view === "identity") p.set("view", "identity");
-    else { p.delete("view"); p.delete("proposal"); p.delete("wsp"); }
+    if (next.view === "identity") { p.set("view", "identity"); p.delete("ref"); }
+    else if (next.view === "3d") { p.set("view", "3d"); p.delete("proposal"); p.delete("wsp"); }
+    else { p.delete("view"); p.delete("proposal"); p.delete("wsp"); p.delete("ref"); }
   }
-  for (const key of ["proposal", "wsp"] as const) {
+  for (const key of ["proposal", "wsp", "ref"] as const) {
     const v = next[key];
     if (v === null) p.delete(key);
     else if (v !== undefined) p.set(key, v);

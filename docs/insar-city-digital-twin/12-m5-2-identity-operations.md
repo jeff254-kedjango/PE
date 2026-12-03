@@ -252,7 +252,7 @@ the token the twin web client holds.
 | Review-queue rate ≤ 10 % | measured only on synthetic fixtures; the policy and its validation are not approved |
 | Identity stability ≥ 0.99 | needs two real consecutive source releases; `measure.identity_stability` reports the measurement |
 | P-01 / P-03 API latency, county-scale matching | DEV measurements on a bounded synthetic workload only ([performance](m5-1/performance-and-resources.md) for M5.1) |
-| Real-data registration | no production policy is installed; M5.1's full-scale import is not signed off (deferred to after the engineering phase) |
+| Real-data registration | no production policy is installed (owner decision D-1). M5.1's full-scale evidence import was **loaded and verified on 2026-12-02** ([report](m5-1/full-scale-verification-report.md)) — until then this row read "not signed off (deferred to after the engineering phase)"; the import admitted no permanent identity |
 | Parcels and dwellings with real data | no source; DPIA outstanding |
 
 ## 12a. WS1.b hardening (migration `0010_m5_2_identity_hardening.sql`)

@@ -1,8 +1,9 @@
 # twin — the digital-twin spatial core
 
 A separate PostgreSQL / PostGIS database and its tooling (Milestone 2), the building inventory (M4), the permanent
-identity registry (M5.1, M5.2) and — since M5.2 — **the twin API** (`api/`: `uvicorn PE.twin.api.app:app`). Tiles
-and 3D come later (docs/insar-city-digital-twin/07).
+identity registry (M5.1, M5.2), — since M5.2 — **the twin API** (`api/`: `uvicorn PE.twin.api.app:app`) and — since
+M6 — **the LoD1 3D tile builder** ([`tiles3d/`](tiles3d/README.md): OGC 3D Tiles 1.1 from an M4 run; an
+implementation candidate, see docs/insar-city-digital-twin/14). 2D vector tiles are still to come (07).
 
 ## Status (2026-11-30)
 

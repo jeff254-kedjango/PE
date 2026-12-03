@@ -1,0 +1,13 @@
+{
+  "name": "pe-m6-bench-tools",
+  "private": true,
+  "description": "Tooling of the M6 renderer comparison and standards check: CesiumJS (the comparison renderer, never an app dependency) and the CesiumGS 3d-tiles-validator (OGC 3D Tiles 1.1 + glTF validation of the tile output). `sharp` (native, image decoding only) is overridden by a local stand-in: the M6 tiles contain no image. Locked by package-lock.json.",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "3d-tiles-validator": "0.6.1",
+    "cesium": "1.148.1"
+  },
+  "overrides": {
+    "sharp": "file:./sharp-stub"
+  }
+}

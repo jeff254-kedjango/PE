@@ -1,0 +1,104 @@
+# M6 — LoD1 building tiles (`twin/tiles3d`)
+
+An offline batch job that turns one accepted M4 inventory run into OGC 3D Tiles 1.1 (glTF 2.0 content) for
+Nairobi, Mombasa and Nakuru, and a validator for what it wrote. It reads Parquet through DuckDB, writes files, and
+never touches the database or issues an identifier.
+
+> **Status (2026-12-03): implementation candidate.** Built and verified on a bounded pilot of the real inventory
+> (292,276 buildings, all three counties). The full three-county build and its acceptance are Stage 2
+> ([14 §8](../../docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md)). ADR-0011 stays "awaiting validation".
+
+## Commands
+
+```bash
+PY=.ci-work/venvs/twin/bin/python; export PYTHONPATH=..        # `PE` must be importable (the repo's parent)
+
+# build (resumable; never overwrites an output it did not start)
+$PY -m PE.twin.tiles3d build <M4_RUN> --out <OUTPUT> --elevation <TERRAIN>/elevation --workers 4 --resume \
+    [--counties mombasa,nairobi,nakuru] [--bbox W,S,E,N ...] [--identity-map FILE] [--expect-manifest-sha256 SHA]
+
+$PY -m PE.twin.tiles3d validate <OUTPUT> --deep --inventory <M4_RUN>      # exit 1 on any finding
+$PY -m PE.twin.tiles3d inspect <DIRECTORY> --deep                          # tiles without a manifest; read-only
+$PY -m PE.twin.tiles3d terrain-verify <TERRAIN> --inputs <GLO-30 DIR>      # the M6 terrain output; read-only
+$PY -m PE.twin.tiles3d identity-map <PROCESSING_RUN_ID> --out FILE         # pairs the registry holds (a SELECT)
+```
+
+Exit status: 0 success / no findings, 1 findings or a failed build, 2 usage. `--bbox` (repeatable) limits a build to
+candidates whose centroid is inside a box: that is how pilots are made. `--workers 1` runs in-process.
+
+## Output (`pe-m6-lod1-tileset/1`)
+
+```
+<OUTPUT>/tileset.json                 root: one external tileset per county                     (3D Tiles 1.1)
+<OUTPUT>/<county>/tileset.json        quadtree of tiles, refine ADD, region bounding volumes
+<OUTPUT>/<county>/tiles/r<path>.glb   one GLB per tile: <= 5,000 buildings (02 §7.2)
+<OUTPUT>/tileset-manifest.json        written LAST: inputs, parameters, per-tile size + SHA-256, counts
+<OUTPUT>/build-report.json            timings and memory of the run (not part of the deterministic output)
+<OUTPUT>/_work/                       parameters.json, <county>.journal.jsonl (resume state)
+```
+
+- **Tiling** (`quadtree.py`): a node with ≤ `max_per_tile` (5,000) buildings is a leaf; otherwise it keeps its
+  `parent_keep` (1,000) largest footprints and passes the rest to its four quadrants. Every building is in exactly
+  one tile. `geometricError` is the ground diagonal of the subtree ÷ 20, 0 for a leaf.
+- **Frames**: tile content is in a local east-north-up frame at the tile origin, computed through ECEF (no map
+  projection, so the UTM 36S/37S boundary through western Nakuru plays no part). The tileset stores each tile's
+  transform relative to its parent, as 3D Tiles composes them.
+- **Mesh** (`mesh.py`, `earcut.py`): roof + walls, no floor; every triangle counter-clockwise seen from outside;
+  holes and multi-part footprints are drawn whole. Walls reach `skirt_m` (3 m) below the surface so a prism does not
+  float on a slope.
+- **Metadata**: `EXT_mesh_features` feature ids + one `EXT_structural_metadata` property table row per building:
+  `building_ref`, `identity_kind`, `wsp_id`, `candidate_id`, `evidence_status`, `canonical_source`,
+  `canonical_footprint_id`, `n_sources`, `height_m`, `height_kind`, `levels`, `base_elevation_m`.
+- **Determinism**: the same inputs and parameters give byte-identical tiles, tilesets and manifest.
+
+## What is drawn, and what is not decided here
+
+| Topic | Rule |
+|---|---|
+| Geometry | The candidate's `geometry` = the unmodified working geometry of its representative source footprint (Google > Microsoft > OSM, M4). Original provider polygons stay in `source_footprints.geom_source_wkb`. Nothing is averaged, unioned or simplified in the inventory. For drawing only, vertices closer than a tolerance are merged and near-collinear ones dropped; the counts are in the manifest (`geometry_operations`). |
+| Coverage (D-1) | Every candidate is drawn, single-source ones included. A footprint that cannot be meshed is listed in the manifest (`not_extruded`) with its reason — never silently dropped. `validate --inventory` reconciles every candidate of the run. |
+| Identity | `building_ref` = the permanent `wsp_id` when an identity map supplies one, else the candidate reference. The builder never mints, derives or guesses an identifier. No map (`identity_scope: none`) is the state of the accepted inventory: 4,563,860 candidates, 0 `wsp_id`. |
+| Identity map | `pe-m6-identity-map/1` JSON, scope `registry` (exported from a production registry after an owner-approved admission) or `test` (a disposable test registry). A `wsp_id` several candidates resolve to is not exported — which footprint is canonical is D-2. |
+| Height | A source's own statement (OSM `height` tag, Microsoft `height`) when the members state exactly one plain number in (0, 400 m] → `source_reported`, unverified. Otherwise a nominal 3 m prism, `nominal_height_unknown`: shown as "Height unknown". Nothing is estimated; the DSM is never used to derive a height. |
+| Floors | OSM `building:levels` when exactly one non-negative integer is stated; never derived from a height. |
+| Surface | `base_elevation_m` = Copernicus GLO-30 at the centroid — a digital **surface** model, not bare earth. |
+| Vertical datum | Elevations are EGM2008 orthometric and are used as heights above the WGS 84 ellipsoid: no geoid model is applied. Buildings and terrain tiles share that convention and agree with each other; absolute ellipsoidal heights are off by the local geoid undulation. |
+| Distribution (D-4) | The manifest and every tileset say `internal_engineering_only`. A production twin API refuses to start with such an output ([twin/api/tiles3d.py](../api/tiles3d.py)). |
+
+## Durable, resumable output (`durable.py`, `builder.py`)
+
+Order of publication, each step durable before the next: tile file → journal line → county `tileset.json` → root
+`tileset.json` → manifest. A file is written to a temporary name in its own directory, fsynced, read back and
+compared by SHA-256, renamed over the final name, and the directory fsynced. A tile is validated in memory before it
+is written: a tile the validator would refuse is never published.
+
+`--resume` requires `_work/parameters.json` to equal the parameters of the invocation (run manifest hash, elevation
+grid hashes, identity map hash, tiling and height parameters, builder version); otherwise it refuses and asks for a
+new `--out`. A tile is kept only when its journal line names the same planned content **and** the file has the
+recorded size and SHA-256. A missing, truncated, zero-filled or altered file is rebuilt; a journal line alone proves
+nothing. A directory this builder did not start is left untouched.
+
+## Validation (`validate.py`)
+
+Always: manifest ↔ files (existence, size, SHA-256, nothing unlisted, no zero-byte tileset); tileset structure
+(version 1.1, regions, parents enclose children, geometric error not increasing, relative URIs that resolve); every
+tile a well-formed GLB whose counts match. `--deep`: positions inside the bounding region, unit normals, no
+degenerate triangle, **no triangle winding against its normal**, normals either up or horizontal, each building a
+closed outward-facing prism (divergence theorem) of the height its metadata states, identity / height / evidence
+rules, no candidate or `wsp_id` twice. `--inventory`: every candidate of the M4 run drawn once or reported, from its
+representative footprint.
+
+The independent standards check is the CesiumGS `3d-tiles-validator` (`dev/bench/twin/m6`).
+
+## History
+
+- **2026-12-03, builder 1.0.0 (lost).** The first M6 builder was never committed and its source could not be
+  recovered. Its first full-scale validation reported 24 triangles winding against their normal in the three
+  largest Nakuru tiles; its second attempt was interrupted and left 29 zero-filled / empty Nairobi tiles and a
+  zero-byte `tileset.json` next to journal lines that called them complete. Those outputs are preserved as history
+  and are **not** adopted: every one of their tiles carries a zero-length `bufferView` (invalid glTF 2.0; confirmed
+  by the CesiumGS validator), and some contain degenerate triangles and open prisms.
+- **Builder 2.0.0 (this package)** is a reimplementation that writes the same format. The winding findings cannot be
+  reproduced on the lost files; their mechanism can: far from a tile origin float32 coordinates step by millimetres,
+  and rounding turns a near-degenerate triangle over (`test_tiles3d.py`, "historical winding mechanism"). The mesh is
+  therefore finished on the stored values. The interrupted-write pattern is closed by the publication order above.

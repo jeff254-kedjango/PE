@@ -289,6 +289,9 @@ function Shell({ me, children }: { me: Me | null; children: React.ReactNode }) {
           <div className="text-[10px] uppercase tracking-[0.3em] text-slate-500">digital twin / permanent identity</div>
           <h1 className="text-sm font-semibold tracking-tight text-slate-100">Identity review</h1>
         </div>
+        <button type="button" onClick={() => navigate({ view: "3d" })} className="text-xs text-slate-400 hover:text-white" data-testid="open-3d-view">
+          3D city model →
+        </button>
         {me && (
           <div className="ml-auto flex items-center gap-2 text-[11px] text-slate-400" data-testid="session">
             <Chip tone={me.is_reviewer ? statusTone("active") : "neutral"}>{me.is_reviewer ? "Reviewer" : "Read only"}</Chip>

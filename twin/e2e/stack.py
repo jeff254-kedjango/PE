@@ -157,13 +157,57 @@ def seed(work: Path) -> dict:
                    "registration": reg["outcomes"], "proposals_stored": matching["candidate_asset"]["proposals_stored"]
                    + matching["asset_asset"]["proposals_stored"]},
     }
-    return {"cluster": cluster, "db": db, "state": state}
+    return {"cluster": cluster, "db": db, "state": state, "run_dir": Path(run_dir)}
+
+
+E2E_SURFACE_M = 1500.0      # the level surface of the synthetic terrain AND of the synthetic elevation grid
+
+
+def content_3d(work: Path, db, state: dict, run_dir: Path) -> dict:
+    """M6: LoD1 tiles of the synthetic run, with the identities of THIS disposable registry (identity scope 'test'),
+    and a synthetic level terrain. Built with the real builder and checked with the real validator."""
+    from PE.twin.tests import tiles3d_support as S
+    from PE.twin.tiles3d import builder, identity, validate
+    grids = S.write_grids(work / "elevation", flat_m=E2E_SURFACE_M)
+    # zoom 12 like the real terrain output (its deepest level): the map over-zooms it at building scale
+    terrain = S.write_terrain(work / "terrain", zoom=12, elevation_m=E2E_SURFACE_M)
+    eng = db.engine(db.model.readonly[0])
+    try:
+        with eng.connect() as conn:
+            doc, stats = identity.export_from_registry(conn, state["processing_run_id"], "test",
+                                                       "disposable e2e registry (SYNTHETIC)")
+            conn.rollback()
+    finally:
+        eng.dispose()
+    (work / "identity-map.json").write_text(json.dumps(doc))
+    tiles = work / "tiles3d"
+    result = builder.build(run_dir, tiles, grids, workers=1, identity_map=work / "identity-map.json", max_per_tile=8,
+                           parent_keep=3, log=lambda *_: None)
+    summary, findings = validate.validate(tiles, deep=True, inventory_run=run_dir)
+    if findings:
+        raise RuntimeError(f"e2e 3D tiles do not validate: {findings[:5]}")
+    rows = S.table_rows(tiles)
+    by_wsp = {r["wsp_id"]: c for c, r in rows.items() if r.get("wsp_id")}
+    candidates = sorted(c for c, r in rows.items() if not r.get("wsp_id") and r["county"] == "nairobi")
+    state["twin3d"] = {
+        "identity_scope": "test", "surface_m": E2E_SURFACE_M, "buildings": result["totals"]["buildings"],
+        "tiles": result["totals"]["tiles"], "wsp_id_rows": summary["wsp_id_rows"], "identity_map": stats,
+        # an admitted building and a candidate the browser tests select (by reference; found in the tiles in view)
+        "admitted": {"name": "FAR", "wsp_id": state["assets"]["FAR"], "candidate_id": by_wsp.get(state["assets"]["FAR"])},
+        "candidate": {"candidate_id": candidates[0]} if candidates else None,
+    }
+    return {"tiles": tiles, "terrain": terrain}
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m PE.twin.e2e.stack", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--output", type=Path, default=None, help="where the Playwright report and artifacts go (default: a temp dir)")
     ap.add_argument("--keep-running", action="store_true", help="start the stack, print its addresses and wait (no tests)")
+    ap.add_argument("--tiles3d-root", type=Path, default=None,
+                    help="serve this M6 tile output instead of the synthetic one (the bounded REAL-data pilot check)")
+    ap.add_argument("--terrain-root", type=Path, default=None, help="serve this M6 terrain output instead of the synthetic one")
+    ap.add_argument("--config", default="playwright.config.cjs",
+                    help="Playwright configuration in twin/e2e (playwright.pilot.config.cjs for the pilot check)")
     ap.add_argument("playwright_args", nargs="*")
     a = ap.parse_args(argv)
     work = Path(tempfile.mkdtemp(prefix="twin-e2e-"))
@@ -186,6 +230,18 @@ def main(argv=None) -> int:
         seeded = seed(work)
         cluster, db, state = seeded["cluster"], seeded["db"], seeded["state"]
         print(f"[twin-e2e] database seeded in {time.monotonic() - t0:.1f}s: {state['counts']}", flush=True)
+        content = content_3d(work, db, state, seeded["run_dir"])
+        if a.tiles3d_root is not None:
+            content["tiles"] = a.tiles3d_root.resolve()
+            manifest = json.loads((content["tiles"] / "tileset-manifest.json").read_text())
+            state["twin3d_pilot"] = {"tiles3d_root": str(content["tiles"]), "identity_scope": manifest["identity"]["scope"],
+                                     "processing_run_id": manifest["input"]["processing_run_id"],
+                                     "buildings": manifest["totals"]["buildings"], "tiles": manifest["totals"]["tiles"],
+                                     "counties": {c: m["buildings"] for c, m in manifest["counties"].items()}}
+        if a.terrain_root is not None:
+            content["terrain"] = a.terrain_root.resolve()
+        print(f"[twin-e2e] 3D content: tiles {content['tiles']} · terrain {content['terrain']} · {state['twin3d']['buildings']} "
+              f"synthetic buildings, {state['twin3d']['wsp_id_rows']} with a TEST identity", flush=True)
         priv, pub = write_keys(work)
         authority_port, api_port, web_port = free_ports(3)
         secret = "twin-e2e-introspection-secret-" + os.urandom(12).hex()
@@ -201,7 +257,8 @@ def main(argv=None) -> int:
         spawn("twin-api", [py, "-m", "PE.twin.api", "--port", api_port],
               {**base, "TWIN_DATABASE_URL": db.url(db.model.readonly[0]), "TWIN_REVIEW_DATABASE_URL": db.url(db.model.submitter_roles[0]),
                "TWIN_JWT_PUBLIC_KEY_PATH": str(pub), "TWIN_JWT_SCOPE": SCOPE, "TWIN_WEESPAS_URL": authority,
-               "TWIN_WEESPAS_INTROSPECTION_SECRET": secret, "TWIN_API_DECISION_WAIT_S": "10"})
+               "TWIN_WEESPAS_INTROSPECTION_SECRET": secret, "TWIN_API_DECISION_WAIT_S": "10",
+               "TWIN_TILES3D_ROOT": str(content["tiles"]), "TWIN_TERRAIN_ROOT": str(content["terrain"])})
         spawn("adjudication-worker", [py, "-m", "PE.twin.identity", "adjudications", "--watch", "--poll-s", "0.1"],
               {**base, "TWIN_DATABASE_URL": db.url(db.model.readwrite[0])})
         spawn("web", ["npm", "run", "dev", "--", "--port", web_port, "--strictPort", "--host", "127.0.0.1"],
@@ -218,7 +275,7 @@ def main(argv=None) -> int:
             signal.pause()
             return 0
         node_path = os.environ.get("NODE_PATH") or str(REPO / "ci" / "e2e-tools" / "node_modules")
-        cmd = [str(Path(node_path) / ".bin" / "playwright"), "test", "-c", str(E2E / "playwright.config.cjs"), *a.playwright_args]
+        cmd = [str(Path(node_path) / ".bin" / "playwright"), "test", "-c", str(E2E / a.config), *a.playwright_args]
         rc = subprocess.run(cmd, cwd=E2E, env={**os.environ, "NODE_PATH": node_path, "TWIN_E2E_STATE": str(out / "state.json"),
                                                "TWIN_E2E_WEB_URL": web, "E2E_OUTPUT_DIR": str(out)}).returncode
         print(f"[twin-e2e] playwright exit {rc}; report {out / 'results.json'}", flush=True)

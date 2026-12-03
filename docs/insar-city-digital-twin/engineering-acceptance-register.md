@@ -140,7 +140,7 @@ the same machine. Both are DEV-class figures.
 What this does **not** establish: anything at full scale. Rows, table sizes, WAL, index depth and run time all grow
 by ≈ 14 × at full scale; the outcome there is §2.3.
 
-### 2.2 Read-only audit and preflight of the full-scale run (2026-12-01; kept for when it is scheduled)
+### 2.2 Read-only audit and preflight of the full-scale run (2026-12-01; historical — the run was executed on 2026-12-02, §2.3)
 
 | ID | Requirement | How | Result | Status | Evidence |
 |---|---|---|---|---|---|
@@ -151,7 +151,7 @@ by ≈ 14 × at full scale; the outcome there is §2.3.
 | M51-PRE-02 | Memory ≥ 4.5 GB available before the start | `free -m` | 4.7 – 5.4 GB available while idle (7.6 GB machine) — met only with nothing else running | **PASS** at inspection time; to be re-checked at the start | — |
 | M51-PRE-03 | Host sufficiently idle; one designated run; no competing heavy workload | `dev/m5/host_lock.py` (taken by `import_benchmark.py --full`), load average | the lock mechanism is tested (`test_two_measured_runs_never_share_the_host…`, `test_a_measured_comparison_and_a_full_scale_import_are_refused…`: PASS in the twin suite) | **NOT RUN** — checked when the population is scheduled | twin suite report |
 | M51-PRE-04 | Database connection preflight (`database` check, 0 admission policies) | preflight **with** a database | needs the destination database of the run | **NOT RUN** — at scheduling | — |
-| M51-PRE-05 | Destination of the run — owner decision **D-10** (fresh dedicated cluster, or continue the historical one) | [owner-decisions.md](m5-1/owner-decisions.md) D-10, item 7 | **deferred until the population is scheduled**; then reassessed from that day's evidence. Not an engineering-phase blocker; nothing is asked of the owner now | **DEFERRED — POST-ENGINEERING DATA POPULATION** | — |
+| M51-PRE-05 | Destination of the run — owner decision **D-10** (fresh dedicated cluster, or continue the historical one) | [owner-decisions.md](m5-1/owner-decisions.md) D-10, item 7 | as recorded on 2026-12-01: "deferred until the population is scheduled; then reassessed from that day's evidence". **Superseded 2026-12-02:** the owner decided D-10 (resume the historical cluster) and the population was executed and verified (§2.3) | **DECIDED AND EXECUTED 2026-12-02** (was: DEFERRED — POST-ENGINEERING DATA POPULATION) | [report](m5-1/full-scale-verification-report.md) |
 
 ### 2.3 The full-scale population — its acceptance conditions (runbook §5)
 
@@ -536,3 +536,29 @@ commerce-postgres 1118, twin 602, insar 508). Frontend unit suites and the brows
 | Move to Python 3.14 | planned follow-up | upgrade of SQLAlchemy, psycopg2-binary, uvloop, httptools first |
 | Document sharing: frontend, backup of the private directory, details OD-26 a – g | open | owner |
 | OD-12 | open, restated | owner |
+
+## 10. M6 — 3D digital twin baseline (opened 2026-12-03; implementation candidate, Stage 1)
+
+Record: [14-m6-3d-twin-baseline.md](14-m6-3d-twin-baseline.md). Stage 1 ends with an implementation candidate for
+the owner's comparison; the rows marked Stage 2 are closed only by the full three-county build and its campaign.
+No row here is an owner acceptance.
+
+| ID | Requirement | Target | Command / procedure | Result | Status | Evidence |
+|---|---|---|---|---|---|---|
+| M6-TER-01 | Terrain output intact and traceable to the M3 GLO-30 inputs | every input, tile and grid equals its recorded hash; county extents covered | `python -m PE.twin.tiles3d terrain-verify <terrain> --inputs <glo30>` | 11 / 11 inputs, 440 / 440 tiles, 3 grids, 0 findings | **PASS** | 14 §5 V1 |
+| M6-BLD-01 | Tile builder on the real inventory, bounded pilot, all three counties | exit 0; every selected candidate drawn or reported | 14 §4 | 292,276 / 292,276 drawn, 182 tiles | **PASS** (pilot) | 14 §5 V2 |
+| M6-VAL-01 | Deep validation and reconciliation with the M4 run | 0 findings | `… validate <out> --deep --inventory <run>` | 0 findings on the pilot | **PASS** (pilot) | 14 §5 V3 |
+| M6-VAL-02 | OGC 3D Tiles 1.1 / glTF 2.0, independent validator | 0 errors | CesiumGS `3d-tiles-validator` 0.6.1 | 0 errors, 0 warnings on the pilot | **PASS** (pilot) | 14 §5 V5 |
+| M6-GEO-01 | No triangle winding against its normal (the 2026-12-03 finding) | 0, on every tile | validator `--deep`; regression tests | 0 on the pilot; mechanism reproduced and closed in tests; the original 24 triangles cannot be re-examined (files gone) | **PASS** (new output) / **NOT VERIFIED** (cause on the original files) | 14 §3 |
+| M6-DUR-01 | Interrupted builds resume to the clean result; a journal line is never trusted without its file | byte-identical manifest after resume | `twin/tests/test_tiles3d.py` (resume and interruption) | all cases pass | **PASS** | 14 §5.1 |
+| M6-ID-01 | Candidate and permanent identity never confused; nothing minted | builder, validator, API and client rules | tests listed in 14 §2 | pass | **PASS** (test identities) | 14 §5.1 |
+| M6-ID-02 | Real buildings selectable by `wsp_id` | admitted identities in the tiles | — | no real building has a `wsp_id` | **BLOCKED** — owner decisions D-1, D-2 | 14 §10 |
+| M6-API-01 | 3D content only to authenticated sessions; only manifest-listed files; production refuses uncleared content | — | `twin/tests/test_twin_api_3d.py` | pass | **PASS** | 14 §5.1 |
+| M6-FE-01 | 3D view integrated in the existing client; 2D preserved | unit, build and browser suites | `ci/test-frontend.sh insar-frontend`, `ci/test-twin-e2e.sh` | 14 §5.1 | 14 §5.1 | 14 §5.1 |
+| M6-FE-02 | 3D view on real tiles over real terrain | streams, draws, picks in all three counties | `twin3d.pilot.cjs` | 14 §5.2 | 14 §5.2 | 14 §5.2 |
+| M6-FULL-01 | Full three-county output (4,563,860 candidates) built and validated | 0 findings; every candidate accounted for | `dev/m6/full-build.sh` | — | **NOT RUN** — Stage 2 | 14 §8 |
+| M6-P07 | 05 P-07 initial useful 3D scene | P75 ≤ 5 s, P95 ≤ 8 s, LC and SC (proposed) | 05 §2; `bench.cjs` | — | **NOT RUN** — no reference profile | 14 §7 |
+| M6-P08 | 05 P-08 3D rendering | median ≥ 30 FPS, P95 frame ≤ 33.3 ms (proposed) | same | — | **NOT RUN** — no reference profile | 14 §7 |
+| M6-P09 | 05 P-09 browser memory | P95 of run peaks ≤ 1.5 GB (proposed) | same | — | **NOT RUN** — no reference profile | 14 §7 |
+| M6-P10 | 05 P-10 selection response | P95 ≤ 500 ms (proposed, not owner-approved) | same | exploratory figures only | **NOT RUN** | 14 §7 |
+| M6-REN-01 | Renderer decision deck.gl vs CesiumJS | evidence on the LC profile | `dev/bench/twin/m6` | harness built; both renderers draw the same tiles; exploratory DEV figures only | **NOT DECIDED** — Stage 2 | 14 §6 |

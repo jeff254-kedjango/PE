@@ -169,7 +169,9 @@ SESSION_ROUTES = {("GET", "/v1/me"), ("GET", "/v1/assets"), ("POST", "/v1/assets
                   ("GET", "/v1/assets/{wsp_id}/xrefs"), ("GET", "/v1/assets/{wsp_id}/geometry-versions"),
                   ("GET", "/v1/assets/{wsp_id}/lineage"), ("GET", "/v1/assets/{wsp_id}/attributes"),
                   ("GET", "/v1/assets/{wsp_id}/hierarchy"), ("GET", "/v1/xrefs/resolve"),
-                  ("GET", "/v1/assets/{wsp_id}/observations")}                   # M5.2 WS2
+                  ("GET", "/v1/assets/{wsp_id}/observations"),                   # M5.2 WS2
+                  # M6: 3D content (twin/api/tiles3d.py) — for any session, like the assets it is drawn from
+                  ("GET", "/v1/3d"), ("GET", "/v1/3d/tiles/{path:path}"), ("GET", "/v1/3d/terrain/{z}/{x}/{y}.png")}
 OPEN_ROUTES = {("GET", "/healthz"), ("GET", "/readyz")}
 
 
@@ -182,9 +184,10 @@ def _dependencies(dependant, seen=None) -> set:
 
 
 def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_session(api):
-    """21 application routes: 19 under /v1 (11 for any session, 8 for an identity reviewer; 2 of the 21 are POST) and
-    2 unauthenticated service probes. Development adds 4 framework routes (the contract and its pages). Nothing is
-    mounted. A route added without a session dependency fails here."""
+    """24 application routes: 22 under /v1 (14 for any session — 3 of them the M6 3D content routes added on
+    2026-12-03 — and 8 for an identity reviewer; 2 of the 24 are POST) and 2 unauthenticated service probes.
+    Development adds 4 framework routes (the contract and its pages). Nothing is mounted: the 3D tiles are served by
+    routes with the session dependency, not by a static mount. A route added without a session dependency fails here."""
     from fastapi.routing import APIRoute
     from starlette.routing import Mount
     assert not [r for r in api.app.routes if isinstance(r, Mount)]
@@ -193,7 +196,7 @@ def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_ses
         if isinstance(r, APIRoute):
             for m in r.methods:
                 found[(m, r.path)] = _dependencies(r.dependant)
-    assert set(found) == REVIEWER_ROUTES | SESSION_ROUTES | OPEN_ROUTES and len(found) == 21
+    assert set(found) == REVIEWER_ROUTES | SESSION_ROUTES | OPEN_ROUTES and len(found) == 24
     for key in REVIEWER_ROUTES:
         assert {"reviewer", "authenticate"} <= found[key], key
     for key in SESSION_ROUTES:
@@ -207,7 +210,7 @@ def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_ses
 def test_no_method_reaches_a_data_route_without_a_session_and_no_other_method_exists(api):
     wsp, uid = "wsp:bld:01ARZ3NDEKTSV4RRFFQ69G5FAV", "00000000-0000-4000-8000-000000000000"
     fill = {"{wsp_id}": wsp, "{proposal_uid}": uid, "{request_uid}": uid, "{processing_run_id}": "m4run-0123456789abcdef",
-            "{candidate_id}": "c-1"}
+            "{candidate_id}": "c-1", "{path:path}": "nairobi/tiles/r.glb", "{z}": "12", "{x}": "2466", "{y}": "2062"}
     for method, template in sorted(REVIEWER_ROUTES | SESSION_ROUTES):
         path = template
         for k, v in fill.items():

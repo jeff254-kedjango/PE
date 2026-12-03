@@ -9,6 +9,9 @@ const IdentityWorkbench = lazy(() =>
   import("./components/identity/IdentityWorkbench").then((m) => ({ default: m.IdentityWorkbench })),
 );
 
+// The 3D city model (?view=3d, M6): LoD1 buildings over the terrain. Also loaded on demand.
+const Twin3DView = lazy(() => import("./components/twin3d/Twin3DView").then((m) => ({ default: m.Twin3DView })));
+
 export function App() {
   // InSAR is free but login-required: the gate verifies the Weespas-minted token before
   // the map mounts, and bounces anonymous visitors to the Weespas login (see lib/access.ts).
@@ -20,6 +23,10 @@ export function App() {
       {view === "identity" ? (
         <Suspense fallback={<div className="h-screen w-screen bg-ink-950" />}>
           <IdentityWorkbench />
+        </Suspense>
+      ) : view === "3d" ? (
+        <Suspense fallback={<div className="h-screen w-screen bg-ink-950" />}>
+          <Twin3DView />
         </Suspense>
       ) : (
         <RiskMap />

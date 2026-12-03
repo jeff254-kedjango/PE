@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import { TilesetError, buildTree, screenSpaceError, selectTiles, type Camera } from "./tileset";
+import { TILE_INFO, countyTileset, rootTileset } from "../../test-utils/twin3dFixtures";
+
+const camera = (over: Partial<Camera> = {}): Camera => ({ lon: 36.81, lat: -1.3, height: 2600, viewportHeight: 768, fovy: 0.6435, box: null, ...over });
+
+describe("3D Tiles traversal", () => {
+  it("builds the tree with URLs resolved against the tileset and transforms composed down the tree", () => {
+    const root = buildTree(countyTileset(), "/twin-api/v1/3d/tiles/nairobi/tileset.json");
+    expect(root.contentUrl).toBe("/twin-api/v1/3d/tiles/nairobi/tiles/r.glb");
+    expect(root.transform).toEqual(TILE_INFO.transform);
+    expect(root.children).toHaveLength(4);
+    const c2 = root.children[2];
+    expect(c2.contentUrl).toBe("/twin-api/v1/3d/tiles/nairobi/tiles/r2.glb");
+    // the child stores its frame relative to its parent: 200 m along the parent's east axis
+    const t = TILE_INFO.transform;
+    expect(c2.transform[12]).toBeCloseTo(t[12] + 200 * t[0], 6);
+    expect(c2.transform[13]).toBeCloseTo(t[13] + 200 * t[1], 6);
+    expect(c2.transform.slice(0, 12)).toEqual(t.slice(0, 12));
+    expect(new Set([root.id, ...root.children.map((c) => c.id)]).size).toBe(5);
+  });
+
+  it("refuses what is not a 3D Tiles 1.1 tileset, and content addresses that leave the tileset", () => {
+    expect(() => buildTree({ asset: { version: "1.0" }, root: {} }, "/t.json")).toThrow(TilesetError);
+    expect(() => buildTree({}, "/t.json")).toThrow(TilesetError);
+    const bad = (uri: string) => { const d = countyTileset(); d.root.content.uri = uri; return d; };
+    for (const uri of ["../secret.glb", "/etc/passwd", "https://elsewhere.example/r.glb", "tiles/../../x.glb"]) {
+      expect(() => buildTree(bad(uri), "/twin-api/v1/3d/tiles/nairobi/tileset.json"), uri).toThrow(TilesetError);
+    }
+    const noRegion = countyTileset() as { root: { boundingVolume: unknown } };
+    noRegion.root.boundingVolume = { box: [] };
+    expect(() => buildTree(noRegion, "/t.json")).toThrow(TilesetError);
+  });
+
+  it("refines additively: far away only the parent is drawn, close up the parent AND its children", () => {
+    const root = buildTree(countyTileset(), "/t/nairobi/tileset.json");
+    const far = selectTiles(root, camera({ height: 60000 }));
+    expect(far.draw.map((n) => n.contentUrl)).toEqual(["/t/nairobi/tiles/r.glb"]);
+    const near = selectTiles(root, camera({ height: 2600 }));
+    expect(near.draw.map((n) => n.contentUrl).sort()).toEqual(["r", "r0", "r1", "r2", "r3"].map((p) => `/t/nairobi/tiles/${p}.glb`));
+    expect(near.draw[0].contentUrl).toBe("/t/nairobi/tiles/r.glb");              // nearest first (the camera is inside the root)
+    // the error budget decides: a huge budget never refines, a tiny one always does
+    expect(selectTiles(root, camera({ height: 2600 }), 1e9).draw).toHaveLength(1);
+    expect(selectTiles(root, camera({ height: 60000 }), 0.001).draw).toHaveLength(5);
+    expect(selectTiles(root, camera({ height: 2600 }), 16, 2).draw).toHaveLength(2);
+  });
+
+  it("skips tiles outside the visible box together with their subtree", () => {
+    const root = buildTree(countyTileset(), "/t/nairobi/tileset.json");
+    const west = selectTiles(root, camera({ box: [36.8, -1.31, 36.805, -1.305] }));
+    expect(west.draw.map((n) => n.contentUrl).sort()).toEqual(["/t/nairobi/tiles/r.glb", "/t/nairobi/tiles/r0.glb"]);
+    expect(selectTiles(root, camera({ box: [10, 10, 11, 11] })).draw).toEqual([]);
+  });
+
+  it("computes the screen-space error from the geometric error and the distance", () => {
+    const root = buildTree(countyTileset(), "/t/nairobi/tileset.json");
+    const cam = camera({ height: 11700 });                                        // 10 km above the region's top
+    expect(screenSpaceError(root, cam)).toBeCloseTo((150 * 768) / (2 * 10000 * Math.tan(0.6435 / 2)), 6);
+    expect(screenSpaceError(root, camera({ height: 1600 }))).toBe(Infinity);      // inside the region
+    expect(screenSpaceError(root.children[0], cam)).toBe(0);                      // a leaf has nothing to refine
+  });
+
+  it("asks for an external tileset when it is needed and continues into it once it is there", () => {
+    const root = buildTree(rootTileset(), "/t/tileset.json");
+    const county = root.children[0];
+    expect(county.externalUrl).toBe("/t/nairobi/tileset.json");
+    expect(county.contentUrl).toBeNull();
+    const first = selectTiles(root, camera());
+    expect(first.draw).toEqual([]);
+    expect(first.expand).toEqual([county]);
+    county.external = buildTree(countyTileset(), county.externalUrl as string, county.transform, county.id + "/");
+    const second = selectTiles(root, camera());
+    expect(second.expand).toEqual([]);
+    expect(second.draw).toHaveLength(5);
+    expect(selectTiles(root, camera({ box: [10, 10, 11, 11] })).expand).toEqual([]);   // not in view: not fetched
+    // from very far away not even the root is refined: nothing is drawn and nothing is fetched
+    const distant = buildTree(rootTileset(), "/t/tileset.json");
+    expect(selectTiles(distant, camera({ height: 200000 }))).toEqual({ draw: [], expand: [] });
+  });
+});

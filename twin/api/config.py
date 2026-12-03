@@ -46,6 +46,13 @@
                                        before it is answered 429 (default 60; 0 = off). Applied only when clients can
                                        be told apart (see twin/api/limits.py); the shared limit is the gateway's
     TWIN_API_DECISIONS_PER_MINUTE      decision requests one reviewer may file per minute in this process (default 30)
+    TWIN_TILES3D_ROOT                  directory of a COMPLETE M6 tile output (twin/tiles3d; it holds
+                                       tileset-manifest.json) served to authenticated sessions under /v1/3d/tiles.
+                                       Unset: the 3D routes answer 404. In production an output whose manifest says
+                                       its distribution is not cleared (D-4), or that carries TEST identities, is a
+                                       start-up error
+    TWIN_TERRAIN_ROOT                  directory of the M6 terrain output (terrain-manifest.json, terrain/z/x/y.png)
+                                       served under /v1/3d/terrain. Unset: 404
 
 /docs, /redoc and /openapi.json exist in development only: a production instance serves none of them.
 
@@ -128,6 +135,8 @@ class Settings:
     trusted_proxies: tuple = ()
     auth_failures_per_minute: int = 60
     decisions_per_minute: int = 30
+    tiles3d_root: str = ""
+    terrain_root: str = ""
 
     @property
     def auth_configured(self) -> bool:
@@ -190,8 +199,13 @@ def load(env: Optional[Mapping[str, str]] = None) -> Settings:
         reviewer_subjects=_list(env, "TWIN_IDENTITY_REVIEWER_SUBJECTS"), allowed_hosts=_list(env, "TWIN_API_ALLOWED_HOSTS"),
         trusted_proxies=tuple(proxies),
         auth_failures_per_minute=int(_float(env, "TWIN_API_AUTH_FAILURES_PER_MINUTE", 60, 0, 100000)),
-        decisions_per_minute=int(_float(env, "TWIN_API_DECISIONS_PER_MINUTE", 30, 1, 100000)))
+        decisions_per_minute=int(_float(env, "TWIN_API_DECISIONS_PER_MINUTE", 30, 1, 100000)),
+        tiles3d_root=env.get("TWIN_TILES3D_ROOT", "").strip(), terrain_root=env.get("TWIN_TERRAIN_ROOT", "").strip())
     problems = []
+    if s.tiles3d_root and not (Path(s.tiles3d_root) / "tileset-manifest.json").is_file():
+        problems.append("TWIN_TILES3D_ROOT does not name a complete M6 tile output (no tileset-manifest.json)")
+    if s.terrain_root and not (Path(s.terrain_root) / "terrain-manifest.json").is_file():
+        problems.append("TWIN_TERRAIN_ROOT does not name an M6 terrain output (no terrain-manifest.json)")
     if s.jwt_require_iss_aud and not (s.jwt_issuer and s.jwt_audience):
         problems.append("TWIN_JWT_REQUIRE_ISS_AUD=true needs TWIN_JWT_ISSUER and TWIN_JWT_AUDIENCE")
     if not s.jwt_scope and (prod or s.auth_configured):

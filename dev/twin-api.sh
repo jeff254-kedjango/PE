@@ -21,5 +21,9 @@ export TWIN_JWT_PUBLIC_KEY_PATH="${TWIN_JWT_PUBLIC_KEY_PATH:-$PE_DEV_JWT_PUBLIC_
 export TWIN_JWT_SCOPE="${TWIN_JWT_SCOPE:-insar_telemetry}"
 export TWIN_WEESPAS_URL="${PE_WEESPAS_INTERNAL_URL:-http://127.0.0.1:8000}"
 [ -n "${PE_TWIN_INTROSPECTION_SECRET:-}" ] && export TWIN_WEESPAS_INTROSPECTION_SECRET="$PE_TWIN_INTROSPECTION_SECRET"
+# M6 3D content (optional): a COMPLETE tile output of PE/twin/tiles3d and the terrain output, served to signed-in
+# sessions under /v1/3d (dev/m6/README.md). Unset: the 3D view says that no tiles are available.
+[ -n "${PE_TWIN_TILES3D_ROOT:-}" ] && export TWIN_TILES3D_ROOT="$PE_TWIN_TILES3D_ROOT"
+[ -n "${PE_TWIN_TERRAIN_ROOT:-}" ] && export TWIN_TERRAIN_ROOT="$PE_TWIN_TERRAIN_ROOT"
 banner "twin API → http://127.0.0.1:$PORT  (health: /healthz, contract: /docs)"
 "$TWIN_VENV/python" -m PE.twin.api --port "$PORT"

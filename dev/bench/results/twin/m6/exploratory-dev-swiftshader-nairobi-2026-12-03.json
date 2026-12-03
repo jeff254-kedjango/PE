@@ -1,0 +1,207 @@
+{
+ "label": "profile DEV — a developer machine: EXPLORATORY, never acceptance evidence (05 §1.2)",
+ "environment": {
+  "profile": "DEV",
+  "host_cpus": 8,
+  "host_cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+  "host_mem_gb": 7.6,
+  "platform": "linux 6.6.87.2-microsoft-standard-WSL2",
+  "node": "v22.23.2",
+  "gl": "swiftshader",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "loopback, unthrottled",
+  "cache": "cold (fresh browser context per run)"
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-rebuild-apKJgr/pilot-v1",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 292276,
+  "tiles": 182,
+  "counties": {
+   "mombasa": 84138,
+   "nairobi": 42302,
+   "nakuru": 165836
+  }
+ },
+ "county": "nairobi",
+ "camera_path": {
+  "seconds": 30,
+  "definition": "bench.cjs pathAt(): orbit 360° (1/3), fly-to 600 m east (1/5), fly-to 600 m north (1/5), zoom in/out with tilt (4/15)"
+ },
+ "git_sha": "7d9b91d+uncommitted-m6",
+ "results": [
+  {
+   "renderer": "deck",
+   "run": 1,
+   "engine": "deck.gl (MapLibre + deck.gl, the twin client)",
+   "browser": {
+    "renderer": "deck.gl (MapLibre + deck.gl, the twin client)",
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36",
+    "webgl": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "cores": 8,
+    "deviceMemory": 8
+   },
+   "navigation_to_scene_ready_ms": 3392,
+   "at_start": {
+    "tiles_drawn": 11,
+    "buildings_in_view": 18536,
+    "tiles_loaded": 11,
+    "cpu_side_mb": 17.7,
+    "errors": []
+   },
+   "at_end": {
+    "tiles_drawn": 13,
+    "buildings_in_view": 26011,
+    "tiles_loaded": 16,
+    "cpu_side_mb": 27.9,
+    "errors": []
+   },
+   "path": {
+    "seconds": 30,
+    "frames_total": 21,
+    "frames_after_5s": 10,
+    "median_ms": 1883.2,
+    "p75_ms": 3916.6,
+    "p95_ms": 10783,
+    "p99_ms": 10783,
+    "median_fps": 0.5,
+    "raw_frame_ms": [
+     16.7,
+     16.7,
+     33.3,
+     116.7,
+     116.6,
+     66.7,
+     83.3,
+     133.3,
+     133.3,
+     250,
+     716.7,
+     3916.6,
+     1416.5,
+     1883.2,
+     10783,
+     2683.2,
+     1649.9,
+     33.4,
+     1816.5,
+     2500,
+     5916.4
+    ]
+   },
+   "picks": {
+    "n": 12,
+    "hit": 7,
+    "median_ms": 238,
+    "max_ms": 20313.2,
+    "sample_ref": "m4cand:9a014dfc261d:56afd00b09b986d62e46"
+   },
+   "js_heap_mb": 120.9,
+   "cdp_js_heap_mb": null,
+   "errors": []
+  },
+  {
+   "renderer": "cesium",
+   "run": 1,
+   "engine": "CesiumJS 1.148.1",
+   "browser": {
+    "renderer": "CesiumJS 1.148.1",
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36",
+    "webgl": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "cores": 8,
+    "deviceMemory": 8
+   },
+   "navigation_to_scene_ready_ms": 45465,
+   "at_start": {
+    "tiles_drawn": 16,
+    "buildings_in_view": 32824,
+    "tiles_loaded": 16,
+    "gpu_mb": 37,
+    "errors": []
+   },
+   "at_end": {
+    "tiles_drawn": 14,
+    "buildings_in_view": 26811,
+    "tiles_loaded": 16,
+    "gpu_mb": 37,
+    "errors": []
+   },
+   "path": {
+    "seconds": 30,
+    "frames_total": 52,
+    "frames_after_5s": 22,
+    "median_ms": 1033.3,
+    "p75_ms": 1166.6,
+    "p95_ms": 1866.6,
+    "p99_ms": 2366.5,
+    "median_fps": 1,
+    "raw_frame_ms": [
+     16.6,
+     16.7,
+     16.6,
+     33.3,
+     16.7,
+     33.4,
+     16.7,
+     16.6,
+     16.6,
+     16.8,
+     16.6,
+     33.4,
+     16.6,
+     16.7,
+     16.6,
+     16.7,
+     16.7,
+     16.7,
+     16.6,
+     66.7,
+     33.3,
+     50,
+     16.7,
+     33.3,
+     16.7,
+     566.6,
+     16.6,
+     966.7,
+     1066.6,
+     1066.6,
+     1150,
+     1016.6,
+     866.6,
+     1033.3,
+     1866.6,
+     916.7,
+     899.9,
+     916.7,
+     933.2,
+     900,
+     1850,
+     966.6,
+     983.3,
+     1166.6,
+     1016.6,
+     1050,
+     1716.6,
+     2366.5,
+     1150,
+     1233.3,
+     1166.6,
+     1133.3
+    ]
+   },
+   "picks": {
+    "n": 12,
+    "hit": 7,
+    "median_ms": 1396.2,
+    "max_ms": 29463.3,
+    "sample_ref": "m4cand:9a014dfc261d:4bc6e2b31d3198a2eaab"
+   },
+   "js_heap_mb": 56.8,
+   "cdp_js_heap_mb": null,
+   "errors": []
+  }
+ ]
+}

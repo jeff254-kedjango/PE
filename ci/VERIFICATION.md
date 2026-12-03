@@ -570,3 +570,18 @@ application's role) are closed by that work.
     restriction of the backup logins (hosting); large objects created at run time on PostgreSQL < 18
     become readable only at the next `apply_grants` (none are created; `pg_backup` refuses loudly);
     hosted CI (unchanged).
+
+## 2026-12-03 — M6 implementation candidate (tree `7d9b91d` + uncommitted M6 changes)
+
+Run one at a time on an idle developer machine (WSL2, 8 logical CPUs, 7.6 GB), Python 3.12.16, Node 22.23.2.
+Details, first attempts and their causes: `docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md` §5.
+
+| Job | Executed | Result |
+|---|---:|---|
+| `ci/test-backend.sh twin` | 761 | 761 passed, 0 skipped; floor 761 |
+| `ci/test-frontend.sh insar-frontend` | 99 | 99 passed; floor 99; `tsc -b` + production build pass |
+| `ci/test-twin-e2e.sh` | 19 | 19 passed first time; gate and floor 19 pass |
+| `ci/security.sh` | 24 steps | 23 passed, bandit ratchet failed (7 new B608 in `twin/tiles3d`); corrected; `ci/security.sh sast secrets` rerun: 5 / 5 pass |
+
+Not run for M6: the Weespas, Commerce, InSAR-backend and mobility suites, the Weespas frontend, the cross-service
+tier and `e2e-pr` (no file of theirs was changed).

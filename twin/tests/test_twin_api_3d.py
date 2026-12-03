@@ -1,0 +1,191 @@
+"""M6 — delivery of the 3D content by the twin API (twin/api/tiles3d.py) and the identity round trip:
+a building picked in a tile resolves through the EXISTING lookup by permanent identity, and a candidate never does.
+Tiles are built from the artificial WS1 run; grids and terrain are artificial."""
+from __future__ import annotations
+
+import hashlib
+import json
+
+import pytest
+
+from PE.twin.api import config as api_config
+from PE.twin.api import tiles3d as api_tiles
+from PE.twin.db import ConfigurationError
+from PE.twin.tiles3d import builder, glb, identity, validate
+
+from . import tiles3d_support as S
+from .api_support import Api, api, keys, mint  # noqa: F401
+from .operations_support import ops, ws1_runs, ws1_template  # noqa: F401
+from .test_identity_registry_ops import register
+from .test_twin_api import err
+
+
+@pytest.fixture(scope="module")
+def content(ws1_runs, tmp_path_factory):  # noqa: F811
+    base = tmp_path_factory.mktemp("m6-api")
+    grids = S.write_grids(base / "elevation")
+    out = base / "tiles"
+    builder.build(ws1_runs["a"], out, grids, workers=1, max_per_tile=6, parent_keep=3, log=lambda *_: None)
+    return {"base": base, "grids": grids, "tiles": out, "terrain": S.write_terrain(base / "terrain"),
+            "manifest": S.manifest(out)}
+
+
+@pytest.fixture
+def api3d(ops, keys, content):  # noqa: F811
+    a = Api(ops, keys, env={"TWIN_TILES3D_ROOT": str(content["tiles"]), "TWIN_TERRAIN_ROOT": str(content["terrain"])})
+    yield a
+    a.close()
+
+
+def _a_tile(content):
+    county, cm = next((c, m) for c, m in sorted(content["manifest"]["counties"].items()) if m["tiles"])
+    return county, cm["tiles"][0]
+
+
+def test_3d_content_needs_a_weespas_session(api3d, content):
+    county, rec = _a_tile(content)
+    for path in ("/v1/3d", "/v1/3d/tiles/tileset.json", f"/v1/3d/tiles/{county}/tileset.json",
+                 f"/v1/3d/tiles/{county}/{rec['uri']}", "/v1/3d/terrain/15/19733/16500.png"):
+        r = api3d.client.get(path)
+        assert err(r) == (401, "unauthenticated") and r.headers["WWW-Authenticate"] == "Bearer", path
+    wrong_scope = {"Authorization": "Bearer " + mint(api3d.keys, scope="something_else")}
+    assert api3d.client.get("/v1/3d/tiles/tileset.json", headers=wrong_scope).status_code in (401, 403)
+
+
+def test_any_signed_in_user_reads_the_scene_description_tilesets_and_tiles(api3d, content):
+    county, rec = _a_tile(content)
+    user = api3d.user()                                                            # not a reviewer
+    info = api3d.client.get("/v1/3d", headers=user).json()
+    b, t = info["buildings"], info["terrain"]
+    assert b["available"] and b["tileset"] == "/v1/3d/tiles/tileset.json" and b["identity_scope"] == "none"
+    assert b["buildings"] == content["manifest"]["totals"]["buildings"] and b["counties"][county]["tiles"] >= 1
+    assert b["distribution"].startswith("internal_engineering_only") and b["height"]["nominal_height_m"] == 3.0
+    assert t["available"] and t["encoding"] == "terrarium" and t["tile_size"] == 256 and "not bare earth" in t["surface"]
+    assert "height unknown" in info["note"] and "not bare earth" in info["note"]
+    r = api3d.client.get("/v1/3d/tiles/tileset.json", headers=user)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/json")
+    assert r.json()["asset"]["version"] == "1.1"
+    assert hashlib.sha256(r.content).hexdigest() == content["manifest"]["tileset_sha256"]
+    r = api3d.client.get(f"/v1/3d/tiles/{county}/tileset.json", headers=user)
+    assert r.status_code == 200 and r.json()["root"]["refine"] == "ADD"
+    r = api3d.client.get(f"/v1/3d/tiles/{county}/{rec['uri']}", headers=user)
+    assert r.status_code == 200 and r.headers["content-type"] == "model/gltf-binary"
+    assert hashlib.sha256(r.content).hexdigest() == rec["sha256"] and glb.decode(r.content).count == rec["features"]
+    assert r.headers["cache-control"] == "no-store" and r.headers["etag"] == f'"{rec["sha256"]}"'
+    assert r.headers["x-content-type-options"] == "nosniff"
+    again = api3d.client.get(f"/v1/3d/tiles/{county}/{rec['uri']}", headers={**user, "If-None-Match": r.headers["etag"]})
+    assert again.status_code == 304 and again.content == b""
+
+
+def test_terrain_tiles_are_served_only_where_they_exist(api3d, content):
+    listing = json.loads((content["terrain"] / "terrain-tiles.json").read_text())
+    t = listing[0]
+    r = api3d.client.get(f"/v1/3d/terrain/{t['z']}/{t['x']}/{t['y']}.png", headers=api3d.user())
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert hashlib.sha256(r.content).hexdigest() == t["sha256"] and r.headers["cache-control"] == "no-store"
+    for path in ("/v1/3d/terrain/15/1/1.png", "/v1/3d/terrain/30/1/1.png", "/v1/3d/terrain/2/9/0.png",
+                 "/v1/3d/terrain/-1/0/0.png"):
+        assert err(api3d.client.get(path, headers=api3d.user())) == (404, "not_found"), path
+    assert api3d.client.get("/v1/3d/terrain/a/b/c.png", headers=api3d.user()).status_code == 422
+
+
+@pytest.mark.parametrize("path", [
+    "tileset-manifest.json", "build-report.json", "_work/parameters.json", "_work/nairobi.journal.jsonl",
+    "../tileset-manifest.json", "nairobi/../tileset-manifest.json", "nairobi/tiles/../../tileset-manifest.json",
+    "%2e%2e/tileset-manifest.json", "nairobi/tiles/%2e%2e/%2e%2e/tileset.json", "/etc/passwd", "nairobi/tiles/",
+    "nairobi/tiles/r.glb.bak", "nairobi/tiles/zzz.glb", "nairobi/tiles/r9.glb", "NAIROBI/tileset.json", "nairobi",
+    "nairobi/tiles/r%00.glb",
+])
+def test_only_files_named_in_the_manifest_are_ever_served(api3d, path):
+    r = api3d.client.get("/v1/3d/tiles/" + path, headers=api3d.staff())
+    assert r.status_code in (404, 422) and "error" in r.json(), (path, r.status_code)
+    assert b"builder_version" not in r.content and b"root:" not in r.content
+
+
+def test_a_listed_tile_that_vanished_from_disk_is_an_error_not_an_empty_answer(ops, keys, content, tmp_path):  # noqa: F811
+    out = S.copy_output(content["tiles"], tmp_path / "tiles")
+    county, rec = _a_tile(content)
+    a = Api(ops, keys, env={"TWIN_TILES3D_ROOT": str(out)})
+    try:
+        (out / county / rec["uri"]).unlink()
+        assert err(a.client.get(f"/v1/3d/tiles/{county}/{rec['uri']}", headers=a.user())) == (503, "content_unavailable")
+    finally:
+        a.close()
+
+
+def test_without_configured_roots_the_3d_routes_answer_404(api):  # noqa: F811
+    info = api.client.get("/v1/3d", headers=api.user()).json()
+    assert info["buildings"] == {"available": False} and info["terrain"] == {"available": False}
+    assert err(api.client.get("/v1/3d/tiles/tileset.json", headers=api.user())) == (404, "not_found")
+    assert err(api.client.get("/v1/3d/terrain/12/2466/2062.png", headers=api.user())) == (404, "not_found")
+
+
+def test_configuration_refuses_roots_that_are_not_m6_outputs_and_uncleared_content_in_production(content, keys, tmp_path):
+    env = {"TWIN_ENV": "development", "TWIN_JWT_PUBLIC_KEY_PATH": str(keys["public_path"]), "TWIN_JWT_SCOPE": "x"}
+    with pytest.raises(ConfigurationError, match="TWIN_TILES3D_ROOT does not name a complete M6 tile output"):
+        api_config.load({**env, "TWIN_TILES3D_ROOT": str(tmp_path)})
+    with pytest.raises(ConfigurationError, match="TWIN_TERRAIN_ROOT does not name an M6 terrain output"):
+        api_config.load({**env, "TWIN_TERRAIN_ROOT": str(tmp_path)})
+    assert api_config.load({**env, "TWIN_TILES3D_ROOT": str(content["tiles"])}).tiles3d_root == str(content["tiles"])
+    # D-4: the footprints' distribution is not cleared — a production instance does not serve them
+    with pytest.raises(ConfigurationError, match="distribution of the source footprints is not cleared"):
+        api_tiles._load_tiles(str(content["tiles"]), production=True)
+    assert api_tiles._load_tiles(str(content["tiles"]), production=False).info["available"]
+    # ... nor an output whose identities are test identities, whatever its distribution says
+    out = S.copy_output(content["tiles"], tmp_path / "t")
+    m = S.manifest(out)
+    m["distribution"] = "cleared (ARTIFICIAL test value)"
+    m["identity"]["scope"] = "test"
+    (out / "tileset-manifest.json").write_text(json.dumps(m))
+    with pytest.raises(ConfigurationError, match="TEST identities"):
+        api_tiles._load_tiles(str(out), production=True)
+
+
+def test_the_openapi_contract_documents_the_3d_paths(api3d):
+    paths = api3d.client.get("/openapi.json").json()["paths"]
+    for path in ("/v1/3d", "/v1/3d/tiles/{path}", "/v1/3d/terrain/{z}/{x}/{y}.png"):
+        op = paths[path]["get"]
+        assert op["summary"] and op.get("security") and {"401", "403", "404", "422", "503"} <= set(op["responses"]), path
+
+
+def test_a_picked_building_resolves_through_the_existing_lookup_and_a_candidate_never_does(ops, keys, content, tmp_path):  # noqa: F811
+    """The M6 selection flow at the API: tile metadata -> building_ref -> /v1/assets/{wsp_id} (the lookup the 2D
+    client already uses). Identities come from the registry of THIS disposable database: scope 'test'."""
+    register(ops)
+    eng = ops.db.api()
+    try:
+        with eng.connect() as conn:
+            doc, stats = identity.export_from_registry(conn, ops.rid, "test", "disposable test registry")
+            conn.rollback()
+    finally:
+        eng.dispose()
+    assert stats["pairs"] == len(doc["entries"]) >= 1 and doc["scope"] == "test"
+    map_path = tmp_path / "identity-map.json"
+    map_path.write_text(json.dumps(doc))
+    out = tmp_path / "tiles"
+    builder.build(ops.runs["a"], out, content["grids"], workers=1, identity_map=map_path, max_per_tile=6,
+                  parent_keep=3, log=lambda *_: None)
+    summary, findings = validate.validate(out, deep=True, inventory_run=ops.runs["a"])
+    assert findings == [] and summary["wsp_id_rows"] == stats["pairs"] and summary["identity_scope"] == "test"
+    a = Api(ops, keys, env={"TWIN_TILES3D_ROOT": str(out)})
+    try:
+        user = a.user()
+        assert a.client.get("/v1/3d", headers=user).json()["buildings"]["identity_scope"] == "test"
+        admitted = candidates = 0
+        for county, rec, _t in S.all_tiles(out):
+            t = glb.decode(a.client.get(f"/v1/3d/tiles/{county}/{rec['uri']}", headers=user).content)
+            for k in range(t.count):
+                ref, kind = t.table["building_ref"][k], t.table["identity_kind"][k]
+                r = a.client.get(f"/v1/assets/{ref}", headers=user)
+                if kind == "wsp_id":
+                    admitted += 1
+                    body = r.json()
+                    assert r.status_code == 200 and body["wsp_id"] == ref == t.table["wsp_id"][k]
+                    assert body["identity"]["permanent"] is True and body["kind"] == "building"
+                else:
+                    candidates += 1
+                    assert ref == t.table["candidate_id"][k] and ref.startswith("m4cand:")
+                    assert err(r) == (422, "invalid_input")                        # a candidate is not an identity
+        assert admitted == stats["pairs"] and candidates >= 1
+    finally:
+        a.close()

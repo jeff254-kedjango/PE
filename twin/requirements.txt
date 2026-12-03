@@ -12,6 +12,10 @@ pyarrow>=15
 # Weespas locks already carry. Its `spatial` (core) and `h3` (community) extensions are DuckDB extension
 # binaries, installed on first use from extensions.duckdb.org and recorded per run (not pip packages).
 duckdb==1.5.6
+# M6 3D tiles (twin/tiles3d): vectorised mesh, geodesy and elevation-grid arithmetic for the offline LoD1 tile builder
+# and its validator. The version the InSAR lock already proves on Python 3.12 (ci/constraints/insar.txt). Not imported
+# by the API, the importer or the inventory.
+numpy==2.2.6
 # M5.2 twin API (twin/api): FastAPI over PostGIS, the house standard (02 §3). The same versions the InSAR read API
 # already proves. PyJWT[crypto] verifies the RS256 tokens Weespas mints (public key only: this service cannot
 # mint one); httpx asks the Weespas session authority on every request, and backs the test client.

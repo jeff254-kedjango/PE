@@ -34,7 +34,7 @@ from PE.twin.identity import keys as K
 from PE.twin.identity import matching as M
 from PE.twin.identity.admission import IdempotencyConflict
 
-from . import API_VERSION, audit, config, limits, queries as Q
+from . import API_VERSION, audit, config, limits, queries as Q, tiles3d
 from .auth import Principal, authenticate, reviewer
 from .errors import ApiError
 from .session_authority import SessionAuthority
@@ -874,6 +874,8 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
             raise ApiError(404, "not_found", "No such decision request")
         return _redact(d)
 
+    # ---- M6: LoD1 building tiles and terrain (twin/api/tiles3d.py) --------------------------------------------------
+    tiles3d.register(app, settings, responses=_ERRORS)
     return app
 
 

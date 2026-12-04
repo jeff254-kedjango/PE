@@ -93,3 +93,51 @@ export function regionIntersectsPolygon(region: readonly number[], polygon: read
   }
   return true;
 }
+
+export interface ViewGeometry {
+  /** camera position: degrees, and metres above the ground plane at the centre of the view */
+  lon: number; lat: number; aboveGround: number;
+  /** the ground the view covers: its four corners (top-left, top-right, bottom-right, bottom-left), and their box */
+  footprint: [number, number][];
+  box: [number, number, number, number];
+}
+
+/**
+ * The camera and the ground it sees, from the view's own parameters — the camera model of the map (MapLibre): the
+ * centre of the view is on the ground, the camera looks at it from `pitch` degrees off the vertical, `bearing`
+ * degrees clockwise from north, at the distance at which one pixel at the centre is the zoom level's ground
+ * resolution. Pure geometry on a ground plane: no map, no GPU, no terrain read-back (a pixel read per corner per
+ * frame is what the map's own `unproject` costs when terrain is on). A corner whose ray does not come down within
+ * `maxReach` camera heights (near or above the horizon) is taken at that reach.
+ */
+export function viewGeometry(v: { center: readonly [number, number]; zoom: number; pitch: number; bearing: number; width: number; height: number; fovy: number },
+                             maxReach = 15): ViewGeometry {
+  const rad = Math.PI / 180;
+  const [mLon, mLat] = metresPerDegree(v.center[1]);
+  const metresPerPixel = (2 * Math.PI * WGS84_A * Math.cos(v.center[1] * rad)) / (512 * 2 ** v.zoom);
+  const D = (0.5 * v.height) / Math.tan(v.fovy / 2);                // camera-to-centre distance, pixels
+  const d = D * metresPerPixel;
+  const pitch = v.pitch * rad, bearing = v.bearing * rad;
+  const H = d * Math.cos(pitch);
+  // unit vectors in (east, north, up): forward = from the camera to the centre, right, and the screen's up
+  const f = [Math.sin(bearing) * Math.sin(pitch), Math.cos(bearing) * Math.sin(pitch), -Math.cos(pitch)];
+  const r = [Math.cos(bearing), -Math.sin(bearing), 0];
+  const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+  const cam = [-f[0] * d, -f[1] * d];                                // camera position east / north of the centre
+  const corner = (px: number, py: number): [number, number] => {
+    const dx = px - v.width / 2, dy = v.height / 2 - py;
+    const dir = [f[0] * D + r[0] * dx + u[0] * dy, f[1] * D + r[1] * dx + u[1] * dy, f[2] * D + r[2] * dx + u[2] * dy];
+    const horizontal = Math.hypot(dir[0], dir[1]) || 1e-12;
+    let reach = dir[2] < 0 ? (H * horizontal) / -dir[2] : Infinity;   // ground distance from the camera's foot
+    reach = Math.min(reach, maxReach * H);
+    return [v.center[0] + (cam[0] + (dir[0] / horizontal) * reach) / mLon, v.center[1] + (cam[1] + (dir[1] / horizontal) * reach) / mLat];
+  };
+  const footprint = [corner(0, 0), corner(v.width, 0), corner(v.width, v.height), corner(0, v.height)];
+  const lons = footprint.map((p) => p[0]), lats = footprint.map((p) => p[1]);
+  return { lon: v.center[0] + cam[0] / mLon, lat: v.center[1] + cam[1] / mLat, aboveGround: H, footprint,
+           box: [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)] };
+}
+
+/** The map's vertical field of view (MapLibre's default), radians. */
+export const MAP_FOVY = (36.87 * Math.PI) / 180;
+

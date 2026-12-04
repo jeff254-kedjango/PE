@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { TilesetError, buildTree, screenSpaceError, selectTiles, type Camera } from "./tileset";
-import { TILE_INFO, countyTileset, rootTileset } from "../../test-utils/twin3dFixtures";
+import { TilesetError, buildTree, deepestContaining, screenSpaceError, selectTiles, type Camera } from "./tileset";
+import { TILE_INFO, countyTileset, countyWithSubtree, rootTileset } from "../../test-utils/twin3dFixtures";
 
 const camera = (over: Partial<Camera> = {}): Camera => ({ lon: 36.81, lat: -1.3, height: 2600, viewportHeight: 768, fovy: 0.6435, box: null, ...over });
 
@@ -43,6 +43,45 @@ describe("3D Tiles traversal", () => {
     expect(selectTiles(root, camera({ height: 2600 }), 1e9).draw).toHaveLength(1);
     expect(selectTiles(root, camera({ height: 60000 }), 0.001).draw).toHaveLength(5);
     expect(selectTiles(root, camera({ height: 2600 }), 16, 2).draw).toHaveLength(2);
+  });
+
+  // format /3: a tile's children take its place. Close up, the parent is neither drawn nor asked for.
+  it("refines by replacement: far away only the parent is drawn, close up ONLY its children", () => {
+    const root = buildTree(countyTileset(TILE_INFO.transform, "REPLACE"), "/t/nairobi/tileset.json");
+    expect(root.refine).toBe("REPLACE");
+    expect(root.children.every((c) => c.refine === "REPLACE")).toBe(true);        // inherited down the tree
+    expect(selectTiles(root, camera({ height: 60000 })).draw.map((n) => n.contentUrl)).toEqual(["/t/nairobi/tiles/r.glb"]);
+    const near = selectTiles(root, camera({ height: 2600 }));
+    expect(near.draw.map((n) => n.contentUrl).sort()).toEqual(["r0", "r1", "r2", "r3"].map((p) => `/t/nairobi/tiles/${p}.glb`));
+    // part of the tile in view: only the children in view, never the parent
+    expect(selectTiles(root, camera({ box: [36.8, -1.31, 36.805, -1.305] })).draw.map((n) => n.contentUrl)).toEqual(["/t/nairobi/tiles/r0.glb"]);
+    // a tileset that states no refinement at all is read as REPLACE below a REPLACE parent, and ADD stays ADD
+    const silent = countyTileset(TILE_INFO.transform, "REPLACE") as any;
+    delete silent.root.refine;
+    expect(buildTree(silent, "/t.json", undefined, "", "ADD").refine).toBe("ADD");
+    expect(buildTree(silent, "/t.json").refine).toBe("REPLACE");
+  });
+
+  it("continues into a subtree tileset stored beside the county tileset, in the parent's frame", () => {
+    const { county, subtree } = countyWithSubtree();
+    const root = buildTree(county, "/t/nairobi/tileset.json");
+    const stub = root.children[0];
+    expect(stub.externalUrl).toBe("/t/nairobi/subtree-r0.json");
+    expect(stub.contentUrl).toBeNull();
+    const cam = camera({ lon: 36.8025, lat: -1.3075, height: 1800, box: [36.8, -1.31, 36.8049, -1.3051] });
+    const first = selectTiles(root, cam);
+    expect(first.expand).toEqual([stub]);                                         // asked for only because it is in view
+    expect(first.draw).toEqual([]);
+    expect(selectTiles(root, camera({ box: [36.811, -1.299, 36.819, -1.291] })).expand).toEqual([]);
+    stub.external = buildTree(subtree, stub.externalUrl as string, root.transform, stub.id + "/", stub.refine);
+    const second = selectTiles(root, cam);
+    expect(second.expand).toEqual([]);
+    expect(second.draw.map((n) => n.contentUrl)).toEqual(["/t/nairobi/tiles/r00.glb"]);      // tile addresses resolve beside the subtree file
+    expect(stub.external.transform[12]).toBeCloseTo(root.transform[12], 6);       // child transform 100 * 0 = the parent's frame
+    // the ground under a point: the deepest tile known there, through the subtree file
+    expect(deepestContaining(root, 36.8025, -1.3075)?.contentUrl).toBe("/t/nairobi/tiles/r00.glb");
+    expect(deepestContaining(root, 36.815, -1.295)?.contentUrl).toBe("/t/nairobi/tiles/r3.glb");
+    expect(deepestContaining(root, 10, 10)).toBeNull();
   });
 
   it("skips tiles outside the visible box together with their subtree", () => {

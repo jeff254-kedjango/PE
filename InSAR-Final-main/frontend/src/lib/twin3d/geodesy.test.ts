@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IDENTITY, WGS84_A, distanceToRegion, ecefToGeodetic, metresPerDegree, multiply, regionCentre, regionIntersects, regionIntersectsPolygon } from "./geodesy";
+import { IDENTITY, MAP_FOVY, WGS84_A, distanceToRegion, ecefToGeodetic, metresPerDegree, multiply, regionCentre, regionIntersects, regionIntersectsPolygon, viewGeometry } from "./geodesy";
 import { region } from "../../test-utils/twin3dFixtures";
 
 describe("3D geodesy", () => {
@@ -58,5 +58,59 @@ describe("3D geodesy", () => {
     // the winding of the polygon does not matter
     expect(regionIntersectsPolygon(region(36.845, -1.305, 36.855, -1.295), [...view].reverse())).toBe(false);
     expect(regionIntersectsPolygon(region(36.82, -1.28, 36.83, -1.27), [...view].reverse())).toBe(true);
+  });
+
+  // the camera and the ground it sees, from the view's own numbers: no map, no terrain read-back (P-08)
+  describe("view geometry without a map", () => {
+    const view = { center: [36.8219, -1.2864] as const, zoom: 15.6, pitch: 0, bearing: 0, width: 1366, height: 768, fovy: MAP_FOVY };
+    const [mLon, mLat] = metresPerDegree(view.center[1]);
+
+    it("looking straight down sees a rectangle around the centre at the zoom level's ground resolution", () => {
+      const g = viewGeometry(view);
+      const mpp = (2 * Math.PI * WGS84_A * Math.cos(view.center[1] * Math.PI / 180)) / (512 * 2 ** 15.6);
+      expect(g.lon).toBeCloseTo(view.center[0], 9);
+      expect(g.lat).toBeCloseTo(view.center[1], 9);
+      expect(g.aboveGround).toBeCloseTo((384 / Math.tan(MAP_FOVY / 2)) * mpp, 6);
+      expect((g.box[2] - g.box[0]) * mLon).toBeCloseTo(1366 * mpp, 3);
+      expect((g.box[3] - g.box[1]) * mLat).toBeCloseTo(768 * mpp, 3);
+      expect(g.footprint[0][0]).toBeCloseTo(g.box[0], 9);                         // top-left corner = north-west
+      expect(g.footprint[0][1]).toBeCloseTo(g.box[3], 9);
+      // one zoom level out: twice the ground, twice the height
+      expect(viewGeometry({ ...view, zoom: 14.6 }).aboveGround).toBeCloseTo(2 * g.aboveGround, 6);
+    });
+
+    it("pitched, the camera stands back from the centre and sees a trapezoid that is wider far away", () => {
+      const g = viewGeometry({ ...view, pitch: 60 });
+      const d = viewGeometry(view).aboveGround;                                   // camera-to-centre distance
+      expect(g.aboveGround).toBeCloseTo(d * Math.cos(Math.PI / 3), 6);
+      expect((view.center[1] - g.lat) * mLat).toBeCloseTo(d * Math.sin(Math.PI / 3), 3);     // bearing 0: the camera is south of the centre
+      expect(g.lon).toBeCloseTo(view.center[0], 9);
+      const [tl, tr, br, bl] = g.footprint;
+      expect(tr[0] - tl[0]).toBeGreaterThan(2 * (br[0] - bl[0]));                 // far edge wider than the near edge
+      expect(tl[1]).toBeGreaterThan(view.center[1]);
+      expect(bl[1]).toBeLessThan(view.center[1]);
+      expect(bl[1]).toBeGreaterThan(g.lat);                                       // the near edge is in front of the camera
+      // the centre of the view is inside the footprint and inside the box
+      expect(regionIntersectsPolygon(region(36.8218, -1.2865, 36.822, -1.2863), g.footprint)).toBe(true);
+      expect(g.box[0]).toBeLessThan(view.center[0]);
+      expect(g.box[2]).toBeGreaterThan(view.center[0]);
+    });
+
+    it("turns with the bearing: looking east the camera is west of the centre", () => {
+      const g = viewGeometry({ ...view, pitch: 60, bearing: 90 });
+      expect(g.lon).toBeLessThan(view.center[0]);
+      expect(g.lat).toBeCloseTo(view.center[1], 9);
+      const n = viewGeometry({ ...view, pitch: 60, bearing: 0 });
+      expect((view.center[0] - g.lon) * mLon).toBeCloseTo((view.center[1] - n.lat) * mLat, 3);
+    });
+
+    it("limits a view that reaches the horizon instead of returning the whole earth", () => {
+      const g = viewGeometry({ ...view, pitch: 85 });                             // the top of the screen is above the horizon
+      for (const p of g.footprint) { expect(Number.isFinite(p[0])).toBe(true); expect(Number.isFinite(p[1])).toBe(true); }
+      const reach = Math.hypot((g.footprint[0][0] - g.lon) * mLon, (g.footprint[0][1] - g.lat) * mLat);
+      expect(reach).toBeCloseTo(15 * g.aboveGround, 3);
+      const short = viewGeometry({ ...view, pitch: 85 }, 4);
+      expect(Math.hypot((short.footprint[0][0] - short.lon) * mLon, (short.footprint[0][1] - short.lat) * mLat)).toBeCloseTo(4 * short.aboveGround, 3);
+    });
   });
 });

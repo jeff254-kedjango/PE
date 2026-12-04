@@ -7,7 +7,7 @@ describe("M6 building tile reader", () => {
     const t = parseTile(tileBytes());
     expect(t.count).toBe(TILE_INFO.count);
     expect(t.positions.length).toBe(TILE_INFO.vertices * 3);
-    expect(t.normals.length).toBe(t.positions.length);
+    expect("normals" in t).toBe(false);                                            // format /3 stores none
     expect(t.featureIds.length).toBe(TILE_INFO.vertices);
     expect(t.indices.length).toBe(TILE_INFO.triangles * 3);
     expect(Math.max(...t.indices)).toBeLessThan(TILE_INFO.vertices);
@@ -20,21 +20,31 @@ describe("M6 building tile reader", () => {
     expect(Array.from(t.columns.height_m as Float32Array)).toEqual([3, 12, 3]);
     expect(Array.from(t.columns.levels as Int16Array)).toEqual([-1, 4, -1]);
     expect(Array.from(t.columns.n_sources as Uint8Array)).toEqual([3, 1, 1]);
-    expect(t.extras).toMatchObject({ format: "pe-m6-lod1-tileset/2", county: "nairobi", identity_scope: "test" });
+    expect(t.extras).toMatchObject({ format: "pe-m6-lod1-tileset/3", county: "nairobi", identity_scope: "test" });
     // M6-E03: a surface value, a genuine 0 m and "no value" arrive as three different things
     expect(Array.from(t.columns.base_elevation_m as Float32Array)).toEqual([1600, 0, -9999]);
     expect(Array.from(t.columns.drawn_base_m as Float32Array)).toEqual([1600, 0, 1600]);
   });
 
+  it("reads a tile of candidates only: it stores neither building_ref nor wsp_id", () => {
+    const t = parseTile(tileBytes("m6-tile-candidates.glb"));
+    expect(t.count).toBe(3);
+    expect(t.columns.building_ref).toBeUndefined();
+    expect(t.columns.wsp_id).toBeUndefined();
+    expect(t.columns.candidate_id).toEqual(TILE_INFO.candidates);
+    expect(t.columns.identity_kind).toEqual(["candidate", "candidate", "candidate"]);
+    expect(t.extras).toMatchObject({ identity_scope: "none" });
+  });
+
   it("refuses a tile of another format version", () => {
     const data = tileBytes();
     const bytes = new Uint8Array(data);
-    const needle = new TextEncoder().encode("pe-m6-lod1-tileset/2");
+    const needle = new TextEncoder().encode("pe-m6-lod1-tileset/3");
     let at = -1;
     for (let i = 0; i < bytes.length - needle.length && at < 0; i++) if (needle.every((c, k) => bytes[i + k] === c)) at = i;
     expect(at).toBeGreaterThan(0);
-    bytes[at + needle.length - 1] = "1".charCodeAt(0);                             // …/1: wrote an unknown elevation as 0
-    expect(() => parseTile(data)).toThrow("tile format pe-m6-lod1-tileset/1 is not pe-m6-lod1-tileset/2");
+    bytes[at + needle.length - 1] = "2".charCodeAt(0);                             // …/2: additive tiles with stored normals
+    expect(() => parseTile(data)).toThrow("tile format pe-m6-lod1-tileset/2 is not pe-m6-lod1-tileset/3");
   });
 
   it("refuses damaged or foreign content instead of drawing it", () => {

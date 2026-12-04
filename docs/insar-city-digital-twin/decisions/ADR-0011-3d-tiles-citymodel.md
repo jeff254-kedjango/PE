@@ -50,6 +50,18 @@ Tileset size and build time.
 The first entry below was written on 2026-12-03 **before** the owner's approval, when the status was still
 "Recommended — awaiting validation (M6)"; it is kept as written. The second entry is the state after the approval.
 
+**2026-12-04 — hardening (builder 3.0.0, format `pe-m6-lod1-tileset/3`; record: [14 §12](../14-m6-3d-twin-baseline.md)).**
+The decision is unchanged; this is what its implementation now is, and that it still conforms. The tiling uses more
+of the standard, not less: refinement by replacement (`refine: REPLACE`), a geometric error that states what a tile
+leaves out, external tilesets for the parts of a county's tree, and glTF primitives without `NORMAL` (flat faces,
+lit from their winding as glTF 2.0 defines).
+
+| Aspect | Evidence |
+|---|---|
+| Conformance: OGC 3D Tiles 1.1 + glTF 2.0 | Full output — 4,563,860 buildings in 7,326 leaf tiles (9,831 tiles, 166 tileset files, 2.78 GB): project validator (deep, reconciled with the M4 run) 0 findings; CesiumGS `3d-tiles-validator` 0.6.1 (with the Khronos glTF-Validator) 0 errors, 0 warnings |
+| Integration | API: the subtree tilesets are served like every other manifest-listed file, to authenticated sessions only. Client (MapLibre + deck.gl) and CesiumJS both read the output unchanged in kind; browser suite and campaign in 14 §12.5, §12.7 |
+| Vertical reference | measured (EGM2008 geoid height −12.3 … −30.4 m over the three counties) and **not converted**: owner decision M6-VD-1 (14 §12.2) |
+
 **2026-12-03 (later) — after the approval, full three-county output (builder 2.1.0, format `pe-m6-lod1-tileset/2`;
 record: [14 §11](../14-m6-3d-twin-baseline.md)).**
 

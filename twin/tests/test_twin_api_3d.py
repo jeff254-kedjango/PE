@@ -26,7 +26,9 @@ def content(ws1_runs, tmp_path_factory):  # noqa: F811
     base = tmp_path_factory.mktemp("m6-api")
     grids = S.write_grids(base / "elevation")
     out = base / "tiles"
-    builder.build(ws1_runs["a"], out, grids, workers=1, max_per_tile=6, parent_keep=3, log=lambda *_: None)
+    # tiny tiles and tiny subtree files: the fixture has tens of buildings; the tree must have depth and be cut into
+    # external subtree tilesets, as a real county's is (format /3)
+    builder.build(ws1_runs["a"], out, grids, workers=1, max_per_tile=6, parent_keep=3, subtree_max_tiles=3, log=lambda *_: None)
     return {"base": base, "grids": grids, "tiles": out, "terrain": S.write_terrain(base / "terrain"),
             "manifest": S.manifest(out)}
 
@@ -68,7 +70,7 @@ def test_any_signed_in_user_reads_the_scene_description_tilesets_and_tiles(api3d
     assert r.json()["asset"]["version"] == "1.1"
     assert hashlib.sha256(r.content).hexdigest() == content["manifest"]["tileset_sha256"]
     r = api3d.client.get(f"/v1/3d/tiles/{county}/tileset.json", headers=user)
-    assert r.status_code == 200 and r.json()["root"]["refine"] == "ADD"
+    assert r.status_code == 200 and r.json()["root"]["refine"] == "REPLACE"
     r = api3d.client.get(f"/v1/3d/tiles/{county}/{rec['uri']}", headers=user)
     assert r.status_code == 200 and r.headers["content-type"] == "model/gltf-binary"
     assert hashlib.sha256(r.content).hexdigest() == rec["sha256"] and glb.decode(r.content).count == rec["features"]
@@ -77,6 +79,34 @@ def test_any_signed_in_user_reads_the_scene_description_tilesets_and_tiles(api3d
     assert r.headers["x-content-type-options"] == "nosniff"
     again = api3d.client.get(f"/v1/3d/tiles/{county}/{rec['uri']}", headers={**user, "If-None-Match": r.headers["etag"]})
     assert again.status_code == 304 and again.content == b""
+
+
+def test_subtree_tilesets_are_served_beside_the_county_tileset_and_nothing_else_with_that_shape(api3d, content):
+    """Format /3: a county's tree is cut into external tilesets `<county>/subtree-<path>.json`; each is served as the
+    manifest records it, to a signed-in user only, and an address of that shape that the manifest does not list is
+    not found (the file system is never consulted for a name the manifest does not hold)."""
+    user = api3d.user()
+    listed = [(c, t) for c, cm in sorted(content["manifest"]["counties"].items()) for t in cm.get("tilesets", [])]
+    assert listed, "the fixture output must be cut into subtree tilesets"
+    for county, rec in listed:
+        url = f"/v1/3d/tiles/{county}/{rec['uri']}"
+        r = api3d.client.get(url, headers=user)
+        assert r.status_code == 200 and r.headers["content-type"].startswith("application/json"), url
+        assert hashlib.sha256(r.content).hexdigest() == rec["sha256"] and r.headers["cache-control"] == "no-store"
+        doc = r.json()
+        assert doc["asset"]["version"] == "1.1" and doc["root"]["refine"] == "REPLACE"
+        assert err(api3d.client.get(url)) == (401, "unauthenticated")
+        # its tiles are addressed beside the county tileset, and are there
+        tile = doc["root"]["content"]["uri"]
+        assert tile.startswith("tiles/") and api3d.client.get(f"/v1/3d/tiles/{county}/{tile}", headers=user).status_code == 200
+    county = listed[0][0]
+    for missing in ("subtree-r3333333.json", "subtree-r.json"):
+        r = api3d.client.get(f"/v1/3d/tiles/{county}/{missing}", headers=user)
+        assert r.status_code == 404 or f"{missing}" in {t["uri"] for _c, t in listed}, missing
+    for bad in ("subtree-r0%2F..%2Ftileset.json", "subtree-r4.json", "subtree-x.json", "SUBTREE-r0.json", "subtree-r0.json.bak",
+                "subtrees/subtree-r0.json", "tiles/subtree-r0.json"):
+        r = api3d.client.get(f"/v1/3d/tiles/{county}/{bad}", headers=user)
+        assert r.status_code in (404, 422), (bad, r.status_code)
 
 
 def test_tiles_are_compressed_for_a_client_that_accepts_it_and_identical_once_decoded(api3d, content):
@@ -193,14 +223,16 @@ def test_the_scene_description_states_the_elevation_rules_and_the_vertical_refer
 
 
 def test_an_output_of_another_format_version_is_not_served(content, tmp_path):
-    """/1 tiles wrote an unknown surface elevation as 0: they are refused rather than read as /2."""
+    """/1 tiles wrote an unknown surface elevation as 0; /2 tiles refine additively and store normals: an output of
+    either is refused rather than read as /3."""
     out = S.copy_output(content["tiles"], tmp_path / "t")
     m = S.manifest(out)
-    assert m["format"] == "pe-m6-lod1-tileset/2"
-    m["format"] = "pe-m6-lod1-tileset/1"
-    (out / "tileset-manifest.json").write_text(json.dumps(m))
-    with pytest.raises(ConfigurationError, match="rebuild it with the current builder"):
-        api_tiles._load_tiles(str(out), production=False)
+    assert m["format"] == "pe-m6-lod1-tileset/3"
+    for old in ("pe-m6-lod1-tileset/2", "pe-m6-lod1-tileset/1"):
+        m["format"] = old
+        (out / "tileset-manifest.json").write_text(json.dumps(m))
+        with pytest.raises(ConfigurationError, match="rebuild it with the current builder"):
+            api_tiles._load_tiles(str(out), production=False)
 
 
 def test_the_openapi_contract_documents_the_3d_paths(api3d):
@@ -234,10 +266,11 @@ def test_a_picked_building_resolves_through_the_existing_lookup_and_a_candidate_
         user = a.user()
         assert a.client.get("/v1/3d", headers=user).json()["buildings"]["identity_scope"] == "test"
         admitted = candidates = 0
-        for county, rec, _t in S.all_tiles(out):
+        for county, rec, _t in S.all_tiles(out, leaves_only=True):                 # each building once
             t = glb.decode(a.client.get(f"/v1/3d/tiles/{county}/{rec['uri']}", headers=user).content)
+            refs = t.refs()                                                        # building_ref where stored, else candidate_id
             for k in range(t.count):
-                ref, kind = t.table["building_ref"][k], t.table["identity_kind"][k]
+                ref, kind = refs[k], t.table["identity_kind"][k]
                 r = a.client.get(f"/v1/assets/{ref}", headers=user)
                 if kind == "wsp_id":
                     admitted += 1

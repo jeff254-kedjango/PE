@@ -59,12 +59,23 @@ function num(columns: Record<string, Column>, name: string, k: number): number {
   return c ? Number((c as ArrayLike<unknown>)[k]) : NaN;
 }
 
+/** The reference selection resolves for building `k`: the tile's `building_ref` where it stores one (a tile in which
+ *  some building has a wsp_id), else the candidate reference — a tile of candidates only does not repeat it. */
+export function refOf(columns: Record<string, Column>, k: number): string {
+  return columns.building_ref ? str(columns, "building_ref", k) : str(columns, "candidate_id", k);
+}
+
+/** Index of the building with that reference in a tile, or -1. */
+export function indexOfRef(columns: Record<string, Column>, ref: string): number {
+  return ((columns.building_ref ?? columns.candidate_id) as string[] | undefined)?.indexOf(ref) ?? -1;
+}
+
 /** The metadata row of building `k` of a tile, and its identity. Null when the row names no usable reference, or
  *  when the row contradicts itself (e.g. says "wsp_id" but carries a candidate reference): such a building is not
  *  selectable rather than selectable as the wrong thing. */
 export function readBuilding(tileId: string, columns: Record<string, Column>, k: number): PickedBuilding | null {
   const properties: BuildingProperties = {
-    buildingRef: str(columns, "building_ref", k), identityKind: str(columns, "identity_kind", k),
+    buildingRef: refOf(columns, k), identityKind: str(columns, "identity_kind", k),
     wspId: str(columns, "wsp_id", k), candidateId: str(columns, "candidate_id", k),
     evidenceStatus: str(columns, "evidence_status", k), canonicalSource: str(columns, "canonical_source", k),
     canonicalFootprintId: str(columns, "canonical_footprint_id", k), sources: num(columns, "n_sources", k),

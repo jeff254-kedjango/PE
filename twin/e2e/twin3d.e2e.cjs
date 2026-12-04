@@ -220,6 +220,82 @@ test('a candidate is selectable, is shown as a candidate, and is never sent to t
   expect(log.console_errors).toEqual([]);
 });
 
+// Regression of the selection finding of the 2026-12-03 campaign (P-10: 12 of 200 scripted selections "failed").
+// Every one of the twelve was a click on a pixel BESIDE a building: the script had chosen its target with a pick that
+// tolerates a one-pixel miss, and then clicked a pixel that holds no building. The client was right each time. What
+// is fixed here as a contract: a click selects exactly what is under the pointer — the building at that pixel, or
+// nothing — and what the test hook predicts for a pixel (radius 0) is what a click there does.
+test('selection: a click selects exactly what is under the pointer — a building, or nothing beside it', async ({ page }, testInfo) => {
+  const done = capture(page, testInfo);
+  const tok = await token('weespas-user-0007', 'user');
+  await page.goto(`/?view=3d&wt=${encodeURIComponent(tok)}`);
+  await settle(page, FIXTURE_VIEW);
+  const box = await page.getByTestId('twin3d-map').boundingBox();
+  const ref = T.candidate.candidate_id;
+  const at = await locate(page, ref);
+  const px = Math.round(at.x - box.x), py = Math.round(at.y - box.y);
+  expect(await hook(page, 'pickAt', px, py, 0)).toBe(ref);                         // the exact pixel holds the building
+
+  // walk off the building along the row: the first pixel that holds NO building while a one-pixel-tolerant pick
+  // there still names one — the pixel the old harness clicked
+  let beside = null;
+  for (let x = px + 1; x < px + 160 && !beside; x++) {
+    const exact = await hook(page, 'pickAt', x, py, 0);
+    if (exact === null) { const near = await hook(page, 'pickAt', x, py, 1); if (near !== null) beside = { x, near }; else break; }
+  }
+  expect(beside, 'a pixel just beside a building exists in this view').not.toBeNull();
+
+  // 1. the pixel beside the building: nothing is selected (and nothing is looked up)
+  await page.mouse.click(box.x + beside.x, box.y + py);
+  await page.waitForTimeout(400);
+  await expect(page.getByTestId('building-none')).toBeVisible();
+  expect(await hook(page, 'selected')).toBeNull();
+  expect(page.url()).not.toContain('ref=');
+
+  // 2. the building's own pixel: that building
+  await page.mouse.click(box.x + px, box.y + py);
+  await expect(page.getByTestId('building-panel')).toHaveAttribute('data-ref', ref);
+  expect(await hook(page, 'selected')).toBe(ref);
+
+  // 3. the pixel beside it again: the selection is released — a click on no building is "no building"
+  await page.mouse.click(box.x + beside.x, box.y + py);
+  await expect(page.getByTestId('building-none')).toBeVisible();
+  expect(await hook(page, 'selected')).toBeNull();
+
+  // 4. forty seeded positions over the scene: what the exact pixel holds is what the click selects, every time
+  let seed = 20261203;
+  const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+  const outcomes = { building: 0, nothing: 0, mismatch: [] };
+  for (let k = 0; k < 40; k++) {
+    // every second attempt aims at a building in view (its roof centre), the others anywhere in the scene
+    let x = Math.round(box.width * (0.08 + 0.84 * rnd())), y = Math.round(box.height * (0.2 + 0.7 * rnd()));
+    if (k % 2 === 0) {
+      const some = await hook(page, 'buildings', 12);
+      const b = some[Math.floor(rnd() * some.length)];
+      const p = await hook(page, 'project', b.lon, b.lat, b.top);
+      if (p && p.x > 4 && p.y > 4 && p.x < box.width - 4 && p.y < box.height - 4) { x = Math.round(p.x); y = Math.round(p.y); }
+    }
+    const over = await page.evaluate(([cx, cy]) => { const e = document.elementFromPoint(cx, cy); return !!e && !!e.closest('[data-testid="twin3d-map"]') && !e.closest('button, a, .maplibregl-ctrl'); }, [box.x + x, box.y + y]);
+    if (!over) continue;                                                           // a control lies there: not a click on the scene
+    const expected = await hook(page, 'pickAt', x, y, 0);
+    await page.mouse.click(box.x + x, box.y + y);
+    await page.waitForFunction((want) => window.__twin3dE2E.selected() === want, expected, { timeout: 5000 }).catch(() => {});
+    const got = await hook(page, 'selected');
+    if (got !== expected) outcomes.mismatch.push({ k, x, y, expected, got });
+    else if (expected) outcomes.building++; else outcomes.nothing++;
+    if (expected) await expect(page.getByTestId('building-panel')).toHaveAttribute('data-ref', expected);
+    else await expect(page.getByTestId('building-none')).toBeVisible();
+  }
+  await testInfo.attach('selection-outcomes.json', { body: JSON.stringify(outcomes, null, 1), contentType: 'application/json' });
+  expect(outcomes.mismatch).toEqual([]);
+  expect(outcomes.building).toBeGreaterThanOrEqual(8);                             // buildings were really selected …
+  expect(outcomes.nothing).toBeGreaterThanOrEqual(3);                              // … and empty ground really was not
+
+  const log = await done();
+  expect(log.page_errors).toEqual([]);
+  expect(log.console_errors).toEqual([]);
+});
+
 test('M6-E03: an unknown surface elevation is shown as unknown — not 0, not the level it is drawn at', async ({ page }, testInfo) => {
   const done = capture(page, testInfo);
   expect(T.unknown_elevation, 'the synthetic grid has a hole').toBeTruthy();

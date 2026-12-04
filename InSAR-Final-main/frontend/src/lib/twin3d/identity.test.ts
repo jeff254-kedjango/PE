@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asElevation, classifyRef, describeElevation, describeHeight, evidenceLabel, readBuilding, sourceLabel } from "./identity";
+import { asElevation, classifyRef, describeElevation, describeHeight, evidenceLabel, readBuilding, sourceLabel, indexOfRef, refOf } from "./identity";
 import { parseTile } from "./glb";
 import { TILE_INFO, tileBytes } from "../../test-utils/twin3dFixtures";
 
@@ -27,6 +27,26 @@ describe("identity of a 3D building", () => {
     expect(candidate?.properties).toMatchObject({ wspId: "", identityKind: "candidate", heightKind: "source_reported", heightM: 12, levels: 4, sources: 1 });
     expect(candidate?.index).toBe(1);
     expect(candidate?.tileId).toBe("tile-a");
+  });
+
+  // format /3: a tile of candidates only stores neither building_ref nor wsp_id — the reference IS the candidate_id
+  it("reads the candidate reference of a tile that stores no building_ref, and never a permanent identity from it", () => {
+    const t = parseTile(tileBytes("m6-tile-candidates.glb"));
+    expect(t.columns.building_ref).toBeUndefined();
+    for (let k = 0; k < 3; k++) {
+      const b = readBuilding("tile-c", t.columns, k);
+      expect(b?.ref).toEqual({ kind: "candidate", candidateId: TILE_INFO.candidates[k] });
+      expect(b?.properties).toMatchObject({ buildingRef: TILE_INFO.candidates[k], identityKind: "candidate", wspId: "", candidateId: TILE_INFO.candidates[k] });
+      expect(refOf(t.columns, k)).toBe(TILE_INFO.candidates[k]);
+      expect(indexOfRef(t.columns, TILE_INFO.candidates[k])).toBe(k);
+    }
+    expect(indexOfRef(t.columns, TILE_INFO.wsp_id)).toBe(-1);
+    // where building_ref is stored it is what selection resolves, and a candidate_id that has a wsp_id is not a reference
+    const w = parseTile(tileBytes());
+    expect(indexOfRef(w.columns, TILE_INFO.wsp_id)).toBe(0);
+    expect(indexOfRef(w.columns, TILE_INFO.candidates[0])).toBe(-1);
+    expect(indexOfRef(w.columns, TILE_INFO.candidates[2])).toBe(2);
+    expect(indexOfRef({}, TILE_INFO.wsp_id)).toBe(-1);
   });
 
   // M6-E03: missing and zero stay apart all the way to what the panel is given

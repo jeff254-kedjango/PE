@@ -8,8 +8,9 @@
 # read-only, no database is touched and no identifier is issued (identity scope "none": every building a candidate).
 # The existing M6 directories (pe-m6, pe-m6-tiles) are neither read nor written, except the terrain output, read-only.
 #
-# Measured on the pilot (2026-12-03, 2 workers): ~7,500 buildings/s, ~1.02 kB of GLB per building, peak RSS 0.8 GB.
-# Expect ~4.7 GB of output and ~0.5 GB of temporary staging (one county at a time) for 4,563,860 buildings: the
+# Measured on the full build (2026-12-04, format /3, 4 workers): 7 min 34 s for 4,563,860 buildings (~10,000 /s),
+# 2.78 GB of output (~0.47 kB of GLB per building drawn, inner tiles included), peak RSS 3.3 GB in the parent; deep
+# validation with the inventory: 3 min 33 s. Expect ~0.5 GB of temporary staging (one county at a time): the
 # script refuses to start with less than PE_M6_MIN_FREE_GB (default 15) free on the output filesystem AND on C:.
 set -euo pipefail
 OUT="${1:?usage: dev/m6/full-build.sh <OUTPUT_DIR> [<EVIDENCE_DIR>]}"

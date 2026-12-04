@@ -64,17 +64,30 @@ NETWORK="tc netem on loopback (private network namespace): ${DOWN} Mbps down / $
 { echo "$NETWORK"; tc qdisc show dev lo; tc filter show dev lo; } > "$RESULTS/network.$PROFILE.txt"
 GIT="$(git -C "$REPO" rev-parse HEAD)+$(git -C "$REPO" status --porcelain | wc -l)-uncommitted-paths"
 
-# 4. the measurements, one at a time
+# 4. the measurements, one at a time. The browser is a headed Chromium (only a headed browser reaches the GPU here),
+#    but on a VIRTUAL display (Xvfb): no window ever appears on the desktop, and the display, the browser and its
+#    temporary profile end with each step. PE_BENCH_DISPLAY=desktop uses the real display instead (a window appears).
+DISPLAY_WRAP=()
+if [ "${PE_BENCH_GL:-hardware}" = hardware ] && [ "${PE_BENCH_DISPLAY:-xvfb}" = xvfb ]; then
+  command -v xvfb-run >/dev/null || { echo "xvfb-run is not installed (or run with PE_BENCH_DISPLAY=desktop)" >&2; exit 1; }
+  DISPLAY_WRAP=(xvfb-run -a -s "-screen 0 2000x1300x24 -nolisten tcp")
+  export PE_BENCH_DISPLAY_KIND="a virtual display (Xvfb): no desktop window"
+elif [ "${PE_BENCH_GL:-hardware}" = hardware ]; then
+  export PE_BENCH_DISPLAY_KIND="the desktop display (a visible window)"
+fi
 for step in $STEPS; do
   mode="${step%%-*}"; renderer="${step##*-}"
-  case "$mode" in p07) n="${PE_BENCH_N_P07:-100}" ;; p08) n="${PE_BENCH_N_P08:-20}" ;; p10) n="${PE_BENCH_N_P10:-200}" ;; *) echo "unknown step $step" >&2; exit 2 ;; esac
+  case "$mode" in p07) n="${PE_BENCH_N_P07:-100}" ;; p08) n="${PE_BENCH_N_P08:-20}" ;; p10) n="${PE_BENCH_N_P10:-200}" ;;
+                  timeline) n=1 ;; fpsprobe) n=1 ;; cpuprofile) n=1 ;; layercost) n=1 ;; gputrace) n=1 ;; clicks) n="${PE_BENCH_N_P10:-200}" ;; *) echo "unknown step $step" >&2; exit 2 ;; esac
   # CesiumJS is the comparison renderer, not the product: its sample sizes are its own (and are recorded)
   [ "$renderer" = cesium ] && [ "$mode" = p07 ] && n="${PE_BENCH_N_P07_CESIUM:-27}"
   [ "$renderer" = cesium ] && [ "$mode" = p08 ] && n="${PE_BENCH_N_P08_CESIUM:-20}"
-  loc=all; [ "$mode" != p07 ] && loc=nairobi-core
+  # P-07 and the timeline go over all nine locations (PE_BENCH_LOCATIONS narrows that for a diagnostic run on a partial
+  # output — never for an acceptance run); the others are measured at one place
+  loc="${PE_BENCH_LOCATIONS:-all}"; [ "$mode" != p07 ] && [ "$mode" != timeline ] && loc="${PE_BENCH_LOCATION:-nairobi-core}"
   echo "── $step ($PROFILE, n=$n)"
   rc=0
-  PE_BENCH_NETWORK="$NETWORK" as_user node "$HERE/bench.cjs" --state "$WORK/stack/state.json" --mode "$mode" --renderer "$renderer" --profile "$PROFILE" \
+  PE_BENCH_NETWORK="$NETWORK" as_user "${DISPLAY_WRAP[@]}" node "$HERE/bench.cjs" --state "$WORK/stack/state.json" --mode "$mode" --renderer "$renderer" --profile "$PROFILE" \
       --n "$n" --seconds "${PE_BENCH_SECONDS:-60}" --locations "$loc" --gl "${PE_BENCH_GL:-hardware}" --cesium-port "$CESIUM_PORT" --git "$GIT" \
       --out "$RESULTS/$PROFILE-$mode-$renderer.json" 2> "$RESULTS/$PROFILE-$mode-$renderer.console" || rc=$?
   echo "exit=$rc" >> "$RESULTS/$PROFILE-$mode-$renderer.console"

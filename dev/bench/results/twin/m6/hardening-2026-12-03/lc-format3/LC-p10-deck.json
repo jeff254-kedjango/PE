@@ -1,0 +1,882 @@
+{
+ "profile": "LC",
+ "mode": "p10",
+ "renderer": "deck.gl — the twin client (MapLibre + deck.gl)",
+ "started_utc": "2026-12-03T22:28:06.167Z",
+ "finished_utc": "2026-12-03T22:29:11.963Z",
+ "environment": {
+  "client_host": {
+   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+   "logical_cpus": 8,
+   "memory_gb": 7.6,
+   "platform": "linux 6.6.87.2-microsoft-standard-WSL2"
+  },
+  "browser": {
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "webgl_renderer": "ANGLE (Microsoft Corporation, D3D12 (Intel(R) UHD Graphics 620), OpenGL 4.1)",
+   "logical_cpus": 8,
+   "device_memory_gb": null
+  },
+  "gl": "hardware (headed Chromium on a virtual display (Xvfb): no desktop window)",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:50607) and the Cesium bench page (:50531)",
+  "server": "DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)",
+  "web_client": "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview",
+  "cache": "cold: a fresh browser context per observation / run; the API sends no-store",
+  "node": "v22.23.2",
+  "rig_cpu_steadiness": {
+   "what": "a fixed CPU loop timed every 0.5 s during the measurement (node process on the client host)",
+   "samples": 130,
+   "fastest_ms": 11.83,
+   "median_ms": 31.18,
+   "p95_ms": 46.78,
+   "slowest_ms": 73.14,
+   "share_slower_than_2x_fastest": 0.692,
+   "share_slower_than_4x_fastest": 0.031,
+   "reading": "steady when the median is within ~1.5x of the fastest and almost no sample is 2x slower; otherwise the CPU was throttled or taken by the host during the measurement"
+  }
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-tiles/m4run-315a9a014dfc261d-lod1-v3-format3",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 4563860,
+  "tiles": 9831,
+  "counties": {
+   "mombasa": 481293,
+   "nairobi": 1552454,
+   "nakuru": 2530113
+  }
+ },
+ "locations": [
+  {
+   "key": "nairobi-core",
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  }
+ ],
+ "git": "33784ba834937d866d374f1d0fcd5cff8e35bab6+46-uncommitted-paths",
+ "measure": "P-10 (exploratory)",
+ "definition": "pointerdown on a building -> detail panel shows that building and two animation frames have passed (the highlight is drawn); random visible buildings, seeded",
+ "location": "nairobi-core",
+ "clicks": [
+  {
+   "ref_kind": "candidate",
+   "ms": 181.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 75.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 121.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 149.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 135.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 86.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 105.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 83
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 133
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 141.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 117.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 72.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 128.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 111.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 68.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 84
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 129.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 99.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 67.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 96.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 103
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 140.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 98.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 117.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 98.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 61.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 89.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 143.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 79.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 75.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 104.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 67.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 122
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 63.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 137.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 98.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 104.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 128.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 100
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 92.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 130
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 77.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 92.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 85.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 73.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 136.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 79.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 118
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 133.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 117.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 75.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 137.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 114
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 121.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 132.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 92.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 73.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 94.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 86.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 129.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 88.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 143.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 55.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 83.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 83.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 99.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 121.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 132.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 118.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 77.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 113.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 116.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 119.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 92.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 111
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 82.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 80.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 55.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 59
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 145.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 64.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 127.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 103.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 102.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 72.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 133
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 142.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 111.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 84.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 121.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 150.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 140.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 129.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 122.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 96.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 58.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 162.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 85.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 104.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 101.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 59.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 103.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 108.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 122.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 72.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 97.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 59.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 98.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 103.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 79.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 128
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 56.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 64.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 81.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 119.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 126.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 130.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 61.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 167
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 76.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 169.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 76.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 107.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 93.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 83.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 94.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 86.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 94.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 129.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 111.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 99.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 56.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 161.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 81.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 83.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 70.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 85.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 94.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 128.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 122.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 135.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 62.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 138.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 74.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 107.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 125.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 103.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 90.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 129.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 58.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 112.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 120.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 122.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 116.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 74
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 109.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 122.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 60.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 121.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 52.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 114
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 123.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 76.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 85.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 68.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 96.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 82.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 116.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 127.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 69.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 132.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 111.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 46.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 114.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 69.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 88.1
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 134.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 65
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 77.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 106
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 67.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 130.7
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 62.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 112
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 119.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 110.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 116.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 124.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 113.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 100.5
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 107.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 142.3
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 89.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 119.6
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 109.9
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 146.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 75.4
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 77.2
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 60.8
+  },
+  {
+   "ref_kind": "candidate",
+   "ms": 139
+  }
+ ],
+ "failed_clicks": 0,
+ "summary_ms": {
+  "n": 200,
+  "p50": 103.1,
+  "p75": 122.2,
+  "p95": 143.5,
+  "p99": 167,
+  "min": 46.8,
+  "max": 181.2
+ },
+ "p95_ci95": [
+  137.6,
+  150.8
+ ]
+}

@@ -34,6 +34,7 @@ const wanted = arg('locations', 'all');
 const locations = Object.entries(LOCATIONS).filter(([k]) => wanted === 'all' || wanted.split(',').includes(k)).map(([key, v]) => ({ key, ...v }));
 if (!locations.length) throw new Error(`no location matches --locations ${wanted}`);
 const n = Number(arg('n', mode === 'p07' ? '100' : mode === 'p08' ? '20' : '200'));
+const PICK_RADIUS = Number(arg('pick-radius', '0'));   // how a click target is chosen: 0 = the exact pixel (what a click picks)
 const ZOOM = 15.78;            // camera ≈ 800 m above the ground at pitch 60° in a 768 px high view (05 §4)
 const CESIUM = path.join(HERE, 'node_modules', 'cesium', 'Build', 'Cesium');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml' };
@@ -96,9 +97,23 @@ async function freshToken() {
   return tok;
 }
 
+/** Diagnostic (cpuprofile mode only): counts the WebGL calls that create, destroy, upload and draw. */
+const GL_COUNTERS = `(() => {
+  const c = (window.__glCounts = { bytes: 0 });
+  const P = WebGL2RenderingContext.prototype;
+  for (const name of ['createProgram', 'linkProgram', 'deleteProgram', 'createShader', 'compileShader', 'createBuffer', 'deleteBuffer', 'createFramebuffer', 'deleteFramebuffer',
+                      'createTexture', 'deleteTexture', 'createVertexArray', 'deleteVertexArray', 'bufferData', 'bufferSubData', 'texImage2D', 'texStorage2D', 'drawElements', 'drawArrays',
+                      'drawElementsInstanced', 'drawArraysInstanced', 'readPixels', 'checkFramebufferStatus', 'useProgram', 'bindFramebuffer', 'clear']) {
+    const orig = P[name];
+    P[name] = function (...args) { c[name] = (c[name] || 0) + 1; if (name === 'bufferData' && args[1] && args[1].byteLength) c.bytes += args[1].byteLength; return orig.apply(this, args); };
+  }
+})();`;
+
 async function open(browser, _tok, origin, loc) {
   const tok = await freshToken();
   const context = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1 });   // a fresh profile: cold cache
+  if (mode === 'cpuprofile') await context.addInitScript(GL_COUNTERS);
+  if (mode === 'layercost') await context.addInitScript(`(() => { const f = window.fetch; window.__tileReqs = []; window.fetch = function (u, o) { if (String(u).endsWith('.glb')) window.__tileReqs.push({ url: String(u), headers: o && o.headers }); return f.apply(this, arguments); }; })();`);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e).slice(0, 300)));
@@ -109,7 +124,7 @@ async function open(browser, _tok, origin, loc) {
   cdp.on('Network.loadingFinished', (e) => { bytes += e.encodedDataLength; requests++; });
   const at = `${loc.center[0]},${loc.center[1]},${ZOOM}`;
   if (renderer === 'deck') {
-    await page.goto(`${state.web_url}/?view=3d&at=${at}&wt=${encodeURIComponent(tok)}`);
+    await page.goto(`${state.web_url}/?view=3d&at=${at}${process.env.PE_BENCH_EXTRA_QUERY || ''}&wt=${encodeURIComponent(tok)}`);
   } else {
     await page.goto(`${origin}/?at=${at}#wt=${encodeURIComponent(tok)}`);
   }
@@ -123,7 +138,7 @@ async function open(browser, _tok, origin, loc) {
       const e = window.__twin3dE2E;
       window.__bench = { renderer: 'deck.gl (MapLibre + deck.gl, the twin client)', setCamera: (v) => e.jumpTo(v),
         stats: () => { const s = e.stats(); return { tiles_drawn: s.drawn, buildings_in_view: s.buildings, tiles_loaded: s.cached, failed: s.failed, mesh_mb: +(s.cachedBytes / 1e6).toFixed(1) }; },
-        pickAt: (x, y) => e.pickAt(x, y), ground: (c) => e.terrainElevation(c[0], c[1]) };
+        pickAt: (x, y, radius) => e.pickAt(x, y, radius), ground: (c) => e.terrainElevation(c[0], c[1]) };
     });
   }
   return { context, page, cdp, errors, usableMs, net: () => ({ requests, transferred_mb: +(bytes / 1e6).toFixed(2) }) };
@@ -257,7 +272,9 @@ async function p10(browser, tok, origin) {
   while (clicks.length < n && attempts < n * 6) {
     attempts++;
     const x = Math.round(box.width * (0.08 + 0.84 * rnd())), y = Math.round(box.height * (0.25 + 0.55 * rnd()));
-    const ref = await page.evaluate(([px, py]) => window.__bench.pickAt(px, py), [x, y]);
+    // the target is what a click at that pixel selects: the EXACT pixel (radius 0). The first P-10 run chose its
+    // targets with a one-pixel tolerance and then clicked beside 12 of 200 buildings (README "Selection").
+    const ref = await page.evaluate(([px, py, r]) => window.__bench.pickAt(px, py, r), [x, y, PICK_RADIUS]);
     if (!ref || ref === last) continue;                        // empty ground, or the building already selected
     await page.mouse.click(box.x + x, box.y + y);
     try {
@@ -271,6 +288,282 @@ async function p10(browser, tok, origin) {
   const ok = clicks.filter((c) => !c.failed).map((c) => c.ms);
   return { measure: 'P-10 (exploratory)', definition: 'pointerdown on a building -> detail panel shows that building and two animation frames have passed (the highlight is drawn); random visible buildings, seeded',
            location: loc.key, clicks, failed_clicks: clicks.filter((c) => c.failed).length, summary_ms: summary(ok), p95_ci95: bootstrap(ok, 0.95) };
+}
+
+/** Diagnostic: where the time of one initial scene goes — every request with its start, end and bytes on the wire. */
+async function timeline(browser, tok, origin) {
+  const out = [];
+  for (const loc of locations) {
+    const context = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1 });
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Network.enable');
+    const reqs = new Map();
+    let t0 = null;
+    cdp.on('Network.requestWillBeSent', (e) => { if (t0 === null) t0 = e.timestamp; reqs.set(e.requestId, { url: e.request.url, start: e.timestamp }); });
+    cdp.on('Network.responseReceived', (e) => { const r = reqs.get(e.requestId); if (r) { r.status = e.response.status; r.first_byte = e.timestamp; r.encoding = e.response.headers['content-encoding'] || e.response.headers['Content-Encoding'] || null; r.protocol = e.response.protocol; } });
+    cdp.on('Network.loadingFinished', (e) => { const r = reqs.get(e.requestId); if (r) { r.end = e.timestamp; r.bytes = e.encodedDataLength; } });
+    const at = `${loc.center[0]},${loc.center[1]},${ZOOM}`;
+    const token = await freshToken();
+    await page.goto(renderer === 'deck' ? `${state.web_url}/?view=3d&at=${at}&wt=${encodeURIComponent(token)}` : `${origin}/?at=${at}#wt=${encodeURIComponent(token)}`);
+    await page.waitForFunction(() => performance.getEntriesByName('twin:3d-usable').length > 0 || !!window.__benchError, null, { timeout: 180000, polling: 50 });
+    const usable = await page.evaluate(() => performance.getEntriesByName('twin:3d-usable')[0].startTime);
+    const kind = (u) => (/\/v1\/3d\/terrain\//.test(u) ? 'terrain png' : /\.glb(\?|$)/.test(u) ? 'building tiles' : /tileset\.json/.test(u) ? 'tileset json'
+      : /\/v1\/|\/api\/v1\/|insar\/verify/.test(u) ? 'api json' : /\.(js|mjs)(\?|$)/.test(u) ? 'app js' : /\.css(\?|$)/.test(u) ? 'app css' : /cesium\//.test(u) ? 'cesium assets' : 'document / other');
+    const rows = [...reqs.values()].filter((r) => r.end !== undefined && !r.url.startsWith('data:') && !r.url.startsWith('blob:'))
+      .map((r) => ({ kind: kind(r.url), path: new URL(r.url).pathname.slice(-60), start_ms: Math.round((r.start - t0) * 1000), first_byte_ms: Math.round((r.first_byte - t0) * 1000), end_ms: Math.round((r.end - t0) * 1000), bytes: r.bytes, encoding: r.encoding, status: r.status }))
+      .filter((r) => r.end_ms <= usable + 50).sort((a, b) => a.start_ms - b.start_ms);
+    const by = {};
+    for (const r of rows) { const b = (by[r.kind] = by[r.kind] || { requests: 0, kb: 0, first_start_ms: r.start_ms, last_end_ms: 0 }); b.requests++; b.kb += r.bytes / 1000; b.last_end_ms = Math.max(b.last_end_ms, r.end_ms); }
+    for (const b of Object.values(by)) b.kb = Math.round(b.kb);
+    const st = renderer === 'deck' ? await page.evaluate(() => { const s = window.__twin3dE2E.stats(); return { tiles_drawn: s.drawn, buildings_in_view: s.buildings }; }) : await page.evaluate(() => window.__bench.stats());
+    out.push({ location: loc.key, usable_ms: Math.round(usable), ...st, total_kb: Math.round(rows.reduce((a, r) => a + r.bytes, 0) / 1000), by_kind: by, requests: rows });
+    process.stderr.write(`[timeline ${renderer}] ${loc.key}: usable ${Math.round(usable)} ms, ${JSON.stringify(by)}\n`);
+    await context.close();
+  }
+  return { measure: 'timeline (diagnostic)', timelines: out };
+}
+
+/** Diagnostic: what a frame costs, by taking parts of the scene away. deck only. */
+async function fpsprobe(browser, tok, origin) {
+  if (renderer !== 'deck') throw new Error('fpsprobe measures the twin client (deck)');
+  const loc = locations[0];
+  // what the rig itself allows: an empty page's frame cadence — measured in its own context BEFORE the scene is opened
+  // (a second tab beside the scene would put the scene's tab in the background and stop its frames)
+  const blankContext = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1 });
+  const blank = await blankContext.newPage();
+  const cadence = await blank.evaluate(async () => { const out = []; await new Promise((done) => { const t0 = performance.now(); let last = t0;
+    const step = (now) => { out.push(now - last); last = now; if (now - t0 >= 5000) done(); else requestAnimationFrame(step); }; requestAnimationFrame(step); }); return out.slice(5); });
+  await blankContext.close();
+  const cadenceRow = { variant: 'empty page (the rig\'s own frame cadence)', frames: cadence.length, median_ms: +pct(cadence, 0.5).toFixed(1), p95_ms: +pct(cadence, 0.95).toFixed(1), fps: +(1000 / pct(cadence, 0.5)).toFixed(1) };
+  process.stderr.write(`[fpsprobe] ${JSON.stringify(cadenceRow)}\n`);
+  const o = await open(browser, tok, origin, loc);
+  const { page } = o;
+  const orbit = (secs) => page.evaluate(async (T) => {
+    const m = window.__twin3dE2E, start = m.camera().bearing, out = [];
+    await new Promise((done) => { const t0 = performance.now(); let last = t0;
+      const step = (now) => { out.push(now - last); last = now; if (now - t0 >= T * 1000) { done(); return; } m.jumpTo({ bearing: start + ((now - t0) / 1000) * 6 }); requestAnimationFrame(step); };
+      requestAnimationFrame(step); });
+    return out.slice(1);
+  }, secs);
+  const measure = async (label, extra = {}) => {
+    const all = await orbit(12);
+    const d = all.length > 30 ? all.slice(10) : all;              // a scene that stalls gives few frames: keep them all
+    const st = await page.evaluate(() => { const s = window.__twin3dE2E.stats(); const layers = window.__twin3dE2E.deck().props.layers; return { tiles: s.drawn, buildings: s.buildings, layers_drawn: layers.filter((l) => l.props.visible !== false).length, layers_held: layers.length }; });
+    const row = { variant: label, frames: d.length, median_ms: +pct(d, 0.5).toFixed(1), p95_ms: +pct(d, 0.95).toFixed(1), fps: +(1000 / pct(d, 0.5)).toFixed(1), ...st, ...extra };
+    process.stderr.write(`[fpsprobe] ${JSON.stringify(row)}\n`);
+    return row;
+  };
+  const rows = [];
+  rows.push(cadenceRow);
+  rows.push(await measure('scene as shipped'));
+  rows.push(await measure('scene as shipped, second pass (everything is loaded and uploaded)'));
+  await page.evaluate(() => { const d = window.__twin3dE2E.deck(); window.__benchLayers = d.props.layers; d.setProps({ layers: [] }); });
+  rows.push(await measure('no building layers (terrain + hillshade only)'));
+  await page.evaluate(() => window.__twin3dE2E.deck().setProps({ layers: window.__benchLayers }));
+  const counts = await page.evaluate(() => window.__twin3dE2E.deck().props.layers.filter((l) => l.props.visible !== false).map((l) => ({ vertices: l.props.data.attributes.getPolygon.value.length / 3, indices: l.props.data.attributes.indices.value.length })));
+  const total = counts.reduce((a, c) => ({ vertices: a.vertices + c.vertices, indices: a.indices + c.indices }), { vertices: 0, indices: 0 });
+  const terrainTiles = await page.evaluate(() => { const m = window.__twin3dE2E.map(); try { return { mesh_size: m.terrain.meshSize, tiles: Object.keys(m.terrain.tileManager._tiles || {}).length }; } catch (e) { return String(e); } });
+  await page.evaluate(() => window.__twin3dE2E.map().setLayoutProperty('relief', 'visibility', 'none'));
+  rows.push(await measure('hillshade layer hidden (terrain on)'));
+  await page.evaluate(() => window.__twin3dE2E.map().setLayoutProperty('relief', 'visibility', 'visible'));
+  await page.evaluate(() => { const t = window.__twin3dE2E.map().terrain; t.meshSize = 32; t._meshCache = {}; });
+  rows.push(await measure('terrain mesh 32 x 32 per tile instead of 128 x 128'));
+  await page.evaluate(() => { const t = window.__twin3dE2E.map().terrain; t.meshSize = 128; t._meshCache = {}; });
+  await page.evaluate(() => window.__twin3dE2E.map().setTerrain(null));
+  rows.push(await measure('terrain off (flat ground), hillshade on'));
+  await page.evaluate(() => window.__twin3dE2E.map().setLayoutProperty('relief', 'visibility', 'none'));
+  rows.push(await measure('terrain off, hillshade off'));
+  await o.context.close();
+  return { measure: 'fpsprobe (diagnostic)', location: loc.key, scene: { ...total, layers: counts.length, terrain: terrainTiles }, variants: rows };
+}
+
+/** Diagnostic: where the main thread's time goes during the P-08 camera path (V8 sampling profiler over CDP), and
+ *  when the long frames happen. The profiler slows the page down: the frame times of this mode are not P-08. */
+async function cpuprofile(browser, tok, origin) {
+  const loc = locations[0];
+  const o = await open(browser, tok, origin, loc);
+  const ground = (await o.page.evaluate((c) => window.__bench.ground(c), loc.center)) ?? 0;
+  await o.cdp.send('Profiler.enable');
+  await o.cdp.send('Profiler.setSamplingInterval', { interval: 1000 });
+  await o.cdp.send('Profiler.start');
+  const frames = await o.page.evaluate(async ([fn, T, c0, z0, g]) => {
+    const at = new Function(`return (${fn})`)();
+    const out = [];
+    await new Promise((done) => { const start = performance.now(); let last = start;
+      const step = (now) => { const st = window.__twin3dE2E ? window.__twin3dE2E.stats() : {}; out.push([Math.round(now - start), Math.round(now - last), st.cached, st.loading, st.drawn, st.wanted, st.requests, { ...window.__glCounts }]); last = now; const t = (now - start) / 1000; if (t >= T) { done(); return; } window.__bench.setCamera(at(t, T, c0, z0), g); requestAnimationFrame(step); };
+      requestAnimationFrame(step); });
+    return out.slice(1);
+  }, [pathAt.toString(), seconds, loc.center, ZOOM, ground]);
+  const { profile: prof } = await o.cdp.send('Profiler.stop');
+  const self = new Map(), byId = new Map(prof.nodes.map((nd) => [nd.id, nd]));
+  const dt = prof.timeDeltas || [];
+  let total = 0;
+  for (let i = 0; i < prof.samples.length; i++) {
+    const nd = byId.get(prof.samples[i]); const f = nd.callFrame; const ms = (dt[i] || 0) / 1000; total += ms;
+    const key = `${f.functionName || '(anonymous)'} @ ${(f.url || '').split('/').pop()}:${f.lineNumber}:${f.columnNumber}`;
+    self.set(key, (self.get(key) || 0) + ms);
+  }
+  // who calls the GPU entry points that block (a synchronous round trip to the GPU process)
+  const parentOf = new Map();
+  for (const nd of prof.nodes) for (const c of nd.children || []) parentOf.set(c, nd.id);
+  const callers = {};
+  for (let i = 0; i < prof.samples.length; i++) {
+    const nd = byId.get(prof.samples[i]);
+    if (!['checkFramebufferStatus', 'bufferSubData', 'readPixels', 'getError', 'finish', 'texImage2D', 'bufferData', 'clientWaitSync', 'getParameter'].includes(nd.callFrame.functionName) || nd.callFrame.url) continue;
+    const chain = [];
+    for (let q = parentOf.get(nd.id), k = 0; q && k < 7; q = parentOf.get(q), k++) { const f = byId.get(q).callFrame; chain.push(`${f.functionName || '(anonymous)'}@${(f.url || '').split('/').pop().slice(0, 14)}:${f.columnNumber}`); }
+    const key = `${nd.callFrame.functionName} <- ${chain.join(' <- ')}`;
+    callers[key] = (callers[key] || 0) + (dt[i] || 0) / 1000;
+  }
+  const blocking = Object.entries(callers).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([chain, ms]) => ({ chain, self_ms: Math.round(ms) }));
+  for (const r of blocking.slice(0, 8)) process.stderr.write(`[cpuprofile] blocking ${String(r.self_ms).padStart(6)} ms  ${r.chain}\n`);
+  const top = [...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([fn, ms]) => ({ fn, self_ms: Math.round(ms), share: +(ms / total).toFixed(3) }));
+  const long = frames.map((f, i) => ({ f, prev: frames[i - 1] })).filter(({ f }) => f[1] > 400).map(({ f, prev }) => ({ at_s: +(f[0] / 1000).toFixed(1), frame_ms: f[1],
+    tiles_arrived_during: prev ? f[2] - prev[2] : null, loading_before: prev ? prev[3] : null, loading_after: f[3], drawn: f[4], wanted: f[5], requests_started_during: prev ? f[6] - prev[6] : null }));
+  const glDelta = (x, y) => Object.fromEntries(Object.keys(y).map((k) => [k, y[k] - (x[k] || 0)]).filter(([, v]) => v));
+  const glLong = frames.map((f, i) => ({ f, prev: frames[i - 1] })).filter(({ f, prev }) => prev && f[1] > 400).map(({ f, prev }) => ({ at_s: +(f[0] / 1000).toFixed(1), frame_ms: f[1], gl_calls_in_the_frame_before: glDelta(prev[7], f[7]) }));
+  const typical = frames.map((f, i) => ({ f, prev: frames[i - 1] })).filter(({ f, prev }) => prev && f[1] <= 150).slice(-3).map(({ f, prev }) => ({ frame_ms: f[1], gl: glDelta(prev[7], f[7]) }));
+  for (const r of glLong.slice(0, 12)) process.stderr.write(`[cpuprofile] gl ${JSON.stringify(r)}\n`);
+  for (const r of typical) process.stderr.write(`[cpuprofile] gl typical short frame ${JSON.stringify(r)}\n`);
+  process.stderr.write(`[cpuprofile] gl totals ${JSON.stringify(frames.length ? glDelta(frames[0][7], frames[frames.length - 1][7]) : {})}\n`);
+  for (const f of frames) f.length = 7;
+  const quiet = frames.filter((f, i) => i > 0 && f[2] === frames[i - 1][2] && f[3] === 0 && frames[i - 1][3] === 0).map((f) => f[1]);
+  const busy = frames.filter((f, i) => i > 0 && (f[3] > 0 || frames[i - 1][3] > 0)).map((f) => f[1]);
+  process.stderr.write(`[cpuprofile] frames with nothing loading: ${quiet.length}, median ${pct(quiet, 0.5)} ms, p95 ${pct(quiet, 0.95)} ms; frames while tiles are loading: ${busy.length}, median ${pct(busy, 0.5)} ms, p95 ${pct(busy, 0.95)} ms\n`);
+  for (const r of top.slice(0, 25)) process.stderr.write(`[cpuprofile] ${String(r.self_ms).padStart(7)} ms ${(r.share * 100).toFixed(1).padStart(5)}%  ${r.fn}\n`);
+  process.stderr.write(`[cpuprofile] frames ${frames.length}, long frames ${JSON.stringify(long)}\n`);
+  const stats = await o.page.evaluate(() => window.__bench.stats());
+  const res = { measure: 'cpuprofile (diagnostic; not P-08)', location: loc.key, seconds, profiled_ms: Math.round(total), frames: frames.length, long_frames: long, top_self_time: top, blocking_gpu_calls: blocking, at_end: stats, errors: o.errors.slice(0, 5) };
+  await o.context.close();
+  return res;
+}
+
+/** Diagnostic: what it costs the GPU when a building layer appears. During a slow orbit at a place whose tiles are all
+ *  loaded, layers are added one every two seconds — first four of ONE triangle (the fixed cost of a layer), then four
+ *  copies of a real tile's data (the cost of its size) — and the frame times around each addition are recorded. */
+async function layercost(browser, tok, origin) {
+  if (renderer !== 'deck') throw new Error('layercost measures the twin client (deck)');
+  const loc = locations[0];
+  const o = await open(browser, tok, origin, loc);
+  await o.page.waitForTimeout(8000);                              // let the first view's own loading end
+  const res = await o.page.evaluate(async () => {
+    const m = window.__twin3dE2E, deck = m.deck();
+    const real = deck.props.layers.filter((l) => l.props.visible !== false).sort((a, b) => b.props.data.attributes.getPolygon.value.length - a.props.data.attributes.getPolygon.value.length)[0];
+    const L = real.constructor;
+    const c = m.camera();
+    const tiny = (k) => new L({ id: `bench-tiny-${k}`, _normalize: false, extruded: false, filled: true, positionFormat: 'XYZ',
+      data: { length: 1, startIndices: new Uint32Array([0, 3]), attributes: { getPolygon: { value: new Float64Array([c.center[0], c.center[1], 3000 + k, c.center[0] + 1e-4, c.center[1], 3000 + k, c.center[0], c.center[1] + 1e-4, 3000 + k]), size: 3 },
+        indices: { value: new Uint32Array([0, 1, 2]), size: 1 }, getFillColor: { value: new Uint8Array([255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255]), size: 4 } } } });
+    const copy = (k) => { const d = real.props.data, a = d.attributes; const pos = Float64Array.from(a.getPolygon.value); for (let i = 2; i < pos.length; i += 3) pos[i] += 400 * (k + 1);
+      return new L({ id: `bench-copy-${k}`, _normalize: false, extruded: false, filled: true, positionFormat: 'XYZ',
+        data: { length: d.length, startIndices: d.startIndices, attributes: { getPolygon: { value: pos, size: 3 }, indices: { value: Uint32Array.from(a.indices.value), size: 1 }, getFillColor: { value: Uint8Array.from(a.getFillColor.value), size: 4 } } } }); };
+    const extra = [], events = [], frames = [];
+    const start0 = m.camera().bearing;
+    await new Promise((done) => { const t0 = performance.now(); let last = t0, next = 0;
+      const step = (now) => { frames.push([Math.round(now - t0), Math.round(now - last)]); last = now; const t = (now - t0) / 1000;
+        if (t >= 34) { done(); return; }
+        if (!window.__netStarted && t >= 22) {                      // downloads only: the bytes are fetched and thrown away, nothing reaches WebGL
+          window.__netStarted = true; events.push({ at_ms: Math.round(now - t0), what: 'network only: 12 tile downloads, 6 at a time, discarded' });
+          const reqs = window.__tileReqs.slice(0, 12); let k = 0;
+          const one = async () => { while (k < reqs.length) { const r = reqs[k++]; try { await (await fetch(r.url + '?bench=' + Math.random(), { headers: r.headers })).arrayBuffer(); } catch (e) { /* ignore */ } } };
+          window.__netDone = Promise.all([one(), one(), one(), one(), one(), one()]).then(() => events.push({ at_ms: Math.round(performance.now() - t0), what: 'network only: finished' }));
+        }
+        if (next < 8 && t >= 4 + 2 * next) { extra.push(next < 4 ? tiny(next) : copy(next - 4)); events.push({ at_ms: Math.round(now - t0), what: next < 4 ? 'one triangle' : 'copy of a real tile' }); next++; }
+        deck.setProps({ layers: [...deck.props.layers.filter((l) => !String(l.id).startsWith('bench-')), ...extra] });
+        m.jumpTo({ bearing: start0 + t * 0.2 }); requestAnimationFrame(step); };
+      requestAnimationFrame(step); });
+    const a = real.props.data.attributes;
+    return { real_tile: { vertices: a.getPolygon.value.length / 3, indices: a.indices.value.length, buildings: real.props.data.length }, events, frames };
+  });
+  const netStart = (res.events.find((e) => e.what.startsWith('network only: 12')) || {}).at_ms, netEnd = (res.events.find((e) => e.what === 'network only: finished') || {}).at_ms || 34000;
+  const during = res.frames.filter(([t]) => t > netStart && t <= netEnd).map(([, d]) => d), calm = res.frames.filter(([t]) => t > 20000 && t <= netStart).map(([, d]) => d);
+  process.stderr.write(`[layercost] network only (${netStart}–${netEnd} ms): ${during.length} frames, median ${pct(during, 0.5)} ms, p95 ${pct(during, 0.95)} ms, worst ${Math.max(0, ...during)} ms; the 2 s before: ${calm.length} frames, median ${pct(calm, 0.5)} ms, worst ${Math.max(0, ...calm)} ms\n`);
+  const rows = res.events.filter((e) => !e.what.startsWith('network')).map((e) => { const after = res.frames.filter(([t]) => t > e.at_ms && t <= e.at_ms + 1900); return { ...e, worst_frame_ms_in_next_1_9s: Math.max(0, ...after.map(([, d]) => d)), frames_in_next_1_9s: after.length }; });
+  const before = res.frames.filter(([t]) => t > 1000 && t < 3900).map(([, d]) => d);
+  for (const r of rows) process.stderr.write(`[layercost] ${JSON.stringify(r)}\n`);
+  process.stderr.write(`[layercost] before any addition: median ${pct(before, 0.5)} ms, worst ${Math.max(...before)} ms; real tile ${JSON.stringify(res.real_tile)}\n`);
+  await o.context.close();
+  return { measure: 'layercost (diagnostic)', location: loc.key, network_only: { start_ms: netStart, end_ms: netEnd, frames: during.length, median_ms: pct(during, 0.5), p95_ms: pct(during, 0.95), worst_ms: Math.max(0, ...during), before_median_ms: pct(calm, 0.5) }, real_tile: res.real_tile, steady_before: { median_ms: pct(before, 0.5), worst_ms: Math.max(...before) }, additions: rows };
+}
+
+/** Diagnostic: a Chromium trace of the GPU process during the camera path — which of its tasks are the long ones. */
+async function gputrace(browser, tok, origin) {
+  const loc = locations[0];
+  const o = await open(browser, tok, origin, loc);
+  const ground = (await o.page.evaluate((c) => window.__bench.ground(c), loc.center)) ?? 0;
+  await browser.startTracing(o.page, { categories: ['toplevel', 'gpu', 'viz', 'cc', 'disabled-by-default-gpu.service', 'disabled-by-default-gpu.debug', 'disabled-by-default-gpu.decoder', 'ipc', 'mojom', 'loading', 'net', 'netlog'] });
+  const frames = await o.page.evaluate(async ([fn, T, c0, z0, g]) => {
+    const at = new Function(`return (${fn})`)();
+    const out = [];
+    await new Promise((done) => { const start = performance.now(); let last = start;
+      const step = (now) => { out.push(Math.round(now - last)); last = now; const t = (now - start) / 1000; if (t >= T) { done(); return; } window.__bench.setCamera(at(t, T, c0, z0), g); requestAnimationFrame(step); };
+      requestAnimationFrame(step); });
+    return out.slice(1);
+  }, [pathAt.toString(), seconds, loc.center, ZOOM, ground]);
+  const trace = JSON.parse((await browser.stopTracing()).toString());
+  const ev = trace.traceEvents || trace;
+  const procName = {}, threadName = {};
+  for (const e of ev) { if (e.ph === 'M' && e.name === 'process_name') procName[e.pid] = e.args.name; if (e.ph === 'M' && e.name === 'thread_name') threadName[`${e.pid}:${e.tid}`] = e.args.name; }
+  const by = new Map(), longest = [];
+  for (const e of ev) {
+    if (e.ph !== 'X' || !e.dur) continue;
+    const who = `${procName[e.pid] || e.pid} / ${threadName[`${e.pid}:${e.tid}`] || e.tid}`;
+    const key = `${who} :: ${e.name}`;
+    const b = by.get(key) || { ms: 0, n: 0, max: 0 }; b.ms += e.dur / 1000; b.n++; b.max = Math.max(b.max, e.dur / 1000); by.set(key, b);
+    if (e.dur > 300000) longest.push({ who, name: e.name, ms: Math.round(e.dur / 1000), args: JSON.stringify(e.args || {}).slice(0, 160) });
+  }
+  const top = [...by.entries()].sort((a, b) => b[1].ms - a[1].ms).slice(0, 45).map(([k, v]) => ({ what: k, total_ms: Math.round(v.ms), count: v.n, max_ms: Math.round(v.max) }));
+  for (const r of top.slice(0, 32)) process.stderr.write(`[gputrace] ${String(r.total_ms).padStart(7)} ms  n=${String(r.count).padStart(6)}  max ${String(r.max_ms).padStart(5)} ms  ${r.what}\n`);
+  longest.sort((a, b) => b.ms - a.ms);
+  for (const r of longest.slice(0, 25)) process.stderr.write(`[gputrace] long ${r.ms} ms  ${r.who} :: ${r.name} ${r.args}\n`);
+  process.stderr.write(`[gputrace] frames ${frames.length}, >400 ms: ${frames.filter((d) => d > 400).length}, events ${ev.length}\n`);
+  await o.context.close();
+  return { measure: 'gputrace (diagnostic; not P-08)', location: loc.key, seconds, frames: frames.length, top_tasks: top, longest_tasks: longest.slice(0, 60) };
+}
+
+/** Diagnostic for the selection observation (P-10): the same seeded clicks, with what was under the pointer and what
+ *  the client then showed recorded for every attempt. */
+async function clicks(browser, tok, origin) {
+  if (renderer !== 'deck') throw new Error('clicks measures the twin client (deck)');
+  const loc = locations[0];
+  const o = await open(browser, tok, origin, loc);
+  const { page } = o;
+  const box = await page.getByTestId('twin3d-map').boundingBox();
+  let seed = 20261203;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const under = (x, y) => page.evaluate(([px, py]) => {
+    const d = window.__twin3dE2E.deck();
+    const id = (r) => { const h = d.pickObject({ x: px, y: py, radius: r }); return h && h.layer ? `${h.layer.id}#${h.index}` : null; };
+    return { exact: id(0), radius1: id(1), ref_radius1: window.__twin3dE2E.pickAt(px, py, 1), ref_exact: window.__twin3dE2E.pickAt(px, py, 0) };
+  }, [x, y]);
+  const shown = () => page.evaluate(() => { const el = document.querySelector('[data-testid="building-panel"]'); return { panel: el ? el.getAttribute('data-ref') : null, selected: window.__twin3dE2E.selected(), settled: window.__twin3dE2E.stats().settled }; });
+  const attempts = [];
+  let last = null, tries = 0;
+  while (attempts.length < n && tries < n * 6) {
+    tries++;
+    const x = Math.round(box.width * (0.08 + 0.84 * rnd())), y = Math.round(box.height * (0.25 + 0.55 * rnd()));
+    const before = await under(x, y);
+    const target = PICK_RADIUS === 0 ? before.ref_exact : before.ref_radius1;      // as the P-10 procedure chooses it
+    if (!target || target === last) continue;
+    const el = await page.evaluate(([px, py]) => { const e = document.elementFromPoint(px, py); return e ? `${e.tagName.toLowerCase()}${e.dataset.testid ? `[${e.dataset.testid}]` : ''}.${String(e.className).slice(0, 40)}` : null; }, [box.x + x, box.y + y]);
+    await page.mouse.click(box.x + x, box.y + y);
+    let after = null, ok = false;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 5000) { after = await shown(); if (after.panel === target) { ok = true; break; } await page.waitForTimeout(25); }
+    const row = { i: attempts.length, x, y, element_at_point: el, exact_pick_is_radius1_pick: before.exact === before.radius1, exact_pick: before.exact ? 'a building' : 'nothing', ok,
+                  panel_after: after.panel === target ? 'the building' : after.panel === null ? 'no panel' : after.panel === last ? 'still the previous building' : 'another building', ms: Date.now() - t0 };
+    attempts.push(row);
+    last = ok ? target : after.panel;
+    if (!ok) process.stderr.write(`[clicks] FAILED ${JSON.stringify(row)}\n`);
+  }
+  await o.context.close();
+  const failed = attempts.filter((a) => !a.ok);
+  const tally = (rows, key) => rows.reduce((m, r) => { m[r[key]] = (m[r[key]] || 0) + 1; return m; }, {});
+  return { measure: 'clicks (diagnostic of the P-10 selection observation)', location: loc.key,
+           target_chosen_by: PICK_RADIUS === 0 ? 'the exact pixel (radius 0): what a click picks' : `a pick with a ${PICK_RADIUS}-pixel tolerance (the first P-10 procedure)`, attempts_total: attempts.length, selected: attempts.length - failed.length, failed: failed.length,
+           failed_by_what_was_exactly_under_the_pointer: tally(failed, 'exact_pick'), failed_by_what_the_panel_showed: tally(failed, 'panel_after'),
+           failed_by_element_at_point: tally(failed, 'element_at_point'), ok_by_exact_pick: tally(attempts.filter((a) => a.ok), 'exact_pick'), attempts };
 }
 
 (async () => {
@@ -289,17 +582,31 @@ async function p10(browser, tok, origin) {
     return { userAgent: navigator.userAgent, webgl_renderer: c ? c.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : c.RENDERER) : null, logical_cpus: navigator.hardwareConcurrency, device_memory_gb: navigator.deviceMemory || null }; });
   await probe.close();
   const started = new Date().toISOString();
-  const result = await (mode === 'p07' ? p07 : mode === 'p10' ? p10 : p08)(browser, tok, origin);
+  // The rig itself: a fixed piece of CPU work timed twice a second for as long as the measurement runs. On a laptop
+  // (and under WSL, where the host decides) the CPU's speed is not constant — thermal throttling and host activity
+  // slow it several-fold for seconds at a time, and a frame-time or load-time measurement taken then measures the
+  // machine, not the client. The result records how steady the CPU was, so a disturbed run can be told from a clean one.
+  const spin = () => { const t = process.hrtime.bigint(); let x = 0; for (let i = 0; i < 1e6; i++) x = (x + i * i) % 9973; return Number(process.hrtime.bigint() - t) / 1e6; };
+  const cpuSamples = [];
+  const cpuTimer = setInterval(() => cpuSamples.push([Date.now(), spin()]), 500);
+  const result = await ({ p07, p08, p10, timeline, fpsprobe, clicks, cpuprofile, layercost, gputrace }[mode])(browser, tok, origin);
+  clearInterval(cpuTimer);
+  const spins = cpuSamples.map(([, ms]) => ms), best = spins.length ? Math.min(...spins) : null;
+  const rig = spins.length ? { what: 'a fixed CPU loop timed every 0.5 s during the measurement (node process on the client host)', samples: spins.length, fastest_ms: +best.toFixed(2), median_ms: +pct(spins, 0.5).toFixed(2),
+    p95_ms: +pct(spins, 0.95).toFixed(2), slowest_ms: +Math.max(...spins).toFixed(2), share_slower_than_2x_fastest: +(spins.filter((v) => v > 2 * best).length / spins.length).toFixed(3),
+    share_slower_than_4x_fastest: +(spins.filter((v) => v > 4 * best).length / spins.length).toFixed(3),
+    reading: 'steady when the median is within ~1.5x of the fastest and almost no sample is 2x slower; otherwise the CPU was throttled or taken by the host during the measurement' } : null;
+  if (rig) console.log(`rig cpu probe: fastest ${rig.fastest_ms} ms, median ${rig.median_ms} ms, p95 ${rig.p95_ms} ms, slowest ${rig.slowest_ms} ms; >2x fastest in ${(rig.share_slower_than_2x_fastest * 100).toFixed(1)}% of samples, >4x in ${(rig.share_slower_than_4x_fastest * 100).toFixed(1)}%`);
   await browser.close();
   if (cesiumServer) cesiumServer.close();
   const out = {
     profile, mode, renderer: renderer === 'deck' ? 'deck.gl — the twin client (MapLibre + deck.gl)' : 'CesiumJS (bench page)', started_utc: started, finished_utc: new Date().toISOString(),
     environment: {
       client_host: { cpu: os.cpus()[0].model, logical_cpus: os.cpus().length, memory_gb: +(os.totalmem() / 2 ** 30).toFixed(1), platform: `${os.platform()} ${os.release()}` },
-      browser: info, gl: headed ? 'hardware (headed Chromium on the WSLg display)' : 'software (SwiftShader, headless)', viewport: `${vw}x${vh}`, device_scale_factor: 1,
+      browser: info, gl: headed ? `hardware (headed Chromium on ${process.env.PE_BENCH_DISPLAY_KIND || 'the machine\'s display'})` : 'software (SwiftShader, headless)', viewport: `${vw}x${vh}`, device_scale_factor: 1,
       network: process.env.PE_BENCH_NETWORK || 'loopback, unshaped', server: 'DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)',
       web_client: state.web_build || 'vite dev server (NOT the shipped bundle)', cache: 'cold: a fresh browser context per observation / run; the API sends no-store',
-      node: process.version,
+      node: process.version, rig_cpu_steadiness: rig,
     },
     dataset: state.twin3d_pilot || { synthetic: state.twin3d }, locations: locations.map((l) => ({ key: l.key, center: l.center, what: l.what })), git: arg('git', null),
     ...result,

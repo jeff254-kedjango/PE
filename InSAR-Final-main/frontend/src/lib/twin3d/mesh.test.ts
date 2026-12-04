@@ -11,21 +11,31 @@ describe("tile mesh for the map", () => {
     expect(m.count).toBe(3);
     expect(Array.from(m.startIndices)).toHaveLength(4);
     expect(m.startIndices[0]).toBe(0);
-    expect(m.startIndices[3]).toBe(TILE_INFO.vertices);
+    // a stored vertex is drawn once per differently lit face it belongs to (a flat-shaded prism)
+    expect(m.startIndices[3]).toBe(m.shade.length);
+    expect(m.positions.length).toBe(m.shade.length * 3);
+    expect(m.shade.length).toBeGreaterThan(TILE_INFO.vertices);
     for (let k = 0; k < 3; k++) {
-      let lon = 0, lat = 0, lo = Infinity, hi = -Infinity;
+      let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity, lo = Infinity, hi = -Infinity;
       const a = m.startIndices[k], b = m.startIndices[k + 1];
-      for (let i = a; i < b; i++) { lon += m.positions[i * 3]; lat += m.positions[i * 3 + 1]; lo = Math.min(lo, m.positions[i * 3 + 2]); hi = Math.max(hi, m.positions[i * 3 + 2]); }
-      if (k !== 1) {                                                              // building 1 has a courtyard: its vertex mean is not its centre
-        expect(lon / (b - a)).toBeCloseTo(TILE_INFO.centres[k][0], 6);
-        expect(lat / (b - a)).toBeCloseTo(TILE_INFO.centres[k][1], 6);
+      for (let i = a; i < b; i++) {
+        w = Math.min(w, m.positions[i * 3]); e = Math.max(e, m.positions[i * 3]); s = Math.min(s, m.positions[i * 3 + 1]); n = Math.max(n, m.positions[i * 3 + 1]);
+        lo = Math.min(lo, m.positions[i * 3 + 2]); hi = Math.max(hi, m.positions[i * 3 + 2]);
       }
+      expect((w + e) / 2).toBeCloseTo(TILE_INFO.centres[k][0], 6);                // the footprint's box is centred where the builder put it
+      expect((s + n) / 2).toBeCloseTo(TILE_INFO.centres[k][1], 6);
       expect(hi).toBeCloseTo(TILE_INFO.drawn[k] + TILE_INFO.height[k], 2);        // roof = drawn base + height, once
       expect(lo).toBeCloseTo(TILE_INFO.drawn[k] - 3, 2);                          // walls reach 3 m below it
     }
     expect(m.bounds[0]).toBeLessThan(m.bounds[2]);
     expect(m.bounds[0]).toBeCloseTo(36.8, 3);
-    expect(m.indices).toBe(tile.indices);
+    // the same triangles, each inside its own building's vertex range
+    expect(m.indices.length).toBe(tile.indices.length);
+    for (let t = 0; t < m.indices.length; t++) {
+      const k = tile.featureIds[tile.indices[t]];
+      expect(m.indices[t]).toBeGreaterThanOrEqual(m.startIndices[k]);
+      expect(m.indices[t]).toBeLessThan(m.startIndices[k + 1]);
+    }
   });
 
   const span = (m: ReturnType<typeof buildTileMesh>, k: number) => {
@@ -59,6 +69,33 @@ describe("tile mesh for the map", () => {
     const { drawn_base_m: _gone, ...columns } = tile.columns;
     expect(() => buildTileMesh({ ...tile, columns }, TILE_INFO.transform, true)).toThrow(TileFormatError);
     expect(() => buildTileMesh({ ...tile, columns }, TILE_INFO.transform)).not.toThrow();   // absolute heights need no base
+  });
+
+  // format /3 stores no normals: light comes from each face's winding
+  it("lights each face from its own winding: a roof is one brightness, walls differ by the way they face", () => {
+    const m = buildTileMesh(tile, TILE_INFO.transform);
+    const roofShade = new Set<number>(), wallShade = new Set<number>();
+    for (let t = 0; t < m.indices.length; t += 3) {
+      const v = [m.indices[t], m.indices[t + 1], m.indices[t + 2]];
+      if (v[0] >= m.startIndices[1]) continue;                                    // building 0: a square, 3 m, on 1600 m
+      const s = new Set(v.map((i) => m.shade[i]));
+      expect(s.size).toBe(1);                                                     // flat: one light value per face
+      const z = v.map((i) => m.positions[i * 3 + 2]);
+      (Math.min(...z) > 1602.9 ? roofShade : wallShade).add([...s][0]);
+    }
+    expect(roofShade.size).toBe(1);
+    expect(wallShade.size).toBe(3);                                               // lit from the north-west: the south and east walls are both unlit
+    expect([...roofShade][0]).toBeGreaterThan(Math.max(...wallShade));           // light comes from above
+    expect(Math.min(...wallShade)).toBe(128);                                     // a wall facing away: ambient only
+  });
+
+  it("refuses a tile whose triangles wind the other way round less silently than drawing them dark", () => {
+    // the reader does not repair geometry: a reversed tile draws its roof unlit — the builder's validator is what
+    // refuses such a tile (PE/twin/tests); here the contract is only that the light follows the winding
+    const reversed = { ...tile, indices: Uint32Array.from(tile.indices) };
+    for (let t = 0; t < reversed.indices.length; t += 3) { const a = reversed.indices[t]; reversed.indices[t] = reversed.indices[t + 1]; reversed.indices[t + 1] = a; }
+    const m = buildTileMesh(tile, TILE_INFO.transform), r = buildTileMesh(reversed, TILE_INFO.transform);
+    expect(Math.max(...r.shade)).toBeLessThan(Math.max(...m.shade));
   });
 
   it("refuses a tile whose vertices are not grouped by building", () => {

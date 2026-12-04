@@ -1,0 +1,121 @@
+{
+ "profile": "LC",
+ "mode": "fpsprobe",
+ "renderer": "deck.gl — the twin client (MapLibre + deck.gl)",
+ "started_utc": "2026-12-03T18:58:47.252Z",
+ "finished_utc": "2026-12-03T19:00:22.529Z",
+ "environment": {
+  "client_host": {
+   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+   "logical_cpus": 8,
+   "memory_gb": 7.6,
+   "platform": "linux 6.6.87.2-microsoft-standard-WSL2"
+  },
+  "browser": {
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "webgl_renderer": "ANGLE (Microsoft Corporation, D3D12 (Intel(R) UHD Graphics 620), OpenGL 4.1)",
+   "logical_cpus": 8,
+   "device_memory_gb": null
+  },
+  "gl": "hardware (headed Chromium on the WSLg display)",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:60699) and the Cesium bench page (:56697)",
+  "server": "DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)",
+  "web_client": "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview",
+  "cache": "cold: a fresh browser context per observation / run; the API sends no-store",
+  "node": "v22.23.2"
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-tiles/m4run-315a9a014dfc261d-lod1-v2",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 4563860,
+  "tiles": 2712,
+  "counties": {
+   "mombasa": 481293,
+   "nairobi": 1552454,
+   "nakuru": 2530113
+  }
+ },
+ "locations": [
+  {
+   "key": "nairobi-core",
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  }
+ ],
+ "git": "33784ba834937d866d374f1d0fcd5cff8e35bab6+3-uncommitted-paths",
+ "measure": "fpsprobe (diagnostic)",
+ "location": "nairobi-core",
+ "scene": {
+  "vertices": 1491675,
+  "indices": 2401905,
+  "layers": 28
+ },
+ "variants": [
+  {
+   "variant": "scene as shipped",
+   "frames": 91,
+   "median_ms": 100,
+   "p95_ms": 200,
+   "fps": 10,
+   "tiles": 28,
+   "buildings": 47008,
+   "layers_drawn": 28
+  },
+  {
+   "variant": "nearest half of the building tiles",
+   "frames": 71,
+   "median_ms": 116.7,
+   "p95_ms": 250,
+   "fps": 8.6,
+   "tiles": 37,
+   "buildings": 64474,
+   "layers_drawn": 37
+  },
+  {
+   "variant": "no buildings (MapLibre terrain + hillshade only)",
+   "frames": 65,
+   "median_ms": 100,
+   "p95_ms": 300,
+   "fps": 10,
+   "tiles": 32,
+   "buildings": 57362,
+   "layers_drawn": 32
+  },
+  {
+   "variant": "no buildings, no terrain, no hillshade (empty map)",
+   "frames": 303,
+   "median_ms": 33.3,
+   "p95_ms": 66.7,
+   "fps": 30,
+   "tiles": 21,
+   "buildings": 34436,
+   "layers_drawn": 21
+  },
+  {
+   "variant": "buildings, no terrain, no hillshade",
+   "frames": 336,
+   "median_ms": 33.3,
+   "p95_ms": 66.7,
+   "fps": 30,
+   "tiles": 28,
+   "buildings": 48961,
+   "layers_drawn": 28
+  },
+  {
+   "variant": "buildings not pickable, no terrain",
+   "frames": 306,
+   "median_ms": 33.3,
+   "p95_ms": 66.7,
+   "fps": 30,
+   "tiles": 29,
+   "buildings": 49997,
+   "layers_drawn": 29
+  }
+ ]
+}

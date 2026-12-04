@@ -1,0 +1,147 @@
+{
+ "profile": "LC",
+ "mode": "fpsprobe",
+ "renderer": "deck.gl — the twin client (MapLibre + deck.gl)",
+ "started_utc": "2026-12-03T19:47:15.167Z",
+ "finished_utc": "2026-12-03T19:54:22.780Z",
+ "environment": {
+  "client_host": {
+   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+   "logical_cpus": 8,
+   "memory_gb": 7.6,
+   "platform": "linux 6.6.87.2-microsoft-standard-WSL2"
+  },
+  "browser": {
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "webgl_renderer": "ANGLE (Microsoft Corporation, D3D12 (Intel(R) UHD Graphics 620), OpenGL 4.1)",
+   "logical_cpus": 8,
+   "device_memory_gb": null
+  },
+  "gl": "hardware (headed Chromium on a virtual display (Xvfb): no desktop window)",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:39301) and the Cesium bench page (:48587)",
+  "server": "DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)",
+  "web_client": "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview",
+  "cache": "cold: a fresh browser context per observation / run; the API sends no-store",
+  "node": "v22.23.2"
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-hardening-scratch/n3",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 1552454,
+  "tiles": 3188,
+  "counties": {
+   "nairobi": 1552454
+  }
+ },
+ "locations": [
+  {
+   "key": "nairobi-core",
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  }
+ ],
+ "git": "33784ba834937d866d374f1d0fcd5cff8e35bab6+36-uncommitted-paths",
+ "measure": "fpsprobe (diagnostic)",
+ "location": "nairobi-core",
+ "scene": {
+  "vertices": 625271,
+  "indices": 1111866,
+  "layers": 41,
+  "terrain": {
+   "mesh_size": 128,
+   "tiles": 12
+  }
+ },
+ "variants": [
+  {
+   "variant": "empty page (the rig's own frame cadence)",
+   "frames": 281,
+   "median_ms": 16.7,
+   "p95_ms": 16.8,
+   "fps": 59.9
+  },
+  {
+   "variant": "scene as shipped",
+   "frames": 7,
+   "median_ms": 1566.6,
+   "p95_ms": 3483.2,
+   "fps": 0.6,
+   "tiles": 36,
+   "buildings": 22938,
+   "layers_drawn": 34,
+   "layers_held": 48
+  },
+  {
+   "variant": "scene as shipped, second pass (everything is loaded and uploaded)",
+   "frames": 79,
+   "median_ms": 100,
+   "p95_ms": 233.3,
+   "fps": 10,
+   "tiles": 41,
+   "buildings": 26361,
+   "layers_drawn": 41,
+   "layers_held": 85
+  },
+  {
+   "variant": "no building layers (terrain + hillshade only)",
+   "frames": 107,
+   "median_ms": 83.3,
+   "p95_ms": 133.3,
+   "fps": 12,
+   "tiles": 30,
+   "buildings": 18528,
+   "layers_drawn": 30,
+   "layers_held": 103
+  },
+  {
+   "variant": "hillshade layer hidden (terrain on)",
+   "frames": 145,
+   "median_ms": 83.3,
+   "p95_ms": 116.7,
+   "fps": 12,
+   "tiles": 29,
+   "buildings": 16822,
+   "layers_drawn": 29,
+   "layers_held": 115
+  },
+  {
+   "variant": "terrain mesh 32 x 32 per tile instead of 128 x 128",
+   "frames": 160,
+   "median_ms": 50,
+   "p95_ms": 200,
+   "fps": 20,
+   "tiles": 33,
+   "buildings": 22871,
+   "layers_drawn": 33,
+   "layers_held": 116
+  },
+  {
+   "variant": "terrain off (flat ground), hillshade on",
+   "frames": 370,
+   "median_ms": 33.3,
+   "p95_ms": 50,
+   "fps": 30,
+   "tiles": 42,
+   "buildings": 27192,
+   "layers_drawn": 42,
+   "layers_held": 117
+  },
+  {
+   "variant": "terrain off, hillshade off",
+   "frames": 345,
+   "median_ms": 33.3,
+   "p95_ms": 66.7,
+   "fps": 30,
+   "tiles": 38,
+   "buildings": 24136,
+   "layers_drawn": 38,
+   "layers_held": 118
+  }
+ ]
+}

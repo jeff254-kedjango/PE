@@ -106,15 +106,14 @@ def ring_at(origin, points):
 
 def naive_roof(ring_lonlat, origin, z_top: float):
     """What a builder does that triangulates the raw ring in float64 and then just casts to float32 — no cleaning,
-    no check on the stored values. Returns (positions f32, normals f32, indices) of the roof in glTF axes."""
+    no check on the stored values. Returns (positions f32, indices) of the roof in glTF axes."""
     lonlat = np.asarray(ring_lonlat)[:-1]
     e, n, u = geodesy.enu_axes(origin[0], origin[1])
     rot = np.stack([e, n, u])
     p = (geodesy.geodetic_to_ecef(lonlat[:, 0], lonlat[:, 1], z_top) - geodesy.geodetic_to_ecef(*origin)) @ rot.T
     tris = earcut.triangulate(p[:, 0].tolist(), p[:, 1].tolist(), list(range(len(p))))
     positions = np.stack([p[:, 0], p[:, 2], -p[:, 1]], axis=1).astype(np.float32)
-    normals = np.tile(np.array([0.0, 1.0, 0.0], dtype=np.float32), (len(p), 1))
-    return positions, normals, np.asarray(tris, dtype=np.uint32).reshape(-1, 3)
+    return positions, np.asarray(tris, dtype=np.uint32).reshape(-1, 3)
 
 
 def copy_output(src: Path, dst: Path) -> Path:
@@ -127,12 +126,11 @@ def rewrite_tile(out: Path, county: str, uri: str, change, fix_manifest: bool = 
     it, and (by default) update the manifest's size/hash/counts so that only the content itself is wrong."""
     path = out / county / uri
     t = glb.decode(path.read_bytes())
-    arrays = {"positions": np.array(t.positions), "normals": np.array(t.normals),
-              "feature_ids": np.array(t.feature_ids), "indices": np.array(t.indices)}
+    arrays = {"positions": np.array(t.positions), "feature_ids": np.array(t.feature_ids), "indices": np.array(t.indices)}
     table = {k: (list(v) if isinstance(v, list) else np.array(v)) for k, v in t.table.items()}
     extras = {k: v for k, v in t.extras.items() if k != "format"}
     change(arrays, table, extras)
-    data = glb.encode(arrays["positions"], arrays["normals"], arrays["feature_ids"], arrays["indices"], table, extras)
+    data = glb.encode(arrays["positions"], arrays["feature_ids"], arrays["indices"], table, extras)
     path.write_bytes(data)
     if fix_manifest:
         mp = out / "tileset-manifest.json"
@@ -150,21 +148,28 @@ def manifest(out: Path) -> dict:
     return json.loads((out / "tileset-manifest.json").read_text())
 
 
-def all_tiles(out: Path):
-    """(county, record, decoded tile) for every tile of an output."""
+def all_tiles(out: Path, leaves_only: bool = False):
+    """(county, record, decoded tile) for every tile of an output. Format /3: the LEAF tiles hold every building
+    exactly once; an inner tile repeats the largest buildings of its subtree (`leaves_only` leaves those out)."""
     m = manifest(out)
     for county, cm in sorted(m["counties"].items()):
         for rec in cm["tiles"]:
+            if leaves_only and not rec["leaf"]:
+                continue
             yield county, rec, glb.decode((out / county / rec["uri"]).read_bytes())
 
 
 def table_rows(out: Path) -> dict:
     """candidate_id -> dict of its property-table values, over the whole output."""
     rows = {}
-    for county, _rec, t in all_tiles(out):
+    for county, rec, t in all_tiles(out, leaves_only=True):
+        refs = t.refs()
         for k in range(t.count):
             row = {name: (col[k] if isinstance(col, list) else col[k].item()) for name, col in t.table.items()}
             row["county"] = county
+            row["tile"] = rec["uri"]
+            row["building_ref"] = refs[k]            # what selection resolves, whether or not the tile stores the column
+            assert row["candidate_id"] not in rows, "a building is in two leaf tiles"
             rows[row["candidate_id"]] = row
     return rows
 

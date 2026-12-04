@@ -16,12 +16,13 @@ import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { SolidPolygonLayer } from "@deck.gl/layers";
-import { twinFetch, twinUrl, type Scene3D } from "../../lib/twinApi";
-import { initialCamera } from "../../lib/view";
-import { HEIGHT_UNKNOWN, readBuilding, type PickedBuilding } from "../../lib/twin3d/identity";
+import { twinFetch, type Scene3D } from "../../lib/twinApi";
+import { takePrefetched, terrainTileUrl } from "../../lib/twin3d/terrainPrefetch";
+import { viewGeometry } from "../../lib/twin3d/geodesy";
+import { HEIGHT_UNKNOWN, indexOfRef, readBuilding, type PickedBuilding } from "../../lib/twin3d/identity";
 import { colourTile, type Rgb } from "../../lib/twin3d/mesh";
-import { TileStream, type LoadedTile, type StreamStats } from "../../lib/twin3d/tileStream";
-import { INITIAL_BEARING, INITIAL_PITCH, PLACES, type Place } from "./places";
+import type { LoadedTile, StreamStats, TileStream } from "../../lib/twin3d/tileStream";
+import { INITIAL_PITCH, initialView, type Place } from "./places";
 
 const UNKNOWN_HEIGHT: Rgb = [120, 134, 150];
 const STATED_HEIGHT: Rgb = [214, 170, 96];
@@ -60,14 +61,15 @@ function tileBox(z: number, x: number, y: number): [number, number, number, numb
 /** Terrain tiles go through the twin API with the session; tiles outside every county's extent are flat. */
 function registerTerrainProtocol(terrain: Scene3D["terrain"]): void {
   const extents = Object.values(terrain.counties ?? {}).map((c) => c.extent);
-  const template = terrain.tiles ?? "";
   maplibregl.addProtocol(TERRAIN_PROTOCOL, async (params, abort) => {
     const m = /^[a-z-]+:\/\/(\d+)\/(\d+)\/(\d+)$/.exec(params.url);
     if (!m) throw new Error("bad terrain tile address");
     const [z, x, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
     const [w, s, e, n] = tileBox(z, x, y);
     if (!extents.some((b) => b[0] <= e && b[2] >= w && b[1] <= n && b[3] >= s)) return { data: await flatTerrainTile() };
-    const url = twinUrl(template.replace("{z}", String(z)).replace("{x}", String(x)).replace("{y}", String(y)));
+    const url = terrainTileUrl(terrain, z, x, y);
+    const ahead = takePrefetched(url);                    // asked for before the map existed (lib/twin3d/terrainPrefetch)
+    if (ahead) { try { return { data: await ahead }; } catch { /* the prefetch failed: ask again, below */ } }
     try {
       return { data: await (await twinFetch(url, abort.signal)).arrayBuffer() };
     } catch (err) {
@@ -94,6 +96,8 @@ function styleFor(terrain: Scene3D["terrain"]): maplibregl.StyleSpecification {
 
 export interface Twin3DMapProps {
   scene: Scene3D;
+  /** The scene's tile stream — already running: it was started when the scene became known (sceneStream.ts). */
+  stream: TileStream;
   selectedRef: string | null;
   place: { place: Place; n: number } | null;
   retry: number;
@@ -102,7 +106,7 @@ export interface Twin3DMapProps {
   onStats: (s: StreamStats) => void;
 }
 
-export function Twin3DMap({ scene, selectedRef, place, retry, onPick, onResolved, onStats }: Twin3DMapProps) {
+export function Twin3DMap({ scene, stream, selectedRef, place, retry, onPick, onResolved, onStats }: Twin3DMapProps) {
   const el = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapboxOverlay | null>(null);
@@ -120,12 +124,10 @@ export function Twin3DMap({ scene, selectedRef, place, retry, onPick, onResolved
     if (!el.current || !scene.buildings.tileset) return;
     const hasTerrain = !!(scene.terrain.available && scene.terrain.tiles);
     if (hasTerrain) registerTerrainProtocol(scene.terrain);
-    const place = PLACES.find((p) => scene.buildings.counties?.[p.key]) ?? PLACES[0];
-    const linked = initialCamera();                       // `at=lon,lat[,zoom]`: a link to a place
-    const start = { center: linked?.center ?? place.center, zoom: linked?.zoom ?? place.zoom };
+    const start = initialView(scene);                     // a place linked in the URL, else the first county with tiles
     const map = new maplibregl.Map({
-      container: el.current, style: styleFor(scene.terrain), center: start.center, zoom: start.zoom, pitch: INITIAL_PITCH,
-      bearing: INITIAL_BEARING, maxPitch: 75, maxZoom: 19, minZoom: Math.max(8, (scene.terrain.min_zoom ?? 8) + 1), attributionControl: false,
+      container: el.current, style: styleFor(scene.terrain), center: start.center, zoom: start.zoom, pitch: start.pitch,
+      bearing: start.bearing, maxPitch: 75, maxZoom: 19, minZoom: Math.max(8, (scene.terrain.min_zoom ?? 8) + 1), attributionControl: false,
     });
     mapRef.current = map;
     map.on("error", () => { /* a failed terrain tile is not fatal: the relief is simply missing there */ });
@@ -141,47 +143,37 @@ export function Twin3DMap({ scene, selectedRef, place, retry, onPick, onResolved
     map.addControl(overlay as unknown as maplibregl.IControl);
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
 
-    const stream = new TileStream({
-      rootUrl: twinUrl(scene.buildings.tileset),
-      fetchJson: async (url, signal) => (await twinFetch(url, signal)).json(),
-      fetchBinary: async (url, signal) => (await twinFetch(url, signal)).arrayBuffer(),
-      onChange: () => setVersion((v) => v + 1),
-      flatten: !hasTerrain,
-    });
     streamRef.current = stream;
+    stream.setOnChange(() => setVersion((v) => v + 1));
 
     let frame = 0;
     const camera = () => {
       frame = 0;
-      // the camera itself (not the point it looks at): position and altitude above sea level, terrain included
-      const tr = map.transform as unknown as { getCameraLngLat: () => maplibregl.LngLat; getCameraAltitude: () => number };
-      const at = tr.getCameraLngLat();
-      const b = map.getBounds();
-      // the ground the view really covers: its four corners on the ground. A corner at or above the horizon (a steep
-      // pitch) has no ground point: then only the box culls.
+      // The camera and the ground it sees, from the view's own parameters (lib/twin3d/geodesy viewGeometry) — NOT from
+      // map.unproject / map.getBounds: with terrain on, those read a pixel back from the GPU for every point, every
+      // frame the camera moves. The camera's height is the map's (terrain under the centre included).
+      const tr = map.transform as unknown as { getCameraAltitude: () => number };
       const { clientWidth: cw, clientHeight: ch } = map.getContainer();
-      const corners = ([[0, 0], [cw, 0], [cw, ch], [0, ch]] as [number, number][]).map((p) => map.unproject(p));
-      const inBox = corners.every((c) => Number.isFinite(c.lng) && Number.isFinite(c.lat)
-        && c.lng >= b.getWest() - 1e-9 && c.lng <= b.getEast() + 1e-9 && c.lat >= b.getSouth() - 1e-9 && c.lat <= b.getNorth() + 1e-9);
-      stream.update({ lon: at.lng, lat: at.lat, height: tr.getCameraAltitude(), viewportHeight: ch || 1,
-                      fovy: (map.getVerticalFieldOfView() * Math.PI) / 180, box: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()],
-                      footprint: inBox ? corners.map((c) => [c.lng, c.lat] as [number, number]) : null });
+      const c = map.getCenter();
+      const fovy = (map.getVerticalFieldOfView() * Math.PI) / 180;
+      const g = viewGeometry({ center: [c.lng, c.lat], zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing(), width: cw || 1, height: ch || 1, fovy });
+      stream.update({ lon: g.lon, lat: g.lat, height: tr.getCameraAltitude(), viewportHeight: ch || 1, fovy, box: g.box, footprint: g.footprint });
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(camera); };
     map.on("move", schedule);
     map.on("load", schedule);
     map.on("idle", () => setVersion((v) => v + 1));
-    stream.start().then(schedule).catch(() => setVersion((v) => v + 1));
+    setVersion((v) => v + 1);                               // draw what the stream already has
     return () => {
       if (frame) cancelAnimationFrame(frame);
-      stream.dispose();
+      stream.setOnChange(() => {});                         // the stream belongs to the view (Twin3DView), not to the map
       map.remove();
       if (hasTerrain) maplibregl.removeProtocol(TERRAIN_PROTOCOL);
       mapRef.current = null; overlayRef.current = null; streamRef.current = null;
       layerData.current.clear();
       usable.current = null;
     };
-  }, [scene]);
+  }, [scene, stream]);
 
   useEffect(() => { if (place) mapRef.current?.flyTo({ center: place.place.center, zoom: place.place.zoom, pitch: INITIAL_PITCH, essential: true }); }, [place]);
   useEffect(() => { if (retry) streamRef.current?.retry(); }, [retry]);
@@ -198,12 +190,17 @@ export function Twin3DMap({ scene, selectedRef, place, retry, onPick, onResolved
     if (selectedRef && (sel.tileId === null || !stream.tile(sel.tileId))) {
       sel.tileId = null; sel.index = -1;
       for (const t of tiles) {
-        const k = (t.columns.building_ref as string[]).indexOf(selectedRef);
+        const k = indexOfRef(t.columns, selectedRef);
         if (k >= 0) { sel.tileId = t.id; sel.index = k; cb.current.onResolved(readBuilding(t.id, t.columns, k)); break; }
       }
     }
 
-    const layers = tiles.map((t) => {
+    // One layer per tile HELD, visible when the tile is part of what is drawn now. A tile that leaves the selection
+    // and comes back (every turn of an orbit, every zoom out and in) keeps its GPU buffers: it is switched off and
+    // on, not destroyed and uploaded again. What is held is bounded by the stream's cache budget.
+    const shown = new Set(tiles.map((t) => t.id));
+    const held = stream.cached();
+    const layers = held.map((t) => {
       const chosen = t.id === sel.tileId ? sel.index : -1;
       const key = String(chosen);
       let cached = layerData.current.get(t.id);
@@ -216,12 +213,12 @@ export function Twin3DMap({ scene, selectedRef, place, retry, onPick, onResolved
         layerData.current.set(t.id, cached);
       }
       return new SolidPolygonLayer({ id: LAYER_PREFIX + t.id, data: cached.data, _normalize: false, extruded: false, filled: true,
-                                     positionFormat: "XYZ", pickable: true, parameters: { depthCompare: "less-equal", depthWriteEnabled: true } } as never);
+                                     positionFormat: "XYZ", pickable: true, visible: shown.has(t.id), parameters: { depthCompare: "less-equal", depthWriteEnabled: true } } as never);
     });
-    const live = new Set(tiles.map((t) => t.id));
+    const live = new Set(held.map((t) => t.id));
     for (const id of layerData.current.keys()) if (!live.has(id)) layerData.current.delete(id);
     overlay.setProps({ layers });
-    layerCount.current = layers.length;
+    layerCount.current = shown.size;
 
     const stats = stream.stats();
     cb.current.onStats(stats);
@@ -250,8 +247,19 @@ export function Twin3DMap({ scene, selectedRef, place, retry, onPick, onResolved
         lon += x; lat += y; top = Math.max(top, m.positions[i * 3 + 2]); foot = Math.min(foot, m.positions[i * 3 + 2]);
         w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y);
       }
+      // (lon, lat): a point that is certainly ON the roof — the centre of the building's largest roof triangle. (The
+      // mean of its vertices can lie outside an L-shaped building or in a courtyard, where a pick finds a neighbour.)
+      let best = -1;
+      for (let q = 0; q + 2 < m.indices.length; q += 3) {
+        const i = m.indices[q], j = m.indices[q + 1], l = m.indices[q + 2];
+        if (i < a || i >= b) continue;
+        if (m.positions[i * 3 + 2] < top - 0.01 || m.positions[j * 3 + 2] < top - 0.01 || m.positions[l * 3 + 2] < top - 0.01) continue;
+        const area = Math.abs((m.positions[j * 3] - m.positions[i * 3]) * (m.positions[l * 3 + 1] - m.positions[i * 3 + 1]) - (m.positions[l * 3] - m.positions[i * 3]) * (m.positions[j * 3 + 1] - m.positions[i * 3 + 1]));
+        if (area > best) { best = area; lon = (m.positions[i * 3] + m.positions[j * 3] + m.positions[l * 3]) / 3; lat = (m.positions[i * 3 + 1] + m.positions[j * 3 + 1] + m.positions[l * 3 + 1]) / 3; }
+      }
+      if (best < 0) { lon /= b - a; lat /= b - a; }
       const row = readBuilding(t.id, t.columns, k);
-      return { tileId: t.id, index: k, ref: row?.properties.buildingRef ?? null, kind: row?.ref.kind ?? null, lon: lon / (b - a), lat: lat / (b - a), top, foot, bbox: [w, s, e, n], drawnBaseM: row?.properties.drawnBaseM ?? null,
+      return { tileId: t.id, index: k, ref: row?.properties.buildingRef ?? null, kind: row?.ref.kind ?? null, lon, lat, top, foot, bbox: [w, s, e, n], drawnBaseM: row?.properties.drawnBaseM ?? null,
                heightKind: row?.properties.heightKind ?? null, heightM: row?.properties.heightM ?? null, baseElevationM: row?.properties.baseElevationM ?? null };
     };
     (window as unknown as { __twin3dE2E?: unknown }).__twin3dE2E = {
@@ -260,11 +268,13 @@ export function Twin3DMap({ scene, selectedRef, place, retry, onPick, onResolved
                       layers: layerCount.current }),
       camera: () => { const m = mapRef.current; return m ? { center: m.getCenter().toArray(), zoom: m.getZoom(), pitch: m.getPitch(), bearing: m.getBearing() } : null; },
       buildings: (limit = 50) => (streamRef.current?.tiles() ?? []).flatMap((t) => Array.from({ length: Math.min(t.mesh.count, limit) }, (_, k) => describe(t, k))),
-      find: (ref: string) => { for (const t of streamRef.current?.tiles() ?? []) { const k = (t.columns.building_ref as string[]).indexOf(ref); if (k >= 0) return describe(t, k); } return null; },
+      find: (ref: string) => { for (const t of streamRef.current?.tiles() ?? []) { const k = indexOfRef(t.columns, ref); if (k >= 0) return describe(t, k); } return null; },
       project: (lon: number, lat: number, h: number) => { const p = viewport()?.project([lon, lat, h]); return p ? { x: p[0], y: p[1] } : null; },
-      pickAt: (x: number, y: number) => {
+      // `radius` 0 = what a click at that pixel selects (the click handler picks the exact pixel); the default 1
+      // tolerates a one-pixel miss and is for locating a building, not for predicting a click
+      pickAt: (x: number, y: number, radius = 1) => {
         try {
-          const hit = overlayRef.current?.pickObject({ x, y, radius: 1 });
+          const hit = overlayRef.current?.pickObject({ x, y, radius });
           const id = hit?.layer?.id.startsWith(LAYER_PREFIX) ? hit.layer.id.slice(LAYER_PREFIX.length) : null;
           const t = id ? streamRef.current?.tile(id) : undefined;
           return t && hit && hit.index >= 0 ? readBuilding(t.id, t.columns, hit.index)?.properties.buildingRef ?? null : null;

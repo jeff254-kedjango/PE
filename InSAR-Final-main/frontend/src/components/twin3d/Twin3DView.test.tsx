@@ -25,7 +25,7 @@ import { parseTile } from "../../lib/twin3d/glb";
 import { readBuilding, type PickedBuilding } from "../../lib/twin3d/identity";
 import type { StreamStats } from "../../lib/twin3d/tileStream";
 import { asset } from "../../test-utils/identityFixtures";
-import { TILE_INFO, scene, tileBytes } from "../../test-utils/twin3dFixtures";
+import { TILE_INFO, countyTileset, rootTileset, scene, tileBytes } from "../../test-utils/twin3dFixtures";
 import { Twin3DView } from "./Twin3DView";
 
 const columns = parseTile(tileBytes()).columns;
@@ -61,6 +61,29 @@ describe("3D city model view", () => {
     expect(notices).toHaveTextContent("Internal engineering use only — not for publication");
     expect(screen.getByTestId("building-none")).toHaveTextContent("1,234 buildings");
     expect(screen.getByTestId("twin3d-status")).toHaveAttribute("data-state", "starting");
+  });
+
+  // 05 P-07: the tile requests of the first view go out BEFORE the map is set up (setting it up keeps the main thread
+  // busy, and a tileset arriving meanwhile could not ask for what it points at)
+  it("asks for the first view's tilesets and tiles first, and sets the map up once they are asked for", async () => {
+    const pending: { url: string; answer: (r: Response) => void }[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => new Promise<Response>((answer) => pending.push({ url: String(url), answer }))));
+    try {
+      render(<Twin3DView />);
+      await screen.findByTestId("twin3d-priming");
+      expect(screen.queryByTestId("scene-stub")).toBeNull();                      // no map yet …
+      await waitFor(() => expect(pending.some((p) => p.url.endsWith("/v1/3d/tiles/tileset.json"))).toBe(true));   // … and the root tileset is asked for
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      pending.find((p) => p.url.endsWith("/v1/3d/tiles/tileset.json"))?.answer(json(rootTileset()));
+      await waitFor(() => expect(pending.some((p) => p.url.endsWith("/nairobi/tileset.json"))).toBe(true));
+      expect(screen.queryByTestId("scene-stub")).toBeNull();                      // the county tileset is still on its way
+      pending.find((p) => p.url.endsWith("/nairobi/tileset.json"))?.answer(json(countyTileset(TILE_INFO.transform, "REPLACE")));
+      await screen.findByTestId("scene-stub");                                    // every tileset of the view is read: the map
+      expect(pending.filter((p) => p.url.endsWith(".glb")).length).toBeGreaterThan(0);          // its tiles were asked for first
+      expect((mapProps.current?.stream as { stats: () => StreamStats }).stats().ready).toBe(true);   // the map is given THAT stream
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("reports loading, idle and empty views", async () => {

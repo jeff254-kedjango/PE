@@ -5,16 +5,23 @@
  * WebGL scene itself is Twin3DMap (loaded on demand, replaced by a stub in unit tests). Selection is by the tile's
  * building reference and lives in the URL (`ref`), like the identity view's `wsp`.
  */
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { TwinApiError, twinApi, type Scene3D } from "../../lib/twinApi";
 import { navigate, useView } from "../../lib/view";
 import type { PickedBuilding } from "../../lib/twin3d/identity";
-import type { StreamStats } from "../../lib/twin3d/tileStream";
+import type { StreamStats, TileStream } from "../../lib/twin3d/tileStream";
 import { Chip, ErrorNote, Spinner } from "../identity/ui";
 import { BuildingPanel } from "./BuildingPanel";
-import { PLACES, type Place } from "./places";
+import { createSceneStream } from "../../lib/twin3d/sceneStream";
+import { clearPrefetched, prefetchTerrain } from "../../lib/twin3d/terrainPrefetch";
+import { PLACES, initialView, type Place } from "./places";
 
-const Twin3DMap = lazy(() => import("./Twin3DMap").then((m) => ({ default: m.Twin3DMap })));
+// The WebGL scene's chunk is requested as soon as this module runs — while the scene description is being asked for —
+// not when the scene is first rendered: one round trip less before the first frame (05 P-07).
+const mapChunk = import("./Twin3DMap");
+/** The longest the map waits for the stream to have asked for the first view's tiles (see `primed` below). */
+const PRIME_WAIT_MS = 2500;
+const Twin3DMap = lazy(() => mapChunk.then((m) => ({ default: m.Twin3DMap })));
 
 export function Twin3DView() {
   const { ref: selectedRef } = useView();
@@ -34,6 +41,29 @@ export function Twin3DView() {
     });
     return () => { alive = false; };
   }, [attempt]);
+
+  // The tile stream starts with the scene, before the map exists: the first view's tilesets and tiles are on their
+  // way while the map chunk loads and the map sets up its WebGL contexts (lib/twin3d/sceneStream.ts).
+  const stream = useMemo(() => {
+    if (!scene?.buildings.available || !scene.buildings.tileset) return null;
+    const wide = window.innerWidth >= 1024;                  // the layout below: the panel is beside the scene
+    const view = initialView(scene);
+    prefetchTerrain(scene.terrain, view.center, view.zoom);  // the terrain tiles the first view is certain to need
+    return createSceneStream(scene, { ...view, width: Math.max(320, window.innerWidth - (wide ? 384 : 0)),
+                                      height: Math.max(240, Math.round((window.innerHeight - 49) * (wide ? 1 : 0.55))) });
+  }, [scene]);
+  useEffect(() => () => { if (stream) { stream.dispose(); clearPrefetched(); } }, [stream]);   // only what this stream's view asked for
+  // The map is set up once the stream has asked for the first view's tiles (TileStream.primed) — or after PRIME_WAIT_MS
+  // at the latest, so that a slow or failing tileset never keeps the map (terrain, navigation) from appearing.
+  const [primed, setPrimed] = useState<TileStream | null>(null);
+  useEffect(() => {
+    if (!stream) return;
+    let alive = true;
+    const go = () => { if (alive) setPrimed(stream); };
+    const timer = window.setTimeout(go, PRIME_WAIT_MS);
+    void stream.primed.then(go);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [stream]);
 
   // the map reports the building it picked, or the one it found for a deep-linked `ref` once its tile has loaded
   const onPick = useCallback((b: PickedBuilding | null) => {
@@ -56,7 +86,7 @@ export function Twin3DView() {
   if (!scene) {
     return <Shell><div className="grid h-full place-items-center" data-testid="twin3d-loading"><Spinner label="Opening the 3D city model…" /></div></Shell>;
   }
-  if (!scene.buildings.available || !scene.buildings.tileset) {
+  if (!stream || !scene.buildings.available || !scene.buildings.tileset) {
     return (
       <Shell>
         <div className="mx-auto mt-16 max-w-md px-4 text-sm" role="note" data-testid="twin3d-not-configured">
@@ -74,7 +104,9 @@ export function Twin3DView() {
       <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[minmax(0,1fr),24rem]">
         <main className="relative min-h-[18rem]">
           <Suspense fallback={<div className="grid h-full place-items-center"><Spinner label="Loading the 3D scene…" /></div>}>
-            <Twin3DMap scene={scene} selectedRef={selectedRef} place={place} retry={retry} onPick={onPick} onResolved={onResolved} onStats={setStats} />
+            {primed === stream
+              ? <Twin3DMap scene={scene} stream={stream} selectedRef={selectedRef} place={place} retry={retry} onPick={onPick} onResolved={onResolved} onStats={setStats} />
+              : <div className="grid h-full place-items-center" data-testid="twin3d-priming"><Spinner label="Loading the 3D scene…" /></div>}
           </Suspense>
 
           {/* above the map's own canvases and controls (MapLibre gives its control container z-index 2) */}

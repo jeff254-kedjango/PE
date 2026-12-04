@@ -1,7 +1,7 @@
 /**
  * Reader of one M6 building tile: a binary glTF 2.0 file with a single triangle primitive, per-vertex feature ids
  * (EXT_mesh_features) and one metadata row per building (EXT_structural_metadata property table) — the format
- * `pe-m6-lod1-tileset/1` written by PE/twin/tiles3d. It reads exactly that; anything else is a TileFormatError and
+ * `pe-m6-lod1-tileset/3` written by PE/twin/tiles3d. It reads exactly that; anything else is a TileFormatError and
  * is shown as a failed tile, never drawn half-understood.
  */
 export class TileFormatError extends Error {
@@ -12,7 +12,6 @@ export type Column = string[] | Float32Array | Int16Array | Uint8Array | Uint16A
 
 export interface ParsedTile {
   positions: Float32Array;       // x east, y up, z -north (glTF axes), metres in the tile frame
-  normals: Float32Array;
   featureIds: Float32Array;
   indices: Uint32Array;
   count: number;                 // buildings in the tile
@@ -20,7 +19,7 @@ export interface ParsedTile {
   extras: Record<string, unknown>;
 }
 
-export const TILE_FORMAT = "pe-m6-lod1-tileset/2";
+export const TILE_FORMAT = "pe-m6-lod1-tileset/3";
 const GLTF_MAGIC = 0x46546c67, JSON_CHUNK = 0x4e4f534a, BIN_CHUNK = 0x004e4942;
 const META: Record<string, (b: ArrayBuffer) => Column> = {
   UINT8: (b) => new Uint8Array(b), INT8: (b) => new Int8Array(b), INT16: (b) => new Int16Array(b),
@@ -55,12 +54,13 @@ export function parseTile(data: ArrayBuffer): ParsedTile {
     const accessor = (i: number) => doc.accessors[i] as { bufferView: number; componentType: number; count: number; type: string };
     const prim = doc.meshes[0].primitives[0];
     if (doc.meshes.length !== 1 || doc.meshes[0].primitives.length !== 1 || (prim.mode ?? 4) !== 4) fail("expects one triangle primitive");
-    const pa = accessor(prim.attributes.POSITION), na = accessor(prim.attributes.NORMAL);
+    // no NORMAL attribute is read: a prism's faces are flat and their orientation is their winding (mesh.ts)
+    const pa = accessor(prim.attributes.POSITION);
     const fa = accessor(prim.attributes._FEATURE_ID_0), ia = accessor(prim.indices);
-    if (pa.componentType !== 5126 || na.componentType !== 5126 || fa.componentType !== 5126 || ia.componentType !== 5125) fail("unexpected component types");
-    const positions = new Float32Array(raw(pa.bufferView)), normals = new Float32Array(raw(na.bufferView));
+    if (pa.componentType !== 5126 || fa.componentType !== 5126 || ia.componentType !== 5125) fail("unexpected component types");
+    const positions = new Float32Array(raw(pa.bufferView));
     const featureIds = new Float32Array(raw(fa.bufferView)), indices = new Uint32Array(raw(ia.bufferView));
-    if (positions.length !== pa.count * 3 || normals.length !== positions.length || featureIds.length !== pa.count || indices.length !== ia.count || indices.length % 3 !== 0) {
+    if (positions.length !== pa.count * 3 || featureIds.length !== pa.count || indices.length !== ia.count || indices.length % 3 !== 0) {
       fail("mesh arrays disagree with their accessors");
     }
     const meta = doc.extensions.EXT_structural_metadata;
@@ -92,7 +92,7 @@ export function parseTile(data: ArrayBuffer): ParsedTile {
     const extras = (doc.asset?.extras ?? {}) as Record<string, unknown>;
     // another format version carries other metadata (/1 wrote an unknown surface elevation as 0): not read as this one
     if (extras.format !== TILE_FORMAT) fail(`tile format ${String(extras.format)} is not ${TILE_FORMAT}`);
-    return { positions, normals, featureIds, indices, count, columns, extras };
+    return { positions, featureIds, indices, count, columns, extras };
   } catch (err) {
     if (err instanceof TileFormatError) throw err;
     return fail("malformed tile content");

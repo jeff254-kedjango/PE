@@ -1,0 +1,592 @@
+{
+ "profile": "LC",
+ "mode": "gputrace",
+ "renderer": "deck.gl — the twin client (MapLibre + deck.gl)",
+ "started_utc": "2026-12-03T20:13:19.457Z",
+ "finished_utc": "2026-12-03T20:14:05.316Z",
+ "environment": {
+  "client_host": {
+   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+   "logical_cpus": 8,
+   "memory_gb": 7.6,
+   "platform": "linux 6.6.87.2-microsoft-standard-WSL2"
+  },
+  "browser": {
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "webgl_renderer": "ANGLE (Microsoft Corporation, D3D12 (Intel(R) UHD Graphics 620), OpenGL 4.1)",
+   "logical_cpus": 8,
+   "device_memory_gb": null
+  },
+  "gl": "hardware (headed Chromium on a virtual display (Xvfb): no desktop window)",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:46401) and the Cesium bench page (:35159)",
+  "server": "DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)",
+  "web_client": "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview",
+  "cache": "cold: a fresh browser context per observation / run; the API sends no-store",
+  "node": "v22.23.2"
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-hardening-scratch/n3",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 1552454,
+  "tiles": 3188,
+  "counties": {
+   "nairobi": 1552454
+  }
+ },
+ "locations": [
+  {
+   "key": "nairobi-core",
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  }
+ ],
+ "git": "33784ba834937d866d374f1d0fcd5cff8e35bab6+36-uncommitted-paths",
+ "measure": "gputrace (diagnostic; not P-08)",
+ "location": "nairobi-core",
+ "seconds": 20,
+ "frames": 13,
+ "top_tasks": [
+  {
+   "what": "GPU Process / CrGpuMain :: ThreadControllerImpl::RunTask",
+   "total_ms": 20250,
+   "count": 729,
+   "max_ms": 3576
+  },
+  {
+   "what": "GPU Process / CrGpuMain :: Scheduler::RunTask",
+   "total_ms": 18507,
+   "count": 536,
+   "max_ms": 3576
+  },
+  {
+   "what": "GPU Process / CrGpuMain :: GLContextEGL::MakeCurrent",
+   "total_ms": 16419,
+   "count": 214,
+   "max_ms": 3541
+  },
+  {
+   "what": "GPU Process / CrGpuMain :: GpuChannel::ExecuteDeferredRequest",
+   "total_ms": 14657,
+   "count": 490,
+   "max_ms": 3359
+  },
+  {
+   "what": "Renderer / CrRendererMain :: ThreadControllerImpl::RunTask",
+   "total_ms": 8688,
+   "count": 1484,
+   "max_ms": 6389
+  },
+  {
+   "what": "Renderer / CrRendererMain :: ProxyMain::BeginMainFrame",
+   "total_ms": 8179,
+   "count": 17,
+   "max_ms": 6389
+  },
+  {
+   "what": "Renderer / CrRendererMain :: GLES2Implementation::CheckFramebufferStatus",
+   "total_ms": 6842,
+   "count": 2,
+   "max_ms": 6129
+  },
+  {
+   "what": "Renderer / CrRendererMain :: ImplementationBase::WaitForCmd",
+   "total_ms": 6842,
+   "count": 2,
+   "max_ms": 6128
+  },
+  {
+   "what": "Renderer / CrRendererMain :: CommandBufferHelper::Finish",
+   "total_ms": 6842,
+   "count": 2,
+   "max_ms": 6128
+  },
+  {
+   "what": "Renderer / CrRendererMain :: CommandBufferProxyImpl::WaitForGetOffset",
+   "total_ms": 6841,
+   "count": 2,
+   "max_ms": 6127
+  },
+  {
+   "what": "Renderer / CrRendererMain :: GpuChannel::WaitForGetOffsetInRange",
+   "total_ms": 6841,
+   "count": 2,
+   "max_ms": 6127
+  },
+  {
+   "what": "GPU Process / CrGpuMain :: CommandBuffer::Flush",
+   "total_ms": 3444,
+   "count": 470,
+   "max_ms": 161
+  },
+  {
+   "what": "GPU Process / CrGpuMain :: CommandBufferStub::OnAsyncFlush",
+   "total_ms": 3442,
+   "count": 470,
+   "max_ms": 161
+  },
+  {
+   "what": "GPU Process / CrGpuMain :: CommandBufferService:PutChanged",
+   "total_ms": 3434,
+   "count": 470,
+   "max_ms": 161
+  },
+  {
+   "what": "GPU Process / CrGpuMain :: WebGL",
+   "total_ms": 3389,
+   "count": 432,
+   "max_ms": 161
+  },
+  {
+   "what": "GPU Process / CrGpuMain :: CommandBufferStub::PerformWork",
+   "total_ms": 1440,
+   "count": 86,
+   "max_ms": 346
+  },
+  {
+   "what": "Renderer / ThreadPoolForegroundWorker :: ThreadPool_RunTask",
+   "total_ms": 1003,
+   "count": 1439,
+   "max_ms": 43
+  },
+  {
+   "what": "Renderer / CrRendererMain :: BlinkScheduler_PerformMicrotaskCheckpoint",
+   "total_ms": 869,
+   "count": 1484,
+   "max_ms": 83
+  },
+  {
+   "what": "Browser / CrBrowserMain :: ThreadControllerImpl::RunTask",
+   "total_ms": 399,
+   "count": 3685,
+   "max_ms": 21
+  },
+  {
+   "what": "GPU Process / CrGpuMain :: SkiaOutputSurfaceImplOnGpu::SwapBuffers",
+   "total_ms": 259,
+   "count": 13,
+   "max_ms": 36
+  },
+  {
+   "what": "GPU Process / CrGpuMain :: Graphics.Pipeline",
+   "total_ms": 259,
+   "count": 26,
+   "max_ms": 35
+  },
+  {
+   "what": "GPU Process / CrGpuMain :: NativeViewGLSurfaceEGL:RealSwapBuffers",
+   "total_ms": 249,
+   "count": 13,
+   "max_ms": 35
+  },
+  {
+   "what": "Browser / CrBrowserMain :: Receive mojo message",
+   "total_ms": 221,
+   "count": 1340,
+   "max_ms": 13
+  },
+  {
+   "what": "Renderer / CrRendererMain :: SimpleWatcher::OnHandleReady",
+   "total_ms": 213,
+   "count": 225,
+   "max_ms": 16
+  },
+  {
+   "what": "Browser / ThreadPoolForegroundWorker :: ThreadPool_RunTask",
+   "total_ms": 159,
+   "count": 6574,
+   "max_ms": 29
+  },
+  {
+   "what": "GPU Process / VizCompositorThread :: ThreadControllerImpl::RunTask",
+   "total_ms": 142,
+   "count": 1561,
+   "max_ms": 8
+  },
+  {
+   "what": "Renderer / Compositor :: ThreadControllerImpl::RunTask",
+   "total_ms": 141,
+   "count": 569,
+   "max_ms": 12
+  },
+  {
+   "what": "Renderer / Compositor :: Graphics.Pipeline",
+   "total_ms": 114,
+   "count": 575,
+   "max_ms": 12
+  },
+  {
+   "what": "GPU Process / Chrome_ChildIOThread :: EpollEvent",
+   "total_ms": 109,
+   "count": 794,
+   "max_ms": 7
+  },
+  {
+   "what": "Renderer / Chrome_ChildIOThread :: ThreadControllerImpl::RunTask",
+   "total_ms": 97,
+   "count": 1468,
+   "max_ms": 3
+  },
+  {
+   "what": "Renderer / CrRendererMain :: CommandBufferHelper::Flush",
+   "total_ms": 97,
+   "count": 441,
+   "max_ms": 8
+  },
+  {
+   "what": "Renderer / DedicatedWorker thread :: ThreadControllerImpl::RunTask",
+   "total_ms": 83,
+   "count": 24,
+   "max_ms": 32
+  },
+  {
+   "what": "Browser / CrBrowserMain :: SimpleWatcher::OnHandleReady",
+   "total_ms": 82,
+   "count": 364,
+   "max_ms": 7
+  },
+  {
+   "what": "Browser / Chrome_IOThread :: EpollEvent",
+   "total_ms": 81,
+   "count": 873,
+   "max_ms": 3
+  },
+  {
+   "what": "Renderer / Chrome_ChildIOThread :: EpollEvent",
+   "total_ms": 81,
+   "count": 556,
+   "max_ms": 9
+  },
+  {
+   "what": "Renderer / DedicatedWorker thread :: SimpleWatcher::OnHandleReady",
+   "total_ms": 80,
+   "count": 4,
+   "max_ms": 31
+  },
+  {
+   "what": "Renderer / Compositor :: EpollEvent",
+   "total_ms": 72,
+   "count": 300,
+   "max_ms": 6
+  },
+  {
+   "what": "Browser / Chrome_IOThread :: ThreadControllerImpl::RunTask",
+   "total_ms": 70,
+   "count": 1449,
+   "max_ms": 12
+  },
+  {
+   "what": "GPU Process / VizCompositorThread :: Graphics.Pipeline",
+   "total_ms": 62,
+   "count": 613,
+   "max_ms": 5
+  },
+  {
+   "what": "Browser / Chrome_IOThread :: SimpleWatcher::OnHandleReady",
+   "total_ms": 60,
+   "count": 495,
+   "max_ms": 12
+  },
+  {
+   "what": "GPU Process / CrGpuMain :: RendererRasterWorker",
+   "total_ms": 58,
+   "count": 49,
+   "max_ms": 15
+  },
+  {
+   "what": "Renderer / Compositor :: SimpleWatcher::OnHandleReady",
+   "total_ms": 56,
+   "count": 308,
+   "max_ms": 6
+  },
+  {
+   "what": "Renderer / CrRendererMain :: CommandBufferProxyImpl::Flush",
+   "total_ms": 52,
+   "count": 438,
+   "max_ms": 3
+  },
+  {
+   "what": "GPU Process / CrGpuMain :: RasterDecoderImpl::DoEndRasterCHROMIUM",
+   "total_ms": 49,
+   "count": 19,
+   "max_ms": 15
+  },
+  {
+   "what": "GPU Process / CrGpuMain :: RasterDecoderImpl::DoEndRasterCHROMIUM::Flush",
+   "total_ms": 49,
+   "count": 19,
+   "max_ms": 15
+  }
+ ],
+ "longest_tasks": [
+  {
+   "who": "Renderer / CrRendererMain",
+   "name": "ThreadControllerImpl::RunTask",
+   "ms": 6389,
+   "args": "{\"src_file\":\"cc/trees/proxy_impl.cc\",\"src_func\":\"ScheduledActionSendBeginMainFrame\",\"src_line\":849}"
+  },
+  {
+   "who": "Renderer / CrRendererMain",
+   "name": "ProxyMain::BeginMainFrame",
+   "ms": 6389,
+   "args": "{\"begin_frame_id\":1575,\"main_frame_pipeline\":{\"main_frame_id\":5210826526214551000,\"step\":\"BEGIN_MAIN_FRAME\"}}"
+  },
+  {
+   "who": "Renderer / CrRendererMain",
+   "name": "GLES2Implementation::CheckFramebufferStatus",
+   "ms": 6129,
+   "args": "{}"
+  },
+  {
+   "who": "Renderer / CrRendererMain",
+   "name": "ImplementationBase::WaitForCmd",
+   "ms": 6128,
+   "args": "{}"
+  },
+  {
+   "who": "Renderer / CrRendererMain",
+   "name": "CommandBufferHelper::Finish",
+   "ms": 6128,
+   "args": "{}"
+  },
+  {
+   "who": "Renderer / CrRendererMain",
+   "name": "CommandBufferProxyImpl::WaitForGetOffset",
+   "ms": 6127,
+   "args": "{\"end\":50447,\"start\":50447}"
+  },
+  {
+   "who": "Renderer / CrRendererMain",
+   "name": "GpuChannel::WaitForGetOffsetInRange",
+   "ms": 6127,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "ThreadControllerImpl::RunTask",
+   "ms": 3576,
+   "args": "{\"src_file\":\"gpu/command_buffer/service/scheduler.cc\",\"src_func\":\"RunNextTask\",\"src_line\":654}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "Scheduler::RunTask",
+   "ms": 3576,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "GLContextEGL::MakeCurrent",
+   "ms": 3541,
+   "args": "{\"context\":\"0x4\",\"surface\":\"0x3f9c00617e80\"}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "ThreadControllerImpl::RunTask",
+   "ms": 3359,
+   "args": "{\"src_file\":\"gpu/command_buffer/service/scheduler.cc\",\"src_func\":\"RunNextTask\",\"src_line\":654}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "Scheduler::RunTask",
+   "ms": 3359,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "GpuChannel::ExecuteDeferredRequest",
+   "ms": 3359,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "GLContextEGL::MakeCurrent",
+   "ms": 3254,
+   "args": "{\"context\":\"0x6\",\"surface\":\"0x3f9c00025cc0\"}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "ThreadControllerImpl::RunTask",
+   "ms": 2015,
+   "args": "{\"src_file\":\"gpu/command_buffer/service/scheduler.cc\",\"src_func\":\"RunNextTask\",\"src_line\":654}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "Scheduler::RunTask",
+   "ms": 2015,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "GpuChannel::ExecuteDeferredRequest",
+   "ms": 2015,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "GLContextEGL::MakeCurrent",
+   "ms": 1853,
+   "args": "{\"context\":\"0x6\",\"surface\":\"0x3f9c00025cc0\"}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "ThreadControllerImpl::RunTask",
+   "ms": 1824,
+   "args": "{\"src_file\":\"gpu/command_buffer/service/scheduler.cc\",\"src_func\":\"RunNextTask\",\"src_line\":654}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "Scheduler::RunTask",
+   "ms": 1824,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "GpuChannel::ExecuteDeferredRequest",
+   "ms": 1824,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "GLContextEGL::MakeCurrent",
+   "ms": 1819,
+   "args": "{\"context\":\"0x6\",\"surface\":\"0x3f9c00025cc0\"}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "ThreadControllerImpl::RunTask",
+   "ms": 1455,
+   "args": "{\"src_file\":\"gpu/command_buffer/service/scheduler.cc\",\"src_func\":\"RunNextTask\",\"src_line\":654}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "Scheduler::RunTask",
+   "ms": 1455,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "GpuChannel::ExecuteDeferredRequest",
+   "ms": 1455,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "ThreadControllerImpl::RunTask",
+   "ms": 1409,
+   "args": "{\"src_file\":\"gpu/command_buffer/service/scheduler.cc\",\"src_func\":\"RunNextTask\",\"src_line\":654}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "Scheduler::RunTask",
+   "ms": 1409,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "GpuChannel::ExecuteDeferredRequest",
+   "ms": 1409,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "GLContextEGL::MakeCurrent",
+   "ms": 1308,
+   "args": "{\"context\":\"0x6\",\"surface\":\"0x3f9c00025cc0\"}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "GLContextEGL::MakeCurrent",
+   "ms": 1284,
+   "args": "{\"context\":\"0x6\",\"surface\":\"0x3f9c00025cc0\"}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "ThreadControllerImpl::RunTask",
+   "ms": 1122,
+   "args": "{\"src_file\":\"gpu/command_buffer/service/scheduler.cc\",\"src_func\":\"RunNextTask\",\"src_line\":654}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "Scheduler::RunTask",
+   "ms": 1122,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "GpuChannel::ExecuteDeferredRequest",
+   "ms": 1122,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "GLContextEGL::MakeCurrent",
+   "ms": 1067,
+   "args": "{\"context\":\"0x6\",\"surface\":\"0x3f9c00025cc0\"}"
+  },
+  {
+   "who": "Renderer / CrRendererMain",
+   "name": "ThreadControllerImpl::RunTask",
+   "ms": 947,
+   "args": "{\"src_file\":\"cc/trees/proxy_impl.cc\",\"src_func\":\"ScheduledActionSendBeginMainFrame\",\"src_line\":849}"
+  },
+  {
+   "who": "Renderer / CrRendererMain",
+   "name": "ProxyMain::BeginMainFrame",
+   "ms": 947,
+   "args": "{\"begin_frame_id\":1396,\"main_frame_pipeline\":{\"main_frame_id\":5210826526214548000,\"step\":\"BEGIN_MAIN_FRAME\"}}"
+  },
+  {
+   "who": "Renderer / CrRendererMain",
+   "name": "GLES2Implementation::CheckFramebufferStatus",
+   "ms": 714,
+   "args": "{}"
+  },
+  {
+   "who": "Renderer / CrRendererMain",
+   "name": "ImplementationBase::WaitForCmd",
+   "ms": 713,
+   "args": "{}"
+  },
+  {
+   "who": "Renderer / CrRendererMain",
+   "name": "CommandBufferHelper::Finish",
+   "ms": 713,
+   "args": "{}"
+  },
+  {
+   "who": "Renderer / CrRendererMain",
+   "name": "CommandBufferProxyImpl::WaitForGetOffset",
+   "ms": 713,
+   "args": "{\"end\":35960,\"start\":35960}"
+  },
+  {
+   "who": "Renderer / CrRendererMain",
+   "name": "GpuChannel::WaitForGetOffsetInRange",
+   "ms": 713,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "ThreadControllerImpl::RunTask",
+   "ms": 346,
+   "args": "{\"chrome_task_annotator\":{\"delay_policy\":\"PRECISE\",\"task_delay_us\":1986},\"src_file\":\"gpu/ipc/service/command_buffer_stub.cc\",\"src_func\":\"ScheduleDelayedWork\",\"s"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "CommandBufferStub::PerformWork",
+   "ms": 346,
+   "args": "{}"
+  },
+  {
+   "who": "GPU Process / CrGpuMain",
+   "name": "GLContextEGL::MakeCurrent",
+   "ms": 346,
+   "args": "{\"context\":\"0x6\",\"surface\":\"0x3f9c00025cc0\"}"
+  }
+ ]
+}

@@ -43,9 +43,10 @@ class Params:
     nominal_height_m: float = 3.0
     max_source_height_m: float = 400.0
     skirt_m: float = 3.0
-    max_per_tile: int = 5000
-    parent_keep: int = 1000
-    error_divisor: float = 20.0
+    max_per_tile: int = 1500         # a leaf tile's buildings (02 §7.2 allows up to 5,000; README "Format /3")
+    parent_keep: int = 500           # the largest buildings an inner tile shows for its whole area
+    subtree_max_tiles: int = tileset.SUBTREE_MAX_TILES
+    error_scale: float = 1.0
     min_tolerance_m: float = mesh.MIN_TOLERANCE_M
     bbox: tuple | None = None        # tuple of (west, south, east, north): only candidates whose centroid is inside
 
@@ -108,7 +109,7 @@ def _grid(county):
 
 
 def build_tile(rows, county: str, path: str, tile_no: int, plan_digest: str, params: Params, grid, idmap,
-               tiles_dir: Path) -> dict:
+               tiles_dir: Path, leaf: bool = True) -> dict:
     """Mesh, encode, self-validate and durably publish one tile; -> its journal record."""
     n = len(rows)
     lon = np.array([r[3] for r in rows], dtype=np.float64)
@@ -140,10 +141,10 @@ def build_tile(rows, county: str, path: str, tile_no: int, plan_digest: str, par
               round(float(base.mean()), 1))
     m = mesh.build(geoms, base - params.skirt_m, base + h_m, origin, params.min_tolerance_m)
     not_drawn = [[rows[k][1], unreadable.get(k, reason)] for k, reason in m.not_drawn]
-    rec = {"path": path, "tile_no": tile_no, "plan_digest": plan_digest, "planned": n, "features": len(m.kept),
-           "not_extruded": not_drawn, "height_notes": notes, "geometry_ops": {
+    rec = {"path": path, "tile_no": tile_no, "leaf": bool(leaf), "plan_digest": plan_digest, "planned": n,
+           "features": len(m.kept), "not_extruded": not_drawn, "height_notes": notes, "geometry_ops": {
                k: v for k, v in m.stats.items() if k in ("vertices_merged_or_collinear", "holes_dropped",
-                                                         "parts_dropped", "sliver_triangles_removed")},
+                                                         "parts_dropped")},
            "tolerance_m": round(m.stats.get("tolerance_m", params.min_tolerance_m), 6)}
     if not m.kept:
         rec.update(empty=True, bytes=0, sha256=None, uri=None, vertices=0, triangles=0, counts={}, levels_asserted=0,
@@ -152,7 +153,7 @@ def build_tile(rows, county: str, path: str, tile_no: int, plan_digest: str, par
     kept = m.kept
     refs = [idmap.resolve(rows[k][1]) for k in kept]
     table = {
-        "building_ref": [r[0] for r in refs], "identity_kind": [r[1] for r in refs], "wsp_id": [r[2] for r in refs],
+        "identity_kind": [r[1] for r in refs], "wsp_id": [r[2] for r in refs],
         "candidate_id": [rows[k][1] for k in kept], "evidence_status": [rows[k][8] for k in kept],
         "canonical_source": [rows[k][6] for k in kept], "canonical_footprint_id": [rows[k][5] for k in kept],
         "n_sources": np.array([rows[k][7] for k in kept], dtype=np.uint8),
@@ -160,9 +161,11 @@ def build_tile(rows, county: str, path: str, tile_no: int, plan_digest: str, par
         "levels": levels[kept],
         "base_elevation_m": np.where(has_surface[kept], surface[kept], NO_ELEVATION).astype(np.float32),
         "drawn_base_m": base[kept].astype(np.float32)}
+    if any(r[2] for r in refs):
+        table["building_ref"] = [r[0] for r in refs]      # only where it says something candidate_id does not
     extras = {"county": county, "tile": path, "processing_run_id": params.processing_run_id,
               "identity_scope": params.identity_scope}
-    data = glb.encode(m.positions, m.normals, m.feature_ids, m.indices, table, extras)
+    data = glb.encode(m.positions, m.feature_ids, m.indices, table, extras)
     # extent of what is drawn: the ring vertices of the kept features, wall foot to roof
     ext = np.concatenate([ring for k in kept for poly in geoms[k] for ring in poly])
     z = [float((base[kept] - params.skirt_m).min()), float((base[kept] + h_m[kept]).max())]
@@ -198,15 +201,15 @@ def build_tile(rows, county: str, path: str, tile_no: int, plan_digest: str, par
 
 
 def _build_batch(staged, county, tiles, params_dict, tiles_dir):
-    """Worker task: `tiles` = [(tile_no, path, plan_digest), …]; -> (records, peak RSS MB)."""
+    """Worker task: `tiles` = [(tile_no, path, plan_digest, leaf), …]; -> (records, peak RSS MB)."""
     params = Params(**params_dict)
     if params.bbox is not None:
         params = Params(**dict(params_dict, bbox=tuple(tuple(b) for b in params.bbox)))
     rows = inventory.read_staged(Path(staged), [t[0] for t in tiles])
     out = []
-    for tile_no, path, digest in tiles:
+    for tile_no, path, digest, leaf in tiles:
         out.append(build_tile(rows[tile_no], county, path, tile_no, digest, params, _grid(county), _W["identity"],
-                              Path(tiles_dir)))
+                              Path(tiles_dir), leaf))
     return out, _peak_rss_mb()
 
 
@@ -287,7 +290,7 @@ def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, work
                 ids = idx["ids"]
                 nodes = quadtree.plan(idx["lon"], idx["lat"], idx["area"], ids, params.max_per_tile,
                                       params.parent_keep)
-                digests = {n.path: hashlib.sha256((fp_sha + "\n" + county + "/" + n.path + "\n"
+                digests = {n.path: hashlib.sha256((fp_sha + "\n" + county + "/" + n.path + ("\nleaf\n" if n.leaf else "\ninner\n")
                                                    + "\n".join(ids[n.members])).encode()).hexdigest()
                            for n in nodes}
                 journal_path = work / f"{county}.journal.jsonl"
@@ -308,7 +311,7 @@ def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, work
                     inventory.stage(con, run, county, ids[sel], nos, staged)
                     batches, cur, size = [], [], 0
                     for n in todo:
-                        cur.append((n.tile_no, n.path, digests[n.path]))
+                        cur.append((n.tile_no, n.path, digests[n.path], n.leaf))
                         size += len(n.members)
                         if size >= BATCH_BUILDINGS:
                             batches.append(cur)
@@ -334,9 +337,18 @@ def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, work
                 raise Tiles3DError(f"{county}: {len(foreign)} file(s) in {tiles_dir} belong to no planned tile "
                                    f"(e.g. {foreign[0]}); the output is left as it is")
             extras = {"processing_run_id": run.processing_run_id, "identity_scope": idmap.scope}
-            doc, placed = tileset.county_tileset(county, nodes, records, params.error_divisor, extras)
+            doc, placed, subtrees = tileset.county_tileset(county, nodes, records, params.error_scale, extras,
+                                                           params.subtree_max_tiles)
             cm = _county_manifest(nodes, records, idx)
+            stray = sorted(p.name for p in cdir.glob("subtree-*.json") if p.name not in subtrees)
+            if stray:
+                raise Tiles3DError(f"{county}: {len(stray)} subtree file(s) in {cdir} belong to no planned subtree "
+                                   f"(e.g. {stray[0]}); the output is left as it is")
+            cm["tilesets"] = []
             if doc is not None:
+                for uri, sub in sorted(subtrees.items()):          # subtrees first: the county tileset refers to them
+                    sha = durable.publish_json(cdir / uri, sub)
+                    cm["tilesets"].append({"uri": uri, "sha256": sha, "bytes": (cdir / uri).stat().st_size})
                 cm["tileset_sha256"] = durable.publish_json(cdir / "tileset.json", doc)
                 cm["region"], cm["geometric_error"] = placed["region"], placed["geometric_error"]
             else:
@@ -346,7 +358,8 @@ def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, work
             secs = round(time.time() - t0, 1)
             report["counties"][county] = {"seconds": secs, "tiles_built": len(todo), "tiles_kept": kept,
                                           "journal_lines_unreadable": torn, "stale_temporaries_removed": stale}
-            log(f"{county}: {cm['buildings']} buildings in {len(cm['tiles'])} tiles ({len(todo)} built, {kept} kept), "
+            log(f"{county}: {cm['buildings']} buildings in {len(cm['tiles'])} tiles ({cm['leaf_tiles']} leaves; "
+                f"{len(todo)} built, {kept} kept), "
                 f"{cm['bytes'] / 1e6:.1f} MB, {secs} s")
 
     with_content = {c: {"region": m["region"], "geometric_error": m["geometric_error"]}
@@ -357,6 +370,8 @@ def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, work
         with_content, {"processing_run_id": run.processing_run_id, "identity_scope": idmap.scope}))
     totals = {"buildings": sum(m["buildings"] for m in county_out.values()),
               "tiles": sum(len(m["tiles"]) for m in county_out.values()),
+              "leaf_tiles": sum(m["leaf_tiles"] for m in county_out.values()),
+              "tileset_files": 1 + sum(1 + len(m["tilesets"]) for m in county_out.values() if m["tiles"]),
               "bytes": sum(m["bytes"] for m in county_out.values()),
               "triangles": sum(m["triangles"] for m in county_out.values()),
               "not_extruded": sum(len(m["not_extruded"]) for m in county_out.values())}
@@ -380,11 +395,22 @@ def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, work
             "drawn_base_m": "where the prism is drawn from: base_elevation_m when known, otherwise a drawing fallback "
                             "(" + FALLBACK_RULE + ") that is not an elevation",
             "buildings_without_surface_elevation": sum(m["no_surface"] for m in county_out.values())},
+        "tiling": {"refine": "REPLACE",
+                   "rule": "a leaf tile holds every building of its area; an inner tile holds the parent_keep largest "
+                           "of its area and is replaced by its children. Every building is in exactly one LEAF; the "
+                           "totals count leaves (inner tiles repeat buildings of their subtree)",
+                   "max_per_tile": params.max_per_tile, "parent_keep": params.parent_keep,
+                   "subtree_max_tiles": params.subtree_max_tiles,
+                   "geometric_error": f"inner tile: {params.error_scale:g} x the side of a square of the footprint "
+                                      f"area of the largest building the tile leaves out; leaf: 0"},
         "geometry": {"frame": "tile-local east-north-up at the tile origin (through ECEF), stored in glTF axes",
-                     "orientation": "counter-clockwise seen from outside; roof + walls, no floor",
-                     "operations": "vertices closer than the tolerance merged, near-collinear vertices dropped, "
-                                   "slivers below the tolerance removed after float32 rounding — counted per county; "
-                                   "the inventory geometry is not changed",
+                     "orientation": "counter-clockwise seen from outside; roof + walls, no floor; no stored normals "
+                                    "(flat faces; no directed edge is used by two triangles)",
+                     "vertices": "two per footprint vertex (wall foot, roof), shared by the roof and the walls",
+                     "operations": "positions are rounded to float32 first; vertices closer than the tolerance are "
+                                   "merged and near-collinear vertices dropped on those stored values, then the "
+                                   "footprint is triangulated — counted per county; the inventory geometry is not "
+                                   "changed",
                      "min_tolerance_m": params.min_tolerance_m},
         "parameters": fp["params"], "counties": county_out, "totals": totals,
         "tileset": "tileset.json", "tileset_sha256": root_sha}
@@ -398,25 +424,33 @@ def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, work
 
 
 def _county_manifest(nodes, records, idx) -> dict:
+    """Counts are of the LEAVES (every building once); bytes, vertices and triangles are of all the tiles."""
     tiles, counts, notes, ops, not_extruded = [], {}, {}, {}, []
-    levels = no_surface = 0
+    levels = no_surface = buildings = 0
     for n in nodes:
         r = records[n.path]
-        not_extruded.extend(r.get("not_extruded", []))
-        for k, v in r.get("height_notes", {}).items():
-            notes[k] = notes.get(k, 0) + v
+        if n.leaf:
+            not_extruded.extend(r.get("not_extruded", []))
+            for k, v in r.get("height_notes", {}).items():
+                notes[k] = notes.get(k, 0) + v
         for k, v in r.get("geometry_ops", {}).items():
             ops[k] = ops.get(k, 0) + v
         if r.get("empty"):
             continue
-        tiles.append({k: r[k] for k in ("path", "uri", "bytes", "sha256", "features", "vertices", "triangles")})
+        tiles.append({**{k: r[k] for k in ("path", "uri", "bytes", "sha256", "features", "vertices", "triangles")},
+                      "leaf": bool(n.leaf)})
+        if not n.leaf:
+            continue
+        buildings += r["features"]
         for group, d in r["counts"].items():
             g = counts.setdefault(group, {})
             for k, v in d.items():
                 g[k] = g.get(k, 0) + v
         levels += r["levels_asserted"]
         no_surface += r["no_surface"]
-    return {"buildings": sum(t["features"] for t in tiles), "bytes": sum(t["bytes"] for t in tiles),
+    return {"buildings": buildings, "bytes": sum(t["bytes"] for t in tiles),
+            "leaf_tiles": sum(1 for t in tiles if t["leaf"]),
+            "buildings_repeated_in_inner_tiles": sum(t["features"] for t in tiles if not t["leaf"]),
             "triangles": sum(t["triangles"] for t in tiles), "vertices": sum(t["vertices"] for t in tiles),
             "candidates_in_county": idx["county_candidates"], "candidates_selected": int(len(idx["ids"])),
             "counts": {g: dict(sorted(d.items())) for g, d in sorted(counts.items())},

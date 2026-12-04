@@ -1,0 +1,16 @@
+tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:50607) and the Cesium bench page (:50531)
+qdisc prio 1: root refcnt 2 bands 4 priomap 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2
+qdisc netem 10: parent 1:1 limit 100000 delay 50ms loss 1% rate 10Mbit
+qdisc netem 20: parent 1:2 limit 100000 delay 50ms loss 1% rate 2Mbit
+filter parent 1: protocol ip pref 1 u32 chain 0 
+filter parent 1: protocol ip pref 1 u32 chain 0 fh 800: ht divisor 1 
+filter parent 1: protocol ip pref 1 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 flowid 1:1 not_in_hw 
+  match c5af0000/ffff0000 at 20
+filter parent 1: protocol ip pref 1 u32 chain 0 fh 800::801 order 2049 key ht 800 bkt 0 flowid 1:1 not_in_hw 
+  match c5630000/ffff0000 at 20
+filter parent 1: protocol ip pref 2 u32 chain 0 
+filter parent 1: protocol ip pref 2 u32 chain 0 fh 801: ht divisor 1 
+filter parent 1: protocol ip pref 2 u32 chain 0 fh 801::800 order 2048 key ht 801 bkt 0 flowid 1:2 not_in_hw 
+  match 0000c5af/0000ffff at 20
+filter parent 1: protocol ip pref 2 u32 chain 0 fh 801::801 order 2049 key ht 801 bkt 0 flowid 1:2 not_in_hw 
+  match 0000c563/0000ffff at 20

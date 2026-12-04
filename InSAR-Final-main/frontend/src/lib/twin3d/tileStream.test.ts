@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { TileStream } from "./tileStream";
 import type { Camera } from "./tileset";
-import { countyTileset, rootTileset, tileBytes } from "../../test-utils/twin3dFixtures";
+import { TILE_INFO, countyTileset, countyWithSubtree, rootTileset, tileBytes } from "../../test-utils/twin3dFixtures";
 
 const near: Camera = { lon: 36.81, lat: -1.3, height: 2600, viewportHeight: 768, fovy: 0.6435, box: null };
 const far: Camera = { ...near, height: 30000 };      // the root is refined (county roots appear), the county root is not
@@ -46,6 +46,100 @@ describe("building tile streaming", () => {
     expect(h.onChange).toHaveBeenCalled();
     h.stream.update(far);
     expect(h.stream.stats()).toMatchObject({ wanted: 1, drawn: 1, cached: 5 });   // the children stay cached, not drawn
+  });
+
+  // format /3 (REPLACE): opening close up asks for the tiles in view and for none of their ancestors
+  it("with replacement refinement fetches the leaves in view, not the tiles above them, through a subtree file", async () => {
+    const { county, subtree } = countyWithSubtree();
+    const calls: string[] = [];
+    const stream = new TileStream({ rootUrl: "/t/tileset.json",
+      fetchJson: async (url) => { calls.push(url); return url.endsWith("/t/tileset.json") ? rootTileset() : url.endsWith("subtree-r0.json") ? subtree : county; },
+      fetchBinary: async (url) => { calls.push(url); return tileBytes("m6-tile-candidates.glb"); } });
+    await stream.start();
+    stream.update({ ...near, lon: 36.8025, lat: -1.3075, height: 1800, box: [36.8, -1.31, 36.8049, -1.3051] });
+    await until(() => stream.settled() && stream.stats().drawn === 1);
+    expect(calls).toEqual(["/t/tileset.json", "/t/nairobi/tileset.json", "/t/nairobi/subtree-r0.json", "/t/nairobi/tiles/r00.glb"]);
+    expect(stream.stats()).toMatchObject({ wanted: 1, drawn: 1, failed: 0, buildings: 3, error: null });
+  });
+
+  // the stream is started before the map exists: the camera is known by its height above the ground only
+  it("takes a camera given by its height above the ground and finds the ground from the tiles under the view", async () => {
+    const calls: string[] = [];
+    const stream = new TileStream({ rootUrl: "/t/tileset.json",
+      fetchJson: async (url) => { calls.push(url); return url.endsWith("/t/tileset.json") ? rootTileset() : countyTileset(TILE_INFO.transform, "REPLACE"); },
+      fetchBinary: async (url) => { calls.push(url); return tileBytes(); } });
+    const woken = vi.fn();
+    // regions span 1500–1700 m: 1000 m above that ground is "near" (children); read as a height above the ellipsoid
+    // it would be below ground. Asked before start(): the stream keeps the camera and uses it once the root is read.
+    stream.update({ ...near, height: 0, aboveGround: 1000, focus: [36.81, -1.3] });
+    await stream.start();
+    await until(() => stream.settled() && stream.stats().drawn === 4);
+    expect(calls.filter((u) => u.endsWith(".glb")).sort()).toEqual(["r0", "r1", "r2", "r3"].map((p) => `/t/nairobi/tiles/${p}.glb`));
+    stream.setOnChange(woken);                                                    // the view subscribes when it mounts
+    stream.update({ ...near, height: 0, aboveGround: 28400, focus: [36.81, -1.3] });         // 30 km up: the county root alone
+    await until(() => stream.settled() && stream.stats().drawn === 1);
+    expect(woken).toHaveBeenCalled();
+    stream.dispose();
+  });
+
+  // zooming in must not blank what is on screen: until a tile's children are there, the tile itself stays
+  it("keeps a loaded tile on screen while the tiles that replace it are on their way, and never fetches one for that", async () => {
+    const waiting: { url: string; go: () => void }[] = [];
+    const calls: string[] = [];
+    const stream = new TileStream({ rootUrl: "/t/tileset.json",
+      fetchJson: async (url) => (url.endsWith("/t/tileset.json") ? rootTileset() : countyTileset(TILE_INFO.transform, "REPLACE")),
+      fetchBinary: async (url) => { calls.push(url); if (!url.endsWith("r.glb")) await new Promise<void>((go) => waiting.push({ url, go })); return tileBytes(); } });
+    await stream.start();
+    stream.update(far);
+    await until(() => stream.settled() && stream.stats().drawn === 1);
+    expect(stream.tiles().map((t) => t.node.contentUrl)).toEqual(["/t/nairobi/tiles/r.glb"]);
+    stream.update(near);                                                          // the four children replace r …
+    await until(() => waiting.length === 4);
+    expect(stream.stats()).toMatchObject({ wanted: 4, loading: 4 });
+    expect(stream.tiles().map((t) => t.node.contentUrl)).toEqual(["/t/nairobi/tiles/r.glb"]);    // … r stands in until they are there
+    waiting.find((w) => w.url.endsWith("r2.glb"))?.go();
+    await until(() => stream.stats().cached === 2);
+    expect(stream.tiles().map((t) => t.node.contentUrl)).toEqual(["/t/nairobi/tiles/r2.glb", "/t/nairobi/tiles/r.glb"]);
+    expect(stream.settled()).toBe(false);
+    for (const w of waiting) w.go();
+    await until(() => stream.settled());
+    expect(stream.tiles().map((t) => t.node.contentUrl).sort()).toEqual(["r0", "r1", "r2", "r3"].map((p) => `/t/nairobi/tiles/${p}.glb`));
+    expect(stream.cached().length).toBe(5);                                       // r is kept (its GPU buffers too), not drawn
+    // opened close up, the parent is not there to stand in — and is not fetched to do so
+    const direct: string[] = [];
+    const other = new TileStream({ rootUrl: "/t/tileset.json",
+      fetchJson: async (url) => (url.endsWith("/t/tileset.json") ? rootTileset() : countyTileset(TILE_INFO.transform, "REPLACE")),
+      fetchBinary: async (url) => { direct.push(url); return tileBytes(); } });
+    await other.start();
+    other.update(near);
+    await until(() => other.settled() && other.stats().drawn === 4);
+    expect(direct.some((u) => u.endsWith("/r.glb"))).toBe(false);
+  });
+
+  it("says when the first view's tiles have been asked for, so that the map can be set up while they download", async () => {
+    let release: (() => void) | null = null;
+    const calls: string[] = [];
+    const stream = new TileStream({ rootUrl: "/t/tileset.json",
+      fetchJson: async (url) => { calls.push(url); if (url.endsWith("nairobi/tileset.json")) await new Promise<void>((go) => { release = go; }); return url.endsWith("/t/tileset.json") ? rootTileset() : countyTileset(TILE_INFO.transform, "REPLACE"); },
+      fetchBinary: async (url) => { calls.push(url); return tileBytes(); } });
+    let primed = false;
+    void stream.primed.then(() => { primed = true; });
+    stream.update(near);
+    await stream.start();
+    await until(() => release !== null);
+    await tick();
+    expect(primed).toBe(false);                                                   // the county tileset is still on its way
+    (release as unknown as () => void)();
+    await until(() => primed);
+    expect(calls.filter((u) => u.endsWith(".glb")).length).toBe(4);               // primed = the tile requests are out
+    // nothing in view: nothing to wait for. An unreadable root: the view must not wait either.
+    const empty = new TileStream({ rootUrl: "/t/tileset.json", fetchJson: async () => rootTileset(), fetchBinary: async () => tileBytes() });
+    empty.update({ ...near, box: [10, 10, 11, 11] });
+    await empty.start();
+    await empty.primed;
+    const broken = new TileStream({ rootUrl: "/t/tileset.json", fetchJson: async () => { throw new Error("gone"); }, fetchBinary: async () => tileBytes() });
+    await expect(broken.start()).rejects.toThrow("gone");
+    await broken.primed;
   });
 
   it("does not wake the view while the camera moves within the same set of tiles", async () => {

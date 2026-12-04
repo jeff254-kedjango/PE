@@ -1,0 +1,66 @@
+── timeline-deck (LC, n=1)
+[timeline deck] nairobi-core: usable 21812 ms, {"document / other":{"requests":3,"kb":1,"first_start_ms":0,"last_end_ms":1729},"app js":{"requests":4,"kb":591,"first_start_ms":243,"last_end_ms":2122},"app css":{"requests":1,"kb":16,"first_start_ms":245,"last_end_ms":1260},"api json":{"requests":3,"kb":3,"first_start_ms":1418,"last_end_ms":1872},"tileset json":{"requests":2,"kb":191,"first_start_ms":2325,"last_end_ms":4612},"terrain png":{"requests":6,"kb":704,"first_start_ms":3512,"last_end_ms":4859},"building tiles":{"requests":28,"kb":20467,"first_start_ms":4644,"last_end_ms":21668}}
+[timeline deck] mombasa-core: usable 19099 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":293},"app js":{"requests":4,"kb":591,"first_start_ms":311,"last_end_ms":1704},"app css":{"requests":1,"kb":16,"first_start_ms":312,"last_end_ms":549},"api json":{"requests":3,"kb":3,"first_start_ms":1218,"last_end_ms":1543},"tileset json":{"requests":2,"kb":66,"first_start_ms":1861,"last_end_ms":3152},"terrain png":{"requests":5,"kb":403,"first_start_ms":2626,"last_end_ms":3240},"building tiles":{"requests":34,"kb":18692,"first_start_ms":3160,"last_end_ms":18876}}
+[timeline deck] nakuru-core: usable 14756 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":240},"app js":{"requests":4,"kb":591,"first_start_ms":257,"last_end_ms":1541},"app css":{"requests":1,"kb":16,"first_start_ms":259,"last_end_ms":495},"api json":{"requests":3,"kb":3,"first_start_ms":1128,"last_end_ms":1408},"tileset json":{"requests":2,"kb":344,"first_start_ms":1875,"last_end_ms":3669},"terrain png":{"requests":6,"kb":714,"first_start_ms":2623,"last_end_ms":3889},"building tiles":{"requests":21,"kb":12893,"first_start_ms":3695,"last_end_ms":14680}}
+[timeline deck] nairobi-periurban: usable 13223 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":210},"app js":{"requests":4,"kb":591,"first_start_ms":226,"last_end_ms":1632},"app css":{"requests":1,"kb":16,"first_start_ms":228,"last_end_ms":463},"api json":{"requests":3,"kb":3,"first_start_ms":1147,"last_end_ms":1464},"tileset json":{"requests":2,"kb":191,"first_start_ms":1926,"last_end_ms":3387},"terrain png":{"requests":6,"kb":705,"first_start_ms":2493,"last_end_ms":4067},"building tiles":{"requests":15,"kb":10115,"first_start_ms":3475,"last_end_ms":12917}}
+[timeline deck] mombasa-periurban: usable 8207 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":247},"app js":{"requests":4,"kb":591,"first_start_ms":262,"last_end_ms":1523},"app css":{"requests":1,"kb":16,"first_start_ms":263,"last_end_ms":501},"api json":{"requests":3,"kb":3,"first_start_ms":1097,"last_end_ms":1385},"tileset json":{"requests":2,"kb":66,"first_start_ms":1593,"last_end_ms":2895},"terrain png":{"requests":4,"kb":407,"first_start_ms":2293,"last_end_ms":2844},"building tiles":{"requests":7,"kb":5450,"first_start_ms":3116,"last_end_ms":7957}}
+[timeline deck] nakuru-periurban: usable 9656 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":202},"app js":{"requests":4,"kb":591,"first_start_ms":223,"last_end_ms":1558},"app css":{"requests":1,"kb":16,"first_start_ms":230,"last_end_ms":466},"api json":{"requests":3,"kb":3,"first_start_ms":1110,"last_end_ms":1404},"tileset json":{"requests":2,"kb":344,"first_start_ms":1669,"last_end_ms":3422},"terrain png":{"requests":10,"kb":1318,"first_start_ms":2333,"last_end_ms":4187},"building tiles":{"requests":10,"kb":5646,"first_start_ms":3448,"last_end_ms":9067}}
+[timeline deck] nairobi-rural: usable 7540 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":249},"app js":{"requests":4,"kb":591,"first_start_ms":272,"last_end_ms":1552},"app css":{"requests":1,"kb":16,"first_start_ms":274,"last_end_ms":511},"api json":{"requests":3,"kb":3,"first_start_ms":1125,"last_end_ms":1416},"tileset json":{"requests":2,"kb":191,"first_start_ms":1714,"last_end_ms":3654},"terrain png":{"requests":5,"kb":498,"first_start_ms":2647,"last_end_ms":3454},"building tiles":{"requests":5,"kb":3763,"first_start_ms":4008,"last_end_ms":7412}}
+[timeline deck] mombasa-rural: usable 5734 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":284},"app js":{"requests":4,"kb":591,"first_start_ms":304,"last_end_ms":1612},"app css":{"requests":1,"kb":16,"first_start_ms":305,"last_end_ms":538},"api json":{"requests":3,"kb":3,"first_start_ms":1166,"last_end_ms":1469},"tileset json":{"requests":2,"kb":66,"first_start_ms":1734,"last_end_ms":2896},"terrain png":{"requests":3,"kb":297,"first_start_ms":2354,"last_end_ms":2847},"building tiles":{"requests":5,"kb":2786,"first_start_ms":2908,"last_end_ms":5446}}
+[timeline deck] nakuru-rural: usable 8233 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":261},"app js":{"requests":4,"kb":591,"first_start_ms":275,"last_end_ms":1549},"app css":{"requests":1,"kb":16,"first_start_ms":276,"last_end_ms":511},"api json":{"requests":3,"kb":3,"first_start_ms":1105,"last_end_ms":1403},"tileset json":{"requests":2,"kb":344,"first_start_ms":1650,"last_end_ms":3673},"terrain png":{"requests":5,"kb":584,"first_start_ms":2473,"last_end_ms":4954},"building tiles":{"requests":8,"kb":4971,"first_start_ms":3696,"last_end_ms":8083}}
+timeline deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/hardening-2026-12-03/baseline-33784ba-xvfb/LC-timeline-deck.json
+exit=0
+── fpsprobe-deck (LC, n=1)
+[fpsprobe] {"variant":"scene as shipped","frames":91,"median_ms":100,"p95_ms":200,"fps":10,"tiles":28,"buildings":47008,"layers_drawn":28}
+[fpsprobe] {"variant":"nearest half of the building tiles","frames":71,"median_ms":116.7,"p95_ms":250,"fps":8.6,"tiles":37,"buildings":64474,"layers_drawn":37}
+[fpsprobe] {"variant":"no buildings (MapLibre terrain + hillshade only)","frames":65,"median_ms":100,"p95_ms":300,"fps":10,"tiles":32,"buildings":57362,"layers_drawn":32}
+[fpsprobe] {"variant":"no buildings, no terrain, no hillshade (empty map)","frames":303,"median_ms":33.3,"p95_ms":66.7,"fps":30,"tiles":21,"buildings":34436,"layers_drawn":21}
+[fpsprobe] {"variant":"buildings, no terrain, no hillshade","frames":336,"median_ms":33.3,"p95_ms":66.7,"fps":30,"tiles":28,"buildings":48961,"layers_drawn":28}
+[fpsprobe] {"variant":"buildings not pickable, no terrain","frames":306,"median_ms":33.3,"p95_ms":66.7,"fps":30,"tiles":29,"buildings":49997,"layers_drawn":29}
+fpsprobe deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/hardening-2026-12-03/baseline-33784ba-xvfb/LC-fpsprobe-deck.json
+exit=0
+── clicks-deck (LC, n=200)
+[clicks] FAILED {"i":28,"x":378,"y":559,"element_at_point":"canvas.maplibregl-canvas","exact_pick_is_radius1_pick":false,"exact_pick":"nothing","ok":false,"panel_after":"no panel","ms":5020}
+[clicks] FAILED {"i":43,"x":355,"y":314,"element_at_point":"canvas.maplibregl-canvas","exact_pick_is_radius1_pick":false,"exact_pick":"nothing","ok":false,"panel_after":"no panel","ms":5005}
+[clicks] FAILED {"i":51,"x":471,"y":283,"element_at_point":"canvas.maplibregl-canvas","exact_pick_is_radius1_pick":false,"exact_pick":"nothing","ok":false,"panel_after":"no panel","ms":5024}
+[clicks] FAILED {"i":54,"x":631,"y":223,"element_at_point":"canvas.maplibregl-canvas","exact_pick_is_radius1_pick":false,"exact_pick":"nothing","ok":false,"panel_after":"no panel","ms":5004}
+[clicks] FAILED {"i":56,"x":365,"y":432,"element_at_point":"canvas.maplibregl-canvas","exact_pick_is_radius1_pick":false,"exact_pick":"nothing","ok":false,"panel_after":"no panel","ms":5004}
+[clicks] FAILED {"i":63,"x":757,"y":190,"element_at_point":"canvas.maplibregl-canvas","exact_pick_is_radius1_pick":false,"exact_pick":"nothing","ok":false,"panel_after":"no panel","ms":5023}
+[clicks] FAILED {"i":87,"x":214,"y":465,"element_at_point":"canvas.maplibregl-canvas","exact_pick_is_radius1_pick":false,"exact_pick":"nothing","ok":false,"panel_after":"no panel","ms":5003}
+[clicks] FAILED {"i":99,"x":883,"y":308,"element_at_point":"canvas.maplibregl-canvas","exact_pick_is_radius1_pick":false,"exact_pick":"nothing","ok":false,"panel_after":"no panel","ms":5021}
+[clicks] FAILED {"i":137,"x":885,"y":200,"element_at_point":"canvas.maplibregl-canvas","exact_pick_is_radius1_pick":false,"exact_pick":"nothing","ok":false,"panel_after":"no panel","ms":5007}
+[clicks] FAILED {"i":141,"x":617,"y":288,"element_at_point":"canvas.maplibregl-canvas","exact_pick_is_radius1_pick":false,"exact_pick":"nothing","ok":false,"panel_after":"no panel","ms":5012}
+[clicks] FAILED {"i":158,"x":337,"y":324,"element_at_point":"canvas.maplibregl-canvas","exact_pick_is_radius1_pick":false,"exact_pick":"nothing","ok":false,"panel_after":"no panel","ms":5001}
+[clicks] FAILED {"i":190,"x":714,"y":302,"element_at_point":"canvas.maplibregl-canvas","exact_pick_is_radius1_pick":false,"exact_pick":"nothing","ok":false,"panel_after":"no panel","ms":5026}
+clicks deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/hardening-2026-12-03/baseline-33784ba-xvfb/LC-clicks-deck.json
+exit=0
+── p08-deck (LC, n=3)
+[p08 deck] run 1/3: 531 frames, median 83.33 ms (12 fps), p95 183.33 ms, renderer 844.4 MB, gpu 435.6 MB
+[p08 deck] run 2/3: 413 frames, median 116.66 ms (8.6 fps), p95 266.65 ms, renderer 842.4 MB, gpu 403.9 MB
+[p08 deck] run 3/3: 441 frames, median 100 ms (10 fps), p95 216.67 ms, renderer 836.4 MB, gpu 418.4 MB
+p08 deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/hardening-2026-12-03/baseline-33784ba-xvfb/LC-p08-deck.json
+{"runs":3,"frames":1385,"median_frame_ms":100,"median_fps":10,"p95_frame_ms":216.7,"p99_frame_ms":383.3,"per_run_worst":{"lowest_median_fps":8.6,"highest_p95_ms":266.65}} {"runs":3,"definition":"max per run of the renderer (tab) process resident memory, sampled every second during the path and 5 selections; the GPU process is reported beside it","p95_of_run_peaks_tab_mb":844.4,"max_tab_mb":844.4,"p95_of_run_peaks_tab_plus_gpu_process_mb":1280}
+exit=0
+── p07-deck (LC, n=18)
+[p07 deck] 1/18 nairobi-core 21997 ms
+[p07 deck] 2/18 mombasa-core 19166 ms
+[p07 deck] 3/18 nakuru-core 15703 ms
+[p07 deck] 4/18 nairobi-periurban 12959 ms
+[p07 deck] 5/18 mombasa-periurban 9493 ms
+[p07 deck] 6/18 nakuru-periurban 10987 ms
+[p07 deck] 7/18 nairobi-rural 10000 ms
+[p07 deck] 8/18 mombasa-rural 6813 ms
+[p07 deck] 9/18 nakuru-rural 9187 ms
+[p07 deck] 10/18 nairobi-core 20988 ms
+[p07 deck] 11/18 mombasa-core 20085 ms
+[p07 deck] 12/18 nakuru-core 15782 ms
+[p07 deck] 13/18 nairobi-periurban 12868 ms
+[p07 deck] 14/18 mombasa-periurban 9954 ms
+[p07 deck] 15/18 nakuru-periurban 9796 ms
+[p07 deck] 16/18 nairobi-rural 7937 ms
+[p07 deck] 17/18 mombasa-rural 6716 ms
+[p07 deck] 18/18 nakuru-rural 9482 ms
+p07 deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/hardening-2026-12-03/baseline-33784ba-xvfb/LC-p07-deck.json
+{"n":18,"p50":10000,"p75":15782,"p95":21997,"p99":21997,"min":6716,"max":21997}
+exit=0
+exit=0

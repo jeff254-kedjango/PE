@@ -98,7 +98,7 @@
     settled: () => tileset.tilesLoaded && scene.globe.tilesLoaded,
     stats: () => ({ tiles_drawn: tileset.statistics.selected, buildings_in_view: tileset.statistics.numberOfFeaturesSelected,
                     tiles_loaded: tileset.statistics.numberOfTilesWithContentReady, failed: errors.length, mesh_mb: +(tileset.totalMemoryUsageInBytes / 1e6).toFixed(1) }),
-    pickAt: (x, y) => { const f = scene.pick(new Cesium.Cartesian2(x, y)); return f && f.getProperty ? f.getProperty('building_ref') : null; },
+    pickAt: (x, y) => { const f = scene.pick(new Cesium.Cartesian2(x, y)); return f && f.getProperty ? (f.getProperty('building_ref') || f.getProperty('candidate_id')) : null; },
     describe: (x, y) => { const f = scene.pick(new Cesium.Cartesian2(x, y)); return f && f.getProperty ? Object.fromEntries(f.getPropertyIds().map((k) => [k, f.getProperty(k)])) : null; },
     select: (x, y) => {
       const f = scene.pick(new Cesium.Cartesian2(x, y));
@@ -106,7 +106,7 @@
       selected = f && f.getProperty ? f : null;
       if (selected) selected.color = Cesium.Color.fromCssColorString('#22d3ee');
       scene.requestRender();
-      return selected ? selected.getProperty('building_ref') : null;
+      return selected ? (selected.getProperty('building_ref') || selected.getProperty('candidate_id')) : null;
     },
   };
   // 05 P-07, as in the twin client: the mark is set when the terrain and the buildings of the view are drawn

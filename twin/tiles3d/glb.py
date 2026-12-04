@@ -1,4 +1,5 @@
-"""Binary glTF 2.0 (GLB) content of one tile: a single indexed triangle primitive, per-vertex feature ids
+"""Binary glTF 2.0 (GLB) content of one tile: a single indexed triangle primitive (positions only — no normals: the
+faces of a prism are flat and glTF 2.0 has the renderer compute flat normals), per-vertex feature ids
 (EXT_mesh_features) and one row of metadata per building (EXT_structural_metadata property table).
 
 `encode` is deterministic: the same buildings give the same bytes. `decode` reads a tile back strictly (it is what the
@@ -18,7 +19,9 @@ _FLOAT, _UINT, _ARRAY_BUFFER, _ELEMENT_ARRAY_BUFFER = 5126, 5125, 34962, 34963
 # name -> (kind, description, required); kind: "string" or a numpy dtype + metadata component type
 PROPERTIES = (
     ("building_ref", "string", "the identifier selection resolves: the permanent wsp_id when the building has one, "
-                               "else the candidate reference", True),
+                               "else the candidate reference. Stored only in a tile where some building has a "
+                               "wsp_id; where the property is absent every building's reference IS its candidate_id",
+     False),
     ("identity_kind", "string", "wsp_id = permanent Weespas identity; candidate = an M4 candidate reference, NOT a "
                                 "permanent identity", True),
     ("wsp_id", "string", "permanent identity; empty (or the property absent) when none has been admitted", False),
@@ -65,7 +68,7 @@ def schema() -> dict:
     return {"id": SCHEMA_ID, "classes": {"building": {"properties": props}}}
 
 
-def encode(positions, normals, feature_ids, indices, table: dict, extras: dict) -> bytes:
+def encode(positions, feature_ids, indices, table: dict, extras: dict) -> bytes:
     """`table`: property name -> list (strings) or array (numbers), one entry per feature."""
     count = len(table["candidate_id"])
     chunks, views = [], []
@@ -80,15 +83,13 @@ def encode(positions, normals, feature_ids, indices, table: dict, extras: dict) 
         return len(views) - 1
 
     pos = np.ascontiguousarray(positions, dtype="<f4").reshape(-1, 3)
-    nrm = np.ascontiguousarray(normals, dtype="<f4").reshape(-1, 3)
     fid = np.ascontiguousarray(feature_ids, dtype="<f4").reshape(-1)
     idx = np.ascontiguousarray(indices, dtype="<u4").reshape(-1)
-    if not (len(pos) == len(nrm) == len(fid)) or len(pos) == 0 or len(idx) == 0 or len(idx) % 3:
+    if len(pos) != len(fid) or len(pos) == 0 or len(idx) == 0 or len(idx) % 3:
         raise Tiles3DError("glb: empty or inconsistent mesh arrays")
     accessors = [
         {"bufferView": view(pos.tobytes(), _ARRAY_BUFFER), "componentType": _FLOAT, "count": len(pos), "type": "VEC3",
          "min": [float(v) for v in pos.min(axis=0)], "max": [float(v) for v in pos.max(axis=0)]},
-        {"bufferView": view(nrm.tobytes(), _ARRAY_BUFFER), "componentType": _FLOAT, "count": len(nrm), "type": "VEC3"},
         {"bufferView": view(fid.tobytes(), _ARRAY_BUFFER), "componentType": _FLOAT, "count": len(fid), "type": "SCALAR"},
         {"bufferView": view(idx.tobytes(), _ELEMENT_ARRAY_BUFFER), "componentType": _UINT, "count": len(idx),
          "type": "SCALAR"},
@@ -126,7 +127,7 @@ def encode(positions, normals, feature_ids, indices, table: dict, extras: dict) 
         "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [0.82, 0.82, 0.8, 1.0], "metallicFactor": 0.0,
                                                 "roughnessFactor": 1.0}}],
         "meshes": [{"primitives": [{
-            "attributes": {"POSITION": 0, "NORMAL": 1, "_FEATURE_ID_0": 2}, "indices": 3, "material": 0, "mode": 4,
+            "attributes": {"POSITION": 0, "_FEATURE_ID_0": 1}, "indices": 2, "material": 0, "mode": 4,
             "extensions": {"EXT_mesh_features": {"featureIds": [{"featureCount": count, "attribute": 0,
                                                                  "propertyTable": 0}]}}}]}],
         "buffers": [{"byteLength": len(binary)}], "bufferViews": views, "accessors": accessors,
@@ -141,6 +142,11 @@ def encode(positions, normals, feature_ids, indices, table: dict, extras: dict) 
 class Tile:
     """A decoded tile. Arrays are views on the file bytes (float32 / uint32 as stored)."""
     __slots__ = ("doc", "positions", "normals", "feature_ids", "indices", "count", "table", "extras", "issues")
+
+    def refs(self) -> list:
+        """The reference selection resolves, per building: `building_ref` where the tile stores it, else the
+        candidate reference."""
+        return self.table.get("building_ref") or self.table["candidate_id"]
 
 
 _NP = {5126: "<f4", 5125: "<u4", 5123: "<u2", 5121: "u1", 5122: "<i2", 5120: "i1"}
@@ -208,7 +214,8 @@ def decode(data: bytes) -> Tile:
         t = Tile()
         t.doc, t.issues = doc, issues
         t.positions, pa = accessor(prim["attributes"]["POSITION"])
-        t.normals, _ = accessor(prim["attributes"]["NORMAL"])
+        # normals are optional (format /3 stores none: flat faces, orientation by winding); read when present
+        t.normals = accessor(prim["attributes"]["NORMAL"])[0] if "NORMAL" in prim["attributes"] else None
         t.feature_ids, _ = accessor(prim["attributes"]["_FEATURE_ID_0"])
         idx, _ = accessor(prim["indices"])
         if len(idx) % 3:

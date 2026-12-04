@@ -20,14 +20,25 @@ npx --no-install 3d-tiles-validator --tilesetFile <OUTPUT>/tileset.json --report
 # twin client, then CesiumJS on the same path
 ./run-profile.sh LC <TILES_OUTPUT> <TERRAIN_OUTPUT> <RESULTS_DIR>
 ./run-profile.sh LC <TILES_OUTPUT> <TERRAIN_OUTPUT> <RESULTS_DIR> p08-deck        # one step
+
+# diagnostics (they explain a result; they are not acceptance measurements)
+./run-profile.sh LC <TILES> <TERRAIN> <RESULTS> timeline-deck fpsprobe-deck clicks-deck cpuprofile-deck layercost-deck gputrace-deck
 ```
+
+**No browser window appears.** The measurements need the GPU, and only a headed Chromium reaches it here — so the
+browser runs on a **virtual display** (`xvfb-run`, one per step): it is a headed browser as far as WebGL is concerned
+(`ANGLE … D3D12 … Intel UHD 620`, not SwiftShader), and nothing is ever drawn on the desktop. The display, the
+browser and its temporary profile end with the step; `run-profile.sh` ends the stack on exit. `PE_BENCH_DISPLAY=desktop`
+uses the real display instead (a window appears — for looking at a run, never needed for measuring). If a step has to
+be stopped by hand, stop `node …/bench.cjs` of that run and then its `Xvfb` — never browsers by name.
 
 ## What `run-profile.sh` sets up
 
 | Element of the profile (05 §1.1) | How it is provided | What it is not |
 |---|---|---|
 | Network (LC: 10 / 2 Mbps, 100 ms RTT, 1% loss; SC: 50 / 10 Mbps, 40 ms, 0%) | `tc netem` on loopback inside a private network namespace (`unshare -rn`, no root), per direction, on the browser's connections to the web client and to the Cesium page only | not applied between the API and its database or the session authority (they are one deployment) |
-| Browser, GPU | headed Chromium of the locked Playwright on the machine's display, so that WebGL runs on the **real GPU**. Headless Chromium here only gets software rendering (SwiftShader), which measures the rasteriser, not the client (`PE_BENCH_GL=swiftshader` exists for CI-like smoke runs only) | on WSL the GPU is reached through WSLg (OpenGL translated to D3D12): slower than a native browser on the same GPU, by an unmeasured amount |
+| Browser, GPU | headed Chromium of the locked Playwright on a virtual display (Xvfb — no window on the desktop), so that WebGL runs on the **real GPU**. Headless Chromium here only gets software rendering (SwiftShader), which measures the rasteriser, not the client (`PE_BENCH_GL=swiftshader` exists for CI-like smoke runs only) | on WSL the GPU is reached through Mesa's D3D12 translation: the browser's GPU process is CPU-bound (it runs at about two cores during the camera path), an empty MapLibre map reaches 30 FPS and one with terrain 10 – 20 FPS, whatever is drawn on it. P-08's 30 FPS / 33.3 ms cannot be reached on this rig by any client |
+| The rig's own steadiness | every result records `environment.rig_cpu_steadiness`: a fixed CPU loop timed twice a second for as long as the measurement runs. This laptop's CPU speed is not constant (thermal throttling; other work on the host): measured on 2026-12-03, the same loop took 0.9 s and 9 s within one minute at idle, and frame-time runs taken in such a period showed multi-second stalls that a rerun on the cooled machine did not have | a run whose probe shows many samples 2× slower than its fastest is a measurement of the machine. It is kept, and labelled; it is not evidence about the client |
 | Viewport | 1366 × 768 (LC) / 1920 × 1080 (SC), device pixel ratio 1 | — |
 | CPU, memory | whatever the machine has; recorded in every result | the script cannot make a machine into the profile, and Chromium CPU throttling is not used (05 §1.1) |
 | Web client | a **production build** served by `vite preview` (`twin/e2e/stack.py --web-build`), built with `VITE_TWIN_E2E_HOOKS=1` so the 3D view's test hook exists — the bundle as shipped, plus that hook | not the dev server |
@@ -41,7 +52,16 @@ npx --no-install 3d-tiles-validator --tilesetFile <OUTPUT>/tileset.json --report
 | P-07 | open `?view=3d&at=<location>` in a fresh context; time from navigation start to the `twin:3d-usable` mark (the view's terrain and building tiles are drawn and a pick answers). Locations cycle over the nine of `locations.json` (three per county: dense core, peri-urban, rural) | per observation: ms, tiles, buildings in view, bytes transferred; nearest-rank P50 / P75 / P95 / P99, bootstrap CI |
 | P-08 | the scripted 60 s camera path (`pathAt`: orbit, two fly-tos, zoom) at the Nairobi core, one camera update per animation frame; frame times from `requestAnimationFrame`; first 5 s excluded | per run and pooled: median, P95, P99 frame time; raw frame times |
 | P-09 | in the same runs: resident memory of the tab's renderer process, sampled every second through the path and 5 selections (and the GPU process beside it); `performance.measureUserAgentSpecificMemory()` at the end | max per run; P95 of the run maxima |
-| P-10 (exploratory) | 200 clicks on random visible buildings: pointer down → the panel shows that building and two frames have passed | nearest-rank percentiles |
+| P-10 (exploratory) | 200 clicks on random visible buildings: pointer down → the panel shows that building and two frames have passed. A target is a pixel whose **exact** pick (radius 0 — what a click does) is a building; `--pick-radius 1` reproduces the earlier harness, which chose targets with a one-pixel-tolerant pick and then clicked beside 6% of them | nearest-rank percentiles; attempts, selected, failed |
+
+Diagnostic modes (deck only unless noted): `timeline` — every request of a first load, by kind, with start / end and
+bytes; `fpsprobe` — an orbit with parts of the scene taken away (hillshade, terrain mesh density, terrain), beside
+the empty page's own frame cadence; `clicks` — the P-10 clicks with what was under the pointer and what the client
+showed recorded per attempt; `cpuprofile` — where the page's main thread spends the camera path, which WebGL calls
+block, and the frames with and without tiles loading; `layercost` — what a new layer costs the GPU (one triangle
+against a full tile) and whether downloads alone slow the frames; `gputrace` — the GPU process's longest tasks.
+`PE_BENCH_LOCATIONS=a,b` narrows P-07 / timeline to some locations for a diagnostic on a partial output (an
+acceptance run uses all nine).
 
 CesiumJS draws the same tileset URL and terrain tiles through the same API and session, with the same error budget
 (16 px), field of view, start camera and camera path, and sets the same `twin:3d-usable` mark. It is the comparison

@@ -8,9 +8,12 @@ from __future__ import annotations
 
 # /2 (builder 2.1.0): an unknown surface elevation is no longer written as 0 — `base_elevation_m` carries a noData
 # value and `drawn_base_m` says where the prism was drawn (README "Elevation"). /1 outputs are not read as /2.
-FORMAT = "pe-m6-lod1-tileset/2"          # the on-disk format of the tiles, tilesets and manifest
-BUILDER_VERSION = "2.1.0"                # 1.0.0 was the M6 builder whose source was lost on 2026-12-03 (README "History")
-SCHEMA_ID = "pe_m6_lod1_building_2"      # EXT_structural_metadata schema id of the per-building property table
+# /3 (builder 3.0.0): tiles for a 10 Mbps link (05 P-07) — REPLACE refinement (a view loads the tiles it shows, not
+# their ancestors), smaller leaf tiles, shared vertices without stored normals, the county tree cut into external
+# subtree tilesets, `building_ref` stored only when it differs from the candidate reference (README "Format /3").
+FORMAT = "pe-m6-lod1-tileset/3"          # the on-disk format of the tiles, tilesets and manifest
+BUILDER_VERSION = "3.0.0"                # 1.0.0 was the M6 builder whose source was lost on 2026-12-03 (README "History")
+SCHEMA_ID = "pe_m6_lod1_building_3"      # EXT_structural_metadata schema id of the per-building property table
 NO_ELEVATION = -9999.0                   # noData of `base_elevation_m`: no surface value exists for the building
 VERTICAL_REFERENCE = ("Heights are the elevations of the Copernicus GLO-30 DSM: EGM2008 orthometric metres. They are "
                       "written where 3D Tiles expects heights above the WGS 84 ellipsoid WITHOUT a geoid correction "

@@ -1,0 +1,666 @@
+{
+ "profile": "LC",
+ "mode": "timeline",
+ "renderer": "deck.gl — the twin client (MapLibre + deck.gl)",
+ "started_utc": "2026-12-03T19:40:16.645Z",
+ "finished_utc": "2026-12-03T19:40:31.266Z",
+ "environment": {
+  "client_host": {
+   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+   "logical_cpus": 8,
+   "memory_gb": 7.6,
+   "platform": "linux 6.6.87.2-microsoft-standard-WSL2"
+  },
+  "browser": {
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "webgl_renderer": "ANGLE (Microsoft Corporation, D3D12 (Intel(R) UHD Graphics 620), OpenGL 4.1)",
+   "logical_cpus": 8,
+   "device_memory_gb": null
+  },
+  "gl": "hardware (headed Chromium on a virtual display (Xvfb): no desktop window)",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:40347) and the Cesium bench page (:58373)",
+  "server": "DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)",
+  "web_client": "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview",
+  "cache": "cold: a fresh browser context per observation / run; the API sends no-store",
+  "node": "v22.23.2"
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-hardening-scratch/n3",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 1552454,
+  "tiles": 3188,
+  "counties": {
+   "nairobi": 1552454
+  }
+ },
+ "locations": [
+  {
+   "key": "nairobi-core",
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  }
+ ],
+ "git": "33784ba834937d866d374f1d0fcd5cff8e35bab6+36-uncommitted-paths",
+ "measure": "timeline (diagnostic)",
+ "timelines": [
+  {
+   "location": "nairobi-core",
+   "usable_ms": 12945,
+   "tiles_drawn": 32,
+   "buildings_in_view": 22611,
+   "total_kb": 6200,
+   "by_kind": {
+    "document / other": {
+     "requests": 3,
+     "kb": 1,
+     "first_start_ms": 0,
+     "last_end_ms": 1621
+    },
+    "app js": {
+     "requests": 4,
+     "kb": 593,
+     "first_start_ms": 248,
+     "last_end_ms": 1528
+    },
+    "app css": {
+     "requests": 1,
+     "kb": 16,
+     "first_start_ms": 249,
+     "last_end_ms": 523
+    },
+    "api json": {
+     "requests": 8,
+     "kb": 84,
+     "first_start_ms": 1314,
+     "last_end_ms": 5723
+    },
+    "tileset json": {
+     "requests": 2,
+     "kb": 12,
+     "first_start_ms": 1560,
+     "last_end_ms": 4621
+    },
+    "terrain png": {
+     "requests": 6,
+     "kb": 704,
+     "first_start_ms": 4193,
+     "last_end_ms": 5415
+    },
+    "building tiles": {
+     "requests": 32,
+     "kb": 4789,
+     "first_start_ms": 5276,
+     "last_end_ms": 10045
+    }
+   },
+   "requests": [
+    {
+     "kind": "document / other",
+     "path": "/",
+     "start_ms": 0,
+     "first_byte_ms": 218,
+     "end_ms": 206,
+     "bytes": 818,
+     "encoding": null,
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/index-pQgz29e_.js",
+     "start_ms": 248,
+     "first_byte_ms": 1047,
+     "end_ms": 1016,
+     "bytes": 573961,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "app css",
+     "path": "/assets/index-DKoB96fu.css",
+     "start_ms": 249,
+     "first_byte_ms": 515,
+     "end_ms": 523,
+     "bytes": 16293,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DView-B4d-7sKO.js",
+     "start_ms": 1160,
+     "first_byte_ms": 1415,
+     "end_ms": 1409,
+     "bytes": 12014,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/ui-CBRY1SsU.js",
+     "start_ms": 1287,
+     "first_byte_ms": 1413,
+     "end_ms": 1411,
+     "bytes": 2983,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/api/v1/insar/verify",
+     "start_ms": 1314,
+     "first_byte_ms": 1356,
+     "end_ms": 1322,
+     "bytes": 206,
+     "encoding": null,
+     "status": 200
+    },
+    {
+     "kind": "document / other",
+     "path": "/favicon.ico",
+     "start_ms": 1315,
+     "first_byte_ms": 1518,
+     "end_ms": 1516,
+     "bytes": 157,
+     "encoding": null,
+     "status": 404
+    },
+    {
+     "kind": "api json",
+     "path": "/api/v1/insar/verify",
+     "start_ms": 1337,
+     "first_byte_ms": 1339,
+     "end_ms": 1318,
+     "bytes": 0,
+     "encoding": null,
+     "status": 200
+    },
+    {
+     "kind": "document / other",
+     "path": "/favicon.ico",
+     "start_ms": 1357,
+     "first_byte_ms": 2971,
+     "end_ms": 1621,
+     "bytes": 157,
+     "encoding": null,
+     "status": 404
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DMap-D897-044.js",
+     "start_ms": 1416,
+     "first_byte_ms": 1529,
+     "end_ms": 1528,
+     "bytes": 4054,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d",
+     "start_ms": 1425,
+     "first_byte_ms": 1551,
+     "end_ms": 1550,
+     "bytes": 2446,
+     "encoding": null,
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/tileset.json",
+     "start_ms": 1560,
+     "first_byte_ms": 2972,
+     "end_ms": 1686,
+     "bytes": 1570,
+     "encoding": null,
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2466/2062.png",
+     "start_ms": 4193,
+     "first_byte_ms": 4356,
+     "end_ms": 4425,
+     "bytes": 123030,
+     "encoding": null,
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2467/2062.png",
+     "start_ms": 4194,
+     "first_byte_ms": 4476,
+     "end_ms": 4654,
+     "bytes": 115939,
+     "encoding": null,
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1233/1031.png",
+     "start_ms": 4195,
+     "first_byte_ms": 4916,
+     "end_ms": 4698,
+     "bytes": 120334,
+     "encoding": null,
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/8/154/128.png",
+     "start_ms": 4200,
+     "first_byte_ms": 4917,
+     "end_ms": 4707,
+     "bytes": 76676,
+     "encoding": null,
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tileset.json",
+     "start_ms": 4223,
+     "first_byte_ms": 4918,
+     "end_ms": 4621,
+     "bytes": 10809,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1233/1030.png",
+     "start_ms": 4909,
+     "first_byte_ms": 5180,
+     "end_ms": 5356,
+     "bytes": 132990,
+     "encoding": null,
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/10/616/515.png",
+     "start_ms": 4911,
+     "first_byte_ms": 5229,
+     "end_ms": 5415,
+     "bytes": 135473,
+     "encoding": null,
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/subtree-r210.json",
+     "start_ms": 4948,
+     "first_byte_ms": 5284,
+     "end_ms": 5281,
+     "bytes": 17796,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/subtree-r2110.json",
+     "start_ms": 4949,
+     "first_byte_ms": 5266,
+     "end_ms": 5266,
+     "bytes": 12395,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/subtree-r2112.json",
+     "start_ms": 4950,
+     "first_byte_ms": 5296,
+     "end_ms": 5291,
+     "bytes": 13289,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/subtree-r212.json",
+     "start_ms": 4950,
+     "first_byte_ms": 5314,
+     "end_ms": 5309,
+     "bytes": 14697,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/subtree-r213.json",
+     "start_ms": 4951,
+     "first_byte_ms": 5723,
+     "end_ms": 5723,
+     "bytes": 23118,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r211002.glb",
+     "start_ms": 5276,
+     "first_byte_ms": 5679,
+     "end_ms": 5905,
+     "bytes": 72377,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r211020.glb",
+     "start_ms": 5276,
+     "first_byte_ms": 5753,
+     "end_ms": 6137,
+     "bytes": 175042,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r2110220.glb",
+     "start_ms": 5277,
+     "first_byte_ms": 5626,
+     "end_ms": 5900,
+     "bytes": 89698,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r2110222.glb",
+     "start_ms": 5278,
+     "first_byte_ms": 5802,
+     "end_ms": 5988,
+     "bytes": 103513,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210113.glb",
+     "start_ms": 5294,
+     "first_byte_ms": 5855,
+     "end_ms": 6042,
+     "bytes": 133186,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210131.glb",
+     "start_ms": 5294,
+     "first_byte_ms": 6227,
+     "end_ms": 6216,
+     "bytes": 114819,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210112.glb",
+     "start_ms": 5950,
+     "first_byte_ms": 6336,
+     "end_ms": 6504,
+     "bytes": 100282,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210130.glb",
+     "start_ms": 5981,
+     "first_byte_ms": 6337,
+     "end_ms": 6407,
+     "bytes": 74880,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210133.glb",
+     "start_ms": 6284,
+     "first_byte_ms": 6650,
+     "end_ms": 7074,
+     "bytes": 239552,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210132.glb",
+     "start_ms": 6305,
+     "first_byte_ms": 6651,
+     "end_ms": 7156,
+     "bytes": 134970,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r2112000.glb",
+     "start_ms": 6329,
+     "first_byte_ms": 6665,
+     "end_ms": 6882,
+     "bytes": 86059,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210311.glb",
+     "start_ms": 6365,
+     "first_byte_ms": 6707,
+     "end_ms": 7198,
+     "bytes": 184541,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210310.glb",
+     "start_ms": 6422,
+     "first_byte_ms": 6810,
+     "end_ms": 7128,
+     "bytes": 134538,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210123.glb",
+     "start_ms": 6532,
+     "first_byte_ms": 6961,
+     "end_ms": 7216,
+     "bytes": 80997,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r2112002.glb",
+     "start_ms": 6900,
+     "first_byte_ms": 7320,
+     "end_ms": 7435,
+     "bytes": 92987,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r211202.glb",
+     "start_ms": 7132,
+     "first_byte_ms": 7387,
+     "end_ms": 7896,
+     "bytes": 216695,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210313.glb",
+     "start_ms": 7161,
+     "first_byte_ms": 7489,
+     "end_ms": 8310,
+     "bytes": 281939,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210301.glb",
+     "start_ms": 7190,
+     "first_byte_ms": 7551,
+     "end_ms": 7763,
+     "bytes": 114813,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210312.glb",
+     "start_ms": 7246,
+     "first_byte_ms": 7593,
+     "end_ms": 7853,
+     "bytes": 145083,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210303.glb",
+     "start_ms": 7271,
+     "first_byte_ms": 7699,
+     "end_ms": 7922,
+     "bytes": 97534,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r211220.glb",
+     "start_ms": 7484,
+     "first_byte_ms": 7975,
+     "end_ms": 9352,
+     "bytes": 214271,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210331.glb",
+     "start_ms": 7784,
+     "first_byte_ms": 8261,
+     "end_ms": 8703,
+     "bytes": 177358,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210330.glb",
+     "start_ms": 7871,
+     "first_byte_ms": 8207,
+     "end_ms": 8594,
+     "bytes": 161271,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210321.glb",
+     "start_ms": 7926,
+     "first_byte_ms": 8366,
+     "end_ms": 8775,
+     "bytes": 219368,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210302.glb",
+     "start_ms": 7942,
+     "first_byte_ms": 8386,
+     "end_ms": 8569,
+     "bytes": 100845,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210333.glb",
+     "start_ms": 8364,
+     "first_byte_ms": 8818,
+     "end_ms": 9196,
+     "bytes": 221353,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r211222.glb",
+     "start_ms": 8587,
+     "first_byte_ms": 9046,
+     "end_ms": 8991,
+     "bytes": 42273,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210332.glb",
+     "start_ms": 8633,
+     "first_byte_ms": 9047,
+     "end_ms": 9890,
+     "bytes": 207006,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210320.glb",
+     "start_ms": 8739,
+     "first_byte_ms": 9048,
+     "end_ms": 9284,
+     "bytes": 144781,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210323.glb",
+     "start_ms": 8817,
+     "first_byte_ms": 9122,
+     "end_ms": 9651,
+     "bytes": 251662,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r212111.glb",
+     "start_ms": 9062,
+     "first_byte_ms": 9456,
+     "end_ms": 10018,
+     "bytes": 257015,
+     "encoding": "gzip",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r213000.glb",
+     "start_ms": 9247,
+     "first_byte_ms": 9692,
+     "end_ms": 10045,
+     "bytes": 118464,
+     "encoding": "gzip",
+     "status": 200
+    }
+   ]
+  }
+ ]
+}

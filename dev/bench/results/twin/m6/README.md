@@ -36,3 +36,18 @@ support.
 
 The files above this section (`exploratory-dev-swiftshader-*`) are the earlier software-rendering runs on the pilot.
 
+## `hardening-2026-12-03/` — diagnosis, format /3 and the repeated campaign (tree `33784ba` + uncommitted changes)
+
+Record: 14 §12. All of it measured with the browser on a **virtual display** (no window on the desktop; WebGL on the
+real GPU), on the same machine and network profile as `lc-2026-12-03/`. Results from the `rig_cpu_steadiness` probe
+onwards say how steady the machine's CPU was while they were taken. Nothing in `lc-2026-12-03/` was changed.
+
+| Directory | What | Tiles |
+|---|---|---|
+| `baseline-33784ba-xvfb/` | the committed tree re-measured before any change: P-07 (18 observations: P75 15.8 s, P95 22.0 s), P-08 (3 runs: 10 FPS, P95 216.7 ms), the request timeline of a first load, the frame-cost probe, and the 200 scripted clicks with every attempt recorded (188 selected, 12 failed — all 12 on a pixel that holds no building) | `…-lod1-v2`, format /2 |
+| `diagnostics/` | the measurements the findings of 14 §12.3 rest on, numbered in the order they were taken: main-thread profiles and the WebGL calls that block, what a new layer costs the GPU and whether downloads alone slow the frames, the GPU process's tasks, the load timeline at each step of the client changes. `10-*.DISTURBED-RIG.*` were taken while the machine's CPU was throttled (2 – 5 FPS, multi-second stalls); `11-*` is the same code and tiles on the calm machine (20 FPS, no stall) — kept together because the difference is the finding | scratch build of Nairobi county, format /3 |
+| `lc-format3/` | **the campaign after the changes**, on the full output in format /3: P-07 n = 100 (P75 6.6 s, P95 8.8 s), P-08 + P-09 20 runs (15 FPS, P95 116.7 ms; tab memory 426 MB), P-10 200 clicks (200 selected), the diagnostic repeat of the clicks, timeline at all nine locations, frame-cost probe, and CesiumJS on the same workload (P-07 n = 27, P-08 5 runs) | `…-lod1-v3-format3`, 4,563,860 buildings |
+
+Targets (05): P-07 P75 ≤ 5 s and P95 ≤ 8 s; P-08 ≥ 30 FPS median and P95 ≤ 33.3 ms; P-09 ≤ 1,500 MB. P-07 and P-08
+are still missed as measured here; what that does and does not show is in 14 §12.5.
+

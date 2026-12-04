@@ -10,7 +10,11 @@ const IdentityWorkbench = lazy(() =>
 );
 
 // The 3D city model (?view=3d, M6): LoD1 buildings over the terrain. Also loaded on demand.
-const Twin3DView = lazy(() => import("./components/twin3d/Twin3DView").then((m) => ({ default: m.Twin3DView })));
+const twin3dChunk = () => import("./components/twin3d/Twin3DView");
+// Opened directly on the 3D view (a link, a reload): its chunk is requested now, alongside the session check of the
+// access gate, instead of after it. Only code is fetched early — no data leaves before the gate has granted access.
+if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("view") === "3d") void twin3dChunk();
+const Twin3DView = lazy(() => twin3dChunk().then((m) => ({ default: m.Twin3DView })));
 
 export function App() {
   // InSAR is free but login-required: the gate verifies the Weespas-minted token before

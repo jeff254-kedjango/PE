@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import struct
 
 import duckdb
@@ -227,14 +228,13 @@ def _mesh(polys_m, z0=1597.0, z1=1603.0, origin=ORIGIN, at=(0.0, 0.0)):
 
 def _as_tile(m, n_features=None, base_m=1600.0):
     n = n_features if n_features is not None else len(m.kept)
-    table = {"building_ref": [f"m4cand:{'0' * 12}:{k:020x}" for k in range(n)], "identity_kind": ["candidate"] * n,
-             "wsp_id": [""] * n, "candidate_id": [f"m4cand:{'0' * 12}:{k:020x}" for k in range(n)],
+    table = {"identity_kind": ["candidate"] * n, "candidate_id": [f"m4cand:{'0' * 12}:{k:020x}" for k in range(n)],
              "evidence_status": ["single_source_record"] * n, "canonical_source": ["google"] * n,
              "canonical_footprint_id": ["gob:x"] * n, "n_sources": np.ones(n, np.uint8),
              "height_m": np.full(n, 3.0, np.float32), "height_kind": [HEIGHT_NOMINAL] * n,
              "levels": np.full(n, -1, np.int16), "base_elevation_m": np.full(n, base_m, np.float32),
              "drawn_base_m": np.full(n, base_m, np.float32)}
-    return glb.decode(glb.encode(m.positions, m.normals, m.feature_ids, m.indices, table,
+    return glb.decode(glb.encode(m.positions, m.feature_ids, m.indices, table,
                                  {"county": N, "tile": "r", "processing_run_id": "m4run-0000000000000000",
                                   "identity_scope": "none"}))
 
@@ -246,20 +246,37 @@ def _deep(m, **kw):
 SQUARE = [(0, 0), (10, 0), (10, 10), (0, 10)]
 
 
+def _faces(m):
+    """(g, altitude, roof mask) of a mesh: g = geometric normal x 2 area by the counter-clockwise rule (glTF axes:
+    +y up). Format /3 stores no normals — the winding is all there is. A mesh has two vertices per footprint corner,
+    the wall foot (even index) and the roof (odd index): a roof triangle joins three roof vertices."""
+    g, altitude = mesh.triangle_measures(m.positions, m.indices)
+    return g, altitude, np.all(m.indices % 2 == 1, axis=1)
+
+
+def _roof_area(m):
+    g, _alt, roof = _faces(m)
+    return 0.5 * np.linalg.norm(g[roof], axis=1).sum()
+
+
 @pytest.mark.parametrize("ring", [SQUARE, SQUARE[::-1]], ids=["counter_clockwise_input", "clockwise_input"])
 def test_prism_faces_outwards_whatever_the_ring_orientation(ring):
     m = _mesh([[[ring]]])
     assert m.kept == [0] and m.not_drawn == []
-    assert len(m.indices) == 2 + 4 * 2 and len(m.positions) == 4 + 4 * 4          # roof + 4 wall quads, no floor
-    altitude, facing = mesh.measure(m.positions, m.normals, m.indices)
-    assert facing.min() > 0.999 and altitude.min() > 1.0
+    # format /3: one foot and one roof vertex per corner, shared by the faces that meet there; no stored normals
+    assert len(m.indices) == 2 + 4 * 2 and len(m.positions) == 2 * 4              # roof + 4 wall quads, no floor
+    assert not hasattr(m, "normals")
+    g, altitude, roof = _faces(m)
+    assert altitude.min() > 1.0 and int(roof.sum()) == 2
+    assert len(mesh.directed_edge_conflicts(m.indices)) == 0
     assert _deep(m) == []
-    # wall normals point away from the footprint centre; the roof normal is up (glTF +y)
-    p, nrm = m.positions.astype(float), m.normals.astype(float)
+    # by its winding alone every wall faces away from the footprint centre and the roof faces up (glTF +y)
+    p = m.positions.astype(float)
     centre = p[:, [0, 2]].mean(axis=0)
-    walls = np.abs(nrm[:, 1]) < 0.5
-    assert np.all(((p[walls][:, [0, 2]] - centre) * nrm[walls][:, [0, 2]]).sum(axis=1) > 0)
-    assert np.all(nrm[~walls][:, 1] > 0.999)
+    mid = p[m.indices].mean(axis=1)
+    assert np.all(((mid[~roof][:, [0, 2]] - centre) * g[~roof][:, [0, 2]]).sum(axis=1) > 0)
+    assert np.all(np.abs(g[~roof][:, 1]) < 1e-3 * np.linalg.norm(g[~roof], axis=1))        # walls are vertical
+    assert np.all(g[roof][:, 1] > 0.999 * np.linalg.norm(g[roof], axis=1))
 
 
 def test_hole_walls_face_into_the_hole_and_the_roof_leaves_it_open():
@@ -267,11 +284,16 @@ def test_hole_walls_face_into_the_hole_and_the_roof_leaves_it_open():
     for h in (hole, hole[::-1]):
         m = _mesh([[[outer, h]]])
         assert _deep(m) == []
-        p, t = m.positions.astype(float), m.indices
-        roof = m.normals[t[:, 0]][:, 1] > 0.9
-        area = 0.5 * np.linalg.norm(np.cross(p[t[roof, 1]] - p[t[roof, 0]], p[t[roof, 2]] - p[t[roof, 0]]), axis=1).sum()
-        assert area == pytest.approx(40 * 40 - 10 * 10, rel=1e-3)
+        g, _alt, roof = _faces(m)
+        assert _roof_area(m) == pytest.approx(40 * 40 - 10 * 10, rel=1e-3)
         assert int((~roof).sum()) == 2 * (4 + 4)                                   # outer walls + hole walls
+        # a hole's walls face INTO the hole: towards the hole's centre (15, 15), away from the solid
+        mid = m.positions.astype(float)[m.indices].mean(axis=1)
+        lo = m.positions.astype(float)[:, [0, 2]].min(axis=0)
+        rel = mid[:, [0, 2]] - lo - np.array([15.0, 25.0])                         # glTF z = -north: the hole centre
+        inner = ~roof & (np.abs(rel).max(axis=1) < 6)
+        assert int(inner.sum()) == 8
+        assert np.all((rel[inner] * g[inner][:, [0, 2]]).sum(axis=1) < 0)
 
 
 def test_multipart_building_is_one_feature_with_every_part_drawn():
@@ -279,18 +301,18 @@ def test_multipart_building_is_one_feature_with_every_part_drawn():
     assert m.kept == [0, 1] and _deep(m) == []
     fid = m.feature_ids
     assert np.all(np.diff(fid) >= 0) and set(fid.tolist()) == {0.0, 1.0}           # contiguous per feature
-    assert int((fid == 0).sum()) == 2 * 20 and int((fid == 1).sum()) == 20
+    assert int((fid == 0).sum()) == 2 * 8 and int((fid == 1).sum()) == 8           # 2 vertices per footprint corner
+    # the triangles of a building are contiguous too (the client draws a building as one index range)
+    tf = fid[m.indices[:, 0]]
+    assert np.all(np.diff(tf) >= 0) and np.all(fid[m.indices] == tf[:, None])
 
 
 def test_duplicate_collinear_and_spike_vertices_are_cleaned_and_counted():
     ring = [(0, 0), (5, 0), (10, 0), (10, 0.001), (10, 10), (10, 30), (10, 10), (0, 10), (0, 10)]
     m = _mesh([[[ring]]])
     assert _deep(m) == []
-    assert len(m.positions) == 20 and m.stats["vertices_merged_or_collinear"] == 5
-    p, t = m.positions.astype(float), m.indices
-    roof = m.normals[t[:, 0]][:, 1] > 0.9
-    area = 0.5 * np.linalg.norm(np.cross(p[t[roof, 1]] - p[t[roof, 0]], p[t[roof, 2]] - p[t[roof, 0]]), axis=1).sum()
-    assert area == pytest.approx(100.0, rel=1e-3)
+    assert len(m.positions) == 8 and m.stats["vertices_merged_or_collinear"] == 5
+    assert _roof_area(m) == pytest.approx(100.0, rel=1e-3)
 
 
 def test_a_footprint_that_cannot_be_drawn_is_reported_not_silently_dropped():
@@ -314,13 +336,27 @@ def test_a_self_intersecting_ring_is_reported_not_drawn_wrongly():
     assert _deep(m) == []
 
 
-def test_measure_reports_a_triangle_that_winds_against_its_normal():
+def test_triangle_measures_give_the_facing_of_a_triangle_from_its_winding():
     p = np.array([[0, 0, 0], [1, 0, 0], [0, 0, -1]], dtype=np.float32)            # counter-clockwise seen from +y
-    up = np.tile(np.array([0, 1, 0], dtype=np.float32), (3, 1))
-    _alt, facing = mesh.measure(p, up, np.array([[0, 1, 2]]))
-    assert facing[0] == pytest.approx(1.0)
-    _alt, facing = mesh.measure(p, up, np.array([[0, 2, 1]]))
-    assert facing[0] == pytest.approx(-1.0)
+    g, alt = mesh.triangle_measures(p, np.array([[0, 1, 2]]))
+    assert g[0].tolist() == [0.0, 1.0, 0.0] and alt[0] == pytest.approx(2 ** -0.5)
+    g, _alt = mesh.triangle_measures(p, np.array([[0, 2, 1]]))
+    assert g[0].tolist() == [0.0, -1.0, 0.0]
+    _g, alt = mesh.triangle_measures(p, np.array([[0, 1, 1]]))
+    assert alt[0] == 0.0
+
+
+def test_a_face_turned_over_runs_a_shared_edge_the_wrong_way():
+    """Without stored normals a turned-over face is found from the mesh alone: in a consistently wound surface no
+    directed edge is used twice."""
+    m = _mesh([[[SQUARE]], [[[(30, 0), (40, 0), (40, 10), (30, 10)]]]])
+    assert len(mesh.directed_edge_conflicts(m.indices)) == 0
+    for k in (0, 3, len(m.indices) - 1):                                           # a roof and two wall triangles
+        idx = m.indices.copy()
+        idx[k] = idx[k][[0, 2, 1]]
+        bad = mesh.directed_edge_conflicts(idx)
+        assert k in bad.tolist() and len(bad) >= 2                                 # it and the neighbours it disagrees with
+    assert len(mesh.directed_edge_conflicts(np.zeros((0, 3), np.uint32))) == 0
 
 
 # The defect of 2026-12-03 (README "History"): the first full-scale validation found 24 triangles winding against
@@ -343,9 +379,9 @@ def test_historical_winding_mechanism_float32_rounding_turns_a_sliver_over():
     assert 0.007 < step < 0.008
     flipped = degenerate = 0
     for shift in np.arange(0.0, 8.0, 0.2):
-        pos, nrm, tri = S.naive_roof(_sliver_ring(shift, -0.7), FAR_ORIGIN, 1803.0)      # a 0.7 mm convex corner
-        altitude, facing = mesh.measure(pos, nrm, tri)
-        flipped += int(((altitude >= validate.DEGENERATE_ALTITUDE_M) & (facing <= 0)).sum())
+        pos, tri = S.naive_roof(_sliver_ring(shift, -0.7), FAR_ORIGIN, 1803.0)           # a 0.7 mm convex corner
+        g, altitude = mesh.triangle_measures(pos, tri)
+        flipped += int(((altitude >= validate.DEGENERATE_ALTITUDE_M) & (g[:, 1] <= 0)).sum())      # a roof seen from below
         degenerate += int((altitude < validate.DEGENERATE_ALTITUDE_M).sum())
     assert flipped > 0, "the naive path must reproduce a triangle winding against its normal"
     assert degenerate > 0
@@ -357,8 +393,9 @@ def test_regression_no_triangle_winds_against_its_normal_far_from_the_tile_origi
         ring = _sliver_ring(shift, bulge_mm)
         m = mesh.build([[[ring]]], np.array([1797.0]), np.array([1803.0]), FAR_ORIGIN)
         assert m.kept == [0], (shift, m.not_drawn)
-        altitude, facing = mesh.measure(m.positions, m.normals, m.indices)
-        assert facing.min() > 0 and altitude.min() >= m.stats["tolerance_m"] * 0.99, (shift, bulge_mm)
+        g, altitude, roof = _faces(m)
+        assert g[roof][:, 1].min() > 0 and altitude.min() >= m.stats["tolerance_m"] * 0.99, (shift, bulge_mm)
+        assert len(mesh.directed_edge_conflicts(m.indices)) == 0
         t = _as_tile(m, base_m=1800.0)
         found = validate.check_tile(t, True, 3.0, 400.0, 3.0, "none", geodesy.enu_to_ecef_matrix(*FAR_ORIGIN))
         assert found == [], (shift, bulge_mm, found)
@@ -383,8 +420,8 @@ def test_regression_dense_far_tile_of_awkward_footprints_validates_clean():
     m = mesh.build(geoms, np.full(300, 1797.0), np.full(300, 1803.0), FAR_ORIGIN)
     assert len(m.kept) == 300 and m.not_drawn == []
     assert m.stats["vertices_merged_or_collinear"] >= 300                          # the near-collinear vertices went
-    altitude, facing = mesh.measure(m.positions, m.normals, m.indices)
-    assert facing.min() > 0
+    g, _altitude, roof = _faces(m)
+    assert g[roof][:, 1].min() > 0 and len(mesh.directed_edge_conflicts(m.indices)) == 0
     found = validate.check_tile(_as_tile(m, base_m=1800.0), True, 3.0, 400.0, 3.0, "none", geodesy.enu_to_ecef_matrix(*FAR_ORIGIN))
     assert found == []
 
@@ -525,10 +562,12 @@ def test_glb_round_trip_is_exact_and_deterministic():
     m = _mesh([[[SQUARE]], [[[(30, 0), (40, 0), (40, 10), (30, 10)]]]])
     t = _as_tile(m)
     assert t.count == 2 and t.issues == []
-    assert np.array_equal(t.positions, m.positions) and np.array_equal(t.normals, m.normals)
+    assert np.array_equal(t.positions, m.positions) and t.normals is None        # format /3 stores no normals
+    assert set(t.doc["meshes"][0]["primitives"][0]["attributes"]) == {"POSITION", "_FEATURE_ID_0"}
     assert np.array_equal(t.indices, m.indices) and np.array_equal(t.feature_ids, m.feature_ids)
     assert t.table["candidate_id"][1].endswith("1") and t.table["height_m"].tolist() == [3.0, 3.0]
-    assert "wsp_id" not in t.table                                                # all empty: the optional column is absent
+    # candidates only: neither optional identity column is stored, and the reference IS the candidate_id
+    assert "wsp_id" not in t.table and "building_ref" not in t.table and t.refs() == t.table["candidate_id"]
     doc = t.doc
     assert doc["asset"]["version"] == "2.0" and doc["extensionsUsed"] == ["EXT_mesh_features", "EXT_structural_metadata"]
     assert all(v["byteLength"] >= 1 and v["byteOffset"] % 4 == 0 for v in doc["bufferViews"])
@@ -539,7 +578,7 @@ def test_glb_round_trip_is_exact_and_deterministic():
 def _valid_glb() -> bytes:
     m = _mesh([[[SQUARE]]])
     t = _as_tile(m)
-    return glb.encode(m.positions, m.normals, m.feature_ids, m.indices,
+    return glb.encode(m.positions, m.feature_ids, m.indices,
                       {k: v for k, v in t.table.items()}, {"county": N})
 
 
@@ -560,34 +599,52 @@ def test_glb_encode_refuses_an_incomplete_table():
     t = _as_tile(m)
     table = {k: v for k, v in t.table.items() if k != "candidate_id"}
     with pytest.raises((Tiles3DError, KeyError)):
-        glb.encode(m.positions, m.normals, m.feature_ids, m.indices, table, {})
+        glb.encode(m.positions, m.feature_ids, m.indices, table, {})
     table = dict(t.table, height_kind=[HEIGHT_NOMINAL, HEIGHT_NOMINAL])
     with pytest.raises(Tiles3DError, match="values for"):
-        glb.encode(m.positions, m.normals, m.feature_ids, m.indices, table, {})
+        glb.encode(m.positions, m.feature_ids, m.indices, table, {})
 
 
 # ---------------------------------------------------------------------------------------------------------------------
 # quadtree, tileset
 # ---------------------------------------------------------------------------------------------------------------------
-def test_quadtree_puts_every_building_in_exactly_one_tile_within_the_limit():
+def test_quadtree_puts_every_building_in_exactly_one_leaf_within_the_limit():
+    """Format /3 (REPLACE): the leaves hold every building once; an inner tile shows the largest of its subtree."""
     rng = np.random.default_rng(7)
     n = 20_000
     lon, lat, area = rng.uniform(36.6, 37.1, n), rng.uniform(-1.4, -1.1, n), rng.uniform(10, 5000, n)
     ids = np.array([f"{k:08d}" for k in range(n)], dtype=object)
     nodes = quadtree.plan(lon, lat, area, ids, 1000, 200)
-    members = np.concatenate([x.members for x in nodes])
-    assert sorted(members.tolist()) == list(range(n))
+    leaves = quadtree.leaves(nodes)
+    members = np.concatenate([x.members for x in leaves])
+    assert sorted(members.tolist()) == list(range(n))                              # each building in exactly one leaf
     assert max(len(x.members) for x in nodes) <= 1000
+    assert all(x.leaf == (not x.children) for x in nodes) and 0 < len(leaves) < len(nodes)
     assert [x.tile_no for x in nodes] == list(range(len(nodes))) and nodes[0].path == "r"
     root = nodes[0]
+    assert not root.leaf and root.subtree_tiles == len(nodes)
     assert len(root.members) == 200 and area[root.members].min() >= np.sort(area)[-200]      # the largest stay on top
-    for node in nodes:                                                             # a child's buildings are in its quadrant
+    assert root.omitted_area_m2 == np.sort(area)[-201]                             # the largest building it leaves out
+
+    def below(node):
+        return node.members if node.leaf else np.concatenate([below(c) for c in node.children])
+    for node in nodes:
         w, s, e, nn = node.bounds
-        for child in node.children:
+        if node.leaf:
+            assert node.omitted_area_m2 == 0.0 and node.subtree_tiles == 1
+            continue
+        everything = below(node)
+        # an inner tile shows the parent_keep largest of ITS area, and they are all drawn again further down
+        assert len(node.members) == 200 and set(node.members.tolist()) <= set(everything.tolist())
+        rest = np.setdiff1d(everything, node.members)
+        assert area[node.members].min() >= area[rest].max() == node.omitted_area_m2
+        assert node.subtree_tiles == 1 + sum(c.subtree_tiles for c in node.children)
+        for child in node.children:                                                # a child's buildings are in its quadrant
             assert child.path.startswith(node.path) and len(child.path) == len(node.path) + 1
             cw, cs, ce, cn = child.bounds
             assert w <= cw <= ce <= e and s <= cs <= cn <= nn
             assert np.all((lon[child.members] >= cw) & (lon[child.members] <= ce))
+            assert child.omitted_area_m2 <= node.omitted_area_m2                   # the error never grows downwards
     again = quadtree.plan(lon, lat, area, ids, 1000, 200)
     assert [(x.path, x.members.tolist()) for x in again] == [(x.path, x.members.tolist()) for x in nodes]
 
@@ -595,7 +652,7 @@ def test_quadtree_puts_every_building_in_exactly_one_tile_within_the_limit():
 def test_quadtree_coincident_centroids_never_make_an_oversized_tile():
     n = 25
     nodes = quadtree.plan(np.full(n, 36.8), np.full(n, -1.3), np.arange(n, dtype=float), np.arange(n), 10, 4)
-    assert sorted(np.concatenate([x.members for x in nodes]).tolist()) == list(range(n))
+    assert sorted(np.concatenate([x.members for x in quadtree.leaves(nodes)]).tolist()) == list(range(n))
     assert max(len(x.members) for x in nodes) <= 10
     assert quadtree.plan([], [], [], [], 10, 4) == []
     with pytest.raises(ValueError):
@@ -620,7 +677,99 @@ def test_tileset_transforms_are_relative_and_compose_to_each_tiles_frame(built):
         if not tile.get("children"):
             assert tile["geometricError"] == 0.0
     assert seen == len(absolute) > 3 and torn == 0
-    assert doc["asset"]["version"] == "1.1" and doc["root"]["refine"] == "ADD"
+    assert doc["asset"]["version"] == "1.1" and doc["root"]["refine"] == "REPLACE"
+
+
+def test_tileset_replaces_a_tile_by_its_children_and_its_error_is_the_largest_building_left_out(built):
+    """Format /3. An inner tile shows the parent_keep largest buildings of its area and is replaced by its children;
+    what it gets wrong is what it leaves out, so its geometric error is the size of the largest building it does not
+    show (the side of a square of that footprint's area); a leaf shows everything: 0."""
+    out = built["out"]
+    m = S.manifest(out)
+    assert m["tiling"]["refine"] == "REPLACE" and "largest building the tile leaves out" in m["tiling"]["geometric_error"]
+    doc = json.loads((out / N / "tileset.json").read_text())
+    leaf_of = {r["uri"]: r["leaf"] for r in m["counties"][N]["tiles"]}
+    con = duckdb.connect()
+    try:
+        area = dict(con.execute(f"""SELECT candidate_id, area_m2 FROM
+                                    read_parquet('{built["run"]}/inventory/building_candidates/*.parquet')""").fetchall())
+    finally:
+        con.close()
+    not_drawn = {c for c, _r in m["counties"][N]["not_extruded"]}
+
+    def shown(tile):
+        return set(glb.decode((out / N / tile["content"]["uri"]).read_bytes()).table["candidate_id"])
+
+    def below(tile):
+        kids = tile.get("children", [])
+        return shown(tile) if not kids else set().union(*(below(c) for c in kids))
+
+    inner = 0
+    for tile, _parent, _abs in tileset.walk(doc["root"]):
+        assert "refine" not in tile or tile["refine"] == "REPLACE"
+        if not tile.get("children"):
+            assert leaf_of[tile["content"]["uri"]] and tile["geometricError"] == 0.0
+            continue
+        inner += 1
+        assert not leaf_of[tile["content"]["uri"]]
+        mine, everything = shown(tile), below(tile)
+        assert mine <= everything and len(mine) <= 3                               # parent_keep of the fixture build
+        left_out = everything - mine
+        assert left_out and min(area[c] for c in mine) >= max(area[c] for c in left_out)
+        # buildings of the area that could not be drawn at all are no part of what a tile shows or leaves out … but
+        # the plan ranks every candidate, so the error may come from one of them: it is never SMALLER than what is drawn
+        assert tile["geometricError"] >= round(float(np.sqrt(max(area[c] for c in left_out))), 3) - 1e-3
+        candidates_here = left_out | not_drawn
+        assert any(tile["geometricError"] == pytest.approx(float(np.sqrt(area[c])), abs=1e-3) for c in candidates_here)
+    assert inner >= 2
+    # every building is in exactly one LEAF; the manifest counts leaves, and says how many buildings inner tiles repeat
+    leaves = [t for _c, r, t in S.all_tiles(out, leaves_only=True) if _c == N]
+    ids = [c for t in leaves for c in t.table["candidate_id"]]
+    assert len(ids) == len(set(ids)) == m["counties"][N]["buildings"]
+    everything_drawn = sum(t.count for c, _r, t in S.all_tiles(out) if c == N)
+    assert m["counties"][N]["buildings_repeated_in_inner_tiles"] == everything_drawn - len(ids) > 0
+    assert m["counties"][N]["leaf_tiles"] == len(leaves) < len(m["counties"][N]["tiles"])
+
+
+def test_a_large_county_tree_is_cut_into_subtree_tilesets_beside_the_county_tileset(built, tmp_path):
+    """3D Tiles 1.1 external tilesets: a client reads the top of a county and the subtrees its view touches."""
+    out = tmp_path / "cut"
+    _build(built, out, subtree_max_tiles=3)
+    m = S.manifest(out)
+    cm = m["counties"][N]
+    files = {t["uri"]: t for t in cm["tilesets"]}
+    assert files and all(re.fullmatch(r"subtree-r[0-3]+\.json", u) for u in files)
+    assert m["tiling"]["subtree_max_tiles"] == 3 and m["totals"]["tileset_files"] >= 1 + 3 + len(files)
+    doc = json.loads((out / N / "tileset.json").read_text())
+    stubs = [t for t, _p, _a in tileset.walk(doc["root"]) if t.get("content", {}).get("uri", "").endswith(".json")]
+    assert {t["content"]["uri"] for t in stubs} == set(files)
+    seen_tiles = {t["content"]["uri"] for t, _p, _a in tileset.walk(doc["root"]) if t.get("content", {}).get("uri", "").endswith(".glb")}
+    for stub in stubs:
+        uri = stub["content"]["uri"]
+        path = out / N / uri
+        assert S.sha(path) == files[uri]["sha256"] and path.stat().st_size == files[uri]["bytes"]
+        sub = json.loads(path.read_text())
+        assert sub["asset"]["version"] == "1.1" and sub["root"]["refine"] == "REPLACE"
+        assert "children" not in stub and "transform" not in stub                 # the stub is the subtree's place, nothing more
+        assert sub["root"]["boundingVolume"] == stub["boundingVolume"] and sub["root"]["geometricError"] == stub["geometricError"]
+        tiles_in = [t for t, _p, _a in tileset.walk(sub["root"])]
+        assert 1 < len(tiles_in) <= 3
+        assert all(t["content"]["uri"].startswith("tiles/") for t in tiles_in)    # beside tileset.json: the same tile addresses
+        seen_tiles |= {t["content"]["uri"] for t in tiles_in}
+    assert seen_tiles == {r["uri"] for r in cm["tiles"]}                          # every tile is reachable, through the files
+    # the same tiles as the uncut build, byte for byte: cutting the tree changes the JSON only
+    assert {(r["uri"], r["sha256"]) for r in cm["tiles"]} == {(r["uri"], r["sha256"]) for r in S.manifest(built["out"])["counties"][N]["tiles"]}
+    assert validate.validate(out, deep=True, inventory_run=built["run"])[1] == []
+    # damage: a subtree file changed, missing, or one nobody refers to
+    bad = S.copy_output(out, tmp_path / "bad")
+    first = sorted(files)[0]
+    (bad / N / first).write_text((bad / N / first).read_text().replace('"1.1"', '"1.0"'))
+    (bad / N / "subtree-r3333.json").write_text("{}")
+    text = "\n".join(validate.validate(bad)[1])
+    assert f"{N}/tileset.json -> {first}: asset.version is '1.0'" in text
+    assert "or a SHA-256 differs" in text and f"{N}/subtree-r3333.json: file is not in the manifest" in text
+    (bad / N / first).unlink()
+    assert first in "\n".join(validate.validate(bad)[1])
 
 
 def test_root_tileset_points_at_one_external_tileset_per_county(built):
@@ -730,7 +879,9 @@ def test_every_building_is_a_candidate_and_none_has_a_wsp_id_without_an_identity
     assert m["identity"]["scope"] == "none" and m["identity"]["identity_map_sha256"] is None
     for _county, _rec, t in S.all_tiles(built["out"]):
         assert "wsp_id" not in t.table
-        assert set(t.table["identity_kind"]) == {"candidate"} and t.table["building_ref"] == t.table["candidate_id"]
+        # candidates only: the tile stores no building_ref — the reference selection resolves IS the candidate_id
+        assert set(t.table["identity_kind"]) == {"candidate"} and "building_ref" not in t.table
+        assert t.refs() == t.table["candidate_id"]
         assert all(inventory.CANDIDATE_ID_RE.match(c) for c in t.table["candidate_id"])
         assert t.extras["identity_scope"] == "none"
     assert all(cm["counts"]["identity_kind"] == {"candidate": cm["buildings"]} for cm in m["counties"].values())
@@ -870,7 +1021,7 @@ def test_e02_the_drawing_fallback_is_the_nearest_surface_value_and_is_recorded(h
         assert found and rows[cand]["drawn_base_m"] == pytest.approx(value, abs=1e-3)
         assert rows[cand]["base_elevation_m"] == -9999.0                           # the fallback is not its elevation
     journal, _ = durable.read_lines(holed["out"] / "_work" / f"{N}.journal.jsonl")
-    notes = [r["fallback_base"] for r in journal if not r.get("empty")]
+    notes = [r["fallback_base"] for r in journal if not r.get("empty") and r["leaf"]]      # each building once: the leaves
     with_unknown = [n for n in notes if n is not None]
     assert with_unknown and any(n is None for n in notes)                          # only tiles that needed one say so
     assert all(n["rule"].startswith("the nearest surface value of the grid within 64 cells") for n in with_unknown)
@@ -987,14 +1138,15 @@ def test_hole_and_multipart_buildings_of_the_inventory_are_drawn_whole(built):
     holes, parts = _osm_candidate(run_dir, "relation/81"), _osm_candidate(run_dir, "relation/82")
     assert holes in rows and parts in rows
     areas = {}
-    for _county, _rec, t in S.all_tiles(built["out"]):
+    for _county, _rec, t in S.all_tiles(built["out"], leaves_only=True):
         for cand in (holes, parts):
             if cand in t.table["candidate_id"]:
                 k = t.table["candidate_id"].index(cand)
-                p, tri = t.positions.astype(float), t.indices
-                sel = (t.feature_ids[tri[:, 0]] == k) & (t.normals[tri[:, 0]][:, 1] > 0.9)
-                areas[cand] = 0.5 * np.linalg.norm(np.cross(p[tri[sel, 1]] - p[tri[sel, 0]],
-                                                            p[tri[sel, 2]] - p[tri[sel, 0]]), axis=1).sum()
+                tri = t.indices
+                g, _alt = mesh.triangle_measures(t.positions, tri)
+                sel = (t.feature_ids[tri[:, 0]] == k) & np.all(tri % 2 == 1, axis=1)          # roof: three roof vertices
+                assert np.all(g[sel][:, 1] > 0)                                               # seen from above
+                areas[cand] = 0.5 * np.linalg.norm(g[sel], axis=1).sum()
     assert areas[holes] == pytest.approx(40 * 40 - 2 * 100, rel=0.02)              # the two courtyards stay open
     assert areas[parts] == pytest.approx(2 * 15 * 15, rel=0.02)                    # both parts, one building
 
@@ -1250,7 +1402,7 @@ def _findings(out, **kw):
     return "\n".join(validate.validate(out, deep=True, **kw)[1])
 
 
-def test_validator_reports_a_triangle_winding_against_its_normal(built, tmp_path):
+def test_validator_reports_a_triangle_winding_against_its_face(built, tmp_path):
     out = S.copy_output(built["out"], tmp_path / "o")
     uri = _first_tile(out)
 
@@ -1259,23 +1411,42 @@ def test_validator_reports_a_triangle_winding_against_its_normal(built, tmp_path
         arrays["indices"][5] = arrays["indices"][5][[0, 2, 1]]
     S.rewrite_tile(out, N, uri, flip)
     text = _findings(out)
-    assert f"{N}/{uri}: 2 triangle(s) wind against their normal" in text           # the wording of the 2026-12-03 report
+    # no stored normal to compare with (format /3): a turned-over face is found by the edges it shares the wrong way
+    # round — it and the neighbours it then contradicts
+    found = re.search(rf"{N}/{re.escape(uri)}: (\d+) triangle\(s\) wind against their face orientation", text)
+    assert found and int(found.group(1)) >= 2
     assert "not a closed outward-facing prism" in text
     assert validate.validate(out)[1] == []                                         # only --deep looks inside the mesh
     assert main(["validate", str(out), "--deep"]) == 1
 
 
-def test_validator_reports_degenerate_triangles_and_bad_normals(built, tmp_path):
+def test_validator_reports_degenerate_triangles_floors_and_tilted_walls(built, tmp_path):
     out = S.copy_output(built["out"], tmp_path / "o")
 
     def damage(arrays, _table, _extras):
-        arrays["indices"][0] = [arrays["indices"][0][0]] * 3
-        arrays["normals"][-1] = [0.0, 0.0, 0.0]
-        arrays["normals"][-2] = [0.6, 0.8, 0.0]
+        tri = arrays["indices"]
+        tri[0] = [tri[0][0]] * 3                                                   # a triangle of no area: its face is open
     S.rewrite_tile(out, N, _first_tile(out), damage)
     text = _findings(out)
-    assert "1 degenerate triangle(s)" in text and "normal(s) are not unit length" in text
-    assert "neither up (roof) nor horizontal (wall)" in text
+    assert "1 degenerate triangle(s)" in text
+    assert "not a closed outward-facing prism" in text
+
+    out2 = S.copy_output(built["out"], tmp_path / "o2")
+
+    def lean(arrays, _table, _extras):
+        arrays["positions"][1, 0] += 2.0                                           # one roof corner pushed 2 m east
+    S.rewrite_tile(out2, N, _first_tile(out2), lean)
+    assert "wall triangle(s) are not vertical" in _findings(out2)
+
+    out3 = S.copy_output(built["out"], tmp_path / "o3")
+
+    def floor(arrays, _table, _extras):
+        tri, fid = arrays["indices"], arrays["feature_ids"]
+        last = int(fid.max())
+        foot = [v for v in range(len(fid)) if fid[v] == last and v % 2 == 0][:3]
+        arrays["indices"] = np.vstack([tri, np.array([foot], dtype=tri.dtype)])    # a triangle in the foot plane
+    S.rewrite_tile(out3, N, _first_tile(out3), floor)
+    assert "lie in the foot plane (a prism has no floor face)" in _findings(out3)
 
 
 def test_validator_reports_content_outside_its_bounding_region(built, tmp_path):
@@ -1293,7 +1464,8 @@ def test_validator_reports_content_outside_its_bounding_region(built, tmp_path):
     (lambda t: t.__setitem__("height_kind", ["measured"] + t["height_kind"][1:]), "unknown height_kind"),
     (lambda t: t.__setitem__("wsp_id", ["wsp:building:01HZZZZZZZZZZZZZZZZZZZZZZZ"] + [""] * (len(t["candidate_id"]) - 1)),
      "break the identity rule"),
-    (lambda t: t.__setitem__("building_ref", ["something-else"] + t["building_ref"][1:]), "break the identity rule"),
+    (lambda t: t.__setitem__("building_ref", ["something-else"] + t["candidate_id"][1:]), "break the identity rule"),
+    (lambda t: t.__setitem__("identity_kind", ["wsp_id"] + t["identity_kind"][1:]), "break the identity rule"),
     (lambda t: t.__setitem__("candidate_id", ["m4cand:bad"] + t["candidate_id"][1:]), "malformed candidate_id"),
     (lambda t: t.__setitem__("evidence_status", ["confirmed"] + t["evidence_status"][1:]), "unknown evidence_status"),
 ])
@@ -1305,12 +1477,11 @@ def test_validator_reports_metadata_that_breaks_the_rules(built, tmp_path, edit,
 
 def test_validator_reports_a_candidate_drawn_twice_and_one_missing(built, tmp_path):
     out = S.copy_output(built["out"], tmp_path / "o")
-    tiles = S.manifest(out)["counties"][N]["tiles"]
+    tiles = [t for t in S.manifest(out)["counties"][N]["tiles"] if t["leaf"]]      # the leaves hold each building once
     other = glb.decode((out / N / tiles[1]["uri"]).read_bytes()).table["candidate_id"][0]
 
     def duplicate(_a, table, _e):
         table["candidate_id"][0] = other
-        table["building_ref"][0] = other
     S.rewrite_tile(out, N, tiles[0]["uri"], duplicate)
     text = _findings(out, inventory_run=built["run"])
     assert "1 candidate(s) are drawn more than once in the output" in text

@@ -1,0 +1,356 @@
+{
+ "profile": "LC",
+ "mode": "cpuprofile",
+ "renderer": "deck.gl — the twin client (MapLibre + deck.gl)",
+ "started_utc": "2026-12-03T19:44:37.907Z",
+ "finished_utc": "2026-12-03T19:45:26.219Z",
+ "environment": {
+  "client_host": {
+   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+   "logical_cpus": 8,
+   "memory_gb": 7.6,
+   "platform": "linux 6.6.87.2-microsoft-standard-WSL2"
+  },
+  "browser": {
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "webgl_renderer": "ANGLE (Microsoft Corporation, D3D12 (Intel(R) UHD Graphics 620), OpenGL 4.1)",
+   "logical_cpus": 8,
+   "device_memory_gb": null
+  },
+  "gl": "hardware (headed Chromium on a virtual display (Xvfb): no desktop window)",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:43779) and the Cesium bench page (:58859)",
+  "server": "DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)",
+  "web_client": "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview",
+  "cache": "cold: a fresh browser context per observation / run; the API sends no-store",
+  "node": "v22.23.2"
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-hardening-scratch/n3",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 1552454,
+  "tiles": 3188,
+  "counties": {
+   "nairobi": 1552454
+  }
+ },
+ "locations": [
+  {
+   "key": "nairobi-core",
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  }
+ ],
+ "git": "33784ba834937d866d374f1d0fcd5cff8e35bab6+36-uncommitted-paths",
+ "measure": "cpuprofile (diagnostic; not P-08)",
+ "location": "nairobi-core",
+ "seconds": 30,
+ "profiled_ms": 31006,
+ "frames": 99,
+ "long_frames": [
+  {
+   "at_s": 4.3,
+   "frame_ms": 4216
+  },
+  {
+   "at_s": 7.4,
+   "frame_ms": 3133
+  },
+  {
+   "at_s": 9.6,
+   "frame_ms": 2183
+  },
+  {
+   "at_s": 12,
+   "frame_ms": 467
+  },
+  {
+   "at_s": 12.7,
+   "frame_ms": 750
+  },
+  {
+   "at_s": 13.3,
+   "frame_ms": 567
+  },
+  {
+   "at_s": 14.3,
+   "frame_ms": 1017
+  },
+  {
+   "at_s": 15.6,
+   "frame_ms": 1333
+  },
+  {
+   "at_s": 17,
+   "frame_ms": 1383
+  },
+  {
+   "at_s": 17.5,
+   "frame_ms": 483
+  },
+  {
+   "at_s": 18.8,
+   "frame_ms": 783
+  },
+  {
+   "at_s": 19.5,
+   "frame_ms": 750
+  },
+  {
+   "at_s": 20.2,
+   "frame_ms": 667
+  },
+  {
+   "at_s": 22,
+   "frame_ms": 1817
+  },
+  {
+   "at_s": 22.5,
+   "frame_ms": 483
+  }
+ ],
+ "top_self_time": [
+  {
+   "fn": "readPixels @ :-1:-1",
+   "self_ms": 22316,
+   "share": 0.72
+  },
+  {
+   "fn": "checkFramebufferStatus @ :-1:-1",
+   "self_ms": 1797,
+   "share": 0.058
+  },
+  {
+   "fn": "(program) @ :-1:-1",
+   "self_ms": 1113,
+   "share": 0.036
+  },
+  {
+   "fn": "bufferSubData @ :-1:-1",
+   "self_ms": 217,
+   "share": 0.007
+  },
+  {
+   "fn": "(garbage collector) @ :-1:-1",
+   "self_ms": 216,
+   "share": 0.007
+  },
+  {
+   "fn": "We @ Twin3DView-BYcqp2lW.js:1:8808",
+   "self_ms": 192,
+   "share": 0.006
+  },
+  {
+   "fn": "getFlatUniformValues @ index-DW55WHtC.js:1694:24634",
+   "self_ms": 192,
+   "share": 0.006
+  },
+  {
+   "fn": "bindBuffer @ index-DW55WHtC.js:2773:175289",
+   "self_ms": 182,
+   "share": 0.006
+  },
+  {
+   "fn": "_flattenCompositeValue @ index-DW55WHtC.js:1694:25166",
+   "self_ms": 181,
+   "share": 0.006
+  },
+  {
+   "fn": "decode @ :-1:-1",
+   "self_ms": 167,
+   "share": 0.005
+  },
+  {
+   "fn": "st @ Twin3DView-BYcqp2lW.js:1:14191",
+   "self_ms": 164,
+   "share": 0.005
+  },
+  {
+   "fn": "_updateCache @ index-DW55WHtC.js:2773:178480",
+   "self_ms": 155,
+   "share": 0.005
+  },
+  {
+   "fn": "_setDebugData @ index-DW55WHtC.js:1683:8232",
+   "self_ms": 130,
+   "share": 0.004
+  },
+  {
+   "fn": "uniformMatrix4fv @ :-1:-1",
+   "self_ms": 129,
+   "share": 0.004
+  },
+  {
+   "fn": "bindBuffer @ :-1:-1",
+   "self_ms": 114,
+   "share": 0.004
+  },
+  {
+   "fn": "setProps @ index-DW55WHtC.js:2773:36483",
+   "self_ms": 105,
+   "share": 0.003
+  },
+  {
+   "fn": "getData @ index-DW55WHtC.js:1694:24808",
+   "self_ms": 93,
+   "share": 0.003
+  },
+  {
+   "fn": "(idle) @ :-1:-1",
+   "self_ms": 91,
+   "share": 0.003
+  },
+  {
+   "fn": "setUniforms @ index-DW55WHtC.js:1694:27377",
+   "self_ms": 90,
+   "share": 0.003
+  },
+  {
+   "fn": "oT @ index-DW55WHtC.js:2773:37430",
+   "self_ms": 73,
+   "share": 0.002
+  },
+  {
+   "fn": "getUniformBlockIndex @ :-1:-1",
+   "self_ms": 71,
+   "share": 0.002
+  },
+  {
+   "fn": "setUniforms @ index-DW55WHtC.js:1694:28332",
+   "self_ms": 63,
+   "share": 0.002
+  },
+  {
+   "fn": "xx @ index-DW55WHtC.js:2773:37552",
+   "self_ms": 60,
+   "share": 0.002
+  },
+  {
+   "fn": "uniformBlockBinding @ :-1:-1",
+   "self_ms": 52,
+   "share": 0.002
+  },
+  {
+   "fn": "t.<computed> @ index-DW55WHtC.js:2773:179037",
+   "self_ms": 51,
+   "share": 0.002
+  },
+  {
+   "fn": "it @ Twin3DView-BYcqp2lW.js:1:11601",
+   "self_ms": 50,
+   "share": 0.002
+  },
+  {
+   "fn": "bindBufferBase @ :-1:-1",
+   "self_ms": 47,
+   "share": 0.002
+  },
+  {
+   "fn": "aP @ index-DW55WHtC.js:1694:11341",
+   "self_ms": 45,
+   "share": 0.001
+  },
+  {
+   "fn": "_writeLeafValue @ index-DW55WHtC.js:1694:26058",
+   "self_ms": 45,
+   "share": 0.001
+  },
+  {
+   "fn": "fetch @ :-1:-1",
+   "self_ms": 43,
+   "share": 0.001
+  },
+  {
+   "fn": "drawElements @ :-1:-1",
+   "self_ms": 40,
+   "share": 0.001
+  },
+  {
+   "fn": "ER.p.S @ index-DW55WHtC.js:44:304803",
+   "self_ms": 38,
+   "share": 0.001
+  },
+  {
+   "fn": "zp @ index-DW55WHtC.js:2773:177033",
+   "self_ms": 35,
+   "share": 0.001
+  },
+  {
+   "fn": "bindVertexArray @ :-1:-1",
+   "self_ms": 34,
+   "share": 0.001
+  },
+  {
+   "fn": "write @ index-DW55WHtC.js:2773:198241",
+   "self_ms": 32,
+   "share": 0.001
+  },
+  {
+   "fn": "mP @ index-DW55WHtC.js:1853:2123",
+   "self_ms": 32,
+   "share": 0.001
+  },
+  {
+   "fn": "(anonymous) @ index-DW55WHtC.js:1694:11169",
+   "self_ms": 31,
+   "share": 0.001
+  },
+  {
+   "fn": "draw @ index-DW55WHtC.js:2773:53388",
+   "self_ms": 30,
+   "share": 0.001
+  },
+  {
+   "fn": "setShaderModuleProps @ index-DW55WHtC.js:2854:22541",
+   "self_ms": 29,
+   "share": 0.001
+  },
+  {
+   "fn": "_log @ index-DW55WHtC.js:842:193246",
+   "self_ms": 28,
+   "share": 0.001
+  }
+ ],
+ "blocking_gpu_calls": [
+  {
+   "chain": "readPixels <- pointCoordinate@index-DW55WHtC:84132 <- screenPointToMercatorCoordinate@index-DW55WHtC:21985 <- screenPointToLocation@index-DW55WHtC:21851 <- unproject@index-DW55WHtC:104927 <- o@Twin3DMap-Bf5G:3091 <- (root)@:-1",
+   "self_ms": 22316
+  },
+  {
+   "chain": "checkFramebufferStatus <- dd@index-DW55WHtC:29638 <- createFramebuffer@index-DW55WHtC:33911 <- _createObject@index-DW55WHtC:87443 <- getOrCreateFreeObject@index-DW55WHtC:88319 <- renderLayer@index-DW55WHtC:90288 <- render@index-DW55WHtC:8956 <- _render@index-DW55WHtC:120849",
+   "self_ms": 1797
+  },
+  {
+   "chain": "bufferSubData <- write@index-DW55WHtC:198241 <- updateUniformBuffer@index-DW55WHtC:29537 <- updateUniformBuffers@index-DW55WHtC:29351 <- setUniforms@index-DW55WHtC:28332 <- updateShaderInputs@index-DW55WHtC:56140 <- predraw@index-DW55WHtC:53318 <- draw@index-DW55WHtC:53388",
+   "self_ms": 173
+  },
+  {
+   "chain": "bufferSubData <- write@index-DW55WHtC:198241 <- setData@index-DW55WHtC:80202 <- setExternalBuffer@index-DW55WHtC:88478 <- update@index-DW55WHtC:3280 <- _updateAttributes@index-DW55WHtC:26037 <- _update@index-DW55WHtC:29674 <- _initialize@index-DW55WHtC:28586",
+   "self_ms": 39
+  },
+  {
+   "chain": "bufferSubData <- write@index-DW55WHtC:198241 <- setData@index-DW55WHtC:80202 <- updateBuffer@index-DW55WHtC:86725 <- _updateAttribute@index-DW55WHtC:5312 <- update@index-DW55WHtC:3280 <- _updateAttributes@index-DW55WHtC:26037 <- _update@index-DW55WHtC:29674",
+   "self_ms": 4
+  },
+  {
+   "chain": "bufferSubData <- write@index-DW55WHtC:198241 <- setData@index-DW55WHtC:80202 <- setBinaryValue@index-DW55WHtC:88674 <- update@index-DW55WHtC:3280 <- _updateAttributes@index-DW55WHtC:26037 <- _update@index-DW55WHtC:29674 <- _initialize@index-DW55WHtC:28586",
+   "self_ms": 1
+  }
+ ],
+ "at_end": {
+  "tiles_drawn": 36,
+  "buildings_in_view": 26889,
+  "tiles_loaded": 59,
+  "failed": 0,
+  "mesh_mb": 33.3
+ },
+ "errors": [
+  "Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "Failed to load resource: the server responded with a status of 404 (Not Found)"
+ ]
+}

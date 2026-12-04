@@ -595,3 +595,31 @@ so; nothing above was edited.
 | M6-P10 | 05 P-10 — exploratory, not a gate | NOT RUN | 188 valid clicks: P95 225 ms | exploratory | 14 §11.6 |
 | M6-REN-01 | Renderer evaluation deck.gl vs CesiumJS | NOT DECIDED | same workload on the real GPU; neither meets the LC budgets | **NOT DECIDED** (technical evaluation; owner-level if a change is proposed) | 14 §11.7 |
 
+### 10.2 M6 hardening of 2026-12-03 / 04 (tree `33784ba` + uncommitted changes) — current verification
+
+§10 (Stage 1) and §10.1 (continuation) are historical records and are unchanged: their statuses belong to the trees,
+outputs and evidence they name. The rows below are the **current** state — tile format `/3`, the full output
+`…-lod1-v3-format3` — and say what was run on the current tree. Record: [14 §12](14-m6-3d-twin-baseline.md).
+Thresholds are those the owner approved on 2026-12-03; none was changed.
+
+| ID | Requirement | 2026-12-03 continuation (historical) | Current — what was run on the current tree | Current status | Evidence |
+|---|---|---|---|---|---|
+| M6-ADR-01 | ADR-0011: OGC 3D Tiles 1.1 + glTF / GLB data delivery | APPROVED (owner) | unchanged decision; format /3 conforms: project validator 0 findings, CesiumGS validator 0 errors, 0 warnings on the full output | **APPROVED (owner)**; conformance **PASS** | 14 §12.4 |
+| M6-FULL-01 | Full three-county output built and validated; every candidate accounted for | PASS (format /2) | 4,563,860 / 4,563,860 drawn, each in exactly one of 7,326 leaf tiles (9,831 tiles, 2.78 GB); deep validation + M4 reconciliation 0 findings | **PASS** | 14 §12.4 |
+| M6-VAL-02 | Independent standards validation | PASS (format /2) | full format /3 output: 0 errors, 0 warnings | **PASS** | 14 §12.4 |
+| M6-GEO-01 | No triangle winding against its face (stored normals no longer exist: checked on the mesh itself) | PASS (current output) | 0 in all 9,831 tiles; regression tests of the float32 mechanism re-run on the shared-vertex mesh | **PASS**; the cause on the lost original files stays **NOT VERIFIED** | 14 §12.3, §12.7 |
+| M6-E01 – E04 | Elevation semantics (noData −9999, `drawn_base_m`, base applied once, with and without terrain) | PASS | preserved unchanged in format /3; backend, client and browser tests re-run | **PASS** | 14 §12.7 |
+| M6-API-01 | 3D content only to authenticated sessions; manifest-listed files only | PASS | re-run; + subtree tilesets served as listed and nothing else of that shape | **PASS** | 14 §12.7 |
+| M6-ID-01 | Candidate and permanent identity never confused; nothing minted | PASS (test identities) | re-run (twin suite, client, browser); `building_ref` optional in a candidates-only tile, the rule unchanged | **PASS** (test identities) | 14 §12.7 |
+| M6-ID-02 | Real buildings selectable by `wsp_id` | BLOCKED | unchanged | **BLOCKED** — owner decisions D-1, D-2 (not reopened) | 14 §10 |
+| M6-FE-01 | 3D view integrated; 2D preserved | PASS | re-run: 130 unit tests, build, 22 browser tests incl. the 14 identity-workbench tests | **PASS** | 14 §12.7 |
+| M6-FE-02 | 3D view on the real output over real terrain | PASS for streaming, drawing, picking; selection reliability open (12 clicks) | full format /3 output, real GPU: 100 / 100 scenes usable and pickable at nine locations | **PASS** | 14 §12.5 |
+| M6-SEL-01 | Scripted selection is reliable (the 12 of 200 of 2026-12-03) | open, not diagnosed | reproduced (188 / 200); cause: the harness clicked pixels beside buildings; corrected; 200 / 200 twice; browser regression test | **PASS** — application **VERIFIED WORKING**, harness **CONFIRMED DEFECT** corrected | 14 §12.1 |
+| M6-VD-01 | Vertical references compatible, or their limitation explicitly bounded | BOUNDED LIMITATION (no geoid model available) | quantified with EGM2008: −16.05 m Nairobi CBD, −29.20 m Mombasa Island, −14.02 m Nakuru town (−30.4 … −12.3 m over the three counties); no conversion — no approved requirement mandates one | **QUANTIFIED LIMITATION; owner decision M6-VD-1 requested** | 14 §12.2 |
+| M6-P07 | 05 P-07 — **approved target**: P75 ≤ 5 s, P95 ≤ 8 s, LC and SC | FAIL: P75 16.8 s, P95 21.8 s | LC-like machine, n = 100: P75 6.6 s, P95 8.8 s | **FAIL** as measured on LC (improved 2.5 ×); SC **BLOCKED**; reference environment **NOT VERIFIED** | 14 §12.5 |
+| M6-P08 | 05 P-08 — **approved target**: median ≥ 30 FPS, P95 ≤ 33.3 ms on LC | FAIL: 8.6 FPS, P95 233.5 ms | 20 runs, 15,125 frames (< 30,000): 15 FPS, P95 116.7 ms | **FAIL** as measured (improved 1.7 ×); the rig's ceiling is 30 FPS / 66.7 ms for an empty map — **NOT VERIFIED** on a reference environment | 14 §12.5 |
+| M6-P09 | 05 P-09 — **approved target**: P95 of run peaks ≤ 1.5 GB | within target: 856 MB | 20 runs: 426 MB (tab), 802 MB with the GPU process | within target as measured; reference environment **NOT VERIFIED** | 14 §12.5 |
+| M6-P10 | 05 P-10 — exploratory, not a gate | 188 valid clicks: P95 225 ms | 200 valid clicks of 200: P95 144 ms | exploratory | 14 §12.5 |
+| M6-REN-01 | Renderer evaluation deck.gl vs CesiumJS | NOT DECIDED | both read format /3; same workload measured for both; neither meets both targets here | **NOT DECIDED** (not selected, not favoured) | 14 §12.5 |
+| M6-RIG-01 | Automated browser runs leave no window and no process | a window on the desktop (headed browser for the GPU) | benchmark on a virtual display; browser tests headless; process check after every run | **PASS** | 14 §12.6 |
+

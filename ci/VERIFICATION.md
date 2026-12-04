@@ -602,3 +602,19 @@ The rows of the earlier entry of this day (761 / 99 / 19) belong to the tree the
 Not run: the Weespas, Commerce, InSAR-backend and mobility suites, the Weespas frontend, the cross-service tier and
 `e2e-pr` (no file of theirs was changed).
 
+## 2026-12-04 — M6 hardening (tree `33784ba` + uncommitted changes)
+
+Run one at a time on the developer machine (WSL2, i7-8665U, 7.6 GB), Python 3.12.16, Node 22, after the performance
+campaign; browser tests headless. Details: `docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md` §12.7.
+
+| Job | Executed | Result |
+|---|---:|---|
+| `ci/test-backend.sh twin` | 787 | 787 passed, 0 skipped; floor 782 → 787 |
+| `ci/test-frontend.sh insar-frontend` | 130 | 130 passed; floor 110 → 130; `tsc -b` + production build pass |
+| `ci/test-twin-e2e.sh` | 22 | 22 passed first time; gate passes; floor 21 → 22 |
+| `ci/security.sh` | 24 steps | all pass (10 locks scanned, 0 advisories; bandit and ruff: no file gained a finding) |
+
+The rows of the entries of 2026-12-03 (761 / 99 / 19 and 782 / 110 / 21) belong to the trees they name and are
+unchanged. Not run: the Weespas, Commerce, InSAR-backend and mobility suites, the Weespas frontend, the cross-service
+tier and `e2e-pr` (no file of theirs was changed).
+

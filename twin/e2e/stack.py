@@ -185,14 +185,30 @@ def content_3d(work: Path, db, state: dict, run_dir: Path) -> dict:
         eng.dispose()
     (work / "identity-map.json").write_text(json.dumps(doc))
     tiles = work / "tiles3d"
+    # Tiny tiles (the fixture has tens of buildings; the tree must have depth). error_scale: an inner tile of this
+    # fixture leaves out buildings ~10 m across, which the default error keeps out of a view from a kilometre away —
+    # as it should; the browser tests look for particular buildings, so here every tile in view is refined to its leaves.
     result = builder.build(run_dir, tiles, grids, workers=1, identity_map=work / "identity-map.json", max_per_tile=8,
-                           parent_keep=3, log=lambda *_: None)
+                           parent_keep=3, error_scale=12.0, subtree_max_tiles=4, log=lambda *_: None)
     summary, findings = validate.validate(tiles, deep=True, inventory_run=run_dir)
     if findings:
         raise RuntimeError(f"e2e 3D tiles do not validate: {findings[:5]}")
     rows = S.table_rows(tiles)
     by_wsp = {r["wsp_id"]: c for c, r in rows.items() if r.get("wsp_id")}
-    candidates = sorted(c for c, r in rows.items() if not r.get("wsp_id") and r["county"] == "nairobi")
+    # The candidate the browser tests select must be one a click can single out: the synthetic inventory holds
+    # footprints that overlap one another (ambiguous and held-for-review cases), and two roofs at one place answer a
+    # pick with whichever was drawn last. So: a candidate whose footprint touches no other candidate's.
+    import duckdb
+    con = duckdb.connect()
+    try:
+        con.execute("LOAD spatial")
+        alone = {r[0] for r in con.execute(f"""
+            WITH c AS (SELECT candidate_id, geometry AS g FROM read_parquet('{run_dir}/inventory/building_candidates/*.parquet'))
+            SELECT a.candidate_id FROM c a
+            WHERE NOT EXISTS (SELECT 1 FROM c b WHERE b.candidate_id <> a.candidate_id AND ST_Intersects(a.g, b.g))""").fetchall()}
+    finally:
+        con.close()
+    candidates = sorted(c for c, r in rows.items() if not r.get("wsp_id") and r["county"] == "nairobi" and c in alone)
     state["twin3d"] = {
         "identity_scope": "test", "surface_m": E2E_SURFACE_M, "buildings": result["totals"]["buildings"],
         "tiles": result["totals"]["tiles"], "wsp_id_rows": summary["wsp_id_rows"], "identity_map": stats,

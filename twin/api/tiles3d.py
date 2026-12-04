@@ -2,7 +2,8 @@
 terrain tiles (Terrarium PNG over the Copernicus GLO-30 DSM).
 
     GET /v1/3d                               what is available: tileset URL, terrain tile template, labels
-    GET /v1/3d/tiles/{path}                  tileset.json, <county>/tileset.json, <county>/tiles/<tile>.glb
+    GET /v1/3d/tiles/{path}                  tileset.json, <county>/tileset.json, <county>/subtree-<path>.json,
+                                             <county>/tiles/<tile>.glb
     GET /v1/3d/terrain/{z}/{x}/{y}.png       one terrain tile
 
 Access. Every route needs the same Weespas session as the rest of /v1 (auth.authenticate): the tiles are derived
@@ -73,6 +74,8 @@ def _load_tiles(root: str, production: bool) -> _Index:
             counties[county] = {"buildings": cm["buildings"], "tiles": len(cm["tiles"])}
             idx.files[f"{county}/tileset.json"] = (base / county / "tileset.json", "application/json",
                                                    cm["tileset_sha256"])
+            for ts in cm.get("tilesets", []):                # the county tree's external subtree tilesets
+                idx.files[f"{county}/{ts['uri']}"] = (base / county / ts["uri"], "application/json", ts["sha256"])
             for t in cm["tiles"]:
                 idx.files[f"{county}/{t['uri']}"] = (base / county / t["uri"], "model/gltf-binary", t["sha256"])
         idx.info = {"available": True, "tileset": "/v1/3d/tiles/tileset.json", "format": m["format"],
@@ -115,7 +118,8 @@ def _load_terrain(root: str) -> _Index:
     return idx
 
 
-_TILE_PATH = re.compile(r"(?:tileset\.json|[a-z]{1,20}/tileset\.json|[a-z]{1,20}/tiles/r[0-3]{0,24}\.glb)\Z")
+_TILE_PATH = re.compile(r"(?:tileset\.json|[a-z]{1,20}/tileset\.json|[a-z]{1,20}/subtree-r[0-3]{0,24}\.json"
+                        r"|[a-z]{1,20}/tiles/r[0-3]{0,24}\.glb)\Z")
 
 
 class _Compressed:

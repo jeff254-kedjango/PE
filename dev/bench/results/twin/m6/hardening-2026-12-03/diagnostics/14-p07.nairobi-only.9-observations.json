@@ -1,0 +1,257 @@
+{
+ "profile": "LC",
+ "mode": "p07",
+ "renderer": "deck.gl — the twin client (MapLibre + deck.gl)",
+ "started_utc": "2026-12-03T21:07:25.221Z",
+ "finished_utc": "2026-12-03T21:08:38.783Z",
+ "environment": {
+  "client_host": {
+   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+   "logical_cpus": 8,
+   "memory_gb": 7.6,
+   "platform": "linux 6.6.87.2-microsoft-standard-WSL2"
+  },
+  "browser": {
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "webgl_renderer": "ANGLE (Microsoft Corporation, D3D12 (Intel(R) UHD Graphics 620), OpenGL 4.1)",
+   "logical_cpus": 8,
+   "device_memory_gb": null
+  },
+  "gl": "hardware (headed Chromium on a virtual display (Xvfb): no desktop window)",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:59733) and the Cesium bench page (:43165)",
+  "server": "DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)",
+  "web_client": "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview",
+  "cache": "cold: a fresh browser context per observation / run; the API sends no-store",
+  "node": "v22.23.2",
+  "rig_cpu_steadiness": {
+   "what": "a fixed CPU loop timed every 0.5 s during the measurement (node process on the client host)",
+   "samples": 146,
+   "fastest_ms": 15.25,
+   "median_ms": 22.4,
+   "p95_ms": 34,
+   "slowest_ms": 50.12,
+   "share_slower_than_2x_fastest": 0.068,
+   "share_slower_than_4x_fastest": 0,
+   "reading": "steady when the median is within ~1.5x of the fastest and almost no sample is 2x slower; otherwise the CPU was throttled or taken by the host during the measurement"
+  }
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-hardening-scratch/n3",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 1552454,
+  "tiles": 3188,
+  "counties": {
+   "nairobi": 1552454
+  }
+ },
+ "locations": [
+  {
+   "key": "nairobi-core",
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  },
+  {
+   "key": "nairobi-periurban",
+   "center": [
+    36.6906,
+    -1.3294
+   ],
+   "what": "peri-urban (M4 stratum peri_urban)"
+  },
+  {
+   "key": "nairobi-rural",
+   "center": [
+    37.069,
+    -1.2321
+   ],
+   "what": "rural (M4 stratum rural)"
+  }
+ ],
+ "git": "33784ba834937d866d374f1d0fcd5cff8e35bab6+38-uncommitted-paths",
+ "measure": "P-07",
+ "definition": "navigation start -> performance mark twin:3d-usable (ms); cold cache, fresh context per observation",
+ "observations": [
+  {
+   "i": 0,
+   "location": "nairobi-core",
+   "usable_ms": 7422,
+   "tiles_drawn": 18,
+   "buildings_in_view": 9730,
+   "tiles_loaded": 18,
+   "failed": 0,
+   "mesh_mb": 11.5,
+   "pick_ok": true,
+   "requests": 45,
+   "transferred_mb": 4.21,
+   "errors": [
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+   ]
+  },
+  {
+   "i": 1,
+   "location": "nairobi-periurban",
+   "usable_ms": 4757,
+   "tiles_drawn": 7,
+   "buildings_in_view": 4612,
+   "tiles_loaded": 7,
+   "failed": 0,
+   "mesh_mb": 4.5,
+   "pick_ok": true,
+   "requests": 29,
+   "transferred_mb": 2.48,
+   "errors": []
+  },
+  {
+   "i": 2,
+   "location": "nairobi-rural",
+   "usable_ms": 4781,
+   "tiles_drawn": 3,
+   "buildings_in_view": 1322,
+   "tiles_loaded": 3,
+   "failed": 0,
+   "mesh_mb": 0.8,
+   "pick_ok": true,
+   "requests": 23,
+   "transferred_mb": 1.35,
+   "errors": []
+  },
+  {
+   "i": 3,
+   "location": "nairobi-core",
+   "usable_ms": 7447,
+   "tiles_drawn": 18,
+   "buildings_in_view": 9730,
+   "tiles_loaded": 18,
+   "failed": 0,
+   "mesh_mb": 11.5,
+   "pick_ok": true,
+   "requests": 43,
+   "transferred_mb": 4.21,
+   "errors": []
+  },
+  {
+   "i": 4,
+   "location": "nairobi-periurban",
+   "usable_ms": 5362,
+   "tiles_drawn": 7,
+   "buildings_in_view": 4612,
+   "tiles_loaded": 7,
+   "failed": 0,
+   "mesh_mb": 4.5,
+   "pick_ok": true,
+   "requests": 30,
+   "transferred_mb": 2.61,
+   "errors": []
+  },
+  {
+   "i": 5,
+   "location": "nairobi-rural",
+   "usable_ms": 6695,
+   "tiles_drawn": 3,
+   "buildings_in_view": 1322,
+   "tiles_loaded": 3,
+   "failed": 0,
+   "mesh_mb": 0.8,
+   "pick_ok": true,
+   "requests": 23,
+   "transferred_mb": 1.35,
+   "errors": []
+  },
+  {
+   "i": 6,
+   "location": "nairobi-core",
+   "usable_ms": 7965,
+   "tiles_drawn": 18,
+   "buildings_in_view": 9730,
+   "tiles_loaded": 18,
+   "failed": 0,
+   "mesh_mb": 11.5,
+   "pick_ok": true,
+   "requests": 43,
+   "transferred_mb": 4.21,
+   "errors": []
+  },
+  {
+   "i": 7,
+   "location": "nairobi-periurban",
+   "usable_ms": 5215,
+   "tiles_drawn": 7,
+   "buildings_in_view": 4612,
+   "tiles_loaded": 7,
+   "failed": 0,
+   "mesh_mb": 4.5,
+   "pick_ok": true,
+   "requests": 30,
+   "transferred_mb": 2.61,
+   "errors": []
+  },
+  {
+   "i": 8,
+   "location": "nairobi-rural",
+   "usable_ms": 5004,
+   "tiles_drawn": 3,
+   "buildings_in_view": 1322,
+   "tiles_loaded": 3,
+   "failed": 0,
+   "mesh_mb": 0.8,
+   "pick_ok": true,
+   "requests": 23,
+   "transferred_mb": 1.35,
+   "errors": []
+  }
+ ],
+ "failed_observations": 0,
+ "summary_ms": {
+  "n": 9,
+  "p50": 5362,
+  "p75": 7422,
+  "p95": 7965,
+  "p99": 7965,
+  "min": 4757,
+  "max": 7965
+ },
+ "p75_ci95": [
+  5215,
+  7965
+ ],
+ "p95_ci95": [
+  6695,
+  7965
+ ],
+ "by_location_ms": {
+  "nairobi-core": {
+   "n": 3,
+   "p50": 7447,
+   "p75": 7965,
+   "p95": 7965,
+   "p99": 7965,
+   "min": 7422,
+   "max": 7965
+  },
+  "nairobi-periurban": {
+   "n": 3,
+   "p50": 5215,
+   "p75": 5362,
+   "p95": 5362,
+   "p99": 5362,
+   "min": 4757,
+   "max": 5362
+  },
+  "nairobi-rural": {
+   "n": 3,
+   "p50": 5004,
+   "p75": 6695,
+   "p95": 6695,
+   "p99": 6695,
+   "min": 4781,
+   "max": 6695
+  }
+ }
+}

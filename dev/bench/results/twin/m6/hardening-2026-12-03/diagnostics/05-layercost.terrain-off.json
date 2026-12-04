@@ -1,0 +1,111 @@
+{
+ "profile": "LC",
+ "mode": "layercost",
+ "renderer": "deck.gl — the twin client (MapLibre + deck.gl)",
+ "started_utc": "2026-12-03T19:58:21.150Z",
+ "finished_utc": "2026-12-03T19:59:04.539Z",
+ "environment": {
+  "client_host": {
+   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+   "logical_cpus": 8,
+   "memory_gb": 7.6,
+   "platform": "linux 6.6.87.2-microsoft-standard-WSL2"
+  },
+  "browser": {
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "webgl_renderer": "ANGLE (Microsoft Corporation, D3D12 (Intel(R) UHD Graphics 620), OpenGL 4.1)",
+   "logical_cpus": 8,
+   "device_memory_gb": null
+  },
+  "gl": "hardware (headed Chromium on a virtual display (Xvfb): no desktop window)",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:43393) and the Cesium bench page (:37929)",
+  "server": "DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)",
+  "web_client": "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview",
+  "cache": "cold: a fresh browser context per observation / run; the API sends no-store",
+  "node": "v22.23.2"
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-hardening-scratch/n3",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 1552454,
+  "tiles": 3188,
+  "counties": {
+   "nairobi": 1552454
+  }
+ },
+ "locations": [
+  {
+   "key": "nairobi-core",
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  }
+ ],
+ "git": "33784ba834937d866d374f1d0fcd5cff8e35bab6+36-uncommitted-paths",
+ "measure": "layercost (diagnostic)",
+ "location": "nairobi-core",
+ "real_tile": {
+  "vertices": 34880,
+  "indices": 62670,
+  "buildings": 1315
+ },
+ "steady_before": {
+  "median_ms": 1667,
+  "worst_ms": 1667
+ },
+ "additions": [
+  {
+   "at_ms": 4605,
+   "what": "one triangle",
+   "worst_frame_ms_in_next_1_9s": 267,
+   "frames_in_next_1_9s": 21
+  },
+  {
+   "at_ms": 6005,
+   "what": "one triangle",
+   "worst_frame_ms_in_next_1_9s": 183,
+   "frames_in_next_1_9s": 29
+  },
+  {
+   "at_ms": 8021,
+   "what": "one triangle",
+   "worst_frame_ms_in_next_1_9s": 183,
+   "frames_in_next_1_9s": 29
+  },
+  {
+   "at_ms": 10005,
+   "what": "one triangle",
+   "worst_frame_ms_in_next_1_9s": 183,
+   "frames_in_next_1_9s": 30
+  },
+  {
+   "at_ms": 12021,
+   "what": "copy of a real tile",
+   "worst_frame_ms_in_next_1_9s": 200,
+   "frames_in_next_1_9s": 35
+  },
+  {
+   "at_ms": 14021,
+   "what": "copy of a real tile",
+   "worst_frame_ms_in_next_1_9s": 200,
+   "frames_in_next_1_9s": 30
+  },
+  {
+   "at_ms": 16021,
+   "what": "copy of a real tile",
+   "worst_frame_ms_in_next_1_9s": 183,
+   "frames_in_next_1_9s": 35
+  },
+  {
+   "at_ms": 18004,
+   "what": "copy of a real tile",
+   "worst_frame_ms_in_next_1_9s": 183,
+   "frames_in_next_1_9s": 30
+  }
+ ]
+}

@@ -1,0 +1,476 @@
+{
+ "profile": "LC",
+ "mode": "p07",
+ "renderer": "deck.gl — the twin client (MapLibre + deck.gl)",
+ "started_utc": "2026-12-03T19:08:33.414Z",
+ "finished_utc": "2026-12-03T19:13:24.796Z",
+ "environment": {
+  "client_host": {
+   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+   "logical_cpus": 8,
+   "memory_gb": 7.6,
+   "platform": "linux 6.6.87.2-microsoft-standard-WSL2"
+  },
+  "browser": {
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "webgl_renderer": "ANGLE (Microsoft Corporation, D3D12 (Intel(R) UHD Graphics 620), OpenGL 4.1)",
+   "logical_cpus": 8,
+   "device_memory_gb": null
+  },
+  "gl": "hardware (headed Chromium on the WSLg display)",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:60699) and the Cesium bench page (:56697)",
+  "server": "DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)",
+  "web_client": "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview",
+  "cache": "cold: a fresh browser context per observation / run; the API sends no-store",
+  "node": "v22.23.2"
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-tiles/m4run-315a9a014dfc261d-lod1-v2",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 4563860,
+  "tiles": 2712,
+  "counties": {
+   "mombasa": 481293,
+   "nairobi": 1552454,
+   "nakuru": 2530113
+  }
+ },
+ "locations": [
+  {
+   "key": "nairobi-core",
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  },
+  {
+   "key": "mombasa-core",
+   "center": [
+    39.6682,
+    -4.0547
+   ],
+   "what": "dense core: Mombasa Island"
+  },
+  {
+   "key": "nakuru-core",
+   "center": [
+    36.0722,
+    -0.2876
+   ],
+   "what": "dense core: Nakuru town"
+  },
+  {
+   "key": "nairobi-periurban",
+   "center": [
+    36.6906,
+    -1.3294
+   ],
+   "what": "peri-urban (M4 stratum peri_urban)"
+  },
+  {
+   "key": "mombasa-periurban",
+   "center": [
+    39.6714,
+    -3.9697
+   ],
+   "what": "peri-urban (M4 stratum peri_urban)"
+  },
+  {
+   "key": "nakuru-periurban",
+   "center": [
+    35.9495,
+    -0.4898
+   ],
+   "what": "peri-urban (M4 stratum peri_urban)"
+  },
+  {
+   "key": "nairobi-rural",
+   "center": [
+    37.069,
+    -1.2321
+   ],
+   "what": "rural (M4 stratum rural)"
+  },
+  {
+   "key": "mombasa-rural",
+   "center": [
+    39.6883,
+    -3.9317
+   ],
+   "what": "rural (M4 stratum rural)"
+  },
+  {
+   "key": "nakuru-rural",
+   "center": [
+    36.4504,
+    -0.83
+   ],
+   "what": "rural / escarpment (M4 stratum rural)"
+  }
+ ],
+ "git": "33784ba834937d866d374f1d0fcd5cff8e35bab6+3-uncommitted-paths",
+ "measure": "P-07",
+ "definition": "navigation start -> performance mark twin:3d-usable (ms); cold cache, fresh context per observation",
+ "observations": [
+  {
+   "i": 0,
+   "location": "nairobi-core",
+   "usable_ms": 21997,
+   "tiles_drawn": 28,
+   "buildings_in_view": 48961,
+   "tiles_loaded": 28,
+   "failed": 0,
+   "mesh_mb": 50.5,
+   "pick_ok": true,
+   "requests": 50,
+   "transferred_mb": 21.97,
+   "errors": [
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+   ]
+  },
+  {
+   "i": 1,
+   "location": "mombasa-core",
+   "usable_ms": 19166,
+   "tiles_drawn": 34,
+   "buildings_in_view": 49116,
+   "tiles_loaded": 34,
+   "failed": 0,
+   "mesh_mb": 44.9,
+   "pick_ok": true,
+   "requests": 53,
+   "transferred_mb": 19.77,
+   "errors": []
+  },
+  {
+   "i": 2,
+   "location": "nakuru-core",
+   "usable_ms": 15703,
+   "tiles_drawn": 21,
+   "buildings_in_view": 34177,
+   "tiles_loaded": 21,
+   "failed": 0,
+   "mesh_mb": 31.6,
+   "pick_ok": true,
+   "requests": 41,
+   "transferred_mb": 14.56,
+   "errors": []
+  },
+  {
+   "i": 3,
+   "location": "nairobi-periurban",
+   "usable_ms": 12959,
+   "tiles_drawn": 15,
+   "buildings_in_view": 24468,
+   "tiles_loaded": 15,
+   "failed": 0,
+   "mesh_mb": 25,
+   "pick_ok": true,
+   "requests": 36,
+   "transferred_mb": 11.76,
+   "errors": []
+  },
+  {
+   "i": 4,
+   "location": "mombasa-periurban",
+   "usable_ms": 9493,
+   "tiles_drawn": 7,
+   "buildings_in_view": 13857,
+   "tiles_loaded": 7,
+   "failed": 0,
+   "mesh_mb": 13.3,
+   "pick_ok": true,
+   "requests": 25,
+   "transferred_mb": 6.53,
+   "errors": []
+  },
+  {
+   "i": 5,
+   "location": "nakuru-periurban",
+   "usable_ms": 10987,
+   "tiles_drawn": 10,
+   "buildings_in_view": 16329,
+   "tiles_loaded": 10,
+   "failed": 0,
+   "mesh_mb": 13.9,
+   "pick_ok": true,
+   "requests": 34,
+   "transferred_mb": 7.92,
+   "errors": []
+  },
+  {
+   "i": 6,
+   "location": "nairobi-rural",
+   "usable_ms": 10000,
+   "tiles_drawn": 5,
+   "buildings_in_view": 7700,
+   "tiles_loaded": 5,
+   "failed": 0,
+   "mesh_mb": 9.6,
+   "pick_ok": true,
+   "requests": 24,
+   "transferred_mb": 5.06,
+   "errors": []
+  },
+  {
+   "i": 7,
+   "location": "mombasa-rural",
+   "usable_ms": 6813,
+   "tiles_drawn": 5,
+   "buildings_in_view": 5421,
+   "tiles_loaded": 5,
+   "failed": 0,
+   "mesh_mb": 7,
+   "pick_ok": true,
+   "requests": 22,
+   "transferred_mb": 3.76,
+   "errors": []
+  },
+  {
+   "i": 8,
+   "location": "nakuru-rural",
+   "usable_ms": 9187,
+   "tiles_drawn": 8,
+   "buildings_in_view": 12176,
+   "tiles_loaded": 8,
+   "failed": 0,
+   "mesh_mb": 12.4,
+   "pick_ok": true,
+   "requests": 27,
+   "transferred_mb": 6.51,
+   "errors": []
+  },
+  {
+   "i": 9,
+   "location": "nairobi-core",
+   "usable_ms": 20988,
+   "tiles_drawn": 28,
+   "buildings_in_view": 48961,
+   "tiles_loaded": 28,
+   "failed": 0,
+   "mesh_mb": 50.5,
+   "pick_ok": true,
+   "requests": 48,
+   "transferred_mb": 21.97,
+   "errors": []
+  },
+  {
+   "i": 10,
+   "location": "mombasa-core",
+   "usable_ms": 20085,
+   "tiles_drawn": 34,
+   "buildings_in_view": 49116,
+   "tiles_loaded": 34,
+   "failed": 0,
+   "mesh_mb": 44.9,
+   "pick_ok": true,
+   "requests": 53,
+   "transferred_mb": 19.77,
+   "errors": []
+  },
+  {
+   "i": 11,
+   "location": "nakuru-core",
+   "usable_ms": 15782,
+   "tiles_drawn": 21,
+   "buildings_in_view": 34177,
+   "tiles_loaded": 21,
+   "failed": 0,
+   "mesh_mb": 31.6,
+   "pick_ok": true,
+   "requests": 41,
+   "transferred_mb": 14.56,
+   "errors": []
+  },
+  {
+   "i": 12,
+   "location": "nairobi-periurban",
+   "usable_ms": 12868,
+   "tiles_drawn": 15,
+   "buildings_in_view": 24468,
+   "tiles_loaded": 15,
+   "failed": 0,
+   "mesh_mb": 25,
+   "pick_ok": true,
+   "requests": 36,
+   "transferred_mb": 11.76,
+   "errors": []
+  },
+  {
+   "i": 13,
+   "location": "mombasa-periurban",
+   "usable_ms": 9954,
+   "tiles_drawn": 7,
+   "buildings_in_view": 13857,
+   "tiles_loaded": 7,
+   "failed": 0,
+   "mesh_mb": 13.3,
+   "pick_ok": true,
+   "requests": 25,
+   "transferred_mb": 6.53,
+   "errors": []
+  },
+  {
+   "i": 14,
+   "location": "nakuru-periurban",
+   "usable_ms": 9796,
+   "tiles_drawn": 10,
+   "buildings_in_view": 16329,
+   "tiles_loaded": 10,
+   "failed": 0,
+   "mesh_mb": 13.9,
+   "pick_ok": true,
+   "requests": 34,
+   "transferred_mb": 7.92,
+   "errors": []
+  },
+  {
+   "i": 15,
+   "location": "nairobi-rural",
+   "usable_ms": 7937,
+   "tiles_drawn": 5,
+   "buildings_in_view": 7700,
+   "tiles_loaded": 5,
+   "failed": 0,
+   "mesh_mb": 9.6,
+   "pick_ok": true,
+   "requests": 24,
+   "transferred_mb": 5.06,
+   "errors": []
+  },
+  {
+   "i": 16,
+   "location": "mombasa-rural",
+   "usable_ms": 6716,
+   "tiles_drawn": 5,
+   "buildings_in_view": 5421,
+   "tiles_loaded": 5,
+   "failed": 0,
+   "mesh_mb": 7,
+   "pick_ok": true,
+   "requests": 22,
+   "transferred_mb": 3.76,
+   "errors": []
+  },
+  {
+   "i": 17,
+   "location": "nakuru-rural",
+   "usable_ms": 9482,
+   "tiles_drawn": 8,
+   "buildings_in_view": 12176,
+   "tiles_loaded": 8,
+   "failed": 0,
+   "mesh_mb": 12.4,
+   "pick_ok": true,
+   "requests": 27,
+   "transferred_mb": 6.51,
+   "errors": []
+  }
+ ],
+ "failed_observations": 0,
+ "summary_ms": {
+  "n": 18,
+  "p50": 10000,
+  "p75": 15782,
+  "p95": 21997,
+  "p99": 21997,
+  "min": 6716,
+  "max": 21997
+ },
+ "p75_ci95": [
+  10987,
+  20988
+ ],
+ "p95_ci95": [
+  19166,
+  21997
+ ],
+ "by_location_ms": {
+  "nairobi-core": {
+   "n": 2,
+   "p50": 20988,
+   "p75": 21997,
+   "p95": 21997,
+   "p99": 21997,
+   "min": 20988,
+   "max": 21997
+  },
+  "mombasa-core": {
+   "n": 2,
+   "p50": 19166,
+   "p75": 20085,
+   "p95": 20085,
+   "p99": 20085,
+   "min": 19166,
+   "max": 20085
+  },
+  "nakuru-core": {
+   "n": 2,
+   "p50": 15703,
+   "p75": 15782,
+   "p95": 15782,
+   "p99": 15782,
+   "min": 15703,
+   "max": 15782
+  },
+  "nairobi-periurban": {
+   "n": 2,
+   "p50": 12868,
+   "p75": 12959,
+   "p95": 12959,
+   "p99": 12959,
+   "min": 12868,
+   "max": 12959
+  },
+  "mombasa-periurban": {
+   "n": 2,
+   "p50": 9493,
+   "p75": 9954,
+   "p95": 9954,
+   "p99": 9954,
+   "min": 9493,
+   "max": 9954
+  },
+  "nakuru-periurban": {
+   "n": 2,
+   "p50": 9796,
+   "p75": 10987,
+   "p95": 10987,
+   "p99": 10987,
+   "min": 9796,
+   "max": 10987
+  },
+  "nairobi-rural": {
+   "n": 2,
+   "p50": 7937,
+   "p75": 10000,
+   "p95": 10000,
+   "p99": 10000,
+   "min": 7937,
+   "max": 10000
+  },
+  "mombasa-rural": {
+   "n": 2,
+   "p50": 6716,
+   "p75": 6813,
+   "p95": 6813,
+   "p99": 6813,
+   "min": 6716,
+   "max": 6813
+  },
+  "nakuru-rural": {
+   "n": 2,
+   "p50": 9187,
+   "p75": 9482,
+   "p95": 9482,
+   "p99": 9482,
+   "min": 9187,
+   "max": 9482
+  }
+ }
+}

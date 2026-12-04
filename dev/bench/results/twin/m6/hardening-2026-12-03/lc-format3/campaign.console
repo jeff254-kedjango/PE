@@ -1,0 +1,215 @@
+── p07-deck (LC, n=100)
+[p07 deck] 1/100 nairobi-core 8497 ms
+[p07 deck] 2/100 mombasa-core 6994 ms
+[p07 deck] 3/100 nakuru-core 6119 ms
+[p07 deck] 4/100 nairobi-periurban 7107 ms
+[p07 deck] 5/100 mombasa-periurban 5100 ms
+[p07 deck] 6/100 nakuru-periurban 5877 ms
+[p07 deck] 7/100 nairobi-rural 4510 ms
+[p07 deck] 8/100 mombasa-rural 4655 ms
+[p07 deck] 9/100 nakuru-rural 5031 ms
+[p07 deck] 10/100 nairobi-core 8338 ms
+[p07 deck] 11/100 mombasa-core 7074 ms
+[p07 deck] 12/100 nakuru-core 6251 ms
+[p07 deck] 13/100 nairobi-periurban 6293 ms
+[p07 deck] 14/100 mombasa-periurban 4153 ms
+[p07 deck] 15/100 nakuru-periurban 6011 ms
+[p07 deck] 16/100 nairobi-rural 6328 ms
+[p07 deck] 17/100 mombasa-rural 4633 ms
+[p07 deck] 18/100 nakuru-rural 6836 ms
+[p07 deck] 19/100 nairobi-core 9027 ms
+[p07 deck] 20/100 mombasa-core 8427 ms
+[p07 deck] 21/100 nakuru-core 7005 ms
+[p07 deck] 22/100 nairobi-periurban 6508 ms
+[p07 deck] 23/100 mombasa-periurban 5044 ms
+[p07 deck] 24/100 nakuru-periurban 5760 ms
+[p07 deck] 25/100 nairobi-rural 5696 ms
+[p07 deck] 26/100 mombasa-rural 4642 ms
+[p07 deck] 27/100 nakuru-rural 5132 ms
+[p07 deck] 28/100 nairobi-core 7755 ms
+[p07 deck] 29/100 mombasa-core 6249 ms
+[p07 deck] 30/100 nakuru-core 7203 ms
+[p07 deck] 31/100 nairobi-periurban 6416 ms
+[p07 deck] 32/100 mombasa-periurban 4908 ms
+[p07 deck] 33/100 nakuru-periurban 6105 ms
+[p07 deck] 34/100 nairobi-rural 4811 ms
+[p07 deck] 35/100 mombasa-rural 4418 ms
+[p07 deck] 36/100 nakuru-rural 5446 ms
+[p07 deck] 37/100 nairobi-core 8785 ms
+[p07 deck] 38/100 mombasa-core 5289 ms
+[p07 deck] 39/100 nakuru-core 5487 ms
+[p07 deck] 40/100 nairobi-periurban 9275 ms
+[p07 deck] 41/100 mombasa-periurban 5706 ms
+[p07 deck] 42/100 nakuru-periurban 5794 ms
+[p07 deck] 43/100 nairobi-rural 4781 ms
+[p07 deck] 44/100 mombasa-rural 4440 ms
+[p07 deck] 45/100 nakuru-rural 5424 ms
+[p07 deck] 46/100 nairobi-core 8094 ms
+[p07 deck] 47/100 mombasa-core 6852 ms
+[p07 deck] 48/100 nakuru-core 6229 ms
+[p07 deck] 49/100 nairobi-periurban 7032 ms
+[p07 deck] 50/100 mombasa-periurban 5752 ms
+[p07 deck] 51/100 nakuru-periurban 8016 ms
+[p07 deck] 52/100 nairobi-rural 6127 ms
+[p07 deck] 53/100 mombasa-rural 4502 ms
+[p07 deck] 54/100 nakuru-rural 4993 ms
+[p07 deck] 55/100 nairobi-core 9009 ms
+[p07 deck] 56/100 mombasa-core 7946 ms
+[p07 deck] 57/100 nakuru-core 5886 ms
+[p07 deck] 58/100 nairobi-periurban 6221 ms
+[p07 deck] 59/100 mombasa-periurban 4650 ms
+[p07 deck] 60/100 nakuru-periurban 5387 ms
+[p07 deck] 61/100 nairobi-rural 4124 ms
+[p07 deck] 62/100 mombasa-rural 4020 ms
+[p07 deck] 63/100 nakuru-rural 5648 ms
+[p07 deck] 64/100 nairobi-core 10424 ms
+[p07 deck] 65/100 mombasa-core 6127 ms
+[p07 deck] 66/100 nakuru-core 5881 ms
+[p07 deck] 67/100 nairobi-periurban 5431 ms
+[p07 deck] 68/100 mombasa-periurban 3808 ms
+[p07 deck] 69/100 nakuru-periurban 6056 ms
+[p07 deck] 70/100 nairobi-rural 5807 ms
+[p07 deck] 71/100 mombasa-rural 4732 ms
+[p07 deck] 72/100 nakuru-rural 4611 ms
+[p07 deck] 73/100 nairobi-core 7782 ms
+[p07 deck] 74/100 mombasa-core 6039 ms
+[p07 deck] 75/100 nakuru-core 6455 ms
+[p07 deck] 76/100 nairobi-periurban 5087 ms
+[p07 deck] 77/100 mombasa-periurban 3730 ms
+[p07 deck] 78/100 nakuru-periurban 5702 ms
+[p07 deck] 79/100 nairobi-rural 4774 ms
+[p07 deck] 80/100 mombasa-rural 3926 ms
+[p07 deck] 81/100 nakuru-rural 5239 ms
+[p07 deck] 82/100 nairobi-core 7961 ms
+[p07 deck] 83/100 mombasa-core 5699 ms
+[p07 deck] 84/100 nakuru-core 5466 ms
+[p07 deck] 85/100 nairobi-periurban 5307 ms
+[p07 deck] 86/100 mombasa-periurban 4808 ms
+[p07 deck] 87/100 nakuru-periurban 5080 ms
+[p07 deck] 88/100 nairobi-rural 5170 ms
+[p07 deck] 89/100 mombasa-rural 3966 ms
+[p07 deck] 90/100 nakuru-rural 6602 ms
+[p07 deck] 91/100 nairobi-core 8771 ms
+[p07 deck] 92/100 mombasa-core 6036 ms
+[p07 deck] 93/100 nakuru-core 7186 ms
+[p07 deck] 94/100 nairobi-periurban 5752 ms
+[p07 deck] 95/100 mombasa-periurban 4466 ms
+[p07 deck] 96/100 nakuru-periurban 5956 ms
+[p07 deck] 97/100 nairobi-rural 4705 ms
+[p07 deck] 98/100 mombasa-rural 4228 ms
+[p07 deck] 99/100 nakuru-rural 4798 ms
+[p07 deck] 100/100 nairobi-core 7014 ms
+rig cpu probe: fastest 14.13 ms, median 25.14 ms, p95 47.86 ms, slowest 82.8 ms; >2x fastest in 39.1% of samples, >4x in 2.0%
+p07 deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/hardening-2026-12-03/lc-format3/LC-p07-deck.json
+{"n":100,"p50":5752,"p75":6602,"p95":8771,"p99":9275,"min":3730,"max":10424}
+exit=0
+── p08-deck (LC, n=20)
+[p08 deck] run 1/20: 770 frames, median 66.67 ms (15 fps), p95 100 ms, renderer 421.2 MB, gpu 331.6 MB
+[p08 deck] run 2/20: 772 frames, median 66.67 ms (15 fps), p95 100 ms, renderer 410.3 MB, gpu 331.2 MB
+[p08 deck] run 3/20: 788 frames, median 66.67 ms (15 fps), p95 100 ms, renderer 424.4 MB, gpu 335.4 MB
+[p08 deck] run 4/20: 754 frames, median 66.67 ms (15 fps), p95 100 ms, renderer 419.9 MB, gpu 335.6 MB
+[p08 deck] run 5/20: 762 frames, median 66.67 ms (15 fps), p95 116.66 ms, renderer 411.1 MB, gpu 344.3 MB
+[p08 deck] run 6/20: 769 frames, median 66.67 ms (15 fps), p95 116.65 ms, renderer 408.8 MB, gpu 348.7 MB
+[p08 deck] run 7/20: 769 frames, median 66.67 ms (15 fps), p95 100 ms, renderer 409.4 MB, gpu 345.8 MB
+[p08 deck] run 8/20: 756 frames, median 66.67 ms (15 fps), p95 100 ms, renderer 410.9 MB, gpu 350.5 MB
+[p08 deck] run 9/20: 744 frames, median 66.67 ms (15 fps), p95 116.66 ms, renderer 408.3 MB, gpu 355.4 MB
+[p08 deck] run 10/20: 732 frames, median 66.67 ms (15 fps), p95 116.66 ms, renderer 413.6 MB, gpu 354.4 MB
+[p08 deck] run 11/20: 784 frames, median 66.67 ms (15 fps), p95 100 ms, renderer 413.1 MB, gpu 360.3 MB
+[p08 deck] run 12/20: 743 frames, median 66.67 ms (15 fps), p95 116.66 ms, renderer 415 MB, gpu 364.4 MB
+[p08 deck] run 13/20: 742 frames, median 66.67 ms (15 fps), p95 116.66 ms, renderer 424.2 MB, gpu 367.2 MB
+[p08 deck] run 14/20: 737 frames, median 66.67 ms (15 fps), p95 116.66 ms, renderer 406.8 MB, gpu 370.2 MB
+[p08 deck] run 15/20: 730 frames, median 66.67 ms (15 fps), p95 116.67 ms, renderer 434.7 MB, gpu 367.5 MB
+[p08 deck] run 16/20: 761 frames, median 66.67 ms (15 fps), p95 116.65 ms, renderer 406.9 MB, gpu 367.7 MB
+[p08 deck] run 17/20: 766 frames, median 66.67 ms (15 fps), p95 100 ms, renderer 418.9 MB, gpu 373.6 MB
+[p08 deck] run 18/20: 758 frames, median 66.67 ms (15 fps), p95 116.66 ms, renderer 413.1 MB, gpu 377.9 MB
+[p08 deck] run 19/20: 737 frames, median 66.67 ms (15 fps), p95 116.67 ms, renderer 406.7 MB, gpu 378.4 MB
+[p08 deck] run 20/20: 751 frames, median 66.67 ms (15 fps), p95 116.66 ms, renderer 426 MB, gpu 381.6 MB
+rig cpu probe: fastest 13.95 ms, median 38.23 ms, p95 71.45 ms, slowest 120.18 ms; >2x fastest in 68.8% of samples, >4x in 9.9%
+p08 deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/hardening-2026-12-03/lc-format3/LC-p08-deck.json
+{"runs":20,"frames":15125,"median_frame_ms":66.7,"median_fps":15,"p95_frame_ms":116.7,"p99_frame_ms":200,"per_run_worst":{"lowest_median_fps":15,"highest_p95_ms":116.67}} {"runs":20,"definition":"max per run of the renderer (tab) process resident memory, sampled every second during the path and 5 selections; the GPU process is reported beside it","p95_of_run_peaks_tab_mb":426,"max_tab_mb":434.7,"p95_of_run_peaks_tab_plus_gpu_process_mb":802.2}
+exit=0
+── p10-deck (LC, n=200)
+[p10] 25/200
+[p10] 50/200
+[p10] 75/200
+[p10] 100/200
+[p10] 125/200
+[p10] 150/200
+[p10] 175/200
+[p10] 200/200
+rig cpu probe: fastest 11.83 ms, median 31.18 ms, p95 46.78 ms, slowest 73.14 ms; >2x fastest in 69.2% of samples, >4x in 3.1%
+p10 deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/hardening-2026-12-03/lc-format3/LC-p10-deck.json
+{"n":200,"p50":103.1,"p75":122.2,"p95":143.5,"p99":167,"min":46.8,"max":181.2}
+exit=0
+── clicks-deck (LC, n=200)
+rig cpu probe: fastest 12.27 ms, median 29.86 ms, p95 46.26 ms, slowest 65.74 ms; >2x fastest in 63.3% of samples, >4x in 3.6%
+clicks deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/hardening-2026-12-03/lc-format3/LC-clicks-deck.json
+exit=0
+── timeline-deck (LC, n=1)
+[timeline deck] nairobi-core: usable 7758 ms, {"document / other":{"requests":3,"kb":1,"first_start_ms":0,"last_end_ms":1587},"app js":{"requests":4,"kb":594,"first_start_ms":276,"last_end_ms":1491},"app css":{"requests":1,"kb":16,"first_start_ms":277,"last_end_ms":514},"api json":{"requests":8,"kb":84,"first_start_ms":1283,"last_end_ms":2313},"terrain png":{"requests":6,"kb":704,"first_start_ms":1515,"last_end_ms":6564},"tileset json":{"requests":2,"kb":13,"first_start_ms":1519,"last_end_ms":1995},"building tiles":{"requests":18,"kb":2801,"first_start_ms":2258,"last_end_ms":6699}}
+[timeline deck] mombasa-core: usable 5858 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":217},"app js":{"requests":4,"kb":594,"first_start_ms":250,"last_end_ms":1513},"app css":{"requests":1,"kb":16,"first_start_ms":251,"last_end_ms":505},"api json":{"requests":5,"kb":56,"first_start_ms":1305,"last_end_ms":2360},"terrain png":{"requests":5,"kb":403,"first_start_ms":1528,"last_end_ms":4599},"tileset json":{"requests":2,"kb":6,"first_start_ms":1530,"last_end_ms":2083},"building tiles":{"requests":15,"kb":2427,"first_start_ms":2090,"last_end_ms":5654}}
+[timeline deck] nakuru-core: usable 5623 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":206},"app js":{"requests":4,"kb":594,"first_start_ms":219,"last_end_ms":1501},"app css":{"requests":1,"kb":16,"first_start_ms":220,"last_end_ms":454},"api json":{"requests":6,"kb":41,"first_start_ms":1285,"last_end_ms":2419},"terrain png":{"requests":5,"kb":606,"first_start_ms":1520,"last_end_ms":5263},"tileset json":{"requests":2,"kb":19,"first_start_ms":1522,"last_end_ms":2123},"building tiles":{"requests":12,"kb":1640,"first_start_ms":2387,"last_end_ms":5011}}
+[timeline deck] nairobi-periurban: usable 5480 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":207},"app js":{"requests":4,"kb":594,"first_start_ms":236,"last_end_ms":1598},"app css":{"requests":1,"kb":16,"first_start_ms":237,"last_end_ms":485},"api json":{"requests":5,"kb":17,"first_start_ms":1370,"last_end_ms":2463},"terrain png":{"requests":7,"kb":840,"first_start_ms":1639,"last_end_ms":5298},"tileset json":{"requests":2,"kb":13,"first_start_ms":1648,"last_end_ms":2220},"building tiles":{"requests":7,"kb":1133,"first_start_ms":2458,"last_end_ms":4233}}
+[timeline deck] mombasa-periurban: usable 4311 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":205},"app js":{"requests":4,"kb":594,"first_start_ms":230,"last_end_ms":1427},"app css":{"requests":1,"kb":16,"first_start_ms":232,"last_end_ms":481},"api json":{"requests":5,"kb":13,"first_start_ms":1204,"last_end_ms":2255},"terrain png":{"requests":4,"kb":407,"first_start_ms":1487,"last_end_ms":4162},"tileset json":{"requests":2,"kb":6,"first_start_ms":1496,"last_end_ms":2024},"building tiles":{"requests":3,"kb":282,"first_start_ms":2250,"last_end_ms":2744}}
+[timeline deck] nakuru-periurban: usable 6016 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":205},"app js":{"requests":4,"kb":594,"first_start_ms":226,"last_end_ms":1849},"app css":{"requests":1,"kb":16,"first_start_ms":226,"last_end_ms":464},"api json":{"requests":4,"kb":24,"first_start_ms":1632,"last_end_ms":2733},"terrain png":{"requests":10,"kb":1318,"first_start_ms":1883,"last_end_ms":5913},"tileset json":{"requests":2,"kb":19,"first_start_ms":1889,"last_end_ms":2493},"building tiles":{"requests":2,"kb":262,"first_start_ms":2497,"last_end_ms":3132}}
+[timeline deck] nairobi-rural: usable 5435 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":204},"app js":{"requests":4,"kb":594,"first_start_ms":230,"last_end_ms":1491},"app css":{"requests":1,"kb":16,"first_start_ms":231,"last_end_ms":478},"api json":{"requests":4,"kb":6,"first_start_ms":1285,"last_end_ms":3266},"terrain png":{"requests":5,"kb":498,"first_start_ms":1529,"last_end_ms":5189},"tileset json":{"requests":2,"kb":13,"first_start_ms":1539,"last_end_ms":3033},"building tiles":{"requests":3,"kb":228,"first_start_ms":3040,"last_end_ms":3725}}
+[timeline deck] mombasa-rural: usable 4596 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":205},"app js":{"requests":4,"kb":594,"first_start_ms":219,"last_end_ms":1540},"app css":{"requests":1,"kb":16,"first_start_ms":220,"last_end_ms":454},"api json":{"requests":4,"kb":11,"first_start_ms":1369,"last_end_ms":2368},"terrain png":{"requests":3,"kb":297,"first_start_ms":1558,"last_end_ms":2012},"tileset json":{"requests":2,"kb":6,"first_start_ms":1561,"last_end_ms":2134},"building tiles":{"requests":2,"kb":134,"first_start_ms":2373,"last_end_ms":2782}}
+[timeline deck] nakuru-rural: usable 5270 ms, {"document / other":{"requests":1,"kb":1,"first_start_ms":0,"last_end_ms":205},"app js":{"requests":4,"kb":594,"first_start_ms":222,"last_end_ms":1512},"app css":{"requests":1,"kb":16,"first_start_ms":223,"last_end_ms":458},"api json":{"requests":5,"kb":38,"first_start_ms":1300,"last_end_ms":2468},"terrain png":{"requests":5,"kb":584,"first_start_ms":1563,"last_end_ms":5036},"tileset json":{"requests":2,"kb":19,"first_start_ms":1569,"last_end_ms":2195},"building tiles":{"requests":2,"kb":204,"first_start_ms":2450,"last_end_ms":2912}}
+rig cpu probe: fastest 12.62 ms, median 24.22 ms, p95 43.23 ms, slowest 67.58 ms; >2x fastest in 45.0% of samples, >4x in 1.8%
+timeline deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/hardening-2026-12-03/lc-format3/LC-timeline-deck.json
+exit=0
+── fpsprobe-deck (LC, n=1)
+[fpsprobe] {"variant":"empty page (the rig's own frame cadence)","frames":294,"median_ms":16.7,"p95_ms":16.7,"fps":59.9}
+[fpsprobe] {"variant":"scene as shipped","frames":138,"median_ms":66.7,"p95_ms":116.7,"fps":15,"tiles":15,"buildings":8053,"layers_drawn":15,"layers_held":25}
+[fpsprobe] {"variant":"scene as shipped, second pass (everything is loaded and uploaded)","frames":142,"median_ms":66.7,"p95_ms":116.7,"fps":15,"tiles":15,"buildings":8442,"layers_drawn":15,"layers_held":36}
+[fpsprobe] {"variant":"no building layers (terrain + hillshade only)","frames":152,"median_ms":66.7,"p95_ms":83.3,"fps":15,"tiles":15,"buildings":8636,"layers_drawn":15,"layers_held":41}
+[fpsprobe] {"variant":"hillshade layer hidden (terrain on)","frames":154,"median_ms":66.7,"p95_ms":100,"fps":15,"tiles":15,"buildings":8487,"layers_drawn":15,"layers_held":44}
+[fpsprobe] {"variant":"terrain mesh 32 x 32 per tile instead of 128 x 128","frames":351,"median_ms":33.3,"p95_ms":50,"fps":30,"tiles":18,"buildings":9730,"layers_drawn":18,"layers_held":45}
+[fpsprobe] {"variant":"terrain off (flat ground), hillshade on","frames":455,"median_ms":33.3,"p95_ms":33.3,"fps":30,"tiles":15,"buildings":8053,"layers_drawn":15,"layers_held":45}
+[fpsprobe] {"variant":"terrain off, hillshade off","frames":441,"median_ms":33.3,"p95_ms":50,"fps":30,"tiles":15,"buildings":8442,"layers_drawn":15,"layers_held":45}
+rig cpu probe: fastest 13.05 ms, median 25.45 ms, p95 45.76 ms, slowest 88.82 ms; >2x fastest in 48.2% of samples, >4x in 3.6%
+fpsprobe deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/hardening-2026-12-03/lc-format3/LC-fpsprobe-deck.json
+exit=0
+── p07-cesium (LC, n=27)
+[p07 cesium] 1/27 nairobi-core 20901 ms
+[p07 cesium] 2/27 mombasa-core 16789 ms
+[p07 cesium] 3/27 nakuru-core 15707 ms
+[p07 cesium] 4/27 nairobi-periurban 13217 ms
+[p07 cesium] 5/27 mombasa-periurban 12677 ms
+[p07 cesium] 6/27 nakuru-periurban 13743 ms
+[p07 cesium] 7/27 nairobi-rural 13009 ms
+[p07 cesium] 8/27 mombasa-rural 11549 ms
+[p07 cesium] 9/27 nakuru-rural 13834 ms
+[p07 cesium] 10/27 nairobi-core 19668 ms
+[p07 cesium] 11/27 mombasa-core 15769 ms
+[p07 cesium] 12/27 nakuru-core 15436 ms
+[p07 cesium] 13/27 nairobi-periurban 13125 ms
+[p07 cesium] 14/27 mombasa-periurban 11727 ms
+[p07 cesium] 15/27 nakuru-periurban 14238 ms
+[p07 cesium] 16/27 nairobi-rural 12849 ms
+[p07 cesium] 17/27 mombasa-rural 11472 ms
+[p07 cesium] 18/27 nakuru-rural 13921 ms
+[p07 cesium] 19/27 nairobi-core 19900 ms
+[p07 cesium] 20/27 mombasa-core 16008 ms
+[p07 cesium] 21/27 nakuru-core 14892 ms
+[p07 cesium] 22/27 nairobi-periurban 13199 ms
+[p07 cesium] 23/27 mombasa-periurban 11758 ms
+[p07 cesium] 24/27 nakuru-periurban 13690 ms
+[p07 cesium] 25/27 nairobi-rural 12185 ms
+[p07 cesium] 26/27 mombasa-rural 11932 ms
+[p07 cesium] 27/27 nakuru-rural 13891 ms
+rig cpu probe: fastest 11.79 ms, median 35.73 ms, p95 53.87 ms, slowest 94.36 ms; >2x fastest in 67.3% of samples, >4x in 13.0%
+p07 cesium LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/hardening-2026-12-03/lc-format3/LC-p07-cesium.json
+{"n":27,"p50":13743,"p75":15707,"p95":19900,"p99":20901,"min":11472,"max":20901}
+exit=0
+── p08-cesium (LC, n=5)
+[p08 cesium] run 1/5: 1589 frames, median 33.3 ms (30 fps), p95 50 ms, renderer 586.5 MB, gpu 280.6 MB
+[p08 cesium] run 2/5: 1583 frames, median 33.3 ms (30 fps), p95 50 ms, renderer 634.3 MB, gpu 283.6 MB
+[p08 cesium] run 3/5: 1545 frames, median 33.3 ms (30 fps), p95 50 ms, renderer 599.4 MB, gpu 283.7 MB
+[p08 cesium] run 4/5: 1566 frames, median 33.3 ms (30 fps), p95 50 ms, renderer 600.4 MB, gpu 285.8 MB
+[p08 cesium] run 5/5: 1557 frames, median 33.3 ms (30 fps), p95 50 ms, renderer 629.7 MB, gpu 287.1 MB
+rig cpu probe: fastest 13.57 ms, median 37.9 ms, p95 48.33 ms, slowest 89.82 ms; >2x fastest in 71.2% of samples, >4x in 2.4%
+p08 cesium LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/hardening-2026-12-03/lc-format3/LC-p08-cesium.json
+{"runs":5,"frames":7840,"median_frame_ms":33.3,"median_fps":30,"p95_frame_ms":50,"p99_frame_ms":50.1,"per_run_worst":{"lowest_median_fps":30,"highest_p95_ms":50}} {"runs":5,"definition":"max per run of the renderer (tab) process resident memory, sampled every second during the path and 5 selections; the GPU process is reported beside it","p95_of_run_peaks_tab_mb":634.3,"max_tab_mb":634.3,"p95_of_run_peaks_tab_plus_gpu_process_mb":917.9}
+exit=0
+campaign exit=0

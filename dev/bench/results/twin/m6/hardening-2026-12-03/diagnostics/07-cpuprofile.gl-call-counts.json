@@ -1,0 +1,432 @@
+{
+ "profile": "LC",
+ "mode": "cpuprofile",
+ "renderer": "deck.gl — the twin client (MapLibre + deck.gl)",
+ "started_utc": "2026-12-03T20:10:21.447Z",
+ "finished_utc": "2026-12-03T20:11:06.994Z",
+ "environment": {
+  "client_host": {
+   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+   "logical_cpus": 8,
+   "memory_gb": 7.6,
+   "platform": "linux 6.6.87.2-microsoft-standard-WSL2"
+  },
+  "browser": {
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "webgl_renderer": "ANGLE (Microsoft Corporation, D3D12 (Intel(R) UHD Graphics 620), OpenGL 4.1)",
+   "logical_cpus": 8,
+   "device_memory_gb": null
+  },
+  "gl": "hardware (headed Chromium on a virtual display (Xvfb): no desktop window)",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:33903) and the Cesium bench page (:36301)",
+  "server": "DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)",
+  "web_client": "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview",
+  "cache": "cold: a fresh browser context per observation / run; the API sends no-store",
+  "node": "v22.23.2"
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-hardening-scratch/n3",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 1552454,
+  "tiles": 3188,
+  "counties": {
+   "nairobi": 1552454
+  }
+ },
+ "locations": [
+  {
+   "key": "nairobi-core",
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  }
+ ],
+ "git": "33784ba834937d866d374f1d0fcd5cff8e35bab6+36-uncommitted-paths",
+ "measure": "cpuprofile (diagnostic; not P-08)",
+ "location": "nairobi-core",
+ "seconds": 30,
+ "profiled_ms": 30969,
+ "frames": 90,
+ "long_frames": [
+  {
+   "at_s": 3.8,
+   "frame_ms": 2100,
+   "tiles_arrived_during": 11,
+   "loading_before": 6,
+   "loading_after": 6,
+   "drawn": 33,
+   "wanted": 43,
+   "requests_started_during": 11
+  },
+  {
+   "at_s": 7,
+   "frame_ms": 3250,
+   "tiles_arrived_during": 0,
+   "loading_before": 6,
+   "loading_after": 8,
+   "drawn": 18,
+   "wanted": 29,
+   "requests_started_during": 8
+  },
+  {
+   "at_s": 8.3,
+   "frame_ms": 1250,
+   "tiles_arrived_during": 4,
+   "loading_before": 8,
+   "loading_after": 6,
+   "drawn": 13,
+   "wanted": 31,
+   "requests_started_during": 9
+  },
+  {
+   "at_s": 9.6,
+   "frame_ms": 1283,
+   "tiles_arrived_during": 7,
+   "loading_before": 6,
+   "loading_after": 6,
+   "drawn": 22,
+   "wanted": 28,
+   "requests_started_during": 9
+  },
+  {
+   "at_s": 10.3,
+   "frame_ms": 717,
+   "tiles_arrived_during": 3,
+   "loading_before": 6,
+   "loading_after": 4,
+   "drawn": 29,
+   "wanted": 33,
+   "requests_started_during": 2
+  },
+  {
+   "at_s": 12.4,
+   "frame_ms": 1517,
+   "tiles_arrived_during": 0,
+   "loading_before": 0,
+   "loading_after": 3,
+   "drawn": 34,
+   "wanted": 37,
+   "requests_started_during": 3
+  },
+  {
+   "at_s": 14,
+   "frame_ms": 1617,
+   "tiles_arrived_during": 3,
+   "loading_before": 3,
+   "loading_after": 6,
+   "drawn": 50,
+   "wanted": 78,
+   "requests_started_during": 6
+  },
+  {
+   "at_s": 14.5,
+   "frame_ms": 500,
+   "tiles_arrived_during": 0,
+   "loading_before": 6,
+   "loading_after": 6,
+   "drawn": 47,
+   "wanted": 65,
+   "requests_started_during": 1
+  },
+  {
+   "at_s": 15.7,
+   "frame_ms": 1183,
+   "tiles_arrived_during": 5,
+   "loading_before": 6,
+   "loading_after": 4,
+   "drawn": 50,
+   "wanted": 54,
+   "requests_started_during": 6
+  },
+  {
+   "at_s": 19.5,
+   "frame_ms": 3733,
+   "tiles_arrived_during": 4,
+   "loading_before": 4,
+   "loading_after": 0,
+   "drawn": 40,
+   "wanted": 40,
+   "requests_started_during": 0
+  },
+  {
+   "at_s": 20.9,
+   "frame_ms": 1467,
+   "tiles_arrived_during": 0,
+   "loading_before": 0,
+   "loading_after": 6,
+   "drawn": 48,
+   "wanted": 72,
+   "requests_started_during": 6
+  },
+  {
+   "at_s": 22.4,
+   "frame_ms": 1450,
+   "tiles_arrived_during": 7,
+   "loading_before": 6,
+   "loading_after": 2,
+   "drawn": 39,
+   "wanted": 41,
+   "requests_started_during": 7
+  },
+  {
+   "at_s": 23.2,
+   "frame_ms": 650,
+   "tiles_arrived_during": 0,
+   "loading_before": 0,
+   "loading_after": 0,
+   "drawn": 21,
+   "wanted": 21,
+   "requests_started_during": 0
+  },
+  {
+   "at_s": 23.8,
+   "frame_ms": 600,
+   "tiles_arrived_during": 0,
+   "loading_before": 0,
+   "loading_after": 0,
+   "drawn": 14,
+   "wanted": 14,
+   "requests_started_during": 0
+  }
+ ],
+ "top_self_time": [
+  {
+   "fn": "(idle) @ :-1:-1",
+   "self_ms": 20651,
+   "share": 0.667
+  },
+  {
+   "fn": "checkFramebufferStatus @ :-1:-1",
+   "self_ms": 3228,
+   "share": 0.104
+  },
+  {
+   "fn": "(program) @ :-1:-1",
+   "self_ms": 1461,
+   "share": 0.047
+  },
+  {
+   "fn": "We @ Twin3DView-Bkx8CB0d.js:1:8808",
+   "self_ms": 326,
+   "share": 0.011
+  },
+  {
+   "fn": "decode @ :-1:-1",
+   "self_ms": 247,
+   "share": 0.008
+  },
+  {
+   "fn": "st @ Twin3DView-Bkx8CB0d.js:1:14191",
+   "self_ms": 237,
+   "share": 0.008
+  },
+  {
+   "fn": "bindBuffer @ index-D5ZcDQtP.js:2773:175289",
+   "self_ms": 213,
+   "share": 0.007
+  },
+  {
+   "fn": "(garbage collector) @ :-1:-1",
+   "self_ms": 209,
+   "share": 0.007
+  },
+  {
+   "fn": "bufferSubData @ :-1:-1",
+   "self_ms": 187,
+   "share": 0.006
+  },
+  {
+   "fn": "_updateCache @ index-D5ZcDQtP.js:2773:178480",
+   "self_ms": 165,
+   "share": 0.005
+  },
+  {
+   "fn": "_flattenCompositeValue @ index-D5ZcDQtP.js:1694:25166",
+   "self_ms": 128,
+   "share": 0.004
+  },
+  {
+   "fn": "getFlatUniformValues @ index-D5ZcDQtP.js:1694:24634",
+   "self_ms": 126,
+   "share": 0.004
+  },
+  {
+   "fn": "_setDebugData @ index-D5ZcDQtP.js:1683:8232",
+   "self_ms": 98,
+   "share": 0.003
+  },
+  {
+   "fn": "setProps @ index-D5ZcDQtP.js:2773:36483",
+   "self_ms": 96,
+   "share": 0.003
+  },
+  {
+   "fn": "it @ Twin3DView-Bkx8CB0d.js:1:11601",
+   "self_ms": 89,
+   "share": 0.003
+  },
+  {
+   "fn": "getData @ index-D5ZcDQtP.js:1694:24808",
+   "self_ms": 86,
+   "share": 0.003
+  },
+  {
+   "fn": "bindBuffer @ :-1:-1",
+   "self_ms": 78,
+   "share": 0.003
+  },
+  {
+   "fn": "uniformMatrix4fv @ :-1:-1",
+   "self_ms": 71,
+   "share": 0.002
+  },
+  {
+   "fn": "Fg @ index-D5ZcDQtP.js:2773:37946",
+   "self_ms": 68,
+   "share": 0.002
+  },
+  {
+   "fn": "fetch @ :-1:-1",
+   "self_ms": 68,
+   "share": 0.002
+  },
+  {
+   "fn": "uniformBlockBinding @ :-1:-1",
+   "self_ms": 64,
+   "share": 0.002
+  },
+  {
+   "fn": "oT @ index-D5ZcDQtP.js:2773:37430",
+   "self_ms": 50,
+   "share": 0.002
+  },
+  {
+   "fn": "setUniforms @ index-D5ZcDQtP.js:1694:27377",
+   "self_ms": 49,
+   "share": 0.002
+  },
+  {
+   "fn": "xx @ index-D5ZcDQtP.js:2773:37552",
+   "self_ms": 47,
+   "share": 0.002
+  },
+  {
+   "fn": "drawElements @ :-1:-1",
+   "self_ms": 43,
+   "share": 0.001
+  },
+  {
+   "fn": "getUniformBlockIndex @ :-1:-1",
+   "self_ms": 41,
+   "share": 0.001
+  },
+  {
+   "fn": "rv @ index-D5ZcDQtP.js:2773:11150",
+   "self_ms": 40,
+   "share": 0.001
+  },
+  {
+   "fn": "draw @ index-D5ZcDQtP.js:2773:53388",
+   "self_ms": 39,
+   "share": 0.001
+  },
+  {
+   "fn": "t.<computed> @ index-D5ZcDQtP.js:2773:179037",
+   "self_ms": 38,
+   "share": 0.001
+  },
+  {
+   "fn": "_writeLeafValue @ index-D5ZcDQtP.js:1694:26058",
+   "self_ms": 37,
+   "share": 0.001
+  },
+  {
+   "fn": "_calcMatrices @ index-D5ZcDQtP.js:838:24465",
+   "self_ms": 36,
+   "share": 0.001
+  },
+  {
+   "fn": "updateUniformBuffer @ index-D5ZcDQtP.js:1694:29537",
+   "self_ms": 35,
+   "share": 0.001
+  },
+  {
+   "fn": "mP @ index-D5ZcDQtP.js:1853:2123",
+   "self_ms": 35,
+   "share": 0.001
+  },
+  {
+   "fn": "bindFramebuffer @ :-1:-1",
+   "self_ms": 30,
+   "share": 0.001
+  },
+  {
+   "fn": "zp @ index-D5ZcDQtP.js:2773:177033",
+   "self_ms": 29,
+   "share": 0.001
+  },
+  {
+   "fn": "aP @ index-D5ZcDQtP.js:1694:11341",
+   "self_ms": 29,
+   "share": 0.001
+  },
+  {
+   "fn": "getTerrainData @ index-D5ZcDQtP.js:842:80796",
+   "self_ms": 28,
+   "share": 0.001
+  },
+  {
+   "fn": "setUniforms @ index-D5ZcDQtP.js:1694:28332",
+   "self_ms": 28,
+   "share": 0.001
+  },
+  {
+   "fn": "ER.p.S @ index-D5ZcDQtP.js:44:304803",
+   "self_ms": 27,
+   "share": 0.001
+  },
+  {
+   "fn": "_applyUniforms @ index-D5ZcDQtP.js:2774:22084",
+   "self_ms": 27,
+   "share": 0.001
+  }
+ ],
+ "blocking_gpu_calls": [
+  {
+   "chain": "checkFramebufferStatus <- P.<computed>@:23 <- dd@index-D5ZcDQtP:29638 <- createFramebuffer@index-D5ZcDQtP:33911 <- (anonymous)@index-D5ZcDQtP:65095 <- hillshade@index-D5ZcDQtP:64825 <- renderLayer@index-D5ZcDQtP:12885 <- render@index-D5ZcDQtP:8956",
+   "self_ms": 3228
+  },
+  {
+   "chain": "bufferSubData <- P.<computed>@:23 <- write@index-D5ZcDQtP:198241 <- updateUniformBuffer@index-D5ZcDQtP:29537 <- updateUniformBuffers@index-D5ZcDQtP:29351 <- setUniforms@index-D5ZcDQtP:28332 <- updateShaderInputs@index-D5ZcDQtP:56140 <- predraw@index-D5ZcDQtP:53318",
+   "self_ms": 129
+  },
+  {
+   "chain": "bufferSubData <- P.<computed>@:23 <- write@index-D5ZcDQtP:198241 <- setData@index-D5ZcDQtP:80202 <- setExternalBuffer@index-D5ZcDQtP:88478 <- update@index-D5ZcDQtP:3280 <- _updateAttributes@index-D5ZcDQtP:26037 <- _update@index-D5ZcDQtP:29674",
+   "self_ms": 51
+  },
+  {
+   "chain": "bufferSubData <- P.<computed>@:23 <- write@index-D5ZcDQtP:198241 <- setData@index-D5ZcDQtP:80202 <- updateBuffer@index-D5ZcDQtP:86725 <- _updateAttribute@index-D5ZcDQtP:5312 <- update@index-D5ZcDQtP:3280 <- _updateAttributes@index-D5ZcDQtP:26037",
+   "self_ms": 6
+  },
+  {
+   "chain": "bufferSubData <- P.<computed>@:23 <- write@index-D5ZcDQtP:198241 <- setData@index-D5ZcDQtP:80202 <- setBinaryValue@index-D5ZcDQtP:88674 <- update@index-D5ZcDQtP:3280 <- _updateAttributes@index-D5ZcDQtP:26037 <- _update@index-D5ZcDQtP:29674",
+   "self_ms": 1
+  }
+ ],
+ "at_end": {
+  "tiles_drawn": 34,
+  "buildings_in_view": 25072,
+  "tiles_loaded": 79,
+  "failed": 0,
+  "mesh_mb": 42
+ },
+ "errors": [
+  "Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "Failed to load resource: the server responded with a status of 404 (Not Found)"
+ ]
+}

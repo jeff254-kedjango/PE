@@ -7,11 +7,14 @@ Always (every file is read once):
   zero-byte tileset; tileset JSON is 3D Tiles 1.1 with valid regions, parent regions enclosing children, geometric
   error not increasing downwards, relative content URIs that resolve; every tile is a well-formed GLB whose
   counts agree with the manifest.
+  The county tileset is followed into its external subtree tilesets; every tileset file is one the manifest records.
 With --deep (decodes every tile):
-  geometry — finite positions inside the tile's bounding region, unit normals, indices in range, no degenerate
-  triangle, NO TRIANGLE WINDING AGAINST ITS NORMAL, every normal either up (roof) or horizontal (wall), and per
-  building a closed outward-facing prism (divergence theorem: the faces enclose roof area x height) of the height its
-  metadata states; metadata — identity, height and evidence rules; no candidate or wsp_id twice in the output.
+  geometry — finite positions inside the tile's bounding region, indices in range, no degenerate triangle, NO
+  TRIANGLE WINDING AGAINST ITS FACE ORIENTATION (checked from the geometry: no directed edge used twice, roofs
+  counter-clockwise from above, walls vertical — tiles store no normals), and per building a closed outward-facing
+  prism (divergence theorem: the faces enclose roof area x height) of the height its metadata states; metadata —
+  identity, height and evidence rules; every candidate in exactly one LEAF tile, no wsp_id twice, and an inner tile
+  shows only buildings its leaves have.
 With --inventory RUN (implies the per-building pass):
   accounting — per county, the candidates in the tiles plus those reported as not drawn are exactly the candidates of
   the M4 run (within the build's bbox), each drawn from its representative source footprint.
@@ -28,7 +31,9 @@ from . import (BUILDER_VERSION, EVIDENCE_STATUSES, FORMAT, HEIGHT_NOMINAL, HEIGH
                IDENTITY_WSP, NO_ELEVATION, Tiles3DError, durable, geodesy, glb, inventory, mesh, tileset)
 from .identity import WSP_ID_RE
 
-DEGENERATE_ALTITUDE_M = 1e-4      # a stored triangle flatter than this has no orientation worth the name
+DEGENERATE_ALTITUDE_M = 1e-9      # a stored triangle of no area: it has no orientation at all
+SLIVER_ALTITUDE_M = 1e-3            # below this a triangle is invisible and its facing is rounding noise
+LEVEL_TOL_M = 0.05                # a vertex within this of its building's top / foot height is a roof / foot vertex
 UNIT_NORMAL_TOL = 1e-3
 ROOF_COS, WALL_COS = 0.999, 0.03  # a normal is "up" above ROOF_COS and "horizontal" below WALL_COS (cos to local up)
 PRISM_REL_TOL = 0.02              # enclosed volume vs roof area x height
@@ -38,13 +43,20 @@ HEIGHT_TOL_M = 0.05
 def check_tile(t: glb.Tile, deep: bool = True, nominal_height_m=None, max_source_height_m=None, skirt_m=None,
                identity_scope=None, transform=None, region=None) -> list:
     """Findings of one decoded tile (empty list = sound). `transform` (absolute, 4x4) and `region` enable the
-    position-inside-bounding-volume check; the parameters enable the height checks."""
+    position-inside-bounding-volume check; the parameters enable the height checks.
+
+    Orientation is checked WITHOUT normals (format /3 stores none), from the geometry alone:
+      * no directed edge is used by two triangles (two faces that share an edge run it in opposite directions);
+      * a roof triangle — all three vertices at the top of their building — is counter-clockwise seen from above;
+      * every other triangle is a wall: vertices at the foot and at the roof, and vertical;
+      * per building the faces enclose roof area x height (divergence theorem): closed, and facing outwards.
+    """
     f = list(t.issues)
-    pos, nrm, tri = t.positions, t.normals, t.indices
+    pos, tri = t.positions, t.indices
     n_vert, count = len(pos), t.count
     if count < 1 or n_vert < 3 or len(tri) < 1:
         return f + ["tile has no feature or no triangle"]
-    if len(nrm) != n_vert or len(t.feature_ids) != n_vert:
+    if len(t.feature_ids) != n_vert or (t.normals is not None and len(t.normals) != n_vert):
         return f + ["vertex attribute lengths differ"]
     if int(tri.max()) >= n_vert:
         return f + ["an index points past the vertex array"]
@@ -54,8 +66,8 @@ def check_tile(t: glb.Tile, deep: bool = True, nominal_height_m=None, max_source
         f.append("POSITION accessor min/max are not the bounds of the data")
     if not deep:
         return f
-    if not (np.isfinite(pos).all() and np.isfinite(nrm).all()):
-        return f + ["non-finite position or normal"]
+    if not np.isfinite(pos).all():
+        return f + ["non-finite position"]
     fid = t.feature_ids
     fi = fid.astype(np.int64)
     if np.any(fid != fi) or fi.min() < 0 or fi.max() >= count:
@@ -68,16 +80,6 @@ def check_tile(t: glb.Tile, deep: bool = True, nominal_height_m=None, max_source
     tf = fi[tri]
     if np.any((tf[:, 0] != tf[:, 1]) | (tf[:, 0] != tf[:, 2])):
         f.append("a triangle joins vertices of different features")
-    off_unit = np.abs(np.linalg.norm(nrm.astype(np.float64), axis=1) - 1.0) > UNIT_NORMAL_TOL
-    if off_unit.any():
-        f.append(f"{int(off_unit.sum())} normal(s) are not unit length")
-    altitude, facing = mesh.measure(pos, nrm, tri)
-    degenerate = altitude < DEGENERATE_ALTITUDE_M
-    if degenerate.any():
-        f.append(f"{int(degenerate.sum())} degenerate triangle(s)")
-    against = (~degenerate) & (facing <= 0.0)
-    if against.any():
-        f.append(f"{int(against.sum())} triangle(s) wind against their normal")
 
     # local up at every vertex, in the tile's glTF axes (exact when the transform is known, else the frame's up)
     p64 = pos.astype(np.float64)
@@ -100,30 +102,62 @@ def check_tile(t: glb.Tile, deep: bool = True, nominal_height_m=None, max_source
     else:
         h = p64[:, 1]
         up = np.tile(np.array([0.0, 1.0, 0.0]), (n_vert, 1))
-    cos_up = (nrm.astype(np.float64) * up).sum(axis=1)
-    roof_v = cos_up > ROOF_COS
-    odd = ~roof_v & (np.abs(cos_up) > WALL_COS)
-    if odd.any():
-        f.append(f"{int(odd.sum())} normal(s) are neither up (roof) nor horizontal (wall)")
 
-    # per building: the faces must enclose roof_area x height (closed walls, all facing out, roof covering the walls)
-    a, b, c = p64[tri[:, 0]], p64[tri[:, 1]], p64[tri[:, 2]]
-    g = np.cross(b - a, c - a)                                   # geometric normal x 2 area
     tfeat = tf[:, 0]
     foot = np.full(count, np.inf)
     np.minimum.at(foot, fi, h)
     top = np.full(count, -np.inf)
     np.maximum.at(top, fi, h)
+    height = top - foot
+    at_top = h >= top[fi] - LEVEL_TOL_M
+    at_foot = h <= foot[fi] + LEVEL_TOL_M
+    if np.any(~at_top & ~at_foot):
+        f.append(f"{int(np.sum(~at_top & ~at_foot))} vertex/vertices are neither at the foot nor at the roof of their "
+                 f"building")
+
+    # ---- orientation, from the geometry alone ----------------------------------------------------------------------
+    g, altitude = mesh.triangle_measures(pos, tri)               # g = geometric normal x 2 area (counter-clockwise rule)
+    degenerate = altitude <= DEGENERATE_ALTITUDE_M
+    if degenerate.any():
+        f.append(f"{int(degenerate.sum())} degenerate triangle(s)")
+    g_up = (g * up[tri[:, 0]]).sum(axis=1)
+    n_top = at_top[tri].sum(axis=1)
+    is_roof = n_top == 3
+    floor = (at_foot[tri].sum(axis=1) == 3) & ~is_roof
+    if floor.any():
+        f.append(f"{int(floor.sum())} triangle(s) lie in the foot plane (a prism has no floor face)")
+    against = set(mesh.directed_edge_conflicts(tri).tolist())    # a face turned over runs a shared edge the wrong way
+    # a roof seen from below. A sliver (thinner than SLIVER_ALTITUDE_M: ear clipping emits one where a bridge to a hole
+    # runs along collinear vertices) has no meaningful sign after float32 rounding; the edge rule above still covers it
+    against.update(np.nonzero(is_roof & (altitude > SLIVER_ALTITUDE_M) & (g_up <= 0.0))[0].tolist())
+    against.difference_update(np.nonzero(degenerate)[0].tolist())
+    if against:
+        f.append(f"{len(against)} triangle(s) wind against their face orientation")
+    wall = ~is_roof & ~floor & ~degenerate & (altitude > SLIVER_ALTITUDE_M)
+    glen = np.linalg.norm(g, axis=1)
+    tilted = wall & (np.abs(g_up) > WALL_COS * glen)
+    if tilted.any():
+        f.append(f"{int(tilted.sum())} wall triangle(s) are not vertical")
+    if t.normals is not None:                                    # stored normals (formats /1, /2): they must agree
+        nrm = t.normals.astype(np.float64)
+        if not np.isfinite(nrm).all() or np.any(np.abs(np.linalg.norm(nrm, axis=1) - 1.0) > UNIT_NORMAL_TOL):
+            f.append("a stored normal is not a finite unit vector")
+        else:
+            facing = (g * (nrm[tri[:, 0]] + nrm[tri[:, 1]] + nrm[tri[:, 2]])).sum(axis=1)
+            if np.any(~degenerate & (altitude > 1e-4) & (facing <= 0.0)):
+                f.append(f"{int(np.sum(~degenerate & (altitude > 1e-4) & (facing <= 0.0)))} triangle(s) wind against "
+                         f"their stored normal")
+
+    # per building: the faces must enclose roof_area x height (closed walls, all facing out, roof covering the walls)
+    a, b, c = p64[tri[:, 0]], p64[tri[:, 1]], p64[tri[:, 2]]
     first_low = np.full(count, -1, dtype=np.int64)               # a wall-foot vertex of each feature
-    low = np.nonzero(h <= foot[fi] + 1e-3)[0]
+    low = np.nonzero(at_foot)[0]
     first_low[fi[low][::-1]] = low[::-1]
     ok_feat = first_low >= 0
     c0 = p64[np.where(ok_feat, first_low, 0)]
     flux = np.bincount(tfeat, weights=(((a + b + c) / 3.0 - c0[tfeat]) * g).sum(axis=1) / 2.0,
                        minlength=count)                          # = 3 x enclosed volume
-    is_roof = roof_v[tri[:, 0]] & roof_v[tri[:, 1]] & roof_v[tri[:, 2]]
-    roof_area = np.bincount(tfeat[is_roof], weights=np.linalg.norm(g[is_roof], axis=1) / 2.0, minlength=count)
-    height = top - foot
+    roof_area = np.bincount(tfeat[is_roof], weights=glen[is_roof] / 2.0, minlength=count)
     want = 3.0 * roof_area * height
     bad = ok_feat & (used > 0) & (np.abs(flux - want) > PRISM_REL_TOL * want + 3.0 * height * 0.5)
     if bad.any() or np.any(roof_area[used > 0] <= 0):
@@ -139,7 +173,7 @@ def _check_table(t, mesh_height, nominal, max_source, skirt, identity_scope, mes
     f, tab, count = [], t.table, t.count
     cand = tab["candidate_id"]
     wsp = tab.get("wsp_id") or [""] * count
-    kind, ref = tab["identity_kind"], tab["building_ref"]
+    kind, ref = tab["identity_kind"], t.refs()               # no stored building_ref: the candidate reference
     n_bad_id = sum(1 for k in range(count) if not inventory.CANDIDATE_ID_RE.match(cand[k]))
     if n_bad_id:
         f.append(f"{n_bad_id} malformed candidate_id value(s)")
@@ -202,8 +236,15 @@ def _check_region(r, where, f) -> bool:
     return ok
 
 
-def check_tileset_tree(doc: dict, where: str, base: Path, f: list) -> dict:
-    """Structural 3D Tiles 1.1 checks of one tileset JSON; -> {content uri: (absolute transform, region)}."""
+def check_tileset_tree(doc: dict, where: str, base: Path, f: list, follow: bool = False, files: dict | None = None,
+                       parent: dict | None = None, parent_abs=None) -> dict:
+    """Structural 3D Tiles 1.1 checks of one tileset JSON.
+    -> {content uri: (absolute transform, region, tile has no children)} of its tile content.
+
+    `follow`: a tile whose content is another tileset JSON (an external tileset: a county's subtree file) is read
+    and checked as part of the same tree — its root against the referring tile (`parent`), its transforms composed
+    with the referring tile's (`parent_abs`); `files[uri]` then records each external file met. Without `follow` an
+    external tileset is reported like any content."""
     out = {}
     try:
         if doc["asset"]["version"] != "1.1":
@@ -215,7 +256,7 @@ def check_tileset_tree(doc: dict, where: str, base: Path, f: list) -> dict:
             f.append(f"{where}: the root tile has no valid refine")
         if root.get("geometricError", 0) > doc.get("geometricError", 0) + 1e-6:
             f.append(f"{where}: root geometricError exceeds the tileset's")
-        for tile, parent, abs_m in tileset.walk(root):
+        for tile, up, abs_m in tileset.walk(root, parent, parent_abs):
             bv = tile.get("boundingVolume", {})
             if "region" not in bv or not _check_region(bv["region"], where, f):
                 f.append(f"{where}: a tile has no valid region bounding volume")
@@ -223,10 +264,10 @@ def check_tileset_tree(doc: dict, where: str, base: Path, f: list) -> dict:
             ge = tile.get("geometricError")
             if not isinstance(ge, (int, float)) or ge < 0:
                 f.append(f"{where}: a tile has no valid geometricError")
-            if parent is not None:
-                if isinstance(ge, (int, float)) and ge > parent.get("geometricError", 0) + 1e-6:
+            if up is not None:
+                if isinstance(ge, (int, float)) and ge > up.get("geometricError", 0) + 1e-6:
                     f.append(f"{where}: geometricError increases from parent to child")
-                pr = parent.get("boundingVolume", {}).get("region")
+                pr = up.get("boundingVolume", {}).get("region")
                 if pr and not geodesy.region_contains(pr, bv["region"]):
                     f.append(f"{where}: a child's region is not inside its parent's")
                 if "refine" in tile and tile["refine"] not in ("ADD", "REPLACE"):
@@ -241,14 +282,27 @@ def check_tileset_tree(doc: dict, where: str, base: Path, f: list) -> dict:
                 if not uri or uri.startswith(("/", "\\")) or ".." in uri.split("/") or "://" in uri:
                     f.append(f"{where}: content uri {uri!r} is not a plain relative path")
                     continue
-                if uri in out:
-                    f.append(f"{where}: content {uri} is referenced twice")
                 target = base / uri
+                external = follow and uri.endswith(".json")
+                if uri in out or (external and files is not None and uri in files):
+                    f.append(f"{where}: content {uri} is referenced twice")
                 if not target.is_file():
                     f.append(f"{where}: content {uri} does not exist")
                 elif target.stat().st_size == 0:
                     f.append(f"{where}: content {uri} is a zero-byte file")
-                out[uri] = (abs_m, bv["region"])
+                elif external:
+                    if tile.get("children"):
+                        f.append(f"{where}: a tile whose content is a tileset has children")
+                    if files is not None:
+                        files[uri] = durable.sha256_file(target)
+                    sub = _load_json(target, f, f"{where} -> {uri}")
+                    if sub is not None:
+                        if sub.get("root", {}).get("geometricError", 0) > (ge or 0) + 1e-6:
+                            f.append(f"{where}: external tileset {uri} has a larger geometricError than the tile "
+                                     f"that refers to it")
+                        out.update(check_tileset_tree(sub, f"{where} -> {uri}", base, f, True, files, tile, abs_m))
+                    continue
+                out[uri] = (abs_m, bv["region"], not tile.get("children"))
     except (KeyError, TypeError, AttributeError) as exc:
         f.append(f"{where}: not a 3D Tiles tileset ({type(exc).__name__}: {exc})")
     return out
@@ -270,14 +324,19 @@ def _load_json(path: Path, f: list, label: str):
 
 
 class _Seen:
-    """Identifiers already met in this output (cross-tile duplicates)."""
+    """Identifiers met in the LEAF tiles of this output (every building is in exactly one leaf), and the candidates
+    the inner tiles show (each must be a building some leaf has)."""
     def __init__(self):
         self.candidates: set = set()
+        self.inner: set = set()
         self.wsp: set = set()
         self.dup_candidates = self.dup_wsp = 0
         self.wsp_rows = self.candidate_rows = 0
 
-    def add(self, t: glb.Tile):
+    def add(self, t: glb.Tile, leaf: bool = True):
+        if not leaf:
+            self.inner.update(t.table["candidate_id"])
+            return
         for c in t.table["candidate_id"]:
             if c in self.candidates:
                 self.dup_candidates += 1
@@ -329,10 +388,24 @@ def validate(out_dir: Path, deep: bool = False, inventory_run: Path | None = Non
                 if doc is not None:
                     if durable.sha256_file(cdir / "tileset.json") != cm["tileset_sha256"]:
                         f.append(f"{county}/tileset.json: SHA-256 differs from the manifest")
-                    placed = check_tileset_tree(doc, f"{county}/tileset.json", cdir, f)
+                    if doc.get("root", {}).get("refine") != manifest["tiling"]["refine"]:
+                        f.append(f"{county}/tileset.json: the root tile does not refine by "
+                                 f"{manifest['tiling']['refine']}")
+                    files: dict = {}
+                    placed = check_tileset_tree(doc, f"{county}/tileset.json", cdir, f, True, files)
                     if set(placed) != set(listed):
                         f.append(f"{county}/tileset.json: references {len(placed)} tiles, the manifest lists "
                                  f"{len(listed)} ({len(set(placed) ^ set(listed))} differ)")
+                    wrong_leaf = sum(1 for u, v in placed.items() if u in listed and v[2] != listed[u]["leaf"])
+                    if wrong_leaf:
+                        f.append(f"{county}/tileset.json: {wrong_leaf} tile(s) are a leaf in the tileset and an inner "
+                                 f"tile in the manifest, or the reverse")
+                    recorded = {t["uri"]: t["sha256"] for t in cm.get("tilesets", [])}
+                    if files != recorded:
+                        f.append(f"{county}: the subtree tilesets referenced ({len(files)}) are not the ones the "
+                                 f"manifest records ({len(recorded)}), or a SHA-256 differs")
+                    for stray in sorted(p.name for p in cdir.glob("*.json") if p.name != "tileset.json" and p.name not in recorded):
+                        f.append(f"{county}/{stray}: file is not in the manifest")
             on_disk = {f"tiles/{p.name}" for p in (cdir / "tiles").iterdir()} if (cdir / "tiles").is_dir() else set()
             for extra in sorted(on_disk - set(listed)):
                 f.append(f"{county}/{extra}: file is not in the manifest")
@@ -354,8 +427,9 @@ def validate(out_dir: Path, deep: bool = False, inventory_run: Path | None = Non
                 except Tiles3DError as exc:
                     f.append(f"{label}: {exc}")
                     continue
-                n_build += t.count
-                if deep and "base_elevation_m" in t.table:
+                leaf = bool(rec.get("leaf", True))
+                n_build += t.count if leaf else 0
+                if deep and leaf and "base_elevation_m" in t.table:
                     n_unknown += int(np.sum(np.asarray(t.table["base_elevation_m"]) == NO_ELEVATION))
                 if (t.count, len(t.positions), len(t.indices)) != (rec["features"], rec["vertices"], rec["triangles"]):
                     f.append(f"{label}: feature/vertex/triangle counts differ from the manifest")
@@ -363,15 +437,17 @@ def validate(out_dir: Path, deep: bool = False, inventory_run: Path | None = Non
                 if (ex.get("format"), ex.get("county"), ex.get("processing_run_id"), ex.get("identity_scope")) != (
                         FORMAT, county, summary["processing_run_id"], scope):
                     f.append(f"{label}: asset.extras do not name this output (format/county/run/identity scope)")
-                tr, reg = placed.get(uri, (None, None))
+                tr, reg, _is_leaf = placed.get(uri, (None, None, None))
                 for msg in check_tile(t, deep, params["nominal_height_m"], params["max_source_height_m"],
                                       params["skirt_m"], scope, tr, reg):
                     f.append(f"{label}: {msg}")
                 if deep:
-                    seen.add(t)
+                    seen.add(t, leaf)
+                if not leaf and t.count > params["parent_keep"]:
+                    f.append(f"{label}: an inner tile shows more than parent_keep buildings")
             summary["buildings"] += n_build
             if n_build != cm["buildings"]:
-                f.append(f"{county}: tiles hold {n_build} buildings, the manifest says {cm['buildings']}")
+                f.append(f"{county}: leaf tiles hold {n_build} buildings, the manifest says {cm['buildings']}")
             if deep:
                 summary["no_surface_elevation_rows"] = (summary.get("no_surface_elevation_rows") or 0) + n_unknown
                 if n_unknown != cm.get("no_surface"):
@@ -387,6 +463,9 @@ def validate(out_dir: Path, deep: bool = False, inventory_run: Path | None = Non
             summary["wsp_id_rows"], summary["candidate_rows"] = seen.wsp_rows, seen.candidate_rows
             if seen.dup_candidates:
                 f.append(f"{seen.dup_candidates} candidate(s) are drawn more than once in the output")
+            orphans = seen.inner - seen.candidates
+            if orphans:
+                f.append(f"{len(orphans)} building(s) shown by an inner tile are in no leaf tile")
             if seen.dup_wsp:
                 f.append(f"{seen.dup_wsp} wsp_id value(s) are carried by more than one building")
         if inventory_run is not None:
@@ -417,6 +496,8 @@ def _check_inventory(out_dir: Path, manifest: dict, run_dir: Path, f: list) -> N
                 expect = inventory.candidate_refs(con, run, county, manifest["parameters"].get("bbox"))
                 drawn = {}
                 for rec in cm["tiles"]:
+                    if not rec.get("leaf", True):
+                        continue                                  # an inner tile repeats buildings of its leaves
                     try:
                         t = glb.decode((out_dir / county / rec["uri"]).read_bytes())
                     except (OSError, Tiles3DError):
@@ -460,7 +541,7 @@ def inspect(directory: Path, deep: bool = False, log=print):
         summary["tilesets"] += 1
         doc = _load_json(ts, f, str(rel))
         if doc is not None:
-            for uri, v in check_tileset_tree(doc, str(rel), ts.parent, f).items():
+            for uri, v in check_tileset_tree(doc, str(rel), ts.parent, f, follow=ts.parent != directory).items():
                 placed[(ts.parent / uri).resolve()] = v
     seen = _Seen()
     for path in sorted(directory.rglob("*.glb")):
@@ -478,14 +559,14 @@ def inspect(directory: Path, deep: bool = False, log=print):
             continue
         fmt = str(t.extras.get("format"))
         summary["formats"][fmt] = summary["formats"].get(fmt, 0) + 1
-        tr, reg = placed.get(path.resolve(), (None, None))
+        tr, reg, leaf = placed.get(path.resolve(), (None, None, True))
         found = check_tile(t, deep, transform=tr, region=reg)
         for msg in found:
             f.append(f"{rel}: {msg}")
         summary["tiles_sound"] += 0 if found else 1
-        summary["buildings"] += t.count
+        summary["buildings"] += t.count if leaf else 0           # an inner tile repeats buildings of its leaves
         summary["triangles"] += len(t.indices)
-        seen.add(t)
+        seen.add(t, leaf)
     summary["wsp_id_rows"], summary["candidate_rows"] = seen.wsp_rows, seen.candidate_rows
     if seen.dup_candidates:
         f.append(f"{seen.dup_candidates} candidate(s) appear in more than one tile")

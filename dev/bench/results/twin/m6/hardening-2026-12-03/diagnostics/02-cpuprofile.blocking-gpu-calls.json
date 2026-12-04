@@ -1,0 +1,372 @@
+{
+ "profile": "LC",
+ "mode": "cpuprofile",
+ "renderer": "deck.gl — the twin client (MapLibre + deck.gl)",
+ "started_utc": "2026-12-03T19:42:24.579Z",
+ "finished_utc": "2026-12-03T19:43:07.157Z",
+ "environment": {
+  "client_host": {
+   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+   "logical_cpus": 8,
+   "memory_gb": 7.6,
+   "platform": "linux 6.6.87.2-microsoft-standard-WSL2"
+  },
+  "browser": {
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "webgl_renderer": "ANGLE (Microsoft Corporation, D3D12 (Intel(R) UHD Graphics 620), OpenGL 4.1)",
+   "logical_cpus": 8,
+   "device_memory_gb": null
+  },
+  "gl": "hardware (headed Chromium on a virtual display (Xvfb): no desktop window)",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:57781) and the Cesium bench page (:38555)",
+  "server": "DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)",
+  "web_client": "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview",
+  "cache": "cold: a fresh browser context per observation / run; the API sends no-store",
+  "node": "v22.23.2"
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-hardening-scratch/n3",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 1552454,
+  "tiles": 3188,
+  "counties": {
+   "nairobi": 1552454
+  }
+ },
+ "locations": [
+  {
+   "key": "nairobi-core",
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  }
+ ],
+ "git": "33784ba834937d866d374f1d0fcd5cff8e35bab6+36-uncommitted-paths",
+ "measure": "cpuprofile (diagnostic; not P-08)",
+ "location": "nairobi-core",
+ "seconds": 30,
+ "profiled_ms": 30722,
+ "frames": 82,
+ "long_frames": [
+  {
+   "at_s": 6.5,
+   "frame_ms": 1233
+  },
+  {
+   "at_s": 7.1,
+   "frame_ms": 567
+  },
+  {
+   "at_s": 9.1,
+   "frame_ms": 1550
+  },
+  {
+   "at_s": 9.7,
+   "frame_ms": 417
+  },
+  {
+   "at_s": 10.4,
+   "frame_ms": 733
+  },
+  {
+   "at_s": 11.3,
+   "frame_ms": 883
+  },
+  {
+   "at_s": 12.6,
+   "frame_ms": 1267
+  },
+  {
+   "at_s": 14.3,
+   "frame_ms": 1717
+  },
+  {
+   "at_s": 15.4,
+   "frame_ms": 900
+  },
+  {
+   "at_s": 17.1,
+   "frame_ms": 1700
+  },
+  {
+   "at_s": 19.2,
+   "frame_ms": 2100
+  },
+  {
+   "at_s": 22.1,
+   "frame_ms": 2817
+  },
+  {
+   "at_s": 23.6,
+   "frame_ms": 1350
+  },
+  {
+   "at_s": 24.6,
+   "frame_ms": 1000
+  },
+  {
+   "at_s": 25.1,
+   "frame_ms": 467
+  }
+ ],
+ "top_self_time": [
+  {
+   "fn": "(idle) @ :-1:-1",
+   "self_ms": 21509,
+   "share": 0.7
+  },
+  {
+   "fn": "checkFramebufferStatus @ :-1:-1",
+   "self_ms": 2790,
+   "share": 0.091
+  },
+  {
+   "fn": "(program) @ :-1:-1",
+   "self_ms": 1182,
+   "share": 0.038
+  },
+  {
+   "fn": "We @ Twin3DView-DjMQaQaB.js:1:8808",
+   "self_ms": 381,
+   "share": 0.012
+  },
+  {
+   "fn": "decode @ :-1:-1",
+   "self_ms": 303,
+   "share": 0.01
+  },
+  {
+   "fn": "(garbage collector) @ :-1:-1",
+   "self_ms": 282,
+   "share": 0.009
+  },
+  {
+   "fn": "st @ Twin3DView-DjMQaQaB.js:1:14191",
+   "self_ms": 237,
+   "share": 0.008
+  },
+  {
+   "fn": "bufferSubData @ :-1:-1",
+   "self_ms": 177,
+   "share": 0.006
+  },
+  {
+   "fn": "_updateCache @ index-LEdxLNAt.js:2773:178480",
+   "self_ms": 165,
+   "share": 0.005
+  },
+  {
+   "fn": "getFlatUniformValues @ index-LEdxLNAt.js:1694:24634",
+   "self_ms": 141,
+   "share": 0.005
+  },
+  {
+   "fn": "bindBuffer @ index-LEdxLNAt.js:2773:175289",
+   "self_ms": 141,
+   "share": 0.005
+  },
+  {
+   "fn": "_setDebugData @ index-LEdxLNAt.js:1683:8232",
+   "self_ms": 131,
+   "share": 0.004
+  },
+  {
+   "fn": "_flattenCompositeValue @ index-LEdxLNAt.js:1694:25166",
+   "self_ms": 108,
+   "share": 0.004
+  },
+  {
+   "fn": "it @ Twin3DView-DjMQaQaB.js:1:11601",
+   "self_ms": 97,
+   "share": 0.003
+  },
+  {
+   "fn": "oT @ index-LEdxLNAt.js:2773:37430",
+   "self_ms": 83,
+   "share": 0.003
+  },
+  {
+   "fn": "setProps @ index-LEdxLNAt.js:2773:36483",
+   "self_ms": 73,
+   "share": 0.002
+  },
+  {
+   "fn": "getData @ index-LEdxLNAt.js:1694:24808",
+   "self_ms": 64,
+   "share": 0.002
+  },
+  {
+   "fn": "xx @ index-LEdxLNAt.js:2773:37552",
+   "self_ms": 52,
+   "share": 0.002
+  },
+  {
+   "fn": "bindBuffer @ :-1:-1",
+   "self_ms": 50,
+   "share": 0.002
+  },
+  {
+   "fn": "uniformMatrix4fv @ :-1:-1",
+   "self_ms": 49,
+   "share": 0.002
+  },
+  {
+   "fn": "rv @ index-LEdxLNAt.js:2773:11150",
+   "self_ms": 48,
+   "share": 0.002
+  },
+  {
+   "fn": "t.<computed> @ index-LEdxLNAt.js:2773:179037",
+   "self_ms": 47,
+   "share": 0.002
+  },
+  {
+   "fn": "setUniforms @ index-LEdxLNAt.js:1694:27377",
+   "self_ms": 46,
+   "share": 0.001
+  },
+  {
+   "fn": "_writeLeafValue @ index-LEdxLNAt.js:1694:26058",
+   "self_ms": 45,
+   "share": 0.001
+  },
+  {
+   "fn": "(anonymous) @ Twin3DMap-Bz7O1VxY.js:0:854",
+   "self_ms": 38,
+   "share": 0.001
+  },
+  {
+   "fn": "ER.p.S @ index-LEdxLNAt.js:44:304803",
+   "self_ms": 36,
+   "share": 0.001
+  },
+  {
+   "fn": "zp @ index-LEdxLNAt.js:2773:177033",
+   "self_ms": 36,
+   "share": 0.001
+  },
+  {
+   "fn": "fetch @ :-1:-1",
+   "self_ms": 35,
+   "share": 0.001
+  },
+  {
+   "fn": "Nt @ Twin3DView-DjMQaQaB.js:1:16058",
+   "self_ms": 33,
+   "share": 0.001
+  },
+  {
+   "fn": "d @ Twin3DView-DjMQaQaB.js:1:12195",
+   "self_ms": 32,
+   "share": 0.001
+  },
+  {
+   "fn": "setUniforms @ index-LEdxLNAt.js:1694:28332",
+   "self_ms": 31,
+   "share": 0.001
+  },
+  {
+   "fn": "b2 @ index-LEdxLNAt.js:1683:5995",
+   "self_ms": 29,
+   "share": 0.001
+  },
+  {
+   "fn": "aP @ index-LEdxLNAt.js:1694:11341",
+   "self_ms": 29,
+   "share": 0.001
+  },
+  {
+   "fn": "bindBufferBase @ :-1:-1",
+   "self_ms": 27,
+   "share": 0.001
+  },
+  {
+   "fn": "drawElements @ :-1:-1",
+   "self_ms": 27,
+   "share": 0.001
+  },
+  {
+   "fn": "DE @ index-LEdxLNAt.js:872:2456",
+   "self_ms": 26,
+   "share": 0.001
+  },
+  {
+   "fn": "uz @ index-LEdxLNAt.js:2773:68010",
+   "self_ms": 25,
+   "share": 0.001
+  },
+  {
+   "fn": "getUniformBlockIndex @ :-1:-1",
+   "self_ms": 24,
+   "share": 0.001
+  },
+  {
+   "fn": "getTerrainData @ index-LEdxLNAt.js:842:80796",
+   "self_ms": 24,
+   "share": 0.001
+  },
+  {
+   "fn": "ot @ Twin3DView-DjMQaQaB.js:1:17545",
+   "self_ms": 24,
+   "share": 0.001
+  }
+ ],
+ "blocking_gpu_calls": [
+  {
+   "chain": "checkFramebufferStatus <- dd@index-LEdxLNAt:29638 <- createFramebuffer@index-LEdxLNAt:33911 <- _createObject@index-LEdxLNAt:87443 <- getOrCreateFreeObject@index-LEdxLNAt:88319 <- renderLayer@index-LEdxLNAt:90288 <- render@index-LEdxLNAt:8956 <- _render@index-LEdxLNAt:120849",
+   "self_ms": 1630
+  },
+  {
+   "chain": "checkFramebufferStatus <- dd@index-LEdxLNAt:29638 <- createFramebuffer@index-LEdxLNAt:33911 <- (anonymous)@index-LEdxLNAt:65095 <- hillshade@index-LEdxLNAt:64825 <- renderLayer@index-LEdxLNAt:12885 <- render@index-LEdxLNAt:8956 <- _render@index-LEdxLNAt:120849",
+   "self_ms": 1160
+  },
+  {
+   "chain": "bufferSubData <- write@index-LEdxLNAt:198241 <- updateUniformBuffer@index-LEdxLNAt:29537 <- updateUniformBuffers@index-LEdxLNAt:29351 <- setUniforms@index-LEdxLNAt:28332 <- updateShaderInputs@index-LEdxLNAt:56140 <- predraw@index-LEdxLNAt:53318 <- draw@index-LEdxLNAt:53388",
+   "self_ms": 127
+  },
+  {
+   "chain": "bufferSubData <- write@index-LEdxLNAt:198241 <- setData@index-LEdxLNAt:80202 <- setExternalBuffer@index-LEdxLNAt:88478 <- update@index-LEdxLNAt:3280 <- _updateAttributes@index-LEdxLNAt:26037 <- _update@index-LEdxLNAt:29674 <- _initialize@index-LEdxLNAt:28586",
+   "self_ms": 38
+  },
+  {
+   "chain": "texImage2D <- _uploadRawData@index-LEdxLNAt:88494 <- update@index-LEdxLNAt:87485 <- Rf@index-LEdxLNAt:87358 <- (anonymous)@index-LEdxLNAt:65095 <- hillshade@index-LEdxLNAt:64825 <- renderLayer@index-LEdxLNAt:12885 <- render@index-LEdxLNAt:8956",
+   "self_ms": 7
+  },
+  {
+   "chain": "bufferSubData <- write@index-LEdxLNAt:198241 <- setData@index-LEdxLNAt:80202 <- updateBuffer@index-LEdxLNAt:86725 <- _updateAttribute@index-LEdxLNAt:5312 <- update@index-LEdxLNAt:3280 <- _updateAttributes@index-LEdxLNAt:26037 <- _update@index-LEdxLNAt:29674",
+   "self_ms": 6
+  },
+  {
+   "chain": "bufferSubData <- write@index-LEdxLNAt:198241 <- setData@index-LEdxLNAt:80202 <- setBinaryValue@index-LEdxLNAt:88674 <- update@index-LEdxLNAt:3280 <- _updateAttributes@index-LEdxLNAt:26037 <- _update@index-LEdxLNAt:29674 <- _initialize@index-LEdxLNAt:28586",
+   "self_ms": 4
+  },
+  {
+   "chain": "bufferSubData <- write@index-LEdxLNAt:198241 <- updateSubBuffer@index-LEdxLNAt:81410 <- updateBuffer@index-LEdxLNAt:86725 <- _updateAttribute@index-LEdxLNAt:5312 <- update@index-LEdxLNAt:3280 <- _updateAttributes@index-LEdxLNAt:26037 <- _update@index-LEdxLNAt:29674",
+   "self_ms": 2
+  },
+  {
+   "chain": "texImage2D <- _uploadRawData@index-LEdxLNAt:88494 <- update@index-LEdxLNAt:87485 <- Rf@index-LEdxLNAt:87358 <- getTerrainData@index-LEdxLNAt:80796 <- getMinMaxElevation@index-LEdxLNAt:86828 <- getTileBoundingVolume@index-LEdxLNAt:13194 <- Zs@index-LEdxLNAt:426101",
+   "self_ms": 1
+  },
+  {
+   "chain": "bufferData <- _initWithByteLength@index-LEdxLNAt:197911 <- Ng@index-LEdxLNAt:196709 <- createBuffer@index-LEdxLNAt:54589 <- _createBuffer@index-LEdxLNAt:83359 <- setData@index-LEdxLNAt:80202 <- setExternalBuffer@index-LEdxLNAt:88478 <- update@index-LEdxLNAt:3280",
+   "self_ms": 1
+  }
+ ],
+ "at_end": {
+  "tiles_drawn": 36,
+  "buildings_in_view": 26889,
+  "tiles_loaded": 81,
+  "failed": 0,
+  "mesh_mb": 44.7
+ },
+ "errors": [
+  "Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "Failed to load resource: the server responded with a status of 404 (Not Found)"
+ ]
+}

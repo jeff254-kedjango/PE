@@ -1,5 +1,6 @@
 {
- "label": "SYNTHETIC \u2014 written by PE/twin/tiles3d (glb.encode, format pe-m6-lod1-tileset/2); no real building. Building 0 stands on 1600 m, building 1 on a genuine 0 m, building 2 has NO surface elevation and is drawn at the fallback 1600 m",
+ "label": "SYNTHETIC \u2014 written by PE/twin/tiles3d (glb.encode, format pe-m6-lod1-tileset/3); no real building. Building 0 stands on 1600 m, building 1 on a genuine 0 m (it has a courtyard), building 2 has NO surface elevation and is drawn at the fallback 1600 m. m6-tile.glb: building 0 has a (test) wsp_id; m6-tile-candidates.glb: the same geometry, candidates only (no building_ref / wsp_id columns)",
+ "format": "pe-m6-lod1-tileset/3",
  "transform": [
   -0.5990235985155858,
   0.8007313709487335,
@@ -24,7 +25,7 @@
   1600.0
  ],
  "count": 3,
- "vertices": 80,
+ "vertices": 32,
  "triangles": 44,
  "centres": [
   [

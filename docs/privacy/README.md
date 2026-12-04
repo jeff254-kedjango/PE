@@ -223,7 +223,7 @@ properties, shops, users or services.
 | User accounts, profiles, contact management | data-subject rights, private-by-default settings, consent, controlled contact disclosure | Weespas application (no numbered milestone; its scheduling is part of OD-22) |
 | Property listings and building inventory | property ownership, listing visibility, document-level privacy | Weespas listings; twin M5 (property hierarchy, M5.2 Workstream 2), M12 |
 | Twin and dwelling identity | dwelling-level access restriction, database enforcement | twin **M5.2 Workstream 1 (current)** — OD-12, D-6 |
-| Commerce and WeStock | shop ownership, financial confidentiality, publication preference | trading layer: Commerce |
+| Commerce and WeStock | shop ownership, financial confidentiality, publication preference | trading layer: Commerce — scheduled across M7 – M13 (owner directive 2026-12-04): isolation M8, financial records and delegates M10, discovery's public fields M11, shop floor M12 ([15](../insar-city-digital-twin/15-commerce-development-plan-m7-m13.md) §14) |
 | Realtor functionality | client- and property-scoped access | Weespas agents / listings |
 | Staff and administration | least privilege, scoped responsibilities, audited exceptional access | Weespas staff / admin; twin M13 ("general audit log in use") |
 | Professional data contribution | contributor ownership, provenance, permitted use, downstream access | M13 extended, evaluation phase, M16 (ADR-0014; OD-21) |

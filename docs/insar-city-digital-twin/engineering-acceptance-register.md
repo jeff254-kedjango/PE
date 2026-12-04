@@ -623,3 +623,43 @@ Thresholds are those the owner approved on 2026-12-03; none was changed.
 | M6-REN-01 | Renderer evaluation deck.gl vs CesiumJS | NOT DECIDED | both read format /3; same workload measured for both; neither meets both targets here | **NOT DECIDED** (not selected, not favoured) | 14 §12.5 |
 | M6-RIG-01 | Automated browser runs leave no window and no process | a window on the desktop (headed browser for the GPU) | benchmark on a virtual display; browser tests headless; process check after every run | **PASS** | 14 §12.6 |
 
+
+### 10.3 M6 vertical datum corrected (2026-12-04; tree `4a6a926` + uncommitted changes) — current verification
+
+§10, §10.1 and §10.2 are historical records and are unchanged. The rows below are the **current** state of the items
+the correction touches; the rows of §10.2 that are not repeated here stand. Record: [14 §13](14-m6-3d-twin-baseline.md).
+
+| ID | Requirement | §10.2 (historical) | Current — what was run on the current tree | Current status | Evidence |
+|---|---|---|---|---|---|
+| M6-VD-01 | Vertical references compatible: scene heights WGS 84 ellipsoidal (h = H + N), EGM2008 orthometric source values preserved, N location-dependent | QUANTIFIED LIMITATION; owner decision M6-VD-1 requested | owner approved the correction (2026-12-04); buildings converted per building, terrain per pixel; geoid service = PROJ to 5 × 10⁻⁷ m at 24 337 points; every building's N checked against the model in the full output (0 findings); source values unchanged in `base_elevation_m`, `drawn_base_m` and the grids | **PASS** | 14 §13.2 – §13.4 |
+| M6-VD-02 | Buildings and terrain aligned after the correction, no seam between terrain tiles | — | real data, 893 buildings: base − terrain unchanged to ≤ 0.004 m; synthetic: buildings on converted terrain within 0.05 m, neighbouring tiles continuous (tests); browser: terrain and base ellipsoidal, orthometric-as-ellipsoidal visibly off | **PASS** | 14 §13.4, §13.5 |
+| M6-VD-03 | No double conversion; no silent N = 0 | — | builder refuses non-orthometric grids and a build without a geoid; converter refuses non-orthometric terrain; service refuses out-of-window, non-finite and missing nodes; validator names "N twice" / "no N" | **PASS** (tests) | 14 §13.5 |
+| M6-FULL-01 | Full three-county output built and validated; every candidate accounted for | PASS (format /3) | format /4: 4,563,860 / 4,563,860, 9,831 tiles; deep + inventory + geoid 0 findings | **PASS** | 14 §13.4 |
+| M6-VAL-02 | Independent standards validation | PASS (format /3) | format /4: 0 errors, 0 warnings | **PASS** | 14 §13.4 |
+| M6-TER-01 | Terrain intact and traceable to GLO-30 | PASS | source `terrain-v1` verified against the 11 inputs, then converted; the converted output verified (0 findings, 11 / 11 inputs, source tile hashes listed) | **PASS** | 14 §13.4 |
+| M6-API-01 | 3D content only to sessions; only manifest-listed files; only current formats | PASS | re-run (33 API tests) + orthometric terrain and a geoid-model mismatch refused at start-up | **PASS** | 14 §13.5 |
+| M6-FE-01 | 3D view integrated; 2D preserved | PASS | re-run: client 130 / 130; browser 22 / 22 first time (14 identity-workbench + 8 3D) | **PASS** | 14 §13.5 |
+| M6-P07 | 05 P-07 — approved target P75 ≤ 5 s, P95 ≤ 8 s | FAIL: P75 6.6 s, P95 8.8 s | re-run on format /4: 8.5 / 13.7 s on a disturbed machine; repeated on a steadier one: 6.9 / 8.7 s (n = 100 each) | **FAIL** as measured on LC; SC **BLOCKED**; reference **NOT VERIFIED** | 14 §13.5 |
+| M6-P08 | 05 P-08 — approved target ≥ 30 FPS, P95 ≤ 33.3 ms | FAIL: 15 FPS, 116.7 ms | 20 runs, 16 326 frames: 15 FPS, P95 100 ms | **FAIL** as measured; not verifiable on this rig; reference **NOT VERIFIED** | 14 §13.5 |
+| M6-P09 | 05 P-09 — approved target ≤ 1.5 GB | 426 MB | 411 MB | within target as measured; reference **NOT VERIFIED** | 14 §13.5 |
+| M6-P10 | 05 P-10 — exploratory | 200 / 200, P95 144 ms | 200 / 200, P95 132 ms | exploratory | 14 §13.5 |
+| M6-SEC-01 | Security and static gates on the changed tree | — | `ci/security.sh` 24 steps (second run; the first found six new low-severity pairs, fixed) | **PASS** | 14 §13.5 |
+
+## 11. Commerce workstream M7 – M13 — planned acceptance
+
+Owner directive of 2026-12-04 ([ADR-0015](decisions/ADR-0015-commerce-workstream-m7-m13.md)): each milestone M7 – M13
+carries a Commerce work package, accepted with the milestone. The plan, with every criterion's test and the open
+decisions, is [15 — Commerce development plan](15-commerce-development-plan-m7-m13.md). **Nothing below has been
+built or run**: every row is **NOT RUN** until its milestone executes it; "Current" is the evidence of 2026-12-04
+(15 §3). Rows are added here, never edited away, as each milestone runs.
+
+| ID | Requirement (measurable) | Milestone | Current (evidence 2026-12-04) | Status | Open decision |
+|---|---|---|---|---|---|
+| CW-C7 | Building / business / shop identities and relationships: AC-C7-1 … AC-C7-8 (one building ≥ 3 independent shops of ≥ 2 businesses; one business ≥ 2 branches in ≥ 2 buildings; separate cards per shop; business before location; duplicates by own key; no silent move on building-identity change; migration lossless; OD-27 / OD-28 decided) | M7 | shops ↔ `wsp_id` IMPLEMENTED (WS2 92/92, CI-01 … 03); business entity MISSING | NOT RUN — planned for M7 | OD-27, OD-28 |
+| CW-C8 | Governance and tenant isolation: AC-C8-1 … AC-C8-8 (0 cross-shop reads / writes over the route inventory; same under the runtime database role; deny without context; 0 pool leaks in 1 000 interleaved requests; revocation effective within one request; every route has a permission; approvals recorded; service identities) | M8 | application-level isolation PASS (PRIV-08, owner scope only); database-level MISSING (no RLS, asserted); roles MISSING | NOT RUN — planned for M8 | OD-27 … OD-30 |
+| CW-C9 | Core shop operations: AC-C9-1 … AC-C9-6 (branches with own staff / stock / hours; variants; publishing; basket → order → fulfilment; permission matrix; no private field public) | M9 | listings, stock, single-listing orders PARTIAL | NOT RUN — planned for M9 | — |
+| CW-C10 | Financial integrity, delegation, receipts, notifications, WeeStock, eTIMS: AC-C10-1 … AC-C10-7 (no non-migrator role alters a financial record; refunds as linked records; expired / revoked delegation refused mid-session; exactly one receipt + notification under 100 injected failures; minimal previews; WeeStock contract versioned; receipt labelled not a tax invoice) | M10 | receipts IMPLEMENTED (unique, hashed); append-only by grants only (no trigger); refunds, delegation, notifications, eTIMS MISSING | NOT RUN — planned for M10 | OD-31 … OD-34 |
+| CW-C11 | Social and Twin City discovery: AC-C11-1 … AC-C11-5 (one marker and exactly N cards for N eligible shops; card → catalogue → basket → order; "butchers in Kilimani"; 0 private fields in discovery; both renderer paths, P-07 / P-08 thresholds unchanged) | M11 | social browsing IMPLEMENTED; 3D markers MISSING; by-building listing PARTIAL | NOT RUN — planned for M11 | OD-25, OD-39 |
+| CW-C12 | Digital shop floor: AC-C12-1 … AC-C12-8 (unopened prompt gone at 10 s with its body deleted; shop-scoped presence and conversations; customer controls; consent indicators; attachments scanned; voice notes and calls; rate limits; DPIA) | M12 | viewer presence analytics PARTIAL; chat, prompts, voice MISSING | NOT RUN — planned for M12 | OD-35 … OD-37 |
+| CW-C13 | Reputation, verification, integration: AC-C13-1 … AC-C13-5 (verified vs unverified always distinguishable; moderation and disputes recorded; cross-platform suite first-time pass; every F-01 … F-55 PASS or waived; security review closed) | M13 | verified reviews IMPLEMENTED; rest MISSING | NOT RUN — planned for M13 | OD-38 |
+| CW-DOC | The Commerce Product & Architecture Agreement is in the repository, so that the plan can be checked against it | owner | **not in the repository** (searched: tree, 91 revisions, home directory) — the plan uses the owner's restatement of 2026-12-04 | BLOCKED — owner to add the document | — |

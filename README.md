@@ -104,7 +104,9 @@ the most constrained path in the system.
 ## Milestones, workstreams and progress
 
 The digital-twin roadmap has 16 milestones ([07 §2](docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md#2-milestone-mapping));
-the trading layer has its own locked sequencing (`weespas_trade_architecture.md` §10).
+the trading layer has its own locked sequencing (`weespas_trade_architecture.md` §10). From M7 to M13 every milestone
+also carries a Commerce work package (owner directive 2026-12-04):
+[15 — Commerce development plan](docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md).
 
 | Milestone / workstream | State | Record |
 |---|---|---|
@@ -116,8 +118,9 @@ the trading layer has its own locked sequencing (`weespas_trade_architecture.md`
 | M5.1 — permanent identity foundation | **implemented**; the full-scale three-county evidence population is **loaded and verified** (2026-12-02: 27 datasets, 32 048 704 rows reconciled, replay 0 stored, deep read-back 27 / 27 — [report](docs/insar-city-digital-twin/m5-1/full-scale-verification-report.md); awaiting the owner's acceptance); the importer's engineering is verified on the representative 120k sample (acceptance register §2.1); M5.1c is **open**: its Stage I checks were rerun on the integrated tree on 2026-12-01 (acceptance register §3), Stage II (the measured importer comparison) is being measured, and its original acceptance contract is missing from the machine, so the lettered gates cannot be closed yet — none of it is signed off | [11](docs/insar-city-digital-twin/11-m5-1-identity-foundation.md), [runbook](docs/insar-city-digital-twin/m5-1/full-scale-runbook.md), [M5.1c](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md) |
 | M5.2 Workstream 1 — identity operations, twin API, review workbench, security hardening | **implemented**; engineering acceptance in progress (register) | [12](docs/insar-city-digital-twin/12-m5-2-identity-operations.md), [`m5-2/`](docs/insar-city-digital-twin/m5-2/ws1-bandit-closure-report.md) |
 | M5.2 Workstream 2 — Weespas listings, Commerce shops, InSAR references → `wsp:` identities | **implemented (committed by the owner as `1a7ef10`) and verified in CI** — suites on SQLite and PostgreSQL, and the release-tier cross-service check over real processes (2026-12-02; hardening uncommitted); **NOT ACCEPTED**; no real record linked | [13](docs/insar-city-digital-twin/13-m5-2-ws2-application-integration.md) |
-| M6 – M16 (3D, real InSAR, hazards, infrastructure, field intelligence, 4D, production release) | **not started** | [07](docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md) |
-| Trading layer: Commerce | **implemented** (live payment rail pending) | [`commerce/README.md`](commerce/README.md) |
+| M6 — 3D digital twin baseline | **substantially complete, not accepted** (P-07 / P-08 open; vertical datum corrected 2026-12-04) | [14](docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md) |
+| M7 – M16 (real InSAR, hazards, infrastructure, field intelligence, 4D, production release; Commerce work packages in M7 – M13) | **not started** | [07](docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md) |
+| Trading layer: Commerce | **implemented** (live payment rail pending); further development planned across M7 – M13 | [`commerce/README.md`](commerce/README.md), [15](docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md) |
 | Trading layer: Mobility | **dispatch spine implemented**; bargaining, settlement and durable store planned | [`mobility/README.md`](mobility/README.md) |
 
 ## Current phase: software engineering, then real-world evaluation

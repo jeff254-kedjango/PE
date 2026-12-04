@@ -717,3 +717,187 @@ engineering one:
 
 Recommendation: (a), consistent with the recommended schedule ("financial records … never removed by inactivity")
 and with erasure of the person's link. Nothing was changed in the ledger, its guard or the deletion routes.
+
+---
+
+# Update — Commerce workstream M7 – M13 (2026-12-04)
+
+The Project Owner directed on 2026-12-04 that Commerce be developed as a first-class workstream **distributed across
+M7 – M13**; the distribution is [15 — Commerce development plan](../15-commerce-development-plan-m7-m13.md) and
+[ADR-0015](../decisions/ADR-0015-commerce-workstream-m7-m13.md). **The allocation is not an open decision.** The entries
+below are the detailed matters the Commerce agreement leaves open (as restated by the owner in the assignment of
+2026-12-04; the agreement document itself is not in the repository — 15 §0.2). Nothing here is decided. Each entry
+states what is already agreed, what is open, why it matters, the latest safe point, the options and a recommendation;
+nothing in the roadmap is blocked as a whole by any of them (15 §16: what proceeds meanwhile).
+
+## OD-27 — Commerce database tenant-isolation mechanism
+
+1. **Agreed.** A business / shop is an independent tenant; API **and** database boundaries enforce access; the client
+   never chooses a trusted shop scope; missing context denies; pooling must not leak context; revocation is enforced
+   server-side and at the database where applicable. The agreement *recommends* a shared database with strong
+   shop-scoped enforcement, possibly RLS or an equivalent (a recommendation, not an approved architecture).
+2. **Open.** The mechanism. Today: one runtime role `commerce_app` with DML on every table and no RLS
+   (`ops/db/privileges.py`; absence asserted by `commerce/tests/test_privilege_separation_postgres.py`); PRIV-SHOP-06
+   AWAITING APPROVAL, parked under OD-22. Application-level isolation PASSES (acceptance register PRIV-08).
+3. **Why it matters.** Every shop-scoped feature from M9 on builds on it; retrofitting after broad operations exist is
+   costlier and riskier.
+4. **Latest safe point.** End of M7 (WP-C8 implements it in M8).
+5. **Options.** (a) PostgreSQL RLS on every shop-scoped table, keyed by a transaction-local shop context set by the
+   server from the membership (`SET LOCAL`), deny by default → strongest, needs pool discipline and tests; (b) a
+   mandatory shop-scoped repository layer in the application with no RLS → simpler, protects nothing against a
+   query that bypasses it; (c) one database or schema per business → strongest separation, operational cost per
+   tenant, hard for cross-shop discovery; (d) (a) for private tables + (b) everywhere.
+6. **Recommendation.** (d) — RLS for private shop data, the repository layer as the first line, decided with the M7
+   isolation spike's measurements (15 WP-C7).
+7. **Proceeds meanwhile.** WP-C7 entirely; the spike.
+
+## OD-28 — `commerce_app` grants after isolation; cross-shop service identities
+
+1. **Agreed.** Cross-shop access only for published information or explicitly authorised platform-service operations
+   with least-privilege identities and auditable purposes; background jobs have explicit identities.
+2. **Open.** Which roles exist (e.g. `commerce_app` per-request, `commerce_discovery` read of published fields,
+   `commerce_jobs` with named purposes), their grants, and which operations are cross-shop (discovery, ranking,
+   WeeStock aggregation, settlement jobs).
+3. **Why it matters.** Without named service identities, isolation (OD-27) either breaks discovery or is bypassed.
+4. **Latest safe point.** End of M7. 5. **Options.** (a) one role per purpose as listed; (b) one service role with
+   purpose recorded per call → fewer roles, weaker separation. 6. **Recommendation.** (a).
+7. **Proceeds meanwhile.** WP-C7.
+
+## OD-29 — Detailed permission catalogue for Owner, Manager and Staff
+
+1. **Agreed.** Three roles; Staff are individuals with duty profiles (sales, cashier, stock, catalogue, customer,
+   fulfilment assistant); outcomes allowed / denied / approval required (e.g. Manager approval or PIN for sensitive
+   refunds); the nine catalogue areas of 15 WP-C8; Owner read-only on finances; Manager cannot delete or rewrite
+   financial history.
+2. **Open.** The grid: for each operation, each role and profile, the outcome; which actions need approval.
+3. **Why it matters.** The engine can be built without it; the shop's behaviour cannot.
+4. **Latest safe point.** Start of M8 (and extended at the start of M9 – M12 for their operations).
+5. **Options.** (a) engineering proposes the grid from the agreement, the owner approves it; (b) the owner writes it.
+6. **Recommendation.** (a), delivered as a generated table from the permission engine during M7 – M8.
+7. **Proceeds meanwhile.** The engine with a minimal catalogue (Owner governance, Manager operations, Staff by
+   profile, nothing financial delegable).
+
+## OD-30 — Manager appointment and removal; who may grant which permission
+
+1. **Agreed.** The Owner can appoint or replace the Manager "under the applicable governance rules"; the Manager
+   manages staff and their permissions; nobody grants beyond their own authority.
+2. **Open.** The governance rules: more than one Manager? can a Manager appoint another Manager? removal notice and
+   hand-over? what happens to grants made by a removed Manager?
+3. **Why it matters.** It decides who controls a shop when people change. 4. **Latest safe point.** Start of M8.
+5. **Options.** (a) Owner-only appointment / removal, one or more Managers, grants survive their grantor until
+   reviewed; (b) as (a) but a removed Manager's grants end with them. 6. **Recommendation.** (b) for financial
+   grants, (a) for others. 7. **Proceeds meanwhile.** Owner-only appointment.
+
+## OD-31 — Financial delegation limits
+
+1. **Agreed.** Delegation is shop- and action-scoped, time-bounded, revocable early, audited, never onward unless
+   approved, never beyond the Manager's authority; refused after expiry even inside a live session.
+2. **Open.** Amount caps, transaction limits, shift restrictions, additional approvals — explicitly open in the
+   agreement. 3. **Why it matters.** Fraud exposure versus friction at the till. 4. **Latest safe point.** Start of M10.
+5. **Options.** (a) no caps beyond scope and time; (b) optional per-grant caps set by the Manager; (c) platform-wide
+   ceilings plus (b). 6. **Recommendation.** (b), with (c) only if the owner sets values.
+7. **Proceeds meanwhile.** The mechanism, with caps configurable and off.
+
+## OD-32 — WeeStock protected source records and immutable fields
+
+1. **Agreed.** Financial source records stay authoritative; WeeStock consumes approved records through controlled,
+   explicit, versioned contracts; its source-of-truth and downstream consumption are preserved.
+2. **Open.** Exactly which records and fields WeeStock treats as protected / immutable. In this repository WeeStock
+   ("WeesStock") is a Commerce discovery / analytics surface (`commerce/routers/weesstock.py`: "Nothing here
+   transacts") reading verified revenue from `Receipt`; no separate WeeStock schema or document defines its
+   protected fields — they must not be invented.
+3. **Why it matters.** The financial-record contract (15 IC-5) and its immutability tests depend on it.
+4. **Latest safe point.** Start of M10. 5. **Options.** (a) the owner points to WeeStock's authoritative definition;
+   (b) engineering proposes "receipts, order events and every correction record, all fields" and the owner confirms.
+6. **Recommendation.** (a) if such a definition exists outside this repository, else (b).
+7. **Proceeds meanwhile.** Receipts and order events stay append-only (as now).
+
+## OD-33 — Receipt notification channel precedence, retry and fallback
+
+1. **Agreed.** Always a durable in-app receipt and notification; FCM push where available and enabled; SMS as
+   broad-reach fallback or by choice; WhatsApp Business as opt-in subject to verified cost and consent; no delivery
+   that depends on a browser session or a staff action; no duplicate receipts; minimal previews.
+2. **Open.** Precedence when several are enabled (all, or first that succeeds?); retry counts and windows; when SMS
+   falls back; per-message cost ceilings. Related: OD-26 b asked whether other channels are wanted for inbox
+   notifications. 3. **Why it matters.** Cost, noise and reliability. 4. **Latest safe point.** Start of M10.
+5. **Options.** (a) in-app + the customer's single preferred external channel, falling back to SMS after N failed
+   push attempts; (b) in-app + every enabled channel. 6. **Recommendation.** (a); vendor prices re-checked before
+   procurement. 7. **Proceeds meanwhile.** In-app only.
+
+## OD-34 — KRA eTIMS applicability and integration
+
+1. **Agreed.** A Weespas customer receipt is not automatically a KRA-compliant electronic tax invoice; Commerce must
+   distinguish them and provide an integration path where eTIMS applies.
+2. **Open.** Which businesses and transactions it applies to, onboarding, the technical integration and how the
+   statutory invoice reference links to the receipt — to be confirmed against current KRA requirements and qualified
+   tax advice. 3. **Why it matters.** Legal exposure of businesses using Commerce. 4. **Latest safe point.** Design:
+   start of M10; go-live: after advice. 5. **Options.** (a) businesses bring their own eTIMS and enter / link the
+   invoice reference; (b) Commerce integrates with eTIMS on the business's behalf; (c) defer integration, label only.
+6. **Recommendation.** Obtain the advice first; (a) as the first step is the least intrusive. 7. **Proceeds meanwhile.**
+   The "not a tax invoice" label and an adapter interface.
+
+## OD-35 — Prompt expiry details and conversation retention
+
+1. **Agreed.** An unopened prompt is displayed for 10 seconds, then expires and its message body is deleted; an opened
+   prompt becomes a persistent chat that can be minimised and reopened; the 10-second rule applies to the unopened
+   prompt only.
+2. **Open.** What happens for an offline or busy customer (queue or drop?), what minimal audit is kept without the
+   content, retention of opened chats, images, audio (with OD-24). 3. **Why it matters.** Privacy versus abuse
+   investigation. 4. **Latest safe point.** Start of M12. 5. **Options.** (a) no queue; audit = sender, shop, time,
+   outcome (expired / opened); chats kept per R-07-style period; (b) queue for N minutes. 6. **Recommendation.** (a).
+7. **Proceeds meanwhile.** Nothing of the shop floor is built before M12.
+
+## OD-36 — Customer presence visibility and staff contact permissions
+
+1. **Agreed.** Presence only in the shop / browsing context, only to that shop's authorised members, not permanent
+   tracking; the customer controls profile visibility outside an active shop relationship; permission checks before
+   viewing details or initiating contact.
+2. **Open.** Default visibility (visible / anonymous / hidden), which profile fields a shop sees, which staff may
+   initiate contact, contact frequency. Related: PRIV-SHOP-07 (OD-25). 3. **Latest safe point.** Start of M12.
+4. **Options.** (a) anonymous by default, identity revealed by the customer's action; (b) visible to shops the
+   customer follows. 5. **Recommendation.** (a). 6. **Proceeds meanwhile.** Existing viewer analytics unchanged.
+
+## OD-37 — Live voice calls: lifecycle, consent, recording, retention, abuse
+
+1. **Agreed.** Live voice calls between customers and authorised shop personnel, and voice notes playable later, are
+   required (not reducible to text); microphone consent and indicators.
+2. **Open.** Who may start a call, ringing / timeout, recording (any?), call metadata retention, abuse handling.
+3. **Latest safe point.** Start of M12. 4. **Options.** (a) customer-initiated or customer-accepted calls only, no
+   recording, metadata kept briefly; (b) as (a) with opt-in recording. 5. **Recommendation.** (a).
+6. **Proceeds meanwhile.** No call recording in any design.
+
+## OD-38 — Reviews: eligibility, moderation, verification, rankings, disputes
+
+1. **Agreed.** Ratings and reviews on shop profiles and cards, with a clear distinction between verified ratings and
+   unverified content. Today only verified reviews exist (one per settled order).
+2. **Open.** Whether unverified content is allowed and from whom; moderation; how ratings rank shops; disputes (with
+   M13's Q-06 dispute SLA). 3. **Latest safe point.** Start of M13 (verified ratings are shown from M11).
+4. **Options.** (a) verified only; (b) unverified allowed, labelled, moderated. 5. **Recommendation.** (b) with
+   ranking on verified ratings only. 6. **Proceeds meanwhile.** Verified reviews as today.
+
+## OD-39 — Relation of the Commerce workstream to M14 "Neighbourhood and Commerce Intelligence"
+
+1. **Agreed.** Commerce is distributed across M7 – M13 (owner, 2026-12-04); no milestone is renumbered.
+2. **Open.** M14's row (07 §2) lists "Business/service locations linked to buildings; licence-filtered places", which
+   overlaps WP-C7's shop-location ↔ building association. 3. **Why it matters.** Two milestones must not claim one
+   deliverable. 4. **Latest safe point.** Before M11 (discovery). 5. **Options.** (a) M14 keeps neighbourhood
+   intelligence over **third-party** places (DS-COM-001, licence-filtered) and consumes Commerce's public discovery
+   contract; Commerce's own shops are WP-C7; (b) move all building-linked business locations to M14 → contradicts the
+   M7 – M13 direction. 6. **Recommendation.** (a). 7. **Proceeds meanwhile.** M14 unchanged; WP-C7 delivers Commerce's
+   own shops only.
+
+| ID | Decision | Depends on | Safe default in force |
+|---|---|---|---|
+| OD-27 | Commerce database tenant-isolation mechanism | OD-22 (parked PRIV-SHOP-06), M7 spike | application-level isolation only, as now |
+| OD-28 | `commerce_app` grants after isolation; service identities | OD-27 | one runtime role, as now |
+| OD-29 | Permission catalogue Owner / Manager / Staff | — | minimal catalogue; nothing financial delegable |
+| OD-30 | Manager appointment / removal; grant rules | OD-29 | Owner-only appointment |
+| OD-31 | Delegation caps and limits | — | mechanism without caps beyond scope, time, authority |
+| OD-32 | WeeStock protected records and fields | WeeStock's own definition | receipts and order events append-only |
+| OD-33 | Receipt channel precedence and retry | OD-26 b, vendor prices | in-app only |
+| OD-34 | eTIMS applicability and integration | tax advice | receipt labelled "not a tax invoice" |
+| OD-35 | Prompt offline handling; chat retention | OD-24 | nothing built before M12 |
+| OD-36 | Presence visibility; staff contact | OD-25 | viewer analytics unchanged |
+| OD-37 | Voice-call lifecycle, recording, retention | — | no recording |
+| OD-38 | Reviews: unverified content, moderation, ranking, disputes | M13 Q-06 | verified reviews only |
+| OD-39 | Commerce workstream vs M14 | — | M14 unchanged |

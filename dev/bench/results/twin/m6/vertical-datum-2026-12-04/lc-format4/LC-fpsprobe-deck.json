@@ -1,0 +1,160 @@
+{
+ "profile": "LC",
+ "mode": "fpsprobe",
+ "renderer": "deck.gl — the twin client (MapLibre + deck.gl)",
+ "started_utc": "2026-12-04T03:26:25.416Z",
+ "finished_utc": "2026-12-04T03:30:45.663Z",
+ "environment": {
+  "client_host": {
+   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+   "logical_cpus": 8,
+   "memory_gb": 7.6,
+   "platform": "linux 6.6.87.2-microsoft-standard-WSL2"
+  },
+  "browser": {
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "webgl_renderer": "ANGLE (Microsoft Corporation, D3D12 (Intel(R) UHD Graphics 620), OpenGL 4.1)",
+   "logical_cpus": 8,
+   "device_memory_gb": null
+  },
+  "gl": "hardware (headed Chromium on a virtual display (Xvfb): no desktop window)",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:33275) and the Cesium bench page (:33985)",
+  "server": "DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)",
+  "web_client": "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview",
+  "cache": "cold: a fresh browser context per observation / run; the API sends no-store",
+  "node": "v22.23.2",
+  "rig_cpu_steadiness": {
+   "what": "a fixed CPU loop timed every 0.5 s during the measurement (node process on the client host)",
+   "samples": 488,
+   "fastest_ms": 16.04,
+   "median_ms": 25.29,
+   "p95_ms": 42.11,
+   "slowest_ms": 182.89,
+   "share_slower_than_2x_fastest": 0.145,
+   "share_slower_than_4x_fastest": 0.016,
+   "reading": "steady when the median is within ~1.5x of the fastest and almost no sample is 2x slower; otherwise the CPU was throttled or taken by the host during the measurement"
+  }
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-tiles/m4run-315a9a014dfc261d-lod1-v4-ellipsoidal-s804e651c",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 4563860,
+  "tiles": 9831,
+  "counties": {
+   "mombasa": 481293,
+   "nairobi": 1552454,
+   "nakuru": 2530113
+  }
+ },
+ "locations": [
+  {
+   "key": "nairobi-core",
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  }
+ ],
+ "git": "4a6a926e7f0140cae60277c35e19d5f67df24054+49-uncommitted-paths",
+ "measure": "fpsprobe (diagnostic)",
+ "location": "nairobi-core",
+ "scene": {
+  "vertices": 283883,
+  "indices": 528330,
+  "layers": 15,
+  "terrain": {
+   "mesh_size": 128,
+   "tiles": 12
+  }
+ },
+ "variants": [
+  {
+   "variant": "empty page (the rig's own frame cadence)",
+   "frames": 289,
+   "median_ms": 16.7,
+   "p95_ms": 16.7,
+   "fps": 59.9
+  },
+  {
+   "variant": "scene as shipped",
+   "frames": 140,
+   "median_ms": 50,
+   "p95_ms": 116.7,
+   "fps": 20,
+   "tiles": 15,
+   "buildings": 8053,
+   "layers_drawn": 15,
+   "layers_held": 25
+  },
+  {
+   "variant": "scene as shipped, second pass (everything is loaded and uploaded)",
+   "frames": 151,
+   "median_ms": 66.7,
+   "p95_ms": 133.3,
+   "fps": 15,
+   "tiles": 15,
+   "buildings": 8442,
+   "layers_drawn": 15,
+   "layers_held": 36
+  },
+  {
+   "variant": "no building layers (terrain + hillshade only)",
+   "frames": 157,
+   "median_ms": 66.7,
+   "p95_ms": 100,
+   "fps": 15,
+   "tiles": 15,
+   "buildings": 8636,
+   "layers_drawn": 15,
+   "layers_held": 41
+  },
+  {
+   "variant": "hillshade layer hidden (terrain on)",
+   "frames": 156,
+   "median_ms": 66.7,
+   "p95_ms": 100,
+   "fps": 15,
+   "tiles": 15,
+   "buildings": 8487,
+   "layers_drawn": 15,
+   "layers_held": 45
+  },
+  {
+   "variant": "terrain mesh 32 x 32 per tile instead of 128 x 128",
+   "frames": 336,
+   "median_ms": 33.3,
+   "p95_ms": 50,
+   "fps": 30,
+   "tiles": 18,
+   "buildings": 9730,
+   "layers_drawn": 18,
+   "layers_held": 46
+  },
+  {
+   "variant": "terrain off (flat ground), hillshade on",
+   "frames": 467,
+   "median_ms": 16.7,
+   "p95_ms": 33.3,
+   "fps": 60,
+   "tiles": 15,
+   "buildings": 8053,
+   "layers_drawn": 15,
+   "layers_held": 46
+  },
+  {
+   "variant": "terrain off, hillshade off",
+   "frames": 463,
+   "median_ms": 16.7,
+   "p95_ms": 33.3,
+   "fps": 60,
+   "tiles": 15,
+   "buildings": 8442,
+   "layers_drawn": 15,
+   "layers_held": 46
+  }
+ ]
+}

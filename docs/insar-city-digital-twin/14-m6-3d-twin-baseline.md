@@ -1,23 +1,22 @@
 # 14 — Milestone 6: 3D digital twin baseline
 
-> **Status (2026-12-04, hardening — tree `33784ba` + uncommitted changes): M6 implementation substantially
-> complete, with specific outstanding engineering blockers.** Built, validated and integrated on the **full**
-> three-county output (4,563,860 buildings), now in tile format /3. The selection finding is closed (a harness
-> defect; the client was right), the vertical-datum offset is measured (12 – 30 m) and awaits an owner decision, and
-> the load and frame times are 2.5 × and 1.7 × better than on 2026-12-03. **Not accepted:** the owner-approved
-> targets P-07 and P-08 are still missed as measured on the one LC-like machine available (§12.5: P75 6.6 s against
-> 5 s; 15 FPS against 30), P-08 cannot be verified on that machine at all, and the reference environment (SRV-REF,
-> SC hardware) does not exist here.
-> **§12 is the current state**; §11 is the record of 2026-12-03 (continuation) and §1 – §10 the Stage 1 record of
-> the same day (pilot, baseline `7d9b91d`) — both kept as written; where a later section supersedes a statement it
-> says so.
+> **Status (2026-12-04, vertical datum corrected — tree `4a6a926` + uncommitted changes): M6 implementation
+> substantially complete, with specific outstanding engineering blockers.** The owner-approved vertical-datum
+> correction is implemented and verified (§13): scene heights are WGS 84 ellipsoidal, h = H + N, for buildings and
+> terrain alike, with the EGM2008 orthometric source values preserved; the full corrected output validates with 0
+> findings and 0 standards errors. **Not accepted:** the approved targets P-07 and P-08 are still missed as measured on
+> the one LC-like machine (§13.5: P75 6.9 s against 5 s; 15 FPS against 30), P-08 cannot be verified on that machine,
+> and the reference environment (SRV-REF, SC hardware) does not exist here.
+> **§13 is the current state of the vertical reference; §12 of everything else**; §11 and §1 – §10 are earlier records,
+> kept as written.
 >
 > Status history: 2026-12-03 (Stage 1) "M6 IMPLEMENTATION CANDIDATE — READY FOR OWNER COMPARISON … verified on a
 > bounded pilot … the full three-county build, the performance campaign on the reference profiles and the renderer
 > decision … have not been done" · 2026-12-03 (continuation) "… Built, validated and integrated on the full three-county output …
 > the elevation findings M6-E01 – E04 are corrected and tested. Not accepted: the owner-approved performance targets
 > P-07 and P-08 are missed by a wide margin on the one LC-like machine available (§11.6) …" · 2026-12-04
-> (hardening) as above.
+> (hardening) "… the vertical-datum offset is measured (12 – 30 m) and awaits an owner decision …" · 2026-12-04
+> (vertical datum corrected) as above.
 
 Scope: M6 only — LoD1 buildings from the accepted M4 inventory, the M3 terrain, selection through the existing
 identity model. No M7 processing, no new data acquisition, no change to M4 / M5 data.
@@ -791,3 +790,137 @@ requests instead of 6; corrected).
 | The terrain pyramid's generator | still lost (only the verifier exists); needed only if terrain is regenerated (M6-VD-1) |
 | `identity-map` command line | unchanged: NOT VERIFIED (CLI wrapper only) |
 | No real building has a `wsp_id` | unchanged — owner decisions D-1 / D-2 |
+
+## 13. Vertical datum corrected (2026-12-04) — format /4, terrain /2
+
+Start: `main` = `origin/main` = `4a6a926` (the owner's commit of the §12 work, subject "Harden 4 M6 digital twin and
+correct vertical datum" — that commit *measured* the datum offset; it did not correct it), clean working tree. All of
+this section is in the working tree, **unstaged and uncommitted**. §12 and earlier sections are kept as written; this
+section is the current state of the vertical reference. Evidence: `V` =
+`~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/` (outside the repository).
+
+**Owner approval (2026-12-04), as given:** keep the EGM2008 orthometric source elevations and their provenance;
+convert every exported scene position that requires an ellipsoidal height, h = H + N, with N evaluated at the
+position (never one constant). This answers M6-VD-1 (§12.2).
+
+### 13.1 Root cause, confirmed in the code
+
+The M3 Copernicus GLO-30 DSM gives EGM2008 orthometric heights (its manifest and every elevation grid say so:
+`"vertical_datum": "EGM2008 orthometric height, metres (as delivered)"`). The builder sampled them and passed them,
+unchanged, to `geodesy.geodetic_to_ecef` (vertices), `enu_to_ecef_matrix` (tile origins) and `geodesy.region`
+(bounding heights) — all of which take a height above the WGS 84 ellipsoid. The terrain tiles carried the same
+orthometric values, which MapLibre and CesiumJS draw as ellipsoidal heights. Result (§12.2): the whole scene 12.3 –
+30.4 m too high, consistently, so buildings and terrain agreed with each other but not with the ellipsoid. Every call
+site was audited: the four places above, the client's flattening (`mesh.ts`: removes the drawn base when there is no
+terrain), the test hook's ground comparison, and the validator's foot rule. Nothing else turns a source height into a
+scene position.
+
+**The terrain generator.** §12.2 said the program that made `terrain-v1` was lost. Checked again: it is in no file of
+the repository, in none of its 91 revisions, in none of the earlier M6 workspaces (`~/.local/share/pe-m6/*`, the
+rebuild workspace) and in no evidence directory; what exists is its output, whose manifest records its inputs' hashes
+and method ("bilinear from the 1 arc-second grid", GDAL 3.4.1), and the verifier. Confirmed: lost. The correction
+therefore converts the verified `terrain-v1` tiles pixel by pixel instead of regenerating them (13.3).
+
+### 13.2 The geoid model and the service
+
+| | |
+|---|---|
+| Model | EGM2008, 2.5′ grid `us_nga_egm08_25.tif` (PROJ-data; NGA EGM2008 gridded by GeographicLib); 8 640 × 4 321 nodes, node-registered (`AREA_OR_POINT=Point`), Float32, metres; "WGS 84 (EPSG:4979) to EGM2008 height (EPSG:3855)" |
+| Source verified | downloaded from `https://cdn.proj.org/us_nga_egm08_25.tif` to `~/.local/share/pe-m6-geoid/egm2008-25-v1/source/`; SHA-256 `4191d471eefebf24091b56dbc604353cb3b8cf8cc70e448bb9ae56a272bef17a` = PROJ CDN `files.geojson` (kept beside it) |
+| Licence | **Public Domain** — PROJ-data `us_nga/us_nga_README.txt` (kept beside it) |
+| What the build reads | a window 33 – 43° E, 6° S – 3° N (241 × 217 nodes; covers every county and every terrain tile), extracted node-for-node by `python -m PE.twin.tiles3d geoid-prepare` (GDAL `gdal_translate -srcwin`, no resampling) into `…/egm2008-25-v1/window/egm2008.{npy,json}`; array SHA-256 `1812c91965c7af8796881c3e232c1b641e3d682a289fa366a260ec3fd12f4b0e`, recorded with the source hash, licence and window in every manifest it is used for. Offline and deterministic. Not in Git (a generated asset) |
+| Interpolation | bilinear between the four surrounding nodes — PROJ `vgridshift`'s method for this grid; a node of zero weight does not contribute (a point on a node or an edge does not need its missing neighbours) |
+| Refusals | a point outside the window, a non-finite coordinate, a non-finite node with positive weight, a grid whose hash, shape, model or values (outside −110 … +90 m) are wrong: each an error, **never N = 0** |
+| Independent check | PROJ 8.2.1's own EPSG operation EGM2008 height → WGS 84 (EPSG:9518 → EPSG:4979, "Inverse of WGS 84 to EGM2008 height (1)" = `vgridshift +multiplier=1` on the same grid) at 24 337 points (20 000 random, every 7th node, edge midpoints, cell centres) over the window: largest difference **5.0 × 10⁻⁷ m** (`dev/m6/geoid-proj-comparison.py`; `V/geoid/proj-comparison.json`). Sign: H = 1 000 m at Nairobi CBD → h = 983.951 m |
+| Values | N = −16.05 m Nairobi CBD, −29.20 m Mombasa Island, −14.02 m Nakuru town (as measured in §12.2) |
+
+### 13.3 What changed
+
+| Part | Change | Where |
+|---|---|---|
+| Geoid service | new: load / verify the window, `undulation(lon, lat)`, `ellipsoidal(H, lon, lat)`, provenance | `twin/tiles3d/geoid.py` |
+| Buildings | N evaluated **per building** at its centroid; foot = drawn base + N − skirt, roof = drawn base + N + height (N added once, height unchanged); tile origin height = mean of (drawn base + N); bounding `z` from the same ellipsoidal values; `geoid_undulation_m` written per building; `base_elevation_m` / `drawn_base_m` unchanged (orthometric) | `builder.py`, `glb.py` (schema `pe_m6_lod1_building_4`) |
+| Double conversion | the builder refuses elevation grids whose `vertical_datum` is not exactly the orthometric statement; the converter refuses terrain that is not `pe-m6-terrain/1` orthometric; the validator names "N applied twice" and "no N applied" | `builder.py`, `terrain_datum.py`, `validate.py` |
+| Terrain | every Terrarium pixel: decode H, add N at the pixel's own centre, re-encode (1/256 m); source tiles untouched and listed by hash; county elevation grids copied unchanged (orthometric, the builder's input); new format `pe-m6-terrain/2`, manifest states both references, the model and its hash | `terrain_datum.py`, `png.py` (PNG codec, no image library needed), `terrain.py` |
+| Validator | foot = drawn_base_m + geoid_undulation_m − skirt; with `--geoid`, every building's N against the model at the building (≤ 0.05 m) and the model's hash against the manifest | `validate.py` |
+| API | serves only `pe-m6-terrain/2`; refuses to start when tiles and terrain were converted with different geoid models; the scene description states scene heights (ellipsoidal), source heights (orthometric), relation, model and hash | `twin/api/tiles3d.py`, `config.py` |
+| Web client | reads format /4 only; without terrain removes drawn base + N exactly once; the panel keeps showing the orthometric elevation ("height above mean sea level"); the test hook reports N | `glb.ts`, `mesh.ts`, `identity.ts`, `Twin3DMap.tsx` |
+| CesiumJS bench page | unchanged: it draws the tiles in ECEF and the API's terrain as heightmaps, both now ellipsoidal | — |
+| Command line, script | `geoid-prepare`, `terrain-ellipsoidal`; `build --geoid` (required), `validate --geoid`; `dev/m6/full-build.sh` requires `PE_M6_GEOID` and `PE_M6_TERRAIN` (ellipsoidal) | `__main__.py`, `dev/m6/full-build.sh` |
+| Fixtures | client fixtures regenerated in /4 with a SYNTHETIC geoid; a 4.8 kB excerpt of real EGM2008 nodes with PROJ's results for the tests | `dev/m6/make-frontend-tile-fixture.py`, `twin/tests/fixtures/egm2008-excerpt.json` |
+
+ECEF / ENU / 3D Tiles: the conversion functions keep their contract (`geodetic_to_ecef(lon, lat, h)` with h
+ellipsoidal); what changed is that every caller now passes an ellipsoidal h. Horizontal positions, the tile hierarchy,
+refinement, geometric errors and tile membership are unchanged (the plan depends only on centroids and areas).
+
+### 13.4 The corrected outputs
+
+New directories; nothing earlier was changed (the format /2 and /3 outputs, `terrain-v1` and all their evidence are
+kept as history). Names carry this session's suffix because a second process on this machine wrote outputs under the
+generic names at the same time (`V/NOTE-shared-machine.md`); this session did not touch them.
+
+| | Value |
+|---|---|
+| Terrain | `~/.local/share/pe-m6-tiles/terrain-v2-ellipsoidal-s804e651c` — `pe-m6-terrain/2`, 440 tiles (53.2 MB) converted from `terrain-v1` (its manifest SHA-256 `b8b70294…bb47c5`, verified against the 11 GLO-30 inputs first); N over all pixels −33.17 … −11.74 m; `terrain-verify --inputs`: 0 findings, 11 / 11 inputs; 13 min 24 s |
+| Buildings | `~/.local/share/pe-m6-tiles/m4run-315a9a014dfc261d-lod1-v4-ellipsoidal-s804e651c` — `pe-m6-lod1-tileset/4`, builder 4.0.0: 4 563 860 buildings (481 293 / 1 552 454 / 2 530 113), 7 326 leaf tiles, 9 831 tiles, 166 tileset files, 2.81 GB; 11 min 46 s (4 workers, machine shared); manifest SHA-256 `ddeffce9…9d0ecd` |
+| Same as /3 | buildings, tiles, tile membership, refinement, geometric errors, tileset structure, horizontal positions. Triangles 75 135 099 (+11 of 75.1 million): the tile origins are lower, so float32 rounding gives the mesh cleaning marginally different near-collinear vertices |
+| Heights | county bounding heights lowered by the local N: Nairobi 1 459.08 → 1 442.92 m (−16.2), Nakuru 1 477.78 → 1 463.49 m (−14.3), Mombasa −3.00 → −32.70 m (−29.7) at the lowest foot |
+| Project validator `--deep --inventory --geoid` | **0 findings**; every candidate reconciled with the M4 run; every building's N checked against the model; 7 min 49 s |
+| CesiumGS `3d-tiles-validator` 0.6.1 | **0 errors, 0 warnings** (informational notes only: the two metadata extensions are not checked by that validator; "object may be unused") |
+| Building ↔ terrain on real data (893 sampled buildings, three counties) | base − terrain under it: unchanged by the correction to ≤ 0.004 m per building (median 0.05 / 0.03 / 0.08 m, P95 |Δ| 2.2 / 2.8 / 1.5 m — the 1″ building grid against the zoom-12 terrain pixel, as before). Mixing the new buildings with the OLD terrain would put them N below the ground (median −16.06 / −29.04 / −13.81 m) — which the API now refuses (`V/full-build/alignment-real-data.json`) |
+
+Evidence: `V/full-build/` (consoles with timings, `terrain-verify.json`, `validate-deep-inventory-geoid.json`,
+`3d-tiles-validator-report.json`, manifests, `SHA256SUMS`), `V/geoid/proj-comparison.json`.
+
+### 13.5 Verification
+
+Tree: `4a6a926` + the uncommitted changes of this section. Browser tests headless; the benchmark on the virtual
+display (no window); no browser, display or stack process was left running after any run (checked after each).
+
+| Requirement | Status | Command | Executed / passed / failed / skipped | Exit | Evidence |
+|---|---|---|---|---:|---|
+| Geoid service equals an independent PROJ implementation of the same model | **PASS** | `dev/m6/geoid-proj-comparison.py` | 24 337 points, largest difference 5.0 × 10⁻⁷ m | 0 | `V/geoid/proj-comparison.json` |
+| Twin backend: geoid service (vs PROJ on real nodes, sign, interpolation, refusals, model files), building conversion, double-conversion refusals, ellipsoidal frames and regions, validator diagnosis, terrain conversion and continuity, building ↔ terrain alignment, API terrain / geoid gates; every earlier M6 and M5 test | **PASS** | `ci/test-backend.sh twin` | 801 / 801 / 0 / 0 (floor 787 → 801) | 0 | `V/regression/test-backend-twin.console` |
+| Web client: unit tests, TypeScript build, production build | **PASS** | `ci/test-frontend.sh insar-frontend` | 130 / 130 / 0 / 0 | 0 | `V/regression/test-frontend-insar.console` |
+| Browser, real twin API and database, headless: 2D identity workbench (14) and 3D view (8, incl. ellipsoidal terrain and base) | **PASS** | `ci/test-twin-e2e.sh` | 22 / 22 / 0 / 0, all first time | 0 | `V/regression/test-twin-e2e.console` |
+| Security and static gates | **PASS** (second run) | `ci/security.sh` | 24 steps; 0 advisories; bandit 198 (baseline 199), no pair worse; nosec audit passes | 0 | `V/regression/security.console` |
+| Terrain: source verified, converted, converted output verified | **PASS** | `terrain-verify`, `terrain-ellipsoidal`, `terrain-verify` | 0 findings; 11 / 11 inputs | 0 | `V/full-build/terrain-*.console` |
+| Full build, deep validation, M4 reconciliation, geoid check | **PASS** | `build --geoid`, `validate --deep --inventory --geoid` | 4 563 860 buildings; 0 findings | 0 | `V/full-build/` |
+| Independent standards validation | **PASS** | `npx 3d-tiles-validator` | 0 errors, 0 warnings | 0 | `V/full-build/3d-tiles-validator-report.json` |
+| Real-data building ↔ terrain alignment | **PASS** | `V/full-build/align.py` | 893 buildings; Δ ≤ 0.004 m | 0 | `V/full-build/alignment-real-data.json` |
+| Both renderer paths on the corrected output | **PASS** | campaign `p07/p08-deck`, `p07/p08-cesium` | deck: 100 + 100 scenes usable and pickable, 20 runs; CesiumJS: 27 scenes, 5 runs; 0 failed | 0 | `dev/bench/results/twin/m6/vertical-datum-2026-12-04/` |
+
+**Performance (P-07 – P-10), re-run because the terrain tiles and the tile bytes changed** (same machine, network
+profile, procedure, sample sizes and thresholds as §12.5; results `dev/bench/results/twin/m6/vertical-datum-2026-12-04/`):
+
+| | Target | §12.5 (format /3) | Format /4 — campaign | Format /4 — P-07 repeated | Status |
+|---|---|---|---|---|---|
+| P-07 P75 / P95 (n = 100) | ≤ 5 s / ≤ 8 s | 6.6 s / 8.8 s | 8.5 s / 13.7 s (P99 40.5 s) — **machine disturbed**: 13.6 % of CPU-probe samples > 4 × the fastest, one 5.9 s stall | **6.9 s / 8.7 s** (CI 6.6 – 7.4 / 8.2 – 10.4); probe: 4.1 % > 4 × | **FAIL** as measured on LC (unchanged from /3); SC **BLOCKED**; reference **NOT VERIFIED** |
+| P-08 median / P95 (20 runs) | ≥ 30 FPS / ≤ 33.3 ms | 15 FPS / 116.7 ms | 15 FPS / 100 ms, 16 326 frames (< 30 000), probe 8.2 % > 4 × | — | **FAIL** as measured; not verifiable on this rig (§12.5); reference **NOT VERIFIED** |
+| P-09 tab memory, P95 of run peaks | ≤ 1 500 MB | 426 MB | 411 MB (779 MB with the GPU process) | — | within target as measured; reference **NOT VERIFIED** |
+| P-10 (exploratory) | none | 200 / 200, P95 144 ms | 200 / 200, P95 132 ms; clicks diagnostic 200 / 200 | — | exploratory |
+| Transferred per first load (median) | — | 2.23 MB | 2.25 MB | — | unchanged |
+| CesiumJS (comparison) | — | P-07 P75 15.7 s; P-08 30 FPS / 50 ms | P-07 P75 15.3 s; P-08 30 FPS / 50 ms | — | comparison only; no renderer selected |
+
+The correction does not change what is loaded or drawn (same tiles, +4 bytes per building of metadata before
+compression); the differences between the two P-07 runs of the same code are the machine's (the CPU probe), which is
+why the step was repeated rather than reported from the disturbed run alone. Both runs are kept.
+
+Attempts that failed on the way, kept where they left evidence: a terrain conversion stopped by this session because
+its tile-list hash did not match what `terrain-verify` recomputes (defect found by the new test, fixed; its partial
+output — written by this session minutes earlier — was removed, its empty console kept); a first run of the 3D browser
+tests that timed out waiting for the test hook while the other process's full build loaded the machine (the rerun on
+the calmer machine passed 8 / 8, and the full suite later 22 / 22); a first `ci/security.sh` that found six new
+low-severity bandit pairs (`subprocess` in `geoid.prepare()` and the PROJ comparison script) — fixed by resolving the
+tools to absolute paths and recording reasoned suppressions (`ci/security/nosec-inventory.json`), not by raising the
+baseline.
+
+### 13.6 Status after this section
+
+| Item | Status |
+|---|---|
+| M6-VD-1 vertical datum | **corrected** (owner-approved) — buildings, terrain, frames, regions; source values preserved — see 13.5 |
+| P-07, P-08 on the reference environment | unchanged: **NOT VERIFIED** (no reference environment); SC **BLOCKED**; as measured here, P-07 6.9 s / 8.7 s and P-08 15 FPS / 100 ms — both FAIL against the approved targets, unchanged by the correction |
+| M6 acceptance as a whole | **not accepted** — P-07 / P-08 remain open |
+| Renderer | not selected |
+| The terrain generator | confirmed lost; not needed while terrain is converted from the verified `terrain-v1` |

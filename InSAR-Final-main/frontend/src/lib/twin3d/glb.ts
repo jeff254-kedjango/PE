@@ -1,7 +1,7 @@
 /**
  * Reader of one M6 building tile: a binary glTF 2.0 file with a single triangle primitive, per-vertex feature ids
  * (EXT_mesh_features) and one metadata row per building (EXT_structural_metadata property table) — the format
- * `pe-m6-lod1-tileset/3` written by PE/twin/tiles3d. It reads exactly that; anything else is a TileFormatError and
+ * `pe-m6-lod1-tileset/4` written by PE/twin/tiles3d (positions in WGS 84 ellipsoidal heights, h = H + N). It reads exactly that; anything else is a TileFormatError and
  * is shown as a failed tile, never drawn half-understood.
  */
 export class TileFormatError extends Error {
@@ -19,7 +19,7 @@ export interface ParsedTile {
   extras: Record<string, unknown>;
 }
 
-export const TILE_FORMAT = "pe-m6-lod1-tileset/3";
+export const TILE_FORMAT = "pe-m6-lod1-tileset/4";
 const GLTF_MAGIC = 0x46546c67, JSON_CHUNK = 0x4e4f534a, BIN_CHUNK = 0x004e4942;
 const META: Record<string, (b: ArrayBuffer) => Column> = {
   UINT8: (b) => new Uint8Array(b), INT8: (b) => new Int8Array(b), INT16: (b) => new Int16Array(b),

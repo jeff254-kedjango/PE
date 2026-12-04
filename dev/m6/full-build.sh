@@ -3,6 +3,11 @@
 #
 #   dev/m6/full-build.sh <OUTPUT_DIR> [<EVIDENCE_DIR>]
 #
+# Format /4 (14 §13): scene heights are WGS 84 ellipsoidal, h = H + N. The script therefore also needs the EGM2008
+# geoid window (PE_M6_GEOID, made once with `python -m PE.twin.tiles3d geoid-prepare`) and the ELLIPSOIDAL terrain
+# (PE_M6_TERRAIN; converted once from the orthometric terrain-v1 with `… terrain-ellipsoidal`, see dev/m6/README.md).
+# The elevation grids under the terrain directory stay orthometric: the builder adds N per building.
+#
 # <OUTPUT_DIR> must be a NEW, versioned directory outside the repository (an existing output is never overwritten;
 # run the same command again to RESUME an interrupted build). Nothing is downloaded, the M4 inventory is opened
 # read-only, no database is touched and no identifier is issued (identity scope "none": every building a candidate).
@@ -18,7 +23,8 @@ EVID="${2:-$OUT.evidence}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RUN="${PE_M4_RUN:-$HOME/.local/share/pe-m4-building-inventory-stage3/trajectory-unresolved-e72daafb/runs/m4run-315a9a014dfc261d-20261127T110745Z}"
 RUN_SHA="${PE_M4_RUN_SHA256:-5a05aad3b8f539b23a51b2005b4408d01c8e6756aaae585455786437bbd4fdfc}"
-TERRAIN="${PE_M6_TERRAIN:-$HOME/.local/share/pe-m6-tiles/terrain-v1}"
+TERRAIN="${PE_M6_TERRAIN:?set PE_M6_TERRAIN to the ellipsoidal terrain output (pe-m6-terrain/2)}"
+GEOID="${PE_M6_GEOID:?set PE_M6_GEOID to the EGM2008 geoid window (geoid-prepare)}"
 DSM="${PE_M3_GLO30:-$HOME/.local/share/pe-m3-inputs/elevation/copernicus_glo30}"
 WORKERS="${PE_M6_WORKERS:-4}"
 MIN_FREE_GB="${PE_M6_MIN_FREE_GB:-15}"
@@ -45,9 +51,10 @@ step() { local name="$1"; shift; echo "── $name"; local rc=0
          echo "exit=$rc" >> "$EVID/$name.console"; tail -n 4 "$EVID/$name.console" | head -n 3; return "$rc"; }
 
 step terrain-verify "$PY" -m PE.twin.tiles3d terrain-verify "$TERRAIN" --inputs "$DSM" --json "$EVID/terrain-verify.json"
-step build "$PY" -m PE.twin.tiles3d build "$RUN" --out "$OUT" --elevation "$TERRAIN/elevation" --workers "$WORKERS" --resume \
-     --expect-manifest-sha256 "$RUN_SHA"
-step validate-deep-inventory "$PY" -m PE.twin.tiles3d validate "$OUT" --deep --inventory "$RUN" --json "$EVID/validate-deep-inventory.json"
+step build "$PY" -m PE.twin.tiles3d build "$RUN" --out "$OUT" --elevation "$TERRAIN/elevation" --geoid "$GEOID" \
+     --workers "$WORKERS" --resume --expect-manifest-sha256 "$RUN_SHA"
+step validate-deep-inventory "$PY" -m PE.twin.tiles3d validate "$OUT" --deep --inventory "$RUN" --geoid "$GEOID" \
+     --json "$EVID/validate-deep-inventory.json"
 cp "$OUT/tileset-manifest.json" "$OUT/build-report.json" "$EVID/"
 sha256sum "$OUT/tileset-manifest.json" "$OUT/tileset.json" > "$EVID/SHA256SUMS"
 du -sh "$OUT" | tee "$EVID/output-size.txt"

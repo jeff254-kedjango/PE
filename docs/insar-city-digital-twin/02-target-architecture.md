@@ -104,7 +104,8 @@ The hierarchy is `country → county (3) → sub_county → ward → locality`.
 | Storage and exchange | EPSG:4326 | GeoParquet, PostGIS `geometry(…,4326)` |
 | Planar metric | EPSG:32737 | Area, buffers, matching, InSAR grids |
 | Web display | EPSG:3857 | Tiles only; never stored or analysed |
-| Heights | EGM2008 orthometric | Copernicus DEM vertical datum; ellipsoidal heights converted on ingest |
+| Heights | EGM2008 orthometric | Copernicus DEM vertical datum; ellipsoidal heights converted on ingest. **Stored and shown** heights stay orthometric |
+| 3D scene positions | WGS 84 ellipsoidal (EPSG:4979) | OGC 3D Tiles regions, transforms and vertices, and the 3D terrain tiles: h = H + N, N the EGM2008 geoid undulation at the position (2.5′ grid, bilinear) — owner approval 2026-12-04; the orthometric source value is kept beside it ([14 §13](14-m6-3d-twin-baseline.md)) |
 
 **Zone-edge caveat:** western Nakuru County lies west of 36°E, outside UTM zone 37. Planar
 measurements there carry a scale error. It is estimated at ≲0.2% in linear terms, but that is NOT

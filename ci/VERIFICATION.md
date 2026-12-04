@@ -618,3 +618,18 @@ The rows of the entries of 2026-12-03 (761 / 99 / 19 and 782 / 110 / 21) belong 
 unchanged. Not run: the Weespas, Commerce, InSAR-backend and mobility suites, the Weespas frontend, the cross-service
 tier and `e2e-pr` (no file of theirs was changed).
 
+## 2026-12-04 (later) — M6 vertical datum corrected (tree `4a6a926` + uncommitted changes)
+
+Run one at a time on the developer machine (shared that day with another process — 14 §13); browser tests headless.
+Details: `docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md` §13.5.
+
+| Job | Executed | Result |
+|---|---:|---|
+| `ci/test-backend.sh twin` | 801 | 801 passed, 0 skipped; floor 787 → 801 |
+| `ci/test-frontend.sh insar-frontend` | 130 | 130 passed; floor 130; `tsc -b` + production build pass |
+| `ci/test-twin-e2e.sh` | 22 | 22 passed first time; gate and floor 22 pass |
+| `ci/security.sh` | 24 steps | all pass on the second run (0 advisories; bandit no pair worse; nosec audit with four new reviewed entries). The first run failed on six new low-severity bandit pairs, fixed in the code |
+
+Not run: the Weespas, Commerce, InSAR-backend and mobility suites, the Weespas frontend, the cross-service tier and
+`e2e-pr` (no file of theirs was changed — the Commerce work of this day is documentation only).
+

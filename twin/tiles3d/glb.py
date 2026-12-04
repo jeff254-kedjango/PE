@@ -44,7 +44,11 @@ PROPERTIES = (
                                              "is UNKNOWN, not zero", False),
     ("drawn_base_m", ("<f4", "FLOAT32"), "the height the prism is drawn from. Equal to base_elevation_m when that is "
                                          "known; otherwise a DRAWING FALLBACK (the nearest surface value of the "
-                                         "grid, or 0) — not an elevation of the building", True),
+                                         "grid, or 0) — not an elevation of the building. EGM2008 orthometric "
+                                         "metres, like base_elevation_m", True),
+    ("geoid_undulation_m", ("<f4", "FLOAT32"), "EGM2008 geoid undulation N at the building (metres): the prism's "
+                                               "foot is at drawn_base_m + geoid_undulation_m (minus the skirt), a "
+                                               "WGS 84 ellipsoidal height (h = H + N)", True),
 )
 NO_DATA = {"levels": -1, "base_elevation_m": NO_ELEVATION}
 PROPERTY_NAMES = tuple(p[0] for p in PROPERTIES)

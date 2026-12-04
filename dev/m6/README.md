@@ -17,11 +17,25 @@ the milestone record is [`docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md
 Rules of the road: an output directory is created once and never overwritten; the M4 inventory, the M5.1 database
 and the earlier M6 directories are inputs or history and are not modified; nothing is downloaded.
 
-Current full output (2026-12-04): `~/.local/share/pe-m6-tiles/m4run-315a9a014dfc261d-lod1-v3-format3` (2.7 GB,
-format `pe-m6-lod1-tileset/3`, builder 3.0.0); its build and validation evidence is in
-`~/.local/share/pe-evidence/m6-hardening-2026-12-03/full-build-format3/`. Beside it, as history and not served by the
-current client or API: `…-lod1-v2` (format /2, the output of 2026-12-03, evidence in
-`pe-evidence/m6-continuation-2026-12-03/full-build/`), and `…-lod1-v1`, `dev-nairobi-core`, `pe-m6/` (the lost first
-builder). A directory `…-lod1-v3` (format /2, builder 2.2.0) appeared there on 2026-12-03 23:12 – 23:32 from another
-process on this machine; the hardening work of [14 §12](../../docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md)
-neither made nor touched it.
+Current outputs (2026-12-04, vertical datum corrected — 14 §13):
+
+- buildings `~/.local/share/pe-m6-tiles/m4run-315a9a014dfc261d-lod1-v4-ellipsoidal-s804e651c` (format
+  `pe-m6-lod1-tileset/4`, builder 4.0.0, 2.8 GB);
+- terrain `~/.local/share/pe-m6-tiles/terrain-v2-ellipsoidal-s804e651c` (`pe-m6-terrain/2`, converted from `terrain-v1`);
+- geoid `~/.local/share/pe-m6-geoid/egm2008-25-v1/` (`source/`: the verified PROJ-data grid, its index and licence;
+  `window/`: what the build reads).
+
+Serve them together (`PE_TWIN_TILES3D_ROOT=<buildings> PE_TWIN_TERRAIN_ROOT=<terrain>`): the API refuses a pair
+converted with different geoid models, orthometric terrain, and every earlier tile format. Evidence:
+`~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/`. Build them again with
+
+```bash
+PE_M6_GEOID=~/.local/share/pe-m6-geoid/egm2008-25-v1/window PE_M6_TERRAIN=<ellipsoidal terrain> \
+    bash dev/m6/full-build.sh <NEW_OUTPUT_DIR> [<EVIDENCE_DIR>]
+```
+
+History, kept and not served by the current API: `…-lod1-v3-format3` (format /3, orthometric heights used as
+ellipsoidal), `…-lod1-v2` (format /2), `terrain-v1` (orthometric — the source of the converted terrain), and
+`…-lod1-v1`, `dev-nairobi-core`, `pe-m6/` (the lost first builder). Not made by this work and not touched:
+`…-lod1-v3`, `…-lod1-v4-ellipsoidal`, `terrain-v2-ellipsoidal` (written by another process on this machine on
+2026-12-03 / 04).

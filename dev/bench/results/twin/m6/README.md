@@ -51,3 +51,15 @@ onwards say how steady the machine's CPU was while they were taken. Nothing in `
 Targets (05): P-07 P75 ≤ 5 s and P95 ≤ 8 s; P-08 ≥ 30 FPS median and P95 ≤ 33.3 ms; P-09 ≤ 1,500 MB. P-07 and P-08
 are still missed as measured here; what that does and does not show is in 14 §12.5.
 
+## `vertical-datum-2026-12-04/` — the campaign on the corrected output (tile format /4, terrain /2)
+
+Same machine, network profile, procedure, sample sizes and thresholds as `hardening-2026-12-03/lc-format3/`; outputs
+`…-lod1-v4-ellipsoidal-s804e651c` and `terrain-v2-ellipsoidal-s804e651c`. Record: 14 §13.5.
+
+| Directory | What |
+|---|---|
+| `lc-format4/` | P-07 n = 100 (P75 8.5 s, P95 13.7 s — the CPU probe shows a **disturbed machine**: 13.6 % of samples > 4 × the fastest, one 5.9 s stall), P-08 + P-09 20 runs (15 FPS, P95 100 ms; tab 411 MB), P-10 200 clicks (200 selected, P95 132 ms), clicks diagnostic, timeline, frame-cost probe, CesiumJS (P-07 n = 27, P-08 5 runs) |
+| `lc-format4-p07-repeat/` | P-07 n = 100 repeated on a steadier machine (probe 4.1 % > 4 ×): P75 6.9 s, P95 8.7 s |
+
+Both P-07 runs are kept: the code and tiles are the same; the difference is the machine.
+

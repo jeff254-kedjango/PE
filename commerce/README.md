@@ -10,6 +10,11 @@ It has its own PostgreSQL + PostGIS database and its own port (:8003), and it ve
 the public key only. Design: [`../weespas_trade_architecture.md`](../weespas_trade_architecture.md) (§6–§8, the
 locked decisions). Project overview: [`../README.md`](../README.md).
 
+**Development plan.** Commerce's next development is planned as one work package in each milestone M7 – M13 (owner
+directive 2026-12-04): [15 — Commerce development plan](../docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md)
+(what each milestone builds, its acceptance criteria and tests, the open decisions OD-27 … OD-39). The status table
+below is the implementation as it stands; the plan's §3 maps it to the agreed product direction.
+
 ## Status
 
 | Area | State |

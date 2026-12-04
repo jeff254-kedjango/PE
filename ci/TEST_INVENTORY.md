@@ -415,3 +415,29 @@ Not in CI, as before: `dev/bench/twin/m6/run-profile.sh` (now on a virtual displ
 `twin/e2e/twin3d.pilot.cjs` (**NOT RUN** in this work: the campaign exercised the same view on the full format /3
 output at nine locations — 100 scenes usable and pickable, 200 of 200 selections).
 
+## Follow-up of 2026-12-04 (later) — M6 vertical datum corrected: tile format /4, terrain /2
+
+Owner approval of 2026-12-04 (14 §13): scene heights are WGS 84 ellipsoidal, h = H + N. Added, none removed or
+weakened; no skip added; no dependency added (the PNG codec of the terrain conversion is in `twin/tiles3d/png.py`).
+
+**Expectations changed deliberately**, each following the approved correction:
+
+| Was (format /3) | Is (format /4) | Why |
+|---|---|---|
+| a prism's foot is at `drawn_base_m` − skirt, its roof at `drawn_base_m` + height (scene heights = orthometric) | foot at `drawn_base_m` + `geoid_undulation_m` − skirt, roof at … + height; `drawn_base_m` / `base_elevation_m` stay orthometric | h = H + N |
+| a base applied twice is reported as "not applied exactly once" | the finding names the base **and** the geoid separation, and says whether N was applied twice or not at all | validator diagnosis |
+| the scene description says "EGM2008 orthometric … WITHOUT a geoid correction" | it says "WGS 84 ellipsoidal … h = H + N", with the source heights orthometric and the model's hash | the correction |
+| the browser test compares the terrain under a building with the orthometric surface level | terrain = surface + N (ellipsoidal) and ≠ the orthometric level; the building base = drawn base + N | both converted |
+| an output of format /1 or /2 is not served | /1, /2 **and /3** are not served; orthometric terrain (`pe-m6-terrain/1`) is not served | old outputs place the scene 12 – 30 m too high |
+
+| Suite | File | Tests | Added |
+|---|---|---:|---|
+| twin (row 6a) | `twin/tests/test_tiles3d.py` | 167 (was 155) | the geoid service equals PROJ's EGM2008 → WGS 84 operation on the real nodes around Nairobi CBD, Mombasa Island and Nakuru town (×3, fixture `twin/tests/fixtures/egm2008-excerpt.json`); h = H + N and its sign; bilinear interpolation, node registration, exactness at nodes, (lon, lat) order; refusals — outside the window, non-finite input, a missing node, never 0; the model files' hash / shape / model / range; the build needs a geoid and orthometric grids and refuses to convert twice, and a window that misses a building; tile frames and regions are ellipsoidal and the manifest says so; the validator names a missing, a doubled and a wrong N; the terrain is converted per pixel, once, with its source kept and neighbouring tiles continuous; buildings stand on the converted terrain |
+| twin (row 6a) | `twin/tests/test_twin_api_3d.py` | 32 (was 30) | the scene description says scene heights are ellipsoidal and terrain agrees (same model hash); orthometric terrain or terrain of another geoid model is refused at start-up |
+| insar-frontend (row 8) | `src/lib/twin3d/{glb,mesh,identity}.test.ts` | 130 in the suite (unchanged count) | assertions changed in place: format /4, `geoid_undulation_m` read, heights ellipsoidal, flattening removes drawn base + N, N absent → refused |
+| browser (row 8a) | `twin/e2e/twin3d.e2e.cjs` | 8 (unchanged count) | terrain and building base ellipsoidal in the browser; orthometric-as-ellipsoidal visibly off the ground |
+
+Fixtures: the client's SYNTHETIC tiles regenerated in /4 (`dev/m6/make-frontend-tile-fixture.py`, with the SYNTHETIC
+geoid of `tiles3d_support.write_geoid`); `twin/tests/fixtures/egm2008-excerpt.json` holds 4 × 4 real EGM2008 nodes
+around three places (Public Domain) and PROJ 8.2.1's results — no geoid grid is in the repository.
+

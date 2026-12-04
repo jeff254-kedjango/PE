@@ -40,7 +40,7 @@ Tileset size and build time.
 |---|---|
 | OGC 3D Tiles 1.1 as the standard for organising and streaming the twin's 3D building data | **Approved by the Project Owner** |
 | glTF / GLB as the building geometry payload | **Approved by the Project Owner** |
-| Terrain delivered into the same scene, keeping its source and vertical reference | required by the approval; implemented (14 §11.4) — the vertical reference is stated with its limitation, not corrected |
+| Terrain delivered into the same scene, keeping its source and vertical reference | required by the approval; implemented (14 §11.4); since 2026-12-04 in WGS 84 ellipsoidal heights with the EGM2008 orthometric source kept (owner approval; 14 §13) |
 | Conformance and integration | to be demonstrated, not assumed: validation record below |
 | Frontend renderer (MapLibre + deck.gl, or CesiumJS for the 3D view) | **not decided here**; under technical evaluation (ADR-0007; evidence in 14 §11.7) |
 | CityJSON / CityGML / IFC | unchanged from the original text; not built in M6 |
@@ -49,6 +49,18 @@ Tileset size and build time.
 
 The first entry below was written on 2026-12-03 **before** the owner's approval, when the status was still
 "Recommended — awaiting validation (M6)"; it is kept as written. The second entry is the state after the approval.
+
+**2026-12-04 (later) — vertical datum corrected (builder 4.0.0, format `pe-m6-lod1-tileset/4`, terrain `pe-m6-terrain/2`;
+record: [14 §13](../14-m6-3d-twin-baseline.md)).** Owner approval of 2026-12-04: the scene uses WGS 84 ellipsoidal
+heights, as 3D Tiles defines them — h = H + N, N the EGM2008 geoid undulation at each building and each terrain pixel;
+the EGM2008 orthometric source values are kept beside them. This settles the "vertical reference" line of the
+approval table above for buildings and terrain together.
+
+| Aspect | Evidence |
+|---|---|
+| Conformance: OGC 3D Tiles 1.1 + glTF 2.0 | Full output — 4,563,860 buildings, 9,831 tiles: project validator (deep, reconciled with the M4 run, every building's N checked against the model) 0 findings; CesiumGS `3d-tiles-validator` 0.6.1 0 errors, 0 warnings |
+| Heights | regions, tile transforms and vertices ellipsoidal; geoid service equal to PROJ's EGM2008 → WGS 84 operation to 5 × 10⁻⁷ m at 24 337 points |
+| Integration | API serves only ellipsoidal terrain converted with the same model as the tiles; both renderer paths draw tiles and terrain in the one reference |
 
 **2026-12-04 — hardening (builder 3.0.0, format `pe-m6-lod1-tileset/3`; record: [14 §12](../14-m6-3d-twin-baseline.md)).**
 The decision is unchanged; this is what its implementation now is, and that it still conforms. The tiling uses more

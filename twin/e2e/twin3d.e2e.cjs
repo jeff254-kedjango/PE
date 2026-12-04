@@ -83,19 +83,27 @@ test('3D opens from the 2D client, streams buildings over terrain, navigates, an
   const some = await hook(page, 'buildings', 3);
   // (M6-E04, terrain present) — and the base elevation is in the drawn scene exactly once: the point deck.gl draws
   // at (lon, lat, drawn base) is the point MapLibre itself puts that ground position at, on the terrain surface.
+  // 14 §13: scene heights are WGS 84 ellipsoidal, h = H + N. The terrain (converted per pixel) and the buildings
+  // (converted per building) both carry N; the panel's numbers (drawnBaseM, baseElevationM) stay orthometric.
   let placed = 0;
   for (const b of some.slice(0, 8)) {
     const ground = await hook(page, 'terrainElevation', b.lon, b.lat);
-    expect(Math.abs(ground - T.surface_m)).toBeLessThan(1.5);
-    expect(Math.abs(b.drawnBaseM - ground)).toBeLessThan(1.5);
+    expect(b.geoidUndulationM).toBeLessThan(-10);                                  // the SYNTHETIC geoid: −16 m here
+    expect(Math.abs(ground - (T.surface_m + b.geoidUndulationM))).toBeLessThan(1.5);   // the terrain is ellipsoidal
+    expect(Math.abs(ground - T.surface_m)).toBeGreaterThan(10);                    // … not the orthometric surface
+    const baseH = b.drawnBaseM + b.geoidUndulationM;                               // where the prism stands
+    expect(Math.abs(baseH - ground)).toBeLessThan(1.5);
     if (b.baseElevationM !== null) expect(b.baseElevationM).toBe(b.drawnBaseM);    // known: drawn from it
-    expect(b.top - b.drawnBaseM).toBeCloseTo(b.heightM, 1);                        // the prism is as tall as its metadata
-    expect(b.drawnBaseM - b.foot).toBeCloseTo(3, 1);                               // … and starts 3 m (the skirt) below
-    const drawn = await hook(page, 'project', b.lon, b.lat, b.drawnBaseM);
+    expect(b.top - baseH).toBeCloseTo(b.heightM, 1);                               // the prism is as tall as its metadata
+    expect(baseH - b.foot).toBeCloseTo(3, 1);                                      // … and starts 3 m (the skirt) below
+    const drawn = await hook(page, 'project', b.lon, b.lat, baseH);
     const onGround = await hook(page, 'groundPoint', b.lon, b.lat);
-    expect(Math.hypot(drawn.x - onGround.x, drawn.y - onGround.y)).toBeLessThan(3);
-    const twice = await hook(page, 'project', b.lon, b.lat, 2 * b.drawnBaseM);     // what a double application would draw
+    const off = Math.hypot(drawn.x - onGround.x, drawn.y - onGround.y);
+    expect(off).toBeLessThan(3);
+    const twice = await hook(page, 'project', b.lon, b.lat, 2 * baseH);            // what a double application would draw
     expect(Math.hypot(twice.x - onGround.x, twice.y - onGround.y)).toBeGreaterThan(200);
+    const orthometric = await hook(page, 'project', b.lon, b.lat, b.drawnBaseM);   // H used as h: 16 m too high
+    expect(Math.hypot(orthometric.x - onGround.x, orthometric.y - onGround.y)).toBeGreaterThan(off + 4);
     placed++;
   }
   expect(placed).toBeGreaterThan(3);
@@ -315,8 +323,8 @@ test('M6-E03: an unknown surface elevation is shown as unknown — not 0, not th
   // it is still drawn, at the terrain like its neighbours, and can be picked
   const b = await hook(page, 'find', T.unknown_elevation);
   expect(b.baseElevationM).toBeNull();
-  expect(b.drawnBaseM).toBe(T.surface_m);
-  expect(b.foot).toBeCloseTo(T.surface_m - 3, 1);
+  expect(b.drawnBaseM).toBe(T.surface_m);                                          // orthometric, as the data says
+  expect(b.foot).toBeCloseTo(T.surface_m + b.geoidUndulationM - 3, 1);             // drawn ellipsoidal (h = H + N)
   await page.getByTestId('building-panel-close').click();
   const at = await locate(page, T.unknown_elevation);
   await page.mouse.click(at.x, at.y);

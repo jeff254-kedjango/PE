@@ -11,15 +11,21 @@ from __future__ import annotations
 # /3 (builder 3.0.0): tiles for a 10 Mbps link (05 P-07) — REPLACE refinement (a view loads the tiles it shows, not
 # their ancestors), smaller leaf tiles, shared vertices without stored normals, the county tree cut into external
 # subtree tilesets, `building_ref` stored only when it differs from the candidate reference (README "Format /3").
-FORMAT = "pe-m6-lod1-tileset/3"          # the on-disk format of the tiles, tilesets and manifest
-BUILDER_VERSION = "3.0.0"                # 1.0.0 was the M6 builder whose source was lost on 2026-12-03 (README "History")
-SCHEMA_ID = "pe_m6_lod1_building_3"      # EXT_structural_metadata schema id of the per-building property table
+# /4 (builder 4.0.0): vertical datum corrected (owner approval 2026-12-04; 14 §13). Every scene position — vertex,
+# tile origin, bounding region — is a WGS 84 ellipsoidal height h = H + N, with H the EGM2008 orthometric surface value
+# and N the EGM2008 geoid undulation AT THE BUILDING (geoid.py). The source values stay as they are: `base_elevation_m`
+# and `drawn_base_m` are orthometric, and `geoid_undulation_m` says what was added. /1 – /3 outputs (orthometric used
+# as ellipsoidal) are not read as /4.
+FORMAT = "pe-m6-lod1-tileset/4"          # the on-disk format of the tiles, tilesets and manifest
+BUILDER_VERSION = "4.0.0"                # 1.0.0 was the M6 builder whose source was lost on 2026-12-03 (README "History")
+SCHEMA_ID = "pe_m6_lod1_building_4"      # EXT_structural_metadata schema id of the per-building property table
 NO_ELEVATION = -9999.0                   # noData of `base_elevation_m`: no surface value exists for the building
-VERTICAL_REFERENCE = ("Heights are the elevations of the Copernicus GLO-30 DSM: EGM2008 orthometric metres. They are "
-                      "written where 3D Tiles expects heights above the WGS 84 ellipsoid WITHOUT a geoid correction "
-                      "(no EGM2008 geoid model is available to the build). Buildings and the terrain tiles share this "
-                      "convention and agree with each other; an absolute ellipsoidal height differs by the local geoid "
-                      "undulation, which is not applied and not stated here.")
+ORTHOMETRIC_DATUM = "EGM2008 orthometric height, metres (as delivered)"     # what the elevation grids must say
+VERTICAL_REFERENCE = ("Scene heights (vertices, tile origins, bounding regions, terrain tiles) are WGS 84 ellipsoidal "
+                      "heights (EPSG:4979), h = H + N: H is the Copernicus GLO-30 DSM elevation, EGM2008 orthometric "
+                      "(EPSG:3855), and N the EGM2008 geoid undulation at the building (2.5' grid, bilinear). The "
+                      "source elevation H is kept unchanged in `base_elevation_m` / `drawn_base_m`; "
+                      "`geoid_undulation_m` is the N that was added.")
 GENERATOR = "PE twin/tiles3d"
 STANDARD = "OGC 3D Tiles 1.1; glTF 2.0 with EXT_mesh_features and EXT_structural_metadata"
 LOD = "LoD1 (flat-roof prism over the footprint)"

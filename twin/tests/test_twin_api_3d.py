@@ -25,11 +25,14 @@ from .test_twin_api import err
 def content(ws1_runs, tmp_path_factory):  # noqa: F811
     base = tmp_path_factory.mktemp("m6-api")
     grids = S.write_grids(base / "elevation")
+    geoid_dir = S.write_geoid(base / "geoid")
     out = base / "tiles"
     # tiny tiles and tiny subtree files: the fixture has tens of buildings; the tree must have depth and be cut into
     # external subtree tilesets, as a real county's is (format /3)
-    builder.build(ws1_runs["a"], out, grids, workers=1, max_per_tile=6, parent_keep=3, subtree_max_tiles=3, log=lambda *_: None)
-    return {"base": base, "grids": grids, "tiles": out, "terrain": S.write_terrain(base / "terrain"),
+    builder.build(ws1_runs["a"], out, grids, workers=1, max_per_tile=6, parent_keep=3, subtree_max_tiles=3,
+                  geoid_dir=geoid_dir, log=lambda *_: None)
+    return {"base": base, "grids": grids, "geoid": geoid_dir, "tiles": out,
+            "terrain": S.write_terrain(base / "terrain", geoid_dir=geoid_dir),
             "manifest": S.manifest(out)}
 
 
@@ -219,16 +222,38 @@ def test_the_scene_description_states_the_elevation_rules_and_the_vertical_refer
     e = api3d.client.get("/v1/3d", headers=api3d.user()).json()["buildings"]["elevation"]
     assert e["no_data"] == -9999.0
     assert e["buildings_without_surface_elevation"] == content["manifest"]["elevation"]["buildings_without_surface_elevation"] == 0
-    assert "EGM2008 orthometric" in e["vertical_reference"] and "WITHOUT a geoid correction" in e["vertical_reference"]
+    assert "WGS 84 ellipsoidal" in e["vertical_reference"] and "h = H + N" in e["vertical_reference"]
+    assert "EGM2008 orthometric" in e["vertical_reference"]                        # what the source values are
+
+
+def test_the_scene_description_says_scene_heights_are_ellipsoidal_and_terrain_agrees(api3d, content):
+    """14 §13: buildings and terrain are both WGS 84 ellipsoidal, converted with the same EGM2008 model — and the
+    scene description says so, with the model's hash."""
+    info = api3d.client.get("/v1/3d", headers=api3d.user()).json()
+    v, t = info["buildings"]["vertical"], info["terrain"]
+    assert v["relation"] == "h = H + N" and v["scene_heights"].startswith("WGS 84 ellipsoidal")
+    assert "EGM2008 orthometric" in v["source_heights"] and v["geoid_model"] == "EGM2008"
+    assert t["vertical_datum"].startswith("WGS 84 ellipsoidal") and t["geoid_sha256"] == v["geoid_sha256"]
+
+
+def test_orthometric_terrain_or_terrain_of_another_geoid_model_is_not_served(ops, keys, content, tmp_path):  # noqa: F811
+    """Orthometric terrain (pe-m6-terrain/1) under ellipsoidal buildings would put them 12 – 30 m apart; terrain
+    converted with another geoid model would not meet the buildings either. Both are refused at start-up."""
+    with pytest.raises(ConfigurationError, match="convert it with"):
+        api_tiles._load_terrain(str(content["terrain"].with_name(content["terrain"].name + "-orthometric")))
+    other_geoid = S.write_geoid(tmp_path / "other", n=lambda lo, la: S.synthetic_n(lo, la) + 0.5)
+    other = S.write_terrain(tmp_path / "terrain", geoid_dir=other_geoid)
+    with pytest.raises(ConfigurationError, match="different geoid models"):
+        Api(ops, keys, env={"TWIN_TILES3D_ROOT": str(content["tiles"]), "TWIN_TERRAIN_ROOT": str(other)})
 
 
 def test_an_output_of_another_format_version_is_not_served(content, tmp_path):
-    """/1 tiles wrote an unknown surface elevation as 0; /2 tiles refine additively and store normals: an output of
-    either is refused rather than read as /3."""
+    """/1 tiles wrote an unknown surface elevation as 0; /2 tiles refine additively and store normals; /1 – /3 use
+    orthometric heights as ellipsoidal (12 – 30 m too high): an output of any of them is refused, not read as /4."""
     out = S.copy_output(content["tiles"], tmp_path / "t")
     m = S.manifest(out)
-    assert m["format"] == "pe-m6-lod1-tileset/3"
-    for old in ("pe-m6-lod1-tileset/2", "pe-m6-lod1-tileset/1"):
+    assert m["format"] == "pe-m6-lod1-tileset/4"
+    for old in ("pe-m6-lod1-tileset/3", "pe-m6-lod1-tileset/2", "pe-m6-lod1-tileset/1"):
         m["format"] = old
         (out / "tileset-manifest.json").write_text(json.dumps(m))
         with pytest.raises(ConfigurationError, match="rebuild it with the current builder"):
@@ -257,7 +282,8 @@ def test_a_picked_building_resolves_through_the_existing_lookup_and_a_candidate_
     map_path = tmp_path / "identity-map.json"
     map_path.write_text(json.dumps(doc))
     out = tmp_path / "tiles"
-    builder.build(ops.runs["a"], out, content["grids"], workers=1, identity_map=map_path, max_per_tile=6,
+    builder.build(ops.runs["a"], out, content["grids"], workers=1, identity_map=map_path, geoid_dir=content["geoid"],
+                  max_per_tile=6,
                   parent_keep=3, log=lambda *_: None)
     summary, findings = validate.validate(out, deep=True, inventory_run=ops.runs["a"])
     assert findings == [] and summary["wsp_id_rows"] == stats["pairs"] and summary["identity_scope"] == "test"

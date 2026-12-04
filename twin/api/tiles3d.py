@@ -33,6 +33,7 @@ from fastapi.responses import FileResponse, Response
 from PE.twin.db import ConfigurationError
 
 from PE.twin.tiles3d import FORMAT as TILE_FORMAT
+from PE.twin.tiles3d.terrain import TERRAIN_FORMAT
 
 from .auth import Principal, authenticate
 from .errors import ApiError
@@ -88,7 +89,13 @@ def _load_tiles(root: str, production: bool) -> _Index:
                     "elevation": {"no_data": m["elevation"]["no_data"],
                                   "buildings_without_surface_elevation":
                                       m["elevation"]["buildings_without_surface_elevation"],
-                                  "vertical_reference": m["terrain"]["vertical_reference"]}}
+                                  "vertical_reference": m["terrain"]["vertical_reference"]},
+                    # 14 §13: scene heights are ellipsoidal (h = H + N); the source elevations are orthometric
+                    "vertical": {"scene_heights": m["vertical"]["scene_heights"],
+                                 "source_heights": m["vertical"]["source_heights"],
+                                 "relation": m["vertical"]["relation"],
+                                 "geoid_model": m["vertical"]["geoid"]["model"],
+                                 "geoid_sha256": m["vertical"]["geoid"]["sha256"]}}
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ConfigurationError(f"TWIN_TILES3D_ROOT: unreadable M6 manifest ({type(exc).__name__}: {exc})") from None
     return idx
@@ -101,6 +108,11 @@ def _load_terrain(root: str) -> _Index:
     base = Path(root)
     try:
         m = json.loads((base / "terrain-manifest.json").read_text())
+        if m.get("format") != TERRAIN_FORMAT:
+            # orthometric terrain (pe-m6-terrain/1) under ellipsoidal buildings would put them 12 – 30 m apart
+            raise ConfigurationError(f"TWIN_TERRAIN_ROOT names terrain of format {m.get('format')!r}; this API serves "
+                                     f"{TERRAIN_FORMAT!r} (WGS 84 ellipsoidal heights) — convert it with "
+                                     f"`python -m PE.twin.tiles3d terrain-ellipsoidal`")
         for t in json.loads((base / "terrain-tiles.json").read_text()):
             rel = f"{int(t['z'])}/{int(t['x'])}/{int(t['y'])}.png"
             idx.files[rel] = (base / "terrain" / rel, "image/png", t["sha256"])
@@ -108,8 +120,8 @@ def _load_terrain(root: str) -> _Index:
         idx.info = {"available": True, "tiles": "/v1/3d/terrain/{z}/{x}/{y}.png", "tile_size": 256,
                     "encoding": "terrarium", "min_zoom": m["min_zoom"], "max_zoom": m["max_zoom"],
                     "tile_scheme": m.get("tile_scheme"), "surface": m.get("surface"),
-                    "vertical_datum": next((c["grid"].get("vertical_datum") for c in m.get("counties", {}).values()),
-                                           None),
+                    "vertical_datum": m["vertical_datum"],
+                    "geoid_sha256": m["vertical"]["geoid"]["sha256"],
                     "bounds": ([min(e[0] for e in extents), min(e[1] for e in extents), max(e[2] for e in extents),
                                 max(e[3] for e in extents)] if extents else None),
                     "counties": {k: {"extent": c["extent"]} for k, c in sorted(m.get("counties", {}).items())}}
@@ -183,6 +195,10 @@ def _serve(idx: _Index, key: str, request: Request, what: str, compressed: "_Com
 def register(app, settings, responses=None) -> None:
     tiles = _load_tiles(settings.tiles3d_root, settings.production)
     terrain = _load_terrain(settings.terrain_root)
+    if (tiles.info.get("available") and terrain.info.get("available")
+            and tiles.info["vertical"]["geoid_sha256"] != terrain.info["geoid_sha256"]):
+        raise ConfigurationError("TWIN_TILES3D_ROOT and TWIN_TERRAIN_ROOT were converted with different geoid models: "
+                                 "buildings and terrain would not meet")
     app.state.tiles3d, app.state.terrain = tiles, terrain
     compressed = _Compressed()
 

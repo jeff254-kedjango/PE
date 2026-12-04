@@ -27,9 +27,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import (BUILDER_VERSION, COUNTIES, DISTRIBUTION, FORMAT, HEIGHT_SOURCE_REPORTED, LOD, NO_ELEVATION, STANDARD,
-               VERTICAL_REFERENCE, Tiles3DError,
-               durable, elevation, glb, heights, identity, inventory, mesh, quadtree, tileset, validate, wkb)
+from . import (BUILDER_VERSION, COUNTIES, DISTRIBUTION, FORMAT, HEIGHT_SOURCE_REPORTED, LOD, NO_ELEVATION,
+               ORTHOMETRIC_DATUM, STANDARD, VERTICAL_REFERENCE, Tiles3DError,
+               durable, elevation, geoid, glb, heights, identity, inventory, mesh, quadtree, tileset, validate, wkb)
 
 FALLBACK_RULE = (f"the nearest surface value of the grid within {elevation.NEAREST_REACH_CELLS} cells of the "
                  f"centroid, else 0")
@@ -95,9 +95,10 @@ class _Inline:
 _W: dict = {}
 
 
-def _worker_init(elevation_dir, identity_path, run_id):
+def _worker_init(elevation_dir, identity_path, run_id, geoid_dir):
     _W["grids"] = {}
     _W["elevation_dir"] = Path(elevation_dir)
+    _W["geoid"] = geoid.load(Path(geoid_dir), verify=False)                     # the parent verified it
     _W["identity"] = identity.load(Path(identity_path) if identity_path else None, run_id)
 
 
@@ -109,8 +110,14 @@ def _grid(county):
 
 
 def build_tile(rows, county: str, path: str, tile_no: int, plan_digest: str, params: Params, grid, idmap,
-               tiles_dir: Path, leaf: bool = True) -> dict:
-    """Mesh, encode, self-validate and durably publish one tile; -> its journal record."""
+               tiles_dir: Path, leaf: bool = True, model: "geoid.Geoid | None" = None) -> dict:
+    """Mesh, encode, self-validate and durably publish one tile; -> its journal record.
+
+    Heights: `surface` / `base` are EGM2008 ORTHOMETRIC (the grid's values, kept in the metadata as they are); every
+    scene position is ELLIPSOIDAL, h = H + N with N at the building's centroid (one N per building, so the prism
+    stays level and as tall as its metadata says)."""
+    if model is None:
+        raise Tiles3DError("a geoid model is required: scene heights are ellipsoidal (h = H + N)")
     n = len(rows)
     lon = np.array([r[3] for r in rows], dtype=np.float64)
     lat = np.array([r[4] for r in rows], dtype=np.float64)
@@ -137,9 +144,11 @@ def build_tile(rows, county: str, path: str, tile_no: int, plan_digest: str, par
         h_kind.append(kind)
         if note:
             notes[note] = notes.get(note, 0) + 1
+    undulation = model.undulation(lon, lat)                   # N (m) at each building; raises outside the model
+    base_h = base + undulation                                # ellipsoidal height of the drawn base (scene position)
     origin = (round(0.5 * (float(lon.min()) + float(lon.max())), 7), round(0.5 * (float(lat.min()) + float(lat.max())), 7),
-              round(float(base.mean()), 1))
-    m = mesh.build(geoms, base - params.skirt_m, base + h_m, origin, params.min_tolerance_m)
+              round(float(base_h.mean()), 1))                 # the tile frame's origin: an ellipsoidal height too
+    m = mesh.build(geoms, base_h - params.skirt_m, base_h + h_m, origin, params.min_tolerance_m)
     not_drawn = [[rows[k][1], unreadable.get(k, reason)] for k, reason in m.not_drawn]
     rec = {"path": path, "tile_no": tile_no, "leaf": bool(leaf), "plan_digest": plan_digest, "planned": n,
            "features": len(m.kept), "not_extruded": not_drawn, "height_notes": notes, "geometry_ops": {
@@ -160,7 +169,8 @@ def build_tile(rows, county: str, path: str, tile_no: int, plan_digest: str, par
         "height_m": h_m[kept].astype(np.float32), "height_kind": [h_kind[k] for k in kept],
         "levels": levels[kept],
         "base_elevation_m": np.where(has_surface[kept], surface[kept], NO_ELEVATION).astype(np.float32),
-        "drawn_base_m": base[kept].astype(np.float32)}
+        "drawn_base_m": base[kept].astype(np.float32),
+        "geoid_undulation_m": undulation[kept].astype(np.float32)}
     if any(r[2] for r in refs):
         table["building_ref"] = [r[0] for r in refs]      # only where it says something candidate_id does not
     extras = {"county": county, "tile": path, "processing_run_id": params.processing_run_id,
@@ -168,11 +178,11 @@ def build_tile(rows, county: str, path: str, tile_no: int, plan_digest: str, par
     data = glb.encode(m.positions, m.feature_ids, m.indices, table, extras)
     # extent of what is drawn: the ring vertices of the kept features, wall foot to roof
     ext = np.concatenate([ring for k in kept for poly in geoms[k] for ring in poly])
-    z = [float((base[kept] - params.skirt_m).min()), float((base[kept] + h_m[kept]).max())]
+    z = [float((base_h[kept] - params.skirt_m).min()), float((base_h[kept] + h_m[kept]).max())]     # ellipsoidal
     transform = mesh.geodesy.enu_to_ecef_matrix(*origin)
     # never publish a tile the validator would refuse
     found = validate.check_tile(glb.decode(data), True, params.nominal_height_m, params.max_source_height_m,
-                                params.skirt_m, params.identity_scope, transform,
+                                params.skirt_m, params.identity_scope, transform, model,
                                 mesh.geodesy.region(float(ext[:, 0].min()), float(ext[:, 1].min()),
                                                     float(ext[:, 0].max()), float(ext[:, 1].max()), z[0], z[1]))
     if found:
@@ -209,17 +219,17 @@ def _build_batch(staged, county, tiles, params_dict, tiles_dir):
     out = []
     for tile_no, path, digest, leaf in tiles:
         out.append(build_tile(rows[tile_no], county, path, tile_no, digest, params, _grid(county), _W["identity"],
-                              Path(tiles_dir), leaf))
+                              Path(tiles_dir), leaf, _W["geoid"]))
     return out, _peak_rss_mb()
 
 
 # ---- orchestration --------------------------------------------------------------------------------------------------
-def _fingerprint(run, grids, idmap, params: Params, counties) -> dict:
+def _fingerprint(run, grids, idmap, params: Params, counties, model) -> dict:
     p = asdict(params)
     p["bbox"] = [list(b) for b in params.bbox] if params.bbox else None
     return {"format": FORMAT, "builder_version": BUILDER_VERSION, "counties": list(counties), "params": p,
             "run_manifest_sha256": run.manifest_sha256, "identity_map_sha256": idmap.sha256,
-            "elevation": [grids[c].provenance() for c in counties]}
+            "elevation": [grids[c].provenance() for c in counties], "geoid": model.provenance()}
 
 
 def _record_ok(rec: dict, digest: str, county_dir: Path) -> bool:
@@ -237,7 +247,7 @@ def _record_ok(rec: dict, digest: str, county_dir: Path) -> bool:
 
 def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, workers: int = 4, resume: bool = False,
           bbox=None, identity_map: Path | None = None, expect_manifest_sha256: str | None = None,
-          memory_limit: str = "2GB", log=print, **overrides) -> dict:
+          memory_limit: str = "2GB", log=print, geoid_dir: Path | None = None, **overrides) -> dict:
     t_start = time.time()
     out, elevation_dir = Path(out), Path(elevation_dir)
     counties = tuple(counties)
@@ -250,7 +260,17 @@ def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, work
     if not (0 < params.parent_keep <= params.max_per_tile) or params.nominal_height_m <= 0 or params.skirt_m < 0:
         raise Tiles3DError("invalid tiling or height parameters")
     grids = {c: elevation.load_grid(elevation_dir, c) for c in counties}          # content hashes verified here
-    fp = _fingerprint(run, grids, idmap, params, counties)
+    # h = H + N is applied to ORTHOMETRIC grids only, and only once: a grid that says anything else (ellipsoidal,
+    # already converted, unstated) is refused rather than converted
+    for c, g in grids.items():
+        if g.meta.get("vertical_datum") != ORTHOMETRIC_DATUM:
+            raise Tiles3DError(f"elevation grid {c}: vertical datum {g.meta.get('vertical_datum')!r} is not "
+                               f"{ORTHOMETRIC_DATUM!r}; the geoid correction is applied to EGM2008 orthometric "
+                               f"heights only")
+    if geoid_dir is None:
+        raise Tiles3DError("--geoid is required: scene heights are WGS 84 ellipsoidal, h = H + N (EGM2008)")
+    model = geoid.load(Path(geoid_dir))                                             # its SHA-256 verified here
+    fp = _fingerprint(run, grids, idmap, params, counties, model)
     fp_sha = _sha(fp)
 
     work = out / "_work"
@@ -274,7 +294,8 @@ def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, work
     ctx = multiprocessing.get_context("spawn")
     report = {"counties": {}, "workers": workers}
     county_out, peak_worker = {}, 0.0
-    initargs = (str(elevation_dir), str(identity_map) if identity_map else None, run.processing_run_id)
+    initargs = (str(elevation_dir), str(identity_map) if identity_map else None, run.processing_run_id,
+                str(geoid_dir))
     executor = (_Inline(_worker_init, initargs) if workers == 1 else
                 ProcessPoolExecutor(max_workers=workers, mp_context=ctx, initializer=_worker_init, initargs=initargs))
     with executor as pool:
@@ -388,12 +409,20 @@ def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, work
             "levels": "OSM building:levels when exactly one non-negative integer value exists; never derived from a "
                       "height"},
         "terrain": {"grids": fp["elevation"], "vertical_reference": VERTICAL_REFERENCE},
+        "vertical": {"scene_heights": "WGS 84 ellipsoidal height (EPSG:4979), metres",
+                     "source_heights": "EGM2008 orthometric height (EPSG:3855), metres — base_elevation_m, "
+                                       "drawn_base_m, the elevation grids",
+                     "relation": geoid.RELATION, "applied_at": "the building's centroid, one N per building",
+                     "property": "geoid_undulation_m (N, per building)", "geoid": fp["geoid"],
+                     "approved": "Project Owner, 2026-12-04 (14 §13)"},
         "elevation": {
             "base_elevation_m": "surface elevation at the building's centroid, bilinear in the county grid; "
                                 f"{NO_ELEVATION:g} (noData) where no surface value exists — unknown, never zero",
             "no_data": NO_ELEVATION,
             "drawn_base_m": "where the prism is drawn from: base_elevation_m when known, otherwise a drawing fallback "
-                            "(" + FALLBACK_RULE + ") that is not an elevation",
+                            "(" + FALLBACK_RULE + ") that is not an elevation; orthometric like the grid",
+            "geoid_undulation_m": "EGM2008 geoid undulation N at the building's centroid; the prism is drawn from "
+                                  "drawn_base_m + geoid_undulation_m (ellipsoidal)",
             "buildings_without_surface_elevation": sum(m["no_surface"] for m in county_out.values())},
         "tiling": {"refine": "REPLACE",
                    "rule": "a leaf tile holds every building of its area; an inner tile holds the parent_keep largest "

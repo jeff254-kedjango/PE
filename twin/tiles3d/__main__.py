@@ -1,9 +1,11 @@
 """M6 LoD1 building tiles from an M4 inventory run (OGC 3D Tiles 1.1 / glTF 2.0).
 
-  python -m PE.twin.tiles3d build <M4_RUN> --out <OUTPUT> --elevation <ELEVATION> [--workers 4] [--resume]
+  python -m PE.twin.tiles3d build <M4_RUN> --out <OUTPUT> --elevation <ELEVATION> --geoid <GEOID> [--workers 4] [--resume]
                                  [--counties mombasa,nairobi,nakuru] [--bbox W,S,E,N ...] [--identity-map FILE]
                                  [--expect-manifest-sha256 SHA]
-  python -m PE.twin.tiles3d validate <OUTPUT> [--deep] [--inventory <M4_RUN>] [--json FILE]
+  python -m PE.twin.tiles3d validate <OUTPUT> [--deep] [--inventory <M4_RUN>] [--geoid <GEOID>] [--json FILE]
+  python -m PE.twin.tiles3d geoid-prepare <us_nga_egm08_25.tif> --out <GEOID>      (the EGM2008 window of the build)
+  python -m PE.twin.tiles3d terrain-ellipsoidal <TERRAIN_V1> --out <NEW_TERRAIN> --geoid <GEOID> [--inputs <DSM_DIR>]
   python -m PE.twin.tiles3d inspect <DIRECTORY> [--deep] [--json FILE]      (tiles without a manifest; read-only)
   python -m PE.twin.tiles3d terrain-verify <TERRAIN_DIR> [--inputs <DSM_DIR>] [--json FILE]
   python -m PE.twin.tiles3d identity-map <PROCESSING_RUN_ID> --out FILE     (reads the registry of TWIN_DATABASE_URL)
@@ -61,14 +63,29 @@ def _cmd_build(a) -> int:
     result = builder.build(a.run, a.out, a.elevation, counties=a.counties, workers=a.workers, resume=a.resume,
                            bbox=a.bbox, identity_map=a.identity_map, expect_manifest_sha256=a.expect_manifest_sha256,
                            memory_limit=a.memory_limit, max_per_tile=a.max_per_tile, parent_keep=a.parent_keep,
-                           nominal_height_m=a.nominal_height_m)
+                           nominal_height_m=a.nominal_height_m, geoid_dir=a.geoid)
     print(json.dumps(result, indent=1))
     return 0
 
 
 def _cmd_validate(a) -> int:
     from . import validate
-    return _emit(*validate.validate(a.out, deep=a.deep, inventory_run=a.inventory), a.json, "validate")
+    return _emit(*validate.validate(a.out, deep=a.deep, inventory_run=a.inventory, geoid_dir=a.geoid), a.json,
+                 "validate")
+
+
+def _cmd_geoid_prepare(a) -> int:
+    from . import geoid
+    meta = geoid.prepare(a.source, a.out)
+    print(json.dumps({k: meta[k] for k in ("format", "model", "rows", "cols", "west_node", "north_node", "sha256",
+                                           "min_m", "max_m")}, indent=1))
+    return 0
+
+
+def _cmd_terrain_ellipsoidal(a) -> int:
+    from . import terrain_datum
+    print(json.dumps(terrain_datum.convert(a.terrain, a.out, a.geoid, a.inputs), indent=1))
+    return 0
 
 
 def _cmd_inspect(a) -> int:
@@ -109,6 +126,8 @@ def main(argv=None) -> int:
     p.add_argument("run", type=Path)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--elevation", type=Path, required=True, help="directory of <county>.npy/.json elevation grids")
+    p.add_argument("--geoid", type=Path, required=True,
+                   help="EGM2008 geoid window (geoid-prepare): scene heights are h = H + N")
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--resume", action="store_true")
     p.add_argument("--counties", type=_counties, default=COUNTIES)
@@ -124,6 +143,7 @@ def main(argv=None) -> int:
     p.add_argument("out", type=Path)
     p.add_argument("--deep", action="store_true")
     p.add_argument("--inventory", type=Path)
+    p.add_argument("--geoid", type=Path, help="the geoid model of the build: check it and every building's N")
     p.add_argument("--json", type=Path)
     p.set_defaults(fn=_cmd_validate)
     p = sub.add_parser("inspect", help="look at tiles that have no manifest (read-only)")
@@ -131,6 +151,16 @@ def main(argv=None) -> int:
     p.add_argument("--deep", action="store_true")
     p.add_argument("--json", type=Path)
     p.set_defaults(fn=_cmd_inspect)
+    p = sub.add_parser("geoid-prepare", help="extract the EGM2008 window the build uses from the PROJ-data grid")
+    p.add_argument("source", type=Path)
+    p.add_argument("--out", type=Path, required=True)
+    p.set_defaults(fn=_cmd_geoid_prepare)
+    p = sub.add_parser("terrain-ellipsoidal", help="convert verified orthometric terrain to ellipsoidal (h = H + N)")
+    p.add_argument("terrain", type=Path)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--geoid", type=Path, required=True)
+    p.add_argument("--inputs", type=Path, help="GLO-30 input directory: verify the source terrain against it first")
+    p.set_defaults(fn=_cmd_terrain_ellipsoidal)
     p = sub.add_parser("terrain-verify", help="verify M6 terrain output against its manifest")
     p.add_argument("terrain", type=Path)
     p.add_argument("--inputs", type=Path, help="directory of the GLO-30 input files named by the manifest")

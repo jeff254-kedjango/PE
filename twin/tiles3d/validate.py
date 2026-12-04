@@ -14,7 +14,9 @@ With --deep (decodes every tile):
   counter-clockwise from above, walls vertical — tiles store no normals), and per building a closed outward-facing
   prism (divergence theorem: the faces enclose roof area x height) of the height its metadata states; metadata —
   identity, height and evidence rules; every candidate in exactly one LEAF tile, no wsp_id twice, and an inner tile
-  shows only buildings its leaves have.
+  shows only buildings its leaves have; vertical datum — every prism's foot at drawn_base_m + geoid_undulation_m −
+  skirt (ellipsoidal; orthometric used as ellipsoidal, or N applied twice, is named as such), and with --geoid every
+  building's N equal to the recorded EGM2008 model at the building.
 With --inventory RUN (implies the per-building pass):
   accounting — per county, the candidates in the tiles plus those reported as not drawn are exactly the candidates of
   the M4 run (within the build's bbox), each drawn from its representative source footprint.
@@ -28,11 +30,12 @@ from pathlib import Path
 import numpy as np
 
 from . import (BUILDER_VERSION, EVIDENCE_STATUSES, FORMAT, HEIGHT_NOMINAL, HEIGHT_SOURCE_REPORTED, IDENTITY_CANDIDATE,
-               IDENTITY_WSP, NO_ELEVATION, Tiles3DError, durable, geodesy, glb, inventory, mesh, tileset)
+               IDENTITY_WSP, NO_ELEVATION, Tiles3DError, durable, geodesy, geoid, glb, inventory, mesh, tileset)
 from .identity import WSP_ID_RE
 
 DEGENERATE_ALTITUDE_M = 1e-9      # a stored triangle of no area: it has no orientation at all
 SLIVER_ALTITUDE_M = 1e-3            # below this a triangle is invisible and its facing is rounding noise
+GEOID_TOL_M = 0.05               # a stored N may differ from the model at the building's vertex centroid by this much
 LEVEL_TOL_M = 0.05                # a vertex within this of its building's top / foot height is a roof / foot vertex
 UNIT_NORMAL_TOL = 1e-3
 ROOF_COS, WALL_COS = 0.999, 0.03  # a normal is "up" above ROOF_COS and "horizontal" below WALL_COS (cos to local up)
@@ -41,9 +44,13 @@ HEIGHT_TOL_M = 0.05
 
 
 def check_tile(t: glb.Tile, deep: bool = True, nominal_height_m=None, max_source_height_m=None, skirt_m=None,
-               identity_scope=None, transform=None, region=None) -> list:
+               identity_scope=None, transform=None, model=None, region=None) -> list:
     """Findings of one decoded tile (empty list = sound). `transform` (absolute, 4x4) and `region` enable the
-    position-inside-bounding-volume check; the parameters enable the height checks.
+    position-inside-bounding-volume check; the parameters enable the height checks; `model` (geoid.Geoid) checks
+    each building's stored geoid undulation against the model at the building's position.
+
+    Heights (format /4): positions, transforms and regions are WGS 84 ELLIPSOIDAL; `drawn_base_m` is orthometric and
+    the foot of a prism must be at drawn_base_m + geoid_undulation_m − skirt — the separation applied exactly once.
 
     Orientation is checked WITHOUT normals (format /3 stores none), from the geometry alone:
       * no directed edge is used by two triangles (two faces that share an edge run it in opposite directions);
@@ -163,13 +170,18 @@ def check_tile(t: glb.Tile, deep: bool = True, nominal_height_m=None, max_source
     if bad.any() or np.any(roof_area[used > 0] <= 0):
         f.append(f"{int(bad.sum() + np.sum(roof_area[used > 0] <= 0))} building(s) are not a closed outward-facing "
                  f"prism (first feature index {int(np.nonzero(bad | ((roof_area <= 0) & (used > 0)))[0][0])})")
-    # the foot is measured in the tile frame; with the transform it is a height above the reference surface
+    # the foot is measured in the tile frame; with the transform it is an ellipsoidal height
+    where = None
+    if transform is not None:
+        where = (np.bincount(fi, weights=lon, minlength=count) / np.maximum(used, 1),
+                 np.bincount(fi, weights=lat, minlength=count) / np.maximum(used, 1))
     f.extend(_check_table(t, height, nominal_height_m, max_source_height_m, skirt_m, identity_scope,
-                          foot if transform is not None else None))
+                          foot if transform is not None else None, model, where))
     return f
 
 
-def _check_table(t, mesh_height, nominal, max_source, skirt, identity_scope, mesh_foot=None) -> list:
+def _check_table(t, mesh_height, nominal, max_source, skirt, identity_scope, mesh_foot=None, model=None,
+                 where=None) -> list:
     f, tab, count = [], t.table, t.count
     cand = tab["candidate_id"]
     wsp = tab.get("wsp_id") or [""] * count
@@ -214,9 +226,32 @@ def _check_table(t, mesh_height, nominal, max_source, skirt, identity_scope, mes
     elif np.any(np.abs(drawn[is_known] - known[is_known]) > 1e-3):
         f.append(f"{int(np.sum(np.abs(drawn[is_known] - known[is_known]) > 1e-3))} building(s) with a known surface "
                  f"elevation are not drawn from it")
-    if skirt is not None and mesh_foot is not None and np.any(np.abs(mesh_foot - (drawn - skirt)) > HEIGHT_TOL_M):
-        f.append(f"{int(np.sum(np.abs(mesh_foot - (drawn - skirt)) > HEIGHT_TOL_M))} building(s) do not stand at "
-                 f"drawn_base_m (- skirt): the base elevation is not applied exactly once")
+    # vertical datum (format /4): scene heights are ellipsoidal, h = H + N, N stored per building
+    n_geoid = tab.get("geoid_undulation_m")
+    if n_geoid is None:
+        f.append("the tile has no geoid_undulation_m: its heights are not stated as ellipsoidal (h = H + N)")
+        n_geoid = np.zeros(count)
+    n_geoid = np.asarray(n_geoid, dtype=np.float64)
+    if not np.all(np.isfinite(n_geoid)) or np.any(n_geoid < geoid.PLAUSIBLE_M[0]) or np.any(n_geoid > geoid.PLAUSIBLE_M[1]):
+        f.append("a geoid_undulation_m value is not a plausible EGM2008 geoid height")
+    elif model is not None and where is not None:
+        try:
+            expect = model.undulation(where[0], where[1])
+            off = np.abs(expect - n_geoid) > GEOID_TOL_M
+            if off.any():
+                f.append(f"{int(off.sum())} building(s) carry a geoid_undulation_m that differs from the {geoid.MODEL} "
+                         f"model at the building by more than {GEOID_TOL_M} m")
+        except Tiles3DError as exc:
+            f.append(f"geoid: {exc}")
+    if skirt is not None and mesh_foot is not None:
+        stand = np.abs(mesh_foot - (drawn + n_geoid - skirt)) > HEIGHT_TOL_M
+        if np.any(stand):
+            twice = np.abs(mesh_foot - (drawn + 2 * n_geoid - skirt)) <= HEIGHT_TOL_M
+            none = np.abs(mesh_foot - (drawn - skirt)) <= HEIGHT_TOL_M
+            how = (" (the geoid undulation is applied twice)" if np.any(stand & twice) else
+                   " (no geoid undulation is applied: orthometric used as ellipsoidal)" if np.any(stand & none) else "")
+            f.append(f"{int(stand.sum())} building(s) do not stand at drawn_base_m + geoid_undulation_m (- skirt): "
+                     f"the base elevation and the geoid separation are not each applied exactly once{how}")
     if "levels" in tab and np.any(np.asarray(tab["levels"]) < -1):
         f.append("a levels value is below the noData value")
     if any(s not in EVIDENCE_STATUSES for s in set(tab["evidence_status"])):
@@ -350,8 +385,10 @@ class _Seen:
         self.candidate_rows += sum(1 for k in t.table["identity_kind"] if k == IDENTITY_CANDIDATE)
 
 
-def validate(out_dir: Path, deep: bool = False, inventory_run: Path | None = None, log=print):
-    """-> (summary dict, findings list)."""
+def validate(out_dir: Path, deep: bool = False, inventory_run: Path | None = None, log=print,
+             geoid_dir: Path | None = None):
+    """-> (summary dict, findings list). `geoid_dir`: the geoid model the build used — its SHA-256 must be the one
+    the manifest records, and (with --deep) every building's geoid undulation is checked against it."""
     out_dir = Path(out_dir)
     f: list = []
     manifest = _load_json(out_dir / "tileset-manifest.json", f, "tileset-manifest.json")
@@ -370,6 +407,16 @@ def validate(out_dir: Path, deep: bool = False, inventory_run: Path | None = Non
                        identity_scope=scope, builder_version=manifest.get("builder_version"))
         if manifest["format"] != FORMAT:
             f.append(f"manifest format is {manifest['format']!r}, not {FORMAT!r}")
+        vertical = manifest.get("vertical") or {}
+        if vertical.get("relation") != geoid.RELATION or not (vertical.get("geoid") or {}).get("sha256"):
+            f.append("the manifest does not state its vertical reference (h = H + N, the geoid model and its hash)")
+        model = None
+        if geoid_dir is not None:
+            model = geoid.load(Path(geoid_dir))
+            if model.meta["sha256"] != (vertical.get("geoid") or {}).get("sha256"):
+                f.append(f"the geoid model in {geoid_dir} is not the one the manifest records")
+                model = None
+        summary["geoid_checked"] = model is not None
         root_doc = _load_json(out_dir / "tileset.json", f, "tileset.json")
         if root_doc is not None:
             if durable.sha256_file(out_dir / "tileset.json") != manifest["tileset_sha256"]:
@@ -439,7 +486,7 @@ def validate(out_dir: Path, deep: bool = False, inventory_run: Path | None = Non
                     f.append(f"{label}: asset.extras do not name this output (format/county/run/identity scope)")
                 tr, reg, _is_leaf = placed.get(uri, (None, None, None))
                 for msg in check_tile(t, deep, params["nominal_height_m"], params["max_source_height_m"],
-                                      params["skirt_m"], scope, tr, reg):
+                                      params["skirt_m"], scope, tr, model if deep else None, reg):
                     f.append(f"{label}: {msg}")
                 if deep:
                     seen.add(t, leaf)

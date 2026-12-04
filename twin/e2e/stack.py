@@ -170,11 +170,14 @@ def content_3d(work: Path, db, state: dict, run_dir: Path) -> dict:
     from PE.twin.tests import tiles3d_support as S
     from PE.twin.tiles3d import NO_ELEVATION, builder, identity, validate
     grids = S.write_grids(work / "elevation", flat_m=E2E_SURFACE_M)
+    # 14 §13: scene heights are ellipsoidal, h = H + N. A SYNTHETIC geoid (a plane with real-world gradients, −16 m at
+    # Nairobi) is applied by the real builder to the buildings and by the real converter to the terrain
+    geoid_dir = S.write_geoid(work / "geoid")
     # M6-E02/E03: the building grid has NO value east of E2E_HOLE_WEST, so some synthetic buildings have an unknown
     # surface elevation (the terrain tiles stay level: the hole is in what the builder knows, not in the scene)
     S.edit_grid(grids, "nairobi", lambda data, lon, _lat: data.__setitem__((slice(None), lon >= E2E_HOLE_WEST), float("nan")))
     # zoom 12 like the real terrain output (its deepest level): the map over-zooms it at building scale
-    terrain = S.write_terrain(work / "terrain", zoom=12, elevation_m=E2E_SURFACE_M)
+    terrain = S.write_terrain(work / "terrain", zoom=12, elevation_m=E2E_SURFACE_M, geoid_dir=geoid_dir)
     eng = db.engine(db.model.readonly[0])
     try:
         with eng.connect() as conn:
@@ -189,8 +192,9 @@ def content_3d(work: Path, db, state: dict, run_dir: Path) -> dict:
     # fixture leaves out buildings ~10 m across, which the default error keeps out of a view from a kilometre away —
     # as it should; the browser tests look for particular buildings, so here every tile in view is refined to its leaves.
     result = builder.build(run_dir, tiles, grids, workers=1, identity_map=work / "identity-map.json", max_per_tile=8,
-                           parent_keep=3, error_scale=12.0, subtree_max_tiles=4, log=lambda *_: None)
-    summary, findings = validate.validate(tiles, deep=True, inventory_run=run_dir)
+                           parent_keep=3, error_scale=12.0, subtree_max_tiles=4, geoid_dir=geoid_dir,
+                           log=lambda *_: None)
+    summary, findings = validate.validate(tiles, deep=True, inventory_run=run_dir, geoid_dir=geoid_dir)
     if findings:
         raise RuntimeError(f"e2e 3D tiles do not validate: {findings[:5]}")
     rows = S.table_rows(tiles)

@@ -34,8 +34,12 @@ export interface BuildingProperties {
   levels: number | null;
   /** Surface elevation under the building, or null: NO surface value exists — unknown, which is not 0. */
   baseElevationM: number | null;
-  /** Where the prism is drawn from. Equal to baseElevationM when that is known; otherwise a drawing fallback. */
+  /** Where the prism is drawn from. Equal to baseElevationM when that is known; otherwise a drawing fallback.
+   *  EGM2008 orthometric, like baseElevationM. */
   drawnBaseM: number;
+  /** EGM2008 geoid undulation N at the building: the prism stands at drawnBaseM + geoidUndulationM, a WGS 84
+   *  ellipsoidal height (format /4). A drawing quantity, not shown as an elevation. */
+  geoidUndulationM: number;
 }
 
 /** noData value of `base_elevation_m` in the tiles (PE/twin/tiles3d NO_ELEVATION). */
@@ -83,6 +87,7 @@ export function readBuilding(tileId: string, columns: Record<string, Column>, k:
     levels: (() => { const v = num(columns, "levels", k); return Number.isFinite(v) && v >= 0 ? v : null; })(),
     baseElevationM: asElevation(columns.base_elevation_m ? (columns.base_elevation_m as ArrayLike<unknown>)[k] : null),
     drawnBaseM: num(columns, "drawn_base_m", k),
+    geoidUndulationM: num(columns, "geoid_undulation_m", k),
   };
   const ref = classifyRef(properties.buildingRef);
   if (!ref) return null;
@@ -111,7 +116,7 @@ export function describeElevation(p: Pick<BuildingProperties, "baseElevationM">)
              detail: "The surface model has no value here. The building is drawn at the level of a nearby building so that it is visible; that is not its elevation." };
   }
   return { unknown: false, label: `${Number(p.baseElevationM.toFixed(0))} m`,
-           detail: "Copernicus GLO-30 surface model (includes buildings and vegetation; not bare earth), EGM2008 orthometric." };
+           detail: "Copernicus GLO-30 surface model (includes buildings and vegetation; not bare earth); height above mean sea level (EGM2008 orthometric)." };
 }
 
 const EVIDENCE: Record<string, string> = {

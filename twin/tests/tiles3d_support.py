@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from PE.twin.tiles3d import durable, earcut, elevation, geodesy, glb
+from PE.twin.tiles3d import ORTHOMETRIC_DATUM, durable, earcut, elevation, geodesy, geoid, glb
 
 from . import inventory_fixture as F
 
@@ -32,8 +32,31 @@ def write_grids(directory: Path, boxes: dict | None = None, margin: float = 0.01
                 "north": n + CELL / 2, "dx": CELL, "dy": CELL, "rows": rows, "cols": cols, "nan_cells": 0,
                 "min_m": float(data.min()), "max_m": float(data.max()), "sha256": elevation.array_sha256(data),
                 "source": "ARTIFICIAL test grid", "surface": "ARTIFICIAL plane standing in for a DSM — a digital "
-                "SURFACE model, not bare earth", "vertical_datum": "ARTIFICIAL"}
+                "SURFACE model, not bare earth", "vertical_datum": ORTHOMETRIC_DATUM}
         (directory / f"{county}.json").write_text(json.dumps(meta))
+    return directory
+
+
+# The SYNTHETIC geoid of the tests: a tilted plane through −16 m at Nairobi with the gradients of the real EGM2008
+# over Kenya (a few metres per degree), so that N differs from building to building and from pixel to pixel.
+GEOID_BOX = (36.0, -4.5, 40.0, 0.0)
+
+
+def synthetic_n(lon, lat):
+    return -16.0 + 2.5 * (np.asarray(lon, dtype=np.float64) - 36.8) - 3.5 * (np.asarray(lat, dtype=np.float64) + 1.3)
+
+
+def write_geoid(directory: Path, box=GEOID_BOX, n=synthetic_n) -> Path:
+    """A `pe-m6-geoid-grid/1` window on 2.5′ nodes whose values are `n(lon, lat)` — SYNTHETIC, labelled as such."""
+    w, s, e, nn = box
+    step = geoid.STEP_DEG
+    cols, rows = int(round((e - w) / step)) + 1, int(round((nn - s) / step)) + 1
+    lon = w + np.arange(cols) * step
+    lat = nn - np.arange(rows) * step
+    data = n(lon[None, :], lat[:, None])
+    geoid.write(directory, data, w, nn, step, step,
+                {"file": "SYNTHETIC", "sha256": "0" * 64, "url": "none", "licence": "test data",
+                 "producer": "twin/tests/tiles3d_support.write_geoid: a plane, NOT EGM2008"}, "2.5 arc-minute (synthetic)")
     return directory
 
 
@@ -67,10 +90,17 @@ def _png(width=256, height=256, rgb=(128, 0, 0)) -> bytes:
             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
-def write_terrain(directory: Path, county: str = "nairobi", zoom: int = 15, elevation_m: float = 0.0) -> Path:
-    """A miniature `pe-m6-terrain/1` output: one county grid and the tiles of one zoom level over its extent, every
-    tile a level surface at `elevation_m`."""
-    from PE.twin.tiles3d import terrain
+def write_terrain(directory: Path, county: str = "nairobi", zoom: int = 15, elevation_m: float = 0.0,
+                  geoid_dir: Path | None = None) -> Path:
+    """A miniature terrain output: one county grid and the tiles of one zoom level over its extent, every tile a level
+    surface at `elevation_m` (orthometric). Without `geoid_dir`: the ORTHOMETRIC source format (`pe-m6-terrain/1`)
+    in `directory`. With it: that source is written beside `directory` (`<name>-orthometric`) and converted by the
+    real converter into the served, ELLIPSOIDAL format (`pe-m6-terrain/2`) in `directory`."""
+    from PE.twin.tiles3d import terrain, terrain_datum
+    if geoid_dir is not None:
+        src = write_terrain(directory.with_name(directory.name + "-orthometric"), county, zoom, elevation_m)
+        terrain_datum.convert(src, directory, geoid_dir, log=lambda *_: None)
+        return directory
     write_grids(directory / "elevation", {county: F.COUNTY_BOX[county]}, margin=0.0, flat_m=elevation_m)
     w, s, e, n = F.COUNTY_BOX[county]
     listing = []
@@ -81,7 +111,8 @@ def write_terrain(directory: Path, county: str = "nairobi", zoom: int = 15, elev
         p.write_bytes(data)
         listing.append({"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), "x": x, "y": y, "z": zoom})
     (directory / "terrain-tiles.json").write_text(json.dumps(listing))
-    manifest = {"format": terrain.TERRAIN_FORMAT, "tiles": len(listing), "min_zoom": zoom, "max_zoom": zoom,
+    manifest = {"format": terrain.SOURCE_FORMAT, "vertical_datum": ORTHOMETRIC_DATUM, "tiles": len(listing),
+                "min_zoom": zoom, "max_zoom": zoom,
                 "tile_scheme": "XYZ, EPSG:3857, 256 px", "encoding": "terrarium", "inputs": [],
                 "surface": "ARTIFICIAL stand-in for a DSM — a digital SURFACE model, not bare earth",
                 "tile_list_sha256": hashlib.sha256(json.dumps(listing).encode()).hexdigest(),

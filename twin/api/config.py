@@ -52,7 +52,9 @@
                                        its distribution is not cleared (D-4), or that carries TEST identities, is a
                                        start-up error
     TWIN_TERRAIN_ROOT                  directory of the M6 terrain output (terrain-manifest.json, terrain/z/x/y.png)
-                                       served under /v1/3d/terrain. Unset: 404
+                                       served under /v1/3d/terrain. Unset: 404. Only ELLIPSOIDAL terrain
+                                       (pe-m6-terrain/2) is served, and only when it was converted with the same
+                                       geoid model as the tile output (14 §13); anything else is a start-up error
 
 /docs, /redoc and /openapi.json exist in development only: a production instance serves none of them.
 

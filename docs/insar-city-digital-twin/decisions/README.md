@@ -36,5 +36,6 @@ Status vocabulary:
 | [ADR-0012](ADR-0012-authoritative-boundary-source.md) | County boundary source | OPEN — external dependency (Q-01, R-01) |
 | [ADR-0013](ADR-0013-rainfall-providers-tamsat-imerg.md) | Rainfall providers: TAMSAT 3.1 and NASA GPM IMERG V07B (CHIRPS kept for M3 history only) | Agreed (owner, 2026-11-30) |
 | [ADR-0014](ADR-0014-adaptive-data-contribution.md) | Weespas as an adaptive, multi-purpose geospatial data-contribution platform | Agreed (owner, 2026-11-30) as a principle — not implemented |
+| [ADR-0015](ADR-0015-commerce-workstream-m7-m13.md) | Commerce as a first-class workstream distributed across M7 – M13 | Agreed (owner, 2026-12-04) as a milestone allocation — not implemented; detailed rules open (OD-27 … OD-39) |
 
 The **agreed** baseline from the Milestone 1 brief, §15, is that M1 is documentation-only and existing services, pipelines and frontends are retained. It is recorded here and is not a separate ADR.

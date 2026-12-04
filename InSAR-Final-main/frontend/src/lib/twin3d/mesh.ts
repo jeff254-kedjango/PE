@@ -23,11 +23,14 @@ const LIGHT = (() => { const v = [-0.45, 0.55, 0.7]; const n = Math.hypot(v[0], 
 
 export function buildTileMesh(tile: ParsedTile, transform: readonly number[], flatten = false): TileMesh {
   const n = tile.positions.length / 3;
-  // `flatten`: there is no terrain to stand on. Each building is lowered by the level it was DRAWN from
-  // (`drawn_base_m` — its surface elevation, or the drawing fallback when that is unknown), exactly once, so that
-  // every prism rises from the flat ground plane at 0. That 0 is a drawing plane, not an elevation.
-  const base = flatten ? (tile.columns.drawn_base_m as ArrayLike<number> | undefined) : undefined;
-  if (flatten && !base) throw new TileFormatError("the tile does not say where its buildings are drawn from");
+  // `flatten`: there is no terrain to stand on. Each building is lowered by the level it was DRAWN from, exactly once,
+  // so that every prism rises from the flat ground plane at 0. That 0 is a drawing plane, not an elevation. Format /4:
+  // vertex heights are WGS 84 ellipsoidal, h = H + N, so the level drawn from is `drawn_base_m` (orthometric: the
+  // surface elevation, or the drawing fallback when that is unknown) + `geoid_undulation_m` (N at the building).
+  const drawn = flatten ? (tile.columns.drawn_base_m as ArrayLike<number> | undefined) : undefined;
+  const undulation = flatten ? (tile.columns.geoid_undulation_m as ArrayLike<number> | undefined) : undefined;
+  if (flatten && (!drawn || !undulation)) throw new TileFormatError("the tile does not say where its buildings are drawn from");
+  const base = drawn && undulation ? Float64Array.from({ length: tile.count }, (_, k) => Number(drawn[k]) + Number(undulation[k])) : undefined;
   const m = transform;
   const src = tile.positions, fid = tile.featureIds, idx = tile.indices;
 
@@ -38,7 +41,7 @@ export function buildTileMesh(tile: ParsedTile, transform: readonly number[], fl
     // glTF (x, y, z) = (east, up, -north) -> frame (east, north, up)
     const e = src[i * 3], u = src[i * 3 + 1], nn = -src[i * 3 + 2];
     ecefToGeodetic(m[0] * e + m[4] * nn + m[8] * u + m[12], m[1] * e + m[5] * nn + m[9] * u + m[13], m[2] * e + m[6] * nn + m[10] * u + m[14], geo, i * 3);
-    if (base) geo[i * 3 + 2] -= Number(base[fid[i]]);
+    if (base) geo[i * 3 + 2] -= base[fid[i]];
     const lon = geo[i * 3], lat = geo[i * 3 + 1];
     if (lon < west) west = lon;
     if (lon > east) east = lon;

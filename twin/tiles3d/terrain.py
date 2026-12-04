@@ -1,4 +1,4 @@
-"""Verification of the M6 terrain output (`pe-m6-terrain/1`): Terrarium PNG tiles (XYZ, EPSG:3857, 256 px) and the
+"""Verification of the M6 terrain output (`pe-m6-terrain/2`, ellipsoidal; `/1`, orthometric, is the source of /2 — 14 §13): Terrarium PNG tiles (XYZ, EPSG:3857, 256 px) and the
 per-county elevation grids, both resampled from the M3 Copernicus GLO-30 DSM. Read-only: terrain is reused, never
 regenerated here.
 
@@ -15,9 +15,12 @@ import json
 import struct
 from pathlib import Path
 
-from . import Tiles3DError, durable, elevation
+from . import ORTHOMETRIC_DATUM, Tiles3DError, durable, elevation
 
-TERRAIN_FORMAT = "pe-m6-terrain/1"
+TERRAIN_FORMAT = "pe-m6-terrain/2"            # tiles in WGS 84 ellipsoidal heights: what the scene serves
+SOURCE_FORMAT = "pe-m6-terrain/1"             # tiles in EGM2008 orthometric heights: verified, converted, never served
+ELLIPSOIDAL_DATUM = "WGS 84 ellipsoidal height (EPSG:4979), metres: h = H + N (EGM2008 geoid undulation per pixel)"
+DATUM_OF = {TERRAIN_FORMAT: ELLIPSOIDAL_DATUM, SOURCE_FORMAT: ORTHOMETRIC_DATUM}
 _PNG = b"\x89PNG\r\n\x1a\n"
 
 
@@ -44,8 +47,13 @@ def verify(terrain_dir: Path, inputs_dir: Path | None = None, log=print):
     summary.update(format=manifest.get("format"), min_zoom=manifest.get("min_zoom"), max_zoom=manifest.get("max_zoom"),
                    tile_scheme=manifest.get("tile_scheme"), surface=manifest.get("surface"),
                    inputs_listed=len(manifest.get("inputs", [])))
-    if manifest.get("format") != TERRAIN_FORMAT:
-        f.append(f"terrain-manifest.json: format {manifest.get('format')!r} is not {TERRAIN_FORMAT!r}")
+    if manifest.get("format") not in DATUM_OF:
+        f.append(f"terrain-manifest.json: format {manifest.get('format')!r} is not {TERRAIN_FORMAT!r} (or its "
+                 f"orthometric source {SOURCE_FORMAT!r})")
+    elif manifest.get("vertical_datum") != DATUM_OF[manifest["format"]]:
+        f.append(f"terrain-manifest.json: a {manifest['format']} output must state the vertical datum "
+                 f"{DATUM_OF[manifest['format']]!r}, not {manifest.get('vertical_datum')!r}")
+    summary["vertical_datum"] = manifest.get("vertical_datum")
     if "DSM" not in str(manifest.get("surface", "")) or "not bare earth" not in str(manifest.get("surface", "")):
         f.append("terrain-manifest.json: the surface is not declared as a DSM that is not bare earth")
     if hashlib.sha256(json.dumps(listing).encode()).hexdigest() != manifest.get("tile_list_sha256"):

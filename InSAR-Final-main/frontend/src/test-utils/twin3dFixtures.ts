@@ -6,7 +6,7 @@ import type { Scene3D } from "../lib/twinApi";
 const dir = resolve(__dirname, "fixtures");
 export const TILE_INFO = JSON.parse(readFileSync(resolve(dir, "m6-tile.json"), "utf8")) as {
   transform: number[]; origin: [number, number, number]; count: number; vertices: number; triangles: number;
-  centres: [number, number][]; base: (number | null)[]; drawn: number[]; no_data: number; height: number[]; wsp_id: string; candidates: string[];
+  centres: [number, number][]; base: (number | null)[]; drawn: number[]; undulation: number[]; no_data: number; height: number[]; wsp_id: string; candidates: string[];
 };
 /** `m6-tile.glb`: building 0 has a (test) wsp_id. `m6-tile-candidates.glb`: the same geometry, candidates only. */
 export function tileBytes(name: "m6-tile.glb" | "m6-tile-candidates.glb" = "m6-tile.glb"): ArrayBuffer {
@@ -45,7 +45,7 @@ export function rootTileset() {
 
 export function scene(over: Partial<Scene3D["buildings"]> = {}, terrain: Partial<Scene3D["terrain"]> = {}): Scene3D {
   return {
-    buildings: { available: true, tileset: "/v1/3d/tiles/tileset.json", format: "pe-m6-lod1-tileset/3", processing_run_id: "m4run-0123456789abcdef",
+    buildings: { available: true, tileset: "/v1/3d/tiles/tileset.json", format: "pe-m6-lod1-tileset/4", processing_run_id: "m4run-0123456789abcdef",
                  identity_scope: "none", distribution: "internal_engineering_only: …", buildings: 1234,
                  counties: { nairobi: { buildings: 1000, tiles: 3 }, mombasa: { buildings: 234, tiles: 1 } },
                  height: { nominal_height_m: 3, nominal_is: "a fixed drawing height" },

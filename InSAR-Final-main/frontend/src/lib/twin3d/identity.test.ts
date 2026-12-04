@@ -52,7 +52,7 @@ describe("identity of a 3D building", () => {
   // M6-E03: missing and zero stay apart all the way to what the panel is given
   it("reads an unknown surface elevation as unknown and a genuine 0 m as 0", () => {
     const t = parseTile(tileBytes());
-    expect(readBuilding("t", t.columns, 0)?.properties).toMatchObject({ baseElevationM: 1600, drawnBaseM: 1600 });
+    expect(readBuilding("t", t.columns, 0)?.properties).toMatchObject({ baseElevationM: 1600, drawnBaseM: 1600, geoidUndulationM: TILE_INFO.undulation[0] });
     expect(readBuilding("t", t.columns, 1)?.properties).toMatchObject({ baseElevationM: 0, drawnBaseM: 0 });
     expect(readBuilding("t", t.columns, 2)?.properties).toMatchObject({ baseElevationM: null, drawnBaseM: 1600 });
     expect([asElevation(0), asElevation(-0), asElevation(12.5), asElevation(-415)]).toEqual([0, -0, 12.5, -415]);

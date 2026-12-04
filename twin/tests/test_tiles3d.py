@@ -17,8 +17,8 @@ import pytest
 from PE.twin.inventory import pipeline
 from PE.twin.inventory.config import RunConfig
 from PE.twin.tiles3d import (BUILDER_VERSION, FORMAT, HEIGHT_NOMINAL, HEIGHT_SOURCE_REPORTED, Tiles3DError, builder,
-                             durable, earcut, elevation, geodesy, glb, heights, identity, inventory, mesh, quadtree,
-                             terrain, tileset, validate, wkb)
+                             ORTHOMETRIC_DATUM, durable, earcut, elevation, geodesy, geoid, glb, heights, identity,
+                             inventory, mesh, png, quadtree, terrain, terrain_datum, tileset, validate, wkb)
 from PE.twin.tiles3d.__main__ import main
 
 from . import inventory_fixture as F
@@ -57,13 +57,14 @@ def run(tmp_path_factory):
     info = F.build_raw(base / "raw", _extra())
     run_dir = pipeline.Run(RunConfig(raw_root=base / "raw", out_root=base / "m4", crosscheck_boundary=info["crosscheck"],
                                      memory_limit="1GB", threads=2)).execute()
-    return {"base": base, "run": run_dir, "grids": S.write_grids(base / "elevation")}
+    return {"base": base, "run": run_dir, "grids": S.write_grids(base / "elevation"), "geoid": S.write_geoid(base / "geoid")}
 
 
 def _build(run, out, **kw):
     kw.setdefault("workers", 1)
     kw.setdefault("max_per_tile", 6)       # tiny tiles: the fixture has tens of buildings, the tree must have depth
     kw.setdefault("parent_keep", 3)
+    kw.setdefault("geoid_dir", run["geoid"])
     return builder.build(run["run"], out, run["grids"], log=lambda *_: None, **kw)
 
 
@@ -233,7 +234,7 @@ def _as_tile(m, n_features=None, base_m=1600.0):
              "canonical_footprint_id": ["gob:x"] * n, "n_sources": np.ones(n, np.uint8),
              "height_m": np.full(n, 3.0, np.float32), "height_kind": [HEIGHT_NOMINAL] * n,
              "levels": np.full(n, -1, np.int16), "base_elevation_m": np.full(n, base_m, np.float32),
-             "drawn_base_m": np.full(n, base_m, np.float32)}
+             "drawn_base_m": np.full(n, base_m, np.float32), "geoid_undulation_m": np.zeros(n, np.float32)}
     return glb.decode(glb.encode(m.positions, m.feature_ids, m.indices, table,
                                  {"county": N, "tile": "r", "processing_run_id": "m4run-0000000000000000",
                                   "identity_scope": "none"}))
@@ -923,7 +924,10 @@ def test_prisms_stand_on_the_surface_grid_and_are_as_tall_as_their_metadata_says
             base, ok = grid.sample([lon[sel].mean()], [lat[sel].mean()])
             assert ok[0]
             assert h[sel].max() - h[sel].min() == pytest.approx(t.table["height_m"][k] + 3.0, abs=0.02)   # + skirt
-            assert h[sel].min() == pytest.approx(t.table["base_elevation_m"][k] - 3.0, abs=0.02)
+            # 14 §13: the scene height is ellipsoidal, h = H + N, N of the geoid AT THE BUILDING (the synthetic model)
+            n_k = float(t.table["geoid_undulation_m"][k])
+            assert n_k == pytest.approx(float(S.synthetic_n(lon[sel].mean(), lat[sel].mean())), abs=0.01)
+            assert h[sel].min() == pytest.approx(t.table["base_elevation_m"][k] + n_k - 3.0, abs=0.02)
             assert t.table["drawn_base_m"][k] == t.table["base_elevation_m"][k]    # known: drawn from it, once
             assert t.table["base_elevation_m"][k] == pytest.approx(base[0], abs=0.6)   # sampled at the M4 centroid
             checked += 1
@@ -946,7 +950,7 @@ def holed(run):
     S.edit_grid(grids, N, change)
     S.edit_grid(grids, "mombasa", lambda data, _lon, _lat: data.fill(np.nan))
     out = run["base"] / "tiles-holed"
-    result = builder.build(run["run"], out, grids, workers=1, max_per_tile=6, parent_keep=3, log=lambda *_: None)
+    result = builder.build(run["run"], out, grids, workers=1, max_per_tile=6, parent_keep=3, geoid_dir=run["geoid"], log=lambda *_: None)
     con = duckdb.connect()
     try:
         centroid = dict((r[0], (r[1], r[2])) for r in con.execute(
@@ -1067,8 +1071,9 @@ def test_e02_where_no_surface_value_is_within_reach_the_building_is_drawn_at_zer
 
 
 def test_e04_every_prism_stands_at_its_drawn_base_exactly_once_known_zero_or_unknown(holed):
-    """The base is applied ONCE: the wall foot is drawn_base_m - skirt and the roof drawn_base_m + height_m, measured
-    in the geometry itself through the tile transform — for valued, zero and unknown-elevation buildings alike."""
+    """The base is applied ONCE: the wall foot is drawn_base_m + N - skirt and the roof drawn_base_m + N + height_m (N:
+    the geoid undulation, format /4), measured in the geometry itself through the tile transform — for valued, zero
+    and unknown-elevation buildings alike."""
     unknown, zero, valued = _classes(holed)
     seen = set()
     for county, rec, t in S.all_tiles(holed["out"]):
@@ -1080,7 +1085,7 @@ def test_e04_every_prism_stands_at_its_drawn_base_exactly_once_known_zero_or_unk
         fid = t.feature_ids.astype(int)
         for k, cand in enumerate(t.table["candidate_id"]):
             sel = fid == k
-            drawn = float(t.table["drawn_base_m"][k])
+            drawn = float(t.table["drawn_base_m"][k]) + float(t.table["geoid_undulation_m"][k])
             assert h[sel].min() == pytest.approx(drawn - 3.0, abs=0.02), cand
             assert h[sel].max() == pytest.approx(drawn + float(t.table["height_m"][k]), abs=0.02), cand
             seen.add(cand)
@@ -1100,7 +1105,8 @@ def test_e04_validator_reports_a_base_elevation_applied_twice(holed, tmp_path):
         arrays["positions"][:, 1] += np.asarray(table["drawn_base_m"])[fid]        # the base added a second time
     S.rewrite_tile(out, N, uri, twice)
     text = "\n".join(validate.validate(out, deep=True)[1])
-    assert "do not stand at drawn_base_m (- skirt): the base elevation is not applied exactly once" in text
+    assert ("do not stand at drawn_base_m + geoid_undulation_m (- skirt): the base elevation and the geoid separation "
+            "are not each applied exactly once") in text
 
 
 @pytest.mark.parametrize("edit, message", [
@@ -1125,12 +1131,12 @@ def test_e03_validator_reports_elevation_metadata_that_misstates_what_is_known(h
 def test_e02_resume_keeps_unknown_elevations_and_a_changed_grid_is_another_build(holed, run, tmp_path):
     before = S.sha(holed["out"] / "tileset-manifest.json")
     res = builder.build(run["run"], holed["out"], holed["grids"], workers=1, resume=True, max_per_tile=6, parent_keep=3,
-                        log=lambda *_: None)
+                        geoid_dir=run["geoid"], log=lambda *_: None)
     assert all(c["tiles_built"] == 0 for c in res["report"]["counties"].values())
     assert S.sha(holed["out"] / "tileset-manifest.json") == before
     with pytest.raises(Tiles3DError, match="different inputs or parameters"):       # the plain grid: other elevations
         builder.build(run["run"], holed["out"], run["grids"], workers=1, resume=True, max_per_tile=6, parent_keep=3,
-                      log=lambda *_: None)
+                      geoid_dir=run["geoid"], log=lambda *_: None)
 
 
 def test_hole_and_multipart_buildings_of_the_inventory_are_drawn_whole(built):
@@ -1166,7 +1172,7 @@ def test_validate_passes_shallow_deep_and_against_the_inventory(built, capsys):
 def test_build_is_deterministic_and_parallel_equals_inline(built, tmp_path):
     again = tmp_path / "again"
     assert main(["build", str(built["run"]), "--out", str(again), "--elevation", str(built["grids"]), "--workers", "2",
-                 "--max-per-tile", "6", "--parent-keep", "3"]) == 0
+                 "--max-per-tile", "6", "--parent-keep", "3", "--geoid", str(built["geoid"])]) == 0
     assert S.sha(again / "tileset-manifest.json") == S.sha(built["out"] / "tileset-manifest.json")
     assert S.sha(again / "tileset.json") == S.sha(built["out"] / "tileset.json")
     assert {(c, r["uri"], r["sha256"]) for c, r, _t in S.all_tiles(again)} == \
@@ -1382,10 +1388,12 @@ def test_run_manifest_contract_is_enforced(built, tmp_path):
     with pytest.raises(Tiles3DError, match="not the expected"):
         _build(built, tmp_path / "a", expect_manifest_sha256="0" * 64)
     with pytest.raises(Tiles3DError, match="not an M4 run directory"):
-        builder.build(tmp_path, tmp_path / "b", built["grids"], workers=1)
-    assert main(["build", str(tmp_path), "--out", str(tmp_path / "c"), "--elevation", str(built["grids"])]) == 1
+        builder.build(tmp_path, tmp_path / "b", built["grids"], workers=1, geoid_dir=built["geoid"])
+    assert main(["build", str(tmp_path), "--out", str(tmp_path / "c"), "--elevation", str(built["grids"]),
+                 "--geoid", str(built["geoid"])]) == 1
     with pytest.raises(SystemExit) as exc:
         main(["build", str(built["run"]), "--out", str(tmp_path / "d"), "--elevation", str(built["grids"]),
+              "--geoid", str(built["geoid"]),
               "--counties", "kisumu"])
     assert exc.value.code == 2
 
@@ -1662,3 +1670,265 @@ def test_terrain_tile_bounds_are_web_mercator_xyz():
     assert (w, e) == (-180.0, 180.0) and n == pytest.approx(85.0511287798, abs=1e-9) and s == pytest.approx(-n)
     w, s, e, n = terrain.tile_bounds(12, 2466, 2062)                               # the zoom-12 tile over Nairobi's CBD
     assert w < 36.82 < e and s < -1.29 < n
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# vertical datum (14 §13): EGM2008 orthometric source heights, WGS 84 ellipsoidal scene heights, h = H + N
+# ---------------------------------------------------------------------------------------------------------------------
+EXCERPT = json.loads((S.Path(__file__).parent / "fixtures" / "egm2008-excerpt.json").read_text())
+
+
+def _window(tmp_path, nodes, west, north, step=geoid.STEP_DEG, name="g"):
+    geoid.write(tmp_path / name, np.asarray(nodes, dtype=np.float32), west, north, step, step,
+                {"file": "test", "sha256": "0" * 64, "url": "none", "licence": "test"}, "test")
+    return geoid.load(tmp_path / name)
+
+
+@pytest.mark.parametrize("place", sorted(EXCERPT["windows"]))
+def test_geoid_service_equals_proj_on_the_real_egm2008_nodes(place, tmp_path):
+    """The service on the real EGM2008 nodes around Nairobi CBD, Mombasa Island and Nakuru town gives PROJ's own
+    EGM2008 -> WGS 84 result (cs2cs EPSG:9518 -> EPSG:4979, recorded in the fixture) to a micrometre."""
+    w = EXCERPT["windows"][place]
+    g = _window(tmp_path, w["nodes"], w["west_node"], w["north_node"])
+    for p in w["points"]:
+        assert float(g.ellipsoidal(p["H"], p["lon"], p["lat"])) == pytest.approx(p["proj_h"], abs=1e-6), p
+    # the values of the three places as measured (14 §12.2): the geoid lies 14 – 29 m BELOW the ellipsoid here
+    first = w["points"][0]
+    assert first["proj_h"] - first["H"] == pytest.approx({"Nairobi CBD": -16.05, "Mombasa Island": -29.20,
+                                                          "Nakuru town": -14.02}[place], abs=0.01)
+
+
+def test_h_is_H_plus_N_with_the_sign_of_the_model(tmp_path):
+    g = _window(tmp_path, np.full((3, 3), -16.0), 36.0, -1.0)
+    assert float(g.ellipsoidal(1000.0, 36.04, -1.04)) == pytest.approx(984.0)     # below-ellipsoid geoid lowers h
+    up = _window(tmp_path, np.full((3, 3), 30.0), 36.0, -1.0, name="up")
+    assert float(up.ellipsoidal(1000.0, 36.04, -1.04)) == pytest.approx(1030.0)
+    assert float(g.ellipsoidal(0.0, 36.04, -1.04)) == pytest.approx(-16.0)        # a genuine 0 m is converted too
+
+
+def test_geoid_interpolation_is_bilinear_node_registered_and_exact_at_nodes(tmp_path):
+    step = geoid.STEP_DEG
+    lon0, lat0 = 36.0, -1.0
+    data = np.array([[1.0, 2.0, 4.0], [3.0, 5.0, 9.0], [6.0, 8.0, 7.0]]) - 20.0  # row 0 = north
+    g = _window(tmp_path, data, lon0, lat0)
+    for i in range(3):
+        for j in range(3):                                                         # exactly the node value AT a node
+            assert float(g.undulation(lon0 + j * step, lat0 - i * step)) == pytest.approx(data[i, j], abs=1e-9)
+    # half-way along an edge: the mean of its two nodes; the centre of a cell: the mean of four
+    assert float(g.undulation(lon0 + step / 2, lat0)) == pytest.approx((data[0, 0] + data[0, 1]) / 2)
+    assert float(g.undulation(lon0 + step / 2, lat0 - step / 2)) == pytest.approx(data[:2, :2].mean())
+    # a plane is reproduced exactly anywhere (bilinear interpolation is exact for linear fields)
+    plane = _window(tmp_path, S.synthetic_n(lon0 + np.arange(3)[None, :] * step, lat0 - np.arange(3)[:, None] * step),
+                    lon0, lat0, name="plane")
+    rng = np.random.default_rng(3)
+    lo, la = rng.uniform(lon0, lon0 + 2 * step, 50), rng.uniform(lat0 - 2 * step, lat0, 50)
+    assert np.allclose(plane.undulation(lo, la), S.synthetic_n(lo, la), atol=1e-6)
+    # coordinate order matters: (lon, lat), never (lat, lon)
+    with pytest.raises(Tiles3DError, match="outside"):
+        g.undulation(lat0 - step / 2, lon0 + step / 2)
+
+
+def test_geoid_refuses_what_it_cannot_answer_and_never_returns_zero(tmp_path):
+    step = geoid.STEP_DEG
+    g = _window(tmp_path, np.full((3, 3), -16.0), 36.0, -1.0)
+    assert float(g.undulation(36.0, -1.0)) == -16.0                                # the window's corners are in it
+    assert float(g.undulation(36.0 + 2 * step, -1.0 - 2 * step)) == pytest.approx(-16.0, abs=1e-9)
+    for lon, lat in [(36.0 - 1e-6, -1.0), (36.0 + 2 * step + 1e-6, -1.0), (36.0, -1.0 + 1e-6), (36.0, -1.1)]:
+        with pytest.raises(Tiles3DError, match="outside"):
+            g.undulation(lon, lat)
+    for bad in (np.nan, np.inf):
+        with pytest.raises(Tiles3DError, match="finite"):
+            g.undulation(bad, -1.0)
+        with pytest.raises(Tiles3DError, match="finite"):
+            g.ellipsoidal(bad, 36.01, -1.01)                                       # an orthometric noData is not 0
+    with pytest.raises(Tiles3DError, match="finite"):
+        g.ellipsoidal(-9999.0 * np.nan, 36.01, -1.01)
+    holed = np.full((3, 3), -16.0)
+    holed[1, 1] = np.nan
+    h = _window(tmp_path, holed, 36.0, -1.0, name="holed")
+    assert float(h.undulation(36.0, -1.0)) == -16.0                                # the nodes it needs exist
+    with pytest.raises(Tiles3DError, match="has no value"):
+        h.undulation(36.0 + step / 2, -1.0 - step / 2)
+    # a longitude written east of 180 is the same meridian
+    east = _window(tmp_path, np.full((3, 3), -5.0), -180.0, 1.0, name="east")
+    assert float(east.undulation(180.0 + step / 2, 1.0 - step / 2)) == -5.0
+    with pytest.raises(Tiles3DError, match="shape"):
+        g.undulation([36.01, 36.02], [-1.01])
+
+
+def test_geoid_model_files_are_verified_before_use(tmp_path):
+    d = tmp_path / "g"
+    geoid.write(d, np.full((3, 3), -16.0), 36.0, -1.0, geoid.STEP_DEG, geoid.STEP_DEG,
+                {"file": "test", "sha256": "0" * 64, "url": "none", "licence": "test"}, "test")
+    data = np.load(d / "egm2008.npy")
+    data[0, 0] = -16.5
+    np.save(d / "egm2008.npy", data)
+    with pytest.raises(Tiles3DError, match="SHA-256 differs"):
+        geoid.load(d)
+    with pytest.raises(Tiles3DError, match="unreadable"):
+        geoid.load(tmp_path / "absent")
+    geoid.write(d, np.full((3, 3), 400.0), 36.0, -1.0, geoid.STEP_DEG, geoid.STEP_DEG,
+                {"file": "test", "sha256": "0" * 64, "url": "none", "licence": "test"}, "test")
+    with pytest.raises(Tiles3DError, match="not EGM2008 geoid heights"):
+        geoid.load(d)
+    meta = json.loads((d / "egm2008.json").read_text())
+    meta["model"] = "EGM96"
+    (d / "egm2008.json").write_text(json.dumps(meta))
+    with pytest.raises(Tiles3DError, match="not a pe-m6-geoid-grid/1 EGM2008 grid"):
+        geoid.load(d)
+    with pytest.raises(Tiles3DError, match="SHA-256"):
+        geoid.prepare(d / "egm2008.npy", tmp_path / "w")                       # not the verified PROJ-data file
+
+
+def test_the_build_needs_a_geoid_and_orthometric_grids_and_converts_once(built, tmp_path):
+    with pytest.raises(Tiles3DError, match="--geoid is required"):
+        builder.build(built["run"], tmp_path / "a", built["grids"], workers=1, geoid_dir=None, log=lambda *_: None)
+    with pytest.raises(SystemExit):                                                # the command line requires it too
+        main(["build", str(built["run"]), "--out", str(tmp_path / "b"), "--elevation", str(built["grids"])])
+    # grids that do not say they are orthometric (e.g. already ellipsoidal) are refused, not converted again
+    other = S.write_grids(tmp_path / "ellipsoidal-grids")
+    for f in other.glob("*.json"):
+        meta = json.loads(f.read_text())
+        meta["vertical_datum"] = "WGS 84 ellipsoidal height"
+        f.write_text(json.dumps(meta))
+    with pytest.raises(Tiles3DError, match="applied to EGM2008 orthometric heights only"):
+        builder.build(built["run"], tmp_path / "c", other, workers=1, geoid_dir=built["geoid"], log=lambda *_: None)
+    # a geoid window that does not cover the buildings stops the build: no building is placed without its N
+    small = S.write_geoid(tmp_path / "small", box=(39.0, -4.5, 40.0, -3.5))           # Mombasa only
+    with pytest.raises(Tiles3DError, match="outside the EGM2008 window"):
+        _build(built, tmp_path / "d", geoid_dir=small)
+
+
+def test_tile_frames_and_regions_are_ellipsoidal_and_the_manifest_says_so(built):
+    m = S.manifest(built["out"])
+    v = m["vertical"]
+    model = geoid.load(built["geoid"])
+    assert v["relation"] == "h = H + N" and v["geoid"]["sha256"] == model.meta["sha256"]
+    assert v["scene_heights"].startswith("WGS 84 ellipsoidal") and "EGM2008 orthometric" in v["source_heights"]
+    assert m["format"] == FORMAT == "pe-m6-lod1-tileset/4"
+    journal, _ = durable.read_lines(built["out"] / "_work" / f"{N}.journal.jsonl")
+    checked = 0
+    for rec in (r for r in journal if not r.get("empty")):
+        t = glb.decode((built["out"] / N / rec["uri"]).read_bytes())
+        base_h = np.asarray(t.table["drawn_base_m"], float) + np.asarray(t.table["geoid_undulation_m"], float)
+        # the ENU origin of the tile frame is an ellipsoidal height, and its ECEF position is that of (lon, lat, h)
+        lon0, lat0, h0 = rec["origin"]
+        assert h0 == pytest.approx(round(float(base_h.mean()), 1), abs=0.6)        # mean over the planned rows
+        frame = geodesy.from_column_major(rec["transform"])
+        assert np.allclose(frame[:3, 3], geodesy.geodetic_to_ecef(lon0, lat0, h0), atol=1e-6)
+        # the bounding heights enclose foot and roof in the ellipsoidal reference, not the orthometric one
+        assert rec["z"][0] <= float((base_h - 3.0).min()) + 1e-3 and rec["z"][1] >= float(
+            (base_h + np.asarray(t.table["height_m"], float)).max()) - 1e-3
+        assert rec["z"][1] < float(np.asarray(t.table["drawn_base_m"]).max())     # N < 0 here: below the orthometric
+        checked += 1
+    assert checked >= 3
+    # the tileset regions are those heights (parents enclose children: test_tileset_transforms_…)
+    doc = json.loads((built["out"] / N / "tileset.json").read_text())
+    assert doc["root"]["boundingVolume"]["region"][5] < max(r["z"][1] for r in journal if not r.get("empty")) + 1e-3
+
+
+def test_validator_names_a_missing_a_doubled_and_a_wrong_geoid_undulation(built, tmp_path):
+    uri = _first_tile(built["out"])
+
+    def shift(by_n):
+        def change(arrays, table, _extras):
+            fid = arrays["feature_ids"].astype(int)
+            arrays["positions"][:, 1] += by_n * np.asarray(table["geoid_undulation_m"], dtype=np.float32)[fid]
+        return change
+    none = S.copy_output(built["out"], tmp_path / "none")
+    S.rewrite_tile(none, N, uri, shift(-1.0))                                      # orthometric used as ellipsoidal
+    assert "no geoid undulation is applied: orthometric used as ellipsoidal" in _findings(none)
+    twice = S.copy_output(built["out"], tmp_path / "twice")
+    S.rewrite_tile(twice, N, uri, shift(1.0))
+    assert "the geoid undulation is applied twice" in _findings(twice)
+    wrong = S.copy_output(built["out"], tmp_path / "wrong")
+
+    def lie(arrays, table, _extras):            # N and geometry consistent with each other, but not the model's N
+        table["geoid_undulation_m"] = (np.asarray(table["geoid_undulation_m"]) + 1.0).astype("f4")
+        arrays["positions"][:, 1] += 1.0
+    S.rewrite_tile(wrong, N, uri, lie)
+    assert "geoid_undulation_m that differs" not in _findings(wrong)               # only the model can tell
+    text = "\n".join(validate.validate(wrong, deep=True, geoid_dir=built["geoid"])[1])
+    assert "carry a geoid_undulation_m that differs from the EGM2008 model at the building" in text
+    other = S.write_geoid(tmp_path / "other-geoid", n=lambda lo, la: S.synthetic_n(lo, la) + 0.2)
+    assert "is not the one the manifest records" in "\n".join(validate.validate(built["out"], geoid_dir=other)[1])
+    summary, found = validate.validate(built["out"], deep=True, geoid_dir=built["geoid"])
+    assert found == [] and summary["geoid_checked"] is True
+    assert main(["validate", str(built["out"]), "--deep", "--geoid", str(built["geoid"])]) == 0
+
+
+def test_terrain_is_converted_per_pixel_once_and_its_source_is_kept(run, tmp_path):
+    src = S.write_terrain(tmp_path / "orthometric", zoom=15, elevation_m=1500.0)
+    before = {p: S.sha(p) for p in src.rglob("*") if p.is_file()}
+    out = tmp_path / "ellipsoidal"
+    res = terrain_datum.convert(src, out, run["geoid"], log=lambda *_: None)
+    assert {p: S.sha(p) for p in src.rglob("*") if p.is_file()} == before          # the source is not touched
+    summary, findings = terrain.verify(out)
+    assert findings == [] and summary["format"] == "pe-m6-terrain/2"
+    m = json.loads((out / "terrain-manifest.json").read_text())
+    assert m["vertical_datum"] == terrain.ELLIPSOIDAL_DATUM and m["vertical"]["relation"] == "h = H + N"
+    assert m["vertical"]["geoid"]["sha256"] == geoid.load(run["geoid"]).meta["sha256"]
+    assert m["derived_from"]["terrain_manifest_sha256"] == S.sha(src / "terrain-manifest.json")
+    for f in (src / "elevation").iterdir():                                       # orthometric grids, unchanged
+        assert S.sha(out / "elevation" / f.name) == S.sha(f)
+    listing = json.loads((out / "terrain-tiles.json").read_text())
+    src_list = {(t["z"], t["x"], t["y"]): t["sha256"] for t in json.loads((src / "terrain-tiles.json").read_text())}
+    assert len(listing) == len(src_list) == res["tiles"] > 1
+    tiles = {}
+    for t in listing:
+        assert t["source_sha256"] == src_list[(t["z"], t["x"], t["y"])]
+        h = png.terrarium_decode(png.decode_rgb((out / f"terrain/{t['z']}/{t['x']}/{t['y']}.png").read_bytes()))
+        lon, lat = terrain_datum.pixel_centres(t["z"], t["x"], t["y"])
+        assert np.abs(h - (1500.0 + S.synthetic_n(lon, lat))).max() <= 1 / 256 + 1e-9   # at EVERY pixel's own place
+        assert h.max() - h.min() > 0.05                                           # not one value for the tile
+        tiles[(t["x"], t["y"])] = h
+    assert len(tiles) >= 4
+    # neighbouring tiles meet: across a tile edge the step is that of one pixel of the geoid gradient, not more
+    pairs = [(a, (a[0] + 1, a[1])) for a in tiles if (a[0] + 1, a[1]) in tiles]
+    assert pairs
+    for a, b in pairs:
+        step = np.abs(tiles[a][:, -1] - tiles[b][:, 0]).max()
+        inside = np.abs(tiles[a][:, -1] - tiles[a][:, -2]).max()
+        assert step <= inside + 2 / 256
+    # converted exactly once: an ellipsoidal terrain is not a valid input, and an output is never overwritten
+    with pytest.raises(Tiles3DError, match="only orthometric terrain is converted"):
+        terrain_datum.convert(out, tmp_path / "twice", run["geoid"], log=lambda *_: None)
+    with pytest.raises(Tiles3DError, match="never overwritten"):
+        terrain_datum.convert(src, out, run["geoid"], log=lambda *_: None)
+    assert main(["terrain-ellipsoidal", str(src), "--out", str(tmp_path / "cli"), "--geoid", str(run["geoid"])]) == 0
+
+
+def test_buildings_stand_on_the_converted_terrain(run, tmp_path):
+    """Buildings (builder, per building) and terrain (converter, per pixel) are converted by the same model: a
+    building on a level 1500 m surface stands where the terrain under it is, both ellipsoidal — and 16 m (N) below
+    where the orthometric numbers alone would put it."""
+    flat = S.write_grids(tmp_path / "flat", flat_m=1500.0)
+    out = tmp_path / "tiles"
+    builder.build(run["run"], out, flat, counties=("nairobi",), workers=1, max_per_tile=6, parent_keep=3,
+                  geoid_dir=run["geoid"], log=lambda *_: None)
+    ter = S.write_terrain(tmp_path / "terrain", zoom=15, elevation_m=1500.0, geoid_dir=run["geoid"])
+    listing = json.loads((ter / "terrain-tiles.json").read_text())
+    tiles = {(t["x"], t["y"]): png.terrarium_decode(png.decode_rgb((ter / f"terrain/15/{t['x']}/{t['y']}.png")
+                                                                   .read_bytes())) for t in listing}
+    n = 2 ** 15
+    checked = 0
+    journal, _ = durable.read_lines(out / "_work" / f"{N}.journal.jsonl")
+    frames = {r["uri"]: geodesy.from_column_major(r["transform"]) for r in journal if not r.get("empty")}
+    for _c, rec, t in S.all_tiles(out, leaves_only=True):
+        frame = frames[rec["uri"]]
+        p = t.positions.astype(float)
+        lon, lat, h = geodesy.ecef_to_geodetic(np.stack([p[:, 0], -p[:, 2], p[:, 1]], axis=1) @ frame[:3, :3].T
+                                               + frame[:3, 3])
+        fid = t.feature_ids.astype(int)
+        for k in range(t.count):
+            sel = fid == k
+            lo, la = lon[sel].mean(), lat[sel].mean()
+            fx = (lo + 180) / 360 * n
+            fy = (1 - np.arcsinh(np.tan(np.radians(la))) / np.pi) / 2 * n
+            ground = tiles[(int(fx), int(fy))][int((fy % 1) * 256), int((fx % 1) * 256)]
+            foot = h[sel].min() + 3.0                                              # the drawn base, above the skirt
+            assert foot == pytest.approx(ground, abs=0.05)
+            assert foot - 1500.0 == pytest.approx(float(S.synthetic_n(lo, la)), abs=0.05)
+            checked += 1
+    assert checked > 10
+

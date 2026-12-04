@@ -260,6 +260,7 @@ export function Twin3DMap({ scene, stream, selectedRef, place, retry, onPick, on
       if (best < 0) { lon /= b - a; lat /= b - a; }
       const row = readBuilding(t.id, t.columns, k);
       return { tileId: t.id, index: k, ref: row?.properties.buildingRef ?? null, kind: row?.ref.kind ?? null, lon, lat, top, foot, bbox: [w, s, e, n], drawnBaseM: row?.properties.drawnBaseM ?? null,
+               geoidUndulationM: row?.properties.geoidUndulationM ?? null,
                heightKind: row?.properties.heightKind ?? null, heightM: row?.properties.heightM ?? null, baseElevationM: row?.properties.baseElevationM ?? null };
     };
     (window as unknown as { __twin3dE2E?: unknown }).__twin3dE2E = {

@@ -15,13 +15,20 @@ never touches the database or issues an identifier.
 ## Commands
 
 ```bash
+# once: the EGM2008 window the build uses (from the verified PROJ-data grid; needs GDAL's gdal_translate)
+$PY -m PE.twin.tiles3d geoid-prepare <us_nga_egm08_25.tif> --out <GEOID>
+# once per terrain output: the orthometric terrain (pe-m6-terrain/1) converted per pixel to ellipsoidal (/2)
+$PY -m PE.twin.tiles3d terrain-ellipsoidal <TERRAIN_V1> --out <NEW_TERRAIN> --geoid <GEOID> --inputs <GLO-30 DIR>
+```
+
+```bash
 PY=.ci-work/venvs/twin/bin/python; export PYTHONPATH=..        # `PE` must be importable (the repo's parent)
 
 # build (resumable; never overwrites an output it did not start)
-$PY -m PE.twin.tiles3d build <M4_RUN> --out <OUTPUT> --elevation <TERRAIN>/elevation --workers 4 --resume \
+$PY -m PE.twin.tiles3d build <M4_RUN> --out <OUTPUT> --elevation <TERRAIN>/elevation --geoid <GEOID> --workers 4 --resume \
     [--counties mombasa,nairobi,nakuru] [--bbox W,S,E,N ...] [--identity-map FILE] [--expect-manifest-sha256 SHA]
 
-$PY -m PE.twin.tiles3d validate <OUTPUT> --deep --inventory <M4_RUN>      # exit 1 on any finding
+$PY -m PE.twin.tiles3d validate <OUTPUT> --deep --inventory <M4_RUN> --geoid <GEOID>   # exit 1 on any finding
 $PY -m PE.twin.tiles3d inspect <DIRECTORY> --deep                          # tiles without a manifest; read-only
 $PY -m PE.twin.tiles3d terrain-verify <TERRAIN> --inputs <GLO-30 DIR>      # the M6 terrain output; read-only
 $PY -m PE.twin.tiles3d identity-map <PROCESSING_RUN_ID> --out FILE         # pairs the registry holds (a SELECT)
@@ -30,7 +37,7 @@ $PY -m PE.twin.tiles3d identity-map <PROCESSING_RUN_ID> --out FILE         # pai
 Exit status: 0 success / no findings, 1 findings or a failed build, 2 usage. `--bbox` (repeatable) limits a build to
 candidates whose centroid is inside a box: that is how pilots are made. `--workers 1` runs in-process.
 
-## Output (`pe-m6-lod1-tileset/3`)
+## Output (`pe-m6-lod1-tileset/4`)
 
 ```
 <OUTPUT>/tileset.json                 root: one external tileset per county                     (3D Tiles 1.1)
@@ -81,7 +88,7 @@ candidates whose centroid is inside a box: that is how pilots are made. `--worke
 | Height | A source's own statement (OSM `height` tag, Microsoft `height`) when the members state exactly one plain number in (0, 400 m] → `source_reported`, unverified. Otherwise a nominal 3 m prism, `nominal_height_unknown`: shown as "Height unknown". Nothing is estimated; the DSM is never used to derive a height. |
 | Floors | OSM `building:levels` when exactly one non-negative integer is stated; never derived from a height. |
 | Surface | `base_elevation_m` = Copernicus GLO-30 at the centroid — a digital **surface** model, not bare earth. See "Elevation" below for what happens where the grid has no value. |
-| Vertical datum | Elevations are EGM2008 orthometric and are written where 3D Tiles expects heights above the WGS 84 ellipsoid: **no geoid correction is applied** (no EGM2008 geoid model is available to the build; the only grid on this system is EGM96, a different model, and it is not used). Buildings and terrain tiles share that convention and agree with each other; an absolute ellipsoidal height differs by the local geoid undulation, which is neither applied nor stated. The manifest, the API's scene description and the client say so (`vertical_reference`). |
+| Vertical datum (format /4, owner approval 2026-12-04) | Every **scene** height — vertices, tile origins, bounding regions — is a WGS 84 ellipsoidal height (EPSG:4979): h = H + N, H the EGM2008 orthometric surface value of the elevation grid (EPSG:3855), N the EGM2008 geoid undulation **at the building** (one N per building, so the prism stays level and keeps its height; `geoid.py`, bilinear on the 2.5′ grid, equal to PROJ's `vgridshift` to < 1 µm). The **source** values stay orthometric and unchanged: `base_elevation_m`, `drawn_base_m`, the elevation grids; `geoid_undulation_m` is the N that was added. The terrain served with format /4 is converted the same way, per pixel (`terrain_datum.py`, `pe-m6-terrain/2`). Refused: grids that do not say they are orthometric (no double conversion), a build without a geoid model, a point outside the model's window (never N = 0). Formats /1 – /3 (orthometric used as ellipsoidal, 12 – 30 m too high) are not read as /4. |
 | Distribution (D-4) | The manifest and every tileset say `internal_engineering_only`. A production twin API refuses to start with such an output ([twin/api/tiles3d.py](../api/tiles3d.py)). |
 
 ## Elevation: unknown is not zero (`elevation.py`, format /2)

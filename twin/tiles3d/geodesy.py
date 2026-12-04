@@ -1,8 +1,9 @@
 """WGS 84 geodesy for the tile builder: geodetic <-> ECEF, local east-north-up frames, 3D Tiles regions.
 
-Positions are computed on the ellipsoid (never in Web Mercator, 02 §6). Heights are the elevations of the M3
-Copernicus GLO-30 surface model, EGM2008 orthometric metres, used AS the height above the ellipsoid: no geoid model is
-applied (README "Vertical datum"). Buildings and the terrain tiles share that datum, so they agree with each other.
+Positions are computed on the ellipsoid (never in Web Mercator, 02 §6). Every `h` / `min_h` / `max_h` here is a
+height ABOVE THE WGS 84 ELLIPSOID (EPSG:4979). Source elevations (the M3 Copernicus GLO-30 surface model) are EGM2008
+orthometric; a caller converts them first, h = H + N (geoid.py; format /4, 14 §13) — passing an orthometric value
+here is the defect corrected on 2026-12-04.
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ B = A * (1.0 - F)
 
 
 def geodetic_to_ecef(lon_deg, lat_deg, h):
-    """(lon°, lat°, h m) -> (n, 3) ECEF metres. Scalars or arrays."""
+    """(lon°, lat°, h m above the WGS 84 ellipsoid) -> (n, 3) ECEF metres. Scalars or arrays."""
     lon = np.radians(np.asarray(lon_deg, dtype=np.float64))
     lat = np.radians(np.asarray(lat_deg, dtype=np.float64))
     h = np.asarray(h, dtype=np.float64)
@@ -53,7 +54,7 @@ def enu_axes(lon_deg: float, lat_deg: float):
 
 
 def enu_to_ecef_matrix(lon_deg: float, lat_deg: float, h: float) -> np.ndarray:
-    """4x4 matrix taking local (east, north, up, 1) at the origin to ECEF."""
+    """4x4 matrix taking local (east, north, up, 1) at the origin to ECEF; `h` ellipsoidal."""
     e, n, u = enu_axes(lon_deg, lat_deg)
     m = np.eye(4)
     m[:3, 0], m[:3, 1], m[:3, 2] = e, n, u
@@ -71,7 +72,7 @@ def from_column_major(values) -> np.ndarray:
 
 
 def region(west_deg, south_deg, east_deg, north_deg, min_h, max_h) -> list:
-    """A 3D Tiles bounding `region`: [west, south, east, north] in radians, [min, max] height in metres."""
+    """A 3D Tiles bounding `region`: [west, south, east, north] in radians, [min, max] ellipsoidal height in metres."""
     return [math.radians(west_deg), math.radians(south_deg), math.radians(east_deg), math.radians(north_deg),
             float(min_h), float(max_h)]
 

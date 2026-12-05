@@ -510,13 +510,17 @@ def test_every_database_role_holds_exactly_what_the_role_model_gives_it(api):
             def sequence_privs(role):
                 return {s_: {p for p in ("SELECT", "USAGE", "UPDATE")
                              if q("SELECT has_sequence_privilege(%(r)s, %(s)s, %(p)s)", r=role, s=s_, p=p)[0][0]} for s_ in sequences}
-            # twin_api: SELECT, and nothing else, anywhere
-            assert {frozenset(v) for v in table_privs(api_role).values()} == {frozenset({"SELECT"})}
+            # twin_api: SELECT, and nothing else, anywhere — and not even that on a restricted-read table (M7: the
+            # original bytes of a contributed file are read by the worker and the backup only)
+            ap = table_privs(api_role)
+            assert m.restricted_read == ("contribution_original",) and all(ap[t] == set() for t in m.restricted_read)
+            assert {frozenset(v) for t, v in ap.items() if t not in m.restricted_read} == {frozenset({"SELECT"})}
             assert {frozenset(v) for v in sequence_privs(api_role).values()} <= {frozenset({"SELECT"}), frozenset()}
             # twin_reviewer: SELECT everywhere; INSERT on its two tables and on no other; no sequence it can advance
             rv = table_privs(reviewer_role)
-            assert {t for t, v in rv.items() if v != {"SELECT"}} == set(m.submitter_tables(reviewer_role)) == {
-                "adjudication_request", "restricted_access_audit"}
+            assert all(rv[t] == set() for t in m.restricted_read)                 # nothing on a restricted-read table
+            assert {t for t, v in rv.items() if v != {"SELECT"} and t not in m.restricted_read} == set(
+                m.submitter_tables(reviewer_role)) == {"adjudication_request", "restricted_access_audit"}
             assert all(rv[t] == {"SELECT", "INSERT"} for t in m.submitter_tables(reviewer_role))
             assert {frozenset(v) for v in sequence_privs(reviewer_role).values()} <= {frozenset({"SELECT"}), frozenset()}
             # twin_worker: application writes only — never TRUNCATE / REFERENCES / TRIGGER, no UPDATE or DELETE on an

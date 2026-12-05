@@ -1,0 +1,80 @@
+{
+ "type": "FeatureCollection",
+ "name": "TEST geometry \u2014 not a real boundary",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "shapeName": "Nairobi",
+    "shapeID": "TEST-ADM1-nairobi",
+    "shapeISO": "TEST",
+    "shapeGroup": "TEST",
+    "shapeType": "ADM1"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       36.62,
+       -1.42
+      ],
+      [
+       37.08,
+       -1.42
+      ],
+      [
+       37.08,
+       -1.18
+      ],
+      [
+       36.62,
+       -1.18
+      ],
+      [
+       36.62,
+       -1.42
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "shapeName": "Elsewhere",
+    "shapeID": "TEST-ADM1-elsewhere",
+    "shapeISO": "TEST",
+    "shapeGroup": "TEST",
+    "shapeType": "ADM1"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       30.0,
+       2.0
+      ],
+      [
+       30.5,
+       2.0
+      ],
+      [
+       30.5,
+       2.5
+      ],
+      [
+       30.0,
+       2.5
+      ],
+      [
+       30.0,
+       2.0
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

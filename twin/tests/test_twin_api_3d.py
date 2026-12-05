@@ -138,6 +138,65 @@ def test_tiles_are_compressed_for_a_client_that_accepts_it_and_identical_once_de
     assert err(api3d.client.get(url, headers={"Accept-Encoding": "gzip"})) == (401, "unauthenticated")
 
 
+def test_a_client_that_asks_for_the_wire_form_gets_fewer_bytes_and_exactly_the_same_tile(api3d, content):
+    """05 P-07 (14 §14): the wire form (tiles3d/wire.py) is the same tile rearranged for gzip. It is sent only to a
+    client that names it in Accept and accepts gzip; what it decodes to is the file of the manifest, byte for byte."""
+    import gzip as gz
+    from PE.twin.tiles3d import wire
+    county, cm = next((c, m) for c, m in sorted(content["manifest"]["counties"].items()) if m["tiles"])
+    rec = max(cm["tiles"], key=lambda t: t["bytes"])
+    url, user = f"/v1/3d/tiles/{county}/{rec['uri']}", api3d.user()
+    ask = {**user, "Accept-Encoding": "gzip", "Accept": f"{wire.MEDIA_TYPE}, model/gltf-binary;q=0.9"}
+    with api3d.client.stream("GET", url, headers=ask) as r:                                   # the bytes on the wire
+        sent = b"".join(r.iter_raw())
+        assert r.status_code == 200 and r.headers["content-type"] == wire.MEDIA_TYPE
+        assert r.headers["content-encoding"] == "gzip" and r.headers["vary"] == "Accept, Accept-Encoding"
+        assert r.headers["etag"] == f'W/"{rec["sha256"]}"' and r.headers["cache-control"] == "no-store"
+    body = gz.decompress(sent)
+    assert len(body) == rec["bytes"] and hashlib.sha256(body).hexdigest() != rec["sha256"]     # rearranged …
+    assert hashlib.sha256(wire.decode(body)).hexdigest() == rec["sha256"]                     # … and exactly reversible
+    with api3d.client.stream("GET", url, headers={**user, "Accept-Encoding": "gzip"}) as r:
+        plain = b"".join(r.iter_raw())
+        assert r.headers["content-type"] == "model/gltf-binary" and r.headers["vary"] == "Accept-Encoding"
+    assert len(sent) < len(plain)
+    assert api3d.client.get(url, headers=ask).content == body                                 # the cached body
+    # every tile of the output, not only the largest (those under the compression floor are sent as they are)
+    for c, m in sorted(content["manifest"]["counties"].items()):
+        for t in m["tiles"]:
+            r = api3d.client.get(f"/v1/3d/tiles/{c}/{t['uri']}", headers=ask)
+            got = wire.decode(r.content) if r.headers["content-type"] == wire.MEDIA_TYPE else r.content
+            assert r.status_code == 200 and hashlib.sha256(got).hexdigest() == t["sha256"], t["uri"]
+    # not asked for, refused, or without gzip: the GLB itself, as before
+    for headers in ({"Accept": "*/*"}, {"Accept": "model/gltf-binary"}, {"Accept": f"{wire.MEDIA_TYPE};q=0"},
+                    {"Accept": f"{wire.MEDIA_TYPE};q=x"}, {"Accept": wire.MEDIA_TYPE, "Accept-Encoding": "identity"}):
+        r = api3d.client.get(url, headers={**user, "Accept-Encoding": "gzip", **headers})
+        assert r.headers["content-type"] == "model/gltf-binary" and hashlib.sha256(r.content).hexdigest() == rec["sha256"], headers
+    # a tileset is never rearranged, and no session still means no bytes
+    r = api3d.client.get(f"/v1/3d/tiles/{county}/tileset.json", headers=ask)
+    assert r.headers["content-type"].startswith("application/json") and r.json()["asset"]["version"] == "1.1"
+    assert err(api3d.client.get(url, headers={"Accept": wire.MEDIA_TYPE, "Accept-Encoding": "gzip"})) == (401, "unauthenticated")
+    assert api3d.client.get(url, headers={**ask, "If-None-Match": f'W/"{rec["sha256"]}"'}).status_code == 304
+
+
+def test_a_file_without_a_wire_form_is_sent_as_it_is(tmp_path):
+    cache = api_tiles._Compressed()
+    p = tmp_path / "not-a-tile.glb"
+    p.write_bytes(b"glTF" + bytes(4096))
+    assert cache.get("x", p, wire_form=True) is None and not cache.items
+    import gzip as gz
+    assert gz.decompress(cache.get("x", p)) == p.read_bytes()
+
+
+def test_the_scene_description_carries_the_root_tileset(api3d, content):
+    """05 P-07 (14 §14): the root tileset travels with the scene description — one round trip less before the first
+    tile request. It is the document the tileset URL serves, not a second source of truth."""
+    user = api3d.user()
+    b = api3d.client.get("/v1/3d", headers=user).json()["buildings"]
+    served = api3d.client.get(b["tileset"].replace("/v1/3d", "/v1/3d", 1), headers=user)
+    assert b["tileset_document"] == served.json() == json.loads((content["tiles"] / "tileset.json").read_text())
+    assert b["tileset_document"]["asset"]["version"] == "1.1"
+
+
 def test_the_compressed_tile_cache_is_bounded(tmp_path):
     cache = api_tiles._Compressed(budget_bytes=1500)
     files = []

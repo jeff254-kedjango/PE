@@ -295,7 +295,11 @@ def by_code(code: str) -> AOI:
     for a in REGISTRY:
         if a.code == code:
             return a
-    raise KeyError(f"unknown AOI: {code}")
+    # County processing tiles (M7; scripts/counties.py) are AOI-shaped units for the pipeline scripts.
+    # They are deliberately NOT in REGISTRY: the seeder, the beat schedule and the served AOI list are
+    # the five demonstrated areas. Anything that is neither raises KeyError, as before.
+    from scripts import counties
+    return counties.tile_aoi(code)
 
 
 def _square_bbox(center_lon: float, center_lat: float, side_m: float) -> tuple[float, float, float, float]:

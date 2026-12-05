@@ -17,9 +17,23 @@
                                       --basis WHAT --reason WHY --actor WHO [--actor-kind system|reviewer]
     python -m PE.twin.identity continuity RUN_ID_A RUN_ID_B                      # what two imported runs share, level by level
 
+Owner decisions D-1 and D-2 (APPROVED, 4 December 2026 — migration 0015 installs the policies and the operating
+configuration; D-3, the real-world evaluation, is DEFERRED):
+
+    python -m PE.twin.identity register --run RUN_ID --owner-decisions --actor WHO   # D-1: admit under the installed policies
+    python -m PE.twin.identity match --run RUN_ID                                # D-2: proposals with the OPERATING configuration
+    python -m PE.twin.identity auto-match --run RUN_ID --actor WHO               # D-2: apply the unambiguous matches (automatic mode)
+    python -m PE.twin.identity ranked --run RUN_ID [--limit N]                   # proposals ranked, with their class and uncertainty
+    python -m PE.twin.identity withdraw --wsp-id wsp:building:… --actor WHO --reason WHY [--kind K] [--replacement wsp:…]
+                                                                                 # an incorrect footprint leaves active use; nothing is erased
+    python -m PE.twin.identity reverse-match --run RUN_ID --candidate CANDIDATE_ID --actor WHO --reason WHY
+                                                                                 # undo a wrong automatic match or 'same'
+    python -m PE.twin.identity configs                                           # matcher configurations, promotion status, the promotion record
+
 Every command except `sample` (and `preflight --no-database`) connects with the twin RUNTIME credential (TWIN_DATABASE_URL, twin_worker — or
 twin_api for the read-only commands) and passes the readiness gate first (schema version, privileges, guards).
-`import` never creates an asset; `admit` is refused by the database without an approved policy — none is installed.
+`import` never creates an asset; `admit` is refused by the database without an approved policy in force for the
+evidence (production: the D-1 policies of migration 0015; they do not admit a fixture or a sample).
 The connection URL comes from the environment and is never printed. Output is JSON on stdout.
 Exit status: 0 done, 1 refused / failed / findings, 2 usage / configuration / connection.
 """
@@ -134,10 +148,46 @@ def main(argv=None) -> int:
     # ---- M5.2: identity operations ----
     p = sub.add_parser("register", help="register the open candidates of a run: create, reconcile or hold each one")
     p.add_argument("--run", required=True)
-    p.add_argument("--policy", required=True, help="POLICY_ID/VERSION")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--policy", help="POLICY_ID/VERSION")
+    g.add_argument("--owner-decisions", action="store_true",
+                   help="every system policy in force for the run's evidence (production: the D-1 / D-2 policies of 0015)")
     p.add_argument("--actor", required=True)
     p.add_argument("--county", action="append", default=None)
     p.add_argument("--limit", type=int, default=None)
+
+    p = sub.add_parser("auto-match", help="D-2: attach every candidate that is an unambiguous match of one active building "
+                                          "to that building's identity (only where the automatic mode operates)")
+    p.add_argument("--run", required=True)
+    p.add_argument("--actor", required=True)
+    p.add_argument("--county", action="append", default=None)
+    p.add_argument("--limit", type=int, default=None)
+
+    p = sub.add_parser("ranked", help="stored proposals ranked: likely_same, ambiguous / conflicting, different — with scores "
+                                      "(ranks, not probabilities) and what makes each uncertain")
+    p.add_argument("--run", default=None)
+    p.add_argument("--county", action="append", default=None)
+    p.add_argument("--limit", type=int, default=100)
+    p.add_argument("--all", action="store_true", help="also the proposals that are no longer open")
+
+    p = sub.add_parser("withdraw", help="D-1: remove an incorrect footprint from active use (retirement with its reason; "
+                                        "the identifier, history and evidence stay)")
+    p.add_argument("--wsp-id", required=True)
+    p.add_argument("--actor", required=True)
+    p.add_argument("--reason", required=True)
+    p.add_argument("--kind", default="other", help="not_a_building | wrong_location | wrong_shape | duplicate_record | "
+                                                   "source_withdrawn | other")
+    p.add_argument("--replacement", default=None, help="the wsp_id that carries the correct footprint")
+
+    p = sub.add_parser("reverse-match", help="undo a candidate → building resolution that was wrong (automatic match or "
+                                             "'same'): references closed, history kept, the candidate is open again")
+    p.add_argument("--run", required=True)
+    p.add_argument("--candidate", required=True)
+    p.add_argument("--actor", required=True)
+    p.add_argument("--reason", required=True)
+    p.add_argument("--actor-kind", choices=("system", "reviewer"), default="reviewer")
+
+    sub.add_parser("configs", help="registered matcher configurations with their promotion status, and the promotion record")
 
     p = sub.add_parser("match", help="store match proposals: open candidates of a run against the assets, and assets "
                                      "against each other (non-authoritative; a repeated run stores nothing)")
@@ -219,12 +269,34 @@ def main(argv=None) -> int:
                                                  basis=a.basis, reason=a.reason, actor=a.actor, actor_kind=a.actor_kind)})
                 return 0
             if a.command == "register":
+                if a.owner_decisions:
+                    with eng.connect() as conn:
+                        cur = conn.connection.cursor()
+                        cur.execute("SELECT evidence_class FROM m4_run WHERE processing_run_id = %s", (a.run,))
+                        row = cur.fetchone()
+                        if row is None:
+                            raise A.NotFound(f"no imported M4 run {a.run}")
+                        pols = R.owner_decision_policies(conn, MT.scope_of(row[0]) or "none")
+                    if not pols:
+                        raise A.AdmissionRefused(f"no admission policy is in force for the evidence of {a.run} ({row[0]})")
+                    _print(R.register_run(eng, a.run, policies=pols, actor=a.actor, counties=a.county, limit=a.limit))
+                    return 0
                 pid, _, ver = a.policy.partition("/")
                 if not ver.isdigit():
                     print("error: --policy is POLICY_ID/VERSION", file=sys.stderr)
                     return 2
                 _print(R.register_run(eng, a.run, policy_id=pid, policy_version=int(ver), actor=a.actor, counties=a.county,
                                       limit=a.limit))
+                return 0
+            if a.command == "auto-match":
+                _print(MT.apply_automatic_matches(eng, a.run, actor=a.actor, counties=a.county, limit=a.limit))
+                return 0
+            if a.command == "withdraw":
+                _print(L.withdraw_incorrect_footprint(eng, a.wsp_id, actor=a.actor, reason=a.reason, kind=a.kind,
+                                                      replacement_wsp_id=a.replacement))
+                return 0
+            if a.command == "reverse-match":
+                _print(R.reverse_resolution(eng, a.run, a.candidate, actor=a.actor, reason=a.reason, actor_kind=a.actor_kind))
                 return 0
             if a.command == "link-references":
                 from . import references as XR
@@ -252,6 +324,11 @@ def main(argv=None) -> int:
             with eng.connect() as conn:
                 if a.command == "queue-rate":
                     _print(MT.review_queue_rate(conn, a.run))
+                elif a.command == "ranked":
+                    _print(MT.ranked(conn, a.run, counties=a.county, limit=a.limit, open_only=not a.all))
+                elif a.command == "configs":
+                    from . import evaluation as E
+                    _print({"configurations": E.config_status(conn), "promotions": E.promotions(conn)})
                 elif a.command == "integrity":
                     rep = R.registry_integrity(conn)
                     _print(rep)

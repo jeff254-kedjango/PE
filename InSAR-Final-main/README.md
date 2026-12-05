@@ -16,7 +16,31 @@ reviewer.
 > **not** a predictive collapse model — that needs construction-quality data the
 > radar cannot see.
 
-## Status (2026-11-30)
+## Status (2026-12-04, M7 engineering)
+
+**What is real, what is synthetic, what has been demonstrated** (correction D1 of the current-state audit,
+`docs/insar-city-digital-twin/01-current-state-audit.md` §6 — dated 2026-12-04):
+
+| | State |
+|---|---|
+| **Demonstrated** | A working real-data MVP: Sentinel-1 stacks ordered through ASF HyP3, inverted with MintPy and joined to building footprints, shown publicly on real locations (Kilimani, South C, Huruma, Kilindini Harbour / Mombasa). Its record is in this repository: the truthfulness audit verified against the live database of 2026-06 (`docs/Ref_One.md`: "subsidence velocities are genuine Sentinel-1 InSAR"), the per-area reference points, tracks and processing notes in `backend/scripts/aois.py`, the OpenSARLab runbook, and the provenance record of that time (`backend/data/provenance_bak_20260605.json`). |
+| **Real, in this repository today** | The pipeline, scoring, dataset-generation lifecycle, API and map code that produced it; and the county frame plan for Nairobi, Mombasa and Nakuru, built from real ASF catalogue metadata (`docs/COUNTY_FRAME_PLAN.md`). |
+| **Synthetic** | The dataset this repository builds and serves by default (`python -m scripts.seed_synthetic --publish`, CI): generated demonstration data for the areas of interest (`docs/DATASETS.md` §8). The MVP's MintPy products and footprints are large, git-ignored artifacts and are not in the repository, so no committed generation carries measured lineage. A synthetic generation is labelled synthetic in its manifest, the API, the map and every export — it is never called real. |
+| **Not run** | County-wide Sentinel-1 download, processing and real-data validation for the three counties: **NOT RUN — DEFERRED BY OWNER** until after the engineering milestones. |
+
+| Area | State (2026-12-04) |
+|---|---|
+| County frame and coverage planning (Nairobi, Mombasa, Nakuru; real county and ward boundaries) | **Implemented and run on real catalogue metadata** — `scripts/frame_plan.py`, `scripts/counties.py`, `docs/COUNTY_FRAME_PLAN.md`. Planning only: nothing was ordered or processed |
+| County orchestration (stacks → tiles → the existing chain; dry run, resumable) | **Implemented, exercised with stubbed tools** — `scripts/county_pipeline.py`. Stacks that need two scenes per epoch (Nakuru ascending 130) cannot be ordered yet |
+| Pipeline driver (`hyp3_pipeline.py`: order → clip → reproject → MintPy → gates → join) | **Stages wired to the existing scripts** (D4). MintPy, GDAL, h5py and an Earthdata login are not part of the locked test environment: there the stages run against stubs and small synthetic rasters |
+| Quality gates (≥ 24 epochs, 36-day gap flag, per-ward measured fraction, σ, closure residual, freshness, external validation) | **Implemented and tested on synthetic fixtures** — `scripts/quality.py`. External validation is `NOT VALIDATED` (no GNSS / levelling reference exists); the closure threshold is not set |
+| Building summaries keyed by the permanent identity `wsp_id` | **Implemented** — `scripts/building_summaries.py`, `GET /buildings/summaries`; unlinked buildings are `unresolved`, unmeasured ones `unobserved` |
+| Read-only risk API, dataset generations, session-authority checks, map UI | **Implemented and verified** (`ci/test-backend.sh insar`, `ci/test-frontend.sh insar-frontend`) |
+
+A check that passes on synthetic fixtures shows that the mechanism works. It is not evidence of real-world,
+county-scale quality.
+
+### Status record of 2026-11-30 (kept for history)
 
 | Area | State |
 |---|---|
@@ -70,7 +94,17 @@ asf_search  →  HyP3 (interferograms)  →  MintPy (time-series velocity)
 
 Key pipeline scripts (`backend/scripts/`):
 - `aois.py` — area-of-interest definitions (bbox, tracks, anchor flags).
-- `hyp3_pipeline.py`, `osl_fetch_hyp3.py` — order and pull interferograms.
+- `frame_plan.py`, `counties.py`, `county_pipeline.py` — county-scale planning and orchestration (M7): which
+  Sentinel-1 tracks see which county and ward, how often and with which gaps (from ASF catalogue metadata and the
+  county / ward boundaries); the county stack and tile configuration; and the resumable driver of the chain per stack
+  and tile (`docs/COUNTY_FRAME_PLAN.md`).
+- `hyp3_pipeline.py`, `osl_fetch_hyp3.py` — order and pull interferograms; `hyp3_pipeline process` then drives clip →
+  reproject → MintPy → pre-join gates → join through the scripts below. Ordering and downloading need an Earthdata
+  login; discovery does not. MintPy can run on this host (its conda env) or on OpenSARLab.
+- `quality.py` — the quality gates and the quality report of a generation (≥ 24 epochs, temporal gaps, per-ward
+  measured fraction, σ, closure residual, freshness, external validation).
+- `building_summaries.py`, `building_references.py` — building summaries keyed by the permanent identity `wsp_id`,
+  resolved through the twin's identity registry.
 - `mintpy_run.py` — time-series inversion and velocity estimation.
 - `reproject_hyp3.py`, `clip_to_common_grid.py` — align ASC/DESC stacks to one grid.
 - `decompose.py` — decompose ascending+descending into vertical / east-west motion.
@@ -121,7 +155,13 @@ A single read-only FastAPI process (`backend/app/main.py`) serves the **active d
 | `GET /buildings` | Buildings in a bbox |
 | `GET /buildings/at-date` | Building states at a given date (time slider) |
 | `GET /buildings/{id}/timeseries` | Per-building displacement time series |
-| `GET /risk-summary` | AOI-level threat counts |
+| `GET /buildings/summaries` | Building summaries keyed by `wsp_id` (null + `unresolved` when the twin did not link the building), with the real measurement state: `measured`, `simulated` or `unobserved` — an unobserved building is never stable. East-west drift only for a validated ascending + descending decomposition |
+| `GET /risk-summary` | AOI-level threat counts (`n_unmeasured` is counted apart, never as stable) |
+
+`GET /health/dataset` also reports, per area, the quality status of the served generation: epochs per stack against
+the 24-epoch gate, temporal gaps flagged against the provisional 36-day limit, freshness against the provisional
+90-day limit (`stale_aois`), and external validation (`NOT VALIDATED`). The same facts travel in every bundle header
+(`dataset.quality`); the sidebar shows them, and labels a measured dataset older than the limit *stale*, not *live*.
 
 **Permanent building identity (M5.2 Workstream 2; implemented here, not yet run against a twin).** `building_id`
 is a row index of one AOI in one dataset generation — a reference to a building, never an identity. From
@@ -155,14 +195,22 @@ play switches to the **velocity story**; the legend switches with it.
 
 ## Areas of interest
 
-Five neighborhoods are configured for Sentinel-1 InSAR processing. **The active dataset is currently
-synthetic for all five** (`docs/DATASETS.md` §8): no real observation is being served.
+Five neighborhoods are configured for Sentinel-1 InSAR processing — the areas of the demonstrated real-data MVP
+(Status, above). **The dataset this repository builds by default is synthetic for all five** (`docs/DATASETS.md` §8):
+it is labelled synthetic everywhere and no real observation is served from it. Scores exist only for the buildings
+of the generation being served, and a building without a coherent InSAR pixel is shown as *no data*, never as
+stable.
 
 - **Huruma**, Nairobi (informal settlement)
 - **South C**, Nairobi
 - **Kileleshwa**, Nairobi
 - **Kilimani**, Nairobi
 - **Mombasa** Old Town / Kilindini (coastal subsidence)
+
+**County expansion (M7).** Nairobi, Mombasa and Nakuru counties are planned from their real county and ward
+boundaries — they are not these five areas renamed. `docs/COUNTY_FRAME_PLAN.md` holds the frame plan: per county the
+relevant ascending and descending tracks, their footprints, overlaps and gaps, per-ward coverage, epochs, cadence and
+gaps, and what the existing chain needs. It is a plan from catalogue metadata: nothing was downloaded or processed.
 
 ---
 
@@ -223,6 +271,20 @@ the app load identically whether the data is synthetic or real. Pipeline output 
 `python -m scripts.datasets activate <id>` and restart the API (`docs/DATASETS.md`). See
 `docs/opensarlab_runbook.md` and `docs/insar_alignment_plan.md`.
 
+```bash
+cd backend
+python -m scripts.hyp3_pipeline plan --aoi huruma                          # discover scenes (no login needed)
+python -m scripts.hyp3_pipeline submit --aoi huruma --watch                # order + download (Earthdata login)
+python -m scripts.hyp3_pipeline process --aoi huruma --track ASCENDING/57  # clip → reproject → MintPy → gates → join
+python -m scripts.hyp3_pipeline process --aoi huruma --dry-run             # the commands only
+python -m scripts.quality report --out quality.json                        # quality report of the active generation
+python -m scripts.building_summaries export --out summaries.json           # summaries keyed by wsp_id
+```
+
+`process` ends in a validated **candidate**; it fails — naming the stage and what it needs — where MintPy, GDAL,
+h5py or the HyP3 products are missing, and it never falls back to synthetic data. County scale:
+`python -m scripts.frame_plan` and `python -m scripts.county_pipeline` (`docs/COUNTY_FRAME_PLAN.md`).
+
 ---
 
 ## Tech stack
@@ -244,10 +306,16 @@ files ship with zero install.
 ## Tests
 
 ```bash
-ci/test-backend.sh insar               # from the repository root: seeds + publishes a synthetic generation, then pytest (≥ 478 tests)
-ci/test-frontend.sh insar-frontend     # vitest (≥ 49 tests), tsc, production build
+ci/test-backend.sh insar               # from the repository root: seeds + publishes a synthetic generation, then pytest
+ci/test-frontend.sh insar-frontend     # vitest, tsc, production build
+# minimum executed-test counts ("floors") of both: ci/baselines/test-floors.json
 ```
 
-The backend suite checks scoring invariants and the defensibility gate. CI fails on any
+The backend suite checks scoring invariants and the defensibility gate, and — since M7 — the frame planner, the
+county orchestration, the pipeline stages, the quality gates, the generation lifecycle through the real join (on
+small synthetic rasters), the building summaries and the statements of this README (`tests/test_frame_plan.py`,
+`test_county_pipeline.py`, `test_hyp3_pipeline_stages.py`, `test_quality_gates.py`, `test_generation_lifecycle.py`,
+`test_building_summaries.py`, `test_doc_claims.py`). Those fixtures are synthetic: they verify mechanisms, not
+real-world quality. CI fails on any
 skipped test that is not listed in `ci/skip-allowlist.txt` (none is listed for InSAR). After
 seeding, `cd backend && pytest` works for a quick local run.

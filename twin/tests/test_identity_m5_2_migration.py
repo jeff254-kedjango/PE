@@ -25,13 +25,29 @@ def GUARDS_AT_0010(model) -> tuple:
     """The guards a database at version 10 has: every guard of the model except the ones later migrations add
     (0012: the dwelling admission gate, tested in test_database_privilege_boundary.py; 0013: the native-reference
     check of M5.2 WS2, tested in test_identity_references.py)."""
-    return tuple(g for g in model.guards if g.trigger not in ("trg_asset_real_dwelling_gate", "trg_asset_xref_native_reference"))
+    return tuple(g for g in model.guards if g.trigger not in ("trg_asset_real_dwelling_gate", "trg_asset_xref_native_reference")
+                 and g.function not in _FUNCTIONS_AFTER_0010
+                 and g.table not in _TABLES_AFTER_0010)       # M7 (0015, 0016): guards ON tables a version-10 database does not have
+
+
+# Later migrations that add tables (M7: twin 0016, the CSV contribution) also add append-only tables, submitter tables,
+# a restricted-read table and guards to the role model; a database at version 10 has none of them.
+_TABLES_AFTER_0010 = frozenset(t for v, tables in schema_check.TABLES_BY_VERSION.items() if v > 10 for t in tables)
+_FUNCTIONS_AFTER_0010 = ("twin_contribution_submission_stamp", "twin_contribution_original_check",
+                         "twin_contribution_dataset_version_check",
+                         # twin 0015 (Owner decisions D-1 / D-2): the guard it adds to a table that exists at version 10
+                         "twin_match_label_separation")
 
 
 def MODEL_AT_0010(model):
     """The role model as a database at version 10 satisfies it (for the privilege audit of that state)."""
     import dataclasses
-    return dataclasses.replace(model, guards=GUARDS_AT_0010(model))
+    return dataclasses.replace(
+        model, guards=GUARDS_AT_0010(model),
+        append_only=tuple(t for t in model.append_only if t not in _TABLES_AFTER_0010),
+        migration_only=tuple(t for t in model.migration_only if t not in _TABLES_AFTER_0010),   # 0015: match_config_promotion
+        submitters=tuple((role, tuple(t for t in tables if t not in _TABLES_AFTER_0010)) for role, tables in model.submitters),
+        restricted_read=tuple(t for t in model.restricted_read if t not in _TABLES_AFTER_0010))
 
 
 NEW_TABLES = ("match_run", "match_proposal", "adjudication_request", "identity_adjudication", "identity_resolution",
@@ -157,8 +173,8 @@ def test_an_m5_1_database_with_identities_upgrades_to_m5_2_without_touching_a_ro
         with db.engine(role).connect() as c:
             # ready() at the 0010 state: the schema at version 10 AND no more than runtime privileges
             assert schema_check.findings(c, db.model, expected_version=10) + P.runtime_self_check(
-                c, append_only=db.model.append_only, guards=GUARDS_AT_0010(db.model), schema=db.model.schema,
-                migration_only=db.model.migration_only) == [], role
+                c, append_only=MODEL_AT_0010(db.model).append_only, guards=GUARDS_AT_0010(db.model), schema=db.model.schema,
+                migration_only=MODEL_AT_0010(db.model).migration_only) == [], role
 
     # M5.1 rules still hold after the upgrade …
     with w.connect() as c:
@@ -444,7 +460,9 @@ def test_a_database_that_runs_ws1a_upgrades_to_0010_without_touching_a_row_and_g
         "idx CREATE UNIQUE INDEX ux_asset_lineage_event_seq ON public.asset_lineage USING btree (event_seq)",
         "own asset_lineage_event_seq_seq twin_owner",
         "acl asset_lineage_event_seq_seq {twin_owner=rwU/twin_owner,twin_worker=rU/twin_owner,twin_api=r/twin_owner,"
-        "twin_reviewer=r/twin_owner,twin_backup=r/twin_owner}",
+        # twin_contributor (the submitter role of the M7 CSV contribution path, 2026-12-04) reads a new sequence like every
+        # read-only role: the default privileges of the role model, not something migration 0010 grants
+        "twin_reviewer=r/twin_owner,twin_contributor=r/twin_owner,twin_backup=r/twin_owner}",
         "trg asset O CREATE TRIGGER trg_asset_unit_final_state BEFORE UPDATE OF status ON public.asset FOR EACH ROW "
         "EXECUTE FUNCTION twin_asset_unit_final_state()",
         "trg restricted_access_audit O CREATE TRIGGER trg_restricted_access_audit_stamp BEFORE INSERT ON public.restricted_access_audit "
@@ -464,8 +482,8 @@ def test_a_database_that_runs_ws1a_upgrades_to_0010_without_touching_a_row_and_g
         with db.engine(role).connect() as c:
             # ready() at the 0010 state: the schema at version 10 AND no more than runtime privileges
             assert schema_check.findings(c, db.model, expected_version=10) + P.runtime_self_check(
-                c, append_only=db.model.append_only, guards=GUARDS_AT_0010(db.model), schema=db.model.schema,
-                migration_only=db.model.migration_only) == [], role
+                c, append_only=MODEL_AT_0010(db.model).append_only, guards=GUARDS_AT_0010(db.model), schema=db.model.schema,
+                migration_only=MODEL_AT_0010(db.model).migration_only) == [], role
     # the request filed before the upgrade is decided after it; the decisions made before it read as they did
     assert J.apply(w, pending)["status"] == "applied"
     assert ops.scalar("SELECT count(*) FROM identity_adjudication WHERE status = 'applied'") == 4

@@ -5,7 +5,7 @@ territories of Nairobi, Mombasa and Nakuru counties. It addresses two problems: 
 warning**, and **small sellers who cannot get discovered**.
 
 The through-line is proximity:
-- **InSAR** knows which ground is moving.
+- **InSAR** knows which ground is moving — where it has a measurement.
 - **Weespas** knows who lives and sells on it.
 - **Commerce** turns the same geo-graph into a marketplace where a seller is found because they are *next door*.
 - **The digital twin** gives every building a permanent identity and every layer its provenance, so that all of this
@@ -25,7 +25,7 @@ The through-line is proximity:
 | Application | What it does | Stack | Status | README |
 |---|---|---|---|---|
 | **Weespas** (`weespas/`) | The front door. Identity, sessions and roles; listings and media; structural-flag intake from engineers and authorities; billing; notifications. **The session authority** for every other service. Will become the **adaptive data-contribution platform** (below) | FastAPI, PostgreSQL, Celery + Redis, Python 3.12 | implemented; contribution platform planned | [`weespas/README.md`](weespas/README.md) |
-| **InSAR** (`InSAR-Final-main/`) | Subsidence and collapse-risk producer: Sentinel-1 radar → per-building risk, a read-only risk API and a map UI; also hosts the twin web client (identity-review workbench) | Python, DuckDB, MapLibre + deck.gl | implemented; **active dataset synthetic** | [`InSAR-Final-main/README.md`](InSAR-Final-main/README.md) |
+| **InSAR** (`InSAR-Final-main/`) | Subsidence and collapse-risk producer: Sentinel-1 radar → per-building risk for the buildings of the dataset generation it serves (today five 2 km areas; a building without a measured pixel is reported as unobserved, never as stable — corrected 2026-12-04, audit D8), a read-only risk API and a map UI; county frame planning for Nairobi, Mombasa and Nakuru (M7, plan only); also hosts the twin web client (identity-review workbench) | Python, DuckDB, MapLibre + deck.gl | implemented; **active dataset synthetic** | [`InSAR-Final-main/README.md`](InSAR-Final-main/README.md) |
 | **Digital twin** (`twin/`) | Its own PostgreSQL / PostGIS database: environmental layers (M3, rainfall), the building inventory (M4), permanent asset identity and hierarchy (M5), the twin API | PostgreSQL + PostGIS, DuckDB (M4), FastAPI, Python 3.12 | M2–M5.2 WS1 implemented; evaluation deferred | [`twin/README.md`](twin/README.md) |
 | **Commerce** (`commerce/`) | Neighbour commerce: shops, POS, proximity feed, trending, reviews, receipts, a settlement ledger | FastAPI, PostgreSQL + PostGIS, Redis, Python 3.12 | implemented; payment rail is a stub | [`commerce/README.md`](commerce/README.md) |
 | **Mobility** (`mobility/`) | Realtime ride dispatch: GPS pings, nearest-driver matching, SSE downlink | FastAPI, Redis | dispatch spine implemented; bargaining, settlement and the durable store planned | [`mobility/README.md`](mobility/README.md) |
@@ -299,6 +299,8 @@ information.
 - **Owner decisions:** the [M5.2 register](docs/insar-city-digital-twin/m5-2/owner-decision-register.md) (OD-1 …
   OD-25, with a review of each open one: options, consequences, recommendation, and what continues meanwhile) and
   [`m5-1/owner-decisions.md`](docs/insar-city-digital-twin/m5-1/owner-decisions.md) (D-1 … D-12).
+  *(2026-12-04: D-1 and D-2 were APPROVED by the Project Owner on 4 December 2026 and are implemented — twin migration
+  `0015`, `twin/identity/README.md`; D-3, the real-world matching-quality evaluation, is DEFERRED.)*
 - **Measured runs still owed (engineering phase):** M5.1c Stage II
   ([record](docs/insar-city-digital-twin/m5-1/m5-1c-verification.md): `dev/m5/stage2_chain.sh`, run from a clean
   clone of one commit). Long levels need the owner's own terminal: an agent session cannot keep a multi-hour run
@@ -322,7 +324,8 @@ information.
 1. **Finish the software engineering phase.** Close the register's blocking criteria; acquire real IMERG once
    credentials exist; implement the owner decisions that change software (OD-12, OD-15) when they are taken.
 2. **Move into real-world evaluation.** Use independently labelled reference data and approved targets for matching
-   quality (D-2, D-3, OD-4, OD-8) and performance (D-11, OD-7).
+   quality (D-2, D-3, OD-4, OD-8) and performance (D-11, OD-7). *(2026-12-04: D-2 — automatic matching — is approved
+   and implemented; the evaluation of its real-world quality is D-3 / OD-8, deferred to this phase.)*
 3. **M5.2 Workstream 2.** Connect Weespas listings, Commerce shops and InSAR references to permanent `wsp:` identities.
 4. **The data-contribution platform (ADR-0014)** at its confirmed milestone, then the later roadmap (M6 onwards).
 

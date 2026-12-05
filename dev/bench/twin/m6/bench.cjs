@@ -109,19 +109,44 @@ const GL_COUNTERS = `(() => {
   }
 })();`;
 
+/* The client path under measurement (2026-12-04, 14 §14). PE_BENCH_CLIENT=baseline switches the measures of 14 §14 off
+ * in the bench build (frontend lib/twin3d/options.ts: tile stream on the page's thread and the map waiting for it, GLB
+ * tiles as stored, root tileset fetched, MapLibre's own terrain mesh) — the path as it was at 5310772, measured by the
+ * same build on the same machine. A JSON object switches single measures: PE_BENCH_CLIENT='{"worker":false}'. */
+const CLIENT = process.env.PE_BENCH_CLIENT || 'shipped';
+const CLIENT_OPTIONS = CLIENT === 'shipped' ? null : CLIENT === 'baseline' ? { worker: false, wireForm: false, inlineRoot: false, fitTerrainMesh: false } : JSON.parse(CLIENT);
+async function newContext(browser) {
+  const context = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1 });   // a fresh profile: cold cache
+  if (CLIENT_OPTIONS) await context.addInitScript(`window.__twin3dOptions = ${JSON.stringify(CLIENT_OPTIONS)};`);
+  return context;
+}
+/* Every request of the page AND of its workers, finished: the tile stream of the twin client runs in a worker
+ * (14 §14), whose requests a CDP session of the page alone does not see. Playwright reports both. `bytes` is what
+ * came over the wire for the response (headers + encoded body), as Network.loadingFinished's encodedDataLength was. */
+function watchNetwork(page) {
+  const rows = [];
+  page.on('requestfinished', (req) => {
+    const row = { url: req.url(), bytes: 0, status: null, encoding: null };
+    rows.push(row);
+    const t = req.timing();
+    row.start = t.startTime; row.first_byte = t.startTime + Math.max(0, t.responseStart); row.end = t.startTime + Math.max(0, t.responseEnd);
+    row.done = Promise.all([req.sizes().then((z) => { row.bytes = z.responseBodySize + z.responseHeadersSize; }).catch(() => {}),
+                            req.response().then((r) => { if (r) { row.status = r.status(); row.encoding = r.headers()['content-encoding'] || null; row.media = r.headers()['content-type'] || null; } }).catch(() => {})]);
+  });
+  return { rows, settle: () => Promise.all(rows.map((r) => r.done)) };
+}
+
 async function open(browser, _tok, origin, loc) {
   const tok = await freshToken();
-  const context = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1 });   // a fresh profile: cold cache
+  const context = await newContext(browser);
   if (mode === 'cpuprofile') await context.addInitScript(GL_COUNTERS);
   if (mode === 'layercost') await context.addInitScript(`(() => { const f = window.fetch; window.__tileReqs = []; window.fetch = function (u, o) { if (String(u).endsWith('.glb')) window.__tileReqs.push({ url: String(u), headers: o && o.headers }); return f.apply(this, arguments); }; })();`);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e).slice(0, 300)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
-  let bytes = 0, requests = 0;
+  const network = watchNetwork(page);
   const cdp = await context.newCDPSession(page);
-  await cdp.send('Network.enable');
-  cdp.on('Network.loadingFinished', (e) => { bytes += e.encodedDataLength; requests++; });
   const at = `${loc.center[0]},${loc.center[1]},${ZOOM}`;
   if (renderer === 'deck') {
     await page.goto(`${state.web_url}/?view=3d&at=${at}${process.env.PE_BENCH_EXTRA_QUERY || ''}&wt=${encodeURIComponent(tok)}`);
@@ -141,7 +166,8 @@ async function open(browser, _tok, origin, loc) {
         pickAt: (x, y, radius) => e.pickAt(x, y, radius), ground: (c) => e.terrainElevation(c[0], c[1]) };
     });
   }
-  return { context, page, cdp, errors, usableMs, net: () => ({ requests, transferred_mb: +(bytes / 1e6).toFixed(2) }) };
+  await network.settle();
+  return { context, page, cdp, errors, usableMs, net: () => ({ requests: network.rows.length, transferred_mb: +(network.rows.reduce((a, r) => a + r.bytes, 0) / 1e6).toFixed(2) }) };
 }
 
 async function rendererProcesses(browser) {
@@ -294,24 +320,21 @@ async function p10(browser, tok, origin) {
 async function timeline(browser, tok, origin) {
   const out = [];
   for (const loc of locations) {
-    const context = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1 });
+    const context = await newContext(browser);
     const page = await context.newPage();
-    const cdp = await context.newCDPSession(page);
-    await cdp.send('Network.enable');
-    const reqs = new Map();
-    let t0 = null;
-    cdp.on('Network.requestWillBeSent', (e) => { if (t0 === null) t0 = e.timestamp; reqs.set(e.requestId, { url: e.request.url, start: e.timestamp }); });
-    cdp.on('Network.responseReceived', (e) => { const r = reqs.get(e.requestId); if (r) { r.status = e.response.status; r.first_byte = e.timestamp; r.encoding = e.response.headers['content-encoding'] || e.response.headers['Content-Encoding'] || null; r.protocol = e.response.protocol; } });
-    cdp.on('Network.loadingFinished', (e) => { const r = reqs.get(e.requestId); if (r) { r.end = e.timestamp; r.bytes = e.encodedDataLength; } });
+    const network = watchNetwork(page);                 // the page's requests and its workers' (the tile stream's)
     const at = `${loc.center[0]},${loc.center[1]},${ZOOM}`;
     const token = await freshToken();
     await page.goto(renderer === 'deck' ? `${state.web_url}/?view=3d&at=${at}&wt=${encodeURIComponent(token)}` : `${origin}/?at=${at}#wt=${encodeURIComponent(token)}`);
     await page.waitForFunction(() => performance.getEntriesByName('twin:3d-usable').length > 0 || !!window.__benchError, null, { timeout: 180000, polling: 50 });
     const usable = await page.evaluate(() => performance.getEntriesByName('twin:3d-usable')[0].startTime);
-    const kind = (u) => (/\/v1\/3d\/terrain\//.test(u) ? 'terrain png' : /\.glb(\?|$)/.test(u) ? 'building tiles' : /tileset\.json/.test(u) ? 'tileset json'
+    const kind = (u) => (/\/v1\/3d\/terrain\//.test(u) ? 'terrain png' : /\.glb(\?|$)/.test(u) ? 'building tiles' : /tileset\.json|subtree-r[0-3]*\.json/.test(u) ? 'tileset json'
       : /\/v1\/|\/api\/v1\/|insar\/verify/.test(u) ? 'api json' : /\.(js|mjs)(\?|$)/.test(u) ? 'app js' : /\.css(\?|$)/.test(u) ? 'app css' : /cesium\//.test(u) ? 'cesium assets' : 'document / other');
-    const rows = [...reqs.values()].filter((r) => r.end !== undefined && !r.url.startsWith('data:') && !r.url.startsWith('blob:'))
-      .map((r) => ({ kind: kind(r.url), path: new URL(r.url).pathname.slice(-60), start_ms: Math.round((r.start - t0) * 1000), first_byte_ms: Math.round((r.first_byte - t0) * 1000), end_ms: Math.round((r.end - t0) * 1000), bytes: r.bytes, encoding: r.encoding, status: r.status }))
+    await network.settle();
+    const seen = network.rows.filter((r) => !r.url.startsWith('data:') && !r.url.startsWith('blob:'));
+    const t0 = Math.min(...seen.map((r) => r.start));   // the navigation request
+    const rows = seen
+      .map((r) => ({ kind: kind(r.url), path: new URL(r.url).pathname.slice(-60), start_ms: Math.round(r.start - t0), first_byte_ms: Math.round(r.first_byte - t0), end_ms: Math.round(r.end - t0), bytes: r.bytes, encoding: r.encoding, media: r.media, status: r.status }))
       .filter((r) => r.end_ms <= usable + 50).sort((a, b) => a.start_ms - b.start_ms);
     const by = {};
     for (const r of rows) { const b = (by[r.kind] = by[r.kind] || { requests: 0, kb: 0, first_start_ms: r.start_ms, last_end_ms: 0 }); b.requests++; b.kb += r.bytes / 1000; b.last_end_ms = Math.max(b.last_end_ms, r.end_ms); }
@@ -363,13 +386,21 @@ async function fpsprobe(browser, tok, origin) {
   await page.evaluate(() => window.__twin3dE2E.deck().setProps({ layers: window.__benchLayers }));
   const counts = await page.evaluate(() => window.__twin3dE2E.deck().props.layers.filter((l) => l.props.visible !== false).map((l) => ({ vertices: l.props.data.attributes.getPolygon.value.length / 3, indices: l.props.data.attributes.indices.value.length })));
   const total = counts.reduce((a, c) => ({ vertices: a.vertices + c.vertices, indices: a.indices + c.indices }), { vertices: 0, indices: 0 });
-  const terrainTiles = await page.evaluate(() => { const m = window.__twin3dE2E.map(); try { return { mesh_size: m.terrain.meshSize, tiles: Object.keys(m.terrain.tileManager._tiles || {}).length }; } catch (e) { return String(e); } });
+  const terrainTiles = await page.evaluate(() => { const m = window.__twin3dE2E.map(); try { const zs = {}; for (const t of m.terrain.tileManager.getRenderableTiles()) zs[t.tileID.overscaledZ] = (zs[t.tileID.overscaledZ] || 0) + 1;
+    return { fitted: !!m.terrain.__twinFitted, mesh_size: m.terrain.meshSize, tiles: Object.keys(m.terrain.tileManager._tiles || {}).length, drawn_tiles_by_zoom: zs }; } catch (e) { return String(e); } });
   await page.evaluate(() => window.__twin3dE2E.map().setLayoutProperty('relief', 'visibility', 'none'));
   rows.push(await measure('hillshade layer hidden (terrain on)'));
   await page.evaluate(() => window.__twin3dE2E.map().setLayoutProperty('relief', 'visibility', 'visible'));
-  await page.evaluate(() => { const t = window.__twin3dE2E.map().terrain; t.meshSize = 32; t._meshCache = {}; });
-  rows.push(await measure('terrain mesh 32 x 32 per tile instead of 128 x 128'));
-  await page.evaluate(() => { const t = window.__twin3dE2E.map().terrain; t.meshSize = 128; t._meshCache = {}; });
+  // the terrain mesh at fixed sizes. Where the client fits the mesh to the elevation data (14 §14: terrainMesh.ts)
+  // the size is given to its fit (`__twinMeshOverride`); otherwise to MapLibre's own field, as before.
+  const mesh = (cells) => page.evaluate((c) => { const t = window.__twin3dE2E.map().terrain; if (t.__twinFitted) t.__twinMeshOverride = c; else if (c !== null) { t.meshSize = c; t._meshCache = {}; } }, cells);
+  await mesh(128);
+  rows.push(await measure('terrain mesh 128 x 128 for every tile (MapLibre\'s own mesh)'));
+  await mesh(64);
+  rows.push(await measure('terrain mesh 64 x 64 for every tile'));
+  await mesh(32);
+  rows.push(await measure('terrain mesh 32 x 32 for every tile'));
+  await mesh(terrainTiles && terrainTiles.fitted ? null : 128);
   await page.evaluate(() => window.__twin3dE2E.map().setTerrain(null));
   rows.push(await measure('terrain off (flat ground), hillshade on'));
   await page.evaluate(() => window.__twin3dE2E.map().setLayoutProperty('relief', 'visibility', 'none'));
@@ -605,7 +636,9 @@ async function clicks(browser, tok, origin) {
       client_host: { cpu: os.cpus()[0].model, logical_cpus: os.cpus().length, memory_gb: +(os.totalmem() / 2 ** 30).toFixed(1), platform: `${os.platform()} ${os.release()}` },
       browser: info, gl: headed ? `hardware (headed Chromium on ${process.env.PE_BENCH_DISPLAY_KIND || 'the machine\'s display'})` : 'software (SwiftShader, headless)', viewport: `${vw}x${vh}`, device_scale_factor: 1,
       network: process.env.PE_BENCH_NETWORK || 'loopback, unshaped', server: 'DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)',
-      web_client: state.web_build || 'vite dev server (NOT the shipped bundle)', cache: 'cold: a fresh browser context per observation / run; the API sends no-store',
+      web_client: state.web_build || 'vite dev server (NOT the shipped bundle)',
+      client_path: CLIENT_OPTIONS ? { measured: 'the bench build with measures of 14 §14 switched off (PE_BENCH_CLIENT)', options: CLIENT_OPTIONS } : { measured: 'as shipped: every measure of 14 §14 on' },
+      cache: 'cold: a fresh browser context per observation / run; the API sends no-store',
       node: process.version, rig_cpu_steadiness: rig,
     },
     dataset: state.twin3d_pilot || { synthetic: state.twin3d }, locations: locations.map((l) => ({ key: l.key, center: l.center, what: l.what })), git: arg('git', null),

@@ -1,5 +1,7 @@
 # M5.2 WS1 — Final Security Hardening, Bandit Closure and Milestone Completion
 
+> **Reader's note, 2026-12-04.** This is a historical report and is left as written. Where it says that D-1 or D-2 are open, that no admission policy or validation row is installed, or that automatic matching does not exist: **D-1 — APPROVED, 4 December 2026**, **D-2 — APPROVED, 4 December 2026**, **D-3 — DEFERRED**; migration `0015` installs the policies, the authorisation and the automatic mode ([12 §14](../12-m5-2-identity-operations.md#14-owner-decisions-d-1-and-d-2-2026-12-04)).
+
 **Outcome: `M5.2 WS1 TECHNICAL CLOSURE COMPLETE — OWNER DECISIONS RECORDED`.**
 
 The last five Bandit findings, all in `dev/scripts/download_m3_inputs.py`, are closed. Four are **fixed in code**:

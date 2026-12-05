@@ -547,7 +547,7 @@ def test_preflight_checks_files_memory_disk_and_the_state_of_the_import(idb, new
         got = {c["check"]: c for c in preflight(m4runs["a"], evidence_class=FIXTURE, data_dir=tmp_path, engine=eng)["checks"]}
         eng.dispose()
         assert got["database"]["status"] == "PASS" and state in got["database"]["state"]
-        assert got["database"]["admission_policies_installed"] == 0
+        assert got["database"]["admission_policies_installed"] == 5      # 2026-12-04: the D-1 / D-2 policies of migration 0015 (production scope: they admit no fixture)
     # a run directory that does not match its manifest fails the preflight before anything else is tried
     bad = tmp_path / "tampered"
     shutil.copytree(m4runs["a"], bad)
@@ -785,7 +785,9 @@ def test_an_m5_1a_database_with_evidence_an_admission_and_an_interrupted_import_
     before = table_counts(sup)
     checkpointed = scalar(sup, "SELECT sum(rows_read) FROM m4_import_batch b JOIN m4_import i USING (import_uid) WHERE i.completed_at IS NULL")
     assert checkpointed > 0
-    assert db.migrate() == [8, 9, 10, 11, 12, 13, 14]                          # 0009 (M5.2), 0010 (WS1.b), 0011 (rainfall), 0012 (dwelling gate), 0013 (WS2 references) follow 0008
+    from PE.twin import migrate as MG_
+    # 2026-12-04 (M7): every migration after 0007, whichever of 0015 – 0017 this checkout holds (was the literal list 8 … 14)
+    assert db.migrate() == list(range(8, MG_.latest_version() + 1)) and MG_.latest_version() >= 15   # 0009 (M5.2), 0010 (WS1.b), 0011 (rainfall), 0012 (dwelling gate), 0013 (WS2 references), 0015 (D-1 / D-2) … follow 0008
     assert table_counts(sup) == before                                     # the upgrade moved, changed or removed no row
     assert catalog_lines(sup) == catalog_lines(new_twin().superuser())     # and ends in the schema of a fresh install
     with sup.begin() as c:

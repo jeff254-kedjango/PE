@@ -16,6 +16,9 @@ export PYTHONPATH="$ALIAS"
 export TWIN_ENV=development
 export TWIN_DATABASE_URL="$PE_TWIN_API_DATABASE_URL"
 [ -n "${PE_TWIN_REVIEW_DATABASE_URL:-}" ] && export TWIN_REVIEW_DATABASE_URL="$PE_TWIN_REVIEW_DATABASE_URL"
+# M7 CSV contribution (optional): the twin_contributor credential and the Weespas subjects granted contribution.
+[ -n "${PE_TWIN_CONTRIBUTION_DATABASE_URL:-}" ] && export TWIN_CONTRIBUTION_DATABASE_URL="$PE_TWIN_CONTRIBUTION_DATABASE_URL"
+[ -n "${PE_TWIN_CONTRIBUTOR_SUBJECTS:-}" ] && export TWIN_CONTRIBUTOR_SUBJECTS="$PE_TWIN_CONTRIBUTOR_SUBJECTS"
 export TWIN_JWT_PUBLIC_KEY_PATH="${TWIN_JWT_PUBLIC_KEY_PATH:-$PE_DEV_JWT_PUBLIC_KEY}"
 [ -f "$TWIN_JWT_PUBLIC_KEY_PATH" ] || { echo "✗ $TWIN_JWT_PUBLIC_KEY_PATH does not exist — the twin API verifies every token with the Weespas PUBLIC key (dev/keys/.gitignore says how the pair is created)." >&2; exit 1; }
 export TWIN_JWT_SCOPE="${TWIN_JWT_SCOPE:-insar_telemetry}"

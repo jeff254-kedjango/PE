@@ -1,0 +1,199 @@
+{
+ "_about": "Candidate-stack table of the real three-county frame plan (ASF catalogue metadata retrieved 2026-12-04; scripts/frame_plan.py). Catalogue availability only \u2014 nothing was ordered, downloaded or processed.",
+ "counties": {
+  "mombasa": {
+   "area_km2": 226.474,
+   "bounds": [
+    39.5661,
+    -4.15503,
+    39.76392,
+    -3.9187
+   ],
+   "candidate_stacks": [
+    {
+     "epochs_regular": 59,
+     "first": "2024-12-03",
+     "gaps_over_36_days": 0,
+     "last": "2026-11-30",
+     "meets_min_epochs": true,
+     "role": "optional",
+     "scenes_needed_per_regular_epoch": 1,
+     "stack_footprint_fraction": 0.436152,
+     "stack_id": "mombasa_ASCENDING_57",
+     "track_id": "ASCENDING/57",
+     "wards_assigned": 0,
+     "wards_meeting_min_epochs": 9
+    },
+    {
+     "epochs_regular": 61,
+     "first": "2024-12-10",
+     "gaps_over_36_days": 0,
+     "last": "2026-11-25",
+     "meets_min_epochs": true,
+     "role": "required",
+     "scenes_needed_per_regular_epoch": 1,
+     "stack_footprint_fraction": 1.0,
+     "stack_id": "mombasa_ASCENDING_159",
+     "track_id": "ASCENDING/159",
+     "wards_assigned": 29,
+     "wards_meeting_min_epochs": 29
+    },
+    {
+     "epochs_regular": 51,
+     "first": "2025-04-17",
+     "gaps_over_36_days": 0,
+     "last": "2026-12-03",
+     "meets_min_epochs": true,
+     "role": "required",
+     "scenes_needed_per_regular_epoch": 1,
+     "stack_footprint_fraction": 1.0,
+     "stack_id": "mombasa_DESCENDING_6",
+     "track_id": "DESCENDING/6",
+     "wards_assigned": 29,
+     "wards_meeting_min_epochs": 29
+    }
+   ],
+   "decomposition": {
+    "common_window": [
+     "2025-04-17",
+     "2026-11-25"
+    ],
+    "plannable": true,
+    "wards_total": 29,
+    "wards_with_both_directions": 29
+   },
+   "wards": 29
+  },
+  "nairobi": {
+   "area_km2": 704.861,
+   "bounds": [
+    36.65987,
+    -1.44406,
+    37.10452,
+    -1.16011
+   ],
+   "candidate_stacks": [
+    {
+     "epochs_regular": 61,
+     "first": "2024-12-03",
+     "gaps_over_36_days": 0,
+     "last": "2026-11-30",
+     "meets_min_epochs": true,
+     "role": "required",
+     "scenes_needed_per_regular_epoch": 1,
+     "stack_footprint_fraction": 0.913744,
+     "stack_id": "nairobi_ASCENDING_57",
+     "track_id": "ASCENDING/57",
+     "wards_assigned": 2,
+     "wards_meeting_min_epochs": 81
+    },
+    {
+     "epochs_regular": 59,
+     "first": "2024-12-08",
+     "gaps_over_36_days": 0,
+     "last": "2026-11-23",
+     "meets_min_epochs": true,
+     "role": "required",
+     "scenes_needed_per_regular_epoch": 1,
+     "stack_footprint_fraction": 0.873346,
+     "stack_id": "nairobi_ASCENDING_130",
+     "track_id": "ASCENDING/130",
+     "wards_assigned": 83,
+     "wards_meeting_min_epochs": 83
+    },
+    {
+     "epochs_regular": 54,
+     "first": "2025-04-10",
+     "gaps_over_36_days": 0,
+     "last": "2026-11-26",
+     "meets_min_epochs": true,
+     "role": "required",
+     "scenes_needed_per_regular_epoch": 1,
+     "stack_footprint_fraction": 1.0,
+     "stack_id": "nairobi_DESCENDING_79",
+     "track_id": "DESCENDING/79",
+     "wards_assigned": 85,
+     "wards_meeting_min_epochs": 85
+    }
+   ],
+   "decomposition": {
+    "common_window": [
+     "2025-04-10",
+     "2026-11-23"
+    ],
+    "plannable": true,
+    "wards_total": 85,
+    "wards_with_both_directions": 85
+   },
+   "wards": 85
+  },
+  "nakuru": {
+   "area_km2": 7445.688,
+   "bounds": [
+    35.41247,
+    -1.15591,
+    36.59541,
+    0.23466
+   ],
+   "candidate_stacks": [
+    {
+     "epochs_regular": 59,
+     "first": "2024-12-08",
+     "gaps_over_36_days": 0,
+     "last": "2026-11-23",
+     "meets_min_epochs": true,
+     "role": "required",
+     "scenes_needed_per_regular_epoch": 2,
+     "stack_footprint_fraction": 1.0,
+     "stack_id": "nakuru_ASCENDING_130",
+     "track_id": "ASCENDING/130",
+     "wards_assigned": 56,
+     "wards_meeting_min_epochs": 56
+    },
+    {
+     "epochs_regular": 54,
+     "first": "2025-04-10",
+     "gaps_over_36_days": 0,
+     "last": "2026-11-26",
+     "meets_min_epochs": true,
+     "role": "optional",
+     "scenes_needed_per_regular_epoch": 1,
+     "stack_footprint_fraction": 0.09618,
+     "stack_id": "nakuru_DESCENDING_79",
+     "track_id": "DESCENDING/79",
+     "wards_assigned": 0,
+     "wards_meeting_min_epochs": 2
+    },
+    {
+     "epochs_regular": 52,
+     "first": "2025-05-09",
+     "gaps_over_36_days": 0,
+     "last": "2026-12-01",
+     "meets_min_epochs": true,
+     "role": "required",
+     "scenes_needed_per_regular_epoch": 1,
+     "stack_footprint_fraction": 1.0,
+     "stack_id": "nakuru_DESCENDING_152",
+     "track_id": "DESCENDING/152",
+     "wards_assigned": 56,
+     "wards_meeting_min_epochs": 56
+    }
+   ],
+   "decomposition": {
+    "common_window": [
+     "2025-05-09",
+     "2026-11-23"
+    ],
+    "plannable": true,
+    "wards_total": 56,
+    "wards_with_both_directions": 56
+   },
+   "wards": 56
+  }
+ },
+ "plan_id": "frame-plan-20261204-a0c3353b056b",
+ "window": [
+  "2024-12-01",
+  "2026-12-05"
+ ]
+}

@@ -48,6 +48,28 @@ describe("building tile streaming", () => {
     expect(h.stream.stats()).toMatchObject({ wanted: 1, drawn: 1, cached: 5 });   // the children stay cached, not drawn
   });
 
+  // 05 P-07: the scene description carries the root tileset — one round trip less before the first tile request
+  it("does not fetch a root tileset it was given, and asks for the county's in the same turn", async () => {
+    const calls: string[] = [];
+    const stream = new TileStream({ rootUrl: "/t/tileset.json", rootDoc: rootTileset(),
+      fetchJson: async (url) => { calls.push(url); return countyTileset(); },
+      fetchBinary: async (url) => { calls.push(url); return tileBytes(); } });
+    stream.update(near);
+    const started = stream.start();
+    expect(calls).toEqual(["/t/nairobi/tileset.json"]);                            // before anything was awaited
+    await started;
+    await until(() => stream.settled() && stream.stats().drawn === 5);
+    expect(calls).not.toContain("/t/tileset.json");
+    expect(stream.stats()).toMatchObject({ ready: true, wanted: 5, drawn: 5, error: null });
+  });
+
+  it("a root tileset it was given and cannot read is the stream's error state, like one it fetched", async () => {
+    const stream = new TileStream({ rootUrl: "/t/tileset.json", rootDoc: { asset: { version: "1.0" } },
+      fetchJson: async () => countyTileset(), fetchBinary: async () => tileBytes() });
+    await expect(stream.start()).rejects.toThrow(/3D Tiles 1.1/);
+    expect(stream.stats()).toMatchObject({ ready: false, error: "not a 3D Tiles 1.1 tileset" });
+  });
+
   // format /3 (REPLACE): opening close up asks for the tiles in view and for none of their ancestors
   it("with replacement refinement fetches the leaves in view, not the tiles above them, through a subtree file", async () => {
     const { county, subtree } = countyWithSubtree();

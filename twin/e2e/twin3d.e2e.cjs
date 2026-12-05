@@ -381,6 +381,55 @@ test('M6-E04: without terrain every building stands on the drawing plane, its ba
   expect(log.console_errors).toEqual([]);
 });
 
+// 14 §14 (2026-12-04): how a first view is delivered. Every other test of this file runs through the same path; this
+// one says what the path is, in a real browser: a worker, a root tileset that is not fetched, tiles in their wire
+// form decoded to what is drawn, the terrain mesh fitted to the elevation data.
+test('delivery: the tile stream runs in a worker, tiles arrive in their wire form, the root tileset comes with the scene', async ({ page }, testInfo) => {
+  const done = capture(page, testInfo);
+  const tok = await token('weespas-user-0042', 'staff');
+  const WIRE = 'model/vnd.pe-m6-glb-delta1';
+  const tiles = [];
+  const tilesets = [];
+  page.on('response', (r) => {
+    const url = r.url();
+    if (!url.includes('/v1/3d/tiles/')) return;
+    if (url.endsWith('.glb')) tiles.push({ url, type: r.headers()['content-type'] || '', encoding: r.headers()['content-encoding'] || null, accept: r.request().headers()['accept'] || '', status: r.status() });
+    else tilesets.push(url);
+  });
+  await page.goto(`/?view=3d&wt=${encodeURIComponent(tok)}`);
+  const stats = await settle(page, FIXTURE_VIEW);
+  expect(stats.failed).toBe(0);
+  expect(stats.buildings).toBeGreaterThan(5);
+  // the stream's own worker exists (MapLibre's workers are blob: URLs)
+  expect(page.workers().map((w) => w.url()).filter((u) => /stream\.worker/.test(u)).length).toBeGreaterThan(0);
+  // the root tileset was in the scene description: only the tilesets below it are fetched
+  expect(tilesets.length).toBeGreaterThan(0);
+  expect(tilesets.filter((u) => u.endsWith('/v1/3d/tiles/tileset.json'))).toEqual([]);
+  // every tile is asked for in its wire form; one large enough to be compressed arrives in it, a smaller one as the
+  // GLB itself — and all of them are drawn
+  expect(tiles.length).toBeGreaterThan(0);
+  expect(tiles.every((t) => t.status === 200 && t.accept.startsWith(WIRE))).toBe(true);
+  expect(tiles.filter((t) => t.type === WIRE).length).toBeGreaterThan(0);
+  expect(tiles.every((t) => (t.type === WIRE && t.encoding === 'gzip') || t.type === 'model/gltf-binary')).toBe(true);
+  expect(stats.drawn).toBe(stats.wanted);
+  // what was decoded is the tile: a building's rows and its place are what the scene reports for it
+  const some = await hook(page, 'buildings', 2);
+  expect(some.length).toBeGreaterThan(0);
+  for (const b of some) {
+    expect(typeof b.ref).toBe('string');
+    expect(Number.isFinite(b.lon) && Number.isFinite(b.lat) && b.top > b.foot).toBe(true);
+    expect(b.lon).toBeGreaterThan(36.7); expect(b.lon).toBeLessThan(36.9);
+  }
+  expect(stats.terrain).toBe(true);
+  expect(stats.terrainMeshFitted).toBe(true);
+  const mesh = await page.evaluate(() => { const t = window.__twin3dE2E.map().terrain; return { size: t.meshSize, zooms: t.tileManager.getRenderableTiles().map((x) => x.tileID.overscaledZ) }; });
+  expect(mesh.zooms.length).toBeGreaterThan(0);
+  expect(mesh.size).toBeLessThanOrEqual(128);
+  const log = await done();
+  expect(log.page_errors).toEqual([]);
+  expect(log.console_errors).toEqual([]);
+});
+
 test('tiles that fail to load are reported and can be retried; nothing is drawn half-loaded', async ({ page }, testInfo) => {
   const done = capture(page, testInfo);
   const tok = await token('weespas-user-0042', 'staff');

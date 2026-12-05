@@ -76,6 +76,11 @@ aois.<code>   aoi_code, generation_id, producer (seed_synthetic | join_insar | l
                              generation_id, limitations[]}
 ```
 
+Since M7 (2026-12-04) every `measured` deformation layer's `quality` also records, per stack it came from,
+`stacks[] {stack, orbit_direction, n_epochs, meets_min_epochs, first, last, max_interval_days, gaps_over_limit[],
+gap_check}`, plus `min_epochs`, `max_gap_days`, `temporal_gap_check` and `external_validation` (§15). Validation
+refuses a measured velocity that records no epoch count or fewer than 24 epochs for any stack.
+
 The publication timestamp lives in the pointer (`active.json` → `published_at`) and in
 `publications.log`, because a manifest is immutable once written and one generation can be
 published more than once (rollback).
@@ -147,6 +152,13 @@ python -m scripts.join_insar --aoi huruma --track ASCENDING/57 --rebuild-db     
 python -m scripts.join_insar --aoi huruma --track ASCENDING/57 --rebuild-db --publish  # …and activated
 
 python -m scripts.check_coverage --aoi huruma --aoi mombasa --require ready-for-mintpy
+
+python -m scripts.hyp3_pipeline process --aoi huruma --track ASCENDING/57 [--dry-run] [--from-stage verify]
+                                             # clip → reproject → MintPy → pre-join gates → join: a validated candidate
+python -m scripts.quality report [--generation <id>] [--wards ADM3.zip::member] [--reference REF.json] --out q.json
+python -m scripts.building_summaries export --out summaries.json     # keyed by wsp_id; unresolved / unobserved reported
+python -m scripts.frame_plan fetch|plan|verify …                     # county frame plan (docs/COUNTY_FRAME_PLAN.md)
+python -m scripts.county_pipeline init|status|run|join|retry …       # county stacks × tiles through the same chain
 ```
 
 Every failure exits nonzero with the reason (e.g. `ERROR: generation gen-… invalid: checksum
@@ -219,6 +231,12 @@ a grid). Without `h5py` (not in the locked environment) only the HDF5 signature 
 is verified — reported as NOT VERIFIED. Minimum acquisition counts, coherence and σ thresholds are
 not established for this project: measured values are reported, not gated.
 
+> **Correction, 2026-12-04 (M7).** The last sentence describes `check_coverage` only. A minimum
+> acquisition count IS established and enforced elsewhere: **≥ 24 epochs per stack** (the join's
+> existing floor, `scripts/_verify_prejoin.py`, now also `scripts/quality.py`, the manifest validator
+> and the twin publication boundary — §15). The coherence floor (0.30) and the `trend_r2` / σ
+> defensibility gate of the join (`scripts/postprocess.py`) are unchanged.
+
 ## 7. Footprint sources (decision record)
 
 | AOI | Authoritative source | Status |
@@ -243,6 +261,26 @@ registry is therefore kept; `osm_footprints.py` remains a fallback ingester. PLA
   verified here, so nothing is claimed.
 * Not verified here: `h5py`-level MintPy content checks; footprint sources; external
   environmental sources; MintPy reference-point attributes; behaviour on network filesystems.
+
+> **Corrections, 2026-12-04 (M7; audit items D1 and D2 — the text above is kept as the record of 2026-11).**
+>
+> * **D2 — the legacy sidecar.** `backend/data/provenance.json` labelled every AOI `partial` ("real
+>   footprints, deformation not measured"). That was an overclaim for the data this repository holds:
+>   its rows carry `footprint_source='synthetic'`, and the provenance contract (§1,
+>   `provenance.derive_status`) derives `synthetic` for them. The sidecar now says `synthetic` for all
+>   five AOIs — the status the layers support. It remains what it was: a legacy claim that only
+>   `adopt-legacy` reads and never trusts (classification comes from the rows; a sidecar claiming
+>   `insar` is refused). `partial` stays a valid derived status — external footprints with deformation
+>   that is not measured — for a generation whose rows really are that.
+>   `provenance_bak_20260605.json` is history and is unchanged.
+> * **D1 — real versus synthetic.** "Real InSAR was once published … nothing is claimed" understates
+>   one thing and must not be read as doubt about it: the real-data MVP WAS built and demonstrated
+>   publicly (Kilimani, South C, Huruma, Kilindini Harbour), and `docs/Ref_One.md` records its
+>   verification against the live database of that time. What cannot be done from this repository is
+>   re-verify that generation's lineage, because its MintPy products and footprints are not committed.
+>   So: the MVP capability is established; the dataset built here by default is synthetic and is
+>   labelled synthetic; no synthetic generation is ever described as real; county-wide real processing
+>   is NOT RUN — DEFERRED BY OWNER.
 
 ## 9. Performance architecture (dev/bench/RESULTS.md, InSAR dataset milestone)
 
@@ -606,3 +644,46 @@ Generations reach the operational twin database only through `twin/publish_insar
 the manifest pin and the Parquet checksums, re-runs `validate_aoi_entry`, and requires the operator to
 state the expected deformation origin (`--expect-origin simulated | satellite_derived`); a mismatch
 refuses the run. See docs/insar-city-digital-twin/08-m2-spatial-foundation.md.
+
+## 15. M7: quality gates, freshness, building summaries, county partitions (2026-12-04)
+
+Code: `backend/scripts/quality.py` (thresholds, checks, report), `scripts/building_summaries.py`,
+`scripts/frame_plan.py`, `scripts/counties.py`, `scripts/county_pipeline.py`; reference:
+docs/insar-city-digital-twin/05 §6.6.
+
+| Check | Where it is applied | Behaviour |
+|---|---|---|
+| **≥ 24 epochs per stack** | `_verify_prejoin` (gate), `join_insar.run_join` (before anything is written, every stack), `provenance.validate_aoi_entry` (finalize, validate, activate, API start, twin publication) | hard gate: a short ascending stack stops the join; a short DESCENDING stack is not used at all (the AOI is processed single-look, east-west drift `unavailable`); a manifest claiming measured velocity from fewer epochs, or recording no epoch count, never validates |
+| **≤ 36 days between epochs** (provisional) | `quality.temporal_check` → the layer's `quality.stacks[].gaps_over_limit`, the entry's `limitations`, `datasets status`, `GET /health/dataset`, the bundle header, the sidebar | FLAGGED, never a refusal and never concealed |
+| **Measured-pixel fraction per ward** | `python -m scripts.quality report --wards …` | buildings with a coherent pixel ÷ buildings, per ward; buildings in no ward and wards without buildings are reported, not dropped; also the share passing the existing defensibility gate |
+| **Velocity σ** | `velocity_sigma_mm_yr` per building (unchanged), summarised in the report and exposed by `GET /buildings/summaries` | NULL exactly for unmeasured buildings — never 0 |
+| **Closure residual** | `closure_rms_rad` per building (unchanged), summarised in the report | **no threshold is set.** The MintPy network of the MVP is a sequential chain without triplets, so no real closure value exists to justify one. `INSAR_CLOSURE_RMS_MAX_RAD` configures a threshold (exceedances are then counted and labelled an operator setting); final threshold validation is deferred to the real-data phase |
+| **External validation** | `quality.external_validation`, `--reference REF.json --radius-m … [--tolerance-mm-yr …]` | compares measured buildings with GNSS / levelling points of a `pe-insar-validation-reference/1` file. Without reference data — the situation today — the status is exactly `NOT VALIDATED`. A synthetic reference, or a dataset without measured deformation, also stays `NOT VALIDATED`. Radius and tolerance have no defaults |
+| **Freshness: 90 days** (provisional) | `datasets status` (`stale_aois`), `GET /health/dataset`, bundle header + sidebar ("stale", not "live"), building summaries (`outdated`), the twin publication | a measured stack whose newest acquisition is older is `stale`. In the InSAR store this is reported, not refused (rollback must stay possible). The twin refuses to ACTIVATE a stale satellite-derived AOI without `--allow-stale` |
+| **Coherence + `trend_r2` defensibility** | `scripts/postprocess.py`, `join_insar.py` | unchanged |
+| **East-west drift** | `provenance.validate_aoi_entry`, `quality.aoi_quality`, building summaries | reported only where the AOI's drift layer is `measured` (validated ascending + descending decomposition, both stacks ≥ 24 epochs) and the building's pixel was decomposed; a single-look result has none |
+
+**Coverage states (ADR-0009) of a building's deformation**, as building summaries report them:
+`unavailable` — no valid measured pixel (unobserved: never stable, never safe); `not_acquired` —
+simulated data (no satellite observation was acquired); `processed_awaiting_qc` — measured, not
+externally validated; `outdated` — measured and stale.
+
+**Building summaries by `wsp_id`.** `python -m scripts.building_summaries export` and
+`GET /buildings/summaries` return one summary per building of the generation. `wsp_id` comes only
+from the identity map of that generation (`scripts/building_references.py` → the twin's `asset_xref`
+registry); it is never derived from `building_id`. An unlinked building has `wsp_id: null`,
+`identity.state: "unresolved"`. Native ids (`building_id`, `insar:<aoi>:building:<id>`), source
+footprint ids, the footprint geometry hash, the generation, stacks, acquisition range, configuration
+id and hashed raster / footprint inputs are kept beside it. The twin has the same view from its own
+registry: `PE.twin.publish_insar.building_summaries` / `--summaries`.
+
+**County partitions.** A county is processed as stacks (`<county>_<DIRECTION>_<path>`) × tiles
+(`<county>_tRR_CC`, a fixed provisional 5 km grid). A tile is an AOI-shaped unit: its raster work
+directories, MintPy run directories and analytical partitions (`parquet/<table>/aoi=<tile>/`) use the
+existing layout. `aois.by_code` resolves a tile for the pipeline scripts; tiles are never in
+`aois.REGISTRY` (the seeder, the beat schedule and the default AOI list are unchanged).
+`join_insar.join_many` joins several tiles into ONE candidate generation; a tile that fails its
+gates is left out and reported. Nothing county-scale was processed: NOT RUN — DEFERRED BY OWNER.
+
+All of the above was verified with synthetic rasters and contract fixtures. That shows the
+mechanisms work; it is not evidence of real-world county-scale quality.

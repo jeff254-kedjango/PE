@@ -33,7 +33,7 @@ import pyarrow.compute as pc
 import shapely
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from scripts.postprocess import _block_grid_meta, aggregate_blocks, defensibility_thresholds
-from scripts import building_references, datasets
+from scripts import building_references, building_summaries, datasets, quality
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -57,7 +57,9 @@ class _DB:
     bundle_etags: dict[str, str] = {}     # content-hash ETag per AOI; computed once
     # The ONE generation every bundle, ETag and provenance answer of this process comes from.
     dataset: dict = {}                    # mode, generation_id, manifest_sha256, data_dir, …
-    provenance: dict[str, dict] = {}      # aoi → {status, layers, processing_mode}
+    provenance: dict[str, dict] = {}      # aoi → {status, layers, processing_mode, quality}
+    # aoi → the AOI's entry of the pinned manifest (quality, freshness, lineage of the building summaries)
+    entries: dict[str, dict] = {}
     # (aoi_code, building_id) → wsp_id: the permanent building identities the twin LINKED for the
     # loaded generation (scripts/building_references.py). Empty when there is no map for it.
     identity: dict[tuple[str, int], str] = {}
@@ -480,6 +482,12 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
             "generation_id": (provenance or {}).get("generation_id"),
             "layers":        (provenance or {}).get("layers", {}),
             "processing_mode": (provenance or {}).get("processing_mode"),
+            # M7 quality disclosure (scripts/quality.py; 05 §6.6) — facts fixed when the generation was
+            # written: deformation origin, epochs per stack, flagged temporal gaps, the newest
+            # acquisition and the freshness limit (the client compares it with today), external
+            # validation (NOT VALIDATED), and whether east-west drift is a validated decomposition.
+            # null when there is no validated generation.
+            "quality":       (provenance or {}).get("quality"),
         },
         "arrays":        arrays_meta,
     }
@@ -497,6 +505,17 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
     out += header_bytes
     out += body
     return bytes(out)
+
+
+def _static_quality(entry: dict) -> dict:
+    """The quality facts of one AOI that do not change while the generation is served (they go into
+    the bundle, whose ETag must not move with the clock): everything of quality.aoi_quality except
+    the age-dependent freshness state — the newest acquisition and the limit are given instead."""
+    q = quality.aoi_quality(entry)
+    f = q["freshness"]
+    return {**q, "freshness": {"last_acquisition": f["last_acquisition"], "limit_days": f["limit_days"],
+                               "limit_status": f["limit_status"],
+                               "applies": f["state"] != "not_applicable"}}
 
 
 _STARTUP: dict[str, float] = {}      # phase → ms of the last startup (GET /health/dataset)
@@ -573,8 +592,10 @@ def _load_dataset() -> duckdb.DuckDBPyConnection:
     # validation passes (finish).
     db.provenance = {code: {"status": e["status"], "generation_id": ptr["generation_id"],
                             "layers": {n: l["classification"] for n, l in e["layers"].items()},
-                            "processing_mode": e["processing_mode"]["processed"]}
+                            "processing_mode": e["processing_mode"]["processed"],
+                            "quality": _static_quality(e)}
                      for code, e in manifest["aois"].items()}
+    db.entries = dict(manifest["aois"])
 
     def finish() -> None:
         t_finish = time.perf_counter()
@@ -759,6 +780,7 @@ def _open_unversioned(path: Path, why: str) -> duckdb.DuckDBPyConnection:
     db.dataset = {"mode": "unversioned", "generation_id": None, "database_generation_id": None,
                   "manifest_generation_id": None, "manifest_valid": False, "source": why}
     db.provenance = {}            # every AOI → 'synthetic' in its bundle: no manifest, no claim
+    db.entries = {}
     db.identity = {}              # building_id is generation-scoped: no generation, no identities
     return con
 
@@ -825,6 +847,7 @@ async def lifespan(_app: FastAPI):
     except BaseException:
         con.close()
         db.con, db.aoi_codes, db.dataset, db.provenance, db.identity = None, set(), {}, {}, {}
+        db.entries = {}
         raise
     db.con = con
     for code, payload in zip(codes, payloads):
@@ -845,6 +868,7 @@ async def lifespan(_app: FastAPI):
         db.bundle_etags.clear()
         db.dataset = {}
         db.provenance = {}
+        db.entries = {}
         db.identity = {}
 
 
@@ -995,6 +1019,7 @@ def _dataset_state() -> dict:
              and db.dataset.get("database_generation_id") == loaded
              and db.dataset.get("manifest_generation_id") == loaded
              and db.dataset.get("cache_generation_id") == loaded)
+    aoi_q = {c: quality.aoi_quality(e) for c, e in sorted(db.entries.items())}
     return {
         "mode": db.dataset.get("mode"),
         "loaded_generation_id": loaded,           # what every bundle of this process comes from
@@ -1014,6 +1039,11 @@ def _dataset_state() -> dict:
         "startup_validation": db.dataset.get("startup_validation"),
         "startup_ms": db.dataset.get("startup_ms"),
         "provenance": {c: p["status"] for c, p in sorted(db.provenance.items())},
+        # M7 quality status per AOI, evaluated NOW (scripts/quality.py): epochs per stack against the
+        # 24-epoch gate, temporal gaps flagged against the provisional 36-day limit, freshness against
+        # the provisional 90-day limit, external validation, and whether drift is reportable.
+        "quality": aoi_q,
+        "stale_aois": sorted(c for c, q in aoi_q.items() if q["freshness"]["state"] == "stale"),
         # Buildings of the loaded generation the twin linked to a permanent identity (wsp_id); 0 = no map.
         "identity_links": len(db.identity),
     }
@@ -1241,6 +1271,34 @@ def building_timeseries(building_id: int, aoi: str = Query(...)) -> BuildingTime
         ],
         wsp_id=db.identity.get((aoi, building_id)),
     )
+
+
+@app.get("/buildings/summaries", dependencies=[Depends(rate_limit)])
+def building_summaries_page(
+    aoi: str = Query(..., description="AOI code; see /aois"),
+    limit: int = Query(1000, ge=1, le=5000),
+    offset: int = Query(0, ge=0),
+) -> dict:
+    """Building-level InSAR summaries keyed by the permanent identity `wsp_id` (M7; scripts/
+    building_summaries.py). `wsp_id` comes only from the identity map the twin produced for the
+    loaded generation: an unlinked building is returned with `wsp_id: null` and `identity.state:
+    "unresolved"`, never dropped. A building without a measured pixel is `unobserved` with coverage
+    state `unavailable` — never stable. East-west drift appears only for a validated decomposition."""
+    _require_aoi(aoi)
+    if db.dataset.get("mode") != "generation" or aoi not in db.entries:
+        raise HTTPException(409, "building summaries need a validated dataset generation (none is loaded)")
+    gen_dir = datasets.generation_dir(Path(db.dataset["data_dir"]), db.dataset["generation_id"])
+    manifest = {"generation_id": db.dataset["generation_id"], "aois": db.entries}
+    try:
+        ctx, rows = building_summaries.summaries(gen_dir, manifest, db.identity, aoi, con=db.cursor(),
+                                                 limit=limit, offset=offset)
+    except building_summaries.Refused as e:
+        raise HTTPException(422, str(e)) from None
+    return {"format": building_summaries.FORMAT, "generation_id": db.dataset["generation_id"],
+            "manifest_sha256": db.dataset.get("manifest_sha256"), "aoi": ctx,
+            "identity": {"mechanism": building_summaries.IDENTITY_MECHANISM, "links_loaded": len(db.identity)},
+            "limit": limit, "offset": offset, "count": len(rows), "counts": building_summaries.counts(rows),
+            "summaries": rows}
 
 
 @app.get("/risk-summary", dependencies=[Depends(rate_limit)])

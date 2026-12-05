@@ -18,7 +18,7 @@ from PE.twin.inventory import pipeline
 from PE.twin.inventory.config import RunConfig
 from PE.twin.tiles3d import (BUILDER_VERSION, FORMAT, HEIGHT_NOMINAL, HEIGHT_SOURCE_REPORTED, Tiles3DError, builder,
                              ORTHOMETRIC_DATUM, durable, earcut, elevation, geodesy, geoid, glb, heights, identity,
-                             inventory, mesh, png, quadtree, terrain, terrain_datum, tileset, validate, wkb)
+                             inventory, mesh, png, quadtree, terrain, terrain_datum, tileset, validate, wire, wkb)
 from PE.twin.tiles3d.__main__ import main
 
 from . import inventory_fixture as F
@@ -1932,3 +1932,81 @@ def test_buildings_stand_on_the_converted_terrain(run, tmp_path):
             checked += 1
     assert checked > 10
 
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# the wire form of a tile (wire.py): the same bytes rearranged for gzip — exact, and never a stored format
+# ---------------------------------------------------------------------------------------------------------------------
+def test_wire_form_is_exactly_reversible_for_every_tile_of_an_output_and_changes_only_the_mesh_arrays(built):
+    import zlib
+    plain = packed = n = 0
+    for county, rec, _t in S.all_tiles(built["out"]):
+        data = (built["out"] / county / rec["uri"]).read_bytes()
+        sent = wire.encode(data)
+        assert len(sent) == len(data) and wire.decode(sent) == data, rec["uri"]
+        assert hashlib.sha256(data).hexdigest() == rec["sha256"]                    # the file itself was not touched
+        # header, JSON chunk and every metadata column are where they were: only the three mesh arrays differ
+        pos, fid, idx = wire._spans(data)
+        keep = bytearray(data)
+        other = bytearray(sent)
+        for a, b in (pos, fid, idx):
+            keep[a:b] = other[a:b] = bytes(b - a)
+        assert keep == other
+        assert glb.decode(wire.decode(sent)).count == rec["features"]
+        plain += len(zlib.compress(data, 6))
+        packed += len(zlib.compress(sent, 6))
+        n += 1
+    assert n >= 3 and packed < plain                                               # what the form is for
+
+
+def test_wire_form_wraps_differences_modulo_2_to_the_32_and_handles_the_smallest_arrays():
+    """Bit patterns of floats of opposite sign differ by more than an int32 holds; one- and two-vertex residue
+    classes have no neighbour to differ from. Both must come back exactly."""
+    rng = np.random.default_rng(7)
+    for n_vertices in (3, 4, 5, 64):
+        positions = (rng.standard_normal((n_vertices, 3)) * 1e3).astype(np.float32)
+        positions[0] = [-0.0, np.float32(3.4e38), np.float32(-3.4e38)]
+        feature_ids = np.sort(rng.integers(0, 2, n_vertices)).astype(np.float32)
+        feature_ids[0], feature_ids[-1] = 0, 1
+        indices = rng.integers(0, n_vertices, 12).astype(np.uint32)
+        indices[:3], indices[-3:] = [0, 1, 2][:3], [n_vertices - 1, n_vertices - 2, n_vertices - 3]
+        table = {"identity_kind": ["candidate"] * 2, "candidate_id": [f"m4cand:{'0' * 12}:{k:020x}" for k in range(2)],
+                 "evidence_status": ["single_source_record"] * 2, "canonical_source": ["google"] * 2,
+                 "canonical_footprint_id": ["gob:x"] * 2, "n_sources": np.ones(2, np.uint8),
+                 "height_m": np.full(2, 3.0, np.float32), "height_kind": [HEIGHT_NOMINAL] * 2,
+                 "levels": np.full(2, -1, np.int16), "base_elevation_m": np.full(2, 1600.0, np.float32),
+                 "drawn_base_m": np.full(2, 1600.0, np.float32), "geoid_undulation_m": np.zeros(2, np.float32)}
+        data = glb.encode(positions, feature_ids, indices, table, {"county": N, "tile": "r"})
+        assert wire.decode(wire.encode(data)) == data, n_vertices
+        back = glb.decode(wire.decode(wire.encode(data)))
+        assert np.array_equal(back.positions, positions) and np.array_equal(back.indices.reshape(-1), indices)
+
+
+@pytest.mark.parametrize("damage", ["not-glb", "truncated", "two-primitives", "uint16-indices", "bad-json"])
+def test_wire_form_refuses_what_is_not_a_tile_of_the_builder(built, damage):
+    county, rec, _t = next(iter(S.all_tiles(built["out"])))
+    data = bytearray((built["out"] / county / rec["uri"]).read_bytes())
+    jlen = struct.unpack_from("<I", data, 12)[0]
+    doc = json.loads(bytes(data[20:20 + jlen]))
+
+    def with_doc(d):
+        body = json.dumps(d, separators=(",", ":")).encode()
+        body += b" " * (jlen - len(body))
+        assert len(body) == jlen
+        return bytes(data[:20]) + body + bytes(data[20 + jlen:])
+
+    if damage == "not-glb":
+        bad = b"PNG!" + bytes(data[4:])
+    elif damage == "truncated":
+        bad = bytes(data[:-4])
+    elif damage == "two-primitives":
+        doc["meshes"][0]["primitives"] = []
+        bad = with_doc(doc)
+    elif damage == "uint16-indices":
+        head = bytes(data[20:20 + jlen])
+        assert head.count(b'"componentType":5125') == 1                            # the index accessor
+        bad = bytes(data[:20]) + head.replace(b'"componentType":5125', b'"componentType":5123') + bytes(data[20 + jlen:])
+    else:
+        bad = bytes(data[:20]) + b"{" * jlen + bytes(data[20 + jlen:])
+    with pytest.raises(Tiles3DError, match="wire"):
+        wire.encode(bad)

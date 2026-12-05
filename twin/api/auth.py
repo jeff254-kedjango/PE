@@ -16,6 +16,11 @@ refused too (config.py).
 A source identifier, a candidate id or a wsp_id is never an identity of the caller, and a role is never taken
 from the request. `professional` is not a reviewer role: Weespas grants it without credential evidence today.
 
+    4. (M7) only a DATA CONTRIBUTOR submits a CSV file and reads its results — and only its own. Contribution is an
+       explicit grant to an account, in every environment: the account is named in TWIN_CONTRIBUTOR_SUBJECTS or
+       carries the capability `twin:data_contribution` in the session authority's answer. No role grants it (not
+       user, not staff, not admin), and it grants nothing else: a contributor is not a reviewer.
+
 Every failure of 1 or 2 is 401 with one opaque message; a missing permission is 403; no answer from the
 authority is 503; every one of them is an audit event (audit.py) that names the reason and never the token. When no public key is configured outside production the API refuses every data request (503):
 there is no anonymous mode.
@@ -53,6 +58,11 @@ class Principal:
     authority: str
     verified_at: float
     review_grant: str = "none"    # why this session may review: role | subject | capability — or none
+    contribution_grant: str = "none"   # why this session may contribute data (M7): subject | capability — or none
+
+    @property
+    def is_contributor(self) -> bool:
+        return self.contribution_grant != "none"
 
     def authorization_evidence(self, request_id: str) -> dict:
         """What a decision records about how its reviewer was authenticated and authorised. No credential."""
@@ -96,6 +106,15 @@ def review_grant(settings, subject: str, role: str, capabilities) -> str:
     if subject in settings.reviewer_subjects:
         return "subject"
     if config.IDENTITY_REVIEW_CAPABILITY in (capabilities or ()):
+        return "capability"
+    return "none"
+
+
+def contribution_grant(settings, subject: str, capabilities) -> str:
+    """Why an account may contribute data — "none" when it may not. Deny by default; no role is consulted."""
+    if subject in settings.contributor_subjects:
+        return "subject"
+    if config.DATA_CONTRIBUTION_CAPABILITY in (capabilities or ()):
         return "capability"
     return "none"
 
@@ -164,7 +183,8 @@ def _authenticate(request: Request, credentials: Optional[HTTPAuthorizationCrede
     grant = review_grant(settings, answer["sub"], role, answer.get("capabilities"))
     principal = Principal(subject=answer["sub"], role=role, session_id=answer.get("sid"), is_reviewer=grant != "none",
                           token_sha256=hashlib.sha256(token.encode()).hexdigest(), scope=payload["scope"],
-                          authority=answer["authority"], verified_at=time.time(), review_grant=grant)
+                          authority=answer["authority"], verified_at=time.time(), review_grant=grant,
+                          contribution_grant=contribution_grant(settings, answer["sub"], answer.get("capabilities")))
     request.state.principal = principal
     return principal
 
@@ -173,4 +193,11 @@ def reviewer(principal: Principal = Depends(authenticate)) -> Principal:
     if not principal.is_reviewer:
         raise ApiError(403, "forbidden", "Identity review is limited to Weespas staff",
                        audit={"reason": "not_identity_reviewer"})
+    return principal
+
+
+def contributor(principal: Principal = Depends(authenticate)) -> Principal:
+    if not principal.is_contributor:
+        raise ApiError(403, "forbidden", "Data contribution is limited to accounts that were granted it",
+                       audit={"reason": "not_data_contributor"})
     return principal

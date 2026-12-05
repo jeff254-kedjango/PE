@@ -325,7 +325,7 @@ def test_a_source_reference_is_written_only_by_an_admission_a_correction_or_a_sa
     srk, src = ops.rows("""SELECT f.source_record_key, f.source_id FROM m4_candidate_member cm JOIN m4_source_footprint f
                              USING (run_no, footprint_id) WHERE cm.candidate_id = :c""", c=m)[0]
     w = ops.worker()
-    with pytest.raises(DBAPIError, match="written only by the admission that rested on it, by a duplicate correction, or by a 'same'"):
+    with pytest.raises(DBAPIError, match="written only by the admission that rested on it, by a duplicate correction, by a 'same' adjudication or by an automatic match"):
         with w.begin() as c:
             c.execute(text("""INSERT INTO asset_xref (asset_uid, source_id, external_id, source_version, match_method)
                               VALUES (CAST(:a AS uuid), :s, :k, 'v', 'sneaked')"""), {"a": asset.asset_uid, "s": src, "k": srk})

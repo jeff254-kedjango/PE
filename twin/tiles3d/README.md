@@ -84,7 +84,7 @@ candidates whose centroid is inside a box: that is how pilots are made. `--worke
 | Geometry | The candidate's `geometry` = the unmodified working geometry of its representative source footprint (Google > Microsoft > OSM, M4). Original provider polygons stay in `source_footprints.geom_source_wkb`. Nothing is averaged, unioned or simplified in the inventory. For drawing only, vertices closer than a tolerance are merged and near-collinear ones dropped; the counts are in the manifest (`geometry_operations`). |
 | Coverage (D-1) | Every candidate is drawn, single-source ones included. A footprint that cannot be meshed is listed in the manifest (`not_extruded`) with its reason — never silently dropped. `validate --inventory` reconciles every candidate of the run. |
 | Identity | `building_ref` = the permanent `wsp_id` when an identity map supplies one, else the candidate reference. The builder never mints, derives or guesses an identifier. No map (`identity_scope: none`) is the state of the accepted inventory: 4,563,860 candidates, 0 `wsp_id`. |
-| Identity map | `pe-m6-identity-map/1` JSON, scope `registry` (exported from a production registry after an owner-approved admission) or `test` (a disposable test registry). A `wsp_id` several candidates resolve to is not exported — which footprint is canonical is D-2. |
+| Identity map | `pe-m6-identity-map/1` JSON, scope `registry` (exported from a production registry after an owner-approved admission) or `test` (a disposable test registry). A `wsp_id` several candidates resolve to is not exported — which footprint is canonical is D-2 *(2026-12-04: D-2 was approved on 4 December 2026 and authorises matching; it does not choose a canonical footprint, so this rule is unchanged)*. |
 | Height | A source's own statement (OSM `height` tag, Microsoft `height`) when the members state exactly one plain number in (0, 400 m] → `source_reported`, unverified. Otherwise a nominal 3 m prism, `nominal_height_unknown`: shown as "Height unknown". Nothing is estimated; the DSM is never used to derive a height. |
 | Floors | OSM `building:levels` when exactly one non-negative integer is stated; never derived from a height. |
 | Surface | `base_elevation_m` = Copernicus GLO-30 at the centroid — a digital **surface** model, not bare earth. See "Elevation" below for what happens where the grid has no value. |
@@ -135,6 +135,18 @@ evidence rules, every building in exactly one leaf, nothing in an inner tile tha
 `--inventory`: every candidate of the M4 run drawn once (in a leaf) or reported, from its representative footprint.
 
 The independent standards check is the CesiumGS `3d-tiles-validator` (`dev/bench/twin/m6`).
+
+## Wire form of a tile (`wire.py`, 2026-12-04) — delivery, not a format
+
+`wire.encode(glb)` gives the SAME bytes with the three mesh arrays (positions, feature ids, indices) stored as
+zig-zag coded differences between neighbouring values, byte plane by byte plane; every other byte is where it was
+and the length is the same. `wire.decode` gives the GLB back, byte for byte (tested on every tile of the fixture
+outputs, and round-tripped on the first-view tiles of the real output). gzip then finds what repeats: the 18 tiles of
+the Nairobi core's first view are 2 822 kB with gzip alone and 1 634 kB in this form — 42 % less on the LC link
+(05 P-07). Nothing is stored in this form: the output, its manifest, its hashes, the validator and
+`3d-tiles-validator` keep describing the GLB. The twin API sends it only to a client that names
+`model/vnd.pe-m6-glb-delta1` in `Accept` (the web client, which decodes it in `lib/twin3d/wire.ts`); CesiumJS and
+any glTF reader get the GLB itself. See 14 §14.
 
 ## History
 

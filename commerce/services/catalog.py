@@ -26,9 +26,14 @@ from sqlalchemy.orm import Session, selectinload
 
 from PE.commerce.core.config import settings
 from PE.commerce.models.listing import POST_KIND_POST, POST_KIND_PRODUCT, PROMO_MODES, Listing
-from PE.commerce.models.seller import Seller, Shop
+from PE.commerce.models.seller import LOCATION_MAPPED, LOCATION_UNMAPPED, Seller, Shop
 from PE.commerce.schemas import catalog as schemas
-from PE.commerce.services import proximity
+from PE.commerce.services import businesses, proximity
+
+
+class ShopUnmapped(Exception):
+    """The caller's shop has no point yet (location_status 'unmapped'): a listing carries its shop's
+    position — the proximity feed is built on it — so it cannot be created there (router → 409)."""
 
 
 # ----------------------------- seller bootstrap -----------------------------
@@ -71,8 +76,16 @@ def _owned_listing(db: Session, listing_id: str, user_uuid: str) -> Listing | No
 
 # ----------------------------- writes -----------------------------
 
-def create_shop(db: Session, user_uuid: str, body: schemas.ShopCreate) -> Shop:
+def create_shop(db: Session, user_uuid: str, body: schemas.ShopCreate) -> Shop | None:
+    """Create a shop location. M7: it joins the business named by ``body.business_id`` — which must
+    be the caller's (else None: router → 404, nothing written) — or, without one, the caller's
+    initial business. ``lat`` / ``lng`` are optional: a shop created without a point is 'unmapped'
+    (in no building, not discoverable by building) until the owner places it."""
     seller = get_or_create_seller(db, user_uuid, body.display_name)
+    business = businesses.business_for_new_shop(db, seller, user_uuid, body.business_id)
+    if business is None:
+        db.rollback()                # the seller row a first-time caller would otherwise leave behind
+        return None
     # Trim the seller-published business card; store None for blank so the profile card omits it
     # (mirrors the listing-description discipline). The word cap is already enforced by the schema.
     description = (body.description or "").strip() or None
@@ -88,9 +101,18 @@ def create_shop(db: Session, user_uuid: str, body: schemas.ShopCreate) -> Shop:
         # None stays None (un-categorised).
         category=body.category,
         property_uuid=body.property_uuid,
+        business=business,
     )
-    proximity.set_location(shop, body.lat, body.lng)
+    businesses.apply_location_details(shop, body.model_dump(include=set(businesses.LOCATION_DETAIL_FIELDS)))
+    if body.lat is None:
+        shop.location_status = LOCATION_UNMAPPED
+    else:
+        proximity.set_location(shop, body.lat, body.lng)
     db.add(shop)
+    db.flush()
+    businesses.record_event(db, business_id=shop.business_id, shop_id=shop.id, actor=user_uuid,
+                            actor_kind="owner", event="shop_created",
+                            detail={"location_status": shop.location_status})
     db.commit()
     db.refresh(shop)
     return shop
@@ -105,6 +127,8 @@ def create_listing(
     shop = _owned_shop(db, shop_id, user_uuid)
     if shop is None:
         return None
+    if shop.location_status != LOCATION_MAPPED:
+        raise ShopUnmapped()
     # Trim surrounding whitespace; store None for an empty/blank description (the card omits it).
     # Internal blank lines are preserved — the seller's paragraphs survive to the feed.
     description = (body.description or "").strip() or None
@@ -155,7 +179,8 @@ def get_or_create_personal_shop(
     seller = get_or_create_seller(db, user_uuid, display_name)
     existing = (
         db.query(Shop)
-        .filter(Shop.seller_id == seller.id)
+        # M7: only a shop with a point can anchor a post (the post takes its position).
+        .filter(Shop.seller_id == seller.id, Shop.location_status == LOCATION_MAPPED)
         .order_by(Shop.created_at.asc())
         .first()
     )

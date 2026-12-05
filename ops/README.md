@@ -46,7 +46,7 @@ future migration cannot create an object the runtime role can alter, and cannot 
 new *append-only* table must be added to `RoleModel.append_only`; `audit` checks the rest.
 
 Commerce: `commerce_owner`, `commerce_migrator`, `commerce_app` (append-only: `order_events`,
-`receipts`), `commerce_backup`. PostGIS and pg_trgm are created by provisioning (superuser).
+`receipts`, and since M7 / WP-C7 `business_identity_events`), `commerce_backup`. PostGIS and pg_trgm are created by provisioning (superuser).
 
 ### 1.1 The backup credentials (least privilege, per database)
 
@@ -110,6 +110,8 @@ then `host all weespas_backup 0.0.0.0/0 reject`).
 | Twin publication / ingestion workers (`PE.twin.publish_insar`) | `TWIN_DATABASE_URL` | `twin_worker` |
 | Twin API (`PE.twin.api`), every read, and readiness checks | `TWIN_DATABASE_URL` | `twin_api` |
 | Twin API, the reviewer's decision request and the audit of restricted reads | `TWIN_REVIEW_DATABASE_URL` | `twin_reviewer` |
+| Twin API, filing a contributed CSV file and its original bytes (M7) | `TWIN_CONTRIBUTION_DATABASE_URL` | `twin_contributor` |
+| Twin contribution worker: validates and registers what was filed (`PE.twin.contributions`) | `TWIN_DATABASE_URL` | `twin_worker` |
 | Twin identity registration, matching and the adjudication worker (`PE.twin.identity`) | `TWIN_DATABASE_URL` | `twin_worker` |
 | Twin schema (`PE.twin.migrate`) | `TWIN_MIGRATION_DATABASE_URL` (SET ROLE automatic) | `twin_migrator` → `twin_owner` |
 | Backups | `BACKUP_DATABASE_URL` | `*_backup` |

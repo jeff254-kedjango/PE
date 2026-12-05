@@ -1,5 +1,7 @@
 # M5.2 WS1 — Residual Security, Identity Integrity and Acceptance Hardening Report
 
+> **Reader's note, 2026-12-04.** This is a historical report and is left as written. Where it says that D-1 or D-2 are open, that no admission policy or validation row is installed, or that automatic matching does not exist: **D-1 — APPROVED, 4 December 2026**, **D-2 — APPROVED, 4 December 2026**, **D-3 — DEFERRED**; migration `0015` installs the policies, the authorisation and the automatic mode ([12 §14](../12-m5-2-identity-operations.md#14-owner-decisions-d-1-and-d-2-2026-12-04)).
+
 **Date:** 2026-11-30 · **Baseline:** `616a88270543274f869bbae67e078bf0ea7d8f3d` (`main`) · **State of this work:**
 uncommitted changes in the working tree; nothing staged, committed or pushed.
 

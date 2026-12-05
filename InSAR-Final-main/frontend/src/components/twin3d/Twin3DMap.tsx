@@ -21,7 +21,9 @@ import { takePrefetched, terrainTileUrl } from "../../lib/twin3d/terrainPrefetch
 import { viewGeometry } from "../../lib/twin3d/geodesy";
 import { HEIGHT_UNKNOWN, indexOfRef, readBuilding, type PickedBuilding } from "../../lib/twin3d/identity";
 import { colourTile, type Rgb } from "../../lib/twin3d/mesh";
-import type { LoadedTile, StreamStats, TileStream } from "../../lib/twin3d/tileStream";
+import { E2E_HOOKS, twin3dOptions } from "../../lib/twin3d/options";
+import { fitTerrainMesh } from "../../lib/twin3d/terrainMesh";
+import type { DrawableTile, StreamStats, TileSource } from "../../lib/twin3d/tileStream";
 import { INITIAL_PITCH, initialView, type Place } from "./places";
 
 const UNKNOWN_HEIGHT: Rgb = [120, 134, 150];
@@ -29,11 +31,6 @@ const STATED_HEIGHT: Rgb = [214, 170, 96];
 const SELECTED: Rgb = [34, 211, 238];
 const LAYER_PREFIX = "twin3d-buildings:";
 const TERRAIN_PROTOCOL = "twin-terrain";
-
-/* The test / benchmark hook (window.__twin3dE2E) exists in a development build, and in a production build made with
- * VITE_TWIN_E2E_HOOKS=1 — the "bench build" the performance campaign measures (05 P-07: the bundle as shipped, plus
- * only this hook). A normal production build has neither. */
-const E2E_HOOKS = import.meta.env.DEV || import.meta.env.VITE_TWIN_E2E_HOOKS === "1";
 
 let flatTile: Promise<ArrayBuffer> | null = null;
 /** A Terrarium tile of elevation 0 (R 128, G 0, B 0), for map tiles outside the terrain's coverage. */
@@ -97,7 +94,7 @@ function styleFor(terrain: Scene3D["terrain"]): maplibregl.StyleSpecification {
 export interface Twin3DMapProps {
   scene: Scene3D;
   /** The scene's tile stream — already running: it was started when the scene became known (sceneStream.ts). */
-  stream: TileStream;
+  stream: TileSource;
   selectedRef: string | null;
   place: { place: Place; n: number } | null;
   retry: number;
@@ -110,7 +107,7 @@ export function Twin3DMap({ scene, stream, selectedRef, place, retry, onPick, on
   const el = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapboxOverlay | null>(null);
-  const streamRef = useRef<TileStream | null>(null);
+  const streamRef = useRef<TileSource | null>(null);
   const layerData = useRef(new Map<string, { key: string; data: unknown }>());
   const usable = useRef<number | null>(null);
   const layerCount = useRef(0);
@@ -131,6 +128,13 @@ export function Twin3DMap({ scene, stream, selectedRef, place, retry, onPick, on
     });
     mapRef.current = map;
     map.on("error", () => { /* a failed terrain tile is not fatal: the relief is simply missing there */ });
+    if (hasTerrain && twin3dOptions().fitTerrainMesh) {
+      // the terrain mesh at the density of the elevation data (lib/twin3d/terrainMesh): fitted when MapLibre has
+      // made its terrain — before its first frame — and again should the terrain be made anew
+      const fit = () => { fitTerrainMesh(map as unknown as { terrain?: unknown }, scene.terrain.max_zoom ?? 12, scene.terrain.tile_size ?? 256); };
+      map.on("terrain", fit);
+      map.on("styledata", fit);
+    }
     const overlay = new MapboxOverlay({
       interleaved: false, layers: [],
       onClick: (info: { layer?: { id: string } | null; index: number }) => {
@@ -239,7 +243,7 @@ export function Twin3DMap({ scene, stream, selectedRef, place, retry, onPick, on
   useEffect(() => {
     if (!E2E_HOOKS || typeof window === "undefined") return;
     const viewport = () => (overlayRef.current as unknown as { _deck?: { getViewports: () => { project: (p: number[]) => number[] }[] } } | null)?._deck?.getViewports()[0];
-    const describe = (t: LoadedTile, k: number) => {
+    const describe = (t: DrawableTile, k: number) => {
       const m = t.mesh, a = m.startIndices[k], b = m.startIndices[k + 1];
       let lon = 0, lat = 0, top = -Infinity, foot = Infinity, w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
       for (let i = a; i < b; i++) {
@@ -266,6 +270,7 @@ export function Twin3DMap({ scene, stream, selectedRef, place, retry, onPick, on
     (window as unknown as { __twin3dE2E?: unknown }).__twin3dE2E = {
       stats: () => ({ ...(streamRef.current?.stats() ?? {}), settled: streamRef.current?.settled() ?? false, usableAt: usable.current,
                       terrain: !!mapRef.current?.getTerrain(), mapLoaded: !!mapRef.current?.loaded(),
+                      terrainMeshFitted: !!(mapRef.current as unknown as { terrain?: { __twinFitted?: boolean } } | null)?.terrain?.__twinFitted,
                       layers: layerCount.current }),
       camera: () => { const m = mapRef.current; return m ? { center: m.getCenter().toArray(), zoom: m.getZoom(), pitch: m.getPitch(), bearing: m.getBearing() } : null; },
       buildings: (limit = 50) => (streamRef.current?.tiles() ?? []).flatMap((t) => Array.from({ length: Math.min(t.mesh.count, limit) }, (_, k) => describe(t, k))),

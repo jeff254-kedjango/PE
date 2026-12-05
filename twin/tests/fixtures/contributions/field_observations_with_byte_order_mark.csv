@@ -1,0 +1,3 @@
+﻿ record_id ,QUANTITY, value ,VALUE_TEXT, unit ,OBSERVED_AT, x ,Y, method ,UNCERTAINTY, uncertainty_kind ,POSITION_ACCURACY_M, position_accuracy_basis ,EQUIPMENT, equipment_serial ,CALIBRATION_REF, calibration_date 
+SYN-0001,settlement_reference,-3.2,,mm,2026-10-10T09:15:00+03:00,36.8219,-1.2921,synthetic levelling fixture,0.5,1sigma,0.02,synthetic fixture value,SYNTHETIC level,SYN-LVL-1,SYN-CAL-1,2026-09-01
+SYN-0002,settlement_reference,-1.1,,mm,2026-10-10T10:05:00+03:00,36.8231,-1.2933,synthetic levelling fixture,0.5,1sigma,0.02,synthetic fixture value,SYNTHETIC level,SYN-LVL-1,SYN-CAL-1,2026-09-01

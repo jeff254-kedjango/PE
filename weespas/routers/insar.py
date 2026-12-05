@@ -441,6 +441,17 @@ class ShopInBuilding(BaseModel):
     name: str
     category: Optional[str] = None
     wsp_id: str
+    # M7 (WP-C7): the business the shop belongs to. Shops of one building are separate items; sharing
+    # the building says nothing about sharing a business — only this identifier does. Commerce's own
+    # identifier, passed through; no private business record (registration reference, owner) exists
+    # in commerce's answer or here.
+    business_id: Optional[str] = None
+    # Where in the building the shop is, as its owner published it (commerce; all optional).
+    floor: Optional[str] = None
+    unit: Optional[str] = None
+    shop_number: Optional[str] = None
+    entrance: Optional[str] = None
+    wayfinding: Optional[str] = None
 
 
 class BuildingReference(BaseModel):
@@ -464,6 +475,8 @@ class ShopsByBuildingResponse(BaseModel):
 _SHOP_STATUS_RESOLUTION = {
     "unresolved": "unresolved", "ambiguous": "ambiguous", "conflict": "conflict",
     "invalid": "invalid", "unchecked": "unchecked", "unlinked": "unchecked",
+    # M7: commerce holds a reported building change for review — in dispute, like a conflict.
+    "review": "conflict",
 }
 
 
@@ -482,7 +495,9 @@ def _owned_active_listing(db: Session, listing_id: str, user_id: str):
     return prop
 
 
-@router.get("/shops/by-building", response_model=ShopsByBuildingResponse)
+# response_model_exclude_unset: the M7 fields of a shop (business_id, location details) appear exactly when
+# commerce supplied them — the pre-M7 shape of every other answer is unchanged.
+@router.get("/shops/by-building", response_model=ShopsByBuildingResponse, response_model_exclude_unset=True)
 def shops_by_building(
     wsp_id: Optional[str] = Query(None, min_length=1, max_length=64),
     listing_id: Optional[str] = Query(None, min_length=1, max_length=200),
@@ -575,9 +590,12 @@ def shops_by_building(
         if s.get("wsp_id") != building or not isinstance(sid_, str) or not isinstance(name, str):
             continue
         category = s.get("category")
+        # M7: commerce's own identifiers and published location details, passed through as given.
+        extra = {k: s[k] for k in ("business_id", "floor", "unit", "shop_number", "entrance", "wayfinding")
+                 if isinstance(s.get(k), str)}
         shops.setdefault(sid_, ShopInBuilding(
             shop_id=sid_, name=name, wsp_id=building,
-            category=category if isinstance(category, str) else None))
+            category=category if isinstance(category, str) else None, **extra))
     # Ordered by shop id: the same building gives the same list however it was named.
     return answer("resolved", building, [shops[k] for k in sorted(shops)])
 

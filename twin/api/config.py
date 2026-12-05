@@ -33,6 +33,14 @@
                                        default): every account with a reviewer role reviews
     TWIN_IDENTITY_REVIEWER_SUBJECTS    comma-separated Weespas subjects granted identity review (default: none — in
                                        production nobody reviews until the owner names who does)
+    TWIN_CONTRIBUTION_DATABASE_URL     the contribution credential (twin_contributor, M7): INSERT on the two submission
+                                       tables only. Without it POST /v1/contributions answers 503 — the API never
+                                       falls back to another role
+    TWIN_CONTRIBUTOR_SUBJECTS          comma-separated Weespas subjects granted CSV data contribution (default: none —
+                                       nobody contributes until the owner names who does). No Weespas role grants it;
+                                       the only other grant is the capability `twin:data_contribution` in the session
+                                       authority's answer (not sent by Weespas today)
+    TWIN_API_CONTRIBUTIONS_PER_MINUTE  submissions one contributor may file per minute in this process (default 10)
     TWIN_API_MAX_BBOX_KM2              largest spatial query (default 1.0 — 05 P-01)
     TWIN_API_MAX_FEATURES              largest spatial response (default 1000 — 05 P-01)
     TWIN_API_DECISION_WAIT_S           how long a decision request waits for the worker before answering 202 (default 5)
@@ -82,6 +90,11 @@ REVIEWER_ROLES_ALLOWED = ("staff", "admin")
 # that it may decide identity reviews. Weespas does not send it today — that is an upstream change the owner decides
 # (owner-decision-register OD-3); it is read from the authority's answer only, never from a token.
 IDENTITY_REVIEW_CAPABILITY = "twin:identity_review"
+# M7: the capability that says an account may contribute data (twin/api/contributions.py). Like the one above it is
+# read from the session authority's answer only, and Weespas does not send it today: until it does, a contributor is
+# an account the owner named in TWIN_CONTRIBUTOR_SUBJECTS.
+DATA_CONTRIBUTION_CAPABILITY = "twin:data_contribution"
+CONTRIBUTION_PATH = "/v1/contributions"     # the one path whose body may be larger than MAX_BODY_BYTES (the file)
 JWT_ALGORITHM = "RS256"
 
 
@@ -139,6 +152,9 @@ class Settings:
     decisions_per_minute: int = 30
     tiles3d_root: str = ""
     terrain_root: str = ""
+    contributor_subjects: tuple = ()
+    contributions_per_minute: int = 10
+    contribution_database_configured: bool = False
 
     @property
     def auth_configured(self) -> bool:
@@ -202,7 +218,10 @@ def load(env: Optional[Mapping[str, str]] = None) -> Settings:
         trusted_proxies=tuple(proxies),
         auth_failures_per_minute=int(_float(env, "TWIN_API_AUTH_FAILURES_PER_MINUTE", 60, 0, 100000)),
         decisions_per_minute=int(_float(env, "TWIN_API_DECISIONS_PER_MINUTE", 30, 1, 100000)),
-        tiles3d_root=env.get("TWIN_TILES3D_ROOT", "").strip(), terrain_root=env.get("TWIN_TERRAIN_ROOT", "").strip())
+        tiles3d_root=env.get("TWIN_TILES3D_ROOT", "").strip(), terrain_root=env.get("TWIN_TERRAIN_ROOT", "").strip(),
+        contributor_subjects=_list(env, "TWIN_CONTRIBUTOR_SUBJECTS"),
+        contributions_per_minute=int(_float(env, "TWIN_API_CONTRIBUTIONS_PER_MINUTE", 10, 1, 100000)),
+        contribution_database_configured=bool(env.get("TWIN_CONTRIBUTION_DATABASE_URL", "").strip()))
     problems = []
     if s.tiles3d_root and not (Path(s.tiles3d_root) / "tileset-manifest.json").is_file():
         problems.append("TWIN_TILES3D_ROOT does not name a complete M6 tile output (no tileset-manifest.json)")

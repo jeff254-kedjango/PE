@@ -9,17 +9,20 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react
 import { TwinApiError, twinApi, type Scene3D } from "../../lib/twinApi";
 import { navigate, useView } from "../../lib/view";
 import type { PickedBuilding } from "../../lib/twin3d/identity";
-import type { StreamStats, TileStream } from "../../lib/twin3d/tileStream";
+import type { StreamStats, TileSource } from "../../lib/twin3d/tileStream";
 import { Chip, ErrorNote, Spinner } from "../identity/ui";
 import { BuildingPanel } from "./BuildingPanel";
-import { createSceneStream } from "../../lib/twin3d/sceneStream";
+import { createSceneStream, warmStreamWorker } from "../../lib/twin3d/sceneStream";
 import { clearPrefetched, prefetchTerrain } from "../../lib/twin3d/terrainPrefetch";
 import { PLACES, initialView, type Place } from "./places";
 
 // The WebGL scene's chunk is requested as soon as this module runs — while the scene description is being asked for —
 // not when the scene is first rendered: one round trip less before the first frame (05 P-07).
 const mapChunk = import("./Twin3DMap");
-/** The longest the map waits for the stream to have asked for the first view's tiles (see `primed` below). */
+// … and so is the worker the tile stream runs in (code only): it is running when the scene description arrives.
+warmStreamWorker();
+/** The longest the map waits for a stream ON THIS THREAD to have asked for the first view's tiles (see `primed`
+ *  below). A stream in a worker does not make the map wait at all. */
 const PRIME_WAIT_MS = 2500;
 const Twin3DMap = lazy(() => mapChunk.then((m) => ({ default: m.Twin3DMap })));
 
@@ -53,9 +56,10 @@ export function Twin3DView() {
                                       height: Math.max(240, Math.round((window.innerHeight - 49) * (wide ? 1 : 0.55))) });
   }, [scene]);
   useEffect(() => () => { if (stream) { stream.dispose(); clearPrefetched(); } }, [stream]);   // only what this stream's view asked for
-  // The map is set up once the stream has asked for the first view's tiles (TileStream.primed) — or after PRIME_WAIT_MS
-  // at the latest, so that a slow or failing tileset never keeps the map (terrain, navigation) from appearing.
-  const [primed, setPrimed] = useState<TileStream | null>(null);
+  // The map is set up once the stream says it may be (TileSource.primed): at once when the stream runs in a worker,
+  // and for a stream on this thread once it has asked for the first view's tiles — or after PRIME_WAIT_MS at the
+  // latest, so that a slow or failing tileset never keeps the map (terrain, navigation) from appearing.
+  const [primed, setPrimed] = useState<TileSource | null>(null);
   useEffect(() => {
     if (!stream) return;
     let alive = true;

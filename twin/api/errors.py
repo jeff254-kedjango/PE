@@ -7,8 +7,12 @@
     403 forbidden              the role may not do this        404 not_found
     409 conflict | stale_evidence | idempotency_conflict | decision_refused
     413 query_too_large        a spatial query over the bound  422 invalid_input        a value that cannot be accepted
+    413 request_too_large      a body over the limit of its path
+    415 unsupported_media_type a contribution that is not text/csv
+    422 contribution_rejected | contribution_quarantined       a contributed file that was not accepted (details.submission)
     429 rate_limited           a per-process limit was reached (twin/api/limits.py)
-    503 authorization_unavailable | review_writes_unavailable | database_unavailable | authentication_not_configured
+    503 authorization_unavailable | review_writes_unavailable | contribution_writes_unavailable | database_unavailable
+        | authentication_not_configured
 """
 from __future__ import annotations
 

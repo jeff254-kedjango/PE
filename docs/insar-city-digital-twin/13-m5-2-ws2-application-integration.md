@@ -6,6 +6,7 @@
 > InSAR export) is uncommitted and awaits the owner's review. Test status: §9. No real listing, shop or InSAR record
 > has been linked: the registry of permanent identities is still empty on real data (no admission policy is approved —
 > [owner decisions](m5-1/owner-decisions.md) D-1), so every outcome on real data today would be `unresolved`.
+> *(Correction, 2026-12-04: **D-1 — APPROVED, 4 December 2026** and **D-2 — APPROVED, 4 December 2026**; migration `0015` installs the admission policies ([12 §14](12-m5-2-identity-operations.md#14-owner-decisions-d-1-and-d-2-2026-12-04)). The registry is still empty on real data — the full-scale registration is post-engineering data population — so the sentence about `unresolved` outcomes still describes today; its reason is no longer a missing owner decision. A withdrawn (retired) identity is refused as the target of a new native reference, as before.)*
 
 ## 1. Vocabulary
 
@@ -74,6 +75,17 @@ Outcomes per reference: `linked`, `already_linked`, `refreshed`, `relinked`, `un
 - `python -m PE.commerce.scripts.building_references export|apply`.
 - `POST /api/v1/shops/by-building` (shops of up to 50 buildings; linked shops only), `GET /api/v1/shops/{id}/building`,
   and `wsp_id` added to the items of `/shops/by-property` and to the shop record (shown only when `linked`).
+- *Update 2026-12-04 — M7 / WP-C7 (Commerce identity foundation; [15 §5.1](15-commerce-development-plan-m7-m13.md#51-wp-c7--implementation-record-2026-12-04)).*
+  The bundle and result formats and the export → `link-references` → apply path are unchanged. What changed in
+  Commerce: (1) a shop belongs to a business — every item of `/shops/by-building` (and of the Weespas lookup) carries
+  its own `business_id` next to its `shop_id`, plus the shop's published floor / unit / shop number / entrance /
+  wayfinding; (2) a shop with no point is exported as `unlink` and is in no building; (3) **`apply` no longer points
+  a shop that has an established building at another building.** A registry merge, split or retirement that would
+  change a shop's building is reported for review (`review_required` and `building_changes` in the apply summary, a
+  `shop_building_reviews` row, local status `review` with the old `wsp_id` held) and one named person accepts it for
+  that one shop (`building_references reviews` / `accept REVIEW_ID --actor …`). A building that ended leaves the
+  shop explicitly not linked, as before, and is reported as well. No step reads or writes a business. (4) The
+  cross-service check gained 32 checks for this (§9.1 says 92: the count before M7).
 
 ## 6. InSAR building records and observations
 

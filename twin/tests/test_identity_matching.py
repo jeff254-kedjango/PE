@@ -182,8 +182,9 @@ def test_evaluation_is_deterministic_and_the_configuration_is_recorded_and_check
     assert M.config_sha256(M.canonical_config({"match_iou": 0.7})) != M.config_sha256(cfg)
     with pytest.raises(ValueError, match="unknown matching parameter"):
         M.canonical_config({"auto_merge": True})
-    with pytest.raises(ValueError, match="automatic matching is not available"):
+    with pytest.raises(ValueError, match="unknown operating mode"):          # 2026-12-04 (D-2): two modes exist; any other is refused
         M.canonical_config({"operating_mode": "automatic"})
+    assert M.canonical_config()["operating_mode"] == M.REVIEW_MODE          # a call never switches the automatic mode on by default
     with pytest.raises(ValueError, match="EPSG:32737"):
         M.canonical_config({"metric_crs": "EPSG:4326"})
 
@@ -406,8 +407,9 @@ def test_quality_measures_are_not_verified_without_labels(ops):
     """No labelled pairs exist — none are fabricated here. Precision, recall and identity stability therefore
     report NOT_VERIFIED, with the proposed targets shown beside them."""
     setup_scenarios(ops)
-    assert ops.scalar("SELECT count(*) FROM match_label") == 0 and ops.scalar("SELECT count(*) FROM match_validation "
-                                                                                "WHERE scope = 'production'") == 0
+    # 2026-12-04: the production rows are the D-2 AUTHORISATION (migration 0015) — nothing was measured
+    assert ops.scalar("SELECT count(*) FROM match_label") == 0 and ops.scalar(
+        "SELECT count(*) FROM match_validation WHERE scope = 'production' AND basis = 'measured_validation'") == 0
     eng = ops.worker()
     with eng.connect() as c:
         q = measure.match_quality(c, "no.such.labels")

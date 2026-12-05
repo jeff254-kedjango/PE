@@ -405,6 +405,15 @@ def _partitions(parquet_dir: Path, table: str) -> set[str]:
     return {p.name.split("=", 1)[1] for p in (parquet_dir / table).glob("aoi=*") if p.is_dir()}
 
 
+def _known_aoi(code: str) -> bool:
+    """A registry AOI or a county processing tile (scripts/counties.py) — what a partition may be."""
+    try:
+        aoi_registry.by_code(code)
+        return True
+    except KeyError:
+        return False
+
+
 def validate_parquet(parquet_dir: Path, *, row_counts: Optional[dict] = None,
                      file_info: Optional[dict] = None) -> tuple[list[str], set[str]]:
     """Schemas, partitions, identifiers — Parquet metadata only (no data pages are read). Returns
@@ -417,9 +426,9 @@ def validate_parquet(parquet_dir: Path, *, row_counts: Optional[dict] = None,
     present = _partitions(parquet_dir, "buildings")
     if not present:
         return [f"no buildings partitions under {parquet_dir}"], present
-    known = {a.code for a in aoi_registry.REGISTRY}
-    if present - known:
-        errs.append(f"unknown AOI partition(s) {sorted(present - known)}")
+    unknown = sorted(c for c in present if not _known_aoi(c))
+    if unknown:
+        errs.append(f"unknown AOI partition(s) {unknown}")
     for table, schema in schemas.items():
         parts = _partitions(parquet_dir, table)
         if parts != present:
@@ -1843,9 +1852,15 @@ def write_registry(parquet_dir: Path) -> None:
     present = _partitions(parquet_dir, "buildings")
     actual = _actual_footprint_sources(parquet_dir, present)
     rows = []
-    for a in aoi_registry.REGISTRY:
-        if a.code not in present:
+    # The five registry AOIs in registry order, then any county processing tile (scripts/counties.py)
+    # by code. A partition that is neither stays out — and fails the registry ↔ partitions check.
+    listed = [a for a in aoi_registry.REGISTRY if a.code in present]
+    for code in sorted(present - {a.code for a in listed}):
+        try:
+            listed.append(aoi_registry.by_code(code))
+        except KeyError:
             continue
+    for a in listed:
         b = aoi_registry.bbox(a)
         rows.append({"aoi_code": a.code, "name": a.name, "center_lon": a.center_lon,
                      "center_lat": a.center_lat, "side_m": a.side_m, "phenomenon": a.phenomenon,
@@ -2621,7 +2636,15 @@ def status(data_dir: Optional[Path] = None) -> dict:
     rep: dict = {}
     try:
         m = validate_generation(gen, report=rep, trusted_manifest_sha256=ptr["manifest_sha256"])
+        from scripts import quality
+        aoi_q = {c: quality.aoi_quality(e) for c, e in m["aois"].items()}
         return {"active": ptr, "valid": True, "audit": audit, "protection": protection_state(gen),
+                # M7 quality status (scripts/quality.py; 05 §6.6): the 24-epoch gate and flagged gaps per
+                # stack, external validation, and freshness against the provisional 90-day limit. A stale
+                # stack is REPORTED here and by GET /health/dataset; it does not make the generation
+                # invalid (rollback to an older measured generation must stay possible).
+                "quality": aoi_q,
+                "stale_aois": sorted(c for c, q in aoi_q.items() if q["freshness"]["state"] == "stale"),
                 "validation": {k: (rep.get("receipts") or {}).get(k) for k in ("mode", "source", "checks", "rejections",
                                                                               "artifacts", "bytes", "timings_ms")},
                 "aois": {c: {"status": e["status"], "processed_mode": e["processing_mode"]["processed"],

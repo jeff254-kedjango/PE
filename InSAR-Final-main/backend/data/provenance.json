@@ -1,7 +1,7 @@
 {
-  "huruma": "partial",
-  "kileleshwa": "partial",
-  "kilimani": "partial",
-  "mombasa": "partial",
-  "south_c": "partial"
+  "huruma": "synthetic",
+  "kileleshwa": "synthetic",
+  "kilimani": "synthetic",
+  "mombasa": "synthetic",
+  "south_c": "synthetic"
 }

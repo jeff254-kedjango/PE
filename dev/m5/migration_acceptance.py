@@ -108,11 +108,13 @@ def probes(db, cluster) -> list[dict]:
     out[-1]["probe"] = "re-issue of a physically deleted wsp_id"
     out.append(refused(w, "DELETE FROM wsp_identity_ledger", "permission denied"))
     out.append(refused(owner, "DELETE FROM wsp_identity_ledger", "append-only"))
-    # a real building identity only through an admission; no policy is installed
+    # a real building identity only through an admission (2026-12-04: the only policies are the Owner's D-1 / D-2 rows of 0015)
     out.append(refused(w, "INSERT INTO asset (wsp_id, kind, origin_class) VALUES (twin_mint_wsp_id('building'), 'building', 'external_reference')", "has no admission record"))
     with db.superuser().connect() as c:
-        n = c.execute(text("SELECT (SELECT count(*) FROM identity_policy) + (SELECT count(*) FROM match_validation)")).scalar()
-    out.append({"probe": "no admission policy or validation record is installed", "status": "PASS" if n == 0 else "FAIL", "detail": f"{n} rows"})
+        n = c.execute(text("SELECT (SELECT count(*) FROM identity_policy WHERE approval_ref NOT LIKE 'D-1%' AND approval_ref NOT LIKE 'D-2%') "
+                           "+ (SELECT count(*) FROM match_validation WHERE approval_ref NOT LIKE 'D-2%')")).scalar()
+    out.append({"probe": "no admission policy or validation record is installed other than the Owner-approved D-1 / D-2 rows (0015)",
+                "status": "PASS" if n == 0 else "FAIL", "detail": f"{n} rows"})
     out.append(refused(w, "INSERT INTO identity_policy (policy_id, policy_version, scope, title, asset_kind, actor_kinds, candidate_statuses, max_sources, allow_review_required, geometry_basis, approval_ref, approved_at, effective_from) VALUES ('x', 1, 'production', 'x', 'building', '{system}', '{single_source}', 1, true, 'm4_representative_member_geometry', 'x', now(), now())", "permission denied"))
     # append-only lineage: runtime role and owner role
     out.append(refused(w, "UPDATE asset_lineage SET evidence_ref = 'x'", "permission denied"))

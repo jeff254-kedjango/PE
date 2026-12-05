@@ -458,6 +458,10 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
             "generation_id": (provenance or {}).get("generation_id"),
             "layers":        (provenance or {}).get("layers", {}),
             "processing_mode": (provenance or {}).get("processing_mode"),
+            # M7 (2026-12-04): the header gained the additive `dataset.quality` disclosure
+            # (app/main.py). The reference carries the same key so the byte comparison keeps
+            # checking what it is for — the packed arrays and the rest of the header.
+            "quality":       (provenance or {}).get("quality"),
         },
         "arrays":        arrays_meta,
     }

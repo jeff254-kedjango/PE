@@ -88,21 +88,43 @@ def fake_mintpy_run(root: Path, name: str) -> Path:
     return run
 
 
-def measured_entry(code: str, tmp: Path, *, mode: str = "single_look") -> dict:
-    """A REAL join_insar manifest entry (join_insar.measured_entry) over fake, hashed inputs."""
+def monthly_dates(first: str = "2024-06-01", n: int = 24) -> list[str]:
+    """`n` first-of-month ISO dates from `first` — 24 from 2024-06-01 end on 2026-05-01: a stack that
+    meets the ≥ 24-epoch gate with no interval above 36 days (scripts/quality.py)."""
+    y, m = int(first[:4]), int(first[5:7])
+    out = []
+    for _ in range(n):
+        out.append(f"{y:04d}-{m:02d}-01")
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def twelve_day_dates(first: str = "2025-04-01", last: str = "2026-05-01") -> list[str]:
+    """12-day revisit dates from `first`, closed with `last` (34 epochs by default)."""
+    from datetime import date, timedelta
+    d, end, out = date.fromisoformat(first), date.fromisoformat(last), []
+    while d < end:
+        out.append(d.isoformat())
+        d += timedelta(days=12)
+    return out + [last]
+
+
+def measured_entry(code: str, tmp: Path, *, mode: str = "single_look", asc_dates=None, desc_dates=None) -> dict:
+    """A REAL join_insar manifest entry (join_insar.measured_entry) over fake, hashed inputs. The
+    default stacks meet the epoch gate (24 monthly ascending epochs 2024-06-01 … 2026-05-01)."""
     from scripts import join_insar
     aoi = aois.by_code(code)
     tmp.mkdir(parents=True, exist_ok=True)
     fp = tmp / f"{code}-footprints.parquet"
     fp.write_bytes(b"PAR1-footprints-" + code.encode())
     stacks = [(fake_mintpy_run(tmp, f"{code}_ASCENDING_57"),
-               SimpleNamespace(orbit_direction="ASCENDING", dates=["2024-06-01", "2026-05-01"],
+               SimpleNamespace(orbit_direction="ASCENDING", dates=list(asc_dates or monthly_dates()),
                                coherence=np.array([[0.6, 0.7]])))]
     fused = {"mode": "los_1look", "decomposed_frac": 0.0}
     n_drift = 0
     if mode == "decomposition":
         stacks.append((fake_mintpy_run(tmp, f"{code}_DESCENDING_79"),
-                       SimpleNamespace(orbit_direction="DESCENDING", dates=["2025-04-01", "2026-05-01"],
+                       SimpleNamespace(orbit_direction="DESCENDING", dates=list(desc_dates or twelve_day_dates()),
                                        coherence=np.array([[0.6]]))))
         fused, n_drift = {"mode": "decomposed_2look", "decomposed_frac": 0.8}, 10
     return join_insar.measured_entry(aoi, fp_path=fp, stacks=stacks, fused=fused, n_drift=n_drift)

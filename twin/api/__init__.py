@@ -9,6 +9,10 @@ One deployable (`twin-api`, 02 §3). What it is allowed to do is decided by thre
                          restricted_access_audit, nothing else. A reviewer's decision is FILED through it; the
                          worker (python -m PE.twin.identity adjudications) applies it under the database rules.
                          The API holds no credential that can change an identity.
+    database, filing     TWIN_CONTRIBUTION_DATABASE_URL = the twin_contributor credential (M7): INSERT on
+                         contribution_submission and contribution_original, nothing else — and no SELECT on the bytes.
+                         A contributed CSV file is FILED through it; the worker (python -m PE.twin.contributions
+                         process) validates it and registers what is accepted. The API cannot accept a dataset.
     who is asking        Weespas. A request carries the RS256 token Weespas minted for a signed-in user; it is
                          verified with the PUBLIC key (this service cannot mint one) and then, on every request,
                          the Weespas session authority is asked whether the session is still in force and what the

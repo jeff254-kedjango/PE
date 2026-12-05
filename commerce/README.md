@@ -15,6 +15,12 @@ directive 2026-12-04): [15 — Commerce development plan](../docs/insar-city-dig
 (what each milestone builds, its acceptance criteria and tests, the open decisions OD-27 … OD-39). The status table
 below is the implementation as it stands; the plan's §3 maps it to the agreed product direction.
 
+**M7 — WP-C7, Commerce identity foundation (implemented 2026-12-04).** Building, business and shop location are three
+identities: [what was built and how it was verified](../docs/commerce/wp-c7-acceptance-record.md). M8 – M13 (roles and
+permissions, database tenant isolation, operations, money, discovery, shop floor, reputation) are **not** implemented.
+The tenant-isolation mechanism is still the owner's decision (OD-27 / OD-28):
+[isolation design spike — evidence and options](../docs/commerce/isolation-options.md).
+
 ## Status
 
 | Area | State |
@@ -26,11 +32,62 @@ below is the implementation as it stands; the plan's §3 maps it to the agreed p
 | WeesStock discovery and analytics (`weesstock.py`) | **Implemented** as discovery and analytics only: nothing transacts |
 | Authentication | every protected request checks the Weespas session authority (`POST /internal/auth/introspect`, `SECURITY.md` §11.12); 503 when it is unreachable or not configured. In production the service refuses to start without its JWT public key |
 | Database roles | `commerce_owner` / `commerce_migrator` / `commerce_app` (DML only; `ops/README.md`); schema changed only by `python -m PE.commerce.scripts.db_migrate` (credential `COMMERCE_MIGRATION_DATABASE_URL`); verify-only start-up in production |
+| Business / shop-location identity (M7, `routers/businesses.py`, `services/businesses.py`, `models/business.py`) | **Implemented and verified** (2026-12-04): `businesses` (`business_id`), every shop in exactly one business, shop-location details, shops without a point, duplicate rules by the entity's own key, owner-only control, building changes reported for review. **Not implemented:** Manager / Staff roles (M8), database-level isolation between shops (M8, mechanism undecided) |
+
+## Building, business, shop location (M7)
+
+| Entity | Identifier | Owned by | In commerce |
+|---|---|---|---|
+| Building | `wsp_id` | the twin's identity registry | a reference on the shop (`shops.wsp_id`), written only by applying a twin result — never from a request |
+| Business | `business_id` = `businesses.id` | commerce | the commercial entity; owner = one Weespas account (`owner_user_uuid`), trading name, optional legal name and registration reference |
+| Shop location | `shop_id` = `shops.id` | commerce | one outlet of exactly one business (`shops.business_id NOT NULL`); optional floor, unit, shop number, entrance, wayfinding; a point, or none yet (`location_status` `mapped` / `unmapped`) |
+
+- One building may hold many shops of many businesses; one business may have shops in many buildings; a business may
+  have no shop; a shop may have no building and no point. A shop without a point is in no building, is not listed by
+  building discovery and cannot hold listings (a listing carries its shop's position).
+- **Being in a building is not owning it.** Commerce has no building-ownership field. The Owner here is the owner of
+  the business / shop account. Roles other than the owner do not exist yet (M8).
+- **Duplicates are decided on the entity's own key**: a business by (owner, registration reference — compared as
+  letters and digits only); a shop location by (business, building, floor, unit) once it is linked to a building and
+  states a floor or a unit. `wsp_id` alone is never unique: two shops in one building are two shops. A business
+  registered **without** a registration reference has no key to compare, so two such businesses of one owner are not
+  recognised as duplicates.
+- **Private to the business owner:** registration reference, legal name, the owner's user id. No response to anybody
+  else has a field for them. Public: `business_id`, `shop_id`, the shop's name and category, and — only in building
+  discovery, which lists linked shops — its floor, unit, shop number, entrance and wayfinding text.
+- **A building event never moves a shop or merges businesses.** When the registry merges, splits or retires a
+  building, `building_references apply` does not point the shop at another building: it reports the change
+  (`review_required`, `building_changes` in its summary; a row in `shop_building_reviews`) and a named person accepts
+  it for that one shop (`building_references reviews` / `accept REVIEW_ID --actor …`). A shop whose building simply
+  ended becomes explicitly not linked and is reported too. No path touches `shops.business_id`.
+- Every identity write appends a row to `business_identity_events` (who, what, when); the runtime role cannot update
+  or delete it.
+
+Routes (all through the Weespas session authority; the business routes need the owner's `create:trades` token and
+answer another owner's business exactly like one that does not exist — 404):
+
+| Route | Purpose |
+|---|---|
+| `POST /api/v1/businesses` | register a business; 409 `business-duplicate` |
+| `GET /api/v1/businesses` | the caller's own businesses (how the owner of a migrated business learns its `business_id`) |
+| `GET /api/v1/businesses/{id}` | the private record, owner only |
+| `GET /api/v1/businesses/{id}/shops` | its shop locations, each with its own `shop_id`, including unmapped ones |
+| `PATCH /api/v1/shops/{id}/location` | floor, unit, shop number, entrance, wayfinding; place, move or remove the point. A new point clears the building association to "unchecked" until the next reference round; 409 `shop-location-duplicate`, `shop-has-listings` |
+| `POST /api/v1/shops` (existing) | now also takes `business_id` (the caller's own; default: the caller's initial business), the location details, and no point |
+| `POST /api/v1/shops/by-building` (existing) | every linked shop of the buildings as a separate item with `business_id` and `shop_id` and its location details; Weespas `GET /api/v1/insar/shops/by-building` passes them through |
+
+**Upgrading an existing database** (`python -m PE.commerce.scripts.db_migrate apply`, as before): one initial business
+is created for every existing seller (trading name = the storefront name; legal name and registration reference left
+empty) and every existing shop joins its seller's; no shop row is created, deleted or re-keyed and the `shops` table
+keeps its name. Run the migration, then restart the service: the previous release cannot create shops once
+`business_id` is `NOT NULL`. The migration needs PostgreSQL 13 or later (`gen_random_uuid()`).
 
 Outstanding within Commerce:
 - the live payment rail and its provider integration;
-- linking shops to permanent `wsp:` building identities (M5.2 Workstream 2): **implemented in this service, not
-  yet run against a twin or on PostgreSQL** (SQLite tests only). A shop keeps its own id — a shop id is a reference
+- linking shops to permanent `wsp:` building identities (M5.2 Workstream 2): implemented (*the statement that stood
+  here until 2026-12-04 — "not yet run against a twin or on PostgreSQL (SQLite tests only)" — was out of date: the
+  suite runs on PostgreSQL as `commerce_app`, and `dev/e2e/ws2_identity_e2e.py` runs it against a real twin; both are
+  recorded in the M7 record above*). A shop keeps its own id — a shop id is a reference
   to a building, never an identity. `python -m PE.commerce.scripts.building_references export --out BUNDLE.json`
   writes one reference per shop (id + stored point, mode 0600); the twin's worker resolves it; `… apply RESULT.json`
   stores `shops.wsp_id` / `building_identity_status` in one transaction. Unresolved, ambiguous and conflicting
@@ -50,7 +107,7 @@ Outstanding within Commerce:
 ```bash
 dev/commerce-backend.sh          # :8003 (venv commerce/.venv; settings from commerce/.env)
 dev/commerce-sweeper.sh          # negotiation expiry (a separate process, not Celery)
-ci/test-backend.sh commerce      # SQLite pass + PostgreSQL / PostGIS pass as commerce_app; floors 1019 / 1015 tests
+ci/test-backend.sh commerce      # SQLite pass + PostgreSQL / PostGIS pass as commerce_app; floors: ci/baselines/test-floors.json
 node commerce/e2e/run_all.js     # live checks against a running stack (commerce/e2e/README.md)
 ```
 
@@ -61,9 +118,12 @@ node commerce/e2e/run_all.js     # live checks against a running stack (commerce
   the parties; one owner never reads another's shop; staff and administrators have no route to a shop's finances;
   a shop is listed on WeStock only by its owner's switch (default off) — all enforced in the application and tested.
   Not implemented: financial delegates and shop managers (resource-level grants); database-level isolation between
-  shops (one runtime role reads every shop's rows). Awaiting the owner: which figures a WeStock listing publishes,
+  shops (one runtime role reads every shop's rows — measured in the M7 spike; the mechanism is OD-27, undecided). Awaiting the owner: which figures a WeStock listing publishes,
   and an explicit viewer setting for sharing a phone number with a shop (today: following the shop). See
   [`privacy-traceability.md`](../docs/privacy/privacy-traceability.md) PRIV-SHOP-01 … 07.
 - The demo seeders (`dev/commerce-*-demo.sh`) fabricate synthetic sellers and are double-gated off in production.
+- One owner with several businesses still has ONE seller account behind them: the seller-scoped views (storefront,
+  orders, credit profile) span that owner's businesses. Scoping them by business or shop is M8 – M10.
+- The web client has not been checked against a shop without coordinates (`lat` / `lng` null in `ShopOut`).
 - Commerce does no matching or identity resolution, so the project's deferred real-world evaluation phase does not
   apply to it. Engineering performance targets are listed in the project's acceptance register.

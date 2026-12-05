@@ -353,7 +353,8 @@ def compute_shop_rank(
         return None
     shop = (
         db.query(Shop)
-        .filter(Shop.seller_id == seller.id)
+        # M7: a shop without a point (location_status 'unmapped') has no circle to be ranked in.
+        .filter(Shop.seller_id == seller.id, Shop.lat.isnot(None), Shop.lng.isnot(None))
         .order_by(Shop.id.asc())
         .first()
     )

@@ -1,5 +1,7 @@
 # M5.1 — full-scale evidence import: final operational and verification report
 
+> **Reader's note, 2026-12-04.** This is a historical report and is left as written. Where it says that D-1 or D-2 are open, that no admission policy or validation row is installed, or that automatic matching does not exist: **D-1 — APPROVED, 4 December 2026**, **D-2 — APPROVED, 4 December 2026**, **D-3 — DEFERRED**; migration `0015` installs the policies, the authorisation and the automatic mode ([12 §14](../12-m5-2-identity-operations.md#14-owner-decisions-d-1-and-d-2-2026-12-04)).
+
 > **Status: every acceptance condition of the [runbook §5](full-scale-runbook.md) is PASS** — verified on 2026-12-02
 > by one continuous verification run on the completed import. The Project Owner's acceptance of M5.1 is not claimed
 > here: this is the evidence for it. Nothing in this report is a statement about matching accuracy; the import

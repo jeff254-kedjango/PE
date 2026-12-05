@@ -83,6 +83,7 @@ from sqlalchemy import delete, update
 
 from PE.commerce.core.config import settings
 from PE.commerce.core.database import SessionLocal
+from PE.commerce.models.business import Business, BusinessIdentityEvent, ShopBuildingReview
 from PE.commerce.models.listing import POST_KIND_PRODUCT, Listing
 from PE.commerce.models.order import (
     STATUS_CANCELLED,
@@ -676,8 +677,25 @@ def purge(db) -> dict:
     if thin_ids:
         counts["thin_listings"] = db.execute(
             delete(Listing).where(Listing.seller_id.in_(thin_ids))).rowcount
+        # M7: a demo seller's shops belong to its INITIAL business (created with its first shop —
+        # models/seller.py), which this script therefore created too. In FK order: the shops' building
+        # reviews, the shops, the business's attribution events, the business, then the seller. Only
+        # a business whose origin is one of the demo sellers is in scope. ``business_identity_events``
+        # is append-only for the runtime role, like ``order_events`` above: purging a DEMO business's
+        # events is the same deliberate exception, and this tool runs with the owner's credential.
+        thin_shop_ids = [str(r[0]) for r in db.query(Shop.id).filter(Shop.seller_id.in_(thin_ids)).all()]
+        thin_business_ids = [
+            str(r[0]) for r in db.query(Business.id).filter(Business.origin_seller_id.in_(thin_ids)).all()
+        ]
+        if thin_shop_ids:
+            db.execute(delete(ShopBuildingReview).where(ShopBuildingReview.shop_id.in_(thin_shop_ids)))
         counts["thin_shops"] = db.execute(
             delete(Shop).where(Shop.seller_id.in_(thin_ids))).rowcount
+        if thin_business_ids:
+            db.execute(delete(BusinessIdentityEvent).where(
+                BusinessIdentityEvent.business_id.in_(thin_business_ids)))
+            counts["thin_businesses"] = db.execute(
+                delete(Business).where(Business.id.in_(thin_business_ids))).rowcount
         counts["thin_sellers"] = db.execute(
             delete(Seller).where(Seller.id.in_(thin_ids))).rowcount
     db.commit()

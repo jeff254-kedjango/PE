@@ -490,17 +490,26 @@ def test_two_shops_in_one_building_are_both_returned(client, db_session):
     assert resp.status_code == 200
     body = resp.json()
     assert body["truncated"] is False
+    # M7 (WP-C7, 2026-12-04): each shop is its own item with its own business_id and the published
+    # location details (none set here) — the pre-M7 fields are unchanged.
+    no_details = {"floor": None, "unit": None, "shop_number": None, "entrance": None, "wayfinding": None}
     assert sorted(body["shops"], key=lambda s: s["name"]) == [
-        {"wsp_id": WSP_A, "shop_id": a.id, "name": "Shop A", "category": "grocery"},
-        {"wsp_id": WSP_A, "shop_id": b.id, "name": "Shop B", "category": None},
+        {"wsp_id": WSP_A, "shop_id": a.id, "business_id": a.business_id, "name": "Shop A", "category": "grocery",
+         **no_details},
+        {"wsp_id": WSP_A, "shop_id": b.id, "business_id": b.business_id, "name": "Shop B", "category": None,
+         **no_details},
     ]
+    assert a.business_id and b.business_id and a.business_id != b.business_id   # two sellers, two businesses
 
 
 def test_by_building_carries_no_coordinates_or_owner(client, db_session):
     _shop(db_session, name="Shop A", wsp_id=WSP_A, status="linked", lat=-1.30, lng=36.83)
     db_session.commit()
     s = client.post(_BY_BUILDING, json={"wsp_ids": [WSP_A]}).json()["shops"][0]
-    assert set(s) == {"wsp_id", "shop_id", "name", "category"}
+    # M7 (WP-C7, 2026-12-04): + business_id and the published location details; still no coordinates,
+    # no owner, no seller, and nothing private to the business.
+    assert set(s) == {"wsp_id", "shop_id", "business_id", "name", "category",
+                      "floor", "unit", "shop_number", "entrance", "wayfinding"}
 
 
 @pytest.mark.parametrize("status", ["unresolved", "ambiguous", "conflict", "invalid", "unlinked", None])

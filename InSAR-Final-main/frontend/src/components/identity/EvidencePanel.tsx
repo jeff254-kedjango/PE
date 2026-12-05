@@ -122,7 +122,8 @@ export function EvidencePanel({ proposal }: { proposal: Proposal }) {
         </table>
         <p className="mt-2 text-[11px] leading-snug text-slate-500" data-testid="score-meaning">
           The score is an <span className="text-slate-300">uncalibrated rule-baseline rank</span>, not a probability. Bands are
-          provisional and enable nothing: every proposed match is decided by a reviewer.
+          provisional and not accuracy-validated. Automatic matching (Owner decision D-2, 4 December 2026) applies only
+          unambiguous matches and stays reversible; a proposal shown here is decided by a reviewer.
         </p>
         {f.comparable === false && (
           <p className="mt-1 text-[11px] text-signal-amber">These geometries could not be compared ({String(f.not_comparable_reason)}).</p>

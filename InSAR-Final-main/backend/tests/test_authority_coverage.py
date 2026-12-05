@@ -26,4 +26,4 @@ def test_every_data_route_is_authorized_or_explicitly_public(auth_app):
             elif (m, r.path) not in PUBLIC:
                 unprotected.append(f"{m} {r.path}")
     assert unprotected == []
-    assert len(protected) == 6, protected
+    assert len(protected) == 7, protected      # 6 → 7: GET /buildings/summaries (M7)

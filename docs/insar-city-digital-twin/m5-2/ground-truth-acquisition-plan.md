@@ -8,6 +8,9 @@ tables `match_label_set` / `match_label` of migration 0007 are empty). Synthetic
 (`12-m5-2-identity-operations.md` §12b) are not a substitute and are not used here. Owner decisions D-2 and D-3
 (`../m5-1/owner-decisions.md`) commission and approve what follows; until they do, automatic identity merging stays
 disabled and every proposed match is reviewed.
+*(Correction, 2026-12-04: **D-2 — APPROVED, 4 December 2026** — automatic matching is authorised now, without waiting for this plan; **D-3 — DEFERRED** — the plan
+itself, the independent real-world evaluation, is scheduled for the post-engineering evaluation phase and is not
+started. The software it will use is prepared: 12 §14.5.)*
 
 ## 1. Data sources and acquisition conditions
 
@@ -110,6 +113,9 @@ weights (not the sample weights) when an overall figure is reported. Clustering 
 cluster bootstrap (2 000 resamples of res-7 cells) — the reported interval is the wider of the two.
 
 ## 8. Proposed acceptance thresholds (PROPOSED — for D-2; not approved)
+
+> *2026-12-04: still PROPOSED and not approved. D-2 authorised automatic matching without adopting these thresholds; they are provisional quality targets for the D-3 evaluation and for candidate-configuration promotion (12 §14.6), not preconditions of matching.*
+
 
 | Use | Proposed threshold on the holdout |
 |---|---|

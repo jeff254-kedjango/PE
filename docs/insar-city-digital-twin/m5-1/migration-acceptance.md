@@ -1,5 +1,7 @@
 # M5.1 — migration acceptance report
 
+> **Reader's note, 2026-12-04.** This is a historical report and is left as written. Where it says that D-1 or D-2 are open, that no admission policy or validation row is installed, or that automatic matching does not exist: **D-1 — APPROVED, 4 December 2026**, **D-2 — APPROVED, 4 December 2026**, **D-3 — DEFERRED**; migration `0015` installs the policies, the authorisation and the automatic mode ([12 §14](../12-m5-2-identity-operations.md#14-owner-decisions-d-1-and-d-2-2026-12-04)).
+
 > Assignment §12.1. Produced by `dev/m5/migration_acceptance.py`; evidence
 > `~/.local/share/pe-m5-identity/b12d2391/evidence/migration-acceptance.json` (outside the repository).
 > Each run used its **own disposable PostgreSQL 14.24 + PostGIS 3.2.0 cluster** (`initdb` into a new directory,

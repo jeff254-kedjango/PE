@@ -494,6 +494,13 @@ class TestPurge:
             Order.buyer_uuid.like(f"{seeder.BUYER_PREFIX}%")).count() == 0
         assert db.query(Seller).filter(
             Seller.user_uuid.like(f"{seeder.THIN_PREFIX}%")).count() == 0
+        # M7: … including the demo sellers' initial businesses and their attribution events
+        from PE.commerce.models.business import Business, BusinessIdentityEvent
+        assert db.query(Business).filter(
+            Business.owner_user_uuid.like(f"{seeder.THIN_PREFIX}%")).count() == 0
+        remaining = {b.id for b in db.query(Business).all()}
+        assert remaining == {s.business_id for s in db.query(Shop).all()}          # the real seller's only
+        assert {e.business_id for e in db.query(BusinessIdentityEvent).all()} <= remaining
 
     def test_purge_leaves_a_real_buyers_history_alone(self, shop_with_catalogue):
         """Scoped strictly to the demo prefixes: a real buyer's settled order, its receipt and its
@@ -524,6 +531,10 @@ class TestPurge:
         assert db.query(Seller).filter(Seller.id == seller.id).count() == 1
         assert db.query(Listing).filter(Listing.seller_id == seller.id).count() == 3
         assert db.query(Shop).filter(Shop.seller_id == seller.id).count() == 1
+        # M7: … and the real seller's business, with its shop still attached to it
+        from PE.commerce.models.business import Business
+        shop = db.query(Shop).filter(Shop.seller_id == seller.id).one()
+        assert db.query(Business).filter(Business.id == shop.business_id).count() == 1
 
     def test_purge_is_idempotent(self, shop_with_catalogue):
         db, _ = shop_with_catalogue

@@ -41,7 +41,7 @@ exists (ADR-0014). It already holds the provenance, generation and validate-then
 | `migrations/0011_rainfall_providers.sql`, `ingest_rainfall.py` | **Rainfall (ADR-0013)**: the TAMSAT 3.1 and NASA GPM IMERG V07B data sources and the `PE_RAINFALL_DATA_ROOT` storage area; ingestion of a validated `pe-rainfall-bundle/1` (one layer per provider, never merged) — `../dev/rainfall/README.md` |
 | `inventory/` | **M4 county-wide building inventory** (batch; DuckDB over GeoParquet, no database server): source ingestion with full accounting, cross-source match / duplicate / merge diagnostics, run-scoped candidates, the 05 §6.1 quality assessor and its reference-data contract — `inventory/README.md` (the M4 record; a separate `10-m4-…` document was never written) |
 | `migrations/0006_m5_identity_evidence.sql`, `0007_m5_identity_admission.sql`, `0008_m5_identity_hardening.sql` | **M5.1**: the M4 evidence (source records with deterministic occurrence keys, candidates, members, every evaluated pair, run provenance), the identifier ledger, admission policies and decisions, lifecycle and lineage safeguards |
-| `identity/` | **M5.1 permanent asset identity foundation**: resumable, verifiable import of an M4 run (`python -m PE.twin.identity import`), controlled and idempotent admission of a candidate into `asset` under an approved policy, lifecycle operations. No policy is installed: nothing is admitted until the owner approves one. See `identity/README.md` and `docs/insar-city-digital-twin/11-m5-1-identity-foundation.md` |
+| `identity/` | **M5.1 permanent asset identity foundation**: resumable, verifiable import of an M4 run (`python -m PE.twin.identity import`), controlled and idempotent admission of a candidate into `asset` under an approved policy, lifecycle operations. No policy is installed: nothing is admitted until the owner approves one. *(Corrected 2026-12-04: D-1 and D-2 were approved on 4 December 2026; migration `0015` installs the production admission policies, the matching authorisation and the automatic operating mode — `identity/README.md`.)* See `identity/README.md` and `docs/insar-city-digital-twin/11-m5-1-identity-foundation.md` |
 | `migrations/0009_m5_2_identity_operations.sql`, `identity/registration.py`, `matching.py`, `adjudication.py`, `hierarchy.py` | **M5.2 Workstream 1**: registration and reconciliation of permanent identities, match proposals with their evidence, reviewer adjudication, lifecycle, the property hierarchy (docs/insar-city-digital-twin/12) |
 | `migrations/0010_m5_2_identity_hardening.sql` | **M5.2 WS1.b**: hardening of the identity operations — version binding enforced when a decision is applied, row locks in the resolution and hierarchy rules, valid-time and one-building rules of the hierarchy, final states of units, lineage shapes, server-assigned audit columns. Forward-only; `0001`–`0009` untouched ([12 §12a](../docs/insar-city-digital-twin/12-m5-2-identity-operations.md)) |
 | `../dev/m5/synthetic_pairs.py`, `synthetic_matching_eval.py`, `identity_db_acceptance.py`, `identity_ops_compare.py` | **M5.2 WS1.b acceptance tools**: a deterministic generator of SYNTHETIC labelled footprint pairs and the evaluation of the matcher on them (synthetic validation — never real-world accuracy); independent database acceptance runs on disposable clusters; a verified like-for-like performance comparison of revisions ([12 §12b, §12d](../docs/insar-city-digital-twin/12-m5-2-identity-operations.md)) |
@@ -49,6 +49,7 @@ exists (ADR-0014). It already holds the provenance, generation and validate-then
 | `api/audit.py`, `api/limits.py`; `tests/test_twin_api_residual_hardening.py`, `tests/test_database_privilege_boundary.py` | **M5.2 WS1 residual hardening**: structured audit events for every refusal and reviewer operation (never a credential; budgeted against flooding); per-process backstops (failed authentications per client address, decisions per reviewer — the shared limit belongs to the gateway) and trusted-proxy client addresses; tests of the API's security boundary (explicit environment, https to the session authority, no contract in production, `iss` / `aud`, explicit review grant, route inventory) and of the database boundary (role / privilege matrix, the pinned dwelling-privacy gap, a row-security prototype that is NOT shipped). See `../docs/insar-city-digital-twin/m5-2/ws1-residual-hardening-report.md`. |
 | `api/` | **M5.2 the twin API** (FastAPI): identity and spatial lookup, references, lineage, proposals, the review queue, reviewer decisions. Reads as `twin_api` (SELECT only); files decisions as `twin_reviewer` (INSERT on two tables); authenticates with Weespas tokens and the Weespas session authority. Local run: `dev/twin-api.sh` (:8005) and the worker that applies decisions, `dev/twin-adjudications.sh`; liveness `GET /healthz`, readiness `GET /readyz`. Not exposed by the gateway by default |
 | `e2e/` | The identity-review workbench in a real browser against a throwaway stack (`ci/test-twin-e2e.sh`) |
+| `contributions/`, `api/contributions.py`, `migrations/0016_csv_contribution.sql` | **M7 the initial professional CSV data contribution** (the first slice of ADR-0014 — not the ADC platform): an explicitly authorised contributor submits a CSV file for a declared purpose (`match_reference_labels`, `field_observations`) through `POST /v1/contributions`; it is stored verbatim with its SHA-256 (filed as `twin_contributor`, which cannot read it back), validated, rejected or quarantined with reasons, or registered by the worker (`python -m PE.twin.contributions process --watch`, as `twin_worker`) as an immutable dataset version in the existing generation / label / observation tables. Calibration and evaluation label sets never share a pair. **Not owner-accepted; no real dataset was submitted; D-3 is deferred.** See `../docs/insar-city-digital-twin/16-m7-csv-data-contribution.md` |
 | `crs_validation.py` | CRS accuracy at representative locations, against an independent geodesic reference |
 | `tests/` | the twin suite on throwaway PostgreSQL / PostGIS clusters, at least **571** tests (`ci/baselines/test-floors.json`): `ci/test-backend.sh twin`, which first runs the M3 validator's tests (`dev/m3qa/tests`, 58) and the M3 input downloader's network-policy tests (`dev/scripts/tests/test_download_m3_inputs.py`) |
 
@@ -173,6 +174,9 @@ databases and by evaluation on SYNTHETIC data.**
 **Operational matching quality on real data: `NOT VERIFIED`. No production admission policy is installed, automatic
 matching does not exist as an operating mode, and the identity API is not cleared for exposure — owner decisions
 D-1 … D-4 (and the M5.2 register OD-1 … OD-21, except OD-18) are open.**
+*(Correction, 2026-12-04: **D-1 — APPROVED, 4 December 2026**; **D-2 — APPROVED, 4 December 2026**; **D-3 — DEFERRED**. Migration `0015` installs the production admission policies, the
+matching authorisation and the automatic operating mode — `identity/README.md`. D-4 and the identity API's exposure
+are unchanged and still open.)*
 **Engineering acceptance of M5.2 WS1 (2026-11-30, `42eb0d2`): NOT COMPLETE** — every security and regression gate
 passes locally, but one acceptance criterion is open (the CHIRPS download-size limit is an estimate: the official
 host was unreachable); the owner has not accepted the workstream (`m5-2/ws1-bandit-closure-report.md` §16).
@@ -195,6 +199,9 @@ the M5.1 foundation).
 | Property hierarchy | parcels (optional), buildings, building parts and dwellings with valid time and system time; a building is on one parcel on any date, a dwelling in one building; no ownership, tenure or occupant data | hierarchy tests |
 | Security boundaries | the API reads with a read-only database role and files decisions with a role that can insert a request and nothing else; a third role applies them; every request carries a Weespas session checked with the session authority on every call; dwellings are restricted, reading one needs a stated reason and is audited | API tests, role-matrix test |
 
+*(Correction, 2026-12-04: automatic matching and a production admission policy are no longer absent — D-1 and D-2
+were approved on 4 December 2026 and are implemented by migration `0015`; real-data registration has not been run.
+The list below is the record of M5.2.)*
 Not implemented, not verified, or deliberately absent: automatic matching or merging; a production admission policy;
 real-data registration; parcels and dwellings from real sources. Cross-application integration (Workstream 2:
 Weespas listings, Commerce shops, InSAR references — the applications keep their own native identifiers, tied to
@@ -232,6 +239,9 @@ Read this table as what it is:
 - **Synthetic evaluation does not authorise automatic merging.** Even on synthetic data the would-be automatic band
   is below the proposed 0.97 precision and would have produced wrong matches — which is why every proposed match is
   reviewed and why no automatic mode exists in the code.
+  *(Correction, 2026-12-04: the Owner authorised automatic matching — D-2, approved 4 December 2026 — and an automatic
+  mode now exists for unambiguous candidate-to-building matches. The synthetic evaluation still authorises nothing
+  and is still not accuracy evidence: real-world quality is D-3, deferred.)*
 
 #### Planned: staff-operated reference data and calibration — not implemented
 
@@ -325,6 +335,7 @@ that register has been decided):
 
 | Decision | What is needed | Why it blocks |
 |---|---|---|
+| *2026-12-04* | **D-1 and D-2 are APPROVED (4 December 2026); D-3 is DEFERRED** — the two rows below are the record of the options before the decision | implemented by migration `0015` (`identity/README.md`) |
 | D-1 Production admission policy | which single-source candidates may be admitted automatically (sources, confidence floor, flagged candidates) | no policy row exists, so no real candidate becomes an identity |
 | D-2 Automatic cross-source merging | the metrics, thresholds, reference size and approver under which a multi-source group may be admitted without a reviewer | automatic merging stays disabled; the 0.85 / 0.50 bands stay provisional |
 | D-3 Independent reference sample | who labels, where, how many (recommended ≥ 500 pairs per county), by when | without it every statement about real matching quality is `NOT VERIFIED` |

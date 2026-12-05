@@ -26,6 +26,30 @@ Shop ids in a result that commerce does not have are skipped and counted — nev
 same result again changes nothing. The formats and outcome names are those of
 ``twin/identity/references.py`` (authoritative).
 
+M7 (WP-C7, F-06 / D-R7) — a building event never moves a shop or touches a business
+------------------------------------------------------------------------------------------------
+The twin owns buildings and their lifecycle; commerce owns businesses and shops. A registry event
+(two identities found to be one building, a physical merge, a split, a retirement) can make a result
+say something NEW about a shop whose building was already ESTABLISHED here. ``apply_result`` then:
+
+    result for a shop with established building A        → what is stored            reported
+    a link to ANOTHER building B (any linked outcome)    → nothing changes the        review ``building_changed``
+                                                           building: wsp_id stays A,  (A → B)
+                                                           status ``review``
+    conflict (the twin holds A, the point now names B)   → A, status conflict         review ``building_changed``
+                                                           (as before M7)             (A → B)
+    unresolved · ambiguous · invalid (no building now)   → NULL, the same word        review ``building_ended``
+                                                           (as before M7)             (A → none)
+    a link that would repeat the location key of another → nothing changes            review ``duplicate_location``
+    shop of the SAME business (building, floor, unit)
+
+So the one thing that would MOVE a shop — pointing it at another building — is never applied by a
+result: it waits, as a ``shop_building_reviews`` row, for a named person (``accept_review``). Every
+such entry is reported in the apply summary (``review_required``, ``building_changes``) and as an
+append-only ``business_identity_events`` row. No path here reads or writes ``shops.business_id`` or a
+``businesses`` row: a building merge is never a business merge, a transfer or a de-duplication.
+A shop with no point (``location_status`` 'unmapped') is exported as ``unlink``: it is in no building.
+
 Privacy: a bundle holds shop ids and points — it is written owner-only (mode 0600). Nothing here logs
 a coordinate.
 """
@@ -41,7 +65,9 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from PE.commerce.core.database import utcnow
-from PE.commerce.models.seller import Shop
+from PE.commerce.models.business import REVIEW_ACCEPTED, REVIEW_OPEN, ShopBuildingReview
+from PE.commerce.models.seller import LOCATION_MAPPED, Shop
+from PE.commerce.services import businesses
 
 BUNDLE_FORMAT = "pe-identity-reference-bundle/1"
 RESULT_FORMAT = "pe-identity-reference-result/1"
@@ -49,6 +75,7 @@ SOURCE_ID = "commerce.shop"
 PRODUCER = "commerce"
 SOURCE_VERSION = "UNKNOWN"          # commerce has no dataset generations
 EXPORT_ACTOR = "commerce building_references export"
+APPLY_ACTOR = "commerce building_references apply"
 MAX_REFERENCES = 200_000            # the twin refuses a larger bundle
 
 # One spelling per identifier (twin/identity/keys.py): kind, then a 26-character Crockford ULID
@@ -61,7 +88,11 @@ _EXTERNAL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}")
 LINKED, UNLINKED, CONFLICT = "linked", "unlinked", "conflict"
 UNRESOLVED, AMBIGUOUS, INVALID = "unresolved", "ambiguous", "invalid"
 UNCHECKED = "unchecked"
-LOCAL_STATUSES = (LINKED, UNLINKED, CONFLICT, UNRESOLVED, AMBIGUOUS, INVALID)
+# M7: a change to an ESTABLISHED building was reported, not applied; wsp_id is the building held.
+REVIEW = "review"
+LOCAL_STATUSES = (LINKED, UNLINKED, CONFLICT, UNRESOLVED, AMBIGUOUS, INVALID, REVIEW)
+# Review kinds (ShopBuildingReview.kind).
+BUILDING_CHANGED, BUILDING_ENDED, DUPLICATE_LOCATION = "building_changed", "building_ended", "duplicate_location"
 
 _LINKED_OUTCOMES = frozenset({"linked", "already_linked", "refreshed", "relinked"})
 _UNLINKED_OUTCOMES = frozenset({"unlinked", "not_linked"})
@@ -70,6 +101,7 @@ _OUTCOMES = _LINKED_OUTCOMES | _UNLINKED_OUTCOMES | _NOT_LINKED_OUTCOMES | {CONF
 
 _IN_CHUNK = 500                     # shop ids per IN (...) when applying a result
 _SKIPPED_SAMPLE = 20                # unknown shop ids listed in the summary (the count is exact)
+_CHANGES_SAMPLE = 50                # building changes listed in the summary (the count is exact)
 
 
 class Refused(RuntimeError):
@@ -113,13 +145,18 @@ def export_bundle(db: Session, *, actor: str = EXPORT_ACTOR) -> tuple[dict, dict
     """(bundle, stats) — one ``link`` reference per shop, ordered by shop id, each with the shop's
     stored point. Read-only.
 
-    Every shop is exported as ``link``: commerce has no closed / deactivated / deleted shop state, so
-    there is nothing to ``unlink`` today. A shop whose id the twin's grammar cannot carry, or whose
-    point is not finite, is left out and counted in ``stats["skipped_unexportable"]`` (it stays
-    unchecked) — never exported under another id."""
+    Every shop WITH a point is exported as ``link`` (commerce has no closed / deleted shop state).
+    A shop with NO point (M7: ``location_status`` 'unmapped') is exported as ``unlink`` — it is in no
+    building, so a reference the twin may still hold from an earlier point is closed; for a shop that
+    never had one the twin answers ``not_linked`` and changes nothing. A shop whose id the twin's
+    grammar cannot carry, or whose point is not finite, is left out and counted in
+    ``stats["skipped_unexportable"]`` (it stays unchecked) — never exported under another id."""
     references, skipped = [], 0
-    rows = db.query(Shop.id, Shop.lat, Shop.lng).order_by(Shop.id).yield_per(1000)
-    for shop_id, lat, lng in rows:
+    rows = db.query(Shop.id, Shop.lat, Shop.lng, Shop.location_status).order_by(Shop.id).yield_per(1000)
+    for shop_id, lat, lng, location_status in rows:
+        if location_status != LOCATION_MAPPED and _exportable(shop_id, 0.0, 0.0):
+            references.append({"external_id": shop_id, "action": "unlink"})
+            continue
         if not _exportable(shop_id, lat, lng):
             skipped += 1
             continue
@@ -190,16 +227,73 @@ def _decide(entry: dict) -> tuple[str | None, str, bool]:
     return None, outcome, False                  # unresolved | ambiguous | invalid: no building
 
 
-def apply_result(db: Session, doc: dict) -> dict:
+def _established(shop: Shop, review: ShopBuildingReview | None) -> str | None:
+    """The building already established for the shop here — the one a result must not silently
+    replace: its ``wsp_id`` while linked or held under review; otherwise the building an OPEN review
+    still names as the previous one (a reported change stays pending until a person accepts it,
+    whatever later results say)."""
+    if shop.building_identity_status in (LINKED, REVIEW):
+        return shop.wsp_id
+    return review.previous_wsp_id if review is not None else None
+
+
+def _open_reviews(db: Session, shop_ids: list[str]) -> dict[str, ShopBuildingReview]:
+    """shop id → its open review (one query per chunk; the newest if there were ever two)."""
+    rows = (db.query(ShopBuildingReview)
+            .filter(ShopBuildingReview.shop_id.in_(shop_ids), ShopBuildingReview.state == REVIEW_OPEN)
+            .order_by(ShopBuildingReview.created_at, ShopBuildingReview.id).all())
+    return {r.shop_id: r for r in rows}
+
+
+def _report(db: Session, shop: Shop, current: ShopBuildingReview | None, *, kind: str, previous: str | None,
+            proposed: str | None, outcome: str, result_sha256: str, actor: str, reported: list[dict]) -> bool:
+    """File the building change for review (once: an open review saying the same is kept, one saying
+    something else is superseded by this). Returns whether a NEW review was opened."""
+    item = {"shop_id": shop.id, "business_id": shop.business_id, "kind": kind,
+            "previous_wsp_id": previous, "proposed_wsp_id": proposed, "twin_outcome": outcome}
+    reported.append(item)
+    if current is not None and (current.kind, current.previous_wsp_id, current.proposed_wsp_id,
+                                current.twin_outcome) == (kind, previous, proposed, outcome):
+        return False
+    businesses.supersede_open_reviews(db, shop.id, by=f"twin result {result_sha256[:16]}")
+    db.add(ShopBuildingReview(shop_id=shop.id, business_id=shop.business_id, kind=kind, previous_wsp_id=previous,
+                              proposed_wsp_id=proposed, twin_outcome=outcome, result_sha256=result_sha256))
+    businesses.record_event(db, business_id=shop.business_id, shop_id=shop.id, actor=actor, actor_kind="operator",
+                            event="shop_building_review_opened",
+                            detail={k: v for k, v in item.items() if k not in ("shop_id", "business_id")}
+                            | {"result_sha256": result_sha256})
+    db.flush()
+    return True
+
+
+def apply_result(db: Session, doc: dict, *, actor: str = APPLY_ACTOR) -> dict:
     """Store the outcome of every entry of a twin result next to its shop — one transaction, committed
-    here; any error rolls everything back. Returns the summary the CLI prints (counts only, plus a
-    bounded sample of unknown shop ids — shop ids are public, points are not included)."""
+    here; any error rolls everything back. Returns the summary the CLI prints (counts only, plus
+    bounded samples of unknown shop ids and of the building changes reported for review — shop,
+    business and building ids are public, points are not included).
+
+    M7: an entry that would point a shop with an ESTABLISHED building at another building is NOT
+    applied — it is reported for review (module docstring). ``business_id`` is never written here."""
     check_result(doc)
     entries = doc["results"]
+    sha = doc["result_sha256"]
     counts = {s: 0 for s in LOCAL_STATUSES}
-    changed = unchanged = non_canonical = 0
+    changed = unchanged = non_canonical = opened = 0
     unknown: list[str] = []
+    reported: list[dict] = []
     now = utcnow()
+
+    def store(shop: Shop, wsp_id: str | None, status: str) -> None:
+        nonlocal changed, unchanged
+        counts[status] += 1
+        if shop.wsp_id == wsp_id and shop.building_identity_status == status:
+            unchanged += 1                       # a re-apply: nothing is written, not even the time
+            return
+        shop.wsp_id = wsp_id
+        shop.building_identity_status = status
+        shop.building_identity_checked_at = now
+        changed += 1
+
     try:
         for start in range(0, len(entries), _IN_CHUNK):
             chunk = entries[start:start + _IN_CHUNK]
@@ -207,6 +301,7 @@ def apply_result(db: Session, doc: dict) -> dict:
                 s.id: s
                 for s in db.query(Shop).filter(Shop.id.in_([e["external_id"] for e in chunk])).all()
             }
+            reviews = _open_reviews(db, list(shops))
             for entry in chunk:
                 shop = shops.get(entry["external_id"])
                 if shop is None:                 # not ours (or since removed): never created
@@ -214,21 +309,49 @@ def apply_result(db: Session, doc: dict) -> dict:
                     continue
                 wsp_id, status, refused = _decide(entry)
                 non_canonical += refused
-                counts[status] += 1
-                if shop.wsp_id == wsp_id and shop.building_identity_status == status:
-                    unchanged += 1               # a re-apply: nothing is written, not even the time
-                    continue
-                shop.wsp_id = wsp_id
-                shop.building_identity_status = status
-                shop.building_identity_checked_at = now
-                changed += 1
+                review = reviews.get(shop.id)
+                established = _established(shop, review)
+                report = dict(outcome=entry["status"], result_sha256=sha, actor=actor, reported=reported)
+
+                if status == UNLINKED:           # the shop's own doing (it has no point): nothing to review
+                    store(shop, wsp_id, status)
+                elif status == LINKED and established is not None and wsp_id != established:
+                    # The one thing that would MOVE the shop. Not applied: A is held, B is proposed.
+                    opened += _report(db, shop, review, kind=BUILDING_CHANGED, previous=established,
+                                      proposed=wsp_id, **report)
+                    store(shop, established, REVIEW)
+                elif status == LINKED and businesses.duplicate_location(
+                        db, shop, wsp_id=wsp_id, floor=shop.floor, unit=shop.unit):
+                    # Linking it would make two shops of ONE business claim one (building, floor, unit).
+                    opened += _report(db, shop, review, kind=DUPLICATE_LOCATION, previous=established,
+                                      proposed=wsp_id, **report)
+                    store(shop, established, REVIEW)
+                elif status == LINKED:
+                    if review is not None:       # the twin confirms the established building: nothing pending
+                        businesses.supersede_open_reviews(db, shop.id, by=f"twin result {sha[:16]}")
+                    store(shop, wsp_id, status)
+                    db.flush()                   # visible to the duplicate check of a later entry
+                elif shop.building_identity_status == REVIEW:
+                    # Held under review and the twin still does not confirm the held building: the
+                    # shop stays exactly as it is until the review is accepted or superseded.
+                    store(shop, shop.wsp_id, REVIEW)
+                else:
+                    if established is not None:
+                        # The registry no longer establishes the shop's building (retired, split,
+                        # merged away) or disputes it. The shop is moved NOWHERE — it becomes
+                        # explicitly not linked, as before M7 — and the change is reported.
+                        requested = entry.get("requested") if status == CONFLICT else None
+                        proposed = requested if is_canonical_wsp_id(requested) and requested != established else None
+                        opened += _report(db, shop, review, kind=BUILDING_CHANGED if proposed else BUILDING_ENDED,
+                                          previous=established, proposed=proposed, **report)
+                    store(shop, wsp_id, status)
         db.commit()
     except Exception:
         db.rollback()
         raise
     return {
         "applied": True,
-        "result_sha256": doc["result_sha256"],
+        "result_sha256": sha,
         "source_id": SOURCE_ID,
         "entries": len(entries),
         "counts": {k: v for k, v in counts.items() if v},
@@ -237,7 +360,70 @@ def apply_result(db: Session, doc: dict) -> dict:
         "rejected_non_canonical_wsp_id": non_canonical,
         "skipped_unknown_shops": len(unknown),
         "skipped_unknown_shop_ids": unknown[:_SKIPPED_SAMPLE],
+        # M7: building changes that were REPORTED for review instead of moving a shop (exact count,
+        # bounded list). No entry changed a business_id — this function never writes one.
+        "review_required": len(reported),
+        "reviews_opened": opened,
+        "building_changes": reported[:_CHANGES_SAMPLE],
     }
+
+
+# ----------------------------- reviews (M7) -----------------------------
+
+def _review_out(r: ShopBuildingReview) -> dict:
+    return {"review_id": r.id, "shop_id": r.shop_id, "business_id": r.business_id, "kind": r.kind,
+            "previous_wsp_id": r.previous_wsp_id, "proposed_wsp_id": r.proposed_wsp_id,
+            "twin_outcome": r.twin_outcome, "result_sha256": r.result_sha256, "state": r.state,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "resolved_at": r.resolved_at.isoformat() if r.resolved_at else None, "resolved_by": r.resolved_by}
+
+
+def open_reviews(db: Session, *, limit: int = 500) -> list[dict]:
+    """The building changes awaiting review, oldest first (read-only)."""
+    rows = (db.query(ShopBuildingReview).filter(ShopBuildingReview.state == REVIEW_OPEN)
+            .order_by(ShopBuildingReview.created_at, ShopBuildingReview.id).limit(limit).all())
+    return [_review_out(r) for r in rows]
+
+
+def accept_review(db: Session, review_id: str, *, actor: str) -> dict:
+    """A named person applies ONE reported building change to ONE shop — the only way a shop's
+    established building is ever replaced. Refused (nothing written) unless the review is open, the
+    twin itself LINKED the shop to the proposed building (a ``conflict`` means the registry still holds
+    the old reference: settle it there first — ``link-references --replace`` — and apply that result),
+    and the link would not duplicate a sibling shop's location key. A ``building_ended`` review changed
+    nothing that is still pending: accepting it acknowledges it. The shop's business is not touched."""
+    if not isinstance(actor, str) or not actor.strip():
+        raise Refused("a review is accepted by a named person (--actor)")
+    actor = actor.strip()
+    review = db.query(ShopBuildingReview).filter(ShopBuildingReview.id == review_id).one_or_none()
+    if review is None or review.state != REVIEW_OPEN:
+        raise Refused("no open review with that id")
+    shop = db.query(Shop).filter(Shop.id == review.shop_id).one()
+    business_before = shop.business_id
+    try:
+        if review.kind != BUILDING_ENDED:
+            if review.twin_outcome not in _LINKED_OUTCOMES or not is_canonical_wsp_id(review.proposed_wsp_id):
+                raise Refused(f"the twin reported {review.twin_outcome!r}, not a link to the proposed building: "
+                              "settle the reference in the twin first, then apply its result")
+            if businesses.duplicate_location(db, shop, wsp_id=review.proposed_wsp_id, floor=shop.floor, unit=shop.unit):
+                raise Refused("another shop of the same business has this floor / unit in that building: "
+                              "the owner corrects the shop location first")
+            shop.wsp_id = review.proposed_wsp_id
+            shop.building_identity_status = LINKED
+            shop.building_identity_checked_at = utcnow()
+        review.state, review.resolved_at, review.resolved_by = REVIEW_ACCEPTED, utcnow(), actor
+        businesses.record_event(db, business_id=shop.business_id, shop_id=shop.id, actor=actor, actor_kind="operator",
+                                event="shop_building_review_accepted",
+                                detail={"review_id": review.id, "kind": review.kind,
+                                        "previous_wsp_id": review.previous_wsp_id,
+                                        "proposed_wsp_id": review.proposed_wsp_id})
+        if shop.business_id != business_before:          # cannot happen: nothing above writes it
+            raise RuntimeError("a building review must never change a shop's business")
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"accepted": True, **_review_out(review)}
 
 
 # ----------------------------- reads -----------------------------
@@ -252,13 +438,15 @@ def shops_by_building(db: Session, wsp_ids: list[str], *, limit: int) -> tuple[l
     """(shops LINKED to any of ``wsp_ids``, truncated?) — one indexed IN (``Shop.wsp_id``), exact
     match only, ordered (wsp_id, shop id) and cut at ``limit`` rows. The caller validates and caps the
     batch (schemas.SHOPS_BY_BUILDING_BATCH_MAX). ``wsp_id`` is not unique: every shop of a building
-    comes back."""
+    comes back, each as its own row with its own ``business_id`` — never collapsed by building."""
     unique = list(dict.fromkeys(wsp_ids))
     if not unique:
         return [], False
     rows = (
         db.query(Shop)
-        .filter(Shop.wsp_id.in_(unique), Shop.building_identity_status == LINKED)
+        # M7: only a shop with a point is discoverable in a building (an unmapped shop holds no link).
+        .filter(Shop.wsp_id.in_(unique), Shop.building_identity_status == LINKED,
+                Shop.location_status == LOCATION_MAPPED)
         .order_by(Shop.wsp_id, Shop.id)
         .limit(limit + 1)
         .all()

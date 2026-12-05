@@ -315,11 +315,16 @@ def stage_google(con, raw_root: Path, files: list[dict], bboxes: list[dict], log
     return info
 
 
-def stage_microsoft(con, raw_root: Path, files: list[dict], bboxes: list[dict], log) -> dict:
+def stage_microsoft(con, raw_root: Path, files: list[dict], bboxes: list[dict], log, source_key: str = "microsoft") -> dict:
     """Microsoft Global ML Building Footprints: one GeoJSON Feature per line (the '.csv.gz' name is
     the provider's; the content is newline-delimited GeoJSON, read as whole lines, never as CSV fields).
-    Locator: the 1-based physical line number (blank lines are numbered but are not records)."""
-    prefix = SOURCES["microsoft"]["id_prefix"]
+    Locator: the 1-based physical line number (blank lines are numbered but are not records).
+
+    1.3.0: the same reader stages every GeoJSON-lines source — `source_key` is "microsoft" (the default, unchanged)
+    or "project" (project-held footprint documents, stage_project). It must be a key of SOURCES."""
+    if source_key not in ("microsoft", "project"):
+        raise ValueError(f"{source_key!r} is not a GeoJSON-lines source")
+    prefix = SOURCES[source_key]["id_prefix"]
     info = {"files": []}
     for f in files:
         path = raw_root / f["path"]
@@ -346,23 +351,30 @@ def stage_microsoft(con, raw_root: Path, files: list[dict], bboxes: list[dict], 
         fid = f"'{prefix}:' || left(sha256(idt), 20)"
         con.execute(f"""
             INSERT INTO occ
-            SELECT 'microsoft', {fid}, {sql_str(f['path'])} || '#geojsonl_line:' || ln, {sql_str(f['path'])}, {sql_str(f['tile_id'])},
+            SELECT {sql_str(source_key)}, {fid}, {sql_str(f['path'])} || '#geojsonl_line:' || ln, {sql_str(f['path'])}, {sql_str(f['tile_id'])},
                    'geojsonl_line', ln, 'geojsonl_line:' || ln, NULL, rec_sha,
                    confidence, NULL, CASE WHEN height >= 0 THEN height END, NULL, NULL, props, NULL, NULL
-            FROM m_scan WHERE keep""")  # nosec B608: fid uses the SOURCES['microsoft']['id_prefix'] constant; the manifest's path and tile_id are quoted by sql_str
+            FROM m_scan WHERE keep""")  # nosec B608: fid uses a SOURCES id_prefix constant and source_key is one of two literals quoted by sql_str; the manifest's path and tile_id are quoted by sql_str
         con.execute(f"""
             INSERT INTO stg ({STG_COLS})
-            SELECT 'microsoft', {fid}, {sql_str(f['path'])}, {sql_str(f['tile_id'])}, NULL, NULL, arg_min(g, ln),
+            SELECT {sql_str(source_key)}, {fid}, {sql_str(f['path'])}, {sql_str(f['tile_id'])}, NULL, NULL, arg_min(g, ln),
                    arg_min(excerpt, ln), NULL, NULL, NULL, NULL, NULL, 'geojsonl_line:' || min(ln), arg_min(rec_sha, ln), NULL
-            FROM m_scan WHERE keep GROUP BY {fid}""")  # nosec B608: STG_COLS is a module constant, fid uses the SOURCES id_prefix constant; the manifest's path and tile_id are quoted by sql_str
-        _acc(con, "microsoft", f["path"], "rows_read", total)
-        _acc(con, "microsoft", f["path"], "outside_processing_extent", total - kept)
-        _acc(con, "microsoft", f["path"], "exact_duplicate_in_source", 0)        # surplus counted by consolidate_occurrences
-        _acc(con, "microsoft", f["path"], "variant_of_footprint_in_source", 0)
+            FROM m_scan WHERE keep GROUP BY {fid}""")  # nosec B608: STG_COLS is a module constant, fid uses a SOURCES id_prefix constant, source_key is one of two literals quoted by sql_str; the manifest's path and tile_id are quoted by sql_str
+        _acc(con, source_key, f["path"], "rows_read", total)
+        _acc(con, source_key, f["path"], "outside_processing_extent", total - kept)
+        _acc(con, source_key, f["path"], "exact_duplicate_in_source", 0)        # surplus counted by consolidate_occurrences
+        _acc(con, source_key, f["path"], "variant_of_footprint_in_source", 0)
         con.execute("DROP TABLE m_scan")
         info["files"].append({"path": f["path"], "tile_id": f["tile_id"], "rows_read": total, "kept_by_bbox_prefilter": kept})
-        log(f"microsoft tile {f['tile_id']}: {total:,} lines read, {kept:,} inside the prefilter bbox")
+        log(f"{source_key} tile {f['tile_id']}: {total:,} lines read, {kept:,} inside the prefilter bbox")
     return info
+
+
+def stage_project(con, raw_root: Path, files: list[dict], bboxes: list[dict], log) -> dict:
+    """Project-held building documents and footprint information (Owner decision D-1, source category 3): GeoJSON
+    Features, one per line, in the files the acquisition manifest lists with source = "project". Read exactly like
+    the Microsoft files (stage_microsoft); the records keep their own source key, source id and licence record."""
+    return stage_microsoft(con, raw_root, files, bboxes, log, source_key="project")
 
 
 OSM_TAG_KEYS = ("building", "building:levels", "height", "building:part")

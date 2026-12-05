@@ -293,7 +293,7 @@ def main() -> int:
         secrets = scan_secrets([X.REPO / p for p in (*tracked, *untracked) if p] + [out])
         ok = (bad == 0 and all(p["status"] == "PASS" for p in prb) and all(d["status"] == "PASS" for d in dflt)
               and not audit_before and not audit_after and secdef == 0 and not ready["twin_worker"] and not ready["twin_api"]
-              and secrets["status"] == "PASS" and leftovers == {"asset": 1, "identity_decision": 1, "identity_policy": 1}
+              and secrets["status"] == "PASS" and leftovers == {"asset": 1, "identity_decision": 1, "identity_policy": 1 + 5}      # 2026-12-04: + the five D-1 / D-2 policies of 0015
               and rep["status"] == "PASS")
         doc = {"what": "M5.1b security and privilege acceptance on a disposable cluster; artificial evidence and a TEST policy only",
                "environment": X.environment(cluster), "schema_version": MIG.latest_version(),

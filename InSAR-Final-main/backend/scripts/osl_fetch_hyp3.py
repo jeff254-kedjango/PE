@@ -50,7 +50,9 @@ def _connect():
     from hyp3_sdk import HyP3
 
     user = os.environ.get("EARTHDATA_USER", "").strip()
-    pw = os.environ.get("NAS_PASS", "").strip()
+    # EARTHDATA_PASS is what the usage above documents; NAS_PASS (the name this script read before
+    # 2026-12-04) is still accepted.
+    pw = (os.environ.get("EARTHDATA_PASS") or os.environ.get("NAS_PASS") or "").strip()
     if user and pw:
         return HyP3(username=user, password=pw)
     # No env creds → hyp3_sdk falls back to ~/.netrc or an interactive prompt,

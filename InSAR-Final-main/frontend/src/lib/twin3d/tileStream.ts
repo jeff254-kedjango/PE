@@ -9,10 +9,33 @@ import { buildTileMesh, type TileMesh } from "./mesh";
 import { parseTile, type Column } from "./glb";
 import { buildTree, deepestContaining, selectTiles, type Camera, type TileNode } from "./tileset";
 
-export interface LoadedTile { id: string; node: TileNode; mesh: TileMesh; columns: Record<string, Column>; used: number }
+/** A tile as the view draws and picks it. */
+export interface DrawableTile { id: string; mesh: TileMesh; columns: Record<string, Column> }
+export interface LoadedTile extends DrawableTile { node: TileNode; used: number }
+export type StreamCamera = Camera & { focus?: readonly [number, number] };
+
+/**
+ * What the view needs of a tile stream. Two things provide it: TileStream itself (network, parsing and selection on
+ * the calling thread), and RemoteTileStream (remoteStream.ts), which mirrors a TileStream that runs in a worker.
+ */
+export interface TileSource {
+  /** Resolves when the view may set up the map without delaying the first view's tile requests (see TileStream.primed). */
+  readonly primed: Promise<void>;
+  setOnChange(fn: () => void): void;
+  update(camera: StreamCamera): void;
+  tiles(): DrawableTile[];
+  tile(id: string): DrawableTile | undefined;
+  cached(): DrawableTile[];
+  retry(): void;
+  settled(): boolean;
+  stats(): StreamStats;
+  dispose(): void;
+}
 
 export interface StreamOptions {
   rootUrl: string;
+  /** The root tileset itself, when it is already known (the scene description carries it): it is then not fetched. */
+  rootDoc?: unknown;
   fetchJson: (url: string, signal: AbortSignal) => Promise<unknown>;
   fetchBinary: (url: string, signal: AbortSignal) => Promise<ArrayBuffer>;
   onChange?: () => void;
@@ -28,7 +51,7 @@ export interface StreamStats {
   cached: number; cachedBytes: number; buildings: number; requests: number; error: string | null;
 }
 
-export class TileStream {
+export class TileStream implements TileSource {
   private root: TileNode | null = null;
   private readonly cache = new Map<string, LoadedTile>();
   private readonly inFlight = new Map<string, AbortController>();
@@ -42,7 +65,7 @@ export class TileStream {
   readonly primed: Promise<void> = new Promise((done) => { this.primedDone = done; });
   private queue: TileNode[] = [];
   private wanted: TileNode[] = [];
-  private camera: (Camera & { focus?: readonly [number, number] }) | null = null;
+  private camera: StreamCamera | null = null;
   private onChange: () => void;
   private tick = 0;
   private requests = 0;
@@ -66,7 +89,7 @@ export class TileStream {
   async start(): Promise<void> {
     const ac = new AbortController();
     try {
-      this.root = buildTree(await this.opts.fetchJson(this.opts.rootUrl, ac.signal), this.opts.rootUrl);
+      this.root = buildTree(this.opts.rootDoc ?? await this.opts.fetchJson(this.opts.rootUrl, ac.signal), this.opts.rootUrl);
     } catch (err) {
       this.fatal = err instanceof Error ? err.message : "The building tileset could not be read";
       this.primedDone();
@@ -79,7 +102,7 @@ export class TileStream {
    *  tiles of the first view are fetched while the map is still being set up); the view subscribes when it mounts. */
   setOnChange(fn: () => void): void { this.onChange = fn; }
 
-  update(given: Camera & { focus?: readonly [number, number] }): void {
+  update(given: StreamCamera): void {
     this.camera = given;
     if (!this.root || this.disposed) return;
     this.tick++;

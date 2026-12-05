@@ -84,6 +84,44 @@ services that need them:
 | Automatic downstream availability and refresh (ADC-06, ADC-07) | **Planned for a future milestone** | proposed: M13, extended; M16 for production operation |
 | Controlled adaptation, evaluation, promotion and rollback of models and profiles (ADC-08 … ADC-11) | **Planned for a future milestone**; the first use (matching calibration from reference labels) is **deferred to real-world evaluation** | the staff-operated reference-data and calibration workflow (`12-…` §12c), after the engineering phase |
 
+## Reconciliation of 2026-12-04 — the initial M7 CSV contribution slice
+
+*Dated addition. Nothing above is rewritten: the implementation status table of 2026-11-30 records what was true on
+that day, and the allocations of ADC-01 … ADC-12 below are unchanged.*
+
+On 4 December 2026 the Project Owner directed that M7 deliver an **initial Weespas professional CSV data
+contribution**: a durable, authenticated, purpose-declared CSV submission capability for structured field observations
+and reference measurements, to prepare the later real-world matching evaluation. Four things are now distinct and must
+not be read as one:
+
+| | What it is | State on 2026-12-04 | Where it is allocated |
+|---|---|---|---|
+| **(a) The initial M7 CSV contribution slice** | One vertical slice: an explicitly authorised contributor submits a CSV file for one of two declared purposes (`match_reference_labels`, `field_observations`); the file is stored verbatim with its SHA-256, validated, rejected or quarantined with reasons, or registered as an immutable dataset version that the workflow of its purpose can read | **Implemented** — contract, behaviour, tests and limits in [`../16-m7-csv-data-contribution.md`](../16-m7-csv-data-contribution.md); code `twin/contributions/`, `twin/api/contributions.py`, twin migration `0016` | **M7**, by the Owner direction of 2026-12-04 |
+| **(b) The wider adaptive-data-contribution platform, ADC-01 … ADC-12** | The purpose catalogue as a registered, extensible service; every data kind of §Problem; subscriptions and automatic refresh of derived products; controlled adaptation, evaluation, promotion and rollback; independent approval; numerical acceptance criteria per stage; the professional credential workflow | **Planned for a future milestone — not implemented.** The slice (a) implements none of ADC-01 … ADC-12 as a requirement: it is one fixed pair of purposes with no catalogue service, no subscription mechanism, no refresh, no adaptation, no promotion and no approval workflow | **Unchanged**: M13 (extended) for ADC-01 … ADC-07 and ADC-10; the real-world evaluation phase for ADC-08, ADC-09 and ADC-11; M16 for the production operation of ADC-06 and ADC-07 (§Milestone mapping below) |
+| **(c) The D-3 real-world matching evaluation** | Commissioning, labelling and measuring matching quality against an independent real-world reference ([`../m5-2/ground-truth-acquisition-plan.md`](../m5-2/ground-truth-acquisition-plan.md)) | **Deferred by the Owner. Not run.** The slice (a) gives that evaluation a way to receive its label sets — with the calibration and evaluation sets kept apart by the database — and nothing more. No real label set exists; nothing measured on the synthetic fixtures of the test suite is accuracy evidence | After the engineering milestones (owner decisions D-2, D-3) |
+| **(d) Production operation and propagation SLAs** | Numerical targets for upload processing time, propagation latency to subscribers, refresh, promotion and rollback (ADC-12), and their operation in production | **Not defined, not measured.** The slice (a) states no latency or throughput target and claims none | M16 (ADC-06 / ADC-07 operation); ADC-12 criteria are recorded before each stage is built |
+
+**OD-21 does not block the slice.** OD-21 decides whether M13's scope is extended to carry ADC-01 … ADC-07 or a
+dedicated workstream is created. The slice (a) is delivered in M7 by the Owner's direction of 2026-12-04 and neither
+answers nor depends on OD-21; OD-21 stays open for the platform (b).
+
+**What the slice reuses rather than builds.** Registration goes through the existing generation, lineage and
+publication tables (`dataset_generation`, `publication_event`, `active_publication`, `processing_run`,
+`processing_input`, `provenance`), the existing label tables (`match_label_set`, `match_label`) and the existing
+observation tables (`observation`, `field_observation_detail`, `observation_review`). Authentication is the existing
+Weespas session and session authority; the write path is the existing "one credential files, another applies"
+pattern of the reviewer's decisions. No second ingestion framework, queue or authentication exists.
+
+**Rules of this record that the slice already keeps.** An uploaded file is not ground truth because it was uploaded
+(ADC-11): a label set records what its contributor *declared* about its independence and is approved by nobody; no
+`match_validation` row is written, and no matching threshold, policy or profile changes when a dataset is accepted.
+Calibration and evaluation label sets never share a pair (the rule of twin migration 0015, which the slice feeds). Nothing of a rejected or quarantined file reaches an
+operational table (the intent of ADC-04).
+
+**One permission is missing and is an Owner decision** (16 §3): Weespas has no verified "professional contributor"
+permission that the twin could read. Until the Owner decides one, a contributor is an account the Owner names per
+environment — nobody by default.
+
 ## Milestone mapping (proposed — owner confirmation needed)
 No new milestone number is created and no sequencing is changed. The mapping onto the existing roadmap
 ([07 §2](../07-milestone-dependencies-and-risk-register.md#2-milestone-mapping)) is:

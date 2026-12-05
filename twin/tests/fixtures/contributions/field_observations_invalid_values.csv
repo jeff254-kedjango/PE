@@ -1,0 +1,10 @@
+record_id,quantity,value,value_text,unit,observed_at,x,y,method,uncertainty,uncertainty_kind,position_accuracy_m,position_accuracy_basis,equipment,equipment_serial,calibration_ref,calibration_date
+SYN-B001,settlement_reference,NaN,,mm,2026-10-10T09:15:00+03:00,36.8219,-1.2921,synthetic levelling fixture,,,,,,,,
+SYN-B002,settlement_reference,"1,5",,mm,2026-10-10T09:15:00+03:00,36.8219,-1.2921,synthetic levelling fixture,,,,,,,,
+SYN-B003,settlement_reference,2.0,,furlong,2026-10-10T09:15:00+03:00,36.8219,-1.2921,synthetic levelling fixture,,,,,,,,
+SYN-B003,settlement_reference,2.0,,mm,2026-10-10T09:15:00+03:00,36.8219,-1.2921,synthetic levelling fixture,,,,,,,,
+SYN-B005,settlement_reference,2.0,,mm,2026-10-10T09:15:00,36.8219,-1.2921,synthetic levelling fixture,,,,,,,,
+SYN-B006,settlement_reference,2.0,,mm,2026-10-10T09:15:00+03:00,36.8219,-1.2921,synthetic levelling fixture,0.5,,,,,,,
+SYN-B007,facade_condition,,"=HYPERLINK(""http://example.invalid"")",1,2026-10-10T09:15:00+03:00,36.8219,-1.2921,synthetic visual fixture,,,,,,,,
+SYN-B008,settlement_reference,,,mm,2026-10-10T09:15:00+03:00,36.8219,-1.2921,synthetic levelling fixture,,,,,,,,
+SYN-B009,settlement_reference,Infinity,,mm,2026-10-10T09:15:00+03:00,36.8219,-1.2921,synthetic levelling fixture,,,,,,,,

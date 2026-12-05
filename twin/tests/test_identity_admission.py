@@ -114,8 +114,10 @@ def test_a_real_building_identity_cannot_be_created_outside_an_admission(idb):
 
 # ---- admission -------------------------------------------------------------------------------------------------
 def test_nothing_can_be_admitted_without_an_approved_policy(idb, m4runs):
-    assert scalar(idb.superuser(), "SELECT count(*) FROM identity_policy") == 0           # none is installed by the migrations
-    assert scalar(idb.superuser(), "SELECT count(*) FROM match_validation") == 0
+    # 2026-12-04: migration 0015 installs the Owner's D-1 policies and the D-2 authorisation — for PRODUCTION evidence.
+    # No policy exists that could admit this fixture run, and no validation was measured.
+    assert scalar(idb.superuser(), "SELECT count(*) FROM identity_policy WHERE scope <> 'production'") == 0
+    assert scalar(idb.superuser(), "SELECT count(*) FROM match_validation WHERE basis = 'measured_validation' OR scope <> 'production'") == 0
     cid = pick(idb, CLEAN_SINGLE)[0]
     with pytest.raises(A.AdmissionRefused, match="no admission policy"):
         _admit(idb, _rid(m4runs), cid)

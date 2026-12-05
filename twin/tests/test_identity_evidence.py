@@ -64,7 +64,7 @@ def test_upgrade_from_the_m2_m3_baseline_keeps_every_object_and_row(new_twin):
     after_counts = table_counts(db.superuser(), ("asset", "asset_geometry_version", "observation", "provenance", "data_source"))
     assert {k: after_counts[k] for k in ("asset", "asset_geometry_version", "observation", "provenance")} == \
            {k: counts[k] for k in ("asset", "asset_geometry_version", "observation", "provenance")}
-    assert after_counts["data_source"] == counts["data_source"] + 7            # Microsoft footprints, M4 candidates; TAMSAT, IMERG; 0013: the three native reference namespaces (M5.2 WS2)
+    assert after_counts["data_source"] == counts["data_source"] + 8            # Microsoft footprints, M4 candidates; TAMSAT, IMERG; 0013: the three native reference namespaces (M5.2 WS2); 0015: project-held footprints (Owner decision D-1, 2026-12-04)
     assert rows(db.superuser(), "SELECT wsp_id, asset_uid::text, status FROM asset ORDER BY 1") == ids
     # identities issued before the upgrade are on the ledger
     assert rows(db.superuser(), "SELECT wsp_id, asset_uid::text FROM wsp_identity_ledger ORDER BY 1") == [(w, u) for w, u, _ in ids]
@@ -78,7 +78,7 @@ def test_fresh_install_and_upgrade_give_the_same_schema(new_twin):
     fresh, upgraded = new_twin(), new_twin(target=5)
     upgraded.migrate()
     assert catalog_lines(fresh.superuser()) == catalog_lines(upgraded.superuser())
-    assert M.latest_version() == 14         # 0014: status of the reference namespaces corrected (0013: native application references, M5.2 WS2; 12: dwelling admission gate; 11: rainfall providers; 10: M5.2 WS1.b; 9: M5.2 identity operations; 8: M5.1b; 7: M5.1a)
+    assert M.latest_version() >= 15         # 2026-12-04 (M7): 0015 Owner decisions D-1 / D-2 (0016, 0017 belong to other M7 workstreams); 0014: status of the reference namespaces corrected (0013: native application references, M5.2 WS2; 12: dwelling admission gate; 11: rainfall providers; 10: M5.2 WS1.b; 9: M5.2 identity operations; 8: M5.1b; 7: M5.1a)
 
 
 def test_asset_identity_columns_keep_their_m2_semantics(twin):
@@ -302,7 +302,8 @@ def test_run_provenance_is_complete_and_immutable(idb, m4runs):
     # the catalogue records what was found; nothing is cleared
     lic = rows(w, """SELECT source_id, licence_verified, internal_use, distribution_clearance, legal_review FROM data_source
                       WHERE source_id LIKE 'footprints.%' OR source_id = 'm4.building_candidates' ORDER BY 1""")
-    assert len(lic) == 4 and all(r[1:] == (False, "not_authorized", "pending_legal_review", "pending") for r in lic)
+    # 2026-12-04: five rows — 0015 adds footprints.project_held (Owner decision D-1) and clears nothing either
+    assert len(lic) == 5 and all(r[1:] == (False, "not_authorized", "pending_legal_review", "pending") for r in lic)
     # a correction is a new event beside the record; the record itself cannot be edited by anyone
     eng = idb.worker()
     ev = I.record_correction(eng, man["processing_run_id"], note="the acquisition date was recorded a day late", actor="test")

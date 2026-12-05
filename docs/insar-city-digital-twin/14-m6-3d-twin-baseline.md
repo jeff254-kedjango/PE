@@ -18,6 +18,13 @@
 > (hardening) "… the vertical-datum offset is measured (12 – 30 m) and awaits an owner decision …" · 2026-12-04
 > (vertical datum corrected) as above.
 
+> **Addition of 2026-12-04 (M7 engineering, §14 — tree `5310772` + uncommitted changes).** P-07 / P-08 carried
+> forward: the delivery path and the client were changed (tile stream in a worker so that the map's set-up overlaps
+> the network, tiles in an exactly reversible wire form — 42 % fewer tile bytes —, the root tileset with the scene
+> description, the terrain mesh fitted to the elevation data); tile format `/4`, terrain `/2`, the EGM2008 correction,
+> targets and sample sizes are unchanged. The statuses of P-07 and P-08 are those of §14.6; the reference environment
+> is still **NOT VERIFIED**. Everything above this line is the earlier record, kept as written.
+
 Scope: M6 only — LoD1 buildings from the accepted M4 inventory, the M3 terrain, selection through the existing
 identity model. No M7 processing, no new data acquisition, no change to M4 / M5 data.
 
@@ -252,6 +259,7 @@ The earlier outputs are not needed by any step and are not modified by any step.
 | Full three-county output does not exist yet | NOT RUN (Stage 2) |
 | P-07 – P-10; renderer decision | NOT RUN (no reference profile) |
 | No real building has a `wsp_id`; the admitted path is proven only with test identities | awaiting owner decisions D-1, D-2 |
+| *↳ 2026-12-04* | D-1 and D-2 are approved (4 December 2026); what is awaited now is the post-engineering full-scale registration, then a rebuild of the tilesets with a `registry` identity map |
 | A `wsp_id` that several candidates resolve to is not exported to the identity map | awaiting D-2 (canonical geometry) |
 | Vertical datum: orthometric elevations used as ellipsoidal heights (consistent between buildings and terrain; absolute offset = geoid undulation) | documented limitation |
 | Buildings are not occluded by terrain in front of them | IMPROVEMENT OPPORTUNITY |
@@ -261,6 +269,9 @@ The earlier outputs are not needed by any step and are not modified by any step.
 | Real-world matching accuracy | NOT VERIFIED — D-3, deferred by the owner until after engineering |
 
 ## 10. D-1 – D-4 as M6 leaves them
+
+> **Correction, 2026-12-04 (identity workstream, M7).** **D-1 — APPROVED, 4 December 2026**; **D-2 — APPROVED, 4 December 2026**; **D-3 — DEFERRED**. The "approved?" column of the table below is the record of M6: D-1 and D-2 are no longer "no". Migration `0015` installs the admission policies and the matching authorisation ([12 §14](12-m5-2-identity-operations.md#14-owner-decisions-d-1-and-d-2-2026-12-04)). No real building has a `wsp_id` yet because the full-scale registration is post-engineering data population, not because a decision is missing; M6-ID-02 is therefore no longer blocked on an owner decision. D-2 as approved authorises matching — it does not choose a canonical footprint for a building several candidates resolve to, so the identity-map export rule (such a `wsp_id` is not exported) is unchanged. No tileset was rebuilt.
+
 
 | | Proposed | Owner-approved | Implemented in M6 | Tested | Outstanding |
 |---|---|---|---|---|---|
@@ -924,3 +935,102 @@ baseline.
 | M6 acceptance as a whole | **not accepted** — P-07 / P-08 remain open |
 | Renderer | not selected |
 | The terrain generator | confirmed lost; not needed while terrain is converted from the verified `terrain-v1` |
+
+## 14. P-07 / P-08 carry-forward (2026-12-04, M7 engineering) — delivery path, tile stream, terrain mesh
+
+Start: `main` = `5310772` (the owner's commit of §13), clean tree. Everything of this section is in the working tree,
+**unstaged and uncommitted**. §1 – §13 are kept as written. Targets, sample sizes, the benchmark profile, the
+definition of "usable", the tile format (`pe-m6-lod1-tileset/4`), the terrain (`pe-m6-terrain/2`), the EGM2008
+correction and both renderer paths are **unchanged**; no tileset was rebuilt; no renderer was selected. Evidence:
+`P` = `~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/m6perf/` (outside the repository).
+
+### 14.1 The baseline, checked against the committed results
+
+| | Committed result (read from the JSON, not from the text) | Environment it records |
+|---|---|---|
+| P-07, twin client | n = 100, 0 failed: P50 5.946 s, **P75 6.893 s, P95 8.747 s** (CI 6.6 – 7.4 / 8.2 – 10.4) — `vertical-datum-2026-12-04/lc-format4-p07-repeat/LC-p07-deck.json` | i7-8665U (4 cores / 8 threads), 7.6 GB, WSL2; headed Chromium 156 on a virtual display (Xvfb — no window), WebGL `ANGLE … D3D12 (Intel UHD Graphics 620)`; 1366 × 768; LC network by `tc netem` (10 / 2 Mbps, 100 ms RTT, 1 % loss); production build; server on the same machine (**DEV, not SRV-REF**); cold cache; output `…-lod1-v4-ellipsoidal-s804e651c` (4 563 860 buildings), terrain `terrain-v2-ellipsoidal-s804e651c`; tree `4a6a926` + uncommitted; CPU probe 4.1 % of samples > 4 × the fastest |
+| P-08, twin client | 20 runs, 0 failed: **15 FPS median, P95 100 ms**, 16 326 frames (< 30 000) — `…/lc-format4/LC-p08-deck.json` | as above; probe 8.2 % > 4 × |
+| P-08, CesiumJS (comparison) | 5 runs, 8 388 frames: 30 FPS, P95 50 ms | as above |
+
+Median by location in that P-07 run: cores 8.4 / 6.7 / 6.9 s (Nairobi / Mombasa / Nakuru), peri-urban 6.5 / 4.3 /
+5.7 s, rural 4.8 / 4.3 / 5.3 s. P75 of the nine locations in rotation is therefore decided by the cores **and** by
+how close the six light locations are to 5 s — a place with two tiles took 4.3 – 5.3 s.
+
+### 14.2 Findings (from the committed timelines and probes, the code, and offline measurement of the real output)
+
+| # | Finding | Evidence | Classification |
+|---|---|---|---|
+| F1 | **At a light location nothing is downloading for the last 1.7 – 2.7 s before "usable".** Rural Mombasa: terrain complete at 2.4 s, the two tiles at 3.4 s, usable at 5.2 s. The map (MapLibre, deck.gl, two WebGL contexts, terrain shaders, first frame) is set up only after the tile stream has issued the first view's requests (`primed`, §12.3) — because both ran on one thread and the tileset chain could not advance while the map was being created. The map's own set-up is then the critical path of every light view | `lc-format4/LC-timeline-deck.json` (all nine locations) | CONFIRMED DEFECT of the client for this target |
+| F2 | **The map asks for part of its terrain late, in a second wave** (the neighbour tile and the lower levels of the far field, known to MapLibre only once the first terrain has been decoded): 1.0 – 2.7 s after its first request, with an idle link in between at light locations (rural Nairobi: tiles done at 2.7 s, terrain requests at 5.1 s; rural Nakuru: 3.8 s and 6.5 s). It follows from F1: the later the map starts, the later the wave | same | CONFIRMED |
+| F3 | **Connection slots idle while the page's thread is busy.** Nairobi core: the first six tiles ended at 2.8 – 3.2 s, the next requests went out at 3.27 s (the queue is pumped on the thread that was creating the map). On this link a TCP connection is loss-limited (1 % loss, 100 ms RTT: ~180 kB/s each), so six busy connections are what fills 10 Mbps — an idle slot is lost bandwidth | same | CONFIRMED DEFECT |
+| F4 | **Three round trips before the first tile request**: scene description → root tileset (2 kB, 0.36 s with its connection) → county tileset → subtrees | same | IMPROVEMENT OPPORTUNITY (taken: root tileset) |
+| F5 | **Two thirds of a compressed tile are bytes gzip cannot see**: 32-bit positions and indices whose neighbours are close but not equal. Stored as differences, byte plane by byte plane, the SAME tiles are 42 % smaller on the wire (Nairobi core first view: 2 822 → 1 634 kB; the triangle indices alone 794 → 93 kB), exactly reversible | `P/offline/wire*.py` on the real `/4` tiles | IMPROVEMENT OPPORTUNITY (taken) |
+| F6 | Terrain is 0.3 – 1.3 MB of a first view (17 – 60 % of its bytes; ~120 kB a tile at every level: the Terrarium low byte is noise to PNG's per-byte filters). A lossless predictor on the 24-bit value would save 24 % (971 → 742 kB over eight real tiles) | `P/offline/terr.py` | IMPROVEMENT OPPORTUNITY — **not taken** (14.4) |
+| F7 | **P-08: the frame cost is the terrain mesh — not the buildings.** Same scene, format /4: as shipped 15 – 20 FPS; without any building layer 15 FPS; terrain off 60 FPS (P95 33.3 ms); a 32-cell mesh 30 FPS (P95 50 ms) | `lc-format4/LC-fpsprobe-deck.json` | CONFIRMED (as §12.3) |
+| F8 | **MapLibre's mesh oversamples the elevation data.** One 128 × 128 mesh for every terrain tile, drawn three times a frame while the camera moves. The elevation tiles end at z 12 (256 px, ~38 m a pixel): a map tile at z 15 — the first view — spans 32 elevation pixels, so its mesh has four cells a pixel (z 16: eight). Most vertices interpolate between the same two pixels | MapLibre 5.24 `Terrain` / `TerrainTileManager` (read); unit test pins it | CONFIRMED |
+| F9 | **How coarse the mesh may be — measured, and the earlier estimate corrected.** Against the 128-cell mesh on five real elevation tiles: two cells a pixel changes the surface by 0.01 – 0.09 m at P95 and 0.4 – 1.3 m at the worst point; ONE cell a pixel by 0.2 – 1.1 m at P95 and up to 8.7 m (it smooths the model). An earlier offline analysis (`pe-evidence/m7-2026-12-04/m6perf/offline-analysis/terrain-mesh-fidelity`) reported 0.36 m / 1.4 m for one cell a pixel, at building positions only: not confirmed for the surface as a whole | `P/offline/terrain-mesh-fit.json`, `meshfid.py` | measured |
+| F10 | The API compresses once per file and caches (verified); every 3D response is `no-store` by design (D-4: no copy in a browser); HTTP/1.1 through the web server's proxy gives six connections — better than one multiplexed connection on a lossy link (F3) | code; timeline | VERIFIED WORKING |
+| F11 | On this rig an empty MapLibre map reaches 30 FPS / P95 66.7 ms (§12.3) and the reference environment does not exist here | §12.5 | environment limit — unchanged |
+
+### 14.3 Changes
+
+| Change | Where | What it does |
+|---|---|---|
+| **The tile stream runs in a worker**: tileset chain, downloads, GLB parsing and the vertex conversion run beside the map's set-up; finished arrays are transferred, not copied. The map is set up as soon as the scene is known — it no longer waits for the stream, and the stream no longer waits for the map (F1 – F3). The same `TileStream` (selection, concurrency 6, cache budget) runs in it; the view reads a mirror (`RemoteTileStream`) through the interface `TileSource`. A state is "settled" only when it answers the view's latest camera, so "usable" is never marked on a stale state. Without a worker, or when it fails, the stream runs on the page's thread exactly as before (and the map waits for `primed` as before). The worker holds no session: it is given the request headers, and a 401 ends the session as for every request | `lib/twin3d/streamProtocol.ts`, `stream.worker.ts`, `remoteStream.ts`, `sceneStream.ts`, `tileStream.ts` (`TileSource`), `Twin3DView.tsx`, `Twin3DMap.tsx` | the map's set-up overlaps the network instead of following it |
+| The worker's script is requested when the 3D view's chunk runs (code only — as before, no data request leaves before the access gate has granted the session) | `Twin3DView.tsx`, `sceneStream.ts` | no extra round trip for the worker |
+| **Wire form of a tile** — the same bytes, mesh arrays as zig-zag coded differences in byte planes; sent only to a client that names `model/vnd.pe-m6-glb-delta1` in `Accept` and accepts gzip; decoded in place to the stored GLB, byte for byte. Stored tiles, manifest, hashes, ETag, validator: untouched. CesiumJS and any other client get the GLB as before | `twin/tiles3d/wire.py`, `twin/api/tiles3d.py`, `lib/twin3d/wire.ts` | −42 % tile bytes on the wire (F5) |
+| The scene description carries the root tileset (`buildings.tileset_document`); the client does not fetch it | `twin/api/tiles3d.py`, `tileStream.ts` (`rootDoc`) | one round trip less (F4) |
+| **Terrain mesh fitted to the elevation data**: two mesh cells per elevation pixel, never fewer, never more than MapLibre's 128 — z ≤ 14: 128 (unchanged), z 15: 64, z 16: 32, z 17: 16, deeper: 8. A vertex on every pixel centre and every pixel edge; no elevation value changes, no building moves. Touches two internals of the pinned MapLibre 5.24 (`Terrain.meshSize`, its mesh cache), checks them, and leaves the terrain alone if they are not what it expects (a unit test pins them against the installed MapLibre) | `lib/twin3d/terrainMesh.ts`, `Twin3DMap.tsx` | 4 × fewer terrain triangles at the first view's zoom, 16 × one level deeper (F7 – F9) |
+| Bench: the path before and after by ONE build (`PE_BENCH_CLIENT=baseline` switches the four measures off in the bench build only — a normal production build has no switch); requests of the worker are counted (Playwright `requestfinished` instead of a CDP session of the page); `fpsprobe` measures the mesh as fitted and at 128 / 64 / 32 | `lib/twin3d/options.ts`, `dev/bench/twin/m6/bench.cjs`, its README | a comparable baseline on a rig whose speed is not constant (§12.6) |
+
+### 14.4 Not done, and why
+
+| Item | Why not |
+|---|---|
+| One mesh cell per elevation pixel (30 FPS in the probe of §13.5) | it smooths the surface model by up to 8.7 m at a point (F9): a fidelity decision, not an optimisation. **IMPROVEMENT OPPORTUNITY — needs an owner decision on terrain fidelity** |
+| Lossless re-coding of terrain tiles on the wire (F6, −24 %) | the decoded pixels would have to reach MapLibre as an image without any colour or alpha processing, or elevation is silently corrupted; not verifiable without the GPU rig. **IMPROVEMENT OPPORTUNITY** |
+| Quantised positions / 16-bit indices in the tile (§12.8) | a format change (and a rebuild); the wire form gets more (−42 % against −30 %) with the stored tiles untouched |
+| Asking for the scene description before the access gate has granted the session (~0.2 s) | the client deliberately sends no data request before the gate (`App.tsx`); kept |
+| Predicting the map's second terrain wave (F2) | it would mean re-implementing MapLibre's tile cover; the wave now starts about a second earlier because the map does |
+| Splitting the application bundle (574 kB gzip, 0.5 s of the link) | outside this workstream's files (shared 2D client); **IMPROVEMENT OPPORTUNITY** |
+| `error_scale`, fewer buildings, no terrain, a selected renderer | product / owner decisions (unchanged from §12.3) |
+
+### 14.5 A first look in a browser (diagnostic — not acceptance evidence)
+
+One headless run of the request timeline over the nine locations, the shipped path, production build, the real `/4`
+output, LC network by `tc netem` — with **software WebGL (SwiftShader)** and on a machine that four other jobs were
+using (CPU probe: 24.9 % of samples > 4 × the fastest). It shows that the path works end to end and what travels;
+its times are **not comparable** with §13.5 (another WebGL path, a loaded machine) and are not a P-07 result.
+`P/diag-phase1/LC-timeline-deck.json`.
+
+| | Committed timeline (§13.5 code, hardware WebGL on Xvfb) | This diagnostic (shipped path, software WebGL) |
+|---|---|---|
+| Tile bytes of the first view, Nairobi / Mombasa / Nakuru core | 2 830 / 2 456 / 1 660 kB | **1 642 / 1 371 / 1 026 kB** (every tile `model/vnd.pe-m6-glb-delta1`, gzip) |
+| All bytes of the first view, Nairobi core | 4 257 kB | 3 072 kB |
+| Root tileset | fetched (0.36 s) | not fetched |
+| Requests of the worker | — | seen and counted (18 tiles, 6 tilesets at the Nairobi core) |
+| The map's later terrain requests, Nairobi core | 3.19 s and 5.06 s after navigation | 2.08 s and 2.32 s |
+| Last tile byte, Nairobi core | 5.91 s | 4.43 s |
+| "Usable", nine locations (one load each) | 4.9 – 7.9 s | 2.7 – 5.5 s (**not comparable**: see above) |
+
+### 14.6 Verification and status
+
+Tree: `5310772` + the uncommitted changes of this section (and, in the same checkout, the uncommitted work of four
+other M7 workstreams). Browser tests headless; nothing was left running after any run (checked).
+
+| Requirement | Status | Command | Executed / passed / failed / skipped | Exit | Evidence |
+|---|---|---|---|---:|---|
+| Wire form exact and reversible on every tile of the fixture outputs; refusals; modulo-2³² differences; API negotiation (`Accept`, gzip, weak ETag, `Vary`, 304, no session → 401, a file without a wire form sent as it is); the root tileset in the scene description | **PASS** | `ci/test-backend.sh twin tests/test_tiles3d.py tests/test_twin_api_3d.py` (the runner executed the whole twin suite) | `test_tiles3d.py` 174 / 174 / 0 / 0 (+7), `test_twin_api_3d.py` 35 / 35 / 0 / 0 (+3) | — | `P/tests/iter5-twin-3d-files.console`, `iter5-twin.junit.xml` |
+| Twin backend suite as a whole, in the shared checkout | **FAIL — not in this workstream's files**: 928 / 922 / 6 / 0; the six failures are identity-migration and inventory tests against the other workstreams' uncommitted migrations 0015 / 0016 and inventory release (`test_identity_evidence`, `_hardening`, `_m5_2_migration` × 2, `_registry_ops`, `test_inventory`) | same run | 928 / 922 / 6 / 0 | 1 | same |
+| Web client: unit tests (wire decoder against fixtures written by the real encoder, worker protocol and mirror incl. stale-state and fallback, scene stream, terrain mesh incl. the pin on MapLibre 5.24), TypeScript build, production build (the worker is its own chunk, 16.9 kB) | **PASS** | `PE_SKIP_NPM_CI=1 ci/test-frontend.sh insar-frontend` | 176 / 176 / 0 / 0 (+30 of this section; the floor is 130) | 0 | `P/tests/iter1-frontend-insar.console` |
+| Browser, real twin API and database, headless: the 3D view — the eight tests of §13.5 through the new path, and the delivery test (worker, wire form, no root-tileset request, fitted mesh) | **PASS** | `PE_SKIP_NPM_CI=1 ci/test-twin-e2e.sh twin3d.e2e.cjs` | 9 / 9 / 0 / 0, all first time (+1) | 0 | `P/tests/iter5-twin-e2e-3d.console` |
+| — the three runs before it, kept | 1 timed out in the first test with the machine at load 18 (as the same test nearly did before this work); 2 failed on `net::ERR_NETWORK_CHANGED` (the host's network changed under the browser: every connection being opened at that instant failed) — one in a console check after the scenario had passed, one as four tiles "could not be reached" | same | — | 1 | `P/tests/iter{1,2,3}-twin-e2e-3d.console` |
+| The shipped path end to end on the real output, production build, LC network (diagnostic, software WebGL) | ran, 9 / 9 locations usable, exit 0 — **diagnostic only** (14.5) | `PE_BENCH_GL=swiftshader dev/bench/twin/m6/run-profile.sh LC <tiles /4> <terrain /2> P/diag-phase1 timeline-deck` | 9 loads | 0 | `P/diag-phase1/` |
+| **P-07** (P75 ≤ 5 s, P95 ≤ 8 s, n ≥ 100, LC) | **NOT VERIFIED** after these changes — the campaign has not been run yet (it needs the machine to itself). Last measured: **FAIL** as measured on LC, P75 6.9 s / P95 8.7 s (§13.5). SC **BLOCKED**; reference environment **NOT VERIFIED** | — | — | — | — |
+| **P-08** (≥ 30 FPS median, P95 ≤ 33.3 ms, ≥ 20 runs, ≥ 30 000 frames, LC) | **NOT VERIFIED** after these changes — not run yet. Last measured: **FAIL**, 15 FPS / 100 ms / 16 326 frames (§13.5); not verifiable on this rig for any client (§12.5). Reference environment **NOT VERIFIED** | — | — | — | — |
+| P-09 | not reopened (no new failure evidence) | — | — | — | — |
+
+Not run in this work: the Weespas, Commerce, InSAR-backend and mobility suites, the 2D identity browser tests, the
+security gates (the coordinator's final gates); `3d-tiles-validator` and the project validator (no tile was built
+or changed).
+

@@ -26,6 +26,7 @@ from PE.commerce.core.database import create_tables, engine
 from PE.commerce.core.schema_check import verify_database
 from PE.ops.observability import RequestContext, configure_logging
 from PE.commerce.routers.feed import router as feed_router
+from PE.commerce.routers.businesses import router as businesses_router
 from PE.commerce.routers.sellers import router as sellers_router
 from PE.commerce.routers.engagement import router as engagement_router
 from PE.commerce.routers.orders import router as orders_router
@@ -184,6 +185,7 @@ def authority_health():
 
 app.include_router(feed_router, prefix="/api/v1", tags=["feed"])
 app.include_router(sellers_router, prefix="/api/v1", tags=["sellers"])
+app.include_router(businesses_router, prefix="/api/v1", tags=["businesses"])
 app.include_router(engagement_router, prefix="/api/v1", tags=["engagement"])
 app.include_router(orders_router, prefix="/api/v1", tags=["orders"])
 app.include_router(receipts_router, prefix="/api/v1", tags=["receipts"])

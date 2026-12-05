@@ -1,6 +1,28 @@
 # M5.2 WS1 — owner decision register (acceptance-gap closure)
 
-**Nothing in this register is decided.** Each entry states the decision the owner must take, the alternatives, what
+> **Update of 2026-12-04 — identity decisions of the Project Owner (identity entries only; the Commerce and platform
+> entries OD-27, OD-28, OD-30 … are recorded where they stand).**
+>
+> - **D-1 — APPROVED, 4 December 2026** — Any qualifying building footprint represented in Google Maps, Microsoft Maps
+>   or project-held documents is eligible for permanent `wsp_id` issuance without requiring a second source or D-3
+>   confirmation. Incorrect footprints can be removed from active use through the identity lifecycle while preserving
+>   identity history and audit records.
+> - **D-2 — APPROVED, 4 December 2026** — Automatic real-world building matching is authorised across eligible source
+>   evidence. Matching must retain evidence, scores, configuration and version information and support review,
+>   reconciliation, correction and later calibration.
+> - **D-3 — DEFERRED** — Independent real-world matching-quality evaluation using authorised staff/engineer reference
+>   data remains scheduled for the post-engineering evaluation phase.
+>
+> Consequences for this register: **OD-5** (production admission policy, "as D-1") is **DECIDED by D-1**;
+> **OD-4** (matching automation) is **DECIDED by D-2** — automatic matching is authorised; its numeric quality
+> criteria are not, and stay provisional; **OD-8** (real-world reference data, "as D-3") stays **DEFERRED**.
+> **OD-6** and **OD-16** (who may record a physical merge or split; a second person) are **not** decided by D-1 / D-2
+> and stay open — a reviewer admission policy now exists for the adjudication path (`owner.d-1.reviewer/1`), see the
+> notes at those entries. Implementation and verification: [12 §14](../12-m5-2-identity-operations.md#14-owner-decisions-d-1-and-d-2-2026-12-04),
+> [M5.1 register](../m5-1/owner-decisions.md). Every statement below that says "nothing is decided", "open" or
+> "unchanged" about D-1, D-2, OD-4 or OD-5 is the record of its date.
+
+**Nothing in this register is decided.** *(Written 2026-11-29; see the update of 2026-12-04 above.)* Each entry states the decision the owner must take, the alternatives, what
 each means technically and operationally, a recommendation, the safe default that is in force until a decision is
 recorded, and the evidence a final decision should rest on. It extends — and does not replace — the M5.1 register
 (`../m5-1/owner-decisions.md`, D-1 … D-12), which remains open in full. No model, script or test in this repository
@@ -16,11 +38,11 @@ footprint source).
 | OD-1 | Exposure of the twin identity API beyond the internal network | D-4, OD-2, OD-3 | not routed by the gateway; binds 127.0.0.1 |
 | OD-2 | Deployment and access boundaries of the API | — | repository templates only; nothing deployed by CI |
 | OD-3 | Operational roles and authority (who reviews, who holds which credential) | — | staff / admin review; three separate DB roles |
-| OD-4 | Matching automation (automatic-match band) | D-2, D-3, OD-8 | every proposed match is reviewed; no automatic mode exists |
-| OD-5 | Production admission policy | D-1 | no policy row: no real candidate becomes an identity |
-| OD-6 | Authorisation of physical merges (and splits) | D-1 | reviewer decision only; no reviewer admission policy installed, so refused |
+| OD-4 | Matching automation (automatic-match band) | D-2, D-3, OD-8 | every proposed match is reviewed; no automatic mode exists — **DECIDED 2026-12-04 by D-2 (approved)**: automatic matching authorised; operating mode `automatic_unambiguous_match` for production evidence (migration `0015`) |
+| OD-5 | Production admission policy | D-1 | no policy row: no real candidate becomes an identity — **DECIDED 2026-12-04 by D-1 (approved)**: five policy rows installed by migration `0015` |
+| OD-6 | Authorisation of physical merges (and splits) | D-1 | reviewer decision only; no reviewer admission policy installed, so refused — *2026-12-04: `owner.d-1.reviewer/1` is installed, so the path is no longer refused for want of a policy; the decision itself (who, second person) is still open* |
 | OD-7 | Service-performance targets for the identity API and operations | D-11 | all targets PROPOSED; no acceptance claimed |
-| OD-8 | Real-world reference data: acquisition, labelling, evaluation | D-3, D-4, D-6 | real matching accuracy NOT VERIFIED |
+| OD-8 | Real-world reference data: acquisition, labelling, evaluation | D-3, D-4, D-6 | real matching accuracy NOT VERIFIED — **2026-12-04: DEFERRED with D-3** (post-engineering evaluation phase); the evaluation plumbing is prepared (12 §14.5) |
 | OD-9 | Dependency risk acceptance (Weespas `pillow`, client `maplibre-gl`) | — | gate fails; baseline dispositions unchanged |
 | OD-10 | Security-scan exceptions recorded in this closure, and the bandit ratchet baseline | — | exceptions recorded with evidence; bandit ratchet left failing |
 | OD-11 | Acceptance of the intermittent M3 QA native crash as a known risk | — | open reliability concern; diagnostics added to CI |
@@ -85,6 +107,17 @@ footprint source).
 
 ## OD-4 — Matching automation
 
+> **DECIDED 2026-12-04 — by D-2 (APPROVED, 4 December 2026).** Automatic real-world building matching is authorised
+> across eligible source evidence. In the terms of item 2 this is neither (a) nor a per-county holdout gate (b)/(c):
+> the Owner authorised automatic matching without waiting for OD-8 / D-3. Implemented as (12 §14.2 – §14.4): the
+> automatic outcome applies only to a candidate that is an *unambiguous* automatic-band match of ONE active building
+> under the promoted configuration; it attaches the candidate's records to that identity, is reversible and recorded;
+> two existing identities are never merged automatically; review-band, conflicting and one-to-many cases stay with
+> the reviewers. Items 3 – 5 below are superseded as statements of the present ("the code has no automatic mode",
+> "safe default (a)"); the warning in item 3 is **not** superseded — on synthetic data the automatic band had
+> precision 0.94, and no real-world figure exists: accuracy stays NOT VERIFIED until D-3. The thresholds were not
+> changed and no numeric acceptance criterion was approved.
+
 1. **Decision.** Whether any score band may ever attach records or merge identities without a reviewer, and on what
    measured evidence (D-2).
 2. **Alternatives.** (a) never — every proposal reviewed (today); (b) automatic-match band for single-source,
@@ -100,6 +133,12 @@ footprint source).
 
 ## OD-5 — Production admission policy
 
+> **DECIDED 2026-12-04 — by D-1 (APPROVED, 4 December 2026).** Policies installed by migration `0015`:
+> `owner.d-1.google/1`, `owner.d-1.microsoft/1`, `owner.d-1.project-held/1` (one qualifying source is sufficient),
+> `owner.d-1-d-2.cross-source/1` (groups matched across those sources) and `owner.d-1.reviewer/1`. OpenStreetMap is
+> not named by D-1 and is not admitted. No real candidate has been admitted yet — the full-scale registration is
+> post-engineering data population. The sentence below is the record of 2026-11-29.
+
 As D-1 (`../m5-1/owner-decisions.md`). Until a policy row exists no real candidate becomes an identity; the M5.2
 registration, matching and review machinery is verified on synthetic data only.
 
@@ -113,6 +152,11 @@ registration, matching and review machinery is verified on synthetic data only.
 3. **Recommendation.** Reviewer-only always (never automated, regardless of OD-4); a second reviewer's confirmation
    for physical merges of more than two identities or across parcels.
 4. **Safe default.** Refused (no reviewer admission policy).
+   *(2026-12-04: no longer accurate as a description of the mechanism. D-2 routes ambiguous and conflicting cases
+   to the existing adjudication, so migration `0015` installs `owner.d-1.reviewer/1`, limited to the D-1 sources;
+   a split or a physical merge of real evidence is therefore no longer refused for want of a policy. Who may record
+   one, and whether a second reviewer must confirm, is still THIS open decision and OD-16; until it is taken the
+   controls are the existing ones — staff / admin reviewers only, version-bound, all-or-nothing, audited.)*
 5. **Evidence.** The volume of merge / split cases in the first labelled sample (OD-8).
 
 ## OD-7 — Service-performance targets
@@ -129,6 +173,11 @@ registration, matching and review machinery is verified on synthetic data only.
 5. **Evidence.** A SRV-REF run of the benchmark (`dev/m5/identity_ops_compare.py`) at county-scale data volume.
 
 ## OD-8 — Real-world reference data
+
+> **2026-12-04 — DEFERRED with D-3** (independent real-world matching-quality evaluation using authorised
+> staff/engineer reference data: post-engineering evaluation phase). Not started. Prepared and verified on synthetic
+> labels only: the separation of calibration and evaluation data, measurement, versioned configurations, promotion and
+> rollback (12 §14.5); a proposal — not an approval — of promotion criteria is in 12 §14.6.
 
 As D-3; the concrete plan, sample sizes and proposed thresholds are in `ground-truth-acquisition-plan.md`. Key input:
 demonstrating ≥ 0.97 precision of an automatic band *per county* needs ≈ 300–600 automatic-band holdout pairs per
@@ -190,8 +239,8 @@ approve, and whether implementation is blocked.
 | OD-1 | Nothing about exposure. The gateway block is still commented out; the API still binds 127.0.0.1:8005. Added to the (disabled) block: proposed `limit_req` directives (OD-14). | Yes — exposure stays off |
 | OD-2 | Three of its recommendations are now enforced by the code rather than left to the operator: the API refuses to start without an explicit `TWIN_ENV`; production refuses plain `http://` to the session authority unless it is a loopback address (the template now uses `https://`, with an optional private-CA bundle; verification cannot be disabled); production serves no `/docs`, `/redoc` **or `/openapi.json`**. Still to decide and to verify on the real host: bind address, port, access-log policy, the TLS termination in front of the authority. **Deployed environment: NOT VERIFIED — DEPLOYED ENVIRONMENT NOT INSPECTED.** | No for the code; yes for the deployment |
 | OD-3 | A reviewer **role is no longer sufficient in production**: `TWIN_IDENTITY_REVIEW_GRANT=explicit` is the only value production accepts, and the list of granted subjects ships empty — nobody reviews in production until the owner names who does (or Weespas reports the capability `twin:identity_review` for an account, which it does not do today). No reviewer grant was created. Development keeps the role mapping, stated explicitly. | Yes — who reviews is the owner's to name |
-| OD-4 | Unchanged: no automatic mode exists; every proposed match is reviewed. | Yes |
-| OD-5 | Unchanged: no production policy row. | Yes |
+| OD-4 | Unchanged: no automatic mode exists; every proposed match is reviewed. *(2026-12-04: decided by D-2 — see OD-4.)* | Yes |
+| OD-5 | Unchanged: no production policy row. *(2026-12-04: decided by D-1 — see OD-5.)* | Yes |
 | OD-6 | Unchanged: physical merge and split are refused without a reviewer admission policy. See OD-16 for the approval design. | Yes |
 | OD-7 | The paired measurements were audited against their raw files (report §13): every figure reproduces; the measured candidate tree is byte-identical to commit `616a882`. New observation: registration throughput was bimodal across rounds (≈ 11.7 /s in rounds 1–7, ≈ 20.6 /s in rounds 8–10, on both sides) — the 4.4-day extrapolation is the median of that, 2.6 days at the faster mode. The API as hardened here was **not** re-measured. Targets T-1 … T-7 remain PROPOSED. | Yes — no target, no reference environment |
 | OD-8 | Both labelling plans were recalculated (report §14). Neither sample size is sufficient as published: A's are the first point of a saw-tooth power curve (stable figures are ≈ 13 % larger; ≈ 30 % with an exact bound); B's have about 53 % power. Real-world accuracy: **NOT VERIFIED — APPROVED LABELLED DATA NOT AVAILABLE.** | Yes — no labelled data |
@@ -433,6 +482,12 @@ them as open:
 They no longer block the software engineering phase. Their safe defaults stay in force: every match is reviewed,
 nothing is merged automatically, and every target is PROPOSED.
 
+> **Correction, 2026-12-04.** D-2 and OD-4 left this list: **D-2 — APPROVED, 4 December 2026** — automatic matching
+> is authorised now, in the engineering phase. What stays in the real-world evaluation phase is the *evaluation*
+> (**D-3 — DEFERRED**, OD-8) and the performance targets (D-11, OD-7). "Every match is reviewed" is superseded where
+> the automatic mode operates; "every target is PROPOSED" stands — no numeric threshold was approved; two existing
+> identities are still never merged without a reviewer.
+
 ## Still the owner's — review of each outstanding decision
 
 Each entry gives:
@@ -452,6 +507,7 @@ Nothing here is decided by engineering.
 | **OD-20** | May the M3 downloader run behind an outbound proxy | it no longer uses environment proxies. No checked-in configuration needs one | (a) no proxy (current); (b) an explicit HTTPS `CONNECT` proxy that the proxy itself must trust for address filtering; (c) urllib's environment proxies → not recommended | **(a)** until a proxy-only network exists | everything (the rainfall client follows the same rule) |
 | **OD-21 (new)** | Where the adaptive data-contribution platform (ADR-0014) is built | it must be traceable to a milestone with scope and criteria; no milestone number may be invented | (a) extend **M13** (credentials, evidence workflow) with ADC-01 … ADC-07 and ADC-10, put ADC-08 … ADC-11's first use (reference data, calibration) in the real-world evaluation phase, and put production operation in M16 → no new milestone; (b) a dedicated workstream → clearer ownership, roadmap change | **(a)** | requirements and criteria are recorded; nothing is built before the milestone starts |
 | **D-1 / OD-5** | The production admission policy: which candidates may become permanent identities | without a policy row no real candidate is admitted; with a careless one, wrong identities are minted permanently | (a) no policy (current) → no real identities; (b) single-source admission above a confidence floor → identities for well-evidenced buildings, review for the rest; (c) broader → more identities, more risk | (b) once D-3's reference sample exists | all software; registration is fully implemented and tested on synthetic runs |
+| *↳ 2026-12-04* | **DECIDED — D-1 APPROVED, 4 December 2026** | one qualifying source (Google, Microsoft, project-held) is sufficient; no confidence floor; D-3 is not a precondition | implemented by migration `0015` (12 §14.1) — neither (a) nor (b) as worded | — | the full-scale registration (data population) follows the engineering phase |
 | **OD-1 / OD-2 / OD-14** | Exposure of the twin API beyond the internal network, its boundaries, and the gateway rate limits | the API is cleared for nothing yet; per-process limits are backstops only | (a) internal only (current); (b) expose behind the gateway with the proposed `limit_req` rates after D-4 → reviewer access from outside | (a) until D-4 and OD-12 are decided | all; the gateway block exists, disabled |
 | **OD-3** | Who holds the review grant in production | production requires an explicit grant, and nobody is named | name the reviewers / an operating role | name at least two reviewers (needed for OD-16) | all; tests use test reviewers |
 | **OD-6 / OD-16** | Physical merges and splits: who authorises them, and whether a second person must confirm | they change identities permanently | (a) refused (current); (b) one reviewer; (c) two-person rule | (c) | all |
@@ -732,6 +788,26 @@ nothing in the roadmap is blocked as a whole by any of them (15 §16: what proce
 
 ## OD-27 — Commerce database tenant-isolation mechanism
 
+> **2026-12-04 — STILL OPEN; the M7 spike's evidence is delivered (WP-C7, AC-C7-8).** Nothing was selected and
+> nothing was built into Commerce. Report: [`docs/commerce/isolation-options.md`](../../commerce/isolation-options.md);
+> script `dev/bench/commerce_isolation_spike.py`; evidence
+> `~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/spike/isolation-spike.json` (PostgreSQL 14.24, the
+> real Commerce schema under the production role model, synthetic rows, a loaded development machine).
+> **Measured:** today the runtime role reads and writes every business's orders (the database enforces nothing);
+> row-level security with a transaction-local context isolates reads and writes and **fails closed** on a missing,
+> empty or unknown context; on the connection pool a transaction-local context never leaked (0 of 2 000), a
+> session-level one did (1 998 of 2 000 transactions inherited a context); a policy that is one equality on a scope
+> key stored on the row costs nothing measurable in the database, a policy with a second (buyer) branch or a join
+> costs 1.5 – 5.9 ms per read; the context costs one extra statement per transaction; public PostGIS reads are
+> unaffected; an application-scoped repository layer fails closed inside the ORM but is bypassed by any raw SQL.
+> **Recommendation (technical, unchanged in substance):** option (d).
+> **The decisions requested of the owner** (report §7): (1) the mechanism — (a), (b), (c) or (d); (2) the tenant key
+> — business, shop location, or both; (3) whether to add a scope key to `orders`, `receipts` and `order_events` by an
+> additive migration with backfill; (4) how a buyer, who is not a member of the shop, reads their own orders and
+> receipts; (5) whether the table owner is bound too (`FORCE ROW LEVEL SECURITY`).
+> **Latest safe point:** unchanged in substance — before WP-C8 builds database isolation in M8. ("End of M7" below
+> was written when the plan expected the decision within M7; the spike is M7's deliverable, the decision is the owner's.)
+
 1. **Agreed.** A business / shop is an independent tenant; API **and** database boundaries enforce access; the client
    never chooses a trusted shop scope; missing context denies; pooling must not leak context; revocation is enforced
    server-side and at the database where applicable. The agreement *recommends* a shared database with strong
@@ -752,6 +828,17 @@ nothing in the roadmap is blocked as a whole by any of them (15 §16: what proce
 7. **Proceeds meanwhile.** WP-C7 entirely; the spike.
 
 ## OD-28 — `commerce_app` grants after isolation; cross-shop service identities
+
+> **2026-12-04 — STILL OPEN; evidence delivered with OD-27's** ([`isolation-options.md`](../../commerce/isolation-options.md) §3, §4, §7).
+> **Measured:** a separate database role with its own `SELECT`-only policy read across businesses without a tenant
+> context, could not write, and the runtime role could not assume it; the table owner is not bound by row-level
+> security unless forced; the backup role has `BYPASSRLS` by design. **The cross-shop operations that exist in the
+> code today** (the list this decision has to cover): the proximity feed, search, trending and flash sales (public
+> reads); shop ranking and the WeesStock credit profile (read receipts across shops); the expiry sweeper (updates
+> orders of every shop); `building_references apply` (updates every shop's building reference); sponsored-cap
+> administration by staff. **The decisions requested of the owner:** (6) which of these get their own role and
+> purpose — one role per purpose (recommended, (a) below) or one service role with a recorded purpose; (7) whether
+> `commerce_app` keeps table-wide DML limited by the policies or is also narrowed table by table.
 
 1. **Agreed.** Cross-shop access only for published information or explicitly authorised platform-service operations
    with least-privilege identities and auditable purposes; background jobs have explicit identities.
@@ -778,6 +865,18 @@ nothing in the roadmap is blocked as a whole by any of them (15 §16: what proce
    profile, nothing financial delegable).
 
 ## OD-30 — Manager appointment and removal; who may grant which permission
+
+> **Correction 2026-12-04 — the Owner's authority is ESTABLISHED, not open.** The Project Owner has already
+> clarified it: **the business Owner may appoint or replace the Manager, under the applicable governance rules, and
+> has read-only access to the business's financial records.** This entry's title, the summary row below and
+> 15 §16 read as if the appointment authority itself were undecided; it is not, and it is not to be re-asked.
+> **What remains open** is only the detail listed under "Open" below (how many Managers, whether a Manager may
+> appoint another, notice and hand-over on removal, what happens to grants made by a removed Manager, and who may
+> grant which permission). Implementation: M7 / WP-C7 built owner-only control of the business and its shop
+> locations (no Manager or Staff exists yet); the roles and the appointment itself are WP-C8 (M8).
+> One further detail arose in WP-C7 and belongs here: a building change reported for review
+> (`shop_building_reviews`) is accepted today by the named operator who runs the tool — whether the business Owner
+> (or, later, the Manager) should confirm it is a governance rule for WP-C8.
 
 1. **Agreed.** The Owner can appoint or replace the Manager "under the applicable governance rules"; the Manager
    manages staff and their permissions; nobody grants beyond their own authority.
@@ -888,10 +987,10 @@ nothing in the roadmap is blocked as a whole by any of them (15 §16: what proce
 
 | ID | Decision | Depends on | Safe default in force |
 |---|---|---|---|
-| OD-27 | Commerce database tenant-isolation mechanism | OD-22 (parked PRIV-SHOP-06), M7 spike | application-level isolation only, as now |
-| OD-28 | `commerce_app` grants after isolation; service identities | OD-27 | one runtime role, as now |
+| OD-27 | Commerce database tenant-isolation mechanism — **OPEN** *(2026-12-04: spike evidence delivered, five decisions requested — see the entry)* | OD-22 (parked PRIV-SHOP-06), M7 spike | application-level isolation only, as now |
+| OD-28 | `commerce_app` grants after isolation; service identities — **OPEN** *(2026-12-04: evidence delivered, two decisions requested — see the entry)* | OD-27 | one runtime role, as now |
 | OD-29 | Permission catalogue Owner / Manager / Staff | — | minimal catalogue; nothing financial delegable |
-| OD-30 | Manager appointment / removal; grant rules | OD-29 | Owner-only appointment |
+| OD-30 | ~~Manager appointment / removal~~ detailed governance rules of Manager appointment / removal; grant rules *(corrected 2026-12-04: that the Owner appoints or replaces the Manager is established, not open)* | OD-29 | Owner-only appointment |
 | OD-31 | Delegation caps and limits | — | mechanism without caps beyond scope, time, authority |
 | OD-32 | WeeStock protected records and fields | WeeStock's own definition | receipts and order events append-only |
 | OD-33 | Receipt channel precedence and retry | OD-26 b, vendor prices | in-app only |

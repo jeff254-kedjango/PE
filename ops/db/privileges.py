@@ -124,6 +124,9 @@ class RoleModel:
     migration_only: tuple[str, ...] = ()
     # (role, tables): roles that read like a readonly role and may INSERT into the named tables only.
     submitters: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    # Tables only the readwrite roles and the backup may SELECT: the readonly and submitter roles get no SELECT
+    # (a submitter named for the table still INSERTs into it). twin: the original bytes of a contributed file.
+    restricted_read: tuple[str, ...] = ()
 
     def __post_init__(self):
         for name in (self.owner, self.migrator, self.backup, *self.readwrite, *self.readonly, *self.submitter_roles):
@@ -200,7 +203,9 @@ COMMERCE = RoleModel(
     backup="commerce_backup",
     # The hash-chained order event log and the receipts: the service only ever INSERTs them
     # (models/order.py, models/receipt.py); the runtime role is refused UPDATE / DELETE / TRUNCATE.
-    append_only=("order_events", "receipts"),
+    # business_identity_events (M7 / WP-C7, models/business.py): who created or changed a business,
+    # a shop location or its building association — attribution the runtime role can only add to.
+    append_only=("order_events", "receipts", "business_identity_events"),
     # PostGIS is not a trusted extension (superuser only); pg_trgm backs the search indexes.
     extensions=("postgis", "pg_trgm"),
 )
@@ -227,7 +232,14 @@ _TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publicatio
                      # 0009 (M5.2 identity operations): proposals, the reviewer's requests, the decisions, the
                      # candidate → asset resolutions, registrations and the audit of restricted reads
                      "match_proposal", "adjudication_request", "identity_adjudication", "identity_resolution",
-                     "identity_resolution_member", "asset_registration", "restricted_access_audit")
+                     "identity_resolution_member", "asset_registration", "restricted_access_audit",
+                     # 0015 (Owner decisions D-1 / D-2; D-3 preparation): registered matcher configurations,
+                     # calibrations, evaluations, and the reversal of a candidate → asset resolution
+                     "match_config", "match_calibration", "match_evaluation", "identity_resolution_reversal",
+                     # 0016 (M7 CSV contribution): what was submitted, its bytes, the validator's result, the
+                     # registered dataset versions and the processing history
+                     "contribution_submission", "contribution_original", "contribution_result",
+                     "contribution_dataset_version", "contribution_event")
 # (ROW_BEFORE_UPDATE_DELETE_TGTYPE — the row guard on the mutable identity tables — is defined above.)
 # Deferred lineage checks: CONSTRAINT TRIGGER AFTER INSERT, FOR EACH ROW.
 ROW_AFTER_INSERT_TGTYPE = 1 | 4
@@ -246,13 +258,19 @@ TWIN = RoleModel(
     readonly=("twin_api",),
     # M5.2: the credential of the API's adjudication path. It files what an authenticated reviewer decided and
     # records restricted reads; it cannot touch an identity — twin_worker applies a request under the database rules.
-    submitters=(("twin_reviewer", ("adjudication_request", "restricted_access_audit")),),
+    # M7: the credential of the API's CSV contribution path (twin 0016). It files what an authorised contributor
+    # submitted — the declaration and the original bytes — and cannot read a file back, record a validation result or
+    # register a dataset: twin_worker validates and registers.
+    submitters=(("twin_reviewer", ("adjudication_request", "restricted_access_audit")),
+                ("twin_contributor", ("contribution_submission", "contribution_original"))),
+    restricted_read=("contribution_original",),
     backup="twin_backup",
     append_only=_TWIN_APPEND_ONLY,
     # identity_policy / match_validation (0007): owner-approved admission rules and validation evidence —
     # reference data like data_source: a runtime credential can read them, never write them.
+    # match_config_promotion (0015): which matcher configuration operates — an approved change, like a policy.
     migration_only=("twin_schema_migrations", "twin_database_identity", "data_source", "identity_policy",
-                    "match_validation"),
+                    "match_validation", "match_config_promotion"),
     guards=(
         *(Guard(t, f"trg_{t}_append_only", "twin_meta_append_only" if t == "twin_schema_migrations"
                 else "twin_append_only", APPEND_ONLY_TGTYPE) for t in _TWIN_APPEND_ONLY),
@@ -314,6 +332,27 @@ TWIN = RoleModel(
         # record) names an active BUILDING — never a dwelling, never an identity that has ended
         Guard("asset_xref", "trg_asset_xref_native_reference", "twin_asset_xref_native_reference_check",
               ROW_BEFORE_INSERT_TGTYPE),
+        # 0015 (Owner decisions D-1 / D-2; D-3 preparation): calibration and evaluation labels never share a pair, a
+        # measurement is bound to the purpose and version of its labels, a configuration operates only by an approved
+        # promotion, a reversal undoes what its resolution added
+        Guard("match_label", "trg_match_label_separation", "twin_match_label_separation", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("match_calibration", "trg_match_calibration_check", "twin_match_measurement_check", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("match_evaluation", "trg_match_evaluation_check", "twin_match_measurement_check", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("match_config_promotion", "trg_match_config_promotion_check", "twin_match_config_promotion_check",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("match_config_promotion", "trg_match_config_promotion_append_only", "twin_append_only", APPEND_ONLY_TGTYPE),
+        Guard("identity_resolution_reversal", "trg_identity_resolution_reversal_check",
+              "twin_identity_resolution_reversal_check", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("identity_resolution_reversal", "trg_identity_resolution_reversal_complete",
+              "twin_identity_resolution_reversal_complete", ROW_AFTER_INSERT_TGTYPE),
+        # 0016 (M7 CSV contribution): server-assigned submission columns, bytes that are the recorded bytes, a
+        # dataset version only for an accepted result, in sequence, and with the purpose its label set declares
+        Guard("contribution_submission", "trg_contribution_submission_stamp", "twin_contribution_submission_stamp",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("contribution_original", "trg_contribution_original_check", "twin_contribution_original_check",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("contribution_dataset_version", "trg_contribution_dataset_version_check",
+              "twin_contribution_dataset_version_check", ROW_BEFORE_INSERT_TGTYPE),
     ),
     # PostGIS is not a trusted extension: the provisioning superuser creates it.
     extensions=("postgis",),
@@ -643,6 +682,9 @@ def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) ->
     for t in model.migration_only:
         if rw and _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
             conn.execute(text(f"REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON {q(s)}.{q(t)} FROM {', '.join(rw)}"))
+    for t in model.restricted_read:                     # readable by the readwrite roles and the backup only:
+        if ro and _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):      # the read-only roles hold nothing on it
+            conn.execute(text(f"REVOKE ALL ON {q(s)}.{q(t)} FROM {', '.join(ro)}"))
     for role, sub_tables in model.submitters:           # … and files requests: INSERT on its own tables, nothing more
         for t in sub_tables:
             if _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
@@ -780,7 +822,8 @@ _TABLES_OF_SCHEMA = """
 
 def _table_privilege_findings(conn, role: str, schema: str, *, allowed: set[str],
                               required: set[str], append_only: Sequence[str],
-                              select_only: Sequence[str] = (), insert_tables: Sequence[str] = ()) -> list[str]:
+                              select_only: Sequence[str] = (), insert_tables: Sequence[str] = (),
+                              no_select: Sequence[str] = ()) -> list[str]:
     out = []
     checks = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
     # Only the constant privilege names above are interpolated; role and schema are bound parameters.
@@ -793,6 +836,8 @@ def _table_privilege_findings(conn, role: str, schema: str, *, allowed: set[str]
         need = required - ({"UPDATE", "DELETE"} if name in append_only else set())
         if name in select_only:                      # written by migrations only
             allow, need = allow & {"SELECT"}, need & {"SELECT"}
+        if name in no_select:                        # RoleModel.restricted_read: this role may not read the table
+            allow, need = allow - {"SELECT"}, need - {"SELECT"}
         if name in insert_tables:                    # a submitter's own request tables
             allow, need = allow | {"INSERT"}, need | {"INSERT"}
         extra = have - allow
@@ -1033,10 +1078,11 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
                                          append_only=model.append_only, select_only=model.migration_only)
     for role in model.readonly:
         out += _table_privilege_findings(conn, role, s, allowed={"SELECT"}, required={"SELECT"},
-                                         append_only=())
+                                         append_only=(), no_select=model.restricted_read)
     for role, sub_tables in model.submitters:
         out += _table_privilege_findings(conn, role, s, allowed={"SELECT"}, required={"SELECT"},
-                                         append_only=(), insert_tables=sub_tables if schema_installed else ())
+                                         append_only=(), insert_tables=sub_tables if schema_installed else (),
+                                         no_select=model.restricted_read)
         for t in (sub_tables if schema_installed else ()):
             if not _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
                 out.append(f"submitter table {t} of {role} does not exist")
@@ -1046,6 +1092,9 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
     for t in (model.migration_only if schema_installed else ()):
         if not _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
             out.append(f"migration-only table {t} does not exist")
+    for t in (model.restricted_read if schema_installed else ()):
+        if not _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
+            out.append(f"restricted-read table {t} does not exist")
     # Default privileges: what the next migration's tables will grant.
     acl = {(r[0], r[1]) for r in _rows(conn, """
         SELECT d.defaclobjtype, pg_get_userbyid(a.grantee) || ':' || a.privilege_type

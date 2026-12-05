@@ -29,6 +29,13 @@ logging, idempotency, and self-healing:
 | `insar.request_rebuild` | debounce → `insar._debounced_rebuild` | the seam Weespas calls after a structural flag; a burst of flags coalesces into one rebuild |
 | `insar.rebuild_aoi` | re-join of already published data | re-scores and publishes (flag-triggered) |
 
+> **M7 (2026-12-04).** The same stages are also available without Celery, as one resumable command:
+> `python -m scripts.hyp3_pipeline process --aoi <aoi> --track <track> [--from-stage verify] [--dry-run]`
+> (clip → reproject → MintPy → pre-join gates → join; a validated candidate). County scale —
+> stacks × tiles, with a run state file — is `python -m scripts.county_pipeline` (docs/COUNTY_FRAME_PLAN.md).
+> The pre-join gates (`scripts._verify_prejoin`, ≥ 24 epochs) are part of both; the Celery chain
+> below reaches them inside `insar.join` (the join refuses a short stack before it writes anything).
+
 ## The OpenSARLab gate
 
 MintPy/ISCE can't run on the laptop, so SBAS runs on **ASF OpenSARLab**.

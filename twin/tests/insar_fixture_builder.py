@@ -11,6 +11,10 @@ code, in the InSAR virtualenv (run by twin/tests/conftest.py; never imported by 
                       values are the synthetic template's, it is not an observation, and nothing
                       derived from it may be reported as real-data verification.
 
+  OUT_DIR/gaps        (M7) the same contract fixture with THREE huruma buildings made unmeasured the way
+                      a real join writes them (NULL σ, NaN series) and a stack whose newest acquisition
+                      is 2026-12-01 — for the building summaries and the freshness check.
+
 Writes OUT_DIR/fixtures.json. Deterministic apart from generation ids and timestamps.
 """
 from __future__ import annotations
@@ -35,11 +39,25 @@ def main(out: Path) -> int:
     meas.mkdir()
     gen_m = H.make_measured_generation(meas, gen_a / "parquet", out / "fake-mintpy", code="huruma",
                                        activate=True)
+    from tests.test_evidence_validation import make_unmeasured
+    import pyarrow.parquet as pq
+    gaps = out / "gaps"
+    gaps.mkdir()
+    ids = pq.read_table(gen_a / "parquet" / "buildings" / "aoi=huruma" / "data.parquet",
+                        columns=["building_id"]).column("building_id").to_pylist()[:3]
+    entries = H.synthetic_entries()
+    entries["huruma"] = H.measured_entry("huruma", out / "fake-mintpy-gaps", asc_dates=H.monthly_dates("2025-01-01", 24))
+
+    def with_gaps(c):
+        H.make_rows_external(c, "huruma")
+        make_unmeasured(c, "huruma", ids)
+    gen_g = H.make_generation(gaps, gen_a / "parquet", entries=entries, mutate=with_gaps, activate=True)
     doc = {"synthetic_dir": str(syn), "generation_a": gen_a.name, "generation_b": gen_b.name,
            "measured_dir": str(meas), "generation_m": gen_m.name,
+           "gaps_dir": str(gaps), "generation_g": gen_g.name, "unmeasured_building_ids": ids,
            "generator_version": seed_synthetic.generator_version(),
            "counts": {g.name: {c: e["counts"] for c, e in datasets.load_manifest(g)["aois"].items()}
-                      for g in (gen_a, gen_b, gen_m)}}
+                      for g in (gen_a, gen_b, gen_m, gen_g)}}
     (out / "fixtures.json").write_text(json.dumps(doc, indent=2))
     return 0
 

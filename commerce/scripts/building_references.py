@@ -10,8 +10,15 @@ and outcome from the twin's result in ONE transaction and prints a JSON summary.
 not link stays explicitly not linked; unknown shop ids are skipped and counted; a second apply of the
 same result changes nothing. Commerce never writes to the twin and never invents a ``wsp_id``.
 
+M7 (WP-C7): ``apply`` never points a shop that already has a building at ANOTHER building — a building
+merge, split or retirement in the registry is REPORTED for review (the summary's ``review_required`` /
+``building_changes``) and no business is ever touched. The reported changes are read and settled here:
+
+    … building_references reviews                              # the open reviews, as JSON (read-only)
+    … building_references accept REVIEW_ID --actor "<person>"  # apply ONE reported change to ONE shop
+
 Runs with the service's environment (DATABASE_URL — the runtime credential is enough: SELECT / UPDATE
-on ``shops``). The columns come from the schema upgrade (``python -m PE.commerce.scripts.db_migrate apply``).
+on ``shops`` and ``shop_building_reviews``, INSERT on the append-only ``business_identity_events``). The columns come from the schema upgrade (``python -m PE.commerce.scripts.db_migrate apply``).
 
 Exit status: 0 = done, 2 = refused / could not run (nothing written).
 """
@@ -32,6 +39,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_export.add_argument("--out", required=True, type=Path, help="bundle file to write (mode 0600)")
     p_apply = sub.add_parser("apply", help="store the wsp_ids of a twin result")
     p_apply.add_argument("result", type=Path, help="the twin's pe-identity-reference-result/1 file")
+    sub.add_parser("reviews", help="list the building changes that were reported for review")
+    p_accept = sub.add_parser("accept", help="apply one reported building change to its shop")
+    p_accept.add_argument("review_id")
+    p_accept.add_argument("--actor", required=True, help="the person accepting it (recorded)")
     args = parser.parse_args(argv)
 
     from PE.commerce.services import building_identity as bi
@@ -55,6 +66,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             bi.write_private(args.out, bundle)
             summary = {"exported": True, "out": str(args.out), "source_id": bundle["source_id"],
                        "source_version": bundle["source_version"], "bundle_sha256": bundle["bundle_sha256"], **stats}
+        elif args.command == "reviews":
+            rows = bi.open_reviews(db)
+            summary = {"open_reviews": len(rows), "reviews": rows}
+        elif args.command == "accept":
+            summary = bi.accept_review(db, args.review_id, actor=args.actor)
         else:
             summary = bi.apply_result(db, doc)
     except bi.Refused as exc:
@@ -66,7 +82,7 @@ def main(argv: Optional[list[str]] = None) -> int:
               file=sys.stderr)
         return 2
     finally:
-        db.rollback()  # export wrote nothing; apply already committed or rolled back
+        db.rollback()  # export / reviews wrote nothing; apply / accept already committed or rolled back
         db.close()
     print(json.dumps(summary, indent=1, sort_keys=True))
     return 0

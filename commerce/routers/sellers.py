@@ -42,6 +42,8 @@ def create_shop(
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.ShopOut:
     shop = catalog.create_shop(db, principal.sub, body)
+    if shop is None:                 # M7: body.business_id names a business that is not the caller's
+        raise HTTPException(status_code=404, detail="Business not found")
     return schemas.to_shop_out(shop)
 
 
@@ -54,7 +56,10 @@ def create_listing(
     db: Session = Depends(get_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.ListingOut:
-    listing = catalog.create_listing(db, principal.sub, shop_id, body)
+    try:
+        listing = catalog.create_listing(db, principal.sub, shop_id, body)
+    except catalog.ShopUnmapped:     # M7: the caller's own shop has no point yet
+        raise HTTPException(status_code=409, detail="shop-location-unmapped")
     if listing is None:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
     return schemas.to_listing_out(listing)
@@ -553,7 +558,13 @@ def shops_by_building(
     Only a shop whose stored ``wsp_id`` EQUALS a requested id and whose reference the twin LINKED is
     returned — an unresolved, ambiguous, conflicting or never-checked shop is in no building here.
     Several shops in one building all come back; an id that matches no shop is simply absent (never
-    an error, never a nearest-building guess). No lat/lng and no viewer data ride along (S6)."""
+    an error, never a nearest-building guess). No lat/lng and no viewer data ride along (S6).
+
+    M7 (WP-C7): every shop is a SEPARATE item carrying its own ``shop_id`` and ``business_id`` — shops
+    sharing a building are never collapsed, and sharing a ``wsp_id`` says nothing about sharing a
+    business. A shop with no point (unmapped) or under building review is not listed. Published
+    location details (floor, unit, shop number, entrance, wayfinding) ride along; nothing private to
+    the business does (no registration reference, legal name or owner)."""
     rows, truncated = building_identity.shops_by_building(
         db, body.wsp_ids, limit=schemas.SHOPS_BY_BUILDING_RESULT_MAX,
     )
@@ -562,8 +573,14 @@ def shops_by_building(
             schemas.ShopByBuildingOut(
                 wsp_id=r.wsp_id,
                 shop_id=str(r.id),
+                business_id=str(r.business_id),
                 name=r.name,
                 category=r.category,
+                floor=r.floor,
+                unit=r.unit,
+                shop_number=r.shop_number,
+                entrance=r.entrance,
+                wayfinding=r.wayfinding,
             )
             for r in rows
         ],
@@ -581,9 +598,10 @@ def shop_building(
 ) -> schemas.ShopBuildingOut:
     """The permanent building identity of one shop and the outcome that put it there (M5.2
     Workstream 2): ``linked`` (wsp_id is the building), ``conflict`` (wsp_id is the reference the
-    twin still holds open — in dispute), ``unresolved`` / ``ambiguous`` / ``invalid`` / ``unlinked``
-    (no building; wsp_id null) or ``unchecked`` (no twin result was applied yet). The shop keeps its
-    own id. 404 if the shop doesn't exist (same shape as the profile card)."""
+    twin still holds open — in dispute), ``review`` (M7: a change to the established building was
+    reported for review, not applied — wsp_id is the last established building, held),
+    ``unresolved`` / ``ambiguous`` / ``invalid`` / ``unlinked`` (no building; wsp_id null) or
+    ``unchecked`` (no twin result was applied yet). The shop keeps its own id. 404 if the shop doesn't exist (same shape as the profile card)."""
     shop = shops.get_shop(db, shop_id)
     if shop is None:
         raise HTTPException(status_code=404, detail="Shop not found")

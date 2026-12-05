@@ -1,6 +1,27 @@
-# M5.1 — owner decisions still outstanding
+# M5.1 — owner decisions (D-1 and D-2 approved 4 December 2026; D-3 deferred; the others as recorded below)
 
-> Nothing in this register is decided here. Each item states what is needed, why the implementation depends on
+> **Update of 2026-12-04 — decisions of the Project Owner.** The title of this register was "owner decisions still
+> outstanding" until this date. Three entries have a recorded state now; the text of each entry below is kept as the
+> record of the options as they stood, with a dated status block above it.
+>
+> - **D-1 — APPROVED, 4 December 2026** — Any qualifying building footprint represented in Google Maps, Microsoft Maps
+>   or project-held documents is eligible for permanent `wsp_id` issuance without requiring a second source or D-3
+>   confirmation. Incorrect footprints can be removed from active use through the identity lifecycle while preserving
+>   identity history and audit records.
+> - **D-2 — APPROVED, 4 December 2026** — Automatic real-world building matching is authorised across eligible source
+>   evidence. Matching must retain evidence, scores, configuration and version information and support review,
+>   reconciliation, correction and later calibration.
+> - **D-3 — DEFERRED** — Independent real-world matching-quality evaluation using authorised staff/engineer reference
+>   data remains scheduled for the post-engineering evaluation phase.
+>
+> Authority: the Project Owner (M7 engineering assignment of 4 December 2026). Implemented by twin migration
+> `0015_owner_decisions_d1_d2.sql` and `twin/identity` — what exactly, and what was verified:
+> [11 §13](../11-m5-1-identity-foundation.md#13-owner-decisions-d-1-and-d-2-2026-12-04) and
+> [12 §14](../12-m5-2-identity-operations.md#14-owner-decisions-d-1-and-d-2-2026-12-04). D-4 … D-12 are not changed
+> by these decisions: in particular D-4 (licensing) stays open — D-1 clears no licence and authorises no
+> redistribution.
+
+> *(Text of the register before 2026-12-04, kept:)* Nothing in this register is decided here. Each item states what is needed, why the implementation depends on
 > it, what happens today without it (the safe default that is implemented), a recommendation, and what each
 > option would mean in numbers. The numbers are counts over the real M4 run `m4run-315a9a014dfc261d`
 > (4 563 860 candidates), read from its files; they describe the run, not the accuracy of any option — no
@@ -24,10 +45,20 @@
 >   verified **now** on the representative 120k sample and in the test suites
 >   ([acceptance register §2](../engineering-acceptance-register.md));
 > - real-world matching evaluation (D-2, D-3, D-11 and the related OD entries) stays in the phase after.
+>   **2026-12-04:** D-2 is no longer part of that list — the Owner approved automatic matching itself; what stays in
+>   the phase after is the *evaluation* of its real-world quality (D-3) and the performance targets (D-11).
 
 How a decision takes effect: an admission policy is a row of `identity_policy`, a validation approval a row of
 `match_validation`. Both are written by a reviewed migration carrying the owner's approval reference
 (`approval_ref`); the runtime credentials cannot write them. Until a row exists, nothing is admitted.
+
+**2026-12-04 — the rows exist.** Migration `0015` is that reviewed migration for D-1 and D-2. It writes five
+`identity_policy` rows (`owner.d-1.google`, `owner.d-1.microsoft`, `owner.d-1.project-held`,
+`owner.d-1-d-2.cross-source`, `owner.d-1.reviewer`; scope `production`, `approval_ref` "D-1 — APPROVED, 4 December
+2026 — Project Owner") and two `match_validation` rows (`owner.d-2.m4-rule-baseline`, `owner.d-2.identity-matcher`;
+`basis = owner_authorisation`, `approval_ref` "D-2 — APPROVED, 4 December 2026 — Project Owner"). The second kind of
+row is recorded for what it is: an authorisation, not a measured validation — `metrics.measured = false`, because
+D-3 is deferred. Which matcher configuration operates is a third kind of approved row (`match_config_promotion`).
 
 The candidates of the run, by what M4 recorded about them:
 
@@ -47,6 +78,33 @@ review-band link to another candidate.
 ---
 
 ## D-1 Automated admission of single-source candidates: rules and thresholds
+
+> **D-1 — APPROVED, 4 December 2026** — Any qualifying building footprint represented in Google Maps, Microsoft Maps or
+> project-held documents is eligible for permanent `wsp_id` issuance without requiring a second source or D-3
+> confirmation. Incorrect footprints can be removed from active use through the identity lifecycle while preserving
+> identity history and audit records.
+>
+> **What was implemented (verified — tests and evidence in 11 §13):**
+> - one policy per source category, each `max_sources = 1`, no confidence floor (none was approved; Microsoft
+>   records carry none), candidates flagged for review included — the registration's issuance guard holds a candidate
+>   whose geometry matches an existing identity, so a flagged pair gets one identity and a review, never two. In the
+>   terms of the table below this is **option E restricted to Google, Microsoft and project-held footprints**, not
+>   option B: the recommendation of item 4 (unflagged only, confidence floor after D-3) was not what the Owner
+>   decided — one qualifying source is sufficient and D-3 is not a precondition;
+> - the sources are the openly licensed releases the M4 inventory already holds — Google Open Buildings v3 and
+>   Microsoft Global ML Building Footprints — not Google Maps or Bing Maps content: nothing is scraped and no map
+>   service's terms are involved ([ADR-0008](../decisions/ADR-0008-licensing-strategy.md), update of 2026-12-04).
+>   Project-held documents are a new, optional M4 source (`project`, `footprints.project_held`; pipeline 1.3.0);
+> - **OpenStreetMap is not named by D-1 and is not admitted**: OSM-only candidates (540 990 unflagged in the run
+>   counted below) and groups with an OSM member stay candidates. Whether OSM footprints count as "project-held
+>   footprint information" is a question for the Owner, not something this implementation assumed;
+> - an incorrect footprint is withdrawn with `lifecycle.withdraw_incorrect_footprint` (a retirement with its reason
+>   and, where known, a `replaced_by` link), corrected in place with `refine_geometry`, or — two identities of one
+>   building — with `correct_duplicate`. The `wsp_id`, its ledger row, admission, geometry versions, source references
+>   and every earlier event stay; the identifier is never issued again.
+>
+> No real candidate has been admitted yet: the full-scale registration is data population, scheduled after the
+> engineering phase (sequencing direction of 2026-12-01). The counts in item 5 are unchanged and describe the run.
 
 1. **Decision needed.** Which single-source candidates may be admitted automatically: which sources, whether a
    minimum source confidence applies (and its value, per source), and whether candidates flagged for review
@@ -77,6 +135,29 @@ review-band link to another candidate.
 
 ## D-2 Conditions for enabling automated cross-source merging
 
+> **D-2 — APPROVED, 4 December 2026** — Automatic real-world building matching is authorised across eligible source
+> evidence. Matching must retain evidence, scores, configuration and version information and support review,
+> reconciliation, correction and later calibration.
+>
+> **What was implemented (verified — 12 §14):**
+> - the authorisation is two `match_validation` rows with `basis = owner_authorisation`. The table rule that a
+>   *measured* production validation needs an independent reference is unchanged; the recommendation of item 4 (adopt
+>   the 05 §6.2 thresholds as approval criteria, measured first) was **not** what the Owner decided — those values stay
+>   provisional quality targets and no numeric threshold was approved or changed;
+> - a group M4 matched across the D-1 sources (unflagged, every member pair `likely_same` — the 0007 trigger still
+>   requires that) is admitted as one identity under `owner.d-1-d-2.cross-source`;
+> - the identity matcher has an operating configuration per scope (`match_config_promotion`). For production it is
+>   the unchanged M5.2 thresholds in the mode `automatic_unambiguous_match`: a candidate that is an unambiguous
+>   automatic-band match of ONE active building is attached to that building's identity without a reviewer
+>   (`identity_resolution` kind `automatic_match`, reversible). Two existing identities are never merged
+>   automatically; the review band, conflicts and one-to-many cases stay with the reviewers;
+> - every proposal keeps its features, score, source records with releases, geometry versions, matcher id and
+>   configuration hash; a wrong automatic match is reversed (`registration.reverse_resolution`) without erasing it.
+>
+> **Not claimed:** any precision or recall on real buildings. The consequence stated in item 5 ("at a precision of
+> exactly 0.97 about 3 % … would be wrong merges; the true figure is unknown until measured") still holds: the true
+> figure is unknown, and it is D-3 that measures it.
+
 1. **Decision needed.** The criteria under which a group of footprints from several sources may be admitted as
    one asset without a reviewer: the metrics, their thresholds, the size and independence of the labelled
    reference, and who approves the measured result.
@@ -97,6 +178,16 @@ review-band link to another candidate.
    enabling it costs nothing in correctness: the groups remain candidates.
 
 ## D-3 Evidence sufficient for automated single-source admission; the reference sample
+
+> **D-3 — DEFERRED** — Independent real-world matching-quality evaluation using authorised staff/engineer reference
+> data remains scheduled for the post-engineering evaluation phase.
+>
+> **2026-12-04.** The first half of this entry — what evidence makes a single-source candidate admissible — is
+> answered by D-1 (the source alone). The second half, the reference sample, is not started. What exists is the
+> plumbing it will use, verified on synthetic labels only (12 §14.5): label sets with a declared purpose and no pair
+> shared between calibration and evaluation, measurement by county / source pair / stratum, versioned candidate
+> configurations, promotion with evidence and rollback. Item 3's "Safe default. No admission" is superseded by D-1;
+> "quality reported as NOT VERIFIED" stands.
 
 1. **Decision needed.** What evidence makes a single-source candidate admissible (source alone; source plus
    confidence; absence of review flags; a measured precision for the stratum), and the commissioning of the
@@ -201,6 +292,8 @@ Decisions raised by the implementation itself:
 
 Decisions raised by M5.1b (the hardening pass). D-1 … D-9 above are unchanged and still outstanding; M5.1b decided
 none of them, installed no policy, labelled no pair and enabled nothing.
+*(2026-12-04: true of M5.1b when it was written. D-1 and D-2 were approved on 4 December 2026 and D-3 is deferred —
+see the top of this register.)*
 
 ## D-10 The full-scale acceptance run: a fresh cluster, or the historical one continued
 
@@ -268,6 +361,7 @@ none of them, installed no policy, labelled no pair and enabled nothing.
 > it is not a privacy decision. **OD-12** ([M5.2 register](../m5-2/owner-decision-register.md)) is the database-level
 > read restriction for dwelling-level records; it is a different entry with its own state. Where an older report
 > lists "D-1 … D-12" as open, D-12 is no longer part of that list.
+> *(2026-12-04: nor are D-1 and D-2 — approved 4 December 2026 — or D-10, decided 2026-12-01.)*
 
 1. **Decision needed.** Confirm two rules migration `0008` turns on: (a) nothing can be added to the candidates,
    members, footprint keys or pairs of a run once its import is complete; (b) a cross-reference whose

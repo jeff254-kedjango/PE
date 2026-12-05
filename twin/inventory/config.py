@@ -88,6 +88,29 @@ SOURCES = {
                        "OPEN (Q-08, ADR-0008)",
         "attribution": "© OpenStreetMap contributors",
     },
+    # 1.3.0 — the third source category of Owner decision D-1 (approved 4 December 2026): building documents and
+    # footprint information HELD BY THE PROJECT. Optional: it is ingested only when a run selects it (RunConfig.sources)
+    # and the acquisition manifest lists files with source = "project". A run that does not select it is unchanged —
+    # same rows, same processing_run_id.
+    "project": {
+        "source_key": "project",
+        "id_prefix": "prj",
+        "source_id": "footprints.project_held",
+        "catalogue_ref": "NOT APPLICABLE",
+        "name": "Project-held building documents and footprint information (GeoJSON-lines, one Feature per line)",
+        "provider": "Weespas PE (held by the project; the originator of each document is recorded in the acquisition manifest)",
+        "source_release": "UNKNOWN",   # replaced by the `source_release` the acquisition manifest states for the files
+        "source_crs": "EPSG:4326 (GeoJSON, RFC 7946 lon/lat)",
+        "native_id_kind": "none (records are addressed by file and line)",
+        "confidence_kind": "none unless properties.confidence is given by the document",
+        "observed_range": "UNKNOWN (stated per document, if at all)",
+        "licence_id": "licence:project_held",
+        "licence_statement": "per document, as recorded in the acquisition manifest; NOT VERIFIED. A document whose terms "
+                             "forbid keeping its geometry is not placed in the acquisition",
+        "licence_evidence_files": [],
+        "share_alike": "per document",
+        "attribution": "per document",
+    },
 }
 
 BOUNDARY_SOURCE = {

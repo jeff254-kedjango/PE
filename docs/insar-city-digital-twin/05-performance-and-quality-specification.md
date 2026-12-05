@@ -293,6 +293,23 @@ Builds on existing gates: ≥ 24 epochs (`_verify_prejoin.py`), coherence + `tre
 | Closure / unwrapping residual | Existing `closure_rms_rad` reported; threshold set in M7 |
 | External validation | vs GNSS or levelling where available; **no source identified** — reported as `NOT VALIDATED` |
 
+**Status note — 2026-12-04 (M7 engineering; the table above is unchanged).** Implemented in
+`InSAR-Final-main/backend/scripts/quality.py` and documented in `InSAR-Final-main/docs/DATASETS.md` §15:
+
+| Metric | Implementation status (2026-12-04) |
+|---|---|
+| Epoch count per stack ≥ 24 | Enforced before a join (`_verify_prejoin`, `join_insar`, every stack), in the manifest validator, and at the twin publication boundary. Tested on synthetic stacks |
+| Max temporal gap ≤ 36 days (provisional) | Flagged in the manifest, `datasets status`, `GET /health/dataset`, the bundle header and the sidebar; never a refusal, never concealed |
+| Measured fraction per ward | `python -m scripts.quality report --wards …`: per-ward fractions; buildings in no ward and wards without buildings are reported |
+| Velocity σ | Kept per building, summarised in the report, exposed by `GET /buildings/summaries` |
+| Closure / unwrapping residual | `closure_rms_rad` kept and reported. **The threshold is NOT set**: the MVP's interferogram network is a sequential chain (no triplets), so no real closure value exists to justify one. A configurable threshold (`INSAR_CLOSURE_RMS_MAX_RAD`) is implemented; final threshold validation is deferred to the real-data phase. "threshold set in M7" above is therefore open |
+| External validation | Mechanism implemented (GNSS / levelling reference file, operator-given radius and tolerance). No reference data exists: status `NOT VALIDATED` |
+| Freshness (provisional 90 days, 02 §4.4 `freshness`) | Reported by status, API, sidebar and summaries; the twin refuses to activate a stale satellite-derived AOI without an explicit override |
+
+Everything above was exercised with synthetic rasters and contract fixtures. That is not evidence of
+real-world county-scale quality: large-scale acquisition, processing and real-data validation are
+**NOT RUN — DEFERRED BY OWNER**.
+
 ### 6.7 Flood and landslide (M8 / M9)
 
 | Metric | Threshold |

@@ -391,8 +391,11 @@ def proposal(cur, proposal_uid: str) -> Optional[dict]:
     out["evidence"] = {
         "features": features, "m4_pairs": m4_pairs,
         "method": {"method_id": method, "config_sha256": cfg_sha, "config": cfg, "match_run_uid": mr_uid, "computed_at": mr_at},
-        "score_meaning": "an UNCALIBRATED rule-baseline rank (04 §3.3) — not a probability; the bands are provisional and "
-                         "enable nothing: every proposed match is decided by a reviewer"}
+        # 2026-12-04 (D-2 approved): the bands are no longer "enabling nothing" — where the automatic mode operates, an
+        # unambiguous automatic-band match of a candidate with one building is applied without a reviewer.
+        "score_meaning": "an UNCALIBRATED rule-baseline rank (04 §3.3) — not a probability; the bands are provisional. "
+                         "A proposal shown here waits for a reviewer's decision (an unambiguous match may be applied "
+                         "automatically where the automatic mode operates — Owner decision D-2)"}
     a = {"kind": "candidate" if out["proposal_kind"] == "candidate_asset" else "asset", "source_records": a_rec,
          "geometry_sha256": a_sha, "geometry": cand_geom if cand_geom is not None else a_asset_geom}
     if a["kind"] == "candidate":

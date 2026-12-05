@@ -10,16 +10,32 @@ from drifting (see services.proximity.set_location).
 No cross-DB foreign keys: ``user_uuid`` and ``property_uuid`` are synchronized UUIDs into
 the weespas/InSAR databases (architecture doc §3) — indexed string columns, stitched
 client-side, never SQL-joined.
+
+M7 (WP-C7): a Shop row is a SHOP LOCATION (``shop_id`` = ``shops.id``) of exactly one BUSINESS
+(``shops.business_id``, models/business.py), optionally associated with a BUILDING (``wsp_id``).
+The Seller stays the account's storefront profile; the business is the commercial entity.
 """
 from PE.commerce.models.geo import Geography
 from sqlalchemy import (
-    Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint,
+    Boolean, CheckConstraint, Column, DateTime, Float, ForeignKey, Index, Integer, String, Text,
+    UniqueConstraint, event, literal_column, text,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import Session, relationship
 from sqlalchemy.sql import func
+import json
 import uuid
 
 from PE.commerce.core.database import Base, utcnow
+from PE.commerce.models.business import Business, BusinessIdentityEvent
+
+# Shop.location_status: 'mapped' — the shop has a point (lat / lng / geog); 'unmapped' — it has none
+# yet (a shop location may exist before it is placed). An unmapped shop is in no building, is never
+# exported to the twin as a link and never appears in building discovery.
+LOCATION_MAPPED, LOCATION_UNMAPPED = "mapped", "unmapped"
+# Engineering bounds of the shop-location detail text (not product rules).
+FLOOR_MAX = UNIT_MAX = SHOP_NUMBER_MAX = 40
+ENTRANCE_MAX = 120
+WAYFINDING_MAX = 500
 
 
 class Seller(Base):
@@ -39,11 +55,19 @@ class Seller(Base):
     shops = relationship("Shop", back_populates="seller", cascade="all, delete-orphan")
 
 
+_LOCATION_KEY_WHERE = ("wsp_id IS NOT NULL AND building_identity_status = 'linked' "
+                       "AND (floor IS NOT NULL OR unit IS NOT NULL)")
+
+
 class Shop(Base):
     __tablename__ = "shops"
 
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()), index=True)
     seller_id = Column(String, ForeignKey("sellers.id"), nullable=False, index=True)
+    # The business this shop location belongs to — exactly one, always (M7). A Shop created without
+    # one joins its seller's INITIAL business (the before_flush hook at the end of this module — the
+    # same rule the M7 migration applied to every existing shop). Never changed by a building event.
+    business_id = Column(String, ForeignKey("businesses.id"), nullable=False, index=True)
     name = Column(String(160), nullable=False)
     # Seller-PUBLISHED business card (§8 shop profile hovercard). These are OPT-IN business
     # details the seller chooses to show buyers — NOT account PII (commerce owns no identity,
@@ -96,9 +120,20 @@ class Shop(Base):
     wsp_id = Column(String(64), nullable=True, index=True)
     building_identity_status = Column(String(16), nullable=True)
     building_identity_checked_at = Column(DateTime(timezone=True), nullable=True)
-    # Dual-path location: floats (fallback + stitch payload) + PostGIS geography (prod).
-    lat = Column(Float, nullable=False)
-    lng = Column(Float, nullable=False)
+    # Where in the building the shop is (M7, F-05) — all optional, owner-supplied, bounded text.
+    # Shown to the owner, and publicly only for a shop that building discovery lists (a LINKED shop).
+    # floor + unit are also part of the shop-location key (uq_shops_business_location below).
+    floor = Column(String(FLOOR_MAX), nullable=True)
+    unit = Column(String(UNIT_MAX), nullable=True)
+    shop_number = Column(String(SHOP_NUMBER_MAX), nullable=True)
+    entrance = Column(String(ENTRANCE_MAX), nullable=True)
+    wayfinding = Column(String(WAYFINDING_MAX), nullable=True)
+    # Dual-path location: floats (fallback + stitch payload) + PostGIS geography (prod). NULL together
+    # exactly when location_status = 'unmapped' (ck_shops_location_status; M7 — before it they were
+    # NOT NULL, and every existing row is 'mapped').
+    location_status = Column(String(16), nullable=False, default=LOCATION_MAPPED, server_default=LOCATION_MAPPED)
+    lat = Column(Float, nullable=True)
+    lng = Column(Float, nullable=True)
     # spatial_index=False: GeoAlchemy2's auto spatial-index DDL assumes SpatiaLite on
     # SQLite (CreateSpatialIndex) and would break the test path. The GiST index is declared
     # explicitly below instead — one source of truth, skipped cleanly on SQLite.
@@ -106,6 +141,7 @@ class Shop(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     seller = relationship("Seller", back_populates="shops")
+    business = relationship("Business", back_populates="shops")
     listings = relationship("Listing", back_populates="shop", cascade="all, delete-orphan")
 
     __table_args__ = (
@@ -123,6 +159,26 @@ class Shop(Base):
             func.lower(handle),
             unique=True,
             postgresql_where=(handle.isnot(None)),
+        ),
+        CheckConstraint(
+            "(location_status = 'mapped' AND lat IS NOT NULL AND lng IS NOT NULL) "
+            "OR (location_status = 'unmapped' AND lat IS NULL AND lng IS NULL)",
+            name="ck_shops_location_status",
+        ),
+        # Shop-location identity (F-07): within ONE business, one shop per (building, floor, unit) —
+        # compared case-insensitively, a missing floor / unit as ''. It applies only where the key
+        # exists: the shop is LINKED to a building and states a floor or a unit. It is scoped by
+        # business_id, so two shops of different businesses in one building — even in one unit — are
+        # never duplicates, and ``wsp_id`` alone is never unique. services/businesses.py and
+        # services/building_identity.py check it first (409 / reported for review); this is the backstop.
+        Index(
+            "uq_shops_business_location",
+            business_id, wsp_id,
+            func.coalesce(func.lower(floor), literal_column("''")),
+            func.coalesce(func.lower(unit), literal_column("''")),
+            unique=True,
+            postgresql_where=text(_LOCATION_KEY_WHERE),
+            sqlite_where=text(_LOCATION_KEY_WHERE),
         ),
     )
 
@@ -193,3 +249,48 @@ class ShopSubscription(Base):
         # "my follows" keyset, newest-first, scoped to the caller.
         Index("ix_shop_sub_user_created", "user_uuid", "created_at"),
     )
+
+
+# ----------------------------- a shop always has a business (M7) -----------------------------
+
+def initial_business(session: Session, seller: Seller) -> Business:
+    """The seller's INITIAL business — the one the M7 migration created for every existing seller —
+    found or, for a seller that has none yet, created (pending in ``session``, with its audit event).
+    Idempotent: ``businesses.origin_seller_id`` is UNIQUE, so a seller has at most one."""
+    if seller.id is None:                       # a pending seller: the PK default has not run yet
+        seller.id = str(uuid.uuid4())
+    for obj in session.new:
+        if isinstance(obj, Business) and obj.origin_seller_id == seller.id:
+            return obj
+    with session.no_autoflush:
+        found = session.query(Business).filter(Business.origin_seller_id == seller.id).one_or_none()
+    if found is not None:
+        return found
+    business = Business(id=str(uuid.uuid4()), owner_user_uuid=seller.user_uuid,
+                        trading_name=seller.display_name, origin_seller_id=seller.id)
+    session.add(business)
+    session.add(BusinessIdentityEvent(
+        business_id=business.id, actor=seller.user_uuid or "unknown", actor_kind="system",
+        event="business_created", detail=json.dumps({"origin": "seller_initial_business"}),
+    ))
+    return business
+
+
+@event.listens_for(Session, "before_flush")
+def _shop_joins_its_sellers_initial_business(session, _flush_context, _instances):
+    """A Shop about to be inserted WITHOUT a business joins its seller's initial business — exactly
+    what the migration did for the shops that existed before M7. This keeps every writer that knows
+    nothing of businesses (the personal-timeline shop, the demo seeders, a pre-M7 caller of POST
+    /shops) correct instead of failing on ``business_id NOT NULL``. A shop given a business is left alone."""
+    for obj in list(session.new):
+        if not isinstance(obj, Shop) or obj.business_id is not None or obj.business is not None:
+            continue
+        seller = obj.seller
+        if seller is None and obj.seller_id is not None:
+            seller = next((o for o in session.new if isinstance(o, Seller) and o.id == obj.seller_id), None)
+            if seller is None:
+                with session.no_autoflush:
+                    seller = session.get(Seller, obj.seller_id)
+        if seller is None:
+            continue                            # no seller either: the NOT NULL constraints answer
+        obj.business = initial_business(session, seller)

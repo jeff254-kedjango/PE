@@ -32,8 +32,9 @@ refuses a request that names other evidence), and ONE decision can be applied pe
 (ux_identity_adjudication_applied): a second, conflicting submission is recorded as refused. When the evidence
 changes later, the decision stays as it is and the matcher proposes the changed evidence anew, naming this decision.
 
-A new identity is created only by an admission under an approved policy that allows reviewer decisions. None is
-installed: until the owner approves one, split and physical_merge are refused — and say so.
+A new identity is created only by an admission under an approved policy that allows reviewer decisions; without one,
+split and physical_merge are refused — and say so. (Until 2026-12-04 none was installed. Migration 0015 installs
+`owner.d-1.reviewer/1` for production evidence: Owner decision D-2 sends ambiguous and conflicting cases here.)
 """
 from __future__ import annotations
 

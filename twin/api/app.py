@@ -34,7 +34,7 @@ from PE.twin.identity import keys as K
 from PE.twin.identity import matching as M
 from PE.twin.identity.admission import IdempotencyConflict
 
-from . import API_VERSION, audit, config, limits, queries as Q, tiles3d
+from . import API_VERSION, audit, config, contributions, limits, queries as Q, tiles3d
 from .auth import Principal, authenticate, reviewer
 from .errors import ApiError
 from .session_authority import SessionAuthority
@@ -135,14 +135,26 @@ class _Json(JSONResponse):
 class _BodyLimit:
     """Refuses a request body larger than `max_bytes` BEFORE anything reads or parses it — and therefore before
     authentication, which FastAPI resolves after the body. A declared Content-Length is refused at once; a body
-    without one (chunked) is cut off when it passes the limit. Pure ASGI: the body is never buffered here."""
+    without one (chunked) is cut off when it passes the limit. Pure ASGI: the body is never buffered here.
+    `per_path` names the paths whose POST body has a limit of its own (M7: the contributed file)."""
+
+    def __init__(self, app, max_bytes: int, per_path: Optional[dict] = None):
+        self.app, self.default_max_bytes, self.per_path = app, max_bytes, dict(per_path or {})
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        return await _BodyLimited(self.app, self.per_path.get(scope.get("path"), self.default_max_bytes)
+                                  if scope.get("method") == "POST" else self.default_max_bytes)(scope, receive, send)
+
+
+class _BodyLimited:
+    """One request under one limit (see _BodyLimit)."""
 
     def __init__(self, app, max_bytes: int):
         self.app, self.max_bytes = app, max_bytes
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            return await self.app(scope, receive, send)
         declared = dict(scope.get("headers") or ()).get(b"content-length")
         state = {"seen": 0, "refused": False}
 
@@ -210,6 +222,10 @@ _WRITER_MEMBERSHIPS = """
              WHERE n.nspname = 'public' AND (c.relowner = r.oid
                    OR (c.relkind IN ('r', 'p') AND has_table_privilege(r.oid, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')))))
      ORDER BY 1"""
+# M7: the original bytes of contributed files (twin 0016) — false on a database that does not have the table yet.
+_READS_CONTRIBUTED_FILES = """
+    SELECT coalesce((SELECT has_table_privilege(c.oid, 'SELECT') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                      WHERE n.nspname = 'public' AND c.relname = 'contribution_original'), false)"""
 REVIEW_WRITE_TABLES = {"adjudication_request": ["INSERT"], "restricted_access_audit": ["INSERT"]}
 
 
@@ -229,12 +245,14 @@ def stored_idempotency_key(subject: str, key: str) -> str:
     return full if len(full) <= 200 else "sha256:" + hashlib.sha256(full.encode("utf-8")).hexdigest()
 
 
-def verify_credentials(read_engine, review_engine) -> list[str]:
+def verify_credentials(read_engine, review_engine, contribution_engine=None) -> list[str]:
     """What is wrong with the two database credentials of the API, as the DATABASE reports it (empty: nothing).
     The read credential may write nothing at all; the review credential may INSERT into the two request tables and
     nothing else. 'The API is read-only' is a property of the role — this is where it is checked, not assumed."""
     problems = []
-    for name, eng, allowed in (("TWIN_DATABASE_URL", read_engine, {}), ("TWIN_REVIEW_DATABASE_URL", review_engine, REVIEW_WRITE_TABLES)):
+    for name, eng, allowed in (("TWIN_DATABASE_URL", read_engine, {}), ("TWIN_REVIEW_DATABASE_URL", review_engine, REVIEW_WRITE_TABLES),
+                               # M7: the contribution credential files a submission and its bytes, and nothing else
+                               ("TWIN_CONTRIBUTION_DATABASE_URL", contribution_engine, contributions.CONTRIBUTION_WRITE_TABLES)):
         if eng is None:
             continue
         with eng.connect() as conn:
@@ -247,6 +265,7 @@ def verify_credentials(read_engine, review_engine) -> list[str]:
                                               "has_database_privilege(current_database(), 'CREATE')").scalar()
             may_temp = conn.exec_driver_sql("SELECT has_database_privilege(current_database(), 'TEMPORARY')").scalar()
             writers = [r[0] for r in conn.exec_driver_sql(_WRITER_MEMBERSHIPS)]
+            reads_originals = conn.exec_driver_sql(_READS_CONTRIBUTED_FILES).scalar()
             conn.rollback()
         if is_super:
             problems.append(f"{name}: role {user} is a superuser or may create roles / databases / bypass row security")
@@ -264,13 +283,16 @@ def verify_credentials(read_engine, review_engine) -> list[str]:
             problems.append(f"{name}: role {user} may create temporary tables (the role model grants no runtime role TEMPORARY)")
         if writers:
             problems.append(f"{name}: role {user} can SET ROLE to {', '.join(writers[:3])}, which may write, own or administer")
+        if reads_originals:
+            # M7: no credential of the API reads a contributed file back — the worker and the backup do
+            problems.append(f"{name}: role {user} may read the original bytes of contributed files (contribution_original)")
         missing = sorted(set(allowed) - set(have))
         if missing:
             problems.append(f"{name}: role {user} cannot INSERT into {', '.join(missing)}")
     return problems
 
 
-def create_app(env=None, *, read_engine=None, review_engine=None, authority=None) -> FastAPI:
+def create_app(env=None, *, read_engine=None, review_engine=None, authority=None, contribution_engine=None) -> FastAPI:
     """The application. `read_engine` / `review_engine` / `authority` are injected by tests; a deployment passes
     nothing and everything is built from the environment, with the readiness gate of twin/db.py."""
     env = os.environ if env is None else env
@@ -282,13 +304,16 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
     if review_engine is None and settings.review_database_configured:
         review_engine = twin_db.runtime_engine({**env, "TWIN_DATABASE_URL": env["TWIN_REVIEW_DATABASE_URL"]},
                                                application_name="twin-api-review", pool_size=2)
+    if contribution_engine is None and settings.contribution_database_configured:
+        contribution_engine = twin_db.runtime_engine({**env, "TWIN_DATABASE_URL": env["TWIN_CONTRIBUTION_DATABASE_URL"]},
+                                                     application_name="twin-api-contribution", pool_size=2)
     if authority is None:
         authority = SessionAuthority(settings.authority_url, settings.authority_secret, required=settings.authority_required,
                                      timeout_s=settings.authority_timeout_s, ca_bundle=settings.authority_ca_bundle)
 
     # The role separation is verified against the database, for injected engines as for configured ones: an API
     # started with the worker's (or an owner's) credential would work — and would not be read-only.
-    problems = verify_credentials(read_engine, review_engine)
+    problems = verify_credentials(read_engine, review_engine, contribution_engine)
     if problems:
         raise twin_db.ConfigurationError("twin API database credentials: " + "; ".join(problems))
 
@@ -305,18 +330,22 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
     # per-process backstops (limits.py says what they are not) and the budgeted log of refusals (audit.py)
     app.state.auth_failures = limits.WindowLimit(settings.auth_failures_per_minute)
     app.state.decisions = limits.WindowLimit(settings.decisions_per_minute)
+    app.state.contributions = limits.WindowLimit(settings.contributions_per_minute)
+    app.state.contribution_engine = contribution_engine
     app.state.denials = audit.DenialLog()
 
     def client_of(request: Request) -> tuple[str, bool]:
         return limits.client_address(request.client.host if request.client else None,
                                      request.headers.get("x-forwarded-for"), settings.trusted_proxies)
     app.state.client_of = client_of
-    app.add_middleware(_BodyLimit, max_bytes=config.MAX_BODY_BYTES)      # innermost: the request id exists by then
+    app.add_middleware(_BodyLimit, max_bytes=config.MAX_BODY_BYTES,      # innermost: the request id exists by then
+                       per_path={config.CONTRIBUTION_PATH: contributions.C.MAX_BYTES})
     if settings.allowed_hosts:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.allowed_hosts))
     if settings.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"],
-                           allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Access-Reason", "X-Request-ID"],
+                           allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Access-Reason", "X-Request-ID",
+                                          "Contribution-Declaration", "Contribution-Filename", "Content-SHA256"],
                            expose_headers=["X-Request-ID"], max_age=600)
 
     # ---- plumbing ---------------------------------------------------------------------------------------------------
@@ -512,7 +541,8 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
              summary="Who the session is and what it may do")
     def me(p: Principal = Depends(authenticate)):
         perms = ["assets:read"] + (["candidates:read", "proposals:read", "review-queue:read", "adjudications:write",
-                                    "restricted:read"] if p.is_reviewer else [])
+                                    "restricted:read"] if p.is_reviewer else []) + (
+            ["contributions:write", "contributions:read-own"] if p.is_contributor else [])
         return {"subject": p.subject, "role": p.role, "is_reviewer": p.is_reviewer, "permissions": perms,
                 "reviewer_roles": list(settings.reviewer_roles), "review_grant": p.review_grant}
 
@@ -757,10 +787,13 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
             page = Q.proposals(cur, state="open", band=band, kind=None, county=county, review_required=True, wsp_id=None,
                                cursor=cursor, limit=_limit(limit))
             summary = Q.queue_summary(cur)
+            # 2026-12-04 (Owner decision D-2): what operates is the configuration PROMOTED for the evidence this
+            # database holds (migration 0015) — no longer a constant "automatic matching is disabled".
+            cur.execute("SELECT EXISTS (SELECT 1 FROM m4_run WHERE evidence_class = 'real_data')")
+            state = M.operating_state(cur, "production" if cur.fetchone()[0] else "test_fixture")
         return {**page, "summary": summary,
-                "operating_mode": {"mode": M.DEFAULT_CONFIG["operating_mode"],
-                                   "meaning": "automatic matching is disabled: every proposed match waits for a reviewer",
-                                   "policy_status": M.POLICY_STATUS}}
+                "operating_mode": {k: state[k] for k in ("mode", "meaning", "policy_status", "scope", "config_sha256",
+                                                         "config_version", "approval_ref")}}
 
     @app.get("/v1/review-queue/rate", tags=["review"], responses=_ERRORS,
              summary="[reviewer] The review-queue rate of a run, with numerator, denominator and breakdowns")
@@ -876,6 +909,10 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
 
     # ---- M6: LoD1 building tiles and terrain (twin/api/tiles3d.py) --------------------------------------------------
     tiles3d.register(app, settings, responses=_ERRORS)
+
+    # ---- M7: CSV data contribution (twin/api/contributions.py) -----------------------------------------------------
+    contributions.register(app, settings, engine=contribution_engine, reading=reading, rid=_rid, audit_fields=_audit_fields,
+                           json_default=_json_default, json_response=_Json, responses=_ERRORS)
     return app
 
 

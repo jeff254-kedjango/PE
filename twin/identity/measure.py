@@ -1,7 +1,8 @@
 """Measurement — never a verdict by itself. Two things M5.1 prepares and cannot yet prove:
 
   match quality (05 §6.2)   auto-merge precision ≥ 0.97, match recall ≥ 0.90, on ≥ 500 labelled pairs per county.
-                            These thresholds are PROPOSED. `match_quality()` computes precision and recall from
+                            These thresholds are PROPOSED (provisional quality targets: Owner decision D-2 of
+                            4 December 2026 authorised automatic matching and approved none of them). `match_quality()` computes precision and recall from
                             labels stored in match_label; it reports PASS / FAIL only for an independent
                             reference with enough pairs, and NOT_VERIFIED otherwise. No labels exist today.
   identity stability        ≥ 0.99 of wsp: identifiers unchanged across two consecutive source releases (PROPOSED).
@@ -57,8 +58,9 @@ def match_quality(conn, label_set_id: str, counties: tuple = COUNTIES) -> dict:
         out.append(rec)
     overall = "FAIL" if "FAIL" in statuses else ("PASS" if statuses and all(s == "PASS" for s in statuses) else "NOT_VERIFIED")
     return {"label_set_id": label_set_id, "reference_class": row[0], "status": overall, "targets": PROPOSED_TARGETS,
-            "targets_status": "PROPOSED — not approved; a PASS here enables nothing by itself (match_validation is "
-                              "written by a reviewed migration with the owner's approval reference)",
+            "targets_status": "PROPOSED — not approved (provisional quality targets); a PASS here enables nothing by itself "
+                              "(a measured match_validation is written by a reviewed migration with the owner's approval "
+                              "reference; the evaluation itself is D-3, deferred)",
             "counties": out}
 
 
@@ -152,7 +154,9 @@ def identity_stability(conn, run_a: str, run_b: str) -> dict:
                     WHERE o.run_no IN (%(a)s, %(b)s)""", p)
     rel_a, rel_b, rel_all = cur.fetchone()
     classes = (runs[run_a][1], runs[run_b][1])
-    cur.execute("SELECT count(*) FROM match_validation WHERE scope = 'production'")
+    # 2026-12-04: only a MEASURED validation counts. The rows migration 0015 wrote for Owner decision D-2 are an
+    # authorisation of automatic matching (basis = owner_authorisation), not a measurement — D-3 is deferred.
+    cur.execute("SELECT count(*) FROM match_validation WHERE scope = 'production' AND basis = 'measured_validation'")
     validated = cur.fetchone()[0] > 0
     reasons = []
     if run_a == run_b:
@@ -162,7 +166,8 @@ def identity_stability(conn, run_a: str, run_b: str) -> dict:
     if classes != ("real_data", "real_data"):
         reasons.append(f"evidence classes {classes[0]} / {classes[1]}: only real data over consecutive source releases can verify the target")
     if not validated:
-        reasons.append("no approved matching validation exists (match_validation): the policy that resolved the candidates is provisional")
+        reasons.append("no measured matching validation exists (match_validation): automatic matching is authorised (D-2, "
+                       "4 December 2026) but its thresholds are provisional and its real-world accuracy is not measured (D-3 deferred)")
     frac = same / total if total else None
     status = "NOT_VERIFIED" if reasons or frac is None else ("PASS" if frac >= PROPOSED_TARGETS["identity_stability"] and not other else "FAIL")
     return {"run_a": run_a, "run_b": run_b, "evidence_class": classes[0], "evidence_class_b": classes[1],

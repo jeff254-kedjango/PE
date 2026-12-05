@@ -28,7 +28,7 @@ from .api_support import Api, api, keys  # noqa: F401
 from .operations_support import SCENARIO, ops, point, reviewer_engine, simulated_provenance, ws1_runs, ws1_template  # noqa: F401
 from .test_identity_matching import setup_scenarios
 
-RUNTIME = ("twin_api", "twin_reviewer", "twin_worker")
+RUNTIME = ("twin_api", "twin_reviewer", "twin_contributor", "twin_worker")      # twin_contributor: M7 (twin 0016)
 
 
 def q(engine, sql: str, **kw) -> list:
@@ -46,7 +46,7 @@ def refused(engine, sql: str, match: str, **kw) -> None:
 
 # ---- the matrix ------------------------------------------------------------------------------------------------------
 def privilege_matrix(su) -> dict:
-    roles = ("twin_api", "twin_reviewer", "twin_worker", "twin_backup", "twin_migrator", "twin_owner")
+    roles = ("twin_api", "twin_reviewer", "twin_contributor", "twin_worker", "twin_backup", "twin_migrator", "twin_owner")
     m: dict = {"server_version": q(su, "SHOW server_version")[0][0], "roles": {}}
     for name, sup, inherit, createrole, createdb, login, bypass, repl in q(su, """
             SELECT rolname, rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin, rolbypassrls, rolreplication
@@ -74,7 +74,7 @@ def privilege_matrix(su) -> dict:
             ("total", "select", "insert", "update", "delete", "truncate", "references", "trigger", "owned"), row)) for k, *row in rel}
         r["insert_tables"] = [x[0] for x in q(su, """SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND has_table_privilege(:r, c.oid, 'INSERT') ORDER BY 1""", r=role)] \
-            if role in ("twin_api", "twin_reviewer", "twin_backup") else "(see relations)"
+            if role in ("twin_api", "twin_reviewer", "twin_contributor", "twin_backup") else "(see relations)"
         r["sequences_usage_or_update"] = q(su, """SELECT count(*) FROM pg_sequence s JOIN pg_class c ON c.oid = s.seqrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'
              AND has_sequence_privilege(:r, s.seqrelid, 'USAGE, UPDATE')""", r=role)[0][0]
@@ -177,7 +177,13 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     rev_t = R["twin_reviewer"]["relations"]["tables"]
     assert R["twin_reviewer"]["insert_tables"] == ["adjudication_request", "restricted_access_audit"]
     assert (rev_t["update"], rev_t["delete"]) == (0, 0) and R["twin_reviewer"]["sequences_usage_or_update"] == 0
-    assert rev_t["select"] == rev_t["total"] == api_t["select"]
+    # … except the one restricted-read table (M7: the original bytes of a contributed file), which neither reads
+    assert rev_t["select"] == api_t["select"] == rev_t["total"] - 1 == api_t["total"] - 1
+    # twin_contributor (M7): INSERT into exactly its two tables; no UPDATE / DELETE; no sequence; the same reads
+    con_t = R["twin_contributor"]["relations"]["tables"]
+    assert R["twin_contributor"]["insert_tables"] == ["contribution_original", "contribution_submission"]
+    assert (con_t["update"], con_t["delete"]) == (0, 0) and R["twin_contributor"]["sequences_usage_or_update"] == 0
+    assert con_t["select"] == api_t["select"]
     # twin_worker: writes rows (the triggers decide which); owns and administers nothing
     assert R["twin_worker"]["relations"]["tables"]["insert"] > 0
     # the only role that bypasses row security is the backup role; the only membership is migrator → owner

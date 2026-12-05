@@ -35,6 +35,7 @@ ROUTES = [
     ("GET", "/buildings/at-date?aoi=huruma&date=2024-06-01&minlon=36.8&minlat=-1.3&maxlon=36.9&maxlat=-1.2"),
     ("GET", "/buildings/100000/timeseries?aoi=huruma"),
     ("GET", "/risk-summary?aoi=huruma"),
+    ("GET", "/buildings/summaries?aoi=huruma&limit=5"),
 ]
 
 

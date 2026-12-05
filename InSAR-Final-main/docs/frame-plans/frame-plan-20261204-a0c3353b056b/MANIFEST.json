@@ -1,0 +1,78 @@
+{
+ "catalogue_files": [
+  {
+   "county": "mombasa",
+   "file": "mombasa.geojson",
+   "retrieved_utc": "2026-12-04T20:18:32Z",
+   "scenes": 221,
+   "sha256": "a60919440d460d186772ccae9fc023d727eb8c9c5fa79114f96ec6d2f6fe79a0"
+  },
+  {
+   "county": "nairobi",
+   "file": "nairobi.geojson",
+   "retrieved_utc": "2026-12-04T20:18:36Z",
+   "scenes": 175,
+   "sha256": "edd553386fe48fcda4e36faeac6dea13c4a514922be160e4791e6688fea12c26"
+  },
+  {
+   "county": "nakuru",
+   "file": "nakuru.geojson",
+   "retrieved_utc": "2026-12-04T20:18:42Z",
+   "scenes": 280,
+   "sha256": "476327f86480ce93792b584efbe76d7e36729f41624d7d5c1f2e9d3fa8ab478a"
+  }
+ ],
+ "files": [
+  {
+   "bytes": 414315,
+   "path": "frame-plan.json",
+   "sha256": "92cd8d6c6afd88e6845d9ee1eb767aad4b3aeec20069621cf01dcdb99f98ac76"
+  },
+  {
+   "bytes": 13500,
+   "path": "frame-plan.md",
+   "sha256": "80c6bcbe6c86a52da39a699152a07067db1ca3696af1e469fd15d2cbea5b4c8b"
+  },
+  {
+   "bytes": 64069,
+   "path": "wards.csv",
+   "sha256": "50be3e5303dcdb6d6731be7bcd31de4b05ecf804e31512b826eb77d24bda0875"
+  }
+ ],
+ "format": "pe-insar-frame-plan-manifest/1",
+ "generated_utc": "2026-12-04T20:59:08Z",
+ "inputs": {
+  "catalogue": {
+   "boundaries_sha256_recorded_at_fetch": "61801055936be31ac8655631f998c8b468a9202045466ef0d86e72ebd91edce2",
+   "catalogue_json_sha256": "cf10c5b5d6a100aa78ec38309801e2f96104a913036b19c940e39dc5d9e03ffa",
+   "endpoint": "https://api.daac.asf.alaska.edu/services/search/param",
+   "format": "pe-insar-s1-catalogue/1",
+   "source": "Alaska Satellite Facility (ASF DAAC) search API — Copernicus Sentinel-1 acquisition metadata"
+  },
+  "county_boundaries": {
+   "bytes": 5728988,
+   "catalogue_ref": "DS-ADM-001 geoBoundaries ADM1 (ADR-0012 operational baseline)",
+   "member": "geoBoundaries-KEN-ADM1.geojson",
+   "member_sha256": "a3e073594494eb740e42fadec63acda982f6a745bb64ee4aa152453ccc46f94e",
+   "path": "geoBoundaries-KEN-ADM1-all.zip",
+   "sha256": "61801055936be31ac8655631f998c8b468a9202045466ef0d86e72ebd91edce2"
+  },
+  "ward_boundaries": {
+   "bytes": 6575017,
+   "catalogue_ref": "DS-ADM-001 geoBoundaries ADM3 (ADR-0012 interim; not ingested into the twin)",
+   "member": "geoBoundaries-KEN-ADM3.geojson",
+   "member_sha256": "904690cd7680e0ae99eb812955c23650b037476bb42e6aea7ba3cb2173b843cf",
+   "path": "geoBoundaries-KEN-ADM3-all.zip",
+   "sha256": "2cfeddd5dca7800b214a8c67b401b10030ed015954eb6345738c707a6755d4c4"
+  }
+ },
+ "plan_id": "frame-plan-20261204-a0c3353b056b",
+ "planner": {
+  "code_sha256": {
+   "counties.py": "24f940ef86160d8a2b5c4f0a441ca2e655d8706d92d36be6ca3b97318a7eff98",
+   "frame_plan.py": "332b270c6c4831295189098896acfc8a317c9df9247fdd3bafd4645f43462a56",
+   "quality.py": "1d2eeeca95dfabb6d490efa0042dcb44ea0edaffddf6b552eeb795cd48651757"
+  },
+  "module": "scripts.frame_plan"
+ }
+}

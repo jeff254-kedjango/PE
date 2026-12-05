@@ -137,6 +137,10 @@ def validate_aoi_entry(code: str, entry: dict) -> list[str]:
                     f"got {c['horizontal_drift']!r})")
     if "measured" not in deform and mode != "none":
         errs.append(f"{code}: processed mode {mode!r} but no measured deformation")
+    # The ≥ 24-epoch gate, at the manifest (M7; scripts/quality.py): measured velocity records the epoch
+    # count of every stack it came from, and none is below the floor.
+    from scripts import quality
+    errs += quality.entry_temporal_errors(code, entry)
     lims = entry.get("limitations")
     if not isinstance(lims, list) or NO_SAFETY_CLAIM not in lims:
         errs.append(f"{code}: entry lacks the disclosure {NO_SAFETY_CLAIM!r}")

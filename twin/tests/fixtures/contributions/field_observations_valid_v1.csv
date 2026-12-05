@@ -1,0 +1,5 @@
+record_id,quantity,value,value_text,unit,observed_at,x,y,method,uncertainty,uncertainty_kind,position_accuracy_m,position_accuracy_basis,equipment,equipment_serial,calibration_ref,calibration_date
+SYN-0001,settlement_reference,-3.2,,mm,2026-10-10T09:15:00+03:00,36.8219,-1.2921,synthetic levelling fixture,0.5,1sigma,0.02,synthetic fixture value,SYNTHETIC level,SYN-LVL-1,SYN-CAL-1,2026-09-01
+SYN-0002,settlement_reference,-1.1,,mm,2026-10-10T10:05:00+03:00,36.8231,-1.2933,synthetic levelling fixture,0.5,1sigma,0.02,synthetic fixture value,SYNTHETIC level,SYN-LVL-1,SYN-CAL-1,2026-09-01
+SYN-0003,building_height,12.5,,m,2026-10-11T08:00:00+03:00,36.8242,-1.2945,synthetic tape fixture,,,,,,,,
+SYN-0004,facade_condition,,synthetic: no visible cracking,1,2026-10-11T08:20:00+03:00,36.8250,-1.2950,synthetic visual fixture,,,,,,,,

@@ -73,7 +73,8 @@ def export_from_registry(conn, processing_run_id: str, scope: str, source: str) 
     SELECT, nothing is written or issued. `conn` is a SQLAlchemy connection of a role that may read the view.
 
     A wsp_id that several candidates of the run resolve to is NOT exported: which footprint is that building's
-    canonical geometry is the open decision D-2, so those candidates stay candidates in 3D (they are counted).
+    canonical geometry is not decided (it was "the open decision D-2" until 2026-12-04; D-2 as approved authorises
+    matching and does not choose a canonical outline), so those candidates stay candidates in 3D (they are counted).
     -> (identity-map document, {"pairs", "wsp_ids_with_several_candidates", "candidates_left_as_candidates"})
     """
     if scope not in ("test", "registry"):

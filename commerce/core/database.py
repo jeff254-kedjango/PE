@@ -122,6 +122,8 @@ def _create_tables(bind) -> None:
     if bind.dialect.name == "postgresql":
         _apply_additive_columns(bind)
         _apply_search_indexes(bind)
+    elif bind.dialect.name == "sqlite":
+        _upgrade_sqlite_business_identity(bind)
 
     # Seed the Nairobi-metro neighbourhood rectangles (§8 Chunk C+). Idempotent: INSERT OR
     # IGNORE / ON CONFLICT DO NOTHING per slug — a restart on an already-seeded DB is a
@@ -383,6 +385,65 @@ _ADDITIVE_DDL: tuple[str, ...] = (
     "ALTER TABLE shops ADD COLUMN IF NOT EXISTS building_identity_status VARCHAR(16)",
     "ALTER TABLE shops ADD COLUMN IF NOT EXISTS building_identity_checked_at TIMESTAMPTZ",
     "CREATE INDEX IF NOT EXISTS ix_shops_wsp_id ON shops (wsp_id)",
+    # ---------------------------------------------------------------------------------------------
+    # M7 / WP-C7 — business identity (models/business.py, models/seller.py). ``businesses``,
+    # ``business_identity_events`` and ``shop_building_reviews`` are NEW tables: create_all (which
+    # always runs before this list) made them. What follows upgrades a ``shops`` table that predates
+    # M7, additively — nothing is renamed or dropped, no shop row is created, deleted or re-keyed:
+    #   1) ADD shops.business_id, nullable (there is no constant default for "this shop's business");
+    #   2) ONE initial business per existing seller that has none (``origin_seller_id`` UNIQUE + ON
+    #      CONFLICT DO NOTHING ⇒ idempotent, and safe against a worker creating the same business at
+    #      the same moment). Its trading name is the seller's storefront name; a legal name and a
+    #      registration reference are unknown and stay NULL — nothing is invented. gen_random_uuid()
+    #      is core PostgreSQL (13+). It runs ONLY while shops.business_id is still nullable — i.e. in
+    #      the one transaction that migrates a pre-M7 database: afterwards a business is created by its
+    #      owner (POST /businesses) or as a seller's initial business on its first shop, never by a boot;
+    #   3) its audit event (business_identity_events), once per migrated business;
+    #   4) every shop without a business joins its seller's initial business;
+    #   5) SET NOT NULL (idempotent; validates that step 4 left no shop behind) + the index.
+    # Steps 2 – 4 are no-ops on every later boot (guarded as described / NOT EXISTS / IS NULL) and on
+    # a fresh database. The whole list runs in one transaction under the schema advisory lock.
+    "ALTER TABLE shops ADD COLUMN IF NOT EXISTS business_id VARCHAR REFERENCES businesses(id)",
+    "INSERT INTO businesses (id, owner_user_uuid, trading_name, status, origin_seller_id, created_at, updated_at) "
+    "SELECT gen_random_uuid()::text, s.user_uuid, s.display_name, 'active', s.id, COALESCE(s.created_at, now()), now() "
+    "FROM sellers s WHERE NOT EXISTS (SELECT 1 FROM businesses b WHERE b.origin_seller_id = s.id) "
+    "AND EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema = current_schema() "
+    "AND c.table_name = 'shops' AND c.column_name = 'business_id' AND c.is_nullable = 'YES') "
+    "ON CONFLICT DO NOTHING",
+    "INSERT INTO business_identity_events (id, business_id, shop_id, actor, actor_kind, event, detail, created_at) "
+    "SELECT gen_random_uuid()::text, b.id, NULL, 'commerce schema upgrade (M7)', 'migration', 'business_created', "
+    "'{\"origin\": \"seller_initial_business\"}', now() "
+    "FROM businesses b WHERE b.origin_seller_id IS NOT NULL AND NOT EXISTS ("
+    "SELECT 1 FROM business_identity_events e WHERE e.business_id = b.id AND e.event = 'business_created')",
+    "UPDATE shops sh SET business_id = b.id FROM businesses b "
+    "WHERE sh.business_id IS NULL AND b.origin_seller_id = sh.seller_id",
+    "ALTER TABLE shops ALTER COLUMN business_id SET NOT NULL",
+    "CREATE INDEX IF NOT EXISTS ix_shops_business_id ON shops (business_id)",
+    # Shop-location detail (F-05) — all nullable: an existing shop simply has none.
+    "ALTER TABLE shops ADD COLUMN IF NOT EXISTS floor VARCHAR(40)",
+    "ALTER TABLE shops ADD COLUMN IF NOT EXISTS unit VARCHAR(40)",
+    "ALTER TABLE shops ADD COLUMN IF NOT EXISTS shop_number VARCHAR(40)",
+    "ALTER TABLE shops ADD COLUMN IF NOT EXISTS entrance VARCHAR(120)",
+    "ALTER TABLE shops ADD COLUMN IF NOT EXISTS wayfinding VARCHAR(500)",
+    # A shop location may exist before it has a point (F-04): location_status 'mapped' | 'unmapped',
+    # every existing row backfilled 'mapped' (it has a point). lat / lng lose NOT NULL — a RELAXATION,
+    # the one statement here that is not an ADD (no value changes; DROP NOT NULL is idempotent) — and
+    # the CHECK ties the two together so a mapped shop can never lose its point silently. The CHECK
+    # has no IF NOT EXISTS form, hence the catalogue guard.
+    "ALTER TABLE shops ADD COLUMN IF NOT EXISTS location_status VARCHAR(16) NOT NULL DEFAULT 'mapped'",
+    "ALTER TABLE shops ALTER COLUMN lat DROP NOT NULL",
+    "ALTER TABLE shops ALTER COLUMN lng DROP NOT NULL",
+    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_shops_location_status' "
+    "AND conrelid = 'shops'::regclass) THEN "
+    "ALTER TABLE shops ADD CONSTRAINT ck_shops_location_status CHECK ("
+    "(location_status = 'mapped' AND lat IS NOT NULL AND lng IS NOT NULL) "
+    "OR (location_status = 'unmapped' AND lat IS NULL AND lng IS NULL)); END IF; END $$",
+    # Shop-location identity (F-07; models/seller.py): per business, one LINKED shop per (building,
+    # floor, unit) where a floor or a unit is stated. Never ``wsp_id`` alone. No existing row can
+    # violate it: floor and unit did not exist before this list.
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_shops_business_location ON shops "
+    "(business_id, wsp_id, coalesce(lower(floor), ''), coalesce(lower(unit), '')) "
+    "WHERE wsp_id IS NOT NULL AND building_identity_status = 'linked' AND (floor IS NOT NULL OR unit IS NOT NULL)",
 )
 
 
@@ -413,10 +474,97 @@ _SEARCH_TRGM_DDL: tuple[str, ...] = (
 
 def _apply_additive_columns(bind=None) -> None:
     """Run the additive DDL (PostgreSQL only — SQLite tests build the current schema directly
-    via create_all, so they never need it). Each statement is idempotent."""
+    via create_all; the one SQLite upgrade is _upgrade_sqlite_business_identity). Each statement is
+    idempotent."""
     with (bind if bind is not None else engine).begin() as conn:
         for stmt in _ADDITIVE_DDL:
             conn.execute(text(stmt))
+
+
+def _upgrade_sqlite_business_identity(bind) -> None:
+    """The M7 upgrade (business identity) of a SQLite database whose ``shops`` table predates it.
+
+    SQLite is the development / test engine; until M7 it had no upgrade path at all (create_all builds
+    the current schema on an empty database and never alters an existing table). M7 changes ``shops``
+    in two ways ALTER TABLE cannot express on SQLite — a NOT NULL column without a default
+    (``business_id``) and a relaxed NOT NULL (``lat`` / ``lng``) — so this is SQLite's own documented
+    procedure for such a change (sqlite.org/lang_altertable.html §7): build the new table beside the
+    old one, copy every row, swap. It is the SQLite spelling of the PostgreSQL statements in
+    ``_ADDITIVE_DDL`` and has the same outcome: one initial business per existing seller, every shop
+    attached to its seller's, every shop row kept with its id and values, the table still named
+    ``shops``. One transaction (BEGIN IMMEDIATE: a second process waits, then finds it done); any
+    error — a row-count mismatch, a broken foreign key — rolls everything back. A no-op when
+    ``shops.business_id`` exists."""
+    import uuid
+
+    from sqlalchemy import column, insert, literal_column, select, table
+    from sqlalchemy.schema import CreateTable
+
+    from PE.commerce.models.seller import Shop
+
+    with bind.connect() as conn:
+        def columns(table: str) -> list[str]:
+            return [r[1] for r in conn.exec_driver_sql(f"PRAGMA table_info({table})")]
+
+        if "business_id" in columns("shops"):
+            return
+        conn.commit()                                   # PRAGMA foreign_keys is a no-op inside a transaction
+        enforced = conn.exec_driver_sql("PRAGMA foreign_keys").scalar()
+        conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        try:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            try:
+                old = columns("shops")
+                if "business_id" in old:                # another process upgraded it while we waited
+                    conn.rollback()
+                    return
+                before = conn.exec_driver_sql("SELECT count(*) FROM shops").scalar()
+                now = utcnow().replace(tzinfo=None).isoformat(sep=" ")
+                sellers = conn.exec_driver_sql(
+                    "SELECT s.id, s.user_uuid, s.display_name, s.created_at FROM sellers s "
+                    "WHERE NOT EXISTS (SELECT 1 FROM businesses b WHERE b.origin_seller_id = s.id) ORDER BY s.id").all()
+                for seller_id, user_uuid, display_name, created_at in sellers:
+                    business_id = str(uuid.uuid4())
+                    conn.exec_driver_sql(
+                        "INSERT INTO businesses (id, owner_user_uuid, trading_name, status, origin_seller_id, "
+                        "created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?)",
+                        (business_id, user_uuid, display_name, seller_id, created_at or now, now))
+                    conn.exec_driver_sql(
+                        "INSERT INTO business_identity_events (id, business_id, shop_id, actor, actor_kind, event, "
+                        "detail, created_at) VALUES (?, ?, NULL, 'commerce schema upgrade (M7)', 'migration', "
+                        "'business_created', '{\"origin\": \"seller_initial_business\"}', ?)",
+                        (str(uuid.uuid4()), business_id, now))
+                ddl = str(CreateTable(Shop.__table__).compile(dialect=conn.dialect))
+                if "CREATE TABLE shops (" not in ddl:
+                    raise RuntimeError("shops upgrade: unexpected CREATE TABLE statement; nothing was changed")
+                conn.exec_driver_sql(ddl.replace("CREATE TABLE shops (", "CREATE TABLE shops__m7 (", 1))
+                new = [c.name for c in Shop.__table__.columns]
+                kept = [c for c in new if c in old]
+                # every column the old table has, as it is; the shop's business from its seller's initial
+                # business; 'mapped' (every pre-M7 shop has a point)
+                target = kept + ["business_id"] + (["location_status"] if "location_status" not in old else [])
+                source = [literal_column(c) for c in kept] + [
+                    literal_column("(SELECT b.id FROM businesses b WHERE b.origin_seller_id = shops.seller_id)")] + (
+                    [literal_column("'mapped'")] if "location_status" not in old else [])
+                conn.execute(insert(table("shops__m7", *[column(c) for c in target]))
+                             .from_select(target, select(*source).select_from(table("shops"))))
+                after = conn.exec_driver_sql("SELECT count(*) FROM shops__m7").scalar()
+                if after != before:
+                    raise RuntimeError(f"shops upgrade copied {after} of {before} rows; nothing was changed")
+                conn.exec_driver_sql("DROP TABLE shops")
+                conn.exec_driver_sql("ALTER TABLE shops__m7 RENAME TO shops")
+                for index in Shop.__table__.indexes:
+                    index.create(conn)
+                broken = conn.exec_driver_sql("PRAGMA foreign_key_check").all()
+                if broken:
+                    raise RuntimeError(f"shops upgrade left {len(broken)} broken foreign key(s); nothing was changed")
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+        finally:
+            conn.exec_driver_sql(f"PRAGMA foreign_keys={'ON' if enforced else 'OFF'}")
+            conn.commit()
 
 
 def _apply_search_indexes(bind=None) -> None:

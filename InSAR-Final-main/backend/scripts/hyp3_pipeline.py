@@ -1,25 +1,51 @@
 """
-Build-time InSAR pipeline.
+Build-time InSAR pipeline driver: Sentinel-1 scene discovery, HyP3 ordering, and the processing
+chain that turns downloaded interferograms into a validated CANDIDATE dataset generation.
 
-This runs OFFLINE relative to the demo: kick it off ahead of time, let it bake,
-commit the resulting GeoParquet/DuckDB seed into the repo. The demo app never
-reaches out to ASF.
+This runs OFFLINE relative to the served app: the API never contacts ASF. Run from backend/:
 
-Pipeline:
-    1. asf_search    → discover S1 SLC scenes covering the AOI over the 24-month window
-    2. ASF HyP3      → submit InSAR_GAMMA jobs for sequential scene pairs
-    3. poll          → wait for completion, download zips
-    4. MintPy SBAS   → smallbaselineApp.py on the stack to get velocities & cumulative displ.
-    5. join          → spatial-join MintPy points to OSM building footprints
-    6. emit          → write GeoParquet + load into DuckDB
+    python -m scripts.hyp3_pipeline plan    [--aoi X]                       # 1  discover scenes
+    python -m scripts.hyp3_pipeline submit  [--aoi X] --watch               # 2-3 order, wait, download
+    python -m scripts.hyp3_pipeline process --aoi X --track ASCENDING/57    # 4-6 clip … join
+    python -m scripts.hyp3_pipeline process --aoi X --dry-run               # the commands, nothing run
 
-This file is a SKELETON. Each step contains the calls you need; comments mark the
-spots that require credentials, real disk space, and time. Don't run this on a
-laptop you also need for slides — MintPy is RAM-hungry.
+Stages, what executes each, and what each needs (D4, corrected 2026-12-04 — this docstring used to
+claim MintPy execution, joining and "seed commitment" while `run_mintpy` / `join_to_footprints`
+raised NotImplementedError):
 
-Credentials needed (set via env or ~/.netrc):
-    EARTHDATA_USER, EARTHDATA_PASS   (NASA Earthdata Login)
-    HYP3 uses the same credentials.
+    1. plan      asf_search               scenes over the AOI          anonymous catalogue query
+    2. submit    ASF HyP3 (hyp3_sdk)      InSAR_GAMMA pair jobs        Earthdata login (backend/.env)
+    3. watch     HyP3 + download          product zips → data/hyp3_work/<aoi>/   Earthdata login, disk
+    4. clip      scripts.clip_to_common_grid   one grid for every pair      gdalwarp of the MintPy conda env
+       reproject scripts.reproject_hyp3        EPSG:4326 mirror (GACOS)     gdalwarp of the MintPy conda env
+       mintpy    scripts.mintpy_run            SBAS inversion               the MintPy conda env
+                                                                           (scripts/setup_mintpy_env.sh)
+    5. verify    scripts._verify_prejoin       pre-join gates (≥ 24 epochs, GACOS, sane velocity)   h5py
+       join      scripts.join_insar --rebuild-db   MintPy rasters → footprints → Parquet + DuckDB +
+                                               manifest of a CANDIDATE generation, all validated     h5py, pyproj
+    6. activate  python -m scripts.datasets activate <id>   — a separate, explicit operator step
+                 (docs/DATASETS.md). Nothing is "committed into the repo": generations live under
+                 data/generations/ (git-ignored) and one becomes served only by activation.
+
+`process` drives stages 4-5 by running the same `python -m scripts.<module>` entry points an
+operator (and scripts/pipeline/tasks.py) runs by hand — no pipeline or scoring logic lives here.
+It stops at the first stage that fails and says which one and what it needs. It never falls back
+to synthetic data, and it never activates anything unless `--publish` is given.
+
+What this file does NOT do, and what is not available in every environment:
+  * MintPy is not a universal prerequisite of this host: SBAS can run elsewhere (ASF OpenSARLab,
+    docs/opensarlab_runbook.md) and its outputs be copied into data/mintpy/<aoi>_<DIRECTION>_<path>/;
+    `process --from-stage verify` then resumes at the gates. scripts/pipeline/tasks.py models that
+    hand-over as the `mintpy_gate` task.
+  * Earthdata is needed only to ORDER and DOWNLOAD HyP3 products (stages 2-3). Discovery is an
+    anonymous catalogue query; scripts/osl_fetch_hyp3.py re-downloads existing jobs on OpenSARLab.
+  * The locked test environment (ci/) has neither h5py, pyproj, GDAL nor MintPy: there the stages
+    are exercised with stubbed tools and small synthetic rasters (tests/test_hyp3_pipeline_stages.py).
+    A real end-to-end run of stages 2-5 on county data was NOT RUN — DEFERRED BY OWNER.
+  * Ordering is per single scene pair on one track; the job key has no along-track slice. A stack
+    that needs two scenes per epoch (scripts/frame_plan.py reports them) cannot be ordered here.
+
+Credentials for stages 2-3 (env or backend/.env): EARTHDATA_USER, EARTHDATA_PASS (HyP3 uses the same).
 """
 
 from __future__ import annotations
@@ -28,6 +54,7 @@ import argparse
 import json
 import os
 import random
+import subprocess
 import sys
 import time
 import zipfile
@@ -563,45 +590,121 @@ def _unzip(zip_path: Path, into: Path) -> None:
                     dst.write(chunk)
 
 
-def run_mintpy(stack_dir: Path) -> Path:
-    """Step 4. Run MintPy headlessly. Writes velocity.h5 and timeseries.h5."""
-    raise NotImplementedError(
-        "Write a smallbaselineApp config (smallbaselineApp.cfg) pointing at:\n"
-        "    mintpy.load.processor      = hyp3\n"
-        "    mintpy.load.unwFile        = <stack>/*/*unw_phase.tif\n"
-        "    mintpy.load.corFile        = <stack>/*/*corr.tif\n"
-        "    mintpy.load.demFile        = <stack>/*/*dem.tif\n"
-        "Then: subprocess.run(['smallbaselineApp.py', 'smallbaselineApp.cfg'], cwd=stack_dir)\n"
-        "Output: velocity.h5, timeseries.h5"
-    )
+# ---- stages 4-5: the processing chain, as the documented entry points --------------------------------
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+MINTPY_DIR = BACKEND_DIR / "data" / "mintpy"
+# In order. Each is one `python -m scripts.<module>` run from backend/ — the same commands as
+# scripts/_run_aoi_chain.sh and scripts/pipeline/tasks.py; what each needs is in the module docstring.
+STAGES = ("clip", "reproject", "mintpy", "verify", "join")
+_STAGE_NEEDS = {
+    "clip": "gdalwarp of the MintPy conda env and the HyP3 products under data/hyp3_work/<aoi>/",
+    "reproject": "gdalwarp of the MintPy conda env and the clipped products of the clip stage",
+    "mintpy": "the MintPy conda env (scripts/setup_mintpy_env.sh) — or run SBAS on OpenSARLab, copy its "
+              "outputs into data/mintpy/<aoi>_<DIRECTION>_<path>/ and resume with --from-stage verify",
+    "verify": "h5py and the MintPy outputs (velocity.h5, timeseries.h5) of the stack",
+    "join": "h5py, pyproj, the MintPy outputs and the footprints of the AOI (data/footprints/<aoi>.parquet)",
+}
 
 
-def join_to_footprints(mintpy_out: Path, footprints_geojson: Path) -> Path:
-    """Step 5. Spatial-join MintPy points to OSM building footprints. Emit GeoParquet.
+class StageFailed(RuntimeError):
+    """A processing stage did not complete. Carries the stage and what it needs."""
 
-    The deliverables here match the seeder's schema exactly:
-      - buildings.parquet            (one row per footprint)
-      - subsidence.parquet           (building_id, observation_date, displacement_mm, ...)
-    """
-    raise NotImplementedError(
-        "Approach:\n"
-        "  1. Use h5py to read mintpy_out/timeseries.h5 → array of (n_dates, n_y, n_x)\n"
-        "  2. Read mintpy_out/geo/geo_velocity.h5 lat/lon arrays for georeferencing\n"
-        "  3. For each footprint polygon, take the mean displacement over intersecting pixels\n"
-        "     weighted by coherence (drop pixels with coherence < 0.3)\n"
-        "  4. Write GeoParquet via geopandas.to_parquet(..., schema_version='1.0.0')"
-    )
+    def __init__(self, stage: str, detail: str):
+        super().__init__(f"[{stage}] {detail} — this stage needs {_STAGE_NEEDS[stage]}")
+        self.stage = stage
 
 
-def load_into_duckdb(parquet_dir: Path, db_path: Path):
-    """Step 6. Replace the demo DuckDB with real data using the same schema."""
-    import duckdb
-    con = duckdb.connect(str(db_path))
-    con.execute("INSTALL spatial; LOAD spatial;")
-    con.execute((parquet_dir.parent / "init_db.sql").read_text())  # init_db.sql is reused
-    con.execute(f"INSERT INTO buildings SELECT * FROM read_parquet('{parquet_dir}/buildings.parquet');")
-    con.execute(f"INSERT INTO subsidence_time_series SELECT * FROM read_parquet('{parquet_dir}/subsidence.parquet');")
-    con.close()
+def stage_command(stage: str, aoi_code: str, track: str = "ASCENDING/57", *, publish: bool = False
+                  ) -> tuple[list[str], dict[str, str]]:
+    """(`python -m …` arguments after the interpreter, extra environment) of one stage."""
+    if stage == "clip":
+        return ["-m", "scripts.clip_to_common_grid", "--aoi", aoi_code], {}
+    if stage == "reproject":
+        return ["-m", "scripts.reproject_hyp3", "--aoi", aoi_code, "--src", "data/hyp3_work_clipped"], {}
+    if stage == "mintpy":
+        # MintPy loads the EPSG:4326 mirror the reproject stage wrote (GACOS needs a geographic stack).
+        return (["-m", "scripts.mintpy_run", "--aoi", aoi_code, "--track", track],
+                {"HYP3_WORK_DIR": "data/hyp3_work_4326"})
+    if stage == "verify":
+        return ["-m", "scripts._verify_prejoin", "--aoi", aoi_code, "--track", track], {}
+    if stage == "join":
+        # --rebuild-db finalizes and validates the candidate generation; only --publish activates it.
+        return (["-m", "scripts.join_insar", "--aoi", aoi_code, "--track", track, "--rebuild-db"]
+                + (["--publish"] if publish else [])), {}
+    raise ValueError(f"unknown stage {stage!r} (stages: {', '.join(STAGES)})")
+
+
+def _run_module(args: list[str], env: dict[str, str]) -> int:
+    """Run `python <args>` from backend/ in this interpreter's environment; output goes to the
+    terminal. Returns the exit code."""
+    return subprocess.run([sys.executable, *args], cwd=str(BACKEND_DIR), env={**os.environ, **env}).returncode
+
+
+def run_stage(stage: str, aoi_code: str, track: str = "ASCENDING/57", *, publish: bool = False,
+              runner=None) -> None:
+    """Execute one stage; raise StageFailed (with what the stage needs) on a non-zero exit or when
+    the tool cannot be started. `runner` is injectable so tests can stand in for external tools."""
+    by_code(aoi_code)                                  # an unknown AOI fails here, before any tool runs
+    args, env = stage_command(stage, aoi_code, track, publish=publish)
+    try:
+        code = (runner or _run_module)(args, env)
+    except OSError as e:
+        raise StageFailed(stage, f"could not be started ({type(e).__name__}: {e})") from e
+    if code != 0:
+        raise StageFailed(stage, f"`python {' '.join(args)}` exited {code}")
+
+
+def run_mintpy(aoi_code: str, track: str = "ASCENDING/57", *, runner=None) -> Path:
+    """Step 4. MintPy SBAS for one (AOI, track) through scripts.mintpy_run (its own conda env, as a
+    subprocess). Returns the run directory, which must then hold velocity.h5 and timeseries.h5."""
+    run_stage("mintpy", aoi_code, track, runner=runner)
+    run_dir = MINTPY_DIR / f"{aoi_code}_{track.replace('/', '_')}"
+    missing = [n for n in ("velocity.h5", "timeseries.h5")
+               if not ((run_dir / n).exists() or (run_dir / "geo" / f"geo_{n}").exists())]
+    if missing:
+        raise StageFailed("mintpy", f"finished without {missing} in {run_dir}")
+    return run_dir
+
+
+def join_to_footprints(aoi_code: str, track: str = "ASCENDING/57", *, publish: bool = False,
+                       runner=None) -> None:
+    """Step 5. Pre-join gates, then scripts.join_insar: MintPy rasters joined to the AOI's footprints
+    into a CANDIDATE dataset generation whose Parquet, DuckDB and manifest are built and validated
+    (docs/DATASETS.md). The candidate is NOT served: activation is `--publish` here, or
+    `python -m scripts.datasets activate <id>` later. A failed gate or join leaves the active
+    generation untouched."""
+    run_stage("verify", aoi_code, track, runner=runner)
+    run_stage("join", aoi_code, track, publish=publish, runner=runner)
+
+
+def process(aoi_code: str, track: str = "ASCENDING/57", *, from_stage: str = "clip", publish: bool = False,
+            dry_run: bool = False, runner=None, log=print) -> list[dict]:
+    """Stages 4-5 in order from `from_stage`: clip → reproject → mintpy → verify → join. Returns one
+    record per stage ({stage, command, status}). `dry_run` runs nothing. Every stage is idempotent
+    (each script skips work already on disk), so re-running after a failure resumes."""
+    if from_stage not in STAGES:
+        raise ValueError(f"unknown stage {from_stage!r} (stages: {', '.join(STAGES)})")
+    by_code(aoi_code)
+    out: list[dict] = []
+    for stage in STAGES[STAGES.index(from_stage):]:
+        args, env = stage_command(stage, aoi_code, track, publish=publish)
+        rec = {"stage": stage, "command": " ".join([*(f"{k}={v}" for k, v in env.items()), "python", *args]),
+               "status": "planned" if dry_run else "running"}
+        out.append(rec)
+        log(f"  [{stage}] {rec['command']}" + ("  (dry run: not executed)" if dry_run else ""))
+        if dry_run:
+            continue
+        try:
+            if stage == "mintpy":
+                run_mintpy(aoi_code, track, runner=runner)
+            else:
+                run_stage(stage, aoi_code, track, publish=publish, runner=runner)
+        except StageFailed:
+            rec["status"] = "failed"
+            raise
+        rec["status"] = "done"
+    return out
 
 
 def plan(aoi: AOI) -> dict:
@@ -639,9 +742,19 @@ def plan(aoi: AOI) -> dict:
     }
 
 
-def _resolve_pairs(aoi: AOI, tracks_mode: str) -> list[ScenePair]:
+def parse_track(track: str) -> tuple[str, int]:
+    """("ASCENDING", 57) from "ASCENDING/57"."""
+    flight, _, path = str(track).partition("/")
+    if flight not in ("ASCENDING", "DESCENDING") or not path.isdigit():
+        raise ValueError(f"track must be ASCENDING/<path> or DESCENDING/<path>, got {track!r}")
+    return flight, int(path)
+
+
+def _resolve_pairs(aoi: AOI, tracks_mode: str, explicit: list[tuple[str, int]] | None = None) -> list[ScenePair]:
     """Resolve the scene pairs for an AOI under a track-selection mode.
 
+    - explicit:  exactly the given (flight, path) tracks (`submit --track`; county stacks are
+                 ordered this way — their tracks come from the frame plan, not from discovery).
     - "default": the configured `DEFAULT_TRACKS` track(s) — single best ASC stack.
     - "both":    the longest ascending AND longest descending chain (paths
                  discovered from the data, not hardcoded).
@@ -649,6 +762,11 @@ def _resolve_pairs(aoi: AOI, tracks_mode: str) -> list[ScenePair]:
     """
     scenes = search_scenes(aoi)
     pairs = make_pairs(scenes)
+    if explicit:
+        chosen = filter_to_tracks(pairs, explicit)
+        if not chosen:
+            raise RuntimeError(f"no scene pairs on {explicit} for {aoi.code}")
+        return chosen
     if tracks_mode == "all":
         return pairs
     if tracks_mode == "both":
@@ -687,7 +805,8 @@ def _cmd_submit(args: argparse.Namespace) -> None:
     plans: list[tuple[AOI, list[ScenePair]]] = []
     total_new = 0
     for aoi in aois:
-        pairs = _resolve_pairs(aoi, tracks_mode=args.tracks)
+        pairs = _resolve_pairs(aoi, tracks_mode=args.tracks,
+                               explicit=[parse_track(t) for t in (args.track or [])] or None)
         reusable = _count_reusable_on_disk(aoi.code, pairs)
         new = len(pairs) - reusable
         plans.append((aoi, pairs))
@@ -717,6 +836,21 @@ def _cmd_submit(args: argparse.Namespace) -> None:
             wait_and_download(b, WORK_DIR / aoi.code, hyp3=hyp3)
 
 
+def _cmd_process(args: argparse.Namespace) -> None:
+    """Stages 4-5 for one AOI and track; exits 1 naming the stage that failed."""
+    try:
+        process(args.aoi, args.track, from_stage=args.from_stage, publish=args.publish, dry_run=args.dry_run)
+    except KeyError as e:
+        sys.exit(f"ERROR: {e}")
+    except StageFailed as e:
+        sys.exit(f"ERROR: {e}. Nothing was activated; the active dataset generation is unchanged.")
+    if args.dry_run:
+        print("  dry run: nothing was executed")
+    elif not args.publish:
+        print("  ✓ chain complete: the join left a validated CANDIDATE generation (not active). "
+              "Activate: python -m scripts.datasets activate <generation id>")
+
+
 def _cmd_status(args: argparse.Namespace) -> None:
     """Quick status report: count of jobs per AOI in each terminal state."""
     hyp3 = _connect_hyp3()
@@ -738,6 +872,7 @@ def main():
 
         python -m scripts.hyp3_pipeline plan
         python -m scripts.hyp3_pipeline submit --watch
+        python -m scripts.hyp3_pipeline process --aoi huruma --track ASCENDING/57 [--dry-run]
         python -m scripts.hyp3_pipeline status
     """
     p = argparse.ArgumentParser(description="InSAR pipeline driver")
@@ -753,12 +888,24 @@ def main():
                        help="track selection. default=best ASC stack per AOI; "
                             "both=longest ASC + longest DESC chain (for vertical/EW); "
                             "all=every track ASF returns")
+    p_sub.add_argument("--track", action="append",
+                       help='order exactly this track, "<flight>/<path>" (repeatable); overrides --tracks')
     p_sub.add_argument("--all-tracks", action="store_true",
                        help="deprecated alias for --tracks all")
     p_sub.add_argument("--watch", action="store_true",
                        help="block until jobs finish and download products")
     p_sub.add_argument("-y", "--yes", action="store_true", help="skip confirmation prompt")
     p_sub.set_defaults(func=_cmd_submit)
+
+    p_proc = sub.add_parser("process", help="clip → reproject → MintPy → pre-join gates → join (candidate)")
+    p_proc.add_argument("--aoi", required=True, help="AOI code")
+    p_proc.add_argument("--track", default="ASCENDING/57", help='"<flight>/<path>", default ASCENDING/57')
+    p_proc.add_argument("--from-stage", choices=STAGES, default="clip",
+                        help="resume from this stage (e.g. verify, after SBAS ran on OpenSARLab)")
+    p_proc.add_argument("--publish", action="store_true",
+                        help="activate the generation after a successful join (default: candidate only)")
+    p_proc.add_argument("--dry-run", action="store_true", help="print the commands, run nothing")
+    p_proc.set_defaults(func=_cmd_process)
 
     p_stat = sub.add_parser("status", help="report HyP3 job state per AOI")
     p_stat.set_defaults(func=_cmd_status)

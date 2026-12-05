@@ -38,6 +38,7 @@ import numpy as np
 from scripts.aois import AOI, by_code
 from scripts import datasets
 from scripts import provenance as prov
+from scripts import quality
 from scripts.postprocess import (
     BUILDINGS_SCHEMA,
     SUBSIDENCE_SCHEMA,
@@ -735,9 +736,9 @@ def emit_parquet(
         print("  no buildings retained after coherence filter", file=sys.stderr)
         return
     T = len(dates)
-    if T < 24:
+    if T < quality.MIN_EPOCHS:
         raise RuntimeError(
-            f"too few observation dates ({T}) for STL decomposition; need T >= 24. "
+            f"too few observation dates ({T}) for STL decomposition; need T >= {quality.MIN_EPOCHS}. "
             f"Re-run with a longer date range or relax mintpy.network.minCoherence."
         )
 
@@ -1180,6 +1181,10 @@ def run_join(aoi: AOI, track: str) -> dict:
     # Look for a sibling descending stack. Present → real ASC+DESC vertical+EW
     # decomposition; absent → honest 1-look vertical with drift left unknown.
     desc_dir = _find_desc_run_dir(aoi.code)
+    if desc_dir is not None and desc_dir.resolve() == run_dir.resolve():
+        # The stack being joined IS the descending one (a county tile whose ascending stack is not
+        # available): one look direction — it is never decomposed against itself.
+        desc_dir = None
     stack_desc = None
     if desc_dir is not None:
         print(f"  found descending stack {desc_dir.name} → ASC+DESC decomposition")
@@ -1188,6 +1193,26 @@ def run_join(aoi: AOI, track: str) -> dict:
               f"heading={stack_desc.heading_deg:.1f}°")
     else:
         print(f"  no descending stack for {aoi.code} → 1-look vertical (drift unmeasured)")
+    # The ≥ 24-epoch gate applies to EVERY stack the join uses, before anything is written
+    # (scripts/quality.py; 05 §6.6). A short ascending stack stops the join. A short DESCENDING stack
+    # is not used at all: the AOI is then processed single-look and east-west drift stays unavailable —
+    # a stack below the floor never contributes a horizontal component.
+    try:
+        gate = quality.require_min_epochs(stack.dates, what=run_dir.name)
+    except quality.GateFailed as e:
+        sys.exit(f"pre-join gate failed: {e}")
+    gates = [(run_dir, gate)]
+    if stack_desc is not None:
+        try:
+            gates.append((desc_dir, quality.require_min_epochs(stack_desc.dates, what=desc_dir.name)))
+        except quality.GateFailed as e:
+            print(f"  ⚠ {e}: the descending stack is NOT used — processing single-look, east-west drift "
+                  "unavailable", file=sys.stderr)
+            stack_desc, desc_dir = None, None
+    for d, t in gates:
+        for g in t["gaps_over_limit"]:
+            print(f"  ⚠ {d.name}: temporal gap of {g['days']} days ({g['from']} → {g['to']}) exceeds the "
+                  f"provisional {quality.MAX_GAP_DAYS}-day limit — FLAGGED in the manifest", file=sys.stderr)
     fused = fuse_or_project(stack, stack_desc)
     if fused["mode"] == "decomposed_2look":
         print(f"  decomposed {fused['decomposed_frac']*100:.0f}% of coherent pixels "
@@ -1265,14 +1290,26 @@ def measured_entry(aoi: AOI, *, fp_path: Path, stacks: list, fused: dict, n_drif
     date_range = [min(dates), max(dates)]
     mode = "decomposition" if fused["mode"] == "decomposed_2look" and n_drift > 0 else "single_look"
     st0 = stacks[0][1]
-    quality = {"n_epochs": len(st0.dates), "coherence_median": float(np.nanmedian(st0.coherence)),
-               "coherence_floor": COH_MIN, "decomposed_fraction": float(fused.get("decomposed_frac", 0.0)),
-               "buildings_with_measured_drift": int(n_drift)}
+    # Per stack: epoch count (the ≥ 24 gate), first / last acquisition and every gap above the
+    # provisional 36-day limit — flagged here, in the entry's limitations, the status and the API.
+    stack_quality = []
+    for run_dir, st in stacks:
+        t = quality.temporal_check(st.dates)
+        stack_quality.append({"stack": run_dir.name, "orbit_direction": st.orbit_direction, **t})
+        for g in t["gaps_over_limit"]:
+            limitations.append(f"{run_dir.name}: temporal gap of {g['days']} days ({g['from']} → {g['to']}) exceeds "
+                               f"the provisional {quality.MAX_GAP_DAYS}-day limit (flagged, not concealed)")
+    layer_quality = {"n_epochs": len(st0.dates), "coherence_median": float(np.nanmedian(st0.coherence)),
+                     "coherence_floor": COH_MIN, "decomposed_fraction": float(fused.get("decomposed_frac", 0.0)),
+                     "buildings_with_measured_drift": int(n_drift), "stacks": stack_quality,
+                     "min_epochs": quality.MIN_EPOCHS, "max_gap_days": quality.MAX_GAP_DAYS,
+                     "temporal_gap_check": "flagged" if any(s["gaps_over_limit"] for s in stack_quality) else "within_limit",
+                     "external_validation": quality.NOT_VALIDATED}
 
     def _m(source: str, method: str, **kw) -> dict:
         return {"classification": "measured", "source": source, "method": method,
                 "source_id": ",".join(r.name for r, _ in stacks), "config_id": ";".join(config_ids),
-                "inputs": inputs, "date_range": date_range, "quality": quality,
+                "inputs": inputs, "date_range": date_range, "quality": layer_quality,
                 "limitations": limitations + kw.pop("limitations", []), **kw}
     fp_name = {"open_buildings": "Google Open Buildings", "osm": "OpenStreetMap"}[aoi.footprint_source]
     layers = {
@@ -1309,11 +1346,68 @@ def measured_entry(aoi: AOI, *, fp_path: Path, stacks: list, fused: dict, n_drif
              "flight_directions": sorted(set(dirs)), "acquisition_range": date_range,
              "reference": _reference(stacks[0][0], aoi), "footprint_source_configured": aoi.footprint_source,
              "limitations": [prov.NO_SAFETY_CLAIM]
-             + ([f"configured for {aoi.processing_mode} but processed {mode}"] if mode != aoi.processing_mode else []),
+             + ([f"configured for {aoi.processing_mode} but processed {mode}"] if mode != aoi.processing_mode else [])
+             + [x for x in limitations if "temporal gap" in x],
              "layers": layers}
     from scripts.provenance import derive_status
     entry["status"] = derive_status(layers)
     return entry
+
+
+def join_many(units: list[tuple[str, str]], *, data_dir: Path | None = None, producer: dict | None = None,
+              log=print) -> dict:
+    """Join SEVERAL AOIs (county tiles: scripts/county_pipeline.py) into ONE candidate generation.
+
+    `units` is [(aoi code, "<flight>/<path>")]. Each is joined by the same `run_join` as a single
+    AOI. A unit whose join fails (missing run directory or footprints, a failed gate) is left out —
+    its partial partitions are removed and its reason is returned; the others proceed. With at least
+    one joined unit the candidate is finalized and validated (Parquet, DuckDB, manifest); it is NEVER
+    activated here — activation is the operator's `python -m scripts.datasets activate <id>`.
+    AOIs of the active generation that are not among `units` are carried over unchanged.
+
+    Returns {"generation_id", "state": "candidate" | "failed", "joined": [codes],
+             "failed": {code: reason}, "statuses": {code: status}}."""
+    import shutil
+    global PARQUET_ROOT
+    codes = [c for c, _ in units]
+    if len(set(codes)) != len(codes):
+        raise ValueError("an AOI appears twice in the units to join")
+    active = datasets.load_active_manifest(data_dir)
+    carry = set((active or {}).get("aois", {})) - set(codes)
+    cand = datasets.Candidate.create(data_dir, base="active" if active else None, carry_aois=carry)
+    previous_root, PARQUET_ROOT = PARQUET_ROOT, cand.parquet_dir
+    entries, failed = {}, {}
+    try:
+        for code, track in units:
+            try:
+                entries[code] = run_join(by_code(code), track)
+            except (SystemExit, Exception) as e:  # noqa: BLE001 — one unit's failure is recorded, not fatal
+                failed[code] = f"{type(e).__name__}: {e}"[:500]
+                log(f"  ✗ {code} [{track}] not joined: {failed[code]}")
+                for table in datasets.TABLES:
+                    shutil.rmtree(cand.parquet_dir / table / f"aoi={code}", ignore_errors=True)
+                entries.pop(code, None)
+        # run_join returns silently when no footprint fell on the stack's grid: no partition, no entry
+        for code in list(entries):
+            if not (cand.parquet_dir / "buildings" / f"aoi={code}").is_dir():
+                failed[code] = "no footprint inside the stack's grid: nothing was written"
+                del entries[code]
+        if not entries:
+            cand.fail("no unit could be joined: " + "; ".join(f"{c}: {r}" for c, r in sorted(failed.items()))[:3000])
+            return {"generation_id": cand.generation_id, "state": "failed", "joined": [], "failed": failed,
+                    "statuses": {}}
+        try:
+            cand.finalize(producer={"tool": "join_insar", "units": [{"aoi": c, "track": t} for c, t in units
+                                                                    if c in entries], **(producer or {})},
+                          aoi_entries=entries)
+        except Exception as e:  # noqa: BLE001
+            cand.fail(f"{type(e).__name__}: {e}")
+            return {"generation_id": cand.generation_id, "state": "failed", "joined": [],
+                    "failed": {**failed, "*": f"finalize: {type(e).__name__}: {e}"[:500]}, "statuses": {}}
+    finally:
+        PARQUET_ROOT = previous_root
+    return {"generation_id": cand.generation_id, "state": "candidate", "joined": sorted(entries),
+            "failed": failed, "statuses": {c: e["status"] for c, e in entries.items()}}
 
 
 def main(argv=None) -> int:

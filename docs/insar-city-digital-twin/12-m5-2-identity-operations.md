@@ -5,6 +5,13 @@
 > is rebuilt. Matching quality on real data, identity stability across real releases and every SRV-REF performance
 > target are **NOT VERIFIED** (§12). No admission policy is installed: on a database migrated from this repository
 > the registry is empty until the owner approves one ([owner-decisions](m5-1/owner-decisions.md) D-1).
+>
+> **2026-12-04 — Owner decisions.** **D-1 — APPROVED, 4 December 2026**, **D-2 — APPROVED, 4 December 2026**,
+> **D-3 — DEFERRED**. The last sentence above is superseded: migration `0015` installs the D-1 admission policies, the
+> D-2 authorisation and the operating matcher configuration, and adds the automatic outcome, its reversal and the
+> D-3 preparation. What was implemented and verified is in
+> [§14](#14-owner-decisions-d-1-and-d-2-2026-12-04); the sections below carry dated corrections where they said
+> "no automatic match", "provisional recommendation, not an approved policy" or "all open".
 
 ## 1. What this workstream adds
 
@@ -29,6 +36,12 @@ Commerce shop integration, InSAR application-level identity changes. The contrac
 | **Source-reference reconciliation** | a candidate whose member records all already refer to ONE active asset is linked to it (`identity_resolution`, kind `source_record_identity`); no identity is minted, no reference is added | attach a record the asset does not already hold |
 | **Proposed matching** | the matcher records what the evidence suggests about two subjects (`match_proposal`, `authority = non_authoritative_proposal`) | change an identity, a reference or a candidate's state |
 | **Authoritative adjudication** | an authenticated, authorised reviewer's decision, applied under the database's identity rules (`identity_adjudication`) | happen without a reviewer: there is no automatic match |
+
+> **Correction, 2026-12-04 (D-2 approved).** There is now a fourth operation, also never conflated with the others:
+> **automatic match** — a candidate that the *operating* configuration classifies as an unambiguous match of one
+> active building is attached to that building's identity without a reviewer (`identity_resolution`, kind
+> `automatic_match`; §14.3). It creates, changes, merges and ends no identity, it is reversible, and it never
+> concerns two existing identities — those are still decided by adjudication only.
 
 The **issuance guard** connects the first and the third: registration does not issue an identity to a candidate whose
 geometry matches an active asset in the review or automatic band — it holds it (`held_for_review`) until a reviewer
@@ -112,9 +125,14 @@ source records (reconciliation) or through a reviewer (`same`), and the ULID is 
 - **Score.** The rule baseline of 04 §3.3 / M4 (`R1` … `R5` → 0.9 … 0.1; `R0` no overlap). It is an **uncalibrated
   rank**, not a probability. Bands: ≥ 0.85 automatic, 0.50–0.85 review, < 0.50 distinct — the documented
   **provisional** recommendation, not an approved policy. A height that disagrees removes a pair from the automatic
-  band.
+  band. *(2026-12-04: the thresholds are unchanged and still provisional and uncalibrated; what changed with D-2 is
+  that the automatic band may now have an automatic outcome where the automatic mode operates — §14.3.)*
 - **Operating mode.** `review_every_proposed_match`: every proposed match (automatic or review band) is queued; a
   proposed non-match is recorded and not queued. Any other mode is refused — `match_validation` is empty.
+  *(Correction, 2026-12-04: two modes exist — `review_every_proposed_match` and `automatic_unambiguous_match`. Which
+  one operates is the configuration promoted for the scope of the evidence (`match_config_promotion`): production —
+  the automatic mode, on the D-2 authorisation recorded in `match_validation`; a test database — none unless its
+  fixture promotes one. A call cannot switch a mode on. §14.2, §14.3.)*
 - **Not one-to-one.** Every overlapping pair is recorded. `relationship` (`one_to_one`, `one_to_many`,
   `many_to_one`, `many_to_many`) labels a candidate over several assets or an asset under several candidates.
 - **Reuse of M4.** Where the asset was built from footprints of the same run, the pairs M4 itself evaluated between
@@ -143,6 +161,10 @@ with its reason and changes nothing.
 
 A new identity is created only by an admission under a policy that allows reviewer decisions. None is installed:
 until the owner approves one, `split` and `physical_merge` are refused and say so.
+*(Correction, 2026-12-04: migration `0015` installs `owner.d-1.reviewer/1` for production evidence — D-2 sends
+ambiguous and conflicting cases to this adjudication, and its successor identities are admitted under that policy,
+limited to the D-1 sources. OD-6 / OD-16 — who may record a physical merge or split, and whether a second person
+must confirm — are unchanged and still open: the policy makes the path work, it does not answer them.)*
 
 **Version binding.** `evidence_fingerprint` hashes the candidate's member source-record keys (source, release, file,
 record) and geometry hash, and the asset's id, geometry version and geometry hash. When the evidence changes — a
@@ -249,10 +271,10 @@ the token the twin web client holds.
 | Item | Why |
 |---|---|
 | Auto-merge precision ≥ 0.97, match recall ≥ 0.90 (real data) | no labelled real pairs exist (≥ 500 per county are needed); none are fabricated. Synthetic pairs (§12b) are not a substitute |
-| Review-queue rate ≤ 10 % | measured only on synthetic fixtures; the policy and its validation are not approved |
+| Review-queue rate ≤ 10 % | measured only on synthetic fixtures; the policy and its validation are not approved *(2026-12-04: automatic matching is authorised — D-2 — but the 10 % target is still PROPOSED and no real-data rate exists)* |
 | Identity stability ≥ 0.99 | needs two real consecutive source releases; `measure.identity_stability` reports the measurement |
 | P-01 / P-03 API latency, county-scale matching | DEV measurements on a bounded synthetic workload only ([performance](m5-1/performance-and-resources.md) for M5.1) |
-| Real-data registration | no production policy is installed (owner decision D-1). M5.1's full-scale evidence import was **loaded and verified on 2026-12-02** ([report](m5-1/full-scale-verification-report.md)) — until then this row read "not signed off (deferred to after the engineering phase)"; the import admitted no permanent identity |
+| Real-data registration | no production policy is installed (owner decision D-1) — *superseded 2026-12-04: D-1 is approved and the policies are installed (§14.1); the full-scale registration itself has not been run (post-engineering data population)*. M5.1's full-scale evidence import was **loaded and verified on 2026-12-02** ([report](m5-1/full-scale-verification-report.md)) — until then this row read "not signed off (deferred to after the engineering phase)"; the import admitted no permanent identity |
 | Parcels and dwellings with real data | no source; DPIA outstanding |
 
 ## 12a. WS1.b hardening (migration `0010_m5_2_identity_hardening.sql`)
@@ -381,11 +403,23 @@ What the synthetic results show about the software (not about the world):
 configuration asking for an automatic mode is refused. Automatic cross-source merging needs approved real-data
 validation and the owner's authorisation (D-2). Nothing in a synthetic evaluation changes any of this.
 
+> **Correction, 2026-12-04.** The Owner's authorisation was given (**D-2 — APPROVED, 4 December 2026**) without
+> real-data validation, which is deferred (**D-3 — DEFERRED**). The bands are unchanged and still provisional; the
+> automatic mode exists and operates for production evidence (§14.2, §14.3). It is still true that nothing in a
+> synthetic evaluation changes an operating configuration: only an approved promotion does (§14.5).
+
 ## 12c. Planned: staff-operated reference data and calibration — NOT IMPLEMENTED
 
 **Status: design direction only. Nothing in this section exists in the code.** There is no upload interface, no
 reference-data registry beyond the two empty label tables of M5.1, no evaluation pipeline that runs on upload, no
 calibration profile and no approval workflow. WS1.b documents the intent so that the later design starts from it.
+
+> **2026-12-04 (M7) — partly superseded.** The database and service side of this direction now exists, as the
+> preparation of D-3 (§14.5): label sets with a declared purpose and no pair shared between calibration and
+> evaluation, stored evaluations and calibrations bound to a label version, versioned candidate configurations,
+> promotion by an approved record, rollback. It was verified on synthetic labels only. Still not implemented here:
+> the management interface, labelling quality control, monitoring and drift detection, and — because D-3 is deferred
+> — any real reference dataset. The staff upload path is the M7 CSV-contribution workstream's and is documented by it.
 
 **Why.** Today a new labelled dataset could only be used by an engineer: loading labels, running a measurement and
 changing thresholds are code and migration work. The intended operating model is that authorised staff — engineers,
@@ -416,7 +450,9 @@ through the application, and that routine uploads and recalibration need **no ap
 - A calibration run cannot approve its own production policy: approval is a separate, authorised, audited act.
 - A high score never authorises an identity merge. Whatever a future profile says, an identity changes only through
   an authorised decision; automatic cross-source merging additionally needs approved real-data validation and the
-  owner's authorisation (D-2).
+  owner's authorisation (D-2). *(2026-12-04: the authorisation is given; the validation is D-3, deferred. A score
+  still never merges two identities — the automatic outcome attaches a candidate's records to ONE existing
+  identity and nothing else, §14.3.)*
 - Reference data is subject to the same licence and privacy rules as any other source (D-4, D-6).
 
 **Dependencies and outstanding design work** (none started):
@@ -493,7 +529,9 @@ Remaining, by kind:
 - **Reference data and calibration** (§12c): everything — schema and file standard, upload and management
   interfaces, independent labelling and quality control, the evaluation and calibration pipeline, versioned
   profiles, approval / monitoring / rollback / drift, and real-world matching-quality validation.
-- **Owner decisions** — all open; none is assumed here ([register](m5-1/owner-decisions.md)): **D-1** the
+- **Owner decisions** — *(2026-12-04: **D-1 — APPROVED, 4 December 2026**; **D-2 — APPROVED, 4 December 2026**;
+  **D-3 — DEFERRED**; D-4 and the others below still open. The sentence that follows is the record of 2026-12-02.)*
+  all open; none is assumed here ([register](m5-1/owner-decisions.md)): **D-1** the
   production admission policy (without it no real candidate becomes an identity); **D-2** the thresholds and
   conditions for automatic cross-source merging (without it the bands stay provisional and merging stays manual);
   **D-3** the independent reference sample — who labels, how many, by when (without it real matching quality is
@@ -524,3 +562,201 @@ Tests: `twin/tests/test_identity_registry_ops.py`, `test_identity_matching.py`, 
 measurements: `dev/m5/identity_ops_benchmark.py` (one run); `dev/m5/identity_ops_compare.py` (repeated, verified runs
 of several revisions on the same workload). Synthetic validation: `dev/m5/synthetic_pairs.py`,
 `dev/m5/synthetic_matching_eval.py`. Database acceptance runs: `dev/m5/identity_db_acceptance.py`.
+
+
+## 14. Owner decisions D-1 and D-2 (2026-12-04)
+
+> - **D-1 — APPROVED, 4 December 2026** — Any qualifying building footprint represented in Google Maps, Microsoft Maps
+>   or project-held documents is eligible for permanent `wsp_id` issuance without requiring a second source or D-3
+>   confirmation. Incorrect footprints can be removed from active use through the identity lifecycle while preserving
+>   identity history and audit records.
+> - **D-2 — APPROVED, 4 December 2026** — Automatic real-world building matching is authorised across eligible source
+>   evidence. Matching must retain evidence, scores, configuration and version information and support review,
+>   reconciliation, correction and later calibration.
+> - **D-3 — DEFERRED** — Independent real-world matching-quality evaluation using authorised staff/engineer reference
+>   data remains scheduled for the post-engineering evaluation phase.
+
+Implemented by migration `0015_owner_decisions_d1_d2.sql`, `twin/identity/matching.py`, `registration.py`,
+`lifecycle.py`, `evaluation.py` and the CLI. The admission side (policies, sources, provenance, incorrect
+footprints) is in [11 §13](11-m5-1-identity-foundation.md#13-owner-decisions-d-1-and-d-2-2026-12-04). Everything
+below was run (§14.7). **No precision or recall on real buildings is claimed anywhere**: the thresholds are the
+provisional, uncalibrated rule baseline M5.2 has always used, and measuring them is D-3.
+
+### 14.1 Registration under the D-1 policies
+
+`register --owner-decisions` (`registration.register_run(policies=owner_decision_policies(conn, scope))`) registers a
+run under every `system` policy in force for the run's evidence, in a fixed order; a candidate is admitted under the
+first policy that does not visibly exclude it, and the database decides as before. The outcomes of §4 are unchanged
+(`created`, `reconciled`, `held_for_review`, `held_partial_reference`, `not_eligible`, `refused`); with several
+policies `not_eligible` names every rule that excluded the candidate. A group M4 matched across the D-1 sources is
+admitted as ONE identity under `owner.d-1-d-2.cross-source/1` — the automatic cross-source outcome D-2 authorises —
+when it is unflagged and every pair of its members is `likely_same` (the `0007` trigger, unchanged).
+
+### 14.2 How D-2 is recorded, and the operating configuration
+
+Before 2026-12-04 D-2 was encoded in three places: `match_validation` was empty; `canonical_config()` refused every
+operating mode but `review_every_proposed_match` ("automatic matching is not available: no validation evidence is
+approved"); and nothing could attach a candidate to an asset except a reviewer's `same`. All three are changed in
+the mechanism that was already there:
+
+- **The authorisation** is two rows of `match_validation` — `owner.d-2.m4-rule-baseline` (for groups M4 matched)
+  and `owner.d-2.identity-matcher` (for this matcher) — with the new column `basis = owner_authorisation`,
+  `independent_reference = false` and `metrics.measured = false`. A *measured* production validation still needs an
+  independent reference (the constraint keeps its name and that rule); an authorisation cannot claim one. This
+  records the decision truthfully: the Owner authorised automatic matching; nobody measured it.
+- **Configurations are registered and versioned** (`match_config`: method, SHA-256 of the canonical JSON,
+  `config_version`, `origin` `baseline` | `candidate`). Two exist: v1, the M5.2 defaults in the mode
+  `review_every_proposed_match`; v2, the SAME thresholds in the mode `automatic_unambiguous_match`.
+- **Which configuration operates is an approved record** (`match_config_promotion`, migration-only like
+  `identity_policy`; `v_match_config_operating`, `v_match_config_status`). For production: v1 (recorded
+  retrospectively as the mode of M5.2), then v2 with `approval_ref` "D-2 — APPROVED, 4 December 2026 — Project
+  Owner". A test database has no promotion unless its fixture writes one. `run_matching()` without an explicit
+  configuration uses the operating one and says so in the run's summary; an explicit configuration is evaluated and
+  stored under its own hash and never yields an automatic outcome.
+- `canonical_config()` accepts the two modes and refuses any other. A mode in a configuration switches nothing on
+  by itself — the database checks the promotion and the authorisation (§14.3).
+
+Returning production to review-only is one row: `evaluation.rollback(scope='production', …)` (tested in a
+disposable database).
+
+### 14.3 What the matcher does (assignment §6.1)
+
+| Capability | Where |
+|---|---|
+| discovers candidate pairs | every open candidate of a run against every active building it intersects, and every pair of intersecting active buildings (`_CANDIDATE_ASSET_SQL`, `_ASSET_ASSET_SQL`; GiST) — unchanged |
+| evaluates geometry, location, overlap | `twin_match_evaluate()` in EPSG:32737: IoU, overlap of the smaller, covered fractions, centroid distance, Hausdorff distance, area ratio, height agreement, geometry conflict — unchanged |
+| source evidence and source pairs | `a_source_records` / `b_source_records`: source id, source-record key, **source release**, native id, footprint id, geometry hash; the M4 pairs between the two subjects' footprints |
+| score / confidence | the rule baseline R1 … R5 → 0.9 … 0.1, `score_kind = rule_baseline_uncalibrated` (a rank, not a probability) — unchanged |
+| classifies | `v_match_proposal_classification`: **likely_same** (automatic band, one to one, no geometry conflict, no earlier decision to the contrary), **different** (distinct band), **ambiguous_conflicting** (everything else — with `uncertainty` naming why: review band, not comparable, one-to-many / many-to-one / many-to-many, geometry conflict, height disagreement, contradiction of an earlier decision) |
+| persists | `match_run` (method, configuration, its hash, scope, summary) and `match_proposal` (append-only; one row per evidence state, method and configuration) |
+| matcher and configuration versions | `method_id` (`m5.2-identity-matcher/1`), `config_sha256`, `match_config.config_version`; an automatic match also records the validation id and the match run |
+| inspectable, reproducible | `ranked` (CLI, `matching.ranked`) lists the proposals by class and score with their uncertainty; the same evidence and configuration again store nothing |
+| correction, recalibration | adjudication (§6); `reverse_resolution` (below); candidate configurations, evaluation, promotion, rollback (§14.5) |
+
+**The automatic outcome** (`auto-match`, `matching.apply_automatic_matches`). For each candidate of the run with an
+open `likely_same` proposal computed with the operating configuration — and no other open proposal that is anything
+but `different` — one transaction writes: an `identity_resolution` of the new kind `automatic_match` naming the
+proposal, the validation id, the configuration hash and version, the score and the match run; the candidate's source
+records as cross-references of the building (`review_state = auto_accepted`, `match_method =
+automatic_match:<proposal>`, the source release); and a `source_reference_added` lineage event with the acting
+process. The building keeps its `wsp_id`, status, geometry and earlier references. **The rules are the database's**
+(`twin_identity_resolution_check`, re-defined by `0015`): the proposal is about this candidate and this asset; the
+operating configuration of the evidence's scope is in the automatic mode and is the configuration the proposal was
+computed with; an authorisation of this matcher is on record for the scope; the proposal is automatic band, one to
+one, without geometry conflict, and was computed from the asset's current geometry; no reviewer has decided about
+this evidence, and no earlier `different` stands between the two subjects. Anything else is refused, whoever calls.
+
+**What is never automatic.** Two existing identities that look like one building (an `asset_asset` proposal) are
+never merged, retired or corrected automatically — `v_match_proposal_classification.automatic_outcome_possible` is
+false for them and they go to adjudication (`merge / duplicate_correction` is an administrative correction that
+keeps both identifiers on record). Nothing in the review band, nothing one-to-many, nothing conflicting and nothing
+a reviewer already decided is applied automatically. No identity is created, overwritten or ended by matching.
+
+**Review.** `match_proposal.review_required` keeps its meaning (the proposal is a proposed match, a pair that
+cannot be compared, or a contradiction); a candidate settled by an automatic match leaves the open queue through
+`v_match_proposal_state` (`closed_candidate_settled`). `review_queue_rate` reports `matched_automatically`
+separately and does not count those candidates as requiring review.
+
+### 14.4 Correction of a match
+
+`reverse-match` (`registration.reverse_resolution`) undoes a resolution that was wrong — an automatic match or a
+reviewer's `same`: every cross-reference the resolution added is closed (not deleted), each with a
+`source_reference_removed` event; an `identity_resolution_reversal` row records actor, kind, reason and time; the
+resolution, its proposal, score and configuration stay as they were. The building is untouched. From then on the
+candidate counts as unresolved (`twin_candidate_resolved`): its proposal is open again, it is not matched
+automatically a second time, the issuance guard still holds it, and once a reviewer has decided `different` the
+registration gives it an identity of its own. Limit: a reversed candidate cannot be resolved to the same building
+again (one resolution row per candidate) — if the reversal was the mistake, the path is a reviewer's decision on a
+later proposal (new evidence) or an administrative correction.
+
+### 14.5 Preparation of D-3 (not started) — `twin/identity/evaluation.py`
+
+Verified on SYNTHETIC labels only; every record and every return value says so (`evidence_class =
+synthetic_fixture`, "NOT real-world accuracy evidence"), and the database refuses to store such a measurement as
+anything else.
+
+- **Separate datasets.** `match_label_set.purpose` is `calibration` or `independent_evaluation` (NULL = undeclared,
+  every set written before `0015`: usable for neither). A labelled pair cannot enter a set of the other purpose
+  (`trg_match_label_separation`; either order of the pair, any run). A label set registered by the M7 CSV
+  contribution path (migration `0016`, `label_role`) is recognised through `twin_match_label_set_purpose()`. Shared
+  *footprints* between the two purposes are allowed and counted in every evaluation
+  (`shared_footprints_with_calibration_sets`).
+- **Measurement.** `measure()` / `evaluate()`: true and false positives and negatives, precision and recall with
+  95 % Wilson intervals, for the automatic band at pair level — overall, by county, by source pair, by geography
+  stratum (M4's provisional stratum) and by quartile of the smaller footprint's area. `evaluate()` stores the result
+  (`match_evaluation`) bound to the label version (count + fingerprint), the matcher and the configuration version,
+  as `pre_calibration` or `post_calibration`; `evaluations()` lists them across configuration and matcher versions.
+- **Calibration.** `calibrate()` tries the configurations it is given on a calibration set, selects one by a stated
+  objective (ties by hash, so the result is a function of labels, candidates and objective), registers it as a
+  **candidate** and stores the calibration with every measurement. It supplies no threshold of its own.
+- **Promotion and rollback.** A candidate operates only after `promote()` — a `match_config_promotion` row written
+  with the migration credential and an approval reference — and the database refuses a candidate without an
+  evaluation of exactly that configuration on independent labels, and refuses a production promotion that rests on
+  labels that are not an independent real-world reference. `rollback()` returns to the configuration that operated
+  before; nothing is deleted.
+
+### 14.6 Promotion criteria — a PROPOSAL, not an approval
+
+No numeric promotion criterion is approved, and none is applied by the code. The following is proposed for the
+Owner's decision when D-3 is scheduled; it restates 05 §6.2 and `m5-2/ground-truth-acquisition-plan.md` §8 as
+conditions on a stored evaluation rather than inventing new values:
+
+1. The evaluation is on an `independent_reference` label set whose purpose is `independent_evaluation`, with no pair
+   in any calibration set (enforced) and the count of shared footprints reported.
+2. Sample size per county as the acquisition plan derives it (it shows that the ≥ 500 pairs of 05 §6.2 are too few
+   to demonstrate 0.97 with a useful interval); the *lower* bound of the 95 % interval of automatic-band precision
+   is the quantity compared with the target, not the point estimate — a point estimate of 0.97 on a few hundred
+   pairs is compatible with a much worse matcher.
+3. Targets as proposed in 05 §6.2 (automatic-band precision ≥ 0.97, recall ≥ 0.90), judged per county and per
+   source pair — a configuration that meets them overall and fails one county is promoted for neither or only for
+   the counties it meets, which is a product decision.
+4. The candidate is compared with the operating configuration on the SAME label version (`pre_calibration` /
+   `post_calibration`); a candidate that is not better on the agreed quantity is not promoted.
+5. Promotion is recorded with the evaluation it rests on; the previous configuration stays one rollback away.
+
+Why these and not looser ones: an automatic match is cheap to reverse one at a time and expensive to reverse in
+bulk, and its errors are silent (no reviewer saw them) — so the criterion that matters is a bound on wrong automatic
+matches, per stratum, on data the calibration never saw.
+
+### 14.7 Verification
+
+Run on 2026-12-04 / 05 with the project's runner on throwaway PostgreSQL 14 + PostGIS clusters; ARTIFICIAL fixtures
+only (two M4 runs with Google, Microsoft, OSM and project-held footprints — a first release and the same buildings
+again). Two kinds of database: `dprod`, where the fixture run is labelled `real_data` so that only the rows migration
+`0015` installed decide; `dfix`, the same rules copied to the test scope.
+
+| Command | Result |
+|---|---|
+| `ci/test-backend.sh twin -k "test_identity_ or test_r4_"` (the twelve `test_identity_*.py` files together, plus the tests that pin the M4 pipeline version) | 299 selected: **298 passed, 1 failed**, 0 skipped. The identity files: 282 tests, 281 passed. The one failure — `test_identity_m5_2_migration.py::test_a_database_that_runs_ws1a_upgrades_to_0010_…` — is an ACL pin that does not yet list the `twin_contributor` role of the M7 CSV-contribution workstream (twin `0016`); it does not involve `0015` |
+| the 22 tests of `test_identity_owner_decisions.py` (18) and `test_identity_evaluation.py` (4) | 22 passed |
+| `ci/test-backend.sh twin -k "test_identity_matching or test_identity_registry_ops or test_identity_owner_decisions or test_identity_evaluation or test_identity_m5_2_migration"` (after two SQL strings were restructured for the static-analysis ratchet, and after the ACL pin above was updated by its workstream) | **73 passed, 0 failed**, 0 skipped |
+| `python dev/m5/d1_d2_demo.py --out …` (twice) | exit 0 both times, identical outcomes and counts; registry integrity PASS |
+| the whole `twin` suite | not run to completion by this workstream (the suite's exclusive lock was held by other M7 workstreams on three attempts); the coordinator's gate run is the reference |
+
+What the D-2 tests establish (`test_identity_owner_decisions.py`):
+
+| Requirement | Test |
+|---|---|
+| the operating configuration is the promoted one; thresholds unchanged; runtime roles cannot promote or write policies | `test_the_operating_matcher_configuration_is_the_promoted_one_with_unchanged_thresholds` |
+| matching runs end to end and persists scores, features, source pairs with releases, geometry versions, matcher and configuration versions; the three classes; reproducible; a proposal changes nothing | `test_d2_matching_runs_end_to_end_and_persists_scores_evidence_and_versions` |
+| unambiguous matches are applied automatically under the INSTALLED production rows; new evidence joins the established `wsp_id`; no identity, geometry or earlier reference changes; ambiguous cases stay open in the review queue | `test_d2_unambiguous_matches_are_applied_automatically_and_everything_else_stays_in_review` |
+| two existing identities are never merged automatically; adjudication records an administrative correction | `test_d2_two_existing_identities_are_never_merged_automatically` |
+| the database refuses an automatic match without the operating configuration, the authorisation, an unambiguous current proposal, or against a reviewer's decision; rollback of the mode stops it | `test_d2_the_database_refuses_an_automatic_match_that_does_not_rest_on_the_operating_configuration` |
+| a wrong automatic match is reversed without erasing anything; the candidate then gets its own identity through review | `test_d2_a_wrong_automatic_match_is_reversed_without_erasing_anything_and_the_candidate_gets_its_own_identity` |
+| ambiguous pairs are decided by the existing adjudication; a `wsp_id` several candidates resolve to is not exported to 3D | `test_d2_ambiguous_cases_are_decided_by_the_existing_adjudication_and_no_3d_identity_is_exported_for_them` |
+
+and the D-3 preparation (`test_identity_evaluation.py`, SYNTHETIC labels):
+
+| Requirement | Test |
+|---|---|
+| calibration and evaluation data cannot share a pair; purposes are fixed; an undeclared set is usable for neither | `test_calibration_and_evaluation_labels_are_kept_apart_by_the_database` |
+| precision, recall, FP, FN — overall, by county, source pair, geography stratum, size quartile | `test_measurement_counts_precision_recall_false_positives_and_negatives_by_county_source_pair_and_strata` |
+| reproducible calibration bound to a label version; versioned candidate; pre- / post-calibration evaluations; a record cannot misstate its labels or pass synthetic labels off as real | `test_a_calibration_is_reproducible_versioned_and_produces_a_candidate_that_is_not_promoted` |
+| promotion needs the migration credential, an approval reference and an evaluation of that configuration on independent labels; production never rests on synthetic labels; rollback returns to the previous configuration | `test_promotion_is_an_approved_act_with_evidence_and_can_be_rolled_back` |
+
+**NOT VERIFIED** (and not claimed): matching precision or recall on real buildings (D-3, deferred); behaviour and
+performance of registration, matching and the automatic outcome at county scale under the D-1 policies (the
+full-scale registration is post-engineering data population; `twin_candidate_resolved()` and the classification
+view were not benchmarked); a real project-held document; the browser workbench against the new operating mode
+(`InSAR-Final-main/frontend` still shows the pre-D-2 sentence "Bands are provisional and enable nothing: every
+proposed match is decided by a reviewer" — a text correction for the owner of that client).

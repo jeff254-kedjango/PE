@@ -5,6 +5,10 @@ Supported in M5.1 — each one transaction, each refused by the database when it
 
     retire              active → retired        lineage 'retirement'            administrative correction
     reinstate           retired → active        lineage 'reinstatement'         administrative correction
+    withdraw_incorrect_footprint   active → retired   lineage 'retirement' (+ 'replaced_by' when a replacement identity is
+                                                named)  — D-1 (4 December 2026): an INCORRECT footprint leaves active
+                                                use; the identifier, the admission, the geometry versions, the source
+                                                references and every earlier event stay on record
     demolish            active → demolished     lineage 'demolished'            physical change
     correct_duplicate   active → retired        lineage 'duplicate_correction'  administrative correction; the
                                                 duplicate's open cross-references are closed and re-recorded on
@@ -123,6 +127,53 @@ def retire(engine, wsp_id: str, *, actor: str, reason: str, evidence_ref: Option
     _evidence_ref(actor, reason, evidence_ref)
     return _run(engine, lambda cur: retire_tx(cur, wsp_id, actor=actor, reason=reason, evidence_ref=evidence_ref,
                                               effective_date=effective_date))
+
+
+INCORRECT_FOOTPRINT_KINDS = ("not_a_building", "wrong_location", "wrong_shape", "duplicate_record", "source_withdrawn", "other")
+
+
+def withdraw_incorrect_footprint_tx(cur, wsp_id: str, *, actor: str, reason: str, kind: str = "other",
+                                    replacement_wsp_id: Optional[str] = None, evidence_ref: Optional[str] = None,
+                                    effective_date: Optional[dt.date] = None, subject: Optional[str] = None,
+                                    request_uid: Optional[str] = None) -> dict:
+    if kind not in INCORRECT_FOOTPRINT_KINDS:
+        raise ValueError(f"kind is one of {', '.join(INCORRECT_FOOTPRINT_KINDS)}")
+    if replacement_wsp_id == wsp_id:
+        raise ValueError("the replacement is another identity")
+    ref = json.dumps({"correction": "incorrect_footprint", "kind": kind, "replacement_wsp_id": replacement_wsp_id,
+                      "ref": evidence_ref}, sort_keys=True)
+    events = [retire_tx(cur, wsp_id, actor=actor, reason=reason, evidence_ref=ref, effective_date=effective_date,
+                        subject=subject, request_uid=request_uid)]
+    if replacement_wsp_id is not None:
+        found = _assets(cur, [wsp_id, replacement_wsp_id])
+        if found[replacement_wsp_id]["status"] != "active":
+            raise LifecycleRefused(f"{replacement_wsp_id} is {found[replacement_wsp_id]['status']}; a replacement is an "
+                                   "active identity")
+        events.append(_lineage(cur, "replaced_by", [found[wsp_id]["asset_uid"]], [found[replacement_wsp_id]["asset_uid"]],
+                               _evidence_ref(actor, reason, ref), effective_date, actor_subject=subject,
+                               request_uid=request_uid))
+    return {"wsp_id": wsp_id, "status": "retired", "kind": kind, "replacement_wsp_id": replacement_wsp_id,
+            "lineage_event_uids": events}
+
+
+def withdraw_incorrect_footprint(engine, wsp_id: str, *, actor: str, reason: str, kind: str = "other",
+                                 replacement_wsp_id: Optional[str] = None, evidence_ref: Optional[str] = None,
+                                 effective_date: Optional[dt.date] = None) -> dict:
+    """Owner decision D-1 (4 December 2026): an INCORRECT footprint is removed from active operational use — the
+    map, selection, the spatial API's default answers, native references, the matcher and every product that reads
+    active identities — WITHOUT erasing anything. It is a retirement (so the existing rules apply: one lineage
+    event in the same transaction, units retired with it, reversible by reinstate() when the withdrawal itself was
+    the mistake) whose evidence says what was wrong; when `replacement_wsp_id` names the identity that carries the
+    correct footprint, a 'replaced_by' event links the two, so a lookup of the withdrawn identifier leads to it.
+
+    What stays: the `wsp_id` on the issuance ledger (never issued again), the asset row, its admission and decision
+    with the evidence they rested on, every geometry version, every source cross-reference, every earlier event.
+    For a footprint that is the right building with the wrong outline use refine_geometry(): the identity is kept
+    and the earlier outline remains as a closed geometry version. Two identities of one building: correct_duplicate()."""
+    _evidence_ref(actor, reason, evidence_ref)
+    return _run(engine, lambda cur: withdraw_incorrect_footprint_tx(
+        cur, wsp_id, actor=actor, reason=reason, kind=kind, replacement_wsp_id=replacement_wsp_id, evidence_ref=evidence_ref,
+        effective_date=effective_date))
 
 
 def reinstate(engine, wsp_id: str, *, actor: str, reason: str, evidence_ref: Optional[str] = None) -> str:
@@ -470,4 +521,5 @@ def identity_state(conn, wsp_id: str) -> dict:
 
 
 __all__ = ["AdmissionRefused", "LifecycleRefused", "NotFound", "canonical_survivor", "correct_duplicate", "demolish", "extend",
-           "history", "identity_state", "merge_into", "reinstate", "refine_geometry", "remove_source_reference", "retire"]
+           "history", "identity_state", "merge_into", "reinstate", "refine_geometry", "remove_source_reference", "retire",
+           "withdraw_incorrect_footprint"]

@@ -29,6 +29,20 @@ building-level summary observations (latest velocity with its σ, mean coherence
 centroid. Unmeasured buildings get NO observation (no observation ≠ low risk; the fraction is
 recorded in the provenance quality). Time series stay in the analytical store.
 
+Quality gates at this boundary (M7; InSAR-Final-main/backend/scripts/quality.py, 05 §6.6):
+  * epochs: a satellite-derived AOI whose manifest records fewer than 24 epochs for a stack — or no
+    epoch count at all — is refused by the InSAR validator before anything is written;
+  * freshness: every published AOI reports the age of its newest acquisition against the provisional
+    90-day limit. ACTIVATING a satellite-derived AOI that is stale is refused unless the operator
+    passes `--allow-stale`; the override is recorded in the activation event. Registering a stale
+    generation (history) stays possible. Simulated data has no acquisition: `not_applicable`.
+
+Building summaries by permanent identity (`--summaries OUT.json`, `building_summaries()`): every
+building of an AOI with the `wsp_id` the twin's OWN registry resolves for its native reference
+(`asset_xref`, source `insar.building_id`, the reference of THIS generation) — never derived from
+the InSAR building number. An unlinked building is listed as `unresolved`; a building without a
+measured pixel is `unobserved` (coverage state `unavailable`), never stable.
+
 Exit status: 0 published (or already published), 1 refused (recorded as a publication_event when the
 database is reachable), 2 usage / configuration / connection error.
 """
@@ -74,6 +88,14 @@ def _insar_provenance():
         sys.path.insert(0, str(INSAR_BACKEND))
     from scripts import provenance  # noqa: WPS433 — the InSAR package, by design the single validator
     return provenance
+
+
+def _insar_quality():
+    """The InSAR system's quality module (pure Python; scripts/quality.py): one set of thresholds."""
+    if str(INSAR_BACKEND) not in sys.path:
+        sys.path.insert(0, str(INSAR_BACKEND))
+    from scripts import quality  # noqa: WPS433
+    return quality
 
 
 def _sha256(path: Path) -> str:
@@ -369,11 +391,99 @@ def publish_aoi(conn: Connection, gen: Generation, gen_uid: str, code: str, entr
     rows, quality = _observations(gen, code, prov_uids, {n: layers[n].get("method") or "UNRECORDED"
                                                          for n in ("velocity", "coherence")})
     n = _insert_observations(conn, rows)
-    return {"aoi": code, "status": "published", "deformation_origin": origin, "observations": n, **quality}
+    return {"aoi": code, "status": "published", "deformation_origin": origin, "observations": n, **quality,
+            "freshness": _insar_quality().entry_freshness(entry)}
 
 
 def _text_array(items: Iterable[str]) -> str:
     return "{" + ",".join('"' + str(i).replace("\\", "\\\\").replace('"', '\\"') + '"' for i in items) + "}"
+
+
+def stale_aois(gen: Generation, codes: list[str], *, now=None) -> dict[str, dict]:
+    """{aoi: freshness} of the satellite-derived AOIs whose newest acquisition is older than the
+    provisional freshness limit (scripts/quality.FRESHNESS_DAYS)."""
+    q = _insar_quality()
+    out = {}
+    for c in codes:
+        f = q.entry_freshness(gen.manifest["aois"][c], now=now)
+        if f["state"] == "stale":
+            out[c] = f
+    return out
+
+
+def building_summaries(conn: Connection, gen: Generation, code: str) -> dict:
+    """Every building of one AOI of a generation, keyed by the permanent identity the twin's registry
+    resolves for its native reference — the OPEN `asset_xref` row of source `insar.building_id` whose
+    `source_version` is THIS generation (twin/identity/references.py). Nothing is derived from the
+    building number: a building without such a reference has `wsp_id: null` and
+    `identity_state: "unresolved"`. The building list comes from the generation's own Parquet
+    (checksum-verified), so a building the publication wrote no observation for — no measured pixel —
+    is still listed, as `unobserved` / coverage state `unavailable` (ADR-0009)."""
+    entry = (gen.manifest.get("aois") or {}).get(code)
+    if entry is None:
+        raise Refused(f"generation {gen.id} has no AOI {code!r}")
+    origin = deformation_origin(entry)
+    q = _insar_quality()
+    fresh = q.entry_freshness(entry)
+    b = gen.parquet("buildings", code, ["building_id", "footprint_source", "osm_id", "open_buildings_id",
+                                         "velocity_sigma_mm_yr", "closure_rms_rad", "trend_r2",
+                                         "decomposition_mode"]).to_pydict()
+    refs = {r[0]: (r[1], r[2]) for r in _x(conn, """
+        SELECT x.external_id, s.wsp_id, x.review_state
+          FROM asset_xref x JOIN asset s ON s.asset_uid = x.asset_uid
+         WHERE x.source_id = 'insar.building_id' AND x.valid_to IS NULL AND x.source_version = :g
+           AND x.external_id LIKE :p""", g=gen.id, p=f"insar:{code}:building:%").all()}
+    obs: dict[str, dict] = {}
+    for subject, quantity, value, unc in _x(conn, """
+            SELECT o.subject_ref, o.quantity, o.value, o.uncertainty
+              FROM observation o JOIN provenance p ON p.provenance_uid = o.provenance_uid
+              JOIN dataset_generation g ON g.generation_uid = p.generation_uid
+             WHERE g.source_system = :s AND g.external_generation_id = :g AND p.scope = :sc""",
+            s=SOURCE_SYSTEM, g=gen.id, sc=f"aoi:{code}").all():
+        obs.setdefault(subject, {})[quantity] = (value, unc)
+    drift_ok = q.aoi_quality(entry)["horizontal_drift"]["reportable"]
+    rows = []
+    for i, bid in enumerate(b["building_id"]):
+        subject = f"insar:{code}:building:{bid}"
+        ref = refs.get(subject)
+        sig = b["velocity_sigma_mm_yr"][i]
+        has_pixel = sig is not None and math.isfinite(sig)
+        vel = (obs.get(subject) or {}).get("vertical_velocity")
+        if not has_pixel or vel is None:
+            state, coverage = "unobserved", "unavailable"
+        elif origin == "simulated":
+            state, coverage = "simulated", "not_acquired"
+        else:
+            state, coverage = "measured", ("outdated" if fresh["state"] == "stale" else "processed_awaiting_qc")
+        seen = state != "unobserved"
+        cl = b["closure_rms_rad"][i]
+        rows.append({
+            "wsp_id": ref[0] if ref else None,
+            "identity_state": "resolved" if ref else "unresolved",
+            "reference_review_state": ref[1] if ref else None,
+            "native": {"external_id": subject, "building_id": bid, "aoi_code": code,
+                       "footprint_source": b["footprint_source"][i],
+                       "source_footprint_id": {"open_buildings_id": b["open_buildings_id"][i], "osm_id": b["osm_id"][i]}},
+            "generation_id": gen.id,
+            "measurement": {"state": state, "coverage_state": coverage,
+                            "deformation_origin": origin if seen else "unavailable",
+                            "velocity_mm_yr": vel[0] if seen else None,
+                            "velocity_sigma_mm_yr": vel[1] if seen else None,
+                            "coherence_mean": ((obs.get(subject) or {}).get("coherence_mean") or (None,))[0] if seen else None,
+                            "trend_r2": b["trend_r2"][i] if seen else None,
+                            "closure_rms_rad": cl if seen and cl is not None and math.isfinite(cl) else None},
+            "horizontal_drift": "unavailable" if not (seen and drift_ok and b["decomposition_mode"][i] == "decomposed_2look")
+            else "measured (validated ascending + descending decomposition; values stay in the analytical store)",
+        })
+    n = len(rows)
+    resolved = sum(1 for r in rows if r["wsp_id"])
+    states = {k: sum(1 for r in rows if r["measurement"]["state"] == k) for k in ("measured", "simulated", "unobserved")}
+    return {"format": "pe-twin-insar-building-summaries/1", "generation": gen.id,
+            "manifest_sha256": gen.manifest_sha256, "aoi": code, "deformation_origin": origin,
+            "freshness": fresh, "external_validation": q.NOT_VALIDATED,
+            "identity_mechanism": "twin asset_xref (source insar.building_id, open reference of this generation)",
+            "counts": {"buildings": n, "identity_resolved": resolved, "identity_unresolved": n - resolved, **states},
+            "summaries": rows}
 
 
 def activate(conn: Connection, gen_uid: str, codes: list[str], reason: str) -> None:
@@ -414,14 +524,23 @@ def plan(gen: Generation, expect_origin: str, aois: Optional[list[str]]) -> list
 
 
 def publish(engine, data_dir: Path, *, expect_origin: str, generation: Optional[str] = None,
-            aois: Optional[list[str]] = None, activate_it: bool = False, check_ready: bool = True) -> dict:
-    """Plan, check readiness, write — or refuse. The refusal is recorded when the database is reachable."""
+            aois: Optional[list[str]] = None, activate_it: bool = False, check_ready: bool = True,
+            allow_stale: bool = False, now=None) -> dict:
+    """Plan, check readiness, write — or refuse. The refusal is recorded when the database is reachable.
+    Activating a stale satellite-derived AOI needs `allow_stale` (module docstring)."""
     from PE.twin import schema_check
     gen_id = generation
     try:
         gen = Generation(data_dir, generation)
         gen_id = gen.id
         codes = plan(gen, expect_origin, aois)
+        stale = stale_aois(gen, codes, now=now)
+        if activate_it and stale and not allow_stale:
+            raise Refused("; ".join(
+                f"{c}: the newest acquisition ({f['last_acquisition']}) is {f['age_days']} days old — beyond the "
+                f"provisional {f['limit_days']}-day freshness limit" for c, f in sorted(stale.items()))
+                + "; a stale stack is not activated (republish without --activate to register it, or pass "
+                  "--allow-stale to activate it knowingly)")
         with engine.begin() as conn:
             if check_ready:
                 found = schema_check.ready(conn)
@@ -430,9 +549,10 @@ def publish(engine, data_dir: Path, *, expect_origin: str, generation: Optional[
             gen_uid, new = _register_generation(conn, gen)
             results = [publish_aoi(conn, gen, gen_uid, c, gen.manifest["aois"][c]) for c in codes]
             if activate_it:
-                activate(conn, gen_uid, codes, f"publish_insar --expect-origin {expect_origin}")
+                activate(conn, gen_uid, codes, f"publish_insar --expect-origin {expect_origin}"
+                         + (f" --allow-stale (stale: {', '.join(sorted(stale))})" if stale else ""))
         return {"generation": gen.id, "generation_uid": gen_uid, "registered": new, "expect_origin": expect_origin,
-                "activated": activate_it, "aois": results}
+                "activated": activate_it, "stale_aois": sorted(stale), "aois": results}
     except Refused as exc:
         try:
             with engine.begin() as conn:
@@ -453,6 +573,10 @@ def main(argv=None) -> int:
     ap.add_argument("--expect-origin", required=True, choices=ORIGINS,
                     help="the deformation origin the operator expects: a mismatch refuses the run")
     ap.add_argument("--activate", action="store_true", help="also make it the active publication per AOI")
+    ap.add_argument("--allow-stale", action="store_true",
+                    help="activate even when a satellite-derived AOI is older than the freshness limit (recorded)")
+    ap.add_argument("--summaries", type=Path,
+                    help="after publishing, write the building summaries keyed by wsp_id to this file (mode 0600)")
     a = ap.parse_args(argv)
     from PE.twin import db
     try:
@@ -462,7 +586,16 @@ def main(argv=None) -> int:
         return 2
     try:
         out = publish(eng, a.data_dir, expect_origin=a.expect_origin, generation=a.generation, aois=a.aoi,
-                      activate_it=a.activate)
+                      activate_it=a.activate, allow_stale=a.allow_stale)
+        if a.summaries:
+            gen = Generation(a.data_dir, out["generation"])
+            with eng.connect() as conn:
+                docs = [building_summaries(conn, gen, r["aoi"]) for r in out["aois"]]
+            import os
+            fd = os.open(a.summaries, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"format": "pe-twin-insar-building-summaries-set/1", "aois": docs}, f, indent=1, default=str)
+            out["summaries"] = {"out": str(a.summaries), "counts": {d["aoi"]: d["counts"] for d in docs}}
     except Refused as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return 1

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Bundle, Classification, DataProvenance, FailureMode, DangerLevel, velocityAt, displacementAt, coherenceAt, horizontalVelocityAt, buildingSeries, bundleToCsv, isUnmeasured } from "../lib/bundle";
+import { Bundle, BundleHeader, Classification, DataProvenance, FailureMode, DangerLevel, velocityAt, displacementAt, coherenceAt, horizontalVelocityAt, buildingSeries, bundleToCsv, isUnmeasured, isStale, qualityDisclosure, NO_DATA_LEGEND } from "../lib/bundle";
 import { AoiSummary } from "../lib/useAois";
 import { meterExport } from "../lib/telemetry";
 import { ViewMode } from "./TopBar";
@@ -53,7 +53,7 @@ export function ThreatSidebar({
       ) : (
         <SelectedBuilding bundle={bundle} row={selectedRow} monthIdx={monthIdx} />
       )}
-      <DataProvenanceNote provenance={bundle.header.data_provenance} />
+      <DataProvenanceNote provenance={bundle.header.data_provenance} header={bundle.header} />
     </aside>
   );
 }
@@ -109,10 +109,17 @@ function ExportButton({ bundle, aoiCode }: { bundle: Bundle; aoiCode: string }) 
  * The point is that as each AOI gains real data the disclaimer self-updates to
  * say exactly what's real — no over- or under-claiming, no code change.
  */
-function DataProvenanceNote({ provenance }: { provenance: DataProvenance }) {
+export function DataProvenanceNote({ provenance, header, today }: {
+  provenance: DataProvenance; header?: BundleHeader; today?: Date;
+}) {
+  // A measured dataset older than the freshness limit is not "live": it is labelled stale.
+  const stale = !!header && provenance === "insar" && isStale(header, today);
+  const disclosure = header ? qualityDisclosure(header, today) : [];
   const badge =
     provenance === "insar"
-      ? { cls: "border-green-500/50 bg-green-950/20 text-green-300", label: "live · Sentinel-1 InSAR" }
+      ? stale
+        ? { cls: "border-amber-500/50 bg-amber-950/20 text-amber-300", label: "Sentinel-1 InSAR · stale" }
+        : { cls: "border-green-500/50 bg-green-950/20 text-green-300", label: "live · Sentinel-1 InSAR" }
       : provenance === "partial"
       ? { cls: "border-sky-500/50 bg-sky-950/20 text-sky-300", label: "real footprints + terrain · synthetic velocity" }
       : { cls: "border-amber-500/40 bg-amber-950/20 text-amber-300", label: "synthetic preview" };
@@ -129,10 +136,12 @@ function DataProvenanceNote({ provenance }: { provenance: DataProvenance }) {
         Source: Sentinel-1 SLC → HyP3 InSAR → MintPy SBAS.<br />
         {provenance === "insar" ? (
           <>
-            Velocity &amp; drift are real InSAR measurements relative to the ⚓
-            reference point; soil class (SoilGrids), shoreline / riparian distance
-            (OSM geometry) and reclaimed-land (from soil) are{" "}
-            <span className="text-green-300">all measured</span>. Built-year is the
+            Velocity is a real InSAR measurement relative to the ⚓ reference point
+            (east-west drift only where both look directions were processed — see
+            below); buildings without a coherent pixel are shown as no data. Soil
+            class (SoilGrids), shoreline / riparian distance (OSM geometry) and
+            reclaimed-land (from soil) come from{" "}
+            <span className="text-green-300">real sources</span>. Built-year is the
             real OSM tag where mapped, otherwise omitted — nothing is fabricated.
           </>
         ) : provenance === "partial" ? (
@@ -147,6 +156,15 @@ function DataProvenanceNote({ provenance }: { provenance: DataProvenance }) {
         <br />
         See <code className="text-slate-400">docs/risk_model.md</code>.
       </div>
+      {disclosure.length > 0 && (
+        <ul className="mt-1 list-none text-wire-500" data-testid="quality-disclosure">
+          {disclosure.map((line) => (
+            <li key={line} className={line.startsWith("STALE") || line.startsWith("Flagged") ? "text-amber-300" : undefined}>
+              {line}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -233,6 +251,25 @@ function NarrativeCard({
 }
 
 
+/**
+ * Legend row of the "no data" colour, shown under every colour ramp (rank, velocity, drift). The
+ * map paints a building without an InSAR measurement — and, in drift mode, a building whose drift
+ * was not measured — in flat slate. Without this row that slate reads as the ramp's neutral
+ * "stable" grey: missing deformation must never be legible as stable or safe.
+ */
+export function NoDataLegend({ drift = false }: { drift?: boolean }) {
+  return (
+    <div className="mt-2 flex items-start gap-2 text-[10px] text-slate-400" data-testid="legend-no-data">
+      <span className="mt-0.5 inline-block h-2 w-4 shrink-0 rounded-sm border border-slate-500"
+            style={{ background: NO_DATA_LEGEND.css }} aria-hidden="true" />
+      <span>
+        <span className="text-slate-200">{NO_DATA_LEGEND.label}</span> — {NO_DATA_LEGEND.detail}
+        {drift ? "; also buildings whose east-west drift was not measured (one look direction)" : ""}.
+      </span>
+    </div>
+  );
+}
+
 function PhenomenonLegend({ aoi, mode, idle }: { aoi: AoiSummary; mode: ViewMode; idle: boolean }) {
   const isDrift = mode === "drift";
   // At rest the map paints each building's composite-risk RANK within this AOI
@@ -250,6 +287,7 @@ function PhenomenonLegend({ aoi, mode, idle }: { aoi: AoiSummary; mode: ViewMode
         <div className="flex justify-between text-[10px] text-slate-500 mt-1">
           <span>lowest risk</span><span>highest in this area</span>
         </div>
+        <NoDataLegend />
         <div className="mt-2 text-[10px] text-slate-500 italic">
           Each building is ranked against the others here — a composite verdict,
           not a velocity. Press play or scrub the timeline to switch this map to
@@ -281,19 +319,20 @@ function PhenomenonLegend({ aoi, mode, idle }: { aoi: AoiSummary; mode: ViewMode
           tuned to the real InSAR value range. Keep in sync if those change. */}
       <div className="flex justify-between text-[10px] text-slate-500 mt-1 tabular-nums">
         {isDrift
-          ? <><span>← 5 mm/yr west</span><span>stable</span><span>east 5 →</span></>
+          ? <><span>← 5 mm/yr west</span><span>0 (measured)</span><span>east 5 →</span></>
           : <><span>-10 mm/yr</span><span>0</span><span>+5</span></>}
       </div>
+      <NoDataLegend drift={isDrift} />
       {isDrift ? (
         <div className="mt-2 text-[10px] text-slate-500 italic">
-          Diverging scale: grey = stable, colour intensity = drift speed —
+          Diverging scale: mid grey = measured, no drift; colour intensity = drift speed —
           <span className="text-sky-400"> blue moving west</span>,
           <span className="text-orange-500"> orange moving east</span>. Footprint
           offset echoes it: taller building × faster drift = larger visual lean.
         </div>
       ) : (
         <div className="mt-2 text-[10px] text-slate-500 italic">
-          Signed velocity: red = subsiding fastest, green = stable/rising. This is
+          Signed velocity: red = subsiding fastest, green = measured, not subsiding. This is
           the opposite direction from the overall risk-rank scale shown at rest.
         </div>
       )}

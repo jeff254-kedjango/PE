@@ -17,6 +17,12 @@ Files. Only a file NAMED IN THE MANIFEST is ever opened: the request path is loo
 tileset-manifest.json / terrain-tiles.json at start-up, never joined to a directory, so there is no path to traverse.
 The manifest's SHA-256 of each file is its ETag. Tiles and tilesets are sent gzip-compressed to a client that accepts
 it (the files on disk stay as built and validated).
+
+Delivery for the LC link (05 P-07; 14 §14). Two things shorten a first view without changing a stored byte:
+the scene description carries the root tileset (one round trip less before the first tile request), and a client
+that names `model/vnd.pe-m6-glb-delta1` in Accept is sent a tile in its wire form (twin/tiles3d/wire.py: the same
+bytes with the mesh arrays stored as differences — about 40 % less to transfer, decoded exactly by the client). Any
+other client — CesiumJS, a glTF reader — is sent the GLB itself, as before.
 """
 from __future__ import annotations
 
@@ -33,6 +39,7 @@ from fastapi.responses import FileResponse, Response
 from PE.twin.db import ConfigurationError
 
 from PE.twin.tiles3d import FORMAT as TILE_FORMAT
+from PE.twin.tiles3d import Tiles3DError, wire
 from PE.twin.tiles3d.terrain import TERRAIN_FORMAT
 
 from .auth import Principal, authenticate
@@ -68,6 +75,8 @@ def _load_tiles(root: str, production: bool) -> _Index:
                 + ("its identities are TEST identities" if scope == "test" else
                    "its manifest says the distribution of the source footprints is not cleared (owner decision D-4)"))
         idx.files["tileset.json"] = (base / "tileset.json", "application/json", m["tileset_sha256"])
+        # the root tileset (a few kB: one external tileset per county) travels with the scene description
+        root_document = json.loads((base / "tileset.json").read_text())
         counties = {}
         for county, cm in sorted(m["counties"].items()):
             if not cm["tiles"]:
@@ -79,7 +88,8 @@ def _load_tiles(root: str, production: bool) -> _Index:
                 idx.files[f"{county}/{ts['uri']}"] = (base / county / ts["uri"], "application/json", ts["sha256"])
             for t in cm["tiles"]:
                 idx.files[f"{county}/{t['uri']}"] = (base / county / t["uri"], "model/gltf-binary", t["sha256"])
-        idx.info = {"available": True, "tileset": "/v1/3d/tiles/tileset.json", "format": m["format"],
+        idx.info = {"available": True, "tileset": "/v1/3d/tiles/tileset.json", "tileset_document": root_document,
+                    "format": m["format"],
                     "standard": m.get("standard"), "lod": m.get("lod"),
                     "processing_run_id": m["input"]["processing_run_id"], "identity_scope": scope,
                     "distribution": distribution, "counties": counties, "buildings": m["totals"]["buildings"],
@@ -144,16 +154,26 @@ class _Compressed:
         self.items: "OrderedDict[str, bytes]" = OrderedDict()
         self.lock = threading.Lock()
 
-    def get(self, etag: str, path: Path) -> bytes:
+    def get(self, etag: str, path: Path, wire_form: bool = False) -> "bytes | None":
+        """The gzip body of the file — or, with `wire_form`, of its wire form (tiles3d/wire.py). None when a wire form
+        was asked for and the file is not a tile that has one (the caller then sends the file as it is)."""
+        key = etag + "|delta1" if wire_form else etag
         with self.lock:
-            data = self.items.get(etag)
+            data = self.items.get(key)
             if data is not None:
-                self.items.move_to_end(etag)
+                self.items.move_to_end(key)
                 return data
-        data = gzip.compress(path.read_bytes(), compresslevel=4, mtime=0)       # outside the lock: it takes a while
+        raw = path.read_bytes()                                                  # outside the lock: it takes a while
+        if wire_form:
+            try:
+                data = gzip.compress(wire.encode(raw), compresslevel=6, mtime=0)
+            except Tiles3DError:
+                return None
+        else:
+            data = gzip.compress(raw, compresslevel=4, mtime=0)
         with self.lock:
-            if etag not in self.items:
-                self.items[etag] = data
+            if key not in self.items:
+                self.items[key] = data
                 self.used += len(data)
                 while self.used > self.budget and len(self.items) > 1:
                     _old, dropped = self.items.popitem(last=False)
@@ -174,6 +194,19 @@ def _accepts_gzip(request: Request) -> bool:
     return False
 
 
+def _accepts_wire_form(request: Request) -> bool:
+    """The client names the wire form of a tile in Accept (and has not refused it with q=0)."""
+    for part in request.headers.get("accept", "").split(","):
+        name, _, params = part.strip().partition(";")
+        if name.strip().lower() == wire.MEDIA_TYPE:
+            q = params.strip().lower().replace(" ", "")
+            try:
+                return float(q[2:]) > 0.0 if q.startswith("q=") else True
+            except ValueError:
+                return False
+    return False
+
+
 def _serve(idx: _Index, key: str, request: Request, what: str, compressed: "_Compressed | None" = None):
     entry = idx.files.get(key)
     if entry is None:
@@ -186,6 +219,13 @@ def _serve(idx: _Index, key: str, request: Request, what: str, compressed: "_Com
         # listed in the manifest but gone from disk: the output was damaged after it was published
         raise ApiError(503, "content_unavailable", f"The {what} is listed but not present on this server")
     if compressed is not None and media in _GZIP_MEDIA and _accepts_gzip(request) and path.stat().st_size >= _GZIP_MIN_BYTES:
+        if media == "model/gltf-binary" and _accepts_wire_form(request):
+            # the same tile in its wire form (exactly reversible): another representation of the resource, hence the
+            # weak validator and Vary: Accept. Only ever together with gzip — the form exists to compress better.
+            body = compressed.get(etag, path, wire_form=True)
+            if body is not None:
+                return Response(body, media_type=wire.MEDIA_TYPE,
+                                headers={"ETag": f'W/"{etag}"', "Vary": "Accept, Accept-Encoding", "Content-Encoding": "gzip"})
         # the same representation, compressed for the wire: a weak validator (RFC 9110 §8.8.1)
         return Response(compressed.get(etag, path), media_type=media,
                         headers={"ETag": f'W/"{etag}"', "Vary": "Accept-Encoding", "Content-Encoding": "gzip"})

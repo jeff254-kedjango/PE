@@ -20,6 +20,7 @@ from pydantic import AfterValidator, BaseModel, Field, model_validator
 from PE.commerce.core.categories import is_valid_category
 from PE.commerce.core.config import settings
 from PE.commerce.core.media_policy import validated_media_url
+from PE.commerce.models.seller import ENTRANCE_MAX, FLOOR_MAX, SHOP_NUMBER_MAX, UNIT_MAX, WAYFINDING_MAX
 from PE.commerce.services import building_identity, flash_sales, ranking
 
 # A listing prices either at a fixed sticker (order locks immediately) or via bargain (order
@@ -89,8 +90,19 @@ MediaUrlList = Annotated[list[MediaUrl], Field(max_length=MAX_MEDIA_URLS)]
 
 class ShopCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
-    lat: float = Field(ge=-90.0, le=90.0)
-    lng: float = Field(ge=-180.0, le=180.0)
+    # M7: the point is optional — both or neither. A shop location may exist before it is placed
+    # (``location_status`` "unmapped": in no building, absent from building discovery, no listings yet).
+    lat: float | None = Field(default=None, ge=-90.0, le=90.0)
+    lng: float | None = Field(default=None, ge=-180.0, le=180.0)
+    # M7: the business this shop location belongs to. Must be the caller's own (404 otherwise);
+    # absent ⇒ the caller's initial business (what every pre-M7 shop was attached to).
+    business_id: str | None = Field(default=None, min_length=1, max_length=64)
+    # M7 (F-05): where in the building the shop is — optional, bounded text (models/seller.py).
+    floor: str | None = Field(default=None, max_length=FLOOR_MAX)
+    unit: str | None = Field(default=None, max_length=UNIT_MAX)
+    shop_number: str | None = Field(default=None, max_length=SHOP_NUMBER_MAX)
+    entrance: str | None = Field(default=None, max_length=ENTRANCE_MAX)
+    wayfinding: str | None = Field(default=None, max_length=WAYFINDING_MAX)
     # Optional self-chosen storefront name; first write auto-provisions the Seller from the
     # token sub, so this is how a brand-new seller names themselves.
     display_name: str = Field(min_length=1, max_length=120)
@@ -110,6 +122,12 @@ class ShopCreate(BaseModel):
     category: str | None = Field(default=None, max_length=40)
     # Optional synchronized UUID into weespas/InSAR (the building this shop sits on). Never a FK.
     property_uuid: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def _point_is_whole(self) -> "ShopCreate":
+        if (self.lat is None) != (self.lng is None):
+            raise ValueError("lat and lng are given together or not at all")
+        return self
 
     @model_validator(mode="after")
     def _description_within_word_cap(self) -> "ShopCreate":
@@ -287,8 +305,12 @@ class ShopOut(BaseModel):
     # outcome (None ⇒ never checked). The shop's identifier is still ``id``.
     wsp_id: str | None = None
     building_identity_status: str | None = None
-    lat: float
-    lng: float
+    # M7: the business this shop location belongs to (a public identifier, like the shop's own id),
+    # and whether the shop has a point. ``lat`` / ``lng`` are null exactly when it is "unmapped".
+    business_id: str
+    location_status: str = "mapped"
+    lat: float | None = None
+    lng: float | None = None
     created_at: datetime
 
 
@@ -539,8 +561,18 @@ class ShopsByBuildingRequest(BaseModel):
 class ShopByBuildingOut(BaseModel):
     wsp_id: str
     shop_id: str
+    # M7: every shop of a building is its own item with its own business — several shops sharing a
+    # ``wsp_id`` may belong to one business or to several; only ``business_id`` says which.
+    business_id: str
     name: str
     category: str | None = None
+    # M7 (F-05): where in the building the shop is, as its owner published it (null when not given).
+    floor: str | None = None
+    unit: str | None = None
+    shop_number: str | None = None
+    entrance: str | None = None
+    wayfinding: str | None = None
+    # Nothing private to the business rides here: no registration reference, no legal name, no owner.
     # No property_uuid here: a listing id next to a wsp_id would say which permanent building a
     # Weespas listing is in — private to the listing's owner (privacy PRIV-PROP-05).
 
@@ -554,8 +586,10 @@ class ShopsByBuildingResponse(BaseModel):
 # GET /shops/{shop_id}/building — a shop's building identity and how sure it is. ``wsp_id`` is the
 # linked building (status "linked"), the reference the twin still holds open (status "conflict"),
 # or None. "unchecked" ⇒ no twin result was ever applied for this shop.
+# "review" (M7): a change to an established building was REPORTED for review instead of applied;
+# ``wsp_id`` is then the last established building, held — not presented as the shop's building.
 BuildingIdentityStatus = Literal[
-    "linked", "unresolved", "ambiguous", "conflict", "invalid", "unlinked", "unchecked",
+    "linked", "unresolved", "ambiguous", "conflict", "invalid", "unlinked", "unchecked", "review",
 ]
 
 
@@ -628,6 +662,8 @@ def to_shop_out(shop) -> ShopOut:
         property_uuid=shop.property_uuid,
         wsp_id=building_identity.linked_wsp_id(shop),
         building_identity_status=shop.building_identity_status,
+        business_id=str(shop.business_id),
+        location_status=shop.location_status or "mapped",   # a transient row has no default yet
         lat=shop.lat,
         lng=shop.lng,
         created_at=shop.created_at,

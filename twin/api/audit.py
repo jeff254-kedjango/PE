@@ -37,7 +37,7 @@ from typing import Optional
 logger = logging.getLogger("twin.api.audit")
 
 FIELDS = ("status", "code", "reason", "request_id", "method", "route", "client", "subject", "role", "session_id",
-          "token_fp", "proposal_uid", "request_uid", "asset_uid", "wsp_id", "outcome", "merge_kind", "replay", "action",
+          "token_fp", "proposal_uid", "request_uid", "submission_uid", "asset_uid", "wsp_id", "outcome", "merge_kind", "replay", "action",
           "suppressed", "window_s", "detail")
 _MAX_VALUE = 200
 

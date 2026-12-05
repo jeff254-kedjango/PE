@@ -110,6 +110,8 @@ def _releases(manifest: dict, osm_info: dict | None) -> dict:
         m = re.search(r"/(v\d+)/", f.get("source_url") or "")
         if f["source"] == "google" and m:
             rel["google"] = m.group(1)
+        if f["source"] == "project" and f.get("source_release"):
+            rel["project"] = str(f["source_release"])      # project-held documents state their release in the manifest
     if osm_info and osm_info.get("header", {}).get("osmosis_replication_timestamp"):
         rel["osm"] = "extract-" + osm_info["header"]["osmosis_replication_timestamp"]
     return rel
@@ -206,7 +208,7 @@ class Run:
         manifest = raw.load_manifest(cfg.raw_root)
         integrity = raw.verify_sources(cfg.raw_root, before, cfg.sources)
         src_files = {s: sorted((f for f in manifest["files"] if f["source"] == s), key=lambda f: f["path"])
-                     for s in ("google", "microsoft")}
+                     for s in ("google", "microsoft", "project")}
         for s in cfg.sources:
             if s in src_files and not src_files[s]:
                 raise InventoryError(f"source '{s}' was selected but the acquisition manifest lists no file for it")
@@ -257,6 +259,13 @@ class Run:
                     ingest.consolidate_occurrences(self.con, "microsoft")
                     return r
                 staged["microsoft"] = self.stage("ingest:microsoft", _m)
+            if "project" in cfg.sources:
+                def _p():
+                    ingest.clear_source(self.con, "project")
+                    r = ingest.stage_project(self.con, cfg.raw_root, src_files["project"], bboxes, self.log.info)
+                    ingest.consolidate_occurrences(self.con, "project")
+                    return r
+                staged["project"] = self.stage("ingest:project", _p)
             if "osm" in cfg.sources:
                 def _o():
                     ingest.clear_source(self.con, "osm")

@@ -164,7 +164,12 @@ def test_a_production_instance_serves_no_contract_and_no_documentation_page(api,
 REVIEWER_ROUTES = {("GET", "/v1/candidates/{processing_run_id}/{candidate_id}"), ("GET", "/v1/match-proposals"),
                    ("GET", "/v1/review-queue"), ("GET", "/v1/review-queue/rate"), ("GET", "/v1/match-proposals/{proposal_uid}"),
                    ("GET", "/v1/assets/{wsp_id}/adjudications"), ("POST", "/v1/match-proposals/{proposal_uid}/adjudications"),
-                   ("GET", "/v1/adjudications/{request_uid}")}
+                   ("GET", "/v1/adjudications/{request_uid}"),
+                   # M7: label sets that accepted contributions made available to the evaluation path
+                   ("GET", "/v1/reference-label-sets")}
+# M7: the CSV contribution path (twin/api/contributions.py) — for an account that was granted data contribution
+CONTRIBUTOR_ROUTES = {("POST", "/v1/contributions"), ("GET", "/v1/contributions"), ("GET", "/v1/contributions/contract"),
+                      ("GET", "/v1/contributions/{submission_uid}")}
 SESSION_ROUTES = {("GET", "/v1/me"), ("GET", "/v1/assets"), ("POST", "/v1/assets/search"), ("GET", "/v1/assets/{wsp_id}"),
                   ("GET", "/v1/assets/{wsp_id}/xrefs"), ("GET", "/v1/assets/{wsp_id}/geometry-versions"),
                   ("GET", "/v1/assets/{wsp_id}/lineage"), ("GET", "/v1/assets/{wsp_id}/attributes"),
@@ -184,8 +189,10 @@ def _dependencies(dependant, seen=None) -> set:
 
 
 def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_session(api):
-    """24 application routes: 22 under /v1 (14 for any session — 3 of them the M6 3D content routes added on
-    2026-12-03 — and 8 for an identity reviewer; 2 of the 24 are POST) and 2 unauthenticated service probes.
+    """29 application routes: 27 under /v1 (14 for any session — 3 of them the M6 3D content routes added on
+    2026-12-03 —, 9 for an identity reviewer and, since M7 (2026-12-04), 4 for a data contributor; 3 of the 29 are
+    POST) and 2 unauthenticated service probes. (24 before M7: the 4 contribution routes and the reviewer's
+    reference-label-set listing were added.)
     Development adds 4 framework routes (the contract and its pages). Nothing is mounted: the 3D tiles are served by
     routes with the session dependency, not by a static mount. A route added without a session dependency fails here."""
     from fastapi.routing import APIRoute
@@ -196,11 +203,13 @@ def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_ses
         if isinstance(r, APIRoute):
             for m in r.methods:
                 found[(m, r.path)] = _dependencies(r.dependant)
-    assert set(found) == REVIEWER_ROUTES | SESSION_ROUTES | OPEN_ROUTES and len(found) == 24
+    assert set(found) == REVIEWER_ROUTES | SESSION_ROUTES | CONTRIBUTOR_ROUTES | OPEN_ROUTES and len(found) == 29
     for key in REVIEWER_ROUTES:
         assert {"reviewer", "authenticate"} <= found[key], key
+    for key in CONTRIBUTOR_ROUTES:
+        assert {"contributor", "authenticate"} <= found[key] and "reviewer" not in found[key], key
     for key in SESSION_ROUTES:
-        assert "authenticate" in found[key] and "reviewer" not in found[key], key
+        assert "authenticate" in found[key] and not found[key] & {"reviewer", "contributor"}, key
     for key in OPEN_ROUTES:
         assert not found[key] & {"reviewer", "authenticate"}
     framework = sorted(r.path for r in api.app.routes if not isinstance(r, APIRoute))
@@ -210,8 +219,9 @@ def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_ses
 def test_no_method_reaches_a_data_route_without_a_session_and_no_other_method_exists(api):
     wsp, uid = "wsp:bld:01ARZ3NDEKTSV4RRFFQ69G5FAV", "00000000-0000-4000-8000-000000000000"
     fill = {"{wsp_id}": wsp, "{proposal_uid}": uid, "{request_uid}": uid, "{processing_run_id}": "m4run-0123456789abcdef",
-            "{candidate_id}": "c-1", "{path:path}": "nairobi/tiles/r.glb", "{z}": "12", "{x}": "2466", "{y}": "2062"}
-    for method, template in sorted(REVIEWER_ROUTES | SESSION_ROUTES):
+            "{candidate_id}": "c-1", "{path:path}": "nairobi/tiles/r.glb", "{z}": "12", "{x}": "2466", "{y}": "2062",
+            "{submission_uid}": uid}
+    for method, template in sorted(REVIEWER_ROUTES | SESSION_ROUTES | CONTRIBUTOR_ROUTES):
         path = template
         for k, v in fill.items():
             path = path.replace(k, v)
@@ -228,7 +238,13 @@ def test_no_method_reaches_a_data_route_without_a_session_and_no_other_method_ex
         if (method, template) in REVIEWER_ROUTES:
             r = api.client.request(method, path, headers=api.user(), json={} if method == "POST" else None)
             assert r.status_code in (403, 422), (method, path, r.status_code)             # 422: the body is checked first
-    assert api.authority.calls <= len(REVIEWER_ROUTES)                                    # no token, no question to the authority
+        # … and so is a session that was not granted data contribution on a contributor route — staff included
+        if (method, template) in CONTRIBUTOR_ROUTES:
+            for headers in (api.user(), api.staff(), api.admin()):
+                r = api.client.request(method, path, headers=headers, json={} if method == "POST" else None)
+                assert r.status_code == 403, (method, path, r.status_code)
+    # no token, no question to the authority
+    assert api.authority.calls <= len(REVIEWER_ROUTES) + 3 * len(CONTRIBUTOR_ROUTES)
 
 
 # ---- iss / aud -----------------------------------------------------------------------------------------------------

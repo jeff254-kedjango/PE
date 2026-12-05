@@ -65,10 +65,10 @@ export function twinUrl(path: string): string { return `${TWIN_API}${path}`; }
  * A raw GET for content that is not JSON (3D tiles, terrain tiles are fetched by the map itself): the same session,
  * the same end of it on a 401, the same error type. `url` is a URL made with twinUrl().
  */
-export async function twinFetch(url: string, signal?: AbortSignal): Promise<Response> {
+export async function twinFetch(url: string, signal?: AbortSignal, headers?: Record<string, string>): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(url, { headers: authHeaders(), signal });
+    res = await fetch(url, { headers: headers ? { ...headers, ...authHeaders() } : authHeaders(), signal });
   } catch (err) {
     if ((err as { name?: string } | null)?.name === "AbortError") throw err;
     throw new TwinApiError(0, "network_error", "The 3D content could not be reached");
@@ -155,6 +155,8 @@ export interface DecisionInput { outcome: Outcome; merge_kind?: MergeKind; reaso
 export interface Scene3D {
   buildings: {
     available: boolean; tileset?: string; format?: string; processing_run_id?: string;
+    /** The root tileset (the document `tileset` serves), sent with the scene: one round trip less (05 P-07). */
+    tileset_document?: unknown;
     identity_scope?: "none" | "test" | "registry"; distribution?: string; buildings?: number;
     counties?: Record<string, { buildings: number; tiles: number }>;
     height?: { nominal_height_m: number; nominal_is: string };

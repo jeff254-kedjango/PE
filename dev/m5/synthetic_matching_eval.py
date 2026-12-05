@@ -11,8 +11,9 @@ WHAT IS MEASURED
   pair's ground truth, which the generator fixed by construction without the matcher.
 
   Reported: confusion matrices (truth × band), precision and recall with 95 % Wilson intervals — of the PROPOSAL
-  (automatic or review band: what a reviewer is shown) and of the AUTOMATIC band (what would be matched without a
-  reviewer IF automatic matching were ever enabled; it is not) — review-queue rates, behaviour by profile, scenario
+  (automatic or review band: what a reviewer is shown) and of the AUTOMATIC band (what is matched without a
+  reviewer where the automatic mode operates — Owner decision D-2, 4 December 2026 — when the pair is also one-to-one
+  and free of conflict) — review-queue rates, behaviour by profile, scenario
   and condition, threshold sensitivity, determinism, behaviour across simulated releases, and throughput and metric
   stability at several dataset sizes.
 
@@ -20,7 +21,8 @@ WHAT IT IS NOT
   Synthetic validation of software behaviour under stated, ASSUMED conditions. Not real-world matching accuracy: the
   score is an uncalibrated rule baseline (never a probability), the error models are assumptions, and operational
   matching quality stays NOT VERIFIED until an approved, independently labelled real-world reference sample exists
-  (owner decisions D-2 / D-3). Nothing here enables automatic matching: threshold sweeps only EVALUATE.
+  (owner decision D-3, deferred; D-2 — approved 4 December 2026 — authorised automatic matching without such a
+  sample). Nothing here promotes a configuration: threshold sweeps only EVALUATE (twin/identity/evaluation.py).
 """
 from __future__ import annotations
 

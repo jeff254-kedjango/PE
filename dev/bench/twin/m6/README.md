@@ -63,6 +63,21 @@ against a full tile) and whether downloads alone slow the frames; `gputrace` —
 `PE_BENCH_LOCATIONS=a,b` narrows P-07 / timeline to some locations for a diagnostic on a partial output (an
 acceptance run uses all nine).
 
+**The path before and the path after a change, by one build (2026-12-04, 14 §14).** `PE_BENCH_CLIENT=baseline`
+makes the bench build run the client as it was before the delivery measures of 14 §14 — the tile stream on the
+page's thread with the map waiting for it, GLB tiles as stored, the root tileset fetched, MapLibre's own 128 × 128
+terrain mesh (`lib/twin3d/options.ts`; a normal production build has no such switch). A JSON object switches single
+measures (`PE_BENCH_CLIENT='{"worker":false}'`). The result records which path it measured
+(`environment.client_path`). On a rig whose speed is not constant this — the same build, machine, network and hour —
+is the comparison that means something; a committed number of another day is context.
+
+**Network accounting.** The tile stream runs in a worker, whose requests a CDP session of the page does not see:
+requests, bytes and the timeline are taken from Playwright's `requestfinished` events (page and workers; bytes =
+response headers + encoded body, what `encodedDataLength` was). Subtree tilesets are counted as `tileset json` (they
+were `api json` in results before 2026-12-04). `fpsprobe` measures the terrain mesh as fitted, and at 128 / 64 / 32
+cells for every tile; `layercost`'s network-only part needs `PE_BENCH_CLIENT='{"worker":false}'` (it replays the
+page's own tile requests).
+
 CesiumJS draws the same tileset URL and terrain tiles through the same API and session, with the same error budget
 (16 px), field of view, start camera and camera path, and sets the same `twin:3d-usable` mark. It is the comparison
 renderer: its sample sizes are its own and are recorded with the result.

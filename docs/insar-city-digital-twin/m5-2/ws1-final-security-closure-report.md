@@ -1,5 +1,7 @@
 # M5.2 WS1 — Final Residual Security Closure and Corrective Hardening Report
 
+> **Reader's note, 2026-12-04.** This is a historical report and is left as written. Where it says that D-1 or D-2 are open, that no admission policy or validation row is installed, or that automatic matching does not exist: **D-1 — APPROVED, 4 December 2026**, **D-2 — APPROVED, 4 December 2026**, **D-3 — DEFERRED**; migration `0015` installs the policies, the authorisation and the automatic mode ([12 §14](../12-m5-2-identity-operations.md#14-owner-decisions-d-1-and-d-2-2026-12-04)).
+
 > **Later update (2026-11-30, M5.2 WS1 final security hardening).** The five `dev/scripts/download_m3_inputs.py`
 > findings that this report leaves BLOCKED on OD-18 (§9.5, D8 / D9) were closed afterwards, under an authorisation in
 > that task's brief: 4 fixed in code and 1 reviewed suppression; `sast-bandit` exits 0. The proposed patch of §9.5 was

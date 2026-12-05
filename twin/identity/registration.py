@@ -94,7 +94,7 @@ _OPEN_CANDIDATES = """
      WHERE c.run_no = %(run)s AND c.candidate_id > %(after)s
        AND (%(counties)s::text[] IS NULL OR c.county_key = ANY (%(counties)s::text[]))
        AND twin_candidate_state(c.run_no, c.candidate_id) = 'candidate'
-       AND NOT EXISTS (SELECT 1 FROM identity_resolution r WHERE r.run_no = c.run_no AND r.candidate_id = c.candidate_id)
+       AND __UNRESOLVED__
      ORDER BY c.candidate_id LIMIT %(page)s"""
 
 # The member records of a candidate and the asset each one is referenced by now (NULL: none).
@@ -124,15 +124,39 @@ _GUARD = """
      ORDER BY s.wsp_id LIMIT 5"""
 
 
-def register_run(engine, processing_run_id: str, *, policy_id: str, policy_version: int, actor: str,
-                 counties: Optional[Sequence[str]] = None, limit: Optional[int] = None, config: Optional[dict] = None,
-                 page: int = 500, detail_limit: int = 200, reason: Optional[str] = None) -> dict:
+def owner_decision_policies(conn, scope: str = "production") -> list[tuple[str, int]]:
+    """The admission policies in force for `scope` that allow system decisions, in a fixed order (policy id, then
+    the latest version of each). For production these are the rows migration 0015 wrote for Owner decisions D-1 and
+    D-2: one per source category and one for the groups matched across them."""
+    cur = conn.connection.cursor()
+    cur.execute("""SELECT DISTINCT ON (p.policy_id) p.policy_id, p.policy_version FROM identity_policy p
+                    WHERE p.scope = %s AND 'system' = ANY (p.actor_kinds) AND p.effective_from <= now()
+                      AND (p.withdrawn_at IS NULL OR p.withdrawn_at > now())
+                    ORDER BY p.policy_id, p.policy_version DESC""", (scope,))
+    return [(r[0], int(r[1])) for r in cur.fetchall()]
+
+
+def register_run(engine, processing_run_id: str, *, policy_id: Optional[str] = None, policy_version: Optional[int] = None,
+                 actor: str, counties: Optional[Sequence[str]] = None, limit: Optional[int] = None,
+                 config: Optional[dict] = None, page: int = 500, detail_limit: int = 200, reason: Optional[str] = None,
+                 policies: Optional[Sequence[tuple]] = None) -> dict:
     """Register the open candidates of a run. Returns counts per outcome (total, by county, by source combination),
     the reasons, and up to `detail_limit` individual results. One registration runs at a time (a session advisory
-    lock): the issuance guard of one candidate must see the assets created for the candidates before it."""
+    lock): the issuance guard of one candidate must see the assets created for the candidates before it.
+
+    One policy (`policy_id`, `policy_version`), or several (`policies`: [(id, version), …] — the D-1 policies are one
+    per source category, owner_decision_policies()): a candidate is admitted under the FIRST policy of the list that
+    does not visibly exclude it; the database still decides."""
+    if (policies is None) == (policy_id is None):
+        raise ValueError("name one policy (policy_id, policy_version) or a list of policies")
+    plist = [(str(p[0]), int(p[1])) for p in policies] if policies is not None else [(policy_id, int(policy_version))]
+    if not plist:
+        raise A.NotFound("no admission policy is in force for this evidence")
+    policy_id, policy_version = plist[0]
     cfg = M.canonical_config(config)
     cfg_json = json.dumps(cfg)
-    why = reason or f"registration of run {processing_run_id} under policy {policy_id}/{int(policy_version)}"
+    label = ", ".join(f"{p}/{v}" for p, v in plist)
+    why = reason or f"registration of run {processing_run_id} under policy {label}"
     counts: dict[str, int] = {}
     reasons: dict[str, int] = {}
     by_county: dict[str, dict[str, int]] = {}
@@ -164,11 +188,14 @@ def register_run(engine, processing_run_id: str, *, policy_id: str, policy_versi
             try:
                 cur = raw.cursor()
                 run_no = A._run_no(cur, processing_run_id)
-                pol = _policy(cur, policy_id, policy_version)
+                pols = [(pid, ver, _policy(cur, pid, ver)) for pid, ver in plist]
+                # constant fragments only: one of the two literals of matching.UNRESOLVED_SQL (0015: a reversed
+                # resolution no longer counts; a database before 0015 has none)
+                open_candidates = _OPEN_CANDIDATES.replace("__UNRESOLVED__", M.UNRESOLVED_SQL[M.has_owner_decision_schema(cur)])
                 raw.rollback()
                 after = ""
                 while limit is None or seen < limit:
-                    cur.execute(_OPEN_CANDIDATES, {"run": run_no, "after": after, "counties": list(counties) if counties else None,
+                    cur.execute(open_candidates, {"run": run_no, "after": after, "counties": list(counties) if counties else None,
                                                    "page": page if limit is None else min(page, limit - seen)})
                     cols = [d[0] for d in cur.description]
                     batch = [dict(zip(cols, r)) for r in cur.fetchall()]
@@ -202,11 +229,20 @@ def register_run(engine, processing_run_id: str, *, policy_id: str, policy_versi
                                 note(c, "held_partial_reference", reason="member_records_referenced_elsewhere",
                                      referenced_by=sorted({r[2] for r in referenced}))
                             continue
-                        outside = _outside_policy(c, pol)
-                        if outside:
+                        outside, chosen = [], None
+                        for pid, ver, pol in pols:
+                            why_not = _outside_policy(c, pol)
+                            if why_not is None:
+                                chosen = (pid, ver)
+                                break
+                            if why_not not in outside:
+                                outside.append(why_not)
+                        if chosen is None:
                             raw.rollback()
-                            note(c, "not_eligible", reason=outside)
+                            note(c, "not_eligible", reason=outside[0] if len(pols) == 1
+                                 else "outside_every_policy:" + "; ".join(sorted(outside)))
                             continue
+                        policy_id, policy_version = chosen
                         cur.execute(_GUARD, {"cfg": cfg_json, "run": run_no, "cand": c["candidate_id"]})
                         blocking = cur.fetchall()
                         raw.rollback()
@@ -220,7 +256,8 @@ def register_run(engine, processing_run_id: str, *, policy_id: str, policy_versi
                                           idempotency_key=idempotency_key(processing_run_id, c["candidate_id"], policy_id,
                                                                           policy_version),
                                           actor=actor, actor_kind=REGISTRATION_ACTOR_KIND, basis="policy_rule", reason=why)
-                            note(c, "created" if res.created else "already_registered", wsp_id=res.wsp_id)
+                            note(c, "created" if res.created else "already_registered", wsp_id=res.wsp_id,
+                                 **({"policy": f"{policy_id}/{policy_version}"} if len(pols) > 1 else {}))
                         except A.AdmissionRefused as exc:
                             note(c, "refused", reason=str(exc))
             finally:
@@ -230,12 +267,79 @@ def register_run(engine, processing_run_id: str, *, policy_id: str, policy_versi
             lock.commit()
     finally:
         lock.close()
-    return {"processing_run_id": processing_run_id, "policy": f"{policy_id}/{int(policy_version)}", "candidates_examined": seen,
+    return {"processing_run_id": processing_run_id, "policy": label, "candidates_examined": seen,
             "outcomes": dict(sorted(counts.items())), "reasons": dict(sorted(reasons.items())),
             "by_county": {k: dict(sorted(v.items())) for k, v in sorted(by_county.items())},
             "by_source_combination": {k: dict(sorted(v.items())) for k, v in sorted(by_sources.items())},
             "identities_created": counts.get("created", 0), "details": details, "details_truncated": seen > len(details),
             "issuance_guard": {"method": M.METHOD_ID, "config_sha256": M.config_sha256(cfg), "status": M.POLICY_STATUS}}
+
+
+def reverse_resolution(engine, processing_run_id: str, candidate_id: str, *, actor: str, reason: str,
+                       actor_kind: str = "reviewer") -> dict:
+    """The correction of a resolution that was wrong — an automatic match, or a reviewer's 'same': the candidate
+    is NOT that building. Nothing is erased: every cross-reference the resolution ADDED is closed (it stays on record
+    with the interval it held), a 'source_reference_removed' lineage event of the asset and an
+    identity_resolution_reversal say who reversed it, when and why, and the resolution, its proposal and its score
+    stay as they were. The asset's identity, geometry and other references are untouched. From then on the candidate
+    is open again: its proposal returns to the review queue, and once a reviewer has decided 'different' the
+    registration gives it an identity of its own."""
+    from . import lifecycle as L
+    if not actor.strip() or len(reason.strip()) < 3:
+        raise ValueError("a reversal needs an actor and a reason")
+    if actor_kind not in ("system", "reviewer"):
+        raise ValueError("actor_kind is system or reviewer")
+    raw = engine.raw_connection()
+    try:
+        cur = raw.cursor()
+        try:
+            run_no = A._run_no(cur, processing_run_id)
+            A._lock(cur, run_no, candidate_id)
+            cur.execute("""SELECT r.asset_uid::text, s.wsp_id, r.resolution_kind,
+                                  EXISTS (SELECT 1 FROM identity_resolution_reversal v WHERE v.run_no = r.run_no
+                                                                                         AND v.candidate_id = r.candidate_id)
+                             FROM identity_resolution r JOIN asset s ON s.asset_uid = r.asset_uid
+                            WHERE r.run_no = %s AND r.candidate_id = %s""", (run_no, candidate_id))
+            row = cur.fetchone()
+            if row is None:
+                raise A.NotFound(f"candidate {candidate_id} of run {processing_run_id} is not resolved to an asset")
+            asset_uid, wsp_id, kind, reversed_already = row
+            if reversed_already:
+                raw.rollback()
+                return {"wsp_id": wsp_id, "candidate_id": candidate_id, "resolution_kind": kind, "outcome": "already_reversed",
+                        "references_closed": []}
+            cur.execute("SELECT 1 FROM asset WHERE asset_uid = %s FOR UPDATE", (asset_uid,))
+            cur.execute("""SELECT m.source_id, m.source_record_key FROM identity_resolution_member m
+                            WHERE m.run_no = %s AND m.candidate_id = %s AND m.reference_state = 'reference_added'
+                            ORDER BY m.source_record_key""", (run_no, candidate_id))
+            events, closed = [], []
+            for source_id, srk in cur.fetchall():
+                cur.execute("SELECT 1 FROM asset_xref WHERE asset_uid = %s AND source_id = %s AND external_id = %s AND valid_to IS NULL",
+                            (asset_uid, source_id, srk))
+                if cur.fetchone() is None:           # closed earlier by remove_source_reference: nothing left to undo
+                    continue
+                events.append(L.remove_source_reference_tx(
+                    cur, wsp_id, source_id=source_id, external_id=srk, actor=actor, reason=reason,
+                    evidence_ref=f"reversal of {kind} of candidate {candidate_id} ({processing_run_id})"))
+                closed.append({"source_id": source_id, "source_record_key": srk})
+            cur.execute("""INSERT INTO identity_resolution_reversal (run_no, candidate_id, asset_uid, reason, actor, actor_kind,
+                                                                     lineage_event_uids)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s::uuid[])""",
+                        (run_no, candidate_id, asset_uid, reason, actor, actor_kind, events))
+            raw.commit()
+            return {"wsp_id": wsp_id, "candidate_id": candidate_id, "resolution_kind": kind, "outcome": "reversed",
+                    "references_closed": closed, "lineage_event_uids": events}
+        except psycopg2.Error as exc:
+            raw.rollback()
+            msg = A._refusal(exc)
+            if msg:
+                raise A.AdmissionRefused(msg) from None
+            raise
+        except BaseException:
+            raw.rollback()
+            raise
+    finally:
+        raw.close()
 
 
 def resolve(conn, processing_run_id: str, candidate_id: str) -> dict:
@@ -266,12 +370,16 @@ def registry_integrity(conn) -> dict:
     hierarchy rules (no overlap in valid time, one building per dwelling, no current unit of an ended asset)."""
     cur = conn.connection.cursor()
     out = {}
+    with_0015 = M.has_owner_decision_schema(cur)
     for name, sql in (
             ("duplicate_wsp_ids", "SELECT count(*) FROM (SELECT wsp_id FROM asset GROUP BY 1 HAVING count(*) > 1) x"),
             ("source_records_with_several_open_references",
              "SELECT count(*) FROM (SELECT source_id, external_id FROM asset_xref WHERE valid_to IS NULL AND external_id LIKE 'srk1:%%' "
              "GROUP BY 1, 2 HAVING count(*) > 1) x"),
             ("candidates_admitted_and_resolved",
+             # 0015: a REVERSED resolution no longer counts (a database before 0015 has no reversal)
+             "SELECT count(*) FROM identity_admission a JOIN identity_resolution r ON r.run_no = a.run_no AND r.candidate_id = a.candidate_id "
+             "WHERE twin_candidate_resolved(r.run_no, r.candidate_id)" if with_0015 else
              "SELECT count(*) FROM identity_admission a JOIN identity_resolution r ON r.run_no = a.run_no AND r.candidate_id = a.candidate_id"),
             ("assets_missing_from_the_ledger",
              "SELECT count(*) FROM asset s WHERE NOT EXISTS (SELECT 1 FROM wsp_identity_ledger l WHERE l.wsp_id = s.wsp_id)"),
@@ -292,6 +400,12 @@ def registry_integrity(conn) -> dict:
              "WHERE d.relation = 'building_has_dwelling' AND d.valid_to IS NULL AND d.superseded_at IS NULL AND NOT EXISTS ("
              "SELECT 1 FROM asset_hierarchy bp WHERE bp.child_uid = pd.parent_uid AND bp.relation = 'building_has_part' "
              "AND bp.parent_uid = d.parent_uid AND bp.valid_to IS NULL AND bp.superseded_at IS NULL)"),
+            # 0015: a reversal undid what its resolution added — no reference a reversed resolution added is open
+            ("open_references_of_reversed_resolutions",
+             "SELECT count(*) FROM identity_resolution_reversal v JOIN identity_resolution_member m ON m.run_no = v.run_no "
+             "AND m.candidate_id = v.candidate_id AND m.reference_state = 'reference_added' JOIN asset_xref x ON x.asset_uid = m.asset_uid "
+             "AND x.source_id = m.source_id AND x.external_id = m.source_record_key AND x.valid_to IS NULL "
+             "AND x.match_method NOT LIKE 'm4_candidate_member%%'" if with_0015 else "SELECT 0"),
             ("current_units_of_ended_assets",
              "SELECT count(*) FROM asset_hierarchy h JOIN asset p ON p.asset_uid = h.parent_uid JOIN asset c ON c.asset_uid = h.child_uid "
              "WHERE h.relation <> 'parcel_contains_building' AND h.valid_to IS NULL AND h.superseded_at IS NULL "

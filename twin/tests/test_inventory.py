@@ -2014,7 +2014,7 @@ def test_r3_osm_post_normalisation_check_judges_the_geometry_the_footprint_store
         assert rep["post_normalisation"]["relations_excluded_topology_changed"] == 0
         assert rep["area_conservation"]["perimeter_tolerance_m"] == 1e-6
         assert "osm_relation_normalisation_changes_topology" in rep["exclusion_reasons"]
-    assert run["manifest"]["pipeline_version"] == "1.2.2"
+    assert run["manifest"]["pipeline_version"] == "1.3.0"
 
 
 def test_r3_osm_relations_whose_rings_only_touch_are_built_at_the_default_grid_with_their_members(fx2, q2):
@@ -2453,7 +2453,7 @@ def test_r4_a_patch_release_reproduces_the_run_under_the_same_id_and_compare_say
     other = pipeline.Run(_cfg(fx["raw"], fx["base"] / "out-patch", fx["info"])).execute()
     m = json.loads((other / "run-manifest.json").read_text())
     assert m["processing_run_id"] == m0["processing_run_id"] and m["config_sha256"] == m0["config_sha256"]
-    assert (m0["pipeline_version"], m["pipeline_version"]) == ("1.2.2", "1.2.99")
+    assert (m0["pipeline_version"], m["pipeline_version"]) == ("1.3.0", "1.2.99")
     assert m["build_fingerprint"] != m0["build_fingerprint"] and m["code"]["code_sha256"] != m0["code"]["code_sha256"]
     # provenance: the release, the grid and what the id is a hash of are all on record
     assert m["parameters"]["coord_grid_deg"] == m0["parameters"]["coord_grid_deg"] == 1e-7
@@ -2469,7 +2469,7 @@ def test_r4_a_patch_release_reproduces_the_run_under_the_same_id_and_compare_say
         con.close()
     rep = pipeline.compare_runs(fx["run"], other)
     assert rep["status"] == "PASS" and rep["same_processing_run_id"] and not rep["same_pipeline_version"]
-    assert (rep["a"]["pipeline_version"], rep["b"]["pipeline_version"]) == ("1.2.2", "1.2.99")
+    assert (rep["a"]["pipeline_version"], rep["b"]["pipeline_version"]) == ("1.3.0", "1.2.99")
     # the datasets that carry the release in a column agree apart from it — exactly those; every other one as before
     only = sorted(r["path"] for r in rep["datasets"] if r.get("content_equal_ignoring_pipeline_version"))
     assert only and all(p.startswith(("inventory/source_footprints/", "inventory/building_candidates/")) for p in only)
@@ -2477,7 +2477,7 @@ def test_r4_a_patch_release_reproduces_the_run_under_the_same_id_and_compare_say
     assert rep["datasets_content_equal"] + len(only) == rep["datasets_compared"]
     assert all(r["content_equal"] != bool(r.get("content_equal_ignoring_pipeline_version")) for r in rep["datasets"])
     assert main(["compare", str(fx["run"]), str(other)]) == 0
-    assert "pipeline versions: 1.2.2 vs 1.2.99" in capsys.readouterr().out
+    assert "pipeline versions: 1.3.0 vs 1.2.99" in capsys.readouterr().out
     # … and that tolerance hides nothing else: one changed value in one of those datasets fails the comparison
     tampered = fx["base"] / "out-patch-tampered" / other.name
     shutil.copytree(other, tampered)
@@ -2508,7 +2508,7 @@ def test_r4_a_failed_execution_resumes_under_a_patch_release_but_not_under_a_maj
     monkeypatch.setattr(matching, "build_pairs", real)
     state = json.loads((failed / "state.json").read_text())
     assert state["processing_run_id"] == fx["manifest"]["processing_run_id"]
-    assert [(b["event"], b["pipeline_version"]) for b in state["builds"]] == [("start", "1.2.2")]
+    assert [(b["event"], b["pipeline_version"]) for b in state["builds"]] == [("start", "1.3.0")]
     assert not list(failed.glob("*.tmp"))                                   # the checkpoint is written atomically
     # a MAJOR release is another run: it cannot continue this execution
     _other_build(monkeypatch, "2.0.0")
@@ -2524,13 +2524,13 @@ def test_r4_a_failed_execution_resumes_under_a_patch_release_but_not_under_a_maj
     assert state["stages"]["ingest:google"]["attempts"] == 1               # completed stages were not repeated
     m = json.loads((failed / "run-manifest.json").read_text())
     assert m["processing_run_id"] == fx["manifest"]["processing_run_id"] and m["pipeline_version"] == "1.2.3"
-    assert [(b["event"], b["pipeline_version"]) for b in m["builds"]] == [("start", "1.2.2"), ("resume", "1.2.3")]
+    assert [(b["event"], b["pipeline_version"]) for b in m["builds"]] == [("start", "1.3.0"), ("resume", "1.2.3")]
     assert len({b["build_fingerprint"] for b in m["builds"]}) == 2
     # which release ran which stage is on record
-    assert m["stages"]["ingest:google"]["pipeline_version"] == m["stages"]["footprints"]["pipeline_version"] == "1.2.2"
+    assert m["stages"]["ingest:google"]["pipeline_version"] == m["stages"]["footprints"]["pipeline_version"] == "1.3.0"
     assert m["stages"]["matching"]["pipeline_version"] == m["stages"]["export"]["pipeline_version"] == "1.2.3"
     assert "another build of the same run" in (failed / "logs" / "run.log").read_text()
-    # the footprints were written before the failure, by 1.2.2 — and the outputs equal a run that never failed
+    # the footprints were written before the failure, by the current release (1.3.0; "1.2.3" stands for any other build of the same MAJOR) — and the outputs equal a run that never failed
     rep = pipeline.compare_runs(fx["run"], failed)
     assert rep["status"] == "PASS" and rep["datasets_content_equal"] == rep["datasets_compared"]
     assert not rep["same_pipeline_version"] and rep["datasets_equal_only_ignoring_pipeline_version"] == 0

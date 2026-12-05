@@ -18,6 +18,7 @@
 >
 > The import writes **evidence only**. It admits nothing, mints no identifier and creates no asset; no admission
 > policy is installed and none is installed by this procedure.
+> *(Correction, 2026-12-04: from schema version 15 the D-1 / D-2 policies of migration `0015` are installed in every migrated database — five rows. The import still admits nothing: an admission is a separate, explicit registration run.)*
 
 ## 1. What is known today (audit, read-only)
 
@@ -92,6 +93,7 @@ Nairobi candidates.
    would not be one continuous measured run and it changes historical evidence: an **owner decision**
    ([owner-decisions.md](owner-decisions.md) D-10), not the default.
 3. **No admission, no policy.** The preflight reports the number of installed policies; it must be 0.
+   *(Correction, 2026-12-04: at schema version 15 and later the preflight reports **5** — the Owner-approved D-1 / D-2 policies. "No admission" still holds; "no policy" does not.)*
 4. **Raw data and M4 outputs are only read.** The importer re-hashes every dataset file before it writes anything
    and refuses a directory that differs from its manifest.
 5. **Defaults unchanged:** 500 000 file rows per transactional batch, 50 000 per COPY chunk, DuckDB reader 1 GB

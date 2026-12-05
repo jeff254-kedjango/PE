@@ -60,3 +60,10 @@ Inventory of the current implementation at `4a6a926`: 15 §3. Nothing is impleme
 
 ## Status
 Agreed as an allocation (owner, 2026-12-04). Implementation: none. Each work package is accepted with its milestone.
+
+*Update 2026-12-04 (later).* "Implementation: none" and "Not implemented" above were true when this record was written.
+Since then **WP-C7 (M7 — Commerce identity foundation) has been implemented and tested**
+([15 §5.1](../15-commerce-development-plan-m7-m13.md#51-wp-c7--implementation-record-2026-12-04),
+[`docs/commerce/wp-c7-acceptance-record.md`](../../commerce/wp-c7-acceptance-record.md)); WP-C8 … WP-C13 are not
+implemented. The decision — the allocation and the order M7 … M13 — is unchanged. OD-27 and OD-28 remain open owner
+decisions; the M7 spike's evidence for them is [`docs/commerce/isolation-options.md`](../../commerce/isolation-options.md).

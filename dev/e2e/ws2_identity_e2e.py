@@ -25,6 +25,15 @@ It also drives the owner-controlled document visibility of a listing (public / p
 privacy policy §2.3) through the same Weespas process: confirmation before anything is stored, enforcement on the
 list and on the download for every kind of caller, and the uniform refusal.
 
+M7 / WP-C7 (Commerce identity foundation; 15-commerce-development-plan §5) — on the same stack:
+  * building, business and shop are three identities: one building with three shops of two businesses of two owners,
+    one business with shops in two buildings, a business with no shop, a shop with no point — every eligible shop is
+    listed separately with its own `business_id` and `shop_id`, and nothing private to a business leaves Commerce;
+  * a shop's building reference and an InSAR building record's reference resolve, through the SAME reference-bundle
+    mechanism, to the SAME registry building (`wsp_id`) — proven in the registry; no InSAR data reaches Commerce;
+  * a physical MERGE and a RETIREMENT of buildings in the registry (twin/identity/lifecycle.py) move no shop and
+    change no business: Commerce reports them for review, and only a named person's `accept` re-points one shop.
+
 Usage (from the repository root; twin, weespas and commerce virtualenvs; PostgreSQL 14 + PostGIS; redis-server):
 
     ALIAS=$(mktemp -d); ln -s "$PWD" "$ALIAS/PE"; export PYTHONPATH=$ALIAS
@@ -62,13 +71,16 @@ sys.path.insert(0, str(REPO / "dev" / "m5"))
 
 from PE.ops.db import privileges as P  # noqa: E402
 from PE.twin.identity import hierarchy as H  # noqa: E402
+from PE.twin.identity import lifecycle as LC  # noqa: E402
+from PE.twin.identity import references as R  # noqa: E402
 from PE.twin.tests import conftest as C  # noqa: E402
 from PE.twin.tests import inventory_fixture as F  # noqa: E402
 from PE.twin.tests.identity_support import build_m4_run  # noqa: E402
 from PE.twin.tests.operations_support import SCENARIO, Ops, install_policies, point, simulated_provenance, ws1_extra  # noqa: E402
 
 SCOPE = "insar_telemetry"                       # the twin API accepts the token of the twin web client (= InSAR client)
-MIN_CHECKS = 92                                 # a run that made fewer checks skipped something: it fails (raise when adding checks)
+MIN_CHECKS = 92 + 32                            # a run that made fewer checks skipped something: it fails (raise when adding checks)
+#                                                 (92: M5.2 WS2 and documents; + 32: M7 / WP-C7 Commerce identity foundation)
 PASSWORD = f"Ws2-{secrets.token_urlsafe(12)}-9a"      # generated for the run: no credential, not even a test one, is written in this file
 checks: list[dict] = []
 
@@ -228,10 +240,11 @@ class Stack:
         return subprocess.run([venv_python(service), "-m", f"PE.{service}.scripts.building_references", *args],
                               env={**os.environ, **env}, cwd=self.dir, capture_output=True, text=True, timeout=300)
 
-    def link(self, db, bundle: Path, result: Path) -> subprocess.CompletedProcess:
+    def link(self, db, bundle: Path, result: Path, *, replace: bool = False) -> subprocess.CompletedProcess:
         env = {**os.environ, "PYTHONPATH": str(self.root), "TWIN_DATABASE_URL": db.url(db.model.readwrite[0])}
         env.pop("DATABASE_URL", None)
-        return subprocess.run([sys.executable, "-m", "PE.twin.identity", "link-references", str(bundle), "--out", str(result)],
+        return subprocess.run([sys.executable, "-m", "PE.twin.identity", "link-references", str(bundle), "--out", str(result),
+                               *(["--replace"] if replace else [])],
                               env=env, cwd=self.dir, capture_output=True, text=True, timeout=300)
 
     def weespas_sql(self, code: str) -> str:
@@ -311,6 +324,7 @@ def build_twin(stack: Stack, work: Path):
     far = ops.admit(ops.candidate("FAR"))
     dup_g = ops.admit(ops.candidate("DUP"))
     dup_m = ops.admit(ops.candidate("DUP", "microsoft"))
+    merge_a = ops.admit(ops.candidate("MERGE_A"))          # M7: a building that is later absorbed by a physical merge
     prov = simulated_provenance(db)
     w = db.worker()
     try:
@@ -320,7 +334,8 @@ def build_twin(stack: Stack, work: Path):
                                    geometry="SRID=4326;POINT(%s %s)" % point(SCENARIO["FAR"]))["wsp_id"]
     finally:
         w.dispose()
-    return db, ops, {"FAR": far.wsp_id, "DUP_G": dup_g.wsp_id, "DUP_M": dup_m.wsp_id, "DWELLING": dwelling}
+    return db, ops, {"FAR": far.wsp_id, "DUP_G": dup_g.wsp_id, "DUP_M": dup_m.wsp_id, "MERGE_A": merge_a.wsp_id,
+                     "DWELLING": dwelling}
 
 
 def twin_state(db) -> dict:
@@ -443,6 +458,7 @@ def run(stack: Stack, work: Path) -> dict:
 
     print("[ws2-e2e] accounts, listings and shops through the HTTP APIs", flush=True)
     agent_a, agent_b, plain, staff, seller = (signup(stack, t) for t in ("agent-a", "agent-b", "user", "staff", "seller"))
+    seller2, owner3 = signup(stack, "seller-two"), signup(stack, "owner-no-shop")
     grant(stack, agent_a, "agent", agent=True)
     grant(stack, agent_b, "agent", agent=True)
     grant(stack, staff, "staff")
@@ -473,6 +489,50 @@ if db.query(PropertyCategory).filter(PropertyCategory.slug == 'house').first() i
     S = {"FAR_1": shop("Duka one", *far), "FAR_2": shop("Duka two", *far), "G_ONLY": shop("Duka G", *g_only),
          "NOWHERE": shop("Duka nowhere", *near_far)}
 
+    # M7 / WP-C7: a second, independent owner registers a business and opens shops under it — one in FAR (the building
+    # the first seller's two shops are in), one in another building, one that has no point yet. A third account
+    # registers a business and opens nothing.
+    ctok2, ctok3 = commerce_token(stack, seller2), commerce_token(stack, owner3)
+    registration = f"PVT-{secrets.token_hex(4).upper()}/2026"
+
+    def business(tok: str, **body) -> dict:
+        r = httpx.post(f"{CM}/businesses", headers=bearer(tok), json=body)
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    def shop_of(tok: str, business_id: str, name: str, lonlat=None, **details) -> str:
+        body = {"name": name, "display_name": "WS2 second seller", "business_id": business_id, **details}
+        if lonlat is not None:
+            body.update(lng=lonlat[0], lat=lonlat[1])
+        r = httpx.post(f"{CM}/shops", headers=bearer(tok), json=body)
+        assert r.status_code == 201, r.text
+        return str(r.json()["id"])
+
+    def businesses_of(tok: str) -> dict:
+        """business_id → {shop_id: wsp_id} of everything the owner has (the owner's own view)."""
+        out = {}
+        for b in httpx.get(f"{CM}/businesses", headers=bearer(tok)).json()["businesses"]:
+            shops_ = httpx.get(f"{CM}/businesses/{b['business_id']}/shops", headers=bearer(tok)).json()["shops"]
+            out[b["business_id"]] = {s_["shop_id"]: s_["wsp_id"] for s_ in shops_}
+        return out
+
+    biz2 = business(ctok2, trading_name="Second Seller Traders", legal_name="Second Seller Traders Limited",
+                    registration_reference=registration)
+    biz3 = business(ctok3, trading_name="Not open yet")
+    merge_pt = point(SCENARIO["MERGE_A"])
+    S.update({"FAR_3": shop_of(ctok2, biz2["business_id"], "Duka three", far, floor="1", unit="12", entrance="north gate"),
+              "MERGE": shop_of(ctok2, biz2["business_id"], "Duka merge", merge_pt, floor="G", unit="2"),
+              "UNMAPPED": shop_of(ctok2, biz2["business_id"], "Duka opening soon")})
+    r = httpx.post(f"{CM}/businesses", headers=bearer(ctok2),
+                   json={"trading_name": "Again", "registration_reference": registration.lower().replace("-", " ")})
+    check("commerce (M7): the same owner registering the same registration reference again is refused (409) — "
+          "a business is a duplicate by ITS key", r.status_code == 409, r.text[:200])
+    r = httpx.post(f"{CM}/shops", headers=bearer(ctok), json={"name": "squat", "display_name": "x", "lat": far[1], "lng": far[0],
+                                                             "business_id": biz2["business_id"]})
+    check("commerce (M7): a seller cannot open a shop under another owner's business (404, as if it did not exist)",
+          r.status_code == 404 and httpx.get(f"{CM}/businesses/{biz2['business_id']}", headers=bearer(ctok)).status_code == 404,
+          r.status_code)
+
     print("[ws2-e2e] export → twin link-references → apply", flush=True)
     before_link = twin_state(db)
     results = {}
@@ -501,7 +561,7 @@ if db.query(PropertyCategory).filter(PropertyCategory.slug == 'house').first() i
     check("twin: listing in two footprints → ambiguous, no wsp_id, both candidates named",
           (wr[L["OVERLAP"]]["status"], wr[L["OVERLAP"]]["wsp_id"]) == ("ambiguous", None)
           and sorted(wr[L["OVERLAP"]]["candidates"]) == sorted([B["DUP_G"], B["DUP_M"]]), wr[L["OVERLAP"]])
-    check("twin: two shops in FAR → FAR (several businesses, one building); shop in G only → DUP-G; shop outside → unresolved",
+    check("twin: two shops of one seller in FAR → FAR; shop in G only → DUP-G; shop outside → unresolved",
           [cr[S[k]]["wsp_id"] for k in ("FAR_1", "FAR_2", "G_ONLY", "NOWHERE")] == [B["FAR"], B["FAR"], B["DUP_G"], None], cr)
     check("twin: no reference names the dwelling", B["DWELLING"] not in json.dumps(results))
 
@@ -516,13 +576,104 @@ if db.query(PropertyCategory).filter(PropertyCategory.slug == 'house').first() i
               (res2["counts"], a.stdout))
     check("twin: the second round added no reference row", twin_state(db)["asset_xref"] == after_link["asset_xref"])
 
+    # ---- M7 / WP-C7: three identities ------------------------------------------------------------------------------
+    print("[ws2-e2e] M7: building / business / shop identities", flush=True)
+    check("twin (M7): the second owner's shop in FAR → FAR; its shop in MERGE-A → MERGE-A; its shop without a point is "
+          "exported as unlink and is in no building",
+          (cr[S["FAR_3"]]["wsp_id"], cr[S["MERGE"]]["wsp_id"], cr[S["UNMAPPED"]]["action"], cr[S["UNMAPPED"]]["status"],
+           cr[S["UNMAPPED"]]["wsp_id"]) == (B["FAR"], B["MERGE_A"], "unlink", "not_linked", None), cr)
+    mine1, mine2, mine3 = businesses_of(ctok), businesses_of(ctok2), businesses_of(ctok3)
+    initial = next(iter(mine1))                                # the first seller's business (its shops named none)
+    check("commerce (M7): ONE business operates shops in TWO buildings (the first seller's: FAR and DUP-G)",
+          len(mine1) == 1 and {mine1[initial][S[k]] for k in ("FAR_1", "FAR_2", "G_ONLY")} == {B["FAR"], B["DUP_G"]}
+          and mine1[initial][S["NOWHERE"]] is None, mine1)
+    check("commerce (M7): the registered business also has shops in two buildings, and one shop in none",
+          mine2 == {biz2["business_id"]: {S["FAR_3"]: B["FAR"], S["MERGE"]: B["MERGE_A"], S["UNMAPPED"]: None}}, mine2)
+    check("commerce (M7): a business exists with no shop at all", mine3 == {biz3["business_id"]: {}}, mine3)
+    raw = httpx.post(f"{CM}/shops/by-building", headers=bearer(commerce_token(stack, plain)), json={"wsp_ids": [B["FAR"]]})
+    listed = {s_["shop_id"]: s_ for s_ in raw.json()["shops"]}
+    check("commerce (M7): ONE building lists THREE shops of TWO businesses, each a separate item with its own shop_id "
+          "and business_id",
+          sorted(listed) == sorted(S[k] for k in ("FAR_1", "FAR_2", "FAR_3"))
+          and listed[S["FAR_1"]]["business_id"] == listed[S["FAR_2"]]["business_id"] == initial
+          and listed[S["FAR_3"]]["business_id"] == biz2["business_id"] != initial, raw.text[:600])
+    check("commerce (M7): the published location details ride with the shop (floor, unit, entrance)",
+          (listed[S["FAR_3"]]["floor"], listed[S["FAR_3"]]["unit"], listed[S["FAR_3"]]["entrance"]) == ("1", "12", "north gate"),
+          listed.get(S["FAR_3"]))
+    check("commerce (M7): building discovery discloses no private business record (registration reference, legal name, "
+          "owner)", registration not in raw.text and "Limited" not in raw.text and seller2["sub"] not in raw.text
+          and seller["sub"] not in raw.text and "registration" not in raw.text and "owner" not in raw.text, raw.text[:400])
+    everywhere = httpx.post(f"{CM}/shops/by-building", headers=bearer(commerce_token(stack, plain)),
+                            json={"wsp_ids": [B[k] for k in ("FAR", "DUP_G", "DUP_M", "MERGE_A")]}).json()["shops"]
+    check("commerce (M7): the shop without a point and the shop outside every footprint are in no building's list",
+          not {S["UNMAPPED"], S["NOWHERE"]} & {s_["shop_id"] for s_ in everywhere} and len(everywhere) == 5, everywhere)
+    own = httpx.get(f"{CM}/businesses/{biz2['business_id']}", headers=bearer(ctok2)).json()
+    check("commerce (M7): the owner — and only the owner — reads the private business record",
+          own.get("registration_reference") == registration and own.get("owner_user_uuid") == seller2["sub"]
+          and httpx.get(f"{CM}/businesses/{biz2['business_id']}", headers=bearer(commerce_token(stack, plain))).status_code in (403, 404),
+          own)
+
+    # ---- M7: a shop and an InSAR building record resolve to the SAME registry building --------------------------------
+    # M7's InSAR summaries are keyed by the registry `wsp_id` that an InSAR building record resolves to through its
+    # native reference (`insar.building_id`). The reference below is registered through the same bundle mechanism the
+    # applications use; the bundle is written here as the InSAR producer writes one (twin/identity/references.py).
+    # It carries a record key and a point — no measurement — and nothing of it goes to Commerce.
+    insar_doc = {"format": R.BUNDLE_FORMAT, "source_id": "insar.building_id", "producer": "insar",
+                 "source_version": "gen-ws2-e2e-synthetic", "actor": "ws2-e2e (as the InSAR producer)",
+                 "references": [{"external_id": "insar:ws2e2e:building:1", "action": "link", "lon": far[0], "lat": far[1]},
+                                {"external_id": "insar:ws2e2e:building:2", "action": "link", "lon": g_only[0], "lat": g_only[1]}]}
+    insar_doc["bundle_sha256"] = R.body_sha256(insar_doc)
+    insar_bundle, insar_result = work / "insar-bundle.json", work / "insar-result.json"
+    R.write_private(insar_bundle, insar_doc)
+    k = stack.link(db, insar_bundle, insar_result)
+    ir = {x["external_id"]: x for x in json.loads(insar_result.read_text())["results"]} if k.returncode == 0 else {}
+    check("twin (M7): an InSAR building record is registered through the same reference bundle and links to the building "
+          "its point is in", k.returncode == 0 and [ir.get(f"insar:ws2e2e:building:{n}", {}).get("status") for n in (1, 2)] == ["linked"] * 2,
+          k.stderr or ir)
+    eng = db.worker()
+    try:
+        with eng.connect() as c:
+            registry = {name: R.resolve(c, src, ext) for name, src, ext in (
+                ("insar_1", "insar.building_id", "insar:ws2e2e:building:1"), ("insar_2", "insar.building_id", "insar:ws2e2e:building:2"),
+                ("shop_far_1", "commerce.shop", S["FAR_1"]), ("shop_far_3", "commerce.shop", S["FAR_3"]),
+                ("shop_g", "commerce.shop", S["G_ONLY"]), ("shop_unmapped", "commerce.shop", S["UNMAPPED"]))}
+    finally:
+        eng.dispose()
+    stored = {key: httpx.get(f"{CM}/shops/{S[key]}/building", headers=bearer(commerce_token(stack, plain))).json()
+              for key in ("FAR_1", "FAR_3", "G_ONLY")}
+    check("M7 integration: a Commerce shop's building reference and the InSAR record of that building resolve to the SAME "
+          "registry wsp_id (shops of two businesses in FAR; the shop in DUP-G)",
+          registry["insar_1"] == registry["shop_far_1"] == registry["shop_far_3"] == B["FAR"]
+          == ir.get("insar:ws2e2e:building:1", {}).get("wsp_id")
+          and registry["insar_2"] == registry["shop_g"] == B["DUP_G"] and registry["shop_unmapped"] is None, registry)
+    check("M7 integration: what Commerce STORED for each shop is that same registry building",
+          all(stored[key]["status"] == "linked" for key in stored)
+          and (stored["FAR_1"]["wsp_id"], stored["FAR_3"]["wsp_id"], stored["G_ONLY"]["wsp_id"])
+          == (registry["insar_1"], registry["insar_1"], registry["insar_2"]), stored)
+    commerce_bundle_text = (work / "commerce-bundle.json").read_text() + (work / "commerce-result.json").read_text()
+    check("M7 integration: nothing of InSAR reaches Commerce — its bundle, the result it applied and its discovery answer "
+          "name no InSAR record", "insar" not in commerce_bundle_text and "insar" not in raw.text.lower(),
+          "an InSAR identifier appeared in a Commerce document")
+    forged = dict(insar_doc, producer="commerce", references=[{"external_id": "insar:ws2e2e:building:1", "action": "unlink"}])
+    forged["bundle_sha256"] = R.body_sha256(forged)
+    R.write_private(work / "forged-bundle.json", forged)
+    k = stack.link(db, work / "forged-bundle.json", work / "forged-result.json")
+    eng = db.worker()
+    try:
+        with eng.connect() as c:
+            still = R.resolve(c, "insar.building_id", "insar:ws2e2e:building:1")
+    finally:
+        eng.dispose()
+    check("twin (M7): a bundle in which Commerce names an InSAR reference is refused whole — an application exports "
+          "references of its own identifiers only", k.returncode != 0 and still == B["FAR"], (k.returncode, k.stderr[-200:]))
+
     print("[ws2-e2e] service lookup through Weespas (real Commerce behind it)", flush=True)
     ta, tb, tu, ts = (telemetry(stack, u) for u in (agent_a, agent_b, plain, staff))
 
     def lookup(tok: str, **q) -> httpx.Response:
         return httpx.get(f"{W}/insar/shops/by-building", headers=bearer(tok), params=q, timeout=15)
 
-    two = sorted([S["FAR_1"], S["FAR_2"]])
+    two = sorted([S["FAR_1"], S["FAR_2"], S["FAR_3"]])     # M7: every shop of FAR — two of one business, one of another
     by_listing = lookup(ta, listing_id=L["IN_FAR"]).json()
     by_wsp = lookup(tu, wsp_id=B["FAR"]).json()
     by_shop = lookup(tu, shop_id=S["FAR_1"]).json()
@@ -533,6 +684,19 @@ if db.query(PropertyCategory).filter(PropertyCategory.slug == 'house').first() i
           [s["shop_id"] for s in by_wsp["shops"]] == [s["shop_id"] for s in by_shop["shops"]] == [s["shop_id"] for s in by_listing["shops"]]
           and by_shop["wsp_id"] == B["FAR"], (by_wsp, by_shop))
     check("every returned shop carries the canonical building it is in", all(s["wsp_id"] == B["FAR"] for s in by_wsp["shops"]), by_wsp)
+    via_weespas = {s["shop_id"]: s for s in by_wsp["shops"]}
+    check("Weespas lookup (M7): every shop of the building is a separate item with its own shop_id and business_id — "
+          "two businesses in one building",
+          len(via_weespas) == 3 and via_weespas[S["FAR_1"]]["business_id"] == via_weespas[S["FAR_2"]]["business_id"] == initial
+          and via_weespas[S["FAR_3"]]["business_id"] == biz2["business_id"]
+          and (via_weespas[S["FAR_3"]]["floor"], via_weespas[S["FAR_3"]]["unit"]) == ("1", "12"), by_wsp)
+    text_wsp = json.dumps(by_wsp)
+    check("Weespas lookup (M7): no private business record crosses (registration reference, legal name, owner id)",
+          registration not in text_wsp and "Limited" not in text_wsp and seller2["sub"] not in text_wsp
+          and seller["sub"] not in text_wsp, text_wsp[:400])
+    r = lookup(tu, shop_id=S["UNMAPPED"]).json()
+    check("Weespas lookup (M7): a shop without a point resolves to no building and no shops",
+          (r["resolution"], r["shops"], r["wsp_id"]) == ("unchecked", [], None), r)
     g = lookup(tu, wsp_id=B["DUP_G"]).json()
     m = lookup(tu, wsp_id=B["DUP_M"]).json()
     check("the overlapping neighbours stay apart: DUP-G → its one shop; DUP-M → none",
@@ -651,7 +815,94 @@ if db.query(PropertyCategory).filter(PropertyCategory.slug == 'house').first() i
     stack.start_service("commerce", f"{stack.urls['commerce']}/health")
     r = lookup(tu2, wsp_id=B["FAR"]).json()
     check("Commerce back: the same shops again", [s["shop_id"] for s in r["shops"]] == two, r)
-    return {"buildings": B, "listings": L, "shops": S, "twin_counts_final": twin_state(db)}
+
+    # ---- M7 / WP-C7 (AC-C7-6): building lifecycle events in the registry move no shop and touch no business ---------
+    print("[ws2-e2e] M7: a physical merge and a retirement in the registry", flush=True)
+    identities_before = (businesses_of(ctok), businesses_of(ctok2), businesses_of(ctok3))
+    reader = commerce_token(stack, agent_b)                 # an ordinary signed-in reader (`plain` signed out above)
+    merged_into = ops.admit(ops.candidate("MERGE", "microsoft"))       # the structure MERGE-A became part of
+    B["MERGE_M"] = merged_into.wsp_id
+    eng = db.worker()
+    try:
+        LC.merge_into(eng, merged_wsp_ids=[B["MERGE_A"]], surviving_wsp_id=B["MERGE_M"], actor="ws2-e2e county officer",
+                      reason="the two structures were joined into one (synthetic)", effective_date=dt.date.today())
+        LC.retire(eng, B["DUP_G"], actor="ws2-e2e registrar", reason="admitted in error (synthetic)")
+    finally:
+        eng.dispose()
+
+    def commerce_round(tag: str, *, replace: bool = False) -> tuple[dict, dict]:
+        bundle, result = work / f"commerce-bundle-{tag}.json", work / f"commerce-result-{tag}.json"
+        e = stack.tool("commerce", "export", "--out", str(bundle))
+        k_ = stack.link(db, bundle, result, replace=replace)
+        a_ = stack.tool("commerce", "apply", str(result))
+        assert e.returncode == 0 and k_.returncode == 0 and a_.returncode == 0, (e.stderr, k_.stderr, a_.stderr)
+        return {x["external_id"]: x for x in json.loads(result.read_text())["results"]}, json.loads(a_.stdout)
+
+    def building_of(shop_id: str) -> tuple:
+        b_ = httpx.get(f"{CM}/shops/{shop_id}/building", headers=bearer(reader)).json()
+        return b_["wsp_id"], b_["status"]
+
+    def shops_in(wsp_id: str) -> list:
+        return [s_["shop_id"] for s_ in lookup(tu2, wsp_id=wsp_id).json()["shops"]]
+
+    twin_res, summary = commerce_round("merge")
+    check("twin (M7): after the merge the registry still holds the shop's reference to the absorbed building and reports a "
+          "conflict naming the surviving one; the retired building's shop is unresolved and its reference closed",
+          (twin_res[S["MERGE"]]["status"], twin_res[S["MERGE"]].get("open_reference"), twin_res[S["MERGE"]].get("requested"))
+          == ("conflict", B["MERGE_A"], B["MERGE_M"])
+          and (twin_res[S["G_ONLY"]]["status"], twin_res[S["G_ONLY"]].get("closed_reference")) == ("unresolved", B["DUP_G"]),
+          (twin_res[S["MERGE"]], twin_res[S["G_ONLY"]]))
+    changes = {c_["shop_id"]: c_ for c_ in summary.get("building_changes", [])}
+    check("commerce (M7): the apply REPORTS both changes for review — the merge as A → B, the retirement as A → none",
+          summary.get("review_required") == 2 and set(changes) == {S["MERGE"], S["G_ONLY"]}
+          and (changes[S["MERGE"]]["kind"], changes[S["MERGE"]]["previous_wsp_id"], changes[S["MERGE"]]["proposed_wsp_id"])
+          == ("building_changed", B["MERGE_A"], B["MERGE_M"])
+          and (changes[S["G_ONLY"]]["kind"], changes[S["G_ONLY"]]["previous_wsp_id"], changes[S["G_ONLY"]]["proposed_wsp_id"])
+          == ("building_ended", B["DUP_G"], None)
+          and changes[S["MERGE"]]["business_id"] == biz2["business_id"] and changes[S["G_ONLY"]]["business_id"] == initial, summary)
+    check("commerce (M7): the shop of the merged building was moved NOWHERE — it holds the old building under 'conflict' and "
+          "is listed in neither building", building_of(S["MERGE"]) == (B["MERGE_A"], "conflict")
+          and shops_in(B["MERGE_M"]) == [] and shops_in(B["MERGE_A"]) == [], (building_of(S["MERGE"]), shops_in(B["MERGE_M"])))
+    check("commerce (M7): the shop of the retired building is explicitly not linked — no neighbouring building was guessed",
+          building_of(S["G_ONLY"]) == (None, "unresolved") and shops_in(B["DUP_M"]) == [], building_of(S["G_ONLY"]))
+    check("commerce (M7): the merge and the retirement changed NO business and NO shop → business link (0 silent changes)",
+          {b_: sorted(v) for o in identities_before for b_, v in o.items()}
+          == {b_: sorted(v) for o in (businesses_of(ctok), businesses_of(ctok2), businesses_of(ctok3)) for b_, v in o.items()},
+          identities_before)
+    check("commerce (M7): the shops of FAR — untouched by either event — are exactly as before", shops_in(B["FAR"]) == two, shops_in(B["FAR"]))
+    rv = stack.tool("commerce", "reviews")
+    reviews = {x["shop_id"]: x for x in json.loads(rv.stdout)["reviews"]} if rv.returncode == 0 else {}
+    check("commerce (M7): both changes are open reviews an operator can read", set(reviews) == {S["MERGE"], S["G_ONLY"]}
+          and all(x["state"] == "open" for x in reviews.values()), rv.stdout[:400] or rv.stderr)
+    early = stack.tool("commerce", "accept", reviews[S["MERGE"]]["review_id"], "--actor", "ws2-e2e operator")
+    check("commerce (M7): a change the registry itself has not settled (conflict) cannot be accepted — nothing moves",
+          early.returncode == 2 and building_of(S["MERGE"]) == (B["MERGE_A"], "conflict"), (early.returncode, early.stderr[-200:]))
+
+    twin_res, summary = commerce_round("replace", replace=True)        # the registry settles it: link-references --replace
+    check("twin (M7): with --replace the registry re-points the shop's reference to the surviving building",
+          (twin_res[S["MERGE"]]["status"], twin_res[S["MERGE"]]["wsp_id"]) == ("relinked", B["MERGE_M"]), twin_res[S["MERGE"]])
+    check("commerce (M7): even then the shop is NOT moved by the apply — it is held under review, the proposal on record",
+          building_of(S["MERGE"]) == (B["MERGE_A"], "review") and shops_in(B["MERGE_M"]) == []
+          and summary.get("review_required") == 2, (building_of(S["MERGE"]), summary.get("review_required")))
+    rv = stack.tool("commerce", "reviews")
+    reviews = {x["shop_id"]: x for x in json.loads(rv.stdout)["reviews"]}
+    accepted = stack.tool("commerce", "accept", reviews[S["MERGE"]]["review_id"], "--actor", "ws2-e2e operator")
+    after = {s_["shop_id"]: s_ for s_ in lookup(tu2, wsp_id=B["MERGE_M"]).json()["shops"]}
+    check("commerce (M7): a named person's accept moves exactly that one shop — same shop_id, same business_id, new building",
+          accepted.returncode == 0 and json.loads(accepted.stdout).get("resolved_by") == "ws2-e2e operator"
+          and building_of(S["MERGE"]) == (B["MERGE_M"], "linked") and list(after) == [S["MERGE"]]
+          and after[S["MERGE"]]["business_id"] == biz2["business_id"], (accepted.stderr, after))
+    check("commerce (M7): after the whole sequence every business has the shops it had (no merge, transfer or duplicate)",
+          {b_: sorted(v) for o in identities_before for b_, v in o.items()}
+          == {b_: sorted(v) for o in (businesses_of(ctok), businesses_of(ctok2), businesses_of(ctok3)) for b_, v in o.items()},
+          identities_before)
+    twin_res, summary = commerce_round("settled")
+    check("commerce (M7): a further round changes nothing and reports only the retirement still awaiting acknowledgement",
+          summary.get("changed") == 0 and summary.get("reviews_opened") == 0
+          and [c_["shop_id"] for c_ in summary.get("building_changes", [])] == [S["G_ONLY"]], summary)
+    return {"buildings": B, "listings": L, "shops": S, "businesses": {"first_seller_initial": initial, "registered": biz2["business_id"],
+                                                                      "without_shop": biz3["business_id"]},
+            "twin_counts_final": twin_state(db)}
 
 
 def main(argv=None) -> int:
@@ -682,7 +933,9 @@ def main(argv=None) -> int:
         if len(checks) < MIN_CHECKS:
             print(f"[ws2-e2e] only {len(checks)} of at least {MIN_CHECKS} checks were made: part of the suite did not run", file=sys.stderr)
         status = 0 if len(checks) >= MIN_CHECKS and not failed else 1
-    doc = {"what": "M5.2 WS2 end to end: listings and shops → wsp_id → Weespas service lookup; the twin API with real Weespas sessions",
+    doc = {"what": "M5.2 WS2 end to end: listings and shops → wsp_id → Weespas service lookup; the twin API with real Weespas sessions; "
+                   "M7 / WP-C7: building / business / shop identities, the shared registry building of shops and InSAR records, "
+                   "building merge and retirement reported for review",
            "started_utc": dt.datetime.fromtimestamp(t0, dt.timezone.utc).isoformat(), "seconds": round(time.time() - t0, 1),
            "evidence_class": "synthetic (artificial_test_fixture buildings; listings and shops created for the run)",
            "checks": checks, "passed": len(checks) - len(failed), "failed": len(failed), "skipped": 0,

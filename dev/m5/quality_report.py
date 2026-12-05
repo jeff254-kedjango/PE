@@ -63,11 +63,12 @@ def main() -> int:
             n_sets, n_labels, n_val, n_pol = labels.fetchone()
         eng.dispose()
         t = measure.PROPOSED_TARGETS
-        why_labels = ("no labelled pair exists (match_label is empty in every database; no labelling campaign has been commissioned: "
-                      "owner decisions D-2, D-3)")
+        why_labels = ("no labelled pair exists (match_label is empty in every database; the labelling campaign is owner decision D-3, "
+                      "DEFERRED to the post-engineering evaluation phase)")
         report = {
             "what": "identity quality and stability: targets, their status, and the state of the measurement tooling",
-            "targets_status": "PROPOSED — not approved (05 §6.2; owner-decisions D-2, D-3). Not lowered, not adopted here.",
+            "targets_status": "PROPOSED — provisional quality targets, not approved (05 §6.2). D-2 (approved 4 December 2026) authorised "
+                              "automatic matching without adopting them; their measurement is D-3 (deferred). Not lowered, not adopted here.",
             "targets": [
                 {"target": "cross-source merge precision", "proposed": f">= {t['auto_merge_precision']}", "result": "NOT VERIFIED", "reason": why_labels},
                 {"target": "cross-source merge recall", "proposed": f">= {t['match_recall']}", "result": "NOT VERIFIED", "reason": why_labels},
@@ -77,8 +78,9 @@ def main() -> int:
                  "result": "NOT VERIFIED",
                  "reason": "needs two consecutive real source releases and the persistent matching of M5.2; neither exists"},
             ],
-            "consequence": "automatic cross-source admission stays disabled: no match_validation record exists and none can be written "
-                           "by a runtime role; no admission policy is installed",
+            "consequence": "2026-12-04: automatic matching and single-source admission are AUTHORISED (D-1, D-2; migration 0015 "
+                           "installs the policies and the authorisation — neither can be written by a runtime role). No MEASURED "
+                           "validation exists: real-world precision and recall stay NOT VERIFIED until D-3",
             "database_state_checked_here": {"match_label_set": n_sets, "match_label": n_labels, "match_validation": n_val,
                                             "identity_policy": n_pol},
             "tooling_exercised_on_ARTIFICIAL_runs_only": {

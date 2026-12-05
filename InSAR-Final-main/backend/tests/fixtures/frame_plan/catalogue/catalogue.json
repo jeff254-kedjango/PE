@@ -1,0 +1,27 @@
+{
+ "boundaries_sha256": null,
+ "counties": {
+  "Nairobi": {
+   "file": "nairobi.geojson",
+   "query": {
+    "beamMode": "IW",
+    "end": "2026-01-31T00:00:00Z",
+    "intersectsWith": "POLYGON ((36.61 -1.43, 37.09 -1.43, 37.09 -1.17, 36.61 -1.17, 36.61 -1.43))",
+    "maxResults": 5000,
+    "output": "geojson",
+    "platform": "Sentinel-1",
+    "processingLevel": "SLC",
+    "start": "2024-12-01T00:00:00Z"
+   },
+   "retrieved_utc": "2026-12-04T20:18:36Z",
+   "scenes": 77,
+   "sha256": "60873c201e65e508c160664c6232f681c1518465fab3c2f98be04c11d8b106e2"
+  }
+ },
+ "end": "2026-01-31",
+ "fixture": "EXCERPT of real ASF catalogue records (retrieved 2026-12-04; properties trimmed). Epochs were deliberately left out to produce a 26-epoch stack, a stack with one long gap and a 20-epoch stack: it does not describe real availability. The boundary files next to it are TEST geometry.",
+ "format": "pe-insar-s1-catalogue/1",
+ "source": "Alaska Satellite Facility (ASF DAAC) search API \u2014 Copernicus Sentinel-1 acquisition metadata",
+ "start": "2024-12-01",
+ "url": "https://api.daac.asf.alaska.edu/services/search/param"
+}

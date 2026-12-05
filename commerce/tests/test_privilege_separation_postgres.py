@@ -143,6 +143,11 @@ MATRIX = [
     ("update-receipts", "UPDATE receipts SET gross_cents = gross_cents"),
     ("delete-receipts", "DELETE FROM receipts"),
     ("truncate-receipts", "TRUNCATE receipts CASCADE"),
+    # M7 / WP-C7: the attribution log of business and shop-location identity is append-only too.
+    ("update-business-identity-events", "UPDATE business_identity_events SET actor = actor"),
+    ("delete-business-identity-events", "DELETE FROM business_identity_events"),
+    ("truncate-business-identity-events", "TRUNCATE business_identity_events CASCADE"),
+    ("truncate-businesses", "TRUNCATE businesses CASCADE"),
     ("truncate-orders", "TRUNCATE orders CASCADE"),
     ("add-trigger", "CREATE TRIGGER evil BEFORE INSERT ON receipts FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()"),
     ("alter-table", "ALTER TABLE listings ADD COLUMN evil integer"),

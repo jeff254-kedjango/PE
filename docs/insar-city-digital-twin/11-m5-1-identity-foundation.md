@@ -8,6 +8,10 @@
 > representative sample ([acceptance register §2.1](engineering-acceptance-register.md)). The schema, services and importer
 > described here exist and are tested. Nothing in this document is a policy approval, a licence clearance or an
 > accuracy result.
+> **2026-12-04 — Owner decisions:** **D-1 — APPROVED, 4 December 2026** and **D-2 — APPROVED, 4 December 2026**;
+> **D-3 — DEFERRED**. Migration `0015` installs the admission policies and the matching authorisation; §7.2 and §11
+> carry dated corrections and [§13](#13-owner-decisions-d-1-and-d-2-2026-12-04) describes what was implemented and
+> verified. Still neither a licence clearance nor an accuracy result.
 > What M5.1 does **not** contain is listed in [§11](#11-limits-of-m51-and-what-m52-builds-on).
 > Decisions behind it: [ADR-0003](decisions/ADR-0003-permanent-weespas-identity.md),
 > [ADR-0004](decisions/ADR-0004-provenance-and-confidence-envelope.md); model:
@@ -22,7 +26,7 @@ Reports of this stage (measured results, each claim classified PASS / FAIL / NOT
 | Performance and resources | [m5-1/performance-and-resources.md](m5-1/performance-and-resources.md) |
 | Security and privilege impact | [m5-1/security-and-privileges.md](m5-1/security-and-privileges.md) |
 | Browser-testing readiness for M5.2 | [m5-1/browser-testing-readiness.md](m5-1/browser-testing-readiness.md) |
-| Owner decisions still outstanding | [m5-1/owner-decisions.md](m5-1/owner-decisions.md) |
+| Owner decisions (D-1, D-2 approved 4 December 2026; D-3 deferred; others as recorded there) | [m5-1/owner-decisions.md](m5-1/owner-decisions.md) |
 | **M5.1c** verification closure: what M5.1b changed, the acceptance evidence, performance status (not yet measured), limits | [m5-1/m5-1c-verification.md](m5-1/m5-1c-verification.md) |
 | **M5.1b** full-scale import: audit, runbook, final acceptance requirements | [m5-1/full-scale-runbook.md](m5-1/full-scale-runbook.md) |
 
@@ -377,11 +381,18 @@ which actor kinds may decide (`system`, `reviewer`), which M4 candidate statuses
 number of sources in a group, an optional list of admissible sources, whether candidates flagged for review are
 admissible, an optional minimum detection confidence (an unknown confidence fails it), and the geometry basis.
 
+> **Correction, 2026-12-04.** "No policy is installed" described M5.1 until migration `0015`. Since **D-1 — APPROVED,
+> 4 December 2026**, five production policies are installed (§13.1); a test database still has none of its own, and a
+> production policy admits neither a fixture nor a sample.
+
 Rules no policy row can relax (constraints and the decision trigger):
 
 - An automatic (`system`) policy admitting groups of several sources needs a `match_validation` record of the
   same scope; a production validation must rest on an independent reference. No validation record exists:
   **automatic cross-source merging is disabled.** A `reviewer` deciding one candidate is not an automatic merge.
+  *(Correction, 2026-12-04: **D-2 — APPROVED, 4 December 2026**. Migration `0015` records the Owner's authorisation
+  as `match_validation` rows with `basis = owner_authorisation`; a MEASURED production validation still needs an
+  independent reference, and none exists — §13.2.)*
 - An automatic policy cannot list the M4 statuses `ambiguous` or `within_source_duplicate`.
 - An automatic admission of a group requires every pair of its members to be `likely_same` in the stored pair
   evidence; a chain A–B, B–C without A–C is refused whatever M4 labelled the group.
@@ -451,6 +462,7 @@ belongs to the adjudication work of M5.2 (the lineage vocabulary and the databas
 - `measure.match_quality()` reports auto-merge precision and match recall per county from those labels. It
   returns PASS or FAIL only for an `independent_reference` label set with at least 500 pairs in the county;
   otherwise NOT_VERIFIED. The thresholds (0.97, 0.90, 500) are PROPOSED (05 §6.2). **No labels exist.**
+  *(2026-12-04: unchanged by D-2 — the values stay provisional quality targets, and the labels are D-3, deferred.)*
 - `measure.run_continuity()` compares two imported runs level by level: source-record key stability, footprint
   content continuity, candidate continuity; canonical `wsp_id` stability is reported NOT_VERIFIED — it needs the
   persistent matching of M5.2 and two consecutive source releases, neither of which exists.
@@ -485,7 +497,8 @@ $PY -m PE.twin.identity show --run m4run-315a9a014dfc261d --candidate m4cand:9a0
 $PY -m PE.twin.identity show --wsp-id wsp:building:01…          # admission record, cross-references, lineage
 $PY -m PE.twin.identity continuity RUN_ID_A RUN_ID_B
 
-# decide (admission is refused without an approved policy — none is installed)
+# decide (admission is refused without an approved policy in force for the evidence; until 2026-12-04 none was
+# installed — since migration 0015 the D-1 policies are: owner.d-1.google/1, owner.d-1.microsoft/1, owner.d-1.project-held/1 …)
 $PY -m PE.twin.identity admit --run RUN_ID --candidate CANDIDATE_ID --policy POLICY_ID/VERSION \
     --idempotency-key KEY --actor WHO --reason WHY
 $PY -m PE.twin.identity decide --run RUN_ID --candidate CANDIDATE_ID --decision hold_unresolved \
@@ -527,7 +540,7 @@ Known limits of what is implemented:
 
 | Limit | Effect on M5.2 |
 |---|---|
-| No admission policy and no validation evidence exist; no real candidate is admitted | The registry stays empty until the owner approves a policy ([owner-decisions](m5-1/owner-decisions.md) D-1, D-2) |
+| No admission policy and no validation evidence exist; no real candidate is admitted — **superseded 2026-12-04**: D-1 and D-2 are approved and migration `0015` installs the policies and the authorisation (§13); no real candidate has been admitted yet because the full-scale registration is post-engineering data population | The registry stays empty until the owner approves a policy ([owner-decisions](m5-1/owner-decisions.md) D-1, D-2) — approved 4 December 2026 |
 | `source_record_key` changes with every changed file; nothing links an asset to the next release's records | M5.2 must add persistent matching before `wsp_id` stability can be measured |
 | A candidate of a new run containing an admitted source record is refused, not linked | M5.2 defines the explicit continuity link; the refusal is the safe default until then |
 | The full-scale real-data import has not completed (NOT VERIFIED; **DEFERRED — POST-ENGINEERING DATA POPULATION**) | M5.1 cannot be signed off until the one full-scale run passes ([runbook](m5-1/full-scale-runbook.md)); it runs after the engineering phase, and M5.2 work that needs the full inventory waits for it. It is not a prerequisite of the engineering phase |
@@ -554,3 +567,141 @@ its evidence, is [m5-1/m5-1c-verification.md](m5-1/m5-1c-verification.md).) In s
 | Tests | 22 new tests (`twin/tests/test_identity_hardening.py`), among them the importer as a real child process killed with SIGKILL, resumed by a new process and repeated; the Twin test floor is raised from 164 to the suite's actual count |
 | Acceptance tooling | `dev/m5/`: migration acceptance to `0008`, security acceptance (privilege matrix and probes per role), import comparison against a baseline commit (not completed in M5.1b, and unable to prove which code it ran — replaced in M5.1c), full-scale audit; evidence under the ignored `.ci-work/m5-1b/` |
 | Not done, by scope | no full-scale import (one run, deferred to after the engineering phase); no policy, no admission of real data, no calibration; nothing of M5.2 |
+
+
+## 13. Owner decisions D-1 and D-2 (2026-12-04)
+
+> - **D-1 — APPROVED, 4 December 2026** — Any qualifying building footprint represented in Google Maps, Microsoft Maps
+>   or project-held documents is eligible for permanent `wsp_id` issuance without requiring a second source or D-3
+>   confirmation. Incorrect footprints can be removed from active use through the identity lifecycle while preserving
+>   identity history and audit records.
+> - **D-2 — APPROVED, 4 December 2026** — Automatic real-world building matching is authorised across eligible source
+>   evidence. Matching must retain evidence, scores, configuration and version information and support review,
+>   reconciliation, correction and later calibration.
+> - **D-3 — DEFERRED** — Independent real-world matching-quality evaluation using authorised staff/engineer reference
+>   data remains scheduled for the post-engineering evaluation phase.
+
+This section describes what migration `0015_owner_decisions_d1_d2.sql` and `twin/identity` do for the M5.1 part of
+those decisions — admission, provenance, lifecycle. Matching, the automatic outcome and the D-3 preparation are in
+[12 §14](12-m5-2-identity-operations.md#14-owner-decisions-d-1-and-d-2-2026-12-04). Everything stated here was run
+(§13.6); nothing here is a licence clearance or an accuracy result, and no real candidate has been admitted — the
+full-scale registration is data population, after the engineering phase.
+
+### 13.1 How the pre-approval state was encoded, and what changed
+
+Before 2026-12-04 the gate was the *absence of rows*: `identity_policy` and `match_validation` were empty, the
+decision trigger of `0007` refuses an admission without a policy in force, and a table constraint refuses a
+`system` policy over several sources without a validation record. Nothing else needed to be unlocked, and nothing
+was: the triggers, constraints and credentials of §4.2, §5 and §7 are unchanged. Migration `0015` writes the rows —
+with the migration credential, the only one that can — each carrying `approval_ref` "D-1 — APPROVED, 4 December 2026
+— Project Owner" (or D-2, or both), `approved_at` 2026-12-04:
+
+| Policy (scope `production`) | Admits | Rules |
+|---|---|---|
+| `owner.d-1.google/1` | single-source candidates of `footprints.google_open_buildings` | `system`; `max_sources = 1`; no confidence floor; flagged candidates included |
+| `owner.d-1.microsoft/1` | … of `footprints.microsoft_global_ml_buildings` | as above |
+| `owner.d-1.project-held/1` | … of `footprints.project_held` | as above |
+| `owner.d-1-d-2.cross-source/1` | `multi_source_consistent` groups whose members are all from those three sources | `system`; `max_sources = 3`; unflagged only; rests on the D-2 authorisation `owner.d-2.m4-rule-baseline`; the trigger still requires every member pair to be `likely_same` |
+| `owner.d-1.reviewer/1` | what a reviewer's adjudication admits (successor identities) | `reviewer`; the three sources; all four M4 statuses |
+
+One qualifying source is sufficient: no second source, no detection-confidence floor (none was approved, and
+Microsoft records carry none) and no D-3 confirmation are required. One policy per source category means a
+restriction on one provider is applied by withdrawing that policy (a later migration sets `withdrawn_at`) without
+stopping the others.
+
+**Flagged candidates.** A candidate M4 flagged for review (a review-band or conflicting link to a neighbour) is
+eligible: the flag is a question about the neighbour, not about the footprint. Two identities for one building are
+prevented where they always were — by the registration's issuance guard (12 §4): the first of a flagged pair is
+admitted, the second is held for review. A direct `admit` of one candidate bypasses that guard, as it always did;
+population uses `register`.
+
+**What D-1 does not cover.** OpenStreetMap is not one of the three named categories: an OSM-only candidate, and a
+group with an OSM member, is `not_eligible` under every installed policy and stays a candidate. Samples of real
+data and fixtures are admitted by no production policy (0007).
+
+### 13.2 Sources and licensing
+
+D-1's "Google Maps" and "Microsoft Maps" are implemented with the openly licensed releases M4 already ingests —
+Google Open Buildings v3 and Microsoft Global ML Building Footprints (03, DS-BLD-002 / DS-BLD-004). No map service is
+queried or scraped, and geometry is retained only for sources whose terms allow it
+([ADR-0008](decisions/ADR-0008-licensing-strategy.md), note of 2026-12-04). Project-held documents are a new,
+optional M4 source: `project` (`twin/inventory`, pipeline 1.3.0 — a run that does not select it has the same rows
+and the same `processing_run_id` as before). Its files are GeoJSON-lines listed in the acquisition manifest with
+`source: project` and their `source_release`; they are read by the reader that reads the Microsoft files, and keep
+their own source id (`footprints.project_held`, added to `data_source` by `0015`), footprint-id prefix (`prj:`),
+licence record and provenance layer. `0015` changes no licence state: `licence_verified`, `internal_use` and
+`distribution_clearance` of every footprint source are as they were (D-4 stays open).
+
+### 13.3 What an admission under D-1 records
+
+Nothing was added to the admission transaction of §7.3; D-1 uses it as it is. For every identity: the decision with
+its policy, actor, reason and the evidence it rested on (candidate, members, pairs, policy row with its approval
+reference); the admission with the geometry basis and hash; one cross-reference per member source record with the
+source id, the source release and the source-record key; the first geometry version with the provenance record of
+the source layer; the source footprint as delivered (`m4_source_footprint.geom_source_wkb`), its normalisation
+operations and the pipeline version. The four identifiers stay four things: candidate id (`m4cand:…`), source-record
+key (`srk1:…`), footprint id (`gob:` / `msb:` / `prj:` …) and `wsp_id` (`wsp:building:…`); native application
+identifiers are references (12 §11, 13).
+
+Idempotency and concurrency are those of §7.3 and were re-verified for each source category: the same request
+again returns the identity; another request for the same candidate returns it too; 25 concurrent admissions of one
+footprint create exactly one identity. A second release of the same buildings issues no second identity:
+unchanged records reconcile to the identity they already are, changed records are held by the issuance guard and
+matched (12 §14.3).
+
+### 13.4 Incorrect footprints (assignment §5.1)
+
+No new mechanism: the lifecycle of §8 and M5.2.
+
+| Case | Operation | What it does | What stays |
+|---|---|---|---|
+| the footprint is not a building, is in the wrong place, was withdrawn by its source | `lifecycle.withdraw_incorrect_footprint` (CLI `withdraw`) | a `retirement` event with actor, time, reason and kind; with `replacement_wsp_id`, a `replaced_by` event linking the identity that carries the correct footprint; status `retired` | the `wsp_id` and its ledger row, the asset row, the admission and decision with their evidence, every geometry version, every source reference, every earlier event |
+| the right building with the wrong outline | `lifecycle.refine_geometry` | closes the current geometry version and records the corrected one with its provenance; a `geometry_refined` event | the identity (unchanged, still active), the earlier outline as a closed version |
+| two identities for one building | `lifecycle.correct_duplicate` (or the `merge / duplicate_correction` adjudication) | the duplicate is retired, its references are carried to the survivor, a `duplicate_correction` event | both identifiers; never recorded as a merge |
+| the withdrawal was the mistake | `lifecycle.reinstate` | the SAME identifier is active again | everything |
+
+"Active operational use" is read from `asset.status = 'active'` everywhere: the spatial API's default answer
+(`/v1/assets`, `status=active`), point resolution of native references (`references._target`), the matcher and the
+issuance guard, the hierarchy rules, new native references (`0013` trigger). A withdrawn identity disappears from
+all of them and is still returned when asked for explicitly (`status=retired` / `any`, `/v1/assets/{wsp_id}`, the
+`identity` command), with its history and — where recorded — the identity it leads to. The 3D tilesets are static
+artefacts built from an identity map: a withdrawal reaches them at the next build (the map is exported from
+`v_candidate_resolution`; M6 tilesets were not rebuilt).
+
+The identifier is never used again: `asset.wsp_id` is unique, the issuance ledger keeps the identifier whatever
+happens to the asset row, and `asset`, the ledger, admissions, decisions, geometry versions and lineage refuse
+DELETE (and the ledger and lineage every UPDATE) for every role.
+
+### 13.5 Limits
+
+- No real candidate has been admitted. The policies were exercised on an ARTIFICIAL run labelled `real_data` in
+  disposable databases, which is what makes the production rows — and nothing a test installed — the deciding ones.
+- OpenStreetMap footprints are outside D-1 as worded (§13.1) — an owner question if they are meant to be included.
+- `replaced_by` is classed `physical_change` by the `change_class` column of `0007`; for a withdrawn incorrect
+  footprint the event's evidence says `correction: incorrect_footprint`. The class of an existing event type was
+  not redefined.
+- The representative geometry of a cross-source group is still chosen by M4's `representative_priority`
+  (Google, Microsoft, OSM; `project` last): D-1 / D-2 did not decide which source's outline is canonical.
+
+### 13.6 Verification
+
+Run on 2026-12-04 / 05 through the project's runner (`ci/test-backend.sh twin …`, throwaway PostgreSQL 14 + PostGIS
+clusters, artificial fixtures only). The tests of this section are in `twin/tests/test_identity_owner_decisions.py`
+(fixtures: `owner_decisions_support.py`); results and logs: §14.7 of
+[12](12-m5-2-identity-operations.md#147-verification).
+
+| Requirement | Test (`test_identity_owner_decisions.py`) |
+|---|---|
+| the decisions are recorded with date and authority; one source suffices; OSM not included; no licence state changed | `test_migration_0015_records_the_owner_decisions_with_date_and_authority`, `test_dates_are_the_owners` |
+| single-source admission of a Google, a Microsoft and a project-held footprint under the INSTALLED production policies; no label, no measured validation, no second source; provenance preserved; four distinct identifiers; cross-source group = one identity | `test_d1_single_source_footprints_of_each_category_get_a_permanent_identity_under_the_installed_policies` |
+| idempotent; a repeat and a second release issue no second identity | `test_d1_admission_is_idempotent_and_repeated_ingestion_never_issues_a_second_identity` |
+| 25 concurrent admissions of one footprint → one identity (each source category) | `test_d1_25_concurrent_admissions_of_one_footprint_create_exactly_one_identity[project/google/microsoft]` |
+| a policy admits only its own source; a production policy admits no fixture | `test_d1_policies_are_bound_to_their_source_and_to_real_evidence` |
+| an incorrect footprint is withdrawn with actor / time / reason / replacement; gone from the API's default answer, point resolution and the matcher; ledger, admission, geometry, references, history intact; identifier never reissued (worker and superuser); nothing deletable; reinstatement keeps the identifier | `test_an_incorrect_footprint_is_withdrawn_from_every_active_surface_and_its_history_stays` |
+| a wrong outline is corrected in place; the earlier geometry version is kept | `test_a_wrong_outline_is_corrected_in_place_and_the_earlier_geometry_is_kept` |
+| project-held footprints are their own source in the pipeline (1.3.0) | `test_the_pipeline_keeps_project_held_footprints_as_their_own_source_and_is_unchanged_without_them` |
+
+The bounded demonstration `dev/m5/d1_d2_demo.py` (disposable cluster, fixture footprints) admits under the installed
+policies, re-registers, ingests a second release, matches, applies the automatic outcome, withdraws an incorrect
+footprint and reverses one match, and prints what the database then holds; two consecutive runs gave the same
+outcomes and counts (34 identities from release 1, 1 from release 2, 25 automatic matches, registry integrity PASS).

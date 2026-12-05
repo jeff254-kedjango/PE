@@ -9,7 +9,8 @@ export const TILE_INFO = JSON.parse(readFileSync(resolve(dir, "m6-tile.json"), "
   centres: [number, number][]; base: (number | null)[]; drawn: number[]; undulation: number[]; no_data: number; height: number[]; wsp_id: string; candidates: string[];
 };
 /** `m6-tile.glb`: building 0 has a (test) wsp_id. `m6-tile-candidates.glb`: the same geometry, candidates only. */
-export function tileBytes(name: "m6-tile.glb" | "m6-tile-candidates.glb" = "m6-tile.glb"): ArrayBuffer {
+/** `*.delta1`: the same tile in its wire form, written by the real encoder (PE/twin/tiles3d/wire.py). */
+export function tileBytes(name: "m6-tile.glb" | "m6-tile-candidates.glb" | "m6-tile.delta1" | "m6-tile-candidates.delta1" = "m6-tile.glb"): ArrayBuffer {
   const b = readFileSync(resolve(dir, name));
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 }

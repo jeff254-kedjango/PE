@@ -130,7 +130,8 @@ def main(argv=None) -> int:
     def raw_args(p):
         p.add_argument("--raw-root", type=Path, default=default_raw_root(),
                        help="raw acquisition directory (read-only; default $PE_M4_DATA_ROOT or ~/.local/share/pe-m4-building-inventory)")
-        p.add_argument("--sources", default="google,microsoft,osm", help="comma-separated subset of google,microsoft,osm")
+        p.add_argument("--sources", default="google,microsoft,osm", help="comma-separated subset of google,microsoft,osm,project (project: project-held footprint "
+                                                                     "files listed in the acquisition manifest, 1.3.0)")
 
     p = sub.add_parser("verify-sources", help="recalculate and compare the raw files' checksums")
     raw_args(p)
@@ -183,7 +184,7 @@ def main(argv=None) -> int:
 
     a = ap.parse_args(argv)
     for s in getattr(a, "sources", "").split(","):
-        if s and s not in ("google", "microsoft", "osm"):
+        if s and s not in ("google", "microsoft", "osm", "project"):
             ap.error(f"unknown source {s!r}")
     try:
         return a.fn(a)

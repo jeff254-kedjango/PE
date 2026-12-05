@@ -57,8 +57,11 @@ MUST_BE_EMPTY = ("m4_run", "m4_import", "m4_import_dataset", "m4_import_batch", 
                  "m4_candidate", "m4_candidate_member", "m4_match_pair", "m4_shared_origin_pair", "m4_coverage_flag",
                  "m4_diagnostic_record", "dataset_generation", "processing_run", "processing_input", "provenance",
                  "asset", "asset_xref", "asset_geometry_version", "asset_lineage", "wsp_identity_ledger", "identity_decision",
-                 "identity_admission", "identity_admission_member", "identity_policy", "match_validation", "match_label_set",
+                 "identity_admission", "identity_admission_member", "match_label_set",
                  "match_label") + STAGING
+# 2026-12-04: identity_policy and match_validation are no longer in this list. They are owner-approved REFERENCE data
+# (like data_source): migration 0015 installs the D-1 admission policies and the D-2 authorisation, so they are not
+# empty in a freshly migrated database — and an import never writes them.
 DUPLICATES = {"source_record (file, locator)": "SELECT 1 FROM source_record GROUP BY file_no, source_locator HAVING count(*) > 1",
               "m4_match_pair (run, footprint pair)": "SELECT 1 FROM m4_match_pair GROUP BY run_no, a_footprint_id, b_footprint_id HAVING count(*) > 1",
               "m4_candidate_member (run, footprint)": "SELECT 1 FROM m4_candidate_member GROUP BY run_no, footprint_id HAVING count(*) > 1",

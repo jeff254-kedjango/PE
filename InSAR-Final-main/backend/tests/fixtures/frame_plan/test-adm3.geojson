@@ -1,0 +1,191 @@
+{
+ "type": "FeatureCollection",
+ "name": "TEST geometry \u2014 not real wards",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "shapeName": "Test West",
+    "shapeID": "TEST-ADM3-west",
+    "shapeISO": "",
+    "shapeGroup": "TEST",
+    "shapeType": "ADM3"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       36.62,
+       -1.42
+      ],
+      [
+       36.74,
+       -1.42
+      ],
+      [
+       36.74,
+       -1.18
+      ],
+      [
+       36.62,
+       -1.18
+      ],
+      [
+       36.62,
+       -1.42
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "shapeName": "Test Centre",
+    "shapeID": "TEST-ADM3-centre",
+    "shapeISO": "",
+    "shapeGroup": "TEST",
+    "shapeType": "ADM3"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       36.74,
+       -1.42
+      ],
+      [
+       36.9,
+       -1.42
+      ],
+      [
+       36.9,
+       -1.18
+      ],
+      [
+       36.74,
+       -1.18
+      ],
+      [
+       36.74,
+       -1.42
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "shapeName": "Test East",
+    "shapeID": "TEST-ADM3-east",
+    "shapeISO": "",
+    "shapeGroup": "TEST",
+    "shapeType": "ADM3"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       36.9,
+       -1.42
+      ],
+      [
+       37.04,
+       -1.42
+      ],
+      [
+       37.04,
+       -1.18
+      ],
+      [
+       36.9,
+       -1.18
+      ],
+      [
+       36.9,
+       -1.42
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "shapeName": "Test Fringe",
+    "shapeID": "TEST-ADM3-fringe",
+    "shapeISO": "",
+    "shapeGroup": "TEST",
+    "shapeType": "ADM3"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       37.04,
+       -1.42
+      ],
+      [
+       37.2,
+       -1.42
+      ],
+      [
+       37.2,
+       -1.18
+      ],
+      [
+       37.04,
+       -1.18
+      ],
+      [
+       37.04,
+       -1.42
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "shapeName": "Test Far",
+    "shapeID": "TEST-ADM3-far",
+    "shapeISO": "",
+    "shapeGroup": "TEST",
+    "shapeType": "ADM3"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       30.1,
+       2.1
+      ],
+      [
+       30.2,
+       2.1
+      ],
+      [
+       30.2,
+       2.2
+      ],
+      [
+       30.1,
+       2.2
+      ],
+      [
+       30.1,
+       2.1
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

@@ -45,6 +45,34 @@ export interface BlockGrid {
  *  - 'insar'     — real MintPy join; velocity is real too. */
 export type DataProvenance = "synthetic" | "partial" | "insar";
 
+/**
+ * M7 quality disclosure of the served dataset generation (backend scripts/quality.py; 05 §6.6) —
+ * facts fixed when the generation was written. Absent on bundles of older backends.
+ */
+export interface DatasetQuality {
+  /** "satellite_derived" (measured), "simulated" (generated demonstration data) or "unavailable". */
+  deformation_origin: "satellite_derived" | "simulated" | "unavailable";
+  stacks: {
+    stack: string;
+    orbit_direction: string;
+    n_epochs: number;
+    meets_min_epochs: boolean;
+    first: string | null;
+    last: string | null;
+    gaps_over_limit: { from: string; to: string; days: number }[];
+  }[];
+  min_epochs: number;
+  meets_min_epochs: boolean | null;
+  max_gap_days: number;
+  temporal_gaps_flagged: { stack: string; from: string; to: string; days: number }[];
+  /** The newest acquisition and the (provisional) freshness limit; the client compares with today. */
+  freshness: { last_acquisition: string | null; limit_days: number; limit_status: string; applies: boolean };
+  /** "NOT VALIDATED" until GNSS / levelling reference data exists. */
+  external_validation: string;
+  /** East-west drift is reportable only for a validated ascending + descending decomposition. */
+  horizontal_drift: { reportable: boolean; classification: string | null; processed_mode: string | null };
+}
+
 export interface BundleHeader {
   aoi: {
     code: string;
@@ -70,6 +98,13 @@ export interface BundleHeader {
   soil_classes: string[];
   block_grid: BlockGrid;       // C1/C3
   data_provenance: DataProvenance;
+  /** The generation this bundle was built from, its layer classifications and its quality facts. */
+  dataset?: {
+    generation_id: string | null;
+    layers: Record<string, string>;
+    processing_mode: string | null;
+    quality?: DatasetQuality | null;
+  };
   arrays: {
     name: string;
     dtype: ArrayDtype;
@@ -436,6 +471,75 @@ export function buildingSeries(
 }
 
 const _DANGER_LABEL = ["STABLE", "LOW", "ELEVATED", "HIGH", "CRITICAL"] as const;
+
+/** Legend entry of the "no data" colour: missing deformation is never "stable" and never "safe". */
+export const NO_DATA_LEGEND = {
+  label: "No data",
+  detail: "not measured by InSAR — unobserved, not stable and not safe",
+  /** The fill RiskMap paints unmeasured buildings and unmeasured drift with (slate, low alpha). */
+  css: "rgba(71, 85, 105, 0.55)",
+} as const;
+
+/** Days between an ISO date (YYYY-MM-DD) and `today`; NaN when the date is unusable. */
+function daysSince(isoDate: string, today: Date): number {
+  const t = Date.parse(`${isoDate.slice(0, 10)}T00:00:00Z`);
+  return Number.isFinite(t) ? Math.floor((today.getTime() - t) / 86_400_000) : NaN;
+}
+
+/**
+ * True when the dataset is MEASURED InSAR whose newest acquisition is older than the freshness
+ * limit. Simulated data has no acquisition: never "fresh", never "stale" (it is not an observation).
+ */
+export function isStale(header: BundleHeader, today: Date = new Date()): boolean {
+  const f = header.dataset?.quality?.freshness;
+  if (!f || !f.applies || !f.last_acquisition) return false;
+  const age = daysSince(f.last_acquisition, today);
+  return Number.isFinite(age) && age > f.limit_days;
+}
+
+/**
+ * The lines the sidebar shows under the data-provenance note: what the deformation IS (measured or
+ * simulated), how fresh it is, what was flagged, and what was NOT validated. Nothing here is
+ * optimistic: without quality facts the dataset is described as not disclosed, and simulated data is
+ * always named as such.
+ */
+export function qualityDisclosure(header: BundleHeader, today: Date = new Date()): string[] {
+  const q = header.dataset?.quality;
+  if (!q) {
+    return header.data_provenance === "insar"
+      ? ["Quality facts not disclosed by this dataset: treat as not validated."]
+      : ["Simulated data — not a satellite observation of any building."];
+  }
+  if (q.deformation_origin !== "satellite_derived") {
+    return [
+      q.deformation_origin === "simulated"
+        ? "Simulated data — not a satellite observation of any building."
+        : "No deformation measurement in this dataset.",
+      "East-west drift: not a validated measurement.",
+      `External validation (GNSS / levelling): ${q.external_validation}.`,
+    ];
+  }
+  const lines: string[] = [];
+  for (const s of q.stacks) {
+    lines.push(`${s.stack}: ${s.n_epochs} epochs (${s.first ?? "?"} – ${s.last ?? "?"})`
+      + (s.meets_min_epochs ? "" : ` — below the ${q.min_epochs}-epoch minimum`));
+  }
+  for (const g of q.temporal_gaps_flagged) {
+    lines.push(`Flagged: ${g.days}-day gap ${g.from} → ${g.to} in ${g.stack} (limit ${q.max_gap_days} days, provisional).`);
+  }
+  const f = q.freshness;
+  if (f.applies && f.last_acquisition) {
+    const age = daysSince(f.last_acquisition, today);
+    lines.push(isStale(header, today)
+      ? `STALE: newest acquisition ${f.last_acquisition} is ${age} days old (limit ${f.limit_days} days, ${f.limit_status}).`
+      : `Newest acquisition ${f.last_acquisition} (${age} days old; limit ${f.limit_days} days, ${f.limit_status}).`);
+  }
+  lines.push(q.horizontal_drift.reportable
+    ? "East-west drift: ascending + descending decomposition."
+    : "East-west drift: not available (single look direction).");
+  lines.push(`External validation (GNSS / levelling): ${q.external_validation}.`);
+  return lines;
+}
 
 /**
  * True when the building has NO InSAR measurement (no coherent pixel) — the backend's

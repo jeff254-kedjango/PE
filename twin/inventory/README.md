@@ -1040,6 +1040,35 @@ is acceptance of M4. Still required: the owner's decisions under D.3–D.5; an i
 Stage 4 assessment (`assess`), which alone can give precision, recall, duplicate and positional figures; approved
 thresholds in place of the PROVISIONAL / PROPOSED ones; a legal review before any distribution.
 
+## Project-held footprints (pipeline 1.3.0, `pe-m4-inventory/2`, `pe-m4-run-identity/2` — all unchanged; 2026-12-04)
+
+Owner decision D-1 (approved 4 December 2026) names three source categories for permanent identities: Google,
+Microsoft and **project-held building documents and footprint information**. The pipeline had no way to carry the
+third; 1.3.0 adds it as an optional fourth source, `project`:
+
+- **Selecting it.** `--sources google,microsoft,osm,project` (`RunConfig.sources`). It is not in the default
+  selection: a run that does not select it has the same rows and the same `processing_run_id` as under 1.2.2 (the
+  selected sources and the input checksums are what the id hashes; the MINOR release keeps the id — R2 follow-up).
+- **Files.** GeoJSON Features, one per line, gzip or plain, listed in the acquisition manifest
+  (`m4-acquisition-manifest.json`) with `"source": "project"`, a `tile_id` (a document id), `path`, `sha256` and —
+  recommended — `source_release` (the release label recorded for the document; `UNKNOWN` otherwise). They are
+  checksummed and read exactly like the Microsoft files (`ingest.stage_project` → `stage_microsoft(source_key=
+  "project")`): the locator is the physical line, `properties.height` / `properties.confidence` are read when present.
+- **Identity of the records.** Source key `project`, source id `footprints.project_held` (twin migration `0015` adds
+  the `data_source` row), footprint-id prefix `prj:`, licence id `licence:project_held` — the licence is the
+  document's and is recorded as NOT VERIFIED; a document whose terms forbid keeping its geometry does not belong in
+  the acquisition.
+- **Matching.** Project-held footprints take part in the cross-source matching of a run like any other source.
+  `representative_priority` is unchanged (Google, Microsoft, OSM); a `project` footprint is the representative of a
+  group only when it is the group's only source — which outline is canonical was not decided by D-1 / D-2.
+- **Not changed.** The coverage report and the H3 sampling frame count Google, Microsoft and OSM footprints per
+  cell as before; a `project` footprint is counted among the candidates, not in a source column of its own.
+
+Verified on the artificial fixture of `twin/tests/owner_decisions_support.py` (two runs with the four sources,
+imported, admitted and matched: `twin/tests/test_identity_owner_decisions.py`) and by the unchanged M4 suite
+(`twin/tests/test_inventory.py`, whose four version pins now read 1.3.0). No real project-held document has been
+ingested.
+
 ## Tests
 
 ```bash

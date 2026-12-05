@@ -170,7 +170,9 @@ def _owned_target(db: Session, seller: Seller, target_type: str, target_id: str)
             .filter(Shop.id == target_id, Shop.seller_id == seller.id)
             .one_or_none()
         )
-    return (row[0], row[1]) if row else None
+    # M7: a shop without a point (unmapped) has no position to boost around — the same answer as a
+    # target that is not the caller's.
+    return (row[0], row[1]) if row and row[0] is not None and row[1] is not None else None
 
 
 def _find_grant(db: Session, target_type: str, target_id: str, tier: str, bday: date) -> BoostGrant | None:

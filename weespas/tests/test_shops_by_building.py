@@ -176,6 +176,38 @@ def test_rows_commerce_attributes_to_another_building_or_malformed_rows_are_drop
         {"shop_id": "shop-a", "name": "Duka", "category": "grocery", "wsp_id": B1}]
 
 
+def test_m7_every_shop_is_a_separate_item_with_its_own_business_and_nothing_private(env, monkeypatch):
+    """M7 / WP-C7: commerce attributes each shop of a building to ITS business. Three shops of two
+    businesses stay three items; the published location details ride along; a field commerce never
+    sends (a registration reference, an owner) cannot appear — only the named fields are passed."""
+    monkeypatch.setattr(commerce_read_client, "shops_by_building", lambda *a, **k: [
+        {"wsp_id": B1, "shop_id": "shop-a", "business_id": "biz-1", "name": "Duka", "category": "grocery",
+         "floor": "G", "unit": "3", "shop_number": None, "entrance": None, "wayfinding": None},
+        {"wsp_id": B1, "shop_id": "shop-b", "business_id": "biz-1", "name": "Duka annex", "category": None,
+         "floor": "1", "unit": "12", "entrance": "north gate"},
+        {"wsp_id": B1, "shop_id": "shop-z", "business_id": "biz-2", "name": "Chemist", "category": None,
+         "floor": "G", "unit": "3", "registration_reference": "PVT-1", "owner_user_uuid": "user-9",
+         "legal_name": "Chemist Limited"},
+    ])
+    body = _get(env, wsp_id=B1).json()
+    assert body["shops"] == [
+        {"shop_id": "shop-a", "name": "Duka", "category": "grocery", "wsp_id": B1, "business_id": "biz-1",
+         "floor": "G", "unit": "3"},
+        {"shop_id": "shop-b", "name": "Duka annex", "category": None, "wsp_id": B1, "business_id": "biz-1",
+         "floor": "1", "unit": "12", "entrance": "north gate"},
+        {"shop_id": "shop-z", "name": "Chemist", "category": None, "wsp_id": B1, "business_id": "biz-2",
+         "floor": "G", "unit": "3"},
+    ]
+    assert "PVT-1" not in str(body) and "user-9" not in str(body) and "Limited" not in str(body)
+
+
+def test_m7_a_shop_held_for_building_review_is_not_a_building(env):
+    env["commerce"].shops["shop-review"] = (B1, "review", "Under review", None)
+    body = _get(env, shop_id="shop-review").json()
+    assert body["resolution"] == "conflict" and body["wsp_id"] is None and body["shops"] == []
+    assert env["commerce"].by_building_calls == []
+
+
 # ---- 2. nothing established → nothing returned, nothing asked ------------------------------------
 
 @pytest.mark.parametrize("status,stored,resolution", [

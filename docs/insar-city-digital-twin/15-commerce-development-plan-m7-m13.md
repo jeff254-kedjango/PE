@@ -12,6 +12,17 @@
 > ([owner-decision register, OD-27 … OD-39](m5-2/owner-decision-register.md#update--commerce-workstream-m7--m13-2026-12-04)),
 > the acceptance register ([§11](engineering-acceptance-register.md#11-commerce-workstream-m7--m13--planned-acceptance))
 > and [`commerce/README.md`](../../commerce/README.md) link here; none of them repeats the plan.
+>
+> **Update 2026-12-04 (later the same day) — WP-C7 is implemented; WP-C8 … WP-C13 are not.** The status line above
+> described this document when it was written and is kept. The M7 work package (Commerce identity foundation) has
+> since been built and tested: [§5.1](#51-wp-c7--implementation-record-2026-12-04) records what was built, where the
+> implementation corrected this plan, and the result of each acceptance criterion; the full record is
+> [`docs/commerce/wp-c7-acceptance-record.md`](../commerce/wp-c7-acceptance-record.md). Two statements of this plan
+> were wrong and are corrected in place, dated: F-02 was **PARTIAL**, not IMPLEMENTED, at the baseline
+> ([§3](#3-what-exists-today-evidence-of-2026-12-04), [§12](#12-feature-traceability-matrix)); and OD-27 / OD-28 are
+> **not decided** by WP-C7 — it delivers the evidence, the decision stays the owner's
+> ([§5](#5-wp-c7--m7-commerce-identity-foundation) AC-C7-8, [§16](#16-open-owner-decisions)). The allocation M7 – M13
+> and every exclusion are unchanged.
 
 Contents: [0](#0-authority-sources-and-how-to-read-this-plan) authority and sources ·
 [1](#1-product-vision-and-principles-agreed) principles · [2](#2-domain-identity-and-relationships) domain identity ·
@@ -95,6 +106,10 @@ shop's own catalogue, and in place, on the 3D Twin City. The principles below ar
 | Business | `business_id` (**proposed** identifier, R) | the commercial / legal operating entity | **missing** — the closest is `sellers` (one per account, `user_uuid`) |
 | Shop location / outlet | `shop_id` (**proposed**: the existing `shops.id`, R) | one operating shop or branch | exists as `shops` (one seller → many shops) |
 
+*Update 2026-12-04 (after WP-C7).* The "Today" column is the baseline. Implemented since: `business_id` =
+`businesses.id` (no longer a proposal), `shop_id` = `shops.id`, and every shop carries `business_id NOT NULL` and an
+optional `wsp_id` — [§5.1](#51-wp-c7--implementation-record-2026-12-04).
+
 ```mermaid
 erDiagram
   BUILDING ||--o{ SHOP_LOCATION : "houses (0..n, independent)"
@@ -133,7 +148,7 @@ not confirmed by a test that was found). A schema or UI component alone is never
 |---|---|---|---|
 | Building identity on shops | IMPLEMENTED | `commerce/models/seller.py:86-98` (`shops.wsp_id`, `building_identity_status`); `commerce/services/building_identity.py`; `POST /api/v1/shops/by-building`, `GET /shops/{id}/building`; `test_building_identity.py`; cross-service WS2 run 92/92 (acceptance register CI-01 … 03) | the link has only been run on synthetic buildings |
 | Business entity (`business_id`) | MISSING | no business / company / tenant / outlet / branch entity; `sellers` is one per account | the entity, its owner, its shops |
-| One building → many shops | IMPLEMENTED | `wsp_id` not unique; WS2 "several shops in one building" | — |
+| One building → many shops | ~~IMPLEMENTED~~ **PARTIAL** *(corrected 2026-12-04)* | `wsp_id` not unique; WS2 "several shops in one building" | *Correction 2026-12-04:* the evidence cited shows several **shop rows** sharing a `wsp_id` — in the WS2 run, two shops of **one** seller. That is not evidence of several independent **businesses** in one building: there was no business entity to tell them apart, and no test with shops of different owners in one building. Missing at this baseline: the business entity, `business_id` on each shop, and that test. Delivered by WP-C7 ([§5.1](#51-wp-c7--implementation-record-2026-12-04)) |
 | Floor / unit / entrance | MISSING | — | all |
 | Roles Owner / Manager / Staff, duty profiles, approvals, permission catalogue | MISSING | only the owner chain shop → seller → `user_uuid` (`services/catalog.py:51-70`); `commerce/README.md`: "Not implemented: financial delegates and shop managers"; PRIV-SHOP-05 **FUTURE** | all except owner checks |
 | Tenant isolation, application level | IMPLEMENTED (owner scope) | party-only reads with uniform 404 (`routers/orders.py`, `receipts.py`); scope from the token's `sub`; `test_settlement.py::test_non_party_cannot_view_order`, `test_receipts.py::test_non_party_cannot_view_receipt`; acceptance register PRIV-08 **PASS (application level)** | membership-based scope (there are no memberships yet) |
@@ -168,6 +183,16 @@ Suites today: `ci/test-backend.sh commerce` — SQLite pass and the whole suite 
 1 121 / 1 118 (`ci/baselines/test-floors.json`); last recorded full run 2026-12-02: 1 121 / 1 121 and 1 118 / 1 118
 (acceptance register §9.2). The 25 live-stack scripts in `commerce/e2e/` are not in CI (TEST_INVENTORY gap G7).
 Commerce has no Alembic: schema = `create_tables()` + additive DDL (`python -m PE.commerce.scripts.db_migrate`).
+
+**Update 2026-12-04 (after WP-C7).** The table above is the baseline at `4a6a926` and is kept as written (one row
+corrected, marked). After WP-C7 these rows read: *Business entity* — **IMPLEMENTED**; *One building → many shops* —
+**IMPLEMENTED** (now with independent businesses, tested); *Floor / unit / entrance* — **IMPLEMENTED**; *Building
+identity on shops* — unchanged, and a building merge, split or retirement is now reported for review instead of
+re-pointing a shop; *Tenant isolation, database level* — still **MISSING** (measured, not built:
+[`docs/commerce/isolation-options.md`](../commerce/isolation-options.md)); *Roles Owner / Manager / Staff* — still
+**MISSING** except the business owner; *Twin City: building → shops* — the Weespas route now returns each shop's
+`business_id` (the route is `GET /insar/shops/by-building?wsp_id=…`, a query parameter — this plan's
+`/by-building/{wsp_id}` spelling in AC-C7-3 was never the route's). Evidence: §5.1.
 
 ---
 
@@ -216,6 +241,11 @@ M10 money, M13 integration and acceptance) and **swaps M11 and M12**:
 
 Nothing difficult is deferred to M13: identity (M7), isolation (M8) and financial integrity (M10) come first, because
 every later package builds on them.
+
+*Correction 2026-12-04 to the M7 row of §4.1.* "isolation mechanism decided (OD-27)" and "OD-27 decided" describe an
+owner decision, which a work package cannot deliver. WP-C7's deliverable is the **spike and its evidence**; OD-27 and
+OD-28 remain open owner decisions (latest safe point unchanged: before WP-C8 builds database isolation in M8). The
+sequence and the placements above are unchanged.
 
 ---
 
@@ -274,6 +304,9 @@ every later package builds on them.
     - AC-C7-7 Migration: every existing shop has a business; row counts and every existing Commerce test unchanged
       (floors 1 121 / 1 118 not lowered).
     - AC-C7-8 OD-27 and OD-28 decided by the owner, with the spike's evidence.
+      *Corrected 2026-12-04:* a decision of the owner is not something the work package can pass or fail.
+      **AC-C7-8 is: the isolation spike and the evidence the owner needs for OD-27 / OD-28 are delivered** (measured
+      options, a recommendation, the exact decisions requested). OD-27 and OD-28 stay open until the owner decides.
 11. **Verification.** `commerce/tests/test_business_identity.py` (AC-C7-1 … 5), `test_shop_location.py`,
     `test_business_migration.py` (AC-C7-7, SQLite and PostgreSQL), `dev/e2e/ws2_identity_e2e.py` extended (AC-C7-6),
     `ci/test-backend.sh commerce` both passes.
@@ -283,6 +316,60 @@ every later package builds on them.
     WP-C13; the public shop-location fields feed WP-C11's discovery contract.
 - **Evidence expected.** Suite reports, the WS2 cross-service report, the migration's before / after counts, the
   isolation spike report. **Exclusions.** No roles beyond the business owner; no RLS yet; no change to InSAR scope.
+
+### 5.1 WP-C7 — implementation record (2026-12-04)
+
+Built and tested on 2026-12-04, starting from `5310772`. Full record, commands and evidence:
+[`docs/commerce/wp-c7-acceptance-record.md`](../commerce/wp-c7-acceptance-record.md). Only WP-C7 was built — no
+membership, role, permission engine, RLS, catalogue, order, payment, discovery-filter or shop-floor work.
+
+**What exists now.** `businesses` (`business_id`, owner `user_uuid`, trading name, optional legal name and registration
+reference, status, timestamps); `shops.business_id NOT NULL`; `shops.floor / unit / shop_number / entrance /
+wayfinding`; `shops.location_status` with nullable `lat` / `lng`; the append-only attribution log
+`business_identity_events`; the review queue `shop_building_reviews`; `POST /businesses`, `GET /businesses`,
+`GET /businesses/{id}`, `GET /businesses/{id}/shops`, `PATCH /shops/{id}/location`; `business_id` and the location
+details on `POST /shops/by-building` and on Weespas `GET /insar/shops/by-building`; the WS2 apply path reporting
+building changes for review; the isolation spike.
+
+**Where the implementation corrected this plan** (item 5 above), and why:
+
+| Plan | Implemented | Why |
+|---|---|---|
+| business has a "legal / trading name" | `trading_name` required (public), `legal_name` optional (private) | the migration knows only a seller's storefront name; it becomes the trading name and no legal name is invented |
+| one business per existing seller | as planned, plus `businesses.origin_seller_id` (unique) | makes the migration idempotent and safe when several workers start at once; a shop created without naming a business joins the seller's initial business by the same rule, so every existing writer of shops keeps working |
+| shop-location uniqueness (`business_id`, `wsp_id`, `floor`, `unit`) "when a building is linked" | the same key, enforced only when the shop is linked **and** states a floor or a unit | existing data has several shops of one seller in one building with no floor or unit (the WS2 run itself); they must migrate unchanged and are not duplicates |
+| `lat/lng` nullable with a `location_status` | as planned, with a CHECK tying the two; a shop without a point cannot hold listings | a listing carries its shop's position (`listings.lat/lng NOT NULL`, the proximity feed) |
+| additive migration through the additive DDL | PostgreSQL: additive statements, one of them a relaxation (`lat` / `lng DROP NOT NULL`). SQLite: the table is rebuilt in place by SQLite's documented procedure (same name, same rows) | SQLite cannot add a NOT NULL column without a default or relax a NOT NULL by `ALTER TABLE`; SQLite had no upgrade path at all before (tests only) |
+| "the WS2 reference-apply path re-points `wsp_id` only and reports conflicts" (D-R7) | a result that would point a shop with an established building at **another** building is **not applied**: status `review`, a `shop_building_reviews` row, and a named person's `accept`. A building that ended leaves the shop explicitly not linked (as before) and is reported | re-pointing is the silent shop movement the agreement forbids |
+| routes `GET/POST /businesses…`, `PATCH /shops/{id}/location` | those, plus `GET /businesses` (the caller's own) | the owner of a migrated business has no other way to learn its `business_id` |
+| AC-C7-3 names `GET /insar/shops/by-building/{wsp_id}` | the existing route `GET /insar/shops/by-building?wsp_id=…` was extended; no second route | the path-parameter spelling never existed |
+| floor / unit "public only once the shop is published" | public only in building discovery, which lists linked shops; the public shop card and storefront do not carry them | commerce has no "published" state for a shop |
+| spike report at `docs/commerce/isolation-options.md` (R) | as planned | — |
+
+**Acceptance (each proven by an executed test; statuses PASS / FAIL / NOT VERIFIED).**
+
+| Criterion | Status | Proven by |
+|---|---|---|
+| AC-C7-1 one building, ≥ 3 shop locations of ≥ 2 businesses, records separate | **PASS** | `commerce/tests/test_business_identity.py::test_ac_c7_1_…` (two tests); `dev/e2e/ws2_identity_e2e.py` |
+| AC-C7-2 one business, ≥ 2 shop locations in ≥ 2 buildings | **PASS** | `test_business_identity.py::test_ac_c7_2_…`; the e2e |
+| AC-C7-3 discovery returns every eligible shop separately with `business_id` / `shop_id` | **PASS** | `test_business_identity.py::test_ac_c7_3_…`; `weespas/tests/test_shops_by_building.py::test_m7_…`; the e2e |
+| AC-C7-4 business without shop; shop without building; unmapped excluded from discovery | **PASS** | `test_business_identity.py::test_ac_c7_4_…`; `test_shop_location.py`; the e2e |
+| AC-C7-5 duplicates refused by own key; two shops in one building are not duplicates | **PASS** | `test_business_identity.py::test_ac_c7_5_…` (five tests) |
+| AC-C7-6 building merge / split changes no business and moves no shop silently; reported for review | **PASS** | `commerce/tests/test_building_reviews.py`; the e2e (a real merge and a real retirement in the registry; a split is covered by the registry's documented outcomes in `test_building_reviews.py`, not driven in the e2e) |
+| AC-C7-7 existing shops get businesses additively; counts and data preserved | **PASS** | `commerce/tests/test_business_migration.py` (SQLite and PostgreSQL); `test_schema_postgis.py`; `test_privilege_separation_postgres.py` |
+| AC-C7-8 (as corrected) spike and owner-decision evidence delivered | **PASS** | `dev/bench/commerce_isolation_spike.py`; [`isolation-options.md`](../commerce/isolation-options.md) |
+
+Runs of 2026-12-04: `ci/test-backend.sh commerce` — 1 192 / 1 192 on SQLite and 1 189 / 1 189 on PostgreSQL as
+`commerce_app`, 0 skipped (floors 1 121 / 1 118, +71 each); the WS2 cross-service check 124 / 124; the isolation
+spike 31 / 31. `ci/test-cross-service.sh release` as a whole was not run by this workstream (NOT VERIFIED; its WS2
+and concurrent-start-up parts were run directly). Commands, counts and evidence paths: the record. The work is
+uncommitted and has not been accepted by the owner.
+
+**Known limits of WP-C7** (carried forward): one owner's several businesses share one seller account, so
+seller-scoped views (storefront, orders, credit profile) span them — scoping by business / shop is WP-C8 … C10; a
+business registered without a registration reference has no duplicate key; registration references are not verified;
+who may accept a building review is the operator running the tool, named — whether the business owner should
+confirm is a detail for WP-C8; the web client is not verified against a shop without coordinates.
 
 ## 6. WP-C8 — M8: Shop governance, permissions and tenant isolation
 
@@ -635,7 +722,7 @@ Every feature of the agreement is listed; none is unassigned.
 | ID | Feature / capability | Agr. § | Status today | Evidence / reference | Milestone | Prerequisite | Acceptance test | Open decision |
 |---|---|---|---|---|---|---|---|---|
 | F-01 | Building, business, shop location as three entities | 11.1 | PARTIAL | `shops`, `shops.wsp_id`; no business | M7 | M5 | AC-C7-1 | — |
-| F-02 | One building → many independent shops / businesses | 11.1 | IMPLEMENTED | WS2 "several shops in one building" | M7 (re-verified with businesses) | F-01 | AC-C7-1, AC-C7-3 | — |
+| F-02 | One building → many independent shops / businesses | 11.1 | ~~IMPLEMENTED~~ **PARTIAL** *(corrected 2026-12-04: shop rows sharing a `wsp_id` do not prove independent businesses — see §3)* | WS2 "several shops in one building" | M7 | F-01 | AC-C7-1, AC-C7-3 | — |
 | F-03 | One business → many branches in many buildings | 11.1 | PARTIAL | seller → many shops | M7 | F-01 | AC-C7-2 | — |
 | F-04 | Business before a mapped / verified location | 11.1 | PARTIAL | `shops.lat/lng` NOT NULL | M7 | F-01 | AC-C7-4 | — |
 | F-05 | Floor, unit, shop number, entrance, wayfinding | 11.1 | MISSING | — | M7 | F-01 | AC-C7-4 / `test_shop_location.py` | — |
@@ -692,6 +779,21 @@ Every feature of the agreement is listed; none is unassigned.
 
 **Not assigned: none. Dependencies not yet resolved:** the open decisions in the last column; the agreement document
 itself (§0.2).
+
+**F-01 … F-08 after WP-C7 (2026-12-04).** The "Status today" column above is the baseline of this plan (F-02
+corrected). What WP-C7 built and tested ([§5.1](#51-wp-c7--implementation-record-2026-12-04); statuses are confirmed
+by the runs in the [record](../commerce/wp-c7-acceptance-record.md)):
+
+| ID | Baseline | After WP-C7 | Basis |
+|---|---|---|---|
+| F-01 | PARTIAL | IMPLEMENTED | `businesses`, `shops.business_id NOT NULL`, `shops.wsp_id`; AC-C7-1 |
+| F-02 | PARTIAL (corrected) | IMPLEMENTED | shops of two owners' businesses in one building, listed separately; AC-C7-1, AC-C7-3 |
+| F-03 | PARTIAL | IMPLEMENTED | one business, shops in two buildings; AC-C7-2 |
+| F-04 | PARTIAL | IMPLEMENTED | business without shop, shop without point or building, excluded from discovery; AC-C7-4 |
+| F-05 | MISSING | IMPLEMENTED | floor, unit, shop number, entrance, bounded wayfinding; `test_shop_location.py` |
+| F-06 | PARTIAL | IMPLEMENTED | no building-ownership field; building changes reported for review, never applied; AC-C7-6 |
+| F-07 | PARTIAL | IMPLEMENTED, with one stated limit | own keys enforced in the service and by unique indexes; a business without a registration reference has no key; AC-C7-5 |
+| F-08 | PARTIAL | PARTIAL — the M7 part IMPLEMENTED | the Owner is the owner of the business / shop account, not of a building, and is the only role (owner-only control). Appointing or replacing the Manager and read-only access to financial records are the Owner's **agreed** authority (not open); their implementation, with Manager / Staff, is WP-C8 (M8) |
 
 ---
 
@@ -787,7 +889,7 @@ Summary:
 | OD-27 | Database tenant-isolation mechanism for Commerce (the PRIV-SHOP-06 question, until now parked under OD-22) | WP-C8 | end of M7 | WP-C7; isolation spike |
 | OD-28 | `commerce_app` grants after isolation; cross-shop service identities and purposes | WP-C8 | end of M7 | WP-C7 |
 | OD-29 | Detailed permission catalogue Owner / Manager / Staff (and profiles) | WP-C8 – C12 | start of M8 | engine + minimal catalogue |
-| OD-30 | Manager appointment / removal authority; who may grant which permission | WP-C8 | start of M8 | Owner-only appointment |
+| OD-30 | ~~Manager appointment / removal authority~~ *(corrected 2026-12-04: the authority is **established** — the business Owner appoints or replaces the Manager, and reads financial records read-only; it is not open)*. Open: the detailed governance rules, and who may grant which permission | WP-C8 | start of M8 | Owner-only appointment |
 | OD-31 | Delegation caps, transaction limits, shifts, extra approvals | WP-C10 | start of M10 | mechanism without caps beyond scope, time and the Manager's authority |
 | OD-32 | WeeStock protected source records and immutable fields | WP-C10 | start of M10 | receipts + order events stay append-only |
 | OD-33 | Receipt channel precedence, retry and fallback | WP-C10 | start of M10 | in-app always; others off |
@@ -797,6 +899,10 @@ Summary:
 | OD-37 | Voice-call lifecycle, consent, recording (if any), retention, abuse controls | WP-C12 | start of M12 | no recording |
 | OD-38 | Review eligibility, moderation, verification, rankings, disputes | WP-C13 (cards from WP-C11) | start of M13 | verified reviews only (as today) |
 | OD-39 | Relation of this workstream to M14 "Neighbourhood and Commerce Intelligence" | M11, M14 | before M11 | M14 unchanged |
+
+*Update 2026-12-04.* OD-27 and OD-28 are **still open**. The M7 isolation spike is delivered
+([`docs/commerce/isolation-options.md`](../commerce/isolation-options.md)); the register entries now carry its findings
+and the exact decisions requested of the owner. Nothing was selected.
 
 Already open and referenced, not re-decided: OD-21 (ADC in M13), OD-22 (privacy policy status; its Commerce
 scheduling gap is answered for Commerce by this plan), OD-23 (exceptional access), OD-24 (retention), OD-25 (contact

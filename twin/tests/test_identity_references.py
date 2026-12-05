@@ -92,7 +92,7 @@ def apply(ops, doc: dict, **kw) -> dict:
 
 # ---- the migration ---------------------------------------------------------------------------------------------------
 def test_migration_0013_adds_three_reference_namespaces_and_changes_nothing_else(ops):
-    assert M.latest_version() == 14
+    assert M.latest_version() >= 14         # 2026-12-04 (M7): later migrations (0015 …) exist; this test is about 0013 / 0014
     got = {r[0]: tuple(r[1:]) for r in ops.rows(
         "SELECT source_id, origin_class::text, distribution_clearance, licence_verified, internal_use, legal_review "
         "FROM data_source WHERE source_id IN ('weespas.property', 'commerce.shop', 'insar.building_id')")}

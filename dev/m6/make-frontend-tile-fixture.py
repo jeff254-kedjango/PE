@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from PE.twin.tests import tiles3d_support as S
-from PE.twin.tiles3d import FORMAT, NO_ELEVATION, geodesy, geoid, glb, mesh, validate
+from PE.twin.tiles3d import FORMAT, NO_ELEVATION, geodesy, geoid, glb, mesh, validate, wire
 
 ORIGIN = (36.8, -1.3, 1600.0)
 OUT = Path("InSAR-Final-main/frontend/src/test-utils/fixtures")
@@ -73,6 +73,14 @@ def main() -> int:
         raise SystemExit(f"the candidates-only fixture tile is not what it should be: {found}")
     (OUT / "m6-tile-candidates.glb").write_bytes(data2)
 
+    # 3. the wire form of both (tiles3d/wire.py: what the API sends to a client that asks for it): the client's decoder
+    #    must give back the .glb beside it, byte for byte
+    for name, body in (("m6-tile", data), ("m6-tile-candidates", data2)):
+        sent = wire.encode(body)
+        if wire.decode(sent) != body:
+            raise SystemExit(f"the wire form of {name} does not decode to it")
+        (OUT / f"{name}.delta1").write_bytes(sent)
+
     lon, lat = zip(*lonlat)
     label = (f"SYNTHETIC — written by PE/twin/tiles3d (glb.encode, format {FORMAT}); no real building. Building 0 "
              "stands on 1600 m, building 1 on a genuine 0 m (it has a courtyard), building 2 has NO surface elevation "
@@ -84,7 +92,8 @@ def main() -> int:
             "no_data": NO_ELEVATION, "height": height.tolist(),
             "undulation": [float(np.float32(v)) for v in n_geoid], "wsp_id": WSP, "candidates": cands}
     (OUT / "m6-tile.json").write_text(json.dumps(info, indent=1) + "\n")
-    print(f"wrote {OUT}/m6-tile.glb ({len(data)} B), m6-tile-candidates.glb ({len(data2)} B), m6-tile.json")
+    print(f"wrote {OUT}/m6-tile.glb ({len(data)} B), m6-tile-candidates.glb ({len(data2)} B), their .delta1 wire forms, "
+          "m6-tile.json")
     return 0
 
 

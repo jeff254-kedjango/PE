@@ -22,6 +22,12 @@ prohibited statement is executed AS the credential it is about — never as the 
   * an existing installation at a0b1c2d3e4f5 (no guard, UPDATE / DELETE granted) is detected,
     refused by production start-up, repaired by `db_migrate upgrade` with every row unchanged, and
     a weakened, disabled or altered guard is restored; a downgrade keeps the guard.
+
+Since c1d2e3f4a5b6 the three document relations are also under row-level security
+(test_property_document_row_security.py): the runtime credentials read the history only through
+their principal (the listing's owner through the API role, the retention job through the worker
+role), the authority credential holds no privilege on it, and no runtime credential can delete a
+document row at all. The assertions below that depend on it say so where they changed.
 """
 from __future__ import annotations
 
@@ -36,6 +42,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
 from PE.ops.db import privileges as P
+from PE.weespas.core import db_context
 from PE.weespas.core.database import get_db
 from PE.weespas.main import app
 from PE.weespas.models.analytics import Favorite
@@ -66,6 +73,7 @@ ROW_TRIGGER = "trg_property_document_events_no_update"
 TRUNCATE_TRIGGER = "trg_property_document_events_no_truncate"
 MESSAGE = "property_document_events is append-only"
 REVISION, PREVIOUS = "b0c1d2e3f4a5", "a0b1c2d3e4f5"
+HEAD_REVISION = "c1d2e3f4a5b6"           # row-level security on the documents follows this revision
 MIGRATION = REPO / "weespas/migrations/versions/b0c1d2e3f4a5_property_document_events_append_only.py"
 ROLE_KINDS = ("app", "worker", "authority", "backup")
 
@@ -205,8 +213,18 @@ class World:
         self.db.commit()
         self.settle()
 
+    def owner_session(self):
+        """A session of the API credential bound to the listing owner's principal (row-level security,
+        c1d2e3f4a5b6: without a principal the runtime credentials read no document row)."""
+        db = self.Session()
+        db_context.bind(db, db_context.for_user(self.owner))
+        return db
+
     def events(self, doc_id: str, kind: str = "app") -> list[PropertyDocumentEvent]:
         with sessionmaker(bind=self.engines[kind])() as db:
+            # The reader's own principal: the listing's owner through the API role; the retention job
+            # through the worker role.
+            db_context.bind(db, db_context.for_user(self.owner) if kind == "app" else db_context.retention())
             rows = (db.query(PropertyDocumentEvent).filter(PropertyDocumentEvent.document_id == doc_id)
                     .order_by(PropertyDocumentEvent.effective_at).all())
             db.expunge_all()
@@ -279,7 +297,9 @@ def test_the_migration_carries_exactly_the_fresh_install_sql_and_is_the_single_h
     assert {name: tgtype for name, (tgtype, _sql) in mod.TRIGGERS.items()} == {
         ROW_TRIGGER: P.ROW_BEFORE_UPDATE_DELETE_TGTYPE, TRUNCATE_TRIGGER: P.STATEMENT_BEFORE_TRUNCATE_TGTYPE}
     script = ScriptDirectory.from_config(Config(str(REPO / "weespas/alembic.ini")))
-    assert script.get_heads() == [REVISION]
+    # No longer the head: c1d2e3f4a5b6 (row-level security on the documents) follows it directly.
+    assert script.get_heads() == [HEAD_REVISION]
+    assert script.get_revision(HEAD_REVISION).down_revision == REVISION
 
 
 def test_the_role_model_declares_the_table_append_only_with_both_guards():
@@ -297,7 +317,7 @@ def test_an_installed_database_carries_the_guard_and_the_grants(world):
     _assert_canonical(_guard_definition(sep.admin_url))
     eng = create_engine(sep.admin_url)
     with eng.connect() as c:
-        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == REVISION
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD_REVISION
         assert P.audit(c, sep.model) == []
         owners = {r[0] for r in c.execute(text(
             "SELECT pg_get_userbyid(p.proowner) FROM pg_proc p WHERE p.proname = :f"), {"f": FUNCTION})}
@@ -310,8 +330,10 @@ def test_an_installed_database_carries_the_guard_and_the_grants(world):
                                 {"r": _role(sep, kind), "t": TABLE, "p": p}).scalar()}
             for kind in ROLE_KINDS}
     eng.dispose()
+    # The session authority held SELECT until c1d2e3f4a5b6; the document relations are `restricted_read`
+    # since (it has no purpose there).
     assert privileges == {"app": {"SELECT", "INSERT"}, "worker": {"SELECT", "INSERT"},
-                          "authority": {"SELECT"}, "backup": {"SELECT"}}
+                          "authority": set(), "backup": {"SELECT"}}
     for kind in ("app", "worker", "authority"):                   # what production start-up verifies
         with world.engines[kind].connect() as c:
             assert P.runtime_self_check(c, append_only=sep.model.append_only, guards=sep.model.guards) == [], kind
@@ -352,12 +374,25 @@ def test_availability_comes_from_the_stored_history_through_every_reading_role(w
     reactivation) = 90; the private month and the ten withdrawn days do not count."""
     now = T0 + timedelta(days=130)
     seen = {}
-    for kind in ROLE_KINDS:
+    # Each reader through its own path since c1d2e3f4a5b6 (row-level security): the listing's owner on
+    # the API role, the retention job on the worker role, the backup role (BYPASSRLS) as it dumps. The
+    # authority role has no privilege on the history any more, and a principal-less read sees nothing.
+    principals = {"app": db_context.for_user(world.owner), "worker": db_context.retention(), "backup": None}
+    for kind, principal in principals.items():
         with sessionmaker(bind=world.engines[kind])() as db:
+            if principal is not None:
+                db_context.bind(db, principal)
             doc = db.get(PropertyDocument, world.doc_id)
             events = (db.query(PropertyDocumentEvent).filter(PropertyDocumentEvent.document_id == doc.id)
                       .order_by(PropertyDocumentEvent.effective_at).all())
             seen[kind] = documents.availability(doc, events, now)
+    with sessionmaker(bind=world.engines["app"])() as db:
+        assert db.get(PropertyDocument, world.doc_id) is None
+        assert db.query(PropertyDocumentEvent).count() == 0
+    with pytest.raises(DBAPIError) as exc:
+        with world.engines["authority"].connect() as c:
+            c.execute(text(f"SELECT count(*) FROM {TABLE}"))
+    assert exc.value.orig.pgcode == "42501"
     for kind, av in seen.items():
         assert av["available_days"] == 90 and av["available_seconds"] == 90 * 86400, (kind, av)
         assert av["required_available_days"] == REQUIRED_DAYS and av["six_month_end"] == SIX_MONTH_END
@@ -424,8 +459,11 @@ def _attacks(w: World) -> list[tuple[str, str, str, str]]:
     rows = [(i, s, "42501", "42501") for i, s in denied]
     # The API and worker roles may DELETE from the parent tables; the cascade then reaches the
     # history, and the guard refuses it. The read-only roles do not get that far.
+    # Since c1d2e3f4a5b6 row-level security has no DELETE policy for a runtime credential: the document
+    # row is not even reachable ("0rows": the statement deletes nothing). The listing's cascade still
+    # reaches the history (referential actions are not subject to row security) and the guard refuses.
     rows += [
-        ("delete-document-row", f"DELETE FROM property_documents WHERE id = '{w.doc_id}'", "P0001", "42501"),
+        ("delete-document-row", f"DELETE FROM property_documents WHERE id = '{w.doc_id}'", "0rows", "42501"),
         ("delete-listing-row", f"DELETE FROM properties WHERE id = '{w.listing_id}'", "P0001", "42501"),
     ]
     return rows
@@ -441,6 +479,11 @@ def test_a_runtime_credential_cannot_rewrite_the_history_or_reach_the_guard(worl
     try:
         for case, stmt, rw_code, ro_code in _attacks(world):
             expected = rw_code if kind in ("app", "worker") else ro_code
+            if expected == "0rows":
+                with eng.connect() as c:
+                    assert c.exec_driver_sql(stmt).rowcount == 0, (kind, case)
+                refused += 1
+                continue
             with pytest.raises(DBAPIError) as exc:
                 with eng.connect() as c:
                     c.exec_driver_sql(stmt)
@@ -568,7 +611,7 @@ def test_an_owners_delete_removes_the_file_and_keeps_the_row_and_the_history(own
     doc_id = w.upload("interested")["id"]
     w.clock.set(T0 + timedelta(days=45))
     w.choose(doc_id, "private")
-    with w.Session() as db:
+    with w.owner_session() as db:
         key = db.get(PropertyDocument, doc_id).storage_key
     path = w.private_dir / key
     assert path.is_file()
@@ -579,7 +622,7 @@ def test_an_owners_delete_removes_the_file_and_keeps_the_row_and_the_history(own
     assert w.client.delete(w.url(doc_id)).status_code == 204
     w.settle()
     assert not path.exists()                                         # the physical file is gone
-    with w.Session() as db:
+    with w.owner_session() as db:
         doc = db.get(PropertyDocument, doc_id)                       # the record is not
         assert doc is not None and doc.storage_key is None
         assert doc.deleted_at == T0 + timedelta(days=50) and doc.deletion_reason == DELETION_OWNER_REQUEST
@@ -601,11 +644,24 @@ def test_an_owners_delete_removes_the_file_and_keeps_the_row_and_the_history(own
     body = w.client.get(w.url(doc_id)).json()
     assert body["deleted"] is True and len(body["events"]) == 3
     w.settle()
-    # The row cannot be removed from under the history by the credential that serves the API.
-    orig = _refused(w.sep.url(w.sep.app), "DELETE FROM property_documents WHERE id = :d", d=doc_id)
-    _assert_refused_by_the_guard(orig, "DELETE FROM property_documents")
-    # A document row without history (none exists through the application) has nothing to protect.
-    with w.Session() as db:
+    # The row cannot be removed from under the history by the credential that serves the API. Since
+    # c1d2e3f4a5b6 row-level security gives it no DELETE at all (the statement reaches no row, whatever
+    # principal it sets); the guard still refuses the table owner (test above).
+    app_eng = create_engine(w.sep.url(w.sep.app))
+    for principal in (None, db_context.for_user(w.owner)):
+        with app_eng.connect() as c:
+            if principal is not None:
+                db_context.apply(c, principal)
+            assert c.execute(text("DELETE FROM property_documents WHERE id = :d"), {"d": doc_id}).rowcount == 0
+            c.rollback()
+    app_eng.dispose()
+    assert _history(w.sep) == after
+    # A document row without history (none exists through the application) has nothing to protect:
+    # the guard does not refuse its deletion. Since c1d2e3f4a5b6 no runtime credential can delete a
+    # document row at all (row-level security), so this is shown as the table owner.
+    owner_eng = create_engine(w.sep.url(w.sep.model.migrator))
+    with sessionmaker(bind=owner_eng)() as db:
+        db.execute(text(f"SET ROLE {w.sep.model.owner}"))
         bare = PropertyDocument(id=str(uuid.uuid4()), property_id=w.listing_id, kind="other",
                                 mime_type="application/pdf", file_size=1, sha256="0" * 64, storage_key=None,
                                 visibility="private", uploaded_at=T0)
@@ -613,6 +669,7 @@ def test_an_owners_delete_removes_the_file_and_keeps_the_row_and_the_history(own
         db.commit()
         db.delete(bare)
         db.commit()
+    owner_eng.dispose()
 
 
 def test_the_retention_job_runs_as_the_worker_role_and_keeps_the_history(own_world):
@@ -622,7 +679,7 @@ def test_the_retention_job_runs_as_the_worker_role_and_keeps_the_history(own_wor
     partly = w.upload("public", title="Shared for a while")["id"]    # available 60 days, then private
     w.clock.set(T0 + timedelta(days=60))
     w.choose(partly, "private")
-    with w.Session() as db:
+    with w.owner_session() as db:
         never_path = w.private_dir / db.get(PropertyDocument, never).storage_key
         partly_path = w.private_dir / db.get(PropertyDocument, partly).storage_key
     written = _history(w.sep)
@@ -640,7 +697,7 @@ def test_the_retention_job_runs_as_the_worker_role_and_keeps_the_history(own_wor
     assert counts["errors"] == 0 and counts["no_history"] == 0, counts
     assert counts["deleted"] == 1 and counts["expectation_unmet_notified"] == 1, counts
     assert not never_path.exists() and partly_path.is_file()
-    with w.Session() as db:
+    with w.owner_session() as db:
         gone, kept = db.get(PropertyDocument, never), db.get(PropertyDocument, partly)
         assert gone.deleted_at == now and gone.deletion_reason == DELETION_NEVER_AVAILABLE and gone.storage_key is None
         assert kept.deleted_at is None and kept.visibility == "private" and kept.storage_key is not None
@@ -663,11 +720,43 @@ def test_the_retention_job_runs_as_the_worker_role_and_keeps_the_history(own_wor
 
 # ---- an existing installation is upgraded ----------------------------------------------------------
 
+ROW_SECURITY_POLICIES = {"property_documents": ("pd_read", "pd_create", "pd_change", "pd_remove"),
+                         "property_document_events": ("pde_read", "pde_append", "pde_owner_change",
+                                                      "pde_owner_remove"),
+                         "property_document_access_log": ("pdal_read", "pdal_append", "pdal_owner_change",
+                                                          "pdal_owner_remove")}
+ROW_SECURITY_FUNCTIONS = ("weespas_doc_retention_due(text, timestamptz, timestamptz)",
+                          "weespas_doc_shared(text, text, timestamptz, text, text, text[])",
+                          "weespas_doc_owns_listing(text, text)", "weespas_doc_listing()", "weespas_doc_unlocked()",
+                          "weespas_doc_user()", "weespas_doc_principal()", "weespas_doc_is_table_owner()",
+                          "weespas_doc_runtime_role(text)")
+
+
+def _strip_row_security(c, sep) -> None:
+    """Undo c1d2e3f4a5b6 (as the superuser, on connection `c`): what a database before it looked like —
+    no row-level security, no document guard, no access log, the authority's SELECT back."""
+    for table, names in ROW_SECURITY_POLICIES.items():
+        for name in names:
+            c.execute(text(f"DROP POLICY IF EXISTS {name} ON {table}"))
+    for table in ("property_documents", "property_document_events"):
+        c.execute(text(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY"))
+        c.execute(text(f"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY"))
+    c.execute(text("DROP TRIGGER IF EXISTS trg_property_documents_guard ON property_documents"))
+    c.execute(text("DROP TABLE IF EXISTS property_document_access_log"))
+    c.execute(text("DROP FUNCTION IF EXISTS property_document_access_log_append_only()"))
+    c.execute(text("DROP FUNCTION IF EXISTS property_documents_guard()"))
+    for fn in ROW_SECURITY_FUNCTIONS:
+        c.execute(text(f"DROP FUNCTION IF EXISTS {fn}"))
+    c.execute(text(f"GRANT SELECT ON property_documents, {TABLE} TO {', '.join(sep.model.readonly)}"))
+
+
 def _as_released_at_a0b1(sep) -> None:
     """Put the database in the state the a0b1c2d3e4f5 release left it in: the table without any guard,
-    UPDATE and DELETE granted to the API and worker roles like on every ordinary table."""
+    UPDATE and DELETE granted to the API and worker roles like on every ordinary table (and, since
+    c1d2e3f4a5b6, without the row-level security a fresh install now carries)."""
     eng = create_engine(sep.admin_url)
     with eng.begin() as c:
+        _strip_row_security(c, sep)
         c.execute(text(f"DROP TRIGGER {ROW_TRIGGER} ON {TABLE}"))
         c.execute(text(f"DROP TRIGGER {TRUNCATE_TRIGGER} ON {TABLE}"))
         c.execute(text(f"DROP FUNCTION {FUNCTION}()"))
@@ -707,7 +796,7 @@ def test_an_existing_installation_without_the_guard_is_detected_refused_and_upgr
     assert f"{sep.app} has DELETE, UPDATE on {TABLE}" in check and f"guard {ROW_TRIGGER} on {TABLE} is MISSING" in check
     r = _boot(sep)
     assert r.returncode == 3 and "REFUSED DatabaseNotReady" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
-    assert f"requires {REVISION}" in r.stdout and f"guard {ROW_TRIGGER} on {TABLE} is MISSING" in r.stdout
+    assert f"requires {HEAD_REVISION}" in r.stdout and f"guard {ROW_TRIGGER} on {TABLE} is MISSING" in r.stdout
 
     # The upgrade: the migration process, with the migration credential.
     r = _migrate(sep, "upgrade")
@@ -715,7 +804,7 @@ def test_an_existing_installation_without_the_guard_is_detected_refused_and_upgr
     assert _guard_definition(sep.admin_url) == fresh                 # identical to a fresh install
     assert _history(sep) == before                                   # no row read into something else
     with admin.connect() as c:
-        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == REVISION
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD_REVISION
         assert P.audit(c, sep.model) == []
     for kind in ("app", "worker"):
         for stmt in (f"UPDATE {TABLE} SET visibility = 'public'", f"DELETE FROM {TABLE}", f"TRUNCATE {TABLE}"):

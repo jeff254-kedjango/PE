@@ -193,8 +193,10 @@ def _snapshot(url: str) -> dict:
     insp = inspect(eng)
     out: dict = {"counts": {}}
     with eng.connect() as c:
+        # tables NEW in or after M7 (2026-12-05: + building_reviewer_designations, OD-30) — not pre-M7 data
         for table in sorted(set(insp.get_table_names()) - {"spatial_ref_sys", "businesses",
-                                                             "business_identity_events", "shop_building_reviews"}):
+                                                             "business_identity_events", "shop_building_reviews",
+                                                             "building_reviewer_designations"}):
             out["counts"][table] = c.execute(text(f"SELECT count(*) FROM {table}")).scalar()   # nosec B608
         cast = "CAST({} AS TEXT)" if eng.dialect.name == "sqlite" else "{}::text"
         shop_cols = ", ".join(cast.format(col) if col in ("created_at", "building_identity_checked_at") else col

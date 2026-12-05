@@ -436,7 +436,7 @@ def test_a_result_echoes_the_action_and_the_state_each_reference_was_exported_fo
     # the shop's point is removed: Commerce exports an unlink for the NEW state; the answer names that state
     gone = apply(ops, bundle("commerce.shop", [{"external_id": "shop-in", "action": "unlink", "source_state": "unmapped:1"}]))
     assert gone["results"] == [{"external_id": "shop-in", "action": "unlink", "status": "unlinked", "wsp_id": b.wsp_id,
-                                "source_state": "unmapped:1"}]
+                                "asset_status": "active", "source_state": "unmapped:1"}]
     # … and placed again in the building: a new state, a new link — the earlier results still say which state they were for
     back = apply(ops, bundle("commerce.shop", [{"external_id": "shop-in", "action": "link", "lon": lon, "lat": lat,
                                                 "source_state": "mapped:2"}]))
@@ -481,7 +481,7 @@ def test_the_command_line_applies_a_bundle_and_writes_a_private_result(ops, tmp_
         assert r.returncode == 0, r.stderr
         res = json.loads(out.read_text())
         assert res["results"] == [{"external_id": LISTING, "action": "link", "status": "linked", "wsp_id": b.wsp_id,
-                                   "match_method": "ws2:point_in_footprint"}]
+                                   "match_method": "ws2:point_in_footprint", "asset_status": "active"}]
         assert stat.S_IMODE(os.stat(out).st_mode) == 0o600
         # what the command prints is a summary: neither the listing nor its building
         assert LISTING not in r.stdout + r.stderr and b.wsp_id not in r.stdout + r.stderr
@@ -635,3 +635,29 @@ def test_observations_of_a_dwelling_identifier_follow_the_restricted_gate(api):
     assert err(api.get(path)) == (400, "invalid_request") and audits() == n       # a reviewer states why
     r = api.client.get(path, headers={**api.staff(), "X-Access-Reason": "checking a unit report (synthetic)"})
     assert r.status_code == 200 and r.json()["observations"] == [] and audits() == n + 1
+
+
+def test_a_result_names_the_lifecycle_status_of_the_identity_it_reports(ops):
+    """An identity can END while a reference to it stays open (a retirement — incl. a D-1 withdrawal of an incorrect
+    footprint — closes no reference). Every outcome that names a `wsp_id` carries that identity's status as read in the
+    same transaction, so a consumer never presents an ended identity as a building's current one (2026-12-05)."""
+    from PE.twin.identity import lifecycle as L
+    b = ops.admit(ops.candidate("FAR"))
+    res = apply(ops, bundle("commerce.shop", [{"external_id": "41", "action": "link", "wsp_id": b.wsp_id},
+                                              {"external_id": "42", "action": "link", "wsp_id": GHOST}]))
+    by = {r["external_id"]: r for r in res["results"]}
+    assert (by["41"]["status"], by["41"]["asset_status"]) == ("linked", "active")
+    assert by["42"]["wsp_id"] is None and "asset_status" not in by["42"]            # nothing named, nothing claimed
+    eng = ops.worker()
+    try:
+        L.withdraw_incorrect_footprint(eng, b.wsp_id, actor="test", reason="the outline is a shadow (synthetic)",
+                                       kind="not_a_building")
+    finally:
+        eng.dispose()
+    again = apply(ops, bundle("commerce.shop", [{"external_id": "41", "action": "link", "wsp_id": b.wsp_id}]))
+    (r,) = again["results"]
+    # a reference is opened on an active identity only: re-asserting the ended one is refused; the reference that stays
+    # open (nothing is silently re-pointed or closed) is named — with the status of the identity it points at
+    assert (r["status"], r["wsp_id"], r["open_reference"], r["open_reference_status"]) == ("invalid", None, b.wsp_id, "retired")
+    assert "asset_status" not in r
+    assert again["result_sha256"] == XR.body_sha256(again, "result_sha256")

@@ -1,0 +1,388 @@
+"""Row-level security of the Commerce database (OD-27 / OD-28 — Owner-approved direction, 2026-12-05).
+
+Every Commerce table has row-level security ENABLED and FORCED (the table owner is bound too; it has an explicit
+all-rows policy, so migrations keep working and say so). Rows are reached only through the policies below — keyed by
+the transaction-local principal the server verified (core/tenancy.py ``pe.principal``) — or, for a cross-shop
+purpose, through that purpose's own database role. ``commerce_app`` has no BYPASSRLS, owns nothing and can SET ROLE
+nothing (ops/db/privileges.py runtime_self_check); the backup role keeps BYPASSRLS (documented model: a dump is
+never silently partial).
+
+Scope classes (the policy of each table: ``POLICIES``)
+  public-read          rows anyone may read (published catalogue and discovery); writes by the owner only.
+                       sellers, shops, listings, reviews, listing_comments, neighbourhoods. Row-level only: the
+                       COLUMNS a response carries are the API schema's (no row policy can hide a column).
+  private-business     the business owner (businesses.owner_user_uuid): businesses, business_identity_events.
+  private-shop         the owner of the shop (shops.seller_id → sellers.user_uuid, or shops.business_id → owner):
+                       shop_building_reviews, shop_sponsored_cap_overrides (+ approved caps public),
+                       shop_subscriptions (+ the follower), shop_view_events (+ the viewer's own session row),
+                       boost_grants (+ LIVE grants public: the sponsored lane), boost_allowances.
+  financial            buyer OR seller party: orders, receipts; order_events through its order (the
+                       join policy ``EXISTS (SELECT 1 FROM orders o WHERE o.id = order_id)`` evaluates the orders
+                       policy of the same role: an event is visible exactly when its order is).
+  buyer / user-scoped  the user's own rows: saved_listings, comment_likes, ranking_entitlements,
+                       idempotency_keys (the user is the second segment of ``scope``), listing_inquiries
+                       (+ the seller whose inbox it is).
+  platform / service   building_reviewer_designations (OD-30; read by the references role only).
+Public AGGREGATES over private rows (save counts, follower counts, like counts, a seller inbox's last sequence) are
+served by owner-owned views that expose counts only — never the rows (``VIEWS``).
+
+The principal's policies name commerce_app ONLY (a purpose role setting a principal gains nothing); the public-read
+policies name PUBLIC. Purpose roles (OD-28) get exactly their purpose's rows; nothing else names them:
+  commerce_sweeper     orders pending (REQUESTED / OFFERED / COUNTERED) → EXPIRED only; their events
+  commerce_references  shops (update the building reference), shop_building_reviews, business_identity_events,
+                       building_reviewer_designations (read)
+  commerce_staff       shop_sponsored_cap_overrides (read / decide), listing_comments (moderate)
+  commerce_ranking     SETTLED orders (peer sales of the ranking card; read)
+  commerce_weesstock   orders, receipts, listing_inquiries of sellers who CONSENTED (sellers.weesstock_listed; read)
+
+What the database guarantees, and what it cannot: docs/commerce/tenant-isolation.md.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+from dataclasses import dataclass
+from typing import Optional
+
+from sqlalchemy import text
+
+logger = logging.getLogger(__name__)
+
+# The grammar of a principal the database accepts as a context (Weespas subjects are UUIDs) and of a heartbeat
+# session id (schemas/shop_views.py HeartbeatIn: 1 – 64 printable characters). core/tenancy.py validates the same.
+PRINCIPAL_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._@+-]{0,254}"
+VIEW_SESSION_PATTERN = r"[!-~]{1,64}"
+
+# ----------------------------- the context functions -----------------------------
+# Plain SQL functions owned by the owner role — NOT security definer. A missing, empty or malformed setting is NULL,
+# and NULL matches no row: every private policy fails closed.
+FUNCTIONS: tuple[str, ...] = (
+    "CREATE OR REPLACE FUNCTION commerce_principal() RETURNS text LANGUAGE sql STABLE PARALLEL SAFE AS $$ "  # nosec B608: constant DDL; the only interpolated value is PRINCIPAL_PATTERN, a module constant
+    "SELECT CASE WHEN s ~ '^" + PRINCIPAL_PATTERN + "$' THEN s END "
+    "FROM (SELECT current_setting('pe.principal', true) AS s) x $$",
+    "CREATE OR REPLACE FUNCTION commerce_view_session() RETURNS text LANGUAGE sql STABLE PARALLEL SAFE AS $$ "  # nosec B608: constant DDL; the only interpolated value is VIEW_SESSION_PATTERN, a module constant
+    "SELECT CASE WHEN s ~ '^" + VIEW_SESSION_PATTERN + "$' THEN s END "
+    "FROM (SELECT current_setting('pe.view_session', true) AS s) x $$",
+)
+
+P = "(SELECT commerce_principal())"
+VS = "(SELECT commerce_view_session())"
+MY_SELLERS = f"(SELECT s.id FROM sellers s WHERE s.user_uuid = {P})"  # nosec B608: policy predicate built from module constants only; the principal is a bound set_config parameter
+MY_BUSINESSES = f"(SELECT b.id FROM businesses b WHERE b.owner_user_uuid = {P})"  # nosec B608: policy predicate built from module constants only; the principal is a bound set_config parameter
+MY_SHOPS = f"(SELECT sh.id FROM shops sh WHERE sh.seller_id IN {MY_SELLERS} OR sh.business_id IN {MY_BUSINESSES})"  # nosec B608: policy predicate built from module constants only; the principal is a bound set_config parameter
+MY_LISTINGS = f"(SELECT l.id FROM listings l WHERE l.seller_id IN {MY_SELLERS})"  # nosec B608: policy predicate built from module constants only; the principal is a bound set_config parameter
+# "the order is visible to this role": a correlated primary-key probe, evaluated under the invoker's own orders
+# policies. (The first form, IN (SELECT id FROM orders), computed every visible order first: 22 ms per read of
+# one order's events on 20 000 orders, against 0.2 ms — tests/test_tenant_isolation_postgres.py, policy cost.)
+def _order_visible(column: str) -> str:
+    return f"EXISTS (SELECT 1 FROM orders o WHERE o.id = {column})"  # nosec B608: called only with literal column names of this module
+LISTED_SELLERS = "(SELECT s.id FROM sellers s WHERE s.weesstock_listed)"
+OPEN = "('REQUESTED', 'OFFERED', 'COUNTERED')"
+
+# Purpose → the role name of ops/db/privileges.py COMMERCE (unprefixed).
+PURPOSE_ROLES = {"app": "commerce_app", "sweeper": "commerce_sweeper", "references": "commerce_references",
+                 "staff": "commerce_staff", "ranking": "commerce_ranking", "weesstock": "commerce_weesstock"}
+
+
+@dataclass(frozen=True)
+class Policy:
+    table: str
+    name: str
+    command: str                        # SELECT | INSERT | UPDATE | DELETE | ALL
+    using: Optional[str] = None
+    check: Optional[str] = None
+    to: str = "app"                     # "app" (commerce_app: the principal's rows) | "public" | a PURPOSE_ROLES key
+
+    def sql(self, role: str) -> str:
+        out = f"CREATE POLICY {self.name} ON {self.table} AS PERMISSIVE FOR {self.command} TO {role}"
+        if self.using is not None:
+            out += f" USING ({self.using})"
+        if self.check is not None:
+            out += f" WITH CHECK ({self.check})"
+        return out
+
+
+def _owner_rw(table: str, using: str, *, insert: bool = True, update: bool = True, delete: bool = False,
+              select: bool = True, name: str = "owner") -> list[Policy]:
+    out = []
+    if select:
+        out.append(Policy(table, f"pe_{name}_select", "SELECT", using=using))
+    if insert:
+        out.append(Policy(table, f"pe_{name}_insert", "INSERT", check=using))
+    if update:
+        out.append(Policy(table, f"pe_{name}_update", "UPDATE", using=using, check=using))
+    if delete:
+        out.append(Policy(table, f"pe_{name}_delete", "DELETE", using=using))
+    return out
+
+
+def _public_read(table: str) -> Policy:
+    return Policy(table, "pe_public_read", "SELECT", using="true", to="public")
+
+
+POLICIES: tuple[Policy, ...] = (
+    # --- public-read, owner-written ------------------------------------------------------------------------------
+    _public_read("sellers"),
+    Policy("sellers", "pe_owner_insert", "INSERT", check=f"user_uuid = {P}"),
+    Policy("sellers", "pe_owner_update", "UPDATE", using=f"user_uuid = {P}", check=f"user_uuid = {P}"),
+
+    _public_read("shops"),
+    Policy("shops", "pe_owner_insert", "INSERT",
+           check=f"seller_id IN {MY_SELLERS} AND business_id IN {MY_BUSINESSES}"),
+    Policy("shops", "pe_owner_update", "UPDATE", using=f"seller_id IN {MY_SELLERS} OR business_id IN {MY_BUSINESSES}",
+           check=f"seller_id IN {MY_SELLERS} AND business_id IN {MY_BUSINESSES}"),
+    Policy("shops", "pe_references_update", "UPDATE", using="true", check="true", to="references"),
+
+    _public_read("listings"),
+    Policy("listings", "pe_owner_insert", "INSERT", check=f"seller_id IN {MY_SELLERS} AND shop_id IN {MY_SHOPS}"),
+    Policy("listings", "pe_owner_update", "UPDATE", using=f"seller_id IN {MY_SELLERS}",
+           check=f"seller_id IN {MY_SELLERS} AND shop_id IN {MY_SHOPS}"),
+    Policy("listings", "pe_owner_delete", "DELETE", using=f"seller_id IN {MY_SELLERS}"),
+    # The buyer settling a locked order takes (or, on a failed rail, returns) ONE unit of that listing's stock —
+    # nothing else: trg_listings_party_write_guard refuses any other change by a non-seller.
+    Policy("listings", "pe_buyer_stock_update", "UPDATE",
+           using=f"id IN (SELECT o.listing_id FROM orders o WHERE o.buyer_uuid = {P} "  # nosec B608: policy definition built from module constants only
+                 "AND o.status IN ('PRICE_LOCKED', 'SETTLING'))",
+           check=f"id IN (SELECT o.listing_id FROM orders o WHERE o.buyer_uuid = {P} "  # nosec B608: policy definition built from module constants only
+                 "AND o.status IN ('PRICE_LOCKED', 'SETTLING'))"),
+
+    _public_read("reviews"),
+    Policy("reviews", "pe_party_insert", "INSERT",
+           check=f"reviewer_uuid = {P} AND {_order_visible('reviews.order_id')}"),
+
+    _public_read("listing_comments"),
+    Policy("listing_comments", "pe_author_insert", "INSERT", check=f"author_uuid = {P}"),
+    Policy("listing_comments", "pe_listing_owner_update", "UPDATE", using=f"listing_id IN {MY_LISTINGS}",
+           check=f"listing_id IN {MY_LISTINGS}"),
+    Policy("listing_comments", "pe_staff_update", "UPDATE", using="true", check="true", to="staff"),
+
+    _public_read("neighbourhoods"),
+
+    # --- private business ----------------------------------------------------------------------------------------
+    *_owner_rw("businesses", f"owner_user_uuid = {P}"),
+    Policy("business_identity_events", "pe_owner_select", "SELECT", using=f"business_id IN {MY_BUSINESSES}"),
+    Policy("business_identity_events", "pe_owner_insert", "INSERT", check=f"business_id IN {MY_BUSINESSES}"),
+    Policy("business_identity_events", "pe_references_select", "SELECT", using="true", to="references"),
+    Policy("business_identity_events", "pe_references_insert", "INSERT", check="true", to="references"),
+
+    # --- private shop --------------------------------------------------------------------------------------------
+    Policy("shop_building_reviews", "pe_owner_select", "SELECT", using=f"shop_id IN {MY_SHOPS}"),
+    Policy("shop_building_reviews", "pe_owner_update", "UPDATE", using=f"shop_id IN {MY_SHOPS}",
+           check=f"shop_id IN {MY_SHOPS}"),
+    Policy("shop_building_reviews", "pe_references_all", "ALL", using="true", check="true", to="references"),
+
+    Policy("shop_sponsored_cap_overrides", "pe_read", "SELECT",
+           using=f"shop_id IN {MY_SHOPS} OR status = 'approved'"),
+    # The owner APPLIES (a pending request with no decision); only staff decide.
+    Policy("shop_sponsored_cap_overrides", "pe_owner_insert", "INSERT",
+           check=f"shop_id IN {MY_SHOPS} AND status = 'pending' AND approved_cap IS NULL AND decided_by IS NULL"),
+    Policy("shop_sponsored_cap_overrides", "pe_owner_update", "UPDATE", using=f"shop_id IN {MY_SHOPS}",
+           check=f"shop_id IN {MY_SHOPS} AND status = 'pending' AND approved_cap IS NULL AND decided_by IS NULL"),
+    Policy("shop_sponsored_cap_overrides", "pe_staff_select", "SELECT", using="true", to="staff"),
+    Policy("shop_sponsored_cap_overrides", "pe_staff_update", "UPDATE", using="true", check="true", to="staff"),
+
+    Policy("shop_subscriptions", "pe_read", "SELECT", using=f"user_uuid = {P} OR shop_id IN {MY_SHOPS}"),
+    Policy("shop_subscriptions", "pe_user_insert", "INSERT", check=f"user_uuid = {P}"),
+    Policy("shop_subscriptions", "pe_user_delete", "DELETE", using=f"user_uuid = {P}"),
+
+    # Visitor telemetry: the shop's owner reads its shop's rows; a signed-in viewer its own; a visitor (signed in
+    # or not) only the row of ITS heartbeat session (pe.view_session, bound by the heartbeat route alone).
+    Policy("shop_view_events", "pe_read", "SELECT",
+           using=f"shop_id IN {MY_SHOPS} OR viewer_uuid = {P} "
+                 f"OR (session_id = {VS} AND (viewer_uuid IS NULL OR viewer_uuid = {P}))"),
+    Policy("shop_view_events", "pe_visitor_insert", "INSERT",
+           check=f"session_id = {VS} AND (viewer_uuid IS NULL OR viewer_uuid = {P})"),
+    Policy("shop_view_events", "pe_visitor_update", "UPDATE",
+           using=f"session_id = {VS} AND (viewer_uuid IS NULL OR viewer_uuid = {P})",
+           check=f"session_id = {VS} AND (viewer_uuid IS NULL OR viewer_uuid = {P})"),
+
+    Policy("boost_grants", "pe_read", "SELECT",
+           using=f"seller_id IN {MY_SELLERS} OR (started_at <= now() AND expires_at > now())"),
+    *_owner_rw("boost_grants", f"seller_id IN {MY_SELLERS}", select=False, delete=True),
+    *_owner_rw("boost_allowances", f"seller_id IN {MY_SELLERS}", delete=True),
+
+    # --- financial -----------------------------------------------------------------------------------------------
+    Policy("orders", "pe_party_select", "SELECT", using=f"buyer_uuid = {P} OR seller_id IN {MY_SELLERS}"),
+    Policy("orders", "pe_buyer_insert", "INSERT", check=f"buyer_uuid = {P}"),
+    Policy("orders", "pe_party_update", "UPDATE", using=f"buyer_uuid = {P} OR seller_id IN {MY_SELLERS}",
+           check=f"buyer_uuid = {P} OR seller_id IN {MY_SELLERS}"),
+    Policy("orders", "pe_sweeper_select", "SELECT", using=f"status IN {OPEN[:-1]}, 'EXPIRED')", to="sweeper"),
+    Policy("orders", "pe_sweeper_expire", "UPDATE", using=f"status IN {OPEN}", check="status = 'EXPIRED'",
+           to="sweeper"),
+    Policy("orders", "pe_ranking_select", "SELECT", using="status = 'SETTLED'", to="ranking"),
+    Policy("orders", "pe_weesstock_select", "SELECT", using=f"seller_id IN {LISTED_SELLERS}", to="weesstock"),
+
+    Policy("order_events", "pe_order_select", "SELECT", using=_order_visible("order_events.order_id")),
+    Policy("order_events", "pe_order_insert", "INSERT", check=_order_visible("order_events.order_id")),
+    Policy("order_events", "pe_sweeper_select", "SELECT", using=_order_visible("order_events.order_id"), to="sweeper"),
+    Policy("order_events", "pe_sweeper_insert", "INSERT", check=_order_visible("order_events.order_id"), to="sweeper"),
+
+    Policy("receipts", "pe_party_select", "SELECT", using=f"buyer_uuid = {P} OR seller_id IN {MY_SELLERS}"),
+    Policy("receipts", "pe_party_insert", "INSERT",
+           check=f"order_id IN (SELECT o.id FROM orders o WHERE o.buyer_uuid = {P} OR o.seller_id IN {MY_SELLERS})"),  # nosec B608: policy definition built from module constants only
+    Policy("receipts", "pe_weesstock_select", "SELECT", using=f"seller_id IN {LISTED_SELLERS}", to="weesstock"),
+
+    # --- buyer / user-scoped -------------------------------------------------------------------------------------
+    *_owner_rw("saved_listings", f"user_uuid = {P}", delete=True, name="user"),
+    Policy("comment_likes", "pe_user_select", "SELECT", using=f"user_uuid = {P}"),
+    Policy("comment_likes", "pe_user_insert", "INSERT", check=f"user_uuid = {P}"),
+    Policy("comment_likes", "pe_user_delete", "DELETE", using=f"user_uuid = {P}"),
+    # Granted by an administrative process (none in the API): the runtime role reads its user's own only.
+    Policy("ranking_entitlements", "pe_user_select", "SELECT", using=f"user_uuid = {P}"),
+    *_owner_rw("idempotency_keys", f"split_part(scope, ':', 2) = {P}", update=False, name="actor"),
+    Policy("listing_inquiries", "pe_party_select", "SELECT",
+           using=f"from_user_uuid = {P} OR seller_id IN {MY_SELLERS}"),
+    Policy("listing_inquiries", "pe_sender_insert", "INSERT", check=f"from_user_uuid = {P}"),
+    Policy("listing_inquiries", "pe_seller_update", "UPDATE", using=f"seller_id IN {MY_SELLERS}",
+           check=f"seller_id IN {MY_SELLERS}"),
+    Policy("listing_inquiries", "pe_weesstock_select", "SELECT", using=f"seller_id IN {LISTED_SELLERS}",
+           to="weesstock"),
+
+    # --- platform / service --------------------------------------------------------------------------------------
+    Policy("building_reviewer_designations", "pe_references_select", "SELECT", using="true", to="references"),
+)
+
+# Aggregates of private rows that the public surfaces show (counts only). Owned by the owner role: a view reads its
+# tables with its OWNER's rights, and the owner's all-rows policy lets it count every row. Nothing but the
+# aggregate leaves the view.
+VIEWS: dict[str, str] = {
+    "listing_save_counts": "SELECT listing_id, count(*) AS saves FROM saved_listings GROUP BY listing_id",
+    "shop_follower_counts": "SELECT shop_id, count(*) AS followers FROM shop_subscriptions GROUP BY shop_id",
+    "comment_like_counts": "SELECT comment_id, count(*) AS likes FROM comment_likes GROUP BY comment_id",
+    "listing_inquiry_inbox_seq": "SELECT seller_id, max(seq) AS max_seq FROM listing_inquiries GROUP BY seller_id",
+}
+
+TABLES: tuple[str, ...] = tuple(dict.fromkeys(p.table for p in POLICIES))
+
+# ----------------------------- guards installed with the policies -----------------------------
+# A party who is not a listing's seller (the buyer settling its locked order) may change ONLY the stock, by one unit.
+LISTINGS_GUARD_TRIGGER, LISTINGS_GUARD_FUNCTION = "trg_listings_party_write_guard", "listings_party_write_guard"
+# A shop never changes business (WP-C7: a building event never moves a shop to another business; no route moves one).
+SHOPS_BUSINESS_TRIGGER, SHOPS_BUSINESS_FUNCTION = "trg_shops_business_immutable", "shops_business_immutable"
+GUARD_DDL: tuple[str, ...] = (
+    f"CREATE OR REPLACE FUNCTION {LISTINGS_GUARD_FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $fn$ "  # nosec B608: trigger DDL of module constants only
+    "DECLARE p text := commerce_principal(); "
+    "BEGIN "
+    "IF p IS NULL OR EXISTS (SELECT 1 FROM sellers s WHERE s.id = OLD.seller_id AND s.user_uuid = p) THEN "
+    "RETURN NEW; END IF; "
+    "IF (to_jsonb(NEW) - 'stock_qty') IS DISTINCT FROM (to_jsonb(OLD) - 'stock_qty') "
+    "OR abs(NEW.stock_qty - OLD.stock_qty) > 1 THEN "
+    "RAISE EXCEPTION 'only the seller changes a listing; a buyer settling changes its stock by one unit' "
+    "USING ERRCODE = '42501'; END IF; "
+    "RETURN NEW; END $fn$",
+    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "  # nosec B608: DDL of module constants
+    f"'{LISTINGS_GUARD_TRIGGER}' AND tgrelid = 'listings'::regclass AND NOT tgisinternal) THEN "
+    f"CREATE TRIGGER {LISTINGS_GUARD_TRIGGER} BEFORE UPDATE ON listings "
+    f"FOR EACH ROW EXECUTE FUNCTION {LISTINGS_GUARD_FUNCTION}(); END IF; END $$",
+    f"CREATE OR REPLACE FUNCTION {SHOPS_BUSINESS_FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $fn$ "
+    "BEGIN IF OLD.business_id IS NOT NULL AND NEW.business_id IS DISTINCT FROM OLD.business_id THEN "
+    "RAISE EXCEPTION 'a shop never changes its business' USING ERRCODE = '23514'; END IF; "
+    "RETURN NEW; END $fn$",
+    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "  # nosec B608: DDL of module constants
+    f"'{SHOPS_BUSINESS_TRIGGER}' AND tgrelid = 'shops'::regclass AND NOT tgisinternal) THEN "
+    f"CREATE TRIGGER {SHOPS_BUSINESS_TRIGGER} BEFORE UPDATE ON shops "
+    f"FOR EACH ROW EXECUTE FUNCTION {SHOPS_BUSINESS_FUNCTION}(); END IF; END $$",
+)
+SQLITE_GUARD_DDL: tuple[str, ...] = (
+    f"CREATE TRIGGER IF NOT EXISTS {SHOPS_BUSINESS_TRIGGER} BEFORE UPDATE OF business_id ON shops "
+    "WHEN OLD.business_id IS NOT NULL AND NEW.business_id IS NOT OLD.business_id "
+    "BEGIN SELECT RAISE(ABORT, 'a shop never changes its business'); END",
+)
+SQLITE_VIEW_DDL: tuple[str, ...] = tuple(f"CREATE VIEW IF NOT EXISTS {n} AS {q}" for n, q in VIEWS.items())
+
+
+def _fingerprint(sql: str) -> str:
+    return "pe-rls:" + hashlib.sha256(sql.encode()).hexdigest()[:32]
+
+
+def _role_names(conn, model) -> dict[str, Optional[str]]:
+    """purpose → the role to name in its policies, or None when it does not exist (development single-role stack)."""
+    from PE.ops.db.privileges import COMMERCE
+    if model is None:
+        model, prefix = COMMERCE, ""
+    else:
+        prefix = model.owner[: -len(COMMERCE.owner)] if model.owner.endswith(COMMERCE.owner) else ""
+    out: dict[str, Optional[str]] = {}
+    for purpose, base in PURPOSE_ROLES.items():
+        name = prefix + base
+        exists = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": name}).first() is not None
+        if not exists and model is not COMMERCE:
+            raise RuntimeError(f"role {name} does not exist: provision the commerce role model first "
+                               "(python -m PE.ops.db provision --service commerce)")
+        out[purpose] = name if exists else None
+    return out
+
+
+def install(conn, model=None) -> dict:
+    """Install / upgrade the row security of the schema on ``conn`` — run as the OWNER of the tables (the migration
+    process; development: the connecting role). Idempotent and cheap when nothing changed: catalog reads only. A
+    changed policy set of a table is replaced in this transaction (callers hold the schema lock). Returns counts."""
+    if conn.dialect.name != "postgresql":
+        return {}
+    q = conn.dialect.identifier_preparer.quote
+    roles = _role_names(conn, model)
+    for stmt in FUNCTIONS:
+        conn.execute(text(stmt))
+    for name, query in VIEWS.items():
+        conn.execute(text(f"CREATE OR REPLACE VIEW {name} AS {query}"))  # nosec B608: constants, quoted names
+    for stmt in GUARD_DDL:
+        conn.execute(text(stmt))
+    changed = 0
+    for table in TABLES:
+        owner, rls, forced = conn.execute(text(
+            "SELECT pg_get_userbyid(relowner), relrowsecurity, relforcerowsecurity FROM pg_class "
+            "WHERE oid = to_regclass(:t)"), {"t": table}).one()
+        desired: dict[str, str] = {"pe_owner_all": Policy(table, "pe_owner_all", "ALL", "true", "true").sql(q(owner))}
+        for pol in (p for p in POLICIES if p.table == table):
+            role = "PUBLIC" if pol.to == "public" else roles.get(pol.to)
+            if role is None:
+                continue                                     # the purpose's role does not exist here
+            desired[pol.name] = pol.sql(role if role == "PUBLIC" else q(role))
+        have = {r[0]: r[1] for r in conn.execute(text(
+            "SELECT polname, obj_description(oid, 'pg_policy') FROM pg_policy "
+            "WHERE polrelid = to_regclass(:t) AND polname LIKE 'pe\\_%'"), {"t": table})}
+        if have != {n: _fingerprint(s) for n, s in desired.items()}:
+            for name in have:
+                conn.execute(text(f"DROP POLICY {q(name)} ON {q(table)}"))  # nosec B608: constants, quoted names
+            for name, sql in desired.items():
+                conn.execute(text(sql))  # nosec B608: built from the module's policy constants
+                conn.execute(text(f"COMMENT ON POLICY {q(name)} ON {q(table)} IS '{_fingerprint(sql)}'"))  # nosec B608: constants, quoted names
+            changed += 1
+        if not rls:
+            conn.execute(text(f"ALTER TABLE {q(table)} ENABLE ROW LEVEL SECURITY"))  # nosec B608: constants, quoted names
+        if not forced:
+            conn.execute(text(f"ALTER TABLE {q(table)} FORCE ROW LEVEL SECURITY"))  # nosec B608: constants, quoted names
+    return {"tables": len(TABLES), "policy_sets_replaced": changed}
+
+
+def findings(conn) -> list[str]:
+    """What makes this database unfit for the tenant-isolated runtime (start-up refuses it on any finding): a
+    commerce table without row-level security ENABLED and FORCED, a missing public / tenant policy, a missing
+    context function or aggregate view. Catalog reads only; names only."""
+    out: list[str] = []
+    rows = {r[0]: (r[1], r[2]) for r in conn.execute(text(
+        "SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity FROM pg_class c "
+        "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() AND c.relkind = 'r'"))}
+    pols = {(r[0], r[1]) for r in conn.execute(text(
+        "SELECT c.relname, p.polname FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid "
+        "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema()"))}
+    for table in TABLES:
+        if table not in rows:
+            out.append(f"row security: table {table} is missing")
+            continue
+        enabled, forced = rows[table]
+        if not enabled:
+            out.append(f"row security is not ENABLED on {table}")
+        if not forced:
+            out.append(f"row security is not FORCED on {table}")
+        for pol in (p for p in POLICIES if p.table == table and p.to in ("public", "app")):
+            if (table, pol.name) not in pols:
+                out.append(f"row security policy {pol.name} on {table} is missing")
+    for fn in ("commerce_principal", "commerce_view_session"):
+        if not conn.execute(text("SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+                                 "WHERE n.nspname = current_schema() AND p.proname = :f"), {"f": fn}).first():
+            out.append(f"row security context function {fn}() is missing")
+    for view in VIEWS:
+        if not conn.execute(text("SELECT to_regclass(:v)"), {"v": view}).scalar():
+            out.append(f"aggregate view {view} is missing")
+    return out

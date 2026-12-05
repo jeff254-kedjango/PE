@@ -1,0 +1,3074 @@
+{
+ "profile": "LC",
+ "mode": "timeline",
+ "renderer": "deck.gl — the twin client (MapLibre + deck.gl)",
+ "started_utc": "2026-12-05T15:22:46.493Z",
+ "finished_utc": "2026-12-05T15:24:25.816Z",
+ "environment": {
+  "client_host": {
+   "cpu": "Intel(R) Core(TM) i7-8665U CPU @ 1.90GHz",
+   "logical_cpus": 8,
+   "memory_gb": 7.6,
+   "platform": "linux 6.6.87.2-microsoft-standard-WSL2"
+  },
+  "browser": {
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "webgl_renderer": "ANGLE (Microsoft Corporation, D3D12 (Intel(R) UHD Graphics 620), OpenGL 4.1)",
+   "logical_cpus": 8,
+   "device_memory_gb": null
+  },
+  "gl": "hardware (headed Chromium on a virtual display (Xvfb): no desktop window)",
+  "viewport": "1366x768",
+  "device_scale_factor": 1,
+  "network": "tc netem on loopback (private network namespace): 10 Mbps down / 2 Mbps up, 50 ms each way (RTT 100 ms), loss 1% each way — on the browser's connections to the web client (:45979) and the Cesium bench page (:58303)",
+  "server": "DEV: twin API, PostgreSQL and the web server on the client host (not SRV-REF)",
+  "web_client": "production build with VITE_TWIN_E2E_HOOKS=1, served by vite preview",
+  "client_path": {
+   "measured": "as shipped: every measure of 14 §14 on"
+  },
+  "cache": "cold: a fresh browser context per observation / run; the API sends no-store",
+  "node": "v22.23.2",
+  "rig_cpu_steadiness": {
+   "what": "a fixed CPU loop timed every 0.5 s during the measurement (node process on the client host)",
+   "samples": 195,
+   "fastest_ms": 24.13,
+   "median_ms": 46.72,
+   "p95_ms": 83.22,
+   "slowest_ms": 185.57,
+   "share_slower_than_2x_fastest": 0.462,
+   "share_slower_than_4x_fastest": 0.021,
+   "reading": "steady when the median is within ~1.5x of the fastest and almost no sample is 2x slower; otherwise the CPU was throttled or taken by the host during the measurement"
+  }
+ },
+ "dataset": {
+  "tiles3d_root": "/home/christinendungu/.local/share/pe-m6-tiles/m4run-315a9a014dfc261d-lod1-v4-ellipsoidal-s804e651c",
+  "identity_scope": "none",
+  "processing_run_id": "m4run-315a9a014dfc261d",
+  "buildings": 4563860,
+  "tiles": 9831,
+  "counties": {
+   "mombasa": 481293,
+   "nairobi": 1552454,
+   "nakuru": 2530113
+  }
+ },
+ "locations": [
+  {
+   "key": "nairobi-core",
+   "center": [
+    36.8219,
+    -1.2864
+   ],
+   "what": "dense core: Nairobi CBD"
+  },
+  {
+   "key": "mombasa-core",
+   "center": [
+    39.6682,
+    -4.0547
+   ],
+   "what": "dense core: Mombasa Island"
+  },
+  {
+   "key": "nakuru-core",
+   "center": [
+    36.0722,
+    -0.2876
+   ],
+   "what": "dense core: Nakuru town"
+  },
+  {
+   "key": "nairobi-periurban",
+   "center": [
+    36.6906,
+    -1.3294
+   ],
+   "what": "peri-urban (M4 stratum peri_urban)"
+  },
+  {
+   "key": "mombasa-periurban",
+   "center": [
+    39.6714,
+    -3.9697
+   ],
+   "what": "peri-urban (M4 stratum peri_urban)"
+  },
+  {
+   "key": "nakuru-periurban",
+   "center": [
+    35.9495,
+    -0.4898
+   ],
+   "what": "peri-urban (M4 stratum peri_urban)"
+  },
+  {
+   "key": "nairobi-rural",
+   "center": [
+    37.069,
+    -1.2321
+   ],
+   "what": "rural (M4 stratum rural)"
+  },
+  {
+   "key": "mombasa-rural",
+   "center": [
+    39.6883,
+    -3.9317
+   ],
+   "what": "rural (M4 stratum rural)"
+  },
+  {
+   "key": "nakuru-rural",
+   "center": [
+    36.4504,
+    -0.83
+   ],
+   "what": "rural / escarpment (M4 stratum rural)"
+  }
+ ],
+ "git": "f5f703094780a1c903f8361197b2ba0edc7ec9e1+prechange-frontend-snapshot-2026-12-05+1-uncommitted-paths",
+ "measure": "timeline (diagnostic)",
+ "timelines": [
+  {
+   "location": "nairobi-core",
+   "usable_ms": 16107,
+   "tiles_drawn": 18,
+   "buildings_in_view": 9730,
+   "total_kb": 3073,
+   "by_kind": {
+    "document / other": {
+     "requests": 1,
+     "kb": 1,
+     "first_start_ms": 0,
+     "last_end_ms": 211
+    },
+    "app css": {
+     "requests": 1,
+     "kb": 16,
+     "first_start_ms": 299,
+     "last_end_ms": 564
+    },
+    "app js": {
+     "requests": 5,
+     "kb": 599,
+     "first_start_ms": 303,
+     "last_end_ms": 1817
+    },
+    "api json": {
+     "requests": 2,
+     "kb": 5,
+     "first_start_ms": 1582,
+     "last_end_ms": 1911
+    },
+    "terrain png": {
+     "requests": 6,
+     "kb": 719,
+     "first_start_ms": 1930,
+     "last_end_ms": 15797
+    },
+    "tileset json": {
+     "requests": 6,
+     "kb": 92,
+     "first_start_ms": 1961,
+     "last_end_ms": 2728
+    },
+    "building tiles": {
+     "requests": 18,
+     "kb": 1642,
+     "first_start_ms": 2544,
+     "last_end_ms": 4963
+    }
+   },
+   "requests": [
+    {
+     "kind": "document / other",
+     "path": "/",
+     "start_ms": 0,
+     "first_byte_ms": 198,
+     "end_ms": 211,
+     "bytes": 818,
+     "encoding": null,
+     "media": "text/html",
+     "status": 200
+    },
+    {
+     "kind": "app css",
+     "path": "/assets/index-B5l86Hzm.css",
+     "start_ms": 299,
+     "first_byte_ms": 519,
+     "end_ms": 564,
+     "bytes": 16326,
+     "encoding": "gzip",
+     "media": "text/css",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/index-BxHb9PIR.js",
+     "start_ms": 303,
+     "first_byte_ms": 457,
+     "end_ms": 1099,
+     "bytes": 576585,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DView-CXk3kw8V.js",
+     "start_ms": 1453,
+     "first_byte_ms": 1575,
+     "end_ms": 1817,
+     "bytes": 14455,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/ui-Du2DYTLl.js",
+     "start_ms": 1454,
+     "first_byte_ms": 1628,
+     "end_ms": 1631,
+     "bytes": 2987,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/api/v1/insar/verify",
+     "start_ms": 1582,
+     "first_byte_ms": 1644,
+     "end_ms": 1666,
+     "bytes": 206,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/stream.worker-BxSRKlG6.js",
+     "start_ms": 1650,
+     "first_byte_ms": 1812,
+     "end_ms": 1812,
+     "bytes": 389,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DMap-DwUI23gn.js",
+     "start_ms": 1651,
+     "first_byte_ms": 1758,
+     "end_ms": 1774,
+     "bytes": 4665,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d",
+     "start_ms": 1701,
+     "first_byte_ms": 1907,
+     "end_ms": 1911,
+     "bytes": 4311,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2466/2062.png",
+     "start_ms": 1930,
+     "first_byte_ms": 2168,
+     "end_ms": 2408,
+     "bytes": 122585,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/8/154/128.png",
+     "start_ms": 1949,
+     "first_byte_ms": 2225,
+     "end_ms": 2433,
+     "bytes": 88413,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1233/1031.png",
+     "start_ms": 1949,
+     "first_byte_ms": 2296,
+     "end_ms": 2365,
+     "bytes": 121619,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tileset.json",
+     "start_ms": 1961,
+     "first_byte_ms": 2355,
+     "end_ms": 2364,
+     "bytes": 10774,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/subtree-r210.json",
+     "start_ms": 2373,
+     "first_byte_ms": 2519,
+     "end_ms": 2523,
+     "bytes": 17855,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/subtree-r2110.json",
+     "start_ms": 2373,
+     "first_byte_ms": 2665,
+     "end_ms": 2669,
+     "bytes": 12419,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/subtree-r2112.json",
+     "start_ms": 2379,
+     "first_byte_ms": 2669,
+     "end_ms": 2679,
+     "bytes": 13348,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/subtree-r212.json",
+     "start_ms": 2379,
+     "first_byte_ms": 2682,
+     "end_ms": 2687,
+     "bytes": 14701,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/subtree-r213.json",
+     "start_ms": 2381,
+     "first_byte_ms": 2714,
+     "end_ms": 2728,
+     "bytes": 23087,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210113.glb",
+     "start_ms": 2544,
+     "first_byte_ms": 2904,
+     "end_ms": 3047,
+     "bytes": 84309,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210131.glb",
+     "start_ms": 2545,
+     "first_byte_ms": 2851,
+     "end_ms": 3034,
+     "bytes": 71118,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210112.glb",
+     "start_ms": 2546,
+     "first_byte_ms": 2964,
+     "end_ms": 2990,
+     "bytes": 63358,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210130.glb",
+     "start_ms": 2546,
+     "first_byte_ms": 3014,
+     "end_ms": 3031,
+     "bytes": 46630,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210133.glb",
+     "start_ms": 2547,
+     "first_byte_ms": 3074,
+     "end_ms": 3243,
+     "bytes": 147697,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r210132.glb",
+     "start_ms": 2547,
+     "first_byte_ms": 3127,
+     "end_ms": 3254,
+     "bytes": 83104,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r211002.glb",
+     "start_ms": 3096,
+     "first_byte_ms": 3388,
+     "end_ms": 3403,
+     "bytes": 47071,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r211020.glb",
+     "start_ms": 3157,
+     "first_byte_ms": 3454,
+     "end_ms": 3643,
+     "bytes": 110163,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r211022.glb",
+     "start_ms": 3211,
+     "first_byte_ms": 3531,
+     "end_ms": 3664,
+     "bytes": 83171,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r21012.glb",
+     "start_ms": 3229,
+     "first_byte_ms": 3578,
+     "end_ms": 3740,
+     "bytes": 84326,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r21120.glb",
+     "start_ms": 3317,
+     "first_byte_ms": 3693,
+     "end_ms": 3851,
+     "bytes": 89795,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r21031.glb",
+     "start_ms": 3357,
+     "first_byte_ms": 3804,
+     "end_ms": 3951,
+     "bytes": 101793,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r21030.glb",
+     "start_ms": 3434,
+     "first_byte_ms": 4068,
+     "end_ms": 4222,
+     "bytes": 89454,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r21122.glb",
+     "start_ms": 3712,
+     "first_byte_ms": 4121,
+     "end_ms": 4258,
+     "bytes": 88416,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r21033.glb",
+     "start_ms": 3748,
+     "first_byte_ms": 4173,
+     "end_ms": 4513,
+     "bytes": 104440,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r21032.glb",
+     "start_ms": 3782,
+     "first_byte_ms": 4272,
+     "end_ms": 4405,
+     "bytes": 101323,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r212.glb",
+     "start_ms": 3889,
+     "first_byte_ms": 4445,
+     "end_ms": 4601,
+     "bytes": 134991,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r213.glb",
+     "start_ms": 4013,
+     "first_byte_ms": 4765,
+     "end_ms": 4963,
+     "bytes": 110535,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2467/2062.png",
+     "start_ms": 5748,
+     "first_byte_ms": 6025,
+     "end_ms": 6210,
+     "bytes": 115704,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1233/1030.png",
+     "start_ms": 15289,
+     "first_byte_ms": 15579,
+     "end_ms": 15742,
+     "bytes": 133080,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/10/616/515.png",
+     "start_ms": 15290,
+     "first_byte_ms": 15632,
+     "end_ms": 15797,
+     "bytes": 137377,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    }
+   ]
+  },
+  {
+   "location": "mombasa-core",
+   "usable_ms": 12083,
+   "tiles_drawn": 14,
+   "buildings_in_view": 8457,
+   "total_kb": 2548,
+   "by_kind": {
+    "document / other": {
+     "requests": 1,
+     "kb": 1,
+     "first_start_ms": 0,
+     "last_end_ms": 205
+    },
+    "app css": {
+     "requests": 1,
+     "kb": 16,
+     "first_start_ms": 276,
+     "last_end_ms": 539
+    },
+    "app js": {
+     "requests": 5,
+     "kb": 599,
+     "first_start_ms": 276,
+     "last_end_ms": 1902
+    },
+    "api json": {
+     "requests": 2,
+     "kb": 5,
+     "first_start_ms": 1570,
+     "last_end_ms": 2000
+    },
+    "terrain png": {
+     "requests": 5,
+     "kb": 434,
+     "first_start_ms": 2010,
+     "last_end_ms": 5787
+    },
+    "tileset json": {
+     "requests": 3,
+     "kb": 57,
+     "first_start_ms": 2022,
+     "last_end_ms": 2657
+    },
+    "building tiles": {
+     "requests": 15,
+     "kb": 1436,
+     "first_start_ms": 2355,
+     "last_end_ms": 4368
+    }
+   },
+   "requests": [
+    {
+     "kind": "document / other",
+     "path": "/",
+     "start_ms": 0,
+     "first_byte_ms": 201,
+     "end_ms": 205,
+     "bytes": 818,
+     "encoding": null,
+     "media": "text/html",
+     "status": 200
+    },
+    {
+     "kind": "app css",
+     "path": "/assets/index-B5l86Hzm.css",
+     "start_ms": 276,
+     "first_byte_ms": 502,
+     "end_ms": 539,
+     "bytes": 16326,
+     "encoding": "gzip",
+     "media": "text/css",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/index-BxHb9PIR.js",
+     "start_ms": 276,
+     "first_byte_ms": 407,
+     "end_ms": 1040,
+     "bytes": 576585,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DView-CXk3kw8V.js",
+     "start_ms": 1498,
+     "first_byte_ms": 1682,
+     "end_ms": 1886,
+     "bytes": 14455,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/ui-Du2DYTLl.js",
+     "start_ms": 1503,
+     "first_byte_ms": 1687,
+     "end_ms": 1701,
+     "bytes": 2987,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/api/v1/insar/verify",
+     "start_ms": 1570,
+     "first_byte_ms": 1578,
+     "end_ms": 1600,
+     "bytes": 206,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DMap-DwUI23gn.js",
+     "start_ms": 1726,
+     "first_byte_ms": 1836,
+     "end_ms": 1859,
+     "bytes": 4665,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/stream.worker-BxSRKlG6.js",
+     "start_ms": 1729,
+     "first_byte_ms": 1902,
+     "end_ms": 1902,
+     "bytes": 389,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d",
+     "start_ms": 1773,
+     "first_byte_ms": 1996,
+     "end_ms": 2000,
+     "bytes": 4311,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2499/2094.png",
+     "start_ms": 2010,
+     "first_byte_ms": 2209,
+     "end_ms": 2231,
+     "bytes": 55278,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1249/1047.png",
+     "start_ms": 2010,
+     "first_byte_ms": 2253,
+     "end_ms": 2392,
+     "bytes": 76665,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/8/156/130.png",
+     "start_ms": 2011,
+     "first_byte_ms": 2307,
+     "end_ms": 2334,
+     "bytes": 58912,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tileset.json",
+     "start_ms": 2022,
+     "first_byte_ms": 2331,
+     "end_ms": 2337,
+     "bytes": 3477,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/mombasa/subtree-r03.json",
+     "start_ms": 2341,
+     "first_byte_ms": 2639,
+     "end_ms": 2643,
+     "bytes": 28707,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/mombasa/subtree-r1.json",
+     "start_ms": 2350,
+     "first_byte_ms": 2652,
+     "end_ms": 2657,
+     "bytes": 24980,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r3.glb",
+     "start_ms": 2355,
+     "first_byte_ms": 2774,
+     "end_ms": 3034,
+     "bytes": 125648,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r2.glb",
+     "start_ms": 2356,
+     "first_byte_ms": 2720,
+     "end_ms": 2869,
+     "bytes": 119050,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r03311.glb",
+     "start_ms": 2666,
+     "first_byte_ms": 3105,
+     "end_ms": 3271,
+     "bytes": 85821,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r03313.glb",
+     "start_ms": 2672,
+     "first_byte_ms": 3054,
+     "end_ms": 3252,
+     "bytes": 82924,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r03312.glb",
+     "start_ms": 2672,
+     "first_byte_ms": 3214,
+     "end_ms": 3375,
+     "bytes": 127710,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r0333.glb",
+     "start_ms": 2673,
+     "first_byte_ms": 3157,
+     "end_ms": 3326,
+     "bytes": 100944,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r122012.glb",
+     "start_ms": 3042,
+     "first_byte_ms": 3464,
+     "end_ms": 3598,
+     "bytes": 88865,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r122003.glb",
+     "start_ms": 3122,
+     "first_byte_ms": 3516,
+     "end_ms": 3693,
+     "bytes": 98878,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r122000.glb",
+     "start_ms": 3298,
+     "first_byte_ms": 3627,
+     "end_ms": 3658,
+     "bytes": 65220,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r122013.glb",
+     "start_ms": 3354,
+     "first_byte_ms": 3825,
+     "end_ms": 3997,
+     "bytes": 129803,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r122002.glb",
+     "start_ms": 3415,
+     "first_byte_ms": 3781,
+     "end_ms": 3808,
+     "bytes": 58756,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r12203.glb",
+     "start_ms": 3489,
+     "first_byte_ms": 3877,
+     "end_ms": 4027,
+     "bytes": 85127,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r12202.glb",
+     "start_ms": 3670,
+     "first_byte_ms": 4150,
+     "end_ms": 4303,
+     "bytes": 93162,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r1222.glb",
+     "start_ms": 3766,
+     "first_byte_ms": 4196,
+     "end_ms": 4328,
+     "bytes": 88971,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r0332.glb",
+     "start_ms": 3807,
+     "first_byte_ms": 4247,
+     "end_ms": 4368,
+     "bytes": 85222,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2499/2093.png",
+     "start_ms": 5082,
+     "first_byte_ms": 5377,
+     "end_ms": 5528,
+     "bytes": 112920,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1249/1046.png",
+     "start_ms": 5083,
+     "first_byte_ms": 5626,
+     "end_ms": 5787,
+     "bytes": 130470,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    }
+   ]
+  },
+  {
+   "location": "nakuru-core",
+   "usable_ms": 11689,
+   "tiles_drawn": 12,
+   "buildings_in_view": 7870,
+   "total_kb": 2428,
+   "by_kind": {
+    "document / other": {
+     "requests": 1,
+     "kb": 1,
+     "first_start_ms": 0,
+     "last_end_ms": 196
+    },
+    "app css": {
+     "requests": 1,
+     "kb": 16,
+     "first_start_ms": 274,
+     "last_end_ms": 627
+    },
+    "app js": {
+     "requests": 5,
+     "kb": 599,
+     "first_start_ms": 274,
+     "last_end_ms": 2177
+    },
+    "api json": {
+     "requests": 2,
+     "kb": 5,
+     "first_start_ms": 1848,
+     "last_end_ms": 2288
+    },
+    "terrain png": {
+     "requests": 6,
+     "kb": 726,
+     "first_start_ms": 2297,
+     "last_end_ms": 11356
+    },
+    "tileset json": {
+     "requests": 4,
+     "kb": 56,
+     "first_start_ms": 2308,
+     "last_end_ms": 3353
+    },
+    "building tiles": {
+     "requests": 12,
+     "kb": 1026,
+     "first_start_ms": 3028,
+     "last_end_ms": 4901
+    }
+   },
+   "requests": [
+    {
+     "kind": "document / other",
+     "path": "/",
+     "start_ms": 0,
+     "first_byte_ms": 194,
+     "end_ms": 196,
+     "bytes": 818,
+     "encoding": null,
+     "media": "text/html",
+     "status": 200
+    },
+    {
+     "kind": "app css",
+     "path": "/assets/index-B5l86Hzm.css",
+     "start_ms": 274,
+     "first_byte_ms": 582,
+     "end_ms": 627,
+     "bytes": 16326,
+     "encoding": "gzip",
+     "media": "text/css",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/index-BxHb9PIR.js",
+     "start_ms": 274,
+     "first_byte_ms": 450,
+     "end_ms": 1351,
+     "bytes": 576585,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DView-CXk3kw8V.js",
+     "start_ms": 1769,
+     "first_byte_ms": 1888,
+     "end_ms": 2138,
+     "bytes": 14455,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/ui-Du2DYTLl.js",
+     "start_ms": 1770,
+     "first_byte_ms": 1917,
+     "end_ms": 1923,
+     "bytes": 2987,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/api/v1/insar/verify",
+     "start_ms": 1848,
+     "first_byte_ms": 1880,
+     "end_ms": 1912,
+     "bytes": 206,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/stream.worker-BxSRKlG6.js",
+     "start_ms": 2018,
+     "first_byte_ms": 2168,
+     "end_ms": 2168,
+     "bytes": 389,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DMap-DwUI23gn.js",
+     "start_ms": 2030,
+     "first_byte_ms": 2145,
+     "end_ms": 2177,
+     "bytes": 4665,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d",
+     "start_ms": 2043,
+     "first_byte_ms": 2281,
+     "end_ms": 2288,
+     "bytes": 4311,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2458/2051.png",
+     "start_ms": 2297,
+     "first_byte_ms": 2509,
+     "end_ms": 2542,
+     "bytes": 98884,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1229/1025.png",
+     "start_ms": 2299,
+     "first_byte_ms": 2562,
+     "end_ms": 2736,
+     "bytes": 121569,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/8/153/128.png",
+     "start_ms": 2299,
+     "first_byte_ms": 2589,
+     "end_ms": 2804,
+     "bytes": 151016,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tileset.json",
+     "start_ms": 2308,
+     "first_byte_ms": 2629,
+     "end_ms": 2632,
+     "bytes": 17321,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nakuru/subtree-r300232.json",
+     "start_ms": 2656,
+     "first_byte_ms": 3017,
+     "end_ms": 3025,
+     "bytes": 11436,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nakuru/subtree-r300233.json",
+     "start_ms": 2657,
+     "first_byte_ms": 3025,
+     "end_ms": 3029,
+     "bytes": 7600,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nakuru/subtree-r3020.json",
+     "start_ms": 2658,
+     "first_byte_ms": 3343,
+     "end_ms": 3353,
+     "bytes": 19482,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r3002323.glb",
+     "start_ms": 3028,
+     "first_byte_ms": 3398,
+     "end_ms": 3601,
+     "bytes": 86325,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r30023312.glb",
+     "start_ms": 3045,
+     "first_byte_ms": 3451,
+     "end_ms": 3629,
+     "bytes": 93552,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r30023303.glb",
+     "start_ms": 3048,
+     "first_byte_ms": 3505,
+     "end_ms": 3530,
+     "bytes": 59487,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r30023331.glb",
+     "start_ms": 3049,
+     "first_byte_ms": 3557,
+     "end_ms": 3710,
+     "bytes": 102388,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r30023330.glb",
+     "start_ms": 3050,
+     "first_byte_ms": 3789,
+     "end_ms": 3952,
+     "bytes": 102278,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r30023321.glb",
+     "start_ms": 3051,
+     "first_byte_ms": 3975,
+     "end_ms": 4112,
+     "bytes": 101559,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r30023333.glb",
+     "start_ms": 3607,
+     "first_byte_ms": 4231,
+     "end_ms": 4259,
+     "bytes": 62158,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r30023332.glb",
+     "start_ms": 3664,
+     "first_byte_ms": 4285,
+     "end_ms": 4432,
+     "bytes": 102016,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r30023320.glb",
+     "start_ms": 3710,
+     "first_byte_ms": 4181,
+     "end_ms": 4901,
+     "bytes": 104112,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r30023323.glb",
+     "start_ms": 3744,
+     "first_byte_ms": 4132,
+     "end_ms": 4155,
+     "bytes": 57527,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r30023322.glb",
+     "start_ms": 4080,
+     "first_byte_ms": 4525,
+     "end_ms": 4560,
+     "bytes": 64613,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r3020.glb",
+     "start_ms": 4166,
+     "first_byte_ms": 4577,
+     "end_ms": 4703,
+     "bytes": 89834,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2458/2050.png",
+     "start_ms": 5402,
+     "first_byte_ms": 5700,
+     "end_ms": 5851,
+     "bytes": 126381,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2457/2050.png",
+     "start_ms": 10866,
+     "first_byte_ms": 11221,
+     "end_ms": 11356,
+     "bytes": 110592,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1228/1025.png",
+     "start_ms": 10869,
+     "first_byte_ms": 11165,
+     "end_ms": 11309,
+     "bytes": 117285,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    }
+   ]
+  },
+  {
+   "location": "nairobi-periurban",
+   "usable_ms": 9425,
+   "tiles_drawn": 7,
+   "buildings_in_view": 4612,
+   "total_kb": 2176,
+   "by_kind": {
+    "document / other": {
+     "requests": 1,
+     "kb": 1,
+     "first_start_ms": 0,
+     "last_end_ms": 210
+    },
+    "app js": {
+     "requests": 5,
+     "kb": 599,
+     "first_start_ms": 285,
+     "last_end_ms": 1916
+    },
+    "app css": {
+     "requests": 1,
+     "kb": 16,
+     "first_start_ms": 287,
+     "last_end_ms": 586
+    },
+    "api json": {
+     "requests": 2,
+     "kb": 5,
+     "first_start_ms": 1665,
+     "last_end_ms": 2019
+    },
+    "terrain png": {
+     "requests": 7,
+     "kb": 855,
+     "first_start_ms": 2030,
+     "last_end_ms": 9202
+    },
+    "tileset json": {
+     "requests": 3,
+     "kb": 25,
+     "first_start_ms": 2050,
+     "last_end_ms": 2838
+    },
+    "building tiles": {
+     "requests": 7,
+     "kb": 676,
+     "first_start_ms": 2848,
+     "last_end_ms": 4062
+    }
+   },
+   "requests": [
+    {
+     "kind": "document / other",
+     "path": "/",
+     "start_ms": 0,
+     "first_byte_ms": 205,
+     "end_ms": 210,
+     "bytes": 818,
+     "encoding": null,
+     "media": "text/html",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/index-BxHb9PIR.js",
+     "start_ms": 285,
+     "first_byte_ms": 421,
+     "end_ms": 1259,
+     "bytes": 576585,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app css",
+     "path": "/assets/index-B5l86Hzm.css",
+     "start_ms": 287,
+     "first_byte_ms": 548,
+     "end_ms": 586,
+     "bytes": 16326,
+     "encoding": "gzip",
+     "media": "text/css",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/ui-Du2DYTLl.js",
+     "start_ms": 1613,
+     "first_byte_ms": 1730,
+     "end_ms": 1738,
+     "bytes": 2987,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DView-CXk3kw8V.js",
+     "start_ms": 1613,
+     "first_byte_ms": 1730,
+     "end_ms": 1916,
+     "bytes": 14455,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/api/v1/insar/verify",
+     "start_ms": 1665,
+     "first_byte_ms": 1674,
+     "end_ms": 1688,
+     "bytes": 206,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/stream.worker-BxSRKlG6.js",
+     "start_ms": 1757,
+     "first_byte_ms": 1905,
+     "end_ms": 1905,
+     "bytes": 389,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DMap-DwUI23gn.js",
+     "start_ms": 1760,
+     "first_byte_ms": 1890,
+     "end_ms": 1906,
+     "bytes": 4665,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d",
+     "start_ms": 1771,
+     "first_byte_ms": 2015,
+     "end_ms": 2019,
+     "bytes": 4311,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2465/2063.png",
+     "start_ms": 2030,
+     "first_byte_ms": 2288,
+     "end_ms": 2337,
+     "bytes": 121489,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1232/1031.png",
+     "start_ms": 2032,
+     "first_byte_ms": 2389,
+     "end_ms": 2445,
+     "bytes": 130648,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/8/154/128.png",
+     "start_ms": 2032,
+     "first_byte_ms": 2476,
+     "end_ms": 2606,
+     "bytes": 88412,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tileset.json",
+     "start_ms": 2050,
+     "first_byte_ms": 2450,
+     "end_ms": 2468,
+     "bytes": 10774,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/subtree-r020.json",
+     "start_ms": 2489,
+     "first_byte_ms": 2822,
+     "end_ms": 2824,
+     "bytes": 3861,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/subtree-r022.json",
+     "start_ms": 2491,
+     "first_byte_ms": 2833,
+     "end_ms": 2838,
+     "bytes": 10312,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r02032.glb",
+     "start_ms": 2848,
+     "first_byte_ms": 3265,
+     "end_ms": 3552,
+     "bytes": 120133,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r0202.glb",
+     "start_ms": 2849,
+     "first_byte_ms": 3215,
+     "end_ms": 3509,
+     "bytes": 72063,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r02210.glb",
+     "start_ms": 2864,
+     "first_byte_ms": 3318,
+     "end_ms": 3347,
+     "bytes": 57918,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r0220.glb",
+     "start_ms": 2865,
+     "first_byte_ms": 3417,
+     "end_ms": 3658,
+     "bytes": 91632,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r02212.glb",
+     "start_ms": 2865,
+     "first_byte_ms": 3479,
+     "end_ms": 3719,
+     "bytes": 148839,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r0223.glb",
+     "start_ms": 2866,
+     "first_byte_ms": 3372,
+     "end_ms": 3606,
+     "bytes": 96981,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r0222.glb",
+     "start_ms": 3518,
+     "first_byte_ms": 3941,
+     "end_ms": 4062,
+     "bytes": 88197,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2465/2062.png",
+     "start_ms": 4992,
+     "first_byte_ms": 5274,
+     "end_ms": 5433,
+     "bytes": 123003,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2464/2062.png",
+     "start_ms": 8587,
+     "first_byte_ms": 8898,
+     "end_ms": 9078,
+     "bytes": 118496,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1232/1030.png",
+     "start_ms": 8597,
+     "first_byte_ms": 8951,
+     "end_ms": 9135,
+     "bytes": 135470,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/10/616/515.png",
+     "start_ms": 8603,
+     "first_byte_ms": 9003,
+     "end_ms": 9202,
+     "bytes": 137377,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    }
+   ]
+  },
+  {
+   "location": "mombasa-periurban",
+   "usable_ms": 6865,
+   "tiles_drawn": 3,
+   "buildings_in_view": 1500,
+   "total_kb": 1248,
+   "by_kind": {
+    "document / other": {
+     "requests": 1,
+     "kb": 1,
+     "first_start_ms": 0,
+     "last_end_ms": 267
+    },
+    "app js": {
+     "requests": 5,
+     "kb": 599,
+     "first_start_ms": 365,
+     "last_end_ms": 2082
+    },
+    "app css": {
+     "requests": 1,
+     "kb": 16,
+     "first_start_ms": 366,
+     "last_end_ms": 705
+    },
+    "api json": {
+     "requests": 2,
+     "kb": 5,
+     "first_start_ms": 1795,
+     "last_end_ms": 2147
+    },
+    "terrain png": {
+     "requests": 4,
+     "kb": 429,
+     "first_start_ms": 2186,
+     "last_end_ms": 4640
+    },
+    "tileset json": {
+     "requests": 3,
+     "kb": 14,
+     "first_start_ms": 2235,
+     "last_end_ms": 3014
+    },
+    "building tiles": {
+     "requests": 3,
+     "kb": 184,
+     "first_start_ms": 2907,
+     "last_end_ms": 3435
+    }
+   },
+   "requests": [
+    {
+     "kind": "document / other",
+     "path": "/",
+     "start_ms": 0,
+     "first_byte_ms": 260,
+     "end_ms": 267,
+     "bytes": 818,
+     "encoding": null,
+     "media": "text/html",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/index-BxHb9PIR.js",
+     "start_ms": 365,
+     "first_byte_ms": 496,
+     "end_ms": 1160,
+     "bytes": 576585,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app css",
+     "path": "/assets/index-B5l86Hzm.css",
+     "start_ms": 366,
+     "first_byte_ms": 598,
+     "end_ms": 705,
+     "bytes": 16326,
+     "encoding": "gzip",
+     "media": "text/css",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DView-CXk3kw8V.js",
+     "start_ms": 1680,
+     "first_byte_ms": 1808,
+     "end_ms": 2071,
+     "bytes": 14455,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/ui-Du2DYTLl.js",
+     "start_ms": 1681,
+     "first_byte_ms": 1810,
+     "end_ms": 1819,
+     "bytes": 2987,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/api/v1/insar/verify",
+     "start_ms": 1795,
+     "first_byte_ms": 1809,
+     "end_ms": 1821,
+     "bytes": 206,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DMap-DwUI23gn.js",
+     "start_ms": 1842,
+     "first_byte_ms": 1954,
+     "end_ms": 1978,
+     "bytes": 4665,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/stream.worker-BxSRKlG6.js",
+     "start_ms": 1885,
+     "first_byte_ms": 2082,
+     "end_ms": 2082,
+     "bytes": 389,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d",
+     "start_ms": 1986,
+     "first_byte_ms": 2136,
+     "end_ms": 2147,
+     "bytes": 4311,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2499/2093.png",
+     "start_ms": 2186,
+     "first_byte_ms": 2412,
+     "end_ms": 2464,
+     "bytes": 112920,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1249/1046.png",
+     "start_ms": 2189,
+     "first_byte_ms": 2500,
+     "end_ms": 2658,
+     "bytes": 130470,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/8/156/130.png",
+     "start_ms": 2194,
+     "first_byte_ms": 2550,
+     "end_ms": 2581,
+     "bytes": 58912,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tileset.json",
+     "start_ms": 2235,
+     "first_byte_ms": 2580,
+     "end_ms": 2593,
+     "bytes": 3477,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/mombasa/subtree-r23.json",
+     "start_ms": 2596,
+     "first_byte_ms": 3000,
+     "end_ms": 3014,
+     "bytes": 2615,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/mombasa/subtree-r32.json",
+     "start_ms": 2597,
+     "first_byte_ms": 2887,
+     "end_ms": 2890,
+     "bytes": 7882,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r320.glb",
+     "start_ms": 2907,
+     "first_byte_ms": 3275,
+     "end_ms": 3324,
+     "bytes": 61706,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r322.glb",
+     "start_ms": 2914,
+     "first_byte_ms": 3324,
+     "end_ms": 3362,
+     "bytes": 60690,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r23.glb",
+     "start_ms": 3015,
+     "first_byte_ms": 3408,
+     "end_ms": 3435,
+     "bytes": 61447,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2499/2092.png",
+     "start_ms": 4212,
+     "first_byte_ms": 4486,
+     "end_ms": 4640,
+     "bytes": 126902,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    }
+   ]
+  },
+  {
+   "location": "nakuru-periurban",
+   "usable_ms": 8974,
+   "tiles_drawn": 2,
+   "buildings_in_view": 1506,
+   "total_kb": 2146,
+   "by_kind": {
+    "document / other": {
+     "requests": 1,
+     "kb": 1,
+     "first_start_ms": 0,
+     "last_end_ms": 514
+    },
+    "app css": {
+     "requests": 1,
+     "kb": 16,
+     "first_start_ms": 599,
+     "last_end_ms": 863
+    },
+    "app js": {
+     "requests": 5,
+     "kb": 599,
+     "first_start_ms": 599,
+     "last_end_ms": 2213
+    },
+    "api json": {
+     "requests": 2,
+     "kb": 5,
+     "first_start_ms": 1932,
+     "last_end_ms": 2269
+    },
+    "terrain png": {
+     "requests": 10,
+     "kb": 1325,
+     "first_start_ms": 2280,
+     "last_end_ms": 8716
+    },
+    "tileset json": {
+     "requests": 2,
+     "kb": 39,
+     "first_start_ms": 2298,
+     "last_end_ms": 2991
+    },
+    "building tiles": {
+     "requests": 2,
+     "kb": 162,
+     "first_start_ms": 2631,
+     "last_end_ms": 3326
+    }
+   },
+   "requests": [
+    {
+     "kind": "document / other",
+     "path": "/",
+     "start_ms": 0,
+     "first_byte_ms": 507,
+     "end_ms": 514,
+     "bytes": 818,
+     "encoding": null,
+     "media": "text/html",
+     "status": 200
+    },
+    {
+     "kind": "app css",
+     "path": "/assets/index-B5l86Hzm.css",
+     "start_ms": 599,
+     "first_byte_ms": 819,
+     "end_ms": 863,
+     "bytes": 16326,
+     "encoding": "gzip",
+     "media": "text/css",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/index-BxHb9PIR.js",
+     "start_ms": 599,
+     "first_byte_ms": 748,
+     "end_ms": 1375,
+     "bytes": 576585,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DView-CXk3kw8V.js",
+     "start_ms": 1831,
+     "first_byte_ms": 1996,
+     "end_ms": 2154,
+     "bytes": 14455,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/ui-Du2DYTLl.js",
+     "start_ms": 1833,
+     "first_byte_ms": 1993,
+     "end_ms": 1996,
+     "bytes": 2987,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/api/v1/insar/verify",
+     "start_ms": 1932,
+     "first_byte_ms": 1943,
+     "end_ms": 1957,
+     "bytes": 206,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DMap-DwUI23gn.js",
+     "start_ms": 2020,
+     "first_byte_ms": 2127,
+     "end_ms": 2137,
+     "bytes": 4665,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/stream.worker-BxSRKlG6.js",
+     "start_ms": 2025,
+     "first_byte_ms": 2213,
+     "end_ms": 2213,
+     "bytes": 389,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d",
+     "start_ms": 2048,
+     "first_byte_ms": 2266,
+     "end_ms": 2269,
+     "bytes": 4311,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2457/2053.png",
+     "start_ms": 2280,
+     "first_byte_ms": 2485,
+     "end_ms": 2665,
+     "bytes": 122785,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1228/1026.png",
+     "start_ms": 2282,
+     "first_byte_ms": 2513,
+     "end_ms": 2714,
+     "bytes": 131835,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/8/153/128.png",
+     "start_ms": 2288,
+     "first_byte_ms": 2575,
+     "end_ms": 2788,
+     "bytes": 151016,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tileset.json",
+     "start_ms": 2298,
+     "first_byte_ms": 2614,
+     "end_ms": 2617,
+     "bytes": 17321,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nakuru/subtree-r0333.json",
+     "start_ms": 2630,
+     "first_byte_ms": 2985,
+     "end_ms": 2991,
+     "bytes": 21527,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r0332.glb",
+     "start_ms": 2631,
+     "first_byte_ms": 3030,
+     "end_ms": 3162,
+     "bytes": 99225,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r03332.glb",
+     "start_ms": 3002,
+     "first_byte_ms": 3298,
+     "end_ms": 3326,
+     "bytes": 62419,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2456/2053.png",
+     "start_ms": 5267,
+     "first_byte_ms": 5572,
+     "end_ms": 5734,
+     "bytes": 131508,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2457/2052.png",
+     "start_ms": 7664,
+     "first_byte_ms": 8040,
+     "end_ms": 8369,
+     "bytes": 112460,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2456/2052.png",
+     "start_ms": 7671,
+     "first_byte_ms": 8198,
+     "end_ms": 8553,
+     "bytes": 121004,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1227/1026.png",
+     "start_ms": 7672,
+     "first_byte_ms": 8093,
+     "end_ms": 8429,
+     "bytes": 135868,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/10/614/512.png",
+     "start_ms": 7673,
+     "first_byte_ms": 8145,
+     "end_ms": 8508,
+     "bytes": 130498,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/10/613/513.png",
+     "start_ms": 7674,
+     "first_byte_ms": 8251,
+     "end_ms": 8615,
+     "bytes": 144826,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/9/307/256.png",
+     "start_ms": 7688,
+     "first_byte_ms": 8303,
+     "end_ms": 8716,
+     "bytes": 143110,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    }
+   ]
+  },
+  {
+   "location": "nairobi-rural",
+   "usable_ms": 6302,
+   "tiles_drawn": 3,
+   "buildings_in_view": 1322,
+   "total_kb": 1301,
+   "by_kind": {
+    "document / other": {
+     "requests": 1,
+     "kb": 1,
+     "first_start_ms": 0,
+     "last_end_ms": 223
+    },
+    "app js": {
+     "requests": 5,
+     "kb": 599,
+     "first_start_ms": 299,
+     "last_end_ms": 1715
+    },
+    "app css": {
+     "requests": 1,
+     "kb": 16,
+     "first_start_ms": 300,
+     "last_end_ms": 577
+    },
+    "api json": {
+     "requests": 2,
+     "kb": 5,
+     "first_start_ms": 1480,
+     "last_end_ms": 1779
+    },
+    "terrain png": {
+     "requests": 5,
+     "kb": 519,
+     "first_start_ms": 1788,
+     "last_end_ms": 5040
+    },
+    "tileset json": {
+     "requests": 2,
+     "kb": 14,
+     "first_start_ms": 1799,
+     "last_end_ms": 2424
+    },
+    "building tiles": {
+     "requests": 3,
+     "kb": 148,
+     "first_start_ms": 2169,
+     "last_end_ms": 2905
+    }
+   },
+   "requests": [
+    {
+     "kind": "document / other",
+     "path": "/",
+     "start_ms": 0,
+     "first_byte_ms": 214,
+     "end_ms": 223,
+     "bytes": 818,
+     "encoding": null,
+     "media": "text/html",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/index-BxHb9PIR.js",
+     "start_ms": 299,
+     "first_byte_ms": 429,
+     "end_ms": 1078,
+     "bytes": 576585,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app css",
+     "path": "/assets/index-B5l86Hzm.css",
+     "start_ms": 300,
+     "first_byte_ms": 522,
+     "end_ms": 577,
+     "bytes": 16326,
+     "encoding": "gzip",
+     "media": "text/css",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DView-CXk3kw8V.js",
+     "start_ms": 1390,
+     "first_byte_ms": 1523,
+     "end_ms": 1715,
+     "bytes": 14455,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/ui-Du2DYTLl.js",
+     "start_ms": 1393,
+     "first_byte_ms": 1522,
+     "end_ms": 1527,
+     "bytes": 2987,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/api/v1/insar/verify",
+     "start_ms": 1480,
+     "first_byte_ms": 1490,
+     "end_ms": 1532,
+     "bytes": 206,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DMap-DwUI23gn.js",
+     "start_ms": 1539,
+     "first_byte_ms": 1646,
+     "end_ms": 1654,
+     "bytes": 4665,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/stream.worker-BxSRKlG6.js",
+     "start_ms": 1542,
+     "first_byte_ms": 1670,
+     "end_ms": 1670,
+     "bytes": 389,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d",
+     "start_ms": 1565,
+     "first_byte_ms": 1775,
+     "end_ms": 1779,
+     "bytes": 4311,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2469/2062.png",
+     "start_ms": 1788,
+     "first_byte_ms": 2005,
+     "end_ms": 2038,
+     "bytes": 100603,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1234/1031.png",
+     "start_ms": 1788,
+     "first_byte_ms": 2064,
+     "end_ms": 2205,
+     "bytes": 114319,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/8/154/128.png",
+     "start_ms": 1789,
+     "first_byte_ms": 2115,
+     "end_ms": 2236,
+     "bytes": 88412,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tileset.json",
+     "start_ms": 1799,
+     "first_byte_ms": 2150,
+     "end_ms": 2155,
+     "bytes": 10774,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nairobi/subtree-r313.json",
+     "start_ms": 2162,
+     "first_byte_ms": 2421,
+     "end_ms": 2424,
+     "bytes": 2822,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r33.glb",
+     "start_ms": 2169,
+     "first_byte_ms": 2460,
+     "end_ms": 2465,
+     "bytes": 24369,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r3132.glb",
+     "start_ms": 2427,
+     "first_byte_ms": 2781,
+     "end_ms": 2905,
+     "bytes": 79510,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nairobi/tiles/r3133.glb",
+     "start_ms": 2428,
+     "first_byte_ms": 2745,
+     "end_ms": 2764,
+     "bytes": 43949,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2469/2061.png",
+     "start_ms": 4549,
+     "first_byte_ms": 4842,
+     "end_ms": 4971,
+     "bytes": 99350,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1234/1030.png",
+     "start_ms": 4553,
+     "first_byte_ms": 4895,
+     "end_ms": 5040,
+     "bytes": 116494,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    }
+   ]
+  },
+  {
+   "location": "mombasa-rural",
+   "usable_ms": 6094,
+   "tiles_drawn": 2,
+   "buildings_in_view": 730,
+   "total_kb": 1037,
+   "by_kind": {
+    "document / other": {
+     "requests": 1,
+     "kb": 1,
+     "first_start_ms": 0,
+     "last_end_ms": 218
+    },
+    "app js": {
+     "requests": 5,
+     "kb": 599,
+     "first_start_ms": 358,
+     "last_end_ms": 1984
+    },
+    "app css": {
+     "requests": 1,
+     "kb": 16,
+     "first_start_ms": 359,
+     "last_end_ms": 745
+    },
+    "api json": {
+     "requests": 2,
+     "kb": 5,
+     "first_start_ms": 1667,
+     "last_end_ms": 2036
+    },
+    "terrain png": {
+     "requests": 3,
+     "kb": 316,
+     "first_start_ms": 2045,
+     "last_end_ms": 2476
+    },
+    "tileset json": {
+     "requests": 2,
+     "kb": 11,
+     "first_start_ms": 2066,
+     "last_end_ms": 2617
+    },
+    "building tiles": {
+     "requests": 2,
+     "kb": 89,
+     "first_start_ms": 2625,
+     "last_end_ms": 2945
+    }
+   },
+   "requests": [
+    {
+     "kind": "document / other",
+     "path": "/",
+     "start_ms": 0,
+     "first_byte_ms": 215,
+     "end_ms": 218,
+     "bytes": 818,
+     "encoding": null,
+     "media": "text/html",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/index-BxHb9PIR.js",
+     "start_ms": 358,
+     "first_byte_ms": 505,
+     "end_ms": 1257,
+     "bytes": 576585,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app css",
+     "path": "/assets/index-B5l86Hzm.css",
+     "start_ms": 359,
+     "first_byte_ms": 655,
+     "end_ms": 745,
+     "bytes": 16326,
+     "encoding": "gzip",
+     "media": "text/css",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/ui-Du2DYTLl.js",
+     "start_ms": 1628,
+     "first_byte_ms": 1744,
+     "end_ms": 1755,
+     "bytes": 2987,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DView-CXk3kw8V.js",
+     "start_ms": 1628,
+     "first_byte_ms": 1747,
+     "end_ms": 1984,
+     "bytes": 14455,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/api/v1/insar/verify",
+     "start_ms": 1667,
+     "first_byte_ms": 1681,
+     "end_ms": 1695,
+     "bytes": 206,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DMap-DwUI23gn.js",
+     "start_ms": 1777,
+     "first_byte_ms": 1888,
+     "end_ms": 1901,
+     "bytes": 4665,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/stream.worker-BxSRKlG6.js",
+     "start_ms": 1782,
+     "first_byte_ms": 1915,
+     "end_ms": 1915,
+     "bytes": 389,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d",
+     "start_ms": 1816,
+     "first_byte_ms": 2032,
+     "end_ms": 2036,
+     "bytes": 4311,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2499/2092.png",
+     "start_ms": 2045,
+     "first_byte_ms": 2231,
+     "end_ms": 2424,
+     "bytes": 126902,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1249/1046.png",
+     "start_ms": 2046,
+     "first_byte_ms": 2259,
+     "end_ms": 2476,
+     "bytes": 130470,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/8/156/130.png",
+     "start_ms": 2053,
+     "first_byte_ms": 2354,
+     "end_ms": 2381,
+     "bytes": 58912,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tileset.json",
+     "start_ms": 2066,
+     "first_byte_ms": 2327,
+     "end_ms": 2332,
+     "bytes": 3477,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/mombasa/subtree-r32.json",
+     "start_ms": 2341,
+     "first_byte_ms": 2615,
+     "end_ms": 2617,
+     "bytes": 7882,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r323.glb",
+     "start_ms": 2625,
+     "first_byte_ms": 2932,
+     "end_ms": 2945,
+     "bytes": 27912,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/mombasa/tiles/r322.glb",
+     "start_ms": 2626,
+     "first_byte_ms": 2888,
+     "end_ms": 2913,
+     "bytes": 60689,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    }
+   ]
+  },
+  {
+   "location": "nakuru-rural",
+   "usable_ms": 5516,
+   "tiles_drawn": 2,
+   "buildings_in_view": 1000,
+   "total_kb": 1401,
+   "by_kind": {
+    "document / other": {
+     "requests": 1,
+     "kb": 1,
+     "first_start_ms": 0,
+     "last_end_ms": 216
+    },
+    "app css": {
+     "requests": 1,
+     "kb": 16,
+     "first_start_ms": 290,
+     "last_end_ms": 620
+    },
+    "app js": {
+     "requests": 5,
+     "kb": 599,
+     "first_start_ms": 290,
+     "last_end_ms": 1759
+    },
+    "api json": {
+     "requests": 2,
+     "kb": 5,
+     "first_start_ms": 1480,
+     "last_end_ms": 1825
+    },
+    "terrain png": {
+     "requests": 5,
+     "kb": 601,
+     "first_start_ms": 1830,
+     "last_end_ms": 5446
+    },
+    "tileset json": {
+     "requests": 3,
+     "kb": 52,
+     "first_start_ms": 1843,
+     "last_end_ms": 2554
+    },
+    "building tiles": {
+     "requests": 2,
+     "kb": 127,
+     "first_start_ms": 2528,
+     "last_end_ms": 2920
+    }
+   },
+   "requests": [
+    {
+     "kind": "document / other",
+     "path": "/",
+     "start_ms": 0,
+     "first_byte_ms": 208,
+     "end_ms": 216,
+     "bytes": 818,
+     "encoding": null,
+     "media": "text/html",
+     "status": 200
+    },
+    {
+     "kind": "app css",
+     "path": "/assets/index-B5l86Hzm.css",
+     "start_ms": 290,
+     "first_byte_ms": 573,
+     "end_ms": 620,
+     "bytes": 16326,
+     "encoding": "gzip",
+     "media": "text/css",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/index-BxHb9PIR.js",
+     "start_ms": 290,
+     "first_byte_ms": 419,
+     "end_ms": 1060,
+     "bytes": 576585,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DView-CXk3kw8V.js",
+     "start_ms": 1419,
+     "first_byte_ms": 1541,
+     "end_ms": 1759,
+     "bytes": 14455,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/ui-Du2DYTLl.js",
+     "start_ms": 1420,
+     "first_byte_ms": 1547,
+     "end_ms": 1566,
+     "bytes": 2987,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/api/v1/insar/verify",
+     "start_ms": 1480,
+     "first_byte_ms": 1493,
+     "end_ms": 1503,
+     "bytes": 206,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/Twin3DMap-DwUI23gn.js",
+     "start_ms": 1582,
+     "first_byte_ms": 1689,
+     "end_ms": 1699,
+     "bytes": 4665,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "app js",
+     "path": "/assets/stream.worker-BxSRKlG6.js",
+     "start_ms": 1584,
+     "first_byte_ms": 1724,
+     "end_ms": 1724,
+     "bytes": 389,
+     "encoding": "gzip",
+     "media": "text/javascript",
+     "status": 200
+    },
+    {
+     "kind": "api json",
+     "path": "/twin-api/v1/3d",
+     "start_ms": 1596,
+     "first_byte_ms": 1819,
+     "end_ms": 1825,
+     "bytes": 4311,
+     "encoding": null,
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/12/2462/2057.png",
+     "start_ms": 1830,
+     "first_byte_ms": 2114,
+     "end_ms": 2151,
+     "bytes": 108830,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1231/1028.png",
+     "start_ms": 1834,
+     "first_byte_ms": 2035,
+     "end_ms": 2269,
+     "bytes": 116005,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/8/153/128.png",
+     "start_ms": 1836,
+     "first_byte_ms": 2174,
+     "end_ms": 2348,
+     "bytes": 151016,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tileset.json",
+     "start_ms": 1843,
+     "first_byte_ms": 2214,
+     "end_ms": 2218,
+     "bytes": 17321,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nakuru/subtree-r112.json",
+     "start_ms": 2230,
+     "first_byte_ms": 2521,
+     "end_ms": 2524,
+     "bytes": 8217,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "tileset json",
+     "path": "/twin-api/v1/3d/tiles/nakuru/subtree-r113.json",
+     "start_ms": 2237,
+     "first_byte_ms": 2544,
+     "end_ms": 2554,
+     "bytes": 26595,
+     "encoding": "gzip",
+     "media": "application/json",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r11233.glb",
+     "start_ms": 2528,
+     "first_byte_ms": 2892,
+     "end_ms": 2920,
+     "bytes": 64662,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "building tiles",
+     "path": "/twin-api/v1/3d/tiles/nakuru/tiles/r11322.glb",
+     "start_ms": 2552,
+     "first_byte_ms": 2842,
+     "end_ms": 2869,
+     "bytes": 62560,
+     "encoding": "gzip",
+     "media": "model/vnd.pe-m6-glb-delta1",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/11/1230/1028.png",
+     "start_ms": 4953,
+     "first_byte_ms": 5243,
+     "end_ms": 5372,
+     "bytes": 98712,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    },
+    {
+     "kind": "terrain png",
+     "path": "/twin-api/v1/3d/terrain/10/615/514.png",
+     "start_ms": 4955,
+     "first_byte_ms": 5295,
+     "end_ms": 5446,
+     "bytes": 126522,
+     "encoding": null,
+     "media": "image/png",
+     "status": 200
+    }
+   ]
+  }
+ ]
+}

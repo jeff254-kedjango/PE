@@ -1,20 +1,36 @@
 import { lazy, Suspense } from "react";
 import { AccessGate } from "./components/AccessGate";
-import { RiskMap } from "./components/RiskMap";
-import { useView } from "./lib/view";
+import { useView, viewOf } from "./lib/view";
 
-// The identity-review workbench of the twin client (?view=identity). Loaded on demand: the risk map's bundle does
-// not grow, and a visitor who never opens the workbench never downloads it.
-const IdentityWorkbench = lazy(() =>
-  import("./components/identity/IdentityWorkbench").then((m) => ({ default: m.IdentityWorkbench })),
-);
+// Every view is its own chunk, and so are the map libraries (MapLibre, deck.gl, luma.gl — vite.config.ts,
+// lib/chunks.ts): the application's entry is the shell (the access gate, the view switch; React beside it) and nothing
+// else. Before 2026-12-05 the risk map was imported here directly, which put the map libraries (≈ 85 % of 2.0 MB) into
+// the entry: the 3D view could not ask for its scene, nor start its tile-stream worker, until all of it had downloaded
+// and run (14 §15).
 
-// The 3D city model (?view=3d, M6): LoD1 buildings over the terrain. Also loaded on demand.
+// The subsidence risk map (the default view).
+const riskMapChunk = () => import("./components/RiskMap");
+// The identity-review workbench of the twin client (?view=identity). A visitor who never opens it never downloads it.
+const identityChunk = () => import("./components/identity/IdentityWorkbench");
+// The 3D city model (?view=3d, M6): LoD1 buildings over the terrain.
 const twin3dChunk = () => import("./components/twin3d/Twin3DView");
-// Opened directly on the 3D view (a link, a reload): its chunk is requested now, alongside the session check of the
-// access gate, instead of after it. Only code is fetched early — no data leaves before the gate has granted access.
-if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("view") === "3d") void twin3dChunk();
+
+/** The chunk of the view a page is opened on (a link, a reload) is requested at once — while the access gate checks
+ *  the session, instead of after it. Only code is fetched early: no data leaves before the gate has granted access.
+ *  (A module is fetched and evaluated once, however often it is asked for.) */
+export function startViewChunk(search: string): Promise<unknown> {
+  const view = viewOf(search);
+  return view === "3d" ? twin3dChunk() : view === "identity" ? identityChunk() : riskMapChunk();
+}
+// a failure is reported where the view is rendered: lazy() below asks again and React shows it
+if (typeof window !== "undefined") void startViewChunk(window.location.search).catch(() => undefined);
+
+const RiskMap = lazy(() => riskMapChunk().then((m) => ({ default: m.RiskMap })));
+const IdentityWorkbench = lazy(() => identityChunk().then((m) => ({ default: m.IdentityWorkbench })));
 const Twin3DView = lazy(() => twin3dChunk().then((m) => ({ default: m.Twin3DView })));
+
+/** What shows while a view's chunk is still on its way: the page's own background, as before. */
+const blank = <div className="h-screen w-screen bg-ink-950" />;
 
 export function App() {
   // InSAR is free but login-required: the gate verifies the Weespas-minted token before
@@ -24,17 +40,9 @@ export function App() {
   const { view } = useView();
   return (
     <AccessGate>
-      {view === "identity" ? (
-        <Suspense fallback={<div className="h-screen w-screen bg-ink-950" />}>
-          <IdentityWorkbench />
-        </Suspense>
-      ) : view === "3d" ? (
-        <Suspense fallback={<div className="h-screen w-screen bg-ink-950" />}>
-          <Twin3DView />
-        </Suspense>
-      ) : (
-        <RiskMap />
-      )}
+      <Suspense fallback={blank}>
+        {view === "identity" ? <IdentityWorkbench /> : view === "3d" ? <Twin3DView /> : <RiskMap />}
+      </Suspense>
     </AccessGate>
   );
 }

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from PE.commerce.core.auth import CommercePrincipal, require_settlement_principal
 from PE.commerce.core.config import settings
-from PE.commerce.core.database import get_db
+from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas import receipt as schemas
 from PE.commerce.services import receipts, settlement
 
@@ -20,7 +20,7 @@ router = APIRouter(tags=["receipts"])
 @router.get("/orders/{order_id}/receipt", response_model=schemas.ReceiptOut)
 def get_order_receipt(
     order_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(require_settlement_principal),
 ) -> schemas.ReceiptOut:
     # Resolve through the order first so a non-party (or an unknown / unsettled order) is a
@@ -43,7 +43,7 @@ def my_receipts(
     role: str = Query(default="buyer", pattern="^(buyer|seller)$"),
     cursor: str | None = Query(default=None),
     limit: int | None = Query(default=None, gt=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(require_settlement_principal),
 ) -> schemas.ReceiptPage:
     page_size = min(limit or settings.feed_page_size, settings.feed_max_page_size)

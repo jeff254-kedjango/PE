@@ -64,6 +64,7 @@ MIGRATION_CREATED_TABLES = frozenset({
     "auth_revocation_events", "auth_store_state", "auth_revocation_workers",  # c5d6e7f8a9b0
     "listing_building_identity",                                           # f9a0b1c2d3e4 (M5.2 Workstream 2)
     "property_documents", "property_document_events",                      # a0b1c2d3e4f5 (owner-shared documents)
+    "property_document_access_log",                                        # c1d2e3f4a5b6 (document row security)
 })
 # Columns the post-baseline revisions add to LEGACY tables (op.add_column), with the revision.
 MIGRATION_ADDED_COLUMNS = {

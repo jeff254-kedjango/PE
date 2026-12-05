@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from PE.commerce.core.auth import CommercePrincipal, get_current_principal
 from PE.commerce.core.config import settings
-from PE.commerce.core.database import get_db
+from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas.feed import FeedResponse, to_feed_item
 from PE.commerce.services import (
     catalog, engagement, feed as feed_service, proximity, reviews,
@@ -26,7 +26,7 @@ def get_feed(
     cursor: str | None = Query(default=None),
     limit: int | None = Query(default=None, gt=0),
     kind: str | None = Query(default=None),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> FeedResponse:
     # Clamp to server bounds — a caller cannot force a full-table scan with a huge radius

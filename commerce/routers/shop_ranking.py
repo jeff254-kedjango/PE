@@ -27,7 +27,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from PE.commerce.core.auth import CommercePrincipal, require_scope
-from PE.commerce.core.database import get_db
+from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas import ranking as ranking_schemas
 from PE.commerce.services import ranking_entitlement, shop_ranking
 
@@ -94,7 +94,7 @@ def _clear_cache_for_tests() -> None:
 @router.get("/me/ranking", response_model=None)  # response_model=None: a Union response
 def my_ranking(
     radius_km: float = Query(default=10.0, gt=0.0, le=_MAX_RADIUS_KM),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> ranking_schemas.RankingResponse:
     """The caller's Ranking Card data — where their shop ranks in a ``radius_km`` circle

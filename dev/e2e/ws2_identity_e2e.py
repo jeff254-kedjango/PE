@@ -836,7 +836,10 @@ if db.query(PropertyCategory).filter(PropertyCategory.slug == 'house').first() i
         k_ = stack.link(db, bundle, result, replace=replace)
         a_ = stack.tool("commerce", "apply", str(result))
         assert e.returncode == 0 and k_.returncode == 0 and a_.returncode == 0, (e.stderr, k_.stderr, a_.stderr)
-        return {x["external_id"]: x for x in json.loads(result.read_text())["results"]}, json.loads(a_.stdout)
+        applied = json.loads(a_.stdout)
+        # exit 0 means COMPLETE: no requested change of this round was left unapplied (a stale entry exits 3, `partial`)
+        assert applied.get("status") == "complete" and applied.get("not_applied_stale", 0) == 0, applied
+        return {x["external_id"]: x for x in json.loads(result.read_text())["results"]}, applied
 
     def building_of(shop_id: str) -> tuple:
         b_ = httpx.get(f"{CM}/shops/{shop_id}/building", headers=bearer(reader)).json()
@@ -874,9 +877,36 @@ if db.query(PropertyCategory).filter(PropertyCategory.slug == 'house').first() i
     reviews = {x["shop_id"]: x for x in json.loads(rv.stdout)["reviews"]} if rv.returncode == 0 else {}
     check("commerce (M7): both changes are open reviews an operator can read", set(reviews) == {S["MERGE"], S["G_ONLY"]}
           and all(x["state"] == "open" for x in reviews.values()), rv.stdout[:400] or rv.stderr)
-    early = stack.tool("commerce", "accept", reviews[S["MERGE"]]["review_id"], "--actor", "ws2-e2e operator")
+    # OD-30 (Owner direction of 2026-12-05): a review is decided only by a reviewer the Project Owner DESIGNATED,
+    # identified by the subject Weespas verifies from the reviewer's own token — never by --actor, never by a role.
+    reviewer = signup(stack, "reviewer")                      # a SYNTHETIC reviewer of this throwaway stack only
+    tokens = stack.dir / "reviewer-tokens"
+    tokens.mkdir(mode=0o700, exist_ok=True)
+
+    def token_file(user: dict, name: str) -> str:
+        f = tokens / name
+        f.write_text(commerce_token(stack, user))
+        f.chmod(0o600)
+        return str(f)
+    reviewer_token, staff_token = token_file(reviewer, "reviewer.token"), token_file(staff, "staff.token")
+    merge_review = reviews[S["MERGE"]]["review_id"]
+    unidentified = stack.tool("commerce", "accept", merge_review, "--actor", "ws2-e2e operator")
+    as_staff = stack.tool("commerce", "accept", merge_review, "--actor", "ws2-e2e operator", "--token-file", staff_token)
+    undesignated = stack.tool("commerce", "accept", merge_review, "--actor", "ws2-e2e operator", "--token-file", reviewer_token)
+    check("commerce (OD-30): with nobody designated, an accept is refused — without a token, as staff, as an undesignated "
+          "account — and nothing moves",
+          [r.returncode for r in (unidentified, as_staff, undesignated)] == [2, 2, 2]
+          and "none was presented" in unidentified.stderr and "designated" in as_staff.stderr and "designated" in undesignated.stderr
+          and building_of(S["MERGE"]) == (B["MERGE_A"], "conflict"),
+          [(r.returncode, r.stderr[-160:]) for r in (unidentified, as_staff, undesignated)])
+    designated = stack.tool("commerce", "designate-reviewer", "--subject", reviewer["sub"], "--designated-by",
+                            "ws2-e2e (synthetic, throwaway stack)", "--approval-reference", "ws2-e2e synthetic designation — test only")
+    check("commerce (OD-30): a designation is recorded for the synthetic reviewer of this throwaway stack",
+          designated.returncode == 0 and json.loads(designated.stdout).get("recorded") is True, designated.stderr[-300:])
+    early = stack.tool("commerce", "accept", merge_review, "--actor", "ws2-e2e operator", "--token-file", reviewer_token)
     check("commerce (M7): a change the registry itself has not settled (conflict) cannot be accepted — nothing moves",
-          early.returncode == 2 and building_of(S["MERGE"]) == (B["MERGE_A"], "conflict"), (early.returncode, early.stderr[-200:]))
+          early.returncode == 2 and "designated" not in early.stderr and building_of(S["MERGE"]) == (B["MERGE_A"], "conflict"),
+          (early.returncode, early.stderr[-200:]))
 
     twin_res, summary = commerce_round("replace", replace=True)        # the registry settles it: link-references --replace
     check("twin (M7): with --replace the registry re-points the shop's reference to the surviving building",
@@ -886,10 +916,19 @@ if db.query(PropertyCategory).filter(PropertyCategory.slug == 'house').first() i
           and summary.get("review_required") == 2, (building_of(S["MERGE"]), summary.get("review_required")))
     rv = stack.tool("commerce", "reviews")
     reviews = {x["shop_id"]: x for x in json.loads(rv.stdout)["reviews"]}
-    accepted = stack.tool("commerce", "accept", reviews[S["MERGE"]]["review_id"], "--actor", "ws2-e2e operator")
+    as_staff = stack.tool("commerce", "accept", reviews[S["MERGE"]]["review_id"], "--actor", "ws2-e2e operator",
+                          "--token-file", staff_token)
+    check("commerce (OD-30): a staff account that is not designated is refused even on a settled change — nothing moves",
+          as_staff.returncode == 2 and building_of(S["MERGE"]) == (B["MERGE_A"], "review"), as_staff.stderr[-200:])
+    accepted = stack.tool("commerce", "accept", reviews[S["MERGE"]]["review_id"], "--actor", "ws2-e2e operator",
+                          "--token-file", reviewer_token)
     after = {s_["shop_id"]: s_ for s_ in lookup(tu2, wsp_id=B["MERGE_M"]).json()["shops"]}
-    check("commerce (M7): a named person's accept moves exactly that one shop — same shop_id, same business_id, new building",
-          accepted.returncode == 0 and json.loads(accepted.stdout).get("resolved_by") == "ws2-e2e operator"
+    accepted_doc = json.loads(accepted.stdout) if accepted.returncode == 0 else {}
+    check("commerce (M7): the designated reviewer's accept moves exactly that one shop — same shop_id, same business_id, new "
+          "building; the verified reviewer is recorded beside the unverified label",
+          accepted.returncode == 0 and accepted_doc.get("resolved_by") == "ws2-e2e operator"
+          and accepted_doc.get("attribution", {}).get("reviewer_subject") == reviewer["sub"]
+          and accepted_doc.get("attribution", {}).get("actor_label_verified") is False
           and building_of(S["MERGE"]) == (B["MERGE_M"], "linked") and list(after) == [S["MERGE"]]
           and after[S["MERGE"]]["business_id"] == biz2["business_id"], (accepted.stderr, after))
     check("commerce (M7): after the whole sequence every business has the shops it had (no merge, transfer or duplicate)",

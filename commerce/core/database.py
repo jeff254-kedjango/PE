@@ -72,7 +72,10 @@ class Base(DeclarativeBase):
 
 
 def get_db():
-    db = SessionLocal()
+    """A REQUEST session. It refuses every ORM statement until a route's principal is bound to it
+    (core/tenancy.py ``scoped_db``): a route that forgot to scope its session fails closed."""
+    from PE.commerce.core import tenancy
+    db = tenancy.mark_request_session(SessionLocal())
     try:
         yield db
     finally:
@@ -102,15 +105,17 @@ def schema_lock(bind):
             conn.exec_driver_sql(f"SELECT pg_advisory_unlock({_SCHEMA_LOCK_KEY})")
 
 
-def create_tables(bind=None) -> None:
+def create_tables(bind=None, model=None) -> None:
     """Install / upgrade the schema on `bind` (default: the application engine — development and
-    tests only; production runs it through scripts/db_migrate.py with the migration credential)."""
+    tests only; production runs it through scripts/db_migrate.py with the migration credential).
+    ``model``: the (prefixed) commerce role model whose purpose roles the row-security policies name
+    (core/rls.py); None = the unprefixed names, where those roles exist (development)."""
     bind = bind if bind is not None else engine
     with schema_lock(bind):
-        _create_tables(bind)
+        _create_tables(bind, model)
 
 
-def _create_tables(bind) -> None:
+def _create_tables(bind, model=None) -> None:
     # Importing the models package registers every table on Base.metadata.
     import PE.commerce.models  # noqa: F401
 
@@ -122,6 +127,7 @@ def _create_tables(bind) -> None:
     if bind.dialect.name == "postgresql":
         _apply_additive_columns(bind)
         _apply_search_indexes(bind)
+        apply_row_security(bind, model)
     elif bind.dialect.name == "sqlite":
         _upgrade_sqlite_business_identity(bind)
         _upgrade_sqlite_location_revision(bind)
@@ -165,7 +171,11 @@ _ADDITIVE_DDL: tuple[str, ...] = (
     # and every bargain settle 500'd on Postgres. ALTER ... TYPE is a safe no-op widening when the
     # column is already 255 (idempotent across restarts). SQLite ignores VARCHAR length, so this
     # is Postgres-only (the additive DDL runs only on postgresql anyway).
-    "ALTER TABLE idempotency_keys ALTER COLUMN scope TYPE VARCHAR(255)",
+    # 2026-12-05: guarded — a column a row-security policy reads (core/rls.py idempotency_keys) cannot have its type
+    # altered, so the widening now runs only when it is still needed (a no-op ALTER would fail on every later boot).
+    "DO $$ BEGIN IF (SELECT character_maximum_length FROM information_schema.columns WHERE table_schema = "
+    "current_schema() AND table_name = 'idempotency_keys' AND column_name = 'scope') < 255 THEN "
+    "ALTER TABLE idempotency_keys ALTER COLUMN scope TYPE VARCHAR(255); END IF; END $$",
     # Ephemeral "selling now" promotion (§8) — nullable, so existing rows are simply un-promoted.
     "ALTER TABLE listings ADD COLUMN IF NOT EXISTS promo_mode VARCHAR(16)",
     "ALTER TABLE listings ADD COLUMN IF NOT EXISTS promo_started_at TIMESTAMPTZ",
@@ -500,7 +510,25 @@ SQLITE_LOCATION_REVISION_DDL: tuple[str, ...] = (
     "WHERE rowid = NEW.rowid; END",
 )
 
-_ADDITIVE_DDL = _ADDITIVE_DDL + POSTGRES_LOCATION_REVISION_DDL
+
+# ----------------------------- OD-30: the reviewer designations are append-only for every role -----------------------------
+# models/business.py BuildingReviewerDesignation. A statement-level BEFORE UPDATE OR DELETE OR TRUNCATE trigger: the
+# owner role (the migration credential that writes designations) cannot rewrite or erase one either. Registered as a
+# guard in ops/db/privileges.py COMMERCE, so a production start-up refuses a database without it.
+DESIGNATION_GUARD_TRIGGER = "trg_building_reviewer_designations_append_only"
+DESIGNATION_GUARD_FUNCTION = "building_reviewer_designations_append_only"
+POSTGRES_DESIGNATION_GUARD_DDL: tuple[str, ...] = (
+    f"CREATE OR REPLACE FUNCTION {DESIGNATION_GUARD_FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $fn$ "
+    "BEGIN RAISE EXCEPTION 'building_reviewer_designations is append-only (a withdrawal is a new row)' "
+    "USING ERRCODE = '42501'; END $fn$",
+    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "  # nosec B608: DDL text of module constants
+    f"'{DESIGNATION_GUARD_TRIGGER}' AND tgrelid = 'building_reviewer_designations'::regclass AND NOT tgisinternal) "
+    f"THEN CREATE TRIGGER {DESIGNATION_GUARD_TRIGGER} BEFORE UPDATE OR DELETE OR TRUNCATE "
+    f"ON building_reviewer_designations FOR EACH STATEMENT EXECUTE FUNCTION {DESIGNATION_GUARD_FUNCTION}(); "
+    "END IF; END $$",
+)
+
+_ADDITIVE_DDL = _ADDITIVE_DDL + POSTGRES_LOCATION_REVISION_DDL + POSTGRES_DESIGNATION_GUARD_DDL
 
 
 # Global trade-search trigram indexes (navbar unified search) — a PERFORMANCE optimisation applied
@@ -636,8 +664,20 @@ def _upgrade_sqlite_location_revision(bind) -> None:
             conn.exec_driver_sql("ALTER TABLE shops ADD COLUMN location_revision INTEGER NOT NULL DEFAULT 0")
         for stmt in SQLITE_LOCATION_REVISION_DDL:
             conn.exec_driver_sql(stmt)
+        from PE.commerce.core.rls import SQLITE_GUARD_DDL
+        for stmt in SQLITE_GUARD_DDL:                      # a shop never changes business (core/rls.py)
+            conn.exec_driver_sql(stmt)
         if "shop_source_state" not in [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(shop_building_reviews)")]:
             conn.exec_driver_sql("ALTER TABLE shop_building_reviews ADD COLUMN shop_source_state VARCHAR(32)")
+
+
+def apply_row_security(bind=None, model=None) -> dict:
+    """Row-level security (core/rls.py): the context functions, the aggregate views, the guards and every
+    table's policies, ENABLE + FORCE. One transaction; idempotent (a no-op apart from catalog reads when
+    nothing changed). PostgreSQL only — SQLite has no row security (the application layer filters there)."""
+    from PE.commerce.core import rls
+    with (bind if bind is not None else engine).begin() as conn:
+        return rls.install(conn, model)
 
 
 def _apply_search_indexes(bind=None) -> None:
@@ -706,3 +746,16 @@ def _postgis_installed(bind=None) -> bool:
                 text("SELECT 1 FROM pg_extension WHERE extname = 'postgis'")
             ).scalar()
         )
+
+
+# The tenant-context listeners (core/tenancy.py: the transaction-local context at every transaction begin, the
+# scoped ORM layer) must be registered in every process that opens a session: importing them here guarantees it.
+from PE.commerce.core import tenancy as _tenancy  # noqa: E402,F401
+from PE.commerce.core import rls as _rls  # noqa: E402
+
+# SQLite (development / tests): the aggregate views and the shop-business guard, with every create_all — PostgreSQL
+# gets them from apply_row_security (core/rls.py).
+from sqlalchemy import DDL as _DDL, event as _event  # noqa: E402
+
+for _stmt in _rls.SQLITE_VIEW_DDL + _rls.SQLITE_GUARD_DDL:
+    _event.listen(Base.metadata, "after_create", _DDL(_stmt).execute_if(dialect="sqlite"))

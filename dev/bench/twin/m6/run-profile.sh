@@ -78,13 +78,13 @@ fi
 for step in $STEPS; do
   mode="${step%%-*}"; renderer="${step##*-}"
   case "$mode" in p07) n="${PE_BENCH_N_P07:-100}" ;; p08) n="${PE_BENCH_N_P08:-20}" ;; p10) n="${PE_BENCH_N_P10:-200}" ;;
-                  timeline) n=1 ;; fpsprobe) n=1 ;; cpuprofile) n=1 ;; layercost) n=1 ;; gputrace) n=1 ;; clicks) n="${PE_BENCH_N_P10:-200}" ;; *) echo "unknown step $step" >&2; exit 2 ;; esac
+                  timeline) n=1 ;; constrained) n="${PE_BENCH_N_CONSTRAINED:-2}" ;; fpsprobe) n=1 ;; cpuprofile) n=1 ;; layercost) n=1 ;; gputrace) n=1 ;; clicks) n="${PE_BENCH_N_P10:-200}" ;; *) echo "unknown step $step" >&2; exit 2 ;; esac
   # CesiumJS is the comparison renderer, not the product: its sample sizes are its own (and are recorded)
   [ "$renderer" = cesium ] && [ "$mode" = p07 ] && n="${PE_BENCH_N_P07_CESIUM:-27}"
   [ "$renderer" = cesium ] && [ "$mode" = p08 ] && n="${PE_BENCH_N_P08_CESIUM:-20}"
-  # P-07 and the timeline go over all nine locations (PE_BENCH_LOCATIONS narrows that for a diagnostic run on a partial
+  # P-07, the timeline and the constrained-client diagnostic go over all nine locations (PE_BENCH_LOCATIONS narrows that for a diagnostic run on a partial
   # output — never for an acceptance run); the others are measured at one place
-  loc="${PE_BENCH_LOCATIONS:-all}"; [ "$mode" != p07 ] && [ "$mode" != timeline ] && loc="${PE_BENCH_LOCATION:-nairobi-core}"
+  loc="${PE_BENCH_LOCATIONS:-all}"; [ "$mode" != p07 ] && [ "$mode" != timeline ] && [ "$mode" != constrained ] && loc="${PE_BENCH_LOCATION:-nairobi-core}"
   echo "── $step ($PROFILE, n=$n)"
   rc=0
   PE_BENCH_NETWORK="$NETWORK" as_user "${DISPLAY_WRAP[@]}" node "$HERE/bench.cjs" --state "$WORK/stack/state.json" --mode "$mode" --renderer "$renderer" --profile "$PROFILE" \

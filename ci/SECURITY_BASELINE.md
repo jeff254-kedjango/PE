@@ -349,3 +349,17 @@ text and an idempotency label that the scanner read as credential assignments); 
 excepted. `shellcheck` is not installed on this machine: `ci/*.sh` were checked with `bash -n` only, as the script
 says.
 
+## Status of 2026-12-06 — M7 engineering hardening on `f5f7030`
+
+`ci/security.sh` (all five checks): **24 / 24 steps pass** on the final tree. Found on the way and dispositioned (nothing
+accepted as risk; `ci/baselines/bandit.json` unchanged):
+
+* `commerce/core/rls.py` (OD-27 row-level security): 11 bandit B608 findings — policy, view, function and guard DDL
+  assembled at import time from module constants. Read in the source: no request, file or environment value reaches the
+  text; the principal is bound as a `set_config` parameter (`commerce/core/tenancy.py`). Annotated `# nosec B608: reason`
+  on each line; recorded in `ci/security/nosec-inventory.json` (13 suppressed in the file, REVIEWED).
+* `commerce/core/database.py`: a third B608 of the same kind (the append-only guard of `building_reviewer_designations`,
+  OD-30) — inventory count 2 → 3, REVIEWED.
+* Earlier the same day (2026-12-05 entry above): the 3 secret-scan false positives of commit `3a43f04` and the 5 bandit
+  pairs; still passing.
+

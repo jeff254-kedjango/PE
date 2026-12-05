@@ -409,9 +409,10 @@ def test_restricted_dwellings_never_leave_through_lookup_and_reading_them_is_aud
     # the hierarchy of the building: the part is public structure; the dwelling is withheld and only its existence class is stated
     h = api.get(f"/v1/assets/{b.wsp_id}/hierarchy", headers=api.user()).json()
     assert [(c["relation"], c["child_wsp_id"]) for c in h["children"]] == [("building_has_part", part["wsp_id"])]
-    # (WS1.b: whether dwelling records exist is itself restricted — a user is told nothing, a reviewer "withheld")
+    # (WS1.b: whether dwelling records exist is itself restricted — a user is told nothing; since twin 0018 a reviewer
+    # neither, without a reason: the read credential cannot see a restricted relation. Until 2026-12-05: "withheld")
     assert h["restricted_relations"] == "not_disclosed" and dw["wsp_id"] not in json.dumps(h) and "no ownership" in h["note"]
-    assert api.get(f"/v1/assets/{b.wsp_id}/hierarchy").json()["restricted_relations"] == "withheld"
+    assert api.get(f"/v1/assets/{b.wsp_id}/hierarchy").json()["restricted_relations"] == "not_disclosed"
     assert err(api.get(f"/v1/assets/{b.wsp_id}/hierarchy", headers=api.user(), include_restricted="true")) == (403, "forbidden")
     # a reviewer needs a stated reason; the read is recorded before the data is returned
     assert err(api.get(f"/v1/assets/{b.wsp_id}/hierarchy", include_restricted="true")) == (400, "invalid_request")
@@ -430,7 +431,7 @@ def test_restricted_dwellings_never_leave_through_lookup_and_reading_them_is_aud
         r = no_review.client.get(f"/v1/assets/{b.wsp_id}/hierarchy", params={"include_restricted": "true"},
                                  headers={**no_review.staff(), "X-Access-Reason": "no audit path"})
         assert err(r) == (503, "review_writes_unavailable")
-        assert no_review.get(f"/v1/assets/{b.wsp_id}/hierarchy").json()["restricted_relations"] == "withheld"
+        assert no_review.get(f"/v1/assets/{b.wsp_id}/hierarchy").json()["restricted_relations"] == "not_disclosed"
     finally:
         no_review.close()
     assert ops.scalar("SELECT count(*) FROM restricted_access_audit") == 1

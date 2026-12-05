@@ -347,6 +347,87 @@ async function timeline(browser, tok, origin) {
   return { measure: 'timeline (diagnostic)', timelines: out };
 }
 
+/** Diagnostic (never acceptance — 05 §1.1 does not use CPU throttling): the first 3D load on a CONSTRAINED client,
+ *  emulated on this machine. Chromium's CPU throttling (CDP Emulation.setCPUThrottlingRate: the page's renderer runs
+ *  N times slower; Chromium does not document that dedicated workers are slowed as well) and a phone-sized viewport
+ *  with a phone's device pixel ratio, on the same workload and network as P-07. Per load: navigation → `twin:3d-usable`,
+ *  the main thread's long tasks (PerformanceObserver 'longtask', ≥ 50 ms) before usable and their blocking time
+ *  (the part of each over 50 ms), the JS heap at usable, and the tab's (renderer process) resident memory — its peak
+ *  during the load and at usable. A laptop with a slowed CPU is not a phone: a phone's GPU, memory limits, thermal
+ *  behaviour and browser differ. PE_BENCH_CONSTRAINED='[{"name":…,"cpu":4,"viewport":"412x915","dpr":2.625,"mobile":true}]'
+ *  replaces the profiles below. */
+const CONSTRAINED = process.env.PE_BENCH_CONSTRAINED ? JSON.parse(process.env.PE_BENCH_CONSTRAINED) : [
+  { name: 'LC viewport, CPU as is (reference for this run)', cpu: 1, viewport: `${vw}x${vh}`, dpr: 1, mobile: false },
+  { name: 'LC viewport, CPU throttled 4x', cpu: 4, viewport: `${vw}x${vh}`, dpr: 1, mobile: false },
+  { name: 'LC viewport, CPU throttled 6x', cpu: 6, viewport: `${vw}x${vh}`, dpr: 1, mobile: false },
+  { name: 'phone-sized: 412x915 CSS px at DPR 2.625 (mobile, touch), CPU throttled 4x', cpu: 4, viewport: '412x915', dpr: 2.625, mobile: true },
+];
+const LONGTASKS = `(() => { window.__longtasks = []; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__longtasks.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true }); } catch (e) { window.__longtasks = null; } })();`;
+async function constrained(browser) {
+  if (renderer !== 'deck') throw new Error('constrained measures the twin client (deck)');
+  const out = [];
+  for (const prof of CONSTRAINED) {
+    const [w, h] = prof.viewport.split('x').map(Number);
+    for (let i = 0; i < n; i++) {
+      for (const loc of locations) {
+        const row = { profile: prof.name, cpu_throttling_rate: prof.cpu, viewport: prof.viewport, device_scale_factor: prof.dpr, mobile: !!prof.mobile, location: loc.key, repetition: i + 1 };
+        const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: prof.dpr, isMobile: !!prof.mobile, hasTouch: !!prof.mobile });
+        let sampler = null;
+        try {
+          if (CLIENT_OPTIONS) await context.addInitScript(`window.__twin3dOptions = ${JSON.stringify(CLIENT_OPTIONS)};`);
+          await context.addInitScript(LONGTASKS);
+          const page = await context.newPage();
+          const errors = [];
+          page.on('pageerror', (e) => errors.push(String(e).slice(0, 300)));
+          const cdp = await context.newCDPSession(page);
+          await cdp.send('Emulation.setCPUThrottlingRate', { rate: prof.cpu });
+          const procs = await rendererProcesses(browser);
+          let peak = 0, peakGpu = 0;
+          sampler = setInterval(() => { peak = Math.max(peak, ...procs.renderers.map(rssKb)); peakGpu = Math.max(peakGpu, ...procs.gpu.map(rssKb)); }, 250);
+          const token = await freshToken();
+          await page.goto(`${state.web_url}/?view=3d&at=${loc.center[0]},${loc.center[1]},${ZOOM}&wt=${encodeURIComponent(token)}`);
+          await page.waitForFunction(() => performance.getEntriesByName('twin:3d-usable').length > 0 || !!window.__benchError, null, { timeout: 600000, polling: 100 });
+          const failed = await page.evaluate(() => window.__benchError || null);
+          if (failed) throw new Error(`page failed: ${failed}`);
+          const atUsable = Math.max(...procs.renderers.map(rssKb));
+          const m = await page.evaluate(() => {
+            const usable = performance.getEntriesByName('twin:3d-usable')[0].startTime;
+            const lt = (window.__longtasks || []).filter(([s]) => s <= usable);
+            const s = window.__twin3dE2E.stats();
+            return { usable, longtasks: window.__longtasks === null ? null : lt, heap: performance.memory ? performance.memory.usedJSHeapSize : null,
+                     tiles_drawn: s.drawn, buildings_in_view: s.buildings };
+          });
+          clearInterval(sampler); sampler = null;
+          peak = Math.max(peak, atUsable);
+          const lt = m.longtasks || [];
+          Object.assign(row, { usable_ms: Math.round(m.usable), tiles_drawn: m.tiles_drawn, buildings_in_view: m.buildings_in_view,
+            longtasks_before_usable: m.longtasks === null ? null : lt.length, longtask_ms_before_usable: Math.round(lt.reduce((a, [, d]) => a + d, 0)),
+            blocking_ms_before_usable: Math.round(lt.reduce((a, [, d]) => a + Math.max(0, d - 50), 0)), longest_task_ms: lt.length ? Math.round(Math.max(...lt.map(([, d]) => d))) : 0,
+            js_heap_mb_at_usable: m.heap === null ? null : +(m.heap / 1e6).toFixed(1), tab_rss_mb_at_usable: +(atUsable / 1024).toFixed(1),
+            tab_rss_mb_peak_during_load: +(peak / 1024).toFixed(1), gpu_process_rss_mb_peak_during_load: +(peakGpu / 1024).toFixed(1), errors });
+        } catch (e) { row.failed = String(e).slice(0, 300); }
+        if (sampler) clearInterval(sampler);
+        await context.close();
+        out.push(row);
+        process.stderr.write(`[constrained] ${prof.name} | ${loc.key} #${i + 1}: ${row.usable_ms ?? 'FAILED ' + row.failed} ms, long tasks ${row.longtasks_before_usable} (${row.longtask_ms_before_usable} ms, longest ${row.longest_task_ms}), heap ${row.js_heap_mb_at_usable} MB, tab ${row.tab_rss_mb_at_usable} / peak ${row.tab_rss_mb_peak_during_load} MB\n`);
+      }
+    }
+  }
+  const med = (xs) => (xs.length ? pct(xs, 0.5) : null);
+  const summaryByProfile = CONSTRAINED.map((p) => {
+    const rows = out.filter((r) => r.profile === p.name && r.usable_ms !== undefined);
+    return { profile: p.name, loads: rows.length, failed: out.filter((r) => r.profile === p.name && r.failed).length,
+             usable_ms: summary(rows.map((r) => r.usable_ms), 0),
+             median_longtask_ms_before_usable: med(rows.map((r) => r.longtask_ms_before_usable)), median_blocking_ms_before_usable: med(rows.map((r) => r.blocking_ms_before_usable)),
+             median_longest_task_ms: med(rows.map((r) => r.longest_task_ms)), median_js_heap_mb_at_usable: med(rows.map((r) => r.js_heap_mb_at_usable).filter((v) => v !== null)),
+             max_tab_rss_mb_peak_during_load: rows.length ? Math.max(...rows.map((r) => r.tab_rss_mb_peak_during_load)) : null,
+             median_tab_rss_mb_at_usable: med(rows.map((r) => r.tab_rss_mb_at_usable)) };
+  });
+  return { measure: 'constrained client (DIAGNOSTIC — emulated on this laptop; not a phone, not acceptance)',
+           definition: 'per load: navigation -> twin:3d-usable; long tasks (>= 50 ms) of the page main thread before usable; JS heap (performance.memory) at usable; tab = renderer process RSS (peak sampled every 250 ms during the load, and at usable). CPU throttling: CDP Emulation.setCPUThrottlingRate on the page.',
+           profiles: CONSTRAINED, loads: out, summary_by_profile: summaryByProfile };
+}
+
 /** Diagnostic: what a frame costs, by taking parts of the scene away. deck only. */
 async function fpsprobe(browser, tok, origin) {
   if (renderer !== 'deck') throw new Error('fpsprobe measures the twin client (deck)');
@@ -620,7 +701,7 @@ async function clicks(browser, tok, origin) {
   const spin = () => { const t = process.hrtime.bigint(); let x = 0; for (let i = 0; i < 1e6; i++) x = (x + i * i) % 9973; return Number(process.hrtime.bigint() - t) / 1e6; };
   const cpuSamples = [];
   const cpuTimer = setInterval(() => cpuSamples.push([Date.now(), spin()]), 500);
-  const result = await ({ p07, p08, p10, timeline, fpsprobe, clicks, cpuprofile, layercost, gputrace }[mode])(browser, tok, origin);
+  const result = await ({ p07, p08, p10, timeline, constrained, fpsprobe, clicks, cpuprofile, layercost, gputrace }[mode])(browser, tok, origin);
   clearInterval(cpuTimer);
   const spins = cpuSamples.map(([, ms]) => ms), best = spins.length ? Math.min(...spins) : null;
   const rig = spins.length ? { what: 'a fixed CPU loop timed every 0.5 s during the measurement (node process on the client host)', samples: spins.length, fastest_ms: +best.toFixed(2), median_ms: +pct(spins, 0.5).toFixed(2),

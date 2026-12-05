@@ -756,8 +756,10 @@ def test_runtime_and_backup_roles_on_the_hardening_objects(idb):
                      ("INSERT INTO identity_policy (policy_id, policy_version) VALUES ('x', 1)", "permission denied"),
                      ("UPDATE m4_import SET completed_at = NULL, reconciliation = NULL", "twin")):
         _refused(worker, sql, why)
-    # none of the new functions runs with its owner's rights
+    # none of the new functions runs with its owner's rights (the one SECURITY DEFINER function of the schema is the
+    # audited dwelling read of twin 0018, callable by twin_reviewer only — test_dwelling_row_security.py)
     assert scalar(sup, """SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef
+                            AND p.proname <> 'twin_restricted_read'
                             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')""") == 0
     with sup.begin() as c:
         assert P.audit(c, idb.model) == []

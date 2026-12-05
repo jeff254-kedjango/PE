@@ -17,7 +17,8 @@ from PE.commerce.core.auth import (
     CommercePrincipal, get_current_principal, require_scope, require_staff,
 )
 from PE.commerce.core.config import settings
-from PE.commerce.core.database import get_db
+from PE.commerce.core import tenancy
+from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.models.boost import BOOST_TIERS
 from PE.commerce.models.seller import Seller
 from PE.commerce.schemas import boost as boost_schemas
@@ -38,7 +39,7 @@ _NOT_FOUND = "Shop or listing not found"  # uniform message — never reveals cr
 @router.post("/shops", response_model=schemas.ShopOut, status_code=201)
 def create_shop(
     body: schemas.ShopCreate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.ShopOut:
     shop = catalog.create_shop(db, principal.sub, body)
@@ -53,7 +54,7 @@ def create_shop(
 def create_listing(
     shop_id: str,
     body: schemas.ListingCreate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.ListingOut:
     try:
@@ -68,7 +69,7 @@ def create_listing(
 @router.post("/posts", response_model=schemas.ListingOut, status_code=201)
 def create_post(
     body: schemas.PostCreate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.ListingOut:
     """Publish a plain social POST to the caller's timeline (§8). Unlike a product, a post needs no
@@ -88,7 +89,7 @@ def create_post(
 def adjust_stock(
     listing_id: str,
     body: schemas.StockAdjust,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.ListingOut:
     listing = catalog.adjust_stock(db, principal.sub, listing_id, body)
@@ -101,7 +102,7 @@ def adjust_stock(
 def update_listing(
     listing_id: str,
     body: schemas.ListingUpdate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.ListingOut:
     """Edit the caller's listing (title/description/price/media/pricing/threshold/video flag). 404
@@ -116,7 +117,7 @@ def update_listing(
 @router.delete("/listings/{listing_id}", status_code=204)
 def delete_listing(
     listing_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> None:
     """Soft-delete the caller's listing (removes it from every buyer-facing lane). 404 if not owned.
@@ -130,7 +131,7 @@ def delete_listing(
 def promote_listing(
     listing_id: str,
     body: schemas.PromoteRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.ListingOut:
     """Open a "selling now" window on the caller's listing (§8 ephemerality). 404 if not owned
@@ -151,7 +152,7 @@ def promote_listing(
 @router.delete("/listings/{listing_id}/promotion", response_model=schemas.ListingOut)
 def clear_promotion(
     listing_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.ListingOut:
     """Remove any "selling now" window from the caller's listing (back to an ordinary always-on
@@ -166,7 +167,7 @@ def clear_promotion(
 def launch_flash_sale(
     listing_id: str,
     body: schemas.FlashSaleRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.ListingOut:
     """Launch a §8 flash sale (a nationwide, ≤1-hour "crazy offer") on the caller's listing. 404 if
@@ -190,7 +191,7 @@ def launch_flash_sale(
 @router.delete("/listings/{listing_id}/flash-sale", response_model=schemas.ListingOut)
 def clear_flash_sale(
     listing_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.ListingOut:
     """Remove any flash sale from the caller's listing (back to its ordinary price). 404 if not
@@ -204,7 +205,7 @@ def clear_flash_sale(
 @router.post("/boosts", response_model=boost_schemas.BoostGrantOut, status_code=201)
 def create_boost(
     body: boost_schemas.BoostRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> boost_schemas.BoostGrantOut:
     """Open a §8.3 Boost (paid-style reach in the sponsored lane) on the caller's listing or shop.
@@ -229,7 +230,7 @@ def create_boost(
 
 @router.get("/boosts/allowances", response_model=boost_schemas.BoostAllowancesOut)
 def my_boost_allowances(
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> boost_schemas.BoostAllowancesOut:
     """The caller's remaining free Boost chances per tier for the current business day. A caller
@@ -249,7 +250,7 @@ def my_boost_allowances(
 @router.delete("/boosts/{grant_id}", status_code=204)
 def revoke_boost(
     grant_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> None:
     """End a Boost early (owner-only). 404 if not owned. The spent chance is NOT refunded (reach
@@ -286,7 +287,7 @@ def boost_tiers(
 @router.get("/shops/{shop_id}/sponsored-cap", response_model=boost_schemas.CapOverrideStatusOut)
 def get_sponsored_cap(
     shop_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> boost_schemas.CapOverrideStatusOut:
     """The current per-shop sponsored-cap override status for the caller's OWN shop — a
@@ -307,7 +308,7 @@ def get_sponsored_cap(
 def apply_sponsored_cap(
     shop_id: str,
     body: boost_schemas.CapOverrideRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> boost_schemas.CapOverrideOut:
     """A seller applies for a per-shop OVERRIDE of the sponsored-lane cap on their OWN shop. Staff
@@ -323,39 +324,42 @@ def apply_sponsored_cap(
 @router.get("/admin/sponsored-caps", response_model=boost_schemas.PendingCapListOut)
 def list_pending_sponsored_caps(
     limit: int = 100,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     _staff: CommercePrincipal = Depends(require_staff),
 ) -> boost_schemas.PendingCapListOut:
     """Staff-only: the pending per-shop cap applications awaiting a decision (FIFO, bounded)."""
-    rows = boost_cap.list_pending(db, limit=limit)
-    return boost_schemas.PendingCapListOut(
-        overrides=[boost_schemas.to_cap_override_out(r) for r in rows],
-        max_cap=settings.boost_cap_override_max,
-    )
+    # Every shop's applications: the staff purpose credential (OD-28), never the runtime role.
+    with tenancy.purpose_session("staff", fallback=db) as sdb:
+        rows = boost_cap.list_pending(sdb, limit=limit)
+        return boost_schemas.PendingCapListOut(
+            overrides=[boost_schemas.to_cap_override_out(r) for r in rows],
+            max_cap=settings.boost_cap_override_max,
+        )
 
 
 @router.post("/admin/sponsored-caps/{override_id}/decide", response_model=boost_schemas.CapOverrideOut)
 def decide_sponsored_cap(
     override_id: str,
     body: boost_schemas.CapOverrideDecision,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     staff: CommercePrincipal = Depends(require_staff),
 ) -> boost_schemas.CapOverrideOut:
     """Staff-only: approve (with an absolute approved_cap, clamped to boost_cap_override_max) or
     reject a pending per-shop cap application. 404 if the id doesn't exist. Only an approval with a
     positive cap ever reaches the feed hot path."""
-    row = boost_cap.decide_override(
-        db, staff.sub, override_id, approve=body.approve, approved_cap=body.approved_cap,
-    )
-    if row is None:
-        raise HTTPException(status_code=404, detail=_NOT_FOUND)
-    return boost_schemas.to_cap_override_out(row)
+    with tenancy.purpose_session("staff", fallback=db) as sdb:      # OD-28: the staff purpose credential
+        row = boost_cap.decide_override(
+            sdb, staff.sub, override_id, approve=body.approve, approved_cap=body.approved_cap,
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail=_NOT_FOUND)
+        return boost_schemas.to_cap_override_out(row)
 
 
 @router.post("/sellers/me/stock/bulk-csv", response_model=schemas.BulkStockOut)
 def bulk_update_stock(
     body: schemas.BulkStockIn,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.BulkStockOut:
     """Apply a `listing_id,stock_qty` CSV to the caller's listings in one transaction
@@ -380,7 +384,7 @@ def bulk_update_stock(
 def my_low_stock(
     floor: int = 5,
     limit: int = 50,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.LowStockOut:
     """The caller's active PRODUCT listings at or below the threshold (§8 Chunk E2).
@@ -419,7 +423,7 @@ def my_low_stock(
 
 @router.get("/sellers/me/credit-profile", response_model=weesstock_schemas.CreditProfileOut)
 def my_credit_profile(
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> weesstock_schemas.CreditProfileOut:
     """The caller's OWN WeesStock credit profile (§WeesStock F2).
@@ -448,7 +452,7 @@ def my_credit_profile(
 
 @router.get("/shops/mine", response_model=schemas.StorefrontOut)
 def my_storefront(
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.StorefrontOut:
     """The caller's own storefront — every shop and ALL listings (in- and out-of-stock), with
@@ -464,7 +468,7 @@ def my_storefront(
 @router.get("/sellers/{seller_id}/storefront", response_model=schemas.PublicStorefrontOut)
 def public_storefront(
     seller_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     # Any authenticated buyer may view any seller's PUBLIC profile — only the audience scope is
     # required, NOT create:trades (that gates write/owner views). Commerce fails closed (no
     # public, token-less endpoints).
@@ -485,7 +489,7 @@ def public_storefront(
 @router.get("/shops/{shop_id}/profile", response_model=schemas.ShopProfileOut)
 def shop_profile(
     shop_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     # A buyer action — any authenticated user may view any shop's public profile card; only the
     # audience scope is required (NOT create:trades). Commerce fails closed (no token-less reads).
     principal: CommercePrincipal = Depends(get_current_principal),
@@ -511,7 +515,7 @@ def shop_profile(
 @router.post("/shops/by-property", response_model=schemas.ShopsByPropertyResponse)
 def shops_by_property(
     body: schemas.ShopsByPropertyRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     # A read: any authenticated caller with the audience scope may ask which footprints are shops
     # (NOT create:trades — this is not a write/owner view). Commerce fails closed (no token-less
     # reads). This is the S2S entry the weespas map aggregator calls with a minted read:feed token.
@@ -545,7 +549,7 @@ def shops_by_property(
 @router.post("/shops/by-building", response_model=schemas.ShopsByBuildingResponse)
 def shops_by_building(
     body: schemas.ShopsByBuildingRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     # A read, same trust class as /shops/by-property: the audience scope suffices (NOT
     # create:trades). Commerce fails closed (no token-less reads).
     principal: CommercePrincipal = Depends(get_current_principal),
@@ -591,7 +595,7 @@ def shops_by_building(
 @router.get("/shops/{shop_id}/building", response_model=schemas.ShopBuildingOut)
 def shop_building(
     shop_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     # A read (same trust class as /shops/by-property and the shop profile card): the audience
     # scope suffices. A shop's building is not confidential — its lat/lng are already in ShopOut.
     principal: CommercePrincipal = Depends(get_current_principal),
@@ -612,14 +616,19 @@ def shop_building(
     )
 
 
+# The shop OWNER'S Weespas account id is an owner identifier: it is never shown to buyers or the public. Only the
+# Weespas contact uplink — server side — needs it, to address the owner's own SSE channel. Weespas mints this scope
+# for that one server-side call and never puts it in the token a user receives (/api/v1/commerce/session-token
+# issues read:feed + create:trades). Until 2026-12-05 the audience scope sufficed, so any signed-in user could
+# resolve any shop to its owner's account id with their own session token.
+SHOP_OWNER_RESOLVE_SCOPE = "resolve:shop-owner"
+
+
 @router.get("/shops/{shop_id}/seller", response_model=schemas.ShopSellerOut)
 def shop_seller(
     shop_id: str,
-    db: Session = Depends(get_db),
-    # A read (same trust class as /shops/by-property): the audience scope suffices, NOT
-    # create:trades. This is the S2S entry the weespas contact uplink calls with a minted
-    # read:feed token to learn the shop owner's channel. Commerce fails closed (no token-less read).
-    principal: CommercePrincipal = Depends(get_current_principal),
+    db: Session = Depends(scoped_db),
+    principal: CommercePrincipal = Depends(require_scope(SHOP_OWNER_RESOLVE_SCOPE)),
 ) -> schemas.ShopSellerOut:
     """Resolve a shop to its owning seller's weespas ``user_uuid`` — §8.1b pair-radiate.
 
@@ -636,7 +645,7 @@ def shop_seller(
 @router.get("/shops/@{handle}/storefront", response_model=schemas.PublicStorefrontOut)
 def storefront_by_handle(
     handle: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     # Same trust class as GET /sellers/{seller_id}/storefront — audience scope only, not
     # create:trades. Commerce fails closed (no token-less reads).
     principal: CommercePrincipal = Depends(get_current_principal),
@@ -674,7 +683,7 @@ def storefront_by_handle(
 @router.get("/shops/handle-available", response_model=schemas.HandleAvailability)
 def handle_available(
     handle: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     # Any authenticated caller can probe (a seller composing their handle in the create-shop UI
     # needs this before they commit). Audience scope only. Rate-limiting is a downstream concern
     # (nginx/cloudflare); this endpoint does a single indexed SELECT so a burst is cheap.
@@ -704,7 +713,7 @@ def handle_available(
 def claim_handle(
     shop_id: str,
     body: schemas.HandleClaim,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     # Owner-only mutation — same scope as every other write on this router.
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.ShopOut:
@@ -729,7 +738,7 @@ def claim_handle(
 @router.post("/shops/{shop_id}/follow", response_model=schemas.FollowToggleOut)
 def toggle_follow(
     shop_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     # Following is a BUYER action (the §8 "Notify" button), open to any authenticated user — no
     # seller scope. Idempotent; a double-follow stays following.
     principal: CommercePrincipal = Depends(get_current_principal),

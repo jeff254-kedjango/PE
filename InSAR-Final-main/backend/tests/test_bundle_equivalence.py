@@ -86,5 +86,13 @@ def test_vectorized_bundle_is_byte_identical_to_the_per_building_builder(tmp_pat
                     "processing_mode": "none"}
             assert main._build_bundle(con, code, prov) == reference._build_bundle(con, code, prov), code
             assert main._build_bundle(con, code, None) == reference._build_bundle(con, code, None), code
+            # with an identity map: linked, unresolved, and two records linked to ONE wsp_id (kept apart)
+            ids = [r[0] for r in con.execute("SELECT building_id FROM buildings WHERE aoi_code = ? ORDER BY 1 LIMIT 5",
+                                             [code]).fetchall()]
+            links = {(code, ids[0]): "wsp:building:01HZZZZZZZZZZZZZZZZZZZZZZA",
+                     (code, ids[2]): "wsp:building:01HZZZZZZZZZZZZZZZZZZZZZZB",
+                     (code, ids[3]): "wsp:building:01HZZZZZZZZZZZZZZZZZZZZZZA", ("other", ids[1]): "wsp:building:01HZZZZZZZZZZZZZZZZZZZZZZC"}
+            assert (main._build_bundle(con, code, prov, links, "note")
+                    == reference._build_bundle(con, code, prov, links, "note")), code
     finally:
         con.close()

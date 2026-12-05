@@ -703,3 +703,33 @@ and on PostgreSQL).
 | M7H-WFE | Weespas frontend (unchanged by this work) | `ci/test-frontend.sh weespas-frontend`, four runs | typecheck, lint ratchet, build: pass. Unit: 1 – 6 different 5 s timeouts per run of 1611; 1611 / 1611 with four workers | **FAIL** as executed on this machine (timing under full parallelism); not a change of this work |
 | M7H-DEV | Local developer stack | launchers started on their ports, health, sign-in, cross-service tokens and revocation over HTTP, shutdown | all API services and both frontends verified; Celery workers **BLOCKED** (Redis 6.0.16 < 6.2 needed by the locked kombu); Mobility **NOT VERIFIED** (no environment) | **PASS** for the verified parts (`dev/README.md`) |
 
+## 13. M7 engineering hardening, completion and verification (2026-12-05 / 06; tree `f5f7030` + uncommitted changes)
+
+**Correction of the record above (dated, not a rewrite).** §12 describes "tree `3a43f04` + uncommitted changes". That
+work was afterwards checkpointed by the Project Owner as commit `f5f7030` ("Checkpoint M7 implementation before engineering
+hardening"). A commit is a checkpoint, **not an Owner acceptance**: every status of §12 keeps the meaning it had, and
+§12's PRIV-05 / OD-12 rows are superseded only by what this section records. Record: [17](17-m7-engineering-hardening-2026-12-05.md)
+(defects fixed, guarantees and residuals, the Owner decision register). Evidence of every run below: `~/.local/share/pe-evidence/m7-engineering-hardening-2026-12-05/`.
+
+Every result below was executed on 2026-12-05 / 06 against the working tree (checkpoint `f5f7030` + the uncommitted
+hardening), on throwaway PostgreSQL 14 + PostGIS 3 clusters and Redis instances started by the scripts, with synthetic
+fixtures only. The machine carried load from processes outside this session for most of the day (load average 10 – 30).
+
+| ID | Area | What was run (final, complete) | Result | Status |
+|---|---|---|---|---|
+| M7E-TWIN | Twin backend incl. D-1/D-2, authority (0017 + **0019**), reference trust (**0020**), dwelling row security (**0018**), project-held privacy, lifecycle status | `ci/test-backend.sh twin` | 958 passed, 0 failed, 0 skipped; m3qa / downloader / rainfall unittest steps pass | **PASS** |
+| M7E-COM | Commerce incl. OD-27 RLS, OD-28 purpose roles, OD-30 reviewer designation, partial release, WP-C7 | `ci/test-backend.sh commerce` | SQLite 1365 / 1365; PostgreSQL + PostGIS 1362 / 1362 (3 SQLite-only tests deselected by the script); 0 skipped. The first final run had 2 failures, both fixed and re-run: a contract test faking the database (adapted to the new identity-status lookup) and a test-harness defect (the fake authority's listen backlog of 5 against 12 concurrent connections) | **PASS** |
+| M7E-WSP | Weespas backend incl. document row security, shop-owner scope, unmeasured-building resolver | `ci/test-backend.sh weespas` | 1457 / 1457, 0 skipped | **PASS** |
+| M7E-WSPG | Weespas on real PostgreSQL incl. 42 document row-security tests, preflight row-security check, backup / restore drill with the all-rows integrity read | `ci/test-backend.sh weespas-postgres` | 809 / 809, 0 skipped (the complete suite — the previous evaluation had only a targeted re-run) | **PASS** |
+| M7E-INS | InSAR backend incl. real-GDAL mosaic (9, required), currentness (4), route gates (18), multi-slice (26) | `ci/test-backend.sh insar` | 696 / 696, 0 skipped | **PASS** |
+| M7E-INSFE | InSAR frontend incl. the 3D client's bundle split | `ci/test-frontend.sh insar-frontend` | 230 / 230; locked `npm ci`, floor, production build pass | **PASS** (one 1 s wait timeout seen once by the M6 workstream at load ≈ 20 did not recur: suspected load sensitivity, NOT VERIFIED) |
+| M7E-WFE | Weespas frontend | `ci/test-frontend.sh weespas-frontend`, twice | 1611 / 1611 both times; typecheck, lint ratchet, floor, build pass. Root cause of the earlier timeouts measured and fixed (worker bound) | **PASS** |
+| M7E-E2E | Twin browser suite (identity review, 3D view) | `ci/test-twin-e2e.sh` | 23 / 23 after the spec was updated to the database-enforced reviewer behaviour (the first run failed exactly there) | **PASS** |
+| M7E-XS | Cross-service release | `ci/test-cross-service.sh release` | revocation 61 / 61, concurrent start-up, WS2 identity 127 / 127 (real Commerce export → Twin → Commerce apply; stale refusal; designated-reviewer refusals and acceptance) | **PASS** |
+| M7E-XSX | Cross-service extended | `ci/test-cross-service.sh extended` | revocation with the previous release's Commerce 71 / 71; 3 concurrent start-up trials; database partition (tc netem, unprivileged namespaces) for Weespas and Commerce | **PASS** |
+| M7E-SEC | Security and dependencies | `ci/security.sh` (all checks) | 24 / 24 steps; bandit 196 (baseline 199, no pair worse); every suppression reviewed (`ci/security/nosec-inventory.json`) | **PASS** |
+| M7E-PRIV-05 | Dwelling rows protected against direct database reads (supersedes §12 PRIV-05 FAIL / BLOCKED) | twin suite: `test_database_privilege_boundary.py`, `test_dwelling_row_security.py`, `test_dwelling_access_matrix.py` | `twin_api`, `twin_reviewer`, `twin_contributor` read 0 dwelling rows on every path incl. views and COPY; the worker keeps registration access; a reviewer reads through one audited function | **PASS** (the Owner's sub-decisions of OD-12 remain — 17 §3) |
+| M7E-CELERY | Celery workers (Weespas, InSAR) | — | locked Kombu 5.7.0 needs Redis ≥ 6.2; machine has 6.0.16; `dev/scripts/install-redis-local.sh` prepared, not run (a download and build were not permitted in this session) | **BLOCKED** |
+| M7E-M6 | M6 P-07 / P-08 / P-09 (targets unchanged) — separate acceptance track | `run-profile.sh LC … p07-deck p08-deck` on the final client build | P-07 n = 100: P75 10.6 s, P95 15.9 s; P-08 20 runs, 16,358 frames (< 30,000 required): 20 FPS, P95 133.3 ms; P-09 P95 442.9 MB. **Disturbed rig** (the idle check never passed in 3 h; CPU probe 43 % of samples > 4 × the fastest) | P-07 **FAIL**, P-08 **FAIL** as measured; P-09 **PASS**; reference device **NOT VERIFIED**; SC **BLOCKED**. Record: 14 §15 |
+| M7E-REAL | Real HyP3 / Sentinel-1 checks, D-3, phones | — | deliberately sequenced after engineering (`InSAR-Final-main/docs/REAL_DATA_CHECKS.md`) | **NOT RUN** |
+

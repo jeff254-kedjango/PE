@@ -263,7 +263,7 @@ def test_ordinary_review_correction_and_d1_retirement_are_not_obstructed(ops_una
     assert integrity(o)["status"] == "PASS"
 
 
-def test_with_an_authority_on_record_the_mechanism_works_and_a_withdrawn_one_no_longer_does(ops_unauthorised):
+def test_with_an_authority_on_record_the_mechanism_works_for_its_operation_and_scope_only(ops_unauthorised):
     """What an Owner decision would switch on — exercised with a TEST authority on fixture evidence, split only."""
     o = ops_unauthorised
     s, parent, p, payload = _split_case(o)
@@ -275,9 +275,129 @@ def test_with_an_authority_on_record_the_mechanism_works_and_a_withdrawn_one_no_
     res = decide(o, p, "split", key="split-authorised-1", reason="one outline over two separate houses", payload=payload)
     assert res["status"] == "applied", res
     assert status(o, parent.wsp_id) == "split"
-    # a later version that is withdrawn does not revive anything; the earlier row still stands (rows are append-only)
+    # (withdrawal and its timing are tested directly below: test_an_authority_* / test_a_withdrawal_*)
     assert o.scalar("SELECT twin_identity_operation_authorised('split', 'test_fixture')") is True
     assert o.scalar("SELECT twin_identity_operation_authorised('split', 'production')") is False      # a scope is not another
+
+
+# ---- the authority record itself: period, withdrawal, operation, scope, append-only (database time throughout) --------
+def _authority(db, operation: str, version: int, *, effective: str, withdrawn: str = "NULL", scope: str = "test_fixture") -> None:
+    """One authority row, written as the migration credential (the only one that can). `effective` / `withdrawn` are SQL
+    expressions evaluated by the DATABASE (now() ± interval) — never the test process's clock. Test scope only."""
+    assert scope == "test_fixture", "tests never write a production authority"
+    mig = db.migration_engine()
+    try:
+        with mig.begin() as c:
+            c.execute(text(f"""
+                INSERT INTO identity_operation_authority (operation, scope, authority_version, conditions, approval_ref,
+                                                          approved_at, effective_from, withdrawn_at)
+                VALUES (:op, :scope, :v, 'ARTIFICIAL test authority: exercises the mechanism on fixture evidence only',
+                        'TEST FIXTURE — approved for automated tests only; not an owner policy', now() - interval '2 hours',
+                        {effective}, {withdrawn})"""), {"op": operation, "scope": scope, "v": version})   # nosec B608: test-local SQL constants
+    finally:
+        mig.dispose()
+
+
+def _authorised(db) -> dict:
+    eng = db.superuser()
+    try:
+        with eng.connect() as c:
+            return {(op, sc): c.execute(text("SELECT twin_identity_operation_authorised(:o, :s)"), {"o": op, "s": sc}).scalar()
+                    for op in ("split", "physical_merge") for sc in ("test_fixture", "production")}
+    finally:
+        eng.dispose()
+
+
+def test_an_authority_is_effective_only_from_its_start_until_its_withdrawal_and_only_for_its_operation_and_scope(new_twin):
+    db = new_twin()
+    none = {k: False for k in _authorised(db)}
+    assert _authorised(db) == none
+    _authority(db, "split", 1, effective="now() + interval '1 hour'")                       # not yet in force
+    assert _authorised(db) == none
+    _authority(db, "physical_merge", 1, effective="now() - interval '1 hour'", withdrawn="now() - interval '1 minute'")
+    assert _authorised(db) == none                                                          # withdrawn in the past
+    _authority(db, "physical_merge", 2, effective="now() - interval '1 minute'", withdrawn="now() + interval '1 hour'")
+    got = _authorised(db)                                                                   # in force until its withdrawal
+    assert got[("physical_merge", "test_fixture")] is True
+    # exactly its operation and scope: never the other operation, never production evidence
+    assert got[("split", "test_fixture")] is False and got[("physical_merge", "production")] is False
+    assert got[("split", "production")] is False
+    # a withdrawal cannot precede the start of the period
+    with pytest.raises(DBAPIError, match="check"):
+        _authority(db, "split", 2, effective="now()", withdrawn="now() - interval '1 second'")
+
+
+def test_a_withdrawal_is_a_new_version_and_ends_an_authority_that_had_no_end(new_twin):
+    """The table is append-only (no UPDATE, no DELETE — not even for the migration credential), so an authority is
+    withdrawn by recording a NEW version. The latest version in force decides: a withdrawal ends an earlier open-ended
+    authority; a version dated in the future changes nothing until it starts; a later grant re-authorises."""
+    db = new_twin()
+    _authority(db, "split", 1, effective="now() - interval '1 hour'")                       # open-ended
+    assert _authorised(db)[("split", "test_fixture")] is True
+    _authority(db, "split", 2, effective="now() + interval '1 hour'", withdrawn="now() + interval '1 hour'")
+    assert _authorised(db)[("split", "test_fixture")] is True                               # a future withdrawal: not yet
+    _authority(db, "split", 3, effective="now() - interval '1 second'", withdrawn="now() - interval '1 second'")
+    assert _authorised(db)[("split", "test_fixture")] is False                              # withdrawn now
+    _authority(db, "split", 4, effective="now() - interval '1 second'")
+    assert _authorised(db)[("split", "test_fixture")] is True                               # granted again, by a new version
+    assert _authorised(db)[("physical_merge", "test_fixture")] is False                     # never the other operation
+    # the record of all four versions is kept, and none of it can be rewritten — not even by the migration credential
+    mig = db.migration_engine()
+    try:
+        for sql in ("UPDATE identity_operation_authority SET withdrawn_at = now() WHERE authority_version = 1",
+                    "DELETE FROM identity_operation_authority WHERE authority_version = 3",
+                    "TRUNCATE identity_operation_authority"):
+            with pytest.raises(DBAPIError, match="append-only"), mig.begin() as c:
+                c.execute(text(sql))
+    finally:
+        mig.dispose()
+    eng = db.superuser()
+    try:
+        with eng.connect() as c:
+            assert c.execute(text("SELECT count(*) FROM identity_operation_authority")).scalar() == 4
+    finally:
+        eng.dispose()
+
+
+def test_no_runtime_or_backup_credential_can_record_or_change_an_authority(new_twin):
+    db = new_twin()
+    _authority(db, "split", 1, effective="now() - interval '1 hour'")
+    roles = (*db.model.readwrite, *db.model.readonly, *db.model.submitter_roles, db.model.backup)
+    stmts = ("INSERT INTO identity_operation_authority (operation, scope, authority_version, conditions, approval_ref, approved_at, "
+             "effective_from) VALUES ('physical_merge', 'test_fixture', 1, 'self-granted by a runtime credential', 'none', now(), now())",
+             "UPDATE identity_operation_authority SET withdrawn_at = NULL",
+             "DELETE FROM identity_operation_authority",
+             "SET ROLE twin_owner")
+    for role in roles:
+        eng = db.engine(role)
+        try:
+            for sql in stmts:
+                with pytest.raises(DBAPIError, match="permission denied"), eng.begin() as c:
+                    c.execute(text(sql))
+        finally:
+            eng.dispose()
+    assert _authorised(db) == {("split", "test_fixture"): True, ("split", "production"): False,
+                               ("physical_merge", "test_fixture"): False, ("physical_merge", "production"): False}
+
+
+def test_a_withdrawn_authority_refuses_the_operation_end_to_end(ops_unauthorised):
+    """The worker and the database read the same function: once withdrawn, a split is refused again — and the database
+    refuses it even when the application check is bypassed."""
+    o = ops_unauthorised
+    _, parent, p, payload = _split_case(o)
+    _authority(o.db, "split", 1, effective="now() - interval '1 hour'")
+    _authority(o.db, "split", 2, effective="now() - interval '1 second'", withdrawn="now() - interval '1 second'")
+    res = decide(o, p, "split", key=_label("withdrawn", "split"), reason="after the authority was withdrawn", payload=payload)
+    assert res["status"] == "refused" and OPEN in res["refusal"] and status(o, parent.wsp_id) == "active"
+    eng = o.worker()
+    try:
+        with pytest.raises(DBAPIError, match="is not authorised for test_fixture evidence"), eng.begin() as c:
+            c.execute(text("INSERT INTO asset_lineage (event_type, from_assets, to_assets, evidence_ref) "
+                           "SELECT 'split', ARRAY[a.asset_uid], ARRAY[b.asset_uid, c2.asset_uid], 'direct SQL after withdrawal' "
+                           "FROM asset a, asset b, asset c2 WHERE a.wsp_id = :p AND b.wsp_id <> :p AND c2.wsp_id NOT IN (:p, b.wsp_id) "
+                           "LIMIT 1"), {"p": parent.wsp_id})
+    finally:
+        eng.dispose()
 
 
 # ---- the production path: only what migrations installed decides ----------------------------------------------------

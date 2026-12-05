@@ -29,11 +29,13 @@ public identifiers are ``business_id`` and ``trading_name``.
 """
 import uuid
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import (
+    DDL, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, event,
+)
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
-from PE.commerce.core.database import Base, utcnow
+from PE.commerce.core.database import DESIGNATION_GUARD_TRIGGER, Base, utcnow
 
 BUSINESS_ACTIVE = "active"          # the only status M7 writes; a business lifecycle arrives with M8 / M9
 
@@ -141,3 +143,57 @@ class ShopBuildingReview(Base):
     __table_args__ = (
         Index("ix_shop_building_reviews_state", "state"),
     )
+
+
+# ----------------------------- OD-30: who may decide a building review -----------------------------
+DESIGNATE, WITHDRAW = "designate", "withdraw"
+
+
+class BuildingReviewerDesignation(Base):
+    """The Project Owner's designation of a building-review reviewer (OD-30 direction, 2026-12-05) — APPEND-ONLY,
+    MIGRATION-ONLY.
+
+    Accepting a building review (services/building_identity.py ``accept_review``) requires a reviewer the Owner
+    designated, identified by a WEESPAS-VERIFIED subject (the token ``sub`` the session authority confirmed at the
+    time of the decision) — never by the free-text ``--actor`` label, never by a Weespas role (staff / admin) or a
+    Commerce role (Manager does not exist yet). The default is NO reviewer: an empty table refuses every operator.
+
+    One row per decision, never updated or deleted (a withdrawal is a new row with ``action = 'withdraw'``):
+    a subject is designated while its LATEST row (``id`` order) is a ``designate`` whose ``effective_from`` has come.
+    ``recorded_at`` / ``effective_from`` are DATABASE time (server defaults; nothing the operator types).
+
+    Who writes it: ONLY the migration credential (the owner role) through
+    ``python -m PE.commerce.scripts.building_references designate-reviewer | withdraw-reviewer`` — the runtime and
+    service roles may only read it (ops/db/privileges.py COMMERCE.migration_only / append_only, plus the guard
+    trigger ``trg_building_reviewer_designations_append_only`` that refuses UPDATE / DELETE / TRUNCATE for every
+    role, the owner included). No migration, seed or fixture installs a row (tests/test_reviewer_designation.py)."""
+    __tablename__ = "building_reviewer_designations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    subject = Column(String(255), nullable=False, index=True)
+    action = Column(String(16), nullable=False)
+    designated_by = Column(String(200), nullable=False)              # the Owner (or delegate) who decided — text
+    approval_reference = Column(String(200), nullable=False)         # where the Owner's decision is recorded
+    recorded_by = Column(String(128), nullable=True)                 # the database login that wrote the row
+    recorded_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    effective_from = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("action IN ('designate', 'withdraw')", name="ck_reviewer_designation_action"),
+        CheckConstraint("length(trim(subject)) > 0", name="ck_reviewer_designation_subject"),
+        CheckConstraint("length(trim(approval_reference)) > 0", name="ck_reviewer_designation_approval"),
+        CheckConstraint("length(trim(designated_by)) > 0", name="ck_reviewer_designation_by"),
+    )
+
+
+# PostgreSQL: core/database.py POSTGRES_DESIGNATION_GUARD_DDL (additive DDL; a registered guard in
+# ops/db/privileges.py COMMERCE).
+# SQLite (development / tests): the same rule, created with the table.
+SQLITE_DESIGNATION_GUARD_DDL: tuple[str, ...] = (
+    f"CREATE TRIGGER IF NOT EXISTS {DESIGNATION_GUARD_TRIGGER}_u BEFORE UPDATE ON building_reviewer_designations "
+    "BEGIN SELECT RAISE(ABORT, 'building_reviewer_designations is append-only'); END",
+    f"CREATE TRIGGER IF NOT EXISTS {DESIGNATION_GUARD_TRIGGER}_d BEFORE DELETE ON building_reviewer_designations "
+    "BEGIN SELECT RAISE(ABORT, 'building_reviewer_designations is append-only'); END",
+)
+for _stmt in SQLITE_DESIGNATION_GUARD_DDL:
+    event.listen(BuildingReviewerDesignation.__table__, "after_create", DDL(_stmt).execute_if(dialect="sqlite"))

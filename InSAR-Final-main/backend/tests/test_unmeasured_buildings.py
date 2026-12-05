@@ -254,3 +254,23 @@ def test_json_endpoints_return_null_and_summary_excludes_unmeasured(dead_buildin
     assert dead and dead[0].latest_composite_risk is None
     assert dead[0].latest_velocity_mm_yr is None and dead[0].latest_coherence is None
     json.dumps([b.model_dump() for b in rows], allow_nan=False)   # strict JSON serialisable
+
+
+def test_an_unmeasured_building_has_no_tier_in_the_bundle_unless_a_structural_flag_gives_one(dead_building):
+    """2026-12-05: a building without a measured pixel and without an UNSAFE / AUTH_UNSAFE flag is served with
+    danger_level DANGER_NO_DATA (255) — whether the generation stores NULL (joins since then) or the legacy 0."""
+    from app import main as app_main
+    con, aoi, bid = dead_building
+    for stored in (0, None):
+        con.execute("UPDATE buildings SET danger_level = ?, structural_flag_state = 0 WHERE building_id = ?", [stored, bid])
+        arrays = _decode(app_main._build_bundle(con, aoi))
+        row = int(np.where(arrays["building_id"] == bid)[0][0])
+        assert arrays["danger_level"][row] == app_main.DANGER_NO_DATA == 255
+        assert (np.delete(arrays["danger_level"], row) <= 4).all()      # measured buildings keep their tier
+    # a CLEARED flag (1) gives no tier either; an UNSAFE flag (2) keeps the tier the flag set (HIGH)
+    con.execute("UPDATE buildings SET danger_level = 0, structural_flag_state = 1 WHERE building_id = ?", [bid])
+    arrays = _decode(app_main._build_bundle(con, aoi))
+    assert arrays["danger_level"][int(np.where(arrays["building_id"] == bid)[0][0])] == 255
+    con.execute("UPDATE buildings SET danger_level = 3, structural_flag_state = 2 WHERE building_id = ?", [bid])
+    arrays = _decode(app_main._build_bundle(con, aoi))
+    assert arrays["danger_level"][int(np.where(arrays["building_id"] == bid)[0][0])] == 3

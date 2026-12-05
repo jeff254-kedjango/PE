@@ -38,7 +38,9 @@ _FUNCTIONS_AFTER_0010 = ("twin_contribution_submission_stamp", "twin_contributio
                          # twin 0015 (Owner decisions D-1 / D-2): the guard it adds to a table that exists at version 10
                          "twin_match_label_separation",
                          # twin 0017 (M7 hardening): the authority check on asset_lineage, a table that exists at version 10
-                         "twin_asset_lineage_operation_authority")
+                         "twin_asset_lineage_operation_authority",
+                         # twin 0020 (M7 hardening): who may record an independent reference, on a table that exists at 10
+                         "twin_match_label_set_check")
 
 
 def MODEL_AT_0010(model):

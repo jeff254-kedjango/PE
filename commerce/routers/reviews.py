@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from PE.commerce.core.auth import CommercePrincipal, get_current_principal
 from PE.commerce.core.config import settings
-from PE.commerce.core.database import get_db
+from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas import review as schemas
 from PE.commerce.services import reviews
 
@@ -22,7 +22,7 @@ router = APIRouter(tags=["reviews"])
 def create_review(
     order_id: str,
     body: schemas.ReviewCreate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> schemas.ReviewOut:
     try:
@@ -39,7 +39,7 @@ def seller_reviews(
     seller_id: str,
     cursor: str | None = Query(default=None),
     limit: int | None = Query(default=None, gt=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> schemas.SellerReviewsPage:
     """A seller's reviews newest-first, with an aggregate rating summary. An unknown/unrated
@@ -52,6 +52,6 @@ def seller_reviews(
     )
     return schemas.SellerReviewsPage(
         summary=schemas.RatingSummary(average=avg, count=count),
-        items=[schemas.to_review_out(r) for r in rows],
+        items=[schemas.to_public_review_out(r) for r in rows],
         next_cursor=next_cursor,
     )

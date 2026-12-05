@@ -26,7 +26,10 @@ this module (the technique of models/building_identity.py). A raw SQL / bulk UPD
 `listing_withdrawn` / `listing_reactivated` events itself.
 
 PRIVACY: `uploaded_by_user_id`, `original_filename` and `storage_key` are never serialized to
-anyone but the listing's owner (`storage_key` to nobody); nothing here is logged.
+anyone but the listing's owner (`storage_key` to nobody); nothing here is logged. Since revision
+c1d2e3f4a5b6 PostgreSQL enforces who may read and write these rows too (row-level security by a
+transaction-local principal: models/property_document_security.py, core/db_context.py); the withdrawal
+listener below records its events under the `listing_state` principal of the one listing it concerns.
 
 Alembic-managed (migrations/env.py MANAGED_TABLES; revision a0b1c2d3e4f5), and — like every table
 on Base.metadata — created by `create_tables()` on a fresh install.
@@ -41,6 +44,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
+from PE.weespas.core import db_context
 from PE.weespas.core.database import Base, guard_on_create
 from PE.weespas.models.property import Property
 
@@ -214,7 +218,17 @@ def _record_listing_withdrawal_in_document_history(mapper, connection, target) -
         return
     if not _documents_table_exists(connection):
         return
+    # PostgreSQL row-level security: whoever changes the listing (its owner, an administrator, a job),
+    # this ONE purpose may read the listing's non-deleted documents and append exactly these events —
+    # under the `listing_state` principal for this listing, for these statements only; the session's
+    # own principal is restored afterwards, in the same transaction (core/db_context.py).
+    session = sa_inspect(target).session
+    restore = db_context.current(session) if session is not None else db_context.NONE
+    with db_context.temporarily(connection, db_context.listing_state(target.id), restore):
+        _append_listing_state_events(connection, target, new_active)
 
+
+def _append_listing_state_events(connection, target, new_active: bool) -> None:
     docs, events = PropertyDocument.__table__, PropertyDocumentEvent.__table__
     rows = connection.execute(
         select(docs.c.id, docs.c.visibility, func.max(events.c.effective_at))

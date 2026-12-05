@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from PE.commerce.core.auth import CommercePrincipal, get_current_principal
-from PE.commerce.core.database import get_db
+from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas.trending import TrendingSlate, to_trending_slate
 from PE.commerce.services import trending, trending_cache
 
@@ -26,7 +26,7 @@ router = APIRouter(prefix="/trending", tags=["trending"])
 def get_trending(
     lat: float = Query(..., ge=-90.0, le=90.0),
     lng: float = Query(..., ge=-180.0, le=180.0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> TrendingSlate:
     # Compute the locality bucket up front so we can probe the shared cache BEFORE touching the DB.

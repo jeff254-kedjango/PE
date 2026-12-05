@@ -295,9 +295,14 @@ def test_backup_as_the_backup_role_and_a_restore_drill(installed, tmp_path):
     from PE.commerce.services import proximity, settlement
     from PE.ops.backup import pg_restore_drill
 
+    from PE.commerce.core import tenancy
+
     rt = create_engine(installed.url(installed.app))
     tag = uuid.uuid4().hex[:6]
     with sessionmaker(bind=rt)() as db:
+        # OD-27 (2026-12-05): the runtime role writes only as a verified principal — the seller for its catalogue,
+        # the buyer for the sale (core/tenancy.py) — as the API does.
+        tenancy.bind(db, tenancy.principal_scope(f"seller-{tag}"))
         seller = Seller(user_uuid=f"seller-{tag}", display_name="Drill Seller")
         db.add(seller)
         db.flush()
@@ -310,6 +315,7 @@ def test_backup_as_the_backup_role_and_a_restore_drill(installed, tmp_path):
         proximity.set_location(li, -1.2921, 36.8219)
         db.add(li)
         db.commit()
+        tenancy.bind(db, tenancy.principal_scope(f"buyer-{tag}"))
         order = settlement.open_order(db, f"buyer-{tag}", li.id, offer_cents=None, idem_key=f"o-{tag}")
         settled = settlement.settle(db, f"buyer-{tag}", order.id, idem_key=f"s-{tag}")
         assert settled.status == "SETTLED"
@@ -337,15 +343,21 @@ def test_backup_as_the_backup_role_and_a_restore_drill(installed, tmp_path):
         assert report["ok"] is True, json.dumps(report, indent=2)
         assert report["phases"]["app"]["integrity"] == {"order_event_chain_breaks": 0,
                                                         "receipts_not_bound_to_settle_ok": 0}
+        # …and they were clean because they READ every row, not because row security hid them (2026-12-05: under
+        # OD-27 the runtime role without a principal sees none, and this check had passed on an empty read)
+        assert report["phases"]["app"]["examined"] == {"order_events": manifest["row_counts"]["order_events"],
+                                                       "receipts": manifest["row_counts"]["receipts"]}
         print("COMMERCE DRILL " + json.dumps({"rto_seconds": report["rto_seconds"],
                                               "phases": {k: v["seconds"] for k, v in report["phases"].items()}}))
     finally:
         _admin(f"DROP DATABASE IF EXISTS {target} WITH (FORCE)")
 
 
-def test_the_real_schema_uses_no_rls_or_large_objects_and_future_objects_reach_the_restore(tmp_path):
-    """On the REAL commerce schema (installed by db_migrate): the evidence that commerce uses neither
-    row-level security nor large objects today; then a table and a sequence created AFTER install by the
+def test_the_real_schema_has_row_security_no_large_objects_and_future_objects_reach_the_restore(tmp_path):
+    """On the REAL commerce schema (installed by db_migrate): every commerce table has row-level security
+    ENABLED and FORCED with its policies (OD-27 — CHANGED 2026-12-05: this test asserted the ABSENCE of row
+    security until the Owner approved it; plan 15 §6 item 5 foresaw replacing that assertion), the backup role
+    still dumps every row (BYPASSRLS), and there are no large objects; then a table and a sequence created AFTER install by the
     migration path (commerce_migrator → SET ROLE commerce_owner) are readable by commerce_backup with NO
     further GRANT, are in the backup it takes, and come back exactly from the restore drill."""
     from PE.ops.backup import pg_restore_drill
@@ -358,10 +370,13 @@ def test_the_real_schema_uses_no_rls_or_large_objects_and_future_objects_reach_t
         assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
         eng = create_engine(sep.url())
         with eng.connect() as c:
-            assert c.execute(text("""SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                                     WHERE n.nspname = 'public' AND (c.relrowsecurity OR c.relforcerowsecurity)""")
-                             ).scalar() == 0
-            assert c.execute(text("SELECT count(*) FROM pg_policy")).scalar() == 0
+            from PE.commerce.core import rls
+            secured = {r[0] for r in c.execute(text("""SELECT c.relname FROM pg_class c JOIN pg_namespace n
+                        ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r'
+                        AND c.relrowsecurity AND c.relforcerowsecurity"""))}
+            assert secured == set(P.COMMERCE_ROW_SECURITY) == set(rls.TABLES)
+            assert c.execute(text("SELECT count(*) FROM pg_policy")).scalar() > len(rls.TABLES)
+            assert rls.findings(c) == []
             assert c.execute(text("SELECT count(*) FROM pg_largeobject_metadata")).scalar() == 0
         eng.dispose()
         mig = create_engine(sep.url(sep.model.migrator))

@@ -85,6 +85,9 @@ A shop with no point (``location_status`` 'unmapped') is exported as ``unlink``:
 Attribution of an accepted review: ``accept_review`` records the free-text label the operator typed
 (``--actor``) AND, separately, what the system itself can vouch for — the database login the tool is
 connected as and the operating-system account running it. The label is never evidence of identity.
+Since 2026-12-05 (OD-30, Owner direction) a review is accepted ONLY by a reviewer the Project Owner designated,
+identified by the subject Weespas verified (services/reviewer_authority.py); the label, the database login and
+the OS account remain supporting audit evidence.
 
 Privacy: a bundle holds shop ids and points — it is written owner-only (mode 0600). Nothing here logs
 a coordinate.
@@ -104,7 +107,8 @@ from sqlalchemy.orm import Session
 from PE.commerce.core.database import utcnow
 from PE.commerce.models.business import REVIEW_ACCEPTED, REVIEW_OPEN, ShopBuildingReview
 from PE.commerce.models.seller import LOCATION_MAPPED, LOCATION_UNMAPPED, Shop
-from PE.commerce.services import businesses
+from PE.commerce.services import businesses, reviewer_authority
+from PE.commerce.services.reviewer_authority import ReviewerRefused, VerifiedReviewer  # noqa: F401  (re-exported)
 
 BUNDLE_FORMAT = "pe-identity-reference-bundle/1"
 RESULT_FORMAT = "pe-identity-reference-result/1"
@@ -152,6 +156,10 @@ _IN_CHUNK = 500                     # shop ids per IN (...) when applying a resu
 _SKIPPED_SAMPLE = 20                # unknown shop ids listed in the summary (the count is exact)
 _CHANGES_SAMPLE = 50                # building changes listed in the summary (the count is exact)
 _STALE_SAMPLE = 50                  # stale shop ids listed in the summary (the count is exact)
+
+
+# The outcome of ``apply_result`` (its summary's ``status``) and the CLI's exit status for it.
+STATUS_COMPLETE, STATUS_PARTIAL = "complete", "partial"
 
 
 class Refused(RuntimeError):
@@ -454,8 +462,19 @@ def apply_result(db: Session, doc: dict, *, actor: str = APPLY_ACTOR) -> dict:
     except Exception:
         db.rollback()
         raise
+    applied_entries = len(entries) - len(unknown) - len(stale)
     return {
+        # The OUTCOME of the release for the operator and the release gate (Owner requirement, 2026-12-05):
+        # ``complete`` — every entry for a shop commerce has was stored (or found already stored);
+        # ``partial``  — at least one requested change was NOT applied because it is stale (the shop's point
+        #                changed after the export). Never an unqualified success: the CLI exits
+        #                EXIT_PARTIAL (3), and a new round (export → twin → apply) must follow.
+        # Stale entries are never forced through and never counted as applied (``applied_entries``).
+        "status": STATUS_PARTIAL if stale else STATUS_COMPLETE,
+        # True = the transaction committed (whatever ``status`` says) — kept for existing readers.
         "applied": True,
+        "applied_entries": applied_entries,
+        "not_applied_stale": len(stale),
         "result_sha256": sha,
         "source_id": SOURCE_ID,
         "entries": len(entries),
@@ -537,7 +556,31 @@ def _actor_label(actor) -> str:
     return label
 
 
-def accept_review(db: Session, review_id: str, *, actor: str) -> dict:
+def _record_refusal(db: Session, review_id: str, *, label: str | None, refused: "ReviewerRefused") -> bool:
+    """Append the refusal of an operator to the audit log of the review's business (its own transaction, after the
+    refused one rolled back). Nothing is recorded for an id that names no review (there is no business to file it
+    under); the CLI still refuses. Returns whether a row was written."""
+    try:
+        found = db.query(ShopBuildingReview.shop_id, ShopBuildingReview.business_id).filter(
+            ShopBuildingReview.id == review_id).one_or_none()
+        if found is None:
+            db.rollback()
+            return False
+        businesses.record_event(
+            db, business_id=found[1], shop_id=found[0], actor=label or "unidentified operator", actor_kind="operator",
+            event="shop_building_review_refused",
+            detail={"review_id": review_id, "decision": "accept", "reason": refused.reason,
+                    "reviewer_subject": refused.subject, "reviewer_verified": bool(refused.evidence),
+                    "reviewer_verification": refused.evidence or None, "actor_label_verified": False,
+                    "recorded_by": system_principal(db)})
+        db.commit()
+        return True
+    except Exception:
+        db.rollback()
+        raise
+
+
+def accept_review(db: Session, review_id: str, *, actor: str, reviewer: "VerifiedReviewer | None" = None) -> dict:
     """An operator applies ONE reported building change to ONE shop — the only way a shop's
     established building is ever replaced. Refused (nothing written) unless the review is open, the
     shop is still in the state the review was filed for, the twin itself LINKED the shop to the
@@ -546,12 +589,27 @@ def accept_review(db: Session, review_id: str, *, actor: str) -> dict:
     duplicate a sibling shop's location key. A ``building_ended`` review changed nothing that is still
     pending: accepting it acknowledges it. The shop's business is not touched.
 
+    Authority (OD-30, Owner direction of 2026-12-05): ``reviewer`` is the operator's identity as WEESPAS verified it
+    (services/reviewer_authority.py ``verify_reviewer_token``), and it must hold a designation of the Project Owner
+    in force (``building_reviewer_designations``). No reviewer, an undesignated one, or a withdrawn designation →
+    Refused, nothing changes, and the refusal is appended to the review's business log
+    (``shop_building_review_refused``). No role (staff, admin, Manager) grants it.
+
     Attribution: ``actor`` is the label the operator typed — required, recorded as ``resolved_by`` and
-    as the event's ``actor``, and NOT verified. What the system can verify (the database login, the OS
+    as the event's ``actor``, and NOT verified; the verified subject, how it was verified and the designation
+    are recorded beside it (``reviewer_subject``, ``reviewer_verification``, ``designation_id``). What the system can verify (the database login, the OS
     account: ``system_principal``) is recorded separately in the append-only event (``recorded_by``)
     and returned. The shop's row and the review's row are locked for the decision (PostgreSQL), so an
     owner moving the shop at the same moment either superseded the review first or waits."""
     label = _actor_label(actor)
+    try:
+        # OD-30 (Owner direction): only a reviewer the Project Owner designated decides — identified by the subject
+        # Weespas verified, never by the label, a role or the database credential. Checked first; refused → recorded.
+        designation = reviewer_authority.require_designated(db, reviewer)
+    except reviewer_authority.ReviewerRefused as refused:
+        db.rollback()
+        _record_refusal(db, review_id, label=label, refused=refused)
+        raise Refused(f"not authorised: {refused.reason}") from None
     try:
         found = db.query(ShopBuildingReview.shop_id).filter(ShopBuildingReview.id == review_id).one_or_none()
         if found is None:
@@ -583,12 +641,14 @@ def accept_review(db: Session, review_id: str, *, actor: str) -> dict:
             shop.building_identity_status = LINKED
             shop.building_identity_checked_at = utcnow()
         review.state, review.resolved_at, review.resolved_by = REVIEW_ACCEPTED, utcnow(), label
+        authority = {"reviewer_subject": reviewer.subject, "reviewer_verification": reviewer.evidence(),
+                     "designation_id": designation.id, "designation_approval_reference": designation.approval_reference}
         businesses.record_event(db, business_id=shop.business_id, shop_id=shop.id, actor=label, actor_kind="operator",
                                 event="shop_building_review_accepted",
                                 detail={"review_id": review.id, "kind": review.kind,
                                         "previous_wsp_id": review.previous_wsp_id,
                                         "proposed_wsp_id": review.proposed_wsp_id,
-                                        "actor_label_verified": False, "recorded_by": recorded_by})
+                                        "actor_label_verified": False, "recorded_by": recorded_by, **authority})
         if shop.business_id != business_before:          # cannot happen: nothing above writes it
             raise RuntimeError("a building review must never change a shop's business")
         db.commit()
@@ -596,7 +656,9 @@ def accept_review(db: Session, review_id: str, *, actor: str) -> dict:
         db.rollback()                                # also releases the row locks of a refusal
         raise
     return {"accepted": True, **_review_out(review),
-            "attribution": {"actor_label": label, "actor_label_verified": False, "recorded_by": recorded_by}}
+            "attribution": {"actor_label": label, "actor_label_verified": False, "recorded_by": recorded_by,
+                            "reviewer_subject": reviewer.subject, "reviewer_verified_by": reviewer.authority,
+                            "designation_id": designation.id}}
 
 
 # ----------------------------- reads -----------------------------

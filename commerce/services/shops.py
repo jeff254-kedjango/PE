@@ -22,10 +22,11 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from PE.commerce.models import aggregates
 from PE.commerce.models.seller import Seller, Shop, ShopSubscription
 
 
@@ -104,9 +105,8 @@ def _shop(db: Session, shop_id: str) -> Shop | None:
 
 def follower_count(db: Session, shop_id: str) -> int:
     """How many users follow one shop — a single COUNT."""
-    return db.query(func.count(ShopSubscription.id)).filter(
-        ShopSubscription.shop_id == shop_id
-    ).scalar() or 0
+    v = aggregates.shop_follower_counts         # counts only: who follows is private (core/rls.py VIEWS)
+    return int(db.execute(select(v.c.followers).where(v.c.shop_id == shop_id)).scalar() or 0)
 
 
 def is_following(db: Session, user_uuid: str, shop_id: str) -> bool:

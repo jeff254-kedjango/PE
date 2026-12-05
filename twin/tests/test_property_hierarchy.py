@@ -31,8 +31,8 @@ def unit(ops, kind, prov, key, **kw):
         eng.dispose()
 
 
-def read(ops, fn, wsp_id, **kw):
-    eng = ops.db.api()                         # the read-only credential
+def read(ops, fn, wsp_id, as_worker: bool = False, **kw):
+    eng = ops.db.worker() if as_worker else ops.db.api()          # the read-only credential, unless said otherwise
     try:
         with eng.connect() as c:
             return fn(c, wsp_id, **kw)
@@ -81,15 +81,21 @@ def test_building_parts_and_restricted_dwellings(ops):
     d2 = unit(ops, "dwelling", prov, "dwelling-0002", parent_wsp_id=b.wsp_id, attributes={"level": 0, "unit_label": "G1"})
     assert part["wsp_id"].startswith("wsp:building_part:") and d1["wsp_id"].startswith("wsp:dwelling:")
     assert len({b.wsp_id, part["wsp_id"], d1["wsp_id"], d2["wsp_id"]}) == 4       # every level has its own identity
-    # default read: the part is visible, the dwellings are NOT — and the reader is told only that something is withheld
+    # default read: the part is visible, the dwellings are NOT
     public = read(ops, H.children, b.wsp_id)
     assert [(r["relation"], r["child_wsp_id"]) for r in public] == [("building_has_part", part["wsp_id"])]
-    assert read(ops, H.children, part["wsp_id"]) == [] and read(ops, H.restricted_children_exist, b.wsp_id) is True
-    # an authorised read sees them, marked restricted
-    full = read(ops, H.children, b.wsp_id, include_restricted=True)
+    assert read(ops, H.children, part["wsp_id"]) == []
+    # twin 0018: for the read-only credential the DATABASE hides them — whatever the application asks for, and whether
+    # any exist (until 2026-12-05 this credential read them with include_restricted=True and was told they existed)
+    assert read(ops, H.children, b.wsp_id, include_restricted=True) == public and read(ops, H.restricted_children_exist, b.wsp_id) is False
+    assert read(ops, H.parents, d1["wsp_id"], include_restricted=True) == []
+    # a credential that may read restricted rows (the worker; a reviewer through the audited function) sees them, marked
+    assert read(ops, H.restricted_children_exist, b.wsp_id, as_worker=True) is True
+    full = read(ops, H.children, b.wsp_id, include_restricted=True, as_worker=True)
     assert [(r["relation"], r["access_class"]) for r in full] == [("building_has_dwelling", "restricted"), ("building_has_part", "public")]
-    assert [r["child_wsp_id"] for r in read(ops, H.children, part["wsp_id"], include_restricted=True)] == [d1["wsp_id"]]
-    assert read(ops, H.parents, d1["wsp_id"]) == [] and read(ops, H.parents, d1["wsp_id"], include_restricted=True)[0]["parent_wsp_id"] == part["wsp_id"]
+    assert [r["child_wsp_id"] for r in read(ops, H.children, part["wsp_id"], include_restricted=True, as_worker=True)] == [d1["wsp_id"]]
+    assert read(ops, H.parents, d1["wsp_id"], as_worker=True) == [] and read(
+        ops, H.parents, d1["wsp_id"], include_restricted=True, as_worker=True)[0]["parent_wsp_id"] == part["wsp_id"]
     # the database itself refuses a dwelling that is not restricted, whoever writes it
     w = ops.worker()
     for sql, msg in (
@@ -234,8 +240,11 @@ def test_a_part_or_dwelling_does_not_outlive_its_building(ops):
         unit(ops, "building_part", prov, "outlive-part-002", parent_wsp_id=b.wsp_id)
     assert ops.scalar("SELECT count(*) FROM asset WHERE kind = 'building_part'") == 1          # the refused unit left nothing behind
     w.dispose()
-    then = read(ops, H.children, b.wsp_id, include_restricted=True, valid_at=dt.date(2026, 7, 1))
-    assert len(then) == 2 and read(ops, H.children, b.wsp_id, include_restricted=True, valid_at=dt.date(2026, 9, 1)) == []
+    # (restricted relations are read with a credential that may read them — twin 0018: the read-only credential sees
+    # the public one only)
+    then = read(ops, H.children, b.wsp_id, include_restricted=True, valid_at=dt.date(2026, 7, 1), as_worker=True)
+    assert len(then) == 2 and read(ops, H.children, b.wsp_id, include_restricted=True, valid_at=dt.date(2026, 9, 1), as_worker=True) == []
+    assert [r["relation"] for r in read(ops, H.children, b.wsp_id, include_restricted=True, valid_at=dt.date(2026, 7, 1))] == ["building_has_part"]
 
 
 def test_the_read_credential_cannot_write_the_hierarchy(ops):

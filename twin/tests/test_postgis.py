@@ -99,14 +99,25 @@ def test_bbox_query_uses_gist_index_and_is_correct(spatial):
 
 
 def test_intersection_and_point_identification_use_gist(spatial):
-    with spatial.api().connect() as c:
+    # twin 0018: asset_geometry_version has row-level security. A caller's condition is an index condition below a
+    # row-security qualifier only if its operator is LEAKPROOF — provisioning marks PostGIS's bounding-box `&&` so,
+    # not ST_Intersects (GEOS may raise errors that quote coordinates). So: the worker (no qualifier) uses the index
+    # for ST_Intersects alone, exactly as before; the read credential (the API) uses it with the `&&` it states.
+    poly = "ST_Buffer(ST_SetSRID(ST_MakePoint(:x, :y), 4326)::geography, 500)::geometry"
+    q = "SELECT asset_uid FROM asset_geometry_version WHERE ST_Intersects(geom, ST_SetSRID(ST_MakePoint(:x, :y), 4326))"
+    q2 = f"SELECT count(*) FROM asset_geometry_version WHERE ST_Intersects(geom, {poly})"
+    with spatial.worker().connect() as c:
         lon, lat = c.execute(text("SELECT ST_X(ST_Centroid(geom)), ST_Y(ST_Centroid(geom)) FROM asset_geometry_version LIMIT 1")).one()
-        q = "SELECT asset_uid FROM asset_geometry_version WHERE ST_Intersects(geom, ST_SetSRID(ST_MakePoint(:x, :y), 4326))"
         assert "ix_asset_geometry_geom" in _plan(c, q, x=lon, y=lat)
         assert len(c.execute(text(q), {"x": lon, "y": lat}).all()) >= 1
-        poly = "ST_Buffer(ST_SetSRID(ST_MakePoint(:x, :y), 4326)::geography, 500)::geometry"
-        q2 = f"SELECT count(*) FROM asset_geometry_version WHERE ST_Intersects(geom, {poly})"
         assert "ix_asset_geometry_geom" in _plan(c, q2, x=lon, y=lat)
+    with spatial.api().connect() as c:
+        qa = ("SELECT asset_uid FROM asset_geometry_version WHERE geom && ST_SetSRID(ST_MakePoint(:x, :y), 4326) "
+              "AND ST_Intersects(geom, ST_SetSRID(ST_MakePoint(:x, :y), 4326))")
+        assert "ix_asset_geometry_geom" in _plan(c, qa, x=lon, y=lat)
+        assert len(c.execute(text(qa), {"x": lon, "y": lat}).all()) >= 1
+        qa2 = f"SELECT count(*) FROM asset_geometry_version WHERE geom && {poly} AND ST_Intersects(geom, {poly})"
+        assert "ix_asset_geometry_geom" in _plan(c, qa2, x=lon, y=lat)
 
 
 def test_distance_queries_use_gist_and_agree_with_geodesic(spatial):

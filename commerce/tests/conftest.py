@@ -167,6 +167,18 @@ def _pg_template():
     with owner.begin() as c:
         for stmt in cdb._ADDITIVE_DDL:
             c.execute(text(stmt))
+    cdb.apply_row_security(owner, model)                    # OD-27: production's row-level security, as installed
+    with owner.begin() as c:
+        # TEST HARNESS ONLY (never in the production DDL): the suite SEEDS rows of many users and shops through the
+        # one db_session, as no production code path does. Outside a request — no principal bound — the runtime
+        # role may therefore act on every row when the harness says so (pe.test_fixture, set by _fixture_context
+        # below for db_session only). Inside a request the route binds its principal and the flag is OFF: every
+        # request path of the suite runs under the real policies. Purpose sessions use their own roles (no flag).
+        from PE.commerce.core import rls
+        for table in rls.TABLES:
+            c.execute(text(f"CREATE POLICY ct_test_fixture ON {table} TO {model.readwrite[0]} "
+                           "USING (current_setting('pe.test_fixture', true) = 'on') "
+                           "WITH CHECK (current_setting('pe.test_fixture', true) = 'on')"))
         P.apply_grants(c, model)
         assert P.audit(c, model) == []
     owner.dispose()
@@ -176,6 +188,32 @@ def _pg_template():
         for role in reversed(model.all_roles):
             c.execute(text(f"DROP ROLE IF EXISTS {role}"))
     admin.dispose()
+
+
+_FIXTURE_SESSION = "pe_test_fixture_session"
+
+
+def _fixture_context(session, connection, scope):
+    """PostgreSQL harness only: db_session acts on every row while NO principal is bound (seeding, direct service
+    calls), and under the real policies while a request has bound one (core/tenancy.py CONTEXT_HOOKS)."""
+    if not session.info.get(_FIXTURE_SESSION):
+        return
+    from sqlalchemy import text
+    connection.execute(text("SELECT set_config('pe.test_fixture', :v, true)"),
+                       {"v": "on" if scope is None else ""})
+
+
+def _direct_call_on_fixture_session(session, _purpose):
+    """A purpose function the suite calls DIRECTLY on db_session (no principal bound: seeding / unit level) uses that
+    session — it sees the uncommitted seed, as on SQLite. Under a request (principal bound) the purpose's own role."""
+    from PE.commerce.core import tenancy
+    return bool(session.info.get(_FIXTURE_SESSION)) and tenancy.scope_of(session) is None
+
+
+if _PG_MODE:
+    from PE.commerce.core import tenancy as _tenancy
+    _tenancy.CONTEXT_HOOKS.append(_fixture_context)
+    _tenancy.CALLER_SESSION_HOOK = _direct_call_on_fixture_session
 
 
 def _pg_db_session(request):
@@ -205,11 +243,27 @@ def _pg_db_session(request):
             cur.close()
             dbapi_conn.commit()
     db = sessionmaker(bind=engine)()
+    db.info[_FIXTURE_SESSION] = True
+    from PE.commerce.core import tenancy
+    purpose_engines = {}
+    if not as_owner:
+        # OD-28: the cross-shop purposes of this database run as their own roles, as in production.
+        roles = dict(zip(tenancy.PURPOSES, (tenancy.PURPOSES[p][1] for p in tenancy.PURPOSES)))
+        prefix = model.owner[: -len("commerce_owner")]
+        with admin.connect() as c:
+            c.execute(text(f"GRANT CONNECT ON DATABASE {name} TO "
+                           + ", ".join(prefix + r for r in roles.values())))
+        purpose_engines = {p: create_engine(tmpl_url.set(database=name, username=prefix + r, password=None))
+                           for p, r in roles.items()}
+    tenancy.override_purpose_engines(purpose_engines)
     try:
         yield db
     finally:
+        tenancy.override_purpose_engines({})
         db.close()
         engine.dispose()
+        for e in purpose_engines.values():
+            e.dispose()
         with admin.connect() as c:
             c.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
 
@@ -259,3 +313,68 @@ def client(db_session):
     )
     yield TestClient(app)
     app.dependency_overrides.clear()
+
+
+# --- OD-30: a designated building-review reviewer, for the tests that exercise an acceptance -----------------------
+# A SYNTHETIC Weespas subject, designated in the DISPOSABLE test database only (never a seed, a migration or a
+# configuration file: tests/test_reviewer_designation.py checks the source tree for that). On PostgreSQL the
+# designation is written as production writes it: by the migration credential (SET ROLE owner) — the runtime role
+# cannot. The token is a real RS256 Commerce token signed with the dev key pair; the session authority is disabled
+# in this suite (SESSION_AUTHORITY_MODE above), and tests/test_reviewer_designation.py runs it enabled too.
+TEST_REVIEWER_SUBJECT = "od30-test-reviewer"
+
+
+def mint_commerce_token(sub: str, *, role: str = "user", sid: str | None = None, minutes: int = 10) -> str:
+    from datetime import timedelta
+
+    import jwt
+    claims = {"sub": sub, "role": role, "scope": "commerce_trade", "scopes": ["read:feed", "create:trades"],
+              "exp": datetime.now(timezone.utc) + timedelta(minutes=minutes)}
+    if sid:
+        claims["sid"] = sid
+    return jwt.encode(claims, (_KEYS / "insar_jwt_private.pem").read_text(), algorithm="RS256")
+
+
+def owner_engine_for(request, db_session):
+    """An engine on db_session's database as the OWNER role (PostgreSQL: the migrator + SET ROLE owner) — the
+    credential that writes migration-only rows. SQLite: db_session's own bind."""
+    if not _PG_MODE:
+        return db_session.get_bind()
+    _admin, _tmpl_url, _tmpl, model = request.getfixturevalue("_pg_template")
+    url = db_session.get_bind().url.set(username=model.migrator, password=None)
+    eng = create_engine(url)
+
+    @event.listens_for(eng, "connect")
+    def _as_owner(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute(f"SET ROLE {model.owner}")
+        cur.close()
+        dbapi_conn.commit()
+    request.addfinalizer(eng.dispose)
+    return eng
+
+
+def record_designation(request, db_session, subject: str, action: str = "designate", **extra) -> int:
+    from sqlalchemy import insert
+
+    from PE.commerce.models.business import BuildingReviewerDesignation
+    eng = owner_engine_for(request, db_session)
+    values = {"subject": subject, "action": action, "designated_by": "test: the Project Owner (synthetic)",
+              "approval_reference": "TEST-ONLY synthetic approval", **extra}
+    if eng is db_session.get_bind():
+        row = BuildingReviewerDesignation(**values)
+        db_session.add(row)
+        db_session.commit()
+        return row.id
+    with eng.begin() as c:
+        return c.execute(insert(BuildingReviewerDesignation).values(**values)
+                         .returning(BuildingReviewerDesignation.id)).scalar()
+
+
+@pytest.fixture
+def designated_reviewer(request, db_session):
+    """(VerifiedReviewer, token) of a synthetic reviewer the 'Owner' designated in this disposable database."""
+    from PE.commerce.services import reviewer_authority as ra
+    record_designation(request, db_session, TEST_REVIEWER_SUBJECT)
+    token = mint_commerce_token(TEST_REVIEWER_SUBJECT, sid="od30-test-session")
+    return ra.verify_reviewer_token(token), token

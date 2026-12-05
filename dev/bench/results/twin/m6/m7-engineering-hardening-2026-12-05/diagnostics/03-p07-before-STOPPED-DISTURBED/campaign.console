@@ -1,0 +1,39 @@
+── p07-deck (LC, n=100)
+[p07 deck] 1/100 nairobi-core 16079 ms
+[p07 deck] 2/100 mombasa-core 14051 ms
+[p07 deck] 3/100 nakuru-core 9746 ms
+[p07 deck] 4/100 nairobi-periurban 8803 ms
+[p07 deck] 5/100 mombasa-periurban 7564 ms
+[p07 deck] 6/100 nakuru-periurban 8343 ms
+[p07 deck] 7/100 nairobi-rural 9654 ms
+[p07 deck] 8/100 mombasa-rural 8661 ms
+[p07 deck] 9/100 nakuru-rural 8984 ms
+[p07 deck] 10/100 nairobi-core 15669 ms
+[p07 deck] 11/100 mombasa-core 14435 ms
+[p07 deck] 12/100 nakuru-core 10075 ms
+[p07 deck] 13/100 nairobi-periurban 10938 ms
+[p07 deck] 14/100 mombasa-periurban 8560 ms
+[p07 deck] 15/100 nakuru-periurban 10082 ms
+[p07 deck] 16/100 nairobi-rural 7297 ms
+[p07 deck] 17/100 mombasa-rural 7211 ms
+[p07 deck] 18/100 nakuru-rural 7633 ms
+[p07 deck] 19/100 nairobi-core 13177 ms
+[p07 deck] 20/100 mombasa-core 17080 ms
+[p07 deck] 21/100 nakuru-core 10801 ms
+[p07 deck] 22/100 nairobi-periurban FAILED ms
+[p07 deck] 23/100 mombasa-periurban FAILED ms
+[p07 deck] 24/100 nakuru-periurban FAILED ms
+[p07 deck] 25/100 nairobi-rural FAILED ms
+[p07 deck] 26/100 mombasa-rural FAILED ms
+[p07 deck] 27/100 nakuru-rural FAILED ms
+[p07 deck] 28/100 nairobi-core FAILED ms
+[p07 deck] 29/100 mombasa-core FAILED ms
+[p07 deck] 30/100 nakuru-core FAILED ms
+[p07 deck] 31/100 nairobi-periurban FAILED ms
+[p07 deck] 32/100 mombasa-periurban FAILED ms
+[p07 deck] 33/100 nakuru-periurban FAILED ms
+[p07 deck] 34/100 nairobi-rural FAILED ms
+[p07 deck] 35/100 mombasa-rural FAILED ms
+[p07 deck] 36/100 nakuru-rural FAILED ms
+Killed
+exit=1

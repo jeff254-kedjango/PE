@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from PE.commerce.core.auth import CommercePrincipal, require_settlement_principal
 from PE.commerce.core.config import settings
-from PE.commerce.core.database import get_db
+from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas import order as schemas
 from PE.commerce.services import settlement
 
@@ -47,7 +47,7 @@ def _require_party(db: Session, order, principal: CommercePrincipal):
 def open_order(
     body: schemas.OrderOpen,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(require_settlement_principal),
 ) -> schemas.OrderOut:
     key = _idem_key(idempotency_key)
@@ -62,7 +62,7 @@ def counter(
     order_id: str,
     body: schemas.CounterBody,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(require_settlement_principal),
 ) -> schemas.OrderOut:
     key = _idem_key(idempotency_key)
@@ -76,7 +76,7 @@ def counter(
 def accept(
     order_id: str,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(require_settlement_principal),
 ) -> schemas.OrderOut:
     key = _idem_key(idempotency_key)
@@ -87,7 +87,7 @@ def accept(
 @router.post("/orders/{order_id}/cancel", response_model=schemas.OrderOut)
 def cancel(
     order_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(require_settlement_principal),
 ) -> schemas.OrderOut:
     # Cancel is naturally idempotent (a re-cancel of a CANCELLED order is a clean 409), so it
@@ -100,7 +100,7 @@ def cancel(
 def settle(
     order_id: str,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(require_settlement_principal),
 ) -> schemas.OrderOut:
     key = _idem_key(idempotency_key)
@@ -113,7 +113,7 @@ def settle(
 @router.get("/orders/{order_id}", response_model=schemas.OrderDetail)
 def get_order(
     order_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(require_settlement_principal),
 ) -> schemas.OrderDetail:
     order = settlement.get_order(db, order_id)
@@ -132,7 +132,7 @@ def my_orders(
     role: str = Query(default="buyer", pattern="^(buyer|seller)$"),
     cursor: str | None = Query(default=None),
     limit: int | None = Query(default=None, gt=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(require_settlement_principal),
 ) -> schemas.OrderPage:
     page_size = min(limit or settings.feed_page_size, settings.feed_max_page_size)

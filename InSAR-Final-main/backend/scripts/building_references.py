@@ -255,7 +255,13 @@ def apply_result(doc: dict, data_dir: Optional[Path] = None) -> dict:
             continue
         status = r["status"]
         if status in _LINKED:
-            if is_canonical_wsp_id(r.get("wsp_id")):
+            # A link to an identity the twin reports as not active (retired / withdrawn) is not a current identity:
+            # it never enters the map. The twin's result does not carry the asset status yet (twin/identity/
+            # references.py) — when it does (`asset_status`), it is honoured here; until then the map is only as
+            # current as the result it was applied from, and the API says so (`lifecycle_checked: false`).
+            if "asset_status" in r and r["asset_status"] != "active":
+                status = "not_active"
+            elif is_canonical_wsp_id(r.get("wsp_id")):
                 links[f"{key[0]}:{key[1]}"] = r["wsp_id"]
             else:
                 status, non_canonical = "invalid", non_canonical + 1

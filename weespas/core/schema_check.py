@@ -13,6 +13,10 @@ The application refuses to start (fail closed, with the reason) when:
     a warning;
   * a guard trigger (the append-only audit chain and payment ledger, the revocation invariants) is
     missing or disabled;
+  * the row-level security of the property documents (ops/db/privileges.py WEESPAS_ROW_SECURITY) is
+    missing, disabled or not forced, a policy is missing, altered in kind or one is added, a helper
+    function is missing or SECURITY DEFINER — or the connected role is not one the document policies
+    admit (the API or the worker role of the model: documents would be unreadable, so it is refused);
   * the connected role is not a restricted runtime role (ops/db/privileges.py runtime_self_check):
     superuser or other elevated attributes, owns an object, can SET ROLE an owner, may CREATE in
     the schema or the database, holds TRUNCATE / TRIGGER / REFERENCES, or may UPDATE / DELETE an
@@ -30,7 +34,7 @@ from pathlib import Path
 
 from sqlalchemy import text
 
-from PE.ops.db.privileges import WEESPAS, runtime_self_check
+from PE.ops.db.privileges import WEESPAS, row_security_findings, runtime_self_check
 from PE.ops.db.schema_compare import compare
 
 logger = logging.getLogger(__name__)
@@ -98,6 +102,29 @@ def schema_findings(conn, *, stats: dict | None = None) -> list[str]:
     return out
 
 
+def document_row_security_findings(conn) -> list[str]:
+    """The database boundary of the property documents is in force, and THIS credential is one its
+    policies admit (the API or the worker role of the model) — read from the catalog and the
+    database's own role derivation (weespas_doc_runtime_role), never from configuration."""
+    out = row_security_findings(conn, schema=WEESPAS.schema)
+    if any(f.startswith("row-security function weespas_doc_runtime_role is MISSING") for f in out):
+        return out
+    usable = conn.execute(text(
+        "SELECT has_schema_privilege(current_user, :s, 'USAGE') AND has_function_privilege(current_user, "
+        "to_regprocedure(:f), 'EXECUTE')"), {"s": WEESPAS.schema, "f": f"{WEESPAS.schema}.weespas_doc_runtime_role(text)"}).scalar()
+    me = conn.execute(text("SELECT current_user::text")).scalar()
+    if not usable:
+        out.append(f"{me} cannot use the document row-security functions (no USAGE on schema {WEESPAS.schema} or no "
+                   "EXECUTE): it is not a runtime role of this database")
+        return out
+    app, worker = conn.execute(text(
+        "SELECT weespas_doc_runtime_role('app'), weespas_doc_runtime_role('worker')")).one()
+    if me not in {app, worker} - {None}:
+        out.append(f"{me} is not a role the document row security admits ({app or '?'} for the API, "
+                   f"{worker or '?'} for the workers): property documents would be unreadable")
+    return out
+
+
 def verify_database(engine, *, schema: bool = True) -> None:
     """Raise DatabaseNotReady unless the database and the connected role are fit to serve.
     `schema=False`: role and guard checks only (the authority process, which needs no table
@@ -107,6 +134,8 @@ def verify_database(engine, *, schema: bool = True) -> None:
             raise DatabaseNotReady([f"verify mode requires PostgreSQL (got {conn.dialect.name})"])
         findings = schema_findings(conn) if schema else []
         findings += runtime_self_check(conn, append_only=WEESPAS.append_only, guards=WEESPAS.guards)
+        if schema:
+            findings += document_row_security_findings(conn)
         conn.rollback()
     if findings:
         for f in findings:

@@ -441,3 +441,19 @@ Fixtures: the client's SYNTHETIC tiles regenerated in /4 (`dev/m6/make-frontend-
 geoid of `tiles3d_support.write_geoid`); `twin/tests/fixtures/egm2008-excerpt.json` holds 4 × 4 real EGM2008 nodes
 around three places (Public Domain) and PROJ 8.2.1's results — no geoid grid is in the repository.
 
+
+## Follow-up of 2026-12-05 — M7 engineering hardening (record: `docs/insar-city-digital-twin/17-m7-engineering-hardening-2026-12-05.md`)
+
+New modules (each runs in its service's suite; real PostgreSQL / GDAL where the property depends on it):
+
+| Suite | File | What it proves |
+|---|---|---|
+| twin | `tests/test_identity_destructive_authority.py` (15) | split / physical merge refused without an Owner authority on every path (worker, lifecycle, API, CLI, direct SQL, application check bypassed); an authority's period, withdrawal by a new version (twin 0019), operation and scope exactness; no runtime or backup credential can record or change one |
+| twin | `tests/test_contribution_reference_trust.py` (8) | a contributor's independence declaration confers nothing; no runtime credential records an independent reference (twin 0020); legacy sets are not trusted; production designates no contributor |
+| twin | `tests/test_dwelling_row_security.py`, `tests/test_project_source_privacy.py` | database-enforced dwelling privacy (twin 0018) and its audited reviewer function; project-held source properties never leave the reader |
+| commerce | `tests/test_tenant_isolation_postgres.py`, `tests/test_tenancy.py` | OD-27 row-level security and principal binding at every transaction begin; pooled-context leak test; purpose roles (OD-28) |
+| commerce | `tests/test_reviewer_designation.py`, `tests/test_release_outcome.py` | OD-30 designated reviewer with a verified token; partial release outcome (exit 3) |
+| insar | `tests/test_mosaic_gdal.py` (9, **real GDAL** via `INSAR_GDAL_PYTHON`, required), `tests/test_mosaic_currentness.py` (4), `tests/test_m7_route_gates.py` (18) | production mosaic path on GDAL GeoTIFFs; content-hash currentness and atomic replacement; quality gates on every processing and publication route |
+| weespas | `tests/postgres/test_property_document_row_security.py` (42), `tests/test_property_documents_access_log.py` (7) | document row security with real roles and direct SQL; access log |
+| weespas | `tests/test_shop_owner_scope.py` (2) | the shop-owner lookup scope is minted only server-side and never reaches a user's token |
+| insar-frontend | `src/lib/bundle.identity.test.tsx` and the M6 loading tests | `wsp_id` identity propagation, NO_DATA rendering; the 3D route's loading order |

@@ -68,7 +68,8 @@ MANAGED_TABLES = {"building_link", "building_link_candidate",
                   "flag_review", "flag_review_view",
                   "auth_sessions", "auth_revocation_events",
                   "listing_building_identity",
-                  "property_documents", "property_document_events"}
+                  "property_documents", "property_document_events",
+                  "property_document_access_log"}
 # auth_store_state / auth_revocation_workers (pre-M3 propagation) are retired: no longer mapped,
 # kept in the database (and fenced) by d7e8f9a0b1c2, and outside this set so autogenerate never
 # proposes dropping them before the contract migration does it deliberately.

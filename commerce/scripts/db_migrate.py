@@ -65,13 +65,17 @@ def main(argv=None) -> int:
     from PE.commerce.core.schema_check import schema_findings
     try:
         if a.command == "apply":
-            create_tables(bind=engine)
-            print("schema installed / upgraded")
+            # role: the provisioned model (its purpose roles are named in the row-security policies);
+            # no role: a development single-role stack (policies only for roles that exist there).
+            create_tables(bind=engine, model=model if role else None)
+            print("schema installed / upgraded (incl. row-level security)")
+        from PE.commerce.core import rls
         with engine.begin() as conn:
             if a.command == "apply" and role:
                 P.apply_grants(conn, model, legacy_roles=a.legacy_role)
             findings = schema_findings(conn)
             findings += P.audit(conn, model) if role else []
+            findings += rls.findings(conn)
     except SQLAlchemyError as exc:
         detail = getattr(exc, "orig", None) or exc
         print(f"error: {a.command} failed: {type(detail).__name__}: {str(detail).strip()}", file=sys.stderr)

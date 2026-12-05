@@ -84,3 +84,54 @@ through WSL's D3D12 translation; SC cannot be reproduced). Compared with the run
 constant that difference is context, not a finding about the code. Neither target is weakened, and neither result is
 acceptance evidence for the reference profiles.
 
+
+## `m7-engineering-hardening-2026-12-05/` — application bundle split; P-07 / P-08 on the split build (DISTURBED RIG)
+
+Record: 14 §15. Same machine, network profile, procedure, sample sizes, thresholds and outputs as
+`m7-hardening-2026-12-05/` (`…-lod1-v4-ellipsoidal-s804e651c`, `terrain-v2-ellipsoidal-s804e651c`; nothing rebuilt).
+Headed Chromium 156 on a virtual display (Xvfb, no desktop window), WebGL `ANGLE … D3D12 (Intel UHD Graphics 620)`,
+1366 × 768, DPR 1, LC network by `tc netem` (10 / 2 Mbps, 100 ms RTT, 1 % loss), production build of the client
+(`VITE_TWIN_E2E_HOOKS=1`), client path "as shipped". What changed in the client: the map libraries left the
+application's entry (14 §15.2).
+
+**Machine state.** The campaign was to start only once the 1-minute load average had stayed below 1.5 for 5 minutes.
+It never did within the 3-hour limit (`idle-wait.log`: 360 checks, none below 1.5; load 2.2 – 40.8, ~9 – 13 in the last
+hour), so the campaign ran at the limit, as the procedure prescribes, and is a **DISTURBED-RIG run**. The CPU probe
+of each step confirms it: P-07 43.3 % of samples > 4 × the fastest (median 3.6 ×), P-08 16.5 % > 4 × and one 5.8 s
+stall. These results are a measurement of the client on a busy machine; they are not comparable with the steadier
+run of `m7-hardening-2026-12-05/` (1.4 % > 4 ×) and say nothing about the bundle split either way.
+
+| File | What |
+|---|---|
+| `lc-format4/LC-p07-deck.json` | P-07, n = 100, 0 failed: P50 8.3 s, **P75 10.6 s** (95 % CI 9.9 – 12.4), **P95 15.9 s** (CI 14.6 – 18.7), max 33.5 s. Target P75 ≤ 5 s and P95 ≤ 8 s: **FAIL as measured on this disturbed LC-like rig** |
+| `lc-format4/LC-p08-deck.json` | P-08 + P-09, 20 runs, 0 failed, **16,358 frames — fewer than the 30,000 the procedure asks for** (at 20 FPS a 55 s window gives ~1,100 per run; the procedure was not changed): median frame 50 ms (**20 FPS**), **P95 133.3 ms**, P99 266.7 ms; worst run 10 FPS / 283.3 ms. Target ≥ 30 FPS and P95 ≤ 33.3 ms: **FAIL**. P-09: tab (renderer process) peak, P95 of 20 runs **442.9 MB** (max 448.4 MB; tab + GPU process 735 MB; `measureUserAgentSpecificMemory` median 183 MB) — target ≤ 1,500 MB: **PASS as measured** |
+| `lc-format4/network.LC.txt`, `campaign.console`, `stack.LC.console`, `*.console` | the netem configuration as applied, and the consoles |
+| `idle-wait.log`, `campaign-load.log` | the idle check (every 30 s) and the load average at each step's start and end |
+| `diagnostics/01-timeline-before/` | request timeline of a first load, nine locations, of the build **before** the split (a scratch copy of the frontend sources as they were, same harness and outputs; `git` field says so). Load average 8 – 11; probe 46 % > 2 ×, 2.1 % > 4 × |
+| `diagnostics/02-timeline-after-split/` | the same, **after** the split, taken 7 minutes later. Load average 16 – 18; probe 53 % > 2 ×, 9.9 % > 4 × |
+| `diagnostics/03-p07-before-STOPPED-DISTURBED/` | a P-07 of the pre-change build meant as the same-hour comparison. It started after the formal campaign, overlapped the final integrated suites of the other workstreams (Commerce, Twin, Weespas-PostgreSQL), and was **stopped by hand after 21 observations** (observations 22 – 36 in its console failed only because the bench was being stopped). No result file. **DISTURBED, not comparable with the formal campaign; no improvement or regression is claimed from it** |
+
+Reading of the two timelines (diagnostic; medians of the nine locations, ms after navigation; both on a loaded
+machine, so the times after the first second are dominated by the CPU and only the order of events is a finding):
+
+| | before | after |
+|---|---:|---:|
+| entry script complete (before: 576.6 kB on the wire; after: 3.8 kB entry + 46.9 kB React) | 1,160 | 525 |
+| 3D view chunk requested | 1,613 | 681 |
+| tile-stream worker script requested | 1,757 | 897 |
+| scene description requested / received | 1,773 / 2,019 | 946 / 1,330 |
+| first tileset requested | 2,050 | 1,417 |
+| first building tile requested | 2,625 | 1,947 |
+| map libraries complete (MapLibre, deck.gl, luma.gl) | 1,160 (in the entry) | 1,609 (three files in parallel) |
+| last building tile complete | 3,435 | 2,427 |
+
+The scene description now waits ~0.35 s for its first byte instead of ~0.2 s: it shares the downlink with the
+~500 kB of map libraries (netem's rate queue is shared by all connections). The chain still starts ~0.8 s earlier.
+
+**Not run** (the lead engineer stopped further benchmark runs so the integrated suites could run): the constrained-
+client diagnostic (`constrained-deck`, CPU throttling 4× / 6× and a phone-sized viewport — harness in
+`dev/bench/twin/m6`, two attempts on the loaded machine failed at stack start-up within its 300 s limit and left no
+result), and the timelines on an idle machine.
+
+Neither target is weakened. None of this is acceptance evidence for the reference profiles; SC is BLOCKED and the
+reference environment NOT VERIFIED.

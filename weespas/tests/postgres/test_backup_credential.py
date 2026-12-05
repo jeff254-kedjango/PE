@@ -158,8 +158,15 @@ def test_the_backup_identity_has_no_membership_administration_or_ownership(clust
         # tables are absent by construction — the full commerce schema is commerce/tests' subject. The same
         # holds for a guard ON a table of that schema: the WP-C7 hardening put the location-revision trigger on
         # `shops`, which this database does not have. A guard on a table that IS here is still required.)
-        absent = {f"guard {g.trigger} on {g.table} is MISSING" for g in model.guards
-                  if c.execute(text("SELECT to_regclass(:t)"), {"t": f"public.{g.table}"}).scalar() is None}
+        # Likewise a migration-only or restricted-read table of that schema (Commerce OD-27 / OD-28:
+        # building_reviewer_designations; Weespas c1d2e3f4a5b6: the property-document tables) is exempt ONLY
+        # when the table is absent from this database; one that is here must comply.
+        def _absent(t: str) -> bool:
+            return c.execute(text("SELECT to_regclass(:t)"), {"t": f"public.{t}"}).scalar() is None
+
+        absent = {f"guard {g.trigger} on {g.table} is MISSING" for g in model.guards if _absent(g.table)}
+        absent |= {f"migration-only table {t} does not exist" for t in model.migration_only if _absent(t)}
+        absent |= {f"restricted-read table {t} does not exist" for t in model.restricted_read if _absent(t)}
         assert [f for f in P.audit(c, model) if not f.startswith("append-only table") and f not in absent] == []
     eng.dispose()
     eng = create_engine(cluster.url(svc).replace("pgtest@", f"{b}@"))
@@ -629,10 +636,18 @@ def test_an_existing_installation_is_upgraded_safely_and_idempotently(tmp_path):
         # The previous release's schema predates the document history (a0b1c2d3e4f5 / b0c1d2e3f4a5):
         # until the schema migration runs (below), the audit names exactly that table and its two
         # guards as outstanding — and nothing else.
+        # Since c1d2e3f4a5b6 also the access log, the document tables' restricted read and their guards.
         awaiting_migration = [
             "append-only table property_document_events does not exist",
+            "append-only table property_document_access_log does not exist",
+            "restricted-read table property_documents does not exist",
+            "restricted-read table property_document_events does not exist",
+            "restricted-read table property_document_access_log does not exist",
             "guard trg_property_document_events_no_update on property_document_events is MISSING",
             "guard trg_property_document_events_no_truncate on property_document_events is MISSING",
+            "guard trg_property_document_access_log_no_update on property_document_access_log is MISSING",
+            "guard trg_property_document_access_log_no_truncate on property_document_access_log is MISSING",
+            "guard trg_property_documents_guard on property_documents is MISSING",
         ]
         runs = []
         for _ in range(2):                                                     # 2 consecutive applications
@@ -673,7 +688,10 @@ def test_an_existing_installation_is_upgraded_safely_and_idempotently(tmp_path):
         migrated = _privileges(url, roles)
         assert set(before["guards"]) <= set(migrated["guards"])
         assert {g[1] for g in set(migrated["guards"]) - set(before["guards"])} == {
-            "trg_property_document_events_no_update", "trg_property_document_events_no_truncate"}
+            "trg_property_document_events_no_update", "trg_property_document_events_no_truncate",
+            # c1d2e3f4a5b6: the access log's two guards and the document row guard
+            "trg_property_document_access_log_no_update", "trg_property_document_access_log_no_truncate",
+            "trg_property_documents_guard"}
         assert _data(url) == data_before
     finally:
         legacy.stop()
@@ -696,8 +714,12 @@ def test_the_real_weespas_schema_uses_no_rls_or_large_objects(cluster):
         rls = [r[0] for r in c.execute(text("""SELECT c.relname FROM pg_class c JOIN pg_namespace n
                  ON n.oid = c.relnamespace WHERE n.nspname = 'public'
                  AND (c.relrowsecurity OR c.relforcerowsecurity) ORDER BY 1"""))]
-        assert rls == ["rls_sentinel"]
-        assert [r[0] for r in c.execute(text("SELECT polname FROM pg_policy"))] == ["only_visible"]
+        # Since c1d2e3f4a5b6 the three property-document relations are under row-level security too (their
+        # rows must be dumped completely: the backup role's BYPASSRLS, exercised by rls_sentinel above).
+        assert rls == ["property_document_access_log", "property_document_events", "property_documents",
+                       "rls_sentinel"]
+        assert sorted(r[0] for r in c.execute(text("SELECT polname FROM pg_policy"))) == sorted(
+            ["only_visible", *(n for s in P.WEESPAS_ROW_SECURITY for n, _c in s.policies)])
         assert [str(r[0]) for r in c.execute(text("SELECT oid FROM pg_largeobject_metadata"))] == \
             [str(cluster.fx["weespas"]["lo"])]
     eng.dispose()

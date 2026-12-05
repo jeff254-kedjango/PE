@@ -43,10 +43,11 @@ TABLES = {  # table → (trigger, function, message the guard raises)
 HEAD, PREVIOUS_HEAD = "e8f9a0b1c2d3", "d7e8f9a0b1c2"    # the guard migration under test, and the one before it
 # The head of the migration tree. Later revisions follow the guard migration (f9a0b1c2d3e4:
 # listing_building_identity, M5.2 Workstream 2; then a0b1c2d3e4f5: property documents; then
-# b0c1d2e3f4a5: the append-only guard on the document history), so "the
+# b0c1d2e3f4a5: the append-only guard on the document history; then c1d2e3f4a5b6: row-level security
+# on the documents), so "the
 # tree's head" and "the guard revision" differ. FOLLOWING_REVISIONS is the chain from the guard
 # revision's successor up to the head, in order.
-FOLLOWING_REVISIONS = ("f9a0b1c2d3e4", "a0b1c2d3e4f5", "b0c1d2e3f4a5")
+FOLLOWING_REVISIONS = ("f9a0b1c2d3e4", "a0b1c2d3e4f5", "b0c1d2e3f4a5", "c1d2e3f4a5b6")
 TREE_HEAD = FOLLOWING_REVISIONS[-1]
 MIGRATION = REPO / "weespas/migrations/versions/e8f9a0b1c2d3_append_only_guards_on_existing_databases.py"
 

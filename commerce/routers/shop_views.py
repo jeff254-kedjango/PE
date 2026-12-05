@@ -35,7 +35,8 @@ from PE.commerce.core.auth import (
     CommercePrincipal, authorize, get_current_principal, require_scope, verify_token,
 )
 from PE.commerce.core.config import settings
-from PE.commerce.core.database import get_db
+from PE.commerce.core import tenancy
+from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.models.seller import Seller, Shop
 from PE.commerce.schemas import shop_views as shop_view_schemas
 from PE.commerce.services import live_viewers as live_svc
@@ -94,6 +95,10 @@ def _shop_exists_or_404(db: Session, shop_id: str) -> Shop:
     return shop
 
 
+# The heartbeat's session: bound to the optional principal (anonymous → no principal: public rows only).
+_scoped_db_optional = tenancy.scoped_db_for(_optional_principal)
+
+
 # ---------------------------------------------------------------------------
 # Heartbeat — anonymous callable
 # ---------------------------------------------------------------------------
@@ -106,11 +111,17 @@ def _shop_exists_or_404(db: Session, shop_id: str) -> Shop:
 def record_heartbeat(
     body: shop_view_schemas.HeartbeatIn,
     shop_id: str = Path(..., min_length=1),
-    db: Session = Depends(get_db),
+    db: Session = Depends(_scoped_db_optional),
     # Optional bearer — if the caller IS signed in we capture their sub on the first ping.
     # We don't gate anonymous heartbeats; anon coverage was one of the user's explicit asks.
     principal: Optional[CommercePrincipal] = Depends(_optional_principal),
 ) -> shop_view_schemas.HeartbeatOut:
+    # The visitor's database context (core/rls.py shop_view_events): its principal, or none, and ITS heartbeat
+    # session — the one visitor-telemetry row this request may read and write. No shop's private data opens.
+    try:
+        tenancy.bind(db, tenancy.Scope(principal=principal.sub if principal else None, view_session=body.session_id))
+    except tenancy.ScopeError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     _shop_exists_or_404(db, shop_id)
     try:
         outcome = svc.record_heartbeat(
@@ -141,7 +152,7 @@ def record_heartbeat(
 )
 def live_count(
     shop_id: str = Path(..., min_length=1),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> shop_view_schemas.LiveCountOut:
     _owned_shop_or_404(db, shop_id, principal.sub)
@@ -164,7 +175,7 @@ def live_count(
 )
 def live_viewers(
     shop_id: str = Path(..., min_length=1),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> shop_view_schemas.LiveViewersOut:
     """The Viewing Card's face+name+area+product rows for viewers currently on the shop.
@@ -214,7 +225,7 @@ def view_history(
     until: Optional[datetime] = Query(default=None),
     cursor: Optional[str] = Query(default=None),
     limit: int = Query(default=50, gt=0, le=200),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> shop_view_schemas.ViewHistoryOut:
     _owned_shop_or_404(db, shop_id, principal.sub)
@@ -248,7 +259,7 @@ def view_history(
 def promote_all(
     shop_id: str = Path(..., min_length=1),
     duration_seconds: int = Query(..., gt=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> shop_view_schemas.PromoteAllOut:
     try:

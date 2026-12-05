@@ -1,0 +1,3 @@
+# Raw machine-generated benchmark evidence is kept byte-for-byte as the tools wrote it (e.g. `tc qdisc/filter show`
+# ends lines with a space). It is evidence, not prose: whitespace checks (`git diff --check`) do not apply to it.
+dev/bench/results/**/network.*.txt -whitespace

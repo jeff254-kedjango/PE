@@ -1069,6 +1069,28 @@ imported, admitted and matched: `twin/tests/test_identity_owner_decisions.py`) a
 (`twin/tests/test_inventory.py`, whose four version pins now read 1.3.0). No real project-held document has been
 ingested.
 
+### 1.3.1 (2026-12-05): the project data contract at the reader boundary (privacy)
+
+A project-held document is whatever the project holds; a record may carry an owner's name, a phone number, an e-mail
+address, an identity number or notes. Until 1.3.1 the reader copied `properties` verbatim into
+`source_occurrences` (and from there into the twin's `m4_source_occurrence`, `source_record` and `v_source_record`,
+which every twin credential reads) and the first 300 characters of a rejected LINE into `rejected_records` (→
+`m4_rejected_record`). From 1.3.1 (`ingest.PROJECT_RETAINED_PROPERTIES`):
+
+- **Kept:** the geometry and the two attributes the source record names — `height` and `confidence` — as numbers
+  (a non-numeric value is dropped). `source_properties` of a project record is `{"height": …, "confidence": …}`.
+  Who holds the document, its licence and release stay recorded per FILE in the acquisition manifest.
+- **Dropped at the reader:** every other property, nested objects, and members added inside the geometry object; the
+  excerpt of a project record is the parsed geometry (WKT) or a fixed marker for a line that could not be parsed —
+  never the line.
+- **Unchanged:** Google, Microsoft and OSM rows; the record hash (`record_sha256`, SHA-256 of the line as read) and
+  the footprint key, which are one-way digests; `processing_run_id` (a PATCH release). Rows of a run with project-held
+  records differ in those two columns from a 1.3.0 build of the same run — no real project-held document was ingested
+  before this change.
+
+Test: `twin/tests/test_project_source_privacy.py` (a synthetic document full of invented personal data, through the
+run, the twin import and admission, the API, the 3D tiles and every log).
+
 ## Tests
 
 ```bash

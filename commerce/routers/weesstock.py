@@ -25,7 +25,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from PE.commerce.core.auth import CommercePrincipal, get_current_principal, require_scope
-from PE.commerce.core.database import get_db
+from PE.commerce.core import tenancy
+from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas import weesstock as weesstock_schemas
 from PE.commerce.schemas import weesstock_market as market_schemas
 from PE.commerce.services import credit_score, weesstock_market
@@ -42,7 +43,7 @@ _NOT_FOUND = "Market entry not found"
 
 @router.get("/weesstock/me/listing", response_model=market_schemas.ListingToggleOut)
 def get_my_listing(
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> market_schemas.ListingToggleOut:
     """The seller's own current WeesStock market consent — the READ half of the switch.
@@ -61,7 +62,7 @@ def get_my_listing(
 @router.post("/weesstock/me/listing", response_model=market_schemas.ListingToggleOut)
 def set_my_listing(
     body: market_schemas.ListingToggleIn,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> market_schemas.ListingToggleOut:
     """The seller's own WeesStock market consent switch (opt-in, default off).
@@ -78,7 +79,7 @@ def set_my_listing(
 
 @router.get("/weesstock/markets", response_model=market_schemas.MarketListOut)
 def markets(
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     _principal: CommercePrincipal = Depends(get_current_principal),
 ) -> market_schemas.MarketListOut:
     """The WeesStock market — every CONSENTING seller's ticker row, strongest-first.
@@ -88,18 +89,21 @@ def markets(
     token-less path (commerce fails closed).
     """
     now = datetime.now(timezone.utc)
-    entries = weesstock_market.list_markets(db, now=now)
-    return market_schemas.MarketListOut(
-        entries=entries,
-        window_days=credit_score.REVENUE_WINDOW_DAYS,
-        revenue_saturation_cents=credit_score.REVENUE_SATURATION_CENTS,
-    )
+    # Other sellers' figures: the WeesStock purpose credential (OD-28), whose policies admit the orders,
+    # receipts and inquiries of CONSENTING sellers only — the consent is the database's rule, not only this code's.
+    with tenancy.purpose_session("weesstock", fallback=db) as wdb:
+        entries = weesstock_market.list_markets(wdb, now=now)
+        return market_schemas.MarketListOut(
+            entries=entries,
+            window_days=credit_score.REVENUE_WINDOW_DAYS,
+            revenue_saturation_cents=credit_score.REVENUE_SATURATION_CENTS,
+        )
 
 
 @router.get("/weesstock/markets/{seller_id}", response_model=market_schemas.MarketDetailOut)
 def market_detail(
     seller_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     _principal: CommercePrincipal = Depends(get_current_principal),
 ) -> market_schemas.MarketDetailOut:
     """One shop's full WeesStock deep-dive (the investor detail page).
@@ -108,7 +112,8 @@ def market_detail(
     confirms an unlisted seller exists. The profile is the SAME shape the seller sees on their
     own card, so the investor and the seller can never be told different numbers.
     """
-    result = weesstock_market.market_detail(db, seller_id, now=datetime.now(timezone.utc))
+    with tenancy.purpose_session("weesstock", fallback=db) as wdb:      # OD-28 (see markets above)
+        result = weesstock_market.market_detail(wdb, seller_id, now=datetime.now(timezone.utc))
     if result is None:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
     seller_meta, profile, series = result

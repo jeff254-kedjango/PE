@@ -798,3 +798,61 @@ row alone implements no second-person control. Test fixtures state a TEST author
 test-scope authority authorises nothing for production evidence (tested).
 
 Tests: `twin/tests/test_identity_destructive_authority.py`.
+
+## 16. Dwelling privacy enforced by the database (migration `0018`, 2026-12-05) — PRIV-DWL-03, OD-12 (b)
+
+**Direction.** The Project Owner's assignment of 2026-12-05 directs that the database-level access gap for dwelling
+records be resolved (interface hiding is not sufficient; the policy is not weakened; no credential is made
+privileged). `0018` implements option (b) of the 2026-12-01 packet; the sub-decisions of (b) stay open (owner
+register, update of 2026-12-05). Real dwelling records stay refused by `0012` (D-6).
+
+**Who reads a dwelling row** (policies are an allow-list; `current_user` is the caller, also through a view):
+
+| Role | Rows of `asset`, `asset_registration`, `asset_hierarchy`, `asset_geometry_version`, `attribute_assertion`, `asset_xref`, `asset_lineage`, `wsp_identity_ledger` | Policy |
+|---|---|---|
+| `twin_api`, `twin_reviewer`, `twin_contributor`, any other role | non-restricted rows only: no dwelling, no restricted relation or registration, no geometry / attribute / reference / lineage event / ledger entry of a dwelling | `<t>_public` (FOR SELECT TO PUBLIC) |
+| `twin_worker` | every row, read and write — registration, matching, lifecycle, publication unchanged; a constant-true policy adds no condition to its plans | `<t>_registrar` (FOR ALL, `true`) |
+| `twin_owner` (migrations; the function below) | every row while acting as the owner; through the owner's VIEWS (PostgreSQL applies the view owner's policies) only what `twin_restricted_record_reader()` allows the CALLER — a role that may create assets | `<t>_owner` (FOR ALL), and `FORCE` |
+| `twin_backup` | every row (`BYPASSRLS`, unchanged); SELECT only, executes no SECURITY DEFINER function, refused as an API or runtime credential | — |
+
+`restricted_access_audit` (who read which dwelling and why) is no longer readable by `twin_api`, `twin_reviewer` or
+`twin_contributor` (role model `restricted_read`); the reviewer credential still INSERTs into it.
+
+**The reviewer's read.** `twin_restricted_read(wsp_id, section, subject, role, reason, request_id [, valid_at,
+known_at]) → jsonb` — `SECURITY DEFINER` owned by `twin_owner`, `search_path = pg_catalog, public, pg_temp`,
+`EXECUTE` for `twin_reviewer` only (PUBLIC revoked). Sections: `asset`, `xrefs`, `observations`,
+`geometry_versions`, `lineage`, `attributes`, `hierarchy`, `adjudications` (the same columns the API's read queries
+return). It validates every argument (reason 3–500 characters, subject, role, request id, identifier pattern, a
+known section), returns NULL for an identifier that was never issued (nothing recorded), refuses a non-restricted
+record except for `hierarchy` (the restricted relations of a building), writes ONE `restricted_access_audit` row and
+returns the one record — in the caller's transaction — plus a server-log line (never the reason). A direct caller
+who rolls back loses the row but not the log line (PostgreSQL has no autonomous transaction). The API's restricted
+path (`twin/api/app.py` `_restricted_read`) decides "restricted" from the identifier (`wsp:<kind>:…` — the kind is
+checked by the database), answers everyone but a granted reviewer with the 404 of a missing identifier, requires the
+reason, and calls the function on the reviewer credential; `/hierarchy` answers `restricted_relations:
+"not_disclosed"` to every session unless a reviewer reads them with a reason (until `0018` a reviewer was told
+`withheld` / `none` without an audit row).
+
+**Readiness.** `twin/schema_check.py` `row_security_findings` (constants in the TWIN section of
+`ops/db/privileges.py`): row security enabled and forced on the eight tables, exactly the three policies each with the
+expected command and role, the `_public` policy restricting something, the function a pinned SECURITY DEFINER of the
+owner. Any finding makes every runtime credential refuse to start. `P.audit` accepts the function only for the roles
+the model names (`RoleModel.definer_functions`) and reports a PUBLIC grant, another owner or an unpinned search path.
+
+**Spatial index under row security.** PostgreSQL uses a caller's condition as an index condition below a
+row-security qualifier only when its operator is `LEAKPROOF`; PostGIS's `&&` is not marked so. Without a remedy the
+read credential's spatial lookups lost `ix_asset_geometry_geom` (measured: 20 000 synthetic footprints, p50 2.6 s
+against 0.09 s — and `test_twin_api_hardening.py::test_point_lookup_uses_the_spatial_index…` failed). Provisioning
+(superuser) now marks `geometry_overlaps(geometry, geometry)` — the function of `geometry && geometry`, a
+bounding-box comparison whose only error does not depend on a stored row — `LEAKPROOF`
+(`RoleModel.leakproof_functions`, TWIN model), and the polygon search states its `&&` explicitly. Every other
+spatial predicate (`ST_DWithin`, `ST_Intersects`) is still evaluated after the policy. The worker's plans carry no
+qualifier (constant-true policy). A database provisioned without this step is correct but slow; a restored
+database needs provisioning again (pg_dump does not carry a property of an extension's function).
+**This is an Owner / lead decision to confirm** (it changes a property of an extension function).
+
+**Cost (DEV class).** `test_dwelling_row_security.py::test_the_cost_of_row_security_on_building_reads_is_measured`
+(`TWIN_DWELLING_RLS_LATENCY_OUT`), and `test_dwelling_access_matrix.py::test_the_latency_of_the_dwelling_gate_is_measured`.
+
+Tests: `twin/tests/test_database_privilege_boundary.py` (the former `KNOWN_GAP` and `PROTOTYPE` tests, now the
+enforcement tests), `test_dwelling_row_security.py`, `test_dwelling_access_matrix.py`.

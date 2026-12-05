@@ -340,6 +340,16 @@ def _snapshot(client) -> dict:
     return out
 
 
+def _decode_bundle(payload: bytes):
+    import struct
+    import numpy as np
+    (hlen,) = struct.unpack("<I", payload[:4])
+    header = json.loads(payload[4:4 + hlen])
+    body = payload[4 + hlen:]
+    return header, {a["name"]: np.frombuffer(body[a["offset"]:a["offset"] + a["length"]], dtype="<" + a["dtype"])
+                    for a in header["arrays"]}
+
+
 def _without_wsp(rows):
     if isinstance(rows, dict):
         return json.dumps({k: v for k, v in rows.items() if k != "wsp_id"}, sort_keys=True)
@@ -381,8 +391,19 @@ def test_api_serves_wsp_id_additively_and_changes_nothing_else(data, monkeypatch
             assert ts["wsp_id"] == expect[code].get(bid)
             assert ts["building_id"] == bid                                            # the native id is unchanged
             assert _without_wsp(ts) == _without_wsp(base[code]["timeseries"][bid])
-        assert linked[code]["bundle"] == base[code]["bundle"]                          # the binary bundle: same bytes
-        assert linked[code]["etag"] == base[code]["etag"]
+        # The risk-map bundle carries the canonical identity since 2026-12-05 (it was keyed by building_id only):
+        # with the map, ONLY its identity changes — every other array and header field is byte-identical — and
+        # the ETag changes with it, so a client never keeps a bundle without the identities.
+        h0, a0 = _decode_bundle(base[code]["bundle"])
+        h1, a1 = _decode_bundle(linked[code]["bundle"])
+        assert {k: v for k, v in h0.items() if k not in ("identity", "arrays")} \
+            == {k: v for k, v in h1.items() if k not in ("identity", "arrays")}
+        assert set(a0) == set(a1) and all(a0[n].tobytes() == a1[n].tobytes() for n in a0 if n != "wsp_index")
+        assert (a0["wsp_index"] == -1).all() and h0["identity"]["wsp_ids"] == [] and h0["identity"]["linked"] == 0
+        got = {int(bid): h1["identity"]["wsp_ids"][k] for bid, k in zip(a1["building_id"], a1["wsp_index"]) if k >= 0}
+        assert got == expect[code] and h1["identity"]["lifecycle_checked"] is False
+        assert h1["identity"]["unresolved"] == len(a1["building_id"]) - 2
+        assert linked[code]["etag"] != base[code]["etag"]
 
 
 def test_api_ignores_a_map_of_another_generation_and_a_corrupt_map(data, monkeypatch, capsys):

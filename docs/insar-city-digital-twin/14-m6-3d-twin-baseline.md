@@ -1034,3 +1034,99 @@ Not run in this work: the Weespas, Commerce, InSAR-backend and mobility suites, 
 security gates (the coordinator's final gates); `3d-tiles-validator` and the project validator (no tile was built
 or changed).
 
+
+## 15. Application bundle split (2026-12-05, M7 engineering hardening) — and P-07 / P-08 re-measured on a disturbed rig
+
+Start: `main` = `f5f7030` with the uncommitted work of the other workstreams; everything of this section is in the
+working tree, **unstaged and uncommitted**. Targets, percentiles, sample sizes, the definition of "usable", the
+camera path, `error_scale`, terrain fidelity (cells per elevation pixel), the building set, the outputs (format /4,
+terrain /2) and both renderer paths are **unchanged**; nothing was rebuilt; no renderer was selected; no dependency
+was added or upgraded. Results: `R` = `dev/bench/results/twin/m6/m7-engineering-hardening-2026-12-05/`.
+
+### 15.1 Finding (verified)
+
+The production entry `assets/index-*.js` was 2,028 kB raw / 575.7 kB gzip and the only script `index.html` loaded;
+`App.tsx` imported the risk map statically, and with it MapLibre, deck.gl and luma.gl (≈ 85 % of the entry by source
+map). On the 3D route nothing could start before all of it had arrived and run. Request timeline of a first load, nine
+locations, the build before the change (`R/diagnostics/01-timeline-before/`, loaded machine — order of events, not
+times, is the finding): entry complete at 1.16 s (median; 576.6 kB on one connection in ~0.65 s), then ~0.35 – 0.45 s
+of parsing before the 3D view's chunk was requested (1.61 s), the worker script at 1.76 s, the scene description at
+1.77 s, the first tileset at 2.05 s and the first tile at 2.63 s. **CONFIRMED DEFECT** of the client for P-07
+(14 §14.4 had listed it as an IMPROVEMENT OPPORTUNITY).
+
+### 15.2 Changes
+
+| Change | Where | What it does |
+|---|---|---|
+| Every view is a chunk loaded on demand, the risk map included; the chunk of the view a page is opened on is requested when the entry runs, while the access gate checks the session (code only — as before, no data request leaves before the gate has granted the session). One `Suspense` with the same dark background as before | `src/App.tsx` (`startViewChunk`), `src/lib/view.ts` (`viewOf`) | the entry is the shell: 7.8 kB raw / 3.3 kB gzip |
+| The map libraries are files of their own: `maplibre` (285.6 kB gz), `deck` (deck.gl, math.gl, loaders.gl, mjolnir, gl-matrix, earcut: 111.4 kB gz), `luma` (luma.gl with probe.gl and math.gl core/types, so that deck → luma is one-way: 98.5 kB gz); React and the bundler's helpers (CommonJS interop, the dynamic-import preloader) in `react` (46.4 kB gz), preloaded by `index.html` beside the entry — without that rule the bundler put the helpers into MapLibre's file and the entry imported it | `vite.config.ts` (`manualChunks`), `src/lib/chunks.ts` | the 3D view's chunk (14.1 kB gz) and the stream worker start before the map libraries have arrived; the libraries come over three parallel connections while the tileset requests travel |
+| The tile-stream worker is created before the map chunk is imported (it is ~1/30 of the size) | `src/components/twin3d/Twin3DView.tsx` | the worker script is first in the queue |
+| Bench: `constrained` diagnostic mode (CPU throttling 4× / 6× and a phone-sized viewport, 412 × 915 at DPR 2.625, mobile; time to usable, long tasks, JS heap, tab memory) — clearly a diagnostic, never acceptance | `dev/bench/twin/m6/bench.cjs`, `run-profile.sh`, README | — |
+
+Bytes on the 3D route are unchanged in sum (JS 596 → 566 kB gzip; CSS 15.9 → 6.0 + 10.1 kB); on the 2D route the
+same 575 kB arrive as the entry, React, the risk map's chunk and the three library files. The maplibre CSS now comes
+with the map's chunk and is inserted after the application's CSS, the order it had inside the single file before; the
+2D map renders the same (its tests pass; the identity view's map is unchanged).
+
+Considered and **not** done: a second early script (or an inline script in `index.html`) that asks for the 3D chunk
+before React has arrived — Vite merges the module scripts of `index.html` into one entry, and an inline script would
+be the first one in a client that has none (a future Content-Security-Policy would have to allow it); estimated gain
+0.1 – 0.2 s. Deferring the map libraries until the scene description has arrived (the libraries share the downlink with
+the scene and the first tilesets: the scene's first byte now takes ~0.35 s instead of ~0.2 s) — it would move the
+map's set-up, the critical path at light locations (F1), later; not measured on a steady rig, so not done.
+
+### 15.3 Diagnostics (not acceptance)
+
+Timelines before / after, nine locations each, same harness, outputs and network, 7 minutes apart, both on a loaded
+machine (`R/diagnostics/01-*`, `02-*`; medians, ms): entry complete 1,160 → 525; 3D chunk requested 1,613 → 681;
+worker 1,757 → 897; scene requested / received 1,773 / 2,019 → 946 / 1,330; first tileset 2,050 → 1,417; first tile
+2,625 → 1,947; last tile 3,435 → 2,427; map libraries complete 1,160 (in the entry) → 1,609. "Usable" in those two
+runs (8.97 s → 8.53 s median) is dominated by the busy CPU (probe 2.1 % / 9.9 % of samples > 4 × the fastest) and is
+not a finding.
+
+**Constrained devices — NOT MEASURED.** The `constrained` mode was written and wired into `run-profile.sh`, but its
+two attempts on the loaded machine failed at stack start-up (the 300 s limit) and the planned runs after the campaign
+were cancelled at the lead engineer's request so that the integrated suites could run. Nothing is claimed about CPU
+throttling, phone viewports, long tasks or memory on constrained devices. What the split does change for such a
+client, by construction: the 3D route no longer parses ~2 MB of JavaScript before it can ask for its scene; the map
+libraries are still parsed before the map is created. A laptop with Chromium CPU throttling would in any case not be a
+phone (GPU, memory limit, thermal behaviour and browser differ), and 05 §1.1 does not use CPU throttling for acceptance.
+
+### 15.4 Acceptance measurement — DISTURBED RIG
+
+`./run-profile.sh LC <tiles /4> <terrain /2> R/lc-format4 p07-deck p08-deck`, default sample sizes, final code of
+this section. The campaign was to start once the 1-minute load average stayed below 1.5 for 5 minutes; within the
+3-hour limit it never did (360 checks, load 2.2 – 40.8; ~9 – 13 in the last hour, partly from outside this session),
+so it ran at the limit and is labelled DISTURBED-RIG. Environment recorded in the result: i7-8665U (4 cores /
+8 threads), 7.6 GB, WSL2; headed Chromium 156 on Xvfb (no window), WebGL `ANGLE … D3D12 (Intel UHD Graphics 620)`;
+1366 × 768, DPR 1; LC network by `tc netem` (10 / 2 Mbps, 100 ms RTT, 1 % loss); production build; server on the same
+machine (DEV, not SRV-REF); cold cache.
+
+| Requirement (05, unchanged) | Measured | Status on this LC-like rig | CPU probe |
+|---|---|---|---|
+| P-07: P75 ≤ 5 s and P95 ≤ 8 s, n ≥ 100 | n = 100, 0 failed: P50 8.3 s, **P75 10.6 s** (CI 9.9 – 12.4), **P95 15.9 s** (CI 14.6 – 18.7); median by location: cores 12.4 / 11.4 / 10.2 s, peri-urban 9.0 / 6.4 / 8.0 s, rural 5.5 / 5.1 / 6.5 s (Nairobi / Mombasa / Nakuru) | **FAIL** (disturbed rig) | median 3.6 × the fastest; 86.9 % of samples > 2 ×, 43.3 % > 4 × |
+| P-08: median ≥ 30 FPS and P95 ≤ 33.3 ms, ≥ 20 runs, ≥ 30,000 frames | 20 runs, 0 failed, **16,358 frames (fewer than 30,000; procedure not changed)**: **20 FPS**, **P95 133.3 ms**, P99 266.7 ms; worst run 10 FPS / 283.3 ms | **FAIL** (and not reachable on this rig by any client, §12.5) | 72.8 % > 2 ×, 16.5 % > 4 ×, one 5.8 s stall |
+| P-09: ≤ 1,500 MB | P95 of 20 run peaks, tab 442.9 MB (max 448.4; tab + GPU process 735 MB; `measureUserAgentSpecificMemory` median 183 MB) | **PASS** as measured | — |
+
+These numbers are worse than those of `m7-hardening-2026-12-05/` (P75 5.4 s / P95 6.6 s; 20 FPS / P95 66.7 ms) measured
+on a steadier machine (1.4 % of samples > 4 ×). On a rig whose CPU was this disturbed that difference is a measurement
+of the machine; it is neither evidence that the split made P-07 worse nor that it made it better.
+
+**Same-hour comparison: not obtained.** A P-07 of the pre-change build (scratch copy of the frontend as it was, same
+harness, outputs and network) was started right after the campaign; it overlapped the other workstreams' final
+integrated suites, which the formal campaign had not, and was stopped by hand after 21 observations
+(`R/diagnostics/03-p07-before-STOPPED-DISTURBED/`, no result file). It is a DISTURBED diagnostic, not comparable with
+the formal campaign; no improvement or regression is claimed from it.
+
+Reference environment: **NOT VERIFIED**. SC: **BLOCKED**. A laptop result is not a phone result.
+
+### 15.5 Verification
+
+| Requirement | Status | Command | Executed / passed / failed |
+|---|---|---|---|
+| New loading logic: which chunk a page load asks for (3D never loads the risk map's chunk; risk map and identity only their own; requested before render; a view switched to in place on demand), manual-chunk rules (each library its own file, no deck ↔ luma cycle, helpers out of the libraries' files), `viewOf` | PASS | `npx vitest run src/App.test.tsx src/lib/chunks.test.ts src/lib/view.test.ts src/components/twin3d` | 31 / 31 / 0 (10 new) |
+| Web client unit suite as a whole | **not established while the machine was loaded**: one full run at load ≈ 20 had 229 / 230 (the first test of `Twin3DView.test.tsx` did not find its stub within the default 1 s); that file passes on its own (27 / 27 with `DecisionForm.test.tsx`); earlier runs at load 35 failed in the identity tests by worker start-up timeouts. To be confirmed by `ci/test-frontend.sh insar-frontend` (locked `npm ci`, floor, production build), which the lead engineer runs with the final integrated suites | `npx vitest run` | 230 / 229 / 1 |
+| TypeScript build | PASS | `npx tsc -b` | — |
+| Production build: entry 3.3 kB gz, no static import of `maplibre` / `deck` / `luma` from the entry, no chunk cycle | PASS (checked on the built files) | `vite build` | — |
+| Browser suite (`ci/test-twin-e2e.sh`) | **NOT RUN by this work** — the lead engineer runs it with the final integrated suites | — | — |
+| Twin backend tests | not applicable: no twin file was changed | — | — |

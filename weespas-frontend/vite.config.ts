@@ -1,6 +1,7 @@
 /// <reference types="vitest" />
 // vite.config.ts
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -115,5 +116,13 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: './src/setupTests.ts',
     css: false,
+    // One test worker per PHYSICAL core, not per hardware thread (2026-12-05). Vitest's default for a run is
+    // availableParallelism() - 1: seven jsdom workers on this project's 4-core / 8-thread development laptop. The
+    // interaction tests (userEvent typing ~70 characters through a controlled React form) are CPU-bound, so seven
+    // workers on four cores stretched them from well under a second to 4.5–5 s against their 5 s budget, and a
+    // different handful timed out on every full run while each file passed alone. Measured on that machine
+    // (fe-flaky evidence in the M7 hardening record): the same file with 2 workers peaked at 2.2 s under load 17.
+    // Assertions and timeouts are unchanged; `--maxWorkers` on the command line still overrides this.
+    maxWorkers: Math.max(1, Math.floor((os.availableParallelism?.() ?? os.cpus().length) / 2)),
   },
 });

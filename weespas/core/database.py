@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from PE.weespas.core import db_context
 from PE.weespas.core.config import settings
 
 _IS_POSTGRES = settings.database_url.startswith("postgresql")
@@ -49,7 +50,11 @@ def make_request_engine(url: str):
 
 
 engine = make_request_engine(settings.database_url)
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# Every session starts with the EMPTY document principal (core/db_context.py): PostgreSQL's row-level
+# security on the property documents then shows it nothing until a route or a job binds the
+# authenticated user / its purpose. Set again at every transaction begin (the after_begin listener).
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine,
+                            info={db_context.KEY: db_context.NONE})
 
 
 class StandbyDatabaseRefused(SQLAlchemyError):

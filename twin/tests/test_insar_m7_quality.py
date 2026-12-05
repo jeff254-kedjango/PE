@@ -182,6 +182,21 @@ def test_summaries_resolve_wsp_id_through_the_registry_and_report_the_rest_unres
     assert doc["external_validation"] == "NOT VALIDATED" and "asset_xref" in doc["identity_mechanism"]
     # nothing was written by reading: no asset, no observation changed
     assert ops.scalar("SELECT count(*) FROM observation WHERE asset_uid IS NOT NULL") == 0
+    # an identity that ENDED is not the building's current identity: D-1 withdrawal of an incorrect footprint retires
+    # it and leaves the reference open as the record — the summary says "ended", never "resolved" (2026-12-05)
+    from PE.twin.identity import lifecycle as L
+    eng = ops.worker()
+    try:
+        L.withdraw_incorrect_footprint(eng, other.wsp_id, actor="test", reason="the outline is a shadow (synthetic)",
+                                       kind="not_a_building")
+    finally:
+        eng.dispose()
+    doc = _summaries(ops, insar_fixtures["gaps_dir"], gen)
+    rows = {r["native"]["building_id"]: r for r in doc["summaries"]}
+    assert (rows[dead[0]]["wsp_id"], rows[dead[0]]["identity_state"]) == (None, "ended")
+    assert rows[dead[0]]["ended_identity"] == {"wsp_id": other.wsp_id, "status": "retired"}
+    assert rows[measured_id]["wsp_id"] == b.wsp_id and rows[measured_id]["identity_state"] == "resolved"
+    assert (doc["counts"]["identity_resolved"], doc["counts"]["identity_ended"], doc["counts"]["identity_unresolved"]) == (1, 1, n - 2)
 
 
 def test_a_building_without_a_measured_pixel_is_unobserved_in_the_summaries_never_stable(ops, insar_fixtures):

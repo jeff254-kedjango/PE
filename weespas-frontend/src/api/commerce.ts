@@ -748,12 +748,13 @@ export async function claimShopHandle(
 /** One review row — mirrors commerce schemas/review.py ReviewOut. */
 export interface ReviewOut {
   id: string;
-  order_id: string;
+  /** Present only on the reviewer's OWN review (the POST response). The public storefront list does not carry it
+   *  (commerce schemas/review.py PublicReviewOut, 2026-12-05): an order is the buyer's information. */
+  order_id?: string;
   seller_id: string;
   listing_id: string;
-  /** Reviewer's synchronized weespas identity (the token `sub`) — an opaque id, never a name (S6);
-   *  the UI resolves it to a display label through the same neutral fallback comments use. */
-  reviewer_uuid: string;
+  /** Present only on the reviewer's OWN review. The public list does not carry the reviewer's account id. */
+  reviewer_uuid?: string;
   rating: number; // bounded 1..5 at the API + DB
   /** Optional short free-text note (≤1000 chars per the write-path schema); null when the reviewer
    *  left only a star. */

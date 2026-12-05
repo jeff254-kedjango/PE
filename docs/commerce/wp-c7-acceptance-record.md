@@ -8,6 +8,12 @@
 > implemented and nothing of them was started. OD-27 and OD-28 are **open** owner decisions; this package delivers
 > their evidence ([isolation-options.md](isolation-options.md)), not the decision.
 > Status words: PASS · FAIL · NOT VERIFIED · NOT APPLICABLE — PASS only from a test that was run.
+>
+> *2026-12-05 (engineering):* OD-27 / OD-28 / OD-30 directions were approved and implemented — see
+> [tenant-isolation.md](tenant-isolation.md). Changes that touch this record: `accept` needs a designated, Weespas-
+> verified reviewer (the "who may accept" row below is superseded); `apply` with a stale entry is `partial`, exit 3;
+> a shop's `business_id` is now immutable at the database (`trg_shops_business_immutable`). The WP-C7 acceptance
+> tests were re-run on both passes with the change (counts in the hand-over report of 2026-12-05).
 
 ## 1. What was built
 

@@ -1,0 +1,175 @@
+# Commerce tenant isolation — what is built (OD-27 / OD-28), and building-review authority (OD-30)
+
+> **Status (2026-12-05): IMPLEMENTED and TESTED by engineering — not accepted by the Project Owner, uncommitted.**
+> Built on the Owner-approved direction of 2026-12-05: transaction-local PostgreSQL row-level security for private
+> tenant-scoped data, reinforced by application-level authorisation and a mandatory scoped session layer; one database
+> role per cross-shop purpose; building-review decisions only by a reviewer the Project Owner designates. The evidence
+> that chose the direction: [isolation-options.md](isolation-options.md). Not built here (WP-C8 and later): the
+> Manager / Staff membership and permission catalogue, financial delegation, refunds, owner financial access,
+> payments.
+
+## 1. The mechanism
+
+| Piece | Where | What it does |
+|---|---|---|
+| Context | `commerce/core/tenancy.py` | `pe.principal` = the `sub` the server verified (RS256 + scope + Weespas session authority, `core/auth.py`). Set with `set_config(…, true)` — transaction-local — by a SQLAlchemy `after_begin` listener at the begin of **every** transaction of a bound session (a request commits and continues: the next transaction gets it again). Never from the request path, query or body. |
+| Request binding | `tenancy.scoped_db` | Every route takes its session through it (route-inventory test). A request session that was never bound refuses every ORM statement (`ScopeMissing`, 500): a forgotten route fails closed and loud. A subject outside the context grammar is refused (401). |
+| Scoped repository layer | `tenancy._scoped_orm` | On a bound session every ORM SELECT / UPDATE / DELETE of `orders`, `receipts`, `order_events`, `businesses`, `business_identity_events` carries the party / owner predicate — the same rule as the policy. The only row filter on SQLite; the first line (and a planner hint) on PostgreSQL. |
+| Policies | `commerce/core/rls.py` | Every Commerce table: `ENABLE` + `FORCE ROW LEVEL SECURITY`; the owner role has an explicit all-rows policy (migrations), `commerce_app` has the principal's policies, `PUBLIC` the public-read ones, each purpose role its own. Plain SQL functions `commerce_principal()` / `commerce_view_session()` return NULL for a missing, empty or malformed setting: **fail closed**. |
+| Aggregate views | `rls.VIEWS` | `listing_save_counts`, `shop_follower_counts`, `comment_like_counts`, `listing_inquiry_inbox_seq`: owner-owned views that expose counts only — what the feed, a profile, a comment thread, the ranking card and an asker's inquiry sequence need from rows that are private. |
+| Guards | `rls.GUARD_DDL`, `ops/db/privileges.py` `COMMERCE.guards` | `trg_listings_party_write_guard`: a party that is not the listing's seller (the buyer settling) changes only `stock_qty`, by one unit. `trg_shops_business_immutable`: a shop never changes `business_id`, whoever writes. |
+| Start-up refusal | `commerce/core/schema_check.py`, `scripts/db_migrate.py` | Production (`DATABASE_SCHEMA_STARTUP=verify`) refuses a database where a table lacks row security ENABLED or FORCED, a policy, a context function or a view (`rls.findings`), and checks every in-process purpose credential with `runtime_self_check`. `db_migrate apply` installs / repairs it (idempotent; catalog reads only when nothing changed). |
+| Roles | `ops/db/privileges.py` `COMMERCE`, `COMMERCE_ROW_SECURITY` | `commerce_app` and the five purpose roles; none has BYPASSRLS, owns anything or can SET ROLE (audit / `runtime_self_check`). The backup role keeps BYPASSRLS (documented model: a dump is never silently partial). |
+
+## 2. Every table: scope class and policy (`rls.POLICIES`)
+
+`P` = the principal; *my sellers* = `sellers.user_uuid = P`; *my businesses* = `businesses.owner_user_uuid = P`;
+*my shops* = shops of my sellers or my businesses. Policies named `app` apply to `commerce_app` only; a purpose role
+gains nothing by setting a principal.
+
+| Table | Scope class | SELECT | INSERT / UPDATE / DELETE |
+|---|---|---|---|
+| `sellers` | public-read | everyone | insert / update own (`user_uuid = P`) |
+| `shops` | public-read, owner-written | everyone | insert: my seller **and** my business; update: own; references: update any (building reference); business never changes (guard) |
+| `listings` | public-read, owner-written | everyone | insert / update / delete: my seller, my shop; buyer of a PRICE_LOCKED / SETTLING order: stock ±1 only (guard) |
+| `reviews` | public-read | everyone | insert: reviewer = P, on an order P is party to |
+| `listing_comments` | public-read | everyone | insert: author = P; update (hide): the listing's seller; staff role: any |
+| `neighbourhoods` | not tenant data (reference) | everyone | owner (migration seed) only |
+| `businesses` | private-business | owner | owner |
+| `business_identity_events` | private-business (append-only) | owner; references role | owner's businesses; references role |
+| `shop_building_reviews` | private-shop + service | shop owner; references role | shop owner: update (supersede on a location edit); references role: all |
+| `shop_sponsored_cap_overrides` | private-shop (+ approved caps public to the app: the feed) | own shop's, or `approved` | owner: a `pending` request without decision only; staff role: read / decide |
+| `shop_subscriptions` | user-scoped + shop owner reads followers | follower or shop owner | follower insert / delete; counts via `shop_follower_counts` |
+| `shop_view_events` | visitor telemetry, shop-scoped | shop owner; the viewer; the visitor's own heartbeat session row (`pe.view_session`) | the visitor's own session row (cannot claim another viewer's id) |
+| `boost_grants` | private-shop (+ LIVE grants readable: the sponsored lane) | own, or `started_at <= now() < expires_at` | own seller |
+| `boost_allowances` | private-shop | own seller | own seller |
+| `orders` | financial | buyer or seller party | buyer inserts; parties update; sweeper: pending → EXPIRED; ranking: SETTLED (read); WeesStock: consenting sellers (read) |
+| `order_events` | financial (append-only), **join policy** `order_id IN (SELECT id FROM orders)` — visible exactly when its order is, for the same role | as the order | insert on a visible order (app, sweeper) |
+| `receipts` | financial (append-only) | buyer or seller party; WeesStock: consenting sellers | insert on an order P is party to |
+| `saved_listings` | buyer / user | own | own; counts via `listing_save_counts` |
+| `comment_likes` | user | own | own; counts via `comment_like_counts` |
+| `ranking_entitlements` | user | own | none for any runtime role (an administrative grant) |
+| `idempotency_keys` | actor (`split_part(scope, ':', 2) = P`) | own | own |
+| `listing_inquiries` | asker + the seller whose inbox it is | asker or seller; WeesStock: consenting sellers' count | asker inserts; seller marks read; the inbox's next sequence via `listing_inquiry_inbox_seq` |
+| `building_reviewer_designations` | platform / service (OD-30), append-only, migration-only | references role | owner (migration credential) only; guard refuses UPDATE / DELETE / TRUNCATE for every role |
+
+No denormalised scope column was added to a financial table: `orders.seller_id`, `receipts.seller_id` /
+`buyer_uuid` and `order_events.order_id` reach the owner in one hop, which the measurement below shows is cheap
+when the application also sends its predicate (it does: the scoped layer).
+
+## 3. Cross-shop operations (OD-28) — inventory and identity
+
+| Operation | Purpose | Tables · operations | Public / private | Identity | Policies / grants | Attribution / audit |
+|---|---|---|---|---|---|---|
+| Proximity feed, search, trending, flash sale, quick buys | public discovery | listings, shops, sellers, reviews, comments (read); live boost grants, approved caps (read, app); counts via views | public | `commerce_app` under the caller's principal — **no** service role needed | public-read policies; nothing financial is readable without the principal's own party | request log (`ops/observability.py`) |
+| Shop ranking card | peers' settled sales for normalisation; only the caller's own numbers leave | orders (SETTLED, read), shops, reviews, views | private aggregate | `commerce_ranking` (LOGIN, `COMMERCE_RANKING_DATABASE_URL`) | readonly grants; `pe_ranking_select` on orders only | `application_name=commerce:ranking` |
+| WeesStock market list / detail | investors read consenting sellers' credit profile | orders, receipts, listing_inquiries of `weesstock_listed` sellers (read) | private, consent-gated **by the database** | `commerce_weesstock` (`COMMERCE_WEESSTOCK_DATABASE_URL`) | readonly grants; `pe_weesstock_select` on the three tables | `commerce:weesstock` |
+| Own credit profile | the seller's own numbers | own orders / receipts / inquiries | private (own) | `commerce_app` (principal) | principal policies | request log |
+| Expiry sweeper | expire stale negotiations | orders (pending → EXPIRED), order_events (read / append) | private | `commerce_sweeper` (`COMMERCE_SWEEPER_DATABASE_URL`), own process | readwrite grants; `pe_sweeper_*` | `commerce:sweeper`; `expire` events, actor `system` |
+| `building_references` export / apply / reviews / accept | the twin reference exchange; review decisions | shops (read; update building reference), shop_building_reviews, business_identity_events, designations (read) | private (shop) | `commerce_references` (`COMMERCE_REFERENCES_DATABASE_URL`), operator CLI | readwrite grants; `pe_references_*`; business never changes (guard) | append-only events with `recorded_by` (db login, OS account) and, for accept, the Weespas-verified reviewer + designation |
+| Sponsored-cap admin; staff comment moderation | platform moderation | shop_sponsored_cap_overrides (read / decide), listing_comments (hide) | private (shop) | `commerce_staff` (`COMMERCE_STAFF_DATABASE_URL`), after `require_staff` / staff role | readwrite grants; `pe_staff_*` | `decided_by` = staff sub; `commerce:staff` |
+| Demo seeders (`scripts/seed_*`, `services/trending_demo.py`, `viewer_demo.py`) | development data | all | — | development only (they refuse production); on a provisioned stack they need the owner / migration credential | owner policy | — |
+| Reviewer designation | the Owner's decision (OD-30) | building_reviewer_designations (insert) | platform | migration credential (owner role) only | migration-only + append-only guard | `recorded_by` = db login, database time |
+
+Production without a purpose's credential: that purpose is **refused** (API 503, CLI / sweeper exit 2 / no tick) —
+never run as `commerce_app`. Development (single-role stacks, SQLite) uses the caller's session.
+
+## 4. What the database guarantees, and what only the application does
+
+**The database guarantees** (proven on PostgreSQL with the real roles: `commerce/tests/test_tenant_isolation_postgres.py`):
+
+- no context, an empty, malformed or unknown principal → no private row is read and no private row written;
+- a principal reads and writes only its own private rows, table by table; another tenant's rows are invisible to
+  UPDATE / DELETE (0 rows) and an INSERT for another tenant is refused (42501);
+- SQL that bypasses the application's layer (raw SQL, a forgotten predicate, a new code path) is bound the same way;
+- a context lives exactly one transaction: no pooled connection carries one into the next (2 400 interleaved
+  pooled transactions with rollbacks and errors: 0 inherited, 0 foreign rows);
+- `commerce_app` cannot become a purpose role or the owner, switch row security off, change a policy or bypass it;
+  a purpose role reaches only its purpose's rows; nobody but the migration credential designates a reviewer;
+- a buyer changes nothing of a listing but one unit of stock of a listing it holds a locked order on; no role moves
+  a shop to another business.
+
+**Only the application guarantees** (residual risks):
+
+1. **Who the principal is.** The database cannot verify a Weespas token (RS256, the session authority). Any holder of
+   the `commerce_app` credential **with arbitrary SQL** can `set_config('pe.principal', <anyone>)` and act as that
+   user — the same reach that credential had before row security, now limited to one user per transaction. A
+   stronger binding (a SECURITY DEFINER function accepting only a context signed with a key the runtime role does not
+   hold) needs Weespas to sign a context assertion and a key held outside Commerce: not proportionate within this
+   change (it is a Weespas protocol change, and the audit forbids SECURITY DEFINER functions callable by runtime
+   roles); recorded as a decision for later. SQL injection through the ORM is the realistic path, and the code uses
+   bound parameters throughout.
+2. **Columns.** Row policies do not hide columns. A public-read row (`listings.stock_qty`, `shops.seller_id`) is
+   readable in full by `commerce_app`; which fields a response carries is the API schema's.
+3. **The heartbeat session id** is client-chosen (as before): whoever knows another anonymous visitor's session id
+   can overwrite that visitor's row (no tenant data; see §5 F-3).
+4. **Purpose roles have broad table GRANTS** (the RoleModel's readwrite / readonly categories); their reach is
+   their policies. Per-role table grants need a RoleModel extension in `ops/db/privileges.py` (generic code).
+5. **Owner and backup** are outside the policies by design (owner: explicit all-rows policy for migrations;
+   backup: BYPASSRLS, read-only, not used by any application process).
+
+## 5. Public shapes (WP-C7 re-verification) — findings not changed here
+
+| # | Finding | Why not changed here |
+|---|---|---|
+| F-1 | `GET /shops/{shop_id}/seller` returns the shop owner's Weespas `user_uuid` to any signed-in caller | consumed by Weespas (`weespas/services/commerce_read_client.py`, pair-radiate); an Owner decision whether the owner id is published |
+| F-2 | `GET /sellers/{seller_id}/reviews` returns `reviewer_uuid` and `order_id` of each review to any signed-in caller | the frontend's type carries the fields; customer pseudonymous ids are customer data (§14.2) |
+| F-3 | `GET /me/saves` returns other sellers' `stock_qty`, `low_stock_threshold` for the saved listings | §14.2 "never public: stock quantities" is defined for WP-C8 / C11 |
+
+No response returns a registration reference, a legal name, `businesses.owner_user_uuid` or a financial figure of
+another business (`test_business_identity.py`, `test_shops_by_property.py`).
+
+## 6. OD-30 — building-review reviewer designation
+
+Design: an **append-only, migration-only table** (`building_reviewer_designations`), the pattern of the twin's
+`identity_operation_authority` — not an environment list — because the Owner's decision then has a history (who
+designated whom, under which approval reference, when, withdrawn when — all in database time), no runtime role can
+write it, and a production start-up refuses a database whose guard is missing. Written by
+`building_references designate-reviewer | withdraw-reviewer` with the migration credential. Default: empty —
+everybody is refused. The reviewer is the subject Weespas verified from the operator's own Commerce token
+(`--token-file`; signature, expiry, scope, session authority). Staff / admin / any role: nothing without a
+designation. A refusal is recorded (`shop_building_review_refused`). The WP-C7 contract defines no "reject"; only
+acceptance exists and is gated.
+
+## 7. Upgrade and operations
+
+- `python -m PE.commerce.scripts.db_migrate apply` installs everything above, additively and idempotently, under the
+  schema advisory lock (concurrent start-ups serialise). A fresh install and an upgraded database end identical.
+- **Order:** provision the five new roles first (`python -m PE.ops.db provision --service commerce`, with
+  passwords), then migrate, then start the release. Instances of the previous release still running after the
+  migration fail **closed** (they set no context: no private row, no private write) until replaced.
+- New settings: `COMMERCE_SWEEPER_DATABASE_URL`, `COMMERCE_REFERENCES_DATABASE_URL`, `COMMERCE_STAFF_DATABASE_URL`,
+  `COMMERCE_RANKING_DATABASE_URL`, `COMMERCE_WEESSTOCK_DATABASE_URL` (same TLS policy as `DATABASE_URL`).
+- Release outcome of `building_references apply`: `status: complete` → exit 0; `status: partial` (stale entries
+  not applied) → exit 3; refused → exit 2.
+
+## 8. Measurements (2026-12-05, shared CI-class machine, load average 25 – 28 on 8 cores)
+
+**Pool** (`test_no_context_leaks_across_2000_interleaved_pooled_transactions…`): 2 400 transactions, 8 threads, a
+pool of 2 connections, two tenants alternating; ~10 % set no context, 239 rolled back, 208 raised inside the
+transaction: **0** inherited a context, **0** saw another tenant's rows, **0** context-free transactions saw a row.
+
+**Policy cost** (`test_policy_cost_is_measured_bounded`; 20 000 orders / events / receipts, 100 sellers; EXPLAIN
+ANALYZE planning + execution, median of 60 interleaved runs, ms):
+
+| Read | owner (all-rows policy) | `commerce_app`, app predicate + policy | `commerce_app`, policy only |
+|---|---:|---:|---:|
+| a seller's 20 latest orders (one-hop seller policy) | 1.18 | 1.79 | 2.20 |
+| a buyer's 20 latest orders (two-branch party policy) | 0.44 | 0.85 | 12.66 |
+| one order's events (join policy through `orders`, correlated `EXISTS`) | 0.18 | 1.13 | 1.14 |
+| a seller's 20 latest receipts | 0.28 | 0.78 | 2.06 |
+
+As the spike found, the two-branch and join policies are where cost appears — and the application's own predicate
+(the scoped layer sends it for every ORM read of these entities) removes most of it. A first `order_events` policy
+of the form `order_id IN (SELECT id FROM orders)` cost 22.2 ms for the same read; the correlated form is in place.
+No scope column was added to a financial table: the measured cost does not require one.
+
+## 9. The PostgreSQL test pass (what it proves, and its two harness aids)
+
+`COMMERCE_TEST_DB=postgres` runs the whole suite as `commerce_app` on databases built with the production policies.
+Two aids exist in `commerce/tests/conftest.py` only — never in the production DDL or code paths: (1) a policy
+`ct_test_fixture` on the TEMPLATE database lets the shared `db_session` seed rows of many users while **no**
+principal is bound (no production path does that); as soon as a request binds its principal the flag is off and the
+request runs under the real policies; (2) a service function the suite calls *directly* on that fixture session
+runs on it (sees the uncommitted seed); through a request, a purpose always runs on its own role. Isolation itself is
+proven without either aid: `test_tenant_isolation_postgres.py` builds its own database with no harness policy.

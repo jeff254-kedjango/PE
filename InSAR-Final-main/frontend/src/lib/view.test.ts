@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { asWspId, navigate } from "./view";
+import { asWspId, navigate, viewOf } from "./view";
 
 describe("view state in the URL", () => {
   beforeEach(() => window.history.replaceState({}, "", "/"));
@@ -20,5 +20,11 @@ describe("view state in the URL", () => {
     expect(window.location.search).toBe("?utm=x&view=identity&proposal=11111111-2222-4333-8444-555555555555");
     navigate({ view: "map" });
     expect(window.location.search).toBe("?utm=x");
+  });
+
+  it("reads which view a query string opens; anything unknown is the risk map", () => {
+    expect(viewOf("?view=3d&at=36.8,-1.3,16")).toBe("3d");
+    expect(viewOf("?view=identity&wsp=x")).toBe("identity");
+    for (const other of ["", "?", "?utm=x", "?view=", "?view=3D", "?view=map", "?view=../3d"]) expect(viewOf(other), other).toBe("map");
   });
 });

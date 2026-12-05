@@ -38,13 +38,18 @@ export function initialCamera(search: string = typeof window === "undefined" ? "
   return { center: [lon, lat], zoom: zoom !== undefined && zoom >= 9 && zoom <= 19 ? zoom : null };
 }
 
+/** The view a query string opens: `?view=identity`, `?view=3d`, anything else the risk map. */
+export function viewOf(search: string): View {
+  const view = new URLSearchParams(search).get("view");
+  return view === "identity" ? "identity" : view === "3d" ? "3d" : "map";
+}
+
 function read(): ViewState {
   if (typeof window === "undefined") return { view: "map", proposal: null, wsp: null, ref: null };
   const p = new URLSearchParams(window.location.search);
   const proposal = p.get("proposal");
-  const view = p.get("view");
   return {
-    view: view === "identity" ? "identity" : view === "3d" ? "3d" : "map",
+    view: viewOf(window.location.search),
     proposal: proposal && UUID.test(proposal) ? proposal : null,
     wsp: asWspId(p.get("wsp")),
     ref: asBuildingRef(p.get("ref")),

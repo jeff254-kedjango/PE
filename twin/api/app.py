@@ -27,6 +27,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from PE.ops.db import privileges as P
 from PE.twin import db as twin_db
 from PE.twin.identity import adjudication as J
 from PE.twin.identity import hierarchy as H
@@ -227,6 +228,9 @@ _READS_CONTRIBUTED_FILES = """
     SELECT coalesce((SELECT has_table_privilege(c.oid, 'SELECT') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                       WHERE n.nspname = 'public' AND c.relname = 'contribution_original'), false)"""
 REVIEW_WRITE_TABLES = {"adjudication_request": ["INSERT"], "restricted_access_audit": ["INSERT"]}
+# twin 0018: the audited read of a restricted record — the reviewer credential executes it, no other credential does.
+_EXECUTES_RESTRICTED_READ = f"""
+    SELECT coalesce(has_function_privilege(to_regprocedure('public.{P.TWIN_RESTRICTED_READ_FUNCTION}'), 'EXECUTE'), false)"""
 
 
 def stored_idempotency_key(subject: str, key: str) -> str:
@@ -266,6 +270,7 @@ def verify_credentials(read_engine, review_engine, contribution_engine=None) -> 
             may_temp = conn.exec_driver_sql("SELECT has_database_privilege(current_database(), 'TEMPORARY')").scalar()
             writers = [r[0] for r in conn.exec_driver_sql(_WRITER_MEMBERSHIPS)]
             reads_originals = conn.exec_driver_sql(_READS_CONTRIBUTED_FILES).scalar()
+            restricted_read = conn.exec_driver_sql(_EXECUTES_RESTRICTED_READ).scalar()
             conn.rollback()
         if is_super:
             problems.append(f"{name}: role {user} is a superuser or may create roles / databases / bypass row security")
@@ -286,6 +291,10 @@ def verify_credentials(read_engine, review_engine, contribution_engine=None) -> 
         if reads_originals:
             # M7: no credential of the API reads a contributed file back — the worker and the backup do
             problems.append(f"{name}: role {user} may read the original bytes of contributed files (contribution_original)")
+        if restricted_read and allowed is not REVIEW_WRITE_TABLES:
+            problems.append(f"{name}: role {user} may read restricted records (twin_restricted_read): only the review credential may")
+        if not restricted_read and allowed is REVIEW_WRITE_TABLES:
+            problems.append(f"{name}: role {user} cannot execute twin_restricted_read: a reviewer's restricted read would fail")
         missing = sorted(set(allowed) - set(have))
         if missing:
             problems.append(f"{name}: role {user} cannot INSERT into {', '.join(missing)}")
@@ -472,28 +481,36 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
             raise ApiError(404, "not_found", "No asset has this identifier")
         return a
 
-    def _audit_restricted(p: Principal, action: str, asset_uid: str, reason: str, request: Request) -> None:
-        """The read is recorded BEFORE anything restricted is returned; no record, no data."""
-        eng = _require_review_engine()
-        with eng.begin() as conn:
-            conn.exec_driver_sql(
-                "INSERT INTO restricted_access_audit (subject, role, action, asset_uid, reason, request_id) "
-                "VALUES (%s, %s, %s, %s, %s, %s)", (p.subject, p.role, action, asset_uid, reason.strip(), _rid(request)))
+    def _restricted_id(wsp_id: str) -> bool:
+        """Whether an identifier names a restricted record (a dwelling, C3). The kind is part of the permanent
+        identifier (wsp:<kind>:<ULID>, checked by the database), so the API decides WITHOUT reading the record —
+        its read credential cannot read one any more (twin 0018: row-level security)."""
+        return _wsp(wsp_id).split(":")[1] in H.RESTRICTED_KINDS
 
-    def _restricted_gate(a: dict, p: Principal, request: Request, reason: Optional[str], action: str) -> None:
-        """A dwelling (C3) by its identifier. Anyone but a reviewer learns nothing — the same 404 as an identifier
-        that does not exist. A reviewer states why, and the read is on record."""
-        if a["kind"] not in H.RESTRICTED_KINDS:
-            return
+    def _restricted_read(p: Principal, request: Request, wsp_id: str, reason: Optional[str], section: str,
+                         **window) -> dict:
+        """A restricted record, read the only way the database allows (twin 0018, PRIV-DWL-03): anyone but a
+        reviewer learns nothing — the same 404 as an identifier that does not exist; a reviewer states why, and
+        twin_restricted_read() — SECURITY DEFINER, callable by the reviewer credential only — writes the audit row and
+        returns the record in ONE transaction. No row, no data; the API and the database decide the same thing."""
+        action = f"{section}.read_restricted"
         if not p.is_reviewer:
             # answered as "not found" — and recorded as what it is: a refused read of a restricted record
             raise ApiError(404, "not_found", "No asset has this identifier",
-                           audit={"reason": "restricted_record_not_disclosed", "action": action, "asset_uid": a["asset_uid"]})
+                           audit={"reason": "restricted_record_not_disclosed", "action": action})
         if not reason or len(reason.strip()) < 3:
             raise ApiError(400, "invalid_request", "Reading a restricted record needs a reason (X-Access-Reason)")
-        _audit_restricted(p, action, a["asset_uid"], reason, request)
-        # the durable record is the row above; this line is for detection (the stated reason stays in the database)
-        audit.emit("review.restricted_read", action=action, asset_uid=a["asset_uid"], **_audit_fields(request))
+        eng = _require_review_engine()
+        with eng.begin() as conn:
+            doc = conn.exec_driver_sql(
+                "SELECT twin_restricted_read(%s, %s, %s, %s, %s, %s, %s, %s)",
+                (wsp_id, section, p.subject, p.role, reason.strip(), _rid(request), window.get("valid_at"),
+                 window.get("known_at"))).scalar()
+        if doc is None:
+            raise ApiError(404, "not_found", "No asset has this identifier")
+        # the durable record is the database row; this line is for detection (the stated reason stays in the database)
+        audit.emit("review.restricted_read", action=action, asset_uid=doc["asset"]["asset_uid"], **_audit_fields(request))
+        return doc["data"]
 
     def _require_review_engine():
         if review_engine is None:
@@ -630,11 +647,15 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
              summary="An asset by permanent identity: status, validity, current geometry, where an ended identity leads")
     def asset(wsp_id: str, request: Request, p: Principal = Depends(authenticate),
                  x_access_reason: Optional[str] = Header(None, max_length=500)):
-        with reading() as cur:
-            a = _asset_or_404(cur, wsp_id)
-            _restricted_gate(a, p, request, x_access_reason, "asset.read_restricted")
-            uid = a.pop("asset_uid")
-            succ = Q.successors(cur, uid)
+        if _restricted_id(wsp_id):
+            a = Q.asset_record(_restricted_read(p, request, wsp_id, x_access_reason, "asset"))
+            a.pop("asset_uid")
+            succ = a.pop("successors")
+        else:
+            with reading() as cur:
+                a = _asset_or_404(cur, wsp_id)
+                uid = a.pop("asset_uid")
+                succ = Q.successors(cur, uid)
         a["identity"] = {"wsp_id": a["wsp_id"], "status": a["status"], "created_at": a["created_at"], "issued_at": a["issued_at"],
                          "valid_from": a["valid_from"], "valid_to": a["valid_to"], "permanent": True,
                          "successors": succ,
@@ -649,9 +670,11 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
     def asset_xrefs(wsp_id: str, request: Request, p: Principal = Depends(authenticate), limit: Optional[int] = Query(None, ge=1),
                     cursor: Optional[str] = Query(None, max_length=600),
                     x_access_reason: Optional[str] = Header(None, max_length=500)):
+        if _restricted_id(wsp_id):
+            rows = _restricted_read(p, request, wsp_id, x_access_reason, "xrefs")
+            return {"wsp_id": wsp_id, **Q.xref_page(rows, cursor=cursor, limit=_limit(limit))}
         with reading() as cur:
             a = _asset_or_404(cur, wsp_id)
-            _restricted_gate(a, p, request, x_access_reason, "xrefs.read_restricted")
             # a reference that says where a LISTING is (weespas.property) is for identity reviewers only (PRIV-DEF-02)
             return {"wsp_id": wsp_id, **Q.xrefs(cur, a["asset_uid"], cursor=cursor, limit=_limit(limit), restricted=p.is_reviewer)}
 
@@ -660,9 +683,13 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
                      "values, units, times and provenance as stored; an observation is not an identity")
     def asset_observations(wsp_id: str, request: Request, p: Principal = Depends(authenticate),
                            limit: Optional[int] = Query(None, ge=1), x_access_reason: Optional[str] = Header(None, max_length=500)):
+        note = ("observations reach a building only through an open insar.building_id reference of the same "
+                "dataset generation; none is listed for a building no InSAR record refers to")
+        if _restricted_id(wsp_id):
+            rows, n = _restricted_read(p, request, wsp_id, x_access_reason, "observations"), _limit(limit)
+            return {"wsp_id": wsp_id, "observations": rows[:n], "count": min(len(rows), n), "truncated": len(rows) > n, "note": note}
         with reading() as cur:
             a = _asset_or_404(cur, wsp_id)
-            _restricted_gate(a, p, request, x_access_reason, "observations.read_restricted")
             return {"wsp_id": wsp_id, **Q.insar_observations(cur, a["asset_uid"], limit=_limit(limit)),
                     "note": "observations reach a building only through an open insar.building_id reference of the same "
                             "dataset generation; none is listed for a building no InSAR record refers to"}
@@ -671,20 +698,27 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
              summary="Every geometry version of an asset (a refinement never overwrites one), with provenance")
     def asset_geometry_versions(wsp_id: str, request: Request, p: Principal = Depends(authenticate),
                                    x_access_reason: Optional[str] = Header(None, max_length=500)):
+        if _restricted_id(wsp_id):
+            rows = _restricted_read(p, request, wsp_id, x_access_reason, "geometry_versions")
+            return {"wsp_id": wsp_id, "versions": Q.geometry_version_rows(rows)}
         with reading() as cur:
             a = _asset_or_404(cur, wsp_id)
-            _restricted_gate(a, p, request, x_access_reason, "geometry_versions.read_restricted")
             return {"wsp_id": wsp_id, "versions": Q.geometry_versions(cur, a["asset_uid"])}
 
     @app.get("/v1/assets/{wsp_id}/lineage", tags=["assets"], responses=_ERRORS,
              summary="Lifecycle and lineage events of an asset, oldest first")
     def asset_lineage(wsp_id: str, request: Request, p: Principal = Depends(authenticate),
                          x_access_reason: Optional[str] = Header(None, max_length=500)):
-        with reading() as cur:
-            a = _asset_or_404(cur, wsp_id)
-            _restricted_gate(a, p, request, x_access_reason, "lineage.read_restricted")
-            events = Q.lineage(cur, a["asset_uid"], restricted=p.is_reviewer)
-            succ = Q.successors(cur, a["asset_uid"])
+        if _restricted_id(wsp_id):
+            got = _restricted_read(p, request, wsp_id, x_access_reason, "lineage")
+            for e in got["events"]:
+                e.pop("event_seq", None)
+            a, events, succ = {"status": got["status"]}, Q.lineage_events(got["events"], restricted=True), got["successors"]
+        else:
+            with reading() as cur:
+                a = _asset_or_404(cur, wsp_id)
+                events = Q.lineage(cur, a["asset_uid"], restricted=p.is_reviewer)
+                succ = Q.successors(cur, a["asset_uid"])
         if not p.is_reviewer:
             for e in events:                         # who decided is audit data: reviewers only
                 e.pop("actor_subject", None)
@@ -695,9 +729,11 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
              summary="Current attribute values by the documented precedence, with provenance and conflicts made visible")
     def asset_attributes(wsp_id: str, request: Request, p: Principal = Depends(authenticate),
                             x_access_reason: Optional[str] = Header(None, max_length=500)):
+        if _restricted_id(wsp_id):
+            return {"wsp_id": wsp_id, "attributes": Q.attribute_rows(_restricted_read(p, request, wsp_id, x_access_reason, "attributes")),
+                    "note": "an attribute that is absent was not observed; absence is never 'low' or 'safe'"}
         with reading() as cur:
             a = _asset_or_404(cur, wsp_id)
-            _restricted_gate(a, p, request, x_access_reason, "attributes.read_restricted")
             return {"wsp_id": wsp_id, "attributes": Q.attributes(cur, a["asset_uid"]),
                     "note": "an attribute that is absent was not observed; absence is never 'low' or 'safe'"}
 
@@ -714,29 +750,29 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
                                audit={"reason": "not_identity_reviewer", "action": "hierarchy.read_restricted"})
             if not x_access_reason or len(x_access_reason.strip()) < 3:
                 raise ApiError(400, "invalid_request", "Reading restricted relations needs a reason (X-Access-Reason)")
-        with reading() as cur:
-            a = _asset_or_404(cur, wsp_id)
-            if a["kind"] in H.RESTRICTED_KINDS and not (p.is_reviewer and include_restricted):
-                raise ApiError(404, "not_found", "No asset has this identifier",
-                               audit=None if p.is_reviewer else {"reason": "restricted_record_not_disclosed",
-                                                                 "action": "hierarchy.read", "asset_uid": a["asset_uid"]})
-            asset_uid = a["asset_uid"]
+        kind = _wsp(wsp_id).split(":")[1]
         if include_restricted:
-            _audit_restricted(p, "hierarchy.read_restricted", asset_uid, x_access_reason, request)
-            audit.emit("review.restricted_read", action="hierarchy.read_restricted", asset_uid=asset_uid, **_audit_fields(request))
-        with read_engine.connect() as conn:
-            kw = {"include_restricted": include_restricted, "valid_at": valid_at, "known_at": known_at}
-            out = {"wsp_id": wsp_id, "kind": a["kind"], "parents": H.parents(conn, wsp_id, **kw),
-                   "children": H.children(conn, wsp_id, **kw),
-                   # Whether a building HAS dwelling records is itself restricted: only a reviewer is told
-                   # ("withheld" / "none"); every other session gets the same answer for every building.
-                   "restricted_relations": ("included" if include_restricted else
-                                            "not_disclosed" if not p.is_reviewer else
-                                            "withheld" if H.restricted_children_exist(conn, wsp_id) else "none"),
-                   "as_of": {"valid_at": valid_at, "known_at": known_at},
-                   "note": "relations state structure only: no ownership, title, tenure or occupant is recorded"}
-            conn.rollback()
-        return out
+            # the relations, restricted ones included, through the audited read (twin 0018): the read credential
+            # cannot see a restricted relation, and a reviewer reads one only with the audit row in the same transaction
+            got = _restricted_read(p, request, wsp_id, x_access_reason, "hierarchy", valid_at=valid_at, known_at=known_at)
+            parents, children = got["parents"], got["children"]
+        else:
+            if _restricted_id(wsp_id):
+                raise ApiError(404, "not_found", "No asset has this identifier",
+                               audit=None if p.is_reviewer else {"reason": "restricted_record_not_disclosed", "action": "hierarchy.read"})
+            with reading() as cur:
+                _asset_or_404(cur, wsp_id)
+            with read_engine.connect() as conn:
+                kw = {"valid_at": valid_at, "known_at": known_at}
+                parents, children = H.parents(conn, wsp_id, **kw), H.children(conn, wsp_id, **kw)
+                conn.rollback()
+        return {"wsp_id": wsp_id, "kind": kind, "parents": parents, "children": children,
+                # Whether a building HAS dwelling records is itself restricted (twin 0018: the database does not tell
+                # the API's read credential either): every session gets the same answer for every building unless a
+                # reviewer reads the restricted relations, with a reason, on record.
+                "restricted_relations": "included" if include_restricted else "not_disclosed",
+                "as_of": {"valid_at": valid_at, "known_at": known_at},
+                "note": "relations state structure only: no ownership, title, tenure or occupant is recorded"}
 
     @app.get("/v1/xrefs/resolve", tags=["assets"], responses=_ERRORS,
              summary="The building asset(s) an external identifier refers to (source records today; native InSAR / "
@@ -822,8 +858,10 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
              summary="[reviewer] Every decision request about an asset with its outcome, including refused ones")
     def asset_adjudications(wsp_id: str, request: Request, p: Principal = Depends(reviewer),
                             x_access_reason: Optional[str] = Header(None, max_length=500)):
+        if _restricted_id(wsp_id):
+            return {"wsp_id": wsp_id, "decisions": _restricted_read(p, request, wsp_id, x_access_reason, "adjudications")}
         with reading() as cur:
-            _restricted_gate(_asset_or_404(cur, wsp_id), p, request, x_access_reason, "adjudications.read_restricted")
+            _asset_or_404(cur, wsp_id)
         with read_engine.connect() as conn:
             out = J.history(conn, wsp_id=wsp_id)
             conn.rollback()

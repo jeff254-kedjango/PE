@@ -27,19 +27,26 @@ VERSIONS = Path(__file__).resolve().parents[1] / "migrations" / "versions"
 # ---- role model ------------------------------------------------------------------------------
 
 def test_role_model_counts_and_shape():
-    assert len(P.WEESPAS.all_roles) == 6 and len(P.COMMERCE.all_roles) == 4
+    # COMMERCE: the separated runtime roles of the Commerce isolation work (owner decisions OD-27 / OD-28,
+    # 2026-12-05) — 4 readwrite and 2 readonly roles besides owner, migrator and backup.
+    assert len(P.WEESPAS.all_roles) == 6 and len(P.COMMERCE.all_roles) == 9
     assert P.WEESPAS.readwrite == ("weespas_app", "weespas_worker") and P.WEESPAS.readonly == ("weespas_authority",)
-    assert P.COMMERCE.readwrite == ("commerce_app",) and P.COMMERCE.readonly == ()
+    assert P.COMMERCE.readwrite == ("commerce_app", "commerce_sweeper", "commerce_references", "commerce_staff")
+    assert P.COMMERCE.readonly == ("commerce_ranking", "commerce_weesstock")
     for m in (P.WEESPAS, P.COMMERCE):
         assert m.owner not in m.login_roles and m.migrator in m.login_roles and m.backup in m.login_roles
         assert set(m.runtime).isdisjoint({m.owner, m.migrator, m.backup})
         pm = m.with_prefix("x_")
         assert all(r.startswith("x_") for r in pm.all_roles) and len(pm.all_roles) == len(m.all_roles)
     assert P.COMMERCE.extensions == ("postgis", "pg_trgm")
-    assert set(P.WEESPAS.append_only) == {"notification_audit", "payment_ledger", "property_document_events"}
+    # property_document_access_log: the record of every document access and action (c1d2e3f4a5b6).
+    assert set(P.WEESPAS.append_only) == {"notification_audit", "payment_ledger", "property_document_events",
+                                          "property_document_access_log"}
     # business_identity_events: the append-only audit of Commerce WP-C7 (M7, commit 3a43f04). The pin had not followed
     # the model — this suite failed on that commit as it stood.
-    assert set(P.COMMERCE.append_only) == {"order_events", "receipts", "business_identity_events"}
+    # building_reviewer_designations: append-only and migration-only since OD-27 / OD-28 (2026-12-05).
+    assert set(P.COMMERCE.append_only) == {"order_events", "receipts", "business_identity_events",
+                                           "building_reviewer_designations"}
     # every Weespas guard has its trigger SHAPE pinned (events + level), not only its name
     assert all(g.tgtype is not None for g in P.WEESPAS.guards)
     shapes = {}
@@ -51,6 +58,7 @@ def test_role_model_counts_and_shape():
         "payment_ledger": {P.APPEND_ONLY_TGTYPE},
         # a row guard (UPDATE, DELETE) and a statement guard (TRUNCATE): together the same three events
         "property_document_events": {P.ROW_BEFORE_UPDATE_DELETE_TGTYPE, P.STATEMENT_BEFORE_TRUNCATE_TGTYPE},
+        "property_document_access_log": {P.ROW_BEFORE_UPDATE_DELETE_TGTYPE, P.STATEMENT_BEFORE_TRUNCATE_TGTYPE},
     }
     assert (P.ROW_BEFORE_UPDATE_DELETE_TGTYPE | P.STATEMENT_BEFORE_TRUNCATE_TGTYPE) & ~1 == P.APPEND_ONLY_TGTYPE
 

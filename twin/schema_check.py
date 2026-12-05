@@ -47,6 +47,8 @@ TABLES_BY_VERSION = {
     16: ("contribution_submission", "contribution_original", "contribution_result", "contribution_dataset_version",
          "contribution_event"),
     17: ("identity_operation_authority",),
+    # 18 adds no table: row-level security on eight existing tables and the audited reviewer read
+    # (row_security_findings below).
 }
 # The spatial indexes queries depend on: (version, index, table, access method).
 SPATIAL_INDEXES = (
@@ -121,6 +123,8 @@ def findings(conn: Connection, model: P.RoleModel = P.TWIN, *, expected_version:
         am = ams.get((idx, table))
         if am != method:
             out.append(f"spatial index {idx} on {table} is {'missing' if am is None else am}, expected {method}")
+    if want >= P.TWIN_ROW_SECURITY_VERSION:
+        out += row_security_findings(conn, model)
     # A transformation round trip proves the PROJ grids and pipelines the schema relies on work.
     try:
         err = _scalar(conn, """SELECT ST_Distance(p, ST_Transform(ST_Transform(p, 32737), 4326))
@@ -129,6 +133,55 @@ def findings(conn: Connection, model: P.RoleModel = P.TWIN, *, expected_version:
             out.append(f"EPSG:4326 → 32737 → 4326 round trip error {err} degrees exceeds 1e-9")
     except SQLAlchemyError as exc:                    # pragma: no cover — reported, not raised
         out.append(f"coordinate transformation failed: {type(exc).__name__}")
+    return out
+
+
+def row_security_findings(conn: Connection, model: P.RoleModel = P.TWIN) -> list[str]:
+    """Migration 0018 (PRIV-DWL-03, OD-12 option (b)): the database itself hides dwelling rows. A twin database where
+    a dwelling-bearing table lacks row security, its FORCE, or exactly its three policies (an extra PERMISSIVE policy
+    would open every row), or where the audited reviewer read is missing or not pinned, is not ready. Catalogs only."""
+    out: list[str] = []
+    s = model.schema
+    tables = {name: (rls, force) for name, rls, force in conn.execute(text("""
+        SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = :s AND c.relname = ANY(:t) AND c.relkind IN ('r', 'p')"""), {"s": s, "t": list(P.TWIN_ROW_SECURITY_TABLES)})}
+    policies: dict = {}
+    for table, name, cmd, permissive, roles, qual, check in conn.execute(text("""
+            SELECT c.relname, p.polname, p.polcmd::text, p.polpermissive,
+                   ARRAY(SELECT CASE WHEN r = 0 THEN 'public' ELSE pg_get_userbyid(r) END FROM unnest(p.polroles) r ORDER BY 1),
+                   coalesce(pg_get_expr(p.polqual, p.polrelid), ''), coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '')
+              FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = :s AND c.relname = ANY(:t)"""), {"s": s, "t": list(P.TWIN_ROW_SECURITY_TABLES)}):
+        policies.setdefault(table, {})[name] = (cmd, permissive, list(roles), qual, check)
+    worker, owner = model.readwrite[0], model.owner
+    for t in P.TWIN_ROW_SECURITY_TABLES:
+        rls, force = tables.get(t, (False, False))
+        if not rls:
+            out.append(f"row-level security is not enabled on {t} (dwelling rows would be readable by every credential)")
+        if not force:
+            out.append(f"row-level security is not FORCED on {t} (the owner's views would return dwelling rows)")
+        have = policies.get(t, {})
+        want = {f"{t}_{p}" for p in P.TWIN_ROW_SECURITY_POLICIES}
+        for extra in sorted(set(have) - want):
+            out.append(f"unexpected row-security policy {extra} on {t}")
+        for missing in sorted(want - set(have)):
+            out.append(f"row-security policy {missing} on {t} is missing")
+        expect = {f"{t}_public": ("r", ["public"]), f"{t}_registrar": ("*", [worker]), f"{t}_owner": ("*", [owner])}
+        for name, (cmd, roles) in expect.items():
+            if name in have:
+                got_cmd, permissive, got_roles, qual, _check = have[name]
+                if (got_cmd, got_roles, permissive) != (cmd, roles, True):
+                    out.append(f"row-security policy {name} on {t} applies to {got_cmd}/{','.join(got_roles)}, expected {cmd}/{','.join(roles)}")
+                if name.endswith("_public") and qual.strip("() ").lower() in ("", "true"):
+                    out.append(f"row-security policy {name} on {t} restricts nothing")
+    fn = conn.execute(text("""SELECT p.prosecdef, pg_get_userbyid(p.proowner),
+                                     coalesce(array_to_string(p.proconfig, ',') LIKE '%search_path=%', false)
+                                FROM pg_proc p WHERE p.oid = to_regprocedure(:f)"""),
+                      {"f": f"{s}.{P.TWIN_RESTRICTED_READ_FUNCTION}"}).first()
+    if fn is None:
+        out.append("the audited reviewer read twin_restricted_read is missing")
+    elif tuple(fn) != (True, owner, True):
+        out.append(f"twin_restricted_read is not a SECURITY DEFINER function of {owner} with a pinned search_path")
     return out
 
 

@@ -39,7 +39,9 @@ the `required` stacks are the tracks that together see every ward whole on at le
 * **Boundaries.** Counties: geoBoundaries ADM1 `KEN-ADM1-32016919` — the accepted M3 operational baseline (ADR-0012).
   Wards: geoBoundaries ADM3 `KEN-ADM3-90231094` (1 452 units, represents 2020) — ADR-0012's interim ward source
   (03 DS-ADM-001). The ward file is a third-party compilation, has no county attribute, is not edge-matched to the
-  county file and is **not ingested into the twin**; its licence is NOT VERIFIED. Wards are assigned to the county
+  county file and is **not ingested into the twin**; its licence is NOT VERIFIED (declared CC BY 4.0 by the publisher
+  and the upstream authors, chain of title unclear — `WARD_BOUNDARY_LICENCE.md`; attribution of the published plan
+  files: `frame-plans/ATTRIBUTION.md`). Wards are assigned to the county
   holding more than half of their area (85 / 29 / 56); wards with a 1 – 50 % share are listed in the plan, not assigned
   (21 / 7 / 9). Neither source is legally authoritative.
 
@@ -87,6 +89,58 @@ Endpoint `https://api.daac.asf.alaska.edu/services/search/param` (anonymous meta
 `geoBoundaries-KEN-ADM1-all.zip` SHA-256 `61801055936be31ac8655631f998c8b468a9202045466ef0d86e72ebd91edce2`; ward boundaries
 `geoBoundaries-KEN-ADM3-all.zip` SHA-256 `2cfeddd5dca7800b214a8c67b401b10030ed015954eb6345738c707a6755d4c4`. Planner code hashes are in
 `MANIFEST.json`.
+
+### Planner code fingerprints (reconciliation, 2026-12-05)
+
+`MANIFEST.json` → `planner.code_sha256` records the planner modules the plan was built with. They are **not** the
+current files. The committed plan remains the original artefact: `MANIFEST.json` was not rewritten and the three plan
+files keep the SHA-256s in the table above.
+
+| Module (`backend/scripts/`) | Recorded in `MANIFEST.json` | Matches | Current (`f5f7030` = working tree) | Difference recorded → current |
+|---|---|---|---|---|
+| `frame_plan.py` | `332b270c6c4831295189098896acfc8a317c9df9247fdd3bafd4645f43462a56` | blob in `3a43f04` | `5e8f97ede61561a276fb0cf562d565378496dc15c2ce1ba76e4ea927239cc148` | **executable (an output string)** |
+| `counties.py` | `24f940ef86160d8a2b5c4f0a441ca2e655d8706d92d36be6ca3b97318a7eff98` | blob in `3a43f04` | `346fdbc27d2a05ec373caa289a1ac62e0bd63dcf0b078d4f6b663bebfab59b8c` | comments only |
+| `quality.py` | `1d2eeeca95dfabb6d490efa0042dcb44ea0edaffddf6b552eeb795cd48651757` | blob in `3a43f04` | `83b331c7cf68dc2643c1cc8f2a076692038eec4cd0136521b2e52d30449a332c` | executable, not used by the planner |
+
+* **Which revision.** All three recorded hashes equal the blobs of commit `3a43f04` and no other revision: the files
+  do not exist in `5310772` / `3a43f04^`, and all three changed in `f5f7030` (no later change; the working tree equals
+  `f5f7030`). The plan (`generated_utc` 2026-12-04T20:59:08Z) predates the commit (2026-12-05T01:01Z): it was built from
+  working-tree code that was then committed unchanged in `3a43f04`.
+* **What changed (`3a43f04` → `f5f7030`).** Compared both as text and as Python AST (`ast.dump`, attributes
+  off, module / class / function docstrings removed; comments do not exist in the AST):
+  * `counties.py` — AST identical. Two comments changed (the `scenes_per_epoch` comment and the Nakuru ascending 130
+    line now say the stack is ordered per slice). No effect on any output.
+  * `frame_plan.py` — AST differs only in `_track_plan`: the text of the "more than one along-track scene"
+    processing requirement. It used to end "… scripts/hyp3_pipeline.py orders single-scene InSAR_GAMMA pairs and its job key
+    (<direction><path>-<dates>) has no slice component — multi-slice ordering is NOT implemented". It now says per-slice
+    InSAR_GAMMA jobs (`<direction><path>-<reference date><baseline days>-<reference frame>`) and `scripts/mosaic_slices.py`
+    mosaicking, "verified with synthetic scenes and rasters only; a real multi-slice order and mosaic were NOT RUN". A
+    `# nosec B310` comment was also added. **This changes plan output.** The string goes into `frame-plan.json`
+    (`processing_requirements` of Nairobi ASCENDING/130 and Nakuru ASCENDING/130) and `frame-plan.md`. Because the
+    plan id is derived from the content, the id changes too. No constant, threshold, geometry or selection logic
+    changed: tracks, epochs, roles, coverage fractions and ward states are the same.
+  * `quality.py` — AST differs in `entry_temporal_errors` (a non-dict `stacks` entry is now reported as `stack #N`, not
+    skipped) and `entry_freshness` (an AOI is as fresh as its oldest stack's `last` date). The planner uses only
+    `quality.MIN_EPOCHS` and `quality.MAX_GAP_DAYS`, which are unchanged. These changes cannot affect the plan.
+* **Regeneration check (not a replacement).** Every input exists locally with its recorded SHA-256: the catalogue
+  snapshot (all three GeoJSON files and `catalogue.json` `cf10c5b5…`), the ADM1 zip and the ADM3 zip, including their
+  member SHA-256s. The plan was rebuilt offline with `frame_plan plan` into a scratch directory outside the repository,
+  twice:
+  * with the `3a43f04` planner modules: `frame-plan.json`, `frame-plan.md` and `wards.csv` are **byte-identical** to the
+    committed files, and the plan id is again `frame-plan-20261204-a0c3353b056b`. The manifest differs only in
+    `generated_utc`.
+  * with the current modules: `wards.csv` is identical. `frame-plan.json` differs only in the two
+    `processing_requirements` strings above and `plan_id` (`frame-plan-20261204-0ac85ae1f0d3`). `frame-plan.md`
+    differs in its title line and those two lines.
+
+  Neither rebuild is committed. The plan of record stays `frame-plan-20261204-a0c3353b056b`. Its two requirement lines
+  about multi-slice ordering are the 2026-12-04 wording; §2 gives the current state.
+* **What `verify` checks.** `python -m scripts.frame_plan verify ../docs/frame-plans/frame-plan-20261204-a0c3353b056b`
+  (run from `backend/` with the insar venv) prints `…: frame plan verified` and exits 0. It checks the manifest
+  format, the file list, each file's SHA-256 and size, and the plan id against the content. It does **not** compare
+  `planner.code_sha256` with the current code, so a passing `verify` says nothing about the planner version. Use the
+  table above for that. "Byte-identical" in the paragraph above this one holds for the `3a43f04` planner. With the
+  current planner, the same inputs give a different plan id.
 
 ## 4. The generated plan summary (`frame-plan.md`, verbatim)
 

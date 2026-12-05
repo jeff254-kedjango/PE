@@ -104,7 +104,10 @@ def assets_near_point(cur, lon: float, lat: float, radius_m: float, *, status: O
 
 
 def assets_intersecting(cur, geojson: str, *, status: Optional[str], cursor: Optional[str], limit: int) -> dict:
-    return _features(cur, "ST_Intersects(v.geom, ST_SetSRID(ST_GeomFromGeoJSON(%(g)s), 4326))", {"g": geojson}, status, cursor,
+    # the explicit `&&` (implied by ST_Intersects) is the index condition: under row-level security (twin 0018) only a
+    # LEAKPROOF operator can be one, and provisioning marks the bounding-box operator so
+    return _features(cur, "v.geom && ST_SetSRID(ST_GeomFromGeoJSON(%(g)s), 4326) "
+                          "AND ST_Intersects(v.geom, ST_SetSRID(ST_GeomFromGeoJSON(%(g)s), 4326))", {"g": geojson}, status, cursor,
                      limit)
 
 
@@ -141,7 +144,11 @@ def asset(cur, wsp_id: str) -> Optional[dict]:
     cols = ("asset_uid", "wsp_id", "kind", "status", "origin_class", "created_at", "valid_from", "valid_to", "issued_at",
             "geometry_version", "geometry", "provenance", "open_source_references", "geometry_versions", "lineage_events",
             "admission")
-    out = dict(zip(cols, row))
+    return asset_record(dict(zip(cols, row)))
+
+
+def asset_record(out: dict) -> dict:
+    """An asset row as the API returns it (also for a row returned by the audited restricted read, twin 0018)."""
     if out["geometry"] is not None and out["provenance"] is None:
         out["provenance"] = "PROVENANCE MISSING"
     return out
@@ -182,11 +189,23 @@ def xrefs(cur, asset_uid: str, *, cursor: Optional[str], limit: int, restricted:
                  "hidden": RESTRICTED_REFERENCE_SOURCES})
     cols = ("source_id", "external_id", "source_version", "match_method", "match_confidence", "review_state", "valid_from",
             "valid_to", "open", "source_native_id", "source_name", "licence_verified", "_k")
-    rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+    return _xref_page([dict(zip(cols, r)) for r in cur.fetchall()], limit)
+
+
+def _xref_page(rows: list, limit: int) -> dict:
     rows, nxt = _page(rows, limit, lambda r: [r["source_id"], r["external_id"], r["_k"]])
     for r in rows:
         del r["_k"]
     return {"items": rows, "count": len(rows), "next_cursor": nxt}
+
+
+def xref_page(rows: list, *, cursor: Optional[str], limit: int) -> dict:
+    """A page of the references returned by the audited restricted read (all of them, in key order): the same
+    cursor and the same page as xrefs() gives for the rows it can read."""
+    after = decode_cursor(cursor, "sst")
+    if after:
+        rows = [r for r in rows if (r["source_id"], r["external_id"], r["_k"]) > tuple(after)]
+    return _xref_page(rows[:limit + 1], limit)
 
 
 def geometry_versions(cur, asset_uid: str) -> list[dict]:
@@ -198,7 +217,10 @@ def geometry_versions(cur, asset_uid: str) -> list[dict]:
          WHERE v.asset_uid = %s ORDER BY v.version DESC LIMIT %s""", (asset_uid, config.DETAIL_MAX))   # nosec B608: constants only
     cols = ("version", "geometry", "geometry_sha256", "valid_from", "valid_to", "recorded_at", "superseded_at", "current",
             "provenance", "area_m2")
-    out = [dict(zip(cols, r)) for r in reversed(cur.fetchall())]       # the newest DETAIL_MAX versions, oldest first
+    return geometry_version_rows([dict(zip(cols, r)) for r in reversed(cur.fetchall())])   # the newest DETAIL_MAX, oldest first
+
+
+def geometry_version_rows(out: list) -> list[dict]:
     for r in out:
         r["provenance"] = r["provenance"] or "PROVENANCE MISSING"
     return out
@@ -214,9 +236,12 @@ def lineage(cur, asset_uid: str, *, restricted: bool = False) -> list[dict]:
          ORDER BY l.recorded_at DESC, l.event_seq DESC LIMIT %s""", (asset_uid, config.DETAIL_MAX))
     cols = ("event_uid", "event_type", "change_class", "effective_date", "recorded_at", "actor_subject",
             "adjudication_request_uid", "evidence_ref", "from", "to")
+    return lineage_events([dict(zip(cols, r)) for r in reversed(cur.fetchall())], restricted=restricted)   # oldest first
+
+
+def lineage_events(events: list, *, restricted: bool = False) -> list[dict]:
     out = []
-    for r in reversed(cur.fetchall()):         # the newest DETAIL_MAX events, oldest first
-        e = dict(zip(cols, r))
+    for e in events:
         try:                                   # M5.1 / M5.2 write {"actor", "reason", "evidence_ref"} as JSON text
             ref = json.loads(e.pop("evidence_ref"))
             e["reason"], e["actor"] = ref.get("reason"), ref.get("actor")
@@ -242,7 +267,10 @@ def attributes(cur, asset_uid: str) -> list[dict]:
     cols = ("attribute", "value", "unit", "confidence", "evidence_state", "origin_class", "precedence_tier", "has_conflict",
             "live_assertions", "valid_from", "valid_to", "recorded_at", "source_id", "provenance_review_state",
             "rests_on_simulation")
-    out = [dict(zip(cols, r)) for r in cur.fetchall()]
+    return attribute_rows([dict(zip(cols, r)) for r in cur.fetchall()])
+
+
+def attribute_rows(out: list) -> list[dict]:
     for r in out:
         if r["source_id"] is None:
             r["provenance"] = "PROVENANCE MISSING"

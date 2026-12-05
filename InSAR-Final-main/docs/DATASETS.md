@@ -155,6 +155,7 @@ python -m scripts.check_coverage --aoi huruma --aoi mombasa --require ready-for-
 
 python -m scripts.hyp3_pipeline process --aoi huruma --track ASCENDING/57 [--dry-run] [--from-stage verify]
                                              # clip → reproject → MintPy → pre-join gates → join: a validated candidate
+                                             # (--track: required for a county tile; §16)
 python -m scripts.quality report [--generation <id>] [--wards ADM3.zip::member] [--reference REF.json] --out q.json
 python -m scripts.building_summaries export --out summaries.json     # keyed by wsp_id; unresolved / unobserved reported
 python -m scripts.frame_plan fetch|plan|verify …                     # county frame plan (docs/COUNTY_FRAME_PLAN.md)
@@ -692,3 +693,59 @@ publishes nothing). Nothing county-scale was processed: NOT RUN — DEFERRED BY 
 
 All of the above was verified with synthetic rasters and contract fixtures. That shows the
 mechanisms work; it is not evidence of real-world county-scale quality.
+
+
+## 16. M7 hardening (2026-12-05): gates on every route, tracks, no tier without a measurement, identity, slice mosaics
+
+**Pre-join gates on every route.** The gates of `scripts/_verify_prejoin.py` — GACOS troposphere, EPSG:4326,
+velocity not no-data (all NaN) / degenerate (all zero) / implausible, ≥ 24 epochs, MintPy products complete —
+ran only as the `verify` stage of `hyp3_pipeline process`. A manual or resumed `join_insar`, the Celery `join`,
+`rebuild_from_sbas` and the flag-triggered rebuild, and `county_pipeline`'s `join_many` joined whatever the MintPy
+directory held. Now:
+
+| Route | What applies the gates |
+|---|---|
+| `join_insar` (manual, `--from-stage join`, Celery `join` / `rebuild_from_sbas` / `rebuild_aoi`, `join_many`) | `join_insar.run_join` → `stack_gates` on the main stack (failure: the join exits, the candidate is marked failed) and on a sibling descending stack (failure: not used, single-look) |
+| every finalize, `validate`, `activate`, `rollback`, API start, twin publication | `provenance.validate_aoi_entry` → `quality.entry_gate_errors`: a measured entry must record a PASSING `quality.prejoin_gates` record per stack |
+
+A measured generation joined before 2026-12-05 records no gate result and no longer validates: it must be joined
+again (its gates cannot be shown to have passed). No such generation exists in this repository's data directory.
+
+**No Celery task activates.** The flag-triggered re-join of a measured AOI used to pass `--publish`; every task now
+leaves a validated candidate, activated only by `python -m scripts.datasets activate <id>` (`tasks.join` refuses
+`publish=True`). The re-join uses the track the ACTIVE generation recorded for the AOI (`tasks.recorded_track`);
+an explicit, different track is refused. The flag reconciliation compares the ACTIVE generation's database (it read
+the legacy `data/demo.duckdb`) over every AOI that database holds. Re-joined candidates are not de-duplicated: a
+reconciliation at each control-API start while an operator has not activated the previous candidate creates
+another one.
+
+**Tracks.** No entry point defaults to `ASCENDING/57` any more (`aois.resolve_track`): a demonstrated AOI defaults
+to its one configured ascending track (Mombasa `ASCENDING/159`), a county tile always needs `--track`
+(`join_insar`, `mintpy_run`, `_verify_prejoin` exit 2 / with an error; the Celery tasks raise `StageError`).
+
+**No tier without a measurement.** The join writes `danger_level = NULL` for a building without a coherent pixel
+unless an UNSAFE / AUTH_UNSAFE structural flag gives it a tier (it wrote 0 = STABLE). Consumers: the API bundle
+serves `DANGER_NO_DATA = 255` for a NULL tier and for a legacy 0 on an unmeasured, unflagged building; building
+summaries say `NO_DATA`; the frontend labels, exports and badges it "No data"; the Weespas resolver's
+`CASE WHEN velocity_sigma_mm_yr IS NULL AND danger_level = 0 THEN NULL ELSE danger_level END` yields NULL for both.
+
+**Building identity in the risk map.** The bundle carries `wsp_index` (per building, into the header's
+`identity.wsp_ids`; −1 = unresolved) from the identity map of the served generation. Several InSAR records linked
+to ONE `wsp_id` (overlapping AOIs or tiles, two source footprints of one building) stay separate records, each with
+its own measurement and lineage; the bundle counts them (`identity.shared`), building summaries say
+`identity.records_for_wsp_id`. Nothing merges or averages them: an aggregate per identity needs an Owner rule. The
+InSAR service does not see the twin's lifecycle: a `wsp_id` retired or withdrawn after the map was applied stays
+listed until the map is applied again (`lifecycle_checked: false`; the frontend shows "as linked, status not
+checked"). A twin result entry with `asset_status` other than `active` is not linked (the twin does not send that
+field yet).
+
+**Slice mosaics** (`scripts/mosaic_slices.py`, format `pe-insar-slice-mosaic/2`). Currentness is by content: the
+size and SHA-256 of every input raster and metadata sidecar of every slice, in order, and of every output.
+Measured cost of SHA-256 on this machine: ~270 MB/s (300 MB synthetic file, warm cache; blake2b ~480 MB/s, md5
+~520 MB/s) — negligible for clipped slices (a 5 km tile is well under 1 MB per raster), ~1.6 s for a full
+unclipped 43 MB × 10 raster pair. A product is built in a hidden sibling directory, read back and compared, then
+swapped in by two renames on one filesystem; a failure keeps the previous product (stale, never current) and
+leaves nothing partial; `recover` completes an interrupted swap; the reproject stage skips hidden directories. With
+GDAL, every raster of every slice must be on one grid (size, geotransform, CRS) with no-data 0. The production
+GDAL path is tested on synthetic GeoTIFFs (`tests/test_mosaic_gdal.py`, a Python with GDAL in a subprocess:
+`INSAR_GDAL_PYTHON`, default `/usr/bin/python3`). Real-data checks: docs/REAL_DATA_CHECKS.md.

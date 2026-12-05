@@ -141,6 +141,8 @@ def validate_aoi_entry(code: str, entry: dict) -> list[str]:
     # count of every stack it came from, and none is below the floor.
     from scripts import quality
     errs += quality.entry_temporal_errors(code, entry)
+    # …and the pre-join gates (GACOS, EPSG, no-data / degenerate velocity, product completeness) passed for each.
+    errs += quality.entry_gate_errors(code, entry)
     lims = entry.get("limitations")
     if not isinstance(lims, list) or NO_SAFETY_CLAIM not in lims:
         errs.append(f"{code}: entry lacks the disclosure {NO_SAFETY_CLAIM!r}")

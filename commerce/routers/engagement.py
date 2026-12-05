@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from PE.commerce.core.auth import CommercePrincipal, get_current_principal
 from PE.commerce.core.config import settings
-from PE.commerce.core.database import get_db
+from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas import engagement as schemas
 from PE.commerce.schemas.catalog import to_listing_out
 from PE.commerce.services import engagement
@@ -30,7 +30,7 @@ def _page_size(limit: int | None) -> int:
 @router.post("/listings/{listing_id}/save", response_model=schemas.SaveToggleOut)
 def toggle_save(
     listing_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> schemas.SaveToggleOut:
     """Toggle the caller's save on a listing. Idempotent — double-save stays saved."""
@@ -45,7 +45,7 @@ def toggle_save(
 def my_saves(
     cursor: str | None = Query(default=None),
     limit: int | None = Query(default=None, gt=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> schemas.SavedListingPage:
     """The caller's saved listings, newest-first, cursor-paginated."""
@@ -65,7 +65,7 @@ def my_saves(
 def create_inquiry(
     listing_id: str,
     body: schemas.InquiryCreate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> schemas.InquiryOut:
     """Ask the seller "is this still available?" (or a short custom message)."""
@@ -81,7 +81,7 @@ def create_inquiry(
 def my_inquiries(
     cursor: str | None = Query(default=None),
     limit: int | None = Query(default=None, gt=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> schemas.InquiryPage:
     """The caller's seller inbox — inquiries addressed to their shops, newest-first."""
@@ -108,7 +108,7 @@ def my_inquiries(
 @router.patch("/inquiries/{inquiry_id}/read", status_code=204)
 def mark_read(
     inquiry_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> None:
     """Mark one inquiry read — recipient only (404 otherwise). Idempotent."""
@@ -122,7 +122,7 @@ def mark_read(
 def create_comment(
     listing_id: str,
     body: schemas.CommentCreate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> schemas.CommentOut:
     """Post a public comment on a listing's thread. Buyer action (no seller scope). 404 if the
@@ -143,7 +143,7 @@ def list_comments(
     listing_id: str,
     cursor: str | None = Query(default=None),
     limit: int | None = Query(default=None, gt=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> schemas.CommentPage:
     """A listing's public comment thread, newest-first, cursor-paginated. 404 if missing/inactive.
@@ -169,7 +169,7 @@ def list_comments(
 def moderate_comment(
     comment_id: str,
     body: schemas.CommentModerate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> None:
     """Soft-hide / un-hide a public comment. Authorized for a STAFF principal OR the SELLER who
@@ -183,7 +183,7 @@ def moderate_comment(
 @router.post("/comments/{comment_id}/like", response_model=schemas.CommentLikeToggleOut)
 def toggle_comment_like(
     comment_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> schemas.CommentLikeToggleOut:
     """Toggle the caller's like ("love") on a public comment. Buyer action (no seller scope), like

@@ -127,6 +127,16 @@ class RoleModel:
     # Tables only the readwrite roles and the backup may SELECT: the readonly and submitter roles get no SELECT
     # (a submitter named for the table still INSERTs into it). twin: the original bytes of a contributed file.
     restricted_read: tuple[str, ...] = ()
+    # (function signature as regprocedure text, roles): the ONLY SECURITY DEFINER functions of the schema a runtime
+    # role may EXECUTE, and which roles. Each is a reviewed write/read path (twin 0018: the audited dwelling read).
+    # audit() reports any other SECURITY DEFINER function a runtime role can call, and for a listed one: an owner
+    # other than the owner role, a search_path that is not pinned, EXECUTE for PUBLIC or for a role not listed.
+    definer_functions: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    # Extension functions provision() marks LEAKPROOF (superuser only). Under row-level security PostgreSQL uses an
+    # index for a caller's condition only when its operator is LEAKPROOF; a function listed here must reveal nothing
+    # about its arguments but its result (twin 0018: PostGIS's bounding-box `&&`, so that the read credential's
+    # spatial lookups keep their GiST index on a table with row security).
+    leakproof_functions: tuple[str, ...] = ()
 
     def __post_init__(self):
         for name in (self.owner, self.migrator, self.backup, *self.readwrite, *self.readonly, *self.submitter_roles):
@@ -161,7 +171,8 @@ class RoleModel:
         return replace(self, owner=p + self.owner, migrator=p + self.migrator, backup=p + self.backup,
                        readwrite=tuple(p + r for r in self.readwrite),
                        readonly=tuple(p + r for r in self.readonly),
-                       submitters=tuple((p + r, t) for r, t in self.submitters))
+                       submitters=tuple((p + r, t) for r, t in self.submitters),
+                       definer_functions=tuple((f, tuple(p + r for r in roles)) for f, roles in self.definer_functions))
 
 
 WEESPAS = RoleModel(
@@ -174,8 +185,12 @@ WEESPAS = RoleModel(
     readonly=("weespas_authority",),
     backup="weespas_backup",
     # property_document_events (b0c1d2e3f4a5): the history a document's availability to users is computed
-    # from, and on which the six-month floor-plan rule decides a deletion.
-    append_only=("notification_audit", "payment_ledger", "property_document_events"),
+    # from, and on which the six-month floor-plan rule decides a deletion. property_document_access_log
+    # (c1d2e3f4a5b6): the record of every document access, refusal and action.
+    append_only=("notification_audit", "payment_ledger", "property_document_events", "property_document_access_log"),
+    # c1d2e3f4a5b6: the property documents are under row-level security (WEESPAS_ROW_SECURITY below); the
+    # session authority has no purpose there, so it holds no SELECT on them at all.
+    restricted_read=("property_documents", "property_document_events", "property_document_access_log"),
     guards=(
         Guard("notification_audit", "trg_notification_audit_no_update", "notification_audit_append_only",
               APPEND_ONLY_TGTYPE),
@@ -189,32 +204,172 @@ WEESPAS = RoleModel(
               "property_document_events_append_only", ROW_BEFORE_UPDATE_DELETE_TGTYPE),
         Guard("property_document_events", "trg_property_document_events_no_truncate",
               "property_document_events_append_only", STATEMENT_BEFORE_TRUNCATE_TGTYPE),
+        # c1d2e3f4a5b6: the access log (the same row + TRUNCATE pattern) and the document row guard (what
+        # was uploaded never changes, a deletion is final, the six-month deletion only when due by the
+        # database clock, the retention job never changes a sharing choice).
+        Guard("property_document_access_log", "trg_property_document_access_log_no_update",
+              "property_document_access_log_append_only", ROW_BEFORE_UPDATE_DELETE_TGTYPE),
+        Guard("property_document_access_log", "trg_property_document_access_log_no_truncate",
+              "property_document_access_log_append_only", STATEMENT_BEFORE_TRUNCATE_TGTYPE),
+        Guard("property_documents", "trg_property_documents_guard", "property_documents_guard",
+              ROW_BEFORE_UPDATE_TGTYPE),
         Guard("auth_sessions", "pe_auth_sessions_guard", "pe_auth_sessions_guard", ROW_BEFORE_UPDATE_TGTYPE),
         Guard("users", "pe_users_auth_epoch_guard", "pe_users_auth_epoch_guard", ROW_BEFORE_UPDATE_TGTYPE),
     ),
 )
 
+
+@dataclass(frozen=True)
+class RowSecurity:
+    """A table under ENABLE + FORCE ROW LEVEL SECURITY with EXACTLY these policies, each PERMISSIVE and
+    for PUBLIC (the policies decide by the transaction's principal, not by role grants). `policies`:
+    (name, pg_policy.polcmd) — r SELECT, a INSERT, w UPDATE, d DELETE. A missing, disabled or unforced
+    row security, a missing policy, and ANY extra policy (permissive policies are OR-ed: one more can
+    only widen access) are findings."""
+    table: str
+    policies: tuple[tuple[str, str], ...]
+
+
+# The property documents (c1d2e3f4a5b6; weespas/models/property_document_security.py). Production start-up
+# (weespas/core/schema_check.py), `db_migrate status` and the migration audit refuse a database where any of
+# this is missing; the helper functions must exist, owned by the owner and NOT SECURITY DEFINER.
+WEESPAS_ROW_SECURITY = (
+    RowSecurity("property_documents", (("pd_read", "r"), ("pd_create", "a"), ("pd_change", "w"),
+                                       ("pd_remove", "d"))),
+    RowSecurity("property_document_events", (("pde_read", "r"), ("pde_append", "a"), ("pde_owner_change", "w"),
+                                             ("pde_owner_remove", "d"))),
+    RowSecurity("property_document_access_log", (("pdal_read", "r"), ("pdal_append", "a"), ("pdal_owner_change", "w"),
+                                                 ("pdal_owner_remove", "d"))),
+)
+WEESPAS_ROW_SECURITY_FUNCTIONS = (
+    "weespas_doc_runtime_role", "weespas_doc_is_table_owner", "weespas_doc_principal", "weespas_doc_user",
+    "weespas_doc_unlocked", "weespas_doc_listing", "weespas_doc_owns_listing", "weespas_doc_shared",
+    "weespas_doc_retention_due", "property_documents_guard",
+)
+# The principals are bound to credentials by the role model's NAMES (<prefix>weespas_owner owns the tables;
+# <prefix>weespas_app / <prefix>weespas_worker are admitted): weespas_doc_runtime_role().
+WEESPAS_ROW_SECURITY_OWNER_SUFFIX = "weespas_owner"
+
+
+def row_security_findings(conn, specs: Sequence[RowSecurity] = WEESPAS_ROW_SECURITY, *, schema: str = "public",
+                          functions: Sequence[str] = WEESPAS_ROW_SECURITY_FUNCTIONS,
+                          owner: Optional[str] = None) -> list[str]:
+    """Every deviation from the declared row security (catalog reads only; any role can run it)."""
+    out: list[str] = []
+    for spec in specs:
+        row = conn.execute(text("""
+            SELECT c.oid, c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner)
+              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = :s AND c.relname = :t AND c.relkind IN ('r', 'p')"""),
+                           {"s": schema, "t": spec.table}).first()
+        if row is None:
+            out.append(f"row security: table {spec.table} does not exist")
+            continue
+        oid, enabled, forced, table_owner = row
+        if not enabled:
+            out.append(f"row security on {spec.table} is DISABLED")
+        if not forced:
+            out.append(f"row security on {spec.table} is not FORCED (its owner would bypass the policies)")
+        if not str(table_owner).endswith(WEESPAS_ROW_SECURITY_OWNER_SUFFIX):
+            out.append(f"row security on {spec.table}: owner {table_owner} does not follow the role model's "
+                       f"naming (*{WEESPAS_ROW_SECURITY_OWNER_SUFFIX}); no runtime credential could be admitted")
+        found = {name: (cmd, permissive, roles, qual, check) for name, cmd, permissive, roles, qual, check in
+                 conn.execute(text("""
+            SELECT polname, polcmd::text, polpermissive, polroles::oid[]::text, polqual IS NOT NULL,
+                   polwithcheck IS NOT NULL
+              FROM pg_policy WHERE polrelid = :o"""), {"o": oid})}
+        expected = dict(spec.policies)
+        for name, cmd in expected.items():
+            if name not in found:
+                out.append(f"row-security policy {name} on {spec.table} is MISSING")
+                continue
+            got_cmd, permissive, roles, qual, check = found[name]
+            if got_cmd != cmd:
+                out.append(f"row-security policy {name} on {spec.table} applies to command {got_cmd}, expected {cmd}")
+            if not permissive:
+                out.append(f"row-security policy {name} on {spec.table} is RESTRICTIVE, expected PERMISSIVE")
+            if roles != "{0}":
+                out.append(f"row-security policy {name} on {spec.table} applies to roles {roles}, expected PUBLIC")
+            if cmd in ("r", "w", "d") and not qual:
+                out.append(f"row-security policy {name} on {spec.table} has no USING expression")
+            if cmd in ("a", "w") and not check:
+                out.append(f"row-security policy {name} on {spec.table} has no WITH CHECK expression")
+        for name in sorted(set(found) - set(expected)):
+            out.append(f"unexpected row-security policy {name} on {spec.table} (an extra permissive policy "
+                       "widens access)")
+    defined = {}
+    for name, secdef, fowner in conn.execute(text("""
+            SELECT p.proname, p.prosecdef, pg_get_userbyid(p.proowner)
+              FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE n.nspname = :s AND p.proname = ANY(:f)"""), {"s": schema, "f": list(functions)}):
+        defined.setdefault(name, []).append((secdef, fowner))
+    for fn in functions:
+        rows = defined.get(fn)
+        if not rows:
+            out.append(f"row-security function {fn} is MISSING")
+            continue
+        if len(rows) > 1:
+            out.append(f"row-security function {fn} is overloaded ({len(rows)} definitions)")
+        for secdef, fowner in rows:
+            if secdef:
+                out.append(f"row-security function {fn} is SECURITY DEFINER (it must run with the caller's rights)")
+            if owner and fowner != owner:
+                out.append(f"row-security function {fn} is owned by {fowner}, expected {owner}")
+    return out
+
 COMMERCE = RoleModel(
     service="commerce",
     owner="commerce_owner",
     migrator="commerce_migrator",
-    readwrite=("commerce_app",),
-    readonly=(),
+    # OD-27 / OD-28 (Owner-approved direction, 2026-12-05): every commerce table has row-level security ENABLED and
+    # FORCED (commerce/core/rls.py; COMMERCE_ROW_SECURITY below). commerce_app is the per-request role: its rows are
+    # those of the transaction-local principal (commerce/core/tenancy.py). Each cross-shop purpose has its OWN login
+    # role, named in its own policies only — the table grants are this model's readwrite / readonly grants, the rows
+    # each role reaches are its policies' (a role with no policy on a table reaches no row of it):
+    #   commerce_sweeper     the expiry sweeper: pending orders → EXPIRED, and their events
+    #   commerce_references  building_references export / apply / reviews / accept (shops' building reference)
+    #   commerce_staff       sponsored-cap decisions and staff comment moderation
+    readwrite=("commerce_app", "commerce_sweeper", "commerce_references", "commerce_staff"),
+    #   commerce_ranking     shop ranking: SETTLED orders of peer shops (read)
+    #   commerce_weesstock   WeesStock market: orders / receipts / inquiries of CONSENTING sellers only (read)
+    readonly=("commerce_ranking", "commerce_weesstock"),
     backup="commerce_backup",
     # The hash-chained order event log and the receipts: the service only ever INSERTs them
     # (models/order.py, models/receipt.py); the runtime role is refused UPDATE / DELETE / TRUNCATE.
     # business_identity_events (M7 / WP-C7, models/business.py): who created or changed a business,
     # a shop location or its building association — attribution the runtime role can only add to.
-    append_only=("order_events", "receipts", "business_identity_events"),
+    # building_reviewer_designations (OD-30): the Project Owner's designations of building-review reviewers —
+    # one row per decision, a withdrawal is a new row.
+    append_only=("order_events", "receipts", "business_identity_events", "building_reviewer_designations"),
+    # Written by the migration credential only (building_references designate-reviewer / withdraw-reviewer): no
+    # runtime or service role can designate a reviewer, itself included.
+    migration_only=("building_reviewer_designations",),
     # shops.location_revision (WP-C7 hardening; commerce/core/database.py POSTGRES_LOCATION_REVISION_DDL):
     # the database counts every change of a shop's point and refuses a lower value, for every writer.
     # A twin reference result is applied only to the revision it was exported for, so a database
     # without this trigger (or with it disabled) could take a stale result for a current one.
     guards=(
         Guard("shops", "trg_shops_location_revision", "shops_location_revision_guard", ROW_BEFORE_UPDATE_TGTYPE),
+        # OD-30: no role — the owner included — updates, deletes or truncates a reviewer designation.
+        Guard("building_reviewer_designations", "trg_building_reviewer_designations_append_only",
+              "building_reviewer_designations_append_only", APPEND_ONLY_TGTYPE),
+        # OD-27 (commerce/core/rls.py): a party who is not a listing's seller (the buyer settling) changes only its
+        # stock, by one unit; a shop never changes business (WP-C7), whoever writes it.
+        Guard("listings", "trg_listings_party_write_guard", "listings_party_write_guard", ROW_BEFORE_UPDATE_TGTYPE),
+        Guard("shops", "trg_shops_business_immutable", "shops_business_immutable", ROW_BEFORE_UPDATE_TGTYPE),
     ),
     # PostGIS is not a trusted extension (superuser only); pg_trgm backs the search indexes.
     extensions=("postgis", "pg_trgm"),
+)
+# OD-27: the commerce tables that must have row-level security ENABLED and FORCED — every table of the schema
+# (commerce/core/rls.py classifies each and holds its policies; tests/test_tenant_isolation_postgres.py keeps the
+# three lists equal). Production start-up refuses a database where one is missing, disabled or not forced
+# (commerce/core/schema_check.py). (RoleModel has no row-security field yet: see the report of 2026-12-05.)
+COMMERCE_ROW_SECURITY = (
+    "sellers", "shops", "listings", "reviews", "listing_comments", "neighbourhoods", "businesses",
+    "business_identity_events", "shop_building_reviews", "shop_sponsored_cap_overrides", "shop_subscriptions",
+    "shop_view_events", "boost_grants", "boost_allowances", "orders", "order_events", "receipts", "saved_listings",
+    "comment_likes", "ranking_entitlements", "idempotency_keys", "listing_inquiries", "building_reviewer_designations",
 )
 
 # The digital-twin spatial core (docs/insar-city-digital-twin/08-m2-spatial-foundation.md): its own
@@ -258,6 +413,16 @@ ROW_BEFORE_INSERT_TGTYPE = 1 | 2 | 4
 ROW_BEFORE_UPDATE_ONLY_TGTYPE = 1 | 2 | 16
 STATEMENT_AFTER_INSERT_TGTYPE = 4
 ROW_AFTER_UPDATE_TGTYPE = 1 | 16
+# twin 0018 (OD-12 option (b), PRIV-DWL-03): the relations whose dwelling rows the database itself hides. Each has row
+# level security ENABLED and FORCED (the owner — and so every owner-owned view — is bound) and the three policies
+# `<t>_public` (FOR SELECT TO PUBLIC: rows that are not restricted), `<t>_registrar` (the worker: every row) and
+# `<t>_owner` (the owner: every row only while acting as the owner or for a caller who may create assets). A twin
+# database without them is not ready (twin/schema_check.py reads these constants).
+TWIN_ROW_SECURITY_TABLES = ("asset", "asset_registration", "asset_hierarchy", "asset_geometry_version",
+                            "attribute_assertion", "asset_xref", "asset_lineage", "wsp_identity_ledger")
+TWIN_ROW_SECURITY_POLICIES = ("public", "registrar", "owner")
+TWIN_ROW_SECURITY_VERSION = 18
+TWIN_RESTRICTED_READ_FUNCTION = "twin_restricted_read(text, text, text, text, text, text, date, timestamp with time zone)"
 
 TWIN = RoleModel(
     service="twin",
@@ -272,7 +437,14 @@ TWIN = RoleModel(
     # register a dataset: twin_worker validates and registers.
     submitters=(("twin_reviewer", ("adjudication_request", "restricted_access_audit")),
                 ("twin_contributor", ("contribution_submission", "contribution_original"))),
-    restricted_read=("contribution_original",),
+    # restricted_access_audit (twin 0018, OD-12 (b)): who read which dwelling and why is not readable by the API's
+    # credentials — the reviewer writes it (its submitter INSERT stays), the worker and the backup read it.
+    restricted_read=("contribution_original", "restricted_access_audit"),
+    # twin 0018: the reviewer reads a dwelling ONLY through this function (audit row + data, one transaction).
+    definer_functions=((TWIN_RESTRICTED_READ_FUNCTION, ("twin_reviewer",)),),
+    # twin 0018: `geometry && geometry` (a bounding-box comparison; its only error does not depend on a stored row) —
+    # without it the API's spatial lookups on asset_geometry_version could not use ix_asset_geometry_geom.
+    leakproof_functions=("geometry_overlaps(geometry, geometry)",),
     backup="twin_backup",
     append_only=_TWIN_APPEND_ONLY,
     # identity_policy / match_validation (0007): owner-approved admission rules and validation evidence —
@@ -368,6 +540,9 @@ TWIN = RoleModel(
         # are open: none is installed). A twin database without this trigger lets one reviewer end identities.
         Guard("asset_lineage", "trg_asset_lineage_operation_authority", "twin_asset_lineage_operation_authority",
               ROW_BEFORE_INSERT_TGTYPE),
+        # 0020 (M7 hardening): a label set's author is the database's reading, and no runtime credential records an
+        # independent reference (D-3 deferred). A twin database without this trigger lets a worker mint one.
+        Guard("match_label_set", "trg_match_label_set_check", "twin_match_label_set_check", ROW_BEFORE_INSERT_TGTYPE),
     ),
     # PostGIS is not a trusted extension: the provisioning superuser creates it.
     extensions=("postgis",),
@@ -626,6 +801,11 @@ def provision(conn, model: RoleModel, *, legacy_roles: Sequence[str] = (),
         if not _scalar(conn, "SELECT 1 FROM pg_extension WHERE extname = :e", e=ext):
             conn.execute(text(f"CREATE EXTENSION IF NOT EXISTS {q(ext)} SCHEMA {q(s)}"))
             log(f"created extension {ext}")
+    for fn in model.leakproof_functions:
+        oid = _scalar(conn, "SELECT to_regprocedure(:f)::oid", f=f"{s}.{fn}")
+        if oid is not None and not _scalar(conn, "SELECT proleakproof FROM pg_proc WHERE oid = CAST(:o AS oid)", o=int(oid)):
+            conn.execute(text(f"ALTER FUNCTION {s}.{fn} LEAKPROOF"))
+            log(f"marked {fn} LEAKPROOF")
     for kind, ident in _schema_objects_not_owned_by(conn, s, model.owner):
         conn.execute(text(f"ALTER {kind} {ident} OWNER TO {q(model.owner)}"))
         log(f"ownership {kind.lower()} {ident} -> {model.owner}")
@@ -1138,13 +1318,33 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
         elif grantee in model.readwrite and (priv in ("TRUNCATE", "REFERENCES", "TRIGGER")
                                              or (objtype == "S" and priv == "UPDATE")):
             out.append(f"default privileges grant {priv} to {grantee}")
-    # SECURITY DEFINER code a runtime role may call runs with its owner's rights: an escalation path.
-    for (fn,) in _rows(conn, """
-            SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    # SECURITY DEFINER code a runtime role may call runs with its owner's rights: an escalation path. The model's
+    # definer_functions are the reviewed exceptions — each for the roles it names, owned by the owner role, with a
+    # pinned search_path and no EXECUTE for PUBLIC. (A listed function that does not exist yet is not reported here:
+    # the schema check of the version that adds it does.)
+    allowed_definers = {}
+    for f, roles in model.definer_functions:
+        oid = _scalar(conn, "SELECT to_regprocedure(:f)::oid", f=f"{s}.{f}")
+        if oid is not None:
+            allowed_definers[int(oid)] = set(roles)
+    for oid, fn, owner, pinned, public_exec in _rows(conn, """
+            SELECT p.oid, p.oid::regprocedure::text, pg_get_userbyid(p.proowner),
+                   coalesce(array_to_string(p.proconfig, ',') LIKE '%search_path=%', false),
+                   has_function_privilege('public', p.oid, 'EXECUTE')
+              FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
              WHERE p.prosecdef AND n.nspname = :s
                AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')""", s=s):
+        allowed = allowed_definers.get(int(oid), set())
+        if int(oid) in allowed_definers:
+            if owner != model.owner:
+                out.append(f"SECURITY DEFINER function {fn} is owned by {owner}, not {model.owner}")
+            if not pinned:
+                out.append(f"SECURITY DEFINER function {fn} does not pin its search_path")
+            if public_exec:
+                out.append(f"PUBLIC may EXECUTE SECURITY DEFINER function {fn}")
         for role in model.runtime:
-            if _scalar(conn, "SELECT has_function_privilege(:r, CAST(:f AS regprocedure), 'EXECUTE')", r=role, f=fn):
+            if role not in allowed and _scalar(conn, "SELECT has_function_privilege(:r, CAST(:o AS oid), 'EXECUTE')",
+                                               r=role, o=int(oid)):
                 out.append(f"{role} may EXECUTE SECURITY DEFINER function {fn}")
     out += _public_findings(conn, s)
     out += _inherit_and_membership_findings(conn, model)

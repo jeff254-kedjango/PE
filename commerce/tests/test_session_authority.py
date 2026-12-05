@@ -85,7 +85,13 @@ class Authority:
                 role = mode.split(":", 1)[1] if mode.startswith("role:") else claims.get("role", "user")
                 self._send(200, {"active": True, "sub": claims["sub"], "sid": sid, "ae": 0, "role": role})
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        # A listen backlog sized like a real server's (uvicorn: 2048). The stdlib default is 5: with the 12
+        # concurrent first connections of test_concurrent_requests_… a slow accept loop (a loaded CPU) overflowed it,
+        # the dropped SYNs were retried after ~1 s — past commerce's 0.5 s fail-closed connect timeout — and the test
+        # failed with ConnectTimeout → 503 for a reason the real authority does not have (2026-12-05).
+        class _Server(ThreadingHTTPServer):
+            request_queue_size = 128
+        self.server = _Server(("127.0.0.1", 0), H)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

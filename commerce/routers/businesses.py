@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from PE.commerce.core.auth import CommercePrincipal, require_scope
-from PE.commerce.core.database import get_db
+from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas import business as schemas
 from PE.commerce.services import businesses
 
@@ -34,7 +34,7 @@ _NOT_FOUND = "Business or shop not found"            # uniform — never reveals
 @router.post("/businesses", response_model=schemas.BusinessOut, status_code=201)
 def create_business(
     body: schemas.BusinessCreate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.BusinessOut:
     """Register a business owned by the caller. No shop is needed (a business may exist before any
@@ -51,7 +51,7 @@ def create_business(
 
 @router.get("/businesses", response_model=schemas.BusinessListOut)
 def my_businesses(
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.BusinessListOut:
     """The caller's own businesses (how the owner of a business created by the M7 migration learns
@@ -65,7 +65,7 @@ def my_businesses(
 @router.get("/businesses/{business_id}", response_model=schemas.BusinessOut)
 def get_business(
     business_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.BusinessOut:
     business = businesses.owned_business(db, business_id, principal.sub)
@@ -78,7 +78,7 @@ def get_business(
 @router.get("/businesses/{business_id}/shops", response_model=schemas.BusinessShopsOut)
 def business_shops(
     business_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.BusinessShopsOut:
     """Every shop location of the caller's business — each a separate item with its own ``shop_id`` —
@@ -95,7 +95,7 @@ def business_shops(
 def update_shop_location(
     shop_id: str,
     body: schemas.ShopLocationUpdate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.ShopLocationOut:
     """Set where the caller's shop is: floor, unit, shop number, entrance, wayfinding text, and its

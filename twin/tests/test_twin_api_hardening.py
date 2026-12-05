@@ -111,9 +111,13 @@ def test_whether_a_building_has_dwelling_records_is_not_disclosed_to_other_sessi
         assert h["restricted_relations"] == "not_disclosed" and u["dwelling"] not in json.dumps(h)
         seen[name] = {k: v for k, v in h.items() if k not in ("wsp_id", "children")}
     assert seen["with"] == seen["without"]                               # the same answer but for the public part
-    # a reviewer is told (and still needs a reason to read them)
-    assert api.get(f"/v1/assets/{with_units.wsp_id}/hierarchy").json()["restricted_relations"] == "withheld"
-    assert api.get(f"/v1/assets/{without.wsp_id}/hierarchy").json()["restricted_relations"] == "none"
+    # twin 0018: a reviewer is not told either — the API's read credential cannot see a restricted relation, nor whether
+    # one exists (until 2026-12-05 a reviewer got "withheld" / "none"). A reviewer reads them with a reason, on record.
+    assert api.get(f"/v1/assets/{with_units.wsp_id}/hierarchy").json()["restricted_relations"] == "not_disclosed"
+    assert api.get(f"/v1/assets/{without.wsp_id}/hierarchy").json()["restricted_relations"] == "not_disclosed"
+    r = api.client.get(f"/v1/assets/{with_units.wsp_id}/hierarchy", params={"include_restricted": "true"},
+                       headers={**api.staff(), **REASON})
+    assert r.status_code == 200 and u["dwelling"] in [c["child_wsp_id"] for c in r.json()["children"]]
 
 
 # ---- request size, before authentication ---------------------------------------------------------------------------
@@ -511,17 +515,19 @@ def test_every_database_role_holds_exactly_what_the_role_model_gives_it(api):
                 return {s_: {p for p in ("SELECT", "USAGE", "UPDATE")
                              if q("SELECT has_sequence_privilege(%(r)s, %(s)s, %(p)s)", r=role, s=s_, p=p)[0][0]} for s_ in sequences}
             # twin_api: SELECT, and nothing else, anywhere — and not even that on a restricted-read table (M7: the
-            # original bytes of a contributed file are read by the worker and the backup only)
+            # original bytes of a contributed file; twin 0018: the audit of restricted reads — read by the worker and
+            # the backup only)
             ap = table_privs(api_role)
-            assert m.restricted_read == ("contribution_original",) and all(ap[t] == set() for t in m.restricted_read)
+            assert m.restricted_read == ("contribution_original", "restricted_access_audit") and all(ap[t] == set() for t in m.restricted_read)
             assert {frozenset(v) for t, v in ap.items() if t not in m.restricted_read} == {frozenset({"SELECT"})}
             assert {frozenset(v) for v in sequence_privs(api_role).values()} <= {frozenset({"SELECT"}), frozenset()}
             # twin_reviewer: SELECT everywhere; INSERT on its two tables and on no other; no sequence it can advance
             rv = table_privs(reviewer_role)
-            assert all(rv[t] == set() for t in m.restricted_read)                 # nothing on a restricted-read table
-            assert {t for t, v in rv.items() if v != {"SELECT"} and t not in m.restricted_read} == set(
-                m.submitter_tables(reviewer_role)) == {"adjudication_request", "restricted_access_audit"}
-            assert all(rv[t] == {"SELECT", "INSERT"} for t in m.submitter_tables(reviewer_role))
+            assert all(rv[t] == set() for t in m.restricted_read                  # nothing on a restricted-read table …
+                       if t not in m.submitter_tables(reviewer_role))             # … but its own INSERT (the audit)
+            assert {t for t, v in rv.items() if v != {"SELECT"} and t not in m.restricted_read} == {"adjudication_request"}
+            assert set(m.submitter_tables(reviewer_role)) == {"adjudication_request", "restricted_access_audit"}
+            assert rv["adjudication_request"] == {"SELECT", "INSERT"} and rv["restricted_access_audit"] == {"INSERT"}
             assert {frozenset(v) for v in sequence_privs(reviewer_role).values()} <= {frozenset({"SELECT"}), frozenset()}
             # twin_worker: application writes only — never TRUNCATE / REFERENCES / TRIGGER, no UPDATE or DELETE on an
             # append-only table, nothing but SELECT on what only a migration writes
@@ -550,8 +556,10 @@ def test_every_database_role_holds_exactly_what_the_role_model_gives_it(api):
                                                 ('spatial_ref_sys', 'geometry_columns', 'geography_columns')""")}
             assert owners == {m.owner}
             assert not [t for t, v in table_privs(m.migrator).items() if v]
-            # no function runs with its owner's rights
-            assert q("""SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                         WHERE n.nspname = 'public' AND p.prosecdef AND pg_get_userbyid(p.proowner) = %(o)s""", o=m.owner) == [(0,)]
+            # no function runs with its owner's rights — but the audited dwelling read of twin 0018, which only the
+            # reviewer credential may call (test_dwelling_row_security.py)
+            assert q("""SELECT array_agg(p.proname::text) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                         WHERE n.nspname = 'public' AND p.prosecdef AND pg_get_userbyid(p.proowner) = %(o)s""", o=m.owner) == [
+                (["twin_restricted_read"],)]
     finally:
         sup.dispose()

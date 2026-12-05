@@ -240,6 +240,9 @@ def main(argv=None) -> int:
             rev = (conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
                    if conn.execute(text("SELECT to_regclass('alembic_version')")).scalar() else None)
             findings = P.audit(conn, model) if role else []
+            if role and rev is not None:            # the document row security (c1d2e3f4a5b6)
+                findings += P.row_security_findings(conn, P.WEESPAS_ROW_SECURITY, schema=model.schema,
+                                                    owner=model.owner)
     except P.TargetMismatch as exc:
         print(f"error: {a.command} refused: {exc}", file=sys.stderr)
         return 2

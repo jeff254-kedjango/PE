@@ -248,6 +248,13 @@ Dwelling-level privacy is a prerequisite, not a later improvement.
   person". The rows that exist are synthetic and structural. What remains open under OD-12 is only *which* dwelling
   rows — if any — the twin's service credentials are barred from reading in the database; it falls due when real
   dwelling records are to be admitted (with D-5 and D-6), not before. No restriction was added or removed.
+- **State on 2026-12-05** (the Project Owner's assignment of that day directs database enforcement: interface hiding
+  is not sufficient). Twin migration `0018` implements option (b) of the 2026-12-01 packet: row-level security with
+  `FORCE` on the eight dwelling-bearing tables — `twin_api`, `twin_reviewer` and `twin_contributor` read 0 dwelling
+  rows on every path, building rows as before — and a reviewer reads a dwelling only through the audited
+  `SECURITY DEFINER` function `twin_restricted_read()` (reason required; the audit row and the record in one
+  transaction). Real dwelling records stay refused (`0012`; D-6). The sub-decisions of (b) are listed as open in the
+  owner register (update of 2026-12-05); traceability PRIV-DWL-03.
 - **What engineering resolved without the decision (migration `0012`).** The prohibition on real dwelling records is
   now enforced **by the database** for every caller, not only by the application; a twin database without that gate
   is reported as not ready. Details, options and the approval needed:

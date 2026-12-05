@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
+from PE.commerce.core import tenancy
 from PE.commerce.core.admission import AdmissionLimit
 from PE.commerce.core.config import settings
 from PE.commerce.core.database import create_tables, engine
@@ -116,6 +117,25 @@ async def database_unavailable(request: Request, exc: Exception):
     logger.error("database.unavailable path=%s err=%s", request.url.path, type(exc).__name__)
     return JSONResponse(status_code=503, headers={"Retry-After": "2"},
                         content={"detail": "Service temporarily unavailable"})
+
+# OD-28: a cross-shop operation whose own database credential is not configured is refused, never run as the
+# runtime role (core/tenancy.py). OD-27: a verified subject outside the context grammar never becomes a database
+# context — the request is refused (fail closed). A request session used without a bound principal is a
+# programming error (ScopeMissing → 500): no data is served either way.
+@app.exception_handler(tenancy.PurposeUnavailable)
+async def purpose_unavailable(request: Request, exc: Exception):
+    logger.error("tenancy.purpose_unavailable path=%s", request.url.path)
+    return JSONResponse(status_code=503, headers={"Retry-After": "30"},
+                        content={"detail": "Service temporarily unavailable"})
+
+
+@app.exception_handler(tenancy.ScopeError)
+async def scope_error(request: Request, exc: Exception):
+    if isinstance(exc, tenancy.ScopeMissing):
+        logger.error("tenancy.scope_missing path=%s", request.url.path)
+        return JSONResponse(status_code=500, content={"detail": "Internal Server Error"})
+    return JSONResponse(status_code=401, content={"detail": "Invalid token"})
+
 
 # Admission control (core/admission.py), inside CORS so a refused request still carries CORS headers.
 app.add_middleware(AdmissionLimit, max_inflight=settings.admission_max_inflight,

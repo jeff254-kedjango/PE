@@ -18,10 +18,11 @@ from __future__ import annotations
 
 import base64
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from PE.commerce.models import aggregates
 from PE.commerce.models.engagement import CommentLike, ListingComment, ListingInquiry, SavedListing
 from PE.commerce.models.listing import Listing
 from PE.commerce.models.seller import Seller
@@ -56,7 +57,14 @@ _SEQ_MAX_RETRIES = 8
 
 def _next_seq(db: Session, model, scope_field, scope_value) -> int:
     """The next per-scope sequence number: ``max(seq)+1`` within the scope, 0 for the first row.
-    Mirrors settlement._append_event's per-order seq."""
+    Mirrors settlement._append_event's per-order seq.
+
+    A seller's inquiry inbox is PRIVATE to the seller and each asker (core/rls.py): the asker's request cannot read
+    the other inquiries, so the inbox's last sequence number comes from the aggregate view (the number only)."""
+    if model is ListingInquiry:
+        top = db.execute(select(aggregates.listing_inquiry_inbox_seq.c.max_seq).where(
+            aggregates.listing_inquiry_inbox_seq.c.seller_id == scope_value)).scalar()
+        return 0 if top is None else int(top) + 1
     last = (
         db.query(model.seq)
         .filter(scope_field == scope_value)
@@ -96,9 +104,8 @@ def _active_listing(db: Session, listing_id: str) -> Listing | None:
 
 def save_count(db: Session, listing_id: str) -> int:
     """Number of users who have saved one listing — a single COUNT."""
-    return db.query(func.count(SavedListing.id)).filter(
-        SavedListing.listing_id == listing_id
-    ).scalar() or 0
+    v = aggregates.listing_save_counts          # every user's saves, as a count only (core/rls.py VIEWS)
+    return int(db.execute(select(v.c.saves).where(v.c.listing_id == listing_id)).scalar() or 0)
 
 
 def save_counts(db: Session, listing_ids: list[str]) -> dict[str, int]:
@@ -106,13 +113,9 @@ def save_counts(db: Session, listing_ids: list[str]) -> dict[str, int]:
     zero saves are simply absent from the dict (caller defaults them to 0)."""
     if not listing_ids:
         return {}
-    rows = (
-        db.query(SavedListing.listing_id, func.count(SavedListing.id))
-        .filter(SavedListing.listing_id.in_(listing_ids))
-        .group_by(SavedListing.listing_id)
-        .all()
-    )
-    return {lid: cnt for lid, cnt in rows}
+    v = aggregates.listing_save_counts          # every user's saves, as counts only (core/rls.py VIEWS)
+    rows = db.execute(select(v.c.listing_id, v.c.saves).where(v.c.listing_id.in_(listing_ids))).all()
+    return {lid: int(cnt) for lid, cnt in rows}
 
 
 def saved_listing_ids(db: Session, user_uuid: str, listing_ids: list[str]) -> set[str]:
@@ -364,11 +367,25 @@ def moderate_comment(
     Idempotent: setting the flag to its current value is a no-op success. Hidden comments stay in
     the table (append-only audit) but are already filtered from every read path (list_comments,
     comment_counts, like-by-id), so a hide takes effect everywhere at once."""
+    is_staff = role == "staff"
+    if is_staff:
+        # Platform moderation crosses every seller's thread: it runs on the staff purpose credential
+        # (OD-28; core/tenancy.py), never as the runtime role with a wider context. Production without that
+        # credential → PurposeUnavailable (router: 503).
+        from PE.commerce.core import tenancy
+        with tenancy.purpose_session("staff", fallback=db) as sdb:
+            comment = sdb.query(ListingComment).filter(ListingComment.id == comment_id).one_or_none()
+            if comment is None:
+                return False
+            if comment.hidden != hidden:
+                comment.hidden = hidden
+                sdb.commit()
+            return True
+
     comment = db.query(ListingComment).filter(ListingComment.id == comment_id).one_or_none()
     if comment is None:
         return False
 
-    is_staff = role == "staff"
     if not is_staff:
         # Seller-owns-the-thread: the comment's listing must belong to the caller's Seller. One
         # indexed join; a non-owner non-staff caller is unauthorized (→ 404, no existence leak).
@@ -401,9 +418,8 @@ def _visible_comment(db: Session, comment_id: str) -> ListingComment | None:
 
 def comment_like_count(db: Session, comment_id: str) -> int:
     """Number of users who have liked one comment — a single COUNT."""
-    return db.query(func.count(CommentLike.id)).filter(
-        CommentLike.comment_id == comment_id
-    ).scalar() or 0
+    v = aggregates.comment_like_counts          # every user's likes, as a count only (core/rls.py VIEWS)
+    return int(db.execute(select(v.c.likes).where(v.c.comment_id == comment_id)).scalar() or 0)
 
 
 def comment_like_counts(db: Session, comment_ids: list[str]) -> dict[str, int]:
@@ -411,13 +427,9 @@ def comment_like_counts(db: Session, comment_ids: list[str]) -> dict[str, int]:
     zero likes are absent (caller defaults to 0)."""
     if not comment_ids:
         return {}
-    rows = (
-        db.query(CommentLike.comment_id, func.count(CommentLike.id))
-        .filter(CommentLike.comment_id.in_(comment_ids))
-        .group_by(CommentLike.comment_id)
-        .all()
-    )
-    return {cid: cnt for cid, cnt in rows}
+    v = aggregates.comment_like_counts          # every user's likes, as counts only (core/rls.py VIEWS)
+    rows = db.execute(select(v.c.comment_id, v.c.likes).where(v.c.comment_id.in_(comment_ids))).all()
+    return {cid: int(cnt) for cid, cnt in rows}
 
 
 def liked_comment_ids(db: Session, user_uuid: str, comment_ids: list[str]) -> set[str]:

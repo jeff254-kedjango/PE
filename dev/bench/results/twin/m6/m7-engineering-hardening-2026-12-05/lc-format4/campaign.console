@@ -1,0 +1,130 @@
+── p07-deck (LC, n=100)
+[p07 deck] 1/100 nairobi-core 14825 ms
+[p07 deck] 2/100 mombasa-core 10310 ms
+[p07 deck] 3/100 nakuru-core 10300 ms
+[p07 deck] 4/100 nairobi-periurban 10679 ms
+[p07 deck] 5/100 mombasa-periurban 6389 ms
+[p07 deck] 6/100 nakuru-periurban 8529 ms
+[p07 deck] 7/100 nairobi-rural 5548 ms
+[p07 deck] 8/100 mombasa-rural 4922 ms
+[p07 deck] 9/100 nakuru-rural 5438 ms
+[p07 deck] 10/100 nairobi-core 14047 ms
+[p07 deck] 11/100 mombasa-core 11438 ms
+[p07 deck] 12/100 nakuru-core 14623 ms
+[p07 deck] 13/100 nairobi-periurban 10502 ms
+[p07 deck] 14/100 mombasa-periurban 6217 ms
+[p07 deck] 15/100 nakuru-periurban 6296 ms
+[p07 deck] 16/100 nairobi-rural 6496 ms
+[p07 deck] 17/100 mombasa-rural 6318 ms
+[p07 deck] 18/100 nakuru-rural 6537 ms
+[p07 deck] 19/100 nairobi-core 11033 ms
+[p07 deck] 20/100 mombasa-core 10756 ms
+[p07 deck] 21/100 nakuru-core 6838 ms
+[p07 deck] 22/100 nairobi-periurban 6349 ms
+[p07 deck] 23/100 mombasa-periurban 4195 ms
+[p07 deck] 24/100 nakuru-periurban 4597 ms
+[p07 deck] 25/100 nairobi-rural 3919 ms
+[p07 deck] 26/100 mombasa-rural 4602 ms
+[p07 deck] 27/100 nakuru-rural 8993 ms
+[p07 deck] 28/100 nairobi-core 18738 ms
+[p07 deck] 29/100 mombasa-core 14705 ms
+[p07 deck] 30/100 nakuru-core 15359 ms
+[p07 deck] 31/100 nairobi-periurban 13840 ms
+[p07 deck] 32/100 mombasa-periurban 7679 ms
+[p07 deck] 33/100 nakuru-periurban 8600 ms
+[p07 deck] 34/100 nairobi-rural 8802 ms
+[p07 deck] 35/100 mombasa-rural 4936 ms
+[p07 deck] 36/100 nakuru-rural 10564 ms
+[p07 deck] 37/100 nairobi-core 17091 ms
+[p07 deck] 38/100 mombasa-core 9585 ms
+[p07 deck] 39/100 nakuru-core 10152 ms
+[p07 deck] 40/100 nairobi-periurban 8414 ms
+[p07 deck] 41/100 mombasa-periurban 6879 ms
+[p07 deck] 42/100 nakuru-periurban 8021 ms
+[p07 deck] 43/100 nairobi-rural 8290 ms
+[p07 deck] 44/100 mombasa-rural 3504 ms
+[p07 deck] 45/100 nakuru-rural 4661 ms
+[p07 deck] 46/100 nairobi-core 10017 ms
+[p07 deck] 47/100 mombasa-core 7398 ms
+[p07 deck] 48/100 nakuru-core 10199 ms
+[p07 deck] 49/100 nairobi-periurban 8964 ms
+[p07 deck] 50/100 mombasa-periurban 6715 ms
+[p07 deck] 51/100 nakuru-periurban 6463 ms
+[p07 deck] 52/100 nairobi-rural 4337 ms
+[p07 deck] 53/100 mombasa-rural 4278 ms
+[p07 deck] 54/100 nakuru-rural 5960 ms
+[p07 deck] 55/100 nairobi-core 15920 ms
+[p07 deck] 56/100 mombasa-core 15724 ms
+[p07 deck] 57/100 nakuru-core 8312 ms
+[p07 deck] 58/100 nairobi-periurban 10169 ms
+[p07 deck] 59/100 mombasa-periurban 7883 ms
+[p07 deck] 60/100 nakuru-periurban 8967 ms
+[p07 deck] 61/100 nairobi-rural 8604 ms
+[p07 deck] 62/100 mombasa-rural 8220 ms
+[p07 deck] 63/100 nakuru-rural 12757 ms
+[p07 deck] 64/100 nairobi-core 21662 ms
+[p07 deck] 65/100 mombasa-core 9331 ms
+[p07 deck] 66/100 nakuru-core 12031 ms
+[p07 deck] 67/100 nairobi-periurban 9876 ms
+[p07 deck] 68/100 mombasa-periurban 4374 ms
+[p07 deck] 69/100 nakuru-periurban 5451 ms
+[p07 deck] 70/100 nairobi-rural 4251 ms
+[p07 deck] 71/100 mombasa-rural 5525 ms
+[p07 deck] 72/100 nakuru-rural 8048 ms
+[p07 deck] 73/100 nairobi-core 9493 ms
+[p07 deck] 74/100 mombasa-core 11457 ms
+[p07 deck] 75/100 nakuru-core 6815 ms
+[p07 deck] 76/100 nairobi-periurban 8231 ms
+[p07 deck] 77/100 mombasa-periurban 10718 ms
+[p07 deck] 78/100 nakuru-periurban 8323 ms
+[p07 deck] 79/100 nairobi-rural 5024 ms
+[p07 deck] 80/100 mombasa-rural 5691 ms
+[p07 deck] 81/100 nakuru-rural 4564 ms
+[p07 deck] 82/100 nairobi-core 10412 ms
+[p07 deck] 83/100 mombasa-core 13641 ms
+[p07 deck] 84/100 nakuru-core 8703 ms
+[p07 deck] 85/100 nairobi-periurban 6520 ms
+[p07 deck] 86/100 mombasa-periurban 4730 ms
+[p07 deck] 87/100 nakuru-periurban 33510 ms
+[p07 deck] 88/100 nairobi-rural 4844 ms
+[p07 deck] 89/100 mombasa-rural 5083 ms
+[p07 deck] 90/100 nakuru-rural 5627 ms
+[p07 deck] 91/100 nairobi-core 9250 ms
+[p07 deck] 92/100 mombasa-core 15856 ms
+[p07 deck] 93/100 nakuru-core 16804 ms
+[p07 deck] 94/100 nairobi-periurban 7000 ms
+[p07 deck] 95/100 mombasa-periurban 4480 ms
+[p07 deck] 96/100 nakuru-periurban 7867 ms
+[p07 deck] 97/100 nairobi-rural 5528 ms
+[p07 deck] 98/100 mombasa-rural 5335 ms
+[p07 deck] 99/100 nakuru-rural 13039 ms
+[p07 deck] 100/100 nairobi-core 12379 ms
+rig cpu probe: fastest 14.83 ms, median 52.66 ms, p95 135.36 ms, slowest 345.73 ms; >2x fastest in 86.9% of samples, >4x in 43.3%
+p07 deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/m7-engineering-hardening-2026-12-05/lc-format4/LC-p07-deck.json
+{"n":100,"p50":8290,"p75":10564,"p95":15920,"p99":21662,"min":3504,"max":33510}
+exit=0
+── p08-deck (LC, n=20)
+[p08 deck] run 1/20: 943 frames, median 49.99 ms (20 fps), p95 133.33 ms, renderer 425.9 MB, gpu 322.4 MB
+[p08 deck] run 2/20: 886 frames, median 50 ms (20 fps), p95 149.99 ms, renderer 432.1 MB, gpu 302.9 MB
+[p08 deck] run 3/20: 675 frames, median 66.66 ms (15 fps), p95 216.66 ms, renderer 434.1 MB, gpu 257.6 MB
+[p08 deck] run 4/20: 1035 frames, median 50 ms (20 fps), p95 100 ms, renderer 448.4 MB, gpu 258.9 MB
+[p08 deck] run 5/20: 678 frames, median 66.67 ms (15 fps), p95 150 ms, renderer 427.5 MB, gpu 263.4 MB
+[p08 deck] run 6/20: 895 frames, median 50 ms (20 fps), p95 116.66 ms, renderer 426.1 MB, gpu 255.8 MB
+[p08 deck] run 7/20: 918 frames, median 50 ms (20 fps), p95 116.66 ms, renderer 419.9 MB, gpu 249.9 MB
+[p08 deck] run 8/20: 791 frames, median 50 ms (20 fps), p95 133.33 ms, renderer 434.7 MB, gpu 204.5 MB
+[p08 deck] run 9/20: 823 frames, median 50 ms (20 fps), p95 149.99 ms, renderer 421.2 MB, gpu 208.4 MB
+[p08 deck] run 10/20: 864 frames, median 50 ms (20 fps), p95 116.67 ms, renderer 436.7 MB, gpu 207.2 MB
+[p08 deck] run 11/20: 797 frames, median 50 ms (20 fps), p95 149.99 ms, renderer 414.2 MB, gpu 213.3 MB
+[p08 deck] run 12/20: 884 frames, median 50 ms (20 fps), p95 133.33 ms, renderer 410.6 MB, gpu 206.5 MB
+[p08 deck] run 13/20: 714 frames, median 50 ms (20 fps), p95 150 ms, renderer 436 MB, gpu 208.5 MB
+[p08 deck] run 14/20: 905 frames, median 50 ms (20 fps), p95 100 ms, renderer 438 MB, gpu 206.2 MB
+[p08 deck] run 15/20: 868 frames, median 50 ms (20 fps), p95 133.33 ms, renderer 442.9 MB, gpu 210.4 MB
+[p08 deck] run 16/20: 1070 frames, median 50 ms (20 fps), p95 83.34 ms, renderer 414.8 MB, gpu 212.9 MB
+[p08 deck] run 17/20: 897 frames, median 50 ms (20 fps), p95 116.66 ms, renderer 422.4 MB, gpu 216 MB
+[p08 deck] run 18/20: 821 frames, median 50 ms (20 fps), p95 133.33 ms, renderer 437.3 MB, gpu 218.3 MB
+[p08 deck] run 19/20: 195 frames, median 99.99 ms (10 fps), p95 283.33 ms, renderer 375.6 MB, gpu 219.6 MB
+[p08 deck] run 20/20: 699 frames, median 66.67 ms (15 fps), p95 166.66 ms, renderer 414.4 MB, gpu 312.5 MB
+rig cpu probe: fastest 15.67 ms, median 36.69 ms, p95 136.83 ms, slowest 5760.06 ms; >2x fastest in 72.8% of samples, >4x in 16.5%
+p08 deck LC: written /home/christinendungu/src/PE/dev/bench/results/twin/m6/m7-engineering-hardening-2026-12-05/lc-format4/LC-p08-deck.json
+{"runs":20,"frames":16358,"median_frame_ms":50,"median_fps":20,"p95_frame_ms":133.3,"p99_frame_ms":266.7,"per_run_worst":{"lowest_median_fps":10,"highest_p95_ms":283.33}} {"runs":20,"definition":"max per run of the renderer (tab) process resident memory, sampled every second during the path and 5 selections; the GPU process is reported beside it","p95_of_run_peaks_tab_mb":442.9,"max_tab_mb":448.4,"p95_of_run_peaks_tab_plus_gpu_process_mb":735}
+exit=0

@@ -53,7 +53,8 @@ def synthetic_stack(aoi, dates: list[str], *, direction: str = "ASCENDING", seed
     return RasterStack(displacement_mm=disp, coherence=coh, velocity_mm_yr=vel,
                        velocity_los_mm_yr=(vel * np.cos(inc)).astype(np.float32), incidence_rad=inc,
                        heading_deg=-12.0 if direction == "ASCENDING" else 192.0, orbit_direction=direction,
-                       dates=list(dates), xs=xs.astype(np.float64), ys=ys.astype(np.float64), epsg=4326)
+                       dates=list(dates), xs=xs.astype(np.float64), ys=ys.astype(np.float64), epsg=4326,
+                       tropo_method="gacos")
 
 
 def write_footprints(path: Path, aoi, *, source: str = "open_buildings") -> int:

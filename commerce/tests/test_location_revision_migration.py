@@ -51,6 +51,13 @@ def earlier(request, database, tmp_path):
     return database
 
 
+# 2026-12-05 (OD-27, core/rls.py): shops carries a second guard, trg_shops_business_immutable (a shop never changes
+# business). The triggers of ``shops`` are now both, in name order — on every engine and after every boot.
+from PE.commerce.core.rls import SHOPS_BUSINESS_TRIGGER  # noqa: E402
+
+SHOPS_TRIGGERS = sorted([TRIGGER, SHOPS_BUSINESS_TRIGGER])
+
+
 def _triggers(url: str) -> list:
     """The triggers on ``shops`` from the engine's own catalogue: name, and (PostgreSQL) whether it is
     enabled, when it fires and the function it calls."""
@@ -107,7 +114,7 @@ def test_an_existing_database_gains_the_revision_additively_and_idempotently(ear
     assert ("location_revision", False) in columns["shops"]
     assert ("shop_source_state", True) in columns["shop_building_reviews"]
     triggers = _triggers(earlier)
-    assert [t[0] for t in triggers] == [TRIGGER]
+    assert [t[0] for t in triggers] == SHOPS_TRIGGERS
 
     # in force for any writer: a move counts, the details do not, the count cannot be wound back
     _exec(earlier, "UPDATE shops SET name = 'renamed' WHERE id = 'shop-1'")
@@ -141,7 +148,7 @@ def test_an_upgraded_database_and_a_fresh_one_hold_the_same_columns_and_trigger(
     try:
         M7._run(M7._current_root(), fresh, M7._BOOT)
         assert _columns(earlier) == _columns(fresh)
-        assert _triggers(earlier) == _triggers(fresh) and [t[0] for t in _triggers(fresh)] == [TRIGGER]
+        assert _triggers(earlier) == _triggers(fresh) and [t[0] for t in _triggers(fresh)] == SHOPS_TRIGGERS
         # and a shop written on the fresh database by the current models behaves the same
         M7._run(M7._current_root(), fresh, M7._SEED)
         assert _revisions(fresh) == {"shop-1": 0, "shop-2": 0, "shop-3": 0}
@@ -164,7 +171,7 @@ def test_concurrent_upgrades_install_the_revision_and_one_trigger(earlier):
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for _ in range(4)]
         outs = [p.communicate(timeout=240)[0] for p in procs]
     assert [p.returncode for p in procs] == [0, 0, 0, 0], [o[-600:] for o in outs]
-    assert [t[0] for t in _triggers(earlier)] == [TRIGGER]
+    assert [t[0] for t in _triggers(earlier)] == SHOPS_TRIGGERS
     assert _revisions(earlier) == {"shop-1": 0, "shop-2": 0, "shop-3": 0}
 
 

@@ -860,9 +860,16 @@
   {
    "file": "commerce/core/database.py",
    "rule": "B608",
-   "count": 2,
+   "count": 3,
    "introduced": "M7 (3a43f04 and the M7 integrated hardening of 2026-12-05) — read in the source on 2026-12-05",
-   "disposition": "REVIEWED: (M7 integrated hardening) POSTGRES_LOCATION_REVISION_DDL / SQLITE_LOCATION_REVISION_DDL: DDL text assembled at import time; the only interpolated fragments are the module constants SHOPS_LOCATION_REVISION_TRIGGER and SHOPS_LOCATION_REVISION_FUNCTION (identifiers, which cannot be bound). No request, file or environment value reaches the text."
+   "disposition": "REVIEWED: (M7 integrated hardening) POSTGRES_LOCATION_REVISION_DDL / SQLITE_LOCATION_REVISION_DDL: DDL text assembled at import time; the only interpolated fragments are the module constants SHOPS_LOCATION_REVISION_TRIGGER and SHOPS_LOCATION_REVISION_FUNCTION (identifiers, which cannot be bound). No request, file or environment value reaches the text. (2026-12-06: a third, the same pattern — the CREATE TRIGGER of the append-only guard of building_reviewer_designations (OD-30), whose only interpolated fragments are the module constants DESIGNATION_GUARD_TRIGGER / DESIGNATION_GUARD_FUNCTION.)"
+  },
+  {
+   "file": "commerce/core/rls.py",
+   "rule": "B608",
+   "count": 13,
+   "introduced": "M7 engineering hardening (2026-12-05/06) — read in the source",
+   "disposition": "REVIEWED: (M7 engineering hardening, OD-27 row-level security) the policy, view, function and guard DDL of commerce/core/rls.py is assembled at import time from module constants only — the policy predicates (MY_SELLERS, MY_BUSINESSES, …), PRINCIPAL_PATTERN / VIEW_SESSION_PATTERN, PURPOSE_ROLES, _order_visible() called only with literal column names; identifiers that are executed are quoted by the dialect's preparer. The principal itself never enters SQL text: commerce/core/tenancy.py binds it as a set_config parameter (:v1). No request, file or environment value reaches the text."
   }
  ]
 }

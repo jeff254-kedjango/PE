@@ -127,7 +127,12 @@ def measured_entry(code: str, tmp: Path, *, mode: str = "single_look", asc_dates
                        SimpleNamespace(orbit_direction="DESCENDING", dates=list(desc_dates or twelve_day_dates()),
                                        coherence=np.array([[0.6]]))))
         fused, n_drift = {"mode": "decomposed_2look", "decomposed_frac": 0.8}, 10
-    return join_insar.measured_entry(aoi, fp_path=fp, stacks=stacks, fused=fused, n_drift=n_drift)
+    # the pre-join gate records a real join keeps (scripts/_verify_prejoin.gate_record — the REAL gate code, here
+    # on a plausible synthetic velocity field: GACOS, EPSG:4326, −5 … +1 mm/yr)
+    from scripts import _verify_prejoin
+    vel_m = np.linspace(-0.005, 0.001, 16).reshape(4, 4)
+    gates = [_verify_prejoin.gate_record(run.name, "gacos", 4326, vel_m, st.dates) for run, st in stacks]
+    return join_insar.measured_entry(aoi, fp_path=fp, stacks=stacks, fused=fused, n_drift=n_drift, gates=gates)
 
 
 def make_measured_generation(data_dir: Path, template: Path, tmp: Path, *, code="huruma",

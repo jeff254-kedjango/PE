@@ -37,12 +37,17 @@ PURPOSES = ("calibration", "independent_evaluation")
 # `contributor_declared_unverified` whatever its column says — this table is the reading of the column alone.
 EVIDENCE_CLASS = {"independent_reference": "real_reference", "review_queue": "review_queue_not_independent",
                   "artificial_test_fixture": "synthetic_fixture", "contributor_declared": "contributor_declared_unverified"}
-# The classes create_label_set() may write. `contributor_declared` is written by the contribution path only.
-CREATABLE_REFERENCE_CLASSES = ("independent_reference", "review_queue", "artificial_test_fixture")
+# The classes create_label_set() may write with a RUNTIME credential. `contributor_declared` is written by the
+# contribution path only. `independent_reference` is not among them (twin 0020): a label set becomes an independent
+# real-world reference only through a reviewed migration — no runtime credential, the worker included, can declare one,
+# and no independent-verification process exists yet (D-3 is deferred).
+CREATABLE_REFERENCE_CLASSES = ("review_queue", "artificial_test_fixture")
 EVIDENCE_STATUS = {
     "real_reference": "measured on an independent real-world reference",
     "contributor_declared_unverified": "NOT ACCURACY EVIDENCE — the labels were contributed and their independence is the "
                                        "contributor's own declaration; nobody verified or approved it (D-3 is deferred)",
+    "runtime_declared_unverified": "NOT ACCURACY EVIDENCE — a runtime credential recorded these labels as an independent "
+                                   "reference before twin 0020; nobody verified or approved that (D-3 is deferred)",
     "review_queue_not_independent": "NOT ACCURACY EVIDENCE — the labels come from the review queue, which the matcher selected",
     "synthetic_fixture": "SYNTHETIC — software validation only; NOT real-world accuracy evidence"}
 # How a calibration chooses among the configurations it was given. Both are stated in the calibration record.
@@ -86,6 +91,9 @@ def create_label_set(engine, label_set_id: str, processing_run_id: str, *, refer
     """A label set with its declared purpose. The purpose cannot be changed afterwards (the table is append-only)."""
     if purpose not in PURPOSES:
         raise ValueError(f"purpose is one of {', '.join(PURPOSES)}")
+    if reference_class == "independent_reference":
+        raise EvaluationRefused("twin evaluation: a runtime credential cannot record an independent reference — a label set "
+                                "becomes one only through a reviewed migration (D-3 is deferred; twin 0020)")
     if reference_class not in CREATABLE_REFERENCE_CLASSES:
         raise ValueError(f"reference_class is one of {', '.join(CREATABLE_REFERENCE_CLASSES)}")
 

@@ -73,7 +73,9 @@ def _seed_seller(db, *, sub="seller-1", tenure_days=400.0, listed=False, shop_na
     li = Listing(shop_id=sh.id, seller_id=s.id, title="Maize flour 2kg",
                  price_cents=12000, stock_qty=10, lat=_LAT, lng=_LNG)
     db.add(li)
-    db.flush()
+    # COMMITTED (2026-12-05, OD-28): the market routes read on the WeesStock purpose credential — its own connection —
+    # which sees committed rows only, as in production. (Was flush(); the assertions are unchanged.)
+    db.commit()
     return s, li
 
 
@@ -93,7 +95,7 @@ def _sell(db, seller, listing, *, buyer, gross=20_000, days_ago=5, receipt=True)
                        net_to_seller_cents=gross - commission,
                        chain_tip_hash="0" * 64, receipt_hash=f"h{o.id}"[:64],
                        issued_at=when))
-        db.flush()
+    db.commit()                                     # see _seed_seller: the purpose credential reads committed rows
     return o
 
 

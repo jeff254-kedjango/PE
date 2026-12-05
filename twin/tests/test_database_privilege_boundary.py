@@ -6,12 +6,14 @@ What the DATABASE says each credential can do (catalogue queries and real statem
     tables, views, sequences, functions, schema and database rights, memberships, default privileges for future
     objects, SECURITY DEFINER functions, row-security bypass (set TWIN_PRIVILEGE_MATRIX_OUT to keep it as JSON);
   * real dwelling records are refused by default (twin/identity/hierarchy.py) and, since migration 0012, by the
-    DATABASE itself for every caller — the safest setting available while the two owner decisions below are open;
-  * KNOWN GAP, pinned: the API's read credential reads dwelling rows straight from the database. The API hides
-    them (404) and audits a reviewer's read; the database does not. Closing it is owner decision OD-12;
-  * PROTOTYPE, not shipped: row-level security that closes the gap on PostgreSQL 14, with the pitfalls measured
-    (views owned by the table owner, the owner itself, the backup role, `SET row_security`). It is applied to the
-    test database only; no migration of this repository contains it.
+    DATABASE itself for every caller — real dwelling records stay refused (D-6, the DPIA, is not done);
+  * since migration 0018 (PRIV-DWL-03, OD-12 option (b), directed by the Owner's assignment of 2026-12-05) the
+    DATABASE hides dwelling rows: row-level security with FORCE on the eight dwelling-bearing tables, so twin_api,
+    twin_reviewer and twin_contributor read 0 dwelling rows on every path (tables, views, joins, COPY, functions); a
+    reviewer reads one only through the audited SECURITY DEFINER function twin_restricted_read(). Until 2026-12-05 this
+    file pinned the opposite as a KNOWN GAP and held the row-security design as a PROTOTYPE applied to a test
+    database only; both tests are now the enforcement tests of the shipped migration (the function's own contract,
+    readiness and upgrade: test_dwelling_row_security.py).
 """
 from __future__ import annotations
 
@@ -105,7 +107,15 @@ def privilege_matrix(su) -> dict:
           FROM pg_default_acl ORDER BY 1, 2, 3""")]
     m["row_security"] = {"tables_with_row_security": q(su, """SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                                                               WHERE n.nspname = 'public' AND c.relrowsecurity""")[0][0],
+                         "tables_forced": q(su, """SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                                                   WHERE n.nspname = 'public' AND c.relforcerowsecurity""")[0][0],
                          "policies": q(su, "SELECT count(*) FROM pg_policy")[0][0]}
+    m["row_security_policies"] = [{"table": t, "policy": p, "command": c, "roles": r, "using": u} for t, p, c, r, u in q(su, """
+        SELECT c.relname, p.polname, p.polcmd::text,
+               ARRAY(SELECT CASE WHEN x = 0 THEN 'public' ELSE pg_get_userbyid(x) END FROM unnest(p.polroles) x ORDER BY 1)::text,
+               pg_get_expr(p.polqual, p.polrelid) FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid ORDER BY 1, 2""")]
+    m["restricted_read_executable_by"] = [r for r in roles + ("public",) if q(su, """SELECT coalesce(has_function_privilege(:r,
+        to_regprocedure('twin_restricted_read(text,text,text,text,text,text,date,timestamptz)'), 'EXECUTE'), false)""", r=r)[0][0]]
     m["views"] = [{"view": v, "owner": o, "options": opt} for v, o, opt in q(su, """
         SELECT c.relname, pg_get_userbyid(c.relowner), coalesce(c.reloptions::text, '') FROM pg_class c
           JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'v' AND c.relname LIKE 'v\\_%' ORDER BY 1""")]
@@ -136,6 +146,10 @@ def privilege_matrix(su) -> dict:
             "columns": [c for (c,) in q(su, """SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid = CAST(:t AS regclass)
                                                AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum""", t=rel)],
             "select": sorted(role for role in roles if "r" in m["relations"][rel]["roles"][role]),
+            "row_security": q(su, """SELECT CASE WHEN c.relkind = 'v' THEN 'view of forced tables'
+                                                 WHEN c.relrowsecurity AND c.relforcerowsecurity THEN 'enabled, forced'
+                                                 WHEN c.relrowsecurity THEN 'enabled' ELSE 'none' END
+                                       FROM pg_class c WHERE c.oid = CAST(:t AS regclass)""", t=rel)[0][0],
             "write": {role: m["relations"][rel]["roles"][role].replace("r", "") for role in roles
                       if m["relations"][rel]["roles"][role].replace("r", "")}}
     return m
@@ -172,13 +186,14 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     api_t = R["twin_api"]["relations"]["tables"]
     assert (api_t["insert"], api_t["update"], api_t["delete"]) == (0, 0, 0) and R["twin_api"]["sequences_usage_or_update"] == 0
     assert R["twin_api"]["insert_tables"] == []
-    # twin_reviewer: INSERT into exactly two tables; no UPDATE / DELETE; no sequence. (It can READ every table —
-    # the same reach as twin_api: the name says what it may write, not what it may read.)
+    # twin_reviewer: INSERT into exactly two tables; no UPDATE / DELETE; no sequence. (It holds SELECT on the same
+    # tables as twin_api: the name says what it may write, not what it may read — and row security decides the rows.)
     rev_t = R["twin_reviewer"]["relations"]["tables"]
     assert R["twin_reviewer"]["insert_tables"] == ["adjudication_request", "restricted_access_audit"]
     assert (rev_t["update"], rev_t["delete"]) == (0, 0) and R["twin_reviewer"]["sequences_usage_or_update"] == 0
-    # … except the one restricted-read table (M7: the original bytes of a contributed file), which neither reads
-    assert rev_t["select"] == api_t["select"] == rev_t["total"] - 1 == api_t["total"] - 1
+    # … except the two restricted-read tables, which neither reads: the original bytes of a contributed file (M7) and,
+    # since 0018 (OD-12 (b)), the audit of restricted reads (the reviewer still INSERTs into it)
+    assert rev_t["select"] == api_t["select"] == rev_t["total"] - 2 == api_t["total"] - 2
     # twin_contributor (M7): INSERT into exactly its two tables; no UPDATE / DELETE; no sequence; the same reads
     con_t = R["twin_contributor"]["relations"]["tables"]
     assert R["twin_contributor"]["insert_tables"] == ["contribution_original", "contribution_submission"]
@@ -192,26 +207,37 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     assert R["twin_migrator"]["inherit"] is False                                         # … and only through SET ROLE
     assert R["twin_owner"]["login"] is False
     # PUBLIC: nothing in the database, nothing on a twin relation. It CAN execute the twin's functions (PostgreSQL's
-    # default) — they are SECURITY INVOKER, so they do only what the caller's own table privileges allow.
+    # default) — they are SECURITY INVOKER, so they do only what the caller's own privileges and row security allow …
     assert m["public"]["database"] == {"CONNECT": False, "CREATE": False, "TEMPORARY": False}
     assert m["public"]["schema_public"]["CREATE"] is False and m["public"]["twin_relations_with_any_privilege"] == 0
     assert m["public"]["twin_functions_executable"] > 0
-    # SECURITY DEFINER: none of the twin's own; the ones present belong to the PostGIS extension
-    assert m["security_definer_functions"] and all(f["extension"] == "postgis" for f in m["security_definer_functions"])
-    assert not [f for f in m["security_definer_functions"] if f["owner"].startswith("twin_")]
+    # … all but ONE: SECURITY DEFINER code of the twin is exactly the audited dwelling read of 0018 — owned by the
+    # owner, search_path pinned, executable by twin_reviewer alone. The other ones belong to the PostGIS extension.
+    own = [f for f in m["security_definer_functions"] if f["extension"] is None]
+    assert own == [{"function": "twin_restricted_read(text,text,text,text,text,text,date,timestamp with time zone)",
+                    "owner": "twin_owner", "extension": None, "search_path_set": True}], own
+    assert all(f["extension"] == "postgis" for f in m["security_definer_functions"] if f not in own)
+    assert sorted(m["restricted_read_executable_by"]) == ["twin_owner", "twin_reviewer"]  # the owner owns it; PUBLIC: no
     # future objects created by the owner: the same rights as today's (a new table is readable by the API role,
     # writable by the worker) — nothing to PUBLIC, nothing for functions or types
     acl = {(d["grantor"], d["object_type"]): d["acl"] for d in m["default_privileges"]}
     assert set(acl) == {("twin_owner", "r"), ("twin_owner", "S")}
     assert "twin_api=r/" in acl[("twin_owner", "r")] and "twin_worker=arwd/" in acl[("twin_owner", "r")]
     assert "=r/twin_owner" in acl[("twin_owner", "r")] and not acl[("twin_owner", "r")].startswith("{=")      # no PUBLIC entry
-    assert m["row_security"] == {"tables_with_row_security": 0, "policies": 0}            # the gap pinned below
-    # role by table: nothing is granted on single columns, nothing to PUBLIC; and — the open owner decision — every
-    # service credential can SELECT every relation that holds a restricted (dwelling) record
+    # 0018: the eight dwelling-bearing tables have row security, FORCED, with three policies each — and nothing else has
+    assert m["row_security"] == {"tables_with_row_security": 8, "tables_forced": 8, "policies": 24}
+    # role by table: nothing is granted on single columns, nothing to PUBLIC. The service credentials keep table-level
+    # SELECT on the relations that hold a restricted (dwelling) record — the ROWS are decided by row security (the
+    # tests below) — except the audit of restricted reads, which only the worker and the backup read
     assert m["column_level_grants"] == 0
     assert all(rel["roles"]["public"] == "" for rel in m["relations"].values())
     for rel, info in m["restricted_record_relations"].items():
-        assert {"twin_api", "twin_reviewer", "twin_worker"} <= set(info["select"]), rel
+        if rel == "restricted_access_audit":
+            assert set(info["select"]) & {"twin_api", "twin_reviewer", "twin_contributor"} == set(), info
+            assert "twin_worker" in info["select"] and "twin_backup" in info["select"]
+        else:
+            assert {"twin_api", "twin_reviewer", "twin_worker"} <= set(info["select"]), rel
+            assert info["row_security"] in ("enabled, forced", "view of forced tables"), (rel, info["row_security"])
         assert "twin_api" not in info["write"], rel
     assert m["restricted_record_relations"]["restricted_access_audit"]["write"].get("twin_reviewer") == "a"
 
@@ -343,7 +369,8 @@ def test_the_database_refuses_a_real_dwelling_record_whatever_the_application_pa
         # the credentials that cannot write an asset at all are refused before the gate is reached — also a refusal
         for name in ("twin_api", "twin_reviewer"):
             refused(engines[name], REAL_DWELLING_INSERTS["plain insert"].format(origin="external_reference"), "permission denied")
-        # COPY fires row triggers as well
+        # COPY fires row triggers as well — and since twin 0018 PostgreSQL refuses COPY FROM into a table with row-level
+        # security for every role that is subject to it (the worker is): refused before the gate is reached
         raw = worker.raw_connection()
         try:
             cur = raw.cursor()
@@ -351,7 +378,7 @@ def test_the_database_refuses_a_real_dwelling_record_whatever_the_application_pa
             import psycopg2
             cur.execute("SELECT twin_mint_wsp_id('dwelling')")
             wsp = cur.fetchone()[0]
-            with pytest.raises(psycopg2.Error, match=GATE):
+            with pytest.raises(psycopg2.Error, match=GATE + "|COPY FROM not supported with row-level security"):
                 cur.copy_expert("COPY asset (wsp_id, kind, origin_class) FROM STDIN", io.StringIO(f"{wsp}\tdwelling\texternal_reference\n"))
             raw.rollback()
         finally:
@@ -425,112 +452,146 @@ def reads(engine, wsp_id: str) -> dict:
     return {name: q(engine, sql, w=wsp_id, lon=lon, lat=lat)[0][0] for name, sql in PATHS.items()}
 
 
-def test_KNOWN_GAP_the_api_hides_a_dwelling_and_its_read_credential_reads_it_from_the_database(api):
-    """Pinned so that it cannot be forgotten or quietly changed: the restriction on dwellings is enforced by the API
-    process, not by the database. Whoever holds the twin_api credential reads every dwelling row. (No real dwelling
-    record can be registered — the test above — so today these rows are synthetic.) When the database enforces the
-    restriction (OD-12), this test is replaced by the prototype's assertions below."""
-    s = setup_scenarios(api.ops)
-    d = dwelling(api.ops, s["assets"]["FAR"])
-    # the API: a user learns nothing; a reviewer must state a reason, and the read is recorded
-    assert api.client.get(f"/v1/assets/{d['wsp_id']}", headers=api.user()).status_code == 404
-    assert api.client.get(f"/v1/assets/{d['wsp_id']}", headers=api.staff()).status_code == 400
-    lon, lat = point(SCENARIO["FAR"])
-    found = api.client.get("/v1/assets", headers=api.user(), params={"lon": lon, "lat": lat, "radius_m": 50}).json()
-    assert d["wsp_id"] not in [f["wsp_id"] for f in found["features"]]
-    assert api.ops.scalar("SELECT count(*) FROM restricted_access_audit") == 0
-    # the database, with the API's own read credential: every path returns the row
-    got = reads(api.read_engine, d["wsp_id"])
-    assert all(n >= 1 for n in got.values()), got
-    assert q(api.read_engine, "SELECT a.attribute, a.value FROM v_attribute_current a JOIN asset s USING (asset_uid) "
-                              "WHERE s.wsp_id = :w ORDER BY 1", w=d["wsp_id"])                 # … with its attributes
-    # and nothing recorded it: the audit of restricted reads lives in the API
-    assert api.ops.scalar("SELECT count(*) FROM restricted_access_audit") == 0
+# What a non-restricted row of each row-security table is, as the SUPERUSER counts it (it bypasses row security):
+# the rows the API's credential must still read, exactly.
+PUBLIC_ROWS = {
+    "asset": "SELECT count(*) FROM asset WHERE kind <> 'dwelling'",
+    "asset_registration": "SELECT count(*) FROM asset_registration WHERE access_class = 'public'",
+    "asset_hierarchy": "SELECT count(*) FROM asset_hierarchy WHERE access_class = 'public'",
+    "asset_geometry_version": "SELECT count(*) FROM asset_geometry_version t JOIN asset a USING (asset_uid) WHERE a.kind <> 'dwelling'",
+    "attribute_assertion": "SELECT count(*) FROM attribute_assertion t JOIN asset a USING (asset_uid) WHERE a.kind <> 'dwelling'",
+    "asset_xref": "SELECT count(*) FROM asset_xref t JOIN asset a USING (asset_uid) WHERE a.kind <> 'dwelling'",
+    "asset_lineage": "SELECT count(*) FROM asset_lineage l WHERE NOT EXISTS (SELECT 1 FROM asset a WHERE a.asset_uid = ANY (l.from_assets || "
+                     "l.to_assets) AND a.kind = 'dwelling')",
+    "wsp_identity_ledger": "SELECT count(*) FROM wsp_identity_ledger WHERE kind <> 'dwelling'",
+}
 
 
-# PROTOTYPE — applied to the test database only. Policies name the roles that MAY read restricted rows (an allow-list:
-# a role nobody thought of sees nothing). FORCE makes the policies bind the table owner too: the twin's views are owned
-# by the table owner, and without FORCE a view would read every row on the caller's behalf. `current_user` in a policy
-# is the role that runs the statement, also through a view. Works on PostgreSQL 14 (no security_invoker views needed).
-PROTOTYPE_READERS = "ARRAY['twin_worker', 'twin_reviewer', 'twin_owner', 'twin_migrator']"
-PROTOTYPE = [
-    f"CREATE POLICY p_asset_restricted ON asset USING (kind <> 'dwelling' OR current_user = ANY ({PROTOTYPE_READERS}))",
-    f"CREATE POLICY p_registration_restricted ON asset_registration USING (access_class = 'public' OR current_user = ANY ({PROTOTYPE_READERS}))",
-    f"CREATE POLICY p_hierarchy_restricted ON asset_hierarchy USING (access_class = 'public' OR current_user = ANY ({PROTOTYPE_READERS}))",
-    # rows that hang on an asset are visible when the asset is (the sub-query is itself filtered by the asset policy)
-    *(f"CREATE POLICY p_{t}_restricted ON {t} USING (EXISTS (SELECT 1 FROM asset a WHERE a.asset_uid = {t}.asset_uid))"
-      for t in ("asset_geometry_version", "attribute_assertion", "asset_xref")),
-    "CREATE POLICY p_ledger_restricted ON wsp_identity_ledger USING (EXISTS (SELECT 1 FROM asset a WHERE a.wsp_id = wsp_identity_ledger.wsp_id))",
-]
-PROTOTYPE_TABLES = ("asset", "asset_registration", "asset_hierarchy", "asset_geometry_version", "attribute_assertion", "asset_xref",
-                    "wsp_identity_ledger")
+def copy_out(engine, sql: str) -> str:
+    raw = engine.raw_connection()
+    try:
+        import io
+        buf = io.StringIO()
+        raw.cursor().copy_expert(f"COPY ({sql}) TO STDOUT", buf)
+        raw.rollback()
+        return buf.getvalue()
+    finally:
+        raw.close()
 
 
-def test_PROTOTYPE_row_security_closes_the_gap_and_shows_what_a_migration_must_get_right(api):
+def views(su) -> list[str]:
+    return [v for (v,) in q(su, "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                                "WHERE n.nspname = 'public' AND c.relkind = 'v' AND c.relname LIKE 'v\\_%' ORDER BY 1")]
+
+
+def test_the_database_hides_a_dwelling_from_every_service_credential_but_the_worker(api):
+    """PRIV-DWL-03, enforced (twin 0018). Until 2026-12-05 this test pinned the KNOWN GAP: the API hid a dwelling
+    and its own read credential read it straight from the database on every path below. Now the database decides
+    what the API decides: twin_api, twin_reviewer and twin_contributor read 0 dwelling rows on every path — tables,
+    joins, the owner's views, spatial and application functions, COPY — while buildings read exactly as before, the
+    worker reads everything it needs, and the backup role dumps everything."""
     s = setup_scenarios(api.ops)
     d = dwelling(api.ops, s["assets"]["FAR"])
     building = s["assets"]["FAR"].wsp_id
     db = api.ops.db
-    su, worker, backup, review = db.superuser(), db.worker(), db.engine("twin_backup"), reviewer_engine(db)
+    su, worker, backup, review, contrib = db.superuser(), db.worker(), db.engine("twin_backup"), reviewer_engine(db), db.engine("twin_contributor")
+    restricted = {"twin_api": api.read_engine, "twin_reviewer": review, "twin_contributor": contrib}
     try:
-        before = reads(api.read_engine, d["wsp_id"])
-        assert all(n >= 1 for n in before.values())
-        buildings_before = q(api.read_engine, "SELECT count(*) FROM asset WHERE kind = 'building'")[0][0]
+        uid = q(su, "SELECT asset_uid::text FROM asset WHERE wsp_id = :w", w=d["wsp_id"])[0][0]
+        secrets = (uid, d["wsp_id"])
+        # the API, as before: a user learns nothing; a reviewer must state a reason; nothing was recorded
+        assert api.client.get(f"/v1/assets/{d['wsp_id']}", headers=api.user()).status_code == 404
+        assert api.client.get(f"/v1/assets/{d['wsp_id']}", headers=api.staff()).status_code == 400
+        lon, lat = point(SCENARIO["FAR"])
+        found = api.client.get("/v1/assets", headers=api.user(), params={"lon": lon, "lat": lat, "radius_m": 50}).json()
+        assert d["wsp_id"] not in [f["wsp_id"] for f in found["features"]]
+        assert api.ops.scalar("SELECT count(*) FROM restricted_access_audit") == 0
 
-        # step 1 — policies and ENABLE, without FORCE: direct reads are closed, the owner's views still leak
-        with su.begin() as c:
-            for sql in PROTOTYPE:
-                c.execute(text(sql))
-            for t in PROTOTYPE_TABLES:
-                c.execute(text(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY"))
-        half = reads(api.read_engine, d["wsp_id"])
-        assert half["direct"] == 0 and half["by identifier"] == 0 and half["geometry"] == 0
-        leak = q(api.read_engine, "SELECT count(*) FROM v_asset_current_geometry g WHERE g.asset_uid = "
-                                  "(SELECT asset_uid FROM v_asset_current_geometry ORDER BY asset_uid LIMIT 1)")[0][0]
-        via_view = q(api.read_engine, "SELECT count(*) FROM v_asset_current_geometry")[0][0]
-        visible_assets = q(api.read_engine, "SELECT count(*) FROM asset a JOIN asset_geometry_version v ON v.asset_uid = a.asset_uid "
-                                            "AND v.superseded_at IS NULL")[0][0]
-        assert leak == 1 and via_view == visible_assets + 1                               # PITFALL: the view returns the dwelling's row
+        # the database, with each credential of the API: every path returns nothing
+        for name, eng in restricted.items():
+            assert reads(eng, d["wsp_id"]) == {p: 0 for p in PATHS}, name
+            assert q(eng, "SELECT count(*) FROM asset_hierarchy h JOIN asset b ON b.asset_uid = h.parent_uid WHERE b.wsp_id = :w "
+                          "AND h.access_class = 'restricted'", w=building) == [(0,)], name
+            # every view of the schema — the owner's views read under the policies of their owner, for this caller
+            for v in views(su):
+                body = "\n".join(r[0] for r in q(eng, f"SELECT to_jsonb(x)::text FROM {v} x"))
+                assert not any(x in body for x in secrets), (name, v)
+            # COPY … TO STDOUT of every row-security table and both dwelling views
+            for t in (*PUBLIC_ROWS, "v_asset_current_geometry", "v_attribute_current"):
+                assert not any(x in copy_out(eng, f"SELECT * FROM {t}") for x in secrets), (name, t)
+            # application functions with every switch on: the database decides, not the argument
+            with eng.connect() as c:
+                assert all(ch["child_kind"] != "dwelling" for ch in H.children(c, building, include_restricted=True)), name
+                assert H.restricted_children_exist(c, building) is False, name
+                c.rollback()
+            # a predicate that would reveal the row through an error is evaluated after the policy: no error
+            assert q(eng, "SELECT count(*) FROM asset WHERE wsp_id = :w AND 1 / (length(kind) - length(kind)) = 1", w=d["wsp_id"]) == [(0,)]
+            # the credential cannot switch the filter off or step around it
+            refused(eng, "SET row_security = off; SELECT count(*) FROM asset", "query would be affected by row-level security policy")
+            refused(eng, "SET ROLE twin_worker", "permission denied to set role")
+            refused(eng, "ALTER TABLE asset DISABLE ROW LEVEL SECURITY", "must be owner")
+            refused(eng, "ALTER TABLE asset NO FORCE ROW LEVEL SECURITY", "must be owner")
+            refused(eng, "DROP POLICY asset_public ON asset", "must be owner")
+            refused(eng, "CREATE POLICY open ON asset USING (true)", "must be owner")
+            refused(eng, "SELECT count(*) FROM restricted_access_audit", "permission denied")       # who read what, and why
+            # … and buildings read exactly as before: every non-restricted row of every table
+            for t, sql in PUBLIC_ROWS.items():
+                assert q(eng, f"SELECT count(*) FROM {t}") == q(su, sql), (name, t)
+            assert q(eng, "SELECT count(*) FROM asset WHERE wsp_id = :w", w=building) == [(1,)]
+        # every function of the twin but the audited read runs with the CALLER's rights (row security applies inside)
+        assert q(su, """SELECT array_agg(p.proname::text ORDER BY 1) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef
+                          AND NOT EXISTS (SELECT 1 FROM pg_depend x WHERE x.objid = p.oid AND x.deptype = 'e')""") == [(["twin_restricted_read"],)]
 
-        # step 2 — FORCE: the policies bind the views' owner as well
-        with su.begin() as c:
-            for t in PROTOTYPE_TABLES:
-                c.execute(text(f"ALTER TABLE {t} FORCE ROW LEVEL SECURITY"))
-        closed = reads(api.read_engine, d["wsp_id"])
-        assert closed == {name: 0 for name in PATHS}, closed                              # every path, including both views
-        assert q(api.read_engine, "SELECT count(*) FROM v_asset_current_geometry")[0][0] == visible_assets
-        # what is public stays readable: buildings, their geometry, public relations
-        assert q(api.read_engine, "SELECT count(*) FROM asset WHERE kind = 'building'")[0][0] == buildings_before
-        assert q(api.read_engine, "SELECT count(*) FROM asset WHERE wsp_id = :w", w=building)[0][0] == 1
-        # the read credential cannot switch the filter off or step around it
-        refused(api.read_engine, "SET row_security = off; SELECT count(*) FROM asset",
-                "query would be affected by row-level security policy")
-        refused(api.read_engine, "SET ROLE twin_worker", "permission denied to set role")
-        refused(api.read_engine, "ALTER TABLE asset DISABLE ROW LEVEL SECURITY", "must be owner")
-        refused(api.read_engine, "DROP POLICY p_asset_restricted ON asset", "must be owner")
-        # a predicate that would reveal the row through an error or a side effect is evaluated after the policy
-        assert q(api.read_engine, "SELECT count(*) FROM asset WHERE wsp_id = :w AND 1 / (length(kind) - length(kind)) = 1",
-                 w=d["wsp_id"])[0][0] == 0                                                # no division-by-zero: the row was never read
-
-        # the worker still sees and writes dwellings; the triggers (run as the worker) still work
+        # the worker (registration, matching, lifecycle, publication) reads every row, as the superuser counts them
         assert all(n >= 1 for n in reads(worker, d["wsp_id"]).values())
-        again = dwelling(api.ops, s["assets"]["FAR"], "privacy-dwelling-0002")
+        for t in PUBLIC_ROWS:
+            assert q(worker, f"SELECT count(*) FROM {t}") == q(su, f"SELECT count(*) FROM {t}"), t
+        again = dwelling(api.ops, s["assets"]["FAR"], "privacy-dwelling-0002")          # … and still registers (simulated only)
         assert again["created"] and reads(api.read_engine, again["wsp_id"])["direct"] == 0
-        # the reviewer credential reads them (the path a reviewer's audited read would have to use) …
-        assert reads(review, d["wsp_id"])["by identifier"] == 1
-        # … the backup role bypasses row security (it holds BYPASSRLS today): a dump is still complete
-        assert q(backup, "SELECT count(*) FROM asset WHERE kind = 'dwelling'")[0][0] == 2
-        assert q(backup, "SHOW row_security")[0][0] in ("on", "off")
+
+        # the backup role: BYPASSRLS (a dump is complete), SELECT only, not a credential of the API or the worker
+        assert q(backup, "SELECT count(*) FROM asset WHERE kind = 'dwelling'") == [(2,)]
         with backup.begin() as c:
             c.execute(text("SET row_security = off"))                                     # what pg_dump does
             assert c.execute(text("SELECT count(*) FROM asset WHERE kind = 'dwelling'")).scalar() == 2
-
-        # CONSEQUENCE for the API: a reviewer's restricted read goes through the READ credential today — under the
-        # prototype it finds nothing. The reviewer path must read with a credential that is allowed to (an
-        # architecture change of the API, with the audit row written by the same credential).
-        r = api.client.get(f"/v1/assets/{d['wsp_id']}", headers={**api.staff(), "X-Access-Reason": "prototype check"})
-        assert r.status_code == 404
-        assert api.client.get(f"/v1/assets/{building}", headers=api.user()).status_code == 200
+        for sql in ("INSERT INTO restricted_access_audit (subject, role, action, reason, request_id) VALUES ('x', 'x', 'x', 'xxx', 'x')",
+                    "UPDATE asset SET status = 'retired' WHERE kind = 'dwelling'", "DELETE FROM asset_hierarchy",
+                    "SELECT twin_restricted_read(:w, 'asset', 's', 'staff', 'backup', 'req-backup-0001')"):
+            refused(backup, sql, "permission denied", w=d["wsp_id"])
+        from PE.twin import schema_check
+        from PE.twin.api.app import verify_credentials
+        assert any("bypass row security" in x for x in verify_credentials(backup, None)), "the API refuses the backup credential"
+        with backup.connect() as c:
+            assert "twin_backup has BYPASSRLS" in schema_check.ready(c, db.model)            # … and so does every runtime
     finally:
-        for e in (su, worker, backup, review):
+        for e in (su, worker, backup, review, contrib):
             e.dispose()
+
+
+def test_a_reviewer_reads_a_dwelling_only_through_the_audited_function_and_the_api_agrees(api):
+    """The reviewer's path (twin 0018): the API's read credential cannot read a dwelling any more, so a granted
+    reviewer's read goes through twin_restricted_read() on the reviewer credential — the audit row and the data in
+    one transaction. What the API serves is what the function returns; a refused read leaves no row."""
+    s = setup_scenarios(api.ops)
+    d = dwelling(api.ops, s["assets"]["FAR"])
+    reason = {"X-Access-Reason": "checking a unit report (synthetic)"}
+    count = lambda: api.ops.scalar("SELECT count(*) FROM restricted_access_audit")      # noqa: E731
+    r = api.client.get(f"/v1/assets/{d['wsp_id']}", headers={**api.staff(), **reason, "X-Request-ID": "req-agree-0001"})
+    assert r.status_code == 200 and r.json()["wsp_id"] == d["wsp_id"] and r.json()["kind"] == "dwelling"
+    assert api.ops.rows("SELECT subject, role, action, reason, request_id, recorded_by FROM restricted_access_audit") == [
+        ("weespas-user-0042", "staff", "asset.read_restricted", reason["X-Access-Reason"], "req-agree-0001", "twin_reviewer")]
+    review = reviewer_engine(api.ops.db)
+    try:
+        with review.begin() as c:
+            doc = c.execute(text("SELECT twin_restricted_read(:w, 'asset', 'weespas-user-0042', 'staff', 'cross-check', 'req-agree-0002')"),
+                            {"w": d["wsp_id"]}).scalar()
+        body = r.json()
+        for k in ("wsp_id", "kind", "status", "origin_class", "geometry_version", "geometry", "open_source_references", "geometry_versions"):
+            assert body[k] == doc["data"][k], k
+        assert count() == 2
+        # with the grant withdrawn the API answers 404 and calls nothing; the database would refuse no-reason calls anyway
+        assert api.client.get(f"/v1/assets/{d['wsp_id']}", headers=api.user()).status_code == 404
+        assert api.client.get(f"/v1/assets/{d['wsp_id']}", headers=api.staff()).status_code == 400
+        assert count() == 2
+    finally:
+        review.dispose()

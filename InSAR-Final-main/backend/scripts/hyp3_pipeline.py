@@ -992,9 +992,14 @@ class StageFailed(RuntimeError):
         self.stage = stage
 
 
-def stage_command(stage: str, aoi_code: str, track: str = "ASCENDING/57", *, publish: bool = False
+def stage_command(stage: str, aoi_code: str, track: Optional[str] = None, *, publish: bool = False
                   ) -> tuple[list[str], dict[str, str]]:
-    """(`python -m …` arguments after the interpreter, extra environment) of one stage."""
+    """(`python -m …` arguments after the interpreter, extra environment) of one stage. The stack stages need
+    a track: an explicit one, or the AOI's one unambiguous default (scripts/aois.resolve_track — never
+    ASCENDING/57 for an AOI or county tile it does not determine; raises aois.TrackRequired)."""
+    if stage in ("mintpy", "verify", "join"):
+        from scripts.aois import resolve_track
+        track = resolve_track(aoi_code, track)
     if stage == "clip":
         return ["-m", "scripts.clip_to_common_grid", "--aoi", aoi_code], {}
     if stage == "reproject":
@@ -1018,7 +1023,7 @@ def _run_module(args: list[str], env: dict[str, str]) -> int:
     return subprocess.run([sys.executable, *args], cwd=str(BACKEND_DIR), env={**os.environ, **env}).returncode  # nosec B603: no shell; argv is this interpreter plus a module name and flags built by stage_command() from the fixed STAGES table, with the operator's own AOI code and track as separate list items
 
 
-def run_stage(stage: str, aoi_code: str, track: str = "ASCENDING/57", *, publish: bool = False,
+def run_stage(stage: str, aoi_code: str, track: Optional[str] = None, *, publish: bool = False,
               runner=None) -> None:
     """Execute one stage; raise StageFailed (with what the stage needs) on a non-zero exit or when
     the tool cannot be started. `runner` is injectable so tests can stand in for external tools."""
@@ -1032,9 +1037,11 @@ def run_stage(stage: str, aoi_code: str, track: str = "ASCENDING/57", *, publish
         raise StageFailed(stage, f"`python {' '.join(args)}` exited {code}")
 
 
-def run_mintpy(aoi_code: str, track: str = "ASCENDING/57", *, runner=None) -> Path:
+def run_mintpy(aoi_code: str, track: Optional[str] = None, *, runner=None) -> Path:
     """Step 4. MintPy SBAS for one (AOI, track) through scripts.mintpy_run (its own conda env, as a
     subprocess). Returns the run directory, which must then hold velocity.h5 and timeseries.h5."""
+    from scripts.aois import resolve_track
+    track = resolve_track(aoi_code, track)
     run_stage("mintpy", aoi_code, track, runner=runner)
     run_dir = MINTPY_DIR / f"{aoi_code}_{track.replace('/', '_')}"
     missing = [n for n in ("velocity.h5", "timeseries.h5")
@@ -1044,7 +1051,7 @@ def run_mintpy(aoi_code: str, track: str = "ASCENDING/57", *, runner=None) -> Pa
     return run_dir
 
 
-def join_to_footprints(aoi_code: str, track: str = "ASCENDING/57", *, publish: bool = False,
+def join_to_footprints(aoi_code: str, track: Optional[str] = None, *, publish: bool = False,
                        runner=None) -> None:
     """Step 5. Pre-join gates, then scripts.join_insar: MintPy rasters joined to the AOI's footprints
     into a CANDIDATE dataset generation whose Parquet, DuckDB and manifest are built and validated
@@ -1055,7 +1062,7 @@ def join_to_footprints(aoi_code: str, track: str = "ASCENDING/57", *, publish: b
     run_stage("join", aoi_code, track, publish=publish, runner=runner)
 
 
-def process(aoi_code: str, track: str = "ASCENDING/57", *, from_stage: str = "clip", publish: bool = False,
+def process(aoi_code: str, track: Optional[str] = None, *, from_stage: str = "clip", publish: bool = False,
             dry_run: bool = False, runner=None, log=print) -> list[dict]:
     """Stages 4-5 in order from `from_stage`: clip → reproject → mintpy → verify → join. Returns one
     record per stage ({stage, command, status}). `dry_run` runs nothing. Every stage is idempotent
@@ -1063,6 +1070,8 @@ def process(aoi_code: str, track: str = "ASCENDING/57", *, from_stage: str = "cl
     if from_stage not in STAGES:
         raise ValueError(f"unknown stage {from_stage!r} (stages: {', '.join(STAGES)})")
     by_code(aoi_code)
+    from scripts.aois import resolve_track
+    track = resolve_track(aoi_code, track)             # before any stage runs: a tile without a track runs nothing
     out: list[dict] = []
     for stage in STAGES[STAGES.index(from_stage):]:
         args, env = stage_command(stage, aoi_code, track, publish=publish)
@@ -1286,9 +1295,11 @@ def _cmd_waive(args: argparse.Namespace) -> None:
 
 def _cmd_process(args: argparse.Namespace) -> None:
     """Stages 4-5 for one AOI and track; exits 1 naming the stage that failed."""
+    from scripts.aois import TrackRequired, resolve_track
     try:
+        args.track = resolve_track(args.aoi, args.track)
         process(args.aoi, args.track, from_stage=args.from_stage, publish=args.publish, dry_run=args.dry_run)
-    except KeyError as e:
+    except (KeyError, TrackRequired, ValueError) as e:
         sys.exit(f"ERROR: {e}")
     except StageFailed as e:
         sys.exit(f"ERROR: {e}. Nothing was activated; the active dataset generation is unchanged.")
@@ -1356,7 +1367,9 @@ def main():
 
     p_proc = sub.add_parser("process", help="clip → reproject → MintPy → pre-join gates → join (candidate)")
     p_proc.add_argument("--aoi", required=True, help="AOI code")
-    p_proc.add_argument("--track", default="ASCENDING/57", help='"<flight>/<path>", default ASCENDING/57')
+    p_proc.add_argument("--track", default=None,
+                        help='"<flight>/<path>"; default: the AOI\'s one configured ascending track (huruma '
+                             'ASCENDING/57, mombasa ASCENDING/159); required for a county tile')
     p_proc.add_argument("--from-stage", choices=STAGES, default="clip",
                         help="resume from this stage (e.g. verify, after SBAS ran on OpenSARLab)")
     p_proc.add_argument("--publish", action="store_true",

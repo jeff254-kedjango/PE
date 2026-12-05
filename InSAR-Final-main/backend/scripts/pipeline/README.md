@@ -7,8 +7,9 @@ observable, retryable, schedulable task graph.
 **This does not touch the serving app.** `app/main.py` stays a single FastAPI
 process serving an in-RAM bundle. Celery orchestrates *build-time* work only; a
 refresh ends in a **validated candidate** dataset generation, which is not served until an
-operator activates it (`python -m scripts.datasets activate <id>`) and restarts the API; only the
-flag-triggered rebuild re-publishes (`docs/DATASETS.md`). Nothing here is on the request hot path.
+operator activates it (`python -m scripts.datasets activate <id>`) and restarts the API. Since 2026-12-05 no
+task activates anything — the flag-triggered rebuild included (it used to re-publish) — and the join applies the
+pre-join gates itself (`docs/DATASETS.md` §16). Nothing here is on the request hot path.
 
 ## What it wraps (no logic reimplemented)
 
@@ -23,11 +24,11 @@ logging, idempotency, and self-healing:
 | `insar.clip` | `scripts.clip_to_common_grid` | CPU |
 | `insar.reproject` | `scripts.reproject_hyp3` | CPU |
 | `insar.mintpy_gate` | (gate — see below) | human gate |
-| `insar.join` | `scripts.join_insar --rebuild-db` | CPU; builds a validated candidate generation (publishes only on the flag-triggered rebuild) |
+| `insar.join` | `scripts.join_insar --rebuild-db` | CPU; gated, validated candidate generation — never activated (`publish=True` is refused) |
 | `insar.refresh_aoi` | full chain | composition |
 | `insar.rebuild_from_sbas` | gate → join | resume after SBAS |
 | `insar.request_rebuild` | debounce → `insar._debounced_rebuild` | the seam Weespas calls after a structural flag; a burst of flags coalesces into one rebuild |
-| `insar.rebuild_aoi` | re-join of already published data | re-scores and publishes (flag-triggered) |
+| `insar.rebuild_aoi` | re-join of already published data, on the track the active generation recorded | re-scores into a candidate (flag-triggered); an operator activates it |
 
 > **M7 (2026-12-04).** The same stages are also available without Celery, as one resumable command:
 > `python -m scripts.hyp3_pipeline process --aoi <aoi> --track <track> [--from-stage verify] [--dry-run]`

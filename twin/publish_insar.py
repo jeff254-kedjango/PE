@@ -431,8 +431,12 @@ def building_summaries(conn: Connection, gen: Generation, code: str, *, now=None
     b = gen.parquet("buildings", code, ["building_id", "footprint_source", "osm_id", "open_buildings_id",
                                          "velocity_sigma_mm_yr", "closure_rms_rad", "trend_r2",
                                          "decomposition_mode"]).to_pydict()
-    refs = {r[0]: (r[1], r[2]) for r in _x(conn, """
-        SELECT x.external_id, s.wsp_id, x.review_state
+    # The identity's lifecycle status is read with the reference: a retirement (incl. a D-1 withdrawal of an incorrect
+    # footprint), a demolition, a split or a merge ends an identity but leaves the native reference OPEN (it is the
+    # record of what was linked). An ended identity is never presented as the building's current identity
+    # (2026-12-05 — until then it was reported `resolved`).
+    refs = {r[0]: (r[1], r[2], r[3]) for r in _x(conn, """
+        SELECT x.external_id, s.wsp_id, x.review_state, s.status
           FROM asset_xref x JOIN asset s ON s.asset_uid = x.asset_uid
          WHERE x.source_id = 'insar.building_id' AND x.valid_to IS NULL AND x.source_version = :g
            AND x.external_id LIKE :p""", g=gen.id, p=f"insar:{code}:building:%").all()}
@@ -460,10 +464,12 @@ def building_summaries(conn: Connection, gen: Generation, code: str, *, now=None
             state, coverage = "measured", ("outdated" if fresh["state"] == "stale" else "processed_awaiting_qc")
         seen = state != "unobserved"
         cl = b["closure_rms_rad"][i]
+        current = ref is not None and ref[2] == "active"
         rows.append({
-            "wsp_id": ref[0] if ref else None,
-            "identity_state": "resolved" if ref else "unresolved",
+            "wsp_id": ref[0] if current else None,
+            "identity_state": "resolved" if current else ("ended" if ref else "unresolved"),
             "reference_review_state": ref[1] if ref else None,
+            **({"ended_identity": {"wsp_id": ref[0], "status": ref[2]}} if ref and not current else {}),
             "native": {"external_id": subject, "building_id": bid, "aoi_code": code,
                        "footprint_source": b["footprint_source"][i],
                        "source_footprint_id": {"open_buildings_id": b["open_buildings_id"][i], "osm_id": b["osm_id"][i]}},
@@ -480,12 +486,14 @@ def building_summaries(conn: Connection, gen: Generation, code: str, *, now=None
         })
     n = len(rows)
     resolved = sum(1 for r in rows if r["wsp_id"])
+    ended = sum(1 for r in rows if r["identity_state"] == "ended")
     states = {k: sum(1 for r in rows if r["measurement"]["state"] == k) for k in ("measured", "simulated", "unobserved")}
     return {"format": "pe-twin-insar-building-summaries/1", "generation": gen.id,
             "manifest_sha256": gen.manifest_sha256, "aoi": code, "deformation_origin": origin,
             "freshness": fresh, "external_validation": q.NOT_VALIDATED,
             "identity_mechanism": "twin asset_xref (source insar.building_id, open reference of this generation)",
-            "counts": {"buildings": n, "identity_resolved": resolved, "identity_unresolved": n - resolved, **states},
+            "counts": {"buildings": n, "identity_resolved": resolved, "identity_ended": ended,
+                       "identity_unresolved": n - resolved - ended, **states},
             "summaries": rows}
 
 

@@ -11,6 +11,12 @@ with the restored database as DATABASE_URL and the service's RUNTIME role as the
        commerce  every order's event chain is intact — seq 0..n-1, each prev_hash the previous
                  row_hash, each row_hash recomputed from the event's content — and every receipt
                  binds to its order's settle_ok event (chain_tip_hash)
+     The integrity queries must see EVERY row. Commerce tables carry row-level security (OD-27): the
+     runtime role without a principal sees none of them, and a check run there would pass while
+     examining nothing. So they run on PE_INTEGRITY_DATABASE_URL — a connection that sees every row
+     (the drill passes its own administrative connection to the RESTORED database) — inside a READ
+     ONLY transaction, and report how many rows they examined (`examined`): the drill compares that
+     with the backup's own row counts, so an empty read cannot pass as a clean one.
      twin      (no HTTP service yet) the restored database is READY for its runtime role
                  (PE.twin.schema_check.ready: schema version, checksums, PostGIS, SRIDs, GiST indexes,
                  guards, runtime privileges) and its lineage is whole: every observation's provenance,
@@ -92,15 +98,21 @@ def _twin_main(out: dict) -> None:
         eng.dispose()
 
 
+# Rows each service's integrity checks read, by table: the drill holds them against the backup's row counts.
+EXAMINED: dict[str, dict[str, int]] = {"weespas": {}, "commerce": {}}
+
+
 def commerce_checks(conn) -> dict:
     from sqlalchemy import text
 
     from PE.commerce.services.settlement import _event_hash
     broken = 0
     last: dict[str, tuple[int, str]] = {}
+    n_events = 0
     for oid, seq, etype, actor, amount, prev, row in conn.execute(text(
             "SELECT order_id, seq, event_type, actor_uuid, amount_cents, prev_hash, row_hash "
             "FROM order_events ORDER BY order_id, seq")):
+        n_events += 1
         exp_seq, exp_prev = last.get(oid, (0, None))
         if seq != exp_seq or prev != exp_prev or row != _event_hash(oid, seq, etype, actor, amount, prev):
             broken += 1
@@ -109,6 +121,8 @@ def commerce_checks(conn) -> dict:
         SELECT count(*) FROM receipts r WHERE NOT EXISTS (
             SELECT 1 FROM order_events e WHERE e.order_id = r.order_id AND e.event_type = 'settle_ok'
                AND e.row_hash = r.chain_tip_hash)""")).scalar()
+    EXAMINED["commerce"] = {"order_events": n_events,
+                            "receipts": conn.execute(text("SELECT count(*) FROM receipts")).scalar()}
     return {"order_event_chain_breaks": broken, "receipts_not_bound_to_settle_ok": unbound}
 
 
@@ -217,8 +231,27 @@ def main(argv=None) -> int:
             r = c.get("/health/ready")
             out["ready_status"] = r.status_code
             out["ready"] = r.json()
+            integrity_url = os.environ.get("PE_INTEGRITY_DATABASE_URL")
+            if service == "commerce" and not integrity_url:
+                raise RuntimeError("commerce integrity checks need PE_INTEGRITY_DATABASE_URL (a reader that sees every "
+                                   "row): under row-level security the runtime role would examine nothing")
+            if integrity_url:
+                from sqlalchemy import create_engine
+                from sqlalchemy.pool import NullPool
+                ieng = create_engine(integrity_url, poolclass=NullPool)
+            else:
+                ieng = engine
+            try:
+                with ieng.connect() as iconn:
+                    if iconn.dialect.name == "postgresql":
+                        iconn.exec_driver_sql("SET TRANSACTION READ ONLY")
+                    out["integrity"] = checks(iconn)
+                    out["examined"] = EXAMINED[service]
+                    iconn.rollback()
+            finally:
+                if ieng is not engine:
+                    ieng.dispose()
             with engine.connect() as conn:
-                out["integrity"] = checks(conn)
                 if a.media_root:
                     inv = None
                     if a.media_inventory:

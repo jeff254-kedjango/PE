@@ -1,5 +1,6 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import { vendorChunk } from "./src/lib/chunks";
 
 // Client env (read via import.meta.env, see src/vite-env.d.ts):
 //   VITE_WEESPAS_API — base URL of the Weespas API that receives InSAR commercial-usage
@@ -36,6 +37,13 @@ export default defineConfig({
   // it as well. Cross-origin isolation is what performance.measureUserAgentSpecificMemory() needs (05 P-09).
   preview: {
     headers: { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "credentialless" },
+  },
+  // The map libraries are chunks of their own (14 §15): the entry is only the application's shell, so the 3D view asks
+  // for its scene and starts its tile-stream worker without waiting for ~0.5 MB (gzip) of map code it does not need
+  // for that; and the libraries arrive as several files over parallel connections (on a lossy link one connection
+  // alone does not fill it) while the tileset requests travel. Which file holds what: src/lib/chunks.ts.
+  build: {
+    rollupOptions: { output: { manualChunks: vendorChunk } },
   },
   // Unit tests (vitest): the identity workbench's components against a mocked twin API.
   test: {

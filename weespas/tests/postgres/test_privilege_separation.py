@@ -188,7 +188,7 @@ def test_an_installed_database_complies_with_the_model(separated):
         assert len(owners) >= 30 and set(owners.values()) == {separated.model.owner}
         assert c.execute(text("SELECT rolcanlogin FROM pg_roles WHERE rolname = :r"),
                          {"r": separated.model.owner}).scalar() is False
-        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "b0c1d2e3f4a5"
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "c1d2e3f4a5b6"
         fn_owners = {r[0] for r in c.execute(text("""SELECT pg_get_userbyid(p.proowner) FROM pg_trigger t
                      JOIN pg_proc p ON p.oid = t.tgfoid WHERE NOT t.tgisinternal"""))}
         assert fn_owners == {separated.model.owner}
@@ -481,9 +481,9 @@ def test_production_start_up_refuses_an_unmigrated_or_unguarded_database(fresh_s
     with eng.begin() as c:
         c.execute(text("UPDATE alembic_version SET version_num = 'd7e8f9a0b1c2'"))
     r = _boot(sep)
-    assert r.returncode == 3 and "requires b0c1d2e3f4a5" in r.stdout, r.stdout[-2000:]
+    assert r.returncode == 3 and "requires c1d2e3f4a5b6" in r.stdout, r.stdout[-2000:]
     with eng.begin() as c:
-        c.execute(text("UPDATE alembic_version SET version_num = 'b0c1d2e3f4a5'"))
+        c.execute(text("UPDATE alembic_version SET version_num = 'c1d2e3f4a5b6'"))
         c.execute(text("ALTER TABLE payment_ledger DISABLE TRIGGER trg_payment_ledger_no_update"))
     r = _boot(sep)
     assert r.returncode == 3 and "trg_payment_ledger_no_update on payment_ledger is DISABLED" in r.stdout
@@ -750,9 +750,21 @@ def test_the_preflight_passes_a_correct_serving_environment_and_names_each_defec
             "--restore-drill-status", str(drill), "--server-check-status", str(server)]
     r = _run(["-m", "PE.ops.preflight", "--service", "weespas", *full], _env(separated, **base))
     assert r.returncode == 0 and "preflight weespas: PRODUCTION READY" in r.stdout, r.stdout + r.stderr[-2000:]
-    for check in ("schema", "integrity-guards", "runtime-privileges", "authority-privileges", "database-identity",
-                  "backup", "backup-offsite", "restore-drill", "password-encryption"):
+    for check in ("schema", "row-security", "integrity-guards", "runtime-privileges", "authority-privileges",
+                  "database-identity", "backup", "backup-offsite", "restore-drill", "password-encryption"):
         assert _status_of(r.stdout, check) == "PASS", (check, r.stdout)
+    # A database whose document row security is no longer FORCED serves private documents to the table owner's
+    # path: the preflight names it (2026-12-05 — until then only the start-up verification did).
+    adm = create_engine(separated.admin_url)
+    try:
+        with adm.begin() as c:
+            c.execute(text("ALTER TABLE property_documents NO FORCE ROW LEVEL SECURITY"))
+        r = _run(["-m", "PE.ops.preflight", "--service", "weespas", *full], _env(separated, **base))
+        assert r.returncode == 1 and _status_of(r.stdout, "row-security") == "FAIL", r.stdout
+    finally:
+        with adm.begin() as c:
+            c.execute(text("ALTER TABLE property_documents FORCE ROW LEVEL SECURITY"))
+        adm.dispose()
     assert _status_of(r.stdout, "connection-tls") == "NOT APPLICABLE"          # a loopback link
     # Missing evidence is NEVER a pass: without the status files / identity the verdict is NOT READY.
     r = _run(["-m", "PE.ops.preflight", "--service", "weespas"], _env(separated, **base))

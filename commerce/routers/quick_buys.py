@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from PE.commerce.core.auth import CommercePrincipal, get_current_principal
 from PE.commerce.core.categories import is_valid_category
 from PE.commerce.core.config import settings
-from PE.commerce.core.database import get_db
+from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas.quick_buys import QuickBuyItem, QuickBuysResponse
 from PE.commerce.services import quick_buys
 
@@ -46,7 +46,7 @@ def get_quick_buys(
     max_price_cents: int | None = Query(default=None, ge=0),
     categories: str | None = Query(default=None, max_length=512),
     radius_m: float | None = Query(default=None, gt=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> QuickBuysResponse:
     # Clamp the caller radius to the server cap (anti-O(n)); None ⇒ the service uses its default.

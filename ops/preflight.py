@@ -61,8 +61,22 @@ _FORBIDDEN = ("ALEMBIC_DATABASE_URL", "COMMERCE_MIGRATION_DATABASE_URL", "PE_DB_
 
 PASS, FAIL, BLOCKED, NOT_VERIFIED, NOT_APPLICABLE = "PASS", "FAIL", "BLOCKED", "NOT VERIFIED", "NOT APPLICABLE"
 STATUSES = (PASS, FAIL, BLOCKED, NOT_VERIFIED, NOT_APPLICABLE)
-_DB_CHECKS = ("database-reachable", "database-identity", "schema", "integrity-guards", "runtime-privileges",
-              "connection-tls", "password-encryption")
+_DB_CHECKS = ("database-reachable", "database-identity", "schema", "row-security", "integrity-guards",
+              "runtime-privileges", "connection-tls", "password-encryption")
+
+
+def _row_security_findings(conn, service: str) -> list[str]:
+    """Row-level security that the service's own start-up verification requires (2026-12-05): Weespas property
+    documents (PRIV-ENF-02) and every Commerce table (OD-27). The same functions start-up calls — a preflight that
+    passed a database whose row security is missing, disabled or not forced would pass a database that serves
+    every private row to the runtime credential."""
+    if service == "weespas":
+        from PE.weespas.core.schema_check import document_row_security_findings
+        return document_row_security_findings(conn)
+    if service == "commerce":
+        from PE.commerce.core import rls
+        return rls.findings(conn)
+    return []
 
 
 class Results:
@@ -129,6 +143,10 @@ def _db_checks(results: Results, a, *, engine, url: str, sslmode: str, sslrootce
             if extensions_required:
                 results.add("extensions", FAIL if ext else PASS, "; ".join(ext) if ext else
                             ", ".join(model.extensions) + " installed")
+        if not label:
+            rls_f = _row_security_findings(conn, model.service)
+            results.add("row-security", FAIL if rls_f else PASS, "; ".join(rls_f)[:600] if rls_f else
+                        "row-level security enabled, forced and with its policies on every protected table")
         runtime = P.runtime_self_check(conn, append_only=model.append_only, guards=model.guards, schema=model.schema)
         guard_f = [f for f in runtime if f.startswith("guard ")]
         priv_f = [f for f in runtime if not f.startswith("guard ")]

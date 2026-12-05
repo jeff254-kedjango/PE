@@ -122,6 +122,35 @@ def entry_temporal_errors(code: str, entry: dict) -> list[str]:
     return errs
 
 
+def entry_gate_errors(code: str, entry: dict) -> list[str]:
+    """Manifest-level form of the pre-join gates (scripts/_verify_prejoin.gate_record, run inside the join): an
+    AOI whose velocity is `measured` must record a PASSING gate result for every stack it came from — GACOS
+    troposphere, EPSG:4326, velocity neither no-data nor degenerate nor implausible, the epoch floor, the MintPy
+    products complete. Without it the generation is not valid: it is not finalized, activated, rolled back to,
+    served or published (the twin applies this validator too). A generation joined before 2026-12-05 records
+    no gates and must be joined again — its gates cannot be shown to have passed."""
+    lay = (entry.get("layers") or {}).get("velocity") or {}
+    if lay.get("classification") != "measured":
+        return []
+    q = lay.get("quality") or {}
+    gates = q.get("prejoin_gates")
+    if not isinstance(gates, list) or not gates or not all(isinstance(g, dict) for g in gates):
+        return [f"{code}: measured velocity records no pre-join gate result (GACOS, EPSG, no-data / degenerate "
+                "velocity, epochs, product completeness): the gates cannot be shown to have passed — join again"]
+    errs = []
+    by_stack = {g.get("stack"): g for g in gates}
+    stacks = q.get("stacks")
+    names = [s.get("stack") for s in stacks if isinstance(s, dict)] if isinstance(stacks, list) else []
+    for name in names:
+        if name not in by_stack:
+            errs.append(f"{code}: stack {name} has no pre-join gate result")
+    for g in gates:
+        if g.get("passed") is not True or g.get("failures"):
+            errs.append(f"{code}: stack {g.get('stack')} did not pass the pre-join gates: "
+                        + "; ".join(str(f) for f in (g.get("failures") or ["not recorded as passed"]))[:400])
+    return errs
+
+
 # ---- freshness ------------------------------------------------------------------------------------
 
 def freshness(last_acquisition: Optional[str], *, now: Optional[date] = None, limit_days: int = FRESHNESS_DAYS) -> dict:

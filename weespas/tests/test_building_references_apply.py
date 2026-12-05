@@ -392,14 +392,14 @@ def test_the_revision_follows_the_previous_one_and_the_table_is_managed():
     from PE.weespas.core.database import Base
 
     script = ScriptDirectory.from_config(Config(str(WEESPAS / "alembic.ini")))
-    # No longer the head (a0b1c2d3e4f5, property documents, follows it, and b0c1d2e3f4a5 follows
-    # that — the head assertions live in tests/test_property_documents_migration.py); its own place
-    # in the chain is unchanged.
+    # No longer the head (a0b1c2d3e4f5, property documents, follows it, then b0c1d2e3f4a5 and
+    # c1d2e3f4a5b6 — the head assertions live in tests/test_property_documents_migration.py); its own
+    # place in the chain is unchanged.
     heads = script.get_heads()
     assert len(heads) == 1 and heads != [REVISION]
     assert script.get_revision(REVISION).down_revision == "e8f9a0b1c2d3"
     assert script.get_revision("a0b1c2d3e4f5").down_revision == REVISION
-    assert len(list(script.walk_revisions())) == 18
+    assert len(list(script.walk_revisions())) == 19
 
     env = (WEESPAS / "migrations" / "env.py").read_text()
     managed = set(re.findall(r'"([a-z_]+)"', re.search(r"MANAGED_TABLES = \{(.*?)\}", env, re.S).group(1)))

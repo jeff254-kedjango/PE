@@ -158,8 +158,9 @@ def test_privilege_model_is_clean_after_an_import(idb):
     with idb.engine("twin_backup").connect() as c:
         assert P.backup_self_check(c) == []
     # no function a runtime role can call runs with another role's rights
+    # (the one exception is the audited dwelling read of twin 0018, executable by twin_reviewer alone: P.audit checks it)
     assert scalar(idb.superuser(), "SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND prosecdef "
-                                   "AND proname LIKE 'twin%'") == 0
+                                   "AND proname LIKE 'twin%' AND proname <> 'twin_restricted_read'") == 0
 
 
 def test_guards_bind_the_owner_role_too(idb):

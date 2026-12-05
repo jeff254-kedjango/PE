@@ -465,14 +465,14 @@ def test_a_building_change_and_a_conflict_are_still_held_for_review_under_the_bi
     assert a["id"] in summary["skipped_stale_shop_ids"] and _state(db_session, a["id"]) == (None, None)
 
 
-def test_a_review_cannot_be_accepted_after_the_owner_moved_the_shop(client, db_session):
+def test_a_review_cannot_be_accepted_after_the_owner_moved_the_shop(client, db_session, designated_reviewer):
     shop = _shop(client, "owner-1", "Duka")
     _round(db_session)
     _round(db_session, {shop["id"]: {"status": "relinked", "wsp_id": WSP_B, "previous": WSP_A}})
     review = db_session.query(ShopBuildingReview).filter(ShopBuildingReview.state == "open").one()
     _patch(client, "owner-1", shop["id"], lat=P2[0], lng=P2[1])
-    with pytest.raises(bi.Refused):
-        bi.accept_review(db_session, review.id, actor="ops")
+    with pytest.raises(bi.Refused, match="no open review"):      # superseded by the move; a DESIGNATED reviewer too
+        bi.accept_review(db_session, review.id, actor="ops", reviewer=designated_reviewer[0])
     assert _state(db_session, shop["id"]) == (None, None)
 
 
@@ -496,11 +496,15 @@ def test_apply_reads_the_state_under_a_row_lock_so_an_in_flight_owner_remap_wins
         db_session.commit()
         summary = bi.apply_result(db_session, old)
     else:
+        # OD-27 (2026-12-05): each side on the credential and context it has in production — the apply on the
+        # references purpose role, the owner's change as the runtime role under the owner's principal.
+        from PE.commerce.core import tenancy
         engine = db_session.get_bind()
+        apply_engine = tenancy.purpose_engine("references") or engine
         out: dict = {}
 
         def apply():
-            session = sessionmaker(bind=engine)()
+            session = sessionmaker(bind=apply_engine)()
             try:
                 out["summary"] = bi.apply_result(session, old)
             except Exception as exc:                                             # reported by the assertions below
@@ -510,6 +514,7 @@ def test_apply_reads_the_state_under_a_row_lock_so_an_in_flight_owner_remap_wins
 
         owner = engine.connect()
         try:
+            owner.execute(text("SELECT set_config('pe.principal', 'owner-1', true)"))
             owner.execute(place, {"i": shop["id"]})                              # in flight: the row is locked
             worker = threading.Thread(target=apply)
             worker.start()
@@ -545,11 +550,13 @@ def test_an_owner_move_waits_for_an_in_flight_apply_and_then_ends_what_it_stored
         db_session.commit()
         assert businesses.update_shop_location(db_session, "owner-1", shop["id"], move) is not None
     else:
+        from PE.commerce.core import tenancy                                     # OD-27: real roles, see above
         engine = db_session.get_bind()
         out: dict = {}
 
         def owner_moves():
             session = sessionmaker(bind=engine)()
+            tenancy.bind(session, tenancy.principal_scope("owner-1"))
             try:
                 out["shop"] = businesses.update_shop_location(session, "owner-1", shop["id"], move) is not None
             except Exception as exc:
@@ -557,7 +564,7 @@ def test_an_owner_move_waits_for_an_in_flight_apply_and_then_ends_what_it_stored
             finally:
                 session.close()
 
-        applying = engine.connect()
+        applying = (tenancy.purpose_engine("references") or engine).connect()
         try:
             applying.execute(link, params)                                       # in flight
             worker = threading.Thread(target=owner_moves)
@@ -627,9 +634,14 @@ def test_cli_round_trip_and_a_stale_result_is_reported_not_applied(client, cli_d
     assert cli.main(["apply", str(new_path)]) == 0
     assert json.loads(capsys.readouterr().out)["counts"] == {"linked": 1}
 
-    assert cli.main(["apply", str(old_path)]) == 0                               # done: nothing of it applied
-    summary = json.loads(capsys.readouterr().out)
+    # CHANGED 2026-12-05 (Owner requirement, release outcome with stale entries): this apply used to exit 0. A release
+    # with an unapplied stale entry is not an unqualified success: status "partial" and exit EXIT_PARTIAL (3).
+    assert cli.main(["apply", str(old_path)]) == cli.EXIT_PARTIAL == 3            # nothing of it applied
+    captured = capsys.readouterr()
+    summary = json.loads(captured.out)
     assert (summary["skipped_stale"], summary["skipped_stale_shop_ids"], summary["changed"]) == (1, [shop["id"]], 0)
+    assert (summary["status"], summary["applied_entries"], summary["not_applied_stale"]) == ("partial", 0, 1)
+    assert "PARTIAL" in captured.err
     assert _state(cli_db, shop["id"]) == (WSP_A, "linked")
 
     # an inconsistent document is refused before the database is opened: exit 2, nothing printed on stdout
@@ -669,6 +681,9 @@ def test_the_twins_own_code_accepts_the_bundle_and_its_result_applies(client, db
     monkeypatch.setattr(twin, "link_tx", link_tx)
     monkeypatch.setattr(twin, "unlink_tx", unlink_tx)
     monkeypatch.setattr(twin, "_guarded", lambda engine, fn: fn(None))
+    # the identity's lifecycle status, which the twin reads with every outcome naming a wsp_id (2026-12-05): faked like
+    # the rest of the database here — the result Commerce applies carries `asset_status` as the real one does
+    monkeypatch.setattr(twin, "_identity_status", lambda cur, wsp_id: "active")
 
     bundle, _ = bi.export_bundle(db_session)
     wire = json.loads(json.dumps(bundle))                                        # as read from the file

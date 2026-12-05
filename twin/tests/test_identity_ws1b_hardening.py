@@ -1004,7 +1004,14 @@ def test_a_duplicate_correction_carries_the_units_and_a_retirement_withdraws_the
     assert decide(ops, p, "merge", key="carry-units-0001", merge_kind="duplicate_correction")["status"] == "applied"
     assert status(ops, loser) == "retired" and status(ops, keeper) == "active"
     assert [status(ops, u["wsp_id"]) for u in (part, d_in_part, d_direct, parcel)] == ["active"] * 4      # the units are the building's
-    read = ops.db.api()
+    # restricted relations are read with a credential that may read them (twin 0018: row-level security — the API's
+    # read credential sees the public relations only, checked at the end)
+    api_read = ops.db.api()
+    with api_read.connect() as c:
+        assert {(r["relation"], r["child_wsp_id"]) for r in H.children(c, keeper, include_restricted=True)} == {
+            ("building_has_part", part["wsp_id"])}
+    api_read.dispose()
+    read = ops.db.worker()
     with read.connect() as c:
         kids = {(r["relation"], r["child_wsp_id"]) for r in H.children(c, keeper, include_restricted=True)}
         assert kids == {("building_has_part", part["wsp_id"]), ("building_has_dwelling", d_direct["wsp_id"])}

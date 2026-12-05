@@ -14,8 +14,11 @@ real dwelling record can exist (migration 0012; test_database_privilege_boundary
   administrator, no explicit grant        deny (404) — the admin role alone opens nothing
   explicitly granted reviewer (delegate)  allow WITH a stated reason, each read audited; without a reason deny (400)
   the same reviewer after revocation      deny (404); after the session is revoked deny (401)
-  twin_api · twin_reviewer (database)     no write of any kind. READ: allowed today — the KNOWN GAP of OD-12, pinned
-  twin_worker (database)                  writes simulated dwellings only (the database refuses a real one)
+  twin_api · twin_reviewer (database)     no write of any kind. READ: 0 dwelling rows (twin 0018: row-level security,
+                                          PRIV-DWL-03 — until 2026-12-05 this row read "allowed: the KNOWN GAP of OD-12")
+  twin_reviewer (database), audited       one record, only through twin_restricted_read(): a reason and the audit row
+                                          in the same transaction
+  twin_worker (database)                  reads every row; writes simulated dwellings only (the database refuses a real one)
 
 Set TWIN_DWELLING_ACCESS_MATRIX_OUT to keep the measured matrix as JSON, and TWIN_DWELLING_GATE_LATENCY_OUT to keep
 the latency of the gate (a DEV-class measurement on a throwaway cluster through the in-process test client: a
@@ -169,10 +172,11 @@ def test_every_actor_and_operation_on_a_dwelling_record_has_an_explicit_outcome(
                     with eng.begin() as c:
                         c.execute(text(sql))
                 out[op] = "deny"
-            with eng.connect() as c:                             # the pinned KNOWN GAP (OD-12): the database does not restrict the read
-                n = c.execute(text("SELECT count(*) FROM asset WHERE kind = 'dwelling'")).scalar()
-            assert n == 1
-            out["read"] = "ALLOWED — known gap, owner decision OD-12 (not approved, not closed)"
+            with eng.connect() as c:                             # twin 0018: the database restricts the read (until 2026-12-05
+                n = c.execute(text("SELECT count(*) FROM asset WHERE kind = 'dwelling'")).scalar()      # the KNOWN GAP: n == 1)
+                total = c.execute(text("SELECT count(*) FROM asset")).scalar()
+            assert n == 0 and total == ops_.scalar("SELECT count(*) FROM asset WHERE kind <> 'dwelling'"), (role, n, total)
+            out["read"] = "deny — 0 dwelling rows (row-level security, twin 0018); buildings as before"
             matrix[f"service identity {role} (database)"] = out
     finally:
         for e in engines.values():
@@ -192,7 +196,8 @@ def pct(values: list, q: float) -> float:
 
 def test_the_latency_of_the_dwelling_gate_is_measured(matrix_api, keys):      # noqa: F811
     """A baseline, not a limit: the time of the three outcomes of the gate against an unrestricted read of the same
-    route. The reviewer's read includes the audit INSERT on the reviewer credential (a second connection)."""
+    route. The reviewer's read is ONE call of twin_restricted_read() on the reviewer credential (twin 0018: the audit
+    row and the record in one transaction; until 2026-12-05 the audit INSERT and the read used two connections)."""
     api, ops_ = matrix_api, matrix_api.ops
     b = ops_.admit(ops_.candidate("FAR"))
     dw = units(ops_, b.wsp_id)["dwelling"]

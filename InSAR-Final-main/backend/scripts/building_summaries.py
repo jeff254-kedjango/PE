@@ -104,6 +104,25 @@ def aoi_context(code: str, entry: dict, *, now: Optional[date] = None) -> dict:
     }
 
 
+_RECORDS: dict = {}
+
+
+def records_per_wsp_id(links: dict) -> dict:
+    """{wsp_id: number of InSAR records of this generation linked to it}. Several records CAN link to one
+    building identity (overlapping AOIs or county tiles, a building that two footprints of the source cover):
+    they stay distinct summaries — each with its own measurement, stack and acquisition lineage — and are never
+    merged or averaged here. Which aggregate (if any) a consumer may show for one identity is an Owner rule that
+    is not set (docs/DATASETS.md "Building identity")."""
+    key = (id(links), len(links))
+    got = _RECORDS.get(key)
+    if got is None:
+        from collections import Counter
+        got = dict(Counter(links.values()))
+        _RECORDS.clear()
+        _RECORDS[key] = got
+    return got
+
+
 def _summary(row: tuple, ctx: dict, links: dict, sigma_max: float, r2_min: float) -> dict:
     (bid, fp_source, osm_id, ob_id, geom_sha, sigma, ew_sigma, r2, closure, cls, danger, mode, share,
      obs_date, vel, coh, v_ew) = row
@@ -120,8 +139,10 @@ def _summary(row: tuple, ctx: dict, links: dict, sigma_max: float, r2_min: float
         coverage = STATE_STALE if ctx["quality"]["freshness"]["state"] == "stale" else STATE_MEASURED
     observed = state != "unobserved"
     tier = _DANGER[danger] if danger is not None and 0 <= danger < len(_DANGER) else None
-    if not observed and tier == "STABLE":
-        tier = "NO_DATA"                                     # missing deformation never reads as stable
+    if not observed and tier in (None, "STABLE"):
+        # missing deformation never reads as stable: NULL (joins since 2026-12-05) or a legacy 0 → NO_DATA;
+        # an unobserved building keeps only a tier its UNSAFE / AUTH_UNSAFE structural flag gave it
+        tier = "NO_DATA"
     drift_ok = (state == "measured" and ctx["quality"]["horizontal_drift"]["reportable"]
                 and mode == "decomposed_2look" and _num(v_ew) is not None)
     defensible = (bool(_num(sigma) is not None and sigma <= sigma_max and _num(r2) is not None and r2 >= r2_min)
@@ -129,7 +150,12 @@ def _summary(row: tuple, ctx: dict, links: dict, sigma_max: float, r2_min: float
     return {
         "wsp_id": wsp_id,
         "identity": {"state": "resolved" if wsp_id else "unresolved",
-                     "source_id": refs.SOURCE_ID, "external_id": refs.external_id(code, int(bid))},
+                     "source_id": refs.SOURCE_ID, "external_id": refs.external_id(code, int(bid)),
+                     # the twin's lifecycle (retired / withdrawn) is not visible to this service: the link is as
+                     # current as the identity map it came from (scripts/building_references.py)
+                     "lifecycle_checked": False,
+                     # how many InSAR records of this generation carry this wsp_id (> 1: kept apart, not merged)
+                     "records_for_wsp_id": records_per_wsp_id(links).get(wsp_id) if wsp_id else None},
         "native": {"building_id": int(bid), "aoi_code": code, "footprint_source": fp_source,
                    "source_footprint_id": {"open_buildings_id": ob_id, "osm_id": osm_id},
                    "footprint_geometry_sha256": geom_sha},

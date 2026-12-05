@@ -73,11 +73,14 @@ def test_wsp_id_comes_only_from_the_twin_registry_result_for_this_generation(dat
         {"external_id": "insar:huruma:building:7", "status": "unresolved"},
         {"external_id": "insar:huruma:building:8", "status": "ambiguous"},
         {"external_id": "insar:huruma:building:9", "status": "conflict", "wsp_id": W1},     # not a link: no identity
-        {"external_id": "insar:huruma:building:10", "status": "linked", "wsp_id": "wsp:building:not-canonical"}])
+        {"external_id": "insar:huruma:building:10", "status": "linked", "wsp_id": "wsp:building:not-canonical"},
+        # a link to an identity the twin reports retired / withdrawn is not a current identity (2026-12-05)
+        {"external_id": "insar:huruma:building:11", "status": "already_linked", "wsp_id": W2, "asset_status": "retired"}])
     rows = _by_id(BS.export(data, now=NOW))
     assert rows[5]["wsp_id"] == W1 and rows[6]["wsp_id"] == W2
     assert rows[5]["identity"] == {"state": "resolved", "source_id": "insar.building_id",
-                                   "external_id": "insar:huruma:building:5"}
+                                   "external_id": "insar:huruma:building:5", "lifecycle_checked": False,
+                                   "records_for_wsp_id": 1}
     for bid in (7, 8, 9, 10, 11):
         assert rows[bid]["wsp_id"] is None and rows[bid]["identity"]["state"] == "unresolved"
     doc = BS.export(data, now=NOW)
@@ -269,3 +272,19 @@ def test_api_summaries_of_a_synthetic_generation_are_simulated(data, template):
         assert {s["measurement"]["state"] for s in body["summaries"]} <= {"simulated", "unobserved"}
         h = client.get("/health/dataset").json()
         assert h["quality"]["huruma"]["deformation_origin"] == "simulated" and h["stale_aois"] == []
+
+
+def test_several_records_linked_to_one_wsp_id_stay_distinct_and_are_counted(data, measured):
+    """Two InSAR records of one generation linked to ONE identity: two summaries, each with its own measurement and
+    lineage, both saying how many records carry the identity — never one merged or averaged record (the aggregation
+    rule for one identity is an Owner decision that is not set)."""
+    _apply(data, measured, [{"external_id": "insar:huruma:building:5", "status": "linked", "wsp_id": W1},
+                            {"external_id": "insar:huruma:building:6", "status": "linked", "wsp_id": W1},
+                            {"external_id": "insar:huruma:building:7", "status": "linked", "wsp_id": W2}])
+    doc = BS.export(data, now=NOW)
+    rows = _by_id(doc)
+    assert len(doc["summaries"]) == GRID * GRID                              # nothing collapsed
+    assert [rows[b]["wsp_id"] for b in (5, 6, 7)] == [W1, W1, W2]
+    assert [rows[b]["identity"]["records_for_wsp_id"] for b in (5, 6, 7)] == [2, 2, 1]
+    assert rows[5]["native"]["building_id"] != rows[6]["native"]["building_id"]
+    assert rows[8]["identity"]["records_for_wsp_id"] is None

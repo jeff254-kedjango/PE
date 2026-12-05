@@ -45,6 +45,15 @@ class Settings(BaseSettings):
     # "create" otherwise. "create" is refused in production: the schema is installed / upgraded by
     # the migration process with its own credential (python -m PE.commerce.scripts.db_migrate).
     database_schema_startup: str = ""
+    # OD-28 — the OWN database credential of each cross-shop purpose (core/tenancy.py PURPOSES; roles in
+    # ops/db/privileges.py COMMERCE; row policies in core/rls.py). Production: a purpose without its credential is
+    # REFUSED (503 / exit 2) — never run as the runtime credential with a wider context. Development: empty = the
+    # caller's session / DATABASE_URL (single-role stacks have no row-level security to cross).
+    commerce_sweeper_database_url: str = ""       # commerce_sweeper   — the expiry sweeper process
+    commerce_references_database_url: str = ""    # commerce_references — building_references export / apply / reviews
+    commerce_staff_database_url: str = ""         # commerce_staff     — sponsored-cap decisions, staff moderation
+    commerce_ranking_database_url: str = ""       # commerce_ranking   — shop ranking peer signals (read)
+    commerce_weesstock_database_url: str = ""     # commerce_weesstock — WeesStock market of consenting sellers (read)
     # TLS of the database link (ops/db/connection_security.py; ops/README.md §1.3). Production with a
     # REMOTE database host requires DATABASE_SSLMODE=verify-full and DATABASE_SSLROOTCERT=<CA file>
     # (or sslmode= / sslrootcert= in the URL): refused at start-up otherwise — never a silent
@@ -473,11 +482,17 @@ class Settings(BaseSettings):
                 "the migration credential (python -m PE.commerce.scripts.db_migrate; ops/README.md). "
                 "Refusing to start.")
         from PE.ops.db.connection_security import link_policy
-        if self.database_url.startswith("postgresql"):
-            pol = link_policy(self.database_url, sslmode=self.database_sslmode,
-                              sslrootcert=self.database_sslrootcert, production=self.is_production())
-            if pol.findings:
-                raise ValueError("insecure database connection: " + "; ".join(pol.findings) + ". Refusing to start.")
+        for name in ("database_url", "commerce_sweeper_database_url", "commerce_references_database_url",
+                     "commerce_staff_database_url", "commerce_ranking_database_url",
+                     "commerce_weesstock_database_url"):
+            url = getattr(self, name) or ""
+            if url.startswith("postgresql"):
+                pol = link_policy(url, sslmode=self.database_sslmode, sslrootcert=self.database_sslrootcert,
+                                  production=self.is_production())
+                if pol.findings:
+                    which = "" if name == "database_url" else f" ({name.upper()})"
+                    raise ValueError(f"insecure database connection{which}: " + "; ".join(pol.findings)
+                                     + ". Refusing to start.")
         return self
 
     @property

@@ -1,12 +1,13 @@
 # Commerce tenant isolation — design spike: evidence, options and the decisions requested
 
-> **Status (2026-12-04): evidence for the Project Owner. Nothing here is decided and nothing here is built into
-> Commerce.** This is the isolation design spike of WP-C7 (M7) —
+> **Status (2026-12-04): evidence for the Project Owner.** *Update 2026-12-05: the Owner approved the direction
+> (row-level security with a transaction-local context for private tenant data, the scoped application layer, one
+> role per cross-shop purpose); what was built from it — and where it departs from the spike (a principal context
+> with relationship-keyed policies instead of a business-id context; no scope column added to the financial tables)
+> — is in [tenant-isolation.md](tenant-isolation.md).* The text below is the spike as delivered: WP-C7 (M7) —
 > [15 §5](../insar-city-digital-twin/15-commerce-development-plan-m7-m13.md#5-wp-c7--m7-commerce-identity-foundation),
-> acceptance criterion AC-C7-8. It informs two **open** owner decisions,
-> [OD-27 and OD-28](../insar-city-digital-twin/m5-2/owner-decision-register.md#od-27--commerce-database-tenant-isolation-mechanism),
-> which WP-C8 (M8) will implement once they are made. The prototypes live in `dev/bench/commerce_isolation_spike.py`
-> and ran on a throwaway database; no product code, role, grant or policy of Commerce was changed by the spike.
+> acceptance criterion AC-C7-8. The prototypes live in `dev/bench/commerce_isolation_spike.py` and ran on a
+> throwaway database.
 
 ## 1. Summary
 

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from PE.commerce.core.auth import CommercePrincipal, get_current_principal
 from PE.commerce.core.config import settings
-from PE.commerce.core.database import get_db
+from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas.search import TradeSearchResponse, to_search_response
 from PE.commerce.services import search
 
@@ -28,7 +28,7 @@ def search_trade(
     lat: float = Query(..., ge=-90.0, le=90.0),
     lng: float = Query(..., ge=-180.0, le=180.0),
     limit: int | None = Query(default=None, gt=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> TradeSearchResponse:
     # Clamp the page to the server max — a caller cannot request a huge page (S8). A too-short query

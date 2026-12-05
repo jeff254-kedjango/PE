@@ -2,6 +2,9 @@
 
 Run from backend/:  python -m scripts._verify_prejoin --aoi huruma --track ASCENDING/57
 
+The same gates run inside the join itself (scripts/join_insar.run_join, `gate_record`): this stage is the
+early, read-only check of `hyp3_pipeline process`; the join's own gates are what no route can skip.
+
 Exits non-zero (and prints what failed) unless every gate passes:
   - troposphericDelay.method == gacos   → clears the join's dry-run guard + honesty
   - velocity grid is real                → not all-zero / not all-NaN
@@ -71,6 +74,26 @@ def evaluate(tropo: str, epsg: int, vel: np.ndarray, dates: list | None, *, log=
     return fails, flags
 
 
+GATE_FORMAT = "pe-insar-prejoin-gates/1"
+
+
+def gate_record(stack: str, tropo: str, epsg: int, vel: np.ndarray, dates: list | None, *,
+                missing_products: list[str] | tuple = ()) -> dict:
+    """The gates of ONE stack as the record a join keeps in its manifest entry (`quality.prejoin_gates`):
+    `passed` is True only when every gate passed. `vel` in m/yr along the line of sight, as in velocity.h5.
+    The SAME checks as this stage's CLI (`evaluate`), so joining by any route — `hyp3_pipeline process`, a
+    manual or resumed `join_insar`, a Celery join or rebuild, a county `join_many` — applies them, and the
+    manifest validator (scripts/quality.entry_gate_errors) refuses a measured entry without a passing record
+    at finalize, activation, rollback, serving and twin publication."""
+    fails, flags = evaluate(tropo, epsg, vel, dates, log=lambda *a, **k: None)
+    if missing_products:
+        fails.insert(0, f"MintPy products missing: {', '.join(missing_products)} (product incomplete)")
+    return {"format": GATE_FORMAT, "stack": stack, "passed": not fails, "failures": fails, "flags": flags,
+            "tropo_method": (tropo or "").lower() or None, "epsg": epsg,
+            "checks": ["products_complete", "troposphere_gacos", "epsg_4326", "velocity_not_nodata",
+                       "velocity_not_degenerate", "velocity_plausible", f"epochs_ge_{quality.MIN_EPOCHS}"]}
+
+
 def verify(run_dir: Path) -> list[str]:
     """Return a list of failure messages (empty ⇒ all gates pass). Flags go to stderr."""
     import h5py
@@ -99,11 +122,18 @@ def verify(run_dir: Path) -> list[str]:
 def main() -> None:
     p = argparse.ArgumentParser(description="Phase-A pre-join verification gates")
     p.add_argument("--aoi", required=True)
-    p.add_argument("--track", default="ASCENDING/57")
+    p.add_argument("--track", default=None,
+                   help='"<flight>/<path>"; required where the AOI does not name exactly one ascending track '
+                        '(scripts/aois.resolve_track)')
     args = p.parse_args()
 
     aoi = by_code(args.aoi)
-    run_dir = MINTPY_DIR / f"{aoi.code}_{args.track.replace('/', '_')}"
+    from scripts.aois import TrackRequired, resolve_track
+    try:
+        track = resolve_track(aoi, args.track)
+    except (TrackRequired, ValueError) as e:
+        sys.exit(f"ERROR: {e}")
+    run_dir = MINTPY_DIR / f"{aoi.code}_{track.replace('/', '_')}"
     print(f"  checking {run_dir}")
     fails = verify(run_dir)
     if fails:

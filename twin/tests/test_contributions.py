@@ -617,7 +617,9 @@ def test_each_credential_holds_only_what_the_contribution_path_needs(capi):
     accepted = capi.submit(content, decl).json()
     quarantined = capi.submit(b"a_footprint_id,b_footprint_id,label,labelled_by,labelled_at,evidence_ref\nx,y,nope,l,2026-10-10T09:15:00+03:00,s\n",
                               decl).json()["error"]["details"]["submission"]
-    assert m.submitter_roles == ("twin_reviewer", "twin_contributor") and m.restricted_read == ("contribution_original",)
+    # (twin 0018 adds the audit of restricted reads to the restricted-read tables)
+    assert m.submitter_roles == ("twin_reviewer", "twin_contributor") and m.restricted_read == ("contribution_original",
+                                                                                               "restricted_access_audit")
     assert m.submitter_tables("twin_contributor") == ("contribution_submission", "contribution_original")
     sup = db.superuser()
     try:

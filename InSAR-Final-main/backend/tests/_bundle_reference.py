@@ -19,7 +19,8 @@ def _finite_or_none(x):
     return None if x is None or not math.isfinite(x) else x
 
 
-def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dict | None = None) -> bytes:
+def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dict | None = None,
+                  identity: dict | None = None, identity_note: str | None = None) -> bytes:
     """Build one binary payload per AOI:
 
         [u32 header_len][header_json_utf8][packed binary arrays]
@@ -138,7 +139,13 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
         seasonal_amp.append(float(s_amp) if s_amp is not None else 0.0)
         trend_r2_list.append(float(t_r2) if t_r2 is not None else 0.0)
         failure_mode.append(int(fmode) if fmode is not None else 0)
-        danger_level.append(int(dlevel) if dlevel is not None else 0)
+        # 2026-12-05: no tier (255) for a NULL tier, and for a legacy 0 on an unmeasured building whose structural
+        # flag is not UNSAFE (2) / AUTH_UNSAFE (3) — an unobserved building is never STABLE
+        sflag_i = int(sflag_state) if sflag_state is not None else 0
+        if dlevel is None or ((v_sig is None or not math.isfinite(v_sig)) and int(dlevel) == 0 and sflag_i not in (2, 3)):
+            danger_level.append(255)
+        else:
+            danger_level.append(int(dlevel))
         # NULL σ = the building was NOT measured (no coherent pixel / 1-look drift).
         # Serve NaN, never 0.0: σ=0 reads as "perfectly measured" (a green confidence
         # pill next to a "Ground stable" badge on a building we have no data for), and
@@ -333,6 +340,17 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
     dem_err_np         = np.asarray(dem_err,             dtype=np.float32)
     dem_err_flag_np    = np.asarray(dem_err_flag,        dtype=np.uint8)
     structural_flag_state_np = np.asarray(structural_flag_state, dtype=np.uint8)
+    wsp_index: list[int] = []
+    wsp_table: list[str] = []
+    for b in [int(x) for x in bids_np.tolist()]:
+        w = (identity or {}).get((aoi_code, b))
+        if w is None:
+            wsp_index.append(-1)
+            continue
+        if w not in wsp_table:
+            wsp_table.append(w)
+        wsp_index.append(wsp_table.index(w))
+    wsp_index_np = np.asarray(wsp_index, dtype=np.int32)
     ring_coords_np     = np.asarray(ring_coords,         dtype=np.float32)
     ring_offsets_np    = np.asarray(ring_offsets,        dtype=np.int32)
 
@@ -357,6 +375,7 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
         ("danger_level",                danger_level_np),
         ("velocity_sigma_mm_yr",        velocity_sigma_np),
         ("insar_measured",              insar_measured_np),
+        ("wsp_index",                   wsp_index_np),
         ("velocity_ew_sigma_mm_yr",     velocity_ew_sigma_np),
         ("cohort_composite_pct",        cohort_comp_pct_np),
         ("cohort_shear_pct",            cohort_shear_pct_np),
@@ -463,6 +482,16 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
             # checking what it is for — the packed arrays and the rest of the header.
             "quality":       (provenance or {}).get("quality"),
         },
+        # 2026-12-05: the canonical identity of each building (per-row reference of app/main._identity_index)
+        "identity": {
+            "wsp_ids": wsp_table,
+            "linked": sum(1 for x in wsp_index if x >= 0),
+            "unresolved": sum(1 for x in wsp_index if x < 0),
+            "shared": sum(1 for k in range(len(wsp_table)) if wsp_index.count(k) > 1),
+            "lifecycle_checked": False,
+            "note": identity_note,
+        },
+        "danger_no_data": 255,
         "arrays":        arrays_meta,
     }
     header_bytes = json.dumps(header, separators=(",", ":")).encode("utf-8")

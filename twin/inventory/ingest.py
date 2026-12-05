@@ -325,6 +325,16 @@ def stage_microsoft(con, raw_root: Path, files: list[dict], bboxes: list[dict], 
     if source_key not in ("microsoft", "project"):
         raise ValueError(f"{source_key!r} is not a GeoJSON-lines source")
     prefix = SOURCES[source_key]["id_prefix"]
+    if source_key == "project":
+        # Project-held documents may carry anything (an owner's name, a phone number, notes): only the contracted
+        # attributes cross the reader boundary (PROJECT_RETAINED_PROPERTIES, numbers only), and an excerpt is the
+        # geometry as parsed (WKT) or a fixed marker — never the line (1.3.1).
+        props_expr = "json_object(" + ", ".join(f"'{k}', TRY_CAST(json_extract_string(line, '$.properties.{k}') AS DOUBLE)"
+                                                for k in PROJECT_RETAINED_PROPERTIES) + ")::VARCHAR"
+        # (the geometry as the reader parsed it — a member a document adds inside its geometry object is not echoed)
+        bad_excerpt, good_excerpt = sql_str(PROJECT_EXCERPT_WITHHELD), "left(ST_AsText(g), 300)"
+    else:
+        props_expr, bad_excerpt, good_excerpt = "json_extract(line, '$.properties')::VARCHAR", "left(line, 300)", "left(gtext, 300)"
     info = {"files": []}
     for f in files:
         path = raw_root / f["path"]
@@ -334,19 +344,19 @@ def stage_microsoft(con, raw_root: Path, files: list[dict], bboxes: list[dict], 
             SELECT ln, g IS NULL AS parse_failed, (g IS NULL OR {inb}) AS keep,
                    CASE WHEN g IS NULL OR {inb} THEN coalesce(gtext, 'line:' || line) END AS idt,
                    CASE WHEN g IS NULL OR {inb} THEN sha256(line) END AS rec_sha,
-                   CASE WHEN g IS NULL THEN left(line, 300) ELSE left(gtext, 300) END AS excerpt,
+                   CASE WHEN g IS NULL THEN {bad_excerpt} ELSE {good_excerpt} END AS excerpt,
                    CASE WHEN g IS NULL OR {inb} THEN g END AS g, height, confidence,
                    CASE WHEN g IS NULL OR {inb} THEN props END AS props
             FROM (SELECT ln, line, CASE WHEN ok THEN json_extract(line, '$.geometry')::VARCHAR END AS gtext,
                          CASE WHEN ok THEN TRY(ST_GeomFromGeoJSON(json_extract(line, '$.geometry'))) END AS g,
                          CASE WHEN ok THEN TRY_CAST(json_extract_string(line, '$.properties.height') AS DOUBLE) END AS height,
                          CASE WHEN ok THEN TRY_CAST(json_extract_string(line, '$.properties.confidence') AS DOUBLE) END AS confidence,
-                         CASE WHEN ok THEN json_extract(line, '$.properties')::VARCHAR END AS props
+                         CASE WHEN ok AND json_extract(line, '$.properties') IS NOT NULL THEN {props_expr} END AS props
                   FROM (SELECT line, ordinality AS ln, json_valid(line) AS ok
                         FROM read_csv({sql_str(path)}, header = false, auto_detect = false, delim = chr(1),
                                       quote = '', escape = '', columns = {{'line': 'VARCHAR'}}, max_line_size = 16777216)
                              WITH ORDINALITY
-                        WHERE length(trim(line)) > 0))""")  # nosec B608: inb is bbox_predicate(): literal column expressions, bounds checked finite numbers by _bbox_bound; the tile path is quoted by sql_str
+                        WHERE length(trim(line)) > 0))""")  # nosec B608: inb is bbox_predicate(): literal column expressions, bounds checked finite numbers by _bbox_bound; props_expr / bad_excerpt / good_excerpt are module constants (PROJECT_RETAINED_PROPERTIES keys, a quoted literal); the tile path is quoted by sql_str
         total, kept = con.execute("SELECT count(*), count(*) FILTER (WHERE keep) FROM m_scan").fetchone()
         fid = f"'{prefix}:' || left(sha256(idt), 20)"
         con.execute(f"""
@@ -368,6 +378,17 @@ def stage_microsoft(con, raw_root: Path, files: list[dict], bboxes: list[dict], 
         info["files"].append({"path": f["path"], "tile_id": f["tile_id"], "rows_read": total, "kept_by_bbox_prefilter": kept})
         log(f"{source_key} tile {f['tile_id']}: {total:,} lines read, {kept:,} inside the prefilter bbox")
     return info
+
+
+# The project data contract at the reader boundary (privacy; pipeline 1.3.1). What the twin uses of a project-held
+# footprint record is its GEOMETRY and the two attributes the source record of SOURCES["project"] names — `height`
+# (source_height_m: a source's height statement, shown as such in the 3D tiles) and `confidence` (confidence_kind:
+# "none unless properties.confidence is given by the document") — as numbers. Who holds the document, its licence and
+# release are recorded per FILE in the acquisition manifest. Every other property of a record (a name, an owner, a
+# phone number, an e-mail address, an identity number, notes, …) is dropped here and never reaches an output, the
+# twin database, the API, the 3D tiles or a log; a value of an allowed key that is not a number is dropped too.
+PROJECT_RETAINED_PROPERTIES = ("height", "confidence")
+PROJECT_EXCERPT_WITHHELD = "(not retained: a project-held record is kept as geometry and contracted attributes only)"
 
 
 def stage_project(con, raw_root: Path, files: list[dict], bboxes: list[dict], log) -> dict:

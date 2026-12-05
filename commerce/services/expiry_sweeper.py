@@ -29,7 +29,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from PE.commerce.core.config import settings
-from PE.commerce.core.database import SessionLocal
+from PE.commerce.core import tenancy
+from PE.commerce.core.database import SessionLocal  # noqa: F401  (tests patch it; tenancy's dev fallback)
 from PE.commerce.services import settlement
 
 logger = logging.getLogger(__name__)
@@ -81,22 +82,28 @@ def run_once(db: Session) -> int:
 
 def _tick() -> int:
     """One self-contained tick with its OWN session, so a failure can't poison a long-lived
-    session. Errors are logged and swallowed — one bad tick must not kill the loop."""
-    db = SessionLocal()
+    session. Errors are logged and swallowed — one bad tick must not kill the loop.
+
+    OD-28: the session is on the sweeper's OWN database role (COMMERCE_SWEEPER_DATABASE_URL → commerce_sweeper,
+    whose policies admit pending orders → EXPIRED and their events, nothing else). Production without it: every
+    tick is refused (core/tenancy.py) — never the runtime credential. Development: DATABASE_URL."""
     try:
-        n = run_once(db)
-        if n:
-            logger.info("expiry sweep: expired %d pending negotiation(s)", n)
-        return n
-    except Exception:
-        logger.exception("expiry sweep tick failed; will retry next interval")
-        try:
-            db.rollback()
-        except Exception:  # pragma: no cover
-            pass
+        with tenancy.purpose_session("sweeper") as db:
+            try:
+                n = run_once(db)
+                if n:
+                    logger.info("expiry sweep: expired %d pending negotiation(s)", n)
+                return n
+            except Exception:
+                logger.exception("expiry sweep tick failed; will retry next interval")
+                try:
+                    db.rollback()
+                except Exception:  # pragma: no cover
+                    pass
+                return 0
+    except tenancy.PurposeUnavailable as exc:
+        logger.error("expiry sweep refused: %s", exc)
         return 0
-    finally:
-        db.close()
 
 
 def run_forever(interval_seconds: int | None = None) -> None:

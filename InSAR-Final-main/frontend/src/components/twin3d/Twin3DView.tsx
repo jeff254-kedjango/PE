@@ -16,11 +16,12 @@ import { createSceneStream, warmStreamWorker } from "../../lib/twin3d/sceneStrea
 import { clearPrefetched, prefetchTerrain } from "../../lib/twin3d/terrainPrefetch";
 import { PLACES, initialView, type Place } from "./places";
 
-// The WebGL scene's chunk is requested as soon as this module runs — while the scene description is being asked for —
-// not when the scene is first rendered: one round trip less before the first frame (05 P-07).
-const mapChunk = import("./Twin3DMap");
-// … and so is the worker the tile stream runs in (code only): it is running when the scene description arrives.
+// The worker the tile stream runs in is started as soon as this module runs (code only): it is running when the scene
+// description arrives. It is asked for before the map's chunks, which are ~30 times its size (14 §15).
 warmStreamWorker();
+// The WebGL scene's chunk — and with it the map libraries, chunks of their own (vite.config.ts) — is requested now as
+// well, while the scene description is being asked for, not when the scene is first rendered (05 P-07).
+const mapChunk = import("./Twin3DMap");
 /** The longest the map waits for a stream ON THIS THREAD to have asked for the first view's tiles (see `primed`
  *  below). A stream in a worker does not make the map wait at all. */
 const PRIME_WAIT_MS = 2500;

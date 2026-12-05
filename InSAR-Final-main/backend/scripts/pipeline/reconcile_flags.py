@@ -43,7 +43,21 @@ from scripts.postprocess import STRUCT_NONE
 logger = logging.getLogger(__name__)
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
-DB_PATH = BACKEND_DIR / "data" / "demo.duckdb"
+# None: the database of the ACTIVE dataset generation (scripts/datasets.active_db_path) — what is served.
+# Until 2026-12-05 this was data/demo.duckdb, the LEGACY single-file database: with dataset generations it
+# is absent or stale, so drift was never detected (or detected against data nobody serves). Tests set a path.
+DB_PATH: Path | None = None
+
+
+def _served_db() -> Path | None:
+    if DB_PATH is not None:
+        return DB_PATH
+    from scripts import datasets
+    try:
+        return datasets.active_db_path()
+    except datasets.DatasetError as e:
+        logger.warning("reconcile: active dataset pointer unusable (%s) — nothing to reconcile", e)
+        return None
 
 
 def _db_flag_states(con: duckdb.DuckDBPyConnection, aoi_code: str) -> dict[int, int]:
@@ -86,15 +100,17 @@ def find_drifted_aois() -> list[str]:
     in sync (both empty). An AOI is drifted iff its resolved export map != its DB
     map — covering a newly-added flag, a cleared/removed flag, or a changed state.
     """
-    if not DB_PATH.exists():
-        logger.info("reconcile: no served DB at %s yet — nothing to reconcile", DB_PATH)
+    db_path = _served_db()
+    if db_path is None or not db_path.exists():
+        logger.info("reconcile: no served DB (%s) yet — nothing to reconcile", db_path)
         return []
 
     drifted: list[str] = []
-    con = duckdb.connect(str(DB_PATH), read_only=True)
+    con = duckdb.connect(str(db_path), read_only=True)
     try:
-        for aoi in aois.REGISTRY:
-            code = aoi.code
+        # every AOI the served database holds (county tiles too), plus the registry's
+        served = [r[0] for r in con.execute("SELECT DISTINCT aoi_code FROM buildings ORDER BY 1").fetchall()]
+        for code in sorted(set(served) | {a.code for a in aois.REGISTRY}):
             # An AOI with neither an export nor any DB flag is trivially in sync —
             # skip the DB read entirely for the common (no-flags-yet) case.
             if not _flags_path(code).exists():

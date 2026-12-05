@@ -1009,3 +1009,50 @@ nothing in the roadmap is blocked as a whole by any of them (15 §16: what proce
 | OD-37 | Voice-call lifecycle, recording, retention | — | no recording |
 | OD-38 | Reviews: unverified content, moderation, ranking, disputes | M13 Q-06 | verified reviews only |
 | OD-39 | Commerce workstream vs M14 | — | M14 unchanged |
+
+---
+
+# Update — 2026-12-05: OD-12, database enforcement of dwelling privacy (twin migration `0018`)
+
+**What directs it.** The Project Owner's assignment of 2026-12-05 directs engineering to resolve the database-level
+access gap for dwelling records: API filtering and interface hiding are not sufficient; the policy is not to be
+weakened and not every credential is to be made privileged. Engineering implemented option (b) of the 2026-12-01
+packet — the repository's own recommended design — as forward-only migration `0018_dwelling_row_security.sql`.
+**No other approval is claimed here:** this note records the assignment's direction, not an approval of the
+sub-decisions listed below, of D-5 or of D-6.
+
+**What is in place (evidence: `twin/tests/test_database_privilege_boundary.py`, `test_dwelling_row_security.py`,
+`test_dwelling_access_matrix.py`; docs 12 §16).**
+
+| | Before (f5f7030) | Now |
+|---|---|---|
+| `twin_api`, `twin_reviewer`, `twin_contributor` read a dwelling row with SQL | yes, on all 11 measured paths (the pinned `KNOWN_GAP` test) | **no** — 0 rows on every path: the eight dwelling-bearing tables have row-level security with `FORCE` (so the owner-owned views are closed too); joins, spatial and application functions, `COPY … TO STDOUT` included. Building rows read exactly as before |
+| A reviewer reads a dwelling | the API read it with the read credential and wrote the audit row on a second connection | only through `twin_restricted_read()` — `SECURITY DEFINER`, search path pinned, executable by `twin_reviewer` only: it refuses without a reason, writes the `restricted_access_audit` row and returns the one record in the **same transaction**; the API calls it, so the API and the database decide the same thing |
+| `restricted_access_audit` readable by the API's credentials | yes | no (worker and backup only) |
+| A database without these controls | — | reported **not ready** by the start-up check of every runtime credential (`twin/schema_check.py` `row_security_findings`) and by the privilege audit |
+| Real dwelling records | refused by the database (`0012`) | **unchanged** — still refused (D-6, the DPIA, is not done) |
+
+**Sub-decisions of option (b) — implemented as the packet recommended, still the Owner's to confirm:**
+
+1. *Readers of a restricted row:* `twin_worker` (it registers them) and a granted reviewer through the audited
+   function; nobody else — **as recommended**.
+2. *Second-person approval of a restricted read (OD-16 / OD-23):* **not implemented** — one granted reviewer with a
+   stated reason, as before.
+3. *Who reads the audit trail:* narrowed to `twin_worker` and `twin_backup` (the API's credentials no longer read
+   it); no operator interface reads it — **open**.
+4. *Retention of audit rows (OD-24, R-09):* unchanged — **open**.
+5. *Whether the existence of a dwelling record is restricted:* yes, and since `0018` also for a reviewer who has not
+   made an audited read: `/hierarchy` answers `restricted_relations: "not_disclosed"` to every session (until
+   2026-12-05 a reviewer was told `"withheld"` / `"none"` without an audit row) — **confirm**.
+
+**Known limit, recorded.** PostgreSQL has no autonomous transactions: a holder of the `twin_reviewer` credential who
+calls the function directly and then rolls back keeps the data while the audit row disappears. The function also
+writes a server-log line (audit id, subject, role, action, record, request id — never the reason) that a rollback
+does not remove. The API always commits.
+
+**Also to confirm (engineering, recorded 2026-12-05).** Row security stopped the API's spatial lookups from using the
+GiST index (PostgreSQL uses only `LEAKPROOF` operators as index conditions below a policy). Provisioning (superuser)
+now marks PostGIS's bounding-box function `geometry_overlaps` — the `&&` operator — `LEAKPROOF`; with it the lookup
+keeps its index (measured on 20 000 synthetic footprints: p50 2.6 s without, 0.05 s with; docs 12 §16). It changes a
+property of an extension function and is re-applied by every provisioning run; the alternative is to accept the
+slower lookup.

@@ -517,8 +517,9 @@ def run_mintpy(
 def main() -> None:
     p = argparse.ArgumentParser(description="Run MintPy SBAS for one AOI/track")
     p.add_argument("--aoi", required=True, help="AOI code, e.g. huruma")
-    p.add_argument("--track", default="ASCENDING/57",
-                   help='"<flight>/<path>", e.g. "ASCENDING/57"')
+    p.add_argument("--track", default=None,
+                   help='"<flight>/<path>", e.g. "ASCENDING/57"; default: the AOI\'s one configured ascending '
+                        'track; required for a county tile (scripts/aois.resolve_track)')
     p.add_argument("--multilook", type=int, default=1,
                    help="N×N load-time downsample for fast iteration; "
                         "default 1 = full-res")
@@ -528,6 +529,11 @@ def main() -> None:
     args = p.parse_args()
 
     aoi = by_code(args.aoi)
+    from scripts.aois import TrackRequired, resolve_track
+    try:
+        args.track = resolve_track(aoi, args.track)
+    except (TrackRequired, ValueError) as e:
+        sys.exit(f"ERROR: {e}")
     out = run_mintpy(aoi, args.track, multilook=args.multilook,
                      run_suffix=args.run_suffix)
     print(f"\n  ✓ velocity:   {out.velocity_h5}")

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from PE.commerce.core.auth import CommercePrincipal, get_current_principal
 from PE.commerce.core.config import settings
-from PE.commerce.core.database import get_db
+from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.models.seller import Shop
 from PE.commerce.schemas.flash_sales import FlashSaleItem, FlashSalesResponse
 from PE.commerce.services import flash_sales, quick_buys
@@ -35,7 +35,7 @@ def _discount_percent(flash_price_cents: int, reference_cents: int) -> int:
 def get_flash_sales(
     lat: float | None = Query(default=None, ge=-90.0, le=90.0),
     lng: float | None = Query(default=None, ge=-180.0, le=180.0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(get_current_principal),
 ) -> FlashSalesResponse:
     # Both or neither coordinate — a lone lat/lng is meaningless (distance needs a full point). A

@@ -201,7 +201,7 @@ def test_d1_single_source_footprints_of_each_category_get_a_permanent_identity_u
          origin, same_geom) = got[0]
         assert source_id == SRC[source] and srk.startswith("srk1:") and release not in ("", None)
         assert (method, review) == ("m4_candidate_member", "auto_accepted") and has_source_geom and same_sha and same_geom
-        assert layer == f"source_footprints:{source}" and origin == "external_reference" and pipeline_version == "1.3.0"
+        assert layer == f"source_footprints:{source}" and origin == "external_reference" and pipeline_version == "1.3.1"
         assert footprint_id.startswith({"google": "gob:", "microsoft": "msb:", "project": "prj:"}[source])
         # the four identifiers are four different things
         cid = d.candidate(name, source)
@@ -732,7 +732,7 @@ def test_d2_ambiguous_cases_are_decided_by_the_existing_adjudication_and_no_3d_i
 
 def test_the_pipeline_keeps_project_held_footprints_as_their_own_source_and_is_unchanged_without_them(d_runs):
     man = d_runs["manifest_a"]
-    assert man["pipeline_version"] == "1.3.0" and set(man["sources"]) == {"google", "microsoft", "osm", "project"}
+    assert man["pipeline_version"] == "1.3.1" and set(man["sources"]) == {"google", "microsoft", "osm", "project"}
     prj = man["sources"]["project"]
     assert (prj["source_id"], prj["source_release"], prj["licence_id"]) == ("footprints.project_held", PROJECT_RELEASE, "licence:project_held")
     files = [o["path"] for o in man["outputs"] if o.get("source_key") == "project"]

@@ -58,7 +58,8 @@ def _require_admin(token: str | None) -> None:
 
 class RefreshRequest(BaseModel):
     aoi: str
-    track: str = "ASCENDING/57"
+    # None: the AOI's one configured ascending track (scripts/aois.resolve_track); a county tile must name it.
+    track: str | None = None
     tracks: str = "both"
     # When True, skip HyP3/clip/reproject and resume at the MintPy gate → join.
     # Use after copying OpenSARLab SBAS outputs back to disk.
@@ -87,7 +88,8 @@ async def trigger_refresh(
 
 class RebuildRequest(BaseModel):
     aoi: str
-    track: str = "ASCENDING/57"
+    # None: the track the ACTIVE generation recorded for the AOI (tasks.rebuild_aoi).
+    track: str | None = None
 
 
 @app.post("/admin/request-rebuild")

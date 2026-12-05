@@ -68,15 +68,26 @@ The tenant-isolation mechanism is still the owner's decision (OD-27 / OD-28):
   action — e.g. `unlinked` for a `link` —, an entry without its `source_state`, a wrong entry count, a bad hash,
   another source, a dry run). An **entry** whose state is no longer the shop's — the owner moved, placed or removed the
   point after the export — is stale: it is refused for that one shop (nothing changes; listed under `skipped_stale`)
-  while the current entries apply. So an unlink answer only ever reaches a shop that has no point now, in the exported
+  while the current entries apply; the release is then `partial` (exit 3), never an unqualified success. So an unlink answer only ever reaches a shop that has no point now, in the exported
   revision, and an old result cannot undo a newer association. The shop's row is locked while a result is applied and
   while its owner edits the location. A document hash proves integrity, not currency — and neither authenticates the
   twin: the result file is not signed; its handling stays an operator responsibility.
 - Every identity write appends a row to `business_identity_events` (who, what, when); the runtime role cannot update
   or delete it. For the operator tools the "who" is honest about what it is: `actor` is the label the operator typed
   (`--actor`, required, **not verified**), and `detail.recorded_by` holds what the system verified — the database
-  login the tool connected as and the operating-system account. Today that is a shared credential, not a person:
-  Commerce has no per-operator identity, and who may accept a building review is an open owner decision (OD-30).
+  login the tool connected as and the operating-system account — supporting evidence, not a person.
+- **Who may accept a building review (OD-30 direction, 2026-12-05):** only a reviewer the Project Owner designated
+  (`building_references designate-reviewer` / `withdraw-reviewer`, migration credential only; append-only
+  `building_reviewer_designations`; nobody by default), identified by the subject Weespas verified from the
+  operator's own Commerce token (`accept REVIEW_ID --actor … --token-file FILE`). Refusals are recorded. No role
+  (staff, admin) grants it.
+- **Release outcome of `apply`:** `status: complete` → exit 0; `status: partial` (a stale entry was NOT applied) →
+  exit 3, run another round; refused → exit 2.
+- **Tenant isolation at the database (OD-27 / OD-28):** every table has row-level security; each request's
+  transactions carry the verified principal; cross-shop purposes run on their own roles
+  (`COMMERCE_SWEEPER_DATABASE_URL`, `COMMERCE_REFERENCES_DATABASE_URL`, `COMMERCE_STAFF_DATABASE_URL`,
+  `COMMERCE_RANKING_DATABASE_URL`, `COMMERCE_WEESSTOCK_DATABASE_URL`; refused in production when unset).
+  [docs/commerce/tenant-isolation.md](../docs/commerce/tenant-isolation.md).
 
 Routes (all through the Weespas session authority; the business routes need the owner's `create:trades` token and
 answer another owner's business exactly like one that does not exist — 404):

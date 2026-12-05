@@ -157,7 +157,9 @@ def reproject_aoi(aoi_code: str, force: bool = False, src_root: Path | None = No
     if not src_aoi.is_dir():
         raise FileNotFoundError(f"no HyP3 products for AOI '{aoi_code}' at {src_aoi}")
 
-    pairs = sorted(p for p in src_aoi.iterdir() if p.is_dir())
+    # Hidden directories are never products: the slice mosaic builds a product aside as `.<name>.tmp-…` and
+    # moves the previous one aside as `.<name>.prev-…` while swapping (scripts/mosaic_slices.py).
+    pairs = sorted(p for p in src_aoi.iterdir() if p.is_dir() and not p.name.startswith("."))
     if not pairs:
         raise FileNotFoundError(f"no pair dirs under {src_aoi}")
 

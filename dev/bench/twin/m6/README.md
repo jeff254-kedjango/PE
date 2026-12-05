@@ -23,6 +23,10 @@ npx --no-install 3d-tiles-validator --tilesetFile <OUTPUT>/tileset.json --report
 
 # diagnostics (they explain a result; they are not acceptance measurements)
 ./run-profile.sh LC <TILES> <TERRAIN> <RESULTS> timeline-deck fpsprobe-deck clicks-deck cpuprofile-deck layercost-deck gputrace-deck
+
+# constrained-client diagnostic (2026-12-05): CPU throttling and a phone-sized viewport — never acceptance
+PE_BENCH_LOCATIONS=nairobi-core,mombasa-rural,nakuru-periurban PE_BENCH_N_CONSTRAINED=2 \
+  ./run-profile.sh LC <TILES> <TERRAIN> <RESULTS> constrained-deck
 ```
 
 **No browser window appears.** The measurements need the GPU, and only a headed Chromium reaches it here — so the
@@ -60,7 +64,14 @@ the empty page's own frame cadence; `clicks` — the P-10 clicks with what was u
 showed recorded per attempt; `cpuprofile` — where the page's main thread spends the camera path, which WebGL calls
 block, and the frames with and without tiles loading; `layercost` — what a new layer costs the GPU (one triangle
 against a full tile) and whether downloads alone slow the frames; `gputrace` — the GPU process's longest tasks.
-`PE_BENCH_LOCATIONS=a,b` narrows P-07 / timeline to some locations for a diagnostic on a partial output (an
+`constrained` (2026-12-05) — the first 3D load on an **emulated** constrained client: the LC viewport as it is and
+with Chromium's CPU throttling at 4× and 6× (CDP `Emulation.setCPUThrottlingRate`, which slows the page's renderer;
+Chromium does not document whether dedicated workers are slowed too), and a phone-sized viewport (412 × 915 CSS px,
+device pixel ratio 2.625, mobile, touch) at 4×; per load time to `twin:3d-usable`, the main thread's long tasks before
+it, the JS heap at usable and the tab's resident memory (peak during the load, and at usable). `PE_BENCH_CONSTRAINED`
+(JSON) replaces the profiles. 05 §1.1 does not use CPU throttling: this is a diagnostic of how the client behaves when
+the CPU is the limit, **not** a phone measurement (a phone's GPU, memory limit, thermal behaviour and browser differ)
+and never acceptance evidence. `PE_BENCH_LOCATIONS=a,b` narrows P-07 / timeline / constrained to some locations for a diagnostic on a partial output (an
 acceptance run uses all nine).
 
 **The path before and the path after a change, by one build (2026-12-04, 14 §14).** `PE_BENCH_CLIENT=baseline`

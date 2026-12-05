@@ -123,8 +123,20 @@ test('a signed-in user who is not a reviewer sees identities, not the review wor
   const hierarchy = await api(tok, `/v1/assets/${state.assets.FAR}/hierarchy`);
   expect(hierarchy.body.restricted_relations).toBe('not_disclosed');
   expect(JSON.stringify(hierarchy.body)).not.toContain(state.units.dwelling);
-  const asReviewer = await api(await token('weespas-user-0042', 'staff'), `/v1/assets/${state.assets.FAR}/hierarchy`);
-  expect(asReviewer.body.restricted_relations).toBe('withheld');             // a reviewer is told; reading them needs a reason
+  // twin 0018 (2026-12-05): whether a building HAS dwelling records is itself restricted — the database no longer tells
+  // the API's read credential either. A reviewer is told the same as everyone else, and learns it only by an audited
+  // read with a stated reason (one audit row, in the same transaction as the read).
+  const staffTok = await token('weespas-user-0042', 'staff');
+  const asReviewer = await api(staffTok, `/v1/assets/${state.assets.FAR}/hierarchy`);
+  expect(asReviewer.body.restricted_relations).toBe('not_disclosed');
+  expect(JSON.stringify(asReviewer.body)).not.toContain(state.units.dwelling);
+  const audited = await api(staffTok, `/v1/assets/${state.assets.FAR}/hierarchy?include_restricted=true`,
+                            { headers: { 'X-Access-Reason': 'e2e: verifying the audited restricted read' } });
+  expect(audited.status).toBe(200);
+  expect(audited.body.restricted_relations).toBe('included');
+  expect(JSON.stringify(audited.body)).toContain(state.units.dwelling);
+  const noReason = await api(staffTok, `/v1/assets/${state.assets.FAR}/hierarchy?include_restricted=true`);
+  expect(noReason.status).toBe(400);                                         // reading them needs a reason
   // nothing reviewer-only was even requested …
   expect(calls.filter((p) => /review-queue|match-proposals|adjudications|candidates/.test(p))).toEqual([]);
   // … and asking anyway is refused by the API

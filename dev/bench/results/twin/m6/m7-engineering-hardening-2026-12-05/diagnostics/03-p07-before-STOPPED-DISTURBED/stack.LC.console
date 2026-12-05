@@ -1,0 +1,34 @@
+processing_run_id m4run-ea6533346d129d82 (pipeline 1.3.1, build m4build-a2d94e10f485eb66); execution directory /tmp/twin-e2e-4hvlohwv/out/m4run-ea6533346d129d82-20261205T194927Z
+[boundaries] start
+[boundaries] complete in 0.2s (process peak RSS 129 MB)
+[ingest:google] start
+google tile 183: 40 rows read, 39 inside the prefilter bbox
+google tile 185: 2 rows read, 2 inside the prefilter bbox
+[ingest:google] complete in 0.7s (process peak RSS 176 MB)
+[ingest:microsoft] start
+microsoft tile 300110102: 29 lines read, 28 inside the prefilter bbox
+microsoft tile 300111202: 2 lines read, 2 inside the prefilter bbox
+[ingest:microsoft] complete in 0.6s (process peak RSS 183 MB)
+[ingest:osm] start
+osm: 8 building ways + 13 building relations in the extract; 7 ways and 13 relations have a node inside the prefilter bbox; relations: {'built': 4, 'osm_missing_nodes': 1, 'osm_relation_inner_ring_outside_outer': 1, 'osm_relation_member_missing': 1, 'osm_relation_member_role_unsupported': 2, 'osm_relation_member_type_unsupported': 1, 'osm_relation_outer_rings_overlap': 1, 'osm_relation_ring_not_closed': 1, 'osm_relation_type_unsupported': 1}
+[ingest:osm] complete in 0.8s (process peak RSS 184 MB)
+[footprints] start
+footprints: geometry normalised in 0.1s
+footprints: extent join in 0.3s
+footprints: county membership resolved in 0.0s
+footprints: footprint table built in 0.1s
+footprints: source occurrences resolved in 0.1s
+[footprints] complete in 0.6s (process peak RSS 184 MB)
+[matching] start
+[matching] complete in 0.2s (process peak RSS 184 MB)
+[candidates] start
+[candidates] complete in 0.3s (process peak RSS 184 MB)
+[export] start
+[export] complete in 0.7s (process peak RSS 184 MB)
+[reports] start
+[reports] complete in 0.5s (process peak RSS 184 MB)
+run complete: /tmp/twin-e2e-4hvlohwv/out/m4run-ea6533346d129d82-20261205T194927Z
+[twin-e2e] database seeded in 31.9s: {'identities': 43, 'open_review_items': 13, 'registration': {'created': 34, 'held_for_review': 11, 'not_eligible': 2}, 'proposals_stored': 15}
+[twin-e2e] 3D content: tiles /home/christinendungu/.local/share/pe-m6-tiles/m4run-315a9a014dfc261d-lod1-v4-ellipsoidal-s804e651c · terrain /home/christinendungu/.local/share/pe-m6-tiles/terrain-v2-ellipsoidal-s804e651c · 56 synthetic buildings, 43 with a TEST identity
+[twin-e2e] stack ready in 131.1s: web http://127.0.0.1:50825 · twin API http://127.0.0.1:58081 · TEST authority http://127.0.0.1:37755
+[twin-e2e] --keep-running: Ctrl-C (or SIGTERM) to stop

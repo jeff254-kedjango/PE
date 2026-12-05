@@ -301,6 +301,13 @@ def check_bundle(doc) -> dict:
     return doc
 
 
+def _identity_status(cur, wsp_id: str) -> Optional[str]:
+    """The lifecycle status of an identity (active | retired | demolished | split | merged), or None if unknown."""
+    cur.execute("SELECT status FROM asset WHERE wsp_id = %s", (wsp_id,))
+    row = cur.fetchone()
+    return row[0] if row else None
+
+
 def apply_bundle(engine, doc: dict, *, dry_run: bool = False, replace: bool = False) -> dict:
     """Register every reference of a checked bundle, each in its own transaction, in the bundle's order. Idempotent:
     applying the same bundle again changes nothing (`already_linked` / `not_linked`). `dry_run` decides every outcome
@@ -321,6 +328,13 @@ def apply_bundle(engine, doc: dict, *, dry_run: bool = False, replace: bool = Fa
                 out = link_tx(cur, source_id=src, external_id=r["external_id"], source_version=version, actor=actor, reason=reason,
                               wsp_id=r.get("wsp_id"), lon=r.get("lon"), lat=r.get("lat"),
                               match_confidence=r.get("match_confidence"), replace=replace)
+            # The lifecycle status of every identity an outcome names, read in the same transaction: an identity can
+            # have ended (retired — incl. a D-1 withdrawal —, demolished, split, merged) while a reference to it stays
+            # open, and a consumer must not present an ended identity as a building's current one (InSAR
+            # building_references honours `asset_status`; 2026-12-05).
+            for key, status_key in (("wsp_id", "asset_status"), ("open_reference", "open_reference_status")):
+                if out.get(key):
+                    out[status_key] = _identity_status(cur, out[key])
             if dry_run:
                 raise _Rollback(out)
             return out

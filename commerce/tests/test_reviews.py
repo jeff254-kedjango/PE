@@ -157,6 +157,12 @@ def test_seller_rating_aggregate_and_list(client):
     assert page["summary"]["count"] == 2
     assert page["summary"]["average"] == 4.0
     assert len(page["items"]) == 2
+    # the public list carries no customer information: neither the reviewer's account id nor the order (2026-12-05)
+    raw = client.get(f"/api/v1/sellers/{seller_id}/reviews", headers=_auth("someone-else")).text
+    for item in page["items"]:
+        assert set(item) == {"id", "seller_id", "listing_id", "rating", "body", "created_at"}
+    for secret in ("buyer-a1", "buyer-a2", oid1, oid2):
+        assert secret not in raw
 
 
 def test_unrated_seller_is_empty_summary(client):

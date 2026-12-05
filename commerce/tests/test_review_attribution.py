@@ -4,8 +4,9 @@
 log keeps the row from being rewritten afterwards — it never made the label true. What exists today
 that the system itself can vouch for is the DATABASE LOGIN the tool is connected as and the OPERATING-
 SYSTEM ACCOUNT running it; Commerce has no per-operator identity (the Weespas token roles ``staff`` /
-``admin`` gate HTTP moderation routes, not this tool, and who may accept a review is the open owner
-decision OD-30). So the audit row now records both, separately, and says which is which:
+``admin`` gate HTTP moderation routes, not this tool). So the audit row records both, separately, and says which
+is which (since 2026-12-05 the decision itself also needs a reviewer the Project Owner DESIGNATED, identified by the
+subject Weespas verified — OD-30 direction, tests/test_reviewer_designation.py; these tests run as such a reviewer):
 
     event.actor                      the label, as typed (cleaned) — NOT verified
     event.detail.actor_label_verified   false
@@ -58,12 +59,12 @@ def _expected_principal(db) -> dict:
             "os_user": pwd.getpwuid(os.geteuid()).pw_name}
 
 
-def test_an_accepted_review_records_the_label_and_the_verified_principal_separately(client, db_session, monkeypatch):
+def test_an_accepted_review_records_the_label_and_the_verified_principal_separately(client, db_session, monkeypatch, designated_reviewer):
     shop_id, review_id = _open_review(client, db_session)
     # the environment is not evidence either: a spoofed login name changes nothing that is recorded
     for name in ("LOGNAME", "USER", "LNAME", "USERNAME"):
         monkeypatch.setenv(name, "root")
-    out = bi.accept_review(db_session, review_id, actor="  ops:   C.  Wanjiru ")
+    out = bi.accept_review(db_session, review_id, actor="  ops:   C.  Wanjiru ", reviewer=designated_reviewer[0])
     expected = _expected_principal(db_session)
 
     assert (out["accepted"], out["state"], out["resolved_by"]) == (True, "accepted", "ops: C. Wanjiru")
@@ -84,13 +85,13 @@ def test_an_accepted_review_records_the_label_and_the_verified_principal_separat
         assert recorded["db_session_user"].endswith("commerce_app")
 
 
-def test_two_different_labels_from_the_same_credential_are_recorded_as_the_same_principal(client, db_session):
+def test_two_different_labels_from_the_same_credential_are_recorded_as_the_same_principal(client, db_session, designated_reviewer):
     """Anybody holding the credential can type any name: the log must show that the two acceptances
     came from ONE verified principal, whatever the labels claim."""
     _, first = _open_review(client, db_session, "owner-1")
-    bi.accept_review(db_session, first, actor="Alice (operations)")
+    bi.accept_review(db_session, first, actor="Alice (operations)", reviewer=designated_reviewer[0])
     _, second = _open_review(client, db_session, "owner-2")
-    bi.accept_review(db_session, second, actor="Bob (support)")
+    bi.accept_review(db_session, second, actor="Bob (support)", reviewer=designated_reviewer[0])
     events = sorted(_events(db_session, "shop_building_review_accepted"), key=lambda e: e.actor)
     assert [e.actor for e in events] == ["Alice (operations)", "Bob (support)"]
     principals = [json.loads(e.detail)["recorded_by"] for e in events]
@@ -99,11 +100,11 @@ def test_two_different_labels_from_the_same_credential_are_recorded_as_the_same_
 
 
 @pytest.mark.parametrize("actor", ["", "   ", None, 7, "x" * 201, "ops\x00root", "ops\x1b[31m", "line one\x07"])
-def test_a_missing_or_unprintable_label_is_refused_and_nothing_is_written(client, db_session, actor):
+def test_a_missing_or_unprintable_label_is_refused_and_nothing_is_written(client, db_session, actor, designated_reviewer):
     shop_id, review_id = _open_review(client, db_session)
     events = db_session.query(BusinessIdentityEvent).count()
     with pytest.raises(bi.Refused):
-        bi.accept_review(db_session, review_id, actor=actor)
+        bi.accept_review(db_session, review_id, actor=actor, reviewer=designated_reviewer[0])
     db_session.expire_all()
     shop = db_session.query(Shop).filter(Shop.id == shop_id).one()
     assert (shop.wsp_id, shop.building_identity_status) == (WSP_A, "review")
@@ -111,13 +112,13 @@ def test_a_missing_or_unprintable_label_is_refused_and_nothing_is_written(client
     assert db_session.query(BusinessIdentityEvent).count() == events
 
 
-def test_a_label_with_line_breaks_is_stored_as_one_line(client, db_session):
+def test_a_label_with_line_breaks_is_stored_as_one_line(client, db_session, designated_reviewer):
     _, review_id = _open_review(client, db_session)
-    out = bi.accept_review(db_session, review_id, actor="ops\n2026-12-05 accepted by: somebody else")
+    out = bi.accept_review(db_session, review_id, actor="ops\n2026-12-05 accepted by: somebody else", reviewer=designated_reviewer[0])
     assert out["resolved_by"] == "ops 2026-12-05 accepted by: somebody else"      # one row, one line: no forged second entry
 
 
-def test_the_review_a_result_opens_records_which_credential_applied_it(client, db_session):
+def test_the_review_a_result_opens_records_which_credential_applied_it(client, db_session, designated_reviewer):
     _open_review(client, db_session)
     event = _events(db_session, "shop_building_review_opened")[0]
     detail = json.loads(event.detail)
@@ -126,11 +127,11 @@ def test_the_review_a_result_opens_records_which_credential_applied_it(client, d
     assert {k: detail["recorded_by"][k] for k in expected} == expected
 
 
-def test_the_attribution_cannot_be_rewritten_by_the_credential_that_wrote_it(client, db_session):
+def test_the_attribution_cannot_be_rewritten_by_the_credential_that_wrote_it(client, db_session, designated_reviewer):
     """PostgreSQL, as the runtime role (the role the tool connects as): the event is INSERT-only. On
     SQLite there are no privileges — the statement is only checked to be the one refused in production."""
     _, review_id = _open_review(client, db_session)
-    bi.accept_review(db_session, review_id, actor="ops")
+    bi.accept_review(db_session, review_id, actor="ops", reviewer=designated_reviewer[0])
     db_session.rollback()
     statements = ("UPDATE business_identity_events SET actor = 'somebody else'",
                   "DELETE FROM business_identity_events",
@@ -145,7 +146,7 @@ def test_the_attribution_cannot_be_rewritten_by_the_credential_that_wrote_it(cli
     assert [e.actor for e in _events(db_session, "shop_building_review_accepted")] == ["ops"]
 
 
-def test_a_review_is_not_accepted_once_any_writer_changed_the_shops_point(client, db_session):
+def test_a_review_is_not_accepted_once_any_writer_changed_the_shops_point(client, db_session, designated_reviewer):
     """The owner's edit supersedes the review (tests/test_building_reference_binding.py). A writer that
     goes around the service — here a direct UPDATE — leaves the review open, but the database counted
     the change: the review was filed for another location state and is refused."""
@@ -153,7 +154,7 @@ def test_a_review_is_not_accepted_once_any_writer_changed_the_shops_point(client
     db_session.execute(text("UPDATE shops SET lat = -1.4, lng = 36.9 WHERE id = :i"), {"i": shop_id})
     db_session.commit()
     with pytest.raises(bi.Refused, match="no longer in the state"):
-        bi.accept_review(db_session, review_id, actor="ops")
+        bi.accept_review(db_session, review_id, actor="ops", reviewer=designated_reviewer[0])
     db_session.expire_all()
     shop = db_session.query(Shop).filter(Shop.id == shop_id).one()
     assert (shop.wsp_id, shop.building_identity_status) == (WSP_A, "review")
@@ -167,14 +168,17 @@ def cli_db(db_session, monkeypatch):
     return db_session
 
 
-def test_cli_accept_prints_the_label_as_unverified_next_to_the_recorded_principal(client, cli_db, capsys):
+def test_cli_accept_prints_the_label_as_unverified_next_to_the_recorded_principal(client, cli_db, capsys,
+                                                                                  designated_reviewer, tmp_path):
     _, review_id = _open_review(client, cli_db)
     cli_db.rollback()
-    assert cli.main(["accept", review_id, "--actor", "ops: reviewer"]) == 0
+    token_file = tmp_path / "token"
+    token_file.write_text(designated_reviewer[1])
+    assert cli.main(["accept", review_id, "--actor", "ops: reviewer", "--token-file", str(token_file)]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["attribution"]["actor_label"] == "ops: reviewer" and out["attribution"]["actor_label_verified"] is False
     assert out["attribution"]["recorded_by"]["os_uid"] == os.geteuid()
-    assert cli.main(["accept", review_id, "--actor", "\x1b[2J"]) == 2
+    assert cli.main(["accept", review_id, "--actor", "\x1b[2J", "--token-file", str(token_file)]) == 2
     assert "refused" in capsys.readouterr().err
     with pytest.raises(SystemExit):                                              # the label stays required
         cli.main(["accept", review_id])

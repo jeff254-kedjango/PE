@@ -187,11 +187,14 @@ def test_privileged_commands_require_the_confirmed_target(pg_cluster, legacy_pos
 @pytest.mark.parametrize("svc", ["weespas", "commerce"])
 def test_the_role_model_has_exactly_the_required_roles_and_attributes(pg_cluster, svc):
     base = P.MODELS[svc]
-    assert len(base.all_roles) == {"weespas": 6, "commerce": 4}[svc]
+    # COMMERCE: the separated runtime roles of the Commerce isolation work (owner decisions OD-27 / OD-28,
+    # 2026-12-05): readwrite app / sweeper / references / staff, readonly ranking / weesstock.
+    assert len(base.all_roles) == {"weespas": 6, "commerce": 9}[svc]
     assert set(base.all_roles) == {
         "weespas": {"weespas_owner", "weespas_migrator", "weespas_app", "weespas_worker", "weespas_authority",
                     "weespas_backup"},
-        "commerce": {"commerce_owner", "commerce_migrator", "commerce_app", "commerce_backup"}}[svc]
+        "commerce": {"commerce_owner", "commerce_migrator", "commerce_app", "commerce_sweeper", "commerce_references",
+                     "commerce_staff", "commerce_ranking", "commerce_weesstock", "commerce_backup"}}[svc]
     tag = uuid.uuid4().hex[:6]
     model = base.with_prefix(f"m{tag}_")
     db = f"rm_{tag}"

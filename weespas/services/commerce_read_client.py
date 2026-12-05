@@ -34,6 +34,8 @@ logger = logging.getLogger(__name__)
 _SHOPS_BY_PROPERTY_PATH = "/api/v1/shops/by-property"
 # The single-shop → owning-seller lookup (§8.1b pair-radiate). Same source-of-path convention.
 _SHOP_SELLER_PATH = "/api/v1/shops/{shop_id}/seller"
+# The scope Commerce requires on that route (commerce/routers/sellers.py SHOP_OWNER_RESOLVE_SCOPE).
+SHOP_OWNER_RESOLVE_SCOPE = "resolve:shop-owner"
 # M5.2 Workstream 2 — shops by the twin's permanent building identity (`wsp_id`), and one shop's
 # building. Same source-of-path convention.
 _SHOPS_BY_BUILDING_PATH = "/api/v1/shops/by-building"
@@ -105,8 +107,11 @@ def seller_uuid_for_shop(user_id: str, role: str, shop_id: str, *,
     degrade to buyer-local glow (skip the publish) rather than error the whole contact."""
     if not shop_id:
         return None
-    token = create_commerce_token(user_id, role, scopes=["read:feed"], epoch=epoch, sid=sid)
-    url = f"{settings.commerce_public_url}{_SHOP_SELLER_PATH.format(shop_id=shop_id)}"
+    # The owner's account id is an owner identifier: Commerce answers this route only to a token carrying the
+    # dedicated scope, which is minted HERE — server side, for this call — and never placed in the token a user
+    # receives (routers/commerce.py issues read:feed + create:trades).
+    token = create_commerce_token(user_id, role, scopes=[SHOP_OWNER_RESOLVE_SCOPE], epoch=epoch, sid=sid)
+    url = f"{settings.commerce_public_url}{_SHOP_SELLER_PATH.format(shop_id=quote(shop_id, safe=''))}"
     try:
         resp = requests.get(
             url,

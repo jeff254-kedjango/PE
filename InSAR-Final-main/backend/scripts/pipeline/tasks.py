@@ -46,6 +46,32 @@ def _track_safe(track: str) -> str:
     return track.replace("/", "_")
 
 
+def _track(aoi: str, track: str | None) -> str:
+    """An explicit track, or the AOI's one unambiguous default (scripts/aois.resolve_track). A county tile, or
+    an AOI without a single ascending track, needs an explicit track: StageError, never ASCENDING/57."""
+    from scripts.aois import TrackRequired, resolve_track
+    try:
+        return resolve_track(aoi, track)
+    except (TrackRequired, ValueError, KeyError) as e:
+        raise StageError(f"[track] {e}") from None
+
+
+def recorded_track(aoi: str) -> str | None:
+    """The track the ACTIVE generation's entry for `aoi` was joined from: the first stack of its measured
+    velocity (`source_id` = run-directory names `<aoi>_<FLIGHT>_<path>`, the main stack first); None when the
+    entry records none."""
+    from scripts import datasets
+    entry = (((datasets.load_active_manifest() or {}).get("aois") or {}).get(aoi)) or {}
+    src = str(((entry.get("layers") or {}).get("velocity") or {}).get("source_id") or "")
+    first = src.split(",")[0].strip()
+    prefix = f"{aoi}_"
+    if first.startswith(prefix):
+        flight, _, path = first[len(prefix):].partition("_")
+        if flight in ("ASCENDING", "DESCENDING") and path.isdigit():
+            return f"{flight}/{int(path)}"
+    return None
+
+
 def _run_module(module: str, args: list[str], *, stage: str, env: dict | None = None) -> str:
     """Run `python -m scripts.<module> <args>` from backend/, streaming output to
     the worker log. Returns combined stdout/stderr on success; raises StageError
@@ -119,7 +145,7 @@ def reproject(aoi: str) -> str:
 
 
 @app.task(name="insar.mintpy_gate")
-def mintpy_gate(aoi: str, track: str = "ASCENDING/57") -> str:
+def mintpy_gate(aoi: str, track: str | None = None) -> str:
     """OpenSARLab gate for the SBAS inversion.
 
     MintPy/ISCE cannot run on the laptop, so SBAS is executed on ASF OpenSARLab
@@ -131,6 +157,11 @@ def mintpy_gate(aoi: str, track: str = "ASCENDING/57") -> str:
     (If/when OpenSARLab submit+poll is automated — see analysis_two.md Phase 0
     decision point #3 — this task becomes the submit+poll call.)
     """
+    try:
+        track = _track(aoi, track)
+    except StageError:
+        if track is None:
+            raise
     run_dir = MINTPY_DIR / f"{aoi}_{_track_safe(track)}"
     # velocity.h5 (already-geocoded HyP3 input) or geo/geo_velocity.h5 (radar input).
     candidates = [run_dir / "velocity.h5", run_dir / "geo" / "geo_velocity.h5"]
@@ -145,17 +176,20 @@ def mintpy_gate(aoi: str, track: str = "ASCENDING/57") -> str:
 
 
 @app.task(name="insar.join")
-def join(aoi: str, track: str = "ASCENDING/57", rebuild_db: bool = True, publish: bool = False) -> str:
-    """Join MintPy outputs to footprints into a CANDIDATE dataset generation; `rebuild_db`
-    finalizes and validates it (docs/DATASETS.md). Only `publish` activates it — new satellite
-    data (refresh / rebuild_from_sbas) stays a candidate for an operator to review and activate
-    (`python -m scripts.datasets activate <id>`); the flag-triggered re-join publishes, because
-    it re-scores data that is already published. The API serves a new generation after a restart."""
-    args = ["--aoi", aoi, "--track", track]
+def join(aoi: str, track: str | None = None, rebuild_db: bool = True, publish: bool = False) -> str:
+    """Join MintPy outputs to footprints into a CANDIDATE dataset generation; `rebuild_db` finalizes and
+    validates it (docs/DATASETS.md) — the join applies the pre-join gates itself (GACOS, EPSG, no-data /
+    degenerate velocity, epochs, product completeness), and the manifest validator refuses a measured entry
+    without passing gate records. A Celery task NEVER activates: every candidate — new satellite data and the
+    flag-triggered re-join alike — becomes active only through the explicit activation path
+    (`python -m scripts.datasets activate <id>`). Until 2026-12-05 the flag-triggered re-join passed
+    `--publish` and activated whatever the MintPy directory held. `publish=True` is refused."""
+    if publish:
+        raise StageError("[join] a pipeline task never activates a generation: activate the validated candidate "
+                         "with `python -m scripts.datasets activate <id>`")
+    args = ["--aoi", aoi, "--track", _track(aoi, track)]
     if rebuild_db:
         args.append("--rebuild-db")
-        if publish:
-            args.append("--publish")
     return _run_module("scripts.join_insar", args, stage="join")
 
 
@@ -164,7 +198,7 @@ def join(aoi: str, track: str = "ASCENDING/57", rebuild_db: bool = True, publish
 # --------------------------------------------------------------------------
 
 @app.task(name="insar.refresh_aoi")
-def refresh_aoi(aoi: str, track: str = "ASCENDING/57", *, tracks: str = "both") -> str:
+def refresh_aoi(aoi: str, track: str | None = None, *, tracks: str = "both") -> str:
     """Enqueue the full ordered chain for one AOI and return the chain's id.
 
     Order mirrors _run_aoi_chain.sh + the runbook:
@@ -174,6 +208,7 @@ def refresh_aoi(aoi: str, track: str = "ASCENDING/57", *, tracks: str = "both") 
     downloading the portal email, so it's enqueued separately (gacos_submit).
     The chain halts cleanly at mintpy_gate until SBAS outputs exist.
     """
+    track = _track(aoi, track)
     sig = chain(
         hyp3_submit_watch.si(aoi, tracks),
         clip.si(aoi),
@@ -186,9 +221,10 @@ def refresh_aoi(aoi: str, track: str = "ASCENDING/57", *, tracks: str = "both") 
 
 
 @app.task(name="insar.rebuild_from_sbas")
-def rebuild_from_sbas(aoi: str, track: str = "ASCENDING/57") -> str:
-    """Resume the chain AFTER OpenSARLab SBAS is done: just gate + join. This is
+def rebuild_from_sbas(aoi: str, track: str | None = None) -> str:
+    """Resume the chain AFTER OpenSARLab SBAS is done: just gate + join (a candidate). This is
     the task to enqueue once velocity.h5 has been copied back."""
+    track = _track(aoi, track)
     sig = chain(mintpy_gate.si(aoi, track), join.si(aoi, track, True))
     return sig.apply_async().id
 
@@ -224,7 +260,7 @@ def _redis_client():
 
 
 @app.task(name="insar.request_rebuild")
-def request_rebuild(aoi: str, track: str = "ASCENDING/57") -> str:
+def request_rebuild(aoi: str, track: str | None = None) -> str:
     """Debounced entry point: ask for `aoi` to be rebuilt soon. Coalesces a burst
     of calls into one rebuild REBUILD_DEBOUNCE_SECONDS after the last call.
 
@@ -241,7 +277,7 @@ def request_rebuild(aoi: str, track: str = "ASCENDING/57") -> str:
 
 
 @app.task(name="insar._debounced_rebuild")
-def _debounced_rebuild(aoi: str, token: int, track: str = "ASCENDING/57") -> str:
+def _debounced_rebuild(aoi: str, token: int, track: str | None = None) -> str:
     """Fires after the debounce window. Runs the rebuild ONLY if `token` is still
     the latest request for this AOI — otherwise a newer request arrived during the
     window and will run its own deferred task, so this stale one is a no-op."""
@@ -254,16 +290,30 @@ def _debounced_rebuild(aoi: str, token: int, track: str = "ASCENDING/57") -> str
 
 
 @app.task(name="insar.rebuild_aoi")
-def rebuild_aoi(aoi: str, track: str = "ASCENDING/57") -> str:
+def rebuild_aoi(aoi: str, track: str | None = None) -> str:
     """Provenance-aware rebuild of ONE AOI's scored data (no debounce; the actual
-    work). Real 'insar' AOIs re-join from SBAS; synthetic/partial AOIs re-seed."""
+    work). Real 'insar' AOIs re-join from SBAS into a CANDIDATE (gated, validated, NOT activated — an
+    operator activates it); synthetic/partial AOIs re-seed.
+
+    The track of a re-join is the one the active generation recorded for the AOI (`recorded_track`), or the
+    explicit `track` — which must then agree with it. Until 2026-12-05 it was ASCENDING/57 for every AOI
+    (Mombasa is ASCENDING/159) and the re-join was published automatically."""
     from scripts.provenance import get_provenance
 
     prov = get_provenance(aoi)
     if prov == "insar":
         # Real data: re-join (gate + join). The seeder would refuse this AOI.
-        sig = chain(mintpy_gate.si(aoi, track), join.si(aoi, track, True, True))
-        return f"insar rebuild (re-join) enqueued for {aoi}: {sig.apply_async().id}"
+        recorded = recorded_track(aoi)
+        explicit = _track(aoi, track) if track is not None else None
+        if recorded and explicit and explicit != recorded:
+            raise StageError(f"[track] {aoi} was joined from {recorded}, not {track}: a rebuild re-joins the "
+                             "recorded stack; process another track with an explicit refresh")
+        use = recorded or explicit
+        if use is None:                     # never a default: the stack a rebuild re-joins is never guessed
+            raise StageError(f"[track] the active generation records no stack for {aoi}: name the track")
+        sig = chain(mintpy_gate.si(aoi, use), join.si(aoi, use, True, False))
+        return (f"insar rebuild (re-join → candidate, NOT activated) enqueued for {aoi} [{use}]: "
+                f"{sig.apply_async().id}")
     # get_provenance is never optimistic: an AOI whose active entry RECORDS measured layers but no
     # longer validates reads 'synthetic' here. Re-seeding would be skipped by the seeder's guard and
     # the task would still report success — the flag silently never applied. Fail loudly instead.

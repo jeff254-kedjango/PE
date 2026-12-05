@@ -29,14 +29,17 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import BinaryIO, Iterable, Optional
 
+from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
+from PE.weespas.core import db_context
 from PE.weespas.models.analytics import Favorite
 from PE.weespas.models.property_document import (
     AVAILABLE_VISIBILITIES, DEFAULT_VISIBILITY, EVENT_DELETED, KIND_FLOOR_PLAN,
     VALID_VISIBILITIES, VISIBILITY_INTERESTED, VISIBILITY_PRIVATE, VISIBILITY_PUBLIC,
     PropertyDocument, PropertyDocumentEvent,
 )
+from PE.weespas.models.property_document_security import PropertyDocumentAccessLog
 from PE.weespas.services import entitlement_service
 
 AVAILABILITY_WINDOW_MONTHS = 6      # the six months that start at the upload
@@ -311,6 +314,20 @@ def is_owner(user, prop) -> bool:
     return bool(user is not None and user.agent_id and prop.agent_id == user.agent_id)
 
 
+def interest(db: Session, user, prop) -> tuple[bool, bool]:
+    """(saved, unlocked): the two halves of `is_interested` — the second evaluated only when the first
+    is not enough. The routes tell the database (core/db_context.py) about a verified unlock, the one
+    half it cannot see itself (it lives in Redis)."""
+    if user is None:
+        return False, False
+    saved = (db.query(Favorite.id)
+             .filter(Favorite.user_id == user.id, Favorite.property_id == prop.id)
+             .first()) is not None
+    if saved:
+        return True, False
+    return False, bool(entitlement_service.is_revealed(user.id, prop.id))
+
+
 def is_interested(db: Session, user, prop) -> bool:
     """Is `user` an eligible interested user of this listing?
 
@@ -318,16 +335,10 @@ def is_interested(db: Session, user, prop) -> bool:
     user is signed in AND has either saved the listing (a `favorites` row) OR holds an ACTIVE
     location unlock for THIS listing (entitlement_service.is_revealed — it ends with its window,
     and is False when it cannot be checked). Either one is enough; neither is required with the
-    other. This function is the single place the rule lives: narrowing or widening it is an owner
-    decision, not an engineering one."""
-    if user is None:
-        return False
-    saved = (db.query(Favorite.id)
-             .filter(Favorite.user_id == user.id, Favorite.property_id == prop.id)
-             .first())
-    if saved is not None:
-        return True
-    return bool(entitlement_service.is_revealed(user.id, prop.id))
+    other. This function (with its two halves, `interest`) is the single place the rule lives:
+    narrowing or widening it is an owner decision, not an engineering one."""
+    saved, unlocked = interest(db, user, prop)
+    return saved or unlocked
 
 
 def can_access(db: Session, user, prop, doc: PropertyDocument, *,
@@ -372,7 +383,9 @@ def record_event(db: Session, doc: PropertyDocument, *, event_type: str, listing
     """INSERT one history row saying what holds for `doc` from `effective_at` (the document's
     visibility as it is now, the listing's state). Rows are never updated or deleted. A new row
     always follows the document's latest one, by a microsecond if the clock would not order them.
-    Flushes; the caller commits."""
+    Flushes (the document's own pending change first: the database accepts a history row only for a
+    visibility the document really has); the caller commits."""
+    db.flush()
     effective_at = _utc(effective_at)
     last = latest_event_at(db, doc.id)
     if last is not None and effective_at <= last:
@@ -385,6 +398,30 @@ def record_event(db: Session, doc: PropertyDocument, *, event_type: str, listing
     db.add(row)
     db.flush()
     return row
+
+
+# ===================== the access record =====================
+
+_RECORDED_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def _recorded_id(value) -> Optional[str]:
+    """An id as requested — kept only when it has the shape of an id (a refusal can name anything)."""
+    value = None if value is None else str(value)
+    return value if value is not None and _RECORDED_ID.fullmatch(value) else None
+
+
+def record_access(db: Session, action: str, outcome: str, *, property_id=None, document_id=None,
+                  detail: Optional[str] = None) -> None:
+    """Append one row to `property_document_access_log` in the session's current transaction (the
+    caller commits). The principal and the account are the session's document principal — the very
+    values the database's policy checks the row against. No title, file name, storage key or IP."""
+    principal = db_context.current(db)
+    db.execute(insert(PropertyDocumentAccessLog.__table__).values(
+        id=str(uuid.uuid4()), principal=principal.kind or "none", actor_user_id=principal.user_id or None,
+        property_id=_recorded_id(property_id), document_id=_recorded_id(document_id),
+        action=action, outcome=outcome, detail=(detail or None) and str(detail)[:64],
+    ))
 
 
 # ===================== storage: a private directory =====================
@@ -504,7 +541,7 @@ __all__ = [
     "ALLOWED_TYPES", "DocumentTooLarge", "VALID_VISIBILITIES", "add_months", "availability",
     "availability_block", "can_access", "check_storage_configuration", "confirmation_required",
     "delete_stored_file", "describe_choice", "describe_options", "download_filename",
-    "is_interested", "is_owner", "latest_event_at", "matches_declared_type", "plain_date",
+    "interest", "is_interested", "is_owner", "record_access", "latest_event_at", "matches_declared_type", "plain_date",
     "private_document_dir", "record_event", "required_available", "six_month_end",
     "store_stream", "stored_path",
 ]

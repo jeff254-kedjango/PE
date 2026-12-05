@@ -366,6 +366,9 @@ def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, pas
         def app():
             env = {**os.environ, **(app_env or {}),
                    "DATABASE_URL": _url_for(admin_url, target_db, model.readwrite[0], runtime_password),
+                   # the integrity checks read EVERY row (row-level security hides rows from the runtime role
+                   # without a principal); app_check runs them in a READ ONLY transaction on the RESTORED database
+                   "PE_INTEGRITY_DATABASE_URL": _url_for(admin_url, target_db),
                    "DATABASE_SCHEMA_STARTUP": "verify", "PYTHONDONTWRITEBYTECODE": "1"}
             env.pop("AUTHORITY_DATABASE_URL", None)
             argv = [sys.executable, "-m", "PE.ops.backup.app_check", service]
@@ -381,7 +384,13 @@ def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, pas
                 report["media_references"] = out.get("media")
             if r.returncode != 0 or not out.get("ok"):
                 raise DrillFailed(f"application check failed: {json.dumps(out)[:1500]}")
-            res = {"ready_status": out["ready_status"], "integrity": out["integrity"]}
+            # an integrity check that read fewer rows than the backup holds proved nothing about the rest
+            examined = out.get("examined") or {}
+            short = {t: {"examined": n, "restored": manifest["row_counts"].get(t)} for t, n in examined.items()
+                     if n != manifest["row_counts"].get(t)}
+            if short:
+                raise DrillFailed(f"the integrity checks did not examine every row: {short}")
+            res = {"ready_status": out["ready_status"], "integrity": out["integrity"], "examined": examined}
             if with_media:
                 m = out["media"]
                 res["media"] = {k: m.get(k) for k in ("mount_root", "references", "local_files_referenced", "resolved",

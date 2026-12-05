@@ -9,8 +9,9 @@ process has not run for this release: scripts/db_migrate.py), a required extensi
 geography columns) or pg_trgm (the search indexes) — is not installed,
 or the connected role is not a restricted runtime role: elevated attributes, owns an object, can
 SET ROLE an owner, may CREATE in the schema or the database, holds TRUNCATE / TRIGGER / REFERENCES,
-or may UPDATE / DELETE the append-only order event log or receipts. Findings name roles, tables and
-columns only — never a credential.
+or may UPDATE / DELETE the append-only order event log or receipts; or a commerce table lacks row-level
+security ENABLED and FORCED, a tenant policy, a context function or an aggregate view (core/rls.py — OD-27).
+Findings name roles, tables and columns only — never a credential.
 """
 from __future__ import annotations
 
@@ -54,12 +55,27 @@ def schema_findings(conn, *, stats: dict | None = None) -> list[str]:
 
 
 def verify_database(engine) -> None:
+    from PE.commerce.core import rls, tenancy
     with engine.connect() as conn:
         if conn.dialect.name != "postgresql":
             raise DatabaseNotReady([f"verify mode requires PostgreSQL (got {conn.dialect.name})"])
         findings = schema_findings(conn)
-        findings += runtime_self_check(conn, append_only=COMMERCE.append_only, guards=COMMERCE.guards)
+        findings += runtime_self_check(conn, append_only=COMMERCE.append_only, guards=COMMERCE.guards,
+                                       migration_only=COMMERCE.migration_only)
+        # OD-27: tenant isolation is the database's too — no table without row security ENABLED and FORCED.
+        findings += rls.findings(conn)
         conn.rollback()
+    # OD-28: the purpose credentials this process uses (staff, ranking, WeesStock) are restricted roles as well.
+    # Not configured → those routes answer 503 (never the runtime credential instead): reported, not fatal.
+    for purpose in ("staff", "ranking", "weesstock"):
+        eng = tenancy.purpose_engine(purpose)
+        if eng is None:
+            logger.warning("schema_check.purpose_not_configured purpose=%s (its routes answer 503)", purpose)
+            continue
+        with eng.connect() as conn:
+            findings += [f"{purpose} credential: {f}" for f in runtime_self_check(
+                conn, append_only=COMMERCE.append_only, guards=(), migration_only=COMMERCE.migration_only)]
+            conn.rollback()
     if findings:
         for f in findings:
             logger.error("schema_check.finding %s", f)

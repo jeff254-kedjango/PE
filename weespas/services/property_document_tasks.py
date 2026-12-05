@@ -18,6 +18,15 @@ reaches the owner only through the existing in-app inbox (services/notification_
 The two lead times are settings (core/config.py), defaults awaiting the owner's confirmation.
 
 Logs carry a document id and an exception type only — never a title, a file name or a path.
+
+DATABASE PATH (PostgreSQL row-level security, models/property_document_security.py). The sweep runs
+under the `retention` principal (core/db_context.py), which the database admits for the WORKER
+credential only and which shows exactly the floor plans that are not deleted (plus those it deleted
+itself) and their history — no other kind of document, no access log, no general read. Whatever this
+code decides, the database lets it delete a floor plan only when the DATABASE clock says its six
+months have ended and the stored history says it was never available to users in them, and it never
+lets it change a sharing choice (trg_property_documents_guard). Each reminder and deletion is
+recorded in property_document_access_log.
 """
 from __future__ import annotations
 
@@ -28,6 +37,7 @@ from typing import Optional
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
+from PE.weespas.core import db_context
 from PE.weespas.core.celery_app import celery_app
 from PE.weespas.core.config import settings
 from PE.weespas.core.database import SessionLocal
@@ -36,6 +46,10 @@ from PE.weespas.models.property import Property
 from PE.weespas.models.property_document import (
     AVAILABLE_VISIBILITIES, DELETION_NEVER_AVAILABLE, EVENT_DELETED, KIND_FLOOR_PLAN,
     PropertyDocument, PropertyDocumentEvent,
+)
+from PE.weespas.models.property_document_security import (
+    ACTION_RETENTION_AVAILABILITY_WARNING, ACTION_RETENTION_DELETED, ACTION_RETENTION_DELETION_WARNING,
+    ACTION_RETENTION_EXPECTATION_UNMET, OUTCOME_ALLOWED,
 )
 from PE.weespas.models.user import User
 from PE.weespas.services import notification_service
@@ -66,6 +80,12 @@ def _notify(db: Session, owner: Optional[User], doc: PropertyDocument, title: st
         link=f"/properties/{doc.property_id}",
     )
     return True
+
+
+def _record(db: Session, action: str, doc: PropertyDocument, detail: str) -> None:
+    """The access-log record of a reminder or deletion, in the same transaction as what it records."""
+    documents.record_access(db, action, OUTCOME_ALLOWED, property_id=doc.property_id, document_id=doc.id,
+                            detail=detail)
 
 
 def _how_to(doc: PropertyDocument, av: dict) -> str:
@@ -107,6 +127,7 @@ def _process(db: Session, doc: PropertyDocument, events: list, prop: Optional[Pr
                 db, doc, event_type=EVENT_DELETED, listing_active=av["listing_active"],
                 effective_at=now, detail=DELETION_NEVER_AVAILABLE,
             )
+            _record(db, ACTION_RETENTION_DELETED, doc, DELETION_NEVER_AVAILABLE)
             counts["deleted"] += 1
             if not _notify(db, owner, doc, "Your floor plan was deleted",
                            f"Your {label} was deleted because it was not made available to users "
@@ -122,6 +143,7 @@ def _process(db: Session, doc: PropertyDocument, events: list, prop: Optional[Pr
                 counts["owner_missing"] += 1
                 return False
             doc.expectation_unmet_notified_at = now
+            _record(db, ACTION_RETENTION_EXPECTATION_UNMET, doc, f"available_days={available_days}")
             counts["expectation_unmet_notified"] += 1
             return True
         return False
@@ -135,6 +157,7 @@ def _process(db: Session, doc: PropertyDocument, events: list, prop: Optional[Pr
                    f"If it is never made available to users, it will be deleted on {end_date}. "
                    f"To keep it, make it available before then. {_how_to(doc, av)}"):
             doc.deletion_warning_sent_at = now
+            _record(db, ACTION_RETENTION_DELETION_WARNING, doc, "owner_notified")
             counts["deletion_warnings"] += 1
             changed = True
         else:
@@ -162,6 +185,7 @@ def _process(db: Session, doc: PropertyDocument, events: list, prop: Optional[Pr
                 body += (f" If it is never made available to users, it will be deleted on {end_date}.")
             if _notify(db, owner, doc, "Make your floor plan available to users", body):
                 doc.availability_warning_sent_at = now
+                _record(db, ACTION_RETENTION_AVAILABILITY_WARNING, doc, "owner_notified")
                 counts["availability_warnings"] += 1
                 changed = True
             else:
@@ -177,6 +201,8 @@ def run_retention_sweep(db: Session, now: Optional[datetime] = None, limit: int 
     `owner_missing` counts notifications that had no account to go to (no user is linked to the
     listing's agent): the deletion rule is applied all the same; a reminder is left unsent so it
     goes out once an account exists."""
+    # The purpose-specific database path: every transaction of this session runs as `retention`.
+    db_context.bind(db, db_context.retention())
     now = documents._utc(now) if now is not None else documents._now()
     limit = max(1, min(int(limit), 1000))
     counts = {"examined": 0, "deleted": 0, "expectation_unmet_notified": 0,

@@ -108,15 +108,15 @@ def test_ac_c7_6_a_building_merge_moves_no_shop_and_merges_no_business(client, d
     assert len(_reviews(db_session)) == 2 and _identities(db_session) == before
 
 
-def test_accepting_a_review_moves_exactly_one_shop_by_a_named_person(client, db_session, two_buildings):
+def test_accepting_a_review_moves_exactly_one_shop_by_a_named_person(client, db_session, two_buildings, designated_reviewer):
     before = _identities(db_session)
     bi.apply_result(db_session, _twin_result([
         {"external_id": two_buildings["alpha"], "status": "already_linked", "wsp_id": WSP_B},
         {"external_id": two_buildings["beta"], "status": "already_linked", "wsp_id": WSP_B}]))
     alpha_review = _reviews(db_session, shop_id=two_buildings["alpha"])[0]
     with pytest.raises(bi.Refused):
-        bi.accept_review(db_session, alpha_review.id, actor="  ")       # nobody: refused
-    out = bi.accept_review(db_session, alpha_review.id, actor="ops: C. Wanjiru")
+        bi.accept_review(db_session, alpha_review.id, actor="  ", reviewer=designated_reviewer[0])       # nobody: refused
+    out = bi.accept_review(db_session, alpha_review.id, actor="ops: C. Wanjiru", reviewer=designated_reviewer[0])
     assert (out["state"], out["resolved_by"], out["proposed_wsp_id"]) == ("accepted", "ops: C. Wanjiru", WSP_B)
     assert _state(db_session, two_buildings["alpha"]) == (WSP_B, "linked")
     assert _state(db_session, two_buildings["beta"]) == (WSP_A, "review")       # the other shop waits for its own
@@ -129,7 +129,7 @@ def test_accepting_a_review_moves_exactly_one_shop_by_a_named_person(client, db_
         BusinessIdentityEvent.event == "shop_building_review_accepted").one()
     assert (event.actor, event.actor_kind, event.shop_id) == ("ops: C. Wanjiru", "operator", two_buildings["alpha"])
     with pytest.raises(bi.Refused):
-        bi.accept_review(db_session, alpha_review.id, actor="again")    # not open any more
+        bi.accept_review(db_session, alpha_review.id, actor="again", reviewer=designated_reviewer[0])    # not open any more
     # the next round confirms it and changes nothing
     again = bi.apply_result(db_session, _twin_result([
         {"external_id": two_buildings["alpha"], "status": "already_linked", "wsp_id": WSP_B}]))
@@ -138,7 +138,7 @@ def test_accepting_a_review_moves_exactly_one_shop_by_a_named_person(client, db_
 
 # ----------------------------- merge / split: the registry still holds the old reference -----------------------------
 
-def test_a_physical_merge_or_split_reported_as_conflict_is_filed_for_review(client, db_session, two_buildings):
+def test_a_physical_merge_or_split_reported_as_conflict_is_filed_for_review(client, db_session, two_buildings, designated_reviewer):
     """A was absorbed into B (or split, and the shop's point is in the child B): the twin still holds
     the reference to A and answers ``conflict`` — it changed nothing, and neither does commerce."""
     before = _identities(db_session)
@@ -151,7 +151,7 @@ def test_a_physical_merge_or_split_reported_as_conflict_is_filed_for_review(clie
         [("building_changed", WSP_A, WSP_B)]
     review = _reviews(db_session)[0]
     with pytest.raises(bi.Refused, match="settle the reference in the twin"):
-        bi.accept_review(db_session, review.id, actor="ops")            # the registry has not moved it
+        bi.accept_review(db_session, review.id, actor="ops", reviewer=designated_reviewer[0])            # the registry has not moved it
     assert _state(db_session, two_buildings["alpha"]) == (WSP_A, "conflict")
 
     # the registry settles it (link-references --replace): STILL not applied silently — a new review
@@ -163,7 +163,7 @@ def test_a_physical_merge_or_split_reported_as_conflict_is_filed_for_review(clie
     states = [(r.state, r.twin_outcome) for r in _reviews(db_session)]
     assert sorted(states) == [("open", "relinked"), ("superseded", "conflict")]
     open_review = _reviews(db_session, state="open")[0]
-    bi.accept_review(db_session, open_review.id, actor="ops")
+    bi.accept_review(db_session, open_review.id, actor="ops", reviewer=designated_reviewer[0])
     assert _state(db_session, two_buildings["alpha"]) == (WSP_B, "linked") and _identities(db_session) == before
 
 
@@ -212,7 +212,7 @@ def test_a_first_link_is_not_a_move_and_needs_no_review(client, db_session):
 
 # ----------------------------- the shop-location key at apply time -----------------------------
 
-def test_a_link_that_would_duplicate_a_sibling_shops_location_is_reported_not_applied(client, db_session):
+def test_a_link_that_would_duplicate_a_sibling_shops_location_is_reported_not_applied(client, db_session, designated_reviewer):
     business = _business(client, "owner-1", trading_name="Alpha")
     first = _shop(client, "owner-1", "Alpha 1", business_id=business["business_id"], floor="2", unit="7")
     second = _shop(client, "owner-1", "Alpha 2", business_id=business["business_id"], floor="2", unit="7")
@@ -226,11 +226,11 @@ def test_a_link_that_would_duplicate_a_sibling_shops_location_is_reported_not_ap
         [(second["id"], "duplicate_location", WSP_A)]
     review = _reviews(db_session)[0]
     with pytest.raises(bi.Refused, match="floor / unit"):
-        bi.accept_review(db_session, review.id, actor="ops")
+        bi.accept_review(db_session, review.id, actor="ops", reviewer=designated_reviewer[0])
     # the owner corrects the unit; then the link can be accepted
     assert client.patch(f"{API}/shops/{second['id']}/location", json={"unit": "8"},
                         headers=_auth("owner-1")).status_code == 200
-    bi.accept_review(db_session, review.id, actor="ops")
+    bi.accept_review(db_session, review.id, actor="ops", reviewer=designated_reviewer[0])
     assert _state(db_session, second["id"]) == (WSP_A, "linked")
     assert len(_by_building(client, [WSP_A])) == 3
 
@@ -244,7 +244,8 @@ def cli_db(db_session, monkeypatch):
     return db_session
 
 
-def test_cli_apply_reports_and_reviews_lists_and_accept_settles(client, cli_db, two_buildings, tmp_path, capsys):
+def test_cli_apply_reports_and_reviews_lists_and_accept_settles(client, cli_db, two_buildings, tmp_path, capsys,
+                                                                  designated_reviewer):
     before = _identities(cli_db)
     path = tmp_path / "result.json"
     path.write_text(json.dumps(_twin_result([
@@ -260,9 +261,14 @@ def test_cli_apply_reports_and_reviews_lists_and_accept_settles(client, cli_db, 
     assert (review["shop_id"], review["previous_wsp_id"], review["proposed_wsp_id"], review["state"]) == \
         (two_buildings["alpha"], WSP_A, WSP_B, "open")
 
-    assert cli.main(["accept", "no-such-review", "--actor", "ops"]) == 2
+    token_file = tmp_path / "reviewer.token"
+    token_file.write_text(designated_reviewer[1])
+    assert cli.main(["accept", "no-such-review", "--actor", "ops", "--token-file", str(token_file)]) == 2
     assert "refused" in capsys.readouterr().err
-    assert cli.main(["accept", review["review_id"], "--actor", "ops: reviewer"]) == 0
+    # OD-30: without the designated reviewer's verified identity the same accept is refused
+    assert cli.main(["accept", review["review_id"], "--actor", "ops: reviewer"]) == 2
+    assert "not authorised" in capsys.readouterr().err
+    assert cli.main(["accept", review["review_id"], "--actor", "ops: reviewer", "--token-file", str(token_file)]) == 0
     assert json.loads(capsys.readouterr().out)["accepted"] is True
     assert _state(cli_db, two_buildings["alpha"]) == (WSP_B, "linked")
     assert cli.main(["reviews"]) == 0 and json.loads(capsys.readouterr().out)["open_reviews"] == 0

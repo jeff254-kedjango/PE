@@ -63,6 +63,7 @@ class _DB:
     # (aoi_code, building_id) → wsp_id: the permanent building identities the twin LINKED for the
     # loaded generation (scripts/building_references.py). Empty when there is no map for it.
     identity: dict[tuple[str, int], str] = {}
+    identity_note: str | None = None      # why there are no links (no map, another generation's, …)
 
     def cursor(self) -> duckdb.DuckDBPyConnection:
         if self.con is None:
@@ -80,7 +81,36 @@ def _finite_or_none(x):
     return None if x is None or not math.isfinite(x) else x
 
 
-def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dict | None = None) -> bytes:
+# danger_level served for a building WITHOUT a tier: no measured pixel and no structural flag that gives one.
+# The Parquet holds NULL (scripts/join_insar.py since 2026-12-05); a generation joined earlier holds 0 (STABLE)
+# for those rows, which is served as no tier too. Never 0..4: an unobserved building is never "Stable".
+DANGER_NO_DATA = 255
+_FLAG_TIERS = (2, 3)                     # STRUCT_UNSAFE, STRUCT_AUTH_UNSAFE: the flags that set a tier
+
+
+def _identity_index(bids: np.ndarray, aoi_code: str, links: dict | None) -> tuple[np.ndarray, list[str]]:
+    """(per building: index into the AOI's wsp_id table or -1, the table). Several InSAR records linked to ONE
+    wsp_id share its index — they stay distinct rows (each with its own measurement and lineage); nothing is
+    merged here (docs/DATASETS.md "Building identity")."""
+    index = np.full(len(bids), -1, dtype=np.int32)
+    table: list[str] = []
+    if not links:
+        return index, table
+    pos: dict[str, int] = {}
+    mine = sorted((b, w) for (c, b), w in links.items() if c == aoi_code)
+    if mine:
+        rows = np.searchsorted(bids, np.array([b for b, _ in mine], dtype=bids.dtype))
+        for (b, w), r in zip(mine, rows.tolist()):
+            if r < len(bids) and int(bids[r]) == b:
+                if w not in pos:
+                    pos[w] = len(table)
+                    table.append(w)
+                index[r] = pos[w]
+    return index, table
+
+
+def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dict | None = None,
+                  identity: dict | None = None, identity_note: str | None = None) -> bytes:
     """Build one binary payload per AOI:
 
         [u32 header_len][header_json_utf8][packed binary arrays]
@@ -355,6 +385,15 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
     # (join_insar.py `dead` rows), so this is the canonical flag the frontend badge, heat-map and
     # CSV all key on.
     insar_measured_np = np.isfinite(velocity_sigma_np).astype(np.uint8)
+    # No tier where none was measured or flagged (DANGER_NO_DATA above): NULL, or a legacy 0 on an
+    # unmeasured building without an UNSAFE / AUTH_UNSAFE flag.
+    danger_null = t.column("danger_level").is_null().to_numpy(zero_copy_only=False)
+    danger_level_np = np.where(
+        danger_null | ((insar_measured_np == 0) & (danger_level_np == 0)
+                       & ~np.isin(structural_flag_state_np, _FLAG_TIERS)),
+        DANGER_NO_DATA, danger_level_np).astype(np.uint8)
+    # Canonical building identity (wsp_id) per building, from the twin's identity map of THIS generation.
+    wsp_index_np, wsp_table = _identity_index(bids_i64, aoi_code, identity)
     # Defensibility gate thresholds for THIS AOI, recomputed from the same σ array the pipeline
     # used (one source of truth: defensibility_thresholds). The frontend ConfidencePill tints each
     # building's σ against sigma_max so the colour bands track each AOI's own distribution.
@@ -381,6 +420,7 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
         ("danger_level",                danger_level_np),
         ("velocity_sigma_mm_yr",        velocity_sigma_np),
         ("insar_measured",              insar_measured_np),
+        ("wsp_index",                   wsp_index_np),
         ("velocity_ew_sigma_mm_yr",     velocity_ew_sigma_np),
         ("cohort_composite_pct",        cohort_comp_pct_np),
         ("cohort_shear_pct",            cohort_shear_pct_np),
@@ -489,6 +529,21 @@ def _build_bundle(con: duckdb.DuckDBPyConnection, aoi_code: str, provenance: dic
             # null when there is no validated generation.
             "quality":       (provenance or {}).get("quality"),
         },
+        # Canonical building identity: `wsp_index[i]` indexes `identity.wsp_ids` (-1 = unresolved: no wsp_id is
+        # invented). Valid for THIS generation only (scripts/building_references.py). This service does not see
+        # the twin's lifecycle: a wsp_id retired or withdrawn in the twin after the map was applied stays listed
+        # until the map is applied again — `lifecycle_checked` says so, and clients must not present it as current
+        # without the twin's answer.
+        "identity": {
+            "wsp_ids": wsp_table,
+            "linked": int((wsp_index_np >= 0).sum()),
+            "unresolved": int((wsp_index_np < 0).sum()),
+            "shared": int(sum(1 for c in np.bincount(wsp_index_np[wsp_index_np >= 0]) if c > 1))
+            if len(wsp_table) else 0,
+            "lifecycle_checked": False,
+            "note": identity_note,
+        },
+        "danger_no_data": DANGER_NO_DATA,
         "arrays":        arrays_meta,
     }
     header_bytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
@@ -596,6 +651,11 @@ def _load_dataset() -> duckdb.DuckDBPyConnection:
                             "quality": _static_quality(e)}
                      for code, e in manifest["aois"].items()}
     db.entries = dict(manifest["aois"])
+    # Permanent building identities (M5.2 Workstream 2): a side-file OUTSIDE the sealed generation, valid for
+    # this generation only. Absent / corrupt / another generation's → none, never a failure. Loaded BEFORE the
+    # bundles are built (they carry the wsp_id of every linked building); startup still stops if validation
+    # fails (finish), and then nothing is served.
+    db.identity, db.identity_note = building_references.load_identity_map(data_dir, ptr["generation_id"])
 
     def finish() -> None:
         t_finish = time.perf_counter()
@@ -624,10 +684,8 @@ def _load_dataset() -> duckdb.DuckDBPyConnection:
                       "data_dir": str(data_dir), "startup_validation": validation.report,
                       "audit_at_startup": {"consistent": audit["consistent"], "problems": audit["problems"][:5],
                                            "pending_intent": audit["pending_intent"]}}
-        # Permanent building identities (M5.2 Workstream 2): a side-file OUTSIDE the sealed generation,
-        # valid for this generation only. Absent / corrupt / another generation's → none, never a failure.
-        db.identity, why = building_references.load_identity_map(data_dir, db_gen)
-        print(f"[startup] building identities: {len(db.identity)} linked" + (f" ({why})" if why else ""))
+        print(f"[startup] building identities: {len(db.identity)} linked"
+              + (f" ({db.identity_note})" if db.identity_note else ""))
         _STARTUP["finish_ms"] = (time.perf_counter() - t_finish) * 1000
         print(f"[startup] serving dataset generation {db_gen} "
               "(" + ", ".join(f"{c}={p['status']}" for c, p in sorted(db.provenance.items())) + ")")
@@ -782,6 +840,7 @@ def _open_unversioned(path: Path, why: str) -> duckdb.DuckDBPyConnection:
     db.provenance = {}            # every AOI → 'synthetic' in its bundle: no manifest, no claim
     db.entries = {}
     db.identity = {}              # building_id is generation-scoped: no generation, no identities
+    db.identity_note = "no dataset generation: building identities are generation-scoped"
     return con
 
 
@@ -824,7 +883,7 @@ async def lifespan(_app: FastAPI):
         def build(code: str) -> bytes:
             cur = con.cursor()
             try:
-                return _build_bundle(cur, code, db.provenance.get(code))
+                return _build_bundle(cur, code, db.provenance.get(code), db.identity, db.identity_note)
             finally:
                 cur.close()
                 _return_freed_memory()

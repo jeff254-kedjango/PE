@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Bundle, BundleHeader, Classification, DataProvenance, FailureMode, DangerLevel, velocityAt, displacementAt, coherenceAt, horizontalVelocityAt, buildingSeries, bundleToCsv, isUnmeasured, freshnessState, generationLabel, qualityDisclosure, NO_DATA_LEGEND } from "../lib/bundle";
+import { Bundle, BundleHeader, Classification, DataProvenance, FailureMode, DangerLevel, velocityAt, displacementAt, coherenceAt, horizontalVelocityAt, buildingSeries, bundleToCsv, isUnmeasured, freshnessState, generationLabel, qualityDisclosure, NO_DATA_LEGEND, wspIdOf, identityLine } from "../lib/bundle";
 import { AoiSummary } from "../lib/useAois";
 import { meterExport } from "../lib/telemetry";
 import { ViewMode } from "./TopBar";
@@ -458,6 +458,14 @@ function SelectedBuilding({
         <div className="text-sm text-slate-400">Building #{bid}</div>
         {groundConfirmed && <ConfirmedBadge />}
       </div>
+      {/* Canonical identity (wsp_id) — from the twin's identity map of THIS dataset; "as linked": the twin's
+          current lifecycle (retired / withdrawn) is not visible here. Unresolved buildings say so. */}
+      <div data-testid="building-identity" className="mt-0.5 text-[10px] text-slate-500 break-all"
+           title={identityLine(bundle, row)}>
+        {wspIdOf(bundle, row)
+          ? <>{wspIdOf(bundle, row)} <span className="text-slate-600">· as linked, status not checked</span></>
+          : "No permanent identity linked (unresolved)"}
+      </div>
 
       <ClassificationBadge dangerLevel={dangerLevel} failureMode={failureMode} vEwEnd={ew_end} accel={accel}
         vSigma={vSigma} sigmaMax={bundle.header.sigma_max} unmeasured={unmeasured}
@@ -614,7 +622,7 @@ export function ClassificationBadge({
      vSigma: number; sigmaMax: number | null; unmeasured: boolean; classification?: number }) {
   // No InSAR measurement: a STABLE tier here is a placeholder, not an observation.
   // Missing data must never read as "ground stable" (life-safety honesty).
-  const noData = unmeasured && dangerLevel === DangerLevel.STABLE;
+  const noData = dangerLevel === DangerLevel.NO_DATA || (unmeasured && dangerLevel === DangerLevel.STABLE);
   // Measured, but the series is not a defensible trend (backend INSUFFICIENT_EVIDENCE: the tier is
   // capped, and a slow one stays in the STABLE tier). That is "we cannot say", not "stable".
   const insufficient = !unmeasured && classification === Classification.INSUFFICIENT_EVIDENCE;
@@ -657,7 +665,7 @@ export function ClassificationBadge({
            : "Monitor · slight movement";
       bg = "bg-amber-950/20 border-amber-400/40 text-amber-200";
       break;
-    default: // STABLE
+    default: // STABLE, or NO_DATA (no tier)
       text = noData ? "No data · ground movement not measured"
            : insufficient ? "Insufficient evidence · no defensible trend"
            : "Ground stable · no movement detected";

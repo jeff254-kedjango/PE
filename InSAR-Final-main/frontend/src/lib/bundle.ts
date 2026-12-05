@@ -105,6 +105,18 @@ export interface BundleHeader {
     processing_mode: string | null;
     quality?: DatasetQuality | null;
   };
+  /** Canonical building identity (wsp_id) of this generation's identity map: `wsp_index[i]` indexes `wsp_ids`
+   *  (-1 = unresolved). The InSAR service does not see the twin's lifecycle: `lifecycle_checked` is false, so a
+   *  wsp_id is shown "as linked", never as a confirmed current identity. Absent from an older backend. */
+  identity?: {
+    wsp_ids: string[];
+    linked: number;
+    unresolved: number;
+    shared: number;
+    lifecycle_checked: boolean;
+    note: string | null;
+  };
+  danger_no_data?: number;
   arrays: {
     name: string;
     dtype: ArrayDtype;
@@ -157,6 +169,9 @@ export const DangerLevel = {
   ELEVATED: 2,
   HIGH: 3,
   CRITICAL: 4,
+  // No tier: no measured pixel and no structural flag that sets one (backend DANGER_NO_DATA, 2026-12-05).
+  // Never painted, labelled or exported as STABLE.
+  NO_DATA: 255,
 } as const;
 export type DangerLevelCode = (typeof DangerLevel)[keyof typeof DangerLevel];
 
@@ -193,6 +208,7 @@ export interface Bundle {
   velocitySigmaMmYr:    Float32Array; // σ ≈ k*(1-γ); paired with velocityMmYr end-of-series
   velocityEwSigmaMmYr:  Float32Array; // σ on horizontal-drift; same coherence-driven model
   insarMeasured:        Uint8Array;   // 1 = InSAR measured this building, 0 = no data (no coherent pixel)
+  wspIndex:             Int32Array;   // index into header.identity.wsp_ids; -1 = unresolved (no wsp_id)
   cohortCompositePct:   Uint8Array;   // 0-100 percentile rank of composite_risk in peer cohort
   cohortShearPct:       Uint8Array;   // 0-100 percentile rank of |v_ew| in peer cohort
   cohortSize:           Uint16Array;  // # of buildings in this building's peer cohort
@@ -353,6 +369,9 @@ export function parseBundle(buf: ArrayBuffer): Bundle {
     insarMeasured:        (indexed["insar_measured"]           as Uint8Array)
                           ?? Uint8Array.from(indexed["velocity_sigma_mm_yr"] as Float32Array,
                                              (s) => (Number.isFinite(s) ? 1 : 0)),
+    // Canonical identity per building; an older backend sends none → every building unresolved.
+    wspIndex:             (indexed["wsp_index"]                as Int32Array)
+                          ?? new Int32Array(buildingId.length).fill(-1),
     cohortCompositePct:   indexed["cohort_composite_pct"]      as Uint8Array,
     cohortShearPct:       indexed["cohort_shear_pct"]          as Uint8Array,
     cohortSize:           indexed["cohort_size"]               as Uint16Array,
@@ -631,11 +650,45 @@ function csvNum(v: number, digits: number): string {
   return Number.isFinite(v) ? v.toFixed(digits) : "";
 }
 
-/** CSV tier label: STABLE on an unmeasured building is exported as NO_DATA. */
-export function dangerTierLabel(b: Bundle, i: number): string {
+/** True when the building has no tier: the backend's NO_DATA, or (an older generation) STABLE on an
+ *  unmeasured building. Such a building is never presented as stable. */
+export function hasNoTier(b: Bundle, i: number): boolean {
   const level = b.dangerLevel[i];
-  if (level === DangerLevel.STABLE && isUnmeasured(b, i)) return "NO_DATA";
-  return _DANGER_LABEL[level] ?? String(level);
+  return level === DangerLevel.NO_DATA || (level === DangerLevel.STABLE && isUnmeasured(b, i));
+}
+
+/** CSV tier label: no tier (NO_DATA, or STABLE on an unmeasured building) is exported as NO_DATA. */
+export function dangerTierLabel(b: Bundle, i: number): string {
+  if (hasNoTier(b, i)) return "NO_DATA";
+  const level = b.dangerLevel[i];
+  return _DANGER_LABEL[level] ?? "NO_DATA";
+}
+
+/** The canonical identity (wsp_id) of building row `i`, or null when the twin did not link it. */
+export function wspIdOf(b: Bundle, i: number): string | null {
+  const k = b.wspIndex?.[i] ?? -1;
+  return k >= 0 ? (b.header.identity?.wsp_ids?.[k] ?? null) : null;
+}
+
+/** How many InSAR records of this bundle carry the same wsp_id as row `i` (0 when unresolved). They are distinct
+ *  records — different footprints or stacks — and are never merged. O(n). */
+export function recordsSharingIdentity(b: Bundle, i: number): number {
+  const k = b.wspIndex?.[i] ?? -1;
+  if (k < 0) return 0;
+  let n = 0;
+  for (let j = 0; j < b.wspIndex.length; j++) if (b.wspIndex[j] === k) n++;
+  return n;
+}
+
+/** One line on the identity of building row `i`: its wsp_id "as linked" (the twin's current lifecycle state —
+ *  retired, withdrawn — is not visible to the InSAR service), or that it is unresolved. */
+export function identityLine(b: Bundle, i: number): string {
+  const w = wspIdOf(b, i);
+  if (!w) return "identity: unresolved — no permanent building identity linked";
+  const n = recordsSharingIdentity(b, i);
+  const checked = b.header.identity?.lifecycle_checked === true;
+  return `identity: ${w}${checked ? "" : " (as linked for this dataset; current status not checked)"}`
+    + (n > 1 ? ` · ${n} InSAR records share this identity (shown separately, not merged)` : "");
 }
 
 /**
@@ -655,6 +708,7 @@ export function buildingTooltipText(b: Bundle, i: number): string {
       ? `velocity: ${v.toFixed(1)} mm/yr (${deformationWord(b.header)})`
       : "velocity: no data — not measured by InSAR",
     `tier: ${tier === "NO_DATA" ? "NO DATA (not stable)" : tier}`,
+    identityLine(b, i),
   ].join("\n");
 }
 
@@ -671,6 +725,8 @@ export function bundleToCsv(b: Bundle, aoiCode: string): string {
     "building_id", "aoi", "danger_tier", "insar_measured", "collapse_score",
     "velocity_mm_yr", "velocity_sigma_mm_yr", "ew_drift_mm_yr",
     "trend_r2", "coherence_end", "insar_pixel_share", "data_provenance",
+    // canonical building identity; blank = unresolved. "as_linked": the twin lifecycle was not checked here
+    "wsp_id", "identity_state",
   ];
   const prov = b.header.data_provenance;
   const m_last = b.header.n_months - 1;
@@ -699,6 +755,8 @@ export function bundleToCsv(b: Bundle, aoiCode: string): string {
       csvNum(coherenceAt(b, i, m_last), 3),
       b.insarPixelShare[i],
       prov,
+      wspIdOf(b, i) ?? "",
+      wspIdOf(b, i) ? (b.header.identity?.lifecycle_checked ? "resolved" : "as_linked") : "unresolved",
     ].join(","));
   }
   return lines.join("\n");

@@ -10,7 +10,8 @@
 #                      (races, standby, outage, pool bounds), the M2 → M3 upgrade from git history,
 #                      the fresh install and its parity with an upgraded database
 #   commerce           commerce/tests incl. the PostGIS suites (proximity, schema install/upgrade)
-#   insar              InSAR backend tests on a freshly seeded synthetic demo.duckdb
+#   insar              InSAR backend tests on a freshly seeded synthetic demo.duckdb, incl. the production mosaic path
+#                      on real GDAL GeoTIFFs (system python3-gdal: INSAR_GDAL_PYTHON)
 #   mobility           mobility/tests against a real Redis (GEO + Pub/Sub dispatch spine)
 #   twin               twin/tests: the digital-twin spatial core on real PostgreSQL + PostGIS —
 #                      provisioning, privileges, migrations, PostGIS capability, CRS accuracy, the
@@ -99,6 +100,10 @@ case "$suite" in
     else
       pe_log "using the existing InSAR dataset under $dir/data (PE_INSAR_RESEED=1 seeds a new generation)"
     fi
+    # The production mosaic path (scripts/mosaic_slices.py) is tested with REAL GDAL GeoTIFFs: the insar venv has no
+    # GDAL bindings, so tests/test_mosaic_gdal.py runs this interpreter (the system python3-gdal that
+    # ci/install-system-deps.sh installs, as the twin's dev/m3qa does). Required: without it the tests fail, never skip.
+    export INSAR_GDAL_PYTHON="${INSAR_GDAL_PYTHON:-/usr/bin/python3}" INSAR_REQUIRE_GDAL_TESTS=1
     pe_pytest "$suite" insar "$dir" tests "$@"
     pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"
     ;;

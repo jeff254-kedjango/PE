@@ -302,6 +302,34 @@ def by_code(code: str) -> AOI:
     return counties.tile_aoi(code)
 
 
+class TrackRequired(ValueError):
+    """No track was given and the AOI does not determine one: the caller must name it."""
+
+
+def resolve_track(aoi, track: str | None = None) -> str:
+    """The "<flight>/<path>" a processing step works on. An explicit `track` is checked and used. Without one,
+    a demonstrated AOI defaults to its ONE configured ascending track (huruma/kileleshwa/kilimani/south_c
+    ASCENDING/57, mombasa ASCENDING/159 — `AOI.tracks`); a county processing tile never defaults: its stacks
+    (often several, sometimes multi-slice) come from the frame plan and every step names one explicitly.
+    Until 2026-12-05 every entry point defaulted to ASCENDING/57 — wrong for Mombasa and for any county tile."""
+    import re
+    a = aoi if isinstance(aoi, AOI) else by_code(str(aoi))
+    if track is not None:
+        m = re.fullmatch(r"(ASCENDING|DESCENDING)/([0-9]{1,3})", str(track).strip())
+        if m is None:
+            raise ValueError(f"track must be ASCENDING/<path> or DESCENDING/<path>, got {track!r}")
+        return f"{m.group(1)}/{int(m.group(2))}"
+    from scripts import counties
+    configured = ", ".join(f"{f}/{p}" for f, p in a.tracks) or "none"
+    if counties.parse_tile(a.code) is not None:
+        raise TrackRequired(f"{a.code} is a county processing tile (configured stacks: {configured}): name the track "
+                            "explicitly (--track <flight>/<path>); a tile is never processed on a default track")
+    asc = [p for f, p in a.tracks if f == "ASCENDING"]
+    if len(asc) != 1:
+        raise TrackRequired(f"{a.code}: no single default track (configured: {configured}); pass --track explicitly")
+    return f"ASCENDING/{asc[0]}"
+
+
 def _square_bbox(center_lon: float, center_lat: float, side_m: float) -> tuple[float, float, float, float]:
     """(minlon, minlat, maxlon, maxlat) for a square of `side_m` — equirect approx."""
     import math

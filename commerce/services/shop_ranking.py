@@ -22,14 +22,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from PE.commerce.models.engagement import SavedListing
+from PE.commerce.models import aggregates
 from PE.commerce.models.listing import Listing
 from PE.commerce.models.order import Order, STATUS_SETTLED
 from PE.commerce.models.review import Review
-from PE.commerce.models.seller import Shop, ShopSubscription
+from PE.commerce.models.seller import Shop
 
 # ─────────────────────────── weights ───────────────────────────
 
@@ -185,18 +185,17 @@ def _load_signals_for_shops(
     }
 
     # Followers per shop.
-    follower_rows = (
-        db.query(ShopSubscription.shop_id, func.count(ShopSubscription.id))
-        .filter(ShopSubscription.shop_id.in_(shop_ids))
-        .group_by(ShopSubscription.shop_id)
-        .all()
-    )
+    # Followers per shop — counts only (core/rls.py VIEWS): who follows is private to the follower and the shop.
+    fv = aggregates.shop_follower_counts
+    follower_rows = db.execute(select(fv.c.shop_id, fv.c.followers).where(fv.c.shop_id.in_(shop_ids))).all()
     followers_by_shop: dict[str, int] = {sid: int(cnt or 0) for sid, cnt in follower_rows}
 
     # Saves across the shop's listings. Join listing→saves so we get one row per shop.
+    # (counts only — who saved what is private to each user: core/rls.py VIEWS)
+    sv = aggregates.listing_save_counts
     saves_rows = (
-        db.query(Listing.shop_id, func.count(SavedListing.id))
-        .join(SavedListing, SavedListing.listing_id == Listing.id)
+        db.query(Listing.shop_id, func.coalesce(func.sum(sv.c.saves), 0))
+        .join(sv, sv.c.listing_id == Listing.id)
         .filter(Listing.shop_id.in_(shop_ids))
         .group_by(Listing.shop_id)
         .all()
@@ -361,13 +360,18 @@ def compute_shop_rank(
     if shop is None:
         return None
 
-    scores = compute_shop_scores(
-        db,
-        center_lat=shop.lat,
-        center_lng=shop.lng,
-        radius_km=radius_km,
-        now=now,
-    )
+    # The PEERS' signals (settled sales of other sellers) are read on the ranking purpose credential (OD-28:
+    # commerce_ranking reads SETTLED orders and nothing else private) — never as the runtime role. Only the
+    # caller's own numbers, its rank and the peer count leave this function.
+    from PE.commerce.core import tenancy
+    with tenancy.purpose_session("ranking", fallback=db) as rdb:
+        scores = compute_shop_scores(
+            rdb,
+            center_lat=shop.lat,
+            center_lng=shop.lng,
+            radius_km=radius_km,
+            now=now,
+        )
     own_score = next((s for s in scores if s.shop_id == str(shop.id)), None)
     if own_score is None:
         # Defensive: the caller's own shop should ALWAYS be in-radius (distance to itself is 0).

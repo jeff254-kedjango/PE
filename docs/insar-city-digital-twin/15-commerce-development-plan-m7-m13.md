@@ -384,6 +384,18 @@ label unverified. No operator role, second-person rule or per-operator credentia
 building review and how that person is authenticated remains open (OD-30, with the WP-C8 roles). The result file is
 not signed; nothing here authenticates the twin as the author of a result.
 
+*Engineering 2026-12-05 (not an owner acceptance; uncommitted).* On the Owner-approved directions of 2026-12-05:
+(1) **OD-27 / OD-28 — database tenant isolation is built ahead of WP-C8**: row-level security ENABLED and FORCED on
+every Commerce table, a transaction-local principal context set at every transaction begin from the verified token,
+the scoped repository layer, owner-owned aggregate views for public counts, and five purpose roles (`commerce_sweeper`,
+`commerce_references`, `commerce_staff`, `commerce_ranking`, `commerce_weesstock`) — [tenant-isolation.md](../commerce/tenant-isolation.md).
+The assertion of the ABSENCE of row security in `test_privilege_separation_postgres.py` was replaced by assertions of
+its presence (the change §6 item 5 foresaw). Memberships, Manager / Staff, the permission catalogue and financial
+delegation remain WP-C8 and later. (2) **OD-30 — building-review authority**: a review is accepted only by a reviewer
+the Project Owner designated (append-only, migration-only `building_reviewer_designations`), identified by the
+subject Weespas verified; nobody is designated by default. The WP-C7 contract defines no "reject". (3) **Release
+outcome**: `building_references apply` reports `status: partial` and exits 3 when a stale entry was not applied.
+
 ## 6. WP-C8 — M8: Shop governance, permissions and tenant isolation
 
 1. **Original objective** (07 §2): *Flooding and Water-Related Hazard Intelligence* — "Hazard layers with scenario

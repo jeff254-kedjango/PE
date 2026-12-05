@@ -39,7 +39,10 @@ from scripts.aois import AOI, by_code
 from scripts import datasets
 from scripts import provenance as prov
 from scripts import quality
+from scripts import _verify_prejoin as prejoin
 from scripts.postprocess import (
+    STRUCT_AUTH_UNSAFE,
+    STRUCT_UNSAFE,
     BUILDINGS_SCHEMA,
     SUBSIDENCE_SCHEMA,
     COH_SERIES_SCHEMA,
@@ -134,6 +137,9 @@ class RasterStack:
     xs: np.ndarray  # shape (W,)
     ys: np.ndarray  # shape (H,)
     epsg: int       # raster CRS — e.g. 32737 for our HyP3 outputs, 4326 if degrees
+    # mintpy.troposphericDelay.method of velocity.h5 ("gacos" for every AOI; scripts/_verify_prejoin.py).
+    # None = not recorded — the pre-join gate then fails (never assumed to be GACOS).
+    tropo_method: str | None = None
 
 
 def _resolve_mintpy_paths(run_dir: Path) -> tuple[Path, Path, Path, Path]:
@@ -288,6 +294,7 @@ def load_mintpy_stack(run_dir: Path) -> RasterStack:
         xs=xs.astype(np.float64),
         ys=ys.astype(np.float64),
         epsg=epsg,
+        tropo_method=tropo or None,
     )
 
 
@@ -1075,7 +1082,12 @@ def emit_parquet(
         "seasonal_amplitude_mm":   None if not np.isfinite(seasonal_amp_m[i]) else float(seasonal_amp_m[i]),
         "trend_r2":                None if not np.isfinite(trend_r2_m[i]) else float(trend_r2_m[i]),
         "failure_mode":            int(failure_mode_m[i]),
-        "danger_level":            int(danger_latest[i]),
+        # NULL = no tier: a building without a coherent pixel has no measured tier, and STABLE would claim one
+        # (2026-12-05; consumers: app/main.py serves it as DANGER_NO_DATA, building_summaries as NO_DATA, the
+        # Weespas resolver reads NULL as no tier). Only an UNSAFE / AUTH_UNSAFE structural flag gives such a
+        # building a tier — the flag's, not a measurement's.
+        "danger_level":            (None if dead[i] and int(sflag_state[i]) not in (STRUCT_UNSAFE, STRUCT_AUTH_UNSAFE)
+                                    else int(danger_latest[i])),
         "velocity_sigma_mm_yr":    None if not np.isfinite(v_sigma[i]) else float(v_sigma[i]),
         "velocity_ew_sigma_mm_yr": None if not np.isfinite(v_ew_sigma[i]) else float(v_ew_sigma[i]),
         # Per-building decomposition provenance: "decomposed_2look" if this pixel
@@ -1163,7 +1175,22 @@ def emit_parquet(
     print(f"  ✓ wrote {N} coh_series rows (T={n_epochs_used}) → {cs_dir/'data.parquet'}")
 
 
+def stack_gates(run_dir: Path, stack: "RasterStack") -> dict:
+    """The pre-join gates (scripts/_verify_prejoin.py: GACOS troposphere, EPSG:4326, velocity not no-data /
+    degenerate / implausible, ≥ MIN_EPOCHS epochs, MintPy products complete) on the stack the join is about to
+    use — evaluated HERE, inside the join, so no route into the join (manual, resumed, Celery, county) skips
+    them. Returns the record kept in the manifest entry (`quality.prejoin_gates`)."""
+    missing = [p.name for p in _resolve_mintpy_paths(run_dir) if not p.exists()]
+    vel = getattr(stack, "velocity_los_mm_yr", None)
+    vel_m = np.asarray(vel, dtype=np.float64) / 1000.0 if vel is not None else np.array([np.nan])
+    return prejoin.gate_record(Path(run_dir).name, getattr(stack, "tropo_method", None) or "",
+                               int(getattr(stack, "epsg", 0) or 0), vel_m, list(getattr(stack, "dates", []) or []),
+                               missing_products=missing)
+
+
 def run_join(aoi: AOI, track: str) -> dict:
+    from scripts.aois import resolve_track
+    track = resolve_track(aoi, track)                   # a malformed track is refused; None only where unambiguous
     track_safe = track.replace("/", "_")
     run_dir = MINTPY_DIR / f"{aoi.code}_{track_safe}"
     fp_path = FOOTPRINT_DIR / f"{aoi.code}.parquet"
@@ -1201,13 +1228,22 @@ def run_join(aoi: AOI, track: str) -> dict:
         gate = quality.require_min_epochs(stack.dates, what=run_dir.name)
     except quality.GateFailed as e:
         sys.exit(f"pre-join gate failed: {e}")
+    main_gates = stack_gates(run_dir, stack)
+    if not main_gates["passed"]:
+        sys.exit(f"pre-join gate failed: {run_dir.name}: " + "; ".join(main_gates["failures"]))
+    gate_records = [main_gates]
     gates = [(run_dir, gate)]
     if stack_desc is not None:
         try:
             gates.append((desc_dir, quality.require_min_epochs(stack_desc.dates, what=desc_dir.name)))
+            desc_gates = stack_gates(desc_dir, stack_desc)
+            if not desc_gates["passed"]:
+                raise quality.GateFailed(f"{desc_dir.name}: " + "; ".join(desc_gates["failures"]))
+            gate_records.append(desc_gates)
         except quality.GateFailed as e:
             print(f"  ⚠ {e}: the descending stack is NOT used — processing single-look, east-west drift "
                   "unavailable", file=sys.stderr)
+            gates = gates[:1]
             stack_desc, desc_dir = None, None
     for d, t in gates:
         for g in t["gaps_over_limit"]:
@@ -1241,7 +1277,7 @@ def run_join(aoi: AOI, track: str) -> dict:
     # produced them; validated against the rows by Candidate.finalize before it can be activated.
     return measured_entry(aoi, fp_path=fp_path, stacks=[(run_dir, stack)]
                           + ([(desc_dir, stack_desc)] if stack_desc is not None else []),
-                          fused=fused, n_drift=n_drift)
+                          fused=fused, n_drift=n_drift, gates=gate_records)
 
 
 def _config_id(run_dir: Path) -> tuple[str, list[str]]:
@@ -1270,8 +1306,10 @@ def _reference(run_dir: Path, aoi: AOI) -> dict:
                 "note": aoi.reference_note}
 
 
-def measured_entry(aoi: AOI, *, fp_path: Path, stacks: list, fused: dict, n_drift: int) -> dict:
-    """Manifest entry for a joined AOI: deformation MEASURED, with every input hashed."""
+def measured_entry(aoi: AOI, *, fp_path: Path, stacks: list, fused: dict, n_drift: int,
+                   gates: list | None = None) -> dict:
+    """Manifest entry for a joined AOI: deformation MEASURED, with every input hashed and the pre-join gate
+    record of every stack (`gates`; computed from the stacks by `stack_gates` when not given)."""
     inputs, limitations, dirs, dates = [], [], [], []
     for run_dir, st in stacks:
         for f in _resolve_mintpy_paths(run_dir):
@@ -1304,7 +1342,8 @@ def measured_entry(aoi: AOI, *, fp_path: Path, stacks: list, fused: dict, n_drif
                      "buildings_with_measured_drift": int(n_drift), "stacks": stack_quality,
                      "min_epochs": quality.MIN_EPOCHS, "max_gap_days": quality.MAX_GAP_DAYS,
                      "temporal_gap_check": "flagged" if any(s["gaps_over_limit"] for s in stack_quality) else "within_limit",
-                     "external_validation": quality.NOT_VALIDATED}
+                     "external_validation": quality.NOT_VALIDATED,
+                     "prejoin_gates": list(gates) if gates is not None else [stack_gates(r, st) for r, st in stacks]}
 
     def _m(source: str, method: str, **kw) -> dict:
         return {"classification": "measured", "source": source, "method": method,
@@ -1444,8 +1483,9 @@ def main(argv=None) -> int:
     global PARQUET_ROOT
     p = argparse.ArgumentParser(description="Join MintPy outputs to footprints → candidate dataset generation")
     p.add_argument("--aoi", required=True, help="AOI code, e.g. huruma")
-    p.add_argument("--track", default="ASCENDING/57",
-                   help='"<flight>/<path>", default ASCENDING/57')
+    p.add_argument("--track", default=None,
+                   help='"<flight>/<path>"; default: the AOI\'s one configured ascending track (huruma ASCENDING/57, '
+                        'mombasa ASCENDING/159); required for a county tile (scripts/aois.resolve_track)')
     p.add_argument("--rebuild-db", action="store_true",
                    help="finalize the candidate: build its DuckDB + manifest and validate everything")
     p.add_argument("--publish", action="store_true",
@@ -1456,6 +1496,12 @@ def main(argv=None) -> int:
               file=sys.stderr)
         return 2
     aoi = by_code(args.aoi)
+    from scripts.aois import TrackRequired, resolve_track
+    try:
+        args.track = resolve_track(aoi, args.track)
+    except (TrackRequired, ValueError) as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
     active = datasets.load_active_manifest()
     carry = set((active or {}).get("aois", {})) - {aoi.code}
     cand = datasets.Candidate.create(base="active" if active else None, carry_aois=carry)

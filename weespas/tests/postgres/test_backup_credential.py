@@ -154,9 +154,13 @@ def test_the_backup_identity_has_no_membership_administration_or_ownership(clust
         assert c.execute(text("SELECT count(*) FROM pg_database WHERE datdba = (SELECT oid FROM pg_roles "
                               "WHERE rolname = :r)"), {"r": b}).scalar() == 0                # cluster-wide
         assert P._owned_anything(c, b) == []      # schemas, tables, views, matviews, sequences, functions, LOs
-        # (commerce here holds the fixtures, not the commerce application schema: its two append-only
-        # tables are absent by construction — the full commerce schema is commerce/tests' subject)
-        assert [f for f in P.audit(c, model) if not f.startswith("append-only table")] == []
+        # (commerce here holds the fixtures, not the commerce application schema: its append-only
+        # tables are absent by construction — the full commerce schema is commerce/tests' subject. The same
+        # holds for a guard ON a table of that schema: the WP-C7 hardening put the location-revision trigger on
+        # `shops`, which this database does not have. A guard on a table that IS here is still required.)
+        absent = {f"guard {g.trigger} on {g.table} is MISSING" for g in model.guards
+                  if c.execute(text("SELECT to_regclass(:t)"), {"t": f"public.{g.table}"}).scalar() is None}
+        assert [f for f in P.audit(c, model) if not f.startswith("append-only table") and f not in absent] == []
     eng.dispose()
     eng = create_engine(cluster.url(svc).replace("pgtest@", f"{b}@"))
     with eng.connect() as c:

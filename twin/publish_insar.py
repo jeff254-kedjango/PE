@@ -314,7 +314,10 @@ def _insert_observations(conn: Connection, rows: list[tuple], page: int = 2000) 
     return len(rows)
 
 
-def publish_aoi(conn: Connection, gen: Generation, gen_uid: str, code: str, entry: dict) -> dict:
+def publish_aoi(conn: Connection, gen: Generation, gen_uid: str, code: str, entry: dict, *, now=None) -> dict:
+    # `now`: the date the freshness REPORTED here is computed against — the same one publish() gates on. (Until
+    # 2026-12-05 the report used the wall clock whatever publish() was given: the gate and the disclosure could
+    # disagree by the difference, and the disclosed age changed with the day the publication ran.)
     scope = f"aoi:{code}"
     if _x(conn, "SELECT 1 FROM provenance WHERE generation_uid = CAST(:g AS uuid) AND scope = :s",
           g=gen_uid, s=scope).first():
@@ -392,7 +395,7 @@ def publish_aoi(conn: Connection, gen: Generation, gen_uid: str, code: str, entr
                                                          for n in ("velocity", "coherence")})
     n = _insert_observations(conn, rows)
     return {"aoi": code, "status": "published", "deformation_origin": origin, "observations": n, **quality,
-            "freshness": _insar_quality().entry_freshness(entry)}
+            "freshness": _insar_quality().entry_freshness(entry, now=now)}
 
 
 def _text_array(items: Iterable[str]) -> str:
@@ -411,7 +414,7 @@ def stale_aois(gen: Generation, codes: list[str], *, now=None) -> dict[str, dict
     return out
 
 
-def building_summaries(conn: Connection, gen: Generation, code: str) -> dict:
+def building_summaries(conn: Connection, gen: Generation, code: str, *, now=None) -> dict:
     """Every building of one AOI of a generation, keyed by the permanent identity the twin's registry
     resolves for its native reference — the OPEN `asset_xref` row of source `insar.building_id` whose
     `source_version` is THIS generation (twin/identity/references.py). Nothing is derived from the
@@ -424,7 +427,7 @@ def building_summaries(conn: Connection, gen: Generation, code: str) -> dict:
         raise Refused(f"generation {gen.id} has no AOI {code!r}")
     origin = deformation_origin(entry)
     q = _insar_quality()
-    fresh = q.entry_freshness(entry)
+    fresh = q.entry_freshness(entry, now=now)
     b = gen.parquet("buildings", code, ["building_id", "footprint_source", "osm_id", "open_buildings_id",
                                          "velocity_sigma_mm_yr", "closure_rms_rad", "trend_r2",
                                          "decomposition_mode"]).to_pydict()
@@ -547,7 +550,7 @@ def publish(engine, data_dir: Path, *, expect_origin: str, generation: Optional[
                 if found:
                     raise Refused("twin database not ready: " + "; ".join(found[:10]))
             gen_uid, new = _register_generation(conn, gen)
-            results = [publish_aoi(conn, gen, gen_uid, c, gen.manifest["aois"][c]) for c in codes]
+            results = [publish_aoi(conn, gen, gen_uid, c, gen.manifest["aois"][c], now=now) for c in codes]
             if activate_it:
                 activate(conn, gen_uid, codes, f"publish_insar --expect-origin {expect_origin}"
                          + (f" --allow-stale (stale: {', '.join(sorted(stale))})" if stale else ""))

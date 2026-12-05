@@ -13,4 +13,6 @@
 banner "Commerce expiry sweeper (TTL sweep of pending negotiations)"
 cd "$COMMERCE_DIR"
 export PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+pe_require_tool "$COMMERCE_VENV" python commerce COMMERCE_VENV
+pe_commerce_env         # DATABASE_URL: commerce/.env, else PE_COMMERCE_DATABASE_URL of dev/dev.env
 exec "$COMMERCE_VENV/python" -m PE.commerce.services.expiry_sweeper

@@ -414,7 +414,8 @@ def proposal(cur, proposal_uid: str) -> Optional[dict]:
         "bound_to": "the candidate's member source records (source, release, file, record) and geometry; the asset's id, "
                     "geometry version and geometry hash",
         "evidence_is_current": (b_now == b_ver) and (a_uid is None or a_now == a_ver)}
-    out["allowed_outcomes"] = _OUTCOMES[out["proposal_kind"]] if out["state"] == "open" else []
+    out["allowed_outcomes"] = _with_authority(cur, _OUTCOMES[out["proposal_kind"]], [u for u in (a_uid, b_uid) if u]) \
+        if out["state"] == "open" else []
     out["decision_status"] = ("PROPOSAL — not an identity decision" if out["state"] == "open" else
                               f"DECIDED: {out['adjudicated_outcome']}" if out["state"] == "adjudicated" else
                               f"CLOSED ({out['state']})")
@@ -435,6 +436,46 @@ def proposal(cur, proposal_uid: str) -> Optional[dict]:
         out["related_open_assets"] = [dict(zip(("wsp_id", "band", "score", "proposal_uid"), r)) for r in cur.fetchall()]
     else:
         out["related_open_assets"] = []
+    return out
+
+
+_GATED = {("split", None): "split", ("merge", "physical_merge"): "physical_merge"}
+AUTHORITY_NOTE = ("not authorised: who may record this and whether a second person must confirm are open Owner decisions "
+                  "(OD-6, OD-16); a request for it is refused")
+
+
+def gated_operation(outcome: str, merge_kind: Optional[str]) -> Optional[str]:
+    return _GATED.get((outcome, merge_kind if outcome == "merge" else None))
+
+
+def operation_authority(cur, operation: str, asset_uids: list) -> dict:
+    """Whether a destructive operation on these identities is authorised (twin 0017: identity_operation_authority)."""
+    cur.execute("SELECT s, twin_identity_operation_authorised(%s, s) FROM twin_identity_operation_scope(%s::uuid[]) s",
+                (operation, list(asset_uids)))
+    scope, ok = cur.fetchone()
+    return {"operation": operation, "scope": scope, "authorised": bool(ok)}
+
+
+def proposal_operation_authority(cur, proposal_uid: str, operation: str) -> Optional[dict]:
+    cur.execute("SELECT a_asset_uid::text, b_asset_uid::text FROM match_proposal WHERE proposal_uid = %s", (proposal_uid,))
+    row = cur.fetchone()
+    if row is None:
+        return None
+    return operation_authority(cur, operation, [u for u in row if u])
+
+
+def _with_authority(cur, outcomes: list, asset_uids: list) -> list:
+    """The outcomes of a proposal, each saying whether a request for it can be applied at all: a split and a physical
+    merge need an authority the Owner has not given (they are listed, not hidden — a reviewer sees why)."""
+    out, seen = [], {}
+    for o in outcomes:
+        op = gated_operation(o["outcome"], o.get("merge_kind"))
+        if op is None:
+            out.append({**o, "authorised": True})
+            continue
+        if op not in seen:
+            seen[op] = operation_authority(cur, op, asset_uids)["authorised"]
+        out.append({**o, "authorised": seen[op], **({} if seen[op] else {"not_authorised_reason": AUTHORITY_NOTE})})
     return out
 
 

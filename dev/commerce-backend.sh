@@ -10,6 +10,8 @@ require_port_free "$PORT" "commerce backend"
 banner "Commerce backend → http://127.0.0.1:$PORT  (docs: /docs)"
 cd "$COMMERCE_DIR"
 export PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+pe_require_tool "$COMMERCE_VENV" uvicorn commerce COMMERCE_VENV
+pe_commerce_env         # DATABASE_URL: commerce/.env, else PE_COMMERCE_DATABASE_URL of dev/dev.env
 
 # Identity bridge (§8 Chunk C+): commerce → weespas POST /commerce/users/lookup, which puts real
 # names + profile pictures on the seller console's Viewing Card. One PE_USERS_LOOKUP_SECRET in

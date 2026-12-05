@@ -371,6 +371,19 @@ business registered without a registration reference has no duplicate key; regis
 who may accept a building review is the operator running the tool, named — whether the business owner should
 confirm is a detail for WP-C8; the web client is not verified against a shop without coordinates.
 
+*Hardening 2026-12-05 (WP-C7, engineering — not an owner acceptance).* Two corrections to what the paragraphs above
+describe. (1) **A twin result is bound to the shop state it was exported for.** Before, `apply` accepted any entry of a
+document whose hash verified: an `unlink` answer cleared a mapped, linked shop, an old result applied after the owner
+had moved the shop, and `action` was never compared with `status`. Now each reference carries `source_state`
+(`mapped:<n>` / `unmapped:<n>`; `n` = `shops.location_revision`, raised by a database trigger on every change of the
+point), the twin echoes it with the `action`, an inconsistent document is refused whole before any write, and a stale
+entry is refused for its shop (reported as `skipped_stale`) under a row lock. (2) **"a named person accepts" names a
+label, not an authenticated person.** `--actor` is free text. The audit event now records separately what the system
+verified — the database login and the operating-system account of the tool (`detail.recorded_by`) — and marks the
+label unverified. No operator role, second-person rule or per-operator credential was introduced: who may accept a
+building review and how that person is authenticated remains open (OD-30, with the WP-C8 roles). The result file is
+not signed; nothing here authenticates the twin as the author of a result.
+
 ## 6. WP-C8 — M8: Shop governance, permissions and tenant isolation
 
 1. **Original objective** (07 §2): *Flooding and Water-Related Hazard Intelligence* — "Hazard layers with scenario

@@ -683,7 +683,12 @@ directories, MintPy run directories and analytical partitions (`parquet/<table>/
 existing layout. `aois.by_code` resolves a tile for the pipeline scripts; tiles are never in
 `aois.REGISTRY` (the seeder, the beat schedule and the default AOI list are unchanged).
 `join_insar.join_many` joins several tiles into ONE candidate generation; a tile that fails its
-gates is left out and reported. Nothing county-scale was processed: NOT RUN — DEFERRED BY OWNER.
+gates is left out and reported — in the return value and in the candidate's manifest
+(`producer.failed_units`, with the reason). A failed unit whose AOI the ACTIVE generation serves is
+not dropped: its active partitions and entry are carried over unchanged (`kept_from_active`), so
+activating the candidate never takes a served AOI out of service because its re-join failed. A join
+that places no footprint on the stack's grid is a failed join (single-AOI `join_insar` exits 1 and
+publishes nothing). Nothing county-scale was processed: NOT RUN — DEFERRED BY OWNER.
 
 All of the above was verified with synthetic rasters and contract fixtures. That shows the
 mechanisms work; it is not evidence of real-world county-scale quality.

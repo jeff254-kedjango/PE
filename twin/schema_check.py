@@ -46,6 +46,7 @@ TABLES_BY_VERSION = {
     15: ("match_config", "match_config_promotion", "match_calibration", "match_evaluation", "identity_resolution_reversal"),
     16: ("contribution_submission", "contribution_original", "contribution_result", "contribution_dataset_version",
          "contribution_event"),
+    17: ("identity_operation_authority",),
 }
 # The spatial indexes queries depend on: (version, index, table, access method).
 SPATIAL_INDEXES = (

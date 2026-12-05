@@ -55,7 +55,16 @@ LABEL_SET_PURPOSE = {"calibration": "calibration", "evaluation": "independent_ev
 # match_label.label (twin 0007). `partial` and `cannot_tell` of the ground-truth plan have no column there yet: a
 # file that carries them is quarantined, never coerced into one of these.
 LABELS = ("same", "different", "split", "merge", "not_a_building")
+# What a contributor may DECLARE about a label set. `independent_reference` is a claim: it is recorded with the
+# submission and never, by itself, makes the labels an independent reference. What is STORED on the label set is
+# STORED_REFERENCE_CLASS — `contributor_declared` for real evidence (twin 0017): unverified, not approved, not
+# real-world accuracy evidence, not a basis for promoting a matcher configuration. Nothing in this slice verifies a
+# declaration (D-3 is deferred; ADC-11).
 REFERENCE_CLASSES = ("independent_reference", "artificial_test_fixture")
+STORED_REFERENCE_CLASS = {"independent_reference": "contributor_declared", "artificial_test_fixture": "artificial_test_fixture"}
+REFERENCE_AUTHORITY = {"contributor_declared": "contributor_declared_unverified", "artificial_test_fixture": "synthetic_fixture"}
+REFERENCE_AUTHORITY_NOTE = ("independence is the contributor's declaration: not verified, not approved; the labels are not "
+                            "real-world accuracy evidence and cannot support the promotion of a matcher configuration")
 EVIDENCE_CLASSES = ("real_world", "synthetic_fixture")
 # ADR-0002: storage is EPSG:4326; partner data arrives in WGS 84 / UTM 37S or 36S and in Arc 1960 (4210 / 21037).
 # EPSG:3857 is a display CRS and is not accepted for measurements.
@@ -615,6 +624,9 @@ def describe() -> dict:
                 "schema_id": SCHEMA_IDS[MATCH_LABELS], "columns": LABEL_COLUMNS,
                 "declaration": sorted(_DECLARATION_FIELDS[MATCH_LABELS] - _COMMON),
                 "labels": list(LABELS), "label_roles": list(LABEL_ROLES), "reference_classes": list(REFERENCE_CLASSES),
+                "reference_class_is": "a DECLARATION. It is stored as " + ", ".join(f"{k} → {v}" for k, v in
+                                                                                   STORED_REFERENCE_CLASS.items())
+                                      + "; " + REFERENCE_AUTHORITY_NOTE,
                 "label_set_purpose": LABEL_SET_PURPOSE,
                 "downstream": "match_label_set (purpose) / match_label → twin.identity.evaluation (evaluate, calibrate) and "
                               "twin.identity.measure.match_quality — calibration and evaluation sets never share a pair"},

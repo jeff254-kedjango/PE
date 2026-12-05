@@ -324,3 +324,28 @@ the artifact guard refuses: rewritten at build time · Vite 6 escaped the CSP `<
   `scipy 1.15.3` (no wheels) — recorded follow-up, not a vulnerability;
 * Node 22 is in maintenance LTS until 2027-04-30; CI floats on `22`. This machine's 22.23.2 is behind 22.23.5;
 * packages with no published lifecycle (most PyPI / npm libraries) are classified from release activity only.
+
+## Status of 2026-12-05 — M7 integrated hardening: the gate failed on `3a43f04`; what was found and what was done
+
+Nothing here is an owner approval or a risk acceptance. Run: `ci/security.sh` (all five checks) on the tree `3a43f04`
++ the uncommitted M7 hardening; the SAST ratchet was also run on an untouched export of `3a43f04` to tell what the
+commit brought from what the hardening added.
+
+| Step | On `3a43f04` as committed | Cause | Now |
+|---|---|---|---|
+| `secrets-history` | **FAIL** — 3 findings, rule `generic-api-key`, all in commit `3a43f04` | three literals of SYNTHETIC test fixtures in `twin/tests` (a declared professional registration reference of an invented contributor, twice; the idempotency label of a test request). Each read at the matched span: none is a credential | commit-bound fingerprints in `.gitleaksignore` (values described by shape, not reproduced — that file is scanned too); **PASS** |
+| `secrets-working-tree` | **FAIL** — the same three lines | same | content-bound allowlists in `.gitleaks.toml` (one rule AND one file AND the exact text), the existing convention; **PASS** |
+| `sast-bandit` | **FAIL** — 3 (file, rule) pairs worse: `InSAR-Final-main/backend/scripts/frame_plan.py` B310, `hyp3_pipeline.py` B404 and B603 | M7 code added without a review record | read in the source, verified false positives (HTTPS-only check immediately before `urlopen`; one `subprocess.run` with an argument list, no shell, argv from a fixed stage table); `# nosec B###: reason` on the line and `REVIEWED:` entries in `nosec-inventory.json`; **PASS** |
+| `sast-bandit` (added by the hardening) | — | `clip_to_common_grid.py` B603 (the multi-slice mosaic runs through the MintPy environment: argument list, no shell), `commerce/core/database.py` B608 × 2 (DDL text whose only interpolated fragments are two module constants — a trigger and a function name) | same procedure: annotated and recorded; **PASS** |
+| `sast-nosec-audit` | pass | — | pass: 347 suppressed findings in 123 pairs (was 341 in 118), every disposition `REVIEWED:` |
+| `sast-ruff`, `deps-vulnerabilities`, `config-*`, `workflows-*`, `ci-scripts-syntax` | pass | — | pass |
+
+`ci/baselines/bandit.json` was **not** changed. Two pairs are better than the baseline records
+(`hyp3_pipeline.py` B608 2 → 0, `join_insar.py` B608 1 → 0, both already so on `3a43f04`); tightening the baseline is
+left to its owner (`--write`).
+
+Two findings appeared in a test file this work added (`twin/tests/test_identity_destructive_authority.py`: a reason
+text and an idempotency label that the scanner read as credential assignments); the lines were reworded rather than
+excepted. `shellcheck` is not installed on this machine: `ci/*.sh` were checked with `bash -n` only, as the script
+says.
+

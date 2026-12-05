@@ -359,3 +359,27 @@ def test_legacy_pointer_and_log_records_remain_valid(data, two):
     assert_coherent(data, b)
     datasets.rollback(data)
     assert datasets.read_pointer(data)["generation_id"] == a.name
+
+
+def test_a_caller_that_says_it_validated_still_cannot_activate_an_unfinished_or_failed_candidate(data, two):
+    """Regression: `activate(validated=True)` wrote a pointer with an empty manifest hash for a
+    candidate without a manifest; `read_pointer` and `rollback` then refused the data directory."""
+    g1, _g2 = two
+    before = datasets.read_pointer(data)
+    unfinished = datasets.Candidate.create(data, base=None)
+    with pytest.raises(datasets.DatasetError, match=r"cannot be activated: it is marked candidate \(unfinished\); it has no manifest"):
+        datasets.activate(data, unfinished.dir, validated=True)
+    failed = datasets.Candidate.create(data, base=None)
+    failed.fail("test")
+    with pytest.raises(datasets.DatasetError, match="cannot be activated: it is marked failed"):
+        datasets.activate(data, failed.dir, validated=True)
+    assert datasets.read_pointer(data) == before                           # readable, unchanged
+    assert [r["generation_id"] for r in log(data) if r.get("event") == "rejected"][-2:] == [
+        unfinished.generation_id, failed.generation_id]
+    # a finalized generation whose manifest names another generation is refused as well
+    other = g1.parent / "gen-20260101T000000Z-aaaaaaaa"
+    import shutil
+    shutil.copytree(g1, other)
+    with pytest.raises(datasets.DatasetError, match="its manifest names generation"):
+        datasets.activate(data, other, validated=True)
+    assert datasets.read_pointer(data) == before

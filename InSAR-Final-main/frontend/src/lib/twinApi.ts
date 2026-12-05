@@ -111,7 +111,9 @@ export interface Subject {
   wsp_id?: string; status?: string; geometry_version?: number; current_geometry_version?: number | null;
   processing_run_id?: string; candidate_id?: string; members?: Member[];
 }
-export interface AllowedOutcome { outcome: Outcome; merge_kind?: MergeKind; meaning: string }
+// `authorised: false` (twin 0017): the outcome exists but a request for it is refused — a split and a physical merge
+// end identities, and who may record one is an open Owner decision (OD-6, OD-16). Absent = authorised (older API).
+export interface AllowedOutcome { outcome: Outcome; merge_kind?: MergeKind; meaning: string; authorised?: boolean; not_authorised_reason?: string }
 export type Outcome = "same" | "different" | "split" | "merge" | "not_a_building";
 export type MergeKind = "duplicate_correction" | "physical_merge";
 export interface DecisionHistoryItem {

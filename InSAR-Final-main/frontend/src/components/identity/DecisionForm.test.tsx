@@ -218,6 +218,26 @@ describe("DecisionForm", () => {
       evidence_fingerprint: FINGERPRINT });
   });
 
+  it("shows an outcome the API reports as not authorised, with the reason, and does not let it be chosen", async () => {
+    const reason = "not authorised: who may record this and whether a second person must confirm are open Owner decisions (OD-6, OD-16)";
+    const p = proposal();
+    const { user } = setup(proposal({
+      allowed_outcomes: p.allowed_outcomes.map((o) => (o.outcome === "split" || o.merge_kind === "physical_merge")
+        ? { ...o, authorised: false, not_authorised_reason: reason } : { ...o, authorised: true }),
+    }));
+    const radios = screen.getAllByRole("radio") as HTMLInputElement[];
+    expect(radios.map((r) => [r.value, r.disabled])).toEqual(
+      [["same", false], ["different", false], ["split", true], ["merge:physical_merge", true], ["not_a_building", false]]);
+    expect(screen.getByTestId("outcome-not-authorised-split")).toHaveTextContent("OD-6, OD-16");
+    expect(screen.getByTestId("outcome-not-authorised-merge:physical_merge")).toHaveTextContent("Not available");
+    await user.click(radios[2]);                                             // a disabled outcome is not selectable
+    expect(radios[2].checked).toBe(false);
+    expect(screen.getByTestId("decision-review")).toBeDisabled();
+    expect(decide).not.toHaveBeenCalled();
+    await user.click(screen.getByLabelText(/Same building/));                // the ordinary outcomes still are
+    expect(screen.getByTestId("decision-review")).not.toBeDisabled();
+  });
+
   it("renders nothing to decide for a proposal that is not open", () => {
     setup(proposal({ state: "adjudicated", allowed_outcomes: [] }));
     expect(screen.queryByTestId("decision-form")).toBeNull();

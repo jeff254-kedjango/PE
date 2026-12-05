@@ -871,6 +871,19 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         if known[0] != body.evidence_fingerprint:
             raise ApiError(409, "stale_evidence", "The decision names other evidence than this proposal was computed from; "
                                                   "reload the proposal")
+        # A split and a physical merge END identities; who may record one is an open Owner decision (OD-6 / OD-16).
+        # Refused here before anything is filed — and again by the worker and by the database, whoever asks.
+        gated = Q.gated_operation(body.outcome, body.merge_kind)
+        if gated is not None:
+            with reading() as cur:
+                auth = Q.proposal_operation_authority(cur, proposal_uid, gated)
+            if auth is not None and not auth["authorised"]:
+                raise ApiError(403, "operation_not_authorised",
+                               f"A {gated.replace('_', ' ')} of building identities is not authorised: who may record one and "
+                               "whether a second person must confirm are open Owner decisions (OD-6, OD-16). Nothing was filed.",
+                               audit={"reason": "destructive_operation_not_authorised", "proposal_uid": proposal_uid,
+                                      "outcome": body.outcome, "merge_kind": body.merge_kind, "action": gated,
+                                      "detail": f"scope={auth['scope']}"})
         try:
             filed = J.submit(eng, proposal_uid=proposal_uid, evidence_fingerprint=body.evidence_fingerprint, outcome=body.outcome,
                              merge_kind=body.merge_kind, reason=body.reason.strip(), payload=payload, reviewer_subject=p.subject,

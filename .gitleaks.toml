@@ -29,3 +29,27 @@ condition = "AND"
 regexTarget = "match"
 paths = ['''^dev/scripts/download_m3_inputs\.py$''']
 regexes = ['''^GEBOUNDARIES_API, "geoboundaries_ken_adm1"$''']
+
+[[allowlists]]
+description = "Twin CSV-contribution contract tests: the declared professional registration reference of an INVENTED contributor in a SYNTHETIC declaration fixture. Not a credential (in real use the value is a public register number). The exact text only."
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^twin/tests/test_contribution_contract\.py$''']
+regexes = ['''^credential_ref="SYNTHETIC-REG-1"$''']
+
+[[allowlists]]
+description = "Twin CSV-contribution tests: the same declaration field in another SYNTHETIC fixture. Not a credential. The exact text only."
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^twin/tests/test_contributions\.py$''']
+regexes = ['''^credential_ref="SYNTHETIC-REG-7"$''']
+
+[[allowlists]]
+description = "Twin owner-decision tests: the idempotency key of an admission request made by a test — a request label the test chose, not a secret. The exact text only."
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^twin/tests/test_identity_owner_decisions\.py$''']
+regexes = ['''^idempotency_key="after-withdrawal-0001"$''']

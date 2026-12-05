@@ -39,8 +39,9 @@ pytestmark = [
 ]
 
 REPO = Path(__file__).resolve().parents[2]
-# The initial import, and M2 — the previous release (the one weespas' migration test also uses).
-EARLIER_RELEASES = ("c6d44bd", "5653671")
+# The initial import, M2 — the previous release (the one weespas' migration test also uses) — and M7 / WP-C7
+# as delivered (business identity; before shops.location_revision and its trigger: the WP-C7 hardening).
+EARLIER_RELEASES = ("c6d44bd", "5653671", "3a43f04")
 # Tables the database has that the models do not declare: PostGIS' own catalogue.
 _NOT_OURS = {"spatial_ref_sys"}
 
@@ -165,16 +166,24 @@ def _schema(url: str) -> dict:
         }
     with eng.connect() as c:
         out["__extensions__"] = sorted(r[0] for r in c.execute(text("SELECT extname FROM pg_extension")))
+        # Triggers and the functions they call (WP-C7 hardening: the shop location revision is counted by a
+        # trigger — an upgraded database must have exactly the one a fresh install has, enabled, same body).
+        out["__triggers__"] = sorted(tuple(r) for r in c.execute(text(
+            "SELECT c.relname, t.tgname, t.tgenabled, t.tgtype, p.proname, p.prosrc FROM pg_trigger t "
+            "JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "JOIN pg_proc p ON p.oid = t.tgfoid WHERE n.nspname = 'public' AND NOT t.tgisinternal")))
     eng.dispose()
     return out
 
 
 def _extract(rev: str, dest: Path) -> str:
-    """`git archive <rev> commerce` into dest/PE/commerce; returns the import root (dest)."""
+    """`git archive <rev> commerce` (and `ops`, where that release has it) into dest/PE; returns the import root (dest)."""
     if not shutil.which("git") or not (REPO / ".git").exists():
         pytest.fail("git history is required for the upgrade test (CI checks out with fetch-depth: 0)")
     (dest / "PE").mkdir(parents=True)
-    tar = subprocess.run(["git", "-C", str(REPO), "archive", "--format=tar", rev, "commerce"],
+    # A release that has the shared ``ops`` package imports it (database TLS policy, the privilege model).
+    has_ops = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", f"{rev}:ops"], capture_output=True).returncode == 0
+    tar = subprocess.run(["git", "-C", str(REPO), "archive", "--format=tar", rev, "commerce", *(["ops"] if has_ops else [])],
                          check=True, capture_output=True).stdout
     (dest / "src.tar").write_bytes(tar)
     with tarfile.open(dest / "src.tar") as tf:
@@ -192,6 +201,7 @@ def test_fresh_install_and_every_later_boot(new_db):
     _run(root, url, _BOOT)
     first = _schema(url)
     assert {"postgis", "pg_trgm"} <= set(first["__extensions__"])
+    assert [t[:2] for t in first["__triggers__"]] == [("shops", "trg_shops_location_revision")]
     for table in Base.metadata.sorted_tables:
         assert table.name in first, f"table {table.name!r} not created"
         have = {c[0] for c in first[table.name]["columns"]}

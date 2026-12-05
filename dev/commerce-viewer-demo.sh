@@ -26,6 +26,8 @@
 banner "Commerce live-viewer demo seeder (rotating live viewers — DEV ONLY)"
 cd "$COMMERCE_DIR"
 export PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+pe_require_tool "$COMMERCE_VENV" python commerce COMMERCE_VENV
+pe_commerce_env         # DATABASE_URL: commerce/.env, else PE_COMMERCE_DATABASE_URL of dev/dev.env
 
 # Running THIS launcher is the explicit opt-in to seed, so enable the feature flag here rather than
 # leaving it to the (gitignored, easily-absent) dev.env — otherwise the process just idles as a

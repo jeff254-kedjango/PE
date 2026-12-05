@@ -137,7 +137,7 @@ def _scene(name, d, orbit, ring, frame, path=130, platform="Sentinel-1A"):
             "platform": platform, "frame": frame, "polarization": "VV+VH", "geom": Polygon(ring)}
 
 
-def test_a_stack_that_needs_two_scenes_per_epoch_is_flagged_as_not_orderable():
+def test_a_stack_that_needs_two_scenes_per_epoch_is_flagged_with_how_it_is_ordered():
     from datetime import date, timedelta
     from shapely.geometry import box
     county = box(36.0, -1.0, 36.4, 0.0)
@@ -156,7 +156,9 @@ def test_a_stack_that_needs_two_scenes_per_epoch_is_flagged_as_not_orderable():
     assert cc["covers_whole_county"] and cc["regular_epochs_needing_more_than_one_scene"] == 25
     assert cc["scenes_needed_per_regular_epoch"] == 2 and t["scenes_per_epoch"] == {"2": 25}
     assert [(s["slice"], s["nominal_frame"]) for s in t["slices"]] == [("a", 1173), ("b", 1178)]
-    assert any("multi-slice ordering is NOT implemented" in r for r in t["processing_requirements"])
+    need = next(r for r in t["processing_requirements"] if "more than one along-track scene" in r)
+    assert "25 of 25 regular epochs" in need and "one InSAR_GAMMA job per along-track slice" in need
+    assert "synthetic scenes and rasters only" in need and "NOT RUN" in need       # … and what was not verified
     assert any("more than one Sentinel-1 unit" in r and "NOT VERIFIED" in r for r in t["processing_requirements"])
     assert t["wards"][0]["planning_state"] == "plannable" and t["temporal"]["epochs"] == 25
 

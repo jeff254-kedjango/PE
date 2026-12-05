@@ -21,10 +21,42 @@ shops may share one ``wsp_id``. A reference the twin did not link stays explicit
     any of the above with a NON-canonical wsp_id   → NULL                     invalid
 
 A result is refused as a whole (nothing written) when its format is wrong, its ``result_sha256`` does
-not verify, it is another application's (``source_id``), it is a dry run, or an entry is malformed.
-Shop ids in a result that commerce does not have are skipped and counted — never created. Applying the
-same result again changes nothing. The formats and outcome names are those of
+not verify, it is another application's (``source_id``), it is a dry run, or an entry is malformed or
+inconsistent (below). Shop ids in a result that commerce does not have are skipped and counted — never
+created. Applying the same result again changes nothing. The formats and outcome names are those of
 ``twin/identity/references.py`` (authoritative).
+
+Which shop state a result answers for (WP-C7 hardening) — a valid hash is not a current result
+------------------------------------------------------------------------------------------------
+``result_sha256`` proves the document was not edited after the twin wrote it. It does NOT prove the
+answer is still about the shop as it is: between export and apply the owner may have moved, placed or
+removed the shop's point — and then the answer is for a place the shop no longer is. So:
+
+  * every exported reference carries ``source_state`` = ``mapped:<n>`` or ``unmapped:<n>``, where ``n``
+    is ``shops.location_revision`` — counted by the DATABASE on every change of the point, for every
+    writer (models/seller.py). The twin echoes it, with the ``action``, in the result entry;
+  * the DOCUMENT is checked before anything is written (``check_result``): every entry names its
+    ``action`` and ``source_state``; the pair (action, status) is one the twin writes — ``unlink`` is
+    answered ``unlinked`` / ``not_linked`` / ``invalid`` and nothing else, and a ``link`` is never
+    answered with an unlink outcome; ``unlink`` goes with an ``unmapped`` state and ``link`` with a
+    ``mapped`` one; the entry count is the declared one. Anything else refuses the whole document;
+  * each ENTRY is applied only if its ``source_state`` is the shop's state NOW, read under a row lock
+    (``SELECT … FOR UPDATE`` on PostgreSQL — a concurrent change of the point by the owner either
+    committed before, and the entry is stale, or waits and then ends the association itself:
+    services/businesses.py locks the same row). A stale entry is refused for that one shop: nothing
+    about the shop changes, no review is opened, no event is written; it is counted and listed
+    (``skipped_stale``). The other entries apply. An unlink outcome therefore only ever reaches a shop
+    that is unmapped now, in exactly the revision that was exported — the owner's own doing.
+
+Why a stale entry does not refuse the whole document: a round covers every shop (up to 200 000) and
+takes minutes to hours; some owner will have moved some shop in between. Refusing everything would
+make rounds unappliable exactly when the platform is busy, and the entries that ARE current are each
+verified on their own. It is the rule an unknown shop id already follows. What is all-or-nothing is
+the transaction: any error rolls back every entry.
+
+What this binding does not do: authenticate the twin. The result is not signed; whoever can write the
+result file and run ``apply`` can write any internally consistent document for the current revisions.
+That boundary is the operator's file and credential handling, as before.
 
 M7 (WP-C7, F-06 / D-R7) — a building event never moves a shop or touches a business
 ------------------------------------------------------------------------------------------------
@@ -50,6 +82,10 @@ append-only ``business_identity_events`` row. No path here reads or writes ``sho
 ``businesses`` row: a building merge is never a business merge, a transfer or a de-duplication.
 A shop with no point (``location_status`` 'unmapped') is exported as ``unlink``: it is in no building.
 
+Attribution of an accepted review: ``accept_review`` records the free-text label the operator typed
+(``--actor``) AND, separately, what the system itself can vouch for — the database login the tool is
+connected as and the operating-system account running it. The label is never evidence of identity.
+
 Privacy: a bundle holds shop ids and points — it is written owner-only (mode 0600). Nothing here logs
 a coordinate.
 """
@@ -62,11 +98,12 @@ import os
 import re
 from pathlib import Path
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from PE.commerce.core.database import utcnow
 from PE.commerce.models.business import REVIEW_ACCEPTED, REVIEW_OPEN, ShopBuildingReview
-from PE.commerce.models.seller import LOCATION_MAPPED, Shop
+from PE.commerce.models.seller import LOCATION_MAPPED, LOCATION_UNMAPPED, Shop
 from PE.commerce.services import businesses
 
 BUNDLE_FORMAT = "pe-identity-reference-bundle/1"
@@ -98,10 +135,23 @@ _LINKED_OUTCOMES = frozenset({"linked", "already_linked", "refreshed", "relinked
 _UNLINKED_OUTCOMES = frozenset({"unlinked", "not_linked"})
 _NOT_LINKED_OUTCOMES = frozenset({UNRESOLVED, AMBIGUOUS, INVALID})
 _OUTCOMES = _LINKED_OUTCOMES | _UNLINKED_OUTCOMES | _NOT_LINKED_OUTCOMES | {CONFLICT}
+# What the twin answers to which request (twin/identity/references.py link_tx / unlink_tx / _guarded).
+# ``invalid`` can answer either (the registry refused the reference). An unlink outcome answers an
+# unlink only, and an unlink is never answered with a link, a conflict or a point outcome.
+ACTION_LINK, ACTION_UNLINK = "link", "unlink"
+_OUTCOMES_OF_ACTION = {
+    ACTION_LINK: _LINKED_OUTCOMES | {CONFLICT, UNRESOLVED, AMBIGUOUS, INVALID},
+    ACTION_UNLINK: _UNLINKED_OUTCOMES | {INVALID},
+}
+# ``source_state``: the shop's location state a reference was exported for — "<location_status>:<location_revision>".
+_SOURCE_STATE = re.compile(r"(mapped|unmapped):(0|[1-9][0-9]{0,17})")
+_STATE_OF_ACTION = {ACTION_LINK: LOCATION_MAPPED, ACTION_UNLINK: LOCATION_UNMAPPED}
+ACTOR_LABEL_MAX = 200               # the operator's free-text label on an accepted review
 
 _IN_CHUNK = 500                     # shop ids per IN (...) when applying a result
 _SKIPPED_SAMPLE = 20                # unknown shop ids listed in the summary (the count is exact)
 _CHANGES_SAMPLE = 50                # building changes listed in the summary (the count is exact)
+_STALE_SAMPLE = 50                  # stale shop ids listed in the summary (the count is exact)
 
 
 class Refused(RuntimeError):
@@ -141,9 +191,16 @@ def _exportable(shop_id, lat, lng) -> bool:
     return all(isinstance(v, (int, float)) and math.isfinite(v) for v in (lat, lng))
 
 
+def source_state(location_status: str | None, location_revision: int | None) -> str:
+    """The token that names one location state of a shop: ``mapped:<n>`` / ``unmapped:<n>``."""
+    kind = LOCATION_MAPPED if location_status == LOCATION_MAPPED else LOCATION_UNMAPPED
+    return f"{kind}:{int(location_revision or 0)}"
+
+
 def export_bundle(db: Session, *, actor: str = EXPORT_ACTOR) -> tuple[dict, dict]:
     """(bundle, stats) — one ``link`` reference per shop, ordered by shop id, each with the shop's
-    stored point. Read-only.
+    stored point and the ``source_state`` (location status + revision) the reference is exported for —
+    the twin echoes it and ``apply_result`` applies the answer to that state only. Read-only.
 
     Every shop WITH a point is exported as ``link`` (commerce has no closed / deleted shop state).
     A shop with NO point (M7: ``location_status`` 'unmapped') is exported as ``unlink`` — it is in no
@@ -152,15 +209,18 @@ def export_bundle(db: Session, *, actor: str = EXPORT_ACTOR) -> tuple[dict, dict
     grammar cannot carry, or whose point is not finite, is left out and counted in
     ``stats["skipped_unexportable"]`` (it stays unchecked) — never exported under another id."""
     references, skipped = [], 0
-    rows = db.query(Shop.id, Shop.lat, Shop.lng, Shop.location_status).order_by(Shop.id).yield_per(1000)
-    for shop_id, lat, lng, location_status in rows:
+    rows = (db.query(Shop.id, Shop.lat, Shop.lng, Shop.location_status, Shop.location_revision)
+            .order_by(Shop.id).yield_per(1000))
+    for shop_id, lat, lng, location_status, revision in rows:
+        state = source_state(location_status, revision)
         if location_status != LOCATION_MAPPED and _exportable(shop_id, 0.0, 0.0):
-            references.append({"external_id": shop_id, "action": "unlink"})
+            references.append({"external_id": shop_id, "action": ACTION_UNLINK, "source_state": state})
             continue
         if not _exportable(shop_id, lat, lng):
             skipped += 1
             continue
-        references.append({"external_id": shop_id, "action": "link", "lon": float(lng), "lat": float(lat)})
+        references.append({"external_id": shop_id, "action": ACTION_LINK, "lon": float(lng), "lat": float(lat),
+                           "source_state": state})
     if len(references) > MAX_REFERENCES:
         raise Refused(f"{len(references)} shops exceed the twin's limit of {MAX_REFERENCES} references per bundle")
     doc = {
@@ -199,15 +259,33 @@ def check_result(doc) -> dict:
     results = doc.get("results")
     if not isinstance(results, list):
         raise Refused("results is not a list")
+    declared_count = doc.get("references")
+    if isinstance(declared_count, bool) or not isinstance(declared_count, int) or declared_count != len(results):
+        raise Refused("the result does not hold the number of entries it declares (references)")
     seen = set()
     for r in results:
         if not isinstance(r, dict) or not isinstance(r.get("external_id"), str):
             raise Refused("every result entry has an external_id")
-        if r.get("status") not in _OUTCOMES:
-            raise Refused(f"unknown outcome {str(r.get('status'))[:40]!r} in the result")
+        shown = r["external_id"][:60]
+        status, action, state = r.get("status"), r.get("action"), r.get("source_state")
+        if not isinstance(status, str) or status not in _OUTCOMES:
+            raise Refused(f"unknown outcome {str(status)[:40]!r} in the result")
         if r["external_id"] in seen:
-            raise Refused(f"external_id {r['external_id'][:60]!r} appears twice in the result")
+            raise Refused(f"external_id {shown!r} appears twice in the result")
         seen.add(r["external_id"])
+        # The entry must say what was ASKED (action) and for which state of the shop (source_state),
+        # and the answer must be one the twin gives to that request. A hash over an inconsistent
+        # document is still a valid hash: these are refused here, before anything is written.
+        if not isinstance(action, str) or action not in _OUTCOMES_OF_ACTION:
+            raise Refused(f"entry {shown!r} names no action (link | unlink): what the outcome answers is unknown")
+        if status not in _OUTCOMES_OF_ACTION[action]:
+            raise Refused(f"entry {shown!r}: outcome {status!r} is not an answer to the action {action!r}")
+        match = _SOURCE_STATE.fullmatch(state) if isinstance(state, str) else None
+        if match is None:
+            raise Refused(f"entry {shown!r} does not name the shop state it answers for (source_state): "
+                          "export a new bundle and have the twin process it with a release that echoes it")
+        if match.group(1) != _STATE_OF_ACTION[action]:
+            raise Refused(f"entry {shown!r}: action {action!r} does not go with the state {state[:40]!r}")
     return doc
 
 
@@ -246,7 +324,8 @@ def _open_reviews(db: Session, shop_ids: list[str]) -> dict[str, ShopBuildingRev
 
 
 def _report(db: Session, shop: Shop, current: ShopBuildingReview | None, *, kind: str, previous: str | None,
-            proposed: str | None, outcome: str, result_sha256: str, actor: str, reported: list[dict]) -> bool:
+            proposed: str | None, outcome: str, result_sha256: str, actor: str, reported: list[dict],
+            recorded_by: dict | None = None) -> bool:
     """File the building change for review (once: an open review saying the same is kept, one saying
     something else is superseded by this). Returns whether a NEW review was opened."""
     item = {"shop_id": shop.id, "business_id": shop.business_id, "kind": kind,
@@ -257,20 +336,39 @@ def _report(db: Session, shop: Shop, current: ShopBuildingReview | None, *, kind
         return False
     businesses.supersede_open_reviews(db, shop.id, by=f"twin result {result_sha256[:16]}")
     db.add(ShopBuildingReview(shop_id=shop.id, business_id=shop.business_id, kind=kind, previous_wsp_id=previous,
-                              proposed_wsp_id=proposed, twin_outcome=outcome, result_sha256=result_sha256))
+                              proposed_wsp_id=proposed, twin_outcome=outcome, result_sha256=result_sha256,
+                              shop_source_state=source_state(shop.location_status, shop.location_revision)))
     businesses.record_event(db, business_id=shop.business_id, shop_id=shop.id, actor=actor, actor_kind="operator",
                             event="shop_building_review_opened",
                             detail={k: v for k, v in item.items() if k not in ("shop_id", "business_id")}
-                            | {"result_sha256": result_sha256})
+                            | {"result_sha256": result_sha256}
+                            | ({"recorded_by": recorded_by} if recorded_by else {}))
     db.flush()
     return True
 
 
+def _lock_shops(db: Session, shop_ids: list[str]) -> dict[str, Shop]:
+    """shop id → the shop as it is NOW, its row locked until the transaction ends (PostgreSQL:
+    ``FOR UPDATE``, in id order so two writers cannot deadlock on a pair; a writer holding the row —
+    the owner changing the point — is waited for and its committed state is what comes back).
+    ``populate_existing``: never a copy this session loaded earlier. SQLite has no row locks; its one
+    writer at a time gives the same order of events."""
+    rows = (db.query(Shop).filter(Shop.id.in_(shop_ids)).order_by(Shop.id)
+            .populate_existing().with_for_update().all())
+    return {s.id: s for s in rows}
+
+
 def apply_result(db: Session, doc: dict, *, actor: str = APPLY_ACTOR) -> dict:
-    """Store the outcome of every entry of a twin result next to its shop — one transaction, committed
-    here; any error rolls everything back. Returns the summary the CLI prints (counts only, plus
-    bounded samples of unknown shop ids and of the building changes reported for review — shop,
-    business and building ids are public, points are not included).
+    """Store the outcome of every CURRENT entry of a twin result next to its shop — one transaction,
+    committed here; any error rolls everything back. Returns the summary the CLI prints (counts only,
+    plus bounded samples of unknown shop ids, stale shop ids and the building changes reported for
+    review — shop, business and building ids are public, points are not included).
+
+    The document is checked first (``check_result``: nothing is written for an inconsistent one). Then,
+    per entry, under a lock on the shop's row: an entry whose ``source_state`` is not the shop's
+    location state now is STALE — the answer is for where the shop used to be — and is refused for that
+    shop: nothing about it changes (module docstring). An unlink outcome is therefore stored only on a
+    shop that is unmapped now, in the exported revision; it can never clear a mapped shop.
 
     M7: an entry that would point a shop with an ESTABLISHED building at another building is NOT
     applied — it is reported for review (module docstring). ``business_id`` is never written here."""
@@ -280,8 +378,10 @@ def apply_result(db: Session, doc: dict, *, actor: str = APPLY_ACTOR) -> dict:
     counts = {s: 0 for s in LOCAL_STATUSES}
     changed = unchanged = non_canonical = opened = 0
     unknown: list[str] = []
+    stale: list[str] = []
     reported: list[dict] = []
     now = utcnow()
+    recorded_by = system_principal(db)
 
     def store(shop: Shop, wsp_id: str | None, status: str) -> None:
         nonlocal changed, unchanged
@@ -297,21 +397,26 @@ def apply_result(db: Session, doc: dict, *, actor: str = APPLY_ACTOR) -> dict:
     try:
         for start in range(0, len(entries), _IN_CHUNK):
             chunk = entries[start:start + _IN_CHUNK]
-            shops = {
-                s.id: s
-                for s in db.query(Shop).filter(Shop.id.in_([e["external_id"] for e in chunk])).all()
-            }
+            shops = _lock_shops(db, [e["external_id"] for e in chunk])
             reviews = _open_reviews(db, list(shops))
             for entry in chunk:
                 shop = shops.get(entry["external_id"])
                 if shop is None:                 # not ours (or since removed): never created
                     unknown.append(entry["external_id"])
                     continue
+                # Is this answer about the shop as it is now? The state it was exported for must be
+                # the locked row's state — and, independently of the token, an unlink is only ever
+                # taken for a shop that has no point now and a link for one that has.
+                if entry["source_state"] != source_state(shop.location_status, shop.location_revision) \
+                        or shop.location_status != _STATE_OF_ACTION[entry["action"]]:
+                    stale.append(shop.id)        # refused for this shop: nothing is read further or written
+                    continue
                 wsp_id, status, refused = _decide(entry)
                 non_canonical += refused
                 review = reviews.get(shop.id)
                 established = _established(shop, review)
-                report = dict(outcome=entry["status"], result_sha256=sha, actor=actor, reported=reported)
+                report = dict(outcome=entry["status"], result_sha256=sha, actor=actor, reported=reported,
+                              recorded_by=recorded_by)
 
                 if status == UNLINKED:           # the shop's own doing (it has no point): nothing to review
                     store(shop, wsp_id, status)
@@ -360,6 +465,11 @@ def apply_result(db: Session, doc: dict, *, actor: str = APPLY_ACTOR) -> dict:
         "rejected_non_canonical_wsp_id": non_canonical,
         "skipped_unknown_shops": len(unknown),
         "skipped_unknown_shop_ids": unknown[:_SKIPPED_SAMPLE],
+        # Entries that answer for a location state the shop is no longer in (its point changed after
+        # the bundle was exported): refused for that shop, nothing written. Exact count, bounded list.
+        # Not zero ⇒ run another round (export → twin → apply) for the shops' current state.
+        "skipped_stale": len(stale),
+        "skipped_stale_shop_ids": stale[:_STALE_SAMPLE],
         # M7: building changes that were REPORTED for review instead of moving a shop (exact count,
         # bounded list). No entry changed a business_id — this function never writes one.
         "review_required": len(reported),
@@ -385,45 +495,108 @@ def open_reviews(db: Session, *, limit: int = 500) -> list[dict]:
     return [_review_out(r) for r in rows]
 
 
-def accept_review(db: Session, review_id: str, *, actor: str) -> dict:
-    """A named person applies ONE reported building change to ONE shop — the only way a shop's
-    established building is ever replaced. Refused (nothing written) unless the review is open, the
-    twin itself LINKED the shop to the proposed building (a ``conflict`` means the registry still holds
-    the old reference: settle it there first — ``link-references --replace`` — and apply that result),
-    and the link would not duplicate a sibling shop's location key. A ``building_ended`` review changed
-    nothing that is still pending: accepting it acknowledges it. The shop's business is not touched."""
+def system_principal(db: Session) -> dict:
+    """What the SYSTEM can vouch for about whoever is running an operator tool — recorded next to, and
+    never instead of, the label the operator types:
+
+      * ``db_session_user`` — the login role PostgreSQL authenticated for this connection, and
+        ``db_current_user`` — the role in force (they differ after SET ROLE);
+      * ``os_user`` / ``os_uid`` — the operating-system account of the process (from the effective uid,
+        not from an environment variable anybody can set).
+
+    This identifies a CREDENTIAL and an ACCOUNT, not a person: today every operator tool connects with
+    the one runtime role (ops/db/privileges.py COMMERCE.readwrite) and may run under a shared service
+    account. Commerce has no per-operator identity yet — who may accept a review, and how that person
+    is authenticated, is an open owner decision (OD-30, with the WP-C8 roles). Until then
+    ``assurance`` says exactly what this is."""
+    out: dict = {"assurance": "database credential and OS account only; no personal identity verified"}
+    if db.get_bind().dialect.name == "postgresql":
+        row = db.execute(text("SELECT session_user, current_user")).one()
+        out["db_session_user"], out["db_current_user"] = str(row[0]), str(row[1])
+    else:
+        out["db_session_user"] = out["db_current_user"] = None          # SQLite (development): no database login
+    try:
+        import pwd
+        uid = os.geteuid()
+        out["os_uid"] = uid
+        out["os_user"] = pwd.getpwuid(uid).pw_name
+    except (ImportError, KeyError, OSError, AttributeError):          # no passwd entry / not POSIX
+        out.setdefault("os_uid", None)
+        out["os_user"] = None
+    return out
+
+
+def _actor_label(actor) -> str:
+    """The operator's label, cleaned — or Refused. It is free text: bounded and printable so the audit
+    row is readable, and NOT an authenticated identity (see ``system_principal``)."""
     if not isinstance(actor, str) or not actor.strip():
         raise Refused("a review is accepted by a named person (--actor)")
-    actor = actor.strip()
-    review = db.query(ShopBuildingReview).filter(ShopBuildingReview.id == review_id).one_or_none()
-    if review is None or review.state != REVIEW_OPEN:
-        raise Refused("no open review with that id")
-    shop = db.query(Shop).filter(Shop.id == review.shop_id).one()
-    business_before = shop.business_id
+    label = " ".join(actor.split())
+    if len(label) > ACTOR_LABEL_MAX or not label.isprintable():
+        raise Refused(f"the --actor label is printable text of at most {ACTOR_LABEL_MAX} characters")
+    return label
+
+
+def accept_review(db: Session, review_id: str, *, actor: str) -> dict:
+    """An operator applies ONE reported building change to ONE shop — the only way a shop's
+    established building is ever replaced. Refused (nothing written) unless the review is open, the
+    shop is still in the state the review was filed for, the twin itself LINKED the shop to the
+    proposed building (a ``conflict`` means the registry still holds the old reference: settle it
+    there first — ``link-references --replace`` — and apply that result), and the link would not
+    duplicate a sibling shop's location key. A ``building_ended`` review changed nothing that is still
+    pending: accepting it acknowledges it. The shop's business is not touched.
+
+    Attribution: ``actor`` is the label the operator typed — required, recorded as ``resolved_by`` and
+    as the event's ``actor``, and NOT verified. What the system can verify (the database login, the OS
+    account: ``system_principal``) is recorded separately in the append-only event (``recorded_by``)
+    and returned. The shop's row and the review's row are locked for the decision (PostgreSQL), so an
+    owner moving the shop at the same moment either superseded the review first or waits."""
+    label = _actor_label(actor)
     try:
+        found = db.query(ShopBuildingReview.shop_id).filter(ShopBuildingReview.id == review_id).one_or_none()
+        if found is None:
+            raise Refused("no open review with that id")
+        shop = _lock_shops(db, [found[0]])[found[0]]             # the shop first: the order every writer uses
+        review = (db.query(ShopBuildingReview).filter(ShopBuildingReview.id == review_id)
+                  .populate_existing().with_for_update().one_or_none())
+        if review is None or review.state != REVIEW_OPEN:
+            raise Refused("no open review with that id")
+        recorded_by = system_principal(db)
+        business_before = shop.business_id
         if review.kind != BUILDING_ENDED:
             if review.twin_outcome not in _LINKED_OUTCOMES or not is_canonical_wsp_id(review.proposed_wsp_id):
                 raise Refused(f"the twin reported {review.twin_outcome!r}, not a link to the proposed building: "
                               "settle the reference in the twin first, then apply its result")
+            # The proposal was made for one state of the shop: held under review, on the building the
+            # review names as the previous one, at the point it had then. Anything else — a point
+            # changed by any writer, a later result — and the proposal is no longer about this shop.
+            now_state = source_state(shop.location_status, shop.location_revision)
+            if (shop.building_identity_status != REVIEW or shop.wsp_id != review.previous_wsp_id
+                    or shop.location_status != LOCATION_MAPPED
+                    or (review.shop_source_state is not None and review.shop_source_state != now_state)):
+                raise Refused("the shop is no longer in the state this review was filed for: "
+                              "run a new reference round and review what it reports")
             if businesses.duplicate_location(db, shop, wsp_id=review.proposed_wsp_id, floor=shop.floor, unit=shop.unit):
                 raise Refused("another shop of the same business has this floor / unit in that building: "
                               "the owner corrects the shop location first")
             shop.wsp_id = review.proposed_wsp_id
             shop.building_identity_status = LINKED
             shop.building_identity_checked_at = utcnow()
-        review.state, review.resolved_at, review.resolved_by = REVIEW_ACCEPTED, utcnow(), actor
-        businesses.record_event(db, business_id=shop.business_id, shop_id=shop.id, actor=actor, actor_kind="operator",
+        review.state, review.resolved_at, review.resolved_by = REVIEW_ACCEPTED, utcnow(), label
+        businesses.record_event(db, business_id=shop.business_id, shop_id=shop.id, actor=label, actor_kind="operator",
                                 event="shop_building_review_accepted",
                                 detail={"review_id": review.id, "kind": review.kind,
                                         "previous_wsp_id": review.previous_wsp_id,
-                                        "proposed_wsp_id": review.proposed_wsp_id})
+                                        "proposed_wsp_id": review.proposed_wsp_id,
+                                        "actor_label_verified": False, "recorded_by": recorded_by})
         if shop.business_id != business_before:          # cannot happen: nothing above writes it
             raise RuntimeError("a building review must never change a shop's business")
         db.commit()
     except Exception:
-        db.rollback()
+        db.rollback()                                # also releases the row locks of a refusal
         raise
-    return {"accepted": True, **_review_out(review)}
+    return {"accepted": True, **_review_out(review),
+            "attribution": {"actor_label": label, "actor_label_verified": False, "recorded_by": recorded_by}}
 
 
 # ----------------------------- reads -----------------------------

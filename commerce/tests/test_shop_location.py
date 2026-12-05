@@ -189,7 +189,8 @@ def test_moving_the_point_ends_the_old_building_association_and_moves_the_listin
     assert event.actor == "owner-1" and "building_association_cleared" in event.detail
     # the next reference round establishes the new building — a first link, not a move by the twin
     summary = bi.apply_result(db_session, _twin_result(
-        [{"external_id": shop["id"], "status": "relinked", "wsp_id": WSP_B, "previous": WSP_A}]))
+        [{"external_id": shop["id"], "status": "relinked", "wsp_id": WSP_B, "previous": WSP_A,
+          "source_state": "mapped:1"}]))                               # the answer for the NEW point
     assert summary["review_required"] == 0 and summary["counts"] == {"linked": 1}
     assert [s["shop_id"] for s in _by_building(client, [WSP_B])] == [shop["id"]]
 
@@ -203,9 +204,10 @@ def test_removing_the_point_unmaps_the_shop_but_not_one_with_listings(client, db
         ("unmapped", None, None, "unchecked")
     assert _by_building(client, [WSP_A]) == []
     bundle, _ = bi.export_bundle(db_session)
-    assert bundle["references"] == [{"external_id": shop["id"], "action": "unlink"}]
+    assert bundle["references"] == [{"external_id": shop["id"], "action": "unlink", "source_state": "unmapped:1"}]
     # the twin's answer is stored as "no building"; a second round changes nothing
-    doc = _twin_result([{"external_id": shop["id"], "action": "unlink", "status": "unlinked", "wsp_id": WSP_A}])
+    doc = _twin_result([{"external_id": shop["id"], "action": "unlink", "status": "unlinked", "wsp_id": WSP_A,
+                         "source_state": "unmapped:1"}])
     assert bi.apply_result(db_session, doc)["counts"] == {"unlinked": 1}
     assert bi.apply_result(db_session, doc)["changed"] == 0
 

@@ -27,3 +27,19 @@
 # texts are now excepted by content in .gitleaks.toml (one rule AND one file AND the exact matched text), which
 # also covers these two commits' findings; the commit-bound fingerprints above are kept as the record of where the
 # text entered the history. Scanner exceptions for text that is not a secret — not an owner-approved risk acceptance.
+
+# M7 integrated hardening (2026-12-05). Commit 3a43f04 ("Implement M7 InSAR, CSV contributions and Commerce WP-C7")
+# brought three findings of rule generic-api-key into the history: `ci/security.sh secrets` failed on that commit as
+# it stood. Each was read at the matched span (the values are not reproduced here — this file is scanned too); none is
+# a credential. All three are literals of SYNTHETIC test fixtures in twin/tests; the same lines are in the working
+# tree, where they are excepted by content in .gitleaks.toml (which states the exact text).
+#
+# twin/tests/test_contribution_contract.py line 135: the `credential_ref` field of a CSV-contribution declaration
+# fixture — the declared professional registration reference of an invented contributor: the word SYNTHETIC, the
+# letters REG and one digit. (In real use that field holds a public register number.)
+3a43f04d3a6e60028fade8e7a72c0c44492dd0a7:twin/tests/test_contribution_contract.py:generic-api-key:135
+# twin/tests/test_contributions.py line 497: the same field in another fixture, with another digit.
+3a43f04d3a6e60028fade8e7a72c0c44492dd0a7:twin/tests/test_contributions.py:generic-api-key:497
+# twin/tests/test_identity_owner_decisions.py line 399: the idempotency label of an admission request made by a
+# test — two lower-case words and four digits chosen by the test; a request label, not a secret.
+3a43f04d3a6e60028fade8e7a72c0c44492dd0a7:twin/tests/test_identity_owner_decisions.py:generic-api-key:399

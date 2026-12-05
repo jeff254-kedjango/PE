@@ -387,3 +387,39 @@ def test_cli_report(data, template, tmp_path, capsys):
     assert json.loads(out.read_text())["data_origin"] == "simulated"
     assert Q.main(["--data-dir", str(tmp_path / "empty"), "report"]) == 1
     assert "no active dataset generation" in capsys.readouterr().err
+
+
+# ---- M7 hardening (2026-12-05): freshness of a two-stack AOI, malformed stack records ------------------------------
+
+def test_an_aoi_is_as_fresh_as_its_oldest_stack(tmp_path):
+    """Regression: freshness was read from the end of `date_range`, which spans BOTH stacks — a
+    decomposition AOI whose ascending stack (the served series) ended 217 days ago read as fresh
+    because its descending stack was 14 days old."""
+    from ._dataset_helpers import twelve_day_dates
+    asc = monthly_dates()                                                   # … 2026-05-01
+    desc = twelve_day_dates(first="2025-04-01", last="2026-11-20")
+    e = measured_entry("huruma", tmp_path / "m", mode="decomposition", asc_dates=asc, desc_dates=desc)
+    stacks = e["layers"]["velocity"]["quality"]["stacks"]
+    assert sorted(s["last"] for s in stacks) == [asc[-1], desc[-1]] and e["layers"]["velocity"]["date_range"][1] == desc[-1]
+    f = Q.entry_freshness(e, now=date(2026, 12, 4))
+    assert f["state"] == "stale" and f["last_acquisition"] == asc[-1] and f["age_days"] == (date(2026, 12, 4) - date.fromisoformat(asc[-1])).days
+    assert Q.aoi_quality(e, now=date(2026, 12, 4))["freshness"]["state"] == "stale"
+    # both stacks recent → fresh, reported from the older of the two
+    e2 = measured_entry("huruma", tmp_path / "m2", mode="decomposition",
+                        asc_dates=twelve_day_dates(first="2025-04-01", last="2026-11-08"), desc_dates=desc)
+    f2 = Q.entry_freshness(e2, now=date(2026, 12, 4))
+    assert f2["state"] == "fresh" and f2["last_acquisition"] == min(s["last"] for s in e2["layers"]["velocity"]["quality"]["stacks"])
+    # an entry without per-stack records (written before they existed) keeps the recorded range
+    legacy = json.loads(json.dumps(e))
+    del legacy["layers"]["velocity"]["quality"]["stacks"]
+    assert Q.entry_freshness(legacy, now=date(2026, 12, 4))["last_acquisition"] == desc[-1]
+
+
+def test_a_stack_record_that_is_not_an_object_fails_the_manifest_epoch_gate(tmp_path):
+    """Regression: non-object items in `quality.stacks` were skipped, so a measured entry with
+    `stacks: ["name"]` passed the manifest-level ≥ 24-epoch gate with no epoch count at all."""
+    e = measured_entry("huruma", tmp_path / "m")
+    assert Q.entry_temporal_errors("huruma", e) == []
+    e["layers"]["velocity"]["quality"]["stacks"] = ["huruma_ASCENDING_57"]
+    errs = Q.entry_temporal_errors("huruma", e)
+    assert len(errs) == 1 and "records no epoch count for stack #1" in errs[0]

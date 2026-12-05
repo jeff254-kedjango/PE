@@ -86,8 +86,8 @@ class CountyStack:
     flight_direction: str        # "ASCENDING" | "DESCENDING"
     relative_orbit: int
     # Along-track scenes one epoch needs to cover the stack's footprint, per the frame plan. More than
-    # one means per-slice interferograms must be mosaicked (or burst products ordered) — which
-    # scripts/hyp3_pipeline.py does NOT implement: the orchestrator refuses to order such a stack.
+    # one means one HyP3 job per slice and epoch pair, and a mosaic for the tiles on the slice seam
+    # (scripts/hyp3_pipeline.plan_slice_pairs, scripts/mosaic_slices.py — synthetic-verified only).
     scenes_per_epoch: int
     # Share of the county inside the stack's footprint (frame plan, rounded): below 1.0 the county
     # needs a second stack of the same direction — Nairobi ascending is 57 AND 130.
@@ -112,7 +112,7 @@ STACKS: tuple[CountyStack, ...] = (
     CountyStack("nairobi", "DESCENDING", 79, 1, 1.0),
     CountyStack("mombasa", "ASCENDING", 159, 1, 1.0),
     CountyStack("mombasa", "DESCENDING", 6, 1, 1.0),
-    CountyStack("nakuru", "ASCENDING", 130, 2, 1.0),       # two scenes per epoch: not orderable yet
+    CountyStack("nakuru", "ASCENDING", 130, 2, 1.0),       # two scenes per epoch: ordered per slice
     CountyStack("nakuru", "DESCENDING", 152, 1, 1.0),
 )
 

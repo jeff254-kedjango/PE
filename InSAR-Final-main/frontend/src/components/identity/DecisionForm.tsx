@@ -153,16 +153,27 @@ export function DecisionForm({ proposal, onDecided, onShowAsset }: {
     <form data-testid="decision-form" onSubmit={(e) => { e.preventDefault(); review(); }} className="space-y-3 text-sm">
       <fieldset disabled={phase !== "editing"} className="space-y-2">
         <legend className="mb-1 text-[10px] uppercase tracking-[0.25em] text-slate-500">Outcome</legend>
-        {proposal.allowed_outcomes.map((o) => (
-          <label key={optionKey(o)} className={`flex cursor-pointer gap-2 rounded border p-2 ${choice === optionKey(o) ? "border-[#22d3ee] bg-ink-800" : "border-wire-700 hover:border-wire-500"}`}>
-            <input type="radio" name="outcome" value={optionKey(o)} checked={choice === optionKey(o)}
-              onChange={() => { setChoice(optionKey(o)); changed(); }} className="mt-0.5 accent-[#22d3ee]" />
-            <span>
-              <span className="block font-medium text-slate-100">{OUTCOME_LABEL[o.merge_kind ?? o.outcome]}</span>
-              <span className="block text-[11px] leading-snug text-slate-400">{o.meaning}</span>
-            </span>
-          </label>
-        ))}
+        {proposal.allowed_outcomes.map((o) => {
+          // An outcome the API reports as not authorised is shown, not hidden — and cannot be chosen: the server
+          // refuses a request for it (403), so offering it would only produce an error after the reviewer's work.
+          const blocked = o.authorised === false;
+          return (
+            <label key={optionKey(o)} data-testid={blocked ? `outcome-not-authorised-${optionKey(o)}` : undefined}
+              className={`flex gap-2 rounded border p-2 ${blocked ? "cursor-not-allowed border-wire-700 opacity-60" : `cursor-pointer ${choice === optionKey(o) ? "border-[#22d3ee] bg-ink-800" : "border-wire-700 hover:border-wire-500"}`}`}>
+              <input type="radio" name="outcome" value={optionKey(o)} checked={choice === optionKey(o)} disabled={blocked}
+                onChange={() => { setChoice(optionKey(o)); changed(); }} className="mt-0.5 accent-[#22d3ee]" />
+              <span>
+                <span className="block font-medium text-slate-100">{OUTCOME_LABEL[o.merge_kind ?? o.outcome]}</span>
+                <span className="block text-[11px] leading-snug text-slate-400">{o.meaning}</span>
+                {blocked && (
+                  <span className="mt-1 block text-[11px] leading-snug text-amber-300">
+                    Not available: {o.not_authorised_reason ?? "this outcome is not authorised"}
+                  </span>
+                )}
+              </span>
+            </label>
+          );
+        })}
       </fieldset>
 
       {option?.outcome === "split" && (

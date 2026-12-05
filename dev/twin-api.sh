@@ -10,7 +10,7 @@
 PORT="${TWIN_API_PORT:-8005}"
 require_port_free "$PORT" "twin API"
 : "${PE_TWIN_API_DATABASE_URL:?set PE_TWIN_API_DATABASE_URL in dev/dev.env (a disposable twin database, role twin_api)}"
-TWIN_VENV="${TWIN_VENV:-$PE_ROOT/.ci-work/venvs/twin/bin}"
+pe_require_tool "$TWIN_VENV" python twin TWIN_VENV
 ALIAS="$(mktemp -d)"; ln -s "$PE_ROOT" "$ALIAS/PE"; trap 'rm -rf "$ALIAS"' EXIT     # PE importable as a package
 export PYTHONPATH="$ALIAS"
 export TWIN_ENV=development

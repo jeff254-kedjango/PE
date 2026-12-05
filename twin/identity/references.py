@@ -37,8 +37,20 @@ Bundle (`pe-identity-reference-bundle/1`) — one source per bundle, self-authen
     {"format": …, "source_id": "commerce.shop", "source_version": "UNKNOWN" | <generation id>, "producer": "commerce",
      "actor": "<who exported it>", "references": [{"external_id": …, "action": "link" | "unlink",
         "wsp_id": …            (link, asserted)        — or —
-        "lon": …, "lat": …     (link, by point)}, …], "bundle_sha256": sha256 of the document without this key}
-Result (`pe-identity-reference-result/1`): per reference its outcome, the `wsp_id` (or null) and a reason.
+        "lon": …, "lat": …     (link, by point),
+        "source_state": …      (optional — see below)}, …], "bundle_sha256": sha256 of the document without this key}
+Result (`pe-identity-reference-result/1`): per reference its `external_id`, the `action` that was requested, its
+outcome, the `wsp_id` (or null) and a reason — and the reference's `source_state`, when it gave one.
+
+Which state of the application a result answers for (`source_state`)
+  A result is processed and applied later than its bundle was exported, and the application may have changed in
+  between (a shop was moved, placed or closed). `result_sha256` proves the document was not edited; it says nothing
+  about that. An application may therefore name, per reference, the state of ITS record that the reference was
+  exported for: `source_state`, an opaque token (the grammar of a source version). The twin never interprets it and
+  decides nothing by it; it is checked for shape with the bundle and ECHOED UNCHANGED in the result entry, next to
+  the `action`, so the application can refuse an answer that is no longer about the record as it now is
+  (commerce/services/building_identity.py does: `mapped:<revision>` / `unmapped:<revision>`). An outcome can never
+  overwrite the echoed `external_id`, `action` or `source_state`.
 
 Privacy: a `weespas.property` bundle and its result say which building a listing is in — private by default
 (PRIV-DEF-02). The files are written with mode 0600; the twin API shows such references to identity reviewers only.
@@ -71,6 +83,8 @@ ASSERTED, BY_POINT = "ws2:application_asserted", "ws2:point_in_footprint"
 EXTERNAL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}")
 INSAR_ID = re.compile(r"insar:[a-z0-9_]+:building:[0-9]+")
 VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:+-]{0,199}")
+# A reference's optional `source_state`: an opaque token of the exporting application, echoed in the result.
+SOURCE_STATE = VERSION
 CHANGED = ("linked", "refreshed", "relinked", "unlinked")
 OUTCOMES = CHANGED + ("already_linked", "not_linked", "conflict", "unresolved", "ambiguous", "invalid")
 
@@ -281,6 +295,9 @@ def check_bundle(doc) -> dict:
         if r["external_id"] in seen:
             raise Refused(f"external_id {r['external_id'][:60]!r} appears twice in the bundle")
         seen.add(r["external_id"])
+        if "source_state" in r and (not isinstance(r["source_state"], str) or not SOURCE_STATE.fullmatch(r["source_state"])):
+            # echoed verbatim into the result: a malformed token is refused here, never repaired or dropped
+            raise Refused(f"source_state of {r['external_id'][:60]!r} is not a token (letters, digits and _ . : + -, at most 200)")
     return doc
 
 
@@ -311,7 +328,13 @@ def apply_bundle(engine, doc: dict, *, dry_run: bool = False, replace: bool = Fa
             out = _guarded(engine, fn)
         except _Rollback as stop:
             out = stop.args[0]
-        results.append({"external_id": r["external_id"], "action": r["action"], **out})
+        # The outcome first, then what the reference itself said: `external_id`, `action` and `source_state` are the
+        # bundle's and are echoed unchanged — whatever keys an outcome carries, it cannot replace them.
+        entry = {**out, "external_id": r["external_id"], "action": r["action"]}
+        entry.pop("source_state", None)
+        if "source_state" in r:
+            entry["source_state"] = r["source_state"]
+        results.append(entry)
     counts = {s: sum(x["status"] == s for x in results) for s in OUTCOMES}
     res = {"format": RESULT_FORMAT, "bundle_sha256": doc["bundle_sha256"], "source_id": src, "source_version": version,
            "producer": doc["producer"], "dry_run": dry_run, "replace": replace, "references": len(results),

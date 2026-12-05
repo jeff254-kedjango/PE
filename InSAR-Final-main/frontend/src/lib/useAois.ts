@@ -73,8 +73,12 @@ export function useAoiRegistry() {
 export function useAoiBundle(activeCode: string | null) {
   const cache = useRef(new Map<string, Bundle>());
   const inflight = useRef(new Map<string, Promise<Bundle>>());
-  const [bundle, setBundle] = useState<Bundle | null>(null);
+  // The bundle is held WITH the AOI code it was loaded for. While another AOI is loading (or its
+  // load failed) the hook returns null — the previous AOI's buildings, counts and export are never
+  // shown under the newly selected AOI's name.
+  const [held, setHeld] = useState<{ code: string; bundle: Bundle } | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  const setBundle = (b: Bundle | null, code?: string) => setHeld(b && code ? { code, bundle: b } : null);
 
   useEffect(() => {
     if (!activeCode) {
@@ -83,9 +87,10 @@ export function useAoiBundle(activeCode: string | null) {
     }
     const cached = cache.current.get(activeCode);
     if (cached) {
-      setBundle(cached);
+      setBundle(cached, activeCode);
       return;
     }
+    setBundle(null);
 
     let cancelled = false;
     let promise = inflight.current.get(activeCode);
@@ -98,7 +103,7 @@ export function useAoiBundle(activeCode: string | null) {
       inflight.current.set(activeCode, promise);
     }
     promise.then(b => {
-      if (!cancelled) setBundle(b);
+      if (!cancelled) setBundle(b, activeCode);
     }).catch(e => {
       if (cancelled) return;
       // fetchBundle throws either a plain Error (HTTP non-2xx, message "bundle
@@ -121,5 +126,5 @@ export function useAoiBundle(activeCode: string | null) {
     return () => { cancelled = true; };
   }, [activeCode]);
 
-  return { bundle, error };
+  return { bundle: held && held.code === activeCode ? held.bundle : null, error };
 }

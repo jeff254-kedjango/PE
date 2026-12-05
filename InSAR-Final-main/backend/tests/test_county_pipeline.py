@@ -1,5 +1,5 @@
 """County orchestration (scripts/county_pipeline.py): the existing chain driven per stack and tile —
-partitioning, dry run, resumability, the multi-slice refusal, and one candidate generation per join.
+partitioning, dry run, resumability, multi-slice stacks, and one candidate generation per join.
 
 External tools are a STUB runner (the locked test environment has no GDAL / MintPy / Earthdata login):
 these tests establish the orchestration contract, not that county data was processed
@@ -80,8 +80,10 @@ def test_a_dry_run_prints_the_existing_entry_points_and_changes_nothing(run_dir)
     assert (run_dir / CP.RUN_FILE).read_bytes() == before
     sid = CP.load_run(run_dir)["tiles"][tile]["ascending_stack"]
     track = sid.split("_", 1)[1].replace("_", "/")
+    w0, w1 = CP.load_run(run_dir)["window"]                              # the frame plan's catalogue window
+    assert [w0, w1] == FP.build_plan(SNAP, ADM1, ADM3, ["nairobi"])["window"]
     assert [l.split("] ", 1)[1].replace("  (dry run: not executed)", "") for l in lines] == [
-        f"python -m scripts.hyp3_pipeline submit --aoi {tile} --track {track} --watch -y",
+        f"python -m scripts.hyp3_pipeline submit --aoi {tile} --track {track} --start {w0} --end {w1} --watch -y",
         f"python -m scripts.clip_to_common_grid --aoi {tile}",
         f"python -m scripts.reproject_hyp3 --aoi {tile} --src data/hyp3_work_clipped",
         f"HYP3_WORK_DIR=data/hyp3_work_4326 python -m scripts.mintpy_run --aoi {tile} --track {track}",
@@ -133,16 +135,22 @@ def test_a_tool_that_cannot_be_started_is_a_failed_step_with_its_reason(run_dir)
     assert st["state"] == "failed" and "could not be started: FileNotFoundError" in st["reason"]
 
 
-def test_a_stack_that_needs_two_scenes_per_epoch_is_unsupported_and_never_ordered(plan_dir, tmp_path):
+def test_a_run_file_written_while_multi_slice_stacks_were_unsupported_still_orders_nothing_for_them(plan_dir, tmp_path):
+    """Until 2026-12-05 a stack needing two scenes per epoch was `unsupported`. Such stacks are now
+    ordered per slice (tests/test_multi_slice_acquisition.py); a run file from before keeps its
+    `unsupported` steps, which are still reported and never executed — a run is never re-planned."""
     plan = copy.deepcopy(FP.load_plan(plan_dir))
     for t in plan["counties"][0]["tracks"]:
         if t["stack_id"] == "nairobi_ASCENDING_130":
             t["county_coverage"]["scenes_needed_per_regular_epoch"] = 2
     doc = CP.build_run(plan, ADM1, ["nairobi"])
-    assert doc["stacks"]["nairobi_ASCENDING_130"]["orderable"] is False
-    assert "multi-slice ordering is not implemented" in doc["stacks"]["nairobi_ASCENDING_130"]["not_orderable_reason"]
+    assert doc["stacks"]["nairobi_ASCENDING_130"]["orderable"] is True     # what a run planned today says
+    assert "one HyP3 job per slice" in doc["stacks"]["nairobi_ASCENDING_130"]["ordering"]
     west = next(u for u in doc["tiles"].values() if u["ascending_stack"] == "nairobi_ASCENDING_130")
-    assert [(s["step"], s["state"]) for s in west["steps"]] == [("acquire:nairobi_ASCENDING_130", "unsupported")]
+    # the run file as the earlier implementation wrote it
+    doc["stacks"]["nairobi_ASCENDING_130"].update(orderable=False, not_orderable_reason="multi-slice ordering is not implemented")
+    west["steps"] = [{"step": "acquire:nairobi_ASCENDING_130", "state": "unsupported",
+                      "reason": "multi-slice ordering is not implemented"}]
     d = tmp_path / "run"
     d.mkdir()
     CP.save_run(d, doc)

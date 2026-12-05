@@ -405,6 +405,65 @@ def test_a_bundle_that_is_not_what_it_says_is_refused_as_a_whole(ops):
     assert apply(ops, good)["counts"] == {"linked": 1}
 
 
+def test_a_result_echoes_the_action_and_the_state_each_reference_was_exported_for(ops):
+    """Commerce WP-C7 hardening. A result is applied by the application later than its bundle was exported, and a hash
+    only proves the document was not edited. Each reference may name the state of the application's record it was
+    exported for (`source_state` — Commerce: `mapped:<revision>` / `unmapped:<revision>` of the shop's location); the
+    result entry carries it back UNCHANGED, with the `action`, whatever the outcome — so the application can refuse an
+    answer that is no longer about the record as it is. The twin does not interpret it: the outcomes are exactly what
+    they are without it. The bundle below is written as `commerce/services/building_identity.py export_bundle` writes one."""
+    b = ops.admit(ops.candidate("FAR"))
+    lon, lat = point(SCENARIO["FAR"])
+    far = point((SCENARIO["FAR"][0] + 60, SCENARIO["FAR"][1] + 60, 0, 0))
+    refs = [{"external_id": "shop-in", "action": "link", "lon": lon, "lat": lat, "source_state": "mapped:0"},
+            {"external_id": "shop-out", "action": "link", "lon": far[0], "lat": far[1], "source_state": "mapped:7"},
+            {"external_id": "shop-bad", "action": "link", "wsp_id": GHOST, "source_state": "mapped:2"},
+            {"external_id": "shop-none", "action": "unlink", "source_state": "unmapped:3"},
+            {"external_id": "shop-plain", "action": "link", "lon": lon, "lat": lat}]         # another exporter: no state
+    doc = bundle("commerce.shop", refs)
+    before = state(ops)
+    for dry_run in (True, False):
+        res = apply(ops, doc, dry_run=dry_run)
+        assert [(r["external_id"], r["action"], r["status"], r.get("source_state")) for r in res["results"]] == [
+            ("shop-in", "link", "linked", "mapped:0"), ("shop-out", "link", "unresolved", "mapped:7"),
+            ("shop-bad", "link", "invalid", "mapped:2"), ("shop-none", "unlink", "not_linked", "unmapped:3"),
+            ("shop-plain", "link", "linked", None)]
+        assert "source_state" not in res["results"][4]                    # absent in, absent out: nothing is invented
+        assert res["bundle_sha256"] == doc["bundle_sha256"] and res["references"] == 5
+        assert res["result_sha256"] == XR.body_sha256(res, "result_sha256")          # the echo is under the result's hash
+    assert state(ops) == before
+
+    # the shop's point is removed: Commerce exports an unlink for the NEW state; the answer names that state
+    gone = apply(ops, bundle("commerce.shop", [{"external_id": "shop-in", "action": "unlink", "source_state": "unmapped:1"}]))
+    assert gone["results"] == [{"external_id": "shop-in", "action": "unlink", "status": "unlinked", "wsp_id": b.wsp_id,
+                                "source_state": "unmapped:1"}]
+    # … and placed again in the building: a new state, a new link — the earlier results still say which state they were for
+    back = apply(ops, bundle("commerce.shop", [{"external_id": "shop-in", "action": "link", "lon": lon, "lat": lat,
+                                                "source_state": "mapped:2"}]))
+    assert (back["results"][0]["status"], back["results"][0]["source_state"]) == ("linked", "mapped:2")
+    assert res["results"][0]["source_state"] == "mapped:0" and gone["results"][0]["source_state"] == "unmapped:1"
+
+    # an outcome can never replace what the reference said (the entry's identity is the bundle's)
+    real = XR.unlink_tx
+    try:
+        XR.unlink_tx = lambda cur, **kw: {"status": "not_linked", "wsp_id": None, "action": "link",
+                                          "external_id": "another-shop", "source_state": "mapped:99"}
+        forged = apply(ops, bundle("commerce.shop", [{"external_id": "shop-none", "action": "unlink", "source_state": "unmapped:3"},
+                                                     {"external_id": "shop-void", "action": "unlink"}]))
+    finally:
+        XR.unlink_tx = real
+    assert [(r["external_id"], r["action"], r.get("source_state")) for r in forged["results"]] == [
+        ("shop-none", "unlink", "unmapped:3"), ("shop-void", "unlink", None)]
+
+    # a state token that is not a token is refused with the whole bundle — never repaired, dropped or echoed
+    open_before = open_refs(ops)
+    for bad in ("", " mapped:0", "mapped:0\n", "mapped 0", "état:0", "x" * 201, 7, None, ["mapped:0"], {"revision": 0}):
+        with pytest.raises(XR.Refused, match="source_state"):
+            apply(ops, bundle("commerce.shop", [{"external_id": "shop-in", "action": "link", "lon": lon, "lat": lat},
+                                                {"external_id": "shop-x", "action": "unlink", "source_state": bad}]))
+    assert open_refs(ops) == open_before
+
+
 def test_the_command_line_applies_a_bundle_and_writes_a_private_result(ops, tmp_path):
     b = ops.admit(ops.candidate("FAR"))
     lon, lat = point(SCENARIO["FAR"])

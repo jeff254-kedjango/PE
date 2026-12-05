@@ -109,7 +109,8 @@ def entry_temporal_errors(code: str, entry: dict) -> list[str]:
         return []
     q = lay.get("quality") or {}
     stacks = q.get("stacks")
-    counts = ([(s.get("stack"), s.get("n_epochs")) for s in stacks if isinstance(s, dict)]
+    counts = ([(s.get("stack"), s.get("n_epochs")) if isinstance(s, dict) else (f"stack #{i + 1}", None)
+               for i, s in enumerate(stacks)]
               if isinstance(stacks, list) and stacks else [("stack", q.get("n_epochs"))])
     errs = []
     for name, n in counts:
@@ -142,6 +143,15 @@ def entry_freshness(entry: dict, *, now: Optional[date] = None) -> dict:
     if lay.get("classification") != "measured":
         return freshness(None, now=now)
     rng = lay.get("date_range") or entry.get("acquisition_range") or []
+    # `date_range` spans EVERY stack of the AOI. With two stacks (decomposition) its end is the newer
+    # stack's last acquisition, while the other stack — whose series may be the one that is served —
+    # can be months older. The AOI is as fresh as its OLDEST stack: the newest acquisition every
+    # stack has reached. (Until 2026-12-05 the newer stack's date was reported, so an AOI with a
+    # stale stack read as fresh.)
+    stacks = (lay.get("quality") or {}).get("stacks")
+    lasts = [s.get("last") for s in stacks if isinstance(s, dict)] if isinstance(stacks, list) else []
+    if lasts and all(isinstance(d, str) and d for d in lasts):
+        return freshness(min(lasts), now=now)
     return freshness(rng[1] if len(rng) == 2 else None, now=now)
 
 

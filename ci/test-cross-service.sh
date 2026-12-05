@@ -51,8 +51,20 @@ case "$tier" in
     pe_step cross-service-revocation "$W" dev/e2e/downstream_revocation_e2e.py
     pe_step cross-service-concurrent-startup "$W" dev/e2e/concurrent_startup_check.py --workers 4 --trials 1
     # M5.2 WS2: listings and shops → wsp_id → Weespas service lookup; the twin API against the REAL Weespas authority
+    # The check writes its evidence (every check, and the service logs) OUTSIDE the repository and refuses anything
+    # else. Under ci/verify.sh the reports directory is outside the clone that runs; in a direct run of this script
+    # it is $PE_WORK/reports inside the checkout, and the step failed at once ("--out is written outside the
+    # repository") — found 2026-12-05. Then the evidence goes where evidence that must outlive a checkout belongs
+    # (ci/README.md): ~/.local/share/pe-evidence, one directory per run. PE_WS2_E2E_OUT names another place.
+    ws2_out="${PE_WS2_E2E_OUT:-$PE_REPORTS/ws2-identity-e2e}"
+    case "$(realpath -m "$ws2_out")/" in
+      "$(realpath -m "$PE_REPO_ROOT")"/*)
+        ws2_out="${XDG_DATA_HOME:-$HOME/.local/share}/pe-evidence/cross-service/ws2-identity-e2e-$(date -u +%Y%m%dT%H%M%SZ)" ;;
+    esac
+    pe_log "ws2 identity e2e evidence: $ws2_out"
+    echo "$ws2_out" > "$PE_REPORTS/ws2-identity-e2e.evidence-path.txt"
     pe_step cross-service-ws2-identity env WEESPAS_PYTHON="$W" COMMERCE_PYTHON="$C" \
-      "$(pe_venv twin)/bin/python" dev/e2e/ws2_identity_e2e.py --out "$PE_REPORTS/ws2-identity-e2e"
+      "$(pe_venv twin)/bin/python" dev/e2e/ws2_identity_e2e.py --out "$ws2_out"
     ;;
   extended)
     pe_step cross-service-revocation-with-m2 "$W" dev/e2e/downstream_revocation_e2e.py --with-m2

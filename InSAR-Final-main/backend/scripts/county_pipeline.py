@@ -18,10 +18,15 @@ How a county is partitioned (scripts/counties.py)
            analytical store (parquet/<table>/aoi=<tile>/) — the existing layout, with more partitions.
 
 Per tile, in order (each step is the documented `python -m scripts.<module>` entry point):
-    acquire:<stack>   scripts.hyp3_pipeline submit --aoi <tile> --track <track> --watch -y
-                      (full-frame products are shared: a pair already on disk for a sibling tile is
-                      linked, not re-ordered — hyp3_pipeline._link_existing_products)
-    clip · reproject  once per tile (both are orbit-agnostic)
+    acquire:<stack>   scripts.hyp3_pipeline submit --aoi <tile> --track <track> --start … --end … --watch -y
+                      (the catalogue window is the frame plan's; full-frame products are shared: a pair
+                      already on disk for a sibling tile is linked, not re-ordered —
+                      hyp3_pipeline._link_existing_products). Ordering is slice-aware: one job per
+                      along-track slice the tile needs and epoch pair; the step is `done` only when
+                      every planned slice is on disk (a failed HyP3 job fails the step; `retry` and
+                      `run` order only what is missing).
+    clip · reproject  once per tile (both are orbit-agnostic). `clip` mosaics the slices of an epoch
+                      pair of a tile on a slice seam and refuses a pair with a missing slice.
     mintpy:<stack> · verify:<stack>   per stack of the tile (the ≥ 24-epoch gate is in `verify`)
 Then, for every tile whose steps are done: `join` builds ONE candidate generation holding all of them
 (scripts.join_insar.join_many) — validated, never activated here. Activation stays the operator's
@@ -32,9 +37,11 @@ It is rewritten atomically after each step; `run` continues at the first step th
 failed step stops its tile only. Every wrapped script is idempotent on work already on disk.
 
 What does NOT execute, stated in the run itself
-  * A stack whose epochs need more than one along-track scene (frame plan: Nakuru ascending 130) cannot
-    be ordered by scripts/hyp3_pipeline.py — its job key has no slice. Its `acquire` step is
-    `unsupported` with that reason; nothing is ordered and nothing downstream runs for it.
+  * A stack whose epochs need more than one along-track scene (frame plan: Nakuru ascending 130) is
+    ordered per slice (scripts/hyp3_pipeline.plan_slice_pairs) and its stack record says so
+    (`scenes_needed_per_epoch`, `ordering`). Until 2026-12-05 such a stack was `unsupported`; a run
+    file written then keeps those steps (they are still reported and never executed) — plan a new run.
+    Verified with synthetic scenes, a HyP3 stand-in and synthetic rasters only.
   * Real county acquisition and processing were NOT RUN — DEFERRED BY OWNER. In the locked test
     environment the orchestration is exercised with a stubbed tool runner (tests/test_county_pipeline.py).
 
@@ -60,9 +67,10 @@ STATES = ("pending", "done", "failed", "unsupported")
 # A stack serves a tile when at least this share of the tile's area inside the county lies inside the
 # stack's footprint (frame plan). Below it the tile is still listed, with its fraction — never hidden.
 TILE_COVER = FP.FULL_COVER
-MULTI_SLICE_REASON = ("this stack needs {n} along-track scenes per epoch (frame plan); scripts/hyp3_pipeline.py "
-                      "orders single-scene pairs and its job key has no slice — multi-slice ordering is not "
-                      "implemented, so nothing is ordered for this stack")
+SINGLE_SLICE_ORDERING = "one HyP3 job per epoch pair (slice-aware job key)"
+MULTI_SLICE_ORDERING = ("this stack needs {n} along-track scenes per epoch (frame plan): one HyP3 job per slice a "
+                        "tile needs and epoch pair; the slices of a tile on a seam are mosaicked at the clip stage "
+                        "(scripts/mosaic_slices.py). Synthetic-verified only")
 
 
 class Refused(RuntimeError):
@@ -71,6 +79,14 @@ class Refused(RuntimeError):
 
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _is_date(text: str) -> bool:
+    try:
+        datetime.strptime(text, "%Y-%m-%d")
+        return True
+    except ValueError:
+        return False
 
 
 def _write_atomic(path: Path, doc: dict) -> None:
@@ -138,8 +154,8 @@ def build_run(plan: dict, county_spec: str, county_codes: list[str], *, max_tile
                 "epochs": t["temporal"]["epochs"], "first": t["temporal"]["first"], "last": t["temporal"]["last"],
                 "gaps_over_36_days": t["temporal"]["gaps_over_36_days"],
                 "scenes_needed_per_epoch": n,
-                "orderable": n == 1,
-                "not_orderable_reason": None if n == 1 else MULTI_SLICE_REASON.format(n=n)}
+                "ordering": SINGLE_SLICE_ORDERING if n == 1 else MULTI_SLICE_ORDERING.format(n=n),
+                "orderable": True, "not_orderable_reason": None}
         n_tiles = 0
         for tile in C.all_tiles(county):
             _, row, col = C.parse_tile(tile)
@@ -183,7 +199,13 @@ def build_run(plan: dict, county_spec: str, county_codes: list[str], *, max_tile
                            "area_inside_county_fraction": round(inside.area / cell.area, 6),
                            "ascending_stack": chosen.get("ASCENDING"), "descending_stack": chosen.get("DESCENDING"),
                            "partial_stack_coverage": partial, "steps": steps, "join": None}
+    window = plan.get("window")
+    if (not isinstance(window, list) or len(window) != 2
+            or any(not isinstance(d, str) or not _is_date(d) for d in window) or window[0] > window[1]):
+        raise Refused(f"frame plan {plan['plan_id']} has no usable catalogue window ({window!r}): the stacks' epochs "
+                      "cannot be ordered for the period the plan describes")
     return {"format": RUN_FORMAT, "created_utc": _now(), "frame_plan_id": plan["plan_id"],
+            "window": list(window),
             "county_boundaries": {**src, "path": Path(src["path"]).name},
             "counties": list(county_codes), "tile_side_m": C.TILE_SIDE_M,
             "tile_side_status": "provisional (scripts/counties.py)",
@@ -214,7 +236,11 @@ def step_command(doc: dict, tile: str, step: str) -> tuple[list[str], dict]:
     name, _, sid = step.partition(":")
     track = doc["stacks"][sid]["track"] if sid else ""
     if name == "acquire":
-        return ["-m", "scripts.hyp3_pipeline", "submit", "--aoi", tile, "--track", track, "--watch", "-y"], {}
+        # the catalogue window of the frame plan: the stack's epochs, gaps and freshness were stated for it
+        # (a run file from before 2026-12-05 has none and orders hyp3_pipeline's default window)
+        window = doc.get("window")
+        span = ["--start", window[0], "--end", window[1]] if window else []
+        return ["-m", "scripts.hyp3_pipeline", "submit", "--aoi", tile, "--track", track, *span, "--watch", "-y"], {}
     if name in ("clip", "reproject"):
         return HP.stage_command(name, tile)
     if name in ("mintpy", "verify"):
@@ -336,8 +362,11 @@ def status(run_dir: Path) -> dict:
         for st in unit["steps"]:
             counts[st["state"]] += 1
     return {"frame_plan_id": doc["frame_plan_id"], "counties": doc["counties"],
+            "window": doc.get("window"),
             "stacks": {sid: {"track": s["track"], "epochs": s["epochs"], "orderable": s["orderable"],
                              "not_orderable_reason": s["not_orderable_reason"],
+                             "scenes_needed_per_epoch": s.get("scenes_needed_per_epoch"),
+                             "ordering": s.get("ordering"),
                              "tiles": sum(1 for u in doc["tiles"].values()
                                           if sid in (u["ascending_stack"], u["descending_stack"]))}
                        for sid, s in sorted(doc["stacks"].items())},

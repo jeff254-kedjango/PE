@@ -173,6 +173,11 @@ Declaration, additionally: `processing_run_id` (the imported M4 run whose footpr
 `independence_statement` (required for an independent reference: how the labels were made without sight of the
 matcher's or M4's decision), `sampling_design` (optional object).
 
+**`reference_class` is a declaration, not a class the contributor can confer** (twin `0017`, 2026-12-05). The value
+is recorded verbatim with the submission and in the label set's `sampling_design.declared_reference_class`; what is
+STORED on the label set is `contributor_declared` for real evidence (`artificial_test_fixture` for a fixture) —
+never `independent_reference`. See §8a.
+
 | Column | Required | Rule |
 |---|---|---|
 | `a_footprint_id`, `b_footprint_id` | yes | two **different** footprints of the declared run (`m4_footprint_key`). Stored with `a < b` as `match_label` requires; a row written the other way round is the same pair and the swap is reported |
@@ -257,7 +262,7 @@ dataset) points at the current version's generation.
 | `publication_event`, `active_publication` | `registered`, `activated`; the current version of the dataset |
 | `processing_run`, `processing_input` | the tool and validator version; the original file by checksum (`contributor_original`) |
 | `contribution_dataset_version` | version, predecessor, checksum, generation, label set or provenance, role, records, transformations |
-| labels | `match_label_set` (`reference_class`; `purpose` = `calibration` or `independent_evaluation`; role, version, independence statement and the note "declared by the contributor; not verified and not approved" in `sampling_design`), `match_label` |
+| labels | `match_label_set` (`reference_class` = `contributor_declared` or `artificial_test_fixture` — never the declared `independent_reference`, §8a; `purpose` = `calibration` or `independent_evaluation`; role, version, the declared class, the independence statement, `reference_authority` and the note "declared by the contributor; not verified and not approved" in `sampling_design`), `match_label` |
 | observations | `provenance` (access class `professional`, review state `unreviewed`, the declared CRS and the transformation in `quality`), `observation`, `field_observation_detail`, `observation_review`, or `simulation_run` for a fixture |
 | `contribution_event` | `integrity_verified`, `accepted`, `registered`, `made_available` — or `rejected` / `quarantined` / `processing_failed` |
 
@@ -286,9 +291,44 @@ A submission that is pending, quarantined or rejected is in none of them: no row
 
 **What acceptance does not do.** It approves nothing. No `match_validation` row is written (that stays a reviewed
 migration with the Owner's approval reference), no threshold, band, policy or matcher configuration changes, and
-`match_quality()` still answers `NOT_VERIFIED` for anything but an independent reference with enough pairs. Whether a
-contributed set *is* an independent reference is what its contributor declared — verifying and approving that is
-ADC-11 and D-3.
+`match_quality()` still answers `NOT_VERIFIED` for anything but an independent reference with enough pairs. A
+contributed set is **not** an independent reference, whatever its contributor declared (§8a) — verifying and
+approving one is ADC-11 and D-3, and no such process exists.
+
+## 8a. The independent-reference trust boundary (twin `0017`, 2026-12-05)
+
+**The defect.** `0016` stored a contributed label set with the reference class its contributor declared. For real
+evidence the only accepted declaration was `independent_reference`, so every real contributed label set became an
+`independent_reference` on the contributor's own word — and the rules of `0015` then treated it as one: a calibration
+or evaluation on it was stored as `real_reference` evidence ("measured on an independent real-world reference"), and
+such an evaluation satisfied the database's condition for a **production** promotion of a matcher configuration.
+
+**The boundary now.**
+
+| Layer | Rule |
+|---|---|
+| contract (`contract.py`) | `reference_class` stays a declared field (`independent_reference` \| `artificial_test_fixture`), so ordinary submissions are unchanged. `STORED_REFERENCE_CLASS` maps the declaration to what is stored; `GET /v1/contributions/contract` says so. Unknown declaration fields, unknown classes and extra CSV columns are rejected as before |
+| service (`service.py`) | the label set is written with `contributor_declared` (or `artificial_test_fixture`); `sampling_design` keeps `declared_reference_class`, the independence statement and `reference_authority`; the `made_available` event and the contributor's own view carry the same |
+| database (`0017`) | `twin_match_label_set_evidence_class()` is the one reading of what a label set is evidence of: a set registered by the contribution path is `contributor_declared_unverified` (or `synthetic_fixture`) **whatever its stored column says**. `trg_contribution_dataset_version_check` refuses a contributed label set stored as `independent_reference` or `review_queue`. `twin_match_measurement_check` refuses a calibration / evaluation row whose `evidence_class` is not that reading. `twin_match_config_promotion_check` refuses a production promotion unless that reading is `real_reference` |
+| evaluation (`evaluation.py`, `measure.py`) | the evidence class is read from the database function, not derived from the column; `contributor_declared_unverified` is reported as "NOT ACCURACY EVIDENCE"; `match_quality()` is `NOT_VERIFIED`. Calibration and evaluation still RUN on a contributed set (software plumbing, non-authoritative evaluation) |
+| API (`GET /v1/reference-label-sets`) | each set shows `declared_reference_class` and `reference_authority` |
+| contributor credential | unchanged: INSERT on `contribution_submission` and `contribution_original` only. It cannot write, re-class or evaluate a label set, or promote a configuration (pinned by test). It still READS like the API's read credential (§12) — reading confers nothing |
+
+**Databases that already hold such a set.** Nothing is rewritten (the tables are append-only). The function above
+covers a label set that `0016` stored as `independent_reference`: after the upgrade it is `contributor_declared_unverified`
+for every measurement and promotion. An evaluation row that was stored as `real_reference` before the upgrade keeps
+its text, but can no longer support a production promotion (the trigger reads the label set, not the row). The
+upgrade **stops** if a production configuration already operates on such an evaluation and names it — roll it back
+first (`evaluation.rollback`).
+
+**What does not exist.** A way to make a contributed label set an independent reference. There is no verification
+record, no approver role and no criterion: that process is the Owner's to define (D-3 — DEFERRED; ADC-11). Until then
+a contributed set stays unverified. The operator path `evaluation.create_label_set(reference_class =
+'independent_reference')` (the D-3 preparation of `0015`, worker credential, no contributor involved) is unchanged
+and is not an approval either.
+
+Tests: `twin/tests/test_contribution_reference_trust.py` (the production path in a disposable database; the upgrade
+of a database that already holds a self-declared set; the database refusing when the service mapping is bypassed).
 
 ## 9. Security and privacy
 
@@ -358,7 +398,9 @@ figure a test computes is on synthetic fixtures: none is accuracy evidence.**
   products, no adaptation, promotion, rollback or approval workflow (ADC-01 … ADC-12, unchanged allocations).
 - **The label vocabulary is that of `match_label`.** `partial`, `cannot_tell`, double labelling with agreement
   measures and the entity level of the ground-truth plan need schema work that belongs to D-3's design.
-- **Independence is declared, not verified.** So is the licence and the contributor's credential.
+- **Independence is declared, not verified** — and since `0017` a declaration confers nothing (§8a): a contributed
+  label set is `contributor_declared`, never an independent reference, and there is no process that verifies one. The
+  licence and the contributor's credential are declared, not verified, too.
 - **The calibration / evaluation separation is per pair** (twin 0015). The plan's split by H3 resolution-7 cell (so
   that two pairs about the same block never fall on both sides) is a property of the sample design and is not checked
   here.

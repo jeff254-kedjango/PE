@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Bundle, BundleHeader, Classification, DataProvenance, FailureMode, DangerLevel, velocityAt, displacementAt, coherenceAt, horizontalVelocityAt, buildingSeries, bundleToCsv, isUnmeasured, isStale, qualityDisclosure, NO_DATA_LEGEND } from "../lib/bundle";
+import { Bundle, BundleHeader, Classification, DataProvenance, FailureMode, DangerLevel, velocityAt, displacementAt, coherenceAt, horizontalVelocityAt, buildingSeries, bundleToCsv, isUnmeasured, freshnessState, generationLabel, qualityDisclosure, NO_DATA_LEGEND } from "../lib/bundle";
 import { AoiSummary } from "../lib/useAois";
 import { meterExport } from "../lib/telemetry";
 import { ViewMode } from "./TopBar";
@@ -112,14 +112,18 @@ function ExportButton({ bundle, aoiCode }: { bundle: Bundle; aoiCode: string }) 
 export function DataProvenanceNote({ provenance, header, today }: {
   provenance: DataProvenance; header?: BundleHeader; today?: Date;
 }) {
-  // A measured dataset older than the freshness limit is not "live": it is labelled stale.
-  const stale = !!header && provenance === "insar" && isStale(header, today);
+  // "live" is said only for a measured dataset whose newest acquisition is KNOWN and within the
+  // freshness limit. Older than the limit is stale; a dataset that does not disclose its newest
+  // acquisition (no header, no quality facts, no date) is "freshness unknown" — never live.
+  const fresh = header ? freshnessState(header, today) : "unknown";
   const disclosure = header ? qualityDisclosure(header, today) : [];
   const badge =
     provenance === "insar"
-      ? stale
+      ? fresh === "stale"
         ? { cls: "border-amber-500/50 bg-amber-950/20 text-amber-300", label: "Sentinel-1 InSAR · stale" }
-        : { cls: "border-green-500/50 bg-green-950/20 text-green-300", label: "live · Sentinel-1 InSAR" }
+        : fresh === "fresh"
+        ? { cls: "border-green-500/50 bg-green-950/20 text-green-300", label: "live · Sentinel-1 InSAR" }
+        : { cls: "border-amber-500/50 bg-amber-950/20 text-amber-300", label: "Sentinel-1 InSAR · freshness unknown" }
       : provenance === "partial"
       ? { cls: "border-sky-500/50 bg-sky-950/20 text-sky-300", label: "real footprints + terrain · synthetic velocity" }
       : { cls: "border-amber-500/40 bg-amber-950/20 text-amber-300", label: "synthetic preview" };
@@ -132,8 +136,15 @@ export function DataProvenanceNote({ provenance, header, today }: {
       ].join(" ")}>
         {badge.label}
       </div>
+      {header && (
+        <div className="text-wire-500" data-testid="dataset-generation">
+          Dataset generation: {generationLabel(header)}
+        </div>
+      )}
       <div className="text-wire-500">
-        Source: Sentinel-1 SLC → HyP3 InSAR → MintPy SBAS.<br />
+        {provenance === "insar"
+          ? <>Source: Sentinel-1 SLC → HyP3 InSAR → MintPy SBAS.<br /></>
+          : <>Deformation values are generated, not processed from satellite data.<br /></>}
         {provenance === "insar" ? (
           <>
             Velocity is a real InSAR measurement relative to the ⚓ reference point
@@ -449,14 +460,15 @@ function SelectedBuilding({
       </div>
 
       <ClassificationBadge dangerLevel={dangerLevel} failureMode={failureMode} vEwEnd={ew_end} accel={accel}
-        vSigma={vSigma} sigmaMax={bundle.header.sigma_max} unmeasured={isUnmeasured(bundle, row)} />
+        vSigma={vSigma} sigmaMax={bundle.header.sigma_max} unmeasured={unmeasured}
+        classification={bundle.classification?.[row]} />
 
       <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
         <Metric label="Subsidence V"    value={fmtMm(v_now)}        unit="mm/yr" severe={severe}      sigma={vSigma} />
         <Metric label="Horizontal drift" value={fmtDrift(ew_now)}    unit="mm/yr" severe={driftSevere} sigma={ewSigma} />
         <Metric label="Cum displ"        value={fmtMm(d_now)}        unit="mm" />
         <Metric label="Coherence"        value={Number.isFinite(coh) ? coh.toFixed(2) : "—"} severe={coh < 0.3} />
-        <TrendMetric accel={accel} />
+        <TrendMetric accel={accel} unmeasured={unmeasured} />
         {/* Shoreline/riparian distances are REAL OSM-derived geometry (Ref_One
             Phase 1): join_insar.build_real_env supplies fetch_shoreline_dist_m /
             fetch_riparian_dist_m and an orientation self-check guards against the
@@ -535,12 +547,18 @@ function SelectedBuilding({
         <div className="text-[10px] uppercase tracking-widest text-slate-500 mb-1">
           {bundle.header.n_months}-mo displacement (mm) · trend overlay
         </div>
-        <Sparkline values={series} trend={trendSeries} highlightIdx={monthIdx} />
+        {unmeasured
+          ? <div data-testid="no-series" className="px-2 py-1.5 border border-wire-800 bg-ink-800/40 text-[10px] text-slate-400">
+              No displacement series — this building was not measured by InSAR.
+            </div>
+          : <Sparkline values={series} trend={trendSeries} highlightIdx={monthIdx} />}
         <FailureModeLine
           mode={failureMode}
           trendSlope={trendSlope}
           seasonalAmp={seasonalAmp}
           r2={trendR2}
+          unmeasured={unmeasured}
+          nMonths={bundle.header.n_months}
         />
       </div>
     </div>
@@ -590,21 +608,27 @@ function ConfirmedBadge() {
   );
 }
 
-function ClassificationBadge({
-  dangerLevel, failureMode, vEwEnd, accel, vSigma, sigmaMax, unmeasured,
+export function ClassificationBadge({
+  dangerLevel, failureMode, vEwEnd, accel, vSigma, sigmaMax, unmeasured, classification,
 }: { dangerLevel: number; failureMode: number; vEwEnd: number; accel: number;
-     vSigma: number; sigmaMax: number | null; unmeasured: boolean }) {
+     vSigma: number; sigmaMax: number | null; unmeasured: boolean; classification?: number }) {
   // No InSAR measurement: a STABLE tier here is a placeholder, not an observation.
   // Missing data must never read as "ground stable" (life-safety honesty).
   const noData = unmeasured && dangerLevel === DangerLevel.STABLE;
-  const isPlastic = failureMode === FailureMode.PLASTIC;
-  const shearDominant = Math.abs(vEwEnd) > 2.5;
-  const accelerating = Number.isFinite(accel) && accel < ACCEL_HIGH_MM_YR2;
+  // Measured, but the series is not a defensible trend (backend INSUFFICIENT_EVIDENCE: the tier is
+  // capped, and a slow one stays in the STABLE tier). That is "we cannot say", not "stable".
+  const insufficient = !unmeasured && classification === Classification.INSUFFICIENT_EVIDENCE;
+  const isPlastic = !unmeasured && failureMode === FailureMode.PLASTIC;
+  const shearDominant = !unmeasured && Math.abs(vEwEnd) > 2.5;
+  const accelerating = !unmeasured && Number.isFinite(accel) && accel < ACCEL_HIGH_MM_YR2;
 
   // Wording refinement WITHIN the chosen tier — describes the failure mechanism,
-  // never changes the urgency tier (that's danger_level's job alone).
+  // never changes the urgency tier (that's danger_level's job alone). A tier above STABLE on an
+  // UNMEASURED building can only come from a structural flag: no movement was observed, so no
+  // movement is named.
   const mechanism =
-      isPlastic && shearDominant ? "progressive shear failure"
+      unmeasured                 ? "structural flag (on-the-ground assessment) · ground movement not measured"
+    : isPlastic && shearDominant ? "progressive shear failure"
     : isPlastic                  ? "progressive subsidence"
     : shearDominant              ? "lateral shear"
     : accelerating               ? "accelerating, non-linear movement"
@@ -622,18 +646,23 @@ function ClassificationBadge({
       bg = "bg-red-950/30 border-red-500/50 text-red-300";
       break;
     case DangerLevel.ELEVATED:
-      text = "Watch · movement detected";
+      text = unmeasured ? `Watch · ${mechanism}`
+           : insufficient ? "Watch · movement signal, trend not defensible"
+           : "Watch · movement detected";
       bg = "bg-amber-950/30 border-amber-500/40 text-amber-300";
       break;
     case DangerLevel.LOW:
-      text = "Monitor · slight movement";
+      text = unmeasured ? `Monitor · ${mechanism}`
+           : insufficient ? "Monitor · slight signal, trend not defensible"
+           : "Monitor · slight movement";
       bg = "bg-amber-950/20 border-amber-400/40 text-amber-200";
       break;
     default: // STABLE
       text = noData ? "No data · ground movement not measured"
-                    : "Ground stable · no movement detected";
-      bg = noData ? "bg-ink-800/50 border-slate-500/40 text-slate-300"
-                  : "bg-green-950/30 border-green-500/40 text-green-300";
+           : insufficient ? "Insufficient evidence · no defensible trend"
+           : "Ground stable · no movement detected";
+      bg = noData || insufficient ? "bg-ink-800/50 border-slate-500/40 text-slate-300"
+                                  : "bg-green-950/30 border-green-500/40 text-green-300";
       break;
   }
   return (
@@ -655,7 +684,14 @@ function ClassificationBadge({
           is not evidence that it is stable — inspect on the ground.
         </div>
       )}
-      {dangerLevel === DangerLevel.STABLE && !noData && (
+      {insufficient && dangerLevel === DangerLevel.STABLE && (
+        <div data-testid="insufficient-evidence-note" className="mt-1 px-2 py-1 border border-wire-700 bg-ink-800/50 text-[9px] leading-snug text-slate-400 normal-case tracking-normal">
+          The satellite series for this building is too noisy or too non-linear to
+          support a trend. That is not a finding that the ground is stable — inspect
+          on the ground.
+        </div>
+      )}
+      {dangerLevel === DangerLevel.STABLE && !noData && !insufficient && (
         <div className="mt-1 px-2 py-1 border border-wire-700 bg-ink-800/50 text-[9px] leading-snug text-slate-400 normal-case tracking-normal">
           Scope: ground/foundation movement only. Not a structural-capacity
           assessment — overload, under-design or material failure are not
@@ -712,7 +748,17 @@ function ConfidencePill({ vSigma, sigmaMax }: { vSigma: number; sigmaMax: number
  * own danger_level badge would agree. The old ±3 cutoff was tuned to the
  * synthetic generator and fired on real-data noise.
  */
-function TrendMetric({ accel }: { accel: number }) {
+export function TrendMetric({ accel, unmeasured = false }: { accel: number; unmeasured?: boolean }) {
+  // No measurement (or no acceleration estimate): there is no trend to describe. "steady" would be
+  // a statement about ground that was not observed.
+  if (unmeasured || !Number.isFinite(accel)) {
+    return (
+      <div className="p-3 border border-wire-800 bg-ink-800/40" data-testid="trend-no-data">
+        <div className="text-[10px] uppercase tracking-widest text-slate-500">Trend</div>
+        <div className="text-base text-slate-400">No data</div>
+      </div>
+    );
+  }
   const accelerating = accel < ACCEL_HIGH_MM_YR2;
   const decelerating = accel > ACCEL_DECEL_MM_YR2;
   const label =
@@ -997,10 +1043,20 @@ function Sparkline({
  * seasonality. R² and seasonal amplitude are surfaced so the reader can judge
  * the call themselves — not hidden behind the badge.
  */
-function FailureModeLine({
-  mode, trendSlope, seasonalAmp, r2,
-}: { mode: number; trendSlope: number; seasonalAmp: number; r2: number }) {
+export function FailureModeLine({
+  mode, trendSlope, seasonalAmp, r2, unmeasured = false, nMonths,
+}: { mode: number; trendSlope: number; seasonalAmp: number; r2: number; unmeasured?: boolean; nMonths?: number }) {
   const isPlastic = mode === FailureMode.PLASTIC;
+  // ELASTIC is the stored default of a building without a series: it is not an assessment. Without
+  // a measurement (or without the decomposition's numbers) no failure mode is named.
+  if (unmeasured || ![trendSlope, seasonalAmp, r2].every(Number.isFinite)) {
+    return (
+      <div data-testid="failure-mode-not-assessed" className="mt-2 px-2 py-1.5 border border-wire-800 bg-ink-800/40 text-[10px] leading-snug text-slate-400">
+        <div className="uppercase tracking-widest text-[9px] text-slate-500">Failure mode</div>
+        <div className="mt-0.5">Not assessed — no displacement series for this building.</div>
+      </div>
+    );
+  }
   return (
     <div className={[
       "mt-2 px-2 py-1.5 border text-[10px] leading-snug",
@@ -1009,7 +1065,7 @@ function FailureModeLine({
         : "border-wire-800 bg-ink-800/40 text-slate-300",
     ].join(" ")}>
       <div className="uppercase tracking-widest text-[9px] text-slate-500">
-        Failure mode (STL · 24 mo)
+        Failure mode (STL · {nMonths ?? 24} mo)
       </div>
       <div className="mt-0.5 tabular-nums">
         {isPlastic

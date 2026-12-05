@@ -193,14 +193,18 @@ def apply_location_details(shop: Shop, values: dict) -> list[str]:
     return changed
 
 
-def owned_shop(db: Session, shop_id: str, user_uuid: str) -> Shop | None:
+def owned_shop(db: Session, shop_id: str, user_uuid: str, *, for_update: bool = False) -> Shop | None:
     """The shop, only if the caller owns its BUSINESS (and, as everywhere else, its seller account);
-    else None (router → the uniform 404)."""
-    return (db.query(Shop)
-            .join(Business, Shop.business_id == Business.id)
-            .join(Seller, Shop.seller_id == Seller.id)
-            .filter(Shop.id == shop_id, Business.owner_user_uuid == user_uuid, Seller.user_uuid == user_uuid)
-            .one_or_none())
+    else None (router → the uniform 404). ``for_update``: the shop's row is locked until the
+    transaction ends and read as it is NOW (PostgreSQL ``FOR UPDATE OF shops``; a no-op on SQLite) —
+    for a write that decides on the shop's current building association."""
+    query = (db.query(Shop)
+             .join(Business, Shop.business_id == Business.id)
+             .join(Seller, Shop.seller_id == Seller.id)
+             .filter(Shop.id == shop_id, Business.owner_user_uuid == user_uuid, Seller.user_uuid == user_uuid))
+    if for_update:
+        query = query.populate_existing().with_for_update(of=Shop)
+    return query.one_or_none()
 
 
 def update_shop_location(db: Session, user_uuid: str, shop_id: str, values: dict) -> Shop | None:
@@ -216,9 +220,18 @@ def update_shop_location(db: Session, user_uuid: str, shop_id: str, values: dict
         shop's listings follow the new point. The twin decides the new building in the next round;
       * removing the point of a shop that has listings → 409 ``shop-has-listings`` (a listing carries
         the shop's position and the proximity feed needs one).
+
+    A change of the point is a new location STATE: the database adds one to ``shops.location_revision``
+    (models/seller.py), and a twin result exported for the old state is refused from then on
+    (services/building_identity.py). The shop's row is locked for the whole edit (PostgreSQL): a twin
+    result being applied at the same moment has either committed — and the association it stored, which
+    was for the old point, is what gets cleared here — or waits and then finds the new state. Without
+    the lock this edit could decide "nothing to clear" on a copy read before that commit and leave the
+    shop at its new point with the building of the old one.
     """
-    shop = owned_shop(db, shop_id, user_uuid)
+    shop = owned_shop(db, shop_id, user_uuid, for_update=True)
     if shop is None:
+        db.rollback()
         return None
     floor = clean_text(values["floor"]) if "floor" in values else shop.floor
     unit = clean_text(values["unit"]) if "unit" in values else shop.unit
@@ -231,6 +244,7 @@ def update_shop_location(db: Session, user_uuid: str, shop_id: str, values: dict
 
     if not moves and shop.building_identity_status == LINKED and duplicate_location(
             db, shop, wsp_id=shop.wsp_id, floor=floor, unit=unit):
+        db.rollback()                            # nothing written; releases the row lock now
         raise IdentityError(409, "shop-location-duplicate")
 
     changed = apply_location_details(shop, values)

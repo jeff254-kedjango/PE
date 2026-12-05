@@ -22,6 +22,7 @@ backend/data/parquet/
 backend/data/hyp3_work/
 backend/data/hyp3_work_4326/
 backend/data/hyp3_work_clipped/
+backend/data/hyp3_work_slices_clipped/
 backend/data/raw/
 backend/data/mintpy/
 backend/data/footprints/

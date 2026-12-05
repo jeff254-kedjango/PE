@@ -13,4 +13,5 @@ if [ -z "${INSAR_ADMIN_TOKEN:-}" ]; then
 fi
 banner "InSAR control API → http://127.0.0.1:$PORT"
 cd "$INSAR_DIR"
+pe_require_tool "$INSAR_VENV" uvicorn insar INSAR_VENV
 exec "$INSAR_VENV/uvicorn" scripts.pipeline.control_api:app --reload --port "$PORT"

@@ -273,3 +273,61 @@ def test_join_many_with_no_joinable_unit_fails_the_candidate(data, inputs):
     res = join_insar.join_many([("nairobi_t03_04", "ASCENDING/130")], data_dir=data, log=lambda *_: None)
     assert res["state"] == "failed" and res["joined"] == []
     assert _generations(data)[res["generation_id"]]["state"] == "failed"
+
+
+# ---- a failed or empty join never takes a served AOI out of service (M7 hardening, 2026-12-05) ------------
+
+def _shift_footprints_off_the_grid(inputs, code: str) -> None:
+    import pyarrow as pa
+    fp = inputs.root / "footprints" / f"{code}.parquet"
+    t = pq.read_table(fp)
+    lon = pa.array([x + 1.0 for x in t.column("centroid_lon").to_pylist()], pa.float64())
+    pq.write_table(t.set_column(t.schema.get_field_index("centroid_lon"), "centroid_lon", lon), fp)
+
+
+def test_a_join_with_no_footprint_on_the_grid_fails_and_never_publishes_a_generation_without_the_aoi(
+        data, inputs, template, capsys):
+    """Regression: run_join returned without writing, the candidate was finalized from the carried
+    AOIs alone, and --publish activated a generation WITHOUT the joined AOI, printing success."""
+    synth = make_generation(data, template, activate=True)                 # serves huruma + mombasa
+    inputs.add(inputs.root, "huruma", TRACK, epoch_dates(26))
+    _shift_footprints_off_the_grid(inputs, "huruma")
+    assert _join(inputs, "--rebuild-db", "--publish") == 1
+    err = capsys.readouterr().err
+    assert "no footprint inside the stack's grid" in err and "FAILED" in err
+    assert datasets.read_pointer(data)["generation_id"] == synth.name      # still served, with huruma
+    assert sorted(datasets.load_active_manifest(data)["aois"]) == ["huruma", "mombasa"]
+    failed = [g for g in _generations(data).values() if g["generation_id"] != synth.name]
+    assert [g["state"] for g in failed] == ["failed"]
+    assert _join(inputs) == 1                                              # … and without --rebuild-db as well
+
+
+def test_join_many_keeps_a_served_aoi_whose_rejoin_failed_and_records_every_failed_unit(data, inputs, template):
+    """Regression: a unit that failed was dropped from the candidate even when the active generation
+    served its AOI — activating the candidate took it out of service, and the manifest did not say so."""
+    synth = make_generation(data, template, activate=True)                 # serves huruma + mombasa
+    tile = "nairobi_t03_04"
+    inputs.add(inputs.root, tile, "ASCENDING/130", epoch_dates(26))
+    res = join_insar.join_many([("huruma", "ASCENDING/99"), (tile, "ASCENDING/130"), ("nairobi_t03_05", "ASCENDING/130")],
+                               data_dir=data, log=lambda *_: None)
+    assert res["state"] == "candidate" and res["joined"] == [tile]
+    assert set(res["failed"]) == {"huruma", "nairobi_t03_05"} and res["kept_from_active"] == ["huruma"]
+    gen = data / "generations" / res["generation_id"]
+    m = datasets.load_manifest(gen)
+    assert set(m["aois"]) == {"huruma", "mombasa", tile}
+    assert m["aois"]["huruma"]["carried_from"] == synth.name               # the ACTIVE huruma, byte for byte
+    active_part = synth / "parquet" / "buildings" / "aoi=huruma" / "data.parquet"
+    assert (gen / "parquet" / "buildings" / "aoi=huruma" / "data.parquet").read_bytes() == active_part.read_bytes()
+    assert [(u["aoi"], u["kept_from_active"]) for u in m["producer"]["failed_units"]] == [
+        ("huruma", True), ("nairobi_t03_05", False)]
+    assert all(u["reason"] for u in m["producer"]["failed_units"])
+    assert m["producer"]["units"] == [{"aoi": tile, "track": "ASCENDING/130"}]
+    datasets.validate_generation(gen)
+    assert datasets.read_pointer(data)["generation_id"] == synth.name      # nothing was activated
+    # a unit whose footprints are all off the grid is a failed unit like any other
+    inputs.add(inputs.root, "nairobi_t03_06", "ASCENDING/130", epoch_dates(26))
+    _shift_footprints_off_the_grid(inputs, "nairobi_t03_06")
+    res = join_insar.join_many([(tile, "ASCENDING/130"), ("nairobi_t03_06", "ASCENDING/130")], data_dir=data,
+                               log=lambda *_: None)
+    assert res["joined"] == [tile] and res["failed"] == {"nairobi_t03_06": join_insar.NO_FOOTPRINT_ON_GRID}
+    assert res["kept_from_active"] == []

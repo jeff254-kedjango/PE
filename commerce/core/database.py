@@ -124,6 +124,7 @@ def _create_tables(bind) -> None:
         _apply_search_indexes(bind)
     elif bind.dialect.name == "sqlite":
         _upgrade_sqlite_business_identity(bind)
+        _upgrade_sqlite_location_revision(bind)
 
     # Seed the Nairobi-metro neighbourhood rectangles (§8 Chunk C+). Idempotent: INSERT OR
     # IGNORE / ON CONFLICT DO NOTHING per slug — a restart on an already-seeded DB is a
@@ -444,7 +445,62 @@ _ADDITIVE_DDL: tuple[str, ...] = (
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_shops_business_location ON shops "
     "(business_id, wsp_id, coalesce(lower(floor), ''), coalesce(lower(unit), '')) "
     "WHERE wsp_id IS NOT NULL AND building_identity_status = 'linked' AND (floor IS NOT NULL OR unit IS NOT NULL)",
+    # ---------------------------------------------------------------------------------------------
+    # WP-C7 hardening — the version of a shop's location state (models/seller.py location_revision).
+    # Additive: every existing shop starts at revision 0 (its point as it is now is its first known
+    # state; nothing is inferred about earlier moves). The trigger that counts every later change of
+    # the point, and refuses a lower value, follows (POSTGRES_LOCATION_REVISION_DDL below — appended to this
+    # list so it runs in the same transaction, after the column exists).
+    "ALTER TABLE shops ADD COLUMN IF NOT EXISTS location_revision INTEGER NOT NULL DEFAULT 0",
+    # The location state a building review was filed for (models/business.py). Nullable: a review that
+    # predates the column has none, and accept_review then checks the shop's own state.
+    "ALTER TABLE shop_building_reviews ADD COLUMN IF NOT EXISTS shop_source_state VARCHAR(32)",
 )
+
+
+# ----------------------------- the location revision is the database's (WP-C7 hardening) -----------------------------
+# shops.location_revision (models/seller.py) is the version of a shop's location state.
+# One rule, two spellings. PostgreSQL: a BEFORE UPDATE row trigger (part of _ADDITIVE_DDL below:
+# installed on a fresh install and on every upgrade; registered as a guard in ops/db/privileges.py,
+# so a production start-up refuses a database without it). SQLite (development / tests): a trigger
+# created with the table (models/seller.py) and — for a database that predates it — by create_tables().
+#   * the point changed (lat, lng or location_status)      → location_revision = old + 1, at least;
+#   * anything else, including an attempt to lower it       → location_revision is never below the old value.
+SHOPS_LOCATION_REVISION_TRIGGER = "trg_shops_location_revision"
+SHOPS_LOCATION_REVISION_FUNCTION = "shops_location_revision_guard"
+
+POSTGRES_LOCATION_REVISION_DDL: tuple[str, ...] = (
+    f"CREATE OR REPLACE FUNCTION {SHOPS_LOCATION_REVISION_FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $fn$ "
+    "BEGIN "
+    "IF NEW.lat IS DISTINCT FROM OLD.lat OR NEW.lng IS DISTINCT FROM OLD.lng "
+    "OR NEW.location_status IS DISTINCT FROM OLD.location_status THEN "
+    "NEW.location_revision := GREATEST(COALESCE(NEW.location_revision, 0), OLD.location_revision + 1); "
+    "ELSE "
+    "NEW.location_revision := GREATEST(COALESCE(NEW.location_revision, 0), OLD.location_revision); "
+    "END IF; "
+    "RETURN NEW; END $fn$",
+    # CREATE TRIGGER has no IF NOT EXISTS: the catalogue guard keeps every later boot from taking the
+    # table lock again (the function above is replaced in place, so the trigger always runs this body).
+    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "  # nosec B608: DDL text; the only interpolated fragments are the two module constants above (trigger and function name), no input
+    f"'{SHOPS_LOCATION_REVISION_TRIGGER}' AND tgrelid = 'shops'::regclass AND NOT tgisinternal) THEN "
+    f"CREATE TRIGGER {SHOPS_LOCATION_REVISION_TRIGGER} BEFORE UPDATE ON shops "
+    f"FOR EACH ROW EXECUTE FUNCTION {SHOPS_LOCATION_REVISION_FUNCTION}(); END IF; END $$",
+)
+
+# SQLite has no BEFORE-trigger assignment to NEW: the row is corrected right after the UPDATE, in the
+# same statement's transaction (recursive triggers are off by default, so the correction does not
+# re-fire it). ``IS NOT`` is SQLite's null-safe inequality.
+SQLITE_LOCATION_REVISION_DDL: tuple[str, ...] = (
+    f"CREATE TRIGGER IF NOT EXISTS {SHOPS_LOCATION_REVISION_TRIGGER} AFTER UPDATE ON shops FOR EACH ROW "  # nosec B608: DDL text; the only interpolated fragment is the module constant above (trigger name), no input
+    "WHEN ((NEW.lat IS NOT OLD.lat OR NEW.lng IS NOT OLD.lng OR NEW.location_status IS NOT OLD.location_status) "
+    "AND NEW.location_revision <= OLD.location_revision) "
+    "OR NEW.location_revision < OLD.location_revision "
+    "BEGIN UPDATE shops SET location_revision = OLD.location_revision + "
+    "(NEW.lat IS NOT OLD.lat OR NEW.lng IS NOT OLD.lng OR NEW.location_status IS NOT OLD.location_status) "
+    "WHERE rowid = NEW.rowid; END",
+)
+
+_ADDITIVE_DDL = _ADDITIVE_DDL + POSTGRES_LOCATION_REVISION_DDL
 
 
 # Global trade-search trigram indexes (navbar unified search) — a PERFORMANCE optimisation applied
@@ -565,6 +621,23 @@ def _upgrade_sqlite_business_identity(bind) -> None:
         finally:
             conn.exec_driver_sql(f"PRAGMA foreign_keys={'ON' if enforced else 'OFF'}")
             conn.commit()
+
+
+def _upgrade_sqlite_location_revision(bind) -> None:
+    """The WP-C7 hardening upgrade of a SQLite (development / test) database: ``shops.location_revision``
+    — a constant-default column, which SQLite's ALTER TABLE can add —, ``shop_building_reviews.
+    shop_source_state`` (nullable) and the trigger that counts every
+    change of a shop's point (SQLITE_LOCATION_REVISION_DDL). create_all makes both on a NEW table; this covers a
+    ``shops`` table that already existed, including one just rebuilt by the M7 upgrade above (a rebuilt
+    table loses its triggers). Idempotent: the column is added once, the trigger is IF NOT EXISTS."""
+    with bind.begin() as conn:
+        columns = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(shops)")]
+        if "location_revision" not in columns:
+            conn.exec_driver_sql("ALTER TABLE shops ADD COLUMN location_revision INTEGER NOT NULL DEFAULT 0")
+        for stmt in SQLITE_LOCATION_REVISION_DDL:
+            conn.exec_driver_sql(stmt)
+        if "shop_source_state" not in [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(shop_building_reviews)")]:
+            conn.exec_driver_sql("ALTER TABLE shop_building_reviews ADD COLUMN shop_source_state VARCHAR(32)")
 
 
 def _apply_search_indexes(bind=None) -> None:

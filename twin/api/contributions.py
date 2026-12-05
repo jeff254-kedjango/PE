@@ -154,5 +154,8 @@ def register(app, settings, *, engine, reading, rid, audit_fields, json_default,
                              all_versions: bool = False):
         with reading() as cur:
             return {"label_sets": S.label_sets(cur, role=role, current_only=not all_versions, limit=config.PAGE_MAX),
-                    "note": "reference_class and independence are what the contributor declared: nothing here is approved "
-                            "ground truth; calibration and evaluation sets never share a pair"}
+                    "note": "declared_reference_class and independence are what the contributor declared; reference_authority "
+                            "is what the set IS evidence of — a contributed set is contributor_declared_unverified (or a "
+                            "synthetic_fixture), never an independent reference: nothing here is approved or verified "
+                            "ground truth, and none of it can support the promotion of a matcher configuration; "
+                            "calibration and evaluation sets never share a pair"}

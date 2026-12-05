@@ -27,6 +27,20 @@ Clipping runs through `conda run -n mintpy gdalwarp` so PROJ's data dir resolves
 from the mintpy env (a bare gdalwarp on PATH fails to open proj.db) — same reason
 as reproject_hyp3.
 
+County tiles with an acquisition manifest (scripts/hyp3_pipeline.py, `acquisition-<D><path>.json`)
+-------------------------------------------------------------------------------------------------
+A county tile is clipped from what was PLANNED for it, not from whatever directories exist:
+  * every planned, not waived epoch pair must have EVERY slice on disk — otherwise the stage fails
+    before it writes anything (`IncompleteAcquisition`): a tile is never built from half its slices;
+  * an epoch pair with one slice is clipped as above;
+  * an epoch pair with two slices (a tile on a slice seam — Nakuru ascending 130) has each slice
+    clipped onto the common grid in data/hyp3_work_slices_clipped/<tile>/ and the slices mosaicked
+    into ONE product directory `<letter>-<D><path>-<ref><sec>-m<N>` (scripts/mosaic_slices.py), so
+    that MintPy sees one interferogram per epoch pair;
+  * a clipped directory of a planned track that is no longer expected (a waived pair, a slice of an
+    earlier plan) is removed from the clipped tree and from the EPSG:4326 mirror.
+The five demonstrated AOIs have no manifest and are clipped exactly as before.
+
 Complexity: O(#pairs × #raster-types) gdalwarp calls; each warp is GDAL-vectorized
 over pixels (no per-pixel Python). The output grid is small (~126×125 for Huruma),
 so this is far cheaper than the full-frame reproject that would otherwise run.
@@ -42,11 +56,21 @@ import subprocess
 import sys
 from pathlib import Path
 
+from datetime import date
+
 from scripts.aois import AOI, by_code, processing_bbox
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 SRC_WORK_DIR = BACKEND_DIR / "data" / "hyp3_work"
 DST_WORK_DIR = BACKEND_DIR / "data" / "hyp3_work_clipped"
+# Clipped SLICES of multi-slice epoch pairs: inputs of the mosaic, never loaded by MintPy.
+SLICE_WORK_DIR = BACKEND_DIR / "data" / "hyp3_work_slices_clipped"
+# The EPSG:4326 mirror scripts/reproject_hyp3.py writes from the clipped tree.
+MIRROR_WORK_DIR = BACKEND_DIR / "data" / "hyp3_work_4326"
+
+
+class IncompleteAcquisition(RuntimeError):
+    """A planned epoch pair of a county tile lacks a slice (nothing was clipped)."""
 
 MINTPY_PREFIX = Path(os.environ.get("MINTPY_PREFIX", str(Path.home() / "miniforge3"))).resolve()
 MINTPY_ENV = os.environ.get("MINTPY_ENV", "mintpy")
@@ -203,13 +227,136 @@ def clip_pair(
     return warped
 
 
-def clip_aoi(aoi_code: str, force: bool = False) -> Path:
-    """Clip every pair for one AOI onto its common grid. Returns the mirror dir."""
+def _conda_mosaic(slice_dirs: list[Path], out_dir: Path) -> None:
+    """Mosaic the clipped slices of one epoch pair through the mintpy env's Python (GDAL bindings)."""
+    conda_bin = MINTPY_PREFIX / "bin" / "conda"
+    if not conda_bin.exists():
+        raise FileNotFoundError(
+            f"conda not found at {conda_bin}. Run scripts/setup_mintpy_env.sh first."
+        )
+    cmd = [str(conda_bin), "run", "-n", MINTPY_ENV, "python", "-m", "scripts.mosaic_slices",
+           "--out", str(out_dir), *(str(d) for d in slice_dirs)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(BACKEND_DIR))  # nosec B603: no shell; argv is the mintpy environment's conda, a fixed module name and local directory paths as separate list items
+    if proc.returncode != 0:
+        raise RuntimeError(f"slice mosaic failed for {out_dir.name} (rc={proc.returncode}):\n{proc.stderr}")
+
+
+def _remove(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+
+
+def _clip_planned(aoi_code: str, src_aoi: Path, dst_aoi: Path, manifests: list[dict], grid, *,
+                  force: bool, mosaic) -> dict:
+    """The manifest-driven clip of a county tile (module docstring). Returns counts."""
+    from scripts import hyp3_pipeline as HP
+
+    tags = {}
+    for m in manifests:
+        flight, path = HP.parse_track(m["track"])
+        tags[HP.track_tag(flight, path)] = m
+
+    def tag_of(name: str):
+        key = HP._dir_key(name)
+        return key.split("-", 1)[0] if key else None
+
+    # 1. completeness first: nothing is clipped for a tile that lacks a planned slice
+    problems = [f"{m['track']} {miss['pair']}: no product for {miss['missing']}"
+                + (f" (on disk: {miss['present']})" if miss["present"] else "")
+                for m in manifests for miss in HP.acquisition_missing(src_aoi, m)]
+    if problems:
+        raise IncompleteAcquisition(
+            f"{aoi_code}: {len(problems)} planned epoch pair(s) are incomplete — " + "; ".join(problems[:5])
+            + ("; …" if len(problems) > 5 else "")
+            + ". Order them again (`hyp3_pipeline submit --aoi … --track … --watch`) or waive the whole pair "
+              "(`hyp3_pipeline waive`). Nothing was clipped.")
+
+    counts = {"clipped": 0, "skipped": 0, "mosaicked": 0, "waived": 0, "ignored": 0, "removed": 0}
+    expected: set[str] = set()
+    stage_aoi = SLICE_WORK_DIR / aoi_code
+    stage_expected: set[str] = set()
+    for tag, m in sorted(tags.items()):
+        for g in m["groups"]:
+            if HP.group_id(g) in m.get("waived", {}):
+                counts["waived"] += 1
+                continue
+            srcs = [HP.find_product_dir(src_aoi, j["key"]) for j in g["jobs"]]
+            if len(srcs) == 1:
+                dst_pair = dst_aoi / srcs[0].name
+                expected.add(dst_pair.name)
+                if not force and _pair_is_current(srcs[0], dst_pair):
+                    counts["skipped"] += 1
+                    continue
+                clip_pair(srcs[0], dst_pair, grid)
+                counts["clipped"] += 1
+                continue
+            staged = []
+            for src_pair in srcs:
+                st = stage_aoi / src_pair.name
+                stage_expected.add(st.name)
+                if force or not _pair_is_current(src_pair, st):
+                    clip_pair(src_pair, st, grid)
+                    counts["clipped"] += 1
+                else:
+                    counts["skipped"] += 1
+                staged.append(st)
+            ref, sec = date.fromisoformat(g["reference_date"]), date.fromisoformat(g["secondary_date"])
+            out = dst_aoi / f"{srcs[0].name.split('-', 1)[0]}-{tag}-{ref:%y%m%d}{sec:%y%m%d}-m{len(staged)}"
+            expected.add(out.name)
+            mosaic(staged, out)                       # refuses (raises) rather than guess; idempotent
+            counts["mosaicked"] += 1
+    # 2. tracks of this tile that have no manifest: clipped as before
+    for src_pair in sorted(p for p in src_aoi.iterdir() if p.is_dir()):
+        if tag_of(src_pair.name) in tags:
+            if src_pair.name not in expected and src_pair.name not in stage_expected:
+                counts["ignored"] += 1                # on disk but not planned (or waived): never clipped
+            continue
+        dst_pair = dst_aoi / src_pair.name
+        expected.add(dst_pair.name)
+        if not force and _pair_is_current(src_pair, dst_pair):
+            counts["skipped"] += 1
+            continue
+        clip_pair(src_pair, dst_pair, grid)
+        counts["clipped"] += 1
+    # 3. derived directories of a planned track that are no longer expected must not reach MintPy
+    for tree, keep in ((dst_aoi, expected), (MIRROR_WORK_DIR / aoi_code, expected), (stage_aoi, stage_expected)):
+        if not tree.is_dir():
+            continue
+        for d in sorted(tree.iterdir()):
+            if d.name.startswith(".") or d.name in keep or tag_of(d.name) not in tags:
+                continue
+            _remove(d)
+            counts["removed"] += 1
+    return counts
+
+
+def clip_aoi(aoi_code: str, force: bool = False, *, mosaic=None) -> Path:
+    """Clip every pair for one AOI onto its common grid. Returns the mirror dir.
+
+    `mosaic(slice_dirs, out_dir)` merges the clipped slices of a multi-slice epoch pair (default:
+    scripts.mosaic_slices in the mintpy env); injectable for tests."""
+    from scripts import hyp3_pipeline as HP
+
     aoi = by_code(aoi_code)
     src_aoi = SRC_WORK_DIR / aoi_code
     dst_aoi = DST_WORK_DIR / aoi_code
     if not src_aoi.is_dir():
         raise FileNotFoundError(f"no HyP3 products for AOI '{aoi_code}' at {src_aoi}")
+
+    manifests = HP.load_acquisitions(src_aoi)          # unreadable manifest: refused, never ignored
+    if manifests:
+        grid = common_grid(aoi)
+        minx, miny, maxx, maxy, W, H = grid
+        print(f"  clipping '{aoi_code}' from its acquisition manifest(s) "
+              f"({', '.join(m['track'] for m in manifests)}) → {dst_aoi}")
+        print(f"  common grid: {W}×{H} px @ {TARGET_RES_M:.0f} m in {TARGET_EPSG} "
+              f"te=({minx:.0f} {miny:.0f} {maxx:.0f} {maxy:.0f})")
+        c = _clip_planned(aoi_code, src_aoi, dst_aoi, manifests, grid, force=force, mosaic=mosaic or _conda_mosaic)
+        print(f"  ✓ clipped {c['clipped']}, skipped {c['skipped']} up-to-date, mosaicked {c['mosaicked']} multi-slice "
+              f"pair(s); {c['waived']} waived, {c['ignored']} unplanned dir(s) ignored, {c['removed']} stale removed")
+        return dst_aoi
 
     pairs = sorted(p for p in src_aoi.iterdir() if p.is_dir())
     if not pairs:
@@ -241,7 +388,11 @@ def main() -> None:
                    help="re-warp even if outputs look up-to-date")
     args = p.parse_args()
 
-    dst = clip_aoi(args.aoi, force=args.force)
+    from scripts.hyp3_pipeline import AcquisitionRefused
+    try:
+        dst = clip_aoi(args.aoi, force=args.force)
+    except (IncompleteAcquisition, AcquisitionRefused) as e:
+        sys.exit(f"ERROR: {e}")
     print(f"\n  clipped tree: {dst}")
     print(f"  next: python -m scripts.reproject_hyp3 --aoi {args.aoi} "
           f"--src {DST_WORK_DIR.relative_to(BACKEND_DIR)}")

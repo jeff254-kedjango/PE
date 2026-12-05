@@ -28,6 +28,11 @@ M5.2 adds (each also as `<name>_tx(cur, …)` for use inside an adjudication's t
 
 A new identity is created only by an admission (0007): split / merge-new / replace therefore take successors that
 were admitted in the same transaction — twin/identity/adjudication.py does that for a reviewer's decision.
+
+AUTHORITY (twin 0017). `split_tx`, `merge_new_tx` and `merge_into` END identities for good, and who may record one is
+an open Owner decision (OD-6, OD-16): each is refused unless an authority for its scope is on record
+(`identity_operation_authority`; none is installed for production). The retirement of an incorrect footprint (D-1,
+approved) and a duplicate correction are not gated: see docs 12 §15 for what was examined and why.
 """
 from __future__ import annotations
 
@@ -97,6 +102,37 @@ def _run(engine, fn):
             raise
     finally:
         raw.close()
+
+
+# ---- authority for destructive operations (twin 0017; Owner decisions OD-6 / OD-16 — OPEN) --------------------------
+# A split and a physical merge END permanent identities. Who may record one, and whether a second person must confirm,
+# is not decided. Until it is, both are refused wherever an authority approved by the Owner is not on record
+# (identity_operation_authority: migration-only; migration 0017 installs none). The database enforces the same rule
+# on the lineage event (trg_asset_lineage_operation_authority), so this check is the early, readable refusal — not
+# the only one.
+GATED_OPERATIONS = ("split", "physical_merge")
+
+
+def operation_authority(cur, operation: str, asset_uids: Sequence[str]) -> dict:
+    """{operation, scope, authorised} for an operation that ends the given identities."""
+    if operation not in GATED_OPERATIONS:
+        raise ValueError(f"operation is one of {', '.join(GATED_OPERATIONS)}")
+    cur.execute("SELECT s, twin_identity_operation_authorised(%s, s) FROM twin_identity_operation_scope(%s::uuid[]) s",
+                (operation, list(asset_uids)))
+    scope, ok = cur.fetchone()
+    return {"operation": operation, "scope": scope, "authorised": bool(ok)}
+
+
+def authority_refusal(operation: str, scope: str) -> str:
+    return (f"twin identity: a {operation.replace('_', ' ')} of building identities is not authorised for {scope} evidence — "
+            "who may record one and whether a second person must confirm are open Owner decisions (OD-6, OD-16); "
+            "nothing was changed")
+
+
+def require_operation_authority(cur, operation: str, asset_uids: Sequence[str]) -> None:
+    got = operation_authority(cur, operation, asset_uids)
+    if not got["authorised"]:
+        raise LifecycleRefused(authority_refusal(operation, got["scope"]))
 
 
 def _set_status(cur, asset_uid: str, status: str, valid_to: Optional[dt.date]) -> None:
@@ -327,6 +363,7 @@ def merge_into(engine, *, merged_wsp_ids: Sequence[str], surviving_wsp_id: str, 
             raise LifecycleRefused(f"{surviving_wsp_id} is {found[surviving_wsp_id]['status']}; the surviving asset must be active")
         for w in merged_wsp_ids:
             _must_be_active(w, found[w])
+        require_operation_authority(cur, "physical_merge", [found[w]["asset_uid"] for w in merged_wsp_ids])
         event = _lineage(cur, "merge", [found[w]["asset_uid"] for w in merged_wsp_ids], [found[surviving_wsp_id]["asset_uid"]],
                          ev, effective_date)
         for w in merged_wsp_ids:
@@ -350,6 +387,7 @@ def merge_new_tx(cur, *, merged_wsp_ids: Sequence[str], successor_wsp_id: str, a
     for w in merged_wsp_ids:
         _must_be_active(w, found[w])
     _must_be_active(successor_wsp_id, found[successor_wsp_id])
+    require_operation_authority(cur, "physical_merge", [found[w]["asset_uid"] for w in merged_wsp_ids])
     event = _lineage(cur, "merge", [found[w]["asset_uid"] for w in merged_wsp_ids], [found[successor_wsp_id]["asset_uid"]], ev,
                      effective_date, actor_subject=subject, request_uid=request_uid)
     for w in merged_wsp_ids:
@@ -371,6 +409,7 @@ def split_tx(cur, *, parent_wsp_id: str, child_wsp_ids: Sequence[str], actor: st
     for w in child_wsp_ids:
         _must_be_active(w, found[w])
     when = effective_date or dt.date.today()
+    require_operation_authority(cur, "split", [found[parent_wsp_id]["asset_uid"]])
     event = _lineage(cur, "split", [found[parent_wsp_id]["asset_uid"]], [found[w]["asset_uid"] for w in child_wsp_ids], ev,
                      effective_date, actor_subject=subject, request_uid=request_uid)
     _set_status(cur, found[parent_wsp_id]["asset_uid"], "split", when)
@@ -520,6 +559,6 @@ def identity_state(conn, wsp_id: str) -> dict:
     return out
 
 
-__all__ = ["AdmissionRefused", "LifecycleRefused", "NotFound", "canonical_survivor", "correct_duplicate", "demolish", "extend",
-           "history", "identity_state", "merge_into", "reinstate", "refine_geometry", "remove_source_reference", "retire",
-           "withdraw_incorrect_footprint"]
+__all__ = ["AdmissionRefused", "GATED_OPERATIONS", "LifecycleRefused", "NotFound", "authority_refusal", "canonical_survivor",
+           "correct_duplicate", "demolish", "extend", "history", "identity_state", "merge_into", "operation_authority", "reinstate",
+           "refine_geometry", "remove_source_reference", "require_operation_authority", "retire", "withdraw_incorrect_footprint"]

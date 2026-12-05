@@ -87,8 +87,10 @@ class BusinessIdentityEvent(Base):
     The runtime role may INSERT and SELECT only (ops/db/privileges.py COMMERCE.append_only): a row is
     never updated or deleted by the service. ``actor`` is the Weespas ``user_uuid`` of the business
     owner for an API action, or the name of the operator / tool for the migration and the twin-result
-    apply. ``detail`` is a small JSON object of identifiers and field NAMES — never a registration
-    reference, a legal name or a coordinate.
+    apply. For an operator action the ``actor`` is a free-text LABEL, not an authenticated identity:
+    what the system verified (the database login, the OS account) is in ``detail.recorded_by``
+    (services/building_identity.py system_principal). ``detail`` is a small JSON object of identifiers
+    and field NAMES — never a registration reference, a legal name or a coordinate.
     """
     __tablename__ = "business_identity_events"
 
@@ -127,6 +129,10 @@ class ShopBuildingReview(Base):
     proposed_wsp_id = Column(String(64), nullable=True)       # NULL: the twin now names no building
     twin_outcome = Column(String(16), nullable=False)         # the result entry's status word
     result_sha256 = Column(String(64), nullable=False)        # the twin result that reported it
+    # The shop's location state the review was filed for (services/building_identity.py source_state:
+    # "<location_status>:<location_revision>"). A review is accepted only while the shop is still in
+    # it. NULL on a row written before this column existed (then the shop's own state is the check).
+    shop_source_state = Column(String(32), nullable=True)
     state = Column(String(16), nullable=False, default=REVIEW_OPEN, server_default=REVIEW_OPEN)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
     resolved_at = Column(DateTime(timezone=True), nullable=True)

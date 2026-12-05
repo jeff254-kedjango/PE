@@ -663,3 +663,43 @@ built or run**: every row is **NOT RUN** until its milestone executes it; "Curre
 | CW-C12 | Digital shop floor: AC-C12-1 … AC-C12-8 (unopened prompt gone at 10 s with its body deleted; shop-scoped presence and conversations; customer controls; consent indicators; attachments scanned; voice notes and calls; rate limits; DPIA) | M12 | viewer presence analytics PARTIAL; chat, prompts, voice MISSING | NOT RUN — planned for M12 | OD-35 … OD-37 |
 | CW-C13 | Reputation, verification, integration: AC-C13-1 … AC-C13-5 (verified vs unverified always distinguishable; moderation and disputes recorded; cross-platform suite first-time pass; every F-01 … F-55 PASS or waived; security review closed) | M13 | verified reviews IMPLEMENTED; rest MISSING | NOT RUN — planned for M13 | OD-38 |
 | CW-DOC | The Commerce Product & Architecture Agreement is in the repository, so that the plan can be checked against it | owner | **not in the repository** (searched: tree, 91 revisions, home directory) — the plan uses the owner's restatement of 2026-12-04 | BLOCKED — owner to add the document | — |
+
+## 12. M7 integrated hardening (2026-12-05; tree `3a43f04` + uncommitted changes) — current verification
+
+Engineering verification only: **nothing here is an Owner acceptance**, and no Owner decision was taken. Everything
+was executed on 2026-12-05 on the developer machine (Intel i7-8665U, 8 logical CPUs, 7.6 GB, WSL2; PostgreSQL 14 +
+PostGIS 3 throwaway clusters; Python 3.12.16; Node 22.23.2), on synthetic fixtures. Statuses: PASS · FAIL · NOT RUN —
+DEFERRED BY OWNER · BLOCKED · NOT VERIFIED · NOT APPLICABLE. Records: [12 §15](12-m5-2-identity-operations.md),
+[16 §8a](16-m7-csv-data-contribution.md), [15](15-commerce-development-plan-m7-m13.md),
+`InSAR-Final-main/docs/COUNTY_FRAME_PLAN.md`, `ci/SECURITY_BASELINE.md` (2026-12-05), `dev/README.md`,
+`dev/bench/results/twin/m6/README.md`.
+
+**Baseline reproduction.** The three confirmed failures were reproduced on an untouched export of `3a43f04` before
+they were corrected: a reviewer's `split` and `physical_merge` requests were **applied** (14 of the 16 new twin tests
+fail there; the 2 that pass are the "approved behaviour continues" tests); a contributor's self-declared labels were
+stored as `independent_reference`, evaluated as `real_reference` and **accepted as the basis of a production
+promotion**; a stale Commerce unlink result **cleared a newer association** (45 of 55 new tests fail there, on SQLite
+and on PostgreSQL).
+
+| ID | Area | What was run | Result | Status |
+|---|---|---|---|---|
+| M7H-D1 | D-1 ordinary source admission and correction | `ci/test-backend.sh twin` (complete) incl. `test_identity_owner_decisions.py`, `test_identity_destructive_authority.py` (production path: withdrawal of an incorrect footprint, history preserved) | 945 passed, 0 failed, 0 skipped | **PASS** |
+| M7H-D2 | D-2 automatic matching and ambiguity safeguards | same run: `test_identity_matching.py`, `test_identity_owner_decisions.py`, `test_identity_evaluation.py` | in the 945 | **PASS** |
+| M7H-AUTH | D-1 / D-2 destructive-operation authority (OD-6, OD-16 open) | `test_identity_destructive_authority.py` (11): worker, lifecycle functions, direct SQL as `twin_worker`, CLI, API, production path; database refusing with the application check bypassed | 11 passed (0 of the 9 refusal tests pass on `3a43f04`) | **PASS** — interim fail-closed boundary; the decisions themselves stay open |
+| M7H-CSV | CSV original, checksum, quarantine, versioning | `test_contribution_contract.py`, `test_contributions.py` | in the 945 | **PASS** |
+| M7H-REF | CSV independent-reference trust boundary | `test_contribution_reference_trust.py` (5): declaration recorded, no `real_reference`, production promotion refused, contributor credential, database refusing a bypassed service, upgrade of a database that already holds a self-declared set | 5 passed (0 on `3a43f04`) | **PASS**; a verification process for contributed labels does not exist (D-3) |
+| M7H-C7-ID | Commerce business / shop / building identities | `ci/test-backend.sh commerce` (complete, both passes) | SQLite 1274 passed; PostgreSQL + PostGIS 1271 passed; 0 failed, 0 skipped | **PASS** |
+| M7H-C7-UNLINK | Commerce Twin unlink safety | `test_building_reference_binding.py` (both passes); `ci/test-cross-service.sh release` (real export → Twin → apply) | in the counts above; ws2 identity 124 / 124 checks | **PASS** |
+| M7H-C7-REVIEW | Commerce building-review controls | `test_building_reviews.py`, `test_review_attribution.py`, review cases of the binding tests | in the counts above | **PASS** for lifecycle, audit and state binding; operator identity **NOT VERIFIED** — no approved per-operator identity exists (OD-30): the label is recorded as unverified beside the database login and OS account |
+| M7H-C7-ISO | Commerce owner isolation and privacy | Commerce suite (cross-owner 404, private fields, runtime-role privileges on PostgreSQL); cross-service revocation | passed | **PASS** for the implemented controls; tenant isolation (OD-27 / OD-28) is **not decided** and not claimed |
+| M7H-IN-PLAN | InSAR county frame plan | `frame_plan verify`; artefact SHA-256 and sizes against `MANIFEST.json`; `test_frame_plan.py` | artefacts match; planner-code hashes in the manifest no longer match two edited files (text / comments) | **PASS** for the artefacts; plan regeneration **BLOCKED** (the catalogue snapshot is not in the repository; no real-data acquisition in this phase) |
+| M7H-IN-PIPE | InSAR pipeline and generation lifecycle, incl. Nakuru ascending 130 (two scenes per epoch) | `ci/test-backend.sh insar` (complete) incl. `test_multi_slice_acquisition.py` (26) | 663 passed, 0 failed, 0 skipped | **PASS** on synthetic fixtures; real two-slice order / mosaic / inversion **NOT RUN — DEFERRED BY OWNER** (real-data phase) |
+| M7H-IN-SUM | InSAR building summaries (`wsp_id`, quality, freshness) | InSAR suite; `twin/tests/test_insar_m7_quality.py`, `test_insar_publication.py` | passed (the reported freshness now uses the publication's clock; the two-stack freshness uses the older stack) | **PASS**. Weespas read an unmeasured building's stored tier 0 as `monitored` / "Stable" (reproduced on `3a43f04`); corrected in `weespas/services/insar_resolver.py` — such a building is `not_monitored` (`weespas/tests/test_insar_unmeasured_buildings.py`, 8 tests) |
+| M7H-IN-FE | InSAR frontend | `ci/test-frontend.sh insar-frontend` (locked install, unit, floor, production build); `ci/test-twin-e2e.sh` | 215 passed; build passed; browser 23 / 23 | **PASS** |
+| M7H-M6 | M6 P-07 / P-08 (approved targets unchanged) | `run-profile.sh LC … p07-deck p08-deck`, existing full outputs | P-07 n = 100: P75 5.4 s, P95 6.6 s; P-08 20 runs, 24,704 frames: 20 FPS, P95 66.7 ms; P-09 460 MB | P-07 **FAIL** as measured on LC (P75 > 5 s; P95 within 8 s); P-08 **FAIL** as measured; SC **BLOCKED** (cannot be reproduced on this rig); reference environment **NOT VERIFIED** |
+| M7H-XS | Cross-service integration | `ci/test-cross-service.sh release` | revocation, concurrent start-up, ws2 identity (124 / 124): all pass. The first run failed in 1 s: the script handed the check an evidence directory inside the checkout, which the check refuses — corrected | **PASS**; `extended` **NOT RUN** |
+| M7H-SEC | Security and dependencies | `ci/security.sh` (all five checks) | failed on `3a43f04` (3 secret-scan false positives in the commit, 3 bandit pairs); after review and recording: all steps pass | **PASS** (`ci/SECURITY_BASELINE.md`, 2026-12-05) |
+| M7H-WEESPAS | Weespas backend (unchanged by this work) | `ci/test-backend.sh weespas`, `weespas-postgres` | first run 1440: 1439 passed + 1 stale pin (corrected); `weespas-postgres` 635: 634 passed + 1 fixture exemption (corrected, re-run); final `weespas` run after the resolver change: see the handover of 2026-12-05 | **PASS** after the two test corrections (both were out of step with the role model, one of them already on `3a43f04`) |
+| M7H-WFE | Weespas frontend (unchanged by this work) | `ci/test-frontend.sh weespas-frontend`, four runs | typecheck, lint ratchet, build: pass. Unit: 1 – 6 different 5 s timeouts per run of 1611; 1611 / 1611 with four workers | **FAIL** as executed on this machine (timing under full parallelism); not a change of this work |
+| M7H-DEV | Local developer stack | launchers started on their ports, health, sign-in, cross-service tokens and revocation over HTTP, shutdown | all API services and both frontends verified; Celery workers **BLOCKED** (Redis 6.0.16 < 6.2 needed by the locked kombu); Mobility **NOT VERIFIED** (no environment) | **PASS** for the verified parts (`dev/README.md`) |
+

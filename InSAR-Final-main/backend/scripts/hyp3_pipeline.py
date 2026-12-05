@@ -42,8 +42,18 @@ What this file does NOT do, and what is not available in every environment:
   * The locked test environment (ci/) has neither h5py, pyproj, GDAL nor MintPy: there the stages
     are exercised with stubbed tools and small synthetic rasters (tests/test_hyp3_pipeline_stages.py).
     A real end-to-end run of stages 2-5 on county data was NOT RUN — DEFERRED BY OWNER.
-  * Ordering is per single scene pair on one track; the job key has no along-track slice. A stack
-    that needs two scenes per epoch (scripts/frame_plan.py reports them) cannot be ordered here.
+  * The five demonstrated AOIs are ordered as before: one scene per pass, sequential pairs, the job
+    key `<D><path>-<ref><sec>` (the resume handle of the products already ordered — unchanged).
+  * County tiles (scripts/counties.py) are ordered SLICE-AWARE (`plan_slice_pairs`): a pass may deliver
+    two along-track scenes (Nakuru ascending 130). Pairs are formed per slice between consecutive
+    passes, one InSAR_GAMMA job per slice the tile needs, with the job key
+    `<D><path>-<ref><baseline days>-<reference frame>` — unique per track, epoch pair and slice.
+    What was planned is written to data/hyp3_work/<tile>/acquisition-<D><path>.json; `submit --watch`
+    exits 1 while any planned job has no product (a failed slice is resubmitted by the next run), and
+    the clip stage refuses an epoch pair with a missing slice — a half-covered tile is never built.
+    Slices of one epoch pair are mosaicked at the clip stage (scripts/mosaic_slices.py).
+    Exercised with synthetic scenes, a HyP3 stand-in and synthetic rasters only
+    (tests/test_multi_slice_acquisition.py): a real two-slice order and mosaic were NOT RUN.
 
 Credentials for stages 2-3 (env or backend/.env): EARTHDATA_USER, EARTHDATA_PASS (HyP3 uses the same).
 """
@@ -54,17 +64,19 @@ import argparse
 import json
 import os
 import random
-import subprocess
+import statistics
+import subprocess  # nosec B404: used once, in _run_module(), with an argument LIST and no shell (see the note there)
 import sys
 import time
 import zipfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import Optional
 
-from scripts.aois import AOI, REGISTRY, by_code, bbox
+from scripts.aois import AOI, REGISTRY, by_code, bbox, processing_bbox
 
 START = date(2024, 6, 1)
 END   = date(2026, 5, 31)
@@ -142,21 +154,52 @@ def _retry_forever(fn, *, what: str, base: float = 10.0, cap: float = 600.0,
             _sleep(delay)
 
 
-def _pair_key(flight: str, path: int, ref: datetime, sec: datetime) -> str:
-    """AOI-independent identity of a scene pair: "<D><path>-<ref><sec>".
+# The job-name limit this module was written against (comment above). Every name is checked.
+HYP3_NAME_MAX = 20
 
-    Two AOIs in the same Sentinel-1 frame (e.g. Huruma, Kileleshwa, Kilimani on
-    ascending path 57) produce byte-identical full-frame interferograms for the
-    same pair, so the job-name suffix is shared. Reuse + cross-AOI dedup key off
-    this — it's everything in `_job_name` after the per-AOI letter prefix.
+
+def _pair_key(flight: str, path: int, ref: datetime, sec: datetime, slice_frame: Optional[int] = None) -> str:
+    """AOI-independent identity of a scene pair.
+
+    Without a slice — the five demonstrated AOIs — "<D><path>-<ref><sec>", unchanged: it is the
+    resume handle of every product already ordered. Two AOIs in the same Sentinel-1 frame (e.g.
+    Huruma, Kileleshwa, Kilimani on ascending path 57) produce byte-identical full-frame
+    interferograms for the same pair, so the job-name suffix is shared. Reuse + cross-AOI dedup key
+    off this — it's everything in `_job_name` after the per-AOI letter prefix.
+
+    With a slice — county tiles — "<D><path>-<ref><baseline days>-<reference frame>": one pass can
+    hold two along-track scenes, and two counties share a track on different frames (Nairobi and
+    Nakuru on ascending 130), so the track and the dates alone do not identify the granules. The
+    secondary date is written as the baseline in days so that the name still fits HYP3_NAME_MAX.
     """
     d = flight[:1]  # "A" or "D"
-    return f"{d}{path}-{ref:%y%m%d}{sec:%y%m%d}"
+    if slice_frame is None:
+        return f"{d}{path}-{ref:%y%m%d}{sec:%y%m%d}"
+    days = (sec.date() - ref.date()).days
+    if not 0 < days <= 99:
+        raise ValueError(f"baseline of {days} days cannot be written into a slice job key (1 – 99)")
+    if not 0 <= int(slice_frame) <= 9999:
+        raise ValueError(f"frame {slice_frame!r} cannot be written into a slice job key (0 – 9999)")
+    return f"{d}{path}-{ref:%y%m%d}{days:02d}-{int(slice_frame)}"
 
 
-def _job_name(aoi_code: str, flight: str, path: int, ref: datetime, sec: datetime) -> str:
+def _job_name(aoi_code: str, flight: str, path: int, ref: datetime, sec: datetime,
+              slice_frame: Optional[int] = None) -> str:
     letter = _AOI_LETTER.get(aoi_code, aoi_code[:1])
-    return f"{letter}-{_pair_key(flight, path, ref, sec)}"
+    name = f"{letter}-{_pair_key(flight, path, ref, sec, slice_frame)}"
+    if slice_frame is not None and len(name) > HYP3_NAME_MAX:
+        raise ValueError(f"job name {name!r} is longer than {HYP3_NAME_MAX} characters")
+    return name
+
+
+def key_of(pair: "ScenePair") -> str:
+    """The AOI-independent key of a pair (with its slice, where it has one)."""
+    return _pair_key(pair.flight_direction, pair.path, pair.reference_time, pair.secondary_time, pair.slice_frame)
+
+
+def job_name_of(aoi_code: str, pair: "ScenePair") -> str:
+    return _job_name(aoi_code, pair.flight_direction, pair.path, pair.reference_time, pair.secondary_time,
+                     pair.slice_frame)
 
 
 def _aoi_wkt(aoi: AOI) -> str:
@@ -174,6 +217,11 @@ class Scene:
     start_time: datetime
     path: int
     flight_direction: str  # "ASCENDING" or "DESCENDING"
+    # Catalogue metadata the slice-aware ordering of county tiles needs (None where the catalogue
+    # does not carry it — such a scene cannot be ordered slice-aware, and that is refused, not guessed).
+    frame: Optional[int] = None           # ASF frameNumber: the along-track position of the scene
+    orbit: Optional[int] = None           # absolute orbit: one pass
+    footprint_wkt: Optional[str] = None   # the catalogue's scene outline, lon/lat
 
 
 @dataclass(frozen=True)
@@ -188,6 +236,27 @@ class ScenePair:
     # without re-querying ASF on restart.
     reference_time: datetime
     secondary_time: datetime
+    # The reference scene's frame when the pair was planned slice-aware (county tiles): part of the
+    # job key. None for the five demonstrated AOIs — their key is unchanged.
+    slice_frame: Optional[int] = None
+    secondary_frame: Optional[int] = None
+
+
+def _footprint_wkt(result) -> Optional[str]:
+    """The scene outline of one catalogue result as WKT, or None when it has no usable geometry."""
+    try:
+        from shapely.geometry import shape
+        geom = shape(result.geometry)
+        return None if geom.is_empty else geom.wkt
+    except Exception:  # noqa: BLE001 — a missing or malformed outline is reported as missing
+        return None
+
+
+def _int_or_none(v) -> Optional[int]:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def search_scenes(aoi: AOI, start: date = START, end: date = END) -> list[Scene]:
@@ -219,6 +288,9 @@ def search_scenes(aoi: AOI, start: date = START, end: date = END) -> list[Scene]
                 start_time=dt,
                 path=int(p.get("pathNumber", -1)),
                 flight_direction=p.get("flightDirection", "?"),
+                frame=_int_or_none(p.get("frameNumber")),
+                orbit=_int_or_none(p.get("orbit")),
+                footprint_wkt=_footprint_wkt(r),
             )
         )
     scenes.sort(key=lambda s: (s.flight_direction, s.path, s.start_time))
@@ -262,6 +334,299 @@ def make_pairs(
                 )
             )
     return pairs
+
+
+# ---- slice-aware ordering (county tiles) --------------------------------------------------------------
+#
+# One pass of a track can deliver more than one along-track scene over a county (Nakuru ascending 130:
+# frames 1173 and 1178 on 58 of 59 regular epochs — docs/COUNTY_FRAME_PLAN.md). INSAR_GAMMA takes ONE
+# reference and ONE secondary granule, so such a stack is ordered as one job per slice and epoch pair,
+# and a tile gets the slices its own box needs: one where a single slice holds the tile, two on the seam.
+
+ACQUISITION_FORMAT = "pe-insar-acquisition/1"
+# The chosen slice pairs must hold at least this share of what the two passes hold of the tile box
+# (the tolerance of scripts/frame_plan.FULL_COVER: outline rounding, not a quality claim).
+SLICE_COVER = 0.999
+# A pass is REGULAR when it holds no less of the tile box than the median pass of its track, within
+# this tolerance (scripts/frame_plan.REGULAR_TOLERANCE — the same rule the frame plan applies).
+REGULAR_TOLERANCE = 0.01
+GRANULES_FILE = "granules.json"
+
+
+class AcquisitionRefused(RuntimeError):
+    """The acquisition cannot be planned, reused or accepted as it stands (nothing was ordered or
+    linked for the offending pair)."""
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def track_tag(flight: str, path: int) -> str:
+    """"A130" — the track segment of every job key and of the acquisition manifest's file name."""
+    return f"{flight[:1].upper()}{int(path)}"
+
+
+def plan_slice_pairs(scenes: list[Scene], aoi_bbox: tuple[float, float, float, float], *,
+                     max_temporal_baseline_days: int = 24) -> tuple[list[ScenePair], dict[str, dict]]:
+    """Sequential pairs per track, formed PER SLICE, for one tile box (minlon, minlat, maxlon, maxlat).
+
+    Per track: scenes are grouped into passes (absolute orbit). The share of the box a REGULAR pass
+    holds is the median over the passes (`box_covered_fraction`: 1.0 inside the track's footprint,
+    less for a tile on its edge — stated, never hidden). A pass that holds less than that (a slice
+    missing that day, a pass cut elsewhere) is left out and listed (`epochs_dropped`): an irregular
+    pass must not produce a half-covered interferogram. Between two consecutive remaining passes no
+    further apart than `max_temporal_baseline_days`, every reference scene is paired with the scene
+    of the next pass that shares the most of the box with it, and the fewest such pairs that together
+    hold what BOTH passes hold of the box are ordered: ONE where a single slice holds it, one per
+    slice on a seam. A pass pair whose slices cannot hold it is listed (`pairs_uncoverable`) and NOT
+    ordered in part.
+
+    Returns (pairs, {track id: plan of that track}). Deterministic for a given catalogue answer. Pure:
+    no network, nothing written. Raises AcquisitionRefused when a scene lacks the frame number, the
+    orbit or the outline — slices cannot be told apart without them.
+    """
+    import shapely
+    from shapely import wkt as _wkt
+    from shapely.geometry import box
+
+    target = box(*aoi_bbox)
+    if target.area <= 0:
+        raise AcquisitionRefused(f"empty tile box {aoi_bbox!r}")
+    by_track: dict[tuple[str, int], list[Scene]] = defaultdict(list)
+    for s in scenes:
+        by_track[(s.flight_direction, s.path)].append(s)
+
+    pairs: list[ScenePair] = []
+    docs: dict[str, dict] = {}
+    for (flight, path), group in sorted(by_track.items()):
+        bad = sorted(s.name for s in group if s.frame is None or s.orbit is None or not s.footprint_wkt)
+        if bad:
+            raise AcquisitionRefused(
+                f"{flight}/{path}: {len(bad)} scene(s) have no frame number, orbit or outline in the catalogue "
+                f"answer (first: {bad[0]}) — along-track slices cannot be identified, nothing is ordered")
+        passes: dict[int, list[tuple[Scene, object]]] = defaultdict(list)
+        for s in group:
+            g = _wkt.loads(s.footprint_wkt)
+            if not g.is_valid:
+                g = g.buffer(0)
+            part = g.intersection(target)
+            if part.area > 0:
+                passes[s.orbit].append((s, part))
+        dropped, breaks, uncoverable, groups, usable = [], [], [], [], []
+        held = {orbit: shapely.union_all([g for _, g in members]) for orbit, members in passes.items()}
+        regular = statistics.median(g.area / target.area for g in held.values()) if held else 0.0
+        for orbit, members in sorted(passes.items(), key=lambda kv: min(s.start_time for s, _ in kv[1])):
+            members.sort(key=lambda sg: (sg[0].start_time, sg[0].name))
+            day = members[0][0].start_time.date()
+            frames = [s.frame for s, _ in members]
+            frac = held[orbit].area / target.area
+            if len(set(frames)) != len(frames):
+                dropped.append({"date": day.isoformat(), "orbit": orbit, "covered_fraction": round(frac, 6),
+                                "reason": "two scenes of this pass carry the same frame number (duplicate or "
+                                          "reprocessed granules): ambiguous, left out"})
+                continue
+            if frac < regular - REGULAR_TOLERANCE:
+                dropped.append({"date": day.isoformat(), "orbit": orbit, "covered_fraction": round(frac, 6),
+                                "reason": f"the scenes of this pass hold less of the tile box than a regular pass "
+                                          f"of this track ({regular:.3f})"})
+                continue
+            usable.append((day, members, held[orbit]))
+        for (d1, e1, h1), (d2, e2, h2) in zip(usable, usable[1:]):
+            days = (d2 - d1).days
+            if days <= 0 or days > max_temporal_baseline_days:
+                breaks.append({"from": d1.isoformat(), "to": d2.isoformat(), "days": days})
+                continue
+            cands = []
+            for r, gr in e1:
+                best = None
+                rfull = _wkt.loads(r.footprint_wkt)
+                for sc, gs in e2:
+                    cov = gr.intersection(gs)
+                    if cov.area <= 0:
+                        continue
+                    rank = (round(cov.area / target.area, 9), rfull.intersection(_wkt.loads(sc.footprint_wkt)).area,
+                            -sc.frame)
+                    if best is None or rank > best[0]:
+                        best = (rank, sc, cov)
+                if best is not None:
+                    cands.append((r, best[1], best[2], best[0][1]))
+            # what an interferogram of these two passes CAN hold of the box: the part both passes hold
+            common = h1.intersection(h2)
+            chosen, remaining = [], common
+            while common.area > 0 and remaining.area / common.area > 1.0 - SLICE_COVER and cands:
+                gain = lambda c: (round(c[2].intersection(remaining).area / target.area, 9), c[3], -c[0].frame)  # noqa: E731
+                pick = max(cands, key=gain)
+                if gain(pick)[0] <= 0:
+                    break
+                chosen.append(pick)
+                cands.remove(pick)
+                remaining = remaining.difference(pick[2])
+            if common.area <= 0 or remaining.area / common.area > 1.0 - SLICE_COVER:
+                uncoverable.append({"reference_date": d1.isoformat(), "secondary_date": d2.isoformat(), "days": days,
+                                    "covered_fraction": round((common.area - remaining.area) / target.area, 6),
+                                    "reason": "the slice pairs of the two passes do not hold what both passes hold of "
+                                              "the tile box (a pass sliced at another along-track position): not "
+                                              "ordered in part"})
+                continue
+            chosen.sort(key=lambda c: (c[0].start_time, c[0].frame))
+            jobs = []
+            for r, sc, _cov, _ in chosen:
+                p = ScenePair(reference=r.name, secondary=sc.name, path=path, flight_direction=flight,
+                              reference_time=r.start_time, secondary_time=sc.start_time,
+                              slice_frame=r.frame, secondary_frame=sc.frame)
+                pairs.append(p)
+                jobs.append({"key": key_of(p), "reference": r.name, "secondary": sc.name,
+                             "reference_frame": r.frame, "secondary_frame": sc.frame})
+            keys = [j["key"] for j in jobs]
+            if len(set(keys)) != len(keys):          # cannot happen while frames are unique within a pass
+                raise AcquisitionRefused(f"{flight}/{path} {d1} → {d2}: two slices would share the job key {keys}")
+            groups.append({"reference_date": d1.isoformat(), "secondary_date": d2.isoformat(), "days": days,
+                           "jobs": jobs})
+        docs[f"{flight}/{path}"] = {
+            "track": f"{flight}/{path}", "groups": groups, "epochs_dropped": dropped,
+            "pairs_uncoverable": uncoverable, "network_breaks": breaks,
+            "box_covered_fraction": round(regular, 6),
+            "epochs_used": len(usable), "jobs": sum(len(g["jobs"]) for g in groups),
+            "multi_slice_groups": sum(1 for g in groups if len(g["jobs"]) > 1)}
+    return pairs, docs
+
+
+def group_id(group: dict) -> str:
+    """"2025-01-01_2025-01-13" — one epoch pair of one track (all its slices)."""
+    return f"{group['reference_date']}_{group['secondary_date']}"
+
+
+def acquisition_path(aoi_dir: Path, track: str) -> Path:
+    flight, path = parse_track(track)
+    return Path(aoi_dir) / f"acquisition-{track_tag(flight, path)}.json"
+
+
+def _write_json_atomic(path: Path, doc: dict) -> None:
+    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    try:
+        with open(tmp, "wb") as f:
+            f.write((json.dumps(doc, indent=1, sort_keys=True) + "\n").encode())
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def load_acquisition(path: Path) -> dict:
+    """One acquisition manifest — or AcquisitionRefused. An unreadable manifest is never treated as
+    "no manifest": that would silently drop the completeness rules of a multi-slice stack."""
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise AcquisitionRefused(f"acquisition manifest {path} unreadable: {e}") from e
+    if (not isinstance(doc, dict) or doc.get("format") != ACQUISITION_FORMAT or not isinstance(doc.get("groups"), list)
+            or not isinstance(doc.get("track"), str) or not isinstance(doc.get("waived", {}), dict)):
+        raise AcquisitionRefused(f"{path} is not a {ACQUISITION_FORMAT} manifest")
+    for g in doc["groups"]:
+        if (not isinstance(g, dict) or not g.get("reference_date") or not g.get("secondary_date")
+                or not isinstance(g.get("jobs"), list) or not g["jobs"]
+                or any(not isinstance(j, dict) or not j.get("key") for j in g["jobs"])):
+            raise AcquisitionRefused(f"{path}: an epoch pair without dates or jobs — manifest incomplete")
+    return doc
+
+
+def load_acquisitions(aoi_dir: Path) -> list[dict]:
+    """Every acquisition manifest of one AOI work directory (none for the five demonstrated AOIs)."""
+    aoi_dir = Path(aoi_dir)
+    if not aoi_dir.is_dir():
+        return []
+    return [load_acquisition(p) for p in sorted(aoi_dir.glob("acquisition-*.json"))]
+
+
+def write_acquisition(aoi_code: str, track_doc: dict, *, window: tuple[str, str], max_temporal_baseline_days: int = 24,
+                      work_dir: Optional[Path] = None) -> dict:
+    """Record what was planned for one tile and track (atomically). Waivers of epoch pairs that are
+    still planned are kept; nothing else of an earlier manifest is."""
+    aoi_dir = (work_dir or WORK_DIR) / aoi_code
+    aoi_dir.mkdir(parents=True, exist_ok=True)
+    path = acquisition_path(aoi_dir, track_doc["track"])
+    waived = {}
+    if path.exists():
+        planned = {group_id(g) for g in track_doc["groups"]}
+        waived = {k: v for k, v in load_acquisition(path).get("waived", {}).items() if k in planned}
+    doc = {"format": ACQUISITION_FORMAT, "aoi": aoi_code, "window": list(window),
+           "max_temporal_baseline_days": max_temporal_baseline_days, "written_utc": _utc_now(),
+           **track_doc, "waived": waived}
+    _write_json_atomic(path, doc)
+    return doc
+
+
+def _dir_key(name: str) -> Optional[str]:
+    """The AOI-independent pair key of a product directory or job name ("<letter>-<key>")."""
+    return name.split("-", 1)[1] if "-" in name else None
+
+
+def find_product_dir(aoi_dir: Path, key: str) -> Optional[Path]:
+    """The extracted product of one job key in an AOI work directory (its own or a linked one)."""
+    aoi_dir = Path(aoi_dir)
+    if not aoi_dir.is_dir():
+        return None
+    for d in sorted(aoi_dir.iterdir()):
+        if _dir_key(d.name) == key and _dir_has_products(d):
+            return d
+    return None
+
+
+def acquisition_missing(aoi_dir: Path, doc: dict) -> list[dict]:
+    """The planned, not waived epoch pairs that do not have EVERY slice on disk."""
+    out = []
+    for g in doc["groups"]:
+        if group_id(g) in doc.get("waived", {}):
+            continue
+        missing = [j["key"] for j in g["jobs"] if find_product_dir(aoi_dir, j["key"]) is None]
+        if missing:
+            out.append({"pair": group_id(g), "missing": missing,
+                        "present": [j["key"] for j in g["jobs"] if j["key"] not in missing]})
+    return out
+
+
+def waive_group(aoi_code: str, track: str, pair: str, reason: str, *, work_dir: Optional[Path] = None) -> dict:
+    """Record that one epoch pair — ALL its slices — is left out of the stack (e.g. a HyP3 job that
+    fails on every attempt). Explicit, with a reason, never automatic: the pair is then neither
+    ordered nor clipped, and the gap it leaves is visible to the network and epoch gates."""
+    if not str(reason).strip():
+        raise AcquisitionRefused("a waiver needs a reason")
+    aoi_dir = (work_dir or WORK_DIR) / aoi_code
+    path = acquisition_path(aoi_dir, track)
+    doc = load_acquisition(path)
+    if pair not in {group_id(g) for g in doc["groups"]}:
+        raise AcquisitionRefused(f"{pair!r} is not a planned epoch pair of {aoi_code} {track}")
+    doc.setdefault("waived", {})[pair] = {"reason": str(reason).strip(), "at": _utc_now()}
+    _write_json_atomic(path, doc)
+    return doc
+
+
+def _granules_of_job(job) -> Optional[set[str]]:
+    params = getattr(job, "job_parameters", None)
+    grans = params.get("granules") if isinstance(params, dict) else None
+    return set(grans) if isinstance(grans, (list, tuple)) and grans else None
+
+
+def _granules_of_dir(product_dir: Path) -> Optional[set[str]]:
+    try:
+        doc = json.loads((Path(product_dir) / GRANULES_FILE).read_text(encoding="utf-8"))
+        return set(doc["granules"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _check_same_granules(found: Optional[set[str]], pair: ScenePair, what: str) -> None:
+    """A slice key names a (track, reference date, baseline, reference frame); where the granules of
+    an existing job or product are known they must be this pair's — else the key is not reused."""
+    if pair.slice_frame is None or found is None:
+        return
+    if found != {pair.reference, pair.secondary}:
+        raise AcquisitionRefused(
+            f"{what} carries the key {key_of(pair)} but other granules ({sorted(found)}) than the planned pair "
+            f"({pair.reference}, {pair.secondary}) — not reused, nothing ordered for it; resolve by hand")
 
 
 # Default track selection per AOI. Picked from Stage-1 plan: longest ASC chain
@@ -322,8 +687,7 @@ def _connect_hyp3():
 
 def _submit_one_pair(hyp3, aoi_code: str, pair: ScenePair):
     """Submit a single InSAR_GAMMA job with bounded retry. Returns its Batch."""
-    name = _job_name(aoi_code, pair.flight_direction, pair.path,
-                     pair.reference_time, pair.secondary_time)
+    name = job_name_of(aoi_code, pair)
     for attempt in range(3):
         try:
             return hyp3.submit_insar_job(
@@ -373,11 +737,7 @@ def submit_hyp3(
 
     # Step 1: reuse on-disk products from sibling AOIs (and our own prior runs).
     reused_keys = _link_existing_products(aoi_code, pairs)
-    remaining = [
-        p for p in pairs
-        if _pair_key(p.flight_direction, p.path, p.reference_time, p.secondary_time)
-        not in reused_keys
-    ]
+    remaining = [p for p in pairs if key_of(p) not in reused_keys]
 
     # Step 2: index every existing HyP3 job by AOI-independent pair_key. We don't
     # filter by this AOI's letter — a pair processed under any AOI is reusable.
@@ -387,17 +747,19 @@ def submit_hyp3(
         if not j.name or "-" not in j.name:
             continue
         key = j.name.split("-", 1)[1]  # strip "<letter>-"
-        # Prefer a succeeded job over a running/failed one for the same key.
+        # Prefer a usable succeeded job, then one still running, then anything else. (Until
+        # 2026-12-05 a FAILED job listed before its running resubmission won, so every further
+        # `submit` ordered — and paid for — the pair again.)
         prev = existing_by_key.get(key)
-        if prev is None or (j.succeeded() and not prev.succeeded()):
+        if prev is None or _job_rank(j) > _job_rank(prev):
             existing_by_key[key] = j
 
     resumed: list = []
     todo: list[ScenePair] = []
     for p in remaining:
-        key = _pair_key(p.flight_direction, p.path, p.reference_time, p.secondary_time)
-        j = existing_by_key.get(key)
-        if j is not None and not j.failed():
+        j = existing_by_key.get(key_of(p))
+        if j is not None and _job_rank(j) > 0:
+            _check_same_granules(_granules_of_job(j), p, f"HyP3 job {j.name}")
             resumed.append(j)
         else:
             todo.append(p)
@@ -409,8 +771,7 @@ def submit_hyp3(
     # bulk endpoint, and parallel HTTP would only hit the rate limiter.
     new_batch = Batch()
     for idx, pair in enumerate(todo):
-        name = _job_name(aoi_code, pair.flight_direction, pair.path,
-                         pair.reference_time, pair.secondary_time)
+        name = job_name_of(aoi_code, pair)
         print(f"   -> Submitting pair {idx + 1}/{len(todo)}: {name}")
         new_batch += _submit_one_pair(hyp3, aoi_code, pair)
 
@@ -419,6 +780,17 @@ def submit_hyp3(
         full += j
     full += new_batch
     return full
+
+
+def _job_rank(job) -> int:
+    """2: succeeded and still downloadable · 1: pending or running · 0: failed, or succeeded but
+    expired (its files are gone) — only rank 0 is ordered again."""
+    if job.failed():
+        return 0
+    if job.succeeded():
+        expired = getattr(job, "expired", None)
+        return 0 if callable(expired) and expired() else 2
+    return 1
 
 
 def wait_and_download(batch, dest: Path, hyp3=None):
@@ -475,6 +847,12 @@ def wait_and_download(batch, dest: Path, hyp3=None):
             for f in files:
                 _unzip(Path(f), dest / job.name)
                 Path(f).unlink(missing_ok=True)
+            grans = _granules_of_job(job)
+            if grans and (dest / job.name).is_dir():
+                # which granules this product is of: checked before a slice key is ever reused
+                _write_json_atomic(dest / job.name / GRANULES_FILE,
+                                   {"granules": sorted(grans), "job_name": job.name,
+                                    "job_id": getattr(job, "job_id", None)})
             return job.name
         return _retry_forever(_do, what=f"download {job.name}")
 
@@ -522,10 +900,7 @@ def _count_reusable_on_disk(aoi_code: str, pairs: list[ScenePair]) -> int:
     """How many of `pairs` are already on disk (this AOI or a sibling). Read-only
     — used for an honest pre-submit credit estimate without mutating anything."""
     on_disk = _ondisk_pair_index()
-    return sum(
-        1 for p in pairs
-        if _pair_key(p.flight_direction, p.path, p.reference_time, p.secondary_time) in on_disk
-    )
+    return sum(1 for p in pairs if key_of(p) in on_disk)
 
 
 def _link_existing_products(aoi_code: str, pairs: list[ScenePair]) -> set[str]:
@@ -549,8 +924,10 @@ def _link_existing_products(aoi_code: str, pairs: list[ScenePair]) -> set[str]:
 
     reused: set[str] = set()
     for p in pairs:
-        key = _pair_key(p.flight_direction, p.path, p.reference_time, p.secondary_time)
+        key = key_of(p)
         src = on_disk.get(key)
+        if src is not None:
+            _check_same_granules(_granules_of_dir(src), p, f"the product in {src}")
         if src is None or src.parent.name == aoi_code:
             # No existing copy, or it's already this AOI's own download.
             if src is not None:
@@ -638,7 +1015,7 @@ def stage_command(stage: str, aoi_code: str, track: str = "ASCENDING/57", *, pub
 def _run_module(args: list[str], env: dict[str, str]) -> int:
     """Run `python <args>` from backend/ in this interpreter's environment; output goes to the
     terminal. Returns the exit code."""
-    return subprocess.run([sys.executable, *args], cwd=str(BACKEND_DIR), env={**os.environ, **env}).returncode
+    return subprocess.run([sys.executable, *args], cwd=str(BACKEND_DIR), env={**os.environ, **env}).returncode  # nosec B603: no shell; argv is this interpreter plus a module name and flags built by stage_command() from the fixed STAGES table, with the operator's own AOI code and track as separate list items
 
 
 def run_stage(stage: str, aoi_code: str, track: str = "ASCENDING/57", *, publish: bool = False,
@@ -750,8 +1127,20 @@ def parse_track(track: str) -> tuple[str, int]:
     return flight, int(path)
 
 
-def _resolve_pairs(aoi: AOI, tracks_mode: str, explicit: list[tuple[str, int]] | None = None) -> list[ScenePair]:
+def is_slice_aware(aoi: AOI) -> bool:
+    """County tiles are ordered slice-aware; the five demonstrated AOIs keep their ordering and keys."""
+    from scripts import counties
+    return counties.parse_tile(aoi.code) is not None
+
+
+def _resolve_pairs(aoi: AOI, tracks_mode: str, explicit: list[tuple[str, int]] | None = None, *,
+                   start: Optional[date] = None, end: Optional[date] = None,
+                   report: Optional[dict] = None) -> list[ScenePair]:
     """Resolve the scene pairs for an AOI under a track-selection mode.
+
+    A county tile is planned slice-aware (`plan_slice_pairs`) on its explicit tracks; the plan of
+    each track is put into `report` ({track id: plan}) for the acquisition manifest. `start` / `end`
+    bound the catalogue query (default: this module's window).
 
     - explicit:  exactly the given (flight, path) tracks (`submit --track`; county stacks are
                  ordered this way — their tracks come from the frame plan, not from discovery).
@@ -760,7 +1149,19 @@ def _resolve_pairs(aoi: AOI, tracks_mode: str, explicit: list[tuple[str, int]] |
                  discovered from the data, not hardcoded).
     - "all":     every track returned by ASF.
     """
-    scenes = search_scenes(aoi)
+    window = {k: v for k, v in (("start", start), ("end", end)) if v is not None}
+    scenes = search_scenes(aoi, **window)
+    if is_slice_aware(aoi):
+        if not explicit:
+            raise RuntimeError(f"no default track configured for {aoi.code}; a county tile is ordered with --track")
+        wanted = set(explicit)
+        pairs, docs = plan_slice_pairs([s for s in scenes if (s.flight_direction, s.path) in wanted],
+                                       processing_bbox(aoi))
+        if not pairs:
+            raise RuntimeError(f"no scene pairs on {explicit} for {aoi.code}")
+        if report is not None:
+            report.update(docs)
+        return pairs
     pairs = make_pairs(scenes)
     if explicit:
         chosen = filter_to_tracks(pairs, explicit)
@@ -803,10 +1204,31 @@ def _cmd_submit(args: argparse.Namespace) -> None:
     # already have on disk (reused from sibling AOIs at zero credit cost) so the
     # number shown is the real, post-dedup credit spend — not the gross count.
     plans: list[tuple[AOI, list[ScenePair]]] = []
+    manifests: dict[str, list[dict]] = {}
     total_new = 0
+    start = date.fromisoformat(args.start) if args.start else None
+    end = date.fromisoformat(args.end) if args.end else None
+    window = ((start or START).isoformat(), (end or END).isoformat())
     for aoi in aois:
-        pairs = _resolve_pairs(aoi, tracks_mode=args.tracks,
-                               explicit=[parse_track(t) for t in (args.track or [])] or None)
+        report: dict[str, dict] = {}
+        try:
+            pairs = _resolve_pairs(aoi, tracks_mode=args.tracks,
+                                   explicit=[parse_track(t) for t in (args.track or [])] or None,
+                                   start=start, end=end, report=report)
+            # A county tile: record what was planned (every slice of every epoch pair) BEFORE anything
+            # is ordered, and leave waived epoch pairs out of the order.
+            manifests[aoi.code] = [write_acquisition(aoi.code, doc, window=window) for doc in report.values()]
+        except AcquisitionRefused as e:
+            sys.exit(f"ERROR: {aoi.code}: {e}")
+        waived = {j["key"] for m in manifests[aoi.code] for g in m["groups"] if group_id(g) in m["waived"]
+                  for j in g["jobs"]}
+        pairs = [p for p in pairs if key_of(p) not in waived]
+        for m in manifests[aoi.code]:
+            print(f"  {aoi.code} {m['track']}: {len(m['groups'])} epoch pair(s), {m['jobs']} job(s), "
+                  f"{m['multi_slice_groups']} needing more than one slice; a regular pass holds "
+                  f"{m['box_covered_fraction'] * 100:.1f} % of the tile box; {len(m['epochs_dropped'])} pass(es) left out, "
+                  f"{len(m['pairs_uncoverable'])} pair(s) not coverable, {len(m['network_breaks'])} interval(s) over the "
+                  f"baseline limit, {len(m['waived'])} waived")
         reusable = _count_reusable_on_disk(aoi.code, pairs)
         new = len(pairs) - reusable
         plans.append((aoi, pairs))
@@ -827,13 +1249,39 @@ def _cmd_submit(args: argparse.Namespace) -> None:
     batches = []
     for aoi, pairs in plans:
         print(f"\n--- submitting {aoi.code} ---")
-        b = submit_hyp3(aoi.code, pairs, hyp3=hyp3)
+        try:
+            b = submit_hyp3(aoi.code, pairs, hyp3=hyp3)
+        except AcquisitionRefused as e:
+            sys.exit(f"ERROR: {aoi.code}: {e}")
         batches.append((aoi, b))
 
     if args.watch:
+        incomplete = []
         for aoi, b in batches:
             print(f"\n--- watching + downloading {aoi.code} ---")
             wait_and_download(b, WORK_DIR / aoi.code, hyp3=hyp3)
+            # A county tile is complete only when EVERY planned slice of EVERY epoch pair is on disk.
+            for m in manifests.get(aoi.code, []):
+                for miss in acquisition_missing(WORK_DIR / aoi.code, m):
+                    incomplete.append(f"{aoi.code} {m['track']} {miss['pair']}: no product for {miss['missing']}"
+                                      + (f" (on disk: {miss['present']})" if miss["present"] else ""))
+        if incomplete:
+            for line in incomplete:
+                print(f"  INCOMPLETE {line}", file=sys.stderr)
+            sys.exit(f"ERROR: {len(incomplete)} epoch pair(s) are incomplete (a HyP3 job failed or its product is "
+                     "missing). Nothing downstream may run on them. Run the same command again: failed jobs are "
+                     "ordered again, finished ones are not. A pair that fails on every attempt can be left out as a "
+                     "whole with `hyp3_pipeline waive`.")
+
+
+def _cmd_waive(args: argparse.Namespace) -> None:
+    """Leave one epoch pair (all its slices) of a county tile out of the stack, with a reason."""
+    try:
+        doc = waive_group(args.aoi, args.track, args.pair, args.reason)
+    except (AcquisitionRefused, ValueError) as e:
+        sys.exit(f"ERROR: {e}")
+    print(f"  {args.aoi} {args.track}: {args.pair} waived ({len(doc['waived'])} waived in total). It is not ordered "
+          "or clipped any more; run the clip stage again so that derived rasters of it are removed.")
 
 
 def _cmd_process(args: argparse.Namespace) -> None:
@@ -895,7 +1343,16 @@ def main():
     p_sub.add_argument("--watch", action="store_true",
                        help="block until jobs finish and download products")
     p_sub.add_argument("-y", "--yes", action="store_true", help="skip confirmation prompt")
+    p_sub.add_argument("--start", help=f"first acquisition date of the catalogue query, YYYY-MM-DD (default {START})")
+    p_sub.add_argument("--end", help=f"last acquisition date of the catalogue query, YYYY-MM-DD (default {END})")
     p_sub.set_defaults(func=_cmd_submit)
+
+    p_waive = sub.add_parser("waive", help="leave one epoch pair (all slices) of a county tile out, with a reason")
+    p_waive.add_argument("--aoi", required=True, help="tile code")
+    p_waive.add_argument("--track", required=True, help='"<flight>/<path>"')
+    p_waive.add_argument("--pair", required=True, help="<reference date>_<secondary date>, as in the acquisition manifest")
+    p_waive.add_argument("--reason", required=True)
+    p_waive.set_defaults(func=_cmd_waive)
 
     p_proc = sub.add_parser("process", help="clip → reproject → MintPy → pre-join gates → join (candidate)")
     p_proc.add_argument("--aoi", required=True, help="AOI code")

@@ -1354,6 +1354,9 @@ def measured_entry(aoi: AOI, *, fp_path: Path, stacks: list, fused: dict, n_drif
     return entry
 
 
+NO_FOOTPRINT_ON_GRID = "no footprint inside the stack's grid: nothing was written"
+
+
 def join_many(units: list[tuple[str, str]], *, data_dir: Path | None = None, producer: dict | None = None,
               log=print) -> dict:
     """Join SEVERAL AOIs (county tiles: scripts/county_pipeline.py) into ONE candidate generation.
@@ -1363,10 +1366,13 @@ def join_many(units: list[tuple[str, str]], *, data_dir: Path | None = None, pro
     its partial partitions are removed and its reason is returned; the others proceed. With at least
     one joined unit the candidate is finalized and validated (Parquet, DuckDB, manifest); it is NEVER
     activated here — activation is the operator's `python -m scripts.datasets activate <id>`.
-    AOIs of the active generation that are not among `units` are carried over unchanged.
+    AOIs of the active generation that are not among `units` are carried over unchanged — and so is
+    a unit that FAILED while the active generation serves its AOI: activating the candidate must not
+    take a served AOI out of service because its re-join failed (`kept_from_active`). Every failed
+    unit and its reason is recorded in the candidate's manifest (`producer.failed_units`).
 
     Returns {"generation_id", "state": "candidate" | "failed", "joined": [codes],
-             "failed": {code: reason}, "statuses": {code: status}}."""
+             "failed": {code: reason}, "statuses": {code: status}, "kept_from_active": [codes]}."""
     import shutil
     global PARQUET_ROOT
     codes = [c for c, _ in units]
@@ -1390,24 +1396,45 @@ def join_many(units: list[tuple[str, str]], *, data_dir: Path | None = None, pro
         # run_join returns silently when no footprint fell on the stack's grid: no partition, no entry
         for code in list(entries):
             if not (cand.parquet_dir / "buildings" / f"aoi={code}").is_dir():
-                failed[code] = "no footprint inside the stack's grid: nothing was written"
+                failed[code] = NO_FOOTPRINT_ON_GRID
+                for table in datasets.TABLES:
+                    shutil.rmtree(cand.parquet_dir / table / f"aoi={code}", ignore_errors=True)
                 del entries[code]
         if not entries:
             cand.fail("no unit could be joined: " + "; ".join(f"{c}: {r}" for c, r in sorted(failed.items()))[:3000])
             return {"generation_id": cand.generation_id, "state": "failed", "joined": [], "failed": failed,
-                    "statuses": {}}
+                    "statuses": {}, "kept_from_active": []}
+        # A failed unit whose AOI the active generation serves: its ACTIVE partitions and entry are
+        # carried over, byte for byte, exactly like an AOI that was not among the units.
+        kept = sorted(c for c in failed if c in (active or {}).get("aois", {}))
         try:
+            if kept:
+                base_dir = datasets.generation_dir(cand.data_dir, cand.base_pin[0])
+                for code in kept:
+                    for table in datasets.TABLES:
+                        src = base_dir / "parquet" / table / f"aoi={code}"
+                        if not src.is_dir():
+                            raise datasets.DatasetError(f"active generation has no {table} partition for {code}")
+                        (cand.parquet_dir / table).mkdir(exist_ok=True)
+                        datasets._copytree_writable(src, cand.parquet_dir / table / f"aoi={code}")
+                cand.carried = set(cand.carried) | set(kept)
+                log(f"  kept from the active generation (their join failed): {', '.join(kept)}")
             cand.finalize(producer={"tool": "join_insar", "units": [{"aoi": c, "track": t} for c, t in units
-                                                                    if c in entries], **(producer or {})},
+                                                                    if c in entries],
+                                    "failed_units": [{"aoi": c, "track": t, "reason": failed[c],
+                                                      "kept_from_active": c in kept}
+                                                     for c, t in units if c in failed],
+                                    **(producer or {})},
                           aoi_entries=entries)
         except Exception as e:  # noqa: BLE001
             cand.fail(f"{type(e).__name__}: {e}")
             return {"generation_id": cand.generation_id, "state": "failed", "joined": [],
-                    "failed": {**failed, "*": f"finalize: {type(e).__name__}: {e}"[:500]}, "statuses": {}}
+                    "failed": {**failed, "*": f"finalize: {type(e).__name__}: {e}"[:500]}, "statuses": {},
+                    "kept_from_active": []}
     finally:
         PARQUET_ROOT = previous_root
     return {"generation_id": cand.generation_id, "state": "candidate", "joined": sorted(entries),
-            "failed": failed, "statuses": {c: e["status"] for c, e in entries.items()}}
+            "failed": failed, "statuses": {c: e["status"] for c, e in entries.items()}, "kept_from_active": kept}
 
 
 def main(argv=None) -> int:
@@ -1436,6 +1463,12 @@ def main(argv=None) -> int:
     PARQUET_ROOT = cand.parquet_dir
     try:
         entry = run_join(aoi, args.track)
+        # run_join returns without writing when no footprint fell on the stack's grid (a stack of
+        # another frame, shifted footprints). Until 2026-12-05 the candidate was then finalized from
+        # the carried AOIs alone and --publish activated a generation WITHOUT this AOI, reporting
+        # success. An empty join is a failed join.
+        if not (cand.parquet_dir / "buildings" / f"aoi={aoi.code}").is_dir():
+            raise RuntimeError(f"{aoi.code}: {NO_FOOTPRINT_ON_GRID}")
         if not args.rebuild_db:
             print(f"  candidate {cand.generation_id}: partitions written, NOT finalized and NOT "
                   "published (rerun with --rebuild-db [--publish]); provenance unchanged")

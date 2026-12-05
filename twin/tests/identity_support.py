@@ -103,6 +103,24 @@ def add_policy(db, policy_id: str = "test.single-source", version: int = 1, *, s
     return policy_id, version
 
 
+def add_operation_authority(db, operations=("split", "physical_merge"), *, scope: str = "test_fixture") -> None:
+    """An authority for destructive identity operations (twin 0017), written as the migration credential — the only
+    one that can. For tests: the Owner has given NO such authority (OD-6 / OD-16 are open) and migration 0017 installs
+    none; a test that exercises the split / merge MECHANISM on artificial fixtures states its own, in the test scope.
+    Does nothing on a database that is not yet at 0017 (the upgrade tests install policies at earlier versions)."""
+    eng = db.migration_engine()
+    with eng.begin() as c:
+        if c.execute(text("SELECT to_regclass('identity_operation_authority')")).scalar() is not None:
+            for op in operations:
+                c.execute(text("""
+                    INSERT INTO identity_operation_authority (operation, scope, authority_version, conditions, approval_ref,
+                                                              approved_at, effective_from)
+                    VALUES (:op, :scope, 1, 'ARTIFICIAL test authority: exercises the mechanism on fixture evidence only',
+                            :appr, now() - interval '1 hour', now() - interval '1 minute')
+                    ON CONFLICT DO NOTHING"""), {"op": op, "scope": scope, "appr": TEST_APPROVAL})
+    eng.dispose()
+
+
 def scalar(engine, sql: str, **kw):
     with engine.connect() as c:
         return c.execute(text(sql), kw).scalar()

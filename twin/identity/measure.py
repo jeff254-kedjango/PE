@@ -26,7 +26,8 @@ COUNTIES = ("mombasa", "nairobi", "nakuru")
 
 def match_quality(conn, label_set_id: str, counties: tuple = COUNTIES) -> dict:
     cur = conn.connection.cursor()
-    cur.execute("SELECT reference_class FROM match_label_set WHERE label_set_id = %s", (label_set_id,))
+    cur.execute("SELECT reference_class, twin_match_label_set_evidence_class(label_set_id) FROM match_label_set "
+                "WHERE label_set_id = %s", (label_set_id,))
     row = cur.fetchone()
     if row is None:
         return {"label_set_id": label_set_id, "status": "NOT_VERIFIED", "reason": "no such label set",
@@ -36,7 +37,9 @@ def match_quality(conn, label_set_id: str, counties: tuple = COUNTIES) -> dict:
                      FROM v_match_label_measure WHERE label_set_id = %s""", (label_set_id,))
     seen = {r[0]: r for r in cur.fetchall()}
     out, statuses = [], []
-    independent = row[0] == "independent_reference"
+    # What the set IS evidence of is the database's reading (twin 0017): a contributed set is never an independent
+    # reference, whatever class its contributor declared or its column holds.
+    independent = row[1] == "real_reference"
     for c in counties:
         r = seen.get(c)
         n = int(r[1]) if r else 0
@@ -45,7 +48,7 @@ def match_quality(conn, label_set_id: str, counties: tuple = COUNTIES) -> dict:
                "labelled_pairs_not_evaluated_by_m4": int(r[5]) if r else 0,
                "auto_merge_precision": r[6] if r else None, "match_recall": r[7] if r else None}
         if not independent:
-            rec["status"], rec["reason"] = "NOT_VERIFIED", f"labels are {row[0]}, not an independent reference"
+            rec["status"], rec["reason"] = "NOT_VERIFIED", f"labels are {row[0]} ({row[1]}), not an independent reference"
         elif n < PROPOSED_TARGETS["labelled_pairs_per_county"]:
             rec["status"], rec["reason"] = "NOT_VERIFIED", f"{n} labelled pairs (< {PROPOSED_TARGETS['labelled_pairs_per_county']})"
         elif rec["auto_merge_precision"] is None or rec["match_recall"] is None:
@@ -57,7 +60,8 @@ def match_quality(conn, label_set_id: str, counties: tuple = COUNTIES) -> dict:
         statuses.append(rec["status"])
         out.append(rec)
     overall = "FAIL" if "FAIL" in statuses else ("PASS" if statuses and all(s == "PASS" for s in statuses) else "NOT_VERIFIED")
-    return {"label_set_id": label_set_id, "reference_class": row[0], "status": overall, "targets": PROPOSED_TARGETS,
+    return {"label_set_id": label_set_id, "reference_class": row[0], "evidence_class": row[1], "status": overall,
+            "targets": PROPOSED_TARGETS,
             "targets_status": "PROPOSED — not approved (provisional quality targets); a PASS here enables nothing by itself "
                               "(a measured match_validation is written by a reviewed migration with the owner's approval "
                               "reference; the evaluation itself is D-3, deferred)",

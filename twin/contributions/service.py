@@ -24,7 +24,9 @@ What registration writes (nothing new is invented — the existing generation / 
                          'registered' and 'activated', active_publication (the CURRENT version of the dataset),
                          processing_run + processing_input (the original file, by checksum), contribution_result,
                          contribution_dataset_version, contribution_event.
-    match labels         match_label_set (reference_class as declared and as the run allows; `purpose` — calibration
+    match labels         match_label_set (reference_class `contributor_declared` — or `artificial_test_fixture` for a
+                         fixture — NEVER the `independent_reference` a contributor declared: a declaration is recorded,
+                         it is not a verification (twin 0017); `purpose` — calibration
                          or independent_evaluation, the column of twin 0015 that the evaluation path reads and whose
                          separation rule keeps the two apart; the role, the dataset version and the independence
                          statement in sampling_design) and match_label.
@@ -451,12 +453,14 @@ def _register(cur, s: dict, declaration: dict, records: list, parsed: C.Parsed, 
         # an independent-evaluation set — and what its separation rule keeps apart
         cur.execute("""INSERT INTO match_label_set (label_set_id, run_no, reference_class, description, sampling_design, purpose)
                        VALUES (%s, %s, %s, %s, %s, %s)""",
-                    (label_set_id, context["run_no"], declaration["reference_class"],
+                    (label_set_id, context["run_no"], C.STORED_REFERENCE_CLASS[declaration["reference_class"]],
                      f"{declaration['title']} — contributed dataset {key} v{version} ({role})",
                      _json({"declared": declaration.get("sampling_design", {}), "label_role": role,
                             "labelling_method": declaration["source"]["method"],
+                            "declared_reference_class": declaration["reference_class"],
                             "independence_statement": declaration.get("independence_statement"),
                             "independence": "declared by the contributor; not verified and not approved (ADR-0014 ADC-11; D-3)",
+                            "reference_authority": C.REFERENCE_AUTHORITY[C.STORED_REFERENCE_CLASS[declaration["reference_class"]]],
                             "contribution": {"version_uid": version_uid, "submission_uid": uid, "generation_uid": gen,
                                              "original_sha256": s["original_sha256"], "schema_id": C.SCHEMA_IDS[purpose]}}),
                      C.LABEL_SET_PURPOSE[role]))
@@ -476,6 +480,10 @@ def _register(cur, s: dict, declaration: dict, records: list, parsed: C.Parsed, 
                          r["label"], r["labelled_by"], r["evidence_ref"], r["labelled_at"]) for r in records], page_size=1000)
         downstream = {"workflow": "matching evaluation and calibration (twin.identity.evaluation; measure.match_quality)",
                       "label_set_id": label_set_id, "label_role": role, "label_set_purpose": C.LABEL_SET_PURPOSE[role],
+                      "declared_reference_class": declaration["reference_class"],
+                      "reference_class": C.STORED_REFERENCE_CLASS[declaration["reference_class"]],
+                      "reference_authority": C.REFERENCE_AUTHORITY[C.STORED_REFERENCE_CLASS[declaration["reference_class"]]],
+                      "reference_authority_note": C.REFERENCE_AUTHORITY_NOTE,
                       "view": "v_contribution_label_set"}
     else:
         _observations(cur, s, declaration, records, context, provenance_uid, version_uid, synthetic)
@@ -650,7 +658,8 @@ def _shape(row) -> dict:
             "is_current": v["is_current"], "schema_id": v["schema_id"], "records": v["records"], "registered_at": v["registered_at"],
             "generation_uid": v["generation_uid"], "transformations": v["transformations"],
             "available_to": ({"workflow": "matching evaluation and calibration", "label_set_id": v["label_set_id"],
-                              "label_role": v["label_role"]} if v["label_set_id"] else
+                              "label_role": v["label_role"], "reference_authority_note": C.REFERENCE_AUTHORITY_NOTE}
+                             if v["label_set_id"] else
                              {"workflow": "field observations and reference measurements", "provenance_uid": v["provenance_uid"]})}
     return out
 
@@ -675,7 +684,8 @@ def submissions(cur, *, subject: str, limit: int) -> list[dict]:
 
 _LABEL_SET = ("label_set_id", "label_role", "purpose", "reference_class", "processing_run_id", "run_evidence_class", "contributor_subject",
               "dataset_key", "version", "version_uid", "supersedes_version_uid", "schema_id", "original_sha256", "generation_uid",
-              "external_generation_id", "manifest_sha256", "contains_simulated", "records", "registered_at", "is_current")
+              "external_generation_id", "manifest_sha256", "contains_simulated", "records", "registered_at", "is_current",
+              "declared_reference_class", "reference_authority")
 
 
 def label_sets(cur, *, role: Optional[str] = None, current_only: bool = True, limit: int = 200) -> list[dict]:
@@ -684,7 +694,8 @@ def label_sets(cur, *, role: Optional[str] = None, current_only: bool = True, li
     cur.execute("""
         SELECT label_set_id, label_role, purpose, reference_class, processing_run_id, run_evidence_class, contributor_subject, dataset_key,
                version, version_uid::text, supersedes_version_uid::text, schema_id, original_sha256, generation_uid::text,
-               external_generation_id, manifest_sha256, contains_simulated, records, registered_at, is_current
+               external_generation_id, manifest_sha256, contains_simulated, records, registered_at, is_current,
+               declared_reference_class, reference_authority
           FROM v_contribution_label_set
          WHERE (%(role)s::text IS NULL OR label_role = %(role)s) AND (NOT %(current)s OR is_current)
          ORDER BY registered_at, label_set_id LIMIT %(limit)s""", {"role": role, "current": current_only, "limit": limit})

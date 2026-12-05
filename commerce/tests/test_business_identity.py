@@ -86,8 +86,12 @@ def _listing(client, sub, shop_id, title):
 
 
 def _twin_result(entries) -> dict:
-    """A ``pe-identity-reference-result/1`` exactly as the twin writes it (twin/identity/references.py)."""
+    """A ``pe-identity-reference-result/1`` exactly as the twin writes it (twin/identity/references.py),
+    each entry echoing its reference's ``action`` and ``source_state``. The default state is that of a
+    shop whose point never changed (revision 0); a test that moved the shop names the state itself."""
     results = [{"action": "link", "wsp_id": None, **e} for e in entries]
+    for r in results:
+        r.setdefault("source_state", "unmapped:0" if r["action"] == "unlink" else "mapped:0")
     doc = {"format": "pe-identity-reference-result/1", "bundle_sha256": "0" * 64, "source_id": "commerce.shop",
            "source_version": "UNKNOWN", "producer": "commerce", "dry_run": False, "replace": False,
            "references": len(results), "counts": {}, "changed": 0, "results": results}
@@ -320,7 +324,8 @@ def test_ac_c7_4_shops_without_a_building_exist_and_are_not_discoverable(client,
     # an unmapped shop is told to the twin as "in no building" — never as a link
     bundle, _ = bi.export_bundle(db_session)
     refs = {r["external_id"]: r for r in bundle["references"]}
-    assert refs[unmapped["id"]] == {"external_id": unmapped["id"], "action": "unlink"}
+    # (WP-C7 hardening: + the location state the reference is exported for)
+    assert refs[unmapped["id"]] == {"external_id": unmapped["id"], "action": "unlink", "source_state": "unmapped:0"}
     assert refs[unchecked["id"]]["action"] == "link"
 
 

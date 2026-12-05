@@ -90,20 +90,27 @@ def test_area_helps_for_house():
 class _FakeCon:
     """Minimal DuckDB stand-in: returns canned rows for the gather / tier / geojson queries."""
 
-    def __init__(self, gather_rows=None, tier_rows=None, geojson_rows=None):
+    def __init__(self, gather_rows=None, tier_rows=None, geojson_rows=None, has_sigma_column=True):
         self._gather = gather_rows or []
         self._tier = tier_rows or []
         self._geojson = geojson_rows or []
+        self._has_sigma = has_sigma_column
         self._last = None
+        self.statements = []
 
     def execute(self, sql, params=None):
         s = " ".join(sql.split())
-        if "ST_DWithin" in s:
+        self.statements.append(s)
+        if "information_schema.columns" in s:     # does `buildings` carry velocity_sigma_mm_yr?
+            self._last = [(1 if self._has_sigma else 0,)]
+        elif "ST_DWithin" in s:
             self._last = self._gather
         elif "ST_AsGeoJSON" in s:
             self._last = self._geojson
-        else:  # the single-tier lookup or IN-clause tier read
-            self._last = self._tier
+        elif "LIMIT 1" in s:  # the linked building's lookup: (tier, measured) — a 1-tuple row is a measured building
+            self._last = [r if len(r) == 2 else (r[0], True) for r in self._tier]
+        else:  # the IN-clause tier read
+            self._last = [(r[0],) for r in self._tier]
         return self
 
     def fetchall(self):
@@ -116,11 +123,13 @@ class _FakeCon:
         pass
 
 
-# gather row shape: (aoi, bid, danger, height, n_floors, fused_h, h_imp, dist_deg, area_deg2, contains)
-def _grow(bid, danger, floors, dist_m, contains=False):
+# gather row shape: (aoi, bid, danger, height, n_floors, fused_h, h_imp, dist_deg, area_deg2, contains, measured)
+# `danger` is what the tier expression of the resolver yields: None for a footprint without a measured pixel and
+# without a flag (the database turns its stored 0 into NULL); `measured` says whether a pixel was measured.
+def _grow(bid, danger, floors, dist_m, contains=False, measured=True):
     deg = dist_m * R._DEG_PER_M
     h = floors * 3.2
-    return ("huruma", bid, danger, h, floors, h, False, deg, 100 * R._DEG_PER_M * R._DEG_PER_M, contains)
+    return ("huruma", bid, danger, h, floors, h, False, deg, 100 * R._DEG_PER_M * R._DEG_PER_M, contains, measured)
 
 
 @pytest.fixture

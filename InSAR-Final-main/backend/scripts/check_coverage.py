@@ -38,6 +38,7 @@ import json
 import re
 import sys
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -55,6 +56,8 @@ _RANK["published-with-limitations"] = _RANK["published-verified"]
 
 # Job dirs look like "h-A57-240606240618": <letter>-<A|D><path>-<ref6><sec6>.
 _JOB_RE = re.compile(r"^[a-z]-([AD])(\d+)-(\d{6})(\d{6})$")
+# County tiles (slice-aware ordering, scripts/hyp3_pipeline.py): <letter>-<A|D><path>-<ref6><baseline days>-<frame>.
+_SLICE_JOB_RE = re.compile(r"^[a-z]-([AD])(\d+)-(\d{6})(\d{2})-(\d{1,4})$")
 _FLIGHT = {"A": "ASCENDING", "D": "DESCENDING"}
 PAIR_PRODUCTS = ("_unw_phase.tif", "_corr.tif", "_dem.tif", "_inc_map.tif", "_water_mask.tif")
 _TIFF_MAGIC = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
@@ -126,7 +129,30 @@ def _track_pairs(aoi: AOI, flight: str, path: int, paths: Paths) -> list[tuple[P
         m = _JOB_RE.match(entry.name)
         if m and entry.is_dir() and _FLIGHT[m.group(1)] == flight and int(m.group(2)) == path:
             out.append((entry, "20" + m.group(3), "20" + m.group(4)))
+            continue
+        m = _SLICE_JOB_RE.match(entry.name)
+        if m and entry.is_dir() and _FLIGHT[m.group(1)] == flight and int(m.group(2)) == path:
+            try:
+                ref = datetime.strptime(m.group(3), "%y%m%d").date()
+            except ValueError:
+                continue
+            out.append((entry, ref.strftime("%Y%m%d"), (ref + timedelta(days=int(m.group(4)))).strftime("%Y%m%d")))
     return out
+
+
+def _acquisition_problems(aoi: AOI, flight: str, path: int, paths: Paths) -> list[str]:
+    """Planned epoch pairs of a county tile that lack a slice (acquisition manifest of the track)."""
+    from scripts import hyp3_pipeline as HP
+    manifest = HP.acquisition_path(paths.work / aoi.code, f"{flight}/{path}")
+    if not manifest.exists():
+        return []
+    try:
+        doc = HP.load_acquisition(manifest)
+    except HP.AcquisitionRefused as e:
+        return [str(e)]
+    missing = HP.acquisition_missing(paths.work / aoi.code, doc)
+    return [f"{len(missing)} planned epoch pair(s) lack a slice, e.g. {missing[0]['pair']}: {missing[0]['missing']}"] \
+        if missing else []
 
 
 def _audit_raw(aoi: AOI, r: Report, paths: Paths) -> tuple[bool, set[str]]:
@@ -164,6 +190,9 @@ def _audit_raw(aoi: AOI, r: Report, paths: Paths) -> tuple[bool, set[str]]:
             ok = False
         if comps > 1:
             r.problems.append(f"{key}: interferogram network has {comps} disconnected components")
+            ok = False
+        for problem in _acquisition_problems(aoi, flight, path, paths):
+            r.problems.append(f"{key}: {problem}")
             ok = False
     if aoi.tropo_method == "gacos" and all_dates:
         have = {p.name.split(".", 1)[0] for p in (paths.gacos / aoi.code).glob("*.ztd.tif")

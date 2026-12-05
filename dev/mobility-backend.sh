@@ -10,6 +10,7 @@ require_port_free "$PORT" "mobility backend"
 banner "Mobility backend → http://127.0.0.1:$PORT  (docs: /docs)"
 cd "$MOBILITY_DIR"
 export PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+pe_require_tool "$MOBILITY_VENV" uvicorn mobility MOBILITY_VENV
 # The PUBLIC key that verifies mobility tokens (dev/keys/, see lib.sh). An inline key or a path in the environment
 # or in mobility/.env wins.
 if [ -z "${MOBILITY_JWT_PUBLIC_KEY_INLINE:-}" ] \

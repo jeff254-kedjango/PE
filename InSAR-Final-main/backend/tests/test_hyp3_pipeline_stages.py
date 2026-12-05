@@ -137,14 +137,20 @@ def test_the_docstring_states_what_runs_and_what_does_not():
     for needle in ("NOT RUN — DEFERRED BY OWNER", "never activates anything unless `--publish`",
                    "MintPy is not a universal prerequisite", "Earthdata is needed only to ORDER and DOWNLOAD",
                    "anonymous catalogue query", "python -m scripts.datasets activate <id>",
-                   "cannot be ordered here"):
+                   "one InSAR_GAMMA job per slice", "a half-covered tile is never built",
+                   "a real two-slice order and mosaic were NOT RUN"):
         assert needle in " ".join(doc.split()), needle
 
 
 # ---- ordering: explicit tracks, tiles, and the job-key limitation --------------------------------------------
 
+# A scene outline that holds every Nairobi tile, and the catalogue fields a county tile is ordered with.
+_OUTLINE = "POLYGON ((36 -2, 38 -2, 38 0, 36 0, 36 -2))"
+
+
 def _scenes(direction, path, n, start=datetime(2025, 1, 1, tzinfo=timezone.utc)):
-    return [HP.Scene(f"S1_{direction[0]}{path}_{i:02d}", start + timedelta(days=12 * i), path, direction) for i in range(n)]
+    return [HP.Scene(f"S1_{direction[0]}{path}_{i:02d}", start + timedelta(days=12 * i), path, direction,
+                     frame=1176, orbit=50000 + 175 * i + path, footprint_wkt=_OUTLINE) for i in range(n)]
 
 
 def test_an_explicit_track_orders_exactly_that_stack(monkeypatch):
@@ -154,6 +160,8 @@ def test_an_explicit_track_orders_exactly_that_stack(monkeypatch):
     tile = aois.by_code("nairobi_t03_04")
     pairs = HP._resolve_pairs(tile, "default", explicit=[HP.parse_track("ASCENDING/130")])
     assert len(pairs) == 3 and {(p.flight_direction, p.path) for p in pairs} == {("ASCENDING", 130)}
+    assert {p.slice_frame for p in pairs} == {1176}                                # a tile's pairs carry their slice
+    assert {p.slice_frame for p in HP._resolve_pairs(aois.HURUMA, "default")} == {None}   # the five AOIs: no slice
     with pytest.raises(RuntimeError, match="no scene pairs on"):
         HP._resolve_pairs(tile, "default", explicit=[("DESCENDING", 6)])
     with pytest.raises(RuntimeError, match="no default track configured"):      # a tile has no DEFAULT_TRACKS entry
@@ -164,13 +172,20 @@ def test_an_explicit_track_orders_exactly_that_stack(monkeypatch):
             HP.parse_track(bad)
 
 
-def test_the_job_key_has_no_slice_which_is_why_multi_slice_stacks_are_refused():
-    """Documented limitation (module docstring; scripts/county_pipeline.py refuses such stacks): two
-    along-track scenes of one pass would get the SAME key."""
+def test_the_job_key_of_the_five_aois_is_unchanged_and_a_tile_key_carries_the_slice():
+    """The key without a slice is the resume handle of every product already ordered: it must not
+    change. Two along-track scenes of one pass would share it — a county tile's key has the frame."""
     a = datetime(2025, 1, 1, tzinfo=timezone.utc)
     b = a + timedelta(days=12)
     assert HP._pair_key("ASCENDING", 130, a, b) == "A130-250101250113"
+    assert HP._job_name("huruma", "ASCENDING", 57, a, b) == "h-A57-250101250113"
     assert len(HP._job_name("nakuru_t10_10", "ASCENDING", 130, a, b)) <= 20       # HyP3's name limit still holds
+    assert HP._pair_key("ASCENDING", 130, a, b, 1173) == "A130-25010112-1173"
+    assert HP._pair_key("ASCENDING", 130, a, b, 1173) != HP._pair_key("ASCENDING", 130, a, b, 1178)
+    assert len(HP._job_name("nakuru_t10_10", "ASCENDING", 175, a, a + timedelta(days=24), 9999)) == HP.HYP3_NAME_MAX == 20
+    for bad in ((a, a, 1173), (a, a + timedelta(days=100), 1173), (a, b, 10000), (a, b, -1)):
+        with pytest.raises(ValueError):
+            HP._pair_key("ASCENDING", 130, *bad)
 
 
 def test_osl_fetch_reads_the_documented_password_variable(monkeypatch):

@@ -17,7 +17,7 @@ The Seller stays the account's storefront profile; the business is the commercia
 """
 from PE.commerce.models.geo import Geography
 from sqlalchemy import (
-    Boolean, CheckConstraint, Column, DateTime, Float, ForeignKey, Index, Integer, String, Text,
+    DDL, Boolean, CheckConstraint, Column, DateTime, Float, ForeignKey, Index, Integer, String, Text,
     UniqueConstraint, event, literal_column, text,
 )
 from sqlalchemy.orm import Session, relationship
@@ -25,7 +25,7 @@ from sqlalchemy.sql import func
 import json
 import uuid
 
-from PE.commerce.core.database import Base, utcnow
+from PE.commerce.core.database import SQLITE_LOCATION_REVISION_DDL, Base, utcnow
 from PE.commerce.models.business import Business, BusinessIdentityEvent
 
 # Shop.location_status: 'mapped' — the shop has a point (lat / lng / geog); 'unmapped' — it has none
@@ -132,6 +132,13 @@ class Shop(Base):
     # exactly when location_status = 'unmapped' (ck_shops_location_status; M7 — before it they were
     # NOT NULL, and every existing row is 'mapped').
     location_status = Column(String(16), nullable=False, default=LOCATION_MAPPED, server_default=LOCATION_MAPPED)
+    # How many times the shop's POINT has changed (placed, moved, removed) — the version of its location
+    # state. Counted BY THE DATABASE (the trigger below / core/database.py), for every writer: an UPDATE
+    # that changes lat, lng or location_status adds one, and no UPDATE can lower it. Nothing in the
+    # application writes it. It is what a twin reference result is bound to
+    # (services/building_identity.py ``source_state``): an answer exported for revision n is applied
+    # only while the shop is still at revision n — a result for where the shop used to be is refused.
+    location_revision = Column(Integer, nullable=False, server_default="0")
     lat = Column(Float, nullable=True)
     lng = Column(Float, nullable=True)
     # spatial_index=False: GeoAlchemy2's auto spatial-index DDL assumes SpatiaLite on
@@ -181,6 +188,12 @@ class Shop(Base):
             sqlite_where=text(_LOCATION_KEY_WHERE),
         ),
     )
+
+
+# The location revision is the DATABASE's (core/database.py: one rule, a PostgreSQL trigger installed by
+# the additive DDL and a SQLite trigger). On SQLite it is created with the table:
+for _stmt in SQLITE_LOCATION_REVISION_DDL:
+    event.listen(Shop.__table__, "after_create", DDL(_stmt).execute_if(dialect="sqlite"))
 
 
 class ShopSponsoredCapOverride(Base):

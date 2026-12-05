@@ -86,8 +86,14 @@ def _sha(doc: dict, key: str) -> str:
 
 
 def _result(entries, *, source_id="commerce.shop", dry_run=False, **extra) -> dict:
-    """A ``pe-identity-reference-result/1`` as the twin writes it (twin/identity/references.py)."""
+    """A ``pe-identity-reference-result/1`` as the twin writes it (twin/identity/references.py): each
+    entry echoes its reference's ``action`` and ``source_state``. The default state is that of a shop
+    whose point never changed (revision 0) — ``mapped`` for a link, ``unmapped`` for an unlink; a test
+    that changed the point names the state itself. (tests/test_building_reference_binding.py builds
+    results from real exported bundles.)"""
     results = [{"action": "link", "wsp_id": None, **e} for e in entries]
+    for r in results:
+        r.setdefault("source_state", "unmapped:0" if r["action"] == "unlink" else "mapped:0")
     counts = {}
     for r in results:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
@@ -164,9 +170,10 @@ def test_export_bundle_shape_order_and_sha(db_session):
     assert doc["source_version"] == "UNKNOWN"
     assert isinstance(doc["actor"], str) and doc["actor"].strip()
     # one link per shop, ordered by shop id; lon is the shop's lng, lat its lat; nothing else rides
+    # (WP-C7 hardening: + the location state the reference is exported for — status and revision)
     assert doc["references"] == [
-        {"external_id": "shop-a", "action": "link", "lon": 36.82, "lat": -1.29},
-        {"external_id": "shop-b", "action": "link", "lon": 36.83, "lat": -1.30},
+        {"external_id": "shop-a", "action": "link", "lon": 36.82, "lat": -1.29, "source_state": "mapped:0"},
+        {"external_id": "shop-b", "action": "link", "lon": 36.83, "lat": -1.30, "source_state": "mapped:0"},
     ]
     assert doc["bundle_sha256"] == _sha(doc, "bundle_sha256")
     assert stats == {"references": 2, "skipped_unexportable": 0}
@@ -219,12 +226,27 @@ def test_apply_link_outcomes_store_the_wsp_id(db_session, outcome):
 
 @pytest.mark.parametrize("outcome, wsp_id", [("unlinked", WSP_A), ("not_linked", None)])
 def test_apply_unlink_outcomes_clear_the_wsp_id(db_session, outcome, wsp_id):
-    _shop(db_session, name="A", shop_id="shop-a", wsp_id=WSP_A, status="linked")
+    """EXPECTATION CHANGED (WP-C7 hardening). This test used to apply an unlink outcome to a shop that
+    was MAPPED and LINKED and expect its building to be cleared — the confirmed defect: any stale or
+    mismatched unlink answer could clear a current association. An unlink outcome answers an exported
+    ``unlink``, which exists only for a shop WITHOUT a point; so:
+      * an unmapped shop (here still carrying a stored building) is cleared to ``unlinked``;
+      * the same answer for a shop that is mapped is refused for that shop and changes nothing."""
+    unmapped = _shop(db_session, name="A", shop_id="shop-a", wsp_id=WSP_A, status="linked")
+    _shop(db_session, name="B", shop_id="shop-b", wsp_id=WSP_B, status="linked")
     db_session.commit()
-    doc = _result([{"external_id": "shop-a", "action": "unlink", "status": outcome, "wsp_id": wsp_id}])
+    unmapped.lat = unmapped.lng = unmapped.geog = None
+    unmapped.location_status = "unmapped"                              # the point is removed: revision 1
+    db_session.commit()
+    doc = _result([
+        {"external_id": "shop-a", "action": "unlink", "status": outcome, "wsp_id": wsp_id, "source_state": "unmapped:1"},
+        {"external_id": "shop-b", "action": "unlink", "status": outcome, "wsp_id": wsp_id},
+    ])
     summary = bi.apply_result(db_session, doc)
     assert _state(db_session, "shop-a") == (None, "unlinked")
+    assert _state(db_session, "shop-b") == (WSP_B, "linked")           # mapped: not cleared
     assert summary["counts"] == {"unlinked": 1}
+    assert (summary["skipped_stale"], summary["skipped_stale_shop_ids"]) == (1, ["shop-b"])
 
 
 @pytest.mark.parametrize("outcome", ["unresolved", "ambiguous", "invalid"])
@@ -415,7 +437,8 @@ def test_cli_export_writes_a_private_verifiable_bundle(cli_db, tmp_path, capsys)
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     doc = json.loads(out.read_text())
     assert doc["bundle_sha256"] == _sha(doc, "bundle_sha256")
-    assert doc["references"] == [{"external_id": "shop-a", "action": "link", "lon": 36.82, "lat": -1.29}]
+    assert doc["references"] == [{"external_id": "shop-a", "action": "link", "lon": 36.82, "lat": -1.29,
+                                  "source_state": "mapped:0"}]
     printed = capsys.readouterr().out
     summary = json.loads(printed)
     assert summary["references"] == 1 and summary["bundle_sha256"] == doc["bundle_sha256"]

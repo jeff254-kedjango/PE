@@ -2414,6 +2414,25 @@ def activate(data_dir: Optional[Path], gen, *, validated: bool = False, reason: 
             return current
         if gen_dir.parent != data_dir / "generations":
             raise DatasetError(f"{gen_dir} is not a generation of {data_dir}")
+        # Structural refusals that hold even for a caller that says it validated: a pointer to an
+        # unfinished or failed candidate, or one without a manifest, cannot be read back —
+        # `read_pointer` and `rollback` would both fail and the data directory would need a hand edit.
+        problems = [text for m, text in ((MARK_FAILED, "it is marked failed"),
+                                         (MARK_CANDIDATE, "it is marked candidate (unfinished)"))
+                    if (gen_dir / m).exists()]
+        if not manifest_sha:
+            problems.append("it has no manifest")
+        else:
+            try:
+                recorded = json.loads((gen_dir / MANIFEST).read_bytes()).get("generation_id")
+            except (OSError, ValueError, AttributeError):
+                recorded = None
+            if recorded != gid:
+                problems.append(f"its manifest names generation {recorded!r}")
+        if problems:
+            _record(data_dir, {"event": "rejected", "generation_id": gid, "action": reason, "at": _now(),
+                               "errors": problems})
+            raise DatasetError(f"{gid} cannot be activated: " + "; ".join(problems))
         if not validated:
             try:
                 validate_generation(gen_dir)

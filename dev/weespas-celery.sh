@@ -7,5 +7,8 @@
 
 banner "Weespas Celery workers (auth/analytics/feeds/media + default)"
 cd "$WEESPAS_DIR"
+pe_require_tool "$WEESPAS_VENV" celery weespas WEESPAS_VENV
+pe_weespas_env          # the workers import the same settings as the API (DATABASE_URL, SECRET_KEY, …)
+pe_require_redis_for_celery "${CELERY_BROKER_URL:-redis://localhost:6379/1}"
 export PATH="$WEESPAS_VENV:$PATH"
 exec bash scripts/run_workers.sh

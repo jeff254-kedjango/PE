@@ -8,6 +8,15 @@ PORT="${INSAR_PORT:-8002}"
 require_port_free "$PORT" "InSAR read app"
 banner "InSAR read app → http://127.0.0.1:$PORT  (health: /health)"
 cd "$INSAR_DIR"
+pe_require_tool "$INSAR_VENV" uvicorn insar INSAR_VENV
+# The read app serves the ACTIVE dataset generation and refuses to start without one (or a legacy data/demo.duckdb).
+INSAR_DATA="$(pe_insar_data_dir)"
+if [ ! -f "$INSAR_DATA/active.json" ] && [ ! -f "$INSAR_DATA/demo.duckdb" ]; then
+  echo "✗ no active InSAR dataset generation in $INSAR_DATA (no active.json) — the read app would refuse to start." >&2
+  echo "  Publish a SYNTHETIC demonstration generation once (it never replaces an existing active one unasked):" >&2
+  echo "    ( cd \"$INSAR_DIR\" && \"$INSAR_VENV/python\" -m scripts.seed_synthetic --publish )" >&2
+  exit 1
+fi
 # Session authority (SECURITY.md §11.12) — only consulted when a telemetry public key is set
 # (INSAR_JWT_PUBLIC_KEY[_PATH]); without a key the dev data API stays public, as before.
 export INSAR_WEESPAS_URL="${PE_WEESPAS_INTERNAL_URL:-http://127.0.0.1:8000}"

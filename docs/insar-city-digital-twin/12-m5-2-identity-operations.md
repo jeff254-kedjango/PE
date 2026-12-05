@@ -760,3 +760,41 @@ full-scale registration is post-engineering data population; `twin_candidate_res
 view were not benchmarked); a real project-held document; the browser workbench against the new operating mode
 (`InSAR-Final-main/frontend` still shows the pre-D-2 sentence "Bands are provisional and enable nothing: every
 proposed match is decided by a reviewer" — a text correction for the owner of that client).
+
+## 15. Authority for destructive identity operations (migration `0017`, 2026-12-05) — interim, fail-closed
+
+**No Owner decision is taken here.** OD-6 (who may record a physical merge or a split) and OD-16 (whether a
+destructive identity operation needs a second person) are open. D-1 and D-2 do not decide them.
+
+**The gap.** Until 2026-12-04 a split and a physical merge were refused for real evidence because no admission
+policy allowed a reviewer's decision to create the successor identity — the "safe default: refused" the register
+records for OD-6. Migration `0015` installed `owner.d-1.reviewer/1` (D-2 sends ambiguous and conflicting cases to
+adjudication, and a successor identity needs a policy). As a side effect, one staff or admin reviewer's request —
+filed through the API, applied by the worker — could END permanent building identities and mint successors.
+
+**The boundary.** Authority to end identities is now a rule of its own, separate from the admission policies:
+
+| Layer | Enforcement |
+|---|---|
+| database | `identity_operation_authority` (migration-only, append-only; **no row installed**). `trg_asset_lineage_operation_authority` refuses a `split` or `merge` lineage event unless an authority is in force for the operation and the scope of the identities it ends (`test_fixture` only when every one of them was admitted from an artificial run; otherwise `production`). An identity cannot become `split` or `merged` without that event (`0007`), so this binds every caller. SQLSTATE `42501` |
+| lifecycle (`lifecycle.py`) | `split_tx`, `merge_new_tx`, `merge_into` call `require_operation_authority()` and raise `LifecycleRefused` |
+| worker (`adjudication.apply`) | a `split` or `merge / physical_merge` request is recorded as **refused** with the reason; nothing changes. With the Python check bypassed the database still refuses and the decision is rolled back (tested) |
+| API | `POST /v1/match-proposals/{id}/adjudications` answers `403 operation_not_authorised` before anything is filed (audited); `GET /v1/match-proposals/{id}` lists both outcomes with `authorised: false` and the reason |
+| CLI | `python -m PE.twin.identity adjudications` is the worker: it reports the refusal. There is no CLI command for a split or a merge |
+
+**What was examined and NOT gated**, and why:
+
+| Operation | Ends an identity? | Status |
+|---|---|---|
+| `same`, `different`, `not_a_building` on a candidate, automatic match, `reverse-match`, registration | no | ordinary D-1 / D-2 functions — unchanged |
+| withdrawal of an incorrect footprint (`withdraw`, `lifecycle.withdraw_incorrect_footprint`; a reviewer's `not_a_building` on an identity; `retire`) | retired; reversible by `reinstate`; nothing erased | **approved by D-1** ("incorrect footprints can be removed from active use through the identity lifecycle while preserving identity history and audit records") — unchanged. Whether it needs a second person is part of OD-16 and is **open**; no control was added or removed |
+| duplicate correction (`merge / duplicate_correction`) | the later identifier is retired, its references move to the survivor; **not** reversible by `reinstate` | an administrative correction of the registry that creates no identity; the register never listed it among the refused outcomes. **Not gated** — but it is a one-person, irreversible retirement of a canonical identifier, and whether OD-16 should cover it is a question for the Owner (reported in the M7 hardening handover) |
+| `demolish`, `replace` | yes (physical change) | not reachable from a reviewer's request; worker-credential lifecycle functions only. Not gated; no Owner decision names them |
+
+**Granting an authority** is a reviewed migration that inserts a row with the Owner's approval reference **and
+installs whatever the decision requires** (for a two-person rule: the approval record and its trigger, OD-16 §4). A
+row alone implements no second-person control. Test fixtures state a TEST authority in the `test_fixture` scope
+(`identity_support.add_operation_authority`) so that the mechanism stays exercised on artificial evidence; a
+test-scope authority authorises nothing for production evidence (tested).
+
+Tests: `twin/tests/test_identity_destructive_authority.py`.

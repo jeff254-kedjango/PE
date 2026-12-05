@@ -13,6 +13,12 @@ require_port_free "$PORT" "weespas backend"
 banner "Weespas backend → http://127.0.0.1:$PORT  (docs: /docs)"
 cd "$WEESPAS_DIR"
 export PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+pe_require_tool "$WEESPAS_VENV" uvicorn weespas WEESPAS_VENV
+# DATABASE_URL, SECRET_KEY, APP_ENV, SMS_PROVIDER, SMS_TEST_OUTBOX_PATH: weespas/.env, else PE_WEESPAS_* of dev/dev.env.
+pe_weespas_env
+# The InSAR DuckDB behind the listing risk pill: an explicit INSAR_DUCKDB_PATH (environment, dev.env, weespas/.env)
+# wins; otherwise the active dataset generation of THIS checkout, when there is one. None ⇒ "Risk data unavailable".
+pe_default_env INSAR_DUCKDB_PATH "$(pe_insar_duckdb_path)" "$WEESPAS_DIR/.env"
 
 # Serving side of the identity bridge (§8 Chunk C+): weespas OWNS user names/avatars, commerce
 # calls POST /commerce/users/lookup to resolve them for the Viewing Card. Same single

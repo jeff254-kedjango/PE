@@ -157,6 +157,11 @@ registration, matching and review machinery is verified on synthetic data only.
    a split or a physical merge of real evidence is therefore no longer refused for want of a policy. Who may record
    one, and whether a second reviewer must confirm, is still THIS open decision and OD-16; until it is taken the
    controls are the existing ones — staff / admin reviewers only, version-bound, all-or-nothing, audited.)*
+   *(2026-12-05, M7 hardening: the safe default is RESTORED as a rule of its own. Migration `0017` adds
+   `identity_operation_authority` — migration-only, no row installed — and the database refuses a split or a
+   physical merge without an authority in force for the scope, whoever asks (API, worker, lifecycle functions, direct
+   SQL). `owner.d-1.reviewer/1` stays: it is the policy a successor identity would be admitted under, not an
+   authority to end identities. THIS decision is still open; nothing was decided. 12 §15.)*
 5. **Evidence.** The volume of merge / split cases in the first labelled sample (OD-8).
 
 ## OD-7 — Service-performance targets
@@ -336,6 +341,10 @@ full access token. It now accepts only what it mints as an access token (HS256, 
    real data, OD-8).
 7. **Blocked?** Yes. No second-person rule was introduced. What exists now: structured audit events for every
    refusal and every reviewer operation (logs, for detection), beside the durable database records.
+   *(2026-12-05, M7 hardening: still no second-person rule, and none was designed further. Split and physical merge
+   are refused until an authority is recorded (OD-6 note, migration `0017`). Retirement of an incorrect footprint
+   (approved by D-1) and duplicate correction remain one-person operations: whether either needs a second person is
+   THIS open decision. Duplicate correction is not reversible by `reinstate` — the Owner may want it covered.)*
 
 ## OD-17 — The suppressed static-analysis findings that predate M5.2
 

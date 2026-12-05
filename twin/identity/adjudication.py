@@ -35,6 +35,12 @@ changes later, the decision stays as it is and the matcher proposes the changed 
 A new identity is created only by an admission under an approved policy that allows reviewer decisions; without one,
 split and physical_merge are refused — and say so. (Until 2026-12-04 none was installed. Migration 0015 installs
 `owner.d-1.reviewer/1` for production evidence: Owner decision D-2 sends ambiguous and conflicting cases here.)
+
+That policy says under WHAT a successor identity is admitted. It does not say WHO may end the identities a split or a
+physical merge ends, or whether a second person must confirm: Owner decisions OD-6 and OD-16 are open. Both outcomes
+are therefore refused — recorded as refused, nothing changed — unless an authority for the scope of the evidence is
+on record (twin 0017: identity_operation_authority; none is installed for production). `same`, `different`,
+`not_a_building` and `merge / duplicate_correction` are decided as before.
 """
 from __future__ import annotations
 
@@ -234,6 +240,27 @@ def _admit_successor(cur, rid: str, candidate_id: str, req: dict, why: str) -> A
     if not res.created:
         raise Refusal(f"twin identity: candidate {candidate_id} already has the identity {res.wsp_id}; it cannot be a new successor")
     return res
+
+
+def gated_operation(outcome: str, merge_kind: Optional[str]) -> Optional[str]:
+    """The destructive operation a decision would perform ('split' | 'physical_merge'), or None."""
+    if outcome == "split":
+        return "split"
+    if outcome == "merge" and merge_kind == "physical_merge":
+        return "physical_merge"
+    return None
+
+
+def _ended_by(cur, req: dict, p: dict) -> list[str]:
+    """The identities a split or a physical merge of this request would end (asset uids)."""
+    uids = {u for u in (p["a_asset_uid"], p["b_asset_uid"]) if u}
+    if req["outcome"] == "split":
+        return [p["b_asset_uid"]]
+    ids = req["payload"].get("merged_wsp_ids") if isinstance(req["payload"], dict) else None
+    if isinstance(ids, list) and all(isinstance(i, str) for i in ids):
+        cur.execute("SELECT asset_uid::text FROM asset WHERE wsp_id = ANY (%s)", (ids,))
+        uids |= {r[0] for r in cur.fetchall()}
+    return sorted(uids)
 
 
 def _wsp(cur, uid: str) -> str:
@@ -459,6 +486,7 @@ def _apply_once(engine, request_uid: str, reviewer_roles: tuple) -> dict:
                 validate(req["outcome"], req["merge_kind"], req["reason"], req["payload"])
             except ValueError as exc:
                 invalid = str(exc)
+            gated = gated_operation(req["outcome"], req["merge_kind"]) if invalid is None else None
             if state == "superseded" and stale is None and _same_evidence_is_latest(cur, p):
                 state = "open"                # re-proposed under another matcher configuration: the evidence is the same
             if req["reviewer_role"] not in reviewer_roles:
@@ -471,6 +499,11 @@ def _apply_once(engine, request_uid: str, reviewer_roles: tuple) -> dict:
                 refusal = f"twin adjudication: this evidence was already adjudicated as '{decided}'; a decision is not overwritten"
             elif state != "open":
                 refusal = f"twin adjudication: the proposal is {state}; there is nothing left to decide on this evidence"
+            elif gated is not None and not (auth := L.operation_authority(cur, gated, _ended_by(cur, req, p)))["authorised"]:
+                # OD-6 / OD-16 are open: one reviewer's request does not end identities. Recorded, nothing changed.
+                refusal = L.authority_refusal(gated, auth["scope"])
+                logger.warning("twin.adjudication.authority_refused request_uid=%s operation=%s scope=%s", request_uid, gated,
+                               auth["scope"])
             else:
                 cur.execute("SAVEPOINT adjudication")
                 try:

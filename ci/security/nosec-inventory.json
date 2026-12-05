@@ -828,6 +828,41 @@
    "count": 2,
    "introduced": "2026-12-04 — M6 vertical-datum correction (this change)",
    "disposition": "REVIEWED: subprocess.run of a list, no shell, in prepare(): gdal_translate with integer window offsets computed from a validated window, the source file accepted only after its SHA-256 equals the PROJ-data published value, and an output path in a fresh TemporaryDirectory; gdalinfo on that temporary file."
+  },
+  {
+   "file": "InSAR-Final-main/backend/scripts/clip_to_common_grid.py",
+   "rule": "B603",
+   "count": 1,
+   "introduced": "M7 (3a43f04 and the M7 integrated hardening of 2026-12-05) — read in the source on 2026-12-05",
+   "disposition": "REVIEWED: (M7 integrated hardening) _conda_mosaic(): no shell; argv is the mintpy environment's conda binary (its existence is checked), a fixed module name and local slice / output directories as separate list items. Added with the multi-slice mosaic of this work. (The earlier gdalwarp call of this file stays an unsuppressed finding of the ratchet baseline.)"
+  },
+  {
+   "file": "InSAR-Final-main/backend/scripts/frame_plan.py",
+   "rule": "B310",
+   "count": 1,
+   "introduced": "M7 (3a43f04 and the M7 integrated hardening of 2026-12-05) — read in the source on 2026-12-05",
+   "disposition": "REVIEWED: (M7 integrated hardening) _http_get(): the URL scheme is checked immediately before the call — anything that does not start with https:// raises Refused — so no file: or custom scheme reaches urlopen. The URL is the ASF catalogue query the planner builds itself. Present at 3a43f04, where the ratchet failed on it."
+  },
+  {
+   "file": "InSAR-Final-main/backend/scripts/hyp3_pipeline.py",
+   "rule": "B404",
+   "count": 1,
+   "introduced": "M7 (3a43f04 and the M7 integrated hardening of 2026-12-05) — read in the source on 2026-12-05",
+   "disposition": "REVIEWED: (M7 integrated hardening) the import is used by one call, _run_module(), which passes an argument list and no shell. Present at 3a43f04, where the ratchet failed on it."
+  },
+  {
+   "file": "InSAR-Final-main/backend/scripts/hyp3_pipeline.py",
+   "rule": "B603",
+   "count": 1,
+   "introduced": "M7 (3a43f04 and the M7 integrated hardening of 2026-12-05) — read in the source on 2026-12-05",
+   "disposition": "REVIEWED: (M7 integrated hardening) _run_module(): no shell; argv is sys.executable plus the module name and flags stage_command() returns for one of the five fixed STAGES, with the operator's own --aoi and --track values as separate list items (they cannot become a second command). Present at 3a43f04, where the ratchet failed on it."
+  },
+  {
+   "file": "commerce/core/database.py",
+   "rule": "B608",
+   "count": 2,
+   "introduced": "M7 (3a43f04 and the M7 integrated hardening of 2026-12-05) — read in the source on 2026-12-05",
+   "disposition": "REVIEWED: (M7 integrated hardening) POSTGRES_LOCATION_REVISION_DDL / SQLITE_LOCATION_REVISION_DDL: DDL text assembled at import time; the only interpolated fragments are the module constants SHOPS_LOCATION_REVISION_TRIGGER and SHOPS_LOCATION_REVISION_FUNCTION (identifiers, which cannot be bound). No request, file or environment value reaches the text."
   }
  ]
 }

@@ -19,7 +19,8 @@ from PE.twin.identity import keys as K
 from PE.twin.identity import lifecycle as L
 from PE.twin.identity import measure
 
-from .identity_support import (CLEAN_SINGLE, IDENTITY_TABLES, add_policy, add_validation, idb, m4runs, pick, rows, scalar,  # noqa: F401
+from .identity_support import (CLEAN_SINGLE, IDENTITY_TABLES, add_operation_authority, add_policy, add_validation, idb,  # noqa: F401
+                               m4runs, pick, rows, scalar,
                                table_counts, template)
 
 POLICY = ("test.single-source", 1)
@@ -649,7 +650,12 @@ def test_a_duplicate_correction_is_an_administrative_correction_never_a_merge(id
     with w.connect() as c, pytest.raises(DBAPIError, match="names the duplicate"):
         c.execute(text("INSERT INTO asset_lineage (event_type, from_assets, to_assets, evidence_ref) VALUES "
                        "('duplicate_correction', ARRAY[CAST(:f AS uuid)], '{}', 'x')"), {"f": x.asset_uid})
-    # a real merge is a different event, of a different class, with a different status
+    # a real merge is a different event, of a different class, with a different status — and one that needs an
+    # authority (twin 0017; OD-6 / OD-16 are open): without one it is refused, with the TEST authority it is recorded
+    with pytest.raises(L.LifecycleRefused, match="physical merge of building identities is not authorised"):
+        L.merge_into(eng, merged_wsp_ids=[x.wsp_id], surviving_wsp_id=y.wsp_id, actor="county-officer",
+                     reason="the two houses were joined into one structure", effective_date=dt.date(2026, 9, 1))
+    add_operation_authority(idb)
     L.merge_into(eng, merged_wsp_ids=[x.wsp_id], surviving_wsp_id=y.wsp_id, actor="county-officer",
                  reason="the two houses were joined into one structure", effective_date=dt.date(2026, 9, 1))
     assert scalar(sup, "SELECT status FROM asset WHERE wsp_id = :w", w=x.wsp_id) == "merged"

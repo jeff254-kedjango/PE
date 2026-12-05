@@ -498,6 +498,40 @@ export function isStale(header: BundleHeader, today: Date = new Date()): boolean
 }
 
 /**
+ * How current a dataset is, as far as its own quality facts show:
+ *   "fresh"           measured, newest acquisition known and within the limit
+ *   "stale"           measured, newest acquisition older than the limit
+ *   "unknown"         measured (or claimed measured) but the newest acquisition is not disclosed or
+ *                     unusable — NOT fresh: "not stale" must never be read as "live"
+ *   "not_applicable"  no measured deformation (simulated / unavailable)
+ */
+export type FreshnessState = "fresh" | "stale" | "unknown" | "not_applicable";
+
+export function freshnessState(header: BundleHeader, today: Date = new Date()): FreshnessState {
+  const q = header.dataset?.quality;
+  const measured = q ? q.deformation_origin === "satellite_derived" : header.data_provenance === "insar";
+  if (!measured) return "not_applicable";
+  const f = q?.freshness;
+  if (!f || !f.applies || !f.last_acquisition || !Number.isFinite(f.limit_days)) return "unknown";
+  const age = daysSince(f.last_acquisition, today);
+  if (!Number.isFinite(age) || age < 0) return "unknown";
+  return age > f.limit_days ? "stale" : "fresh";
+}
+
+/** The generation a bundle was built from, for display: its id, or that it was not disclosed. */
+export function generationLabel(header: BundleHeader): string {
+  const id = header.dataset?.generation_id;
+  return typeof id === "string" && id ? id : "not disclosed (unversioned dataset)";
+}
+
+/** "measured" only for satellite-derived deformation; generated values are "simulated". */
+export function deformationWord(header: BundleHeader): "measured" | "simulated" {
+  const origin = header.dataset?.quality?.deformation_origin;
+  if (origin) return origin === "satellite_derived" ? "measured" : "simulated";
+  return header.data_provenance === "insar" ? "measured" : "simulated";
+}
+
+/**
  * The lines the sidebar shows under the data-provenance note: what the deformation IS (measured or
  * simulated), how fresh it is, what was flagged, and what was NOT validated. Nothing here is
  * optimistic: without quality facts the dataset is described as not disclosed, and simulated data is
@@ -519,25 +553,36 @@ export function qualityDisclosure(header: BundleHeader, today: Date = new Date()
       `External validation (GNSS / levelling): ${q.external_validation}.`,
     ];
   }
+  // A quality object from another backend version may lack parts. Every part is read defensively
+  // (the sidebar must not crash on it) and a missing part is SAID — never filled in optimistically.
   const lines: string[] = [];
-  for (const s of q.stacks) {
+  const stacks = Array.isArray(q.stacks) ? q.stacks : [];
+  const gaps = Array.isArray(q.temporal_gaps_flagged) ? q.temporal_gaps_flagged : [];
+  const incomplete = !Array.isArray(q.stacks) || !Array.isArray(q.temporal_gaps_flagged) || !q.freshness
+    || !q.horizontal_drift || !q.external_validation;
+  for (const s of stacks) {
     lines.push(`${s.stack}: ${s.n_epochs} epochs (${s.first ?? "?"} – ${s.last ?? "?"})`
       + (s.meets_min_epochs ? "" : ` — below the ${q.min_epochs}-epoch minimum`));
   }
-  for (const g of q.temporal_gaps_flagged) {
+  if (stacks.length === 0) lines.push("Epoch count per stack: not disclosed.");
+  for (const g of gaps) {
     lines.push(`Flagged: ${g.days}-day gap ${g.from} → ${g.to} in ${g.stack} (limit ${q.max_gap_days} days, provisional).`);
   }
   const f = q.freshness;
-  if (f.applies && f.last_acquisition) {
+  const fresh = freshnessState(header, today);
+  if (f && (fresh === "fresh" || fresh === "stale") && f.last_acquisition) {
     const age = daysSince(f.last_acquisition, today);
-    lines.push(isStale(header, today)
+    lines.push(fresh === "stale"
       ? `STALE: newest acquisition ${f.last_acquisition} is ${age} days old (limit ${f.limit_days} days, ${f.limit_status}).`
       : `Newest acquisition ${f.last_acquisition} (${age} days old; limit ${f.limit_days} days, ${f.limit_status}).`);
+  } else {
+    lines.push("Newest acquisition not disclosed: freshness unknown — do not treat as current.");
   }
-  lines.push(q.horizontal_drift.reportable
+  lines.push(q.horizontal_drift?.reportable
     ? "East-west drift: ascending + descending decomposition."
     : "East-west drift: not available (single look direction).");
-  lines.push(`External validation (GNSS / levelling): ${q.external_validation}.`);
+  lines.push(`External validation (GNSS / levelling): ${q.external_validation ?? "NOT VALIDATED"}.`);
+  if (incomplete) lines.push("Quality facts incomplete: treat as not validated.");
   return lines;
 }
 
@@ -607,7 +652,7 @@ export function buildingTooltipText(b: Bundle, i: number): string {
   return [
     `building #${b.buildingId[i]}`,
     measured
-      ? `velocity: ${v.toFixed(1)} mm/yr (measured)`
+      ? `velocity: ${v.toFixed(1)} mm/yr (${deformationWord(b.header)})`
       : "velocity: no data — not measured by InSAR",
     `tier: ${tier === "NO_DATA" ? "NO DATA (not stable)" : tier}`,
   ].join("\n");
@@ -629,14 +674,21 @@ export function bundleToCsv(b: Bundle, aoiCode: string): string {
   ];
   const prov = b.header.data_provenance;
   const m_last = b.header.n_months - 1;
+  // The rows are the BUNDLE's: its own AOI code is exported (the caller's code only when the header
+  // has none), so a file can never carry one area's rows under another area's name.
+  const code = b.header.aoi?.code ?? aoiCode;
+  const q = b.header.dataset?.quality;
   const lines: string[] = [
     "# Weespas/InSAR subsidence SCREENING export — NOT a structural-safety verdict; ground inspection required.",
+    `# dataset generation: ${generationLabel(b.header)}; deformation: ${deformationWord(b.header)}; `
+      + `freshness: ${freshnessState(b.header)}; newest acquisition: ${q?.freshness?.last_acquisition ?? "not disclosed"}; `
+      + `external validation: ${q?.external_validation ?? "NOT VALIDATED"}`,
     cols.join(","),
   ];
   for (let i = 0; i < b.buildingId.length; i++) {
     lines.push([
       b.buildingId[i],
-      aoiCode,
+      code,
       dangerTierLabel(b, i),
       isUnmeasured(b, i) ? "no" : "yes",
       csvNum(b.compositeRisk[i], 4),

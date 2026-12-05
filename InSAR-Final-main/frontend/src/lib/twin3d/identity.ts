@@ -129,3 +129,10 @@ export function evidenceLabel(status: string): string { return EVIDENCE[status] 
 
 const SOURCE: Record<string, string> = { google: "Google Open Buildings", microsoft: "Microsoft Building Footprints", osm: "OpenStreetMap" };
 export function sourceLabel(key: string): string { return SOURCE[key] ?? key; }
+
+/** The colour class of a building in the 3D view. Only a height a source record states is "stated"; an
+ *  unrecognised, empty or missing `height_kind` is "unknown" — the same rule as `describeHeight`, so the prism's
+ *  colour and the panel's wording can never disagree. */
+export function heightColourKind(heightKind: string | undefined | null): "stated" | "unknown" {
+  return heightKind === "source_reported" ? "stated" : "unknown";
+}

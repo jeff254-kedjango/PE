@@ -60,8 +60,23 @@ The tenant-isolation mechanism is still the owner's decision (OD-27 / OD-28):
   (`review_required`, `building_changes` in its summary; a row in `shop_building_reviews`) and a named person accepts
   it for that one shop (`building_references reviews` / `accept REVIEW_ID --actor …`). A shop whose building simply
   ended becomes explicitly not linked and is reported too. No path touches `shops.business_id`.
+- **A twin result is applied to the shop state it was exported for** (hardening of 2026-12-05). Every exported
+  reference names the shop's location state — `source_state`: `mapped:<n>` / `unmapped:<n>`, `n` =
+  `shops.location_revision`, which the **database** raises on every change of the point (a trigger; PostgreSQL: a
+  registered guard, so a production start-up refuses a database without it). The twin echoes it with the `action`.
+  `apply` refuses an inconsistent **document** whole before writing anything (an outcome that does not answer its
+  action — e.g. `unlinked` for a `link` —, an entry without its `source_state`, a wrong entry count, a bad hash,
+  another source, a dry run). An **entry** whose state is no longer the shop's — the owner moved, placed or removed the
+  point after the export — is stale: it is refused for that one shop (nothing changes; listed under `skipped_stale`)
+  while the current entries apply. So an unlink answer only ever reaches a shop that has no point now, in the exported
+  revision, and an old result cannot undo a newer association. The shop's row is locked while a result is applied and
+  while its owner edits the location. A document hash proves integrity, not currency — and neither authenticates the
+  twin: the result file is not signed; its handling stays an operator responsibility.
 - Every identity write appends a row to `business_identity_events` (who, what, when); the runtime role cannot update
-  or delete it.
+  or delete it. For the operator tools the "who" is honest about what it is: `actor` is the label the operator typed
+  (`--actor`, required, **not verified**), and `detail.recorded_by` holds what the system verified — the database
+  login the tool connected as and the operating-system account. Today that is a shared credential, not a person:
+  Commerce has no per-operator identity, and who may accept a building review is an open owner decision (OD-30).
 
 Routes (all through the Weespas session authority; the business routes need the owner's `create:trades` token and
 answer another owner's business exactly like one that does not exist — 404):

@@ -32,10 +32,17 @@ from typing import Optional, Sequence
 from . import matching as M
 
 PURPOSES = ("calibration", "independent_evaluation")
+# What the labels of a reference class are evidence of. The DATABASE decides for a stored label set
+# (twin_match_label_set_evidence_class, twin 0017): a set the contribution path registered is
+# `contributor_declared_unverified` whatever its column says — this table is the reading of the column alone.
 EVIDENCE_CLASS = {"independent_reference": "real_reference", "review_queue": "review_queue_not_independent",
-                  "artificial_test_fixture": "synthetic_fixture"}
+                  "artificial_test_fixture": "synthetic_fixture", "contributor_declared": "contributor_declared_unverified"}
+# The classes create_label_set() may write. `contributor_declared` is written by the contribution path only.
+CREATABLE_REFERENCE_CLASSES = ("independent_reference", "review_queue", "artificial_test_fixture")
 EVIDENCE_STATUS = {
     "real_reference": "measured on an independent real-world reference",
+    "contributor_declared_unverified": "NOT ACCURACY EVIDENCE — the labels were contributed and their independence is the "
+                                       "contributor's own declaration; nobody verified or approved it (D-3 is deferred)",
     "review_queue_not_independent": "NOT ACCURACY EVIDENCE — the labels come from the review queue, which the matcher selected",
     "synthetic_fixture": "SYNTHETIC — software validation only; NOT real-world accuracy evidence"}
 # How a calibration chooses among the configurations it was given. Both are stated in the calibration record.
@@ -79,8 +86,8 @@ def create_label_set(engine, label_set_id: str, processing_run_id: str, *, refer
     """A label set with its declared purpose. The purpose cannot be changed afterwards (the table is append-only)."""
     if purpose not in PURPOSES:
         raise ValueError(f"purpose is one of {', '.join(PURPOSES)}")
-    if reference_class not in EVIDENCE_CLASS:
-        raise ValueError(f"reference_class is one of {', '.join(EVIDENCE_CLASS)}")
+    if reference_class not in CREATABLE_REFERENCE_CLASSES:
+        raise ValueError(f"reference_class is one of {', '.join(CREATABLE_REFERENCE_CLASSES)}")
 
     def fn(cur):
         cur.execute("""INSERT INTO match_label_set (label_set_id, run_no, reference_class, description, sampling_design, purpose)
@@ -134,13 +141,15 @@ def label_set(conn, label_set_id: str) -> dict:
 
 def _label_set(cur, label_set_id: str) -> dict:
     cur.execute("""SELECT s.label_set_id, twin_match_label_set_purpose(s.label_set_id), s.reference_class, r.processing_run_id,
-                          s.description, s.sampling_design
+                          s.description, s.sampling_design, twin_match_label_set_evidence_class(s.label_set_id)
                      FROM match_label_set s JOIN m4_run r ON r.run_no = s.run_no WHERE s.label_set_id = %s""", (label_set_id,))
     row = cur.fetchone()
     if row is None:
         raise LookupError(f"no label set {label_set_id}")
-    out = dict(zip(("label_set_id", "purpose", "reference_class", "processing_run_id", "description", "sampling_design"), row))
-    out["evidence_class"] = EVIDENCE_CLASS[out["reference_class"]]
+    out = dict(zip(("label_set_id", "purpose", "reference_class", "processing_run_id", "description", "sampling_design",
+                    "evidence_class"), row))
+    # evidence_class is the DATABASE's reading of what the set is evidence of — never derived here from a column a
+    # contributor's declaration could have reached
     out["evidence_status"] = EVIDENCE_STATUS[out["evidence_class"]]
     return {**out, **_version(cur, label_set_id)}
 

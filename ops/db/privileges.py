@@ -206,6 +206,13 @@ COMMERCE = RoleModel(
     # business_identity_events (M7 / WP-C7, models/business.py): who created or changed a business,
     # a shop location or its building association — attribution the runtime role can only add to.
     append_only=("order_events", "receipts", "business_identity_events"),
+    # shops.location_revision (WP-C7 hardening; commerce/core/database.py POSTGRES_LOCATION_REVISION_DDL):
+    # the database counts every change of a shop's point and refuses a lower value, for every writer.
+    # A twin reference result is applied only to the revision it was exported for, so a database
+    # without this trigger (or with it disabled) could take a stale result for a current one.
+    guards=(
+        Guard("shops", "trg_shops_location_revision", "shops_location_revision_guard", ROW_BEFORE_UPDATE_TGTYPE),
+    ),
     # PostGIS is not a trusted extension (superuser only); pg_trgm backs the search indexes.
     extensions=("postgis", "pg_trgm"),
 )
@@ -239,7 +246,9 @@ _TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publicatio
                      # 0016 (M7 CSV contribution): what was submitted, its bytes, the validator's result, the
                      # registered dataset versions and the processing history
                      "contribution_submission", "contribution_original", "contribution_result",
-                     "contribution_dataset_version", "contribution_event")
+                     "contribution_dataset_version", "contribution_event",
+                     # 0017 (M7 hardening): the Owner's authority for destructive identity operations
+                     "identity_operation_authority")
 # (ROW_BEFORE_UPDATE_DELETE_TGTYPE — the row guard on the mutable identity tables — is defined above.)
 # Deferred lineage checks: CONSTRAINT TRIGGER AFTER INSERT, FOR EACH ROW.
 ROW_AFTER_INSERT_TGTYPE = 1 | 4
@@ -269,8 +278,10 @@ TWIN = RoleModel(
     # identity_policy / match_validation (0007): owner-approved admission rules and validation evidence —
     # reference data like data_source: a runtime credential can read them, never write them.
     # match_config_promotion (0015): which matcher configuration operates — an approved change, like a policy.
+    # identity_operation_authority (0017): who may record a split or a physical merge — an Owner decision
+    # (OD-6 / OD-16, open): no runtime credential can grant itself that authority.
     migration_only=("twin_schema_migrations", "twin_database_identity", "data_source", "identity_policy",
-                    "match_validation", "match_config_promotion"),
+                    "match_validation", "match_config_promotion", "identity_operation_authority"),
     guards=(
         *(Guard(t, f"trg_{t}_append_only", "twin_meta_append_only" if t == "twin_schema_migrations"
                 else "twin_append_only", APPEND_ONLY_TGTYPE) for t in _TWIN_APPEND_ONLY),
@@ -353,6 +364,10 @@ TWIN = RoleModel(
               ROW_BEFORE_INSERT_TGTYPE),
         Guard("contribution_dataset_version", "trg_contribution_dataset_version_check",
               "twin_contribution_dataset_version_check", ROW_BEFORE_INSERT_TGTYPE),
+        # 0017 (M7 hardening): a split or a physical merge only under an authority the Owner approved (OD-6 / OD-16
+        # are open: none is installed). A twin database without this trigger lets one reviewer end identities.
+        Guard("asset_lineage", "trg_asset_lineage_operation_authority", "twin_asset_lineage_operation_authority",
+              ROW_BEFORE_INSERT_TGTYPE),
     ),
     # PostGIS is not a trusted extension: the provisioning superuser creates it.
     extensions=("postgis",),

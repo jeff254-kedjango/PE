@@ -44,7 +44,7 @@ from PE.twin.inventory import pipeline
 from PE.twin.inventory.config import RunConfig
 
 from . import inventory_fixture as F
-from .identity_support import TEST_APPROVAL, provision_existing, rows, scalar
+from .identity_support import TEST_APPROVAL, add_operation_authority, provision_existing, rows, scalar
 
 MB = "mombasa"
 SOURCES4 = ("google", "microsoft", "osm", "project")
@@ -103,6 +103,9 @@ def install_fixture_copies(db) -> None:
     policy on a fixture run): the SAME rules — sources, statuses, flags, the authorisation basis — under ids that
     start with `test.` and an approval reference that says what they are. And the same two promotions of the matcher
     configuration for the test scope. Written with the migration credential, like the originals."""
+    # 0017 installs NO authority for split / physical merge (OD-6 / OD-16 are open) — there is nothing to copy. The
+    # fixture scope states a TEST authority so that the mechanism stays exercisable on artificial evidence.
+    add_operation_authority(db)
     eng = db.migration_engine()
     with eng.begin() as c:
         c.execute(text("""

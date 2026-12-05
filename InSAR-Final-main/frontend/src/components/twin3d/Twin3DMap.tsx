@@ -19,7 +19,7 @@ import { SolidPolygonLayer } from "@deck.gl/layers";
 import { twinFetch, type Scene3D } from "../../lib/twinApi";
 import { takePrefetched, terrainTileUrl } from "../../lib/twin3d/terrainPrefetch";
 import { viewGeometry } from "../../lib/twin3d/geodesy";
-import { HEIGHT_UNKNOWN, indexOfRef, readBuilding, type PickedBuilding } from "../../lib/twin3d/identity";
+import { heightColourKind, indexOfRef, readBuilding, type PickedBuilding } from "../../lib/twin3d/identity";
 import { colourTile, type Rgb } from "../../lib/twin3d/mesh";
 import { E2E_HOOKS, twin3dOptions } from "../../lib/twin3d/options";
 import { fitTerrainMesh } from "../../lib/twin3d/terrainMesh";
@@ -209,8 +209,8 @@ export function Twin3DMap({ scene, stream, selectedRef, place, retry, onPick, on
       const key = String(chosen);
       let cached = layerData.current.get(t.id);
       if (!cached || cached.key !== key) {
-        const kinds = t.columns.height_kind as string[];
-        const colours = colourTile(t.mesh, (k) => (k === chosen ? SELECTED : kinds[k] === HEIGHT_UNKNOWN ? UNKNOWN_HEIGHT : STATED_HEIGHT));
+        const kinds = t.columns.height_kind as string[] | undefined;
+        const colours = colourTile(t.mesh, (k) => (k === chosen ? SELECTED : heightColourKind(kinds?.[k]) === "stated" ? STATED_HEIGHT : UNKNOWN_HEIGHT));
         cached = { key, data: { length: t.mesh.count, startIndices: t.mesh.startIndices,
                                 attributes: { getPolygon: { value: t.mesh.positions, size: 3 }, indices: { value: t.mesh.indices, size: 1 },
                                               getFillColor: { value: colours, size: 4 } } } };

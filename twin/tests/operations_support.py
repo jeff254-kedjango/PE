@@ -38,7 +38,7 @@ from PE.twin.identity import importer as I
 from PE.twin.inventory.config import Params
 
 from . import inventory_fixture as F
-from .identity_support import add_policy, add_validation, build_m4_run, provision_existing, rows, scalar
+from .identity_support import add_operation_authority, add_policy, add_validation, build_m4_run, provision_existing, rows, scalar
 
 N = "nairobi"
 SCENARIO = {  # name: (x, y, w, h) of the Google footprint, the anchor of the scenario
@@ -146,7 +146,11 @@ class Ops:
         return got[0][0]
 
 
-def install_policies(db) -> None:
+def install_policies(db, *, destructive_authority: bool = True) -> None:
+    """The TEST policies (scope test_fixture). `destructive_authority`: also a test-scope authority for split and
+    physical merge (twin 0017) — without it both are refused, as they are for production evidence."""
+    if destructive_authority:
+        add_operation_authority(db)
     add_validation(db, "test.ws1-validation")
     add_policy(db, *SYSTEM_POLICY, actor_kinds=("system",), statuses=("single_source", "multi_source_consistent"),
                max_sources=3, allow_review_required=True, validation_id="test.ws1-validation")
@@ -181,7 +185,7 @@ def ws1_template(cluster, ws1_runs):
     db = TwinDB(cluster, name, P.TWIN)
     db.migrate()
     Ops(db, ws1_runs).import_run("a")
-    install_policies(db)
+    install_policies(db, destructive_authority=False)      # per clone: `ops` adds it, `ops_unauthorised` does not
     yield db
     cluster.admin(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
@@ -189,6 +193,21 @@ def ws1_template(cluster, ws1_runs):
 @pytest.fixture
 def ops(cluster, ws1_template, ws1_runs) -> Ops:
     """A private copy of the template: run A imported, policies installed, nothing registered."""
+    from .conftest import TwinDB
+    name = "twin_ws1_" + uuid.uuid4().hex[:10]
+    cluster.admin(f'CREATE DATABASE "{name}" TEMPLATE "{ws1_template.name}"')
+    provision_existing(cluster, name)
+    db = TwinDB(cluster, name, P.TWIN)
+    add_operation_authority(db)            # a TEST authority, so that the split / merge mechanism can be exercised
+    yield Ops(db, ws1_runs)
+    cluster.admin(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+@pytest.fixture
+def ops_unauthorised(cluster, ws1_template, ws1_runs) -> Ops:
+    """As `ops`, WITHOUT an authority for destructive operations — the state of every real database (twin 0017
+    installs none: OD-6 / OD-16 are open). The reviewer admission policy IS installed, as migration 0015 does for
+    production."""
     from .conftest import TwinDB
     name = "twin_ws1_" + uuid.uuid4().hex[:10]
     cluster.admin(f'CREATE DATABASE "{name}" TEMPLATE "{ws1_template.name}"')
@@ -214,4 +233,4 @@ def simulated_provenance(db, label: str = "ws1-hierarchy") -> str:
 
 
 __all__ = ["MS_SCENARIO", "Ops", "REVIEWER", "REVIEWER_POLICY", "SCENARIO", "STRICT_POLICY", "SYSTEM_POLICY", "ops",
-           "reviewer_engine", "simulated_provenance", "text", "ws1_runs", "ws1_template"]
+           "ops_unauthorised", "reviewer_engine", "simulated_provenance", "text", "ws1_runs", "ws1_template"]

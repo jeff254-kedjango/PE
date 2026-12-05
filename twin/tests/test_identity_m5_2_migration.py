@@ -36,7 +36,9 @@ _TABLES_AFTER_0010 = frozenset(t for v, tables in schema_check.TABLES_BY_VERSION
 _FUNCTIONS_AFTER_0010 = ("twin_contribution_submission_stamp", "twin_contribution_original_check",
                          "twin_contribution_dataset_version_check",
                          # twin 0015 (Owner decisions D-1 / D-2): the guard it adds to a table that exists at version 10
-                         "twin_match_label_separation")
+                         "twin_match_label_separation",
+                         # twin 0017 (M7 hardening): the authority check on asset_lineage, a table that exists at version 10
+                         "twin_asset_lineage_operation_authority")
 
 
 def MODEL_AT_0010(model):
@@ -390,7 +392,7 @@ def _all(engine, sql: str, **kw):
         return [tuple(r) for r in c.execute(text(sql), kw)]
 
 
-def test_a_database_that_runs_ws1a_upgrades_to_0010_without_touching_a_row_and_gains_the_new_rules(new_twin, ws1_runs):
+def test_a_database_that_runs_ws1a_upgrades_to_0010_without_touching_a_row_and_gains_the_new_rules(new_twin, ws1_runs, monkeypatch):
     """Version 9 is what WS1.a (commit 00525e1) deployed. A database with registrations, proposals, decisions of
     several outcomes and a property hierarchy made there is upgraded: every row digest is unchanged, the schema is
     that of a fresh install, exactly the documented definitions differ, the privilege audit is clean — and the rules
@@ -411,8 +413,16 @@ def test_a_database_that_runs_ws1a_upgrades_to_0010_without_touching_a_row_and_g
                   key="decision-same-before-upgrade")["status"] == "applied"
     assert decide(ops, ops.proposal(a_wsp=s["assets"]["DUP"].wsp_id, b_wsp=s["assets"]["DUP_M"].wsp_id), "merge", key="decision-duplicate-before-upgrade",
                   merge_kind="duplicate_correction")["status"] == "applied"
-    assert decide(ops, ops.proposal(candidate_id=ops.candidate("SPLIT_1", "microsoft"), b_wsp=s["assets"]["SPLIT"].wsp_id), "split",
-                  key="decision-split-before-upgrade", payload={"children": [cand_ref(ops, "SPLIT_1"), cand_ref(ops, "SPLIT_2")]})["status"] == "applied"
+    # The split below is HISTORICAL data that the upgrade must carry untouched. The release that ran schema 9 had no
+    # authority rule for a split; twin 0017 adds one, and this checkout's lifecycle code asks the database for it —
+    # on a schema without it the code fails closed (the decision would be recorded as refused). The split is
+    # therefore written as that release wrote it: with the authority question answered as it then was.
+    from PE.twin.identity import lifecycle as L_
+    with monkeypatch.context() as as_the_old_release:
+        as_the_old_release.setattr(L_, "operation_authority",
+                                   lambda cur, op, uids: {"operation": op, "scope": "test_fixture", "authorised": True})
+        assert decide(ops, ops.proposal(candidate_id=ops.candidate("SPLIT_1", "microsoft"), b_wsp=s["assets"]["SPLIT"].wsp_id), "split",
+                      key="decision-split-before-upgrade", payload={"children": [cand_ref(ops, "SPLIT_1"), cand_ref(ops, "SPLIT_2")]})["status"] == "applied"
     prov = simulated_provenance(db)
     far = s["assets"]["FAR"]
     w = db.worker()

@@ -15,7 +15,9 @@ Coverage states:
   - "monitored_land"     : a `land` listing — no building footprint. Ground movement is
                            ESTIMATED from neighbouring monitored buildings (never a
                            building tier; land has no footprint of its own to read).
-  - "not_monitored"      : outside every AOI, or no plausible footprint. We invent nothing.
+  - "not_monitored"      : outside every AOI, or no plausible footprint — or a footprint the
+                           satellite has NO measured pixel for and that carries no flag (see
+                           "Unmeasured buildings" below). We invent nothing.
   - "unavailable"        : the InSAR DB isn't configured/readable. Also NOT "safe".
 
 The "bad pin" problem: a dropped pin in dense areas sits near ~9 footprints (measured).
@@ -25,6 +27,17 @@ area for houses). Listing TEXT ("penthouse", "5th floor") is VETO-ONLY — it el
 footprint too short to contain the unit but NEVER promotes a match toward a taller/safer
 building (anti-gaming, see insar_text_signals). When ranking still can't separate the top
 candidates, the listing is `needs_confirmation` rather than a silent wrong link.
+
+Unmeasured buildings (M7 hardening, 2026-12-05). The InSAR dataset lists EVERY footprint of
+an AOI, including the ones no coherent pixel fell on. Such a row has no velocity and no
+uncertainty (`velocity_sigma_mm_yr` IS NULL), and its `danger_level` is only what a
+structural flag made it — 0 when there is none. Tier 0 reads "Stable": for a building
+nobody measured that is exactly the collapse of "unknown" into "safe" this module exists to
+prevent. So the tier of a row WITHOUT a measured pixel and WITHOUT a flag is read as NULL
+(`_TIER_SQL`), and a listing that resolves to such a building is `not_monitored`. A flagged
+unmeasured building keeps its (elevated) flag tier — a warning is not a claim of safety.
+A dataset whose `buildings` relation predates that column cannot tell the two apart and is
+read as before.
 
 Read-only against InSAR's DuckDB; one short-lived connection per resolve (the build swaps
 the file atomically, so a fresh connection always sees consistent data).
@@ -109,6 +122,14 @@ class Candidate:
     contains: bool               # point-in-polygon (authoritative containment)
     score: float = 0.0
     vetoed: bool = False
+    # False ⇒ no satellite pixel was measured for this footprint: `danger_level` is then a
+    # structural-flag tier or None — never a reading of the ground (module docstring).
+    measured: bool = True
+
+    @property
+    def has_reading(self) -> bool:
+        """A measured pixel, or a flag tier: something we can stand behind showing."""
+        return self.measured or self.danger_level is not None
 
 
 @dataclass
@@ -147,6 +168,51 @@ def _connect():
         return con
     except Exception:
         return None
+
+
+# The tier as it may be SHOWN. `velocity_sigma_mm_yr` is NULL exactly for a footprint without a
+# measured pixel (InSAR scripts/building_summaries.py reads it the same way); tier 0 on such a
+# row is "no flag", not "stable" — it is read as NULL. Module constants only: no input.
+_TIER_SQL = "CASE WHEN velocity_sigma_mm_yr IS NULL AND danger_level = 0 THEN NULL ELSE danger_level END"
+_MEASURED_SQL = "(velocity_sigma_mm_yr IS NOT NULL)"
+_LEGACY_TIER_SQL = "danger_level"          # a dataset without the column: measured or not is unknowable
+_LEGACY_MEASURED_SQL = "TRUE"
+
+_GATHER_SQL = """
+        SELECT aoi_code, building_id, __TIER__ AS danger_level, height_m, n_floors, fused_height_m,
+               height_imputed,
+               ST_Distance(geom, ST_Point(?, ?)) AS dist_deg,
+               ST_Area(geom) AS area_deg2,
+               ST_Contains(geom, ST_Point(?, ?)) AS contains,
+               __MEASURED__ AS measured
+        FROM buildings
+        WHERE ST_DWithin(geom, ST_Point(?, ?), ?)
+        ORDER BY dist_deg
+        LIMIT ?
+        """
+_LINKED_SQL = """
+            SELECT __TIER__ AS danger_level, __MEASURED__ AS measured
+            FROM buildings
+            WHERE aoi_code = ? AND building_id = ?
+            LIMIT 1
+            """
+
+
+def _tier_fragments(con) -> tuple[str, str]:
+    """(tier expression, measured expression) for this dataset — the measured-aware pair when its
+    `buildings` relation has `velocity_sigma_mm_yr`, the legacy pair otherwise."""
+    row = con.execute(
+        "SELECT count(*) FROM information_schema.columns "
+        "WHERE table_name = 'buildings' AND column_name = 'velocity_sigma_mm_yr'"
+    ).fetchone()
+    if row and row[0]:
+        return _TIER_SQL, _MEASURED_SQL
+    return _LEGACY_TIER_SQL, _LEGACY_MEASURED_SQL
+
+
+def _sql(template: str, con) -> str:
+    tier, measured = _tier_fragments(con)
+    return template.replace("__TIER__", tier).replace("__MEASURED__", measured)
 
 
 def match_policy_for_category(category: Optional[str]) -> str:
@@ -245,21 +311,11 @@ def _area_term(category: Optional[str], area_m2: Optional[float], size_numeric: 
 def _gather_candidates(con, lat: float, lon: float, radius_m: float) -> list[Candidate]:
     radius_deg = radius_m * _DEG_PER_M
     rows = con.execute(
-        """
-        SELECT aoi_code, building_id, danger_level, height_m, n_floors, fused_height_m,
-               height_imputed,
-               ST_Distance(geom, ST_Point(?, ?)) AS dist_deg,
-               ST_Area(geom) AS area_deg2,
-               ST_Contains(geom, ST_Point(?, ?)) AS contains
-        FROM buildings
-        WHERE ST_DWithin(geom, ST_Point(?, ?), ?)
-        ORDER BY dist_deg
-        LIMIT ?
-        """,
+        _sql(_GATHER_SQL, con),
         [lon, lat, lon, lat, lon, lat, radius_deg, _SPATIAL_LIMIT],
     ).fetchall()
     out: list[Candidate] = []
-    for (aoi, bid, danger, height, n_floors, fused_h, h_imp, dist_deg, area_deg2, contains) in rows:
+    for (aoi, bid, danger, height, n_floors, fused_h, h_imp, dist_deg, area_deg2, contains, measured) in rows:
         out.append(Candidate(
             aoi_code=aoi,
             building_id=int(bid),
@@ -270,6 +326,7 @@ def _gather_candidates(con, lat: float, lon: float, radius_m: float) -> list[Can
             distance_m=(float(dist_deg) / _DEG_PER_M) if dist_deg is not None else float("inf"),
             area_m2=(float(area_deg2) / (_DEG_PER_M * _DEG_PER_M)) if area_deg2 is not None else None,
             contains=bool(contains),
+            measured=bool(measured),
         ))
     return out
 
@@ -310,6 +367,10 @@ def resolve_point(
 
         # 1) Authoritative containment, unless text explicitly contradicts it.
         if pip is not None and not pip.vetoed:
+            if not pip.has_reading:
+                # The pin IS on this footprint — and nothing was measured for it. That is not
+                # "stable", and a neighbour's reading is not this building's: not monitored.
+                return ResolveResult(coverage=COVERAGE_NOT_MONITORED, candidate_count=len(cands))
             return ResolveResult(
                 coverage=COVERAGE_MONITORED,
                 aoi_code=pip.aoi_code, insar_building_id=pip.building_id,
@@ -342,6 +403,8 @@ def resolve_point(
 
 
 def _monitored(winner: Candidate, candidates: list[Candidate], method: str) -> ResolveResult:
+    if not winner.has_reading:        # the best footprint has no measured pixel and no flag: nothing to show
+        return ResolveResult(coverage=COVERAGE_NOT_MONITORED, candidate_count=len(candidates))
     return ResolveResult(
         coverage=COVERAGE_MONITORED,
         aoi_code=winner.aoi_code, insar_building_id=winner.building_id,
@@ -351,7 +414,11 @@ def _monitored(winner: Candidate, candidates: list[Candidate], method: str) -> R
 
 
 def _needs_confirmation(candidates: list[Candidate]) -> ResolveResult:
-    """Ambiguous: no auto-link, show the WORST-case tier among candidates as provisional."""
+    """Ambiguous: no auto-link, show the WORST-case tier among candidates as provisional.
+    Candidates without a reading (no measured pixel, no flag) contribute no tier; when none of
+    the cluster has one there is nothing to confirm a reading FOR: not monitored."""
+    if not any(c.has_reading for c in candidates):
+        return ResolveResult(coverage=COVERAGE_NOT_MONITORED, candidate_count=len(candidates))
     return ResolveResult(
         coverage=COVERAGE_NEEDS_CONFIRMATION,
         danger_level=_max_danger(candidates), provisional=True,
@@ -366,6 +433,9 @@ def _resolve_land(con, lat: float, lon: float) -> ResolveResult:
     building danger_level — `land_ground_band` is a distinct, clearly-labelled field.
     """
     cands = _gather_candidates(con, lat, lon, settings.insar_land_aggregate_radius_m)
+    # Only neighbours with a reading say anything about the ground: an unmeasured footprint
+    # next door is not a "stable" neighbour.
+    cands = [c for c in cands if c.has_reading]
     if not cands:
         return ResolveResult(coverage=COVERAGE_NOT_MONITORED)
     # Rank land neighbours by proximity (no attribute scoring — they're not "the" building).
@@ -388,23 +458,20 @@ def tier_for_building(aoi_code: str, building_id: int) -> ResolveResult:
     resolve), keyed on the persisted ids.
 
     Returns MONITORED with the fresh tier on a hit; UNAVAILABLE if the InSAR DB is off;
-    NOT_MONITORED if the building has vanished (an AOI dropped/re-scoped) — never 'safe'.
+    NOT_MONITORED if the building has vanished (an AOI dropped/re-scoped) or has no measured
+    pixel and no flag in the current dataset — never 'safe'.
     """
     con = _connect()
     if con is None:
         return ResolveResult(coverage=COVERAGE_UNAVAILABLE)
     try:
-        row = con.execute(
-            """
-            SELECT danger_level
-            FROM buildings
-            WHERE aoi_code = ? AND building_id = ?
-            LIMIT 1
-            """,
-            [aoi_code, building_id],
-        ).fetchone()
+        row = con.execute(_sql(_LINKED_SQL, con), [aoi_code, building_id]).fetchone()
         if row is None:
             return ResolveResult(coverage=COVERAGE_NOT_MONITORED)
+        if row[0] is None and not row[1]:
+            # Still in the dataset, but with no measured pixel and no flag (a rebuild can lose a
+            # building's pixel): there is no tier to show — and certainly not tier 0.
+            return ResolveResult(coverage=COVERAGE_NOT_MONITORED, aoi_code=aoi_code, insar_building_id=building_id)
         return ResolveResult(
             coverage=COVERAGE_MONITORED,
             aoi_code=aoi_code,
@@ -439,8 +506,9 @@ def provisional_tier_for_candidates(db: Session, listing_id: str) -> ResolveResu
         return ResolveResult(coverage=COVERAGE_UNAVAILABLE)
     try:
         clause, params = _in_clause(rows)
+        tier, _ = _tier_fragments(con)        # an unmeasured, unflagged candidate has no tier (not tier 0)
         live = con.execute(
-            f"SELECT danger_level FROM buildings WHERE {clause}", params
+            f"SELECT {tier} AS danger_level FROM buildings WHERE {clause}", params
         ).fetchall()
         tiers = [int(r[0]) for r in live if r[0] is not None]
         return ResolveResult(
@@ -477,8 +545,9 @@ def candidates_with_geometry(db: Session, listing_id: str) -> list[dict]:
         return []
     try:
         clause, params = _in_clause(rows)
+        tier, _ = _tier_fragments(con)
         live = con.execute(
-            f"""SELECT aoi_code, building_id, danger_level, ST_AsGeoJSON(geom) AS gj
+            f"""SELECT aoi_code, building_id, {tier} AS danger_level, ST_AsGeoJSON(geom) AS gj
                 FROM buildings WHERE {clause}""",
             params,
         ).fetchall()

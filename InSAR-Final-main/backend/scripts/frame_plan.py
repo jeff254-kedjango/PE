@@ -226,7 +226,7 @@ def _http_get(url: str, timeout: float = 120.0) -> bytes:
     if not url.startswith("https://"):
         raise Refused("catalogue queries use HTTPS only")
     req = urllib.request.Request(url, headers={"User-Agent": "insar-frame-plan/1", "Accept": "application/geo+json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:      # noqa: S310 — https checked above
+    with urllib.request.urlopen(req, timeout=timeout) as resp:      # noqa: S310  # nosec B310: the scheme is checked two lines above (https only, else Refused); no file: or custom scheme reaches this call
         if resp.status != 200:
             raise Refused(f"catalogue query failed: HTTP {resp.status}")
         data = resp.read(MAX_RESPONSE_BYTES + 1)
@@ -426,9 +426,11 @@ def _track_plan(code: str, direction: str, path: int, scenes: list[dict], county
     if need_mosaic:
         requirements.append(
             f"{len(need_mosaic)} of {len(regular)} regular epochs need more than one along-track scene to cover "
-            "the stack's footprint: per-slice interferograms must be mosaicked before clipping, or burst-based "
-            "products ordered. scripts/hyp3_pipeline.py orders single-scene InSAR_GAMMA pairs and its job key "
-            "(<direction><path>-<dates>) has no slice component — multi-slice ordering is NOT implemented")
+            "the stack's footprint: scripts/hyp3_pipeline.py orders such a stack as one InSAR_GAMMA job per "
+            "along-track slice a tile needs and epoch pair (job key <direction><path>-<reference date><baseline "
+            "days>-<reference frame>), and scripts/mosaic_slices.py mosaics the slices of a tile on a slice seam "
+            "at the clip stage — verified with synthetic scenes and rasters only; a real multi-slice order and "
+            "mosaic were NOT RUN")
     if irregular:
         requirements.append(f"{len(irregular)} irregular epoch(s) (coverage {min(e['county_fraction'] for e in irregular) * 100:.1f}"
                             f" – {max(e['county_fraction'] for e in irregular) * 100:.1f} % of the county against a median of "

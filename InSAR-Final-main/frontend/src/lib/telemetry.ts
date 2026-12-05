@@ -83,10 +83,10 @@ export function initTelemetryFromUrl(): { aoi: string | null; building: number |
 
   if (wt) _token = wt;
   if (aoi) _aoi = aoi;
-  if (building != null) {
-    const n = Number(building);
-    if (Number.isFinite(n)) _building = n;
-  }
+  // A building id is a non-negative integer written in decimal digits. `Number("")` is 0 and
+  // `Number("0x10")` is 16: an empty or malformed `?building=` must select NO building, not
+  // building 0 or some other one.
+  if (building != null && /^\d{1,15}$/.test(building)) _building = Number(building);
   if (ret) _return = sanitizeReturnPath(ret);
 
   // Strip the integration params from the URL (keep any others) so the token isn't

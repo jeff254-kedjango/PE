@@ -617,10 +617,14 @@ def test_each_credential_holds_only_what_the_contribution_path_needs(capi):
     accepted = capi.submit(content, decl).json()
     quarantined = capi.submit(b"a_footprint_id,b_footprint_id,label,labelled_by,labelled_at,evidence_ref\nx,y,nope,l,2026-10-10T09:15:00+03:00,s\n",
                               decl).json()["error"]["details"]["submission"]
-    # (twin 0018 adds the audit of restricted reads to the restricted-read tables)
-    assert m.submitter_roles == ("twin_reviewer", "twin_contributor") and m.restricted_read == ("contribution_original",
-                                                                                               "restricted_access_audit")
+    # (twin 0018 adds the audit of restricted reads to the restricted-read tables, 0021 the committed read requests)
+    assert m.submitter_roles == ("twin_reviewer", "twin_contributor") and m.restricted_read == (
+        "contribution_original", "restricted_access_audit", "restricted_read_request")
     assert m.submitter_tables("twin_contributor") == ("contribution_submission", "contribution_original")
+    # twin 0022: the contribution credential no longer reads like the read credential — its allow-list, nothing else
+    assert m.narrow_submitters == ("twin_contributor",) and m.submitter_read_tables("twin_reviewer") is None
+    assert m.submitter_read_tables("twin_contributor") == ("twin_database_identity", "twin_schema_migrations",
+                                                           "contribution_submission", "twin_operator_designation")
     sup = db.superuser()
     try:
         with sup.connect() as c:
@@ -629,17 +633,20 @@ def test_each_credential_holds_only_what_the_contribution_path_needs(capi):
                                         if c.exec_driver_sql("SELECT has_table_privilege(%s, %s, %s)", (role, table, p)).scalar()}
             new = ("contribution_submission", "contribution_original", "contribution_result", "contribution_dataset_version",
                    "contribution_event")
+            # twin 0022: it files — it does not read a result, a dataset version or the history (the API's read
+            # credential does); what it reads of contribution_submission is decided per ROW (row security)
             assert {t: priv("twin_contributor", t) for t in new} == {
                 "contribution_submission": {"SELECT", "INSERT"}, "contribution_original": {"INSERT"},
-                "contribution_result": {"SELECT"}, "contribution_dataset_version": {"SELECT"}, "contribution_event": {"SELECT"}}
+                "contribution_result": set(), "contribution_dataset_version": set(), "contribution_event": set()}
             for role in ("twin_api", "twin_reviewer"):                              # the read API and the reviewer path: nothing new to write
                 assert {t: priv(role, t) for t in new} == {t: (set() if t == "contribution_original" else {"SELECT"}) for t in new}
             assert all(priv("twin_worker", t) == {"SELECT", "INSERT"} for t in new)           # append-only for the worker too
             assert priv("twin_backup", "contribution_original") == {"SELECT"}                 # a backup is complete
-            for t in ("match_label", "match_label_set", "observation", "dataset_generation", "adjudication_request"):
-                assert priv("twin_contributor", t) == {"SELECT"}, t
+            for t in ("match_label", "match_label_set", "observation", "dataset_generation", "adjudication_request", "asset",
+                      "provenance", "m4_run", "v_contribution_submission", "v_contribution_label_set"):
+                assert priv("twin_contributor", t) == set(), t               # twin 0022: no registry table, no view
             assert c.exec_driver_sql("""SELECT count(*) FROM pg_sequence s WHERE has_sequence_privilege('twin_contributor', s.seqrelid,
-                                        'USAGE, UPDATE')""").scalar() == 0
+                                        'USAGE, UPDATE, SELECT')""").scalar() == 0
     finally:
         sup.dispose()
     # the bytes: recoverable, byte for byte, by the worker — for the accepted AND the quarantined file — and by nobody else
@@ -684,10 +691,23 @@ def test_the_database_itself_keeps_a_submission_honest_and_a_dataset_immutable(c
            "authorization_evidence, purpose, dataset_key, declaration, declaration_sha256, original_filename, declared_content_type, "
            "original_sha256, original_bytes, request_id, submitted_at, submitted_by) VALUES (:u, :k, 's', 'user', '{}', 'p', 'd', '{}', "
            ":k, 'f.csv', 'text/csv', :h, :n, 'r', '2001-01-01', 'somebody-else')")
+    # twin 0021: a row is filed under the database-verified session of a DESIGNATED contributor — the synthetic account
+    # of the suite, presented here exactly as the API presents it (the session authority's assertion); 0022: the
+    # credential then reads back only that account's rows (0016's byte check reads the submission through it)
+    new = new.replace("'s', 'user', '{}'", f"'{ENGINEER}', 'user', '{{}}'")
+    from PE.ops.db import assertions as A
+    from .conftest import twin_assertion
+
+    def verified(c):
+        A.establish(c, twin_assertion(ENGINEER, "user"), A.AUD_TWIN)
     con = contributor_engine(ops_.db)
     try:
+        # without a verified session the credential files nothing at all (0021)
+        with con.connect() as c, pytest.raises(DBAPIError, match="no verified session"):
+            c.execute(text(new), {"u": "11111111-1111-4111-8111-111111111111", "k": key(1), "h": sha(b"abc"), "n": 3})
         # who filed it and when are the server's facts, not the client's
         with con.begin() as c:
+            verified(c)
             c.execute(text(new), {"u": "11111111-1111-4111-8111-111111111111", "k": key(1), "h": sha(b"abc"), "n": 3})
             c.execute(text("INSERT INTO contribution_original (submission_uid, content, sha256) VALUES (:u, :c, :h)"),
                       {"u": "11111111-1111-4111-8111-111111111111", "c": b"abc", "h": sha(b"abc")})
@@ -696,12 +716,15 @@ def test_the_database_itself_keeps_a_submission_honest_and_a_dataset_immutable(c
         assert stamped[0].endswith("twin_contributor") and stamped[1] is True
         # bytes that are not the recorded bytes are refused — by their own hash, and against the submission
         with con.begin() as c:
+            verified(c)
             c.execute(text(new), {"u": "22222222-2222-4222-8222-222222222222", "k": key(2), "h": sha(b"abc"), "n": 3})
         for content_, h in ((b"abd", sha(b"abc")), (b"abd", sha(b"abd")), (b"abcd", sha(b"abcd"))):
             with con.connect() as c, pytest.raises(DBAPIError, match="contribution_original|not the ones submission"):
+                verified(c)
                 c.execute(text("INSERT INTO contribution_original (submission_uid, content, sha256) VALUES (:u, :c, :h)"),
                           {"u": "22222222-2222-4222-8222-222222222222", "c": content_, "h": h})
         with con.connect() as c, pytest.raises(DBAPIError, match="contribution_submission_original_bytes_check|check constraint"):
+            verified(c)
             c.execute(text(new), {"u": "33333333-3333-4333-8333-333333333333", "k": key(3), "h": sha(b"abc"), "n": C.MAX_BYTES + 1})
     finally:
         con.dispose()

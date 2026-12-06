@@ -139,9 +139,58 @@ def test_every_session_of_the_application_starts_with_the_empty_principal():
 
 
 def test_nothing_is_sent_to_a_database_that_is_not_postgresql(env, monkeypatch):
-    from sqlalchemy import text
-    monkeypatch.setattr(db_context, "_SET_SQL", "SELECT broken syntax that would fail")
+    """The document principal is PostgreSQL's (a verified assertion: pe_auth.challenge / pe_auth.establish, the
+    transaction-local `public` setting, pe_auth.clear). On SQLite — or any other engine — none of it is issued, no
+    assertion is minted and no proof is signed, for EVERY kind of principal and on every path that applies one
+    (bind, the after_begin listener at each new transaction, apply, temporarily). Observed at the driver: every
+    statement the engine sends is recorded."""
+    from sqlalchemy import event, text
+
+    from PE.ops.db import assertions as A
+    from PE.weespas.core import db_assertions
+
     db = env["db"]
-    db_context.bind(db, db_context.public())          # would fail if anything were sent
-    db.commit()
-    assert db.execute(text("SELECT 1")).scalar() == 1      # after_begin ran at this begin: a no-op on SQLite
+    engine = db.get_bind()
+    assert engine.dialect.name == "sqlite"
+    sent: list[str] = []
+
+    def record(_conn, _cursor, statement, _params, _context, _many):
+        sent.append(statement)
+
+    def forbidden(*_a, **_kw):
+        raise AssertionError("a database assertion was minted / proven / presented for a non-PostgreSQL database")
+
+    # a signer IS configured (so a mint would succeed): the guard must be the dialect, not a missing key
+    signer, _public = A.generate_signer("unit-test", A.ISSUER_WEESPAS_API)
+    db_assertions.override(document=signer)
+    monkeypatch.setattr(A, "establish", forbidden)
+    monkeypatch.setattr(A.Signer, "mint", forbidden)
+    monkeypatch.setattr(A.Presenter, "proof", forbidden)
+    event.listen(engine, "before_cursor_execute", record)
+    principals = (db_context.public(), db_context.for_user(env["owner"], unlocked=["L1"]), db_context.retention(),
+                  db_context.listing_state("L1", False), db_context.NONE)
+    try:
+        for principal in principals:
+            db_context.bind(db, principal)            # applied to the open transaction, if any
+            db.commit()
+            assert db.execute(text("SELECT 1")).scalar() == 1      # after_begin ran at this begin
+            conn = db.connection()
+            db_context.apply(conn, principal, reapply=True)
+            with db_context.temporarily(conn, db_context.listing_state("L1", True), principal):
+                pass
+            db.rollback()
+        issued = [s for s in sent if any(k in s for k in ("pe_auth", "set_config", "weespas.doc_"))]
+        assert issued == [] and any(s.strip() == "SELECT 1" for s in sent), issued
+
+        # Control: the same calls DO issue the PostgreSQL statements when the connection is taken for PostgreSQL —
+        # so the recorder above would have seen them (the test is able to fail).
+        monkeypatch.setattr(db_context, "_is_postgres", lambda _c: True)
+        sent.clear()
+        with pytest.raises(Exception):
+            db_context.apply(db.connection(), db_context.public(), reapply=True)      # SQLite has no pe_auth
+        db.rollback()
+        assert any("pe_auth.clear" in s for s in sent), sent
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+        db_assertions.override()
+        db_context.bind(db, db_context.NONE)

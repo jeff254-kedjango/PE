@@ -311,7 +311,12 @@ def main(argv=None) -> int:
               {**base, "TWIN_DATABASE_URL": db.url(db.model.readonly[0]), "TWIN_REVIEW_DATABASE_URL": db.url(db.model.submitter_roles[0]),
                "TWIN_JWT_PUBLIC_KEY_PATH": str(pub), "TWIN_JWT_SCOPE": SCOPE, "TWIN_WEESPAS_URL": authority,
                "TWIN_WEESPAS_INTROSPECTION_SECRET": secret, "TWIN_API_DECISION_WAIT_S": "10",
-               "TWIN_TILES3D_ROOT": str(content["tiles"]), "TWIN_TERRAIN_ROOT": str(content["terrain"])})
+               "TWIN_TILES3D_ROOT": str(content["tiles"]), "TWIN_TERRAIN_ROOT": str(content["terrain"]),
+               # 14 §16: the fixture tiles are built ONCE, before the browser tests; the identity tests of the same
+               # run then end identities in this disposable registry (a duplicate correction retires one), after
+               # which the API would refuse the tiles as stale. This development stack serves them marked stale
+               # (/v1/3d says so); the refusal itself is tested in twin/tests/test_tiles3d_withdrawal.py
+               "TWIN_TILES3D_SERVE_STALE": "true"})
         spawn("adjudication-worker", [py, "-m", "PE.twin.identity", "adjudications", "--watch", "--poll-s", "0.1"],
               {**base, "TWIN_DATABASE_URL": db.url(db.model.readwrite[0])})
         web_env = {"VITE_WEESPAS_API": f"{authority}/api/v1", "VITE_WEESPAS_LOGIN_URL": f"{authority}/login",

@@ -172,7 +172,7 @@ def _has_control(value: str) -> bool:
 
 
 def _date(value) -> Optional[dt.date]:
-    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
         return None
     try:
         return dt.date.fromisoformat(value)
@@ -181,9 +181,11 @@ def _date(value) -> Optional[dt.date]:
 
 
 def parse_crs(value) -> Optional[int]:
-    """EPSG:<code> of an accepted CRS, or None."""
-    m = re.fullmatch(r"EPSG:(\d{4,6})", value) if isinstance(value, str) else None
-    return int(m.group(1)) if m and int(m.group(1)) in ACCEPTED_EPSG else None
+    """EPSG:<code> of an accepted CRS, or None. The spelling is exact — `EPSG:` and the code as listed: a pattern of
+    digits read with int() also took the digits of other scripts ("EPSG:٤٣٢٦") and a padded code ("EPSG:04326")."""
+    if not isinstance(value, str):
+        return None
+    return next((code for code in ACCEPTED_EPSG if value == f"EPSG:{code}"), None)
 
 
 def check_declaration(declaration, reasons: Reasons, *, today: Optional[dt.date] = None) -> Optional[dict]:
@@ -368,7 +370,8 @@ def _timestamp(value: str) -> tuple[Optional[dt.datetime], Optional[str]]:
 
 
 def _number(value: str) -> Optional[float]:
-    if not re.fullmatch(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?", value):
+    # [0-9], not \d: \d matches the digits of every script and float() reads them ("١٢", "１２.５") — a plain decimal is ASCII
+    if not re.fullmatch(r"[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?", value):
         return None                                        # no NaN, no Infinity, no thousands separator, no decimal comma
     out = float(value)
     return out if math.isfinite(out) else None

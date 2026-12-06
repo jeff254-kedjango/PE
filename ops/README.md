@@ -253,6 +253,9 @@ database that accepts its assertions, or production start-up refuses (and the mi
 python -m PE.ops.db.assertion_keys generate --private /secrets/authority-db.pem --public authority-db.pub.pem
 PE_DB_ADMIN_URL=… python -m PE.ops.db assertion-key-register --service commerce --database commerce \
     --profile commerce-tenant --kid authority-2026-12 --public-key authority-db.pub.pem
+# OD-30 (building-review acceptances): the same public key under the review key id, for commerce_references only
+PE_DB_ADMIN_URL=… python -m PE.ops.db assertion-key-register --service commerce --database commerce \
+    --profile commerce-review --kid authority-2026-12.review --public-key authority-db.pub.pem
 PE_DB_ADMIN_URL=… python -m PE.ops.db assertion-key-register --service twin --database twin \
     --profile twin-session --kid authority-2026-12 --public-key authority-db.pub.pem
 # Weespas: one key for the API (--profile weespas-api), another for the workers (--profile weespas-worker)

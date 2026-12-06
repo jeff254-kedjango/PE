@@ -16,8 +16,13 @@ from __future__ import annotations
 # and N the EGM2008 geoid undulation AT THE BUILDING (geoid.py). The source values stay as they are: `base_elevation_m`
 # and `drawn_base_m` are orthometric, and `geoid_undulation_m` says what was added. /1 – /3 outputs (orthometric used
 # as ellipsoidal) are not read as /4.
+# builder 4.1.0 (14 §16; the format stays /4 — tiles and tilesets are unchanged, the manifest gains keys): a candidate
+# whose identity has ENDED in the registry (identity.py; a withdrawn incorrect footprint, Owner decision D-1) is not
+# drawn; the manifest names what was left out (`identity.ended`, `counties.<c>.ended_not_drawn`) and the registry
+# state the identity map was read at (`identity.registry_state`). A 4.0.0 manifest has none of these keys and reads
+# as "nothing was left out".
 FORMAT = "pe-m6-lod1-tileset/4"          # the on-disk format of the tiles, tilesets and manifest
-BUILDER_VERSION = "4.0.0"                # 1.0.0 was the M6 builder whose source was lost on 2026-12-03 (README "History")
+BUILDER_VERSION = "4.1.0"                # 1.0.0 was the M6 builder whose source was lost on 2026-12-03 (README "History")
 SCHEMA_ID = "pe_m6_lod1_building_4"      # EXT_structural_metadata schema id of the per-building property table
 NO_ELEVATION = -9999.0                   # noData of `base_elevation_m`: no surface value exists for the building
 ORTHOMETRIC_DATUM = "EGM2008 orthometric height, metres (as delivered)"     # what the elevation grids must say

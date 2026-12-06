@@ -224,6 +224,21 @@ class Stack:
                                 "--port", self.ports["commerce"]], self.cenv, ccwd)
         self.wait("weespas", f"{self.urls['weespas']}/health")
         self.wait("commerce", f"{self.urls['commerce']}/health")
+        # OD-30 at the database: an acceptance needs the authority's `building_review` assertion, verified by the
+        # Commerce database. Commerce's start-up installed the schema (and, on this single-role development database,
+        # the verifier); register the authority's review key id as an operator does (profile commerce-review). The
+        # presenter here is this stack's one database role — a production stack names commerce_references only.
+        from sqlalchemy import create_engine
+        from PE.ops.db import assertions as A
+        prof = A.PROFILES["commerce-review"]
+        eng = create_engine(self.cluster.url("commerce"))
+        try:
+            with eng.begin() as c:
+                A.register_key(c, kid="ws2-e2e-authority.review", issuer=prof["issuer"], audience=prof["audience"],
+                               public_pem=self.authority_public_pem, purposes=prof["purposes"],
+                               presenters=[c.execute(text("SELECT session_user::text")).scalar()])
+        finally:
+            eng.dispose()
 
     def start_twin_api(self, db) -> None:
         env = {"PYTHONPATH": str(self.root), "TWIN_ENV": "development", "TWIN_STATEMENT_TIMEOUT_MS": "30000",

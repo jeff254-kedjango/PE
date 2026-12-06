@@ -206,3 +206,74 @@ def test_the_dedicated_authority_process_starts_and_reports_readiness(ctx, world
             assert ready.status_code in (200, 503) and ready.headers["content-type"].startswith("application/json"), ready.text
     finally:
         module.app.dependency_overrides.clear()
+
+
+# ---- database assertions (ops/db/assertions.py): what the authority issues, for whom, and for which purpose --------
+
+T_SECRET = "twin-introspection-secret-for-tests-0123456789abcd"
+
+
+@pytest.fixture
+def issuing(world, monkeypatch):
+    """The authority with its database-assertion key configured (a throwaway key for this test)."""
+    from PE.ops.db import assertions as A
+    from PE.weespas.core import db_assertions
+    monkeypatch.setattr(settings, "twin_introspection_secret", T_SECRET)
+    signer, public = A.generate_signer("unit-authority", A.ISSUER_AUTHORITY)
+    db_assertions.override(authority=signer)
+    yield {"public": public, "cnf": A.Presenter().jwk(), **world}
+    db_assertions.override()
+
+
+def _assertion(ctx, token, secret, **body):
+    r = ctx.client.post(URL, json={"token": token, **body}, headers={"X-Service-Secret": secret})
+    assert r.status_code == 200 and r.json()["active"] is True, r.text
+    got = r.json().get("db_assertion")
+    if got is None:
+        return None
+    return pyjwt.get_unverified_header(got), pyjwt.decode(got, options={"verify_signature": False}), got
+
+
+def test_the_authority_binds_a_database_assertion_to_the_caller_the_token_and_the_presenter(ctx, issuing):
+    w = issuing
+    assert _assertion(ctx, w["commerce"], C_SECRET) is None                       # no presenter key: no assertion
+    header, claims, raw = _assertion(ctx, w["commerce"], C_SECRET, cnf=w["cnf"])
+    assert header == {"alg": "RS256", "typ": "pe-dba+jwt", "kid": "unit-authority"}
+    assert (claims["iss"], claims["aud"], claims["pur"], claims["sub"]) == \
+        ("weespas-authority", "pe-db:commerce", "tenant", w["uid"])
+    assert claims["cnf"] == {"jwk": w["cnf"]} and 0 < claims["exp"] - claims["iat"] <= 900
+    pyjwt.decode(raw, w["public"], algorithms=["RS256"], audience="pe-db:commerce")       # genuinely signed
+    # the twin API (telemetry audience): its own audience and purpose, with the account's current role
+    header, claims, _ = _assertion(ctx, w["insar"], T_SECRET, cnf=w["cnf"])
+    assert (claims["aud"], claims["pur"], claims["sub"], claims["rol"]) == ("pe-db:twin", "session", w["uid"], "user")
+    # InSAR's data is not tenant-scoped: no assertion at all
+    assert _assertion(ctx, w["insar"], I_SECRET, cnf=w["cnf"]) is None
+    # a malformed presenter key: an answer, but no assertion
+    assert _assertion(ctx, w["commerce"], C_SECRET, cnf={"kty": "RSA", "e": "AQAB", "n": "short"}) is None
+
+
+def test_only_commerce_may_ask_for_a_building_review_assertion_and_only_for_the_tokens_own_subject(ctx, issuing, monkeypatch):
+    """OD-30: the references operator tool asks for the `building_review` purpose for the reviewer's OWN token. The
+    authority signs it under the review key id (bound in the database to commerce_references only); the subject is
+    the token's — never a request value; no other caller and no other purpose obtains one."""
+    w = issuing
+    header, claims, raw = _assertion(ctx, w["commerce"], C_SECRET, cnf=w["cnf"], purpose="building_review")
+    assert header["kid"] == "unit-authority.review"
+    assert (claims["aud"], claims["pur"], claims["sub"]) == ("pe-db:commerce", "building_review", w["uid"])
+    pyjwt.decode(raw, w["public"], algorithms=["RS256"], audience="pe-db:commerce")
+    monkeypatch.setattr(settings, "authority_db_assertion_review_kid", "authority-review-2026")
+    assert _assertion(ctx, w["commerce"], C_SECRET, cnf=w["cnf"], purpose="building_review")[0]["kid"] == "authority-review-2026"
+    # the default purpose named explicitly is the default assertion
+    assert _assertion(ctx, w["commerce"], C_SECRET, cnf=w["cnf"], purpose="tenant")[1]["pur"] == "tenant"
+    # refused: any other purpose; the review purpose from the twin caller; a subject or audience in the request
+    for purpose in ("retention", "user", "session", "sweeper", "BUILDING_REVIEW"):
+        assert _assertion(ctx, w["commerce"], C_SECRET, cnf=w["cnf"], purpose=purpose) is None, purpose
+    assert _assertion(ctx, w["insar"], T_SECRET, cnf=w["cnf"], purpose="building_review") is None
+    _h, claims, _ = _assertion(ctx, w["commerce"], C_SECRET, cnf=w["cnf"], purpose="building_review",
+                               sub="someone-else", aud="pe-db:twin", subject="someone-else")
+    assert (claims["sub"], claims["aud"]) == (w["uid"], "pe-db:commerce")
+    # not configured: no assertion of either purpose (the databases then refuse: fail closed)
+    from PE.weespas.core import db_assertions
+    db_assertions.override(authority=None)
+    assert _assertion(ctx, w["commerce"], C_SECRET, cnf=w["cnf"], purpose="building_review") is None
+    assert _assertion(ctx, w["commerce"], C_SECRET, cnf=w["cnf"]) is None

@@ -510,6 +510,9 @@ class Settings(BaseSettings):
     db_assertion_ttl_s: int = 120
     authority_db_assertion_key_path: str = ""
     authority_db_assertion_kid: str = ""
+    # The key id of the authority's `building_review` assertions (OD-30; registered with --profile commerce-review).
+    # Empty: "<AUTHORITY_DB_ASSERTION_KID>.review". Same private key; a separate id binds the purpose to its presenter.
+    authority_db_assertion_review_kid: str = ""
     authority_db_assertion_ttl_s: int = 120
 
     RETIRED_SETTINGS: ClassVar[tuple[str, ...]] = (

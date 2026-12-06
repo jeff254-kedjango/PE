@@ -203,9 +203,12 @@ def test_fresh_install_and_every_later_boot(new_db):
     assert {"postgis", "pg_trgm"} <= set(first["__extensions__"])
     # 2026-12-05 (OD-27 / OD-30): three guards joined the location-revision trigger (commerce/core/rls.py,
     # core/database.py); every one is a registered guard of ops/db/privileges.py COMMERCE.
+    # 2026-12-06 (OD-30 at the database, post-checkpoint): the two acceptance guards (core/rls.py REVIEW_GUARD_DDL).
     assert [t[:2] for t in first["__triggers__"]] == [
         ("building_reviewer_designations", "trg_building_reviewer_designations_append_only"),
+        ("business_identity_events", "trg_business_identity_events_acceptance"),
         ("listings", "trg_listings_party_write_guard"),
+        ("shop_building_reviews", "trg_shop_building_reviews_acceptance"),
         ("shops", "trg_shops_business_immutable"), ("shops", "trg_shops_location_revision")]
     for table in Base.metadata.sorted_tables:
         assert table.name in first, f"table {table.name!r} not created"

@@ -8,8 +8,9 @@ What the DATABASE says each credential can do (catalogue queries and real statem
   * real dwelling records are refused by default (twin/identity/hierarchy.py) and, since migration 0012, by the
     DATABASE itself for every caller — real dwelling records stay refused (D-6, the DPIA, is not done);
   * since migration 0018 (PRIV-DWL-03, OD-12 option (b), directed by the Owner's assignment of 2026-12-05) the
-    DATABASE hides dwelling rows: row-level security with FORCE on the eight dwelling-bearing tables, so twin_api,
-    twin_reviewer and twin_contributor read 0 dwelling rows on every path (tables, views, joins, COPY, functions); a
+    DATABASE hides dwelling rows: row-level security with FORCE on the eight dwelling-bearing tables, so twin_api and
+    twin_reviewer read 0 dwelling rows on every path (tables, views, joins, COPY, functions) — and twin_contributor,
+    since twin 0022, holds no privilege on any of those relations at all; a
     reviewer reads one only through the audited SECURITY DEFINER function twin_restricted_read(). Until 2026-12-05 this
     file pinned the opposite as a KNOWN GAP and held the row-security design as a PROTOTYPE applied to a test
     database only; both tests are now the enforcement tests of the shipped migration (the function's own contract,
@@ -80,6 +81,13 @@ def privilege_matrix(su) -> dict:
         r["sequences_usage_or_update"] = q(su, """SELECT count(*) FROM pg_sequence s JOIN pg_class c ON c.oid = s.seqrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'
              AND has_sequence_privilege(:r, s.seqrelid, 'USAGE, UPDATE')""", r=role)[0][0]
+        r["sequences_select"] = q(su, """SELECT count(*) FROM pg_sequence s JOIN pg_class c ON c.oid = s.seqrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'
+             AND has_sequence_privilege(:r, s.seqrelid, 'SELECT')""", r=role)[0][0]
+        r["select_relations"] = [x[0] for x in q(su, """SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm') AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = 'twin_owner')
+              AND (has_table_privilege(:r, c.oid, 'SELECT') OR has_any_column_privilege(:r, c.oid, 'SELECT')) ORDER BY 1""", r=role)] \
+            if role == "twin_contributor" else "(see relations)"
         r["schema_public"] = {p: q(su, "SELECT has_schema_privilege(:r, 'public', :p)", r=role, p=p)[0][0] for p in ("USAGE", "CREATE")}
         r["database"] = {p: q(su, "SELECT has_database_privilege(:r, current_database(), :p)", r=role, p=p)[0][0]
                          for p in ("CONNECT", "CREATE", "TEMPORARY")}
@@ -200,11 +208,22 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     # … except the three restricted-read tables, which neither reads: the original bytes of a contributed file (M7),
     # since 0018 (OD-12 (b)) the audit of restricted reads, and since 0021 the committed restricted-read requests
     assert rev_t["select"] == api_t["select"] == rev_t["total"] - 3 == api_t["total"] - 3
-    # twin_contributor (M7): INSERT into exactly its two tables; no UPDATE / DELETE; no sequence; the same reads
+    # twin_contributor (M7): INSERT into exactly its two tables; no UPDATE / DELETE; no sequence. Until twin 0022 it
+    # held "the same reads" as twin_api (83 of 86 tables, every view, every sequence's state). Now it reads FOUR tables
+    # — the two readiness records, and (rows of the verified session only: row security) its submissions and its
+    # designation — no view, no sequence, and nothing by default on a table a future migration creates.
     con_t = R["twin_contributor"]["relations"]["tables"]
     assert R["twin_contributor"]["insert_tables"] == ["contribution_original", "contribution_submission"]
     assert (con_t["update"], con_t["delete"]) == (0, 0) and R["twin_contributor"]["sequences_usage_or_update"] == 0
-    assert con_t["select"] == api_t["select"]
+    assert R["twin_contributor"]["select_relations"] == ["contribution_submission", "twin_database_identity",
+                                                         "twin_operator_designation", "twin_schema_migrations"]
+    # (the counts of the matrix include what PostGIS itself installs and PUBLIC reads — spatial_ref_sys and its two
+    # catalogue views: the contribution credential reads 4 of the twin's tables + that one, and NONE of the twin's views)
+    api_v, con_v = R["twin_api"]["relations"]["views"], R["twin_contributor"]["relations"]["views"]
+    assert con_t["select"] == 4 + 1 and len(m["views"]) >= 18
+    assert con_v["select"] == api_v["select"] - len(m["views"]) == con_v["total"] - len(m["views"])
+    assert R["twin_contributor"]["sequences_select"] == 0 and R["twin_api"]["sequences_select"] > 0
+    assert api_t["select"] > 80 and api_v["select"] == api_v["total"]
     # twin_worker: writes rows (the triggers decide which); owns and administers nothing
     assert R["twin_worker"]["relations"]["tables"]["insert"] > 0
     # the only role that bypasses row security is the backup role; the only membership is migrator → owner
@@ -241,8 +260,22 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     assert set(acl) == {("twin_owner", "r"), ("twin_owner", "S")}
     assert "twin_api=r/" in acl[("twin_owner", "r")] and "twin_worker=arwd/" in acl[("twin_owner", "r")]
     assert "=r/twin_owner" in acl[("twin_owner", "r")] and not acl[("twin_owner", "r")].startswith("{=")      # no PUBLIC entry
-    # 0018: the eight dwelling-bearing tables have row security, FORCED, with three policies each — and nothing else has
-    assert m["row_security"] == {"tables_with_row_security": 8, "tables_forced": 8, "policies": 24}
+    assert "twin_reviewer=r/" in acl[("twin_owner", "r")]
+    assert all("twin_contributor" not in a for a in acl.values())        # 0022: nothing by default for the contribution credential
+    # 0018: the eight dwelling-bearing tables have row security, FORCED, with three policies each. 0022: two more
+    # tables — the ones the contribution credential still reads — have row security (enabled, not forced: no
+    # restricted credential holds a view) with five policies; the contributor's two are bound to the verified session.
+    # Nothing else has.
+    assert m["row_security"] == {"tables_with_row_security": 10, "tables_forced": 8, "policies": 29}
+    mine = {(p["table"], p["policy"]): p for p in m["row_security_policies"] if p["table"] in ("contribution_submission",
+                                                                                               "twin_operator_designation")}
+    assert {k: (p["command"], p["roles"]) for k, p in mine.items()} == {
+        ("contribution_submission", "contribution_submission_filer"): ("*", "{twin_contributor}"),
+        ("contribution_submission", "contribution_submission_registrar"): ("*", "{twin_worker}"),
+        ("contribution_submission", "contribution_submission_readers"): ("r", "{twin_api,twin_reviewer}"),
+        ("twin_operator_designation", "twin_operator_designation_filer"): ("r", "{twin_contributor}"),
+        ("twin_operator_designation", "twin_operator_designation_readers"): ("r", "{twin_api,twin_reviewer,twin_worker}")}
+    assert all("twin_verified_session()" in p["using"] for k, p in mine.items() if k[1].endswith("_filer"))
     # role by table: nothing is granted on single columns, nothing to PUBLIC. The service credentials keep table-level
     # SELECT on the relations that hold a restricted (dwelling) record — the ROWS are decided by row security (the
     # tests below) — except the audit of restricted reads, which only the worker and the backup read
@@ -254,6 +287,7 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
             assert "twin_worker" in info["select"] and "twin_backup" in info["select"]
         else:
             assert {"twin_api", "twin_reviewer", "twin_worker"} <= set(info["select"]), rel
+            assert "twin_contributor" not in info["select"], rel                 # 0022: it reads no registry relation
             assert info["row_security"] in ("enabled, forced", "view of forced tables"), (rel, info["row_security"])
         assert "twin_api" not in info["write"], rel
     assert "twin_reviewer" not in m["restricted_record_relations"]["restricted_access_audit"]["write"]       # 0021
@@ -504,15 +538,16 @@ def views(su) -> list[str]:
 def test_the_database_hides_a_dwelling_from_every_service_credential_but_the_worker(api):
     """PRIV-DWL-03, enforced (twin 0018). Until 2026-12-05 this test pinned the KNOWN GAP: the API hid a dwelling
     and its own read credential read it straight from the database on every path below. Now the database decides
-    what the API decides: twin_api, twin_reviewer and twin_contributor read 0 dwelling rows on every path — tables,
-    joins, the owner's views, spatial and application functions, COPY — while buildings read exactly as before, the
-    worker reads everything it needs, and the backup role dumps everything."""
+    what the API decides: twin_api and twin_reviewer read 0 dwelling rows on every path — tables, joins, the owner's
+    views, spatial and application functions, COPY — while buildings read exactly as before, the worker reads
+    everything it needs, and the backup role dumps everything. twin_contributor (which until twin 0022 was the third
+    credential in that loop, reading buildings like the API) is now refused on every one of those relations."""
     s = setup_scenarios(api.ops)
     d = dwelling(api.ops, s["assets"]["FAR"])
     building = s["assets"]["FAR"].wsp_id
     db = api.ops.db
     su, worker, backup, review, contrib = db.superuser(), db.worker(), db.engine("twin_backup"), reviewer_engine(db), db.engine("twin_contributor")
-    restricted = {"twin_api": api.read_engine, "twin_reviewer": review, "twin_contributor": contrib}
+    restricted = {"twin_api": api.read_engine, "twin_reviewer": review}
     try:
         uid = q(su, "SELECT asset_uid::text FROM asset WHERE wsp_id = :w", w=d["wsp_id"])[0][0]
         secrets = (uid, d["wsp_id"])
@@ -555,6 +590,17 @@ def test_the_database_hides_a_dwelling_from_every_service_credential_but_the_wor
             for t, sql in PUBLIC_ROWS.items():
                 assert q(eng, f"SELECT count(*) FROM {t}") == q(su, sql), (name, t)
             assert q(eng, "SELECT count(*) FROM asset WHERE wsp_id = :w", w=building) == [(1,)]
+        # twin 0022: the contribution credential reads NONE of it — not a dwelling, not a building: every path, every
+        # row-security table, every view and COPY is refused before a row is considered
+        for name, sql in PATHS.items():
+            refused(contrib, sql, "permission denied", w=d["wsp_id"], lon=lon, lat=lat)
+        for t in (*PUBLIC_ROWS, *views(su)):
+            refused(contrib, f"SELECT count(*) FROM {t}", "permission denied")
+            with pytest.raises(Exception, match="permission denied"):
+                copy_out(contrib, f"SELECT * FROM {t}")
+        refused(contrib, "SELECT count(*) FROM restricted_access_audit", "permission denied")
+        refused(contrib, "SET ROLE twin_worker", "permission denied to set role")
+        refused(contrib, "ALTER TABLE asset DISABLE ROW LEVEL SECURITY", "must be owner")
         # every function of the twin but the audited read runs with the CALLER's rights (row security applies inside)
         assert q(su, """SELECT array_agg(p.proname::text ORDER BY 1) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef
                           AND NOT EXISTS (SELECT 1 FROM pg_depend x WHERE x.objid = p.oid AND x.deptype = 'e')""")[0][0] \

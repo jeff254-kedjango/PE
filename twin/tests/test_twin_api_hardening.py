@@ -80,13 +80,17 @@ def test_a_dwelling_read_by_its_identifier_needs_a_reason_and_is_on_record(api):
     for n, (path, action) in enumerate(routes.items(), start=1):
         r = api.client.get(f"/v1/assets/{dw}{path}", headers={**api.admin(), **REASON, "X-Request-ID": f"req-dwelling-{n:04d}"})
         assert r.status_code == 200, (path, r.text)
-        assert count() == n
-        assert ops.rows("SELECT subject, role, action, reason, request_id FROM restricted_access_audit ORDER BY at DESC LIMIT 1") == [
-            ("weespas-admin-0001", "admin", action, REASON["X-Access-Reason"], f"req-dwelling-{n:04d}")]
+        # twin 0021: every read leaves TWO rows attributed to the verified reviewer — the committed request (who asked
+        # for which section of which record and why) and the read itself
+        assert count() == 2 * n
+        assert ops.rows("SELECT subject, role, action, reason, request_id FROM restricted_access_audit ORDER BY at DESC LIMIT 2") == [
+            ("weespas-admin-0001", "admin", action, REASON["X-Access-Reason"], f"req-dwelling-{n:04d}"),
+            ("weespas-admin-0001", "admin", action.replace(".read_restricted", ".read_requested"),
+             REASON["X-Access-Reason"], f"req-dwelling-{n:04d}")]
     assert ops.scalar("SELECT count(DISTINCT asset_uid) FROM restricted_access_audit") == 1
     # a building is not restricted: no reason, no record
     assert api.get(f"/v1/assets/{b.wsp_id}").status_code == 200 and api.get(f"/v1/assets/{b.wsp_id}/attributes").status_code == 200
-    assert count() == len(routes)
+    assert count() == 2 * len(routes)
     # without the audit path nothing restricted is served
     no_review = Api(ops, api.keys, review=False)
     try:
@@ -94,7 +98,7 @@ def test_a_dwelling_read_by_its_identifier_needs_a_reason_and_is_on_record(api):
         assert err(no_review.get(f"/v1/assets/{dw}", headers=no_review.user())) == (404, "not_found")
     finally:
         no_review.close()
-    assert count() == len(routes)
+    assert count() == 2 * len(routes)             # unchanged: nothing restricted was served without the audit path
     # nothing about a dwelling leaves through the reviewer's proposal filter either
     assert api.get("/v1/match-proposals", wsp_id=dw, state="any").json()["items"] == []
 
@@ -518,16 +522,19 @@ def test_every_database_role_holds_exactly_what_the_role_model_gives_it(api):
             # original bytes of a contributed file; twin 0018: the audit of restricted reads — read by the worker and
             # the backup only)
             ap = table_privs(api_role)
-            assert m.restricted_read == ("contribution_original", "restricted_access_audit") and all(ap[t] == set() for t in m.restricted_read)
+            # (twin 0021: + the committed restricted-read requests)
+            assert m.restricted_read == ("contribution_original", "restricted_access_audit", "restricted_read_request") \
+                and all(ap[t] == set() for t in m.restricted_read)
             assert {frozenset(v) for t, v in ap.items() if t not in m.restricted_read} == {frozenset({"SELECT"})}
             assert {frozenset(v) for v in sequence_privs(api_role).values()} <= {frozenset({"SELECT"}), frozenset()}
             # twin_reviewer: SELECT everywhere; INSERT on its two tables and on no other; no sequence it can advance
             rv = table_privs(reviewer_role)
-            assert all(rv[t] == set() for t in m.restricted_read                  # nothing on a restricted-read table …
-                       if t not in m.submitter_tables(reviewer_role))             # … but its own INSERT (the audit)
+            # twin 0021: the reviewer no longer INSERTs the audit trail itself — the audited-read functions write it,
+            # with the reviewer of the database-verified assertion; it holds nothing on any restricted-read table
+            assert all(rv[t] == set() for t in m.restricted_read)
             assert {t for t, v in rv.items() if v != {"SELECT"} and t not in m.restricted_read} == {"adjudication_request"}
-            assert set(m.submitter_tables(reviewer_role)) == {"adjudication_request", "restricted_access_audit"}
-            assert rv["adjudication_request"] == {"SELECT", "INSERT"} and rv["restricted_access_audit"] == {"INSERT"}
+            assert set(m.submitter_tables(reviewer_role)) == {"adjudication_request"}
+            assert rv["adjudication_request"] == {"SELECT", "INSERT"} and rv["restricted_access_audit"] == set()
             assert {frozenset(v) for v in sequence_privs(reviewer_role).values()} <= {frozenset({"SELECT"}), frozenset()}
             # twin_worker: application writes only — never TRUNCATE / REFERENCES / TRIGGER, no UPDATE or DELETE on an
             # append-only table, nothing but SELECT on what only a migration writes
@@ -560,6 +567,9 @@ def test_every_database_role_holds_exactly_what_the_role_model_gives_it(api):
             # reviewer credential may call (test_dwelling_row_security.py)
             assert q("""SELECT array_agg(p.proname::text) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                          WHERE n.nspname = 'public' AND p.prosecdef AND pg_get_userbyid(p.proowner) = %(o)s""", o=m.owner) == [
-                (["twin_restricted_read"],)]
+                (["twin_restricted_read", "twin_restricted_read"],)] or sorted(q("""SELECT p.proname::text FROM pg_proc p
+                         JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.prosecdef
+                          AND pg_get_userbyid(p.proowner) = %(o)s""", o=m.owner)) == [
+                ("twin_restricted_read",), ("twin_restricted_read_request",)]       # 0021: the request, then the read
     finally:
         sup.dispose()

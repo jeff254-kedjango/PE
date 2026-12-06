@@ -40,7 +40,11 @@ _FUNCTIONS_AFTER_0010 = ("twin_contribution_submission_stamp", "twin_contributio
                          # twin 0017 (M7 hardening): the authority check on asset_lineage, a table that exists at version 10
                          "twin_asset_lineage_operation_authority",
                          # twin 0020 (M7 hardening): who may record an independent reference, on a table that exists at 10
-                         "twin_match_label_set_check")
+                         "twin_match_label_set_check",
+                         # twin 0021 (M7 security hardening): the verified-filer check, on adjudication_request (a table of
+                         # 0009). Missing from this list on 85389df: the two upgrade tests below failed there with
+                         # "guard trg_adjudication_request_verified_reviewer on adjudication_request is MISSING".
+                         "twin_verified_filer_check")
 
 
 def MODEL_AT_0010(model):
@@ -51,6 +55,8 @@ def MODEL_AT_0010(model):
         append_only=tuple(t for t in model.append_only if t not in _TABLES_AFTER_0010),
         migration_only=tuple(t for t in model.migration_only if t not in _TABLES_AFTER_0010),   # 0015: match_config_promotion
         submitters=tuple((role, tuple(t for t in tables if t not in _TABLES_AFTER_0010)) for role, tables in model.submitters),
+        # the read allow-list of a narrow submitter (twin 0022) names tables of later versions as well
+        submitter_reads=tuple((role, tuple(t for t in tables if t not in _TABLES_AFTER_0010)) for role, tables in model.submitter_reads),
         restricted_read=tuple(t for t in model.restricted_read if t not in _TABLES_AFTER_0010))
 
 
@@ -472,9 +478,10 @@ def test_a_database_that_runs_ws1a_upgrades_to_0010_without_touching_a_row_and_g
         "idx CREATE UNIQUE INDEX ux_asset_lineage_event_seq ON public.asset_lineage USING btree (event_seq)",
         "own asset_lineage_event_seq_seq twin_owner",
         "acl asset_lineage_event_seq_seq {twin_owner=rwU/twin_owner,twin_worker=rU/twin_owner,twin_api=r/twin_owner,"
-        # twin_contributor (the submitter role of the M7 CSV contribution path, 2026-12-04) reads a new sequence like every
-        # read-only role: the default privileges of the role model, not something migration 0010 grants
-        "twin_reviewer=r/twin_owner,twin_contributor=r/twin_owner,twin_backup=r/twin_owner}",
+        # the default privileges of the role model, not something migration 0010 grants. twin_contributor (the submitter
+        # role of the M7 CSV contribution path) is NOT in it since the role model of twin 0022: the contribution
+        # credential reads its allow-list only and gets nothing by default on a new table or sequence
+        "twin_reviewer=r/twin_owner,twin_backup=r/twin_owner}",
         "trg asset O CREATE TRIGGER trg_asset_unit_final_state BEFORE UPDATE OF status ON public.asset FOR EACH ROW "
         "EXECUTE FUNCTION twin_asset_unit_final_state()",
         "trg restricted_access_audit O CREATE TRIGGER trg_restricted_access_audit_stamp BEFORE INSERT ON public.restricted_access_audit "

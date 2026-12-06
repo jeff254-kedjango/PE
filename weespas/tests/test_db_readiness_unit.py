@@ -29,13 +29,23 @@ VERSIONS = Path(__file__).resolve().parents[1] / "migrations" / "versions"
 def test_role_model_counts_and_shape():
     # COMMERCE: the separated runtime roles of the Commerce isolation work (owner decisions OD-27 / OD-28,
     # 2026-12-05) — 4 readwrite and 2 readonly roles besides owner, migrator and backup.
-    assert len(P.WEESPAS.all_roles) == 6 and len(P.COMMERCE.all_roles) == 9
+    # + the NOLOGIN <service>_verifier (M7 security hardening, 2026-12-06): it owns the database assertion verifier
+    # (schema pe_auth) and nothing else — docs/production-readiness/DATABASE_IDENTITY_ASSERTIONS.md. Its privileges on
+    # a real database: tests/postgres/test_verifier_role_boundary.py.
+    assert P.WEESPAS.all_roles == ("weespas_owner", "weespas_migrator", "weespas_app", "weespas_worker",
+                                   "weespas_authority", "weespas_backup", "weespas_verifier")
+    assert len(P.COMMERCE.all_roles) == 10 and P.COMMERCE.all_roles[-1] == "commerce_verifier"
+    for m in (P.WEESPAS, P.COMMERCE):
+        # the verifier is not a credential anything connects with, and not one of the roles that receive table grants
+        assert m.verifier and m.verifier not in m.login_roles and m.verifier not in m.runtime
+        assert m.verifier not in (m.owner, m.migrator, m.backup, *m.readwrite, *m.readonly, *m.submitter_roles)
+        assert m.with_prefix("x_").verifier == "x_" + m.verifier
     assert P.WEESPAS.readwrite == ("weespas_app", "weespas_worker") and P.WEESPAS.readonly == ("weespas_authority",)
     assert P.COMMERCE.readwrite == ("commerce_app", "commerce_sweeper", "commerce_references", "commerce_staff")
     assert P.COMMERCE.readonly == ("commerce_ranking", "commerce_weesstock")
     for m in (P.WEESPAS, P.COMMERCE):
         assert m.owner not in m.login_roles and m.migrator in m.login_roles and m.backup in m.login_roles
-        assert set(m.runtime).isdisjoint({m.owner, m.migrator, m.backup})
+        assert set(m.runtime).isdisjoint({m.owner, m.migrator, m.backup, m.verifier})
         pm = m.with_prefix("x_")
         assert all(r.startswith("x_") for r in pm.all_roles) and len(pm.all_roles) == len(m.all_roles)
     assert P.COMMERCE.extensions == ("postgis", "pg_trgm")
@@ -51,8 +61,13 @@ def test_role_model_counts_and_shape():
     assert all(g.tgtype is not None for g in P.WEESPAS.guards)
     shapes = {}
     for g in P.WEESPAS.guards:
-        if g.table in P.WEESPAS.append_only:
+        if g.table in P.WEESPAS.append_only and g.function.endswith("_append_only"):
             shapes.setdefault(g.table, set()).add(g.tgtype)
+    # d2e3f4a5b6c7 (M7 security hardening): the document history carries ONE more guard, of another kind — at COMMIT
+    # a listing withdrawal / reactivation event must agree with the listing's actual state (AFTER INSERT, per row).
+    assert [(g.trigger, g.function, g.tgtype) for g in P.WEESPAS.guards
+            if g.table == "property_document_events" and not g.function.endswith("_append_only")] == [
+        ("trg_property_document_events_listing_state", "property_document_events_listing_state_check", 1 | 4)]
     assert shapes == {
         "notification_audit": {P.APPEND_ONLY_TGTYPE},
         "payment_ledger": {P.APPEND_ONLY_TGTYPE},

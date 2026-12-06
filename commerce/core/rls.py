@@ -291,6 +291,99 @@ GUARD_DDL: tuple[str, ...] = (
     f"CREATE TRIGGER {SHOPS_BUSINESS_TRIGGER} BEFORE UPDATE ON shops "
     f"FOR EACH ROW EXECUTE FUNCTION {SHOPS_BUSINESS_FUNCTION}(); END IF; END $$",
 )
+# ----------------------------- OD-30 at the database: the acceptance guard -----------------------------
+# Post-checkpoint hardening (2026-12-06) of the residual recorded in docs/production-readiness/
+# DATABASE_IDENTITY_ASSERTIONS.md §3: accepting a building review was verified by the APPLICATION only — a holder of
+# the commerce_references operator credential could write an acceptance itself. Now PostgreSQL refuses a review that
+# BECOMES `accepted` (UPDATE or INSERT), and an acceptance event in the business log, unless THIS transaction carries a
+# database-verified `building_review` assertion of the Weespas session authority (pe_auth: signature, issuer,
+# audience, the references credential as presenter, proof of possession, expiry) AND the asserted subject's latest
+# designation row is a `designate` whose effective_from has come — the Owner's existing rule, read from the existing
+# append-only, migration-only table. Nobody is designated by default; no role is exempt (the owner role included:
+# designating is the migration credential's, deciding is a reviewer's). The functions are plain plpgsql (invoker):
+# they read pe_auth.claims and the designations with the caller's own rights.
+REVIEW_PURPOSE = "building_review"
+REVIEW_GUARD_TRIGGER, REVIEW_GUARD_FUNCTION = "trg_shop_building_reviews_acceptance", "shop_building_review_acceptance_guard"
+REVIEW_EVENT_TRIGGER, REVIEW_EVENT_FUNCTION = "trg_business_identity_events_acceptance", "business_identity_event_acceptance_guard"
+# Plain literals (no SQL is built by formatting): tests/test_od30_database_enforcement_postgres.py
+# ::test_the_guard_sql_spells_the_module_constants keeps them equal to the constants above.
+REVIEW_GUARD_DDL: tuple[str, ...] = (
+    r"""
+CREATE OR REPLACE FUNCTION commerce_verified_building_reviewer() RETURNS text LANGUAGE plpgsql STABLE
+SET search_path = pg_catalog, public AS $fn$
+DECLARE
+    c  jsonb := pe_auth.claims('pe-db:commerce');
+    s  text;
+    ok boolean;
+BEGIN
+    IF c IS NULL OR c ->> 'pur' IS DISTINCT FROM 'building_review' THEN
+        RAISE EXCEPTION 'building review: no verified reviewer (the transaction carries no valid building_review assertion of the session authority)'
+            USING ERRCODE = '42501';
+    END IF;
+    s := c ->> 'sub';
+    IF s IS NULL OR s !~ '^[A-Za-z0-9][A-Za-z0-9._@+-]{0,254}$' THEN
+        RAISE EXCEPTION 'building review: the verified reviewer has no valid subject' USING ERRCODE = '42501';
+    END IF;
+    SELECT d.action = 'designate' AND d.effective_from <= now() INTO ok
+      FROM building_reviewer_designations d WHERE d.subject = s ORDER BY d.id DESC LIMIT 1;
+    IF ok IS NOT TRUE THEN
+        RAISE EXCEPTION 'building review: the verified reviewer holds no designation of the Project Owner in force'
+            USING ERRCODE = '42501';
+    END IF;
+    RETURN s;
+END $fn$
+""",
+    r"""
+CREATE OR REPLACE FUNCTION shop_building_review_acceptance_guard() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, public AS $fn$
+BEGIN
+    IF NEW.state = 'accepted' AND (TG_OP = 'INSERT' OR OLD.state IS DISTINCT FROM 'accepted') THEN
+        PERFORM commerce_verified_building_reviewer();
+    END IF;
+    RETURN NEW;
+END $fn$
+""",
+    r"""
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_shop_building_reviews_acceptance'
+                      AND tgrelid = 'shop_building_reviews'::regclass AND NOT tgisinternal) THEN
+        CREATE TRIGGER trg_shop_building_reviews_acceptance BEFORE INSERT OR UPDATE ON shop_building_reviews
+            FOR EACH ROW EXECUTE FUNCTION shop_building_review_acceptance_guard();
+    END IF;
+END $$
+""",
+    # The attribution of an acceptance in the business log is the VERIFIED reviewer's, never a typed value.
+    r"""
+CREATE OR REPLACE FUNCTION business_identity_event_acceptance_guard() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, public AS $fn$
+DECLARE
+    who text;
+    d   jsonb;
+BEGIN
+    IF NEW.event = 'shop_building_review_accepted' THEN
+        who := commerce_verified_building_reviewer();
+        BEGIN
+            d := NEW.detail::jsonb;
+        EXCEPTION WHEN OTHERS THEN
+            d := NULL;
+        END;
+        IF d IS NULL OR d ->> 'reviewer_subject' IS DISTINCT FROM who THEN
+            RAISE EXCEPTION 'building review: an acceptance is attributed to the verified reviewer' USING ERRCODE = '42501';
+        END IF;
+    END IF;
+    RETURN NEW;
+END $fn$
+""",
+    r"""
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_business_identity_events_acceptance'
+                      AND tgrelid = 'business_identity_events'::regclass AND NOT tgisinternal) THEN
+        CREATE TRIGGER trg_business_identity_events_acceptance BEFORE INSERT ON business_identity_events
+            FOR EACH ROW EXECUTE FUNCTION business_identity_event_acceptance_guard();
+    END IF;
+END $$
+""",
+)
 SQLITE_GUARD_DDL: tuple[str, ...] = (
     f"CREATE TRIGGER IF NOT EXISTS {SHOPS_BUSINESS_TRIGGER} BEFORE UPDATE OF business_id ON shops "
     "WHEN OLD.business_id IS NOT NULL AND NEW.business_id IS NOT OLD.business_id "
@@ -347,7 +440,7 @@ def install(conn, model=None) -> dict:
         conn.execute(text(stmt))
     for name, query in VIEWS.items():
         conn.execute(text(f"CREATE OR REPLACE VIEW {name} AS {query}"))  # nosec B608: constants, quoted names
-    for stmt in GUARD_DDL:
+    for stmt in (*GUARD_DDL, *REVIEW_GUARD_DDL):
         conn.execute(text(stmt))
     changed = 0
     for table in TABLES:

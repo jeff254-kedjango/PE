@@ -38,8 +38,8 @@ Two purposes exist in this slice — the two the downstream schemas need to prep
    body = the CSV, byte for byte          authorise (explicit contribution grant)
    Contribution-Declaration: …            bound (size, rate)
    Content-SHA256: … (optional)           FILE it ── twin_contributor ─────────────► contribution_submission
-                                                     (INSERT only; cannot read          contribution_original (bytes; DB checks sha256)
-                                                      the bytes back)
+                                                     (INSERT only; reads back only      contribution_original (bytes; DB checks sha256)
+                                                      its own rows, never the bytes)
                                           wait ≤ TWIN_API_DECISION_WAIT_S            worker: python -m PE.twin.contributions process --watch
  ◄─ 201 accepted · 200 same again ·       read the result (twin_api, read-only) ◄──   twin_worker, ONE transaction per submission:
     202 pending · 422 rejected /                                                        integrity → declaration → file → registry checks
@@ -67,8 +67,8 @@ framework, queue or authentication was added.
 
 Code: `twin/contributions/` (`contract.py` — the contract and every check that needs no database; `service.py` —
 submit, process, serve, read; `__main__.py` — the worker and operator commands), `twin/api/contributions.py` (the
-routes), `twin/migrations/0016_csv_contribution.sql`, `ops/db/privileges.py` (the `twin_contributor` role;
-`RoleModel.restricted_read`).
+routes), `twin/migrations/0016_csv_contribution.sql`, `twin/migrations/0022_contribution_credential_least_privilege.sql`,
+`ops/db/privileges.py` (the `twin_contributor` role; `RoleModel.restricted_read`, `RoleModel.submitter_reads`).
 
 ## 3. Who may contribute — and the permission that is missing
 
@@ -312,7 +312,7 @@ such an evaluation satisfied the database's condition for a **production** promo
 | database (`0017`) | `twin_match_label_set_evidence_class()` is the one reading of what a label set is evidence of: a set registered by the contribution path is `contributor_declared_unverified` (or `synthetic_fixture`) **whatever its stored column says**. `trg_contribution_dataset_version_check` refuses a contributed label set stored as `independent_reference` or `review_queue`. `twin_match_measurement_check` refuses a calibration / evaluation row whose `evidence_class` is not that reading. `twin_match_config_promotion_check` refuses a production promotion unless that reading is `real_reference` |
 | evaluation (`evaluation.py`, `measure.py`) | the evidence class is read from the database function, not derived from the column; `contributor_declared_unverified` is reported as "NOT ACCURACY EVIDENCE"; `match_quality()` is `NOT_VERIFIED`. Calibration and evaluation still RUN on a contributed set (software plumbing, non-authoritative evaluation) |
 | API (`GET /v1/reference-label-sets`) | each set shows `declared_reference_class` and `reference_authority` |
-| contributor credential | unchanged: INSERT on `contribution_submission` and `contribution_original` only. It cannot write, re-class or evaluate a label set, or promote a configuration (pinned by test). It still READS like the API's read credential (§12) — reading confers nothing |
+| contributor credential | unchanged in what it WRITES: INSERT on `contribution_submission` and `contribution_original` only. It cannot write, re-class or evaluate a label set, or promote a configuration (pinned by test). Since twin `0022` it no longer reads like the API's read credential: it reads no label set, evaluation or registry table at all (§9a) |
 
 **Databases that already hold such a set.** Nothing is rewritten (the tables are append-only). The function above
 covers a label set that `0016` stored as `independent_reference`: after the upgrade it is `contributor_declared_unverified`
@@ -339,12 +339,60 @@ of a database that already holds a self-declared set; the database refusing when
 | Attribution | `contribution_submission`: the subject and role the session authority reported, how the session was authenticated (token hash, session id, grant, request id), server-assigned time and filing credential |
 | Ownership | own submissions only; `404` for anyone else, staff and admin included, recorded as `contribution_not_disclosed` |
 | Source-evidence confidentiality | the original bytes live in `contribution_original`, which **only `twin_worker` and `twin_backup` can read** (`RoleModel.restricted_read`): not the API's read credential, not the reviewer credential, not the contribution credential that wrote them. No route returns a file. An operator recovers one with `python -m PE.twin.contributions export-original` (checksum verified, never overwrites) |
-| Least privilege | `twin_contributor`: `INSERT` on `contribution_submission` and `contribution_original`, `SELECT` like the read role except the bytes, no sequence, no other write. The API refuses to start when that credential can do more or less (`verify_credentials`) |
+| Least privilege | `twin_contributor`: `INSERT` on `contribution_submission` and `contribution_original`; `SELECT` on four tables only — the two readiness records and, **by row** (the database-verified session's own), `contribution_submission` and `twin_operator_designation`; no other table, no view, no sequence, no other write (§9a, twin `0022`). The API refuses to start when that credential can do more or less (`verify_credentials`) |
 | Integrity | SHA-256 computed on receipt; the database refuses bytes that do not hash to it; a client checksum, when declared, is verified before anything is read |
 | Immutability | all five tables are append-only for every role (guard triggers) and the worker holds no `UPDATE` / `DELETE` on them |
 | Audit | durable: `contribution_submission`, `contribution_result`, `contribution_event`. Operational: one `contribution.filed` line per submission (subject, submission, outcome, replay — never the declaration, the file or its name) |
 | Abuse bounds | body limit 5 MiB on this one path (262 144 bytes everywhere else), enforced before authentication; per-contributor rate limit (`TWIN_API_CONTRIBUTIONS_PER_MINUTE`, default 10); bounded reasons; formula-safe echo; file names are display names only |
 | Personal data | the contributor's Weespas subject and role; a labeller is a pseudonymous identifier by contract (names, e-mail addresses and phone numbers are refused); `wsp_id` references are resolved without disclosing restricted records |
+
+### 9a. What the contribution credential reads (twin `0022`, 2026-12-06)
+
+**The residual it closes.** Until `0022` the role model gave `twin_contributor` the reads of a read-only role.
+Measured on `85389df`, in a database provisioned and migrated as production: `SELECT` on 83 of 86 tables (all but
+the three restricted-read ones), on 18 of 18 views and on the state of 10 of 10 sequences, and `SELECT` by default on
+every table a future migration creates. A process holding the credential could read every contributor's declaration
+and authorisation evidence, every Owner designation and the whole registry — none of which filing a submission needs.
+
+**The rule now.** The credential holds `SELECT` on **4** tables, 0 views, 0 sequences, and nothing by default:
+
+| Table | Why it is read | Which rows |
+|---|---|---|
+| `twin_database_identity`, `twin_schema_migrations` | the readiness gate of every runtime credential (`twin/schema_check.py`): is this a twin database, of this release | all (bookkeeping; no contributed data) |
+| `contribution_submission` | the idempotent replay lookup (§6), `INSERT … RETURNING`, and `0016`'s trigger that checks the bytes against the submission they belong to | **only those the verified session filed** |
+| `twin_operator_designation` | `0021`'s trigger: the verified account must be a designated data contributor | **only the verified account's own `data_contribution` designation** |
+
+"The verified session" is `twin_verified_session()` (`0021`): the subject of the Weespas session authority's assertion
+that the API presented in this transaction — never a column value, an argument or a setting. Without one the
+credential reads **no row** of either table. It cannot read another contributor's submission (by identifier, by key,
+by subject, through a join or `COPY`), the original bytes, a validation result, a dataset version, the history, a
+label set, an observation, an asset, any view or any sequence; it cannot switch the row security off.
+
+| Layer | What enforces it |
+|---|---|
+| role model (`ops/db/privileges.py`) | `RoleModel.submitter_reads` — a submitter with a read allow-list (`TWIN_CONTRIBUTOR_READS`): `apply_grants` grants `SELECT` on the allow-list only and no default privilege; `audit()` reports any other table-, column-, view- or sequence-level privilege, a default privilege, and a missing allow-list grant |
+| database (`0022`) | row-level security on `contribution_submission` and `twin_operator_designation` (enabled; not forced — the owner's views are how `twin_api` reads, and the contribution credential holds no view): policies `…_filer` (the contribution credential: rows of the verified session; the same binding as `WITH CHECK` for what it inserts), `…_registrar` (`twin_worker`: every row, as before), `…_readers` (`twin_api`, `twin_reviewer`: as before). The migration also revokes what the previous release granted, so an upgraded database has no window before the role model is re-applied |
+| readiness (`twin/schema_check.py`) | `contribution_row_security_findings`: a database without the row security, with a missing, extra or re-targeted policy, or with a contributor policy that is not bound to the verified session, is not ready — every runtime credential refuses to start |
+| API start-up (`twin/api/app.py`) | `verify_credentials`: `TWIN_CONTRIBUTION_DATABASE_URL` is refused when its role reads any relation beyond the allow-list, the state of a sequence, less than the allow-list, or a row-bound table without row security |
+
+**What did not change.** The two-credential boundary (the API files, `twin_worker` validates and registers), `0021`'s
+verified-filer trigger (it fires before the policy is checked, so its refusals are the answers a caller gets), the
+append-only guards, and the read path of a contributor's own submissions: `GET /v1/contributions…` reads through
+`twin_api` and `v_contribution_submission`, filtered by the API on the authenticated subject.
+
+**What is NOT closed (residual).** The database does not bind those *status reads* to the verified subject: `twin_api`
+is not a presenter of the `twin-session` assertion profile (`ops/db/assertions.py`), so it presents no assertion, and
+it reads every contributor's submission metadata, results, history and dataset versions (never the bytes) like every
+other table of the twin. Binding them would need (a) `twin_api` — or the contribution credential — as the presenter
+for those reads, and (b) row security on `contribution_result`, `contribution_event` and
+`contribution_dataset_version` as well, with a policy for the reviewer's `GET /v1/reference-label-sets`. That is a
+change to the read credential's model, not to this slice: recorded, not attempted. The ownership rule of §3 is
+therefore enforced by the API for reads (tested: another contributor's submission is the 404 of an unknown one) and
+by the database for filing.
+
+Tests: `twin/tests/test_contribution_credential_least_privilege.py` (direct SQL on the real credential: what it can
+and cannot read and write; drift reported, refused and repaired; a version-21 database with the previous release's
+grants upgrades additively to the schema, policies and privileges of a fresh install).
 
 Open privacy points — proposed to the coordinator for `docs/privacy/*` (they are not decided here): the retention of
 submissions and of the original bytes of rejected and quarantined files (kept indefinitely today: the tables are
@@ -390,6 +438,20 @@ Evidence (logs, JUnit, the demonstration transcript): `~/.local/share/pe-evidenc
 The full twin suite and the release gates were not run by this workstream (they are the coordinator's). **Every
 figure a test computes is on synthetic fixtures: none is accuracy evidence.**
 
+## 11a. Verification of 2026-12-06 (after the M7 checkpoint `85389df`)
+
+| What | Where |
+|---|---|
+| Two tests of §11 failed on `85389df` and were corrected (the tests, not the product): one pinned the restricted-read list of before `0021`; one filed rows on the contribution credential without the verified session `0021` requires | `twin/tests/test_contributions.py` |
+| Contract rules that had one example or none — every binary signature, delimiter and quoting, header normalisation without aliases, the number and time grammar, formula-like text in every free-text column, each required column and each row-level reason code of both purposes, the row bound of an observation file; and with the database: a byte-order mark end to end, every supported CRS with its transformation, an ended building identity, eight identical submissions at once | `twin/tests/test_contribution_contract_rules.py` |
+| A defect found by those tests and fixed: numbers and the CRS code were matched with `\d`, which also matches the digits of other scripts (`١٢` was read as 12.0, `EPSG:٤٣٢٦` and `EPSG:04326` as EPSG:4326). A plain decimal is ASCII and a CRS is one of the five spellings, exactly. The contract text of §5 did not change | `twin/contributions/contract.py` (`_number`, `_date`, `parse_crs`) |
+| Least privilege of the contribution credential (§9a) | `twin/tests/test_contribution_credential_least_privilege.py`; matrix and pins updated in `test_database_privilege_boundary.py`, `test_contributions.py`, `test_identity_m5_2_migration.py`, `test_verified_reviewer_identity.py` |
+| The real-process check: unauthorised submissions (no token; an ordinary user, staff, an administrator; designated but not granted; granted but not designated — refused by the database), accepted label and observation files, replay, a new immutable version, quarantined and rejected inputs, ownership, the bytes, attribution to the Weespas-verified subject | `dev/e2e/csv_contribution_e2e.py --out DIR` (62 checks; fewer than 62 fails the run) |
+
+Evidence (commands, exit codes, logs, the e2e record): `~/.local/share/pe-evidence/m7-post-checkpoint-2026-12-06/csv/`.
+The full twin suite and the release gates are the coordinator's. **Everything is synthetic; none of it is accuracy
+evidence.**
+
 ## 12. Limits of the slice
 
 - **No web interface.** The capability is the API; the upload and management screens of 12 §12c step 8 are not built.
@@ -407,13 +469,16 @@ figure a test computes is on synthetic fixtures: none is accuracy evidence.**
 - **A label file holds at most 5 000 rows.** The bound follows from the per-label advisory lock of the separation
   rule and PostgreSQL's default lock-table size; the exhaustion itself was reasoned, not reproduced (SUSPECTED). A
   larger label set is submitted as several datasets, or the rule's locking is revisited by its owner.
-- **The contribution credential reads like the API's read credential** (every table except the original bytes): the
-  submitter role model grants that. It needs far less; narrowing it is a role-model change.
+- **The contribution credential read like the API's read credential** — CLOSED 2026-12-06 (twin `0022`, §9a): it
+  reads four tables, two of them by row. What remains: a contributor's *status reads* go through the read credential
+  and are bound to the subject by the API, not by the database (§9a, residual).
 - **The extent check is the Kenya bounding box**, not the accepted processing extents of M3.
 - **Quantities are not catalogued**; units are an allow-list. A reference-measurement standard per quantity is future
   work.
 - **Processing is serial** (one advisory lock) and sized for files of at most 50 000 rows. No latency or throughput
   target is stated or measured (ADC-12 / M16).
-- **A real-process check was not added** (`dev/e2e` style, with a live Weespas): the route is exercised through the
-  test double of the session authority that the other twin API tests use.
+- **A real-process check was missing** — ADDED 2026-12-06: `dev/e2e/csv_contribution_e2e.py` (§11a) drives the route
+  over HTTP with the real Weespas process as session authority, the real twin API on the three production
+  credentials and the real worker process. It is an engineering check on a throwaway stack with synthetic accounts
+  and test-only designations; it is not part of `ci/test-backend.sh` (it is run like `ws2_identity_e2e.py`).
 - **Retention and erasure** of submissions are undecided (§9).

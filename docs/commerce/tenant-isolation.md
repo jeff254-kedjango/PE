@@ -133,6 +133,21 @@ everybody is refused. The reviewer is the subject Weespas verified from the oper
 designation. A refusal is recorded (`shop_building_review_refused`). The WP-C7 contract defines no "reject"; only
 acceptance exists and is gated.
 
+**Enforced by the database as well (post-checkpoint hardening, 2026-12-06, on `85389df`; uncommitted, awaiting
+review).** Until then the designation was checked by the application only, and a holder of the
+`commerce_references` credential could write an acceptance with plain SQL. Now: the session authority issues a
+`building_review` assertion for the reviewer's own token (key profile `commerce-review`, presenter
+`commerce_references` only); `accept_review` presents it in the acceptance's transaction; the guards
+`trg_shop_building_reviews_acceptance` and `trg_business_identity_events_acceptance` (role-model guards: start-up
+refuses a database without them) refuse a review that becomes `accepted`, and an acceptance event not attributed to
+the verified reviewer, unless that subject's latest designation row is a `designate` in force. Nothing about the
+designation process, the reviewer's powers or the review states changed. Evidence:
+`commerce/tests/test_od30_database_enforcement_postgres.py` (the defect reproduced with the guard off; refused with
+no / forged / altered / expired / misdirected assertions, another subject, no designation, a withdrawn or
+not-yet-effective one, another credential; a designated reviewer accepts once, attributed, `business_id` unchanged).
+Residual by design of OD-28: the same credential applies twin reference results to shops and can therefore still
+write a shop's building reference directly (docs/production-readiness/DATABASE_IDENTITY_ASSERTIONS.md §3).
+
 ## 7. Upgrade and operations
 
 - `python -m PE.commerce.scripts.db_migrate apply` installs everything above, additively and idempotently, under the

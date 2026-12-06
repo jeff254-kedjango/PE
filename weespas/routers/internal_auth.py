@@ -41,6 +41,7 @@ tenant-scoped). Not configured → no assertion (the callers' databases then ope
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hmac
 import logging
 import weakref
@@ -79,6 +80,10 @@ class IntrospectRequest(BaseModel):
     # M7: the CALLER's presenter key (an RSA public JWK). The database assertion is bound to it (cnf): only the
     # process holding its private half can present the assertion to its database. Absent → no assertion.
     cnf: Optional[dict] = None
+    # The purpose of the database assertion the caller needs for THIS token. Default: the caller's ordinary one
+    # (Commerce: tenant; twin: session). Commerce may ask for `building_review` (OD-30: the references operator tool,
+    # for the reviewer's own token). Anything else, or from another caller: no assertion.
+    purpose: Optional[str] = Field(default=None, max_length=32)
 
 
 def _configured_callers() -> dict[str, str]:
@@ -143,10 +148,11 @@ async def introspect(body: IntrospectRequest,
                      x_service_secret: Optional[str] = Header(default=None),
                      db: Session = Depends(get_authority_db)):
     caller = _authenticate(x_service_secret)
-    return await anyio.to_thread.run_sync(_introspect, caller, body.token, db, body.cnf, limiter=_limiter())
+    return await anyio.to_thread.run_sync(_introspect, caller, body.token, db, body.cnf, body.purpose,
+                                          limiter=_limiter())
 
 
-def _introspect(caller: str, token: str, db: Session, cnf: Optional[dict] = None):
+def _introspect(caller: str, token: str, db: Session, cnf: Optional[dict] = None, purpose: Optional[str] = None):
     try:
         payload = _decode_token(token)
     except JWTError:
@@ -168,21 +174,32 @@ def _introspect(caller: str, token: str, db: Session, cnf: Optional[dict] = None
     role = user.role.value if isinstance(user.role, UserRole) else (user.role or "user")
     sid = decision.session.id if decision.session else None
     answer = {"active": True, "sub": user.id, "sid": sid, "ae": int(user.auth_epoch or 0), "role": role}
-    assertion = _db_assertion(caller, user.id, sid, role, cnf)
+    assertion = _db_assertion(caller, user.id, sid, role, cnf, purpose)
     if assertion is not None:
         answer["db_assertion"] = assertion
     return answer
 
 
 _DB_AUDIENCE = {COMMERCE: (assertions.AUD_COMMERCE, "tenant"), TWIN: (assertions.AUD_TWIN, "session")}
+# The purposes a caller may ask for besides its default: the audience still follows from the authenticated caller,
+# and the subject is always the token's — a caller chooses neither.
+BUILDING_REVIEW = "building_review"
+_EXTRA_PURPOSES = {COMMERCE: (BUILDING_REVIEW,)}
 
 
-def _db_assertion(caller: str, sub: str, sid: Optional[str], role: str, cnf: Optional[dict]) -> Optional[str]:
+def _db_assertion(caller: str, sub: str, sid: Optional[str], role: str, cnf: Optional[dict],
+                  purpose: Optional[str] = None) -> Optional[str]:
     """The database assertion for the CALLER's database (its audience follows from the authenticated caller), bound
     to the caller's presenter key (cnf)."""
     target = _DB_AUDIENCE.get(caller)
     if target is None or cnf is None:
         return None
+    review = False
+    if purpose is not None and purpose != target[1]:
+        if purpose not in _EXTRA_PURPOSES.get(caller, ()):
+            logger.warning("introspect.purpose_not_allowed caller=%s", caller)
+            return None
+        review = True
     try:
         cnf = assertions.valid_jwk(cnf)
     except ValueError:
@@ -194,6 +211,13 @@ def _db_assertion(caller: str, sub: str, sid: Optional[str], role: str, cnf: Opt
     extra = {"sid": sid} if sid else {}
     if caller == TWIN:
         extra["rol"] = role
+    if review:
+        # OD-30: the same key under its review key id — registered for `building_review` presented by the references
+        # operator credential only (ops/db/assertions.py PROFILES["commerce-review"]). The authority asserts WHO the
+        # reviewer is; whether that account is DESIGNATED is the Commerce database's own check.
+        kid = (settings.authority_db_assertion_review_kid or "").strip() or f"{signer.kid}.review"
+        return dataclasses.replace(signer, kid=kid).mint(audience=target[0], purpose=BUILDING_REVIEW, subject=sub,
+                                                         extra=extra, cnf=cnf)
     return signer.mint(audience=target[0], purpose=target[1], subject=sub, extra=extra, cnf=cnf)
 
 

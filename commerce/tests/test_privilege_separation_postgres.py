@@ -92,6 +92,18 @@ def _provisioned(owner_of_db: str | None = None) -> Sep:
     return sep
 
 
+_AUTHORITY: dict = {}
+
+
+def _principal(sep: Sep, sub: str):
+    """The tenant scope of `sub` on `sep` as the API binds it: with the session authority's assertion — signed here
+    by the key _provision registered in THIS database (the suite-wide harness key is not registered in it)."""
+    from PE.commerce.core import tenancy
+    from PE.ops.db import assertions as A
+    return tenancy.principal_scope(sub, _AUTHORITY[sep.name].mint(
+        audience=A.AUD_COMMERCE, purpose="tenant", subject=sub, cnf=A.process_presenter().jwk()))
+
+
 def _provision(sep: Sep, **kw) -> None:
     """Provision as production does — the role model, the verifier (pe_auth) — and register the session authority's
     PUBLIC key for this database (M7 security hardening: python -m PE.ops.db assertion-key-register --profile
@@ -102,6 +114,7 @@ def _provision(sep: Sep, **kw) -> None:
         P.provision(c, sep.model, log=lambda *_: None, **kw)
         if not c.execute(text("SELECT 1 FROM pe_auth.issuer_key WHERE kid = :k"), {"k": f"auth-{sep.name}"}).first():
             _signer, public = A.generate_signer(f"auth-{sep.name}", A.ISSUER_AUTHORITY)
+            _AUTHORITY[sep.name] = _signer           # this database's stand-in for the session authority
             A.register_key(c, kid=f"auth-{sep.name}", issuer=A.ISSUER_AUTHORITY, audience=A.AUD_COMMERCE,
                            public_pem=public, purposes=["tenant"], presenters=[sep.model.readwrite[0]])
     eng.dispose()
@@ -226,6 +239,7 @@ def test_production_start_up_refuses_without_a_session_authority_key_in_force(in
     finally:
         with eng.begin() as c:                                 # a new key (a revocation is final): the fixture serves again
             _signer, public = A.generate_signer(f"auth2-{installed.name}", A.ISSUER_AUTHORITY)
+            _AUTHORITY[installed.name] = _signer
             A.register_key(c, kid=f"auth2-{installed.name}", issuer=A.ISSUER_AUTHORITY, audience=A.AUD_COMMERCE,
                            public_pem=public, purposes=["tenant"], presenters=[installed.model.readwrite[0]])
         eng.dispose()
@@ -329,7 +343,7 @@ def test_backup_as_the_backup_role_and_a_restore_drill(installed, tmp_path):
     with sessionmaker(bind=rt)() as db:
         # OD-27 (2026-12-05): the runtime role writes only as a verified principal — the seller for its catalogue,
         # the buyer for the sale (core/tenancy.py) — as the API does.
-        tenancy.bind(db, tenancy.principal_scope(f"seller-{tag}"))
+        tenancy.bind(db, _principal(installed, f"seller-{tag}"))
         seller = Seller(user_uuid=f"seller-{tag}", display_name="Drill Seller")
         db.add(seller)
         db.flush()
@@ -342,7 +356,7 @@ def test_backup_as_the_backup_role_and_a_restore_drill(installed, tmp_path):
         proximity.set_location(li, -1.2921, 36.8219)
         db.add(li)
         db.commit()
-        tenancy.bind(db, tenancy.principal_scope(f"buyer-{tag}"))
+        tenancy.bind(db, _principal(installed, f"buyer-{tag}"))
         order = settlement.open_order(db, f"buyer-{tag}", li.id, offer_cents=None, idem_key=f"o-{tag}")
         settled = settlement.settle(db, f"buyer-{tag}", order.id, idem_key=f"s-{tag}")
         assert settled.status == "SETTLED"

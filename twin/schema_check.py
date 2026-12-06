@@ -50,6 +50,8 @@ TABLES_BY_VERSION = {
     # 18 adds no table: row-level security on eight existing tables and the audited reviewer read
     # (row_security_findings below).
     21: ("twin_operator_designation", "restricted_read_request", "match_label_set_legacy"),
+    # 22 adds no table: row-level security on contribution_submission and twin_operator_designation for the
+    # contribution credential (contribution_row_security_findings below).
 }
 # The spatial indexes queries depend on: (version, index, table, access method).
 SPATIAL_INDEXES = (
@@ -126,6 +128,8 @@ def findings(conn: Connection, model: P.RoleModel = P.TWIN, *, expected_version:
             out.append(f"spatial index {idx} on {table} is {'missing' if am is None else am}, expected {method}")
     if want >= P.TWIN_ROW_SECURITY_VERSION:
         out += row_security_findings(conn, model, version=want)
+    if want >= P.TWIN_CONTRIBUTION_ROW_SECURITY_VERSION:
+        out += contribution_row_security_findings(conn, model)
     # A transformation round trip proves the PROJ grids and pipelines the schema relies on work.
     try:
         err = _scalar(conn, """SELECT ST_Distance(p, ST_Transform(ST_Transform(p, 32737), 4326))
@@ -195,6 +199,52 @@ def row_security_findings(conn: Connection, model: P.RoleModel = P.TWIN, *, vers
         if assertions.installed_version(conn) != assertions.VERSION:
             out.append("the database assertion verifier (pe_auth) is missing or outdated: provision the role model "
                        "(python -m PE.ops.db provision --service twin)")
+    return out
+
+
+def contribution_row_security_findings(conn: Connection, model: P.RoleModel = P.TWIN) -> list[str]:
+    """Migration 0022 (M7 least privilege): the contribution credential reads only the submissions and the designation
+    of the database-verified session. A twin database where one of the two tables lacks row security, a policy of
+    P.TWIN_CONTRIBUTION_ROW_SECURITY is missing or applies to other roles or commands, the contributor's policy
+    restricts nothing or does not read the verified session, or an extra policy exists (a PERMISSIVE one would open
+    every row), is not ready. Catalogs only."""
+    out: list[str] = []
+    s = model.schema
+    prefix = model.owner[: -len("twin_owner")] if model.owner.endswith("twin_owner") else ""
+    wanted = P.TWIN_CONTRIBUTION_ROW_SECURITY
+    enabled = {name for (name,) in conn.execute(text("""
+        SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = :s AND c.relname = ANY(:t) AND c.relkind IN ('r', 'p') AND c.relrowsecurity"""),
+        {"s": s, "t": list(wanted)})}
+    policies: dict = {}
+    for table, name, cmd, permissive, roles, qual, check in conn.execute(text("""
+            SELECT c.relname, p.polname, p.polcmd::text, p.polpermissive,
+                   ARRAY(SELECT CASE WHEN r = 0 THEN 'public' ELSE pg_get_userbyid(r) END FROM unnest(p.polroles) r ORDER BY 1),
+                   coalesce(pg_get_expr(p.polqual, p.polrelid), ''), coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '')
+              FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = :s AND c.relname = ANY(:t)"""), {"s": s, "t": list(wanted)}):
+        policies.setdefault(table, {})[name] = (cmd, permissive, list(roles), qual, check)
+    for t, specs in wanted.items():
+        if t not in enabled:
+            out.append(f"row-level security is not enabled on {t} (the contribution credential would read every row)")
+        have = policies.get(t, {})
+        want = {f"{t}_{suffix}": (cmd, sorted(prefix + r for r in roles), restricts) for suffix, cmd, roles, restricts in specs}
+        for extra in sorted(set(have) - set(want)):
+            out.append(f"unexpected row-security policy {extra} on {t}")
+        for name, (cmd, roles, restricts) in want.items():
+            if name not in have:
+                out.append(f"row-security policy {name} on {t} is missing")
+                continue
+            got_cmd, permissive, got_roles, qual, check = have[name]
+            if (got_cmd, got_roles, permissive) != (cmd, roles, True):
+                out.append(f"row-security policy {name} on {t} applies to {got_cmd}/{','.join(got_roles)}, "
+                           f"expected {cmd}/{','.join(roles)}")
+            if restricts:
+                # the contributor's policy: bound to the verified session, in what it reads AND in what it writes
+                for expr in ((qual, check) if cmd == "*" else (qual,)):
+                    if "twin_verified_session()" not in expr:
+                        out.append(f"row-security policy {name} on {t} is not bound to the verified session")
+                        break
     return out
 
 

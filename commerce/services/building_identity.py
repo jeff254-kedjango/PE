@@ -102,6 +102,7 @@ import re
 from pathlib import Path
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from PE.commerce.core.database import utcnow
@@ -614,6 +615,10 @@ def accept_review(db: Session, review_id: str, *, actor: str, reviewer: "Verifie
         found = db.query(ShopBuildingReview.shop_id).filter(ShopBuildingReview.id == review_id).one_or_none()
         if found is None:
             raise Refused("no open review with that id")
+        # OD-30 at the DATABASE (post-checkpoint hardening): the reviewer's `building_review` assertion is presented in
+        # THIS transaction; the acceptance guard on shop_building_reviews refuses the write without a verified,
+        # designated reviewer — whatever this process believes (core/rls.py REVIEW_GUARD_DDL).
+        reviewer_authority.present(db, reviewer)
         shop = _lock_shops(db, [found[0]])[found[0]]             # the shop first: the order every writer uses
         review = (db.query(ShopBuildingReview).filter(ShopBuildingReview.id == review_id)
                   .populate_existing().with_for_update().one_or_none())
@@ -652,6 +657,16 @@ def accept_review(db: Session, review_id: str, *, actor: str, reviewer: "Verifie
         if shop.business_id != business_before:          # cannot happen: nothing above writes it
             raise RuntimeError("a building review must never change a shop's business")
         db.commit()
+    except DBAPIError as exc:
+        db.rollback()
+        if getattr(exc.orig, "pgcode", None) in ("42501", "28000"):
+            # the DATABASE refused: no valid building_review assertion, or no designation in force at commit time
+            message = str(exc.orig).splitlines()[0]
+            refused = reviewer_authority.ReviewerRefused(f"the database refused the acceptance ({message})",
+                                                         subject=reviewer.subject, evidence=reviewer.evidence())
+            _record_refusal(db, review_id, label=label, refused=refused)
+            raise Refused(f"not authorised: {refused.reason}") from None
+        raise
     except Exception:
         db.rollback()                                # also releases the row locks of a refusal
         raise

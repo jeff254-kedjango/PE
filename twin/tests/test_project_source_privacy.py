@@ -183,6 +183,68 @@ def test_nothing_personal_in_a_project_held_document_reaches_any_output(tmp_path
     found += got + leaks("3D tiles builder log", "\n".join(map(str, tile_log)).encode())
     assert tiles > 3
 
+    # 4b. (M7 post-checkpoint) the downstream boundaries steps 3 – 4 did not reach: the identity map exported from the
+    #     registry, the 3D output built WITH the admitted project-held identities (wsp_id / building_ref metadata,
+    #     manifest, journal, build report), that output AS THE API SERVES IT (scene description, every tileset, every
+    #     tile as GLB and in its wire form), and the API routes of step 3's buildings that were not read there:
+    #     the GeoJSON search, reference resolution, match proposals and the review queue
+    d.match()
+    eng = db.api()
+    try:
+        with eng.connect() as conn:
+            from PE.twin.tiles3d import identity as tile_identity
+            map_doc, map_stats = tile_identity.export_from_registry(conn, d.rid, "test", "disposable test registry (SYNTHETIC)")
+            conn.rollback()
+            xref_keys = [tuple(r) for r in conn.exec_driver_sql(
+                "SELECT source_id, external_id FROM asset_xref WHERE source_id = 'footprints.project_held' ORDER BY 2")]
+    finally:
+        eng.dispose()
+    (tmp_path / "identity-map.json").write_text(json.dumps(map_doc))
+    found += leaks("3D identity map", json.dumps(map_doc).encode())
+    id_log: list = []
+    builder.build(run_dir, tmp_path / "tiles-id", S.write_grids(tmp_path / "elevation-id"), counties=(MB,), workers=1,
+                  max_per_tile=6, parent_keep=3, subtree_max_tiles=3, identity_map=tmp_path / "identity-map.json",
+                  geoid_dir=S.write_geoid(tmp_path / "geoid-id"), log=id_log.append)
+    got, id_files = scan_tree(tmp_path / "tiles-id")
+    found += got + leaks("3D tiles (with identities) builder log", "\n".join(map(str, id_log)).encode())
+    id_rows = S.table_rows(tmp_path / "tiles-id")
+    project_in_tiles = {r["wsp_id"] for r in id_rows.values() if r.get("wsp_id") and r["canonical_source"] == "project"}
+    api = Api(_Ops(db), keys, env={"TWIN_TILES3D_ROOT": str(tmp_path / "tiles-id")})
+    try:
+        from PE.twin.tiles3d import wire
+        user, staff = api.user(), api.staff()
+        served = [("API /v1/3d", api.client.get("/v1/3d", headers=user))]
+        tile_manifest = S.manifest(tmp_path / "tiles-id")
+        paths = ["tileset.json"]
+        for county, cm in sorted(tile_manifest["counties"].items()):
+            if cm["tiles"]:
+                paths += [f"{county}/tileset.json"] + [f"{county}/{t['uri']}" for t in cm["tilesets"] + cm["tiles"]]
+        for path in paths:
+            served.append((f"API 3D {path}", api.client.get(f"/v1/3d/tiles/{path}", headers=user)))
+            if path.endswith(".glb"):
+                r = api.client.get(f"/v1/3d/tiles/{path}", headers={**user, "Accept-Encoding": "gzip", "Accept": wire.MEDIA_TYPE})
+                assert r.status_code == 200, (path, r.text)
+                found += leaks(f"API 3D {path} (wire form, decoded)",
+                               wire.decode(r.content) if r.headers["content-type"] == wire.MEDIA_TYPE else r.content)
+        lon, lat = F.rect(MB, 605, 205, 0, 0)[0]                                      # inside P_ONLY
+        served.append(("API search", api.client.post("/v1/assets/search", headers=user, json={
+            "geometry": {"type": "Point", "coordinates": [lon, lat]}, "radius_m": 400, "status": "any"})))
+        for source_id, external_id in xref_keys:
+            served.append((f"API xref resolve {external_id}", api.client.get(
+                "/v1/xrefs/resolve", headers=staff, params={"source_id": source_id, "external_id": external_id})))
+        proposals = api.client.get("/v1/match-proposals", headers=staff, params={"state": "any"})
+        served += [("API match proposals", proposals), ("API review queue", api.client.get("/v1/review-queue", headers=staff))]
+        for p in proposals.json()["items"]:
+            served.append((f"API proposal {p['proposal_uid']}", api.client.get(f"/v1/match-proposals/{p['proposal_uid']}", headers=staff)))
+        for where, r in served:
+            assert r.status_code == 200, (where, r.text)
+            found += leaks(where, r.content) + leaks(where + " (headers)", "\n".join(f"{k}: {v}" for k, v in r.headers.items()).encode())
+    finally:
+        api.close()
+    # the coverage is real: project-held buildings ARE in those tiles under their identities, and were resolved
+    assert id_files > 3 and map_stats["pairs"] >= 1 and project_in_tiles and project_in_tiles <= set(project_wsp)
+    assert xref_keys and proposals.json()["count"] >= 1 and len(served) > len(paths) + 3 + len(xref_keys)
+
     # 5. every log record of the whole test (pipeline, importer, registration, API, audit events)
     found += leaks("log records", "\n".join(r.getMessage() for r in caplog.records).encode())
 

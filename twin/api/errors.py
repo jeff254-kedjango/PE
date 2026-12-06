@@ -13,6 +13,7 @@
     429 rate_limited           a per-process limit was reached (twin/api/limits.py)
     503 authorization_unavailable | review_writes_unavailable | contribution_writes_unavailable | database_unavailable
         | authentication_not_configured
+        | content_stale    3D building tiles built before a change of the identity registry (twin/api/tiles3d.py)
 """
 from __future__ import annotations
 

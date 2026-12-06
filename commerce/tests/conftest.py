@@ -165,6 +165,22 @@ def _pg_template():
     from PE.commerce.core import tenancy as _t
     _t.ASSERTION_SOURCE = lambda sub: signer.mint(audience=A.AUD_COMMERCE, purpose="tenant", subject=sub,
                                                   cnf=A.process_presenter().jwk())
+    # OD-30 at the database: the acceptance guard needs the authority's `building_review` assertion (the same key under
+    # its review key id, profile commerce-review). HARNESS ONLY: besides commerce_references — the one presenter of
+    # production — the suite's fixture role (commerce_app) may present it, because the suite calls accept_review
+    # directly on its fixture session (CALLER_SESSION_HOOK below). The production binding — references only, and
+    # commerce_app refused — is proven on a production-provisioned database in tests/test_od30_database_enforcement_postgres.py.
+    import dataclasses
+
+    from PE.commerce.services import reviewer_authority as _ra
+    review_signer = dataclasses.replace(signer, kid=signer.kid + ".review")
+    prefix = model.owner[: -len("commerce_owner")]
+    with create_engine(tmpl_url).begin() as c:
+        A.register_key(c, kid=review_signer.kid, issuer=A.ISSUER_AUTHORITY, audience=A.AUD_COMMERCE,
+                       public_pem=public_pem, purposes=["building_review"],
+                       presenters=[prefix + "commerce_references", model.readwrite[0]], max_lifetime_s=300)
+    _ra.ASSERTION_SOURCE = lambda sub: review_signer.mint(audience=A.AUD_COMMERCE, purpose="building_review",
+                                                          subject=sub, cnf=A.process_presenter().jwk())
     owner = create_engine(tmpl_url.set(username=model.migrator, password=None))
 
     @event.listens_for(owner, "connect")
@@ -195,6 +211,7 @@ def _pg_template():
     owner.dispose()
     yield admin, tmpl_url, name, model
     _t.ASSERTION_SOURCE = None
+    _ra.ASSERTION_SOURCE = None
     with admin.connect() as c:
         c.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
         for role in reversed(model.all_roles):

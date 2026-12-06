@@ -87,8 +87,9 @@ def _unavailable(reason: str) -> AuthorityUnavailable:
     return AuthorityUnavailable(reason)
 
 
-def check(token: str, payload: dict) -> Answer:
-    """Ask the authority about `token` (already verified offline; `payload` is its claims)."""
+def check(token: str, payload: dict, *, purpose: Optional[str] = None) -> Answer:
+    """Ask the authority about `token` (already verified offline; `payload` is its claims). ``purpose``: the purpose
+    of the database assertion wanted for this token (None: the tenant assertion; "building_review": OD-30)."""
     if not settings.session_authority_required:
         return Answer(active=True)
     secret = settings.weespas_introspection_secret
@@ -101,7 +102,8 @@ def check(token: str, payload: dict) -> Answer:
             # only THIS process can present (ops/db/assertions.py, proof of possession)
             from PE.ops.db import assertions
             resp = _http().post(settings.session_authority_introspect_url,
-                                json={"token": token, "cnf": assertions.process_presenter().jwk()},
+                                json={"token": token, "cnf": assertions.process_presenter().jwk(),
+                                      **({"purpose": purpose} if purpose else {})},
                                 headers={"X-Service-Secret": secret})
             break
         except (httpx.ConnectError, httpx.RemoteProtocolError) as exc:

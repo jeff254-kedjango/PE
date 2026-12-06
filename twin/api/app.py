@@ -229,6 +229,18 @@ _WRITER_MEMBERSHIPS = """
 _READS_CONTRIBUTED_FILES = """
     SELECT coalesce((SELECT has_table_privilege(c.oid, 'SELECT') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                       WHERE n.nspname = 'public' AND c.relname = 'contribution_original'), false)"""
+# twin 0022: what this credential may SELECT among the twin's own tables and views (a privilege on the relation or on
+# one of its columns) and the sequences whose state it may read, and which of its readable tables have row security.
+_READABLE_RELATIONS = """
+    SELECT c.relname::text, c.relkind::text, c.relrowsecurity
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e' AND d.classid = 'pg_class'::regclass)
+       AND (has_table_privilege(c.oid, 'SELECT') OR has_any_column_privilege(c.oid, 'SELECT'))
+     ORDER BY 1"""
+_READABLE_SEQUENCES = """
+    SELECT count(*) FROM pg_sequence s JOIN pg_class c ON c.oid = s.seqrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND has_sequence_privilege(s.seqrelid, 'SELECT')"""
 # twin 0021: the reviewer files requests only; the audit trail is written by the audited-read functions.
 REVIEW_WRITE_TABLES = {"adjudication_request": ["INSERT"]}
 # twin 0021: the audited read of a restricted record — a committed request, then the read; the reviewer credential
@@ -276,6 +288,10 @@ def verify_credentials(read_engine, review_engine, contribution_engine=None) -> 
             writers = [r[0] for r in conn.exec_driver_sql(_WRITER_MEMBERSHIPS)]
             reads_originals = conn.exec_driver_sql(_READS_CONTRIBUTED_FILES).scalar()
             restricted_read = conn.exec_driver_sql(_EXECUTES_RESTRICTED_READ).scalar()
+            readable = [tuple(r) for r in conn.exec_driver_sql(_READABLE_RELATIONS)] \
+                if allowed is contributions.CONTRIBUTION_WRITE_TABLES else []
+            readable_sequences = conn.exec_driver_sql(_READABLE_SEQUENCES).scalar() \
+                if allowed is contributions.CONTRIBUTION_WRITE_TABLES else 0
             conn.rollback()
         if is_super:
             problems.append(f"{name}: role {user} is a superuser or may create roles / databases / bypass row security")
@@ -303,6 +319,24 @@ def verify_credentials(read_engine, review_engine, contribution_engine=None) -> 
         missing = sorted(set(allowed) - set(have))
         if missing:
             problems.append(f"{name}: role {user} cannot INSERT into {', '.join(missing)}")
+        if allowed is contributions.CONTRIBUTION_WRITE_TABLES:
+            # twin 0022: the contribution credential FILES. It reads the readiness records and — under row security,
+            # bound to the database-verified session — the submissions and the designation of the caller; it reads no
+            # other table, no view and no sequence (it used to read like the read credential).
+            names = {r[0] for r in readable}
+            beyond = sorted(names - set(contributions.CONTRIBUTION_READ_TABLES))
+            if beyond:
+                problems.append(f"{name}: role {user} may read {len(beyond)} relation(s) it does not need to file a "
+                                f"submission — {', '.join(beyond[:5])}" + (" …" if len(beyond) > 5 else ""))
+            if readable_sequences:
+                problems.append(f"{name}: role {user} may read the state of {readable_sequences} sequence(s)")
+            lacking = sorted(set(contributions.CONTRIBUTION_READ_TABLES) - names)
+            if lacking:
+                problems.append(f"{name}: role {user} cannot read {', '.join(lacking)}: a submission could not be filed")
+            unbound = sorted(r[0] for r in readable if r[0] in contributions.CONTRIBUTION_ROW_BOUND_TABLES and not r[2])
+            if unbound:
+                problems.append(f"{name}: {', '.join(unbound)} has no row-level security (twin 0022): role {user} would "
+                                "read every contributor's rows")
     return problems
 
 

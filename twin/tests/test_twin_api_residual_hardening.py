@@ -478,7 +478,10 @@ def test_reviewer_operations_are_audit_events_without_the_secrets_of_the_operati
         ("review.restricted_read", None, "asset.read_restricted")]
     assert got[0]["subject"] == "weespas-user-0007" and got[1]["subject"] == "weespas-user-0042"
     assert "synthetic check of the audit path" not in "\n".join(r.getMessage() for r in caplog.records)
-    assert api.ops.scalar("SELECT count(*) FROM restricted_access_audit WHERE reason = 'synthetic check of the audit path'") == 1
+    # twin 0021: the committed request and the read, both attributed to the verified reviewer
+    assert api.ops.rows("SELECT subject, action FROM restricted_access_audit WHERE reason = 'synthetic check of the audit "
+                        "path' ORDER BY at") == [("weespas-user-0042", "asset.read_requested"),
+                                                 ("weespas-user-0042", "asset.read_restricted")]
 
 
 # ---- limits ----------------------------------------------------------------------------------------------------------

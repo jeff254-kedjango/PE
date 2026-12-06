@@ -25,6 +25,13 @@
 > targets and sample sizes are unchanged. The statuses of P-07 and P-08 are those of §14.6; the reference environment
 > is still **NOT VERIFIED**. Everything above this line is the earlier record, kept as written.
 
+> **Addition of 2026-12-06 (M7 post-checkpoint, §16 — tree `85389df` + uncommitted changes).** A footprint withdrawn
+> through the identity lifecycle (Owner decision D-1) now leaves the static 3D tiles: the registry export pairs only
+> active identities, the builder (4.1.0, format `/4` unchanged) does not draw a candidate whose identity has ended, and
+> the API compares the served output with the registry before every building response and does not serve one that
+> draws an ended identity's footprint. No tileset was rebuilt; the accepted real output (no identity map, no identity
+> in the registry) is unaffected. Everything above this line is the earlier record, kept as written.
+
 Scope: M6 only — LoD1 buildings from the accepted M4 inventory, the M3 terrain, selection through the existing
 identity model. No M7 processing, no new data acquisition, no change to M4 / M5 data.
 
@@ -1130,3 +1137,90 @@ Reference environment: **NOT VERIFIED**. SC: **BLOCKED**. A laptop result is not
 | Production build: entry 3.3 kB gz, no static import of `maplibre` / `deck` / `luma` from the entry, no chunk cycle | PASS (checked on the built files) | `vite build` | — |
 | Browser suite (`ci/test-twin-e2e.sh`) | **NOT RUN by this work** — the lead engineer runs it with the final integrated suites | — | — |
 | Twin backend tests | not applicable: no twin file was changed | — | — |
+
+
+## 16. A withdrawn footprint and the static tiles (2026-12-06, M7 post-checkpoint)
+
+Start: `main` = `85389df`, clean. Everything of this section is in the working tree, **unstaged and uncommitted**.
+§1 – §15 are kept as written. The tile format (`pe-m6-lod1-tileset/4`), tiles, tilesets, the terrain, the identity
+lifecycle and its rules, and every database object are **unchanged** (no migration); no tileset was rebuilt and no
+real data was read. Evidence: `W` = `~/.local/share/pe-evidence/m7-post-checkpoint-2026-12-06/twin-3d-privacy/`.
+
+### 16.1 The path of a withdrawal, as traced on the checkpoint
+
+| Step | Where | On `85389df` |
+|---|---|---|
+| An incorrect footprint is withdrawn (D-1) | `twin/identity/lifecycle.py` `withdraw_incorrect_footprint` → `retire_tx`: `asset.status = 'retired'`, `valid_to`, one `retirement` lineage event with actor / reason / kind (and `replaced_by` when a replacement is named), in one transaction; `reinstate` undoes it with the same identifier | correct; covered by `test_identity_owner_decisions.py` |
+| 2D / API default answers | `twin/api/queries.py` (`status = 'active'` by default), `twin/identity/references.py` `_target` (active only) | correct |
+| Registry → identity map | `twin/tiles3d/identity.py` `export_from_registry`: `v_candidate_resolution … WHERE wsp_id IS NOT NULL` | **DEFECT**: the view carries `asset_status`, the export did not read it — a retired identity was exported as a current pair |
+| What the builder draws | `twin/tiles3d/builder.py` `build`: every candidate of the M4 run, `wsp_id` from the map (`identity.IdentityMap.resolve`) | **DEFECT** (follows): the rebuilt tiles drew the withdrawn footprint under its `wsp_id`; and with the pair merely removed it would still have been drawn, as a candidate |
+| Manifest, generation | `tileset-manifest.json` written last; an output is a directory, never overwritten (`--resume` needs identical inputs incl. the map's hash); "current" = the directory named by `TWIN_TILES3D_ROOT` when the API starts | no record of the registry state an output was built from |
+| What the API serves | `twin/api/tiles3d.py` `_load_tiles` (manifest index at start-up), `_serve` (ETag = the manifest's SHA-256 of the file, 304, gzip / wire form), `Cache-Control: no-store` on every response (`app.py`) | **GAP**: nothing compared a served output with the registry — an output built before a withdrawal was served as current indefinitely, 304 included |
+
+### 16.2 What changed
+
+| Part | Change | Where |
+|---|---|---|
+| Export | only an **active** identity is a pair; a candidate whose identity has ended (`retired`, `demolished`, `merged`, `split`) is listed under `ended` with its `wsp_id` and status; the lineage position read before the pairs is recorded (`registry_state`). The map format stays `pe-m6-identity-map/1` (both keys optional) | `identity.py` `export_from_registry`, `load` |
+| Build | a candidate listed as ended is not planned, staged or drawn — under no name; the manifest lists them (`identity.ended`, `counties.<c>.ended_not_drawn`) and the registry state (`identity.registry_state`). Builder 4.1.0; format `/4` (how a tile or a tileset is written is untouched; the manifest gains keys, and a 4.0.0 manifest without them reads as "nothing was left out") | `builder.py`, `__init__.py` |
+| Validator | an ended candidate or its `wsp_id` in any tile is a finding; `--inventory` accounts for every left-out candidate by name and refuses a list that hides one | `validate.py` |
+| Currency | `registry_currency(cursor, manifest)`: the identities of the run that have ended in the registry NOW against what the manifest says was left out — by state, not by time. `ended_in_tileset` (drawn although ended) / `reinstated_missing` (left out, active again) | `identity.py`; `python -m PE.twin.tiles3d currency <OUTPUT>` (exit 1: stale) |
+| API | before every building response (scene description, tileset, tile, 304) one read of the lineage position (`max(event_seq)`, `count(*)` of `asset_lineage` — lifecycle events only); the comparison runs when it has moved or after 60 s. An output that draws an ended identity's footprint is **not served**: `/v1/3d` → `buildings.available: false`, `unavailable_reason: stale_identity_registry`, no tileset; every tile and tileset → 503 `content_stale`, before the validators (never 304). An output that only lacks a reinstated building is served, `currency.status: stale`. Registry unreadable → 503 `database_unavailable`. `/v1/3d` states `currency` and `generation` (manifest, root tileset and identity-map hashes, registry state at build). Terrain is not gated (no identity) | `twin/api/tiles3d.py` `_Currency`, `register` |
+| Setting | `TWIN_TILES3D_SERVE_STALE=true`: serve a stale output marked as such (`currency.served_although_stale`). A start-up error in production. Used by the browser-test stack, whose fixture tiles are built once while its identity tests retire an identity | `twin/api/config.py`, `twin/e2e/stack.py` |
+
+**Refresh after a withdrawal — the normal mechanism, unchanged in kind:** `identity-map` (export) → `build` into a new
+directory → `validate --deep --inventory` → `TWIN_TILES3D_ROOT` → restart. Nothing is edited in place; the old
+directory stays as history.
+
+**HTTP caching.** Every twin API response is `no-store`; the ETag of a file is its content hash, so a tile whose
+content changed has another validator; the stale gate runs before `If-None-Match` is looked at. Tile paths are not
+generation-scoped (and need not be while nothing may be stored): if a later decision allows browser or CDN caching of
+tiles (§2, a security decision), paths must carry the generation first.
+
+### 16.3 Rules chosen here, for the Owner's review
+
+- **Every ended identity is left out, not only a D-1 withdrawal.** A corrected duplicate, a demolished, a merged and
+  a split identity are not current buildings either; drawing their candidate footprint anonymously would show what
+  the registry says has ended. For a corrected duplicate this removes the duplicate's outline and keeps the
+  survivor's.
+- **A stale output is refused, not patched.** One withdrawal anywhere in a run takes the building layer of that
+  instance offline (terrain stays) until the output is rebuilt (the three-county build and validation: about
+  20 minutes, §13.4). The alternatives — serving it marked stale, or hiding single features at request time — are
+  an availability-against-strictness choice; the first is available as a development setting only.
+- A build limited to a bbox or to some counties is judged by the whole run (the safe side).
+
+### 16.4 Verification
+
+Tree: `85389df` + the uncommitted changes of this section (and, in the same checkout, the uncommitted work of two
+other workstreams). Synthetic fixtures in disposable databases only. Focused files, not the whole twin tier (the lead
+engineer runs that).
+
+| Requirement | Status | Test (`twin/tests/`) | Evidence (`W/`) |
+|---|---|---|---|
+| The defect and the gap, on the checkpoint code | reproduced: 6 of 6 tests then written fail (first: the re-exported map still pairs the withdrawn candidate with its `wsp_id`) | `test_tiles3d_withdrawal.py` | `02-…-EXPECTED-FAIL.log` |
+| Build with a test identity → withdraw (actor, reason, kind, time, replacement on the lineage event) → export, rebuild, validate → the footprint is in no served tile (leaf, inner, GLB, wire form), no `wsp_id` column, no pick reference, no tileset, not in the scene description; default spatial answers, GeoJSON search and point resolution do not return it; the lookup of the identifier answers `retired` and leads to the replacement; asset row, ledger, admission, geometry, source reference and lineage intact; the identifier is not issued again | **PASS** | `test_a_withdrawn_footprint_is_absent_from_the_rebuilt_tileset_and_default_api_results_and_its_history_stays` | `07-final-e2-e1-focused.log` |
+| An output built before the withdrawal is recognised as stale by the running API, by a newly started one and by the status check; no tile or tileset in any representation, no 304 for a kept validator; it cannot be refreshed in place; the new output is another generation by manifest and map hash | **PASS** | `test_an_output_built_before_a_withdrawal_is_recognised_as_stale_and_is_not_served_as_current` | same |
+| An output without an identity map (the real output's state) is checked all the same | **PASS** | `test_an_output_without_an_identity_map_is_checked_against_the_registry_all_the_same` | same |
+| Reinstatement: same identifier; an output without it is flagged and served; a rebuild draws it again | **PASS** | `test_a_reinstated_identity_returns_with_the_same_identifier_and_an_output_without_it_is_flagged` | same |
+| The stale-serving setting: marked, development only, refused in production | **PASS** | `test_serving_a_stale_output_flagged_is_an_explicit_development_setting_never_a_production_one` | same |
+| Every ended status leaves export and drawing; identity-map contract; validator findings | **PASS** | `test_every_ended_identity_leaves_the_export_and_the_drawing_and_the_map_contract_is_enforced` | same |
+| `identity-map` and `currency` through the command line's entry point and a runtime credential (closes the "CLI wrapper only" item of §9 for `identity-map`) | **PASS** | `test_the_operator_commands_export_only_active_identities_and_report_a_stale_output` | same |
+| Registry unreadable → nothing served | **PASS** | `test_when_the_registry_cannot_be_read_no_building_content_is_served` | same |
+| Project-held source privacy, extended to the identity map, the 3D output built with identities, that output as served by the API (GLB and wire form, tilesets, scene description, headers), GeoJSON search, reference resolution, match proposals, review queue | **PASS** (the reader allow-list is unchanged; it also passed on the checkpoint: `01-…`) | `test_project_source_privacy.py` | same |
+| Existing 3D builder / validator / API / D-1 – D-2 tests | **PASS** | `test_tiles3d.py` (174), `test_twin_api_3d.py` (35), `test_identity_owner_decisions.py` (18) | same: 236 / 236 / 0 failed, exit 0; selection in `08-…` |
+| ruff (E9, F63, F7, F82) and bandit on the changed files | **PASS** (0 findings; the ratchet is the lead's `ci/security.sh`) | — | `06-…` |
+| Browser suite with the stack's new setting (`ci/test-twin-e2e.sh`) | **NOT RUN** | — | — |
+| The API's per-response registry read under the P-07 / P-08 procedure; `registry_currency` on a full-scale registry (4.5 million candidates) | **NOT VERIFIED** (no full-scale registration exists) | — | — |
+
+In a wider focused run (`05-…`) three tests of `test_twin_api_hardening.py` / `test_twin_api_residual_hardening.py`
+failed on restricted-read audit counts and role grants (`restricted_read_request`) — objects of another workstream's
+uncommitted changes in `twin/api/app.py`, `ops/db/privileges.py` and `twin/schema_check.py`; no file of this section
+is involved.
+
+### 16.5 Limitations
+
+- The web client shows a refused output as "No 3D building tiles are available here"; it does not show the reason
+  the API gives (`unavailable_reason`, `currency`). The client was not changed.
+- A client that already holds tiles in memory keeps them until it reloads; the API cannot recall them.
+- The 60 s bound applies only to changes that write no lineage event (a reversed resolution); every lifecycle event
+  is seen by the next request.

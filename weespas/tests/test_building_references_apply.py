@@ -392,14 +392,30 @@ def test_the_revision_follows_the_previous_one_and_the_table_is_managed():
     from PE.weespas.core.database import Base
 
     script = ScriptDirectory.from_config(Config(str(WEESPAS / "alembic.ini")))
-    # No longer the head (a0b1c2d3e4f5, property documents, follows it, then b0c1d2e3f4a5 and
-    # c1d2e3f4a5b6 — the head assertions live in tests/test_property_documents_migration.py); its own
-    # place in the chain is unchanged.
+    # No longer the head; its own place in the chain is unchanged. What follows it, in order, up to the head (the
+    # head assertions live in tests/test_property_documents_migration.py): property documents, the append-only guard
+    # on their history, row-level security, and the verified document principal (d2e3f4a5b6c7, M7 security hardening).
     heads = script.get_heads()
     assert len(heads) == 1 and heads != [REVISION]
     assert script.get_revision(REVISION).down_revision == "e8f9a0b1c2d3"
-    assert script.get_revision("a0b1c2d3e4f5").down_revision == REVISION
-    assert len(list(script.walk_revisions())) == 19
+    following, rev = [], script.get_revision(heads[0])
+    while rev.revision != REVISION:
+        following.append(rev.revision)
+        rev = script.get_revision(rev.down_revision)
+    assert following[::-1] == ["a0b1c2d3e4f5", "b0c1d2e3f4a5", "c1d2e3f4a5b6", "d2e3f4a5b6c7"]
+    # The migration MODEL, not a count somebody has to remember to bump: one unbranched chain from one base to one
+    # head, every revision file part of it (none omitted, duplicated or disconnected), no merge points.
+    revisions = list(script.walk_revisions())
+    files = sorted(p.name for p in (WEESPAS / "migrations" / "versions").glob("*.py"))
+    assert len(revisions) == len(files) == len({r.revision for r in revisions})
+    assert script.get_bases() == ["25fdd2cab350"]
+    assert all(isinstance(r.down_revision, (str, type(None))) for r in revisions)       # no merge revision
+    assert all(len(r.nextrev) <= 1 for r in revisions)                                  # no branch point
+    walked, rev = 0, script.get_revision(heads[0])
+    while rev is not None:                                                              # head → base reaches them all
+        walked += 1
+        rev = script.get_revision(rev.down_revision) if rev.down_revision else None
+    assert walked == len(revisions) == 20, "a revision was added or removed: verify its parent, then update this pin"
 
     env = (WEESPAS / "migrations" / "env.py").read_text()
     managed = set(re.findall(r'"([a-z_]+)"', re.search(r"MANAGED_TABLES = \{(.*?)\}", env, re.S).group(1)))

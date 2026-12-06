@@ -105,11 +105,21 @@ An **assertion** is a compact JWS (RS256; header `typ: pe-dba+jwt`, `kid`) with 
   verifies that the API's key signed the unlock, not the Redis entry.
 * **Superusers, the table owner (which can disable row security on its own tables) and the BYPASSRLS backup role**
   — unchanged from before.
-* **OD-30 building-review acceptance** is enforced by the application (the reviewer's own token verified by the
-  session authority, the migration-only designation table), not by this mechanism: a holder of the
-  `commerce_references` operator credential is not prevented by the database from writing an acceptance. Remediation
-  design (not implemented): a `building_review` purpose assertion issued for the reviewer's token, presented by
-  `commerce_references`, verified by a trigger on `shop_building_reviews` against `building_reviewer_designations`.
+* **OD-30 building-review acceptance — the residual recorded here on 2026-12-06 is CLOSED (post-checkpoint work on
+  `85389df`, uncommitted, awaiting Owner review).** It read: "enforced by the application …, not by this mechanism:
+  a holder of the `commerce_references` operator credential is not prevented by the database from writing an
+  acceptance." Implemented as designed: the session authority issues a `building_review` assertion for the reviewer's
+  own token (same private key, a second key id — profile `commerce-review`, presenter `commerce_references` only);
+  `accept_review` presents it in the acceptance's transaction; `trg_shop_building_reviews_acceptance` refuses a review
+  that becomes `accepted`, and `trg_business_identity_events_acceptance` an acceptance event not attributed to the
+  verified reviewer, unless the asserted subject's latest row in `building_reviewer_designations` is a `designate` in
+  force (`commerce/core/rls.py REVIEW_GUARD_DDL`; `commerce/tests/test_od30_database_enforcement_postgres.py`). The
+  designation process is unchanged: append-only, migration credential only, nobody by default.
+  **What remains, by design of OD-28:** `commerce_references` is also the credential that APPLIES twin reference
+  results to shops (`pe_references_update`), so its holder can still write a shop's building reference directly —
+  the guard guarantees that no *acceptance* (the review's state, its event in the business log) exists without a
+  verified designated reviewer, not that the operator credential cannot move a shop. Binding the apply path to a
+  verified twin result would be a new control and is not part of OD-30.
 
 ## 4. Operations
 
@@ -121,8 +131,10 @@ Provisioning order (a new database or an upgrade):
 2. Keys — per environment, never shared between environments:
    * `python -m PE.ops.db.assertion_keys generate --private <issuer-key.pem> --public <issuer-key.pub.pem>`
    * `python -m PE.ops.db assertion-key-register --service <svc> --database <name> --profile <profile> --kid <kid>
-     --public-key <issuer-key.pub.pem>` with profiles `commerce-tenant` (authority → Commerce), `twin-session`
-     (authority → twin), `weespas-api`, `weespas-worker`.
+     --public-key <issuer-key.pub.pem>` with profiles `commerce-tenant` (authority → Commerce), `commerce-review`
+     (authority → Commerce, OD-30 acceptances: the SAME public key registered under the review key id — by default
+     `<kid>.review`, or `AUTHORITY_DB_ASSERTION_REVIEW_KID`), `twin-session` (authority → twin), `weespas-api`,
+     `weespas-worker`. Without the `commerce-review` key no building review can be accepted (fail closed).
 3. Issuer configuration: Weespas authority `AUTHORITY_DB_ASSERTION_KEY_PATH` / `_KID` (`_TTL_S`, default 120);
    Weespas API `DB_ASSERTION_KEY_PATH` / `_KID`, `DB_ASSERTION_ISSUER=weespas-api`; Weespas workers the same with
    `weespas-worker` and the workers' key.

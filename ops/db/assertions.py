@@ -100,6 +100,13 @@ ISSUER_WEESPAS_WORKER = "weespas-worker"
 PROFILES: dict[str, dict] = {
     "commerce-tenant": {"service": "commerce", "issuer": ISSUER_AUTHORITY, "audience": AUD_COMMERCE,
                         "purposes": ("tenant",), "presenters": ("commerce_app",)},
+    # OD-30 (post-checkpoint, 2026-12-06): a building-review acceptance is written by the references operator
+    # credential ONLY under an assertion of this purpose, for the reviewer whose own token the authority verified.
+    # The authority signs it with the same private key under a SECOND kid (<kid>.review): one key id = one
+    # (purposes, presenters) binding, so a tenant assertion can never be presented by commerce_references and a
+    # review assertion never by commerce_app.
+    "commerce-review": {"service": "commerce", "issuer": ISSUER_AUTHORITY, "audience": AUD_COMMERCE,
+                        "purposes": ("building_review",), "presenters": ("commerce_references",)},
     "twin-session": {"service": "twin", "issuer": ISSUER_AUTHORITY, "audience": AUD_TWIN,
                      "purposes": ("session",), "presenters": ("twin_reviewer", "twin_contributor")},
     "weespas-api": {"service": "weespas", "issuer": ISSUER_WEESPAS_API, "audience": AUD_WEESPAS,

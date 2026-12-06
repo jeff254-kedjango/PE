@@ -40,6 +40,7 @@ from typing import Literal, Optional
 from fastapi import Depends, Header, Query, Request
 from starlette.concurrency import run_in_threadpool
 
+from PE.ops.db import privileges as P
 from PE.twin.contributions import contract as C
 from PE.twin.contributions import service as S
 
@@ -49,6 +50,11 @@ from .errors import ApiError
 
 logger = logging.getLogger("twin.api")
 CONTRIBUTION_WRITE_TABLES = {"contribution_submission": ["INSERT"], "contribution_original": ["INSERT"]}
+# twin 0022: ALL the contribution credential reads — the readiness records, and (rows of the database-verified session
+# only: row-level security) what it filed and the designation that lets it file. app.verify_credentials refuses a
+# credential that reads more, less, or without the row security.
+CONTRIBUTION_READ_TABLES = P.TWIN_CONTRIBUTOR_READS
+CONTRIBUTION_ROW_BOUND_TABLES = tuple(P.TWIN_CONTRIBUTION_ROW_SECURITY)
 _DECLARATION_HEADER_MAX = 8_192
 
 

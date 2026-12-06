@@ -9,13 +9,19 @@
   python -m PE.twin.tiles3d inspect <DIRECTORY> [--deep] [--json FILE]      (tiles without a manifest; read-only)
   python -m PE.twin.tiles3d terrain-verify <TERRAIN_DIR> [--inputs <DSM_DIR>] [--json FILE]
   python -m PE.twin.tiles3d identity-map <PROCESSING_RUN_ID> --out FILE     (reads the registry of TWIN_DATABASE_URL)
+  python -m PE.twin.tiles3d currency <OUTPUT>                               (reads the registry of TWIN_DATABASE_URL)
 
 build     writes <OUTPUT>/<county>/tiles/*.glb, <county>/tileset.json, tileset.json, tileset-manifest.json and
           build-report.json. It never writes into an output it did not start, and never overwrites one without
           --resume. --bbox (repeatable) limits the build to candidates whose centroid is in one of the boxes (pilots).
 identity-map  exports the candidate -> wsp_id pairs the identity registry holds for a run (a SELECT; nothing is
           issued). The scope written is "registry" for a production database (TWIN_ENV=production) and "test" for
-          any other: tiles built from a test registry say so and are refused by a production API.
+          any other: tiles built from a test registry say so and are refused by a production API. Only ACTIVE
+          identities are pairs; a candidate whose identity has ended (a withdrawn incorrect footprint, …) is listed
+          as `ended` and the build leaves it out.
+currency  compares a built output with the registry as it is now (a SELECT): stale when the output draws a
+          footprint whose identity has ended since, or lacks one that was reinstated. The API makes the same
+          comparison before every building response and does not serve the first kind (14 §16).
 validate  checks an output against its manifest; --deep decodes every tile (geometry, winding, metadata);
           --inventory also reconciles every candidate with the M4 run.
 Exit status: 0 success / no findings, 1 findings or a failed build, 2 usage.
@@ -118,6 +124,30 @@ def _cmd_identity_map(a) -> int:
     return 0
 
 
+def _cmd_currency(a) -> int:
+    """Exit 0: the output agrees with the registry. Exit 1: it is stale (what differs is printed)."""
+    import os
+
+    from PE.twin import db as twin_db
+
+    from . import identity
+    try:
+        manifest = json.loads((a.out / "tileset-manifest.json").read_text())
+    except (OSError, ValueError) as exc:
+        raise Tiles3DError(f"{a.out}: no readable tileset-manifest.json ({type(exc).__name__})") from None
+    engine = twin_db.runtime_engine(os.environ, application_name="twin-tiles3d-currency", pool_size=1)
+    try:
+        with engine.connect() as conn:
+            cur = conn.connection.cursor()
+            cur.execute("SET TRANSACTION READ ONLY")
+            state = identity.registry_currency(cur, manifest)
+            conn.rollback()
+    finally:
+        engine.dispose()
+    print(json.dumps({"out": str(a.out), **state}, indent=1))
+    return 0 if state["status"] == "current" else 1
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m PE.twin.tiles3d", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -170,6 +200,10 @@ def main(argv=None) -> int:
     p.add_argument("processing_run_id")
     p.add_argument("--out", type=Path, required=True)
     p.set_defaults(fn=_cmd_identity_map)
+    p = sub.add_parser("currency", help="is a built output current with the identity registry? (exit 1: stale — an "
+                                        "identity it draws has ended, or one it left out was reinstated)")
+    p.add_argument("out", type=Path)
+    p.set_defaults(fn=_cmd_currency)
     a = ap.parse_args(argv)
     try:
         return a.fn(a)

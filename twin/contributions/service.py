@@ -88,7 +88,9 @@ def subject_tag(subject: str) -> str:
     return hashlib.sha256(subject.encode("utf-8")).hexdigest()[:10]
 
 
-# ---- submit (twin_contributor: INSERT on contribution_submission and contribution_original only) ---------------------
+# ---- submit (twin_contributor: INSERT on contribution_submission and contribution_original only; since twin 0022 it
+#      reads nothing but the readiness records and — under row security — the verified caller's own submissions and
+#      designation: no other contributor's row, no bytes, no registry table) ------------------------------------------
 # Test harness only (twin/tests/conftest.py), as twin/identity/adjudication.py TEST_ASSERTION_SOURCE.
 TEST_ASSERTION_SOURCE = None
 
@@ -135,10 +137,15 @@ def submit(engine, *, contributor_subject: str, contributor_role: str, authoriza
                          _json(declaration), decl_sha, C.sanitize_filename(filename), (content_type or "")[:120],
                          None if declared_sha256 is None else declared_sha256[:128], sha, len(content), request_id[:64]))
             if cur.fetchone() is None:
+                # The replay lookup. twin 0022: this credential reads contribution_submission under row security — only
+                # the rows of the verified session of THIS transaction. The key is derived from the contributor, so the
+                # row on file is the caller's own; one that is not visible is not theirs to learn about (fail closed).
                 cur.execute("SELECT submission_uid::text FROM contribution_submission WHERE submission_key = %s", (key,))
-                uid = cur.fetchone()[0]
+                on_file = cur.fetchone()
                 raw.rollback()
-                return {"submission_uid": uid, "replay": True, "original_sha256": sha}
+                if on_file is None:
+                    raise SubmissionNotAuthorised("the submission on file under this key is not the verified caller's")
+                return {"submission_uid": on_file[0], "replay": True, "original_sha256": sha}
             # no RETURNING and no ON CONFLICT: this credential cannot read the table it writes the bytes into
             cur.execute("INSERT INTO contribution_original (submission_uid, content, sha256) VALUES (%s, %s, %s)",
                         (uid, psycopg2.Binary(content), sha))

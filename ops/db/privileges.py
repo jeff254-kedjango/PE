@@ -24,6 +24,9 @@ The model, per database (role names are those of `WEESPAS` / `COMMERCE` below):
     submitter roles  (RoleModel.submitters) LOGIN, NOINHERIT. SELECT like a readonly role, plus INSERT on the
                      tables named for the role and NOTHING else: a credential that can file a request for
                      another process to act on, and cannot act itself (twin: the reviewer's decision request).
+                     A submitter named in RoleModel.submitter_reads does NOT read like a readonly role: it holds
+                     SELECT on the tables listed for it and on nothing else — no other table, no view, no
+                     sequence, no default privilege for future objects (twin: the contribution credential).
     migration-only   (RoleModel.migration_only) reference / bookkeeping tables the readwrite roles may
                      only READ: schema-version records, the database identity marker, the curated
                      data-source catalogue. Only a migration (the owner role) writes them.
@@ -124,6 +127,11 @@ class RoleModel:
     migration_only: tuple[str, ...] = ()
     # (role, tables): roles that read like a readonly role and may INSERT into the named tables only.
     submitters: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    # (submitter role, tables): a submitter listed here holds SELECT on THESE tables only — not "like a readonly role":
+    # nothing on any other table, on any view or sequence, and nothing by default on what a future migration creates.
+    # A table of restricted_read stays unreadable even when listed. twin: the contribution credential, which reads
+    # the readiness records and (under row security, twin 0022) the rows the verified session itself filed.
+    submitter_reads: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # Tables only the readwrite roles and the backup may SELECT: the readonly and submitter roles get no SELECT
     # (a submitter named for the table still INSERTs into it). twin: the original bytes of a contributed file.
     restricted_read: tuple[str, ...] = ()
@@ -150,6 +158,9 @@ class RoleModel:
                 raise ValueError(f"invalid role name {name!r}")
         if len(set(self.all_roles)) != len(self.all_roles):
             raise ValueError("role names must be distinct")
+        for role, _tables in self.submitter_reads:
+            if role not in self.submitter_roles:
+                raise ValueError(f"{role!r} has a read allow-list and is not a submitter role")
 
     @property
     def submitter_roles(self) -> tuple[str, ...]:
@@ -157,6 +168,15 @@ class RoleModel:
 
     def submitter_tables(self, role: str) -> tuple[str, ...]:
         return next((t for r, t in self.submitters if r == role), ())
+
+    @property
+    def narrow_submitters(self) -> tuple[str, ...]:
+        """The submitter roles that read their allow-list only (submitter_reads)."""
+        return tuple(r for r, _ in self.submitter_reads)
+
+    def submitter_read_tables(self, role: str) -> Optional[tuple[str, ...]]:
+        """The read allow-list of a narrow submitter; None for a role that reads like a readonly role."""
+        return next((t for r, t in self.submitter_reads if r == role), None)
 
     @property
     def runtime(self) -> tuple[str, ...]:
@@ -180,6 +200,7 @@ class RoleModel:
                        readwrite=tuple(p + r for r in self.readwrite),
                        readonly=tuple(p + r for r in self.readonly),
                        submitters=tuple((p + r, t) for r, t in self.submitters),
+                       submitter_reads=tuple((p + r, t) for r, t in self.submitter_reads),
                        definer_functions=tuple((f, tuple(p + r for r in roles)) for f, roles in self.definer_functions))
 
 
@@ -402,6 +423,13 @@ COMMERCE = RoleModel(
         # stock, by one unit; a shop never changes business (WP-C7), whoever writes it.
         Guard("listings", "trg_listings_party_write_guard", "listings_party_write_guard", ROW_BEFORE_UPDATE_TGTYPE),
         Guard("shops", "trg_shops_business_immutable", "shops_business_immutable", ROW_BEFORE_UPDATE_TGTYPE),
+        # OD-30 at the database (post-checkpoint, 2026-12-06; commerce/core/rls.py REVIEW_GUARD_DDL): a review becomes
+        # `accepted`, and an acceptance is logged, only under a database-verified building_review assertion of a
+        # reviewer whose designation is in force. Without these the references credential could accept by itself.
+        Guard("shop_building_reviews", "trg_shop_building_reviews_acceptance", "shop_building_review_acceptance_guard",
+              1 | 2 | 4 | 16),
+        Guard("business_identity_events", "trg_business_identity_events_acceptance",
+              "business_identity_event_acceptance_guard", 1 | 2 | 4),
     ),
     # PostGIS is not a trusted extension (superuser only); pg_trgm backs the search indexes.
     extensions=("postgis", "pg_trgm"),
@@ -476,6 +504,25 @@ TWIN_RESTRICTED_READ_FUNCTION_0018 = "twin_restricted_read(text, text, text, tex
 TWIN_RESTRICTED_READ_FUNCTION = "twin_restricted_read(uuid, date, timestamp with time zone)"
 TWIN_RESTRICTED_READ_REQUEST_FUNCTION = "twin_restricted_read_request(text, text, text, text)"
 TWIN_VERIFIED_IDENTITY_VERSION = 21
+# twin 0022 (M7 least privilege): the contribution credential reads ONLY the rows the verified session itself filed.
+# Row-level security (ENABLED; not forced — the owner's views are how the API's read credential reads, and the
+# contribution credential holds no view) on the two tables that credential still SELECTs, with exactly these policies:
+# (policy suffix, command, roles as role-model names, restricts rows). A twin database without them lets the
+# contribution credential read every contributor's submissions and every designation (twin/schema_check.py).
+TWIN_CONTRIBUTION_ROW_SECURITY_VERSION = 22
+TWIN_CONTRIBUTION_ROW_SECURITY = {
+    "contribution_submission": (("filer", "*", ("twin_contributor",), True),
+                                ("registrar", "*", ("twin_worker",), False),
+                                ("readers", "r", ("twin_api", "twin_reviewer"), False)),
+    "twin_operator_designation": (("filer", "r", ("twin_contributor",), True),
+                                  ("readers", "r", ("twin_api", "twin_reviewer", "twin_worker"), False)),
+}
+# What the contribution credential reads (RoleModel.submitter_reads): the two readiness records every runtime
+# credential must read before its first statement (twin/schema_check.py), its own submissions (the idempotent replay
+# lookup, and the trigger that checks the bytes against the submission) and its own designation (the 0021 trigger
+# that requires one) — the last two under the row security above.
+TWIN_CONTRIBUTOR_READS = ("twin_database_identity", "twin_schema_migrations", "contribution_submission",
+                          "twin_operator_designation")
 
 TWIN = RoleModel(
     service="twin",
@@ -492,6 +539,9 @@ TWIN = RoleModel(
     # the subject and role of the database-verified assertion.
     submitters=(("twin_reviewer", ("adjudication_request",)),
                 ("twin_contributor", ("contribution_submission", "contribution_original"))),
+    # twin 0022: the contribution credential does not read like the API's read credential — it reads its allow-list
+    # and nothing else (no other table, no view, no sequence), and of the allow-list only its own rows.
+    submitter_reads=(("twin_contributor", TWIN_CONTRIBUTOR_READS),),
     # restricted_access_audit (twin 0018, OD-12 (b)): who read which dwelling and why is not readable by the API's
     # credentials — the reviewer writes it (its submitter INSERT stays), the worker and the backup read it.
     # restricted_read_request (0021): who asked to read which restricted record, and why — like the audit trail.
@@ -927,7 +977,9 @@ def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) ->
         require_safe_legacy_roles(conn, model, legacy_roles)
     s, q = model.schema, (lambda n: _q(conn, n))
     rw = [q(r) for r in (*model.readwrite, *legacy_roles)]
-    ro = [q(r) for r in (*model.readonly, *model.submitter_roles)]     # a submitter reads like a readonly role
+    ro = [q(r) for r in (*model.readonly, *model.submitter_roles)]     # a submitter reads like a readonly role …
+    # … unless it has a read allow-list (submitter_reads): then it reads those tables and nothing else
+    readers = [q(r) for r in (*model.readonly, *model.submitter_roles) if r not in model.narrow_submitters]
     bk = q(model.backup)
     everyone = rw + ro + [bk]
     owner = q(model.owner)
@@ -952,7 +1004,7 @@ def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) ->
         conn.execute(text(f"REVOKE ALL ON {t} FROM {', '.join(everyone)}"))
         if rw:
             conn.execute(text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {t} TO {', '.join(rw)}"))
-        conn.execute(text(f"GRANT SELECT ON {t} TO {', '.join(ro + [bk])}"))
+        conn.execute(text(f"GRANT SELECT ON {t} TO {', '.join(readers + [bk])}"))
     for t in model.append_only:
         if rw and _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
             conn.execute(text(f"REVOKE UPDATE, DELETE, TRUNCATE ON {q(s)}.{q(t)} FROM {', '.join(rw)}"))
@@ -962,6 +1014,10 @@ def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) ->
     for t in model.restricted_read:                     # readable by the readwrite roles and the backup only:
         if ro and _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):      # the read-only roles hold nothing on it
             conn.execute(text(f"REVOKE ALL ON {q(s)}.{q(t)} FROM {', '.join(ro)}"))
+    for role, read_tables in model.submitter_reads:     # a narrow submitter: SELECT on its allow-list only
+        for t in read_tables:
+            if t not in model.restricted_read and _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
+                conn.execute(text(f"GRANT SELECT ON {q(s)}.{q(t)} TO {q(role)}"))
     for role, sub_tables in model.submitters:           # … and files requests: INSERT on its own tables, nothing more
         for t in sub_tables:
             if _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
@@ -972,7 +1028,7 @@ def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) ->
         if rw:
             conn.execute(text(f"GRANT USAGE, SELECT ON SEQUENCE {sq} TO {', '.join(rw)}"))
         # SELECT reads last_value / is_called (what pg_dump needs); USAGE would allow nextval.
-        conn.execute(text(f"GRANT SELECT ON SEQUENCE {sq} TO {', '.join(ro + [bk])}"))
+        conn.execute(text(f"GRANT SELECT ON SEQUENCE {sq} TO {', '.join(readers + [bk])}"))
     # Large objects (none today; PostgreSQL < 18 has no default privileges for them): every one the
     # owner owns is readable — not writable — by the backup role. Run after each migration, so a
     # migration that creates one is covered; backup_self_check() reports any it cannot read.
@@ -995,8 +1051,9 @@ def apply_grants(conn, model: RoleModel, *, legacy_roles: Sequence[str] = ()) ->
     # Reset the backup role's defaults first (drift), then exactly SELECT on tables and sequences.
     conn.execute(text(f"{dp} REVOKE ALL ON TABLES FROM {bk}"))
     conn.execute(text(f"{dp} REVOKE ALL ON SEQUENCES FROM {bk}"))
-    conn.execute(text(f"{dp} GRANT SELECT ON TABLES TO {', '.join(ro + [bk])}"))
-    conn.execute(text(f"{dp} GRANT SELECT ON SEQUENCES TO {', '.join(ro + [bk])}"))
+    # (a narrow submitter gets nothing by default: a future table is not on its allow-list until the model says so)
+    conn.execute(text(f"{dp} GRANT SELECT ON TABLES TO {', '.join(readers + [bk])}"))
+    conn.execute(text(f"{dp} GRANT SELECT ON SEQUENCES TO {', '.join(readers + [bk])}"))
 
 
 def retire_legacy(conn, model: RoleModel, legacy_roles: Iterable[str], *, log=print) -> None:
@@ -1100,7 +1157,7 @@ _TABLES_OF_SCHEMA = """
 def _table_privilege_findings(conn, role: str, schema: str, *, allowed: set[str],
                               required: set[str], append_only: Sequence[str],
                               select_only: Sequence[str] = (), insert_tables: Sequence[str] = (),
-                              no_select: Sequence[str] = ()) -> list[str]:
+                              no_select: Sequence[str] = (), select_tables: Sequence[str] = ()) -> list[str]:
     out = []
     checks = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
     # Only the constant privilege names above are interpolated; role and schema are bound parameters.
@@ -1113,6 +1170,8 @@ def _table_privilege_findings(conn, role: str, schema: str, *, allowed: set[str]
         need = required - ({"UPDATE", "DELETE"} if name in append_only else set())
         if name in select_only:                      # written by migrations only
             allow, need = allow & {"SELECT"}, need & {"SELECT"}
+        if name in select_tables:                    # RoleModel.submitter_reads: a narrow submitter's allow-list
+            allow, need = allow | {"SELECT"}, need | {"SELECT"}
         if name in no_select:                        # RoleModel.restricted_read: this role may not read the table
             allow, need = allow - {"SELECT"}, need - {"SELECT"}
         if name in insert_tables:                    # a submitter's own request tables
@@ -1123,6 +1182,42 @@ def _table_privilege_findings(conn, role: str, schema: str, *, allowed: set[str]
         missing = need - have
         if missing:
             out.append(f"{role} lacks {', '.join(sorted(missing))} on {name} (a workflow needs it)")
+    return out
+
+
+def _narrow_submitter_findings(conn, role: str, schema: str) -> list[str]:
+    """What a submitter with a read allow-list (RoleModel.submitter_reads) holds beyond it and its table-level
+    INSERTs (those: _table_privilege_findings): a column-level privilege on any table, any privilege on a view,
+    materialized view or foreign table, any privilege on a sequence. Effective privileges, catalogs only."""
+    out = []
+    # (a constant statement: role and schema are bound parameters. A column-level privilege is one the role holds on
+    # some column and NOT on the table — the four privileges PostgreSQL grants per column.)
+    for name, kind, on_columns_only, anything in _rows(conn, """
+            SELECT c.relname, c.relkind::text,
+                   (has_any_column_privilege(:r, c.oid, 'SELECT') AND NOT has_table_privilege(:r, c.oid, 'SELECT'))
+                   OR (has_any_column_privilege(:r, c.oid, 'INSERT') AND NOT has_table_privilege(:r, c.oid, 'INSERT'))
+                   OR (has_any_column_privilege(:r, c.oid, 'UPDATE') AND NOT has_table_privilege(:r, c.oid, 'UPDATE'))
+                   OR (has_any_column_privilege(:r, c.oid, 'REFERENCES') AND NOT has_table_privilege(:r, c.oid, 'REFERENCES')),
+                   has_any_column_privilege(:r, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+                   OR has_table_privilege(:r, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = :s AND c.relkind IN ('r','p','v','m','f')
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e'
+                               AND d.classid = 'pg_class'::regclass)
+             ORDER BY 1""", r=role, s=schema):
+        if kind in ("r", "p"):
+            # table-level privileges are reported by _table_privilege_findings; here: a grant on single columns
+            if on_columns_only:
+                out.append(f"{role} holds a column-level privilege on {name} (access is decided per table)")
+        elif anything:
+            what = {"v": "view", "m": "materialized view", "f": "foreign table"}[kind]
+            out.append(f"{role} holds a privilege on {what} {name} (it reads its allow-list only)")
+    for (name,) in _rows(conn, """
+            SELECT c.relname FROM pg_sequence q JOIN pg_class c ON c.oid = q.seqrelid
+              JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = :s AND has_sequence_privilege(:r, q.seqrelid, 'USAGE, SELECT, UPDATE')
+             ORDER BY 1""", r=role, s=schema):   # pg_sequence: has_sequence_privilege is only ever handed a sequence
+        out.append(f"{role} holds a privilege on sequence {name} (it reads its allow-list only)")
     return out
 
 
@@ -1357,9 +1452,20 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
         out += _table_privilege_findings(conn, role, s, allowed={"SELECT"}, required={"SELECT"},
                                          append_only=(), no_select=model.restricted_read)
     for role, sub_tables in model.submitters:
-        out += _table_privilege_findings(conn, role, s, allowed={"SELECT"}, required={"SELECT"},
-                                         append_only=(), insert_tables=sub_tables if schema_installed else (),
-                                         no_select=model.restricted_read)
+        read_tables = model.submitter_read_tables(role)
+        if read_tables is None:                      # reads like a readonly role
+            out += _table_privilege_findings(conn, role, s, allowed={"SELECT"}, required={"SELECT"},
+                                             append_only=(), insert_tables=sub_tables if schema_installed else (),
+                                             no_select=model.restricted_read)
+        else:                                        # a narrow submitter: its allow-list, and nothing else anywhere
+            out += _table_privilege_findings(conn, role, s, allowed=set(), required=set(),
+                                             append_only=(), insert_tables=sub_tables if schema_installed else (),
+                                             no_select=model.restricted_read,
+                                             select_tables=read_tables if schema_installed else ())
+            out += _narrow_submitter_findings(conn, role, s)
+            for t in (read_tables if schema_installed else ()):
+                if not _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
+                    out.append(f"submitter read table {t} of {role} does not exist")
         for t in (sub_tables if schema_installed else ()):
             if not _scalar(conn, "SELECT to_regclass(:t)", t=f"{s}.{t}"):
                 out.append(f"submitter table {t} of {role} does not exist")
@@ -1387,6 +1493,8 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
             if ("S", f"{role}:{p}") not in acl:
                 out.append(f"default privileges: new sequences would not grant {p} to {role}")
     for role in (*model.readonly, *model.submitter_roles):
+        if role in model.narrow_submitters:
+            continue                              # reads its allow-list only: nothing by default (checked below)
         if ("r", f"{role}:SELECT") not in acl:
             out.append(f"default privileges: new tables would not grant SELECT to {role}")
     for objtype, kind in (("r", "tables"), ("S", "sequences")):
@@ -1395,7 +1503,10 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
                        "(a future migration's objects would be absent in backups)")
     for objtype, entry in sorted(acl):
         grantee, priv = entry.split(":")
-        if grantee in (*model.readonly, *model.submitter_roles, model.backup) and priv != "SELECT":
+        if grantee in model.narrow_submitters:
+            out.append(f"default privileges grant {priv} on new {'sequences' if objtype == 'S' else 'tables'} to "
+                       f"{grantee} (it reads its allow-list only)")
+        elif grantee in (*model.readonly, *model.submitter_roles, model.backup) and priv != "SELECT":
             out.append(f"default privileges grant {priv} to read-only {grantee}")
         elif grantee in model.readwrite and (priv in ("TRUNCATE", "REFERENCES", "TRIGGER")
                                              or (objtype == "S" and priv == "UPDATE")):

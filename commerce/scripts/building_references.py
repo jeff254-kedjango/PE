@@ -36,6 +36,10 @@ TOKEN_FILE ('-' = standard input; never a command-line argument) holds the Comme
 reviewer's own signed-in account (GET /api/v1/commerce/session-token). It is verified as an API request is: the
 RS256 signature with the public key, expiry, the commerce scope, then the Weespas session authority (the session
 must be in force now). The verified subject must have a designation in force in ``building_reviewer_designations``.
+Since the post-checkpoint hardening of 2026-12-06 the DATABASE enforces it too: the session authority returns a
+`building_review` assertion for the reviewer's token, the acceptance presents it, and PostgreSQL refuses a review that
+becomes accepted without a verified reviewer whose designation is in force (core/rls.py REVIEW_GUARD_DDL; the
+authority's review key must be registered: ops/README.md, profile commerce-review).
 Nobody is designated by default: every accept is refused — and the refusal is recorded in the review's business
 log (``shop_building_review_refused``) — until the Owner designates someone. ``--actor`` remains a free-text label
 (recorded, not verified); the database login and the OS account remain supporting evidence (``recorded_by``).

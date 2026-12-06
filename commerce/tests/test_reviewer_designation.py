@@ -143,16 +143,21 @@ def test_the_session_authority_decides_whether_the_reviewer_is_signed_in(monkeyp
     monkeypatch.setattr(settings, "session_authority_mode", "required")
     monkeypatch.setattr(settings, "weespas_introspection_secret", "x" * 40)
     token = mint_commerce_token("rev-sa", sid="s1")
-    monkeypatch.setattr(session_authority, "check", lambda t, p: session_authority.Answer(active=False))
+    asked = []                                   # the reviewer's token is introspected for the building_review purpose
+    monkeypatch.setattr(session_authority, "check",
+                        lambda t, p, purpose=None: asked.append(purpose) or session_authority.Answer(active=False))
     with pytest.raises(ra.ReviewerRefused, match="no longer in force"):
         ra.verify_reviewer_token(token)
 
-    def unavailable(t, p):
+    assert asked == ["building_review"]
+
+    def unavailable(t, p, purpose=None):
         raise session_authority.AuthorityUnavailable("down")
     monkeypatch.setattr(session_authority, "check", unavailable)
     with pytest.raises(ra.ReviewerRefused, match="fail closed"):
         ra.verify_reviewer_token(token)
-    monkeypatch.setattr(session_authority, "check", lambda t, p: session_authority.Answer(active=True, role="user"))
+    monkeypatch.setattr(session_authority, "check",
+                        lambda t, p, purpose=None: session_authority.Answer(active=True, role="user"))
     assert ra.verify_reviewer_token(mint_commerce_token("rev-sa", role="staff", sid="s1")).role == "user"
     v = ra.verify_reviewer_token(token)
     assert (v.subject, v.authority) == ("rev-sa", "weespas session authority")

@@ -515,6 +515,20 @@ def validate(out_dir: Path, deep: bool = False, inventory_run: Path | None = Non
                 f.append(f"{len(orphans)} building(s) shown by an inner tile are in no leaf tile")
             if seen.dup_wsp:
                 f.append(f"{seen.dup_wsp} wsp_id value(s) are carried by more than one building")
+            # 14 §16: what the manifest says was left out because its identity ended is in no tile, under no name
+            ended = {e[0]: e[1] for e in (manifest["identity"].get("ended") or {}).get("entries", [])}
+            drawn_ended = (seen.candidates | seen.inner) & set(ended)
+            if drawn_ended:
+                f.append(f"{len(drawn_ended)} candidate(s) the manifest lists as ended identities are drawn "
+                         f"(e.g. {sorted(drawn_ended)[0]})")
+            wsp_ended = seen.wsp & set(ended.values())
+            if wsp_ended:
+                f.append(f"{len(wsp_ended)} wsp_id value(s) of ended identities are carried by a drawn building "
+                         f"(e.g. {sorted(wsp_ended)[0]})")
+            listed_ended = sorted(c for cm in manifest["counties"].values() for c in cm.get("ended_not_drawn", []))
+            if set(listed_ended) - set(ended) or len(listed_ended) != len(set(listed_ended)):
+                f.append("a county's ended_not_drawn names a candidate the manifest's identity.ended does not list, "
+                         "or names one twice")
         if inventory_run is not None:
             _check_inventory(out_dir, manifest, Path(inventory_run), f)
     except (KeyError, TypeError) as exc:
@@ -553,6 +567,18 @@ def _check_inventory(out_dir: Path, manifest: dict, run_dir: Path, f: list) -> N
                     for k in range(t.count):
                         drawn[tab["candidate_id"][k]] = (tab["canonical_footprint_id"][k], tab["canonical_source"][k])
                 skipped = {c for c, _reason in cm.get("not_extruded", [])}
+                # candidates left out because their identity ended (14 §16): accounted for by name, and only when
+                # the manifest's identity record lists them — the list cannot be used to drop a candidate quietly
+                listed_ended = {e[0] for e in (manifest["identity"].get("ended") or {}).get("entries", [])}
+                left_out = set(cm.get("ended_not_drawn", []))
+                if left_out - listed_ended or left_out - set(expect):
+                    f.append(f"inventory: {county}: ended_not_drawn names {len((left_out - listed_ended) | (left_out - set(expect)))} "
+                             f"candidate(s) that the manifest's identity.ended does not list or that are not candidates "
+                             f"of the run in this county")
+                if (listed_ended & set(expect)) - left_out:
+                    f.append(f"inventory: {county}: {len((listed_ended & set(expect)) - left_out)} candidate(s) listed "
+                             f"in identity.ended are missing from the county's ended_not_drawn")
+                skipped |= left_out & listed_ended
                 missing = set(expect) - set(drawn) - skipped
                 foreign = set(drawn) - set(expect)
                 both = set(drawn) & skipped

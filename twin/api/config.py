@@ -58,8 +58,15 @@
                                        tileset-manifest.json) served to authenticated sessions under /v1/3d/tiles.
                                        Unset: the 3D routes answer 404. In production an output whose manifest says
                                        its distribution is not cleared (D-4), or that carries TEST identities, is a
-                                       start-up error
-    TWIN_TERRAIN_ROOT                  directory of the M6 terrain output (terrain-manifest.json, terrain/z/x/y.png)
+                                       start-up error. Every 3D building response is checked against the identity
+                                       registry: an output that draws a footprint whose identity has since ended
+                                       (a withdrawal, Owner decision D-1) is NOT served — 503 content_stale until
+                                       an output built from the current registry is configured (14 §16)
+    TWIN_TILES3D_SERVE_STALE           true | false (default false). true: such a stale output is served all the
+                                       same and marked stale in /v1/3d — for a development or test stack whose
+                                       fixture tiles are built once while its registry keeps changing. A start-up
+                                       error in production: there a withdrawn footprint is never served
+    TWIN_TERRAIN_ROOT                 directory of the M6 terrain output (terrain-manifest.json, terrain/z/x/y.png)
                                        served under /v1/3d/terrain. Unset: 404. Only ELLIPSOIDAL terrain
                                        (pe-m6-terrain/2) is served, and only when it was converted with the same
                                        geoid model as the tile output (14 §13); anything else is a start-up error
@@ -151,6 +158,7 @@ class Settings:
     auth_failures_per_minute: int = 60
     decisions_per_minute: int = 30
     tiles3d_root: str = ""
+    tiles3d_serve_stale: bool = False
     terrain_root: str = ""
     contributor_subjects: tuple = ()
     contributions_per_minute: int = 10
@@ -196,6 +204,7 @@ def load(env: Optional[Mapping[str, str]] = None) -> Settings:
             proxies.append(ipaddress.ip_network(raw, strict=False))
         except ValueError:
             raise ConfigurationError("TWIN_API_TRUSTED_PROXIES must list IP addresses or CIDR ranges") from None
+    serve_stale = env.get("TWIN_TILES3D_SERVE_STALE", "false").strip().lower() or "false"
     ca_bundle = env.get("TWIN_WEESPAS_CA_BUNDLE", "").strip()
     if ca_bundle and not Path(ca_bundle).is_file():
         raise ConfigurationError("TWIN_WEESPAS_CA_BUNDLE does not name a readable file")
@@ -219,10 +228,17 @@ def load(env: Optional[Mapping[str, str]] = None) -> Settings:
         auth_failures_per_minute=int(_float(env, "TWIN_API_AUTH_FAILURES_PER_MINUTE", 60, 0, 100000)),
         decisions_per_minute=int(_float(env, "TWIN_API_DECISIONS_PER_MINUTE", 30, 1, 100000)),
         tiles3d_root=env.get("TWIN_TILES3D_ROOT", "").strip(), terrain_root=env.get("TWIN_TERRAIN_ROOT", "").strip(),
+        tiles3d_serve_stale=serve_stale == "true",
         contributor_subjects=_list(env, "TWIN_CONTRIBUTOR_SUBJECTS"),
         contributions_per_minute=int(_float(env, "TWIN_API_CONTRIBUTIONS_PER_MINUTE", 10, 1, 100000)),
         contribution_database_configured=bool(env.get("TWIN_CONTRIBUTION_DATABASE_URL", "").strip()))
     problems = []
+    if serve_stale not in ("true", "false"):
+        problems.append("TWIN_TILES3D_SERVE_STALE must be true or false")
+    elif s.tiles3d_serve_stale and prod:
+        # 14 §16: a footprint withdrawn from active use (Owner decision D-1) is not shown; no setting changes that
+        problems.append("TWIN_TILES3D_SERVE_STALE=true is not allowed in production (an output that draws a withdrawn "
+                        "footprint is never served there)")
     if s.tiles3d_root and not (Path(s.tiles3d_root) / "tileset-manifest.json").is_file():
         problems.append("TWIN_TILES3D_ROOT does not name a complete M6 tile output (no tileset-manifest.json)")
     if s.terrain_root and not (Path(s.terrain_root) / "terrain-manifest.json").is_file():

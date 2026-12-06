@@ -308,6 +308,13 @@ def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, work
             con = inventory.connect(work / "duckdb", memory_limit, max(1, min(workers, 4)))
             try:
                 idx = inventory.county_index(con, run, county, params.bbox)
+                # 14 §16: a candidate whose identity has ended in the registry (a withdrawn incorrect footprint, …)
+                # is not planned, staged or drawn — and is accounted for by name in the manifest
+                gone = np.array([c in idmap.ended for c in idx["ids"]], dtype=bool)
+                ended_here = sorted(str(c) for c in idx["ids"][gone])
+                if ended_here:
+                    for k in ("ids", "lon", "lat", "area"):
+                        idx[k] = idx[k][~gone]
                 ids = idx["ids"]
                 nodes = quadtree.plan(idx["lon"], idx["lat"], idx["area"], ids, params.max_per_tile,
                                       params.parent_keep)
@@ -361,6 +368,8 @@ def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, work
             doc, placed, subtrees = tileset.county_tileset(county, nodes, records, params.error_scale, extras,
                                                            params.subtree_max_tiles)
             cm = _county_manifest(nodes, records, idx)
+            cm["ended_not_drawn"] = ended_here
+            cm["candidates_selected"] += len(ended_here)       # selected by county / bbox: the drawn and the left out
             stray = sorted(p.name for p in cdir.glob("subtree-*.json") if p.name not in subtrees)
             if stray:
                 raise Tiles3DError(f"{county}: {len(stray)} subtree file(s) in {cdir} belong to no planned subtree "
@@ -380,7 +389,7 @@ def build(run_dir: Path, out: Path, elevation_dir: Path, counties=COUNTIES, work
             report["counties"][county] = {"seconds": secs, "tiles_built": len(todo), "tiles_kept": kept,
                                           "journal_lines_unreadable": torn, "stale_temporaries_removed": stale}
             log(f"{county}: {cm['buildings']} buildings in {len(cm['tiles'])} tiles ({cm['leaf_tiles']} leaves; "
-                f"{len(todo)} built, {kept} kept), "
+                f"{len(todo)} built, {kept} kept; {len(ended_here)} candidate(s) of ended identities not drawn), "
                 f"{cm['bytes'] / 1e6:.1f} MB, {secs} s")
 
     with_content = {c: {"region": m["region"], "geometric_error": m["geometric_error"]}

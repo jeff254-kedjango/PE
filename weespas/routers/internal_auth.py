@@ -23,11 +23,20 @@ Trust boundary.
     The secret is the control; network isolation is defence in depth.
 
 Answers (RFC 7662 style):
-  200 {"active": true, "sub", "sid", "ae", "role"}   session may act, as of this read
+  200 {"active": true, "sub", "sid", "ae", "role"[, "db_assertion"]}   session may act, as of this read
   200 {"active": false}                               invalid, wrong audience, revoked, unknown
   401                                                 caller not authenticated
   503                                                 caller not configured, or the decision
                                                       could not be taken — callers fail closed
+
+Database assertion (M7 security hardening, 2026-12-06; ops/db/assertions.py). With a positive answer to Commerce
+or the twin API the authority also returns `db_assertion`: an RS256 assertion signed with the AUTHORITY's key
+(AUTHORITY_DB_ASSERTION_KEY_PATH) that the CALLER'S database verifies before it opens the account's private rows —
+Commerce (aud pe-db:commerce, pur tenant) and the twin (aud pe-db:twin, pur session, with the account's current
+role). The audience is the authenticated caller's, never a request parameter: the Commerce credential obtains no
+twin assertion and the reverse. It lives for AUTHORITY_DB_ASSERTION_TTL_S (default 120 s) — so a revocation
+reaches the caller's database within that bound, and the caller's API at once. InSAR receives none (its data is not
+tenant-scoped). Not configured → no assertion (the callers' databases then open no private row: fail closed).
 """
 from __future__ import annotations
 
@@ -46,6 +55,8 @@ from jwt import PyJWTError as JWTError
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from PE.ops.db import assertions
+from PE.weespas.core import db_assertions
 from PE.weespas.core.config import settings
 from PE.weespas.core.database import get_authority_db
 from PE.weespas.models.user import UserRole
@@ -65,6 +76,9 @@ TWIN = "twin"
 
 class IntrospectRequest(BaseModel):
     token: str = Field(min_length=1, max_length=4096)
+    # M7: the CALLER's presenter key (an RSA public JWK). The database assertion is bound to it (cnf): only the
+    # process holding its private half can present the assertion to its database. Absent → no assertion.
+    cnf: Optional[dict] = None
 
 
 def _configured_callers() -> dict[str, str]:
@@ -129,10 +143,10 @@ async def introspect(body: IntrospectRequest,
                      x_service_secret: Optional[str] = Header(default=None),
                      db: Session = Depends(get_authority_db)):
     caller = _authenticate(x_service_secret)
-    return await anyio.to_thread.run_sync(_introspect, caller, body.token, db, limiter=_limiter())
+    return await anyio.to_thread.run_sync(_introspect, caller, body.token, db, body.cnf, limiter=_limiter())
 
 
-def _introspect(caller: str, token: str, db: Session):
+def _introspect(caller: str, token: str, db: Session, cnf: Optional[dict] = None):
     try:
         payload = _decode_token(token)
     except JWTError:
@@ -152,9 +166,35 @@ def _introspect(caller: str, token: str, db: Session):
     # (and its read-only transaction) ends when the dependency closes it.
     user = decision.user
     role = user.role.value if isinstance(user.role, UserRole) else (user.role or "user")
-    return {"active": True, "sub": user.id,
-            "sid": decision.session.id if decision.session else None,
-            "ae": int(user.auth_epoch or 0), "role": role}
+    sid = decision.session.id if decision.session else None
+    answer = {"active": True, "sub": user.id, "sid": sid, "ae": int(user.auth_epoch or 0), "role": role}
+    assertion = _db_assertion(caller, user.id, sid, role, cnf)
+    if assertion is not None:
+        answer["db_assertion"] = assertion
+    return answer
+
+
+_DB_AUDIENCE = {COMMERCE: (assertions.AUD_COMMERCE, "tenant"), TWIN: (assertions.AUD_TWIN, "session")}
+
+
+def _db_assertion(caller: str, sub: str, sid: Optional[str], role: str, cnf: Optional[dict]) -> Optional[str]:
+    """The database assertion for the CALLER's database (its audience follows from the authenticated caller), bound
+    to the caller's presenter key (cnf)."""
+    target = _DB_AUDIENCE.get(caller)
+    if target is None or cnf is None:
+        return None
+    try:
+        cnf = assertions.valid_jwk(cnf)
+    except ValueError:
+        logger.warning("introspect.bad_presenter_key caller=%s", caller)
+        return None
+    signer = db_assertions.authority_signer()
+    if signer is None:
+        return None
+    extra = {"sid": sid} if sid else {}
+    if caller == TWIN:
+        extra["rol"] = role
+    return signer.mint(audience=target[0], purpose=target[1], subject=sub, extra=extra, cnf=cnf)
 
 
 @router.get("/health")

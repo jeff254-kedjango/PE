@@ -165,7 +165,19 @@ fi
 # then the migration process installs the schema as the owner (python -m PE.weespas.scripts.db_migrate,
 # which also audits the result). On SQLite: create_all, as before (one role, nothing to separate).
 if [ -n "${PG_ADMIN_URL:-}" ]; then
+  # M7 security hardening (ops/db/assertions.py): who a document transaction acts for is an assertion the database
+  # verifies. Throwaway key pairs for this run: the API's (registered in weespas_e2e) and — the main app also serves
+  # /internal/auth — the session authority's (registered in commerce_e2e below). Private halves stay in $RUN_DIR.
+  mkdir -p "$RUN_DIR/keys" && chmod 700 "$RUN_DIR/keys"
+  for k in weespas-api authority; do
+    ( cd "$RUN_DIR/cwd" && "$PY" -m PE.ops.db.assertion_keys generate --bits 2048 \
+        --private "$RUN_DIR/keys/$k.pem" --public "$RUN_DIR/keys/$k.pub.pem" ) >>"$RUN_DIR/schema.log" 2>&1
+  done
+  export DB_ASSERTION_KEY_PATH="$RUN_DIR/keys/weespas-api.pem" DB_ASSERTION_KID=e2e-weespas-api DB_ASSERTION_ISSUER=weespas-api
+  export AUTHORITY_DB_ASSERTION_KEY_PATH="$RUN_DIR/keys/authority.pem" AUTHORITY_DB_ASSERTION_KID=e2e-authority
   ( cd "$RUN_DIR/cwd" && PE_DB_ADMIN_URL="$PG_ADMIN_URL" "$PY" -m PE.ops.db provision --service weespas --database weespas_e2e \
+    && PE_DB_ADMIN_URL="$PG_ADMIN_URL" "$PY" -m PE.ops.db assertion-key-register --service weespas --database weespas_e2e \
+       --profile weespas-api --kid e2e-weespas-api --public-key "$RUN_DIR/keys/weespas-api.pub.pem" \
     && ALEMBIC_DATABASE_URL="postgresql+psycopg2://weespas_migrator@127.0.0.1:$PG_PORT/weespas_e2e" \
        ALEMBIC_SET_ROLE=weespas_owner "$PY" -m PE.weespas.scripts.db_migrate install ) \
     >"$RUN_DIR/schema.log" 2>&1 || { cat "$RUN_DIR/schema.log" >&2; echo "schema install failed" >&2; exit 2; }
@@ -191,6 +203,9 @@ if [ "$DOWNSTREAM" = "1" ]; then
       DATABASE_URL="postgresql+psycopg2://commerce_app@127.0.0.1:$PG_PORT/commerce_e2e" \
       PE_DB_ADMIN_URL="postgresql+psycopg2://weespas_e2e@127.0.0.1:$PG_PORT/commerce_e2e" \
       "$COMMERCE_PY" -m PE.ops.db provision --service commerce --database commerce_e2e \
+    && env PE_DB_ADMIN_URL="postgresql+psycopg2://weespas_e2e@127.0.0.1:$PG_PORT/commerce_e2e" \
+      "$COMMERCE_PY" -m PE.ops.db assertion-key-register --service commerce --database commerce_e2e \
+      --profile commerce-tenant --kid e2e-authority --public-key "$RUN_DIR/keys/authority.pub.pem" \
     && env COMMERCE_ENV=development DATABASE_URL="postgresql+psycopg2://commerce_app@127.0.0.1:$PG_PORT/commerce_e2e" \
       COMMERCE_MIGRATION_DATABASE_URL="postgresql+psycopg2://commerce_migrator@127.0.0.1:$PG_PORT/commerce_e2e" \
       COMMERCE_MIGRATION_SET_ROLE=commerce_owner "$COMMERCE_PY" -m PE.commerce.scripts.db_migrate apply ) \

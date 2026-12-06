@@ -65,8 +65,10 @@ from .test_property_document_events_guard import (  # noqa: F401  (own_world: a 
     _open_world, _role, _strip_row_security, own_world,
 )
 
-HEAD, PREVIOUS = "c1d2e3f4a5b6", "b0c1d2e3f4a5"
-MIGRATION = REPO / "weespas/migrations/versions/c1d2e3f4a5b6_property_document_row_security.py"
+# M7 security hardening: d2e3f4a5b6c7 (the verified document principal) follows c1d2e3f4a5b6 (row-level security).
+HEAD, ROW_SECURITY_REV, PREVIOUS = "d2e3f4a5b6c7", "c1d2e3f4a5b6", "b0c1d2e3f4a5"
+MIGRATION = REPO / "weespas/migrations/versions/d2e3f4a5b6c7_property_document_verified_principal.py"
+ROW_SECURITY_MIGRATION = REPO / "weespas/migrations/versions/c1d2e3f4a5b6_property_document_row_security.py"
 DOCS, EVENTS, LOG = ROW_SECURITY_TABLES
 ALL_POLICIES = {DOCS: {"pd_read", "pd_create", "pd_change", "pd_remove"},
                 EVENTS: {"pde_read", "pde_append", "pde_owner_change", "pde_owner_remove"},
@@ -75,8 +77,8 @@ ALL_POLICIES = {DOCS: {"pd_read", "pd_create", "pd_change", "pd_remove"},
 
 # ---- helpers ------------------------------------------------------------------------------------
 
-def _migration_module():
-    spec = importlib.util.spec_from_file_location("property_document_row_security_migration", MIGRATION)
+def _migration_module(path=MIGRATION):
+    spec = importlib.util.spec_from_file_location(f"migration_{path.stem}", path)
     mod = importlib.util.module_from_spec(spec)
     import alembic  # noqa: F401
     spec.loader.exec_module(mod)
@@ -268,12 +270,19 @@ def test_the_migration_carries_exactly_the_fresh_install_sql_and_is_the_single_h
     from alembic.config import Config
     from alembic.script import ScriptDirectory
     mod = _migration_module()
-    assert (mod.revision, mod.down_revision) == (HEAD, PREVIOUS)
+    assert (mod.revision, mod.down_revision) == (HEAD, ROW_SECURITY_REV)
     assert mod.ROW_SECURITY_SQL == ROW_SECURITY_SQL
-    assert mod.ACCESS_LOG_APPEND_ONLY_SQL == ACCESS_LOG_APPEND_ONLY_SQL
+    earlier = _migration_module(ROW_SECURITY_MIGRATION)                 # the historical revision is untouched
+    assert (earlier.revision, earlier.down_revision) == (ROW_SECURITY_REV, PREVIOUS)
+    assert earlier.ACCESS_LOG_APPEND_ONLY_SQL == ACCESS_LOG_APPEND_ONLY_SQL
+    assert any("current_setting('weespas.doc_user'" in s for s in earlier.ROW_SECURITY_SQL)
+    assert not any("current_setting('weespas.doc_user'" in s for s in ROW_SECURITY_SQL)
     assert ScriptDirectory.from_config(Config(str(REPO / "weespas/alembic.ini"))).get_heads() == [HEAD]
-    # Not one helper is SECURITY DEFINER: each runs with the caller's rights.
-    assert not any("SECURITY DEFINER" in s.upper() for s in ROW_SECURITY_SQL)
+    # Not one HELPER is SECURITY DEFINER: each runs with the caller's rights. The one SECURITY DEFINER function is
+    # the deferred listing-state guard's trigger function, which no role may EXECUTE.
+    definers = [s for s in ROW_SECURITY_SQL if "SECURITY DEFINER" in s.upper()]
+    assert len(definers) == 1 and "property_document_events_listing_state_check()" in definers[0]
+    assert "REVOKE ALL ON FUNCTION property_document_events_listing_state_check() FROM PUBLIC" in ROW_SECURITY_SQL
 
 
 def test_the_role_model_declares_the_row_security_and_its_guards():
@@ -376,35 +385,68 @@ def test_staff_and_administrators_have_no_bypass(world):
         assert _ids(world.engines["app"], db_context.DocumentPrincipal(kind, world.uid["admin"])) == set(), kind
 
 
+def _establish_refused(engine, principal) -> str:
+    """The database refuses the assertion the application would present for `principal` (SQLSTATE)."""
+    with engine.connect() as c:
+        tx = c.begin()
+        try:
+            db_context.apply(c, principal)
+            return "accepted"
+        except DBAPIError as exc:
+            return exc.orig.pgcode
+        finally:
+            tx.rollback()
+
+
 def test_malformed_unknown_and_misbound_principals_fail_closed(world):
     app_eng, worker = world.engines["app"], world.engines["worker"]
     owner = world.owner_id
-    cases = {
-        "empty-user": db_context.DocumentPrincipal("user", ""),
+    # Established (a valid assertion of the API's key), but the database opens nothing for it.
+    opens_nothing = {
         "unknown-user": db_context.DocumentPrincipal("user", str(uuid.uuid4())),
         "inactive-user": db_context.DocumentPrincipal("user", world.uid["inactive"]),
-        "injection": db_context.DocumentPrincipal("user", f"{owner}' OR '1'='1"),
         "too-long": db_context.DocumentPrincipal("user", owner + "x" * 64),
-        "public-with-user": db_context.DocumentPrincipal("public", owner),
-        "public-with-unlock": db_context.DocumentPrincipal("public", "", (world.main_id,)),
         "malformed-unlock": db_context.DocumentPrincipal("user", world.uid["user"], (world.main_id + ";x",)),
-        "retention-on-the-api": db_context.retention(),
-        "listing-state-unknown-listing": db_context.listing_state(str(uuid.uuid4())),
-        "listing-state-with-user": db_context.DocumentPrincipal("listing_state", owner, (), world.main_id),
+        "listing-state-unknown-listing": db_context.listing_state(str(uuid.uuid4()), False),
+        "staff": db_context.DocumentPrincipal("staff", world.uid["staff"]),
+        "admin": db_context.DocumentPrincipal("admin", world.uid["admin"]),
     }
-    for name, p in cases.items():
+    for name, p in opens_nothing.items():
         assert _ids(app_eng, p) == set(), name
         assert _ids(app_eng, p, EVENTS) == set(), name
-    # A principal used by the wrong credential: the API's principals are not the worker's.
-    assert _ids(worker, _principal(world, "owner")) == set()
+    # Refused by the database before anything is read: a subject that is not a subject, or a purpose the API's
+    # key may not assert (retention is the WORKERS' key's, presented by the worker credential only).
+    for name, p in {"empty-user": db_context.DocumentPrincipal("user", ""),
+                    "injection": db_context.DocumentPrincipal("user", f"{owner}' OR '1'='1"),
+                    "retention-on-the-api": db_context.retention()}.items():
+        assert _establish_refused(app_eng, p) == "28000", name
+    # A principal used by the wrong credential: the worker's key does not assert users, and the public principal
+    # is the API credential's.
+    assert _establish_refused(worker, _principal(world, "owner")) == "28000"
     assert _ids(worker, db_context.public()) == set()
-    # A SESSION-level setting (not the transaction-local one the application uses) is overridden at
-    # every transaction begin by the application, and is not a principal of the worker either.
+    # Combinations a custom setting could express and an assertion of the application never carries — a listing
+    # state WITH a subject — forged here with the API's own key: the database opens nothing for them either.
+    from .conftest import TEST_ASSERTION_KEYS
+    from PE.ops.db import assertions as A
+    forged = TEST_ASSERTION_KEYS["api"].mint(audience=A.AUD_WEESPAS, purpose="listing_state", subject=owner,
+                                             extra={"lst": world.main_id, "act": False},
+                                             cnf=A.process_presenter().jwk())
+    with app_eng.connect() as c:
+        with c.begin():
+            A.establish(c, forged, A.AUD_WEESPAS)
+            assert c.execute(text("SELECT weespas_doc_principal()")).scalar() is None
+            assert {r[0] for r in c.execute(text("SELECT id FROM property_documents"))} == set()
+    # Custom settings — session-level or transaction-local, any value — are not a principal at all any more.
     with app_eng.connect() as c:
         c.exec_driver_sql("SET weespas.doc_principal = 'retention'")
+        c.exec_driver_sql(f"SET weespas.doc_user = '{owner}'")
+        c.exec_driver_sql(f"SET weespas.doc_unlocked = '{world.main_id}'")
+        c.exec_driver_sql(f"SET weespas.doc_listing = '{world.main_id}'")
         c.commit()
         assert {r[0] for r in c.execute(text("SELECT id FROM property_documents"))} == set()
-        c.exec_driver_sql("RESET weespas.doc_principal")
+        c.rollback()
+        for name in ("doc_principal", "doc_user", "doc_unlocked", "doc_listing"):
+            c.exec_driver_sql(f"RESET weespas.{name}")
         c.commit()
 
 
@@ -420,7 +462,7 @@ def test_the_retention_principal_sees_floor_plans_only_on_the_worker(world):
 
 
 def test_the_listing_state_principal_sees_one_listing(world):
-    p = db_context.listing_state(world.main_id)
+    p = db_context.listing_state(world.main_id, False)
     for kind in ("app", "worker"):
         assert _ids(world.engines[kind], p) == {world.ids[k] for k in ("pub", "int", "priv")}, kind
 
@@ -461,7 +503,8 @@ def test_a_runtime_credential_cannot_switch_the_policies_off(world, kind):
         assert exc.value.orig.pgcode == "42501"
         c.rollback()
     # No document row can be deleted by a runtime credential, whatever its principal (no policy).
-    for p in (None, _principal(world, "owner"), db_context.retention(), db_context.listing_state(world.main_id)):
+    mine = (_principal(world, "owner"),) if kind == "app" else (db_context.retention(),)
+    for p in (None, *mine, db_context.listing_state(world.main_id, False)):
         assert _rowcount(eng, p, "DELETE FROM property_documents") == 0
     assert _definitions(sep.admin_url) == before
 
@@ -562,9 +605,9 @@ def test_a_request_that_commits_twice_keeps_its_principal(world):
     # The same on a session of the API pool directly: bind once, commit, the next transaction keeps it.
     with sessionmaker(bind=w.engines["app"])() as db:
         db_context.bind(db, _principal(w, "owner"))
-        first = db.execute(text("SELECT current_setting('weespas.doc_user', true), txid_current()")).one()
+        first = db.execute(text("SELECT weespas_doc_user(), txid_current()")).one()
         db.commit()
-        second = db.execute(text("SELECT current_setting('weespas.doc_user', true), txid_current()")).one()
+        second = db.execute(text("SELECT weespas_doc_user(), txid_current()")).one()
         db.rollback()
         third = db.execute(text("SELECT count(*) FROM property_documents WHERE visibility = 'private'")).scalar()
         assert first[0] == second[0] == w.owner_id and first[1] != second[1]
@@ -680,8 +723,9 @@ def test_the_six_month_rule_runs_on_the_database_clock(own_world):
         assert _sqlstate(w.engines["worker"], db_context.retention(),
                          "UPDATE property_documents SET deleted_at = now(), deletion_reason = 'never_available_6_months', "
                          "storage_key = NULL WHERE id = :d", d=not_yet) == "P0001"
-        # Nor by the API credential under any principal it can take.
-        assert _rowcount(w.engines["app"], db_context.retention(),
+        # Nor by the API credential: it cannot even take the retention principal (the API's key does not assert it).
+        assert _establish_refused(w.engines["app"], db_context.retention()) == "28000"
+        assert _rowcount(w.engines["app"], None,
                          "UPDATE property_documents SET deleted_at = now() WHERE id = :d", d=was_available) == 0
     finally:
         w.engines.pop("admin_like").dispose()
@@ -757,8 +801,8 @@ def test_pooled_transactions_never_leak_a_principal(world):
                 db.close()
             # A bare checkout of the same pool, as code that binds nothing gets it.
             with eng.connect() as c:
-                leftover = c.execute(text("SELECT coalesce(current_setting('weespas.doc_principal', true), ''), "
-                                          "coalesce(current_setting('weespas.doc_user', true), ''), "
+                leftover = c.execute(text("SELECT coalesce(weespas_doc_principal(), ''), "
+                                          "coalesce(weespas_doc_user(), ''), "
                                           "(SELECT count(*) FROM property_documents)")).one()
                 c.rollback()
             with lock:
@@ -808,21 +852,21 @@ def test_production_start_up_refuses_a_database_without_its_row_security_and_upg
         fresh_separated, damage, finding):
     sep = fresh_separated()
     fresh = _definitions(sep.admin_url)
-    _break(sep, damage, "UPDATE alembic_version SET version_num = 'c1d2e3f4a5b6'")
+    _break(sep, damage, f"UPDATE alembic_version SET version_num = '{HEAD}'")
     r = _boot(sep)
     assert r.returncode == 3 and "REFUSED DatabaseNotReady" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
     assert finding in r.stdout, r.stdout[-3000:]
     r = _migrate(sep, "status")
     assert r.returncode == 1 and finding in r.stdout, r.stdout[-2000:]
     if damage.startswith("ALTER TABLE property_documents DISABLE TRIGGER"):
-        _break(sep, "UPDATE alembic_version SET version_num = 'c1d2e3f4a5b6'")     # provision re-enables guards
+        _break(sep, f"UPDATE alembic_version SET version_num = '{HEAD}'")     # provision re-enables guards
         eng = create_engine(sep.admin_url)
         with eng.begin() as c:
             P.provision(c, sep.model, log=lambda *_: None)
         eng.dispose()
     else:
         _break(sep, f"UPDATE alembic_version SET version_num = '{PREVIOUS}'")
-        r = _migrate(sep, "upgrade")                     # re-applies c1d2e3f4a5b6 (an extra policy is dropped)
+        r = _migrate(sep, "upgrade")                     # re-applies the row security (an extra policy is dropped)
         assert r.returncode == 0 and "upgrade: OK" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
     assert _definitions(sep.admin_url) == fresh
     r = _boot(sep)

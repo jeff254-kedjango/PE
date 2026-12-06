@@ -24,21 +24,36 @@ What is merged, and how
 
 HyP3 no-data is 0 in every raster type (scripts/clip_to_common_grid.py warps with -dstnodata 0).
 
+A non-finite pixel (NaN, ±inf) is not a measurement: it never fills a gap, never counts as shared seam data, and
+where no slice holds a valid value the product has no-data 0 — never NaN or ±inf (/3; a /2 product may hold them).
+
 Currentness and replacement
-  * `is_current` compares CONTENT: mosaic.json records the size and SHA-256 of every input raster and metadata
-    sidecar of every slice (in order) and of every output. A re-delivered slice with its old mtime, another
-    directory of the same name or an output changed after the mosaic is not current. Cost: SHA-256 at
-    ~270 MB/s measured on the development machine; a clipped slice is small (docs/DATASETS.md "Slice mosaics").
+  * `is_current` compares CONTENT: mosaic.json records the size and SHA-256 of every file of every slice directory
+    (rasters, the metadata sidecar, and the GDAL sidecars `*.aux.xml` / world files that change what GDAL reads —
+    PAM georeferencing has priority over the TIFF's own) in order, and of every output; the processing version
+    (FORMAT), the thresholds and the method; and a digest of the record itself. A re-delivered slice with its old
+    mtime, another directory of the same name, an output or a record changed after the mosaic, another threshold
+    in a later code version: not current. Cost: SHA-256 at ~270 MB/s measured on the development machine; a
+    clipped slice is small (docs/DATASETS.md "Slice mosaics").
+  * One build per product at a time: an exclusive flock on `.<name>.lock` beside the product (the kernel releases
+    it when the holder dies, so a lock file left by a killed process never blocks; the file is removed on release).
+    A second process waits, then finds the product current. `recover` runs only under the lock, so it never
+    removes another live build's directory.
   * The product is built in a hidden sibling directory, every raster is read back and compared, the inputs are
     re-checked, and only then is it swapped in by two renames on one filesystem; a failure at any point leaves
     the previous product (stale, never current) and no partial one. `recover` completes an interrupted swap.
+  * The destination must be absent, or a real directory that is empty or holds a mosaic record: a symbolic link,
+    a file or a directory this module did not write is refused and left untouched. Leftovers in the product's
+    hidden namespace are removed as entries (a link there is unlinked, never followed).
   * With GDAL, every raster of every slice must be on the first phase raster's grid (size, geotransform,
-    CRS) and carry no-data 0 or none — equal array shapes alone do not make one grid.
+    CRS), have ONE band, the pixel type of the same raster of the first slice, and no-data 0 or none — equal
+    array shapes alone do not make one grid.
 
 Verification state: the arithmetic, the refusals, currentness and replacement are tested on synthetic arrays
 (tests/test_multi_slice_acquisition.py, tests/test_mosaic_currentness.py) and the production GDAL path on
-synthetic GeoTIFFs created and reopened with GDAL (tests/test_mosaic_gdal.py, system GDAL 3.4 — not the MintPy
-conda environment). Mosaicking REAL per-slice HyP3 products — whether a constant offset over the seam strip is
+synthetic GeoTIFFs created and reopened with GDAL (tests/test_mosaic_gdal.py; tests/test_mosaic_hardening_gdal.py:
+real processes killed with SIGKILL mid-build and mid-swap, concurrent builds, kernel-refused writes and renames,
+non-finite values, pixel types, sidecars, destinations — system GDAL 3.4, not the MintPy conda environment). Mosaicking REAL per-slice HyP3 products — whether a constant offset over the seam strip is
 adequate, whether the strip is wide and coherent enough — was NOT RUN (docs/REAL_DATA_CHECKS.md).
 
 Needs numpy; reading and writing GeoTIFFs needs GDAL's Python bindings (`osgeo`), which the MintPy
@@ -48,18 +63,26 @@ conda env has — the clip stage runs this module there. Exit status: 0 written 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
+import fcntl
 import hashlib
 import json
 import os
 import secrets
 import shutil
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 
-FORMAT = "pe-insar-slice-mosaic/2"          # /2: content identity of inputs and outputs (a /1 mosaic is rebuilt)
+# /2: content identity of inputs and outputs. /3: every file of a slice directory is an input (GDAL sidecars), no
+# non-finite value in a product, thresholds + method + a record digest in the identity. An older mosaic is rebuilt.
+FORMAT = "pe-insar-slice-mosaic/3"
+METHOD = "median phase offset over the shared valid pixels; first valid slice elsewhere; non-finite → no-data 0"
+LOCK_TIMEOUT_S = float(os.environ.get("INSAR_MOSAIC_LOCK_TIMEOUT_S", "3600"))
 MOSAIC_FILE = "mosaic.json"
 # Fewer shared valid pixels than this (on the ~80 m clip grid) and the offset is not estimated.
 MIN_OVERLAP_PX = 25
@@ -79,8 +102,15 @@ def _valid(a: np.ndarray) -> np.ndarray:
     return np.isfinite(a) & (a != 0)
 
 
+def _no_data_where_invalid(out: np.ndarray) -> np.ndarray:
+    """NaN / ±inf are not measurements: written as HyP3's no-data 0 (MintPy reads ±inf as data)."""
+    if np.issubdtype(out.dtype, np.floating):
+        out[~np.isfinite(out)] = 0
+    return out
+
+
 def merge_fill(arrays: list[np.ndarray]) -> np.ndarray:
-    """First-valid-wins merge of same-shape arrays (no-data 0)."""
+    """First-valid-wins merge of same-shape arrays (no-data 0; a non-finite value is no-data)."""
     if not arrays:
         raise MosaicRefused("nothing to merge")
     out = np.array(arrays[0], copy=True)
@@ -89,7 +119,7 @@ def merge_fill(arrays: list[np.ndarray]) -> np.ndarray:
             raise MosaicRefused(f"slices are not on one grid: {out.shape} against {a.shape}")
         take = ~_valid(out) & _valid(a)
         out[take] = a[take]
-    return out
+    return _no_data_where_invalid(out)
 
 
 def merge_phase(arrays: list[np.ndarray], *, min_overlap_px: int = MIN_OVERLAP_PX,
@@ -127,7 +157,7 @@ def merge_phase(arrays: list[np.ndarray], *, min_overlap_px: int = MIN_OVERLAP_P
         out[take] = shifted
         records.append({"offset_rad": round(offset, 6), "overlap_px": n, "residual_spread_rad": round(spread, 6),
                         "filled_px": int(take.sum())})
-    return out, records
+    return _no_data_where_invalid(out), records
 
 
 # ---- GeoTIFF reading and writing (GDAL) ---------------------------------------------------------------
@@ -155,7 +185,7 @@ def read_raster(path: Path) -> np.ndarray:
 
 def read_grid(path: Path) -> dict:
     """The georeferencing of a raster: size, geotransform, CRS (as PROJ string, so equal CRSs written
-    differently compare equal) and band count."""
+    differently compare equal), band count and the pixel type of band 1."""
     from osgeo import osr
     ds = _gdal().Open(str(path))
     if ds is None:
@@ -165,8 +195,10 @@ def read_grid(path: Path) -> dict:
     crs = None
     if wkt and srs.ImportFromWkt(wkt) == 0:
         crs = srs.ExportToProj4().strip()
+    band = ds.GetRasterBand(1) if ds.RasterCount else None
     return {"size": [ds.RasterXSize, ds.RasterYSize], "geotransform": [float(v) for v in ds.GetGeoTransform()],
-            "crs": crs, "bands": ds.RasterCount}
+            "crs": crs, "bands": ds.RasterCount,
+            "dtype": _gdal().GetDataTypeName(band.DataType) if band is not None else None}
 
 
 def _same_grid(a: dict, b: dict) -> bool:
@@ -234,15 +266,24 @@ def _file_record(path: Path) -> dict:
 
 
 def input_identity(slice_dirs: list[Path]) -> list[dict]:
-    """Per slice, in the given (along-track) order: its directory name and the size + SHA-256 of every
-    raster and of the metadata sidecar it holds."""
+    """Per slice, in the given (along-track) order: its directory name and the size + SHA-256 of EVERY file it
+    holds — the rasters, the metadata sidecar, and any GDAL sidecar (`<raster>.aux.xml`, a world file, an overview),
+    which changes what GDAL reads from a raster whose own bytes did not change."""
     out = []
     for d in slice_dirs:
         d = Path(d)
-        files = sorted(d.glob("*.tif"))
-        txt = _meta_txt(d)
-        out.append({"dir": d.name, "files": [_file_record(p) for p in files + ([txt] if txt else [])]})
+        files = sorted(p for p in d.iterdir() if p.is_file())
+        out.append({"dir": d.name, "files": [_file_record(p) for p in files]})
     return out
+
+
+def _thresholds() -> dict:
+    return {"min_overlap_px": MIN_OVERLAP_PX, "max_residual_rad": round(float(MAX_RESIDUAL_RAD), 6)}
+
+
+def _doc_digest(doc: dict) -> str:
+    body = {k: v for k, v in doc.items() if k != "record_sha256"}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 def _output_identity(out_dir: Path) -> list[dict]:
@@ -251,15 +292,22 @@ def _output_identity(out_dir: Path) -> list[dict]:
 
 def is_current(out_dir: Path, slice_dirs: list[Path]) -> bool:
     """True only when `out_dir` is a complete, verified mosaic of exactly these slices, in this order, with
-    byte-identical inputs (size + SHA-256) and byte-identical outputs. Anything else — another format, a
-    changed or replaced input whatever its mtime, a missing or altered output — is not current."""
+    byte-identical inputs (size + SHA-256) and byte-identical outputs, made by this processing version with
+    these thresholds. Anything else — another format, a changed or replaced input whatever its mtime, a missing,
+    extra or altered output, an edited record — is not current."""
     out_dir = Path(out_dir)
+    if out_dir.is_symlink() or not out_dir.is_dir():
+        return False
     try:
         doc = json.loads((out_dir / MOSAIC_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     if not isinstance(doc, dict) or doc.get("format") != FORMAT or doc.get("verified") is not True:
         return False
+    if doc.get("record_sha256") != _doc_digest(doc):                   # the record was edited or is incomplete
+        return False
+    if doc.get("thresholds") != _thresholds() or doc.get("method") != METHOD:
+        return False                                                    # made with other processing parameters
     if [s.get("dir") for s in doc.get("slices", [])] != [Path(d).name for d in slice_dirs]:
         return False
     try:
@@ -274,18 +322,107 @@ def _siblings(out_dir: Path, kind: str) -> list[Path]:
     return sorted(out_dir.parent.glob(f".{out_dir.name}.{kind}-*")) if out_dir.parent.is_dir() else []
 
 
+def _real_dir(p: Path) -> bool:
+    return p.is_dir() and not p.is_symlink()
+
+
+def _remove_entry(p: Path) -> None:
+    """Remove `p` itself: a directory tree, or a file / symbolic link as an entry (a link is never followed)."""
+    if _real_dir(p):
+        shutil.rmtree(p, ignore_errors=True)
+    else:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+
+
+def check_destination(out_dir: Path) -> None:
+    """Refuse a destination this module must not replace: a symbolic link (dangling or not), anything that is not
+    a directory, or a directory that holds neither nothing nor a mosaic record (another tool's or a person's)."""
+    out_dir = Path(out_dir)
+    if out_dir.is_symlink():
+        raise MosaicRefused(f"{out_dir} is a symbolic link: a mosaic product is a real directory — not replaced")
+    if not out_dir.exists():
+        return
+    if not out_dir.is_dir():
+        raise MosaicRefused(f"{out_dir} exists and is not a directory — not replaced")
+    entries = list(out_dir.iterdir())
+    if entries and not (out_dir / MOSAIC_FILE).is_file():
+        raise MosaicRefused(f"{out_dir} holds files but no {MOSAIC_FILE}: not a mosaic product of this module — "
+                            "not replaced (move it away if it is no longer needed)")
+
+
+@contextlib.contextmanager
+def product_lock(out_dir: Path, *, timeout_s: float | None = None):
+    """Exclusive build lock of ONE product: flock on `.<name>.lock` beside it. flock is released by the kernel when
+    the holder exits or is killed, so a lock FILE left by a dead process never blocks. The file is removed on
+    release; a waiter that acquired the lock on a file that was removed meanwhile retries on the new one. A lock
+    path that is a symbolic link is refused (O_NOFOLLOW). Re-entrant within one process."""
+    out_dir = Path(out_dir).absolute()
+    key = str(out_dir)
+    if key in _HELD:
+        yield
+        return
+    path = out_dir.with_name(f".{out_dir.name}.lock")
+    deadline = time.monotonic() + (LOCK_TIMEOUT_S if timeout_s is None else timeout_s)
+    while True:
+        try:
+            fd = os.open(str(path), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+        except OSError as e:
+            if e.errno == errno.ELOOP:
+                raise MosaicRefused(f"{path} is a symbolic link: not used as the product lock") from e
+            raise
+        try:
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() > deadline:
+                        raise MosaicRefused(f"{out_dir.name}: another build of this product holds {path.name} "
+                                            "(still running after the lock timeout)") from None
+                    time.sleep(0.05)
+            try:
+                same = os.fstat(fd).st_ino == os.lstat(path).st_ino
+            except FileNotFoundError:
+                same = False
+        except BaseException:
+            os.close(fd)
+            raise
+        if same:
+            break
+        os.close(fd)                                    # the holder removed the file while we waited: retry
+    _HELD.add(key)
+    try:
+        yield
+    finally:
+        _HELD.discard(key)
+        try:
+            path.unlink()                               # under the lock: nobody else holds this inode
+        except OSError:
+            pass
+        os.close(fd)
+
+
+_HELD: set[str] = set()
+
+
 def recover(out_dir: Path) -> None:
     """Finish or undo a swap that was interrupted (a crash between the two renames of `_swap_in`): when the
     product directory is missing and a previous one was moved aside, the previous one is put back; leftover
-    build and previous directories are removed. They are hidden (leading dot), so neither MintPy's load glob
-    nor the reproject stage reads them in the meantime."""
+    build and previous entries are removed (a link or file of such a name as an entry, never followed). They are
+    hidden (leading dot), so neither MintPy's load glob nor the reproject stage reads them in the meantime. Runs
+    under the product lock: another live build's directory is never removed."""
     out_dir = Path(out_dir)
-    prev = _siblings(out_dir, "prev")
-    if not out_dir.exists() and prev:
-        os.rename(prev[-1], out_dir)
-        prev = prev[:-1]
-    for d in prev + _siblings(out_dir, "tmp"):
-        shutil.rmtree(d, ignore_errors=True)
+    with product_lock(out_dir):
+        prev = _siblings(out_dir, "prev")
+        real_prev = [p for p in prev if _real_dir(p)]
+        if not out_dir.exists() and not out_dir.is_symlink() and real_prev:
+            os.rename(real_prev[-1], out_dir)
+            prev = [p for p in prev if p != real_prev[-1]]
+        for d in prev + _siblings(out_dir, "tmp"):
+            _remove_entry(d)
 
 
 def _swap_in(tmp: Path, out_dir: Path) -> None:
@@ -303,7 +440,7 @@ def _swap_in(tmp: Path, out_dir: Path) -> None:
             os.rename(prev, out_dir)
         raise
     if had_previous:
-        shutil.rmtree(prev, ignore_errors=True)
+        _remove_entry(prev)
 
 
 def _fsync_dir(d: Path) -> None:
@@ -331,6 +468,12 @@ def mosaic_group(slice_dirs: list[Path], out_dir: Path, *, read=read_raster, wri
     the first phase raster's grid — the arrays alone would merge two grids of equal shape."""
     slice_dirs = [Path(d) for d in slice_dirs]
     out_dir = Path(out_dir)
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    with product_lock(out_dir):
+        return _mosaic_group_locked(slice_dirs, out_dir, read=read, write=write, grid=grid)
+
+
+def _mosaic_group_locked(slice_dirs: list[Path], out_dir: Path, *, read, write, grid) -> dict:
     if grid is None and read is read_raster:
         grid = read_grid
     if len(slice_dirs) < 2:
@@ -341,8 +484,9 @@ def mosaic_group(slice_dirs: list[Path], out_dir: Path, *, read=read_raster, wri
         lacking = [s for s in REQUIRED_SUFFIXES if _one(d, s) is None]
         if lacking or _meta_txt(d) is None:
             raise MosaicRefused(f"slice {d.name} is incomplete (no {lacking or ['metadata .txt']}): not mosaicked")
-    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    check_destination(out_dir)
     recover(out_dir)
+    check_destination(out_dir)
     inputs = input_identity(slice_dirs)
     tmp = out_dir.with_name(f".{out_dir.name}.tmp-{os.getpid()}-{secrets.token_hex(4)}")
     tmp.mkdir()
@@ -362,8 +506,16 @@ def mosaic_group(slice_dirs: list[Path], out_dir: Path, *, read=read_raster, wri
         if grid is not None:
             ref = grid(phase_files[0])
             for suffix, files in plan:
+                first_type = None
                 for f in files:
                     g = grid(f)
+                    if g.get("bands", 1) != 1:
+                        raise MosaicRefused(f"{f.parent.name}/{f.name} has {g.get('bands')} bands (one band per raster "
+                                            "is the slice contract; only band 1 would be read): not mosaicked")
+                    first_type = first_type or g.get("dtype")
+                    if g.get("dtype") != first_type:
+                        raise MosaicRefused(f"{f.parent.name}/{f.name} has pixel type {g.get('dtype')}, the same "
+                                            f"raster of {files[0].parent.name} {first_type}: not mosaicked")
                     if not _same_grid(ref, g):
                         raise MosaicRefused(f"{f.parent.name}/{f.name} is not on the grid of {phase_files[0].name} "
                                             f"({g['size']} {g['geotransform']} {g['crs']} against {ref['size']} "
@@ -392,10 +544,11 @@ def mosaic_group(slice_dirs: list[Path], out_dir: Path, *, read=read_raster, wri
         doc = {"format": FORMAT, "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                "slices": [{"dir": d.name, "unw_phase": p.name, **r} for d, p, r in zip(slice_dirs, phase_files, records)],
                "raster_types": types, "metadata_from": first.name,
-               "thresholds": {"min_overlap_px": MIN_OVERLAP_PX, "max_residual_rad": round(MAX_RESIDUAL_RAD, 6)},
-               "method": "median phase offset over the shared valid pixels; first valid slice elsewhere",
+               "thresholds": _thresholds(), "method": METHOD,
                "inputs": inputs, "outputs": _output_identity(tmp), "verified": True,
-               "identity": "size + SHA-256 of every input raster and metadata sidecar, and of every output"}
+               "identity": "size + SHA-256 of every file of every slice directory and of every output; format, "
+                           "thresholds and method; record_sha256 over this record"}
+        doc["record_sha256"] = _doc_digest(doc)
         with open(tmp / MOSAIC_FILE, "w", encoding="utf-8") as f:
             f.write(json.dumps(doc, indent=1, sort_keys=True) + "\n")
             f.flush()
@@ -415,11 +568,14 @@ def main(argv=None) -> int:
     ap.add_argument("slices", nargs="+", type=Path, help="clipped slice product directories, in along-track order")
     a = ap.parse_args(argv)
     try:
-        recover(a.out)                                  # an interrupted swap of an earlier run
-        if is_current(a.out, a.slices):
-            print(f"  {a.out.name}: mosaic up to date")
-            return 0
-        doc = mosaic_group(a.slices, a.out)
+        check_destination(a.out)
+        a.out.parent.mkdir(parents=True, exist_ok=True)
+        with product_lock(a.out):                       # one build of this product at a time
+            recover(a.out)                              # an interrupted swap of an earlier run
+            if is_current(a.out, a.slices):
+                print(f"  {a.out.name}: mosaic up to date")
+                return 0
+            doc = mosaic_group(a.slices, a.out)
     except MosaicRefused as e:
         print(f"ERROR: {a.out.name}: {e}", file=sys.stderr)
         return 1

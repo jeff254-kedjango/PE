@@ -89,9 +89,18 @@ def subject_tag(subject: str) -> str:
 
 
 # ---- submit (twin_contributor: INSERT on contribution_submission and contribution_original only) ---------------------
+# Test harness only (twin/tests/conftest.py), as twin/identity/adjudication.py TEST_ASSERTION_SOURCE.
+TEST_ASSERTION_SOURCE = None
+
+
+class SubmissionNotAuthorised(RuntimeError):
+    """The database refused the caller (twin 0021): no verified session, another account or role than the verified
+    one, or an account that is not a designated data contributor."""
+
+
 def submit(engine, *, contributor_subject: str, contributor_role: str, authorization_evidence: dict, declaration: dict,
            content: bytes, filename: Optional[str], content_type: str, declared_sha256: Optional[str],
-           request_id: str) -> dict:
+           request_id: str, db_assertion: Optional[str] = None) -> dict:
     """File a submission. Returns {"submission_uid", "replay", "original_sha256"}. Nothing is validated here beyond
     what is needed to file it: the worker judges the content."""
     if not contributor_subject or not contributor_role:
@@ -110,6 +119,12 @@ def submit(engine, *, contributor_subject: str, contributor_role: str, authoriza
     try:
         cur = raw.cursor()
         try:
+            if db_assertion is None and TEST_ASSERTION_SOURCE is not None:
+                db_assertion = TEST_ASSERTION_SOURCE(contributor_subject, contributor_role)
+            if db_assertion:
+                # twin 0021: the database takes the contributor from this verified assertion, not from the row's values
+                from PE.ops.db import assertions
+                assertions.establish_cursor(cur, db_assertion, assertions.AUD_TWIN)
             cur.execute("""
                 INSERT INTO contribution_submission (submission_uid, submission_key, contributor_subject, contributor_role,
                         authorization_evidence, purpose, dataset_key, declaration, declaration_sha256, original_filename,
@@ -129,6 +144,12 @@ def submit(engine, *, contributor_subject: str, contributor_role: str, authoriza
                         (uid, psycopg2.Binary(content), sha))
             raw.commit()
             return {"submission_uid": uid, "replay": False, "original_sha256": sha}
+        except psycopg2.Error as exc:
+            raw.rollback()
+            if exc.pgcode in ("42501", "28000"):
+                msg = (exc.diag.message_primary if getattr(exc, "diag", None) else None) or str(exc)
+                raise SubmissionNotAuthorised(msg) from None
+            raise
         except BaseException:
             raw.rollback()
             raise

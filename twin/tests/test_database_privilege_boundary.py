@@ -114,8 +114,13 @@ def privilege_matrix(su) -> dict:
         SELECT c.relname, p.polname, p.polcmd::text,
                ARRAY(SELECT CASE WHEN x = 0 THEN 'public' ELSE pg_get_userbyid(x) END FROM unnest(p.polroles) x ORDER BY 1)::text,
                pg_get_expr(p.polqual, p.polrelid) FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid ORDER BY 1, 2""")]
+    # 0021: a committed request, then the read — the reviewer is the database-verified assertion's, never an argument
     m["restricted_read_executable_by"] = [r for r in roles + ("public",) if q(su, """SELECT coalesce(has_function_privilege(:r,
-        to_regprocedure('twin_restricted_read(text,text,text,text,text,text,date,timestamptz)'), 'EXECUTE'), false)""", r=r)[0][0]]
+        to_regprocedure('twin_restricted_read(uuid,date,timestamptz)'), 'EXECUTE'), false)
+        AND coalesce(has_function_privilege(:r, to_regprocedure('twin_restricted_read_request(text,text,text,text)'), 'EXECUTE'),
+                     false)""", r=r)[0][0]]
+    m["spoofable_restricted_read_exists"] = q(su, """SELECT to_regprocedure(
+        'twin_restricted_read(text,text,text,text,text,text,date,timestamptz)') IS NOT NULL""")[0][0]
     m["views"] = [{"view": v, "owner": o, "options": opt} for v, o, opt in q(su, """
         SELECT c.relname, pg_get_userbyid(c.relowner), coalesce(c.reloptions::text, '') FROM pg_class c
           JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'v' AND c.relname LIKE 'v\\_%' ORDER BY 1""")]
@@ -186,14 +191,15 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     api_t = R["twin_api"]["relations"]["tables"]
     assert (api_t["insert"], api_t["update"], api_t["delete"]) == (0, 0, 0) and R["twin_api"]["sequences_usage_or_update"] == 0
     assert R["twin_api"]["insert_tables"] == []
-    # twin_reviewer: INSERT into exactly two tables; no UPDATE / DELETE; no sequence. (It holds SELECT on the same
-    # tables as twin_api: the name says what it may write, not what it may read — and row security decides the rows.)
+    # twin_reviewer: INSERT into exactly ONE table (0021: the audit of restricted reads is written by the audited-read
+    # functions, with the verified reviewer — the credential cannot write an audit row naming anyone); no UPDATE /
+    # DELETE; no sequence. (It holds SELECT on the same tables as twin_api: row security decides the rows.)
     rev_t = R["twin_reviewer"]["relations"]["tables"]
-    assert R["twin_reviewer"]["insert_tables"] == ["adjudication_request", "restricted_access_audit"]
+    assert R["twin_reviewer"]["insert_tables"] == ["adjudication_request"]
     assert (rev_t["update"], rev_t["delete"]) == (0, 0) and R["twin_reviewer"]["sequences_usage_or_update"] == 0
-    # … except the two restricted-read tables, which neither reads: the original bytes of a contributed file (M7) and,
-    # since 0018 (OD-12 (b)), the audit of restricted reads (the reviewer still INSERTs into it)
-    assert rev_t["select"] == api_t["select"] == rev_t["total"] - 2 == api_t["total"] - 2
+    # … except the three restricted-read tables, which neither reads: the original bytes of a contributed file (M7),
+    # since 0018 (OD-12 (b)) the audit of restricted reads, and since 0021 the committed restricted-read requests
+    assert rev_t["select"] == api_t["select"] == rev_t["total"] - 3 == api_t["total"] - 3
     # twin_contributor (M7): INSERT into exactly its two tables; no UPDATE / DELETE; no sequence; the same reads
     con_t = R["twin_contributor"]["relations"]["tables"]
     assert R["twin_contributor"]["insert_tables"] == ["contribution_original", "contribution_submission"]
@@ -213,11 +219,22 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     assert m["public"]["twin_functions_executable"] > 0
     # … all but ONE: SECURITY DEFINER code of the twin is exactly the audited dwelling read of 0018 — owned by the
     # owner, search_path pinned, executable by twin_reviewer alone. The other ones belong to the PostGIS extension.
-    own = [f for f in m["security_definer_functions"] if f["extension"] is None]
-    assert own == [{"function": "twin_restricted_read(text,text,text,text,text,text,date,timestamp with time zone)",
-                    "owner": "twin_owner", "extension": None, "search_path_set": True}], own
-    assert all(f["extension"] == "postgis" for f in m["security_definer_functions"] if f not in own)
+    # M7 security hardening: the database assertion verifier (schema pe_auth) — owned by the NOLOGIN twin_verifier,
+    # search_path pinned, the only SECURITY DEFINER code outside the schema's own (ops/db/assertions.py; its EXECUTE
+    # grants and the rest of its audit: assertions.findings, part of P.audit)
+    verifier = [f for f in m["security_definer_functions"] if f["function"].startswith("pe_auth.")]
+    assert sorted(f["function"] for f in verifier) == ["pe_auth.claims(text)", "pe_auth.clear()",
+                                                        "pe_auth.establish(text,text,text)", "pe_auth.key_status(text)"]
+    assert all(f["owner"] == "twin_verifier" and f["search_path_set"] for f in verifier), verifier
+    own = [f for f in m["security_definer_functions"] if f["extension"] is None and f not in verifier]
+    assert sorted(own, key=lambda f: f["function"]) == [
+        {"function": "twin_restricted_read(uuid,date,timestamp with time zone)", "owner": "twin_owner", "extension": None,
+         "search_path_set": True},
+        {"function": "twin_restricted_read_request(text,text,text,text)", "owner": "twin_owner", "extension": None,
+         "search_path_set": True}], own
+    assert all(f["extension"] == "postgis" for f in m["security_definer_functions"] if f not in own and f not in verifier)
     assert sorted(m["restricted_read_executable_by"]) == ["twin_owner", "twin_reviewer"]  # the owner owns it; PUBLIC: no
+    assert m["spoofable_restricted_read_exists"] is False                                # 0018's reader is dropped
     # future objects created by the owner: the same rights as today's (a new table is readable by the API role,
     # writable by the worker) — nothing to PUBLIC, nothing for functions or types
     acl = {(d["grantor"], d["object_type"]): d["acl"] for d in m["default_privileges"]}
@@ -239,7 +256,7 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
             assert {"twin_api", "twin_reviewer", "twin_worker"} <= set(info["select"]), rel
             assert info["row_security"] in ("enabled, forced", "view of forced tables"), (rel, info["row_security"])
         assert "twin_api" not in info["write"], rel
-    assert m["restricted_record_relations"]["restricted_access_audit"]["write"].get("twin_reviewer") == "a"
+    assert "twin_reviewer" not in m["restricted_record_relations"]["restricted_access_audit"]["write"]       # 0021
 
 
 def test_no_service_credential_can_become_another_role_or_escape_its_rights(ops):
@@ -540,7 +557,8 @@ def test_the_database_hides_a_dwelling_from_every_service_credential_but_the_wor
             assert q(eng, "SELECT count(*) FROM asset WHERE wsp_id = :w", w=building) == [(1,)]
         # every function of the twin but the audited read runs with the CALLER's rights (row security applies inside)
         assert q(su, """SELECT array_agg(p.proname::text ORDER BY 1) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef
-                          AND NOT EXISTS (SELECT 1 FROM pg_depend x WHERE x.objid = p.oid AND x.deptype = 'e')""") == [(["twin_restricted_read"],)]
+                          AND NOT EXISTS (SELECT 1 FROM pg_depend x WHERE x.objid = p.oid AND x.deptype = 'e')""")[0][0] \
+            in (["twin_restricted_read", "twin_restricted_read_request"], ["twin_restricted_read_request", "twin_restricted_read"])
 
         # the worker (registration, matching, lifecycle, publication) reads every row, as the superuser counts them
         assert all(n >= 1 for n in reads(worker, d["wsp_id"]).values())
@@ -556,7 +574,7 @@ def test_the_database_hides_a_dwelling_from_every_service_credential_but_the_wor
             assert c.execute(text("SELECT count(*) FROM asset WHERE kind = 'dwelling'")).scalar() == 2
         for sql in ("INSERT INTO restricted_access_audit (subject, role, action, reason, request_id) VALUES ('x', 'x', 'x', 'xxx', 'x')",
                     "UPDATE asset SET status = 'retired' WHERE kind = 'dwelling'", "DELETE FROM asset_hierarchy",
-                    "SELECT twin_restricted_read(:w, 'asset', 's', 'staff', 'backup', 'req-backup-0001')"):
+                    "SELECT twin_restricted_read_request(:w, 'asset', 'backup', 'req-backup-0001')"):
             refused(backup, sql, "permission denied", w=d["wsp_id"])
         from PE.twin import schema_check
         from PE.twin.api.app import verify_credentials
@@ -578,20 +596,39 @@ def test_a_reviewer_reads_a_dwelling_only_through_the_audited_function_and_the_a
     count = lambda: api.ops.scalar("SELECT count(*) FROM restricted_access_audit")      # noqa: E731
     r = api.client.get(f"/v1/assets/{d['wsp_id']}", headers={**api.staff(), **reason, "X-Request-ID": "req-agree-0001"})
     assert r.status_code == 200 and r.json()["wsp_id"] == d["wsp_id"] and r.json()["kind"] == "dwelling"
-    assert api.ops.rows("SELECT subject, role, action, reason, request_id, recorded_by FROM restricted_access_audit") == [
+    # 0021: the committed request, then the read — each attributed to the VERIFIED reviewer
+    assert api.ops.rows("SELECT subject, role, action, reason, request_id, recorded_by FROM restricted_access_audit "
+                        "ORDER BY at") == [
+        ("weespas-user-0042", "staff", "asset.read_requested", reason["X-Access-Reason"], "req-agree-0001", "twin_reviewer"),
         ("weespas-user-0042", "staff", "asset.read_restricted", reason["X-Access-Reason"], "req-agree-0001", "twin_reviewer")]
     review = reviewer_engine(api.ops.db)
     try:
-        with review.begin() as c:
-            doc = c.execute(text("SELECT twin_restricted_read(:w, 'asset', 'weespas-user-0042', 'staff', 'cross-check', 'req-agree-0002')"),
-                            {"w": d["wsp_id"]}).scalar()
+        doc = restricted_read(review, d["wsp_id"], "asset", "cross-check", "req-agree-0002", "weespas-user-0042", "staff")
         body = r.json()
         for k in ("wsp_id", "kind", "status", "origin_class", "geometry_version", "geometry", "open_source_references", "geometry_versions"):
             assert body[k] == doc["data"][k], k
-        assert count() == 2
+        assert count() == 4
         # with the grant withdrawn the API answers 404 and calls nothing; the database would refuse no-reason calls anyway
         assert api.client.get(f"/v1/assets/{d['wsp_id']}", headers=api.user()).status_code == 404
         assert api.client.get(f"/v1/assets/{d['wsp_id']}", headers=api.staff()).status_code == 400
-        assert count() == 2
+        assert count() == 4
     finally:
         review.dispose()
+
+
+def restricted_read(engine, wsp_id: str, section: str, reason: str, request_id: str, subject: str, role: str, **window):
+    """A reviewer's restricted read exactly as the API makes it (twin 0021): on the reviewer credential, presenting the
+    session authority's database assertion, a COMMITTED request, then the read in a second transaction."""
+    from PE.ops.db import assertions as A
+    from .conftest import twin_assertion
+    token = twin_assertion(subject, role)
+    with engine.begin() as c:
+        A.establish(c, token, A.AUD_TWIN)
+        req = c.execute(text("SELECT twin_restricted_read_request(:w, :s, :r, :i)"),
+                        {"w": wsp_id, "s": section, "r": reason, "i": request_id}).scalar()
+    if req is None:
+        return None
+    with engine.begin() as c:
+        A.establish(c, token, A.AUD_TWIN)
+        return c.execute(text("SELECT twin_restricted_read(:q, :v, :k)"),
+                         {"q": req, "v": window.get("valid_at"), "k": window.get("known_at")}).scalar()

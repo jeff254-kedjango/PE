@@ -12,7 +12,7 @@
 
 | Piece | Where | What it does |
 |---|---|---|
-| Context | `commerce/core/tenancy.py` | `pe.principal` = the `sub` the server verified (RS256 + scope + Weespas session authority, `core/auth.py`). Set with `set_config(…, true)` — transaction-local — by a SQLAlchemy `after_begin` listener at the begin of **every** transaction of a bound session (a request commits and continues: the next transaction gets it again). Never from the request path, query or body. |
+| Context | `commerce/core/tenancy.py` | **Since the M7 security hardening (2026-12-06): a DATABASE-VERIFIED assertion.** The Weespas session authority returns, with a positive introspection answer, a short-lived RS256 assertion naming the account (`aud pe-db:commerce`, `pur tenant`), bound to this process's ephemeral presenter key. At the begin of **every** transaction of a bound session an `after_begin` listener calls `pe_auth.challenge()` and `pe_auth.establish(assertion, 'pe-db:commerce', proof)`; PostgreSQL verifies signature, issuer, audience, purpose, expiry, presenter credential and the proof for THIS transaction, and `commerce_principal()` reads `pe_auth.claims` (docs/production-readiness/DATABASE_IDENTITY_ASSERTIONS.md). The custom setting `pe.principal` is read by nothing any more. Never from the request path, query or body. |
 | Request binding | `tenancy.scoped_db` | Every route takes its session through it (route-inventory test). A request session that was never bound refuses every ORM statement (`ScopeMissing`, 500): a forgotten route fails closed and loud. A subject outside the context grammar is refused (401). |
 | Scoped repository layer | `tenancy._scoped_orm` | On a bound session every ORM SELECT / UPDATE / DELETE of `orders`, `receipts`, `order_events`, `businesses`, `business_identity_events` carries the party / owner predicate — the same rule as the policy. The only row filter on SQLite; the first line (and a planner hint) on PostgreSQL. |
 | Policies | `commerce/core/rls.py` | Every Commerce table: `ENABLE` + `FORCE ROW LEVEL SECURITY`; the owner role has an explicit all-rows policy (migrations), `commerce_app` has the principal's policies, `PUBLIC` the public-read ones, each purpose role its own. Plain SQL functions `commerce_principal()` / `commerce_view_session()` return NULL for a missing, empty or malformed setting: **fail closed**. |
@@ -91,14 +91,16 @@ never run as `commerce_app`. Development (single-role stacks, SQLite) uses the c
 
 **Only the application guarantees** (residual risks):
 
-1. **Who the principal is.** The database cannot verify a Weespas token (RS256, the session authority). Any holder of
-   the `commerce_app` credential **with arbitrary SQL** can `set_config('pe.principal', <anyone>)` and act as that
-   user — the same reach that credential had before row security, now limited to one user per transaction. A
-   stronger binding (a SECURITY DEFINER function accepting only a context signed with a key the runtime role does not
-   hold) needs Weespas to sign a context assertion and a key held outside Commerce: not proportionate within this
-   change (it is a Weespas protocol change, and the audit forbids SECURITY DEFINER functions callable by runtime
-   roles); recorded as a decision for later. SQL injection through the ORM is the realistic path, and the code uses
-   bound parameters throughout.
+1. **Who the principal is — CLOSED at the database by the M7 security hardening (2026-12-06).** Until then any holder
+   of the `commerce_app` credential with arbitrary SQL could `set_config('pe.principal', <anyone>)` and act as that
+   user (reproduced on 8fe34b3: `dev/security/reproduce_principal_forgery.py`). Now the session authority signs a
+   short-lived assertion that PostgreSQL verifies, bound to the presenting process and transaction
+   (`commerce/tests/test_principal_authenticity_postgres.py`). The verifier is the one reviewed SECURITY DEFINER path
+   (owned by the NOLOGIN `commerce_verifier`, schema `pe_auth`, audited by `ops/db/assertions.py findings`).
+   What remains: a compromised session authority can assert any account; a compromised Commerce process can act as
+   a user whose assertion it currently holds for ≤ its lifetime (120 s by default); a revocation reaches the
+   database when the assertion expires (the API refuses at once). Details:
+   docs/production-readiness/DATABASE_IDENTITY_ASSERTIONS.md §3.
 2. **Columns.** Row policies do not hide columns. A public-read row (`listings.stock_qty`, `shops.seller_id`) is
    readable in full by `commerce_app`; which fields a response carries is the API schema's.
 3. **The heartbeat session id** is client-chosen (as before): whoever knows another anonymous visitor's session id

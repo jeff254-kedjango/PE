@@ -5,22 +5,31 @@ tenant-scoped data (core/rls.py), reinforced by the application's own authorisat
 
 The context
 -----------
-* ``pe.principal`` — the authenticated principal's ``sub``, exactly as the server verified it (core/auth.py: RS256
-  signature, commerce scope, Weespas session authority). NEVER a value from the request path, query or body.
+* the principal — M7 security hardening (2026-12-06): a DATABASE-VERIFIED assertion. The Weespas session authority,
+  when it answers that the request's session is in force, also returns a short-lived RS256 assertion naming the
+  account (``pur`` = tenant, ``aud`` = pe-db:commerce) signed with a key Commerce never holds. At every transaction
+  begin this layer presents it: ``pe_auth.challenge()``, then ``pe_auth.establish(<assertion>, 'pe-db:commerce',
+  <proof>)``. PostgreSQL verifies the signature, the issuer, the audience, the purpose, the expiry, that commerce_app
+  presents it, and a proof signed by THIS process's ephemeral key (bound into the assertion by the authority) over
+  this transaction's challenge — so a copy of the assertion seen elsewhere is useless — and binds the account to THIS
+  transaction (ops/db/assertions.py). The policies read it from ``pe_auth.claims`` — the custom
+  setting ``pe.principal`` that a holder of the runtime credential could set to any account is no longer read by
+  anything. The ``sub`` is still the authenticated principal's (core/auth.py), never request data.
 * ``pe.view_session`` — only on the anonymous storefront heartbeat: the visitor's own heartbeat session id, which
   narrows the visitor-telemetry table to that one session row (core/rls.py ``shop_view_events``). It identifies no
   tenant and opens no shop's private data.
 
-Both are set with ``set_config(name, value, true)`` — TRANSACTION-LOCAL — by a SQLAlchemy ``after_begin`` listener,
-i.e. at the begin of EVERY transaction of a session that is bound to a scope, not once per request: a request that
+Both are applied — the assertion established, the heartbeat session set with ``set_config(name, value, true)``, both
+TRANSACTION-LOCAL — by a SQLAlchemy ``after_begin`` listener, i.e. at the begin of EVERY transaction of a session
+that is bound to a scope, not once per request: a request that
 commits and goes on (most write paths: commit, then refresh) starts a new transaction, and the listener sets the
 context again. A transaction-local setting ends with its transaction (COMMIT or ROLLBACK), so a pooled connection
 never carries one request's principal into the next (measured: docs/commerce/isolation-options.md §4; proven again
 by tests/test_tenant_isolation_postgres.py). A scope bound or changed in the MIDDLE of a transaction is applied to it
 at once.
 
-Fail closed. The database denies private rows when the principal is missing, empty, malformed or unknown (the
-policy functions return NULL). The application refuses earlier: ``bind`` rejects a malformed principal, and a
+Fail closed. The database denies private rows when no verified assertion is bound to the transaction, or its
+subject is malformed (the policy functions return NULL); an assertion the database refuses aborts the transaction. The application refuses earlier: ``bind`` rejects a malformed principal, and a
 REQUEST session (created by ``get_db``) that was never bound refuses every ORM statement (``ScopeMissing``) — a route
 that forgot ``scoped_db`` fails loudly instead of returning a silently empty page.
 
@@ -54,7 +63,7 @@ import logging
 import re
 import threading
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Iterator, Optional
 
 from sqlalchemy import create_engine, event, exists, select, text
@@ -64,8 +73,12 @@ from PE.commerce.core.rls import PRINCIPAL_PATTERN, VIEW_SESSION_PATTERN
 
 logger = logging.getLogger(__name__)
 
-PRINCIPAL_GUC = "pe.principal"
 VIEW_SESSION_GUC = "pe.view_session"
+ASSERTION_AUDIENCE = "pe-db:commerce"
+# Test harness only (tests/conftest.py, PostgreSQL pass): ``callable(sub) -> assertion`` for a principal the suite
+# constructed without a session-authority answer (its fixed test principal). Signed with a key registered in the
+# DISPOSABLE test database only. Production registers nothing: a principal without an assertion binds nothing.
+ASSERTION_SOURCE: Optional[Callable[[str], Optional[str]]] = None
 # The principal grammar the database policy functions accept (core/rls.py commerce_principal()): anything not in it
 # never becomes a context. A heartbeat session id: printable, no whitespace.
 _PRINCIPAL = re.compile(PRINCIPAL_PATTERN)
@@ -93,6 +106,8 @@ class Scope:
     """Who the transactions of a session act for. ``principal`` None = anonymous: public rows only."""
     principal: Optional[str]
     view_session: Optional[str] = None
+    # The session authority's database assertion for ``principal`` (never printed: repr=False).
+    assertion: Optional[str] = field(default=None, repr=False, compare=False)
     # Development only: a cross-shop purpose running on the caller's session (no purpose credential configured).
     # No principal, and the scoped layer adds no predicate — the purpose reads what its code asks for.
     purpose: Optional[str] = None
@@ -107,8 +122,8 @@ def validate_principal(sub) -> str:
     return sub
 
 
-def principal_scope(sub: str) -> Scope:
-    return Scope(principal=validate_principal(sub))
+def principal_scope(sub: str, assertion: Optional[str] = None) -> Scope:
+    return Scope(principal=validate_principal(sub), assertion=assertion)
 
 
 def scope_of(session: Session) -> Optional[Scope]:
@@ -120,15 +135,34 @@ def scope_of(session: Session) -> Optional[Scope]:
 CONTEXT_HOOKS: list[Callable] = []
 
 
-def _apply(session: Session, connection) -> None:
+def _assertion_for(scope: Optional[Scope]) -> Optional[str]:
+    if scope is None or scope.principal is None:
+        return None
+    if scope.assertion:
+        return scope.assertion
+    if ASSERTION_SOURCE is not None:
+        return ASSERTION_SOURCE(scope.principal)
+    return None
+
+
+def _apply(session: Session, connection, *, reapply: bool = False) -> None:
     if connection.dialect.name != "postgresql":
         return
     scope = scope_of(session)
-    principal = scope.principal if scope is not None else None
     view_session = scope.view_session if scope is not None else None
-    # Always written, even empty: the context of a transaction is then exactly the bound scope, never a remainder.
-    connection.execute(text("SELECT set_config(:n1, :v1, true), set_config(:n2, :v2, true)"),
-                       {"n1": PRINCIPAL_GUC, "v1": principal or "", "n2": VIEW_SESSION_GUC, "v2": view_session or ""})
+    assertion = _assertion_for(scope)
+    if assertion is not None:
+        # PostgreSQL verifies it — and this process's proof of possession for THIS transaction — and binds its
+        # account to the transaction; a refusal raises (fail closed).
+        from PE.ops.db import assertions
+        assertions.establish(connection, assertion, ASSERTION_AUDIENCE)
+    elif reapply:
+        # the scope changed inside a transaction that may hold another principal's binding: drop it
+        connection.execute(text("SELECT pe_auth.clear()"))
+    if scope is not None and scope.principal is not None and assertion is None:
+        logger.error("tenancy: principal bound without a database assertion — the database will deny its private rows")
+    # Always written, even empty: the heartbeat context of a transaction is exactly the bound scope's.
+    connection.execute(text("SELECT set_config(:n, :v, true)"), {"n": VIEW_SESSION_GUC, "v": view_session or ""})
     for hook in CONTEXT_HOOKS:
         hook(session, connection, scope)
 
@@ -143,7 +177,7 @@ def _after_begin(session, _transaction, connection):
 def _reapply(session: Session) -> None:
     """Apply the (changed) scope to the transaction already in progress, if any."""
     if session.in_transaction() and session.get_bind().dialect.name == "postgresql":
-        _apply(session, session.connection())
+        _apply(session, session.connection(), reapply=True)
 
 
 def bind(session: Session, scope: Optional[Scope]) -> Optional[Scope]:
@@ -225,7 +259,8 @@ def scoped_db_for(principal_dependency):
     from PE.commerce.core.database import get_db
 
     def dependency(principal=Depends(principal_dependency), db: Session = Depends(get_db)):
-        previous = bind(db, principal_scope(principal.sub) if principal is not None else ANONYMOUS)
+        previous = bind(db, principal_scope(principal.sub, getattr(principal, "db_assertion", None) or None)
+                        if principal is not None else ANONYMOUS)
         try:
             yield db
         finally:

@@ -19,7 +19,7 @@ is separate — it belongs only on money/settlement actions (S5).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import jwt  # PyJWT
 from fastapi import Depends, HTTPException
@@ -47,6 +47,10 @@ class CommercePrincipal:
     # Self-asserted display name from the token's ``name`` claim (weespas owns identity; commerce
     # only snapshots this onto comments/inquiries for display). "" when absent — NEVER an auth input.
     name: str = ""
+    # M7 security hardening: the session authority's DATABASE assertion for this principal (ops/db/assertions.py) —
+    # what PostgreSQL itself verifies before it opens this account's private rows (core/tenancy.py). "" when the
+    # authority is disabled (development / tests). Never printed (repr=False) and never an application decision.
+    db_assertion: str = field(default="", repr=False, compare=False)
 
     def has_scope(self, scope: str) -> bool:
         return scope in self.scopes
@@ -107,11 +111,17 @@ def authorize(token: str, payload: dict) -> CommercePrincipal:
     if answer.role is not None and role != "user" and role != answer.role:
         role = "user"
     name = payload.get("name")
+    if settings.is_production() and not answer.db_assertion:
+        # Without the authority's database assertion PostgreSQL would deny every private row of this account: refuse
+        # clearly (the authority's assertion key is not configured) instead of answering with silently empty pages.
+        raise HTTPException(status_code=503, detail="Authentication temporarily unavailable",
+                            headers={"Retry-After": "2"})
     return CommercePrincipal(
         sub=str(payload["sub"]),
         role=role,
         scopes=_extract_scopes(payload),
         name=str(name) if name else "",
+        db_assertion=answer.db_assertion or "",
     )
 
 

@@ -117,10 +117,13 @@ def test_the_principal_of_each_caller(env):
     p = db_context.for_user(env["admin"])
     assert (p.kind, p.user_id, p.unlocked) == ("user", env["admin"].id, ())     # staff / admin: an account, no more
     p = db_context.for_user(env["revealer"], unlocked=["b", "a", "a"])
-    assert p.unlocked == ("a", "b") and p.settings()["l"] == "a,b"
-    assert db_context.NONE.settings() == {"k": "", "u": "", "l": "", "p": ""}
-    assert db_context.retention().settings()["k"] == "retention"
-    assert db_context.listing_state("L1").settings() == {"k": "listing_state", "u": "", "l": "", "p": "L1"}
+    assert p.unlocked == ("a", "b")
+    # M7: who the database decides for is a verified assertion — no custom settings carry an identity any more
+    assert not db_context.NONE.needs_assertion and db_context.NONE.kind == ""
+    assert db_context.retention().kind == "retention" and db_context.retention().needs_assertion
+    assert db_context.listing_state("L1", False) == db_context.DocumentPrincipal(
+        "listing_state", listing_id="L1", listing_active=False)
+    assert db_context.listing_state("L1", False).needs_assertion and not db_context.public().needs_assertion
 
 
 def test_every_session_of_the_application_starts_with_the_empty_principal():

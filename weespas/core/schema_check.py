@@ -122,7 +122,43 @@ def document_row_security_findings(conn) -> list[str]:
     if me not in {app, worker} - {None}:
         out.append(f"{me} is not a role the document row security admits ({app or '?'} for the API, "
                    f"{worker or '?'} for the workers): property documents would be unreadable")
+        return out
+    out += assertion_findings(conn, me, worker=(me == worker))
     return out
+
+
+def assertion_findings(conn, me: str, *, worker: bool) -> list[str]:
+    """M7: this process can establish its document principals — its key is configured, registered for its
+    purposes and THIS credential, in force, and an assertion it signs now is accepted by the database (end to end, in
+    a transaction that is rolled back)."""
+    from PE.ops.db import assertions
+    from PE.weespas.core import db_assertions
+    purposes = ("retention", "listing_state") if worker else ("user", "listing_state")
+    out = assertions.findings(conn, verifier=None, audience=assertions.AUD_WEESPAS,
+                              require_keys=[(p, me) for p in purposes])
+    signer = db_assertions.document_signer(conn)
+    expected_issuer = assertions.ISSUER_WEESPAS_WORKER if worker else assertions.ISSUER_WEESPAS_API
+    if signer is None:
+        out.append("no database assertion key is configured (DB_ASSERTION_KEY_PATH / DB_ASSERTION_KID): signed-in "
+                   "document access would fail closed")
+    elif signer.issuer != expected_issuer:
+        out.append(f"DB_ASSERTION_ISSUER is {signer.issuer}, but this credential ({me}) presents {expected_issuer}")
+    elif not out:
+        token = signer.mint(audience=assertions.AUD_WEESPAS, purpose=purposes[0],
+                            subject=None if worker else "readiness-probe", cnf=assertions.process_presenter().jwk())
+        try:
+            with conn.begin_nested():
+                assertions.establish(conn, token, assertions.AUD_WEESPAS)
+                raise _ProbeDone()
+        except _ProbeDone:
+            pass
+        except Exception as exc:                                     # noqa: BLE001 — reported, not raised
+            out.append(f"the database refuses this process's assertions ({str(getattr(exc, 'orig', exc)).splitlines()[0]})")
+    return out
+
+
+class _ProbeDone(Exception):
+    """Rolls the readiness probe's savepoint back."""
 
 
 def verify_database(engine, *, schema: bool = True) -> None:

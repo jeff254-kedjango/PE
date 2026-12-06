@@ -244,6 +244,25 @@ Passwords: `--passwords-from-env` reads `PE_DB_PASSWORD_<ROLE>` and stores a cli
 SCRAM-SHA-256 verifier — the clear text never reaches the server or its logs. Alternatively set them
 with `\password <role>` in psql.
 
+**Database identity assertions (M7 security hardening, 2026-12-06).** `provision` also creates the NOLOGIN
+`<svc>_verifier` role and installs the verifier schema `pe_auth`. Who a Commerce / Weespas-document / twin-review
+transaction acts for is then an assertion the DATABASE verifies; each issuer's PUBLIC key must be registered in each
+database that accepts its assertions, or production start-up refuses (and the migrations refuse without the verifier):
+
+```bash
+python -m PE.ops.db.assertion_keys generate --private /secrets/authority-db.pem --public authority-db.pub.pem
+PE_DB_ADMIN_URL=… python -m PE.ops.db assertion-key-register --service commerce --database commerce \
+    --profile commerce-tenant --kid authority-2026-12 --public-key authority-db.pub.pem
+PE_DB_ADMIN_URL=… python -m PE.ops.db assertion-key-register --service twin --database twin \
+    --profile twin-session --kid authority-2026-12 --public-key authority-db.pub.pem
+# Weespas: one key for the API (--profile weespas-api), another for the workers (--profile weespas-worker)
+```
+Issuer configuration: the session authority `AUTHORITY_DB_ASSERTION_KEY_PATH` / `_KID`; the Weespas API
+`DB_ASSERTION_KEY_PATH` / `_KID` with `DB_ASSERTION_ISSUER=weespas-api`; the workers the same with their own key and
+`weespas-worker`. Rotation and revocation (`assertion-key-revoke`), the threat model and costs:
+[`docs/production-readiness/DATABASE_IDENTITY_ASSERTIONS.md`](../docs/production-readiness/DATABASE_IDENTITY_ASSERTIONS.md).
+An existing installation: re-run `provision` (idempotent) before the release's migration.
+
 ### 2.2 Moving an existing database into the model (one time)
 
 The previous release connects as one role (`OLD`) that owns everything.

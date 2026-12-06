@@ -36,6 +36,10 @@ PRIVATE = Path(os.environ["TWIN_E2E_PRIVATE_KEY_PATH"]).read_text()
 PUBLIC = Path(os.environ["TWIN_E2E_PUBLIC_KEY_PATH"]).read_text()
 SECRET = os.environ["TWIN_E2E_INTROSPECTION_SECRET"]
 SCOPE = os.environ.get("TWIN_E2E_SCOPE", "insar_telemetry")
+# M7 security hardening: like Weespas, the stub returns a DATABASE assertion with a positive answer (ops/db/assertions.py),
+# signed with a key whose public half the stack registered in the twin database (twin/e2e/stack.py).
+_DBA_PATH = os.environ.get("TWIN_E2E_DB_ASSERTION_KEY_PATH", "")
+_DBA_KID = os.environ.get("TWIN_E2E_DB_ASSERTION_KID", "")
 ACCOUNTS: dict[str, dict] = {}            # sub → {"role", "active", "sid"}
 
 app = FastAPI(title="TEST authority (stands in for Weespas) — twin e2e only")
@@ -45,6 +49,7 @@ app.add_middleware(CORSMiddleware, allow_origins=[os.environ["TWIN_E2E_WEB_ORIGI
 
 class Token(BaseModel):
     token: str
+    cnf: dict | None = None          # the caller's presenter key (M7): bound into the database assertion
 
 
 class Mint(BaseModel):
@@ -93,7 +98,13 @@ def introspect(body: Token, x_service_secret: str | None = Header(default=None))
     acc = _session(claims)
     if acc is None:
         return {"active": False}
-    return {"active": True, "sub": claims["sub"], "sid": acc["sid"], "ae": 0, "role": acc["role"]}
+    answer = {"active": True, "sub": claims["sub"], "sid": acc["sid"], "ae": 0, "role": acc["role"]}
+    if _DBA_PATH and body.cnf is not None:
+        from PE.ops.db import assertions as A
+        signer = A.load_signer(key_path=_DBA_PATH, kid=_DBA_KID, issuer=A.ISSUER_AUTHORITY)
+        answer["db_assertion"] = signer.mint(audience=A.AUD_TWIN, purpose="session", subject=claims["sub"],
+                                             extra={"sid": acc["sid"], "rol": acc["role"]}, cnf=A.valid_jwk(body.cnf))
+    return answer
 
 
 @app.get("/internal/auth/health")

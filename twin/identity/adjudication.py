@@ -140,9 +140,20 @@ def _is_candidate_ref(k) -> bool:
 
 
 # ---- submit (twin_reviewer: INSERT on adjudication_request only) ---------------------------------------------------
+# Test harness only (twin/tests/conftest.py): ``callable(subject, role) -> assertion`` for a caller that files a
+# request directly, without an API request carrying the session authority's assertion — signed with a key registered
+# in a DISPOSABLE test database only. Production registers nothing: no assertion, and the database refuses the row.
+TEST_ASSERTION_SOURCE = None
+
+
+class AdjudicationNotAuthorised(RuntimeError):
+    """The database refused the caller (twin 0021): no verified session, another account or role than the verified
+    one, or an account that is not a designated identity reviewer."""
+
+
 def submit(engine, *, proposal_uid: str, evidence_fingerprint: str, outcome: str, reason: str, reviewer_subject: str,
            reviewer_role: str, authorization_evidence: dict, idempotency_key: str, merge_kind: Optional[str] = None,
-           payload: Optional[dict] = None) -> dict:
+           payload: Optional[dict] = None, db_assertion: Optional[str] = None) -> dict:
     """File a reviewer's decision. Idempotent on `idempotency_key`: the same request again returns the request on
     file (`replay: True`); the key with another request raises IdempotencyConflict. Raises AdjudicationRefused
     when the database refuses it (no such proposal; the evidence named is not the proposal's)."""
@@ -156,6 +167,12 @@ def submit(engine, *, proposal_uid: str, evidence_fingerprint: str, outcome: str
     try:
         cur = raw.cursor()
         try:
+            if db_assertion is None and TEST_ASSERTION_SOURCE is not None:
+                db_assertion = TEST_ASSERTION_SOURCE(reviewer_subject, reviewer_role)
+            if db_assertion:
+                # twin 0021: the database takes the reviewer from this verified assertion, not from the row's values
+                from PE.ops.db import assertions
+                assertions.establish_cursor(cur, db_assertion, assertions.AUD_TWIN)
             cur.execute("""
                 INSERT INTO adjudication_request (idempotency_key, request_sha256, proposal_uid, evidence_fingerprint, outcome,
                                                   merge_kind, reason, payload, reviewer_subject, reviewer_role, authorization_evidence)
@@ -177,6 +194,8 @@ def submit(engine, *, proposal_uid: str, evidence_fingerprint: str, outcome: str
         except psycopg2.Error as exc:
             raw.rollback()
             msg = (exc.diag.message_primary if getattr(exc, "diag", None) else None) or str(exc)
+            if exc.pgcode in ("42501", "28000"):
+                raise AdjudicationNotAuthorised(msg) from None
             if msg.startswith("twin adjudication:") or isinstance(exc, (psycopg2.errors.ForeignKeyViolation,
                                                                         psycopg2.errors.InvalidTextRepresentation)):
                 raise AdjudicationRefused(msg) from None

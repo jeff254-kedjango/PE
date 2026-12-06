@@ -151,9 +151,20 @@ def _pg_template():
         c.execute(text(f"CREATE DATABASE {name}"))
     tmpl_url = make_url(url).set(database=name)
     eng = create_engine(tmpl_url)
+    # M7 security hardening: the tenant principal is a database-verified assertion of the Weespas session authority.
+    # The suite stands in for the authority with a key generated here and registered in this DISPOSABLE template
+    # (every per-test database is a copy) exactly as an operator registers the real one; requests that carry no
+    # authority answer (the fixed test principal) get an assertion through tenancy.ASSERTION_SOURCE (test-only hook).
+    from PE.ops.db import assertions as A
+    signer, public_pem = A.generate_signer(f"test-authority-{tag}", A.ISSUER_AUTHORITY)
     with eng.begin() as c:
-        P.provision(c, model, log=lambda *_: None)          # roles, PostGIS, ownership, grants
+        P.provision(c, model, log=lambda *_: None)          # roles, PostGIS, ownership, grants, the verifier
+        A.register_key(c, kid=signer.kid, issuer=A.ISSUER_AUTHORITY, audience=A.AUD_COMMERCE, public_pem=public_pem,
+                       purposes=["tenant"], presenters=[model.readwrite[0]], max_lifetime_s=300)
     eng.dispose()
+    from PE.commerce.core import tenancy as _t
+    _t.ASSERTION_SOURCE = lambda sub: signer.mint(audience=A.AUD_COMMERCE, purpose="tenant", subject=sub,
+                                                  cnf=A.process_presenter().jwk())
     owner = create_engine(tmpl_url.set(username=model.migrator, password=None))
 
     @event.listens_for(owner, "connect")
@@ -183,6 +194,7 @@ def _pg_template():
         assert P.audit(c, model) == []
     owner.dispose()
     yield admin, tmpl_url, name, model
+    _t.ASSERTION_SOURCE = None
     with admin.connect() as c:
         c.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
         for role in reversed(model.all_roles):

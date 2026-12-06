@@ -79,8 +79,9 @@ from PE.twin.tests.identity_support import build_m4_run  # noqa: E402
 from PE.twin.tests.operations_support import SCENARIO, Ops, install_policies, point, simulated_provenance, ws1_extra  # noqa: E402
 
 SCOPE = "insar_telemetry"                       # the twin API accepts the token of the twin web client (= InSAR client)
-MIN_CHECKS = 92 + 32                            # a run that made fewer checks skipped something: it fails (raise when adding checks)
-#                                                 (92: M5.2 WS2 and documents; + 32: M7 / WP-C7 Commerce identity foundation)
+MIN_CHECKS = 92 + 32 + 4                        # a run that made fewer checks skipped something: it fails (raise when adding checks)
+#                                                 (92: M5.2 WS2 and documents; + 32: M7 / WP-C7 Commerce identity foundation;
+#                                                  + 4: M7 security hardening — the twin database verifies the REAL authority)
 PASSWORD = f"Ws2-{secrets.token_urlsafe(12)}-9a"      # generated for the run: no credential, not even a test one, is written in this file
 checks: list[dict] = []
 
@@ -174,6 +175,14 @@ class Stack:
         os.chmod(self.private_key, 0o600)
         self.public_key.write_bytes(key.public_key().public_bytes(serialization.Encoding.PEM,
                                                                   serialization.PublicFormat.SubjectPublicKeyInfo))
+        # M7 security hardening: the session authority's DATABASE-assertion key (ops/db/assertions.py) — its private
+        # half for the Weespas process (which serves /internal/auth here), its public half registered in the twin
+        # database (build_twin), which then verifies the reviewer the twin API presents.
+        from PE.ops.db import assertions as A
+        signer, self.authority_public_pem = A.generate_signer("ws2-e2e-authority", A.ISSUER_AUTHORITY)
+        self.authority_key = self.dir / "authority-db-assertion.pem"
+        self.authority_key.write_text(signer.private_pem)
+        os.chmod(self.authority_key, 0o600)
 
     def start(self) -> None:
         self.keys()
@@ -194,6 +203,7 @@ class Stack:
             "OTP_SEND_COOLDOWN_S": "1",
             "COMMERCE_INTROSPECTION_SECRET": self.secrets["commerce"], "INSAR_INTROSPECTION_SECRET": self.secrets["insar"],
             "TWIN_INTROSPECTION_SECRET": self.secrets["twin"],
+            "AUTHORITY_DB_ASSERTION_KEY_PATH": str(self.authority_key), "AUTHORITY_DB_ASSERTION_KID": "ws2-e2e-authority",
             "COMMERCE_PUBLIC_URL": self.urls["commerce"], "SHOPS_ON_MAP_RATE_MAX": "10000",
         }
         wcwd = self.dir / "wcwd"
@@ -317,6 +327,16 @@ def build_twin(stack: Stack, work: Path):
     runs = {"a": run_a, "manifest_a": json.loads((Path(run_a) / "run-manifest.json").read_text())}
     C.provision(stack.cluster, "twin")
     db = C.TwinDB(stack.cluster, "twin", P.TWIN)
+    from PE.ops.db import assertions as A
+    su = db.superuser()
+    try:
+        with su.begin() as c:                              # as an operator registers the authority's public key
+            prof = A.PROFILES["twin-session"]
+            A.register_key(c, kid="ws2-e2e-authority", issuer=prof["issuer"], audience=prof["audience"],
+                           public_pem=stack.authority_public_pem, purposes=prof["purposes"],
+                           presenters=list(prof["presenters"]))
+    finally:
+        su.dispose()
     db.migrate()
     ops = Ops(db, runs)
     ops.import_run("a")
@@ -336,6 +356,42 @@ def build_twin(stack: Stack, work: Path):
         w.dispose()
     return db, ops, {"FAR": far.wsp_id, "DUP_G": dup_g.wsp_id, "DUP_M": dup_m.wsp_id, "MERGE_A": merge_a.wsp_id,
                      "DWELLING": dwelling}
+
+
+def twin_audit(db) -> list:
+    eng = db.superuser()
+    try:
+        with eng.connect() as c:
+            return [tuple(r) for r in c.execute(text(
+                "SELECT subject, role, action, reason FROM restricted_access_audit ORDER BY at"))]
+    finally:
+        eng.dispose()
+
+
+def designate_twin_reviewer(db, subject: str) -> None:
+    """The migration credential records a designation (twin_operator_designation is migration-only) — standing in for
+    the Owner's decision, in this throwaway stack only."""
+    eng = db.migration_engine()
+    try:
+        with eng.begin() as c:
+            c.execute(text("INSERT INTO twin_operator_designation (subject, capability, action, designated_by, "
+                           "approval_reference) VALUES (:s, 'identity_review', 'designate', 'ws2-e2e TEST FIXTURE "
+                           "(synthetic account)', 'TEST-ONLY')"), {"s": subject})
+    finally:
+        eng.dispose()
+
+
+def twin_reviewer_cannot_write_audit(db) -> bool:
+    eng = db.engine(db.model.submitter_roles[0])
+    try:
+        with eng.begin() as c:
+            c.execute(text("INSERT INTO restricted_access_audit (subject, role, action, reason, request_id) VALUES "
+                           "('someone-else', 'admin', 'asset.read_restricted', 'framing', 'req-ws2-forged')"))
+        return False
+    except Exception as exc:                                     # noqa: BLE001
+        return "permission denied" in str(exc)
+    finally:
+        eng.dispose()
 
 
 def twin_state(db) -> dict:
@@ -757,6 +813,22 @@ if db.query(PropertyCategory).filter(PropertyCategory.slug == 'house').first() i
     check("twin API: the dwelling is answered to a user exactly as an identifier that was never issued (404)",
           dw.status_code == gh.status_code == 404 and dw.json()["error"]["message"] == gh.json()["error"]["message"], dw.text)
     check("twin API: a reviewer must state a reason to read the dwelling (400 without one)", tget(f"/v1/assets/{B['DWELLING']}", ts).status_code == 400)
+    # M7 security hardening: the twin DATABASE takes the reviewer from the REAL session authority's assertion and
+    # requires an Owner designation (twin 0021). Nobody is designated: the database refuses the staff member's read.
+    reason = {"X-Access-Reason": "ws2-e2e: verifying the unit register (synthetic)"}
+    refused = httpx.get(f"{stack.urls['twin']}/v1/assets/{B['DWELLING']}", headers={**bearer(ts), **reason}, timeout=30)
+    check("twin DB (M7): a staff reviewer the Owner did not designate is refused by the database (403), nothing recorded",
+          refused.status_code == 403 and twin_audit(db) == [], (refused.status_code, refused.text[:200]))
+    designate_twin_reviewer(db, staff["sub"])                     # the SYNTHETIC staff account of this throwaway stack
+    read = httpx.get(f"{stack.urls['twin']}/v1/assets/{B['DWELLING']}", headers={**bearer(ts), **reason}, timeout=30)
+    check("twin DB (M7): designated, the same reviewer reads the dwelling through the real Weespas authority's assertion",
+          read.status_code == 200 and read.json().get("wsp_id") == B["DWELLING"], (read.status_code, read.text[:200]))
+    rows = twin_audit(db)
+    check("twin DB (M7): the request and the read are attributed to the subject Weespas verified, with the stated reason",
+          [r[:3] for r in rows] == [(staff["sub"], "staff", "asset.read_requested"), (staff["sub"], "staff", "asset.read_restricted")]
+          and all(r[3] == reason["X-Access-Reason"] for r in rows), rows)
+    check("twin DB (M7): the reviewer credential cannot write the audit trail itself (permission denied)",
+          twin_reviewer_cannot_write_audit(db), "")
 
     # authentication and authorisation at the twin API — enforced by the twin, decided with Weespas
     now = int(time.time())

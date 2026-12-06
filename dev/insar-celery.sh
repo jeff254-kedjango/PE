@@ -5,7 +5,7 @@
 # the backend dir. Uses InSAR's own venv.
 . "$(dirname "$0")/lib.sh"
 
-banner "InSAR pipeline Celery worker (queue: default, broker db /2)"
+banner "InSAR pipeline Celery worker (queue: insar — task_default_queue; broker db /2)"
 cd "$INSAR_DIR"
 pe_require_tool "$INSAR_VENV" celery insar INSAR_VENV
 pe_require_redis_for_celery "${INSAR_CELERY_BROKER_URL:-${REDIS_URL:-redis://localhost:6379/2}}"

@@ -75,16 +75,26 @@ def register(app, settings, *, engine, reading, rid, audit_fields, json_default,
 
     def file_and_wait(p: Principal, declaration: dict, content: bytes, filename: Optional[str], content_type: str,
                       declared: Optional[str], request_id: str) -> tuple[dict, bool]:
-        filed = S.submit(engine, contributor_subject=p.subject, contributor_role=p.role,
-                         authorization_evidence={**p.authorization_evidence(request_id), "contribution_grant": p.contribution_grant},
-                         declaration=declaration, content=content, filename=filename, content_type=content_type,
-                         declared_sha256=declared, request_id=request_id)
+        if not p.db_assertion:
+            raise ApiError(503, "authorization_unavailable", "Authentication is temporarily unavailable",
+                           headers={"Retry-After": "2"}, audit={"reason": "no_database_assertion"})
+        try:
+            filed = _submit(p, declaration, content, filename, content_type, declared, request_id)
+        except S.SubmissionNotAuthorised:
+            raise ApiError(403, "forbidden", "This account may not contribute data (it is not a designated contributor)",
+                           audit={"reason": "contribution_refused_by_database"}) from None
         deadline = time.monotonic() + settings.decision_wait_s
         out = view(p, filed["submission_uid"])
         while out["status"] == "pending" and time.monotonic() < deadline:
             time.sleep(0.1)
             out = view(p, filed["submission_uid"])
         return out, filed["replay"]
+
+    def _submit(p, declaration, content, filename, content_type, declared, request_id):
+        return S.submit(engine, contributor_subject=p.subject, contributor_role=p.role,
+                         authorization_evidence={**p.authorization_evidence(request_id), "contribution_grant": p.contribution_grant},
+                         declaration=declaration, content=content, filename=filename, content_type=content_type,
+                        declared_sha256=declared, request_id=request_id, db_assertion=p.db_assertion)
 
     @app.post("/v1/contributions", tags=["contributions"], responses={**(responses or {}), 202: {"description": "Filed; not processed yet"}},
               status_code=201, summary="[contributor] Submit a CSV file for a declared purpose. Idempotent on the content.")

@@ -139,3 +139,88 @@ def test_listing_without_address_is_not_monitored(db, monkeypatch):
     coverage = insar_verify_tasks._verify(db, listing_id=p.id, recipient_user_id=u.id, notify=True)
     assert coverage == VERIFICATION_NOT_MONITORED
     assert db.get(Property, p.id).verification_status == VERIFICATION_NOT_MONITORED
+
+
+# ---- the Celery wrapper: dedupe lock vs. its own retries --------------------------------------------------
+# Found on a real worker (dev/e2e/celery_worker_check.py, M7 §12): the dedupe lock was a bare SETNX taken
+# before the work, so when an attempt failed and `autoretry_for` retried it (seconds later, well inside the
+# 120 s lock), the retry found its OWN lock and returned "deduped" — a SUCCESS with the listing left
+# 'pending' and nobody notified. The same happened to an acks_late redelivery after a lost worker.
+
+class _FakeRedis:
+    def __init__(self):
+        self.kv = {}
+
+    def set(self, key, value, nx=False, ex=None):
+        if nx and key in self.kv:
+            return None
+        self.kv[key] = value
+        return True
+
+    def get(self, key):
+        return self.kv.get(key)
+
+
+def _use_redis(monkeypatch, fake):
+    """Every Redis the wrapper may use for its lock (the shared client, and celery_helpers' one)."""
+    from PE.weespas.services import celery_helpers
+    monkeypatch.setattr(celery_helpers, "redis_client", fake)
+    monkeypatch.setattr(insar_verify_tasks, "redis_client", fake, raising=False)
+
+
+class _NullSession:
+    def rollback(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def test_retry_of_the_same_task_is_not_deduped_by_its_own_lock(monkeypatch):
+    fake = _FakeRedis()
+    _use_redis(monkeypatch, fake)
+    monkeypatch.setattr(insar_verify_tasks, "SessionLocal", _NullSession)
+    attempts = []
+
+    def _flaky(db, *, listing_id, recipient_user_id, notify):
+        attempts.append(listing_id)
+        if len(attempts) == 1:
+            raise RuntimeError("transient write failure")
+        return VERIFICATION_MONITORED
+
+    monkeypatch.setattr(insar_verify_tasks, "_verify", _flaky)
+    # Eager apply runs the real autoretry path: the retry re-executes with the same task id.
+    result = insar_verify_tasks.verify_listing.apply(args=["L1", "U1", True], task_id="task-1")
+
+    assert result.get() == VERIFICATION_MONITORED
+    assert attempts == ["L1", "L1"]
+    assert fake.kv["insar:verify:L1"] == "task-1"
+
+
+def test_a_different_task_for_the_same_listing_is_still_deduped(monkeypatch):
+    fake = _FakeRedis()
+    _use_redis(monkeypatch, fake)
+    monkeypatch.setattr(insar_verify_tasks, "SessionLocal", _NullSession)
+    calls = []
+    monkeypatch.setattr(insar_verify_tasks, "_verify",
+                        lambda db, **kw: calls.append(kw) or VERIFICATION_NOT_MONITORED)
+
+    first = insar_verify_tasks.verify_listing.apply(args=["L2", "U1", True], task_id="task-a")
+    second = insar_verify_tasks.verify_listing.apply(args=["L2", "U1", True], task_id="task-b")
+    redelivered = insar_verify_tasks.verify_listing.apply(args=["L2", "U1", True], task_id="task-a")
+
+    assert first.get() == VERIFICATION_NOT_MONITORED
+    assert second.get() == "deduped"
+    assert redelivered.get() == VERIFICATION_NOT_MONITORED      # same id: a redelivery runs
+    assert len(calls) == 2
+
+
+def test_claim_fails_closed_when_redis_errors(monkeypatch):
+    class _Down:
+        def set(self, *a, **k):
+            raise ConnectionError("redis down")
+
+        get = set
+
+    monkeypatch.setattr(insar_verify_tasks, "redis_client", _Down())
+    assert insar_verify_tasks._claim_verification("L3", "task-x") is False

@@ -129,13 +129,13 @@ def test_every_actor_and_operation_on_a_dwelling_record_has_an_explicit_outcome(
     out = matrix["explicitly granted reviewer"]
     for n, (path, action) in enumerate(READS.items(), start=1):
         assert api.client.get(f"/v1/assets/{dw}{path}", headers=granted).status_code == 400          # no reason: no data, no record
-        assert audit_rows() == n - 1
+        assert audit_rows() == 2 * (n - 1)                       # 0021: per read, the committed request and the read
         r = api.client.get(f"/v1/assets/{dw}{path}", headers={**granted, **REASON, "X-Request-ID": f"req-matrix-{n:04d}"})
         assert r.status_code == 200, (path, r.text)
         assert ops_.rows("SELECT subject, role, action, reason, request_id FROM restricted_access_audit ORDER BY at DESC LIMIT 1") == [
             (GRANTED, "staff", action, REASON["X-Access-Reason"], f"req-matrix-{n:04d}")]
         out["read" + path] = "allow with a reason; audited"
-    assert audit_rows() == len(READS)
+    assert audit_rows() == 2 * len(READS)
     # the audit record holds who, what, which record and why — no token, no credential, nothing about a person in the dwelling
     cols = [r[0] for r in ops_.rows("SELECT column_name FROM information_schema.columns WHERE table_name = 'restricted_access_audit' ORDER BY 1")]
     assert cols == sorted(["audit_uid", "subject", "role", "action", "asset_uid", "reason", "request_id", "at", "recorded_by"]), cols
@@ -146,14 +146,14 @@ def test_every_actor_and_operation_on_a_dwelling_record_has_an_explicit_outcome(
     api.app.state.settings = api_config.load({**api.env, "TWIN_IDENTITY_REVIEWER_SUBJECTS": ""})
     for path in READS:
         assert api.client.get(f"/v1/assets/{dw}{path}", headers={**granted, **REASON}).status_code == 404, path
-    assert audit_rows() == len(READS)                           # nothing was served after the grant was withdrawn
+    assert audit_rows() == 2 * len(READS)                       # nothing was served after the grant was withdrawn
     matrix["reviewer after the grant is withdrawn"] = {"read" + p: "deny (404)" for p in READS}
     api.app.state.settings = api_config.load({**api.env})       # granted again …
     assert api.client.get(f"/v1/assets/{dw}", headers={**granted, **REASON}).status_code == 200
     api.authority.account(GRANTED, "staff", active=False)       # … and the Weespas session authority revokes the session
     for path in READS:
         assert api.client.get(f"/v1/assets/{dw}{path}", headers={**granted, **REASON}).status_code == 401, path
-    assert audit_rows() == len(READS) + 1
+    assert audit_rows() == 2 * len(READS) + 2
     matrix["reviewer after the session is revoked"] = {"read" + p: "deny (401)" for p in READS}
 
     # ---- service identities, at the database -------------------------------------------------------------------------
@@ -196,8 +196,9 @@ def pct(values: list, q: float) -> float:
 
 def test_the_latency_of_the_dwelling_gate_is_measured(matrix_api, keys):      # noqa: F811
     """A baseline, not a limit: the time of the three outcomes of the gate against an unrestricted read of the same
-    route. The reviewer's read is ONE call of twin_restricted_read() on the reviewer credential (twin 0018: the audit
-    row and the record in one transaction; until 2026-12-05 the audit INSERT and the read used two connections)."""
+    route. The reviewer's read is a COMMITTED request and then the read, on the reviewer credential, each presenting the
+    session authority's database assertion (twin 0021: who reads is verified by the database, and a rollback of the
+    read cannot erase who asked and why)."""
     api, ops_ = matrix_api, matrix_api.ops
     b = ops_.admit(ops_.candidate("FAR"))
     dw = units(ops_, b.wsp_id)["dwelling"]
@@ -223,7 +224,7 @@ def test_the_latency_of_the_dwelling_gate_is_measured(matrix_api, keys):      # 
                          "p99_ms": round(pct(times, 0.99), 3), "mean_ms": round(statistics.fmean(times), 3),
                          "requests_per_second_sequential": round(n / wall, 1), "errors": 0}
     # every granted read left its record — the measurement did not bypass the audit
-    assert ops_.scalar("SELECT count(*) FROM restricted_access_audit") == n + 10
+    assert ops_.scalar("SELECT count(*) FROM restricted_access_audit") == 2 * (n + 10)      # request + read each
 
     # The database gate (migration 0012) is a row trigger with a WHEN clause on every INSERT into asset. Its cost on the
     # write path that is ALLOWED — registering a simulated dwelling — is measured against the same registrations with

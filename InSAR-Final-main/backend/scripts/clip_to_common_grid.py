@@ -49,6 +49,7 @@ so this is far cheaper than the full-frame reproject that would otherwise run.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 import shutil
@@ -178,15 +179,88 @@ def _conda_gdalwarp(
         )
 
 
+# What a clipped pair was made from (M7 hardening, 2026-12-06). Until then a pair was current when its outputs were
+# NEWER than its sources: a slice re-delivered with its old modification time (cp -p, rsync -t, an archive restore)
+# kept its stale clip — and, for a multi-slice pair, the slice mosaic (content-checked itself) read that stale clip.
+# The record lists every source file the clip reads (each raster, its GDAL sidecars `<raster>.*`, the metadata
+# sidecar) by size, mtime, ctime, inode and SHA-256. A file whose stat fingerprint is unchanged was not written since
+# (any write changes ctime, which no tool can set back); otherwise its SHA-256 decides. Hidden: MintPy's load glob
+# and the mosaic's rasters ignore it (the mosaic records it as part of the slice's content).
+CLIP_SOURCE_RECORD = ".pe-clip-source.json"
+CLIP_SOURCE_FORMAT = "pe-insar-clip-source/1"
+
+
+def _clip_sources(src_pair: Path) -> list[Path]:
+    rasters = [r for r in (next(src_pair.glob(f"*{suffix}"), None) for suffix in RESAMPLE) if r is not None]
+    names = {r.name for r in rasters}
+    files = [p for p in src_pair.iterdir() if p.is_file()
+             and (p.name in names or any(p.name.startswith(n + ".") for n in names))]
+    txt = hyp3_meta_txt(src_pair)
+    return sorted(set(files + ([txt] if txt else [])))
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _stat_key(st: os.stat_result) -> list[int]:
+    return [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
+
+
+def _source_identity(src_pair: Path) -> list[dict]:
+    out = []
+    for p in _clip_sources(src_pair):
+        st = p.stat()
+        out.append({"name": p.name, "stat": _stat_key(st), "sha256": _sha256(p)})
+    return out
+
+
+def _sources_unchanged(src_pair: Path, dst_pair: Path) -> bool:
+    try:
+        doc = json.loads((dst_pair / CLIP_SOURCE_RECORD).read_text(encoding="utf-8"))
+        if not isinstance(doc, dict) or doc.get("format") != CLIP_SOURCE_FORMAT:
+            return False
+        recorded = doc.get("sources")
+        files = _clip_sources(src_pair)
+        if not isinstance(recorded, list) or [r.get("name") for r in recorded] != [p.name for p in files]:
+            return False
+        for r, p in zip(recorded, files):
+            if r.get("stat") == _stat_key(p.stat()):
+                continue                                  # not written since it was clipped
+            if r.get("sha256") != _sha256(p):
+                return False
+        return True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _write_source_record(src_pair: Path, dst_pair: Path, sources: list[dict]) -> None:
+    tmp = dst_pair / f"{CLIP_SOURCE_RECORD}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"format": CLIP_SOURCE_FORMAT, "source_dir": src_pair.name, "sources": sources},
+                           indent=1, sort_keys=True) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, dst_pair / CLIP_SOURCE_RECORD)
+
+
 def _pair_is_current(src_pair: Path, dst_pair: Path) -> bool:
-    """True iff every needed output exists and is newer than its source.
+    """True iff every needed output exists, is newer than its source, and the sources are the ones the pair was
+    clipped from (`CLIP_SOURCE_RECORD`: content, not only timestamps).
 
     Lets re-runs skip finished pairs (idempotent). A missing/stale output for any
-    raster type, or a missing .txt sidecar, forces the pair to re-run. Mirrors
-    reproject_hyp3._pair_is_current.
+    raster type, a missing .txt sidecar, or a source changed since the clip (whatever its mtime) forces the pair
+    to re-run.
     """
     txt = hyp3_meta_txt(src_pair)
     if txt is None or not (dst_pair / txt.name).exists():
+        return False
+    if not _sources_unchanged(src_pair, dst_pair):
         return False
     for suffix in RESAMPLE:
         src = next(src_pair.glob(f"*{suffix}"), None)
@@ -209,6 +283,9 @@ def clip_pair(
     re-derived from each clipped GeoTIFF header downstream.
     """
     dst_pair.mkdir(parents=True, exist_ok=True)
+    # Not current until the very end: an interrupted re-clip never leaves an old record beside new partial rasters.
+    (dst_pair / CLIP_SOURCE_RECORD).unlink(missing_ok=True)
+    sources = _source_identity(src_pair)
     warped = 0
     for suffix, resample in RESAMPLE.items():
         src = next(src_pair.glob(f"*{suffix}"), None)
@@ -224,6 +301,9 @@ def clip_pair(
             f"{src_pair.name}: missing *.txt metadata sidecar (prep_hyp3 requires it)"
         )
     shutil.copy2(txt, dst_pair / txt.name)
+    if _source_identity(src_pair) != sources:
+        raise RuntimeError(f"{src_pair.name}: a source changed while it was being clipped — run the clip again")
+    _write_source_record(src_pair, dst_pair, sources)
     return warped
 
 

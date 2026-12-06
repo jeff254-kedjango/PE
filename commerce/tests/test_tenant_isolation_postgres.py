@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from PE.commerce.core import rls, tenancy
 from PE.commerce.core.database import Base, create_tables
+from PE.ops.db import assertions as A
 from PE.ops.db import privileges as P
 
 from .test_schema_postgis import _PG_URL, _admin
@@ -84,9 +85,22 @@ class Iso:
             e.dispose()
 
 
+# M7 security hardening: the tenant principal is a DATABASE-VERIFIED assertion of the session authority. The suite's
+# authority key is generated per database and registered there (iso fixture) exactly as an operator registers the
+# real one; _set binds a principal the way the application does — by presenting an assertion it signed.
+def _assertion(iso_or_signer, principal: str, **kw) -> str:
+    signer = getattr(iso_or_signer, "signer", iso_or_signer)
+    kw.setdefault("cnf", A.process_presenter().jwk())
+    return signer.mint(audience=A.AUD_COMMERCE, purpose="tenant", subject=principal, **kw)
+
+
 def _set(conn, principal: str | None = None, *, view_session: str | None = None, local: bool = True):
-    conn.execute(text("SELECT set_config('pe.principal', :p, :l), set_config('pe.view_session', :v, :l)"),
-                 {"p": principal or "", "v": view_session or "", "l": local})
+    if principal:
+        A.establish(conn, _assertion(_SIGNER[0], principal), A.AUD_COMMERCE)
+    conn.execute(text("SELECT set_config('pe.view_session', :v, :l)"), {"v": view_session or "", "l": local})
+
+
+_SIGNER: list = []
 
 
 def _count(conn, table: str) -> int:
@@ -195,9 +209,14 @@ def iso():
     _admin(f"CREATE DATABASE {it.name}")
     try:
         eng = create_engine(it.url())
+        it.signer, public_pem = A.generate_signer(f"authority-{tag}", A.ISSUER_AUTHORITY)
         with eng.begin() as c:
             P.provision(c, it.model, log=lambda *_: None)
+            A.register_key(c, kid=it.signer.kid, issuer=A.ISSUER_AUTHORITY, audience=A.AUD_COMMERCE,
+                           public_pem=public_pem, purposes=["tenant"], presenters=[it.role("commerce_app")],
+                           max_lifetime_s=300)
         eng.dispose()
+        _SIGNER[:] = [it.signer]
         owner = it.engine("owner")
         create_tables(bind=owner, model=it.model)              # the migration path, as db_migrate runs it
         with owner.begin() as c:
@@ -429,7 +448,13 @@ def test_each_purpose_role_reaches_exactly_its_purpose(iso):
     def counts(base, tables):
         with iso.engine(base).connect() as c:
             with c.begin():
-                _set(c, ALICE)                                  # a principal grants a purpose role nothing extra
+                # a purpose role cannot present a tenant assertion (its key names commerce_app only), and whatever
+                # custom setting it types is read by nothing: a principal grants a purpose role nothing extra
+                with pytest.raises(DBAPIError) as exc:
+                    with c.begin_nested():
+                        _set(c, ALICE)
+                assert "presenter" in str(exc.value.orig)
+                c.execute(text("SELECT set_config('pe.principal', :p, true)"), {"p": ALICE})
                 return {t: _count(c, t) for t in tables}
 
     private = ("orders", "order_events", "receipts", "businesses", "shop_building_reviews",
@@ -516,17 +541,17 @@ def test_a_request_that_commits_and_continues_keeps_its_principal_in_every_trans
     (the spike measured a once-per-request context vanish after the first commit: 500 rows → 0)."""
     db = tenancy.mark_request_session(sessionmaker(bind=iso.engine("commerce_app"))())
     try:
-        tenancy.bind(db, tenancy.principal_scope(CAROL))
+        tenancy.bind(db, tenancy.principal_scope(CAROL, _assertion(iso, CAROL)))
         seen = []
         for _ in range(3):
-            seen.append((db.execute(text("SELECT current_setting('pe.principal', true)")).scalar(),
+            seen.append((db.execute(text("SELECT commerce_principal()")).scalar(),
                          db.execute(text("SELECT count(*) FROM orders")).scalar()))
             db.commit()                                           # a new transaction begins on the next statement
         try:
             db.execute(text("SELECT 1/0"))
         except DBAPIError:
             db.rollback()                                         # an error path: rollback, then go on
-        seen.append((db.execute(text("SELECT current_setting('pe.principal', true)")).scalar(),
+        seen.append((db.execute(text("SELECT commerce_principal()")).scalar(),
                      db.execute(text("SELECT count(*) FROM orders")).scalar()))
         assert seen == [(CAROL, 2)] * 4
         tenancy.bind(db, None)
@@ -559,7 +584,8 @@ def test_the_api_runs_every_transaction_of_a_request_under_its_principal(iso):
 
     app.dependency_overrides[get_db] = _db
     app.dependency_overrides[get_current_principal] = lambda: CommercePrincipal(
-        sub=who["sub"], role="user", scopes=("commerce_trade", "create:trades"))
+        sub=who["sub"], role="user", scopes=("commerce_trade", "create:trades"),
+        db_assertion=_assertion(iso, who["sub"]))
     try:
         client = TestClient(app)
         r = client.post("/api/v1/businesses", json={"trading_name": "Alice Two"})
@@ -597,7 +623,7 @@ def test_no_context_leaks_across_2000_interleaved_pooled_transactions_with_rollb
             try:
                 with eng.connect() as c:
                     tx = c.begin()
-                    before = c.execute(text("SELECT current_setting('pe.principal', true)")).scalar()
+                    before = c.execute(text("SELECT commerce_principal()")).scalar()
                     if before:
                         local["inherited"] += 1
                     unset = dice < 0.1

@@ -279,3 +279,34 @@ def test_the_processing_chain_resolves_the_track_before_any_stage_runs():
     with pytest.raises(aois.TrackRequired):
         HP.process(tile, runner=lambda *a: pytest.fail("no stage may run without a track"), log=lambda *_: None)
     assert HP.stage_command("clip", tile)[0][-1] == tile                     # orbit-agnostic stages need none
+
+
+@pytest.mark.parametrize("bad", ["velocity_nan", "velocity_pos_inf", "velocity_neg_inf", "coherence_nan",
+                                 "coherence_inf"])
+def test_a_non_finite_measurement_never_becomes_a_tier_or_stable(data, inputs, bad):
+    """Pixels inside the coherent area whose velocity or coherence is NaN / ±inf (a damaged or partly masked MintPy
+    product) are not measurements: their buildings are stored unmeasured (σ NULL) with no tier — never STABLE (0),
+    never a tier computed from an infinite rate. The rest of the stack is joined and validated as usual."""
+    inputs.add(inputs.root, "huruma", TRACK, epoch_dates(26))
+    name = f"huruma_{TRACK.replace('/', '_')}"
+    st = inputs.stacks[name]
+    bad_px = [(r, 6) for r in range(0, GRID, 3)]                          # column 6: coherent (DEAD_COLS are 0, 1)
+    v, vl, coh = st.velocity_mm_yr.copy(), st.velocity_los_mm_yr.copy(), st.coherence.copy()
+    val = {"velocity_nan": np.nan, "velocity_pos_inf": np.inf, "velocity_neg_inf": -np.inf,
+           "coherence_nan": np.nan, "coherence_inf": np.inf}[bad]
+    for r, c in bad_px:
+        if bad.startswith("velocity"):
+            v[r, c], vl[r, c] = val, val
+        else:
+            coh[r, c] = val
+    inputs.stacks[name] = dataclasses.replace(st, velocity_mm_yr=v, velocity_los_mm_yr=vl, coherence=coh)
+    # a few bad pixels are not a no-data / degenerate stack: the gates pass and the stack is joined
+    assert join_insar.main(["--aoi", "huruma", "--track", TRACK, "--rebuild-db", "--publish"]) == 0
+    t = pq.read_table(datasets.active_parquet_dir(data) / "buildings" / "aoi=huruma",
+                      columns=["velocity_sigma_mm_yr", "velocity_accel_mm_yr2", "danger_level"]).to_pydict()
+    unmeasured = [i for i, s in enumerate(t["velocity_sigma_mm_yr"]) if s is None]
+    assert len(unmeasured) == GRID * len(DEAD_COLS) + len(bad_px)
+    assert all(t["danger_level"][i] is None for i in unmeasured)
+    assert all(v is None or np.isfinite(v) for v in t["velocity_accel_mm_yr2"])
+    assert all(t["velocity_accel_mm_yr2"][i] is None for i in unmeasured)
+    assert not any(t["danger_level"][i] == 0 for i in unmeasured)

@@ -251,7 +251,7 @@ def test_upgrade_from_m2_with_existing_data_and_m2_still_running(history_db, sto
     assert _m2_commerce_decision(s["m2"], url, store, "user-0", s["c"]) == "accept"
 
     _alembic(root, url, "upgrade", "head")
-    assert "c1d2e3f4a5b6 (head)" in _alembic(root, url, "current")
+    assert "d2e3f4a5b6c7 (head)" in _alembic(root, url, "current")
 
     # Existing data untouched.
     assert _snapshot(url) == before
@@ -348,7 +348,7 @@ def test_an_app_boot_before_the_migration_does_not_break_it(history_db):
         create_tables()
     """)
     _alembic(root, url, "upgrade", "head")
-    assert "c1d2e3f4a5b6 (head)" in _alembic(root, url, "current")
+    assert "d2e3f4a5b6c7 (head)" in _alembic(root, url, "current")
     eng = create_engine(url)
     with eng.connect() as c:
         triggers = {t for (t,) in c.execute(text("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal"))}

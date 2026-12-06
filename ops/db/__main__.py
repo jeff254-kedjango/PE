@@ -8,6 +8,15 @@
     python -m PE.ops.db retire-legacy --service weespas --legacy-role OLD
     python -m PE.ops.db server-check  --service weespas      # superuser: TLS / SCRAM / pg_hba / logging
 
+Database identity assertions (ops/db/assertions.py) — the PUBLIC keys whose signatures the database accepts as
+who a transaction acts for. Superuser (the provisioning credential), --database required:
+
+    python -m PE.ops.db assertion-key-register --service commerce --database commerce \
+        --profile commerce-tenant --kid authority-2026-12 --public-key /path/authority-db-assertion.pub.pem
+    python -m PE.ops.db assertion-key-revoke   --service commerce --database commerce --kid authority-2026-12 \
+        --reason "rotated"
+    python -m PE.ops.db assertion-key-list     --service commerce
+
 Superuser commands (provision, retire-legacy) change ownership and grants: they REQUIRE
 `--database NAME`, the name of the database the operator intends to change, and refuse before any
 change when the connection reached a different one (a mis-set URL). `--system-identifier ID`
@@ -32,15 +41,17 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
+from PE.ops.db import assertions as A
 from PE.ops.db import connection_security as CS
 from PE.ops.db import privileges as P
 
 _DEFAULT_URL_ENV = {"provision": "PE_DB_ADMIN_URL", "retire-legacy": "PE_DB_ADMIN_URL",
                     "grant": "PE_DB_MIGRATION_URL", "audit": "PE_DB_ADMIN_URL",
                     "self-check": "DATABASE_URL", "backup-check": "BACKUP_DATABASE_URL",
-                    "server-check": "PE_DB_ADMIN_URL"}
-# Commands that change ownership / grants: the target database must be confirmed by name.
-_PRIVILEGED = ("provision", "retire-legacy")
+                    "server-check": "PE_DB_ADMIN_URL", "assertion-key-register": "PE_DB_ADMIN_URL",
+                    "assertion-key-revoke": "PE_DB_ADMIN_URL", "assertion-key-list": "PE_DB_ADMIN_URL"}
+# Commands that change ownership / grants / trusted keys: the target database must be confirmed by name.
+_PRIVILEGED = ("provision", "retire-legacy", "assertion-key-register", "assertion-key-revoke")
 
 
 def _engine(url_env: str):
@@ -71,6 +82,13 @@ def main(argv=None) -> int:
                     help="server-check: write {ok, findings, not_verified, finished_at} for ops/preflight.py")
     ap.add_argument("--system-identifier", default=None,
                     help="optionally pin the cluster (pg_control_system().system_identifier)")
+    ap.add_argument("--profile", choices=sorted(A.PROFILES), help="assertion-key-register: the key's issuer, "
+                    "audience, purposes and presenting roles")
+    ap.add_argument("--kid", help="assertion-key-*: the key id the issuer puts in its assertions' header")
+    ap.add_argument("--public-key", help="assertion-key-register: PEM file of the issuer's PUBLIC key")
+    ap.add_argument("--max-lifetime", type=int, default=300, help="assertion-key-register: longest assertion (s)")
+    ap.add_argument("--not-after", default=None, help="assertion-key-register: end of the key's validity (ISO 8601)")
+    ap.add_argument("--reason", default=None, help="assertion-key-revoke: why (recorded)")
     a = ap.parse_args(argv)
     if a.command in _PRIVILEGED and not a.database:
         print(f"error: {a.command} changes ownership and grants: confirm the target with --database NAME",
@@ -113,6 +131,34 @@ def main(argv=None) -> int:
                 findings = P.audit(conn, model)
             elif a.command == "backup-check":
                 findings = P.backup_self_check(conn, schema=model.schema)
+            elif a.command == "assertion-key-register":
+                prof = A.PROFILES.get(a.profile or "")
+                if not prof or prof["service"] != a.service or not a.kid or not a.public_key:
+                    print("error: assertion-key-register needs --profile (of this --service), --kid and "
+                          "--public-key", file=sys.stderr)
+                    return 2
+                with open(a.public_key, "r", encoding="ascii") as fh:
+                    pem = fh.read()
+                if "PRIVATE KEY" in pem:
+                    print("error: --public-key holds a PRIVATE key: register the public half only (the private "
+                          "key never leaves the issuer)", file=sys.stderr)
+                    return 2
+                A.register_key(conn, kid=a.kid, issuer=prof["issuer"], audience=prof["audience"], public_pem=pem,
+                               purposes=prof["purposes"], presenters=[a.prefix.lower() + r for r in prof["presenters"]],
+                               max_lifetime_s=a.max_lifetime, not_after=a.not_after)
+                print(f"registered {a.kid}: {prof['issuer']} → {prof['audience']} {list(prof['purposes'])}")
+                findings = P.audit(conn, model)
+            elif a.command == "assertion-key-revoke":
+                if not a.kid or not a.reason:
+                    print("error: assertion-key-revoke needs --kid and --reason", file=sys.stderr)
+                    return 2
+                if not A.revoke_key(conn, a.kid, a.reason):
+                    findings = [f"no key {a.kid} in force to revoke"]
+            elif a.command == "assertion-key-list":
+                for r in conn.execute(text(
+                        "SELECT kid, issuer, audience, purposes, presenters, max_lifetime_s, not_before, not_after, "
+                        "revoked_at, spki_sha256 FROM pe_auth.issuer_key ORDER BY registered_at")):
+                    print(" ".join(f"{k}={v}" for k, v in r._mapping.items()))
             elif a.command == "server-check":
                 findings, not_verified, _settings = CS.server_findings(conn)
             else:

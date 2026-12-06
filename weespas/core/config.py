@@ -493,6 +493,25 @@ class Settings(BaseSettings):
         HS256. Lets the dual-verify changes deploy inert until keys land (rollout step 1→3)."""
         return bool(self.insar_jwt_private_key)
 
+    # ---- M7 security hardening: database identity assertions (ops/db/assertions.py) ----
+    # PostgreSQL decides who a property-document transaction acts for from an RS256 assertion it verifies itself —
+    # never from a custom setting the runtime credential could type. Each process signs with ITS OWN key (the
+    # database knows the public halves: python -m PE.ops.db assertion-key-register):
+    #   DB_ASSERTION_KEY_PATH / DB_ASSERTION_KID   this process's key; DB_ASSERTION_ISSUER says whose:
+    #       weespas-api     the API (user, listing state) — presented by weespas_app only
+    #       weespas-worker  the Celery workers (retention, listing state) — presented by weespas_worker only
+    #   AUTHORITY_DB_ASSERTION_KEY_PATH / _KID     the session authority's key: the assertion it returns to Commerce
+    #       (tenant) and the twin API (session) with a positive introspection answer.
+    # Not configured: no assertion is issued and the database opens no private row (fail closed); production start-up
+    # refuses (core/schema_check.py).
+    db_assertion_key_path: str = ""
+    db_assertion_kid: str = ""
+    db_assertion_issuer: str = "weespas-api"
+    db_assertion_ttl_s: int = 120
+    authority_db_assertion_key_path: str = ""
+    authority_db_assertion_kid: str = ""
+    authority_db_assertion_ttl_s: int = 120
+
     RETIRED_SETTINGS: ClassVar[tuple[str, ...]] = (
         "revocation_worker_enabled", "revocation_worker_interval_s", "revocation_lease_s",
         "revocation_retry_base_s", "revocation_retry_max_s", "revocation_stuck_after_attempts",
@@ -594,6 +613,17 @@ class Settings(BaseSettings):
                      "login_max_failures", "trusted_proxy_hops"):
             if int(getattr(self, name)) < 0:
                 raise ValueError(f"{name.upper()} cannot be negative")
+
+        if self.db_assertion_issuer not in {"weespas-api", "weespas-worker"}:
+            raise ValueError("DB_ASSERTION_ISSUER must be 'weespas-api' or 'weespas-worker'")
+        for path, kid, label in ((self.db_assertion_key_path, self.db_assertion_kid, "DB_ASSERTION"),
+                                 (self.authority_db_assertion_key_path, self.authority_db_assertion_kid,
+                                  "AUTHORITY_DB_ASSERTION")):
+            if (path or "").strip() and not (kid or "").strip():
+                raise ValueError(f"{label}_KEY_PATH is set without {label}_KID")
+        for name in ("db_assertion_ttl_s", "authority_db_assertion_ttl_s"):
+            if not 10 <= int(getattr(self, name)) <= 900:
+                raise ValueError(f"{name.upper()} must be between 10 and 900 seconds")
 
         mode = self.schema_startup_mode
         if mode not in {"create", "verify"}:

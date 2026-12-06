@@ -189,12 +189,14 @@ def test_the_role_model_has_exactly_the_required_roles_and_attributes(pg_cluster
     base = P.MODELS[svc]
     # COMMERCE: the separated runtime roles of the Commerce isolation work (owner decisions OD-27 / OD-28,
     # 2026-12-05): readwrite app / sweeper / references / staff, readonly ranking / weesstock.
-    assert len(base.all_roles) == {"weespas": 6, "commerce": 9}[svc]
+    # M7 security hardening: + the NOLOGIN <svc>_verifier that owns the database assertion verifier (pe_auth).
+    assert len(base.all_roles) == {"weespas": 7, "commerce": 10}[svc]
     assert set(base.all_roles) == {
         "weespas": {"weespas_owner", "weespas_migrator", "weespas_app", "weespas_worker", "weespas_authority",
-                    "weespas_backup"},
+                    "weespas_backup", "weespas_verifier"},
         "commerce": {"commerce_owner", "commerce_migrator", "commerce_app", "commerce_sweeper", "commerce_references",
-                     "commerce_staff", "commerce_ranking", "commerce_weesstock", "commerce_backup"}}[svc]
+                     "commerce_staff", "commerce_ranking", "commerce_weesstock", "commerce_backup",
+                     "commerce_verifier"}}[svc]
     tag = uuid.uuid4().hex[:6]
     model = base.with_prefix(f"m{tag}_")
     db = f"rm_{tag}"
@@ -214,7 +216,7 @@ def test_the_role_model_has_exactly_the_required_roles_and_attributes(pg_cluster
                 sup, cdb, crole, repl, bypass, inherit, login = attrs[role]
                 assert not (sup or cdb or crole or repl), role
                 assert bypass == (role == model.backup), role
-                assert login == (role != model.owner), role
+                assert login == (role not in (model.owner, model.verifier)), role
                 if role != model.owner:
                     assert not inherit, role                       # every login role NOINHERIT
             members = sorted(map(tuple, c.execute(text(

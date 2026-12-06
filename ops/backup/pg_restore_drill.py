@@ -307,7 +307,9 @@ def drill(manifest_path: Path, service: str, target_db: str, admin_url: str, pas
             created = True
             eng = create_engine(_url_for(admin_url, target_db), poolclass=NullPool)
             with eng.begin() as c:
-                P.provision(c, model, log=lambda *_: None)
+                # the roles, not the verifier schema: the dump carries pe_auth with its registered keys; model_check
+                # provisions again after the restore, which re-installs and audits it
+                P.provision(c, model, log=lambda *_: None, install_verifier=False)
             eng.dispose()
 
         def restore():

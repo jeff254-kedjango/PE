@@ -137,9 +137,15 @@ class RoleModel:
     # about its arguments but its result (twin 0018: PostGIS's bounding-box `&&`, so that the read credential's
     # spatial lookups keep their GiST index on a table with row security).
     leakproof_functions: tuple[str, ...] = ()
+    # M7 security hardening (2026-12-06; ops/db/assertions.py): the NOLOGIN role that owns the database identity
+    # assertion verifier (schema pe_auth: the registered public keys, the verified-assertion cache, the per-transaction
+    # binding). It owns nothing else, belongs to no role and no role belongs to it; the runtime roles may only EXECUTE
+    # its verifier functions. "" = no verifier (a model that reads no identity from the database).
+    verifier: str = ""
 
     def __post_init__(self):
-        for name in (self.owner, self.migrator, self.backup, *self.readwrite, *self.readonly, *self.submitter_roles):
+        for name in (self.owner, self.migrator, self.backup, *self.readwrite, *self.readonly, *self.submitter_roles,
+                     *((self.verifier,) if self.verifier else ())):
             if not _ROLE_NAME.match(name):
                 raise ValueError(f"invalid role name {name!r}")
         if len(set(self.all_roles)) != len(self.all_roles):
@@ -158,7 +164,8 @@ class RoleModel:
 
     @property
     def all_roles(self) -> tuple[str, ...]:
-        return (self.owner, self.migrator, *self.readwrite, *self.readonly, *self.submitter_roles, self.backup)
+        return (self.owner, self.migrator, *self.readwrite, *self.readonly, *self.submitter_roles, self.backup,
+                *((self.verifier,) if self.verifier else ()))
 
     @property
     def login_roles(self) -> tuple[str, ...]:
@@ -169,6 +176,7 @@ class RoleModel:
         cluster, or two tests, each get their own set)."""
         p = prefix.lower()
         return replace(self, owner=p + self.owner, migrator=p + self.migrator, backup=p + self.backup,
+                       verifier=(p + self.verifier) if self.verifier else "",
                        readwrite=tuple(p + r for r in self.readwrite),
                        readonly=tuple(p + r for r in self.readonly),
                        submitters=tuple((p + r, t) for r, t in self.submitters),
@@ -184,6 +192,8 @@ WEESPAS = RoleModel(
     # The session authority process (authority_app; AUTHORITY_DATABASE_URL): it only reads.
     readonly=("weespas_authority",),
     backup="weespas_backup",
+    # M7 security hardening: who a document transaction acts for is a VERIFIED assertion (ops/db/assertions.py)
+    verifier="weespas_verifier",
     # property_document_events (b0c1d2e3f4a5): the history a document's availability to users is computed
     # from, and on which the six-month floor-plan rule decides a deletion. property_document_access_log
     # (c1d2e3f4a5b6): the record of every document access, refusal and action.
@@ -213,6 +223,10 @@ WEESPAS = RoleModel(
               "property_document_access_log_append_only", STATEMENT_BEFORE_TRUNCATE_TGTYPE),
         Guard("property_documents", "trg_property_documents_guard", "property_documents_guard",
               ROW_BEFORE_UPDATE_TGTYPE),
+        # d2e3f4a5b6c7 (M7): at COMMIT, a listing withdrawal / reactivation event agrees with the listing's actual
+        # state (a deferred constraint trigger) — no withdrawal in the history of a listing that stayed active.
+        Guard("property_document_events", "trg_property_document_events_listing_state",
+              "property_document_events_listing_state_check", 1 | 4),
         Guard("auth_sessions", "pe_auth_sessions_guard", "pe_auth_sessions_guard", ROW_BEFORE_UPDATE_TGTYPE),
         Guard("users", "pe_users_auth_epoch_guard", "pe_users_auth_epoch_guard", ROW_BEFORE_UPDATE_TGTYPE),
     ),
@@ -243,9 +257,14 @@ WEESPAS_ROW_SECURITY = (
 )
 WEESPAS_ROW_SECURITY_FUNCTIONS = (
     "weespas_doc_runtime_role", "weespas_doc_is_table_owner", "weespas_doc_principal", "weespas_doc_user",
-    "weespas_doc_unlocked", "weespas_doc_listing", "weespas_doc_owns_listing", "weespas_doc_shared",
-    "weespas_doc_retention_due", "property_documents_guard",
+    "weespas_doc_unlocked", "weespas_doc_listing", "weespas_doc_listing_active", "weespas_doc_owns_listing",
+    "weespas_doc_shared", "weespas_doc_retention_due", "property_documents_guard",
 )
+# d2e3f4a5b6c7 (M7 security hardening): the principal comes from a database-verified assertion. These functions must
+# read pe_auth.claims, and NO row-security function may read the caller-settable settings c1d2e3f4a5b6 used.
+WEESPAS_VERIFIED_PRINCIPAL_FUNCTIONS = ("weespas_doc_principal", "weespas_doc_user", "weespas_doc_unlocked",
+                                        "weespas_doc_listing", "weespas_doc_listing_active")
+WEESPAS_FORGEABLE_SETTINGS = ("weespas.doc_user", "weespas.doc_unlocked", "weespas.doc_listing")
 # The principals are bound to credentials by the role model's NAMES (<prefix>weespas_owner owns the tables;
 # <prefix>weespas_app / <prefix>weespas_worker are admitted): weespas_doc_runtime_role().
 WEESPAS_ROW_SECURITY_OWNER_SUFFIX = "weespas_owner"
@@ -297,6 +316,8 @@ def row_security_findings(conn, specs: Sequence[RowSecurity] = WEESPAS_ROW_SECUR
         for name in sorted(set(found) - set(expected)):
             out.append(f"unexpected row-security policy {name} on {spec.table} (an extra permissive policy "
                        "widens access)")
+    if functions is WEESPAS_ROW_SECURITY_FUNCTIONS:
+        out += _verified_principal_findings(conn, schema)
     defined = {}
     for name, secdef, fowner in conn.execute(text("""
             SELECT p.proname, p.prosecdef, pg_get_userbyid(p.proowner)
@@ -317,6 +338,28 @@ def row_security_findings(conn, specs: Sequence[RowSecurity] = WEESPAS_ROW_SECUR
                 out.append(f"row-security function {fn} is owned by {fowner}, expected {owner}")
     return out
 
+def _verified_principal_findings(conn, schema: str) -> list[str]:
+    """The document principal is the database-verified assertion's (d2e3f4a5b6c7): a database still on the setting-
+    based functions of c1d2e3f4a5b6 (or one edited back to them) lets the runtime credential name any account."""
+    from PE.ops.db import assertions
+    out: list[str] = []
+    if assertions.installed_version(conn) != assertions.VERSION:
+        out.append("the database assertion verifier (pe_auth) is missing or outdated: provision the role model "
+                   "(python -m PE.ops.db provision --service weespas)")
+    bodies = {name: src for name, src in conn.execute(text("""
+            SELECT p.proname, p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE n.nspname = :s AND p.proname = ANY(:f)"""), {"s": schema, "f": list(WEESPAS_ROW_SECURITY_FUNCTIONS)})}
+    for fn in WEESPAS_VERIFIED_PRINCIPAL_FUNCTIONS:
+        if fn in bodies and "pe_auth.claims('pe-db:weespas')" not in bodies[fn]:
+            out.append(f"row-security function {fn} does not read the verified assertion (pe_auth.claims): "
+                       "the principal could be set by the runtime credential")
+    for fn, src in sorted(bodies.items()):
+        for setting in WEESPAS_FORGEABLE_SETTINGS:
+            if setting in src:
+                out.append(f"row-security function {fn} reads the caller-settable setting {setting}")
+    return out
+
+
 COMMERCE = RoleModel(
     service="commerce",
     owner="commerce_owner",
@@ -334,6 +377,8 @@ COMMERCE = RoleModel(
     #   commerce_weesstock   WeesStock market: orders / receipts / inquiries of CONSENTING sellers only (read)
     readonly=("commerce_ranking", "commerce_weesstock"),
     backup="commerce_backup",
+    # M7 security hardening: the tenant principal is a VERIFIED assertion of the session authority (ops/db/assertions.py)
+    verifier="commerce_verifier",
     # The hash-chained order event log and the receipts: the service only ever INSERTs them
     # (models/order.py, models/receipt.py); the runtime role is refused UPDATE / DELETE / TRUNCATE.
     # business_identity_events (M7 / WP-C7, models/business.py): who created or changed a business,
@@ -403,7 +448,10 @@ _TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publicatio
                      "contribution_submission", "contribution_original", "contribution_result",
                      "contribution_dataset_version", "contribution_event",
                      # 0017 (M7 hardening): the Owner's authority for destructive identity operations
-                     "identity_operation_authority")
+                     "identity_operation_authority",
+                     # 0021 (M7 security hardening): reviewer / contributor designations, committed restricted-read
+                     # requests, the independent references whose provenance cannot be verified
+                     "twin_operator_designation", "restricted_read_request", "match_label_set_legacy")
 # (ROW_BEFORE_UPDATE_DELETE_TGTYPE — the row guard on the mutable identity tables — is defined above.)
 # Deferred lineage checks: CONSTRAINT TRIGGER AFTER INSERT, FOR EACH ROW.
 ROW_AFTER_INSERT_TGTYPE = 1 | 4
@@ -422,7 +470,12 @@ TWIN_ROW_SECURITY_TABLES = ("asset", "asset_registration", "asset_hierarchy", "a
                             "attribute_assertion", "asset_xref", "asset_lineage", "wsp_identity_ledger")
 TWIN_ROW_SECURITY_POLICIES = ("public", "registrar", "owner")
 TWIN_ROW_SECURITY_VERSION = 18
-TWIN_RESTRICTED_READ_FUNCTION = "twin_restricted_read(text, text, text, text, text, text, date, timestamp with time zone)"
+# 0018's reader took the reviewer's subject and role as ARGUMENTS (spoofable); 0021 (M7 security hardening) replaced it
+# with a committed request + a read, both deriving the reviewer from a database-verified assertion.
+TWIN_RESTRICTED_READ_FUNCTION_0018 = "twin_restricted_read(text, text, text, text, text, text, date, timestamp with time zone)"
+TWIN_RESTRICTED_READ_FUNCTION = "twin_restricted_read(uuid, date, timestamp with time zone)"
+TWIN_RESTRICTED_READ_REQUEST_FUNCTION = "twin_restricted_read_request(text, text, text, text)"
+TWIN_VERIFIED_IDENTITY_VERSION = 21
 
 TWIN = RoleModel(
     service="twin",
@@ -435,25 +488,36 @@ TWIN = RoleModel(
     # M7: the credential of the API's CSV contribution path (twin 0016). It files what an authorised contributor
     # submitted — the declaration and the original bytes — and cannot read a file back, record a validation result or
     # register a dataset: twin_worker validates and registers.
-    submitters=(("twin_reviewer", ("adjudication_request", "restricted_access_audit")),
+    # 0021: the reviewer no longer INSERTs restricted_access_audit itself — the audited-read functions write it, with
+    # the subject and role of the database-verified assertion.
+    submitters=(("twin_reviewer", ("adjudication_request",)),
                 ("twin_contributor", ("contribution_submission", "contribution_original"))),
     # restricted_access_audit (twin 0018, OD-12 (b)): who read which dwelling and why is not readable by the API's
     # credentials — the reviewer writes it (its submitter INSERT stays), the worker and the backup read it.
-    restricted_read=("contribution_original", "restricted_access_audit"),
-    # twin 0018: the reviewer reads a dwelling ONLY through this function (audit row + data, one transaction).
-    definer_functions=((TWIN_RESTRICTED_READ_FUNCTION, ("twin_reviewer",)),),
+    # restricted_read_request (0021): who asked to read which restricted record, and why — like the audit trail.
+    restricted_read=("contribution_original", "restricted_access_audit", "restricted_read_request"),
+    # twin 0021: the reviewer reads a dwelling ONLY through these two functions — a committed request, then the read
+    # (0018's single function took the reviewer as arguments and is dropped).
+    definer_functions=((TWIN_RESTRICTED_READ_REQUEST_FUNCTION, ("twin_reviewer",)),
+                       (TWIN_RESTRICTED_READ_FUNCTION, ("twin_reviewer",))),
     # twin 0018: `geometry && geometry` (a bounding-box comparison; its only error does not depend on a stored row) —
     # without it the API's spatial lookups on asset_geometry_version could not use ix_asset_geometry_geom.
     leakproof_functions=("geometry_overlaps(geometry, geometry)",),
     backup="twin_backup",
+    # M7 security hardening: a reviewer / contributor is a VERIFIED assertion of the session authority
+    verifier="twin_verifier",
     append_only=_TWIN_APPEND_ONLY,
     # identity_policy / match_validation (0007): owner-approved admission rules and validation evidence —
     # reference data like data_source: a runtime credential can read them, never write them.
     # match_config_promotion (0015): which matcher configuration operates — an approved change, like a policy.
     # identity_operation_authority (0017): who may record a split or a physical merge — an Owner decision
     # (OD-6 / OD-16, open): no runtime credential can grant itself that authority.
+    # twin_operator_designation (0021): the Owner's designations of reviewers / contributors — like an authority.
+    # restricted_read_request (0021): written by the audited-read function (owner rights) only.
+    # match_label_set_legacy (0021): the independent references whose provenance cannot be verified.
     migration_only=("twin_schema_migrations", "twin_database_identity", "data_source", "identity_policy",
-                    "match_validation", "match_config_promotion", "identity_operation_authority"),
+                    "match_validation", "match_config_promotion", "identity_operation_authority",
+                    "twin_operator_designation", "restricted_read_request", "match_label_set_legacy"),
     guards=(
         *(Guard(t, f"trg_{t}_append_only", "twin_meta_append_only" if t == "twin_schema_migrations"
                 else "twin_append_only", APPEND_ONLY_TGTYPE) for t in _TWIN_APPEND_ONLY),
@@ -543,6 +607,14 @@ TWIN = RoleModel(
         # 0020 (M7 hardening): a label set's author is the database's reading, and no runtime credential records an
         # independent reference (D-3 deferred). A twin database without this trigger lets a worker mint one.
         Guard("match_label_set", "trg_match_label_set_check", "twin_match_label_set_check", ROW_BEFORE_INSERT_TGTYPE),
+        # 0021 (M7 security hardening): decisions and contributions name the database-verified caller; designations
+        # are stamped by the database. A twin database without these lets the credential file in another's name.
+        Guard("adjudication_request", "trg_adjudication_request_verified_reviewer", "twin_verified_filer_check",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("contribution_submission", "trg_contribution_submission_verified_contributor", "twin_verified_filer_check",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("twin_operator_designation", "trg_twin_operator_designation_stamp", "twin_operator_designation_stamp",
+              ROW_BEFORE_INSERT_TGTYPE),
     ),
     # PostGIS is not a trusted extension: the provisioning superuser creates it.
     extensions=("postgis",),
@@ -728,7 +800,7 @@ def _schema_objects_not_owned_by(conn, schema: str, owner: str) -> list[tuple[st
 # ---- provisioning (superuser, once per database and again whenever the model changes) ---------
 
 def provision(conn, model: RoleModel, *, legacy_roles: Sequence[str] = (),
-              passwords: Optional[Mapping[str, str]] = None, log=print) -> None:
+              passwords: Optional[Mapping[str, str]] = None, log=print, install_verifier: bool = True) -> None:
     """Create / correct the roles, hand the database, the schema and every object in it to the
     owner role, close the PUBLIC defaults, and apply the grants. Idempotent: safe on a fresh
     database, on an existing one built under the old single-role model, and on one already
@@ -755,7 +827,7 @@ def provision(conn, model: RoleModel, *, legacy_roles: Sequence[str] = (),
 
     safe = "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT"
     for role in model.all_roles:
-        login = "NOLOGIN" if role == model.owner else "LOGIN"
+        login = "NOLOGIN" if role in (model.owner, model.verifier) else "LOGIN"
         # Only the backup role bypasses row-level security, so a dump is never silently partial. It
         # grants no access of its own (module docstring); every other role stays subject to RLS.
         rls = "BYPASSRLS" if role == model.backup else "NOBYPASSRLS"
@@ -771,7 +843,7 @@ def provision(conn, model: RoleModel, *, legacy_roles: Sequence[str] = (),
             log(f"password set for {role} (SCRAM verifier; the clear text never left this process)")
 
     # Memberships: the migrator reaches the owner by SET ROLE only; nothing else reaches it.
-    for role in (*model.runtime, model.backup, model.owner):
+    for role in (*model.runtime, model.backup, model.owner, *((model.verifier,) if model.verifier else ())):
         for (granted,) in _rows(conn, """SELECT g.rolname FROM pg_auth_members m
                  JOIN pg_roles g ON g.oid = m.roleid JOIN pg_roles u ON u.oid = m.member
                  WHERE u.rolname = :r""", r=role):
@@ -833,6 +905,16 @@ def provision(conn, model: RoleModel, *, legacy_roles: Sequence[str] = (),
             log(f"re-enabled guard {g.trigger} on {g.table}")
 
     apply_grants(conn, model, legacy_roles=legacy_roles)
+    if model.verifier and install_verifier:
+        # (install_verifier=False: a database about to receive a restore — the dump carries pe_auth, its registered
+        # keys included; the provisioning after the restore re-installs and audits it.)
+        # The database identity assertion verifier (ops/db/assertions.py): owned by the verifier role, installed and
+        # upgraded with THIS (superuser) credential only — the owner / migrator cannot alter it, the runtime roles may
+        # only execute it. The owner is a presenter too: its statements evaluate the same policies.
+        from PE.ops.db import assertions
+        assertions.install(conn, model.verifier, presenters=(*model.runtime, model.owner), readers=(model.backup,))
+        log(f"{model.service}: database assertion verifier installed (schema {assertions.SCHEMA}, "
+            f"owner {model.verifier})")
     log(f"{model.service}: provisioned database {db} (schema {s})")
 
 
@@ -1346,6 +1428,9 @@ def audit(conn, model: RoleModel, *, schema_installed: Optional[bool] = None) ->
             if role not in allowed and _scalar(conn, "SELECT has_function_privilege(:r, CAST(:o AS oid), 'EXECUTE')",
                                                r=role, o=int(oid)):
                 out.append(f"{role} may EXECUTE SECURITY DEFINER function {fn}")
+    if model.verifier:
+        from PE.ops.db import assertions
+        out += assertions.findings(conn, verifier=model.verifier, presenters=(*model.runtime, model.owner))
     out += _public_findings(conn, s)
     out += _inherit_and_membership_findings(conn, model)
     out += _default_privilege_grantee_findings(conn, model)
@@ -1374,7 +1459,7 @@ def _inherit_and_membership_findings(conn, model: RoleModel) -> list[str]:
     is a member of a model role: a login role made a member of weespas_app (or of the owner through
     an intermediate group) would silently share its credential's reach."""
     out = []
-    for role in (model.migrator, *model.runtime, model.backup):
+    for role in (model.migrator, *model.runtime, model.backup, *((model.verifier,) if model.verifier else ())):
         if _scalar(conn, "SELECT rolinherit FROM pg_roles WHERE rolname = :r", r=role):
             out.append(f"{role} INHERITs (every login role of the model is NOINHERIT)")
     for granted, member in _rows(conn, """

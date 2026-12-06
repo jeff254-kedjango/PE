@@ -74,7 +74,10 @@ class FakeAuthority:
         acc = self.accounts.get(payload.get("sub"))
         if acc is None or not acc["active"] or acc["sid"] != payload.get("sid"):
             return None
-        return {"sub": payload["sub"], "sid": payload.get("sid"), "role": acc["role"], "authority": "weespas"}
+        # M7: the authority's database assertion for the twin database (twin 0021), as Weespas returns it
+        from .conftest import twin_assertion
+        return {"sub": payload["sub"], "sid": payload.get("sid"), "role": acc["role"], "authority": "weespas",
+                "db_assertion": twin_assertion(payload["sub"], acc["role"], sid=payload.get("sid"))}
 
     def health(self):
         return (not self.down), ("ok" if not self.down else "unreachable (test)")

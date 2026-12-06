@@ -222,9 +222,14 @@ def _record_listing_withdrawal_in_document_history(mapper, connection, target) -
     # this ONE purpose may read the listing's non-deleted documents and append exactly these events —
     # under the `listing_state` principal for this listing, for these statements only; the session's
     # own principal is restored afterwards, in the same transaction (core/db_context.py).
+    # M7: the purpose is a database-verified assertion of THIS process, bound to this listing and its new state;
+    # PostgreSQL also checks at COMMIT that the recorded state is the listing's actual one (a deferred guard), so a
+    # withdrawal can never be written into the history of a listing that stayed active (models/
+    # property_document_security.py, trg_property_document_events_listing_state).
     session = sa_inspect(target).session
     restore = db_context.current(session) if session is not None else db_context.NONE
-    with db_context.temporarily(connection, db_context.listing_state(target.id), restore):
+    with db_context.temporarily(connection, db_context.listing_state(target.id, new_active), restore,
+                                cache=session.info if session is not None else None):
         _append_listing_state_events(connection, target, new_active)
 
 

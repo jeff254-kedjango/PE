@@ -286,3 +286,85 @@ def writable_copy(src_data_dir: str | Path, dst: Path) -> Path:
     shutil.copytree(src_data_dir, dst)
     subprocess.run(["chmod", "-R", "u+w", str(dst)], check=True)
     return dst
+
+
+# ---- M7 security hardening: the verified reviewer / contributor (twin 0021, ops/db/assertions.py) -------------------
+# The database takes WHO reads a restricted record, files a decision or submits a contribution from an assertion of the
+# Weespas session authority, and requires the account to be DESIGNATED by the Owner. The suite stands in for both, in
+# its disposable databases only: one authority key per session (registered by every provisioning below, as an operator
+# registers the real one: profile twin-session), and designations of the suite's synthetic accounts written with the
+# migration credential after the schema reaches 0021 — "TEST FIXTURE" in every row. No real account is designated.
+TEST_REVIEWERS = (("weespas-user-0042", "identity_review"), ("weespas-admin-0001", "identity_review"),
+                  ("weespas-eng-0100", "data_contribution"), ("weespas-surveyor-0200", "data_contribution"))
+TWIN_TEST_AUTHORITY: dict = {}
+
+
+def twin_assertion(subject: str, role: str, *, sid: str | None = "sess-1", **kw) -> str:
+    """What the session authority returns to the twin API for (subject, role): pe-db:twin, purpose session."""
+    from PE.ops.db import assertions as A
+    extra = {"rol": role, **({"sid": sid} if sid else {})}
+    return TWIN_TEST_AUTHORITY["signer"].mint(audience=A.AUD_TWIN, purpose="session", subject=subject, extra=extra,
+                                              cnf=A.process_presenter().jwk(), **kw)
+
+
+def register_twin_test_key(conn, model) -> None:
+    from PE.ops.db import assertions as A
+    prof = A.PROFILES["twin-session"]
+    prefix = model.owner[: -len("twin_owner")]
+    if conn.execute(text("SELECT 1 FROM pe_auth.issuer_key WHERE kid = :k"),
+                    {"k": TWIN_TEST_AUTHORITY["signer"].kid}).first():
+        return
+    A.register_key(conn, kid=TWIN_TEST_AUTHORITY["signer"].kid, issuer=prof["issuer"], audience=prof["audience"],
+                   public_pem=TWIN_TEST_AUTHORITY["public"], purposes=prof["purposes"],
+                   presenters=[prefix + r for r in prof["presenters"]], max_lifetime_s=300)
+
+
+def designate_test_operators(db) -> None:
+    """Synthetic designations in a disposable database (the migration credential; the table is migration-only)."""
+    eng = db.migration_engine()
+    try:
+        with eng.begin() as c:
+            if not c.execute(text("SELECT to_regclass('twin_operator_designation')")).scalar():
+                return
+            have = {(r[0], r[1]) for r in c.execute(text("SELECT subject, capability FROM twin_operator_designation"))}
+            for subject, cap in TEST_REVIEWERS:
+                if (subject, cap) not in have:
+                    c.execute(text("INSERT INTO twin_operator_designation (subject, capability, action, designated_by, "
+                                   "approval_reference) VALUES (:s, :c, 'designate', 'TEST FIXTURE: stands in for the "
+                                   "Project Owner (synthetic account)', 'TEST-ONLY')"), {"s": subject, "c": cap})
+    finally:
+        eng.dispose()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _twin_database_assertions():
+    from PE.ops.db import assertions as A
+    from PE.twin.api import auth as twin_auth
+    from PE.twin.contributions import service as contribution_service
+    from PE.twin.identity import adjudication
+    signer, public = A.generate_signer("test-twin-authority", A.ISSUER_AUTHORITY)
+    TWIN_TEST_AUTHORITY.update(signer=signer, public=public)
+    original_provision, original_migrate = P.provision, TwinDB.migrate
+
+    def provision_(conn, model, **kw):
+        original_provision(conn, model, **kw)
+        if model.service == "twin" and model.verifier and kw.get("install_verifier", True):
+            register_twin_test_key(conn, model)
+
+    def migrate_(self, target=None):
+        done = original_migrate(self, target)
+        designate_test_operators(self)
+        return done
+
+    P.provision, TwinDB.migrate = provision_, migrate_
+    adjudication.TEST_ASSERTION_SOURCE = lambda sub, role: twin_assertion(sub, role)
+    contribution_service.TEST_ASSERTION_SOURCE = lambda sub, role: twin_assertion(sub, role)
+    twin_auth.set_test_assertion_source(lambda answer, payload: twin_assertion(answer["sub"], answer["role"],
+                                                                               sid=answer.get("sid")))
+    try:
+        yield
+    finally:
+        P.provision, TwinDB.migrate = original_provision, original_migrate
+        adjudication.TEST_ASSERTION_SOURCE = None
+        contribution_service.TEST_ASSERTION_SOURCE = None
+        twin_auth.set_test_assertion_source(None)

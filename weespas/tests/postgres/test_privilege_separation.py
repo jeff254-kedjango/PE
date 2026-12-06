@@ -81,6 +81,8 @@ def _env(sep: Sep, **extra) -> dict:
                 "SECRET_KEY": secrets.token_urlsafe(48), "APP_ENV": "production",
                 "DATABASE_URL": sep.url(sep.app), "LEGACY_STORE_FENCE_ON_STARTUP": "false",
                 "COOKIE_SECURE": "false"})
+    from .conftest import assertion_env                      # M7: the API's own document-assertion key
+    env.update(assertion_env())
     env.update(extra)
     return env
 
@@ -188,10 +190,15 @@ def test_an_installed_database_complies_with_the_model(separated):
         assert len(owners) >= 30 and set(owners.values()) == {separated.model.owner}
         assert c.execute(text("SELECT rolcanlogin FROM pg_roles WHERE rolname = :r"),
                          {"r": separated.model.owner}).scalar() is False
-        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "c1d2e3f4a5b6"
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "d2e3f4a5b6c7"
         fn_owners = {r[0] for r in c.execute(text("""SELECT pg_get_userbyid(p.proowner) FROM pg_trigger t
-                     JOIN pg_proc p ON p.oid = t.tgfoid WHERE NOT t.tgisinternal"""))}
+                     JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_class k ON k.oid = t.tgrelid
+                     WHERE NOT t.tgisinternal AND k.relnamespace = 'public'::regnamespace"""))}
         assert fn_owners == {separated.model.owner}
+        # the verifier's own guards (pe_auth.issuer_key: derive, no update, no truncate) belong to the verifier
+        assert {r[0] for r in c.execute(text("""SELECT pg_get_userbyid(p.proowner) FROM pg_trigger t
+                     JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_class k ON k.oid = t.tgrelid
+                     WHERE NOT t.tgisinternal AND k.relnamespace = 'pe_auth'::regnamespace"""))} == {separated.model.verifier}
     eng.dispose()
     for role in (*separated.model.runtime, separated.model.backup):
         e = create_engine(separated.url(role))
@@ -481,9 +488,9 @@ def test_production_start_up_refuses_an_unmigrated_or_unguarded_database(fresh_s
     with eng.begin() as c:
         c.execute(text("UPDATE alembic_version SET version_num = 'd7e8f9a0b1c2'"))
     r = _boot(sep)
-    assert r.returncode == 3 and "requires c1d2e3f4a5b6" in r.stdout, r.stdout[-2000:]
+    assert r.returncode == 3 and "requires d2e3f4a5b6c7" in r.stdout, r.stdout[-2000:]
     with eng.begin() as c:
-        c.execute(text("UPDATE alembic_version SET version_num = 'c1d2e3f4a5b6'"))
+        c.execute(text("UPDATE alembic_version SET version_num = 'd2e3f4a5b6c7'"))
         c.execute(text("ALTER TABLE payment_ledger DISABLE TRIGGER trg_payment_ledger_no_update"))
     r = _boot(sep)
     assert r.returncode == 3 and "trg_payment_ledger_no_update on payment_ledger is DISABLED" in r.stdout

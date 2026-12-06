@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -525,6 +526,67 @@ def test_clip_of_a_single_slice_tile_and_of_an_aoi_without_a_manifest(work, clip
     for suffix in ("_unw_phase.tif", "_corr.tif", ".txt"):
         (legacy / f"p{suffix}").write_bytes(b"II*\x00")
     assert [p.name for p in clip.clip_aoi("huruma").iterdir()] == ["h-A57-250101250113"]
+
+
+def _redeliver_keeping_size_and_mtime(path: Path, content: bytes) -> None:
+    st = path.stat()
+    assert len(content) == st.st_size
+    path.write_bytes(content)
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert path.stat().st_mtime_ns == st.st_mtime_ns and path.stat().st_size == st.st_size
+
+
+def test_a_slice_redelivered_with_its_old_size_and_mtime_is_clipped_again_before_the_mosaic(work, clip, monkeypatch,
+                                                                                             tmp_path):
+    """Until 2026-12-06 the clip stage skipped a pair whose outputs were newer than its sources: a slice re-delivered
+    with its old modification time (cp -p, rsync -t, a restore) kept its stale clip, and the slice mosaic — which
+    checks its own inputs by content — mosaicked that stale clip and called the result current."""
+    tile = _tile("straddle")
+    assert _submit(monkeypatch, FakeHyP3(), tile) == (0, "")
+    mosaic = Mosaic()
+    clip.clip_aoi(tile, mosaic=mosaic)
+    src = HP.find_product_dir(work / tile, "A130-25010112-1178")
+    raster = next(src.glob("*_unw_phase.tif"))
+    staged = tmp_path / "slices" / tile / src.name / raster.name
+    assert staged.read_bytes() == raster.read_bytes()
+    counts_before = staged.stat().st_mtime_ns
+    new = bytes(b ^ 0x01 for b in raster.read_bytes())
+    _redeliver_keeping_size_and_mtime(raster, new)
+    clip.clip_aoi(tile, mosaic=mosaic)
+    assert staged.read_bytes() == new                                  # re-clipped: the mosaic sees the new slice
+    assert staged.stat().st_mtime_ns >= counts_before
+    # the metadata sidecar (orbit, baseline) is a source too
+    txt = clip.hyp3_meta_txt(src)
+    _redeliver_keeping_size_and_mtime(txt, bytes(b ^ 0x01 for b in txt.read_bytes()))
+    clip.clip_aoi(tile, mosaic=mosaic)
+    assert (tmp_path / "slices" / tile / src.name / txt.name).read_bytes() == txt.read_bytes()
+    # unchanged sources are not clipped again (moved: new ctime, same content → still current)
+    marker = {p.name: p.stat().st_mtime_ns for p in (tmp_path / "slices" / tile / src.name).iterdir()}
+    clip.clip_aoi(tile, mosaic=mosaic)
+    assert {p.name: p.stat().st_mtime_ns for p in (tmp_path / "slices" / tile / src.name).iterdir()} == marker
+
+
+def test_a_single_slice_pair_and_a_legacy_aoi_are_clipped_again_when_a_source_changes_in_place(work, clip, monkeypatch,
+                                                                                               tmp_path):
+    """The no-mosaic path (one slice per epoch pair, and the five AOIs without a manifest): the same content rule."""
+    legacy = work / "huruma" / "h-A57-250101250113"
+    legacy.mkdir(parents=True)
+    for suffix in ("_unw_phase.tif", "_corr.tif", ".txt"):
+        (legacy / f"p{suffix}").write_bytes(b"II*\x00" + suffix.encode())
+    out = clip.clip_aoi("huruma")
+    dst = out / legacy.name / "p_corr.tif"
+    assert dst.read_bytes() == b"II*\x00_corr.tif"
+    _redeliver_keeping_size_and_mtime(legacy / "p_corr.tif", b"II*\x00_CORR.TIF")
+    clip.clip_aoi("huruma")
+    assert dst.read_bytes() == b"II*\x00_CORR.TIF"
+    # a GDAL sidecar next to a source raster changes what gdalwarp reads: a source as well
+    (legacy / "p_corr.tif.aux.xml").write_text("<PAMDataset/>")
+    assert not clip._pair_is_current(legacy, out / legacy.name)
+    clip.clip_aoi("huruma")
+    assert clip._pair_is_current(legacy, out / legacy.name)
+    # an interrupted re-clip leaves no record: the pair is not current
+    (out / legacy.name / clip.CLIP_SOURCE_RECORD).unlink()
+    assert not clip._pair_is_current(legacy, out / legacy.name)
 
 
 def _slices(shape=(40, 30), seam=20, overlap=4, offset=7.5, noise=0.05, seed=3):

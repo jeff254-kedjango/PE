@@ -13,15 +13,19 @@ Relations covered (ENABLE + FORCE ROW LEVEL SECURITY; FORCE binds the table owne
   * property_document_events       their availability history (visibility over time, actors)
   * property_document_access_log   who accessed / was refused / uploaded / changed / was reminded (new)
 
-The principal (custom settings, set with set_config(..., true) — they vanish at COMMIT / ROLLBACK, so
-a pooled connection never carries one into the next transaction):
+The principal. Revision c1d2e3f4a5b6 read it from custom settings (weespas.doc_principal / doc_user /
+doc_unlocked / doc_listing) — which any holder of the runtime credential could set to another account, a
+forged unlock or another listing. Since revision d2e3f4a5b6c7 (M7 security hardening, 2026-12-06) it is a
+DATABASE-VERIFIED assertion (ops/db/assertions.py; core/db_context.py presents it at every transaction
+begin, pe_auth.establish verifies the RS256 signature, issuer, audience pe-db:weespas, purpose, expiry and
+presenting credential, and binds it to that transaction only):
 
-  weespas.doc_principal  public | user | retention | listing_state     anything else: no access
-  weespas.doc_user       the signed-in account id (user only)
-  weespas.doc_unlocked   listing ids the server verified as location-unlocked for that account in
-                         this request (user only; the unlock lives in Redis, which the database
-                         cannot read — see "what the database does not decide" below)
-  weespas.doc_listing    the listing whose withdrawal / reactivation is being recorded (listing_state)
+  user           sub = the signed-in account; unl = listing ids the API verified as location-unlocked
+                 for that account in this request (the unlock lives in Redis — the database verifies
+                 that the API's key signed it, not the Redis entry itself)
+  retention      no subject (the workers' key only, presented by the worker credential only)
+  listing_state  lst = the one listing, act = its NEW state (API or worker key, each on its own credential)
+  public         the one principal without an assertion: weespas.doc_principal = 'public', API credential
 
 Each principal is bound to the database credential allowed to use it — `public` / `user`: the API
 role; `retention`: the worker role; `listing_state`: the API or the worker role — derived from the
@@ -55,13 +59,16 @@ Writes the database itself refuses, whatever the application does:
     append-only (guards).
 
 What the database does not decide (the residual trust in the application, documented in the report and
-docs/privacy/access-matrix.md §1b): WHO the caller is — the principal is set by the server from the
-authenticated session; a credential that can run arbitrary SQL can set any principal — and the
-location-unlock half of "interested" (Redis). Column-level minimisation per principal is not
+docs/privacy/access-matrix.md §1b): it verifies that the Weespas API (or worker) process ISSUED the principal —
+a holder of the runtime credential alone can no longer name another account, forge an unlock, claim a
+listing's state or the retention purpose — but it cannot tell whether a compromised issuer process lied
+(that process holds the signing key; the API also holds the HS256 secret that is the root of every Weespas
+session). The location-unlock half of "interested" is the API's signed statement of what Redis said. Column-level minimisation per principal is not
 expressible with row-level security: a principal that may see a row sees all its columns.
 
 The SQL below is the ONE definition: create_all runs it on a fresh install (metadata after_create
-hook at the bottom), and migration c1d2e3f4a5b6 carries a byte-for-byte copy
+hook at the bottom), and migration d2e3f4a5b6c7 carries a byte-for-byte copy (c1d2e3f4a5b6 keeps the
+earlier, setting-based definition it installed — a historical migration is never rewritten)
 (tests/postgres/test_property_document_row_security.py asserts the equality and the parity of the two
 installs). The objects are guards / readiness checks of the role model
 (ops/db/privileges.py WEESPAS_ROW_SECURITY): production start-up refuses a database without them.
@@ -150,8 +157,9 @@ guard_on_create(PropertyDocumentAccessLog.__table__, *ACCESS_LOG_APPEND_ONLY_SQL
 
 # ---- row-level security --------------------------------------------------------------------------
 # Idempotent (CREATE OR REPLACE / DROP … IF EXISTS + CREATE in one transaction: never a moment without
-# a policy or a guard visible to another session). Every function is plain SQL / plpgsql, NOT
-# SECURITY DEFINER: each runs with the caller's rights, so none is a path around a policy.
+# a policy or a guard visible to another session). Every helper function is plain SQL / plpgsql, NOT
+# SECURITY DEFINER: each runs with the caller's rights, so none is a path around a policy. The one exception is the
+# deferred listing-state guard's trigger function (no EXECUTE for anyone; it reads one row and returns nothing).
 
 ROW_SECURITY_TABLES = ("property_documents", "property_document_events", "property_document_access_log")
 
@@ -185,30 +193,41 @@ BEGIN
 END;
 $$;
 """,
+    # M7 security hardening (2026-12-06, revision d2e3f4a5b6c7): WHO is asking is a DATABASE-VERIFIED assertion
+    # (pe_auth.claims — ops/db/assertions.py), never a custom setting. The settings weespas.doc_user /
+    # doc_unlocked / doc_listing are not read at all; weespas.doc_principal is read for the anonymous 'public'
+    # principal only (it opens public documents of active listings, nothing a visitor could not see anyway).
     r"""
 CREATE OR REPLACE FUNCTION weespas_doc_principal() RETURNS text
     LANGUAGE plpgsql STABLE
     AS $$
 DECLARE
-    k text := coalesce(current_setting('weespas.doc_principal', true), '');
-    u text := coalesce(current_setting('weespas.doc_user', true), '');
-    l text := coalesce(current_setting('weespas.doc_unlocked', true), '');
-    p text := coalesce(current_setting('weespas.doc_listing', true), '');
+    c jsonb := pe_auth.claims('pe-db:weespas');
     me text := current_user::text;
 BEGIN
-    IF k = 'public' AND u = '' AND l = '' AND p = '' AND me = weespas_doc_runtime_role('app') THEN
+    IF c IS NOT NULL THEN
+        IF c ->> 'pur' = 'user' AND me = weespas_doc_runtime_role('app')
+           AND (c ->> 'sub') ~ '^[A-Za-z0-9_-]{1,64}$'
+           AND jsonb_typeof(coalesce(c -> 'unl', '[]'::jsonb)) = 'array'
+           AND jsonb_array_length(coalesce(c -> 'unl', '[]'::jsonb)) <= 50
+           -- one malformed unlock and the whole principal fails closed (not just that element)
+           AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(c -> 'unl', '[]'::jsonb)) e
+                            WHERE jsonb_typeof(e) <> 'string' OR (e #>> '{}') !~ '^[A-Za-z0-9_-]{1,64}$')
+           AND EXISTS (SELECT 1 FROM users a WHERE a.id = c ->> 'sub' AND a.is_active IS TRUE) THEN
+            RETURN 'user';
+        ELSIF c ->> 'pur' = 'retention' AND NOT c ? 'sub' AND me = weespas_doc_runtime_role('worker') THEN
+            RETURN 'retention';
+        ELSIF c ->> 'pur' = 'listing_state' AND NOT c ? 'sub'
+              AND me IN (weespas_doc_runtime_role('app'), weespas_doc_runtime_role('worker'))
+              AND (c ->> 'lst') ~ '^[A-Za-z0-9_-]{1,64}$' AND jsonb_typeof(c -> 'act') = 'boolean'
+              AND EXISTS (SELECT 1 FROM properties x WHERE x.id = c ->> 'lst') THEN
+            RETURN 'listing_state';
+        END IF;
+        RETURN NULL;
+    END IF;
+    IF coalesce(current_setting('weespas.doc_principal', true), '') = 'public'
+       AND me = weespas_doc_runtime_role('app') THEN
         RETURN 'public';
-    ELSIF k = 'user' AND p = '' AND u ~ '^[A-Za-z0-9_-]{1,64}$'
-          AND (l = '' OR l ~ '^[A-Za-z0-9_-]{1,64}(,[A-Za-z0-9_-]{1,64}){0,49}$')
-          AND me = weespas_doc_runtime_role('app')
-          AND EXISTS (SELECT 1 FROM users a WHERE a.id = u AND a.is_active IS TRUE) THEN
-        RETURN 'user';
-    ELSIF k = 'retention' AND u = '' AND l = '' AND p = '' AND me = weespas_doc_runtime_role('worker') THEN
-        RETURN 'retention';
-    ELSIF k = 'listing_state' AND u = '' AND l = '' AND p ~ '^[A-Za-z0-9_-]{1,64}$'
-          AND me IN (weespas_doc_runtime_role('app'), weespas_doc_runtime_role('worker'))
-          AND EXISTS (SELECT 1 FROM properties x WHERE x.id = p) THEN
-        RETURN 'listing_state';
     END IF;
     RETURN NULL;
 END;
@@ -220,7 +239,7 @@ CREATE OR REPLACE FUNCTION weespas_doc_user() RETURNS text
     AS $$
 BEGIN
     IF weespas_doc_principal() = 'user' THEN
-        RETURN current_setting('weespas.doc_user', true);
+        RETURN pe_auth.claims('pe-db:weespas') ->> 'sub';
     END IF;
     RETURN NULL;
 END;
@@ -231,8 +250,9 @@ CREATE OR REPLACE FUNCTION weespas_doc_unlocked() RETURNS text[]
     LANGUAGE plpgsql STABLE
     AS $$
 BEGIN
-    IF weespas_doc_principal() = 'user' AND coalesce(current_setting('weespas.doc_unlocked', true), '') <> '' THEN
-        RETURN string_to_array(current_setting('weespas.doc_unlocked', true), ',');
+    IF weespas_doc_principal() = 'user' THEN
+        RETURN coalesce((SELECT array_agg(u) FROM jsonb_array_elements_text(pe_auth.claims('pe-db:weespas') -> 'unl') u
+                          WHERE u ~ '^[A-Za-z0-9_-]{1,64}$'), ARRAY[]::text[]);
     END IF;
     RETURN ARRAY[]::text[];
 END;
@@ -244,7 +264,19 @@ CREATE OR REPLACE FUNCTION weespas_doc_listing() RETURNS text
     AS $$
 BEGIN
     IF weespas_doc_principal() = 'listing_state' THEN
-        RETURN current_setting('weespas.doc_listing', true);
+        RETURN pe_auth.claims('pe-db:weespas') ->> 'lst';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+""",
+    r"""
+CREATE OR REPLACE FUNCTION weespas_doc_listing_active() RETURNS boolean
+    LANGUAGE plpgsql STABLE
+    AS $$
+BEGIN
+    IF weespas_doc_principal() = 'listing_state' THEN
+        RETURN (pe_auth.claims('pe-db:weespas') ->> 'act')::boolean;
     END IF;
     RETURN NULL;
 END;
@@ -484,6 +516,7 @@ CREATE POLICY pde_append ON property_document_events FOR INSERT WITH CHECK (
                    AND property_document_events.event_type IN ('listing_withdrawn', 'listing_reactivated')
                    AND property_document_events.listing_active
                        = (property_document_events.event_type = 'listing_reactivated')
+                   AND property_document_events.listing_active = (SELECT weespas_doc_listing_active())
                    AND property_document_events.actor_user_id IS NULL
                    AND property_document_events.acknowledged_consequences IS FALSE
                    AND property_document_events.detail IS NULL)))
@@ -518,6 +551,47 @@ CREATE POLICY pdal_owner_change ON property_document_access_log FOR UPDATE
     """
 CREATE POLICY pdal_owner_remove ON property_document_access_log FOR DELETE USING ((SELECT weespas_doc_is_table_owner()))
 """,
+    # -- the recorded listing state is the listing's actual state at COMMIT (M7, d2e3f4a5b6c7) ----------------
+    # A withdrawal / reactivation event removes or restores "available to users" time (R-13 counts only time in
+    # which users could retrieve the document): a withdrawal written into the history of a listing that stayed
+    # active would turn available months into unavailable ones. Checked when the transaction COMMITS, so the
+    # application's order (events in the flush before the listing's UPDATE) is free; a later listing-state event of
+    # the same document in the same transaction supersedes an earlier one. The function reads the document's
+    # listing whatever the principal at COMMIT is, so it runs as the table owner (SECURITY DEFINER, search_path
+    # pinned); no role holds EXECUTE on it — it only ever runs as this trigger — and it returns nothing.
+    r"""
+CREATE OR REPLACE FUNCTION property_document_events_listing_state_check() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path = pg_catalog, public
+    AS $$
+DECLARE
+    v_active boolean;
+BEGIN
+    IF EXISTS (SELECT 1 FROM property_document_events e
+                WHERE e.document_id = NEW.document_id
+                  AND e.event_type IN ('listing_withdrawn', 'listing_reactivated')
+                  AND (e.effective_at > NEW.effective_at OR (e.effective_at = NEW.effective_at AND e.id > NEW.id))) THEN
+        RETURN NULL;
+    END IF;
+    SELECT l.is_active INTO v_active
+      FROM property_documents d JOIN properties l ON l.id = d.property_id
+     WHERE d.id = NEW.document_id;
+    IF v_active IS DISTINCT FROM NEW.listing_active THEN
+        RAISE EXCEPTION 'property_document_events: a listing withdrawal / reactivation is recorded only together with '
+                        'that change of the listing (document %)', NEW.document_id USING ERRCODE = '23514';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+""",
+    "REVOKE ALL ON FUNCTION property_document_events_listing_state_check() FROM PUBLIC",
+    "DROP TRIGGER IF EXISTS trg_property_document_events_listing_state ON property_document_events",
+    """
+CREATE CONSTRAINT TRIGGER trg_property_document_events_listing_state
+    AFTER INSERT ON property_document_events DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW WHEN (NEW.event_type IN ('listing_withdrawn', 'listing_reactivated'))
+    EXECUTE FUNCTION property_document_events_listing_state_check()
+""",
     "DROP POLICY IF EXISTS pdal_append ON property_document_access_log",
     """
 CREATE POLICY pdal_append ON property_document_access_log FOR INSERT WITH CHECK (
@@ -540,10 +614,25 @@ def _mark_pending(_table, connection, **_kw) -> None:
         connection.info[_PENDING] = True
 
 
+def ensure_verifier(connection) -> None:
+    """The database assertion verifier (pe_auth) must exist before a policy can read it. A provisioned role model
+    (the tables are owned by <prefix>weespas_owner): ``provision`` installs it with the superuser credential — its
+    absence is an error, never a fallback. A development single-role database: installed now, owned by the
+    connecting role."""
+    from PE.ops.db import assertions
+    if assertions.installed_version(connection) == assertions.VERSION:
+        return
+    me = connection.execute(text("SELECT current_user::text")).scalar()
+    if me.endswith("weespas_owner"):
+        raise RuntimeError("the database assertion verifier (schema pe_auth) is not installed or outdated: "
+                           "provision the role model first (python -m PE.ops.db provision --service weespas)")
+    assertions.install_for_development(connection)
+
+
 def _install_row_security(_metadata, connection, **_kw) -> None:
     """After create_all: when it created one of the three tables (a fresh install), install the row
     security. Never otherwise — the runtime credential cannot, and an existing database gets it from
-    migration c1d2e3f4a5b6."""
+    migrations c1d2e3f4a5b6 and d2e3f4a5b6c7."""
     if connection.dialect.name != "postgresql" or not connection.info.pop(_PENDING, False):
         return
     present = {r[0] for r in connection.execute(text(
@@ -551,6 +640,7 @@ def _install_row_security(_metadata, connection, **_kw) -> None:
         "WHERE n.nspname = 'public' AND c.relname = ANY(:t)"), {"t": list(_REFERENCED_TABLES)})}
     if not set(_REFERENCED_TABLES) <= present:
         return
+    ensure_verifier(connection)
     for stmt in ROW_SECURITY_SQL:
         connection.execute(text(stmt))
 

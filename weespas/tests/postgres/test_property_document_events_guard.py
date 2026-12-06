@@ -73,7 +73,8 @@ ROW_TRIGGER = "trg_property_document_events_no_update"
 TRUNCATE_TRIGGER = "trg_property_document_events_no_truncate"
 MESSAGE = "property_document_events is append-only"
 REVISION, PREVIOUS = "b0c1d2e3f4a5", "a0b1c2d3e4f5"
-HEAD_REVISION = "c1d2e3f4a5b6"           # row-level security on the documents follows this revision
+ROW_SECURITY_REVISION = "c1d2e3f4a5b6"   # row-level security on the documents follows this revision
+HEAD_REVISION = "d2e3f4a5b6c7"           # … and the verified document principal (M7 security hardening) follows it
 MIGRATION = REPO / "weespas/migrations/versions/b0c1d2e3f4a5_property_document_events_append_only.py"
 ROLE_KINDS = ("app", "worker", "authority", "backup")
 
@@ -101,8 +102,11 @@ def _guard_definition(url: str) -> dict:
     eng = create_engine(url)
     with eng.connect() as c:
         triggers = [tuple(r) for r in c.execute(text(
+            # the APPEND-ONLY guard's triggers (d2e3f4a5b6c7 adds a separate, deferred listing-state guard on this
+            # table: test_property_document_row_security.py / test_document_principal_authenticity.py)
             "SELECT tgname, tgtype, tgenabled, pg_get_triggerdef(oid) FROM pg_trigger "
-            "WHERE tgrelid = to_regclass(:t) AND NOT tgisinternal ORDER BY tgname"), {"t": TABLE})]
+            "WHERE tgrelid = to_regclass(:t) AND NOT tgisinternal "
+            "AND tgfoid IN (SELECT oid FROM pg_proc WHERE proname = :f) ORDER BY tgname"), {"t": TABLE, "f": FUNCTION})]
         functions = [tuple(r) for r in c.execute(text(
             "SELECT md5(prosrc), pg_get_function_result(oid) FROM pg_proc WHERE proname = :f"), {"f": FUNCTION})]
     eng.dispose()
@@ -297,9 +301,11 @@ def test_the_migration_carries_exactly_the_fresh_install_sql_and_is_the_single_h
     assert {name: tgtype for name, (tgtype, _sql) in mod.TRIGGERS.items()} == {
         ROW_TRIGGER: P.ROW_BEFORE_UPDATE_DELETE_TGTYPE, TRUNCATE_TRIGGER: P.STATEMENT_BEFORE_TRUNCATE_TGTYPE}
     script = ScriptDirectory.from_config(Config(str(REPO / "weespas/alembic.ini")))
-    # No longer the head: c1d2e3f4a5b6 (row-level security on the documents) follows it directly.
+    # No longer the head: c1d2e3f4a5b6 (row-level security on the documents) follows it directly, and
+    # d2e3f4a5b6c7 (the verified document principal) follows that.
     assert script.get_heads() == [HEAD_REVISION]
-    assert script.get_revision(HEAD_REVISION).down_revision == REVISION
+    assert script.get_revision(HEAD_REVISION).down_revision == ROW_SECURITY_REVISION
+    assert script.get_revision(ROW_SECURITY_REVISION).down_revision == REVISION
 
 
 def test_the_role_model_declares_the_table_append_only_with_both_guards():
@@ -307,7 +313,10 @@ def test_the_role_model_declares_the_table_append_only_with_both_guards():
     assert {"notification_audit", "payment_ledger"} <= set(P.WEESPAS.append_only)    # the older ones stay
     guards = {(g.trigger, g.function, g.tgtype) for g in P.WEESPAS.guards if g.table == TABLE}
     assert guards == {(ROW_TRIGGER, FUNCTION, P.ROW_BEFORE_UPDATE_DELETE_TGTYPE),
-                      (TRUNCATE_TRIGGER, FUNCTION, P.STATEMENT_BEFORE_TRUNCATE_TGTYPE)}
+                      (TRUNCATE_TRIGGER, FUNCTION, P.STATEMENT_BEFORE_TRUNCATE_TGTYPE),
+                      # d2e3f4a5b6c7 (M7): the deferred listing-state guard (AFTER INSERT, per row)
+                      ("trg_property_document_events_listing_state", "property_document_events_listing_state_check",
+                       1 | 4)}
 
 
 # ---- install ------------------------------------------------------------------------------------
@@ -729,7 +738,8 @@ ROW_SECURITY_FUNCTIONS = ("weespas_doc_retention_due(text, timestamptz, timestam
                           "weespas_doc_shared(text, text, timestamptz, text, text, text[])",
                           "weespas_doc_owns_listing(text, text)", "weespas_doc_listing()", "weespas_doc_unlocked()",
                           "weespas_doc_user()", "weespas_doc_principal()", "weespas_doc_is_table_owner()",
-                          "weespas_doc_runtime_role(text)")
+                          "weespas_doc_runtime_role(text)", "weespas_doc_listing_active()",
+                          "property_document_events_listing_state_check()")
 
 
 def _strip_row_security(c, sep) -> None:
@@ -742,6 +752,7 @@ def _strip_row_security(c, sep) -> None:
         c.execute(text(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY"))
         c.execute(text(f"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY"))
     c.execute(text("DROP TRIGGER IF EXISTS trg_property_documents_guard ON property_documents"))
+    c.execute(text("DROP TRIGGER IF EXISTS trg_property_document_events_listing_state ON property_document_events"))
     c.execute(text("DROP TABLE IF EXISTS property_document_access_log"))
     c.execute(text("DROP FUNCTION IF EXISTS property_document_access_log_append_only()"))
     c.execute(text("DROP FUNCTION IF EXISTS property_documents_guard()"))

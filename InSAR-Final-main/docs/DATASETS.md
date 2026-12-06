@@ -739,13 +739,22 @@ listed until the map is applied again (`lifecycle_checked: false`; the frontend 
 checked"). A twin result entry with `asset_status` other than `active` is not linked (the twin does not send that
 field yet).
 
-**Slice mosaics** (`scripts/mosaic_slices.py`, format `pe-insar-slice-mosaic/2`). Currentness is by content: the
-size and SHA-256 of every input raster and metadata sidecar of every slice, in order, and of every output.
-Measured cost of SHA-256 on this machine: ~270 MB/s (300 MB synthetic file, warm cache; blake2b ~480 MB/s, md5
+**Slice mosaics** (`scripts/mosaic_slices.py`, format `pe-insar-slice-mosaic/3`). Currentness is by content: the
+size and SHA-256 of every file of every slice directory, in order (rasters, the metadata sidecar, and GDAL sidecars
+such as `<raster>.aux.xml`, whose georeferencing GDAL reads in preference to the TIFF's own), and of every output; the
+format, thresholds and method; and a digest of the record itself (an edited or truncated `mosaic.json` is not
+current). Measured cost of SHA-256 on this machine: ~270 MB/s (300 MB synthetic file, warm cache; blake2b ~480 MB/s, md5
 ~520 MB/s) — negligible for clipped slices (a 5 km tile is well under 1 MB per raster), ~1.6 s for a full
-unclipped 43 MB × 10 raster pair. A product is built in a hidden sibling directory, read back and compared, then
-swapped in by two renames on one filesystem; a failure keeps the previous product (stale, never current) and
-leaves nothing partial; `recover` completes an interrupted swap; the reproject stage skips hidden directories. With
-GDAL, every raster of every slice must be on one grid (size, geotransform, CRS) with no-data 0. The production
-GDAL path is tested on synthetic GeoTIFFs (`tests/test_mosaic_gdal.py`, a Python with GDAL in a subprocess:
-`INSAR_GDAL_PYTHON`, default `/usr/bin/python3`). Real-data checks: docs/REAL_DATA_CHECKS.md.
+unclipped 43 MB × 10 raster pair. One build per product at a time (flock on `.<name>.lock`, released by the kernel
+when the holder dies; a second build waits, then finds the product current). A product is built in a hidden sibling
+directory, read back and compared, then swapped in by two renames on one filesystem; a failure keeps the previous
+product (stale, never current) and leaves nothing partial; `recover` (under the lock) completes an interrupted swap;
+the reproject stage skips hidden directories. A destination that is a symbolic link, a file, or a directory without a
+mosaic record is refused and left untouched. NaN / ±inf never reach a product (no-data 0). With GDAL, every raster of
+every slice must be on one grid (size, geotransform, CRS), have one band and the same pixel type per raster, with
+no-data 0. The clip stage records what each clipped pair was made from (`.pe-clip-source.json`: size, mtime, ctime,
+inode and SHA-256 of every source file), so a slice re-delivered with its old size and mtime is clipped again before
+it is mosaicked. The production GDAL path is tested on synthetic GeoTIFFs (`tests/test_mosaic_gdal.py`,
+`tests/test_mosaic_hardening_gdal.py` — real processes killed with SIGKILL, concurrent builds, kernel-refused writes
+and renames; a Python with GDAL in a subprocess: `INSAR_GDAL_PYTHON`, default `/usr/bin/python3`). Real-data checks:
+docs/REAL_DATA_CHECKS.md.

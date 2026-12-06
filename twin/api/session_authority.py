@@ -84,7 +84,10 @@ class SessionAuthority:
         resp = None
         for attempt in (1, 2):
             try:
-                resp = self._http().post(f"{self.base_url}/internal/auth/introspect", json={"token": token},
+                # cnf: this process's presenter key — the authority binds it into the database assertion
+                from PE.ops.db import assertions
+                resp = self._http().post(f"{self.base_url}/internal/auth/introspect",
+                                         json={"token": token, "cnf": assertions.process_presenter().jwk()},
                                          headers={"X-Service-Secret": self._secret})
                 break
             except (httpx.ConnectError, httpx.RemoteProtocolError) as exc:
@@ -110,8 +113,14 @@ class SessionAuthority:
             raise self._unavailable("answer carries no role")
         caps = body.get("capabilities")
         caps = tuple(c for c in caps if isinstance(c, str))[:50] if isinstance(caps, list) else ()
+        # M7: the authority's database assertion (ops/db/assertions.py) — what the twin database itself verifies
+        # before it records a reviewer's read or decision, or a contribution, in this account's name.
+        assertion = body.get("db_assertion")
+        if assertion is not None and (not isinstance(assertion, str) or not 16 <= len(assertion) <= 8192):
+            raise self._unavailable("malformed database assertion")
         self._count("active")
-        return {"sub": body["sub"], "sid": body.get("sid"), "role": role, "authority": "weespas", "capabilities": caps}
+        return {"sub": body["sub"], "sid": body.get("sid"), "role": role, "authority": "weespas", "capabilities": caps,
+                "db_assertion": assertion}
 
     def health(self) -> tuple[bool, str]:
         if not self.required:

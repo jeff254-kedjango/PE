@@ -514,7 +514,8 @@ def test_apply_reads_the_state_under_a_row_lock_so_an_in_flight_owner_remap_wins
 
         owner = engine.connect()
         try:
-            owner.execute(text("SELECT set_config('pe.principal', 'owner-1', true)"))
+            from PE.ops.db import assertions as A                                  # the owner's verified principal
+            A.establish(owner, tenancy.ASSERTION_SOURCE("owner-1"), A.AUD_COMMERCE)
             owner.execute(place, {"i": shop["id"]})                              # in flight: the row is locked
             worker = threading.Thread(target=apply)
             worker.start()

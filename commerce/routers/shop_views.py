@@ -119,7 +119,8 @@ def record_heartbeat(
     # The visitor's database context (core/rls.py shop_view_events): its principal, or none, and ITS heartbeat
     # session — the one visitor-telemetry row this request may read and write. No shop's private data opens.
     try:
-        tenancy.bind(db, tenancy.Scope(principal=principal.sub if principal else None, view_session=body.session_id))
+        tenancy.bind(db, tenancy.Scope(principal=principal.sub if principal else None, view_session=body.session_id,
+                                       assertion=(principal.db_assertion or None) if principal else None))
     except tenancy.ScopeError as e:
         raise HTTPException(status_code=422, detail=str(e))
     _shop_exists_or_404(db, shop_id)

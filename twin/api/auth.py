@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import jwt
@@ -59,6 +59,9 @@ class Principal:
     verified_at: float
     review_grant: str = "none"    # why this session may review: role | subject | capability — or none
     contribution_grant: str = "none"   # why this session may contribute data (M7): subject | capability — or none
+    # M7 security hardening: the session authority's database assertion (ops/db/assertions.py). The twin database
+    # verifies it and takes the reviewer / contributor from it — never from an argument. Never printed.
+    db_assertion: Optional[str] = field(default=None, repr=False, compare=False)
 
     @property
     def is_contributor(self) -> bool:
@@ -72,6 +75,20 @@ class Principal:
                                "token claim (session authority disabled — not a production mode)",
                 "review_grant": self.review_grant,
                 "verified_at_unix": round(self.verified_at, 3), "request_id": request_id}
+
+
+def _no_assertion(_answer: dict, _payload: dict) -> Optional[str]:
+    return None
+
+
+# Test harness only: ``callable(answer, payload) -> assertion`` when the authority is DISABLED (isolated tests), signed
+# with a key registered in a disposable test database. Production: the authority's answer carries the assertion.
+_ASSERTION_SOURCE = _no_assertion
+
+
+def set_test_assertion_source(fn) -> None:
+    global _ASSERTION_SOURCE
+    _ASSERTION_SOURCE = fn or _no_assertion
 
 
 def _denied(reason: str, message: str = "Invalid or expired token", **audit) -> ApiError:
@@ -184,7 +201,8 @@ def _authenticate(request: Request, credentials: Optional[HTTPAuthorizationCrede
     principal = Principal(subject=answer["sub"], role=role, session_id=answer.get("sid"), is_reviewer=grant != "none",
                           token_sha256=hashlib.sha256(token.encode()).hexdigest(), scope=payload["scope"],
                           authority=answer["authority"], verified_at=time.time(), review_grant=grant,
-                          contribution_grant=contribution_grant(settings, answer["sub"], answer.get("capabilities")))
+                          contribution_grant=contribution_grant(settings, answer["sub"], answer.get("capabilities")),
+                          db_assertion=answer.get("db_assertion") or _ASSERTION_SOURCE(answer, payload))
     request.state.principal = principal
     return principal
 

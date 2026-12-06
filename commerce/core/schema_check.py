@@ -64,6 +64,13 @@ def verify_database(engine) -> None:
                                        migration_only=COMMERCE.migration_only)
         # OD-27: tenant isolation is the database's too — no table without row security ENABLED and FORCED.
         findings += rls.findings(conn)
+        # M7: the tenant principal is a database-verified assertion — the verifier must be intact and a key of the
+        # session authority must be in force for THIS runtime role, or no request could open its own rows.
+        from PE.ops.db import assertions
+        me = conn.execute(text("SELECT session_user::text")).scalar()
+        findings += [f for f in assertions.findings(conn, verifier=None, audience=assertions.AUD_COMMERCE,
+                                                    require_keys=[(rls.ASSERTION_PURPOSE, me)])
+                     if "not installed" not in f]          # (rls.findings reports a missing verifier already)
         conn.rollback()
     # OD-28: the purpose credentials this process uses (staff, ranking, WeesStock) are restricted roles as well.
     # Not configured → those routes answer 503 (never the runtime credential instead): reported, not fatal.

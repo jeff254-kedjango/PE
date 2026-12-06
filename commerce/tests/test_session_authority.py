@@ -137,7 +137,9 @@ def test_an_active_session_is_served_and_the_authority_saw_the_token(authority):
     tok = _token()
     r = _saves(tok)
     assert r.status_code == 200, r.text
-    assert authority.calls == [{"secret": SECRET, "token": tok}]
+    # M7: the request also carries THIS process's presenter key, which the authority binds into the database assertion
+    from PE.ops.db import assertions
+    assert authority.calls == [{"secret": SECRET, "token": tok, "cnf": assertions.process_presenter().jwk()}]
 
 
 def test_a_revoked_session_is_refused_although_the_signature_is_valid(authority):

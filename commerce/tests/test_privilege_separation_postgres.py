@@ -93,9 +93,17 @@ def _provisioned(owner_of_db: str | None = None) -> Sep:
 
 
 def _provision(sep: Sep, **kw) -> None:
+    """Provision as production does — the role model, the verifier (pe_auth) — and register the session authority's
+    PUBLIC key for this database (M7 security hardening: python -m PE.ops.db assertion-key-register --profile
+    commerce-tenant). Without a key in force for commerce_app, production start-up refuses."""
+    from PE.ops.db import assertions as A
     eng = create_engine(sep.url())
     with eng.begin() as c:
         P.provision(c, sep.model, log=lambda *_: None, **kw)
+        if not c.execute(text("SELECT 1 FROM pe_auth.issuer_key WHERE kid = :k"), {"k": f"auth-{sep.name}"}).first():
+            _signer, public = A.generate_signer(f"auth-{sep.name}", A.ISSUER_AUTHORITY)
+            A.register_key(c, kid=f"auth-{sep.name}", issuer=A.ISSUER_AUTHORITY, audience=A.AUD_COMMERCE,
+                           public_pem=public, purposes=["tenant"], presenters=[sep.model.readwrite[0]])
     eng.dispose()
 
 
@@ -202,6 +210,25 @@ _BOOT = """
 def test_production_start_up_serves_as_the_runtime_role(installed):
     r = _py(["-c", textwrap.dedent(_BOOT)], _env(installed))
     assert r.returncode == 0 and "BOOT 200" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
+
+
+def test_production_start_up_refuses_without_a_session_authority_key_in_force(installed):
+    """M7 security hardening: the tenant principal is the session authority's database assertion. With the authority's
+    key revoked (or never registered), no request could open its own rows: production start-up refuses, by name."""
+    from PE.ops.db import assertions as A
+    eng = create_engine(installed.url())
+    try:
+        with eng.begin() as c:
+            assert A.revoke_key(c, f"auth-{installed.name}", "test: refused start-up")
+        r = _py(["-c", textwrap.dedent(_BOOT)], _env(installed))
+        assert r.returncode == 3 and "REFUSED DatabaseNotReady" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
+        assert "no issuer key in force for pe-db:commerce purpose tenant" in r.stdout, r.stdout[-2000:]
+    finally:
+        with eng.begin() as c:                                 # a new key (a revocation is final): the fixture serves again
+            _signer, public = A.generate_signer(f"auth2-{installed.name}", A.ISSUER_AUTHORITY)
+            A.register_key(c, kid=f"auth2-{installed.name}", issuer=A.ISSUER_AUTHORITY, audience=A.AUD_COMMERCE,
+                           public_pem=public, purposes=["tenant"], presenters=[installed.model.readwrite[0]])
+        eng.dispose()
 
 
 @pytest.mark.parametrize("who, expect", [("superuser", "has SUPERUSER"), ("migrator", "can SET ROLE")])

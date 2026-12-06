@@ -20,7 +20,9 @@ import statistics
 import time
 from pathlib import Path
 
+import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from PE.ops.db import privileges as P
 from PE.twin import schema_check
@@ -29,11 +31,14 @@ from .api_support import Api, api, keys  # noqa: F401
 from .identity_support import catalog_lines
 from .operations_support import (SCENARIO, Ops, install_policies, ops, point, reviewer_engine, simulated_provenance,  # noqa: F401
                                  ws1_runs, ws1_template)
-from .test_database_privilege_boundary import PATHS, PUBLIC_ROWS, dwelling, q, reads, refused
+from .conftest import twin_assertion
+from .test_database_privilege_boundary import PATHS, PUBLIC_ROWS, dwelling, q, reads, refused, restricted_read
 from .test_identity_matching import setup_scenarios
 
-READ = "SELECT twin_restricted_read(:w, :s, :sub, :role, :reason, :rid)"
-OK = {"s": "asset", "sub": "weespas-user-0042", "role": "staff", "reason": "checking a unit report (synthetic)", "rid": "req-rls-00000001"}
+# twin 0021: a COMMITTED request, then the read; WHO reads is the session authority's verified assertion (no argument)
+REQUEST = "SELECT twin_restricted_read_request(:w, :s, :reason, :rid)"
+OK = {"s": "asset", "reason": "checking a unit report (synthetic)", "rid": "req-rls-00000001"}
+REVIEWER = ("weespas-user-0042", "staff")
 
 POLICY_SQL = """SELECT 'pol ' || c.relname || ' ' || p.polname || ' ' || p.polcmd || ' ' || p.polpermissive || ' '
                        || ARRAY(SELECT CASE WHEN r = 0 THEN 'public' ELSE pg_get_userbyid(r) END FROM unnest(p.polroles) r ORDER BY 1)::text
@@ -54,82 +59,97 @@ def audit_count(ops) -> int:
     return ops.scalar("SELECT count(*) FROM restricted_access_audit")
 
 
+def read(review, wsp_id, section="asset", **kw):
+    p = {**OK, "s": section, **kw}
+    return restricted_read(review, wsp_id, p["s"], p["reason"], p["rid"], *REVIEWER)
+
+
+def request_refused(review, match, *, assertion=True, **params):
+    """The request, as the reviewer credential would file it — refused with `match`; nothing is recorded."""
+    from PE.ops.db import assertions as A
+    with pytest.raises(DBAPIError, match=match):
+        with review.begin() as c:
+            if assertion:
+                A.establish(c, twin_assertion(*REVIEWER), A.AUD_TWIN)
+            c.execute(text(REQUEST), params)
+
+
 # ---- the audited read ------------------------------------------------------------------------------------------------
-def test_the_audited_read_needs_a_reason_writes_one_row_in_the_same_transaction_and_reads_one_record(ops):
+def test_the_audited_read_needs_a_reason_and_a_committed_request_and_reads_one_record(ops):
+    from PE.ops.db import assertions as A
     s = setup_scenarios(ops)
     building = s["assets"]["FAR"]
     d = dwelling(ops, building)
     db = ops.db
     su, review = db.superuser(), reviewer_engine(db)
     try:
-        # with a reason: the record, and exactly one audit row — written by THIS transaction (its xmin is the caller's)
-        with review.begin() as c:
-            xid = c.execute(text("SELECT txid_current()")).scalar()
-            doc = c.execute(text(READ), {**OK, "w": d["wsp_id"]}).scalar()
+        # with a reason: the record, and two audit rows — the committed request, then the read in its own transaction
+        doc = read(review, d["wsp_id"])
         assert doc["data"]["wsp_id"] == d["wsp_id"] and doc["data"]["kind"] == "dwelling" and doc["asset"]["kind"] == "dwelling"
-        assert q(su, "SELECT subject, role, action, reason, request_id, recorded_by, audit_uid::text, xmin::text::bigint "
-                     "FROM restricted_access_audit") == [("weespas-user-0042", "staff", "asset.read_restricted", OK["reason"],
-                                                          OK["rid"], "twin_reviewer", doc["audit_uid"], xid % 2 ** 32)]
-        # every section of the one record, each audited once; the 'hierarchy' section also of a building (its restricted
-        # relations), every other section of a building is refused: this path is not a way around the read credential
+        assert q(su, "SELECT subject, role, action, reason, request_id, recorded_by FROM restricted_access_audit ORDER BY at") == [
+            (*REVIEWER, "asset.read_requested", OK["reason"], OK["rid"], "twin_reviewer"),
+            (*REVIEWER, "asset.read_restricted", OK["reason"], OK["rid"], "twin_reviewer")]
+        assert q(su, "SELECT request_uid::text FROM restricted_read_request") == [(doc["request_uid"],)]
+        # every section of the one record, each audited (request + read); the 'hierarchy' section also of a building (its
+        # restricted relations), every other section of a building is refused: this path is not a way around the read credential
         for n, section in enumerate(("xrefs", "observations", "geometry_versions", "lineage", "attributes", "hierarchy", "adjudications"), 2):
-            with review.begin() as c:
-                got = c.execute(text(READ), {**OK, "s": section, "w": d["wsp_id"]}).scalar()
-            assert got["section"] == section and audit_count(ops) == n, section
-        with review.begin() as c:
-            h = c.execute(text(READ), {**OK, "s": "hierarchy", "w": building.wsp_id}).scalar()
+            got = read(review, d["wsp_id"], section)
+            assert got["section"] == section and audit_count(ops) == 2 * n, section
+        h = read(review, building.wsp_id, "hierarchy")
         assert d["wsp_id"] in [x["child_wsp_id"] for x in h["data"]["children"]]
         assert q(su, "SELECT action FROM restricted_access_audit ORDER BY at DESC LIMIT 1") == [("hierarchy.read_restricted",)]
         for section in ("asset", "xrefs", "geometry_versions", "lineage", "attributes", "observations", "adjudications"):
-            refused(review, READ, "is not a restricted record", **{**OK, "s": section, "w": building.wsp_id})
+            request_refused(review, "is not a restricted record", **{**OK, "s": section, "w": building.wsp_id})
         # what it returns belongs to the named record only
-        with review.begin() as c:
-            x = c.execute(text(READ), {**OK, "s": "geometry_versions", "w": d["wsp_id"]}).scalar()
-            a = c.execute(text(READ), {**OK, "s": "attributes", "w": d["wsp_id"]}).scalar()
+        x, a = read(review, d["wsp_id"], "geometry_versions"), read(review, d["wsp_id"], "attributes")
         assert len(x["data"]) == q(su, "SELECT count(*) FROM asset_geometry_version v JOIN asset s USING (asset_uid) WHERE s.wsp_id = :w",
                                    w=d["wsp_id"])[0][0]
         assert sorted(r["attribute"] for r in a["data"]) == sorted(r[0] for r in q(su, """SELECT DISTINCT attribute FROM attribute_assertion t
             JOIN asset s USING (asset_uid) WHERE s.wsp_id = :w""", w=d["wsp_id"]))
         before = audit_count(ops)
 
-        # refused without a reason, without the reader's identity, with a section or identifier it does not know
+        # refused without a reason, without a verified reviewer, with a section or identifier it does not know
         for bad, match in (({"reason": None}, "a stated reason is required"), ({"reason": ""}, "a stated reason is required"),
                            ({"reason": "   "}, "a stated reason is required"), ({"reason": "ab"}, "a stated reason is required"),
                            ({"reason": "x" * 501}, "a stated reason is required"),
-                           ({"sub": None}, "subject is required"), ({"sub": ""}, "subject is required"), ({"sub": " x"}, "subject is required"),
-                           ({"sub": "a\nb"}, "subject is required"), ({"role": ""}, "role is required"), ({"role": "staff; drop"}, "role is required"),
                            ({"rid": None}, "request id is required"), ({"rid": "short"}, "request id is required"),
                            ({"s": "asset_registration"}, "unknown section"), ({"s": None}, "unknown section"),
                            ({"w": "wsp:dwelling:x' OR 'a' = 'a"}, "not a permanent identifier"), ({"w": None}, "not a permanent identifier")):
-            refused(review, READ, match, **{**OK, "w": d["wsp_id"], **bad})
+            request_refused(review, match, **{**OK, "w": d["wsp_id"], **bad})
+        request_refused(review, "no verified reviewer session", assertion=False, **{**OK, "w": d["wsp_id"]})
         # an identifier that was never issued: nothing read, nothing recorded
         with review.begin() as c:
-            assert c.execute(text(READ), {**OK, "w": "wsp:dwelling:01M8HR6FWM27TH6T93MWHCHKDC"}).scalar() is None
+            A.establish(c, twin_assertion(*REVIEWER), A.AUD_TWIN)
+            assert c.execute(text(REQUEST), {**OK, "w": "wsp:dwelling:01M8HR6FWM27TH6T93MWHCHKDC"}).scalar() is None
         assert audit_count(ops) == before
 
-        # a ROLLBACK by the caller removes the row (PostgreSQL has no autonomous transaction) — the server log keeps a
-        # trace of the read, without the stated reason
+        # a ROLLBACK of the read removes the read's row — but the committed request (who, which record, why) stays:
+        # 0018's residual (the reader kept the data and the trail was gone) is closed
+        with review.begin() as c:
+            A.establish(c, twin_assertion(*REVIEWER), A.AUD_TWIN)
+            req = c.execute(text(REQUEST), {**OK, "w": d["wsp_id"], "rid": "req-rolled-back-01"}).scalar()
         with review.connect() as c:
-            gone = c.execute(text(READ), {**OK, "w": d["wsp_id"], "rid": "req-rolled-back-01"}).scalar()
+            A.establish(c, twin_assertion(*REVIEWER), A.AUD_TWIN)
+            gone = c.execute(text("SELECT twin_restricted_read(:q)"), {"q": req}).scalar()
             c.rollback()
-        assert audit_count(ops) == before
-        log = Path(db.cluster.dir, "log")
-        deadline = time.time() + 5
-        while gone["audit_uid"] not in log.read_text(errors="replace") and time.time() < deadline:
-            time.sleep(0.1)
-        line = next(x for x in log.read_text(errors="replace").splitlines() if gone["audit_uid"] in x)
-        assert "twin restricted read" in line and "request_id=req-rolled-back-01" in line and OK["reason"] not in line
+        assert gone["data"]["wsp_id"] == d["wsp_id"] and audit_count(ops) == before + 1
+        assert q(su, "SELECT subject, action, request_id FROM restricted_access_audit ORDER BY at DESC LIMIT 1") == [
+            (REVIEWER[0], "asset.read_requested", "req-rolled-back-01")]
 
-        # nobody else can call it; the search path is pinned; it changes nothing but the audit table
+        # nobody else can call either function; the search path is pinned; they change nothing but the audit tables
         for role in ("twin_api", "twin_worker", "twin_contributor", "twin_backup"):
-            refused(db.engine(role), READ, "permission denied for function", **{**OK, "w": d["wsp_id"]})
-        assert q(su, "SELECT prosecdef, pg_get_userbyid(proowner), array_to_string(proconfig, ',') FROM pg_proc "
-                     "WHERE proname = 'twin_restricted_read'") == [(True, "twin_owner", "search_path=pg_catalog, public, pg_temp")]
+            refused(db.engine(role), REQUEST, "permission denied for function", **{**OK, "w": d["wsp_id"]})
+            refused(db.engine(role), "SELECT twin_restricted_read(:q)", "permission denied for function", q=req)
+        assert q(su, "SELECT proname, prosecdef, pg_get_userbyid(proowner), array_to_string(proconfig, ',') FROM pg_proc "
+                     "WHERE proname IN ('twin_restricted_read', 'twin_restricted_read_request') ORDER BY 1") == [
+            ("twin_restricted_read", True, "twin_owner", "search_path=pg_catalog, public, pg_temp"),
+            ("twin_restricted_read_request", True, "twin_owner", "search_path=pg_catalog, public, pg_temp")]
         counts = {t: q(su, f"SELECT count(*) FROM {t}")[0][0] for t in (*PUBLIC_ROWS, "provenance", "adjudication_request")}
         with review.begin() as c:
             c.execute(text("SET LOCAL search_path = pg_temp, pg_catalog"))      # a caller's path does not reach inside
-            assert c.execute(text("SELECT public.twin_restricted_read(:w, :s, :sub, :role, :reason, :rid)"), {**OK, "w": d["wsp_id"]}).scalar()
-        assert {t: q(su, f"SELECT count(*) FROM {t}")[0][0] for t in counts} == counts and audit_count(ops) == before + 1
+            A.establish(c, twin_assertion(*REVIEWER), A.AUD_TWIN)
+            assert c.execute(text("SELECT public.twin_restricted_read_request(:w, :s, :reason, :rid)"), {**OK, "w": d["wsp_id"]}).scalar()
+        assert {t: q(su, f"SELECT count(*) FROM {t}")[0][0] for t in counts} == counts and audit_count(ops) == before + 2
     finally:
         su.dispose()
         review.dispose()
@@ -148,8 +168,8 @@ BREAKS = {
     "ALTER POLICY attribute_assertion_registrar ON attribute_assertion TO twin_api": (
         "ALTER POLICY attribute_assertion_registrar ON attribute_assertion TO twin_worker",
         "row-security policy attribute_assertion_registrar on attribute_assertion applies to"),
-    "ALTER FUNCTION twin_restricted_read(text, text, text, text, text, text, date, timestamptz) RESET search_path": (
-        "ALTER FUNCTION twin_restricted_read(text, text, text, text, text, text, date, timestamptz) "
+    "ALTER FUNCTION twin_restricted_read(uuid, date, timestamptz) RESET search_path": (
+        "ALTER FUNCTION twin_restricted_read(uuid, date, timestamptz) "
         "SET search_path = pg_catalog, public, pg_temp", "twin_restricted_read is not a SECURITY DEFINER function"),
 }
 
@@ -184,15 +204,14 @@ def test_a_twin_database_without_the_row_security_is_not_ready(ops):
         # the privilege audit of the deployment check knows the one SECURITY DEFINER function and who may call it
         with su.begin() as c:
             assert P.audit(c, db.model) == []
-            c.execute(text("GRANT EXECUTE ON FUNCTION twin_restricted_read(text, text, text, text, text, text, date, timestamptz) TO twin_api"))
+            c.execute(text("GRANT EXECUTE ON FUNCTION twin_restricted_read(uuid, date, timestamptz) TO twin_api"))
             assert P.audit(c, db.model) == ["twin_api may EXECUTE SECURITY DEFINER function "
-                                            "twin_restricted_read(text,text,text,text,text,text,date,timestamp with time zone)"]
+                                            "twin_restricted_read(uuid,date,timestamp with time zone)"]
             c.rollback()
         with su.begin() as c:
-            c.execute(text("GRANT EXECUTE ON FUNCTION twin_restricted_read(text, text, text, text, text, text, date, timestamptz) TO PUBLIC"))
+            c.execute(text("GRANT EXECUTE ON FUNCTION twin_restricted_read_request(text, text, text, text) TO PUBLIC"))
             found = P.audit(c, db.model)
-            assert "PUBLIC may EXECUTE SECURITY DEFINER function twin_restricted_read(text,text,text,text,text,text,date," \
-                   "timestamp with time zone)" in found, found
+            assert "PUBLIC may EXECUTE SECURITY DEFINER function twin_restricted_read_request(text,text,text,text)" in found, found
             c.rollback()
     finally:
         for e in (su, *engines.values()):
@@ -295,7 +314,7 @@ def test_the_cost_of_row_security_on_building_reads_is_measured(api):
             run("row security off (superuser, throwaway database)")
         finally:
             set_row_security(su, True)
-        assert audit_count(ops) == audited + 2 * (n + 5)                     # every granted read left its row
+        assert audit_count(ops) == audited + 4 * (n + 5)     # two runs; every granted read left its request and read rows
 
         # 2. N synthetic building footprints (disposable database; triggers off for the bulk insert only)
         m = int(os.environ.get("TWIN_RLS_PERF_BUILDINGS", "20000"))

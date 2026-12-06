@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import httpx
@@ -46,6 +46,9 @@ class AuthorityUnavailable(Exception):
 class Answer:
     active: bool
     role: Optional[str] = None     # the account's CURRENT role, from weespas (None when disabled)
+    # M7: the authority's short-lived DATABASE assertion for this account (ops/db/assertions.py) — presented to
+    # PostgreSQL, which verifies it; Commerce cannot mint one. None when disabled or not issued.
+    db_assertion: Optional[str] = field(default=None, repr=False, compare=False)
 
 
 def _http() -> httpx.Client:
@@ -94,7 +97,11 @@ def check(token: str, payload: dict) -> Answer:
     resp = None
     for attempt in (1, 2):
         try:
-            resp = _http().post(settings.session_authority_introspect_url, json={"token": token},
+            # cnf: this process's presenter key — the authority binds it into the database assertion, which then
+            # only THIS process can present (ops/db/assertions.py, proof of possession)
+            from PE.ops.db import assertions
+            resp = _http().post(settings.session_authority_introspect_url,
+                                json={"token": token, "cnf": assertions.process_presenter().jwk()},
                                 headers={"X-Service-Secret": secret})
             break
         except (httpx.ConnectError, httpx.RemoteProtocolError) as exc:
@@ -119,8 +126,11 @@ def check(token: str, payload: dict) -> Answer:
     if body.get("sub") != payload.get("sub") or body.get("sid") != payload.get("sid"):
         raise _unavailable("answer does not match the token")
     role = body.get("role")
+    assertion = body.get("db_assertion")
+    if assertion is not None and (not isinstance(assertion, str) or not 16 <= len(assertion) <= 8192):
+        raise _unavailable("malformed database assertion")
     _count("active")
-    return Answer(active=True, role=role if isinstance(role, str) else None)
+    return Answer(active=True, role=role if isinstance(role, str) else None, db_assertion=assertion)
 
 
 def health() -> tuple[bool, dict]:

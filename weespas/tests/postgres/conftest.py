@@ -238,3 +238,76 @@ def pre_m3_downstream_decision(client, sub: str, sid: str, ae: int = 0) -> str:
     if ae < current:
         return "refuse"
     return "accept" if state == "active" else "refuse"
+
+
+# ---- M7 security hardening: database identity assertions ---------------------------------------------------------
+# Who a property-document transaction acts for is a DATABASE-VERIFIED assertion (ops/db/assertions.py). The suite
+# stands in for the two issuers production has — the API (weespas-api: user, listing_state; presented by weespas_app)
+# and the workers (weespas-worker: retention, listing_state; presented by weespas_worker) — with one key pair each,
+# generated for this session. Every database the suite provisions (P.provision, wrapped below) registers their
+# PUBLIC halves exactly as an operator does (python -m PE.ops.db assertion-key-register --profile …). In-process,
+# the document signer is chosen by the credential that presents it (one test process plays both processes);
+# subprocess boots read the private key files (TEST_ASSERTION_KEYS["api_path"] / ["worker_path"]).
+TEST_ASSERTION_KEYS: dict = {}
+
+
+def register_test_assertion_keys(conn, model) -> None:
+    from PE.ops.db import assertions as A
+    keys = TEST_ASSERTION_KEYS
+    for profile, signer_key, public_key in (("weespas-api", "api", "api_public"),
+                                            ("weespas-worker", "worker", "worker_public")):
+        prof = A.PROFILES[profile]
+        prefix = model.owner[: -len("weespas_owner")]
+        if conn.execute(text("SELECT 1 FROM pe_auth.issuer_key WHERE kid = :k"),
+                        {"k": keys[signer_key].kid}).first():
+            continue
+        A.register_key(conn, kid=keys[signer_key].kid, issuer=prof["issuer"], audience=prof["audience"],
+                       public_pem=keys[public_key], purposes=prof["purposes"],
+                       presenters=[prefix + r for r in prof["presenters"]], max_lifetime_s=300)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _database_assertion_keys(tmp_path_factory):
+    from PE.ops.db import assertions as A
+    from PE.ops.db import privileges as P
+    from PE.weespas.core import db_assertions
+    api, api_pub = A.generate_signer("test-weespas-api", A.ISSUER_WEESPAS_API)
+    worker, worker_pub = A.generate_signer("test-weespas-worker", A.ISSUER_WEESPAS_WORKER)
+    keydir = tmp_path_factory.mktemp("db-assertion-keys")
+    api_path, worker_path = keydir / "api.pem", keydir / "worker.pem"
+    api_path.write_text(api.private_pem)
+    worker_path.write_text(worker.private_pem)
+    os.chmod(api_path, 0o600)
+    os.chmod(worker_path, 0o600)
+    TEST_ASSERTION_KEYS.update(api=api, worker=worker, api_public=api_pub, worker_public=worker_pub,
+                               api_path=str(api_path), worker_path=str(worker_path))
+    original = P.provision
+
+    def provision(conn, model, **kw):
+        original(conn, model, **kw)
+        if model.service == "weespas" and model.verifier and kw.get("install_verifier", True):
+            register_test_assertion_keys(conn, model)
+
+    def by_presenter(connection):
+        user = None
+        try:
+            user = connection.engine.url.username if connection is not None else None
+        except AttributeError:
+            pass
+        return worker if (user or "").endswith("weespas_worker") else api
+
+    P.provision = provision
+    db_assertions.override(document=by_presenter)
+    try:
+        yield TEST_ASSERTION_KEYS
+    finally:
+        P.provision = original
+        db_assertions.override()
+
+
+def assertion_env(worker: bool = False) -> dict:
+    """The environment a subprocess (an API or a worker boot) needs to sign its document assertions."""
+    k = TEST_ASSERTION_KEYS
+    signer = k["worker"] if worker else k["api"]
+    return {"DB_ASSERTION_KEY_PATH": k["worker_path"] if worker else k["api_path"], "DB_ASSERTION_KID": signer.kid,
+            "DB_ASSERTION_ISSUER": signer.issuer}

@@ -35,21 +35,50 @@ cd "$WEESPAS_DIR"
 APP="PE.weespas.core.celery_app"
 LOGLEVEL=${LOGLEVEL:-info}
 
+# The pools' PIDs. A supervisor (systemd, supervisord, `docker stop`) signals THIS script only; a
+# background job does not receive that signal. See the end of the file.
+pids=()
+
 # auth: OTP send, last_seen touch — short, latency-sensitive, retry-friendly.
 celery -A "$APP" worker -Q auth -c 4 -n auth@%h --loglevel="$LOGLEVEL" &
+pids+=($!)
 
 # analytics: log writes + Beat aggregators — mixed; cap concurrency so a slow
 # nightly benchmark doesn't run 8 wide and exhaust DB connections.
 celery -A "$APP" worker -Q analytics -c 2 -n analytics@%h --loglevel="$LOGLEVEL" &
+pids+=($!)
 
 # feeds: cache warmers, invalidations, prewarms — short, Redis-heavy.
 celery -A "$APP" worker -Q feeds -c 4 -n feeds@%h --loglevel="$LOGLEVEL" &
+pids+=($!)
 
 # media: image WebP conversion, ffmpeg thumbnails — CPU-bound, keep narrow.
 celery -A "$APP" worker -Q media,default -c 2 -n media@%h --loglevel="$LOGLEVEL" &
+pids+=($!)
 
 # Catch-all for the `default` queue and anything the router missed.
 # Combined with media above so the legacy image tasks (default queue in older
 # code) still get picked up during the rollout phase.
 
-wait
+# Shutdown. SIGTERM / SIGINT to this script is passed to every pool as SIGTERM (Celery's warm shutdown:
+# running tasks finish, prefetched messages go back to the queue), and the script exits once all of
+# them have. One pool exiting on its own (e.g. refusing to start: core/celery_app.py worker_init)
+# stops the others and the script exits with that pool's status, so the supervisor sees the failure.
+# Until 2026-12-06 this was a bare `wait`: a SIGTERM killed only this shell and left all four pools
+# running as orphans, and a pool that died went unnoticed (found by dev/e2e/celery_worker_check.py).
+stopping=0
+stop_pools() { stopping=1; kill -TERM "${pids[@]}" 2>/dev/null || true; }
+trap stop_pools TERM INT
+status=0
+wait -n || status=$?
+if [ "$stopping" = 0 ]; then
+  echo "run_workers.sh: a worker pool exited (status $status); stopping the others" >&2
+  stop_pools
+  stopping=2
+fi
+for pid in "${pids[@]}"; do
+  while kill -0 "$pid" 2>/dev/null; do wait "$pid" || true; done
+done
+[ "$stopping" = 1 ] && exit 0
+[ "$status" -ne 0 ] || status=1       # a pool that stopped by itself is a failure of the set
+exit "$status"

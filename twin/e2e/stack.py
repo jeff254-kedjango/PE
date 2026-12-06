@@ -90,7 +90,24 @@ def seed(work: Path) -> dict:
     cluster = Cluster().start()
     provision(cluster, "twin_e2e")
     db = TwinDB(cluster, "twin_e2e", P.TWIN)
+    # M7 security hardening: the stub authority's database-assertion key, registered as an operator does
+    # (profile twin-session), and the SYNTHETIC reviewers designated in this throwaway database (twin 0021).
+    from PE.ops.db import assertions as A
+    from PE.twin.tests.conftest import designate_test_operators
+    signer, public_pem = A.generate_signer("twin-e2e-authority", A.ISSUER_AUTHORITY)
+    key_path = work / "authority-db-assertion.pem"
+    key_path.write_text(signer.private_pem)
+    os.chmod(key_path, 0o600)
+    su = db.superuser()
+    try:
+        with su.begin() as c:
+            prof = A.PROFILES["twin-session"]
+            A.register_key(c, kid=signer.kid, issuer=prof["issuer"], audience=prof["audience"], public_pem=public_pem,
+                           purposes=prof["purposes"], presenters=list(prof["presenters"]))
+    finally:
+        su.dispose()
     db.migrate()
+    designate_test_operators(db)
     # Two more synthetic pairs for the browser tests only (WS1.b: 'different' and 'not a building' are recorded in
     # the interface too): a Google square and a Microsoft square shifted 4 m — the review band, like SAME.
     extra = ws1_extra()
@@ -286,7 +303,9 @@ def main(argv=None) -> int:
         spawn("authority", [py, "-m", "uvicorn", "PE.twin.e2e.authority_stub:app", "--host", "127.0.0.1", "--port", authority_port,
                             "--log-level", "warning"],
               {"TWIN_E2E_PRIVATE_KEY_PATH": str(priv), "TWIN_E2E_PUBLIC_KEY_PATH": str(pub), "TWIN_E2E_INTROSPECTION_SECRET": secret,
-               "TWIN_E2E_WEB_ORIGIN": web, "TWIN_E2E_SCOPE": SCOPE})
+               "TWIN_E2E_WEB_ORIGIN": web, "TWIN_E2E_SCOPE": SCOPE,
+               "TWIN_E2E_DB_ASSERTION_KEY_PATH": str(work / "authority-db-assertion.pem"),
+               "TWIN_E2E_DB_ASSERTION_KID": "twin-e2e-authority"})
         base = {"TWIN_ENV": "development", "TWIN_STATEMENT_TIMEOUT_MS": "30000"}
         spawn("twin-api", [py, "-m", "PE.twin.api", "--port", api_port],
               {**base, "TWIN_DATABASE_URL": db.url(db.model.readonly[0]), "TWIN_REVIEW_DATABASE_URL": db.url(db.model.submitter_roles[0]),

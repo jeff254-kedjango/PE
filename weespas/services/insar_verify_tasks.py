@@ -10,9 +10,9 @@ final answer and NOT "safe" — we set the status, send NO notification, and lea
 re-verifiable. `resolve_point` swallows DuckDB errors into `unavailable` rather than
 raising, so the task's retry only fires on genuine errors in our own writes.
 
-Idempotency: a 120 s SETNX lock keyed by listing_id absorbs a double-submit so we don't
-double-notify. The backfill (services/insar_backfill.py) calls the same core with
-notify=False.
+Idempotency: a 120 s SETNX lock keyed by listing_id (value: the task id) absorbs a
+double-submit so we don't double-notify; a retry or redelivery of the same task still
+runs. The backfill (services/insar_backfill.py) calls the same core with notify=False.
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from PE.weespas.models.property import (
 )
 from PE.weespas.models.notification import KIND_LISTING_VERIFICATION
 from PE.weespas.services import insar_resolver, notification_service
+from PE.weespas.services.cache import redis_client
 from PE.weespas.services.celery_helpers import redis_setnx_lock
 
 logger = logging.getLogger(__name__)
@@ -126,6 +127,28 @@ def _verify(db, *, listing_id: str, recipient_user_id: str | None, notify: bool)
     return result.coverage
 
 
+VERIFY_LOCK_TTL_S = 120
+
+
+def _claim_verification(listing_id: str, task_id: str | None) -> bool:
+    """True when this task may verify `listing_id`: it took the 120 s lock, or it already
+    holds it (same task id — a retry or a redelivery). False when a different task holds it,
+    or Redis errors (as redis_setnx_lock: no lock, no duplicate notification)."""
+    key = f"insar:verify:{listing_id}"
+    if not task_id:
+        return redis_setnx_lock(key, VERIFY_LOCK_TTL_S)
+    try:
+        if redis_client.set(key, task_id, nx=True, ex=VERIFY_LOCK_TTL_S):
+            return True
+        held = redis_client.get(key)
+    except Exception as exc:
+        logger.debug("_claim_verification(%s) failed: %s", listing_id, exc)
+        return False
+    if isinstance(held, bytes):
+        held = held.decode("utf-8", "replace")
+    return held == task_id
+
+
 @celery_app.task(
     name="insar.verify_listing",
     bind=True,
@@ -144,9 +167,11 @@ def verify_listing(
     routers/properties.create_property), so a worker crash never strands it — it
     stays 'pending' and a re-run (or the backfill sweep) resolves it.
     """
-    # Idempotency: collapse a rapid double-submit. If we can't take the lock, another
-    # run is already handling this listing — skip rather than double-notify.
-    if notify and not redis_setnx_lock(f"insar:verify:{listing_id}", 120):
+    # Idempotency: collapse a rapid double-submit. If another task holds the lock, it is
+    # already handling this listing — skip rather than double-notify. The lock records the
+    # task id: a retry of THIS task (autoretry below) or its redelivery after a lost worker
+    # (acks_late) carries the same id and must run, not dedupe itself into a silent success.
+    if notify and not _claim_verification(listing_id, self.request.id):
         logger.info("insar.verify_listing(%s): deduped (lock held)", listing_id)
         return "deduped"
 

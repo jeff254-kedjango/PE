@@ -23,7 +23,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import psycopg2
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
+
+from PE.ops.db import assertions
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -227,10 +229,13 @@ _WRITER_MEMBERSHIPS = """
 _READS_CONTRIBUTED_FILES = """
     SELECT coalesce((SELECT has_table_privilege(c.oid, 'SELECT') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                       WHERE n.nspname = 'public' AND c.relname = 'contribution_original'), false)"""
-REVIEW_WRITE_TABLES = {"adjudication_request": ["INSERT"], "restricted_access_audit": ["INSERT"]}
-# twin 0018: the audited read of a restricted record — the reviewer credential executes it, no other credential does.
+# twin 0021: the reviewer files requests only; the audit trail is written by the audited-read functions.
+REVIEW_WRITE_TABLES = {"adjudication_request": ["INSERT"]}
+# twin 0021: the audited read of a restricted record — a committed request, then the read; the reviewer credential
+# executes both, no other credential does.
 _EXECUTES_RESTRICTED_READ = f"""
-    SELECT coalesce(has_function_privilege(to_regprocedure('public.{P.TWIN_RESTRICTED_READ_FUNCTION}'), 'EXECUTE'), false)"""
+    SELECT coalesce(has_function_privilege(to_regprocedure('public.{P.TWIN_RESTRICTED_READ_FUNCTION}'), 'EXECUTE'), false)
+       AND coalesce(has_function_privilege(to_regprocedure('public.{P.TWIN_RESTRICTED_READ_REQUEST_FUNCTION}'), 'EXECUTE'), false)"""
 
 
 def stored_idempotency_key(subject: str, key: str) -> str:
@@ -489,10 +494,12 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
 
     def _restricted_read(p: Principal, request: Request, wsp_id: str, reason: Optional[str], section: str,
                          **window) -> dict:
-        """A restricted record, read the only way the database allows (twin 0018, PRIV-DWL-03): anyone but a
-        reviewer learns nothing — the same 404 as an identifier that does not exist; a reviewer states why, and
-        twin_restricted_read() — SECURITY DEFINER, callable by the reviewer credential only — writes the audit row and
-        returns the record in ONE transaction. No row, no data; the API and the database decide the same thing."""
+        """A restricted record, read the only way the database allows (twin 0018 / 0021, PRIV-DWL-03): anyone but a
+        reviewer learns nothing — the same 404 as an identifier that does not exist; a reviewer states why. Two
+        transactions on the reviewer credential, each presenting the session authority's database assertion (the
+        database takes WHO reads from it — never from an argument): twin_restricted_read_request() records the request
+        and is COMMITTED; twin_restricted_read(request) then returns the record and writes the read's audit row. A
+        rollback of the read cannot erase who asked and why. No row, no data; the API and the database decide the same."""
         action = f"{section}.read_restricted"
         if not p.is_reviewer:
             # answered as "not found" — and recorded as what it is: a refused read of a restricted record
@@ -501,11 +508,27 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         if not reason or len(reason.strip()) < 3:
             raise ApiError(400, "invalid_request", "Reading a restricted record needs a reason (X-Access-Reason)")
         eng = _require_review_engine()
-        with eng.begin() as conn:
-            doc = conn.exec_driver_sql(
-                "SELECT twin_restricted_read(%s, %s, %s, %s, %s, %s, %s, %s)",
-                (wsp_id, section, p.subject, p.role, reason.strip(), _rid(request), window.get("valid_at"),
-                 window.get("known_at"))).scalar()
+        if not p.db_assertion:
+            raise ApiError(503, "authorization_unavailable", "Authentication is temporarily unavailable",
+                           headers={"Retry-After": "2"}, audit={"reason": "no_database_assertion", "action": action})
+        try:
+            with eng.begin() as conn:
+                assertions.establish(conn, p.db_assertion, assertions.AUD_TWIN)
+                req = conn.exec_driver_sql("SELECT twin_restricted_read_request(%s, %s, %s, %s)",
+                                           (wsp_id, section, reason.strip(), _rid(request))).scalar()
+            if req is None:
+                raise ApiError(404, "not_found", "No asset has this identifier")
+            with eng.begin() as conn:
+                assertions.establish(conn, p.db_assertion, assertions.AUD_TWIN)
+                doc = conn.exec_driver_sql("SELECT twin_restricted_read(%s, %s, %s)",
+                                           (req, window.get("valid_at"), window.get("known_at"))).scalar()
+        except DBAPIError as exc:
+            code = getattr(getattr(exc, "orig", None), "pgcode", None)
+            if code in ("42501", "28000"):
+                # the database refused the reviewer (not designated, no longer designated, no verified session)
+                raise ApiError(403, "forbidden", "This account may not read restricted records",
+                               audit={"reason": "restricted_read_refused_by_database", "action": action}) from None
+            raise
         if doc is None:
             raise ApiError(404, "not_found", "No asset has this identifier")
         # the durable record is the database row; this line is for detection (the stated reason stays in the database)
@@ -895,6 +918,9 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         if not idempotency_key or not re.fullmatch(r"[A-Za-z0-9._:\-]{8,200}", idempotency_key):
             raise ApiError(400, "invalid_request", "An Idempotency-Key header (8–200 characters: letters, digits, . _ : -) is required")
         eng = _require_review_engine()
+        if not p.db_assertion:
+            raise ApiError(503, "authorization_unavailable", "Authentication is temporarily unavailable",
+                           headers={"Retry-After": "2"}, audit={"reason": "no_database_assertion", "proposal_uid": proposal_uid})
         if not app.state.decisions.allow(p.subject):
             raise ApiError(429, "rate_limited", "Too many decision requests; retry later", headers={"Retry-After": "60"},
                            audit={"reason": "decision_limit", "proposal_uid": proposal_uid})
@@ -926,7 +952,10 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
             filed = J.submit(eng, proposal_uid=proposal_uid, evidence_fingerprint=body.evidence_fingerprint, outcome=body.outcome,
                              merge_kind=body.merge_kind, reason=body.reason.strip(), payload=payload, reviewer_subject=p.subject,
                              reviewer_role=p.role, authorization_evidence=p.authorization_evidence(_rid(request)),
-                             idempotency_key=stored_idempotency_key(p.subject, idempotency_key))
+                             idempotency_key=stored_idempotency_key(p.subject, idempotency_key), db_assertion=p.db_assertion)
+        except J.AdjudicationNotAuthorised:
+            raise ApiError(403, "forbidden", "This account may not file identity decisions (it is not a designated reviewer)",
+                           audit={"reason": "decision_refused_by_database", "proposal_uid": proposal_uid}) from None
         except IdempotencyConflict:
             raise ApiError(409, "idempotency_conflict", "This Idempotency-Key was already used for another decision") from None
         except J.AdjudicationRefused as exc:

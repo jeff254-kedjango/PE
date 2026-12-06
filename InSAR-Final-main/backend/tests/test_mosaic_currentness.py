@@ -50,7 +50,7 @@ def test_content_not_timestamps_or_names_decides_currentness(tmp_path):
     s = _slices(tmp_path / "st")
     out = tmp_path / "clipped" / "n-A130-250101250113-m2"
     doc = _mosaic(s, out)
-    assert M.is_current(out, s) and doc["format"] == "pe-insar-slice-mosaic/2" and doc["verified"] is True
+    assert M.is_current(out, s) and doc["format"] == "pe-insar-slice-mosaic/3" and doc["verified"] is True
     p = next(s[1].glob("*_unw_phase.tif"))
     st = p.stat()
     write(None, p, read(p) + np.where(read(p) != 0, 1.0, 0).astype(np.float32))

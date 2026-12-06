@@ -172,6 +172,26 @@ def _verify_database_on_worker_start(**_kw) -> None:
         # refusal too: the credential was never checked (the supervisor restarts the worker).
         raise SystemExit(f"weespas worker refusing to start: {type(exc).__name__}: "
                          f"{getattr(exc, 'findings', None) or 'database unreachable'}") from exc
+    finally:
+        # worker_init runs in the MAIN process, before the prefork pool forks its children. The
+        # connection the check used stays in the pool, and every child would inherit it: several
+        # processes on ONE PostgreSQL session — interleaved protocol, wrong results, "PGRES_TUPLES_OK
+        # and no message", hung tasks, an INSERT that commits or rolls back inside another task's
+        # transaction (found on real workers: dev/e2e/celery_worker_check.py, M7 §12). Close it here.
+        engine.dispose()
+
+
+# ---- Each pool child opens its own database connections ------------------------------------------------
+# Belt and braces for anything else the main process may have connected before the fork: a child
+# forgets (never closes — the parent may still use them) every inherited pooled connection.
+from celery.signals import worker_process_init  # noqa: E402
+
+
+@worker_process_init.connect
+def _fresh_database_pools_in_child(**_kw) -> None:
+    from PE.weespas.core.database import authority_engine, engine
+    for eng in (engine, authority_engine):
+        eng.dispose(close=False)
 
 
 

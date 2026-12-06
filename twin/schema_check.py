@@ -49,6 +49,7 @@ TABLES_BY_VERSION = {
     17: ("identity_operation_authority",),
     # 18 adds no table: row-level security on eight existing tables and the audited reviewer read
     # (row_security_findings below).
+    21: ("twin_operator_designation", "restricted_read_request", "match_label_set_legacy"),
 }
 # The spatial indexes queries depend on: (version, index, table, access method).
 SPATIAL_INDEXES = (
@@ -124,7 +125,7 @@ def findings(conn: Connection, model: P.RoleModel = P.TWIN, *, expected_version:
         if am != method:
             out.append(f"spatial index {idx} on {table} is {'missing' if am is None else am}, expected {method}")
     if want >= P.TWIN_ROW_SECURITY_VERSION:
-        out += row_security_findings(conn, model)
+        out += row_security_findings(conn, model, version=want)
     # A transformation round trip proves the PROJ grids and pipelines the schema relies on work.
     try:
         err = _scalar(conn, """SELECT ST_Distance(p, ST_Transform(ST_Transform(p, 32737), 4326))
@@ -136,7 +137,7 @@ def findings(conn: Connection, model: P.RoleModel = P.TWIN, *, expected_version:
     return out
 
 
-def row_security_findings(conn: Connection, model: P.RoleModel = P.TWIN) -> list[str]:
+def row_security_findings(conn: Connection, model: P.RoleModel = P.TWIN, *, version: Optional[int] = None) -> list[str]:
     """Migration 0018 (PRIV-DWL-03, OD-12 option (b)): the database itself hides dwelling rows. A twin database where
     a dwelling-bearing table lacks row security, its FORCE, or exactly its three policies (an extra PERMISSIVE policy
     would open every row), or where the audited reviewer read is missing or not pinned, is not ready. Catalogs only."""
@@ -174,14 +175,26 @@ def row_security_findings(conn: Connection, model: P.RoleModel = P.TWIN) -> list
                     out.append(f"row-security policy {name} on {t} applies to {got_cmd}/{','.join(got_roles)}, expected {cmd}/{','.join(roles)}")
                 if name.endswith("_public") and qual.strip("() ").lower() in ("", "true"):
                     out.append(f"row-security policy {name} on {t} restricts nothing")
-    fn = conn.execute(text("""SELECT p.prosecdef, pg_get_userbyid(p.proowner),
-                                     coalesce(array_to_string(p.proconfig, ',') LIKE '%search_path=%', false)
-                                FROM pg_proc p WHERE p.oid = to_regprocedure(:f)"""),
-                      {"f": f"{s}.{P.TWIN_RESTRICTED_READ_FUNCTION}"}).first()
-    if fn is None:
-        out.append("the audited reviewer read twin_restricted_read is missing")
-    elif tuple(fn) != (True, owner, True):
-        out.append(f"twin_restricted_read is not a SECURITY DEFINER function of {owner} with a pinned search_path")
+    verified = version is None or version >= P.TWIN_VERIFIED_IDENTITY_VERSION
+    readers = ((P.TWIN_RESTRICTED_READ_REQUEST_FUNCTION, P.TWIN_RESTRICTED_READ_FUNCTION) if verified
+               else (P.TWIN_RESTRICTED_READ_FUNCTION_0018,))
+    for signature in readers:
+        fn = conn.execute(text("""SELECT p.prosecdef, pg_get_userbyid(p.proowner),
+                                         coalesce(array_to_string(p.proconfig, ',') LIKE '%search_path=%', false)
+                                    FROM pg_proc p WHERE p.oid = to_regprocedure(:f)"""), {"f": f"{s}.{signature}"}).first()
+        name = signature.split("(")[0]
+        if fn is None:
+            out.append(f"the audited reviewer read {signature} is missing")
+        elif tuple(fn) != (True, owner, True):
+            out.append(f"{name} is not a SECURITY DEFINER function of {owner} with a pinned search_path")
+    if verified:
+        # 0021: the spoofable reader of 0018 (the reviewer as arguments) must be gone, and the verifier present
+        if conn.execute(text("SELECT to_regprocedure(:f)"), {"f": f"{s}.{P.TWIN_RESTRICTED_READ_FUNCTION_0018}"}).scalar():
+            out.append("0018's twin_restricted_read(…, subject, role, …) still exists: a reviewer could be named by the caller")
+        from PE.ops.db import assertions
+        if assertions.installed_version(conn) != assertions.VERSION:
+            out.append("the database assertion verifier (pe_auth) is missing or outdated: provision the role model "
+                       "(python -m PE.ops.db provision --service twin)")
     return out
 
 

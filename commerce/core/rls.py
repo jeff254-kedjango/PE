@@ -2,8 +2,10 @@
 
 Every Commerce table has row-level security ENABLED and FORCED (the table owner is bound too; it has an explicit
 all-rows policy, so migrations keep working and say so). Rows are reached only through the policies below — keyed by
-the transaction-local principal the server verified (core/tenancy.py ``pe.principal``) — or, for a cross-shop
-purpose, through that purpose's own database role. ``commerce_app`` has no BYPASSRLS, owns nothing and can SET ROLE
+the principal of a DATABASE-VERIFIED assertion (M7 security hardening, 2026-12-06: ``commerce_principal()`` reads
+``pe_auth.claims('pe-db:commerce')`` — an RS256 assertion the Weespas session authority signed and PostgreSQL itself
+verified for this transaction, ops/db/assertions.py; it no longer reads the caller-settable ``pe.principal``) — or,
+for a cross-shop purpose, through that purpose's own database role. ``commerce_app`` has no BYPASSRLS, owns nothing and can SET ROLE
 nothing (ops/db/privileges.py runtime_self_check); the backup role keeps BYPASSRLS (documented model: a dump is
 never silently partial).
 
@@ -54,12 +56,18 @@ PRINCIPAL_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._@+-]{0,254}"
 VIEW_SESSION_PATTERN = r"[!-~]{1,64}"
 
 # ----------------------------- the context functions -----------------------------
-# Plain SQL functions owned by the owner role — NOT security definer. A missing, empty or malformed setting is NULL,
-# and NULL matches no row: every private policy fails closed.
+# Plain SQL functions owned by the owner role — NOT security definer. No verified assertion bound to this transaction
+# (none established, another transaction's, expired, revoked key, another audience or purpose, a malformed subject)
+# is NULL, and NULL matches no row: every private policy fails closed. A custom setting plays no part: whatever a
+# holder of the runtime credential types with set_config, the principal is what PostgreSQL verified.
+ASSERTION_AUDIENCE = "pe-db:commerce"
+ASSERTION_PURPOSE = "tenant"
+PRINCIPAL_BODY = (
+    " SELECT CASE WHEN c ->> 'pur' = '" + ASSERTION_PURPOSE + "' AND (c ->> 'sub') ~ '^" + PRINCIPAL_PATTERN + "$' "  # nosec B608: module constants only
+    "THEN c ->> 'sub' END FROM (SELECT pe_auth.claims('" + ASSERTION_AUDIENCE + "') AS c) x ")
 FUNCTIONS: tuple[str, ...] = (
-    "CREATE OR REPLACE FUNCTION commerce_principal() RETURNS text LANGUAGE sql STABLE PARALLEL SAFE AS $$ "  # nosec B608: constant DDL; the only interpolated value is PRINCIPAL_PATTERN, a module constant
-    "SELECT CASE WHEN s ~ '^" + PRINCIPAL_PATTERN + "$' THEN s END "
-    "FROM (SELECT current_setting('pe.principal', true) AS s) x $$",
+    "CREATE OR REPLACE FUNCTION commerce_principal() RETURNS text LANGUAGE sql STABLE PARALLEL RESTRICTED "  # nosec B608: constant DDL of module constants
+    "SET search_path = pg_catalog, public AS $$" + PRINCIPAL_BODY + "$$",
     "CREATE OR REPLACE FUNCTION commerce_view_session() RETURNS text LANGUAGE sql STABLE PARALLEL SAFE AS $$ "  # nosec B608: constant DDL; the only interpolated value is VIEW_SESSION_PATTERN, a module constant
     "SELECT CASE WHEN s ~ '^" + VIEW_SESSION_PATTERN + "$' THEN s END "
     "FROM (SELECT current_setting('pe.view_session', true) AS s) x $$",
@@ -313,6 +321,19 @@ def _role_names(conn, model) -> dict[str, Optional[str]]:
     return out
 
 
+def _ensure_verifier(conn, model, roles: dict) -> None:
+    """The database assertion verifier (pe_auth) must be installed before a policy can read it. Production (a role
+    model): ``provision`` installs it with the superuser credential — its absence is an error here, never a fallback.
+    A development single-role stack: installed now, owned by the connecting role."""
+    from PE.ops.db import assertions
+    if assertions.installed_version(conn) == assertions.VERSION:
+        return
+    if model is not None:
+        raise RuntimeError("the database assertion verifier (schema pe_auth) is not installed or outdated: "
+                           "provision the role model first (python -m PE.ops.db provision --service commerce)")
+    assertions.install_for_development(conn, presenters=[r for r in roles.values() if r])
+
+
 def install(conn, model=None) -> dict:
     """Install / upgrade the row security of the schema on ``conn`` — run as the OWNER of the tables (the migration
     process; development: the connecting role). Idempotent and cheap when nothing changed: catalog reads only. A
@@ -321,6 +342,7 @@ def install(conn, model=None) -> dict:
         return {}
     q = conn.dialect.identifier_preparer.quote
     roles = _role_names(conn, model)
+    _ensure_verifier(conn, model, roles)
     for stmt in FUNCTIONS:
         conn.execute(text(stmt))
     for name, query in VIEWS.items():
@@ -382,6 +404,21 @@ def findings(conn) -> list[str]:
         if not conn.execute(text("SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
                                  "WHERE n.nspname = current_schema() AND p.proname = :f"), {"f": fn}).first():
             out.append(f"row security context function {fn}() is missing")
+    # M7: the principal is the database-verified assertion's — a function that still reads a custom setting (an
+    # older release, a hand edit) would let the runtime credential name any tenant.
+    body = conn.execute(text("SELECT p.prosrc, p.prosecdef FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+                             "WHERE n.nspname = current_schema() AND p.proname = 'commerce_principal'")).first()
+    if body is not None and (body[0] != PRINCIPAL_BODY or body[1]):
+        out.append("commerce_principal() is not this release's definition (the tenant principal must come from a "
+                   "database-verified assertion, not a custom setting)")
+    from PE.ops.db import assertions
+    version = assertions.installed_version(conn)
+    if version == assertions.NO_USAGE:
+        out.append("this credential may not use the database assertion verifier (no USAGE on schema pe_auth): it is "
+                   "not a runtime credential of this database")
+    elif version != assertions.VERSION:
+        out.append(f"the database assertion verifier (pe_auth) is {'missing' if version is None else f'version {version}'}"
+                   f": provision the role model (python -m PE.ops.db provision --service commerce)")
     for view in VIEWS:
         if not conn.execute(text("SELECT to_regclass(:v)"), {"v": view}).scalar():
             out.append(f"aggregate view {view} is missing")

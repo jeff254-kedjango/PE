@@ -21,6 +21,19 @@ permissions, database tenant isolation, operations, money, discovery, shop floor
 The tenant-isolation mechanism is still the owner's decision (OD-27 / OD-28):
 [isolation design spike — evidence and options](../docs/commerce/isolation-options.md).
 
+**M8 — WP-C8, shop governance, permissions and tenant isolation (backend + database; implemented 2026-12-06, not
+accepted by the owner).** Memberships (Manager / Staff with a duty profile; the Owner stays
+`businesses.owner_user_uuid`), invitations accepted only by the invited Weespas person, the permission engine with a
+catalogue in nine areas and a declared permission on every route, in-app approvals, an append-only decision log, and
+row-level security derived from the verified principal's memberships in force:
+[what is built, the API and the safe-minimum choices](../docs/commerce/shop-governance.md) ·
+[acceptance record](../docs/commerce/wp-c8-acceptance-record.md) ·
+[generated permission catalogue](../docs/commerce/permission-catalogue.md) ·
+[proposed grid for the owner (OD-29) — not policy](../docs/commerce/permission-grid-proposal.md).
+The paragraph above predates it: database tenant isolation (OD-27 / OD-28) is in force since M7
+([tenant-isolation.md](../docs/commerce/tenant-isolation.md)); roles and permissions are WP-C8; **not** implemented
+are M9 – M13 (operations by members, money, delegation, discovery, shop floor, reputation).
+
 ## Status
 
 | Area | State |
@@ -32,6 +45,7 @@ The tenant-isolation mechanism is still the owner's decision (OD-27 / OD-28):
 | WeesStock discovery and analytics (`weesstock.py`) | **Implemented** as discovery and analytics only: nothing transacts |
 | Authentication | every protected request checks the Weespas session authority (`POST /internal/auth/introspect`, `SECURITY.md` §11.12); 503 when it is unreachable or not configured. In production the service refuses to start without its JWT public key |
 | Database roles | `commerce_owner` / `commerce_migrator` / `commerce_app` (DML only; `ops/README.md`); schema changed only by `python -m PE.commerce.scripts.db_migrate` (credential `COMMERCE_MIGRATION_DATABASE_URL`); verify-only start-up in production |
+| Shop governance (M8 / WP-C8: `routers/governance.py`, `core/permissions.py`, `core/shop_context.py`, `services/memberships.py`, `services/authorisation.py`, `services/attribution.py`, `models/governance.py`, `core/rls_governance.py`) | **Implemented and tested** (2026-12-06, backend + database): memberships and invitations, the permission engine (allowed / denied / approval-required) with the **safe-minimum** policy, approvals, the decision log, policies and guards for the five new tables, a purpose record for every cross-shop service operation. **Not implemented:** the seller-console screens; members operating the M7 seller routes (WP-C9 / WP-C10); financial delegation (WP-C10); an Owner-approved grid (OD-29) |
 | Business / shop-location identity (M7, `routers/businesses.py`, `services/businesses.py`, `models/business.py`) | **Implemented and verified** (2026-12-04): `businesses` (`business_id`), every shop in exactly one business, shop-location details, shops without a point, duplicate rules by the entity's own key, owner-only control, building changes reported for review. **Not implemented:** Manager / Staff roles (M8), database-level isolation between shops (M8, mechanism undecided) |
 
 ## Building, business, shop location (M7)
@@ -134,6 +148,7 @@ Outstanding within Commerce:
 dev/commerce-backend.sh          # :8003 (venv commerce/.venv; settings from commerce/.env)
 dev/commerce-sweeper.sh          # negotiation expiry (a separate process, not Celery)
 ci/test-backend.sh commerce      # SQLite pass + PostgreSQL / PostGIS pass as commerce_app; floors: ci/baselines/test-floors.json
+python -m PE.commerce.scripts.permission_docs          # regenerate docs/commerce/permission-*.md|json (--check in the suite)
 node commerce/e2e/run_all.js     # live checks against a running stack (commerce/e2e/README.md)
 ```
 

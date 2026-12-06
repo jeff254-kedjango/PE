@@ -133,6 +133,33 @@ No dataset in this catalogue is labelled "commercially usable — confirmed".
 | DS-FLD-014 | Urban drainage network | County water companies | UNKNOWN | — | — | — | NOT ACQUIRED | — | — | — | Agreement | **Gap** for all three counties | — | — | PARTNER-DEPENDENT | 2026-11-24 |
 | DS-FLD-015 | TAMSAT Rainfall Estimate v3.1 | TAMSAT Research Group, University of Reading | https://research.reading.ac.uk/tamsat/data-access/ | Africa | 0.0375° (≈4 km) | 1983-01 … 2026-10 (526 monthly files measured 2026-11-30) | ACQUIRED for 2020 (12 monthly files, 58 198 346 bytes, 2026-12-01; dev/rainfall; ADR-0013) | Daily / pentadal / dekadal / monthly | NetCDF | CC BY 4.0 (TAMSAT Data Policy 2017 — verified, stored) | Public HTTPS | Satellite-derived (TIR, gauge-calibrated); Africa only; ocean NoData | — | — | PUBLIC-DOWNLOAD (V) | V 2026-11-30 |
 
+#### E.1 Availability for M8 flood screening — checked on the build host, 2026-12-06
+
+What is actually on disk (`~/.local/share/`), by inspection of the data roots and their manifests. Nothing was
+downloaded for M8. Details: [20-m8-flood-hazard-screening.md](20-m8-flood-hazard-screening.md).
+
+| Source | On disk | Used by the M8 screening run | Coverage state recorded for the dependent layer |
+|---|---|---|---|
+| DS-ENV-001 Copernicus DEM GLO-30 (DSM) | yes — 11 tiles; accepted M3 derivatives per county at EPSG:32737, 30 m (surface model and slope) | yes (terrain) | `processed_awaiting_qc` once a run is registered |
+| DS-ENV-005 HydroBASINS L12 / HydroRIVERS | yes — accepted M3 catchments and processing extents (county ∪ upstream catchments + 2 km) | yes (processing domain; rivers are not used as a drainage mask) | — |
+| DS-FLD-015 TAMSAT 3.1 | yes — **2020 only** (12 monthly files, validated crops, bundle `rainfall-bundle-7158ebc37352.json`); 2021-02 is a download-test file, not processed | yes — one month of 2020 per county, as its own product | `processed_awaiting_qc` |
+| DS-FLD-010 GPM IMERG V07B | **no granule** — only the CMR metadata record of 2020-01 (NASA Earthdata Login needed) | no | `not_acquired` |
+| DS-FLD-009 CHIRPS | yes — the M3 crops (historical record of the accepted M3 generation) | **no** — never substituted for TAMSAT or IMERG (ADR-0013) | — |
+| DS-FLD-001 / DS-FLD-013 Mombasa SFRA incl. coastal component | no; licence NOT VERIFIED | no | coastal inundation, Mombasa: `not_acquired`; scenario hazard, Mombasa: `not_acquired` |
+| DS-FLD-002, DS-FLD-003, DS-FLD-004 | no (reports, no GIS layers) | no | scenario hazard, Nairobi and Nakuru: `unavailable` |
+| DS-FLD-005 Nairobi official flood layer | no (no source known) | no | scenario hazard, Nairobi: `unavailable` |
+| DS-FLD-006 JRC global river flood maps | no; licence NOT VERIFIED | no (fluvial, ≈ 90 m: not an urban pluvial substitute) | `not_acquired` |
+| DS-FLD-007 GloFAS | no (EWDS account; terms NOT VERIFIED) | no | `not_acquired` |
+| DS-FLD-008 Fathom | no (commercial) | no | — (part of the scenario-hazard dependency) |
+| DS-FLD-011 / DS-FLD-012 dams | no | no | — |
+| DS-FLD-014 urban drainage network | no (no source known; partner-dependent) | no | `unavailable` |
+| Independently mapped flood event extents (e.g. Sentinel-1 flood maps of a documented event) | **none** | no | `not_acquired` — CSI validation of every flood product is NOT VERIFIED |
+
+In-house product (not an external source): the M8 regional screening indices, twin data source
+`m8.flood_terrain_screening` (migration 0023) — derived from DS-ENV-001, the M3 processing extents and DS-FLD-015.
+Its licensing states are the schema defaults (`internal_use` not recorded as authorised, distribution pending legal
+review): the inputs are authorised for internal engineering, and no Owner decision is recorded for the derived products.
+
 ### F. Landslide and slope
 
 | ID | Dataset | Source | URL | Cov | Res | Temp | Acq | Upd | Fmt | Lic | Access | Quality | Proc | Deps | Status | Evid |
@@ -187,6 +214,7 @@ No dataset in this catalogue is labelled "commercially usable — confirmed".
 | Parcels | partner-dependent | partner-dependent | partner-dependent; onboarding NOT VERIFIED |
 | Terrain | GLO-30 DSM; **no public bare-earth DTM permitted for commercial use** | same | same |
 | Flood hazard GIS | **gap** (report only, DS-FLD-004) | DS-FLD-001 (public download, S) | **gap** (report only, DS-FLD-003) |
+| Flood screening (in-house, M8) | regional 30 m terrain screening + TAMSAT 2020 rainfall input — unvalidated (§E.1) | same; coastal inundation **not acquired** | same |
 | Landslide | coarse global only | coarse global only | coarse global only (rift escarpments make this the highest need) |
 | InSAR | S1 public; pipeline exists for 4 Nairobi AOIs | 1 AOI | **no AOI** |
 

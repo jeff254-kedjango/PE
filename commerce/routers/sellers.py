@@ -27,6 +27,7 @@ from PE.commerce.schemas import weesstock as weesstock_schemas
 from PE.commerce.services import (
     boost, boost_cap, building_identity, catalog, credit_score, flash_sales, reviews, shops,
 )
+from PE.commerce.core.permissions import DISCOVERY, OWNER_ACCOUNT, PLATFORM, SELF, declare
 
 router = APIRouter(tags=["sellers"])
 
@@ -37,6 +38,7 @@ _NOT_FOUND = "Shop or listing not found"  # uniform message — never reveals cr
 
 
 @router.post("/shops", response_model=schemas.ShopOut, status_code=201)
+@declare("shop_profile.shop.create", binding=OWNER_ACCOUNT)
 def create_shop(
     body: schemas.ShopCreate,
     db: Session = Depends(scoped_db),
@@ -51,6 +53,7 @@ def create_shop(
 @router.post(
     "/shops/{shop_id}/listings", response_model=schemas.ListingOut, status_code=201
 )
+@declare("catalogue.listing.create", binding=OWNER_ACCOUNT)
 def create_listing(
     shop_id: str,
     body: schemas.ListingCreate,
@@ -67,6 +70,7 @@ def create_listing(
 
 
 @router.post("/posts", response_model=schemas.ListingOut, status_code=201)
+@declare("catalogue.listing.create", binding=OWNER_ACCOUNT)
 def create_post(
     body: schemas.PostCreate,
     db: Session = Depends(scoped_db),
@@ -86,6 +90,7 @@ def create_post(
 
 
 @router.patch("/listings/{listing_id}/stock", response_model=schemas.ListingOut)
+@declare("inventory.stock.adjust", binding=OWNER_ACCOUNT)
 def adjust_stock(
     listing_id: str,
     body: schemas.StockAdjust,
@@ -99,6 +104,7 @@ def adjust_stock(
 
 
 @router.patch("/listings/{listing_id}", response_model=schemas.ListingOut)
+@declare("catalogue.listing.update", binding=OWNER_ACCOUNT)
 def update_listing(
     listing_id: str,
     body: schemas.ListingUpdate,
@@ -115,6 +121,7 @@ def update_listing(
 
 
 @router.delete("/listings/{listing_id}", status_code=204)
+@declare("catalogue.listing.delete", binding=OWNER_ACCOUNT)
 def delete_listing(
     listing_id: str,
     db: Session = Depends(scoped_db),
@@ -128,6 +135,7 @@ def delete_listing(
 
 
 @router.post("/listings/{listing_id}/promote", response_model=schemas.ListingOut)
+@declare("catalogue.promotion.manage", binding=OWNER_ACCOUNT)
 def promote_listing(
     listing_id: str,
     body: schemas.PromoteRequest,
@@ -150,6 +158,7 @@ def promote_listing(
 
 
 @router.delete("/listings/{listing_id}/promotion", response_model=schemas.ListingOut)
+@declare("catalogue.promotion.manage", binding=OWNER_ACCOUNT)
 def clear_promotion(
     listing_id: str,
     db: Session = Depends(scoped_db),
@@ -164,6 +173,7 @@ def clear_promotion(
 
 
 @router.post("/listings/{listing_id}/flash-sale", response_model=schemas.ListingOut)
+@declare("catalogue.promotion.manage", binding=OWNER_ACCOUNT)
 def launch_flash_sale(
     listing_id: str,
     body: schemas.FlashSaleRequest,
@@ -189,6 +199,7 @@ def launch_flash_sale(
 
 
 @router.delete("/listings/{listing_id}/flash-sale", response_model=schemas.ListingOut)
+@declare("catalogue.promotion.manage", binding=OWNER_ACCOUNT)
 def clear_flash_sale(
     listing_id: str,
     db: Session = Depends(scoped_db),
@@ -203,6 +214,7 @@ def clear_flash_sale(
 
 
 @router.post("/boosts", response_model=boost_schemas.BoostGrantOut, status_code=201)
+@declare("catalogue.boost.manage", binding=OWNER_ACCOUNT)
 def create_boost(
     body: boost_schemas.BoostRequest,
     db: Session = Depends(scoped_db),
@@ -229,6 +241,7 @@ def create_boost(
 
 
 @router.get("/boosts/allowances", response_model=boost_schemas.BoostAllowancesOut)
+@declare("catalogue.boost.read", binding=OWNER_ACCOUNT)
 def my_boost_allowances(
     db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
@@ -248,6 +261,7 @@ def my_boost_allowances(
 
 
 @router.delete("/boosts/{grant_id}", status_code=204)
+@declare("catalogue.boost.manage", binding=OWNER_ACCOUNT)
 def revoke_boost(
     grant_id: str,
     db: Session = Depends(scoped_db),
@@ -260,6 +274,7 @@ def revoke_boost(
 
 
 @router.get("/boosts/tiers", response_model=boost_schemas.BoostTiersOut)
+@declare(DISCOVERY)
 def boost_tiers(
     _principal: CommercePrincipal = Depends(_require_write),
 ) -> boost_schemas.BoostTiersOut:
@@ -285,6 +300,7 @@ def boost_tiers(
 # ----------------------------- per-shop sponsored-cap override (§8.3 item 1) -----------------------------
 
 @router.get("/shops/{shop_id}/sponsored-cap", response_model=boost_schemas.CapOverrideStatusOut)
+@declare("catalogue.sponsored_cap.read", binding=OWNER_ACCOUNT)
 def get_sponsored_cap(
     shop_id: str,
     db: Session = Depends(scoped_db),
@@ -305,6 +321,7 @@ def get_sponsored_cap(
 
 
 @router.post("/shops/{shop_id}/sponsored-cap", response_model=boost_schemas.CapOverrideOut)
+@declare("catalogue.sponsored_cap.manage", binding=OWNER_ACCOUNT)
 def apply_sponsored_cap(
     shop_id: str,
     body: boost_schemas.CapOverrideRequest,
@@ -322,6 +339,7 @@ def apply_sponsored_cap(
 
 
 @router.get("/admin/sponsored-caps", response_model=boost_schemas.PendingCapListOut)
+@declare(PLATFORM)
 def list_pending_sponsored_caps(
     limit: int = 100,
     db: Session = Depends(scoped_db),
@@ -329,7 +347,7 @@ def list_pending_sponsored_caps(
 ) -> boost_schemas.PendingCapListOut:
     """Staff-only: the pending per-shop cap applications awaiting a decision (FIFO, bounded)."""
     # Every shop's applications: the staff purpose credential (OD-28), never the runtime role.
-    with tenancy.purpose_session("staff", fallback=db) as sdb:
+    with tenancy.purpose_session("staff", fallback=db, operation="sponsored_cap.list_pending") as sdb:
         rows = boost_cap.list_pending(sdb, limit=limit)
         return boost_schemas.PendingCapListOut(
             overrides=[boost_schemas.to_cap_override_out(r) for r in rows],
@@ -338,6 +356,7 @@ def list_pending_sponsored_caps(
 
 
 @router.post("/admin/sponsored-caps/{override_id}/decide", response_model=boost_schemas.CapOverrideOut)
+@declare(PLATFORM)
 def decide_sponsored_cap(
     override_id: str,
     body: boost_schemas.CapOverrideDecision,
@@ -347,7 +366,7 @@ def decide_sponsored_cap(
     """Staff-only: approve (with an absolute approved_cap, clamped to boost_cap_override_max) or
     reject a pending per-shop cap application. 404 if the id doesn't exist. Only an approval with a
     positive cap ever reaches the feed hot path."""
-    with tenancy.purpose_session("staff", fallback=db) as sdb:      # OD-28: the staff purpose credential
+    with tenancy.purpose_session("staff", fallback=db, operation="sponsored_cap.decide") as sdb:      # OD-28: the staff purpose credential
         row = boost_cap.decide_override(
             sdb, staff.sub, override_id, approve=body.approve, approved_cap=body.approved_cap,
         )
@@ -357,6 +376,7 @@ def decide_sponsored_cap(
 
 
 @router.post("/sellers/me/stock/bulk-csv", response_model=schemas.BulkStockOut)
+@declare("inventory.stock.adjust", binding=OWNER_ACCOUNT)
 def bulk_update_stock(
     body: schemas.BulkStockIn,
     db: Session = Depends(scoped_db),
@@ -381,6 +401,7 @@ def bulk_update_stock(
 
 
 @router.get("/sellers/me/low-stock", response_model=schemas.LowStockOut)
+@declare("inventory.stock.read", binding=OWNER_ACCOUNT)
 def my_low_stock(
     floor: int = 5,
     limit: int = 50,
@@ -422,6 +443,7 @@ def my_low_stock(
 
 
 @router.get("/sellers/me/credit-profile", response_model=weesstock_schemas.CreditProfileOut)
+@declare("records.credit_profile.read", binding=OWNER_ACCOUNT)
 def my_credit_profile(
     db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
@@ -451,6 +473,7 @@ def my_credit_profile(
 
 
 @router.get("/shops/mine", response_model=schemas.StorefrontOut)
+@declare("shop_profile.storefront.read", binding=OWNER_ACCOUNT)
 def my_storefront(
     db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
@@ -466,6 +489,7 @@ def my_storefront(
 
 
 @router.get("/sellers/{seller_id}/storefront", response_model=schemas.PublicStorefrontOut)
+@declare(DISCOVERY)
 def public_storefront(
     seller_id: str,
     db: Session = Depends(scoped_db),
@@ -487,6 +511,7 @@ def public_storefront(
 
 
 @router.get("/shops/{shop_id}/profile", response_model=schemas.ShopProfileOut)
+@declare(DISCOVERY)
 def shop_profile(
     shop_id: str,
     db: Session = Depends(scoped_db),
@@ -513,6 +538,7 @@ def shop_profile(
 
 
 @router.post("/shops/by-property", response_model=schemas.ShopsByPropertyResponse)
+@declare(DISCOVERY)
 def shops_by_property(
     body: schemas.ShopsByPropertyRequest,
     db: Session = Depends(scoped_db),
@@ -547,6 +573,7 @@ def shops_by_property(
 
 
 @router.post("/shops/by-building", response_model=schemas.ShopsByBuildingResponse)
+@declare(DISCOVERY)
 def shops_by_building(
     body: schemas.ShopsByBuildingRequest,
     db: Session = Depends(scoped_db),
@@ -593,6 +620,7 @@ def shops_by_building(
 
 
 @router.get("/shops/{shop_id}/building", response_model=schemas.ShopBuildingOut)
+@declare(DISCOVERY)
 def shop_building(
     shop_id: str,
     db: Session = Depends(scoped_db),
@@ -625,6 +653,7 @@ SHOP_OWNER_RESOLVE_SCOPE = "resolve:shop-owner"
 
 
 @router.get("/shops/{shop_id}/seller", response_model=schemas.ShopSellerOut)
+@declare(PLATFORM)
 def shop_seller(
     shop_id: str,
     db: Session = Depends(scoped_db),
@@ -643,6 +672,7 @@ def shop_seller(
 
 
 @router.get("/shops/@{handle}/storefront", response_model=schemas.PublicStorefrontOut)
+@declare(DISCOVERY)
 def storefront_by_handle(
     handle: str,
     db: Session = Depends(scoped_db),
@@ -681,6 +711,7 @@ def storefront_by_handle(
 
 
 @router.get("/shops/handle-available", response_model=schemas.HandleAvailability)
+@declare(DISCOVERY)
 def handle_available(
     handle: str,
     db: Session = Depends(scoped_db),
@@ -710,6 +741,7 @@ def handle_available(
 
 
 @router.patch("/shops/{shop_id}/handle", response_model=schemas.ShopOut)
+@declare("shop_profile.handle.claim", binding=OWNER_ACCOUNT)
 def claim_handle(
     shop_id: str,
     body: schemas.HandleClaim,
@@ -736,6 +768,7 @@ def claim_handle(
 
 
 @router.post("/shops/{shop_id}/follow", response_model=schemas.FollowToggleOut)
+@declare(SELF)
 def toggle_follow(
     shop_id: str,
     db: Session = Depends(scoped_db),

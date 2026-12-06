@@ -68,6 +68,7 @@ from sqlalchemy.pool import NullPool
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "dev" / "m5"))
+sys.path.insert(0, str(REPO / "dev" / "e2e"))
 
 from PE.ops.db import privileges as P  # noqa: E402
 from PE.twin.identity import hierarchy as H  # noqa: E402
@@ -79,9 +80,11 @@ from PE.twin.tests.identity_support import build_m4_run  # noqa: E402
 from PE.twin.tests.operations_support import SCENARIO, Ops, install_policies, point, simulated_provenance, ws1_extra  # noqa: E402
 
 SCOPE = "insar_telemetry"                       # the twin API accepts the token of the twin web client (= InSAR client)
-MIN_CHECKS = 92 + 32 + 4                        # a run that made fewer checks skipped something: it fails (raise when adding checks)
+AUTHORITY_KID = "ws2-e2e-authority"             # the stand-in authority's database-assertion key id (review id: + ".review")
+MIN_CHECKS = 92 + 32 + 4 + 2                    # a run that made fewer checks skipped something: it fails (raise when adding checks)
 #                                                 (92: M5.2 WS2 and documents; + 32: M7 / WP-C7 Commerce identity foundation;
-#                                                  + 4: M7 security hardening — the twin database verifies the REAL authority)
+#                                                  + 4: M7 security hardening — the twin database verifies the REAL authority;
+#                                                  + 2: M7 release-gate closure — both Commerce key bindings registered, kept apart)
 PASSWORD = f"Ws2-{secrets.token_urlsafe(12)}-9a"      # generated for the run: no credential, not even a test one, is written in this file
 checks: list[dict] = []
 
@@ -179,7 +182,7 @@ class Stack:
         # half for the Weespas process (which serves /internal/auth here), its public half registered in the twin
         # database (build_twin), which then verifies the reviewer the twin API presents.
         from PE.ops.db import assertions as A
-        signer, self.authority_public_pem = A.generate_signer("ws2-e2e-authority", A.ISSUER_AUTHORITY)
+        signer, self.authority_public_pem = A.generate_signer(AUTHORITY_KID, A.ISSUER_AUTHORITY)
         self.authority_key = self.dir / "authority-db-assertion.pem"
         self.authority_key.write_text(signer.private_pem)
         os.chmod(self.authority_key, 0o600)
@@ -203,7 +206,7 @@ class Stack:
             "OTP_SEND_COOLDOWN_S": "1",
             "COMMERCE_INTROSPECTION_SECRET": self.secrets["commerce"], "INSAR_INTROSPECTION_SECRET": self.secrets["insar"],
             "TWIN_INTROSPECTION_SECRET": self.secrets["twin"],
-            "AUTHORITY_DB_ASSERTION_KEY_PATH": str(self.authority_key), "AUTHORITY_DB_ASSERTION_KID": "ws2-e2e-authority",
+            "AUTHORITY_DB_ASSERTION_KEY_PATH": str(self.authority_key), "AUTHORITY_DB_ASSERTION_KID": AUTHORITY_KID,
             "COMMERCE_PUBLIC_URL": self.urls["commerce"], "SHOPS_ON_MAP_RATE_MAX": "10000",
         }
         wcwd = self.dir / "wcwd"
@@ -224,19 +227,23 @@ class Stack:
                                 "--port", self.ports["commerce"]], self.cenv, ccwd)
         self.wait("weespas", f"{self.urls['weespas']}/health")
         self.wait("commerce", f"{self.urls['commerce']}/health")
-        # OD-30 at the database: an acceptance needs the authority's `building_review` assertion, verified by the
-        # Commerce database. Commerce's start-up installed the schema (and, on this single-role development database,
-        # the verifier); register the authority's review key id as an operator does (profile commerce-review). The
-        # presenter here is this stack's one database role — a production stack names commerce_references only.
+        # The Commerce database verifies the session authority's assertions (ops/db/assertions.py). Commerce's start-up
+        # installed the schema (and, on this single-role development database, the verifier); register the authority's
+        # public key as an operator does — under BOTH of its Commerce bindings (dev/e2e/assertion_keys.py):
+        #   ws2-e2e-authority          profile commerce-tenant   every tenant-scoped request (the first shop creation
+        #                              failed with "unknown key" while only the review id was registered)
+        #   ws2-e2e-authority.review   profile commerce-review   OD-30 acceptances
+        # The presenter is this stack's one database role — a production stack names commerce_app / commerce_references.
         from sqlalchemy import create_engine
         from PE.ops.db import assertions as A
-        prof = A.PROFILES["commerce-review"]
+        from assertion_keys import commerce_registrations, register, registered
         eng = create_engine(self.cluster.url("commerce"))
         try:
             with eng.begin() as c:
-                A.register_key(c, kid="ws2-e2e-authority.review", issuer=prof["issuer"], audience=prof["audience"],
-                               public_pem=self.authority_public_pem, purposes=prof["purposes"],
-                               presenters=[c.execute(text("SELECT session_user::text")).scalar()])
+                role = c.execute(text("SELECT session_user::text")).scalar()
+                self.commerce_key_plan = commerce_registrations(AUTHORITY_KID, presenter=role)
+                register(c, self.authority_public_pem, self.commerce_key_plan)
+                self.commerce_keys = registered(c, A.AUD_COMMERCE)
         finally:
             eng.dispose()
 
@@ -347,7 +354,7 @@ def build_twin(stack: Stack, work: Path):
     try:
         with su.begin() as c:                              # as an operator registers the authority's public key
             prof = A.PROFILES["twin-session"]
-            A.register_key(c, kid="ws2-e2e-authority", issuer=prof["issuer"], audience=prof["audience"],
+            A.register_key(c, kid=AUTHORITY_KID, issuer=prof["issuer"], audience=prof["audience"],
                            public_pem=stack.authority_public_pem, purposes=prof["purposes"],
                            presenters=list(prof["presenters"]))
     finally:
@@ -526,6 +533,17 @@ def run(stack: Stack, work: Path) -> dict:
     db, ops, B = build_twin(stack, work)
     far, near_far = point(SCENARIO["FAR"]), point((SCENARIO["FAR"][0] + 60, SCENARIO["FAR"][1] + 60, 0, 0))
     overlap, g_only = point((704, 1450, 16, 10)), point((700, 1450, 3, 10))
+
+    # M7 release-gate closure: the Commerce database holds the authority's key under BOTH bindings, each with its own
+    # purpose — what the database itself reports (pe_auth.issuer_key), against the authoritative profiles.
+    from PE.ops.db import assertions as DBA
+    tenant, review = DBA.PROFILES["commerce-tenant"], DBA.PROFILES["commerce-review"]
+    keys, role = stack.commerce_keys, stack.commerce_key_plan[0]["presenters"]
+    check("commerce DB: the authority's key is registered for the tenant purpose and, separately, for the review purpose",
+          keys == {AUTHORITY_KID: (tenant["issuer"], tenant["audience"], ("tenant",), role, True),
+                   AUTHORITY_KID + ".review": (review["issuer"], review["audience"], ("building_review",), role, True)}, keys)
+    check("commerce DB: neither registration carries the other's purpose (one key id = one purpose binding)",
+          all(len(v[2]) == 1 for v in keys.values()) and keys[AUTHORITY_KID][2] != keys[AUTHORITY_KID + ".review"][2], keys)
 
     print("[ws2-e2e] accounts, listings and shops through the HTTP APIs", flush=True)
     agent_a, agent_b, plain, staff, seller = (signup(stack, t) for t in ("agent-a", "agent-b", "user", "staff", "seller"))

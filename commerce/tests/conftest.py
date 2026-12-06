@@ -175,10 +175,16 @@ def _pg_template():
     from PE.commerce.services import reviewer_authority as _ra
     review_signer = dataclasses.replace(signer, kid=signer.kid + ".review")
     prefix = model.owner[: -len("commerce_owner")]
-    with create_engine(tmpl_url).begin() as c:
+    # (M8 / WP-C8 fix: this engine used to be left to the garbage collector — `with create_engine(...).begin()` —
+    # and its idle connection to the TEMPLATE then made `CREATE DATABASE … TEMPLATE` of the first tests fail with
+    # "source database is being accessed by other users" whenever the collector was late. It is disposed now, and
+    # the fixture checks below that nothing is left connected to the template.)
+    review_engine = create_engine(tmpl_url)
+    with review_engine.begin() as c:
         A.register_key(c, kid=review_signer.kid, issuer=A.ISSUER_AUTHORITY, audience=A.AUD_COMMERCE,
                        public_pem=public_pem, purposes=["building_review"],
                        presenters=[prefix + "commerce_references", model.readwrite[0]], max_lifetime_s=300)
+    review_engine.dispose()
     _ra.ASSERTION_SOURCE = lambda sub: review_signer.mint(audience=A.AUD_COMMERCE, purpose="building_review",
                                                           subject=sub, cnf=A.process_presenter().jwk())
     owner = create_engine(tmpl_url.set(username=model.migrator, password=None))
@@ -209,6 +215,19 @@ def _pg_template():
         P.apply_grants(c, model)
         assert P.audit(c, model) == []
     owner.dispose()
+    # A template can only be copied while nobody is connected to it: every engine above is disposed. (A backend
+    # takes a moment to exit after its client closed: a short, bounded wait — then the harness fails HERE, naming
+    # the cause, instead of in the first tests.)
+    import time as _time
+    deadline = _time.monotonic() + 10
+    while True:
+        with admin.connect() as c:
+            left = c.execute(text("SELECT count(*) FROM pg_stat_activity WHERE datname = :d "
+                                  "AND backend_type = 'client backend'"), {"d": name}).scalar()
+        if not left or _time.monotonic() > deadline:
+            break
+        _time.sleep(0.05)
+    assert left == 0, f"{left} connection(s) left open on the template database {name}: dispose every engine on it"
     yield admin, tmpl_url, name, model
     _t.ASSERTION_SOURCE = None
     _ra.ASSERTION_SOURCE = None

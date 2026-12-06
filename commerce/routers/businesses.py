@@ -23,6 +23,7 @@ from PE.commerce.core.auth import CommercePrincipal, require_scope
 from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas import business as schemas
 from PE.commerce.services import businesses
+from PE.commerce.core.permissions import OWNER_ACCOUNT, declare
 
 router = APIRouter(tags=["businesses"])
 
@@ -32,6 +33,7 @@ _NOT_FOUND = "Business or shop not found"            # uniform — never reveals
 
 
 @router.post("/businesses", response_model=schemas.BusinessOut, status_code=201)
+@declare("shop_profile.business.register", binding=OWNER_ACCOUNT)
 def create_business(
     body: schemas.BusinessCreate,
     db: Session = Depends(scoped_db),
@@ -50,6 +52,7 @@ def create_business(
 
 
 @router.get("/businesses", response_model=schemas.BusinessListOut)
+@declare("shop_profile.business.read", binding=OWNER_ACCOUNT)
 def my_businesses(
     db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
@@ -63,6 +66,7 @@ def my_businesses(
 
 
 @router.get("/businesses/{business_id}", response_model=schemas.BusinessOut)
+@declare("shop_profile.business.read", binding=OWNER_ACCOUNT)
 def get_business(
     business_id: str,
     db: Session = Depends(scoped_db),
@@ -76,6 +80,7 @@ def get_business(
 
 
 @router.get("/businesses/{business_id}/shops", response_model=schemas.BusinessShopsOut)
+@declare("shop_profile.business.read", binding=OWNER_ACCOUNT)
 def business_shops(
     business_id: str,
     db: Session = Depends(scoped_db),
@@ -92,6 +97,7 @@ def business_shops(
 
 
 @router.patch("/shops/{shop_id}/location", response_model=schemas.ShopLocationOut)
+@declare("shop_profile.location.update", binding=OWNER_ACCOUNT)
 def update_shop_location(
     shop_id: str,
     body: schemas.ShopLocationUpdate,

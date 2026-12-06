@@ -26,6 +26,8 @@ import LowStockCard from '../components/trade/seller/LowStockCard';
 import RankingCard from '../components/trade/seller/RankingCard';
 import ViewingCard from '../components/trade/seller/ViewingCard';
 import WeesStockCard from '../components/trade/seller/WeesStockCard';
+import TeamNav from '../components/trade/seller/team/TeamNav';
+import '../components/trade/seller/team/team.css';
 import PageMeta from '../components/ui/PageMeta';
 import type { ListingOut, ShopOut } from '../api/commerce';
 import './SellerConsolePage.css';
@@ -68,6 +70,9 @@ const SellerConsolePage: React.FC = () => {
         <Link to="/trade" className="seller-btn seller-btn--ghost">View feed</Link>
         {/* §F4: the investor market, one tap away from the seller's own WeesStock card. */}
         <Link to="/markets" className="seller-btn seller-btn--ghost">View markets</Link>
+        {/* M8 / WP-C8: staff and roles. Drawn from the backend's introspection — nothing for a person the
+            backend lists no authority (and no waiting invitation) for. */}
+        <TeamNav session={session} />
       </header>
 
       {sessionLoading && <p className="seller-console__state">Connecting…</p>}

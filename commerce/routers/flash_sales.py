@@ -18,6 +18,7 @@ from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.models.seller import Shop
 from PE.commerce.schemas.flash_sales import FlashSaleItem, FlashSalesResponse
 from PE.commerce.services import flash_sales, quick_buys
+from PE.commerce.core.permissions import DISCOVERY, declare
 
 router = APIRouter(prefix="/flash-sales", tags=["flash-sales"])
 
@@ -32,6 +33,7 @@ def _discount_percent(flash_price_cents: int, reference_cents: int) -> int:
 
 
 @router.get("", response_model=FlashSalesResponse)
+@declare(DISCOVERY)
 def get_flash_sales(
     lat: float | None = Query(default=None, ge=-90.0, le=90.0),
     lng: float | None = Query(default=None, ge=-180.0, le=180.0),

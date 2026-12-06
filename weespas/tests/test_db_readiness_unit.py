@@ -42,7 +42,11 @@ def test_role_model_counts_and_shape():
         assert m.with_prefix("x_").verifier == "x_" + m.verifier
     assert P.WEESPAS.readwrite == ("weespas_app", "weespas_worker") and P.WEESPAS.readonly == ("weespas_authority",)
     assert P.COMMERCE.readwrite == ("commerce_app", "commerce_sweeper", "commerce_references", "commerce_staff")
-    assert P.COMMERCE.readonly == ("commerce_ranking", "commerce_weesstock")
+    # WP-C8 (M8): the two read-only purpose roles became submitters of ONE table — they read as before and may INSERT
+    # only their own purpose record (service_purpose_records, AC-C8-8: every cross-shop service operation is recorded)
+    assert P.COMMERCE.readonly == () and P.COMMERCE.submitter_roles == ("commerce_ranking", "commerce_weesstock")
+    assert {r: P.COMMERCE.submitter_tables(r) for r in P.COMMERCE.submitter_roles} == {
+        "commerce_ranking": ("service_purpose_records",), "commerce_weesstock": ("service_purpose_records",)}
     for m in (P.WEESPAS, P.COMMERCE):
         assert m.owner not in m.login_roles and m.migrator in m.login_roles and m.backup in m.login_roles
         assert set(m.runtime).isdisjoint({m.owner, m.migrator, m.backup, m.verifier})
@@ -55,8 +59,10 @@ def test_role_model_counts_and_shape():
     # business_identity_events: the append-only audit of Commerce WP-C7 (M7, commit 3a43f04). The pin had not followed
     # the model — this suite failed on that commit as it stood.
     # building_reviewer_designations: append-only and migration-only since OD-27 / OD-28 (2026-12-05).
+    # permission_decisions, service_purpose_records: the attribution and purpose logs of WP-C8 (M8).
     assert set(P.COMMERCE.append_only) == {"order_events", "receipts", "business_identity_events",
-                                           "building_reviewer_designations"}
+                                           "building_reviewer_designations", "permission_decisions",
+                                           "service_purpose_records"}
     # every Weespas guard has its trigger SHAPE pinned (events + level), not only its name
     assert all(g.tgtype is not None for g in P.WEESPAS.guards)
     shapes = {}

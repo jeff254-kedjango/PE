@@ -223,7 +223,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(f"building_references: reviewer not verified: {exc.reason}", file=sys.stderr)
     try:
         from PE.commerce.core import tenancy
-        ctx = tenancy.purpose_session("references")      # OD-28: commerce_references, never the runtime role
+        ctx = tenancy.purpose_session("references", operation=f"building_references {args.command}")      # OD-28: commerce_references, never the runtime role
         db = ctx.__enter__()
     except Exception as exc:  # configuration / connection problems; production without the credential
         print(f"building_references: could not start: {exc}", file=sys.stderr)

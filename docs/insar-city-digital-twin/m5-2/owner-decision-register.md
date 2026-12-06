@@ -797,6 +797,24 @@ nothing in the roadmap is blocked as a whole by any of them (15 §16: what proce
 
 ## OD-27 — Commerce database tenant-isolation mechanism
 
+> **Reconciliation 2026-12-06 — the DIRECTION is Owner-approved (2026-12-05); this entry's "STILL OPEN" below is the
+> state of 2026-12-04 and is kept as history.** Source of the authorisation: the Project Owner's M7 hardening
+> assignment of 2026-12-05 and, restated, the M7 security-hardening assignment of 2026-12-06 (§3 "Commerce
+> authority"): *"Preserve the Owner-approved OD-27/OD-28 tenant-isolation design: PostgreSQL RLS is required for
+> private Commerce data; application-level authorization and scoped repositories remain in place; missing or invalid
+> scope fails closed; the application role must not bypass RLS or acquire another tenant's authority; buyer access to
+> their own orders, receipts and associated events must continue; cross-shop service access remains limited to
+> explicitly authorised purposes; do not create a general-purpose RLS bypass for `commerce_app`."*
+> **What that settles of the five decisions requested below:** (1) the mechanism — option (d): row-level security
+> for private data plus the scoped repository layer; (4) a buyer reads their own orders, receipts and events.
+> **Built on it** (M7, commits `8fe34b3` … `7b1ace5`; [`docs/commerce/tenant-isolation.md`](../../commerce/tenant-isolation.md)):
+> RLS ENABLED and FORCED on every Commerce table, the principal a database-verified assertion of the Weespas session
+> authority, policies derived from the principal's ownership (and, from WP-C8, its active memberships).
+> **Not separately ruled by the Owner — implemented as engineering choices inside the approved direction, open to
+> review:** (2) the tenant key (policies resolve business and shop from the verified principal; no client-chosen
+> key); (3) no scope column was added to `orders` / `receipts` / `order_events` (policies join through the seller /
+> shop); (5) the table owner IS bound (`FORCE ROW LEVEL SECURITY`).
+>
 > **2026-12-04 — STILL OPEN; the M7 spike's evidence is delivered (WP-C7, AC-C7-8).** Nothing was selected and
 > nothing was built into Commerce. Report: [`docs/commerce/isolation-options.md`](../../commerce/isolation-options.md);
 > script `dev/bench/commerce_isolation_spike.py`; evidence
@@ -838,6 +856,14 @@ nothing in the roadmap is blocked as a whole by any of them (15 §16: what proce
 
 ## OD-28 — `commerce_app` grants after isolation; cross-shop service identities
 
+> **Reconciliation 2026-12-06 — the DIRECTION is Owner-approved (2026-12-05; same source as OD-27 above: "cross-shop
+> service access remains limited to explicitly authorised purposes … no general-purpose RLS bypass for
+> `commerce_app`"); the "STILL OPEN" below is the state of 2026-12-04, kept as history.** Built on it: decision (6)
+> as option (a) — one login role per cross-shop purpose (`commerce_sweeper`, `commerce_references`, `commerce_staff`,
+> `commerce_ranking`, `commerce_weesstock`), each named only in its own policies; (7) `commerce_app` keeps table-wide
+> DML limited by the policies (not narrowed table by table) — an engineering choice inside the approved direction,
+> open to review. WP-C8 (M8) adds no new service role.
+>
 > **2026-12-04 — STILL OPEN; evidence delivered with OD-27's** ([`isolation-options.md`](../../commerce/isolation-options.md) §3, §4, §7).
 > **Measured:** a separate database role with its own `SELECT`-only policy read across businesses without a tenant
 > context, could not write, and the runtime role could not assume it; the table owner is not bound by row-level
@@ -996,8 +1022,8 @@ nothing in the roadmap is blocked as a whole by any of them (15 §16: what proce
 
 | ID | Decision | Depends on | Safe default in force |
 |---|---|---|---|
-| OD-27 | Commerce database tenant-isolation mechanism — **OPEN** *(2026-12-04: spike evidence delivered, five decisions requested — see the entry)* | OD-22 (parked PRIV-SHOP-06), M7 spike | application-level isolation only, as now |
-| OD-28 | `commerce_app` grants after isolation; service identities — **OPEN** *(2026-12-04: evidence delivered, two decisions requested — see the entry)* | OD-27 | one runtime role, as now |
+| OD-27 | Commerce database tenant-isolation mechanism — **DIRECTION APPROVED by the Owner 2026-12-05** (RLS for private data + scoped repositories; fail closed; buyer reads own records) and implemented in M7; three implementation details not separately ruled — see the entry's reconciliation note of 2026-12-06 (M8) *(was: OPEN, 2026-12-04)* | OD-22 (parked PRIV-SHOP-06), M7 spike | row-level security ENABLED + FORCED on every Commerce table (in force) |
+| OD-28 | `commerce_app` grants after isolation; service identities — **DIRECTION APPROVED by the Owner 2026-12-05** (cross-shop access only for explicitly authorised purposes; no general bypass) and implemented in M7 as one role per purpose — see the entry's reconciliation note of 2026-12-06 (M8) *(was: OPEN, 2026-12-04)* | OD-27 | five purpose roles besides `commerce_app` (in force) |
 | OD-29 | Permission catalogue Owner / Manager / Staff | — | minimal catalogue; nothing financial delegable |
 | OD-30 | ~~Manager appointment / removal~~ detailed governance rules of Manager appointment / removal; grant rules *(corrected 2026-12-04: that the Owner appoints or replaces the Manager is established, not open)* | OD-29 | Owner-only appointment |
 | OD-31 | Delegation caps and limits | — | mechanism without caps beyond scope, time, authority |

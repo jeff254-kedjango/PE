@@ -14,11 +14,13 @@ from PE.commerce.schemas.feed import FeedResponse, to_feed_item
 from PE.commerce.services import (
     catalog, engagement, feed as feed_service, proximity, reviews,
 )
+from PE.commerce.core.permissions import DISCOVERY, declare
 
 router = APIRouter(prefix="/feed", tags=["feed"])
 
 
 @router.get("", response_model=FeedResponse)
+@declare(DISCOVERY)
 def get_feed(
     lat: float = Query(..., ge=-90.0, le=90.0),
     lng: float = Query(..., ge=-180.0, le=180.0),

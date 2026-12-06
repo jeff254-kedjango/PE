@@ -14,11 +14,13 @@ from PE.commerce.core.config import settings
 from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas import review as schemas
 from PE.commerce.services import reviews
+from PE.commerce.core.permissions import DISCOVERY, SELF, declare
 
 router = APIRouter(tags=["reviews"])
 
 
 @router.post("/orders/{order_id}/review", response_model=schemas.ReviewOut, status_code=201)
+@declare(SELF)
 def create_review(
     order_id: str,
     body: schemas.ReviewCreate,
@@ -35,6 +37,7 @@ def create_review(
 
 
 @router.get("/sellers/{seller_id}/reviews", response_model=schemas.SellerReviewsPage)
+@declare(DISCOVERY)
 def seller_reviews(
     seller_id: str,
     cursor: str | None = Query(default=None),

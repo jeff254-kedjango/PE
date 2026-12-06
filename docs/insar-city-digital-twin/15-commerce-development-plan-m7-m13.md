@@ -929,6 +929,15 @@ Summary:
 ([`docs/commerce/isolation-options.md`](../commerce/isolation-options.md)); the register entries now carry its findings
 and the exact decisions requested of the owner. Nothing was selected.
 
+*Reconciliation 2026-12-06 (supersedes the status in the paragraph above and in the two table rows; both are kept as
+the history of 2026-12-04).* The **direction** of OD-27 and OD-28 was approved by the Project Owner on 2026-12-05 and
+restated in the M7 security-hardening assignment of 2026-12-06: PostgreSQL row-level security for private Commerce
+data with application authorisation and scoped repositories kept, fail closed, buyers keep access to their own
+records, cross-shop access only through explicitly authorised purposes, no general bypass for `commerce_app`. It is
+implemented (M7; [`docs/commerce/tenant-isolation.md`](../commerce/tenant-isolation.md)) and WP-C8 builds on it. The
+implementation details the Owner did not separately rule on are listed in the register entries. Still open for
+WP-C8: **OD-29** (the detailed permission grid) and the **details of OD-30**.
+
 Already open and referenced, not re-decided: OD-21 (ADC in M13), OD-22 (privacy policy status; its Commerce
 scheduling gap is answered for Commerce by this plan), OD-23 (exceptional access), OD-24 (retention), OD-25 (contact
 disclosure, PRIV-SHOP-04 / -07), OD-26 b (other notification channels).

@@ -7,6 +7,9 @@
 > that chose the direction: [isolation-options.md](isolation-options.md). Not built here (WP-C8 and later): the
 > Manager / Staff membership and permission catalogue, financial delegation, refunds, owner financial access,
 > payments.
+> **Update 2026-12-06 (M8 / WP-C8, engineering — not an owner acceptance).** Memberships, invitations, approvals,
+> the permission-decision log and the purpose log are built and under this mechanism: [shop-governance.md](shop-governance.md).
+> This document gained their rows in §2 and the purpose record in §3; nothing of the M7 mechanism was changed.
 
 ## 1. The mechanism
 
@@ -52,6 +55,18 @@ gains nothing by setting a principal.
 | `idempotency_keys` | actor (`split_part(scope, ':', 2) = P`) | own | own |
 | `listing_inquiries` | asker + the seller whose inbox it is | asker or seller; WeesStock: consenting sellers' count | asker inserts; seller marks read; the inbox's next sequence via `listing_inquiry_inbox_seq` |
 | `building_reviewer_designations` | platform / service (OD-30), append-only, migration-only | references role | owner (migration credential) only; guard refuses UPDATE / DELETE / TRUNCATE for every role |
+| `memberships` | governance (M8 / WP-C8) — history | the member (own rows); the business Owner | insert: the invited person, exactly as the pending invitation offered (guard); update: the Owner, revocation only, once (guard); no delete |
+| `membership_invitations` | governance — history | the invited person; the Owner | insert: the Owner, as itself; update: the Owner revokes, the invited person accepts (with its membership) or declines — once (guard); no delete |
+| `permission_approvals` | private-shop, **membership-derived** | the requester; the Owner; a Manager whose membership IN FORCE covers the shop | insert: an active member of that shop, as itself; update: Owner / covering Manager decide (another, verified person), Owner voids, requester cancels or uses once (guard); no delete |
+| `permission_decisions` | private-business (append-only) | the actor; the approver; the Owner | insert: the actor, as itself, where it owns the business or its membership in force covers the shop; a claimed approval must be valid (guard) |
+| `service_purpose_records` | platform / service (append-only; AC-C8-8) | no runtime role | insert: each purpose role, its own purpose under its real `session_user`; `commerce_app`: nothing |
+
+**M8 / WP-C8 — memberships.** Besides *my sellers / my businesses / my shops* the policies above know a **membership
+in force**: a row of `memberships` for the principal that is not revoked and not past its end at
+`statement_timestamp()` — business-wide (`shop_id` NULL) or for one shop. It is derived by the policy on every
+statement, never asserted and never cached in a setting: an ended or revoked membership opens nothing on the next
+statement of an open transaction. Details, the API and the safe-minimum choices:
+[shop-governance.md](shop-governance.md).
 
 No denormalised scope column was added to a financial table: `orders.seller_id`, `receipts.seller_id` /
 `buyer_uuid` and `order_events.order_id` reach the owner in one hop, which the measurement below shows is cheap
@@ -70,6 +85,13 @@ when the application also sends its predicate (it does: the scoped layer).
 | Sponsored-cap admin; staff comment moderation | platform moderation | shop_sponsored_cap_overrides (read / decide), listing_comments (hide) | private (shop) | `commerce_staff` (`COMMERCE_STAFF_DATABASE_URL`), after `require_staff` / staff role | readwrite grants; `pe_staff_*` | `decided_by` = staff sub; `commerce:staff` |
 | Demo seeders (`scripts/seed_*`, `services/trending_demo.py`, `viewer_demo.py`) | development data | all | — | development only (they refuse production); on a provisioned stack they need the owner / migration credential | owner policy | — |
 | Reviewer designation | the Owner's decision (OD-30) | building_reviewer_designations (insert) | platform | migration credential (owner role) only | migration-only + append-only guard | `recorded_by` = db login, database time |
+
+**Purpose record (M8 / WP-C8, AC-C8-8).** Besides `application_name`, every operation of the table above that runs
+through `tenancy.purpose_session` now appends a row to `service_purpose_records` (purpose, operation, the database's
+`session_user`, time) on the purpose's own connection before it runs — the sweeper only for a tick that expired
+orders. A policy admits a purpose role's own purpose only; `commerce_app` can neither write nor read the log. For
+that one INSERT the two read-only purposes (`commerce_ranking`, `commerce_weesstock`) became "submitters" of the role
+model: they read as before and write nothing else. No role was added.
 
 Production without a purpose's credential: that purpose is **refused** (API 503, CLI / sweeper exit 2 / no tick) —
 never run as `commerce_app`. Development (single-role stacks, SQLite) uses the caller's session.

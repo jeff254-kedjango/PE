@@ -24,7 +24,11 @@ Scope classes (the policy of each table: ``POLICIES``)
   buyer / user-scoped  the user's own rows: saved_listings, comment_likes, ranking_entitlements,
                        idempotency_keys (the user is the second segment of ``scope``), listing_inquiries
                        (+ the seller whose inbox it is).
-  platform / service   building_reviewer_designations (OD-30; read by the references role only).
+  platform / service   building_reviewer_designations (OD-30; read by the references role only);
+                       service_purpose_records (WP-C8: each purpose role appends its own purpose, nobody reads).
+  governance (WP-C8)   memberships, membership_invitations, permission_approvals, permission_decisions — the person,
+                       the business Owner, and (approvals) a Manager whose ACTIVE membership covers the shop:
+                       core/rls_governance.py.
 Public AGGREGATES over private rows (save counts, follower counts, like counts, a seller inbox's last sequence) are
 served by owner-owned views that expose counts only — never the rows (``VIEWS``).
 
@@ -250,6 +254,16 @@ POLICIES: tuple[Policy, ...] = (
     Policy("building_reviewer_designations", "pe_references_select", "SELECT", using="true", to="references"),
 )
 
+# --- shop governance (M8 / WP-C8): memberships, invitations, approvals, permission decisions, the purpose log ------
+# core/rls_governance.py holds them as literal SQL: the Owner is businesses.owner_user_uuid, a membership counts only
+# while it is in force at statement_timestamp(), and nothing is read from a setting.
+from PE.commerce.core.rls_governance import (  # noqa: E402
+    GOVERNANCE_GUARD_DDL, GOVERNANCE_GUARDS, GOVERNANCE_POLICIES,
+)
+
+POLICIES = POLICIES + tuple(Policy(table, name, command, using=using, check=check, to=to)
+                            for table, name, command, using, check, to in GOVERNANCE_POLICIES)
+
 # Aggregates of private rows that the public surfaces show (counts only). Owned by the owner role: a view reads its
 # tables with its OWNER's rights, and the owner's all-rows policy lets it count every row. Nothing but the
 # aggregate leaves the view.
@@ -440,7 +454,7 @@ def install(conn, model=None) -> dict:
         conn.execute(text(stmt))
     for name, query in VIEWS.items():
         conn.execute(text(f"CREATE OR REPLACE VIEW {name} AS {query}"))  # nosec B608: constants, quoted names
-    for stmt in (*GUARD_DDL, *REVIEW_GUARD_DDL):
+    for stmt in (*GUARD_DDL, *REVIEW_GUARD_DDL, *GOVERNANCE_GUARD_DDL):
         conn.execute(text(stmt))
     changed = 0
     for table in TABLES:

@@ -30,6 +30,7 @@ from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas import weesstock as weesstock_schemas
 from PE.commerce.schemas import weesstock_market as market_schemas
 from PE.commerce.services import credit_score, weesstock_market
+from PE.commerce.core.permissions import DISCOVERY, OWNER_ACCOUNT, declare
 
 router = APIRouter(tags=["weesstock"])
 
@@ -42,6 +43,7 @@ _NOT_FOUND = "Market entry not found"
 
 
 @router.get("/weesstock/me/listing", response_model=market_schemas.ListingToggleOut)
+@declare("shop_profile.weesstock_consent.read", binding=OWNER_ACCOUNT)
 def get_my_listing(
     db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
@@ -60,6 +62,7 @@ def get_my_listing(
 
 
 @router.post("/weesstock/me/listing", response_model=market_schemas.ListingToggleOut)
+@declare("shop_profile.weesstock_consent.manage", binding=OWNER_ACCOUNT)
 def set_my_listing(
     body: market_schemas.ListingToggleIn,
     db: Session = Depends(scoped_db),
@@ -78,6 +81,7 @@ def set_my_listing(
 
 
 @router.get("/weesstock/markets", response_model=market_schemas.MarketListOut)
+@declare(DISCOVERY)
 def markets(
     db: Session = Depends(scoped_db),
     _principal: CommercePrincipal = Depends(get_current_principal),
@@ -91,7 +95,7 @@ def markets(
     now = datetime.now(timezone.utc)
     # Other sellers' figures: the WeesStock purpose credential (OD-28), whose policies admit the orders,
     # receipts and inquiries of CONSENTING sellers only — the consent is the database's rule, not only this code's.
-    with tenancy.purpose_session("weesstock", fallback=db) as wdb:
+    with tenancy.purpose_session("weesstock", fallback=db, operation="market.list") as wdb:
         entries = weesstock_market.list_markets(wdb, now=now)
         return market_schemas.MarketListOut(
             entries=entries,
@@ -101,6 +105,7 @@ def markets(
 
 
 @router.get("/weesstock/markets/{seller_id}", response_model=market_schemas.MarketDetailOut)
+@declare(DISCOVERY)
 def market_detail(
     seller_id: str,
     db: Session = Depends(scoped_db),
@@ -112,7 +117,7 @@ def market_detail(
     confirms an unlisted seller exists. The profile is the SAME shape the seller sees on their
     own card, so the investor and the seller can never be told different numbers.
     """
-    with tenancy.purpose_session("weesstock", fallback=db) as wdb:      # OD-28 (see markets above)
+    with tenancy.purpose_session("weesstock", fallback=db, operation="market.detail") as wdb:      # OD-28 (see markets above)
         result = weesstock_market.market_detail(wdb, seller_id, now=datetime.now(timezone.utc))
     if result is None:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)

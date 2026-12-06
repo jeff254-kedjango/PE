@@ -17,7 +17,7 @@ from PE.twin.identity import admission as A
 from PE.twin.identity import lifecycle as L
 from PE.twin.identity import registration as R
 
-from .operations_support import REVIEWER, ops, reviewer_engine, ws1_runs, ws1_template  # noqa: F401
+from .operations_support import REVIEWER, designate_reviewers, ops, reviewer_engine, ws1_runs, ws1_template  # noqa: F401
 from .test_identity_matching import setup_scenarios
 from .test_identity_registry_ops import decide, integrity, match, register
 
@@ -41,6 +41,26 @@ def lineage(ops, wsp_id: str) -> list[dict]:
 
 def adjudication_row(ops, request_uid: str) -> dict:
     return ops.rows("SELECT to_jsonb(d) FROM identity_adjudication d WHERE request_uid = CAST(:r AS uuid)", r=request_uid)[0][0]
+
+
+def fixture_request(ops, proposal: dict, *, role: str, key: str, outcome: str, reason: str) -> str:
+    """TEST FIXTURE: an adjudication_request row written with the MIGRATION credential — the only writer twin 0021's
+    filing rule (verified, designated reviewer with a reviewer role) does not bind. It stands for a row that reached
+    the table in spite of that rule, so that the worker's own checks can be exercised."""
+    sha = J.request_sha256(proposal["proposal_uid"], proposal["evidence_fingerprint"], outcome, None, reason, {},
+                           REVIEWER["reviewer_subject"])
+    eng = ops.db.migration_engine()
+    try:
+        with eng.begin() as c:
+            return c.execute(text("""
+                INSERT INTO adjudication_request (idempotency_key, request_sha256, proposal_uid, evidence_fingerprint, outcome,
+                                                  reason, payload, reviewer_subject, reviewer_role, authorization_evidence)
+                VALUES (:k, :sha, CAST(:p AS uuid), :fp, :o, :r, '{}', :sub, :role, '{"authority": "TEST FIXTURE"}')
+                RETURNING request_uid::text"""),
+                             {"k": key, "sha": sha, "p": proposal["proposal_uid"], "fp": proposal["evidence_fingerprint"],
+                              "o": outcome, "r": reason, "sub": REVIEWER["reviewer_subject"], "role": role}).scalar()
+    finally:
+        eng.dispose()
 
 
 # ---- the five outcomes ---------------------------------------------------------------------------------------------
@@ -336,10 +356,19 @@ def test_duplicate_submissions_are_idempotent_and_conflicting_ones_cannot_both_a
     a2 = J.apply(w, first["request_uid"])                               # the worker restarted and saw the request again
     assert a1["status"] == a2["status"] == "applied" and a2["replay"] and a1["adjudication_uid"] == a2["adjudication_uid"]
     assert ops.scalar("SELECT count(*) FROM identity_adjudication") == 1 and ops.scalar("SELECT count(*) FROM identity_resolution") == 1
-    # a second reviewer decides the same evidence differently: recorded, refused, nothing changes
+    # a second reviewer decides the same evidence differently: recorded, refused, nothing changes. Twin 0021: the
+    # database files a request for a DESIGNATED reviewer only — until the second account is one, its request is refused
+    # at filing and nothing is on file
     other = {**REVIEWER, "reviewer_subject": "weespas-user-0099"}
-    late = J.submit(re, outcome="different", reason="I think they differ", idempotency_key="late-submit-001",
-                    proposal_uid=p["proposal_uid"], evidence_fingerprint=p["evidence_fingerprint"], **other)
+    file_late = lambda: J.submit(                                       # noqa: E731
+        re, outcome="different", reason="I think they differ", idempotency_key="late-submit-001",
+        proposal_uid=p["proposal_uid"], evidence_fingerprint=p["evidence_fingerprint"], **other)
+    with pytest.raises(J.AdjudicationNotAuthorised, match="not designated for identity_review"):
+        file_late()
+    assert ops.scalar("SELECT count(*) FROM adjudication_request") == 1
+    designate_reviewers(ops.db, other["reviewer_subject"])              # TEST FIXTURE: a second synthetic reviewer
+    late = file_late()
+    assert late["replay"] is False
     res = J.apply(w, late["request_uid"])
     assert res["status"] == "refused" and "already adjudicated as 'same'" in res["refusal"]
     assert ops.scalar("SELECT count(*) FROM identity_adjudication WHERE status = 'applied'") == 1
@@ -359,6 +388,8 @@ def test_concurrent_conflicting_decisions_one_is_applied_one_is_refused(ops):
     s = setup_scenarios(ops)
     p = ops.proposal(a_wsp=s["assets"]["DUP"].wsp_id, b_wsp=s["assets"]["DUP_M"].wsp_id)
     re = reviewer_engine(ops.db)
+    # four reviewers (twin 0021: each is the verified subject of its own request, and designated — TEST FIXTURE)
+    designate_reviewers(ops.db, *(f"weespas-user-{i:04d}" for i in range(4)))
     filed = []
     for i, (outcome, kind) in enumerate([("merge", "duplicate_correction"), ("different", None), ("merge", "duplicate_correction"),
                                          ("different", None)]):
@@ -381,6 +412,8 @@ def test_concurrent_conflicting_decisions_one_is_applied_one_is_refused(ops):
     [t.join() for t in threads]
     assert not errors
     assert sorted(r["status"] for r in results) == ["applied", "refused", "refused", "refused"]
+    assert ops.rows("SELECT reviewer_subject FROM adjudication_request ORDER BY 1") == [
+        (f"weespas-user-{i:04d}",) for i in range(4)]                   # four requests of four different reviewers
     assert ops.scalar("SELECT count(*) FROM identity_adjudication") == 4
     assert ops.scalar("SELECT count(*) FROM identity_adjudication WHERE status = 'applied'") == 1
     # whatever won, the registry is consistent with exactly that one decision
@@ -392,7 +425,7 @@ def test_concurrent_conflicting_decisions_one_is_applied_one_is_refused(ops):
 
 
 # ---- authorisation and the reviewer credential ---------------------------------------------------------------------
-def test_the_reviewer_credential_can_file_a_request_and_nothing_else(ops):
+def test_the_reviewer_credential_can_file_a_request_and_nothing_else(ops, monkeypatch):
     s = setup_scenarios(ops)
     p = ops.proposal(candidate_id=ops.candidate("SAME", "microsoft"), b_wsp=s["assets"]["SAME"].wsp_id)
     re = reviewer_engine(ops.db)
@@ -425,24 +458,54 @@ def test_the_reviewer_credential_can_file_a_request_and_nothing_else(ops):
         J.apply(re, filed["request_uid"])                               # it cannot apply its own request
     assert ops.scalar("SELECT count(*) FROM identity_adjudication") == 0 and ops.scalar("SELECT count(*) FROM identity_resolution") == 0
     re.dispose()
-    # the read-only API credential cannot even file one
+    # the read-only API credential cannot even file one. Twin 0021 refuses it twice over: it may not PRESENT a
+    # reviewer's session (the assertion verifier accepts the reviewer / contributor credentials only) …
     api = ops.db.api()
-    with pytest.raises(psycopg2.errors.InsufficientPrivilege):
-        J.submit(api, proposal_uid=p["proposal_uid"], evidence_fingerprint=p["evidence_fingerprint"], outcome="same",
-                 reason="the same house", idempotency_key="api-cred-000001", **REVIEWER)
+    args = dict(proposal_uid=p["proposal_uid"], evidence_fingerprint=p["evidence_fingerprint"], outcome="same",
+                reason="the same house", idempotency_key="api-cred-000001", **REVIEWER)
+    with pytest.raises(J.AdjudicationNotAuthorised, match=r"^database assertion refused: presenter$"):
+        J.submit(api, **args)
+    # … and without one (what production's read path has) it still holds no INSERT on the table — the refusal of M5.2
+    monkeypatch.setattr(J, "TEST_ASSERTION_SOURCE", None)
+    with pytest.raises(J.AdjudicationNotAuthorised, match=r"^permission denied for table adjudication_request$"):
+        J.submit(api, **args)
+    with pytest.raises(DBAPIError, match="permission denied for table adjudication_request") as denied:
+        with api.begin() as c:
+            c.execute(text("INSERT INTO adjudication_request (idempotency_key, request_sha256, proposal_uid, evidence_fingerprint, "
+                           "outcome, reason, reviewer_subject, reviewer_role, authorization_evidence) VALUES ('api-cred-000002', "
+                           ":sha, CAST(:p AS uuid), :fp, 'same', 'the same house', :sub, 'staff', '{}')"),
+                      {"sha": "0" * 64, "p": p["proposal_uid"], "fp": p["evidence_fingerprint"], "sub": REVIEWER["reviewer_subject"]})
+    assert isinstance(denied.value.orig, psycopg2.errors.InsufficientPrivilege)
     api.dispose()
+    assert ops.rows("SELECT idempotency_key FROM adjudication_request") == [("reviewer-cred-001",)]   # the reviewer's, only
 
 
 def test_a_request_from_a_role_that_does_not_review_is_refused_when_applied(ops):
     s = setup_scenarios(ops)
     p = ops.proposal(candidate_id=ops.candidate("SAME", "microsoft"), b_wsp=s["assets"]["SAME"].wsp_id)
     re, w = reviewer_engine(ops.db), ops.worker()
+    args = dict(proposal_uid=p["proposal_uid"], evidence_fingerprint=p["evidence_fingerprint"], outcome="same", reason="the same house")
     for i, role in enumerate(("user", "agent", "professional")):        # defence in depth behind the API's own check
-        filed = J.submit(re, proposal_uid=p["proposal_uid"], evidence_fingerprint=p["evidence_fingerprint"], outcome="same",
-                         reason="the same house", idempotency_key=f"role-check-{i:05d}", **{**REVIEWER, "reviewer_role": role})
-        res = J.apply(w, filed["request_uid"])
-        assert res["status"] == "refused" and "does not decide identity reviews" in res["refusal"]
+        # twin 0021: the DATABASE refuses such a request when it is FILED — the verified session's role is not a
+        # reviewer role (the account itself is a designated reviewer: it is the role that is refused) …
+        with pytest.raises(J.AdjudicationNotAuthorised, match=rf"^twin adjudication_request: role {role} is not a reviewer role$"):
+            J.submit(re, idempotency_key=f"role-check-{i:05d}", **args, **{**REVIEWER, "reviewer_role": role})
+        assert ops.scalar("SELECT count(*) FROM adjudication_request") == i     # nothing was filed (i fixture rows, below)
+        # … and the worker's own check is still behind it: a request row with that role that IS on file (written here
+        # with the migration credential, the one writer the filing rule does not bind — a TEST FIXTURE) is refused
+        # when it is applied, and recorded
+        uid = fixture_request(ops, p, role=role, key=f"role-fixture-{i:05d}", outcome="same", reason="the same house")
+        res = J.apply(w, uid)
+        assert res["status"] == "refused" and res["refusal"] == f"twin adjudication: role {role!r} does not decide identity reviews"
+    assert ops.rows("SELECT reviewer_role, status FROM identity_adjudication ORDER BY adjudication_seq") == [
+        ("user", "refused"), ("agent", "refused"), ("professional", "refused")]
+    # the worker checks the role against ITS configuration: a genuinely filed request of a role it is not configured
+    # to accept is refused as well
+    genuine = J.submit(re, idempotency_key=f"role-check-{99:05d}", **args, **REVIEWER)
+    res = J.apply(w, genuine["request_uid"], reviewer_roles=("admin",))
+    assert res["status"] == "refused" and res["refusal"] == "twin adjudication: role 'staff' does not decide identity reviews"
     assert ops.scalar("SELECT count(*) FROM identity_resolution") == 0
+    assert ops.scalar("SELECT count(*) FROM identity_adjudication WHERE status = 'applied'") == 0
     # the decision row must equal its request: a worker cannot record another outcome or another reviewer
     filed = J.submit(re, proposal_uid=p["proposal_uid"], evidence_fingerprint=p["evidence_fingerprint"], outcome="different",
                      reason="two houses", idempotency_key="tamper-check-001", **REVIEWER)

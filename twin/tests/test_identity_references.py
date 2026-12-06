@@ -634,7 +634,13 @@ def test_observations_of_a_dwelling_identifier_follow_the_restricted_gate(api):
     n = audits()
     assert err(api.get(path)) == (400, "invalid_request") and audits() == n       # a reviewer states why
     r = api.client.get(path, headers={**api.staff(), "X-Access-Reason": "checking a unit report (synthetic)"})
-    assert r.status_code == 200 and r.json()["observations"] == [] and audits() == n + 1
+    # twin 0021: a restricted read is two audited steps — the committed request (who asks, for what, why), then the read
+    assert r.status_code == 200 and r.json()["observations"] == [] and audits() == n + 2
+    trail = ops.rows("SELECT u.action, u.reason, a.wsp_id FROM restricted_access_audit u JOIN asset a USING (asset_uid) "
+                     "ORDER BY u.at")[n:]
+    assert trail == [(f"observations.{step}", "checking a unit report (synthetic)", dw["wsp_id"])
+                     for step in ("read_requested", "read_restricted")]
+    assert ops.scalar("SELECT count(DISTINCT (subject, role, request_id)) FROM restricted_access_audit") == 1   # one reviewer, one request
 
 
 def test_a_result_names_the_lifecycle_status_of_the_identity_it_reports(ops):

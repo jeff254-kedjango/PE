@@ -53,3 +53,19 @@ condition = "AND"
 regexTarget = "match"
 paths = ['''^twin/tests/test_identity_owner_decisions\.py$''']
 regexes = ['''^idempotency_key="after-withdrawal-0001"$''']
+
+[[allowlists]]
+description = "Twin 3D withdrawal tests: the idempotency key of a re-admission request made by a test — a request label the test chose (same kind as test_identity_owner_decisions.py above), not a secret. The exact text only."
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^twin/tests/test_tiles3d_withdrawal\.py$''']
+regexes = ['''^idempotency_key="after-withdrawal-3d-0001"$''']
+
+[[allowlists]]
+description = "Twin CSV-contribution contract-rule tests: the dataset key (a dataset NAME) declared for a SYNTHETIC UTF-16 fixture file that the validator must reject. Not a credential. The exact text only."
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^twin/tests/test_contribution_contract_rules\.py$''']
+regexes = ['''^dataset_key="synthetic-bom-16"$''']

@@ -14,6 +14,7 @@ from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas import engagement as schemas
 from PE.commerce.schemas.catalog import to_listing_out
 from PE.commerce.services import engagement
+from PE.commerce.core.permissions import DISCOVERY, OWNER_ACCOUNT, PLATFORM, SELF, declare
 
 router = APIRouter(tags=["engagement"])
 
@@ -28,6 +29,7 @@ def _page_size(limit: int | None) -> int:
 # ----------------------------- saves -----------------------------
 
 @router.post("/listings/{listing_id}/save", response_model=schemas.SaveToggleOut)
+@declare(SELF)
 def toggle_save(
     listing_id: str,
     db: Session = Depends(scoped_db),
@@ -42,6 +44,7 @@ def toggle_save(
 
 
 @router.get("/me/saves", response_model=schemas.SavedListingPage)
+@declare(SELF)
 def my_saves(
     cursor: str | None = Query(default=None),
     limit: int | None = Query(default=None, gt=0),
@@ -62,6 +65,7 @@ def my_saves(
 # ----------------------------- inquiries -----------------------------
 
 @router.post("/listings/{listing_id}/inquiries", response_model=schemas.InquiryOut, status_code=201)
+@declare(SELF)
 def create_inquiry(
     listing_id: str,
     body: schemas.InquiryCreate,
@@ -78,6 +82,7 @@ def create_inquiry(
 
 
 @router.get("/me/inquiries", response_model=schemas.InquiryPage)
+@declare("customers.inquiry.read", binding=OWNER_ACCOUNT)
 def my_inquiries(
     cursor: str | None = Query(default=None),
     limit: int | None = Query(default=None, gt=0),
@@ -106,6 +111,7 @@ def my_inquiries(
 
 
 @router.patch("/inquiries/{inquiry_id}/read", status_code=204)
+@declare("customers.inquiry.mark_read", binding=OWNER_ACCOUNT)
 def mark_read(
     inquiry_id: str,
     db: Session = Depends(scoped_db),
@@ -119,6 +125,7 @@ def mark_read(
 # ----------------------------- comments (public thread) -----------------------------
 
 @router.post("/listings/{listing_id}/comments", response_model=schemas.CommentOut, status_code=201)
+@declare(SELF)
 def create_comment(
     listing_id: str,
     body: schemas.CommentCreate,
@@ -139,6 +146,7 @@ def create_comment(
 
 
 @router.get("/listings/{listing_id}/comments", response_model=schemas.CommentPage)
+@declare(DISCOVERY)
 def list_comments(
     listing_id: str,
     cursor: str | None = Query(default=None),
@@ -166,6 +174,7 @@ def list_comments(
 
 
 @router.patch("/comments/{comment_id}/hidden", status_code=204)
+@declare("reputation.comment.moderate", binding=OWNER_ACCOUNT, also=(PLATFORM,))
 def moderate_comment(
     comment_id: str,
     body: schemas.CommentModerate,
@@ -181,6 +190,7 @@ def moderate_comment(
 
 
 @router.post("/comments/{comment_id}/like", response_model=schemas.CommentLikeToggleOut)
+@declare(SELF)
 def toggle_comment_like(
     comment_id: str,
     db: Session = Depends(scoped_db),

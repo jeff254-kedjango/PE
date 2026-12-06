@@ -135,9 +135,20 @@ def test_the_real_authority_client_speaks_the_weespas_protocol_and_fails_closed(
     auth = SessionAuthority("http://weespas.internal:8000/", "twin-secret", transport=httpx.MockTransport(weespas))
     payload = {"sub": "u-1", "sid": "s-1"}
     seen["answer"] = httpx.Response(200, json={"active": True, "sub": "u-1", "sid": "s-1", "ae": 0, "role": "staff"})
+    # M7 security hardening: the answer may carry the authority's DATABASE assertion (none in this answer), and the
+    # request names THIS process's presenter key, which the authority binds into it (ops/db/assertions.py)
+    from PE.ops.db import assertions as DBA
     assert auth.introspect("the-token", payload) == {"sub": "u-1", "sid": "s-1", "role": "staff", "authority": "weespas",
-                                                     "capabilities": ()}      # Weespas sends none today
-    assert (seen["path"], seen["secret"], seen["body"]) == ("/internal/auth/introspect", "twin-secret", {"token": "the-token"})
+                                                     "capabilities": (), "db_assertion": None}   # Weespas sends no capabilities today
+    assert (seen["path"], seen["secret"], seen["body"]) == ("/internal/auth/introspect", "twin-secret",
+                                                            {"token": "the-token", "cnf": DBA.process_presenter().jwk()})
+    seen["answer"] = httpx.Response(200, json={"active": True, "sub": "u-1", "sid": "s-1", "ae": 0, "role": "staff",
+                                               "db_assertion": "a" * 40})
+    assert auth.introspect("the-token", payload)["db_assertion"] == "a" * 40
+    seen["answer"] = httpx.Response(200, json={"active": True, "sub": "u-1", "sid": "s-1", "ae": 0, "role": "staff",
+                                               "db_assertion": 7})        # a malformed assertion: no answer (fail closed)
+    with pytest.raises(AuthorityUnavailable):
+        auth.introspect("the-token", payload)
     seen["answer"] = httpx.Response(200, json={"active": False})
     assert auth.introspect("the-token", payload) is None
     for answer in (httpx.Response(200, json={"active": True, "sub": "someone-else", "sid": "s-1", "role": "admin"}),   # another subject
@@ -155,7 +166,8 @@ def test_the_real_authority_client_speaks_the_weespas_protocol_and_fails_closed(
         SessionAuthority("http://weespas.internal", "s", transport=httpx.MockTransport(unreachable)).introspect("t", payload)
     with pytest.raises(AuthorityUnavailable, match="not configured"):
         SessionAuthority("", "", required=True).introspect("t", payload)
-    assert auth.stats() == {"decisions": 10, "active": 1, "inactive": 1, "unavailable": 8}
+    # (+ one active and one unavailable: the two database-assertion answers above)
+    assert auth.stats() == {"decisions": 12, "active": 2, "inactive": 1, "unavailable": 9}
     seen["answer"] = httpx.Response(200, json={"status": "ok"})
     assert auth.health() == (True, "ok") and (seen["path"], seen["secret"]) == ("/internal/auth/health", "twin-secret")
     seen["answer"] = httpx.Response(503)
@@ -422,9 +434,11 @@ def test_restricted_dwellings_never_leave_through_lookup_and_reading_them_is_aud
     full = r.json()
     assert r.status_code == 200 and full["restricted_relations"] == "included"
     assert sorted(c["child_wsp_id"] for c in full["children"]) == sorted([part["wsp_id"], dw["wsp_id"]])
-    assert ops.rows("SELECT subject, role, action, reason, request_id, recorded_by FROM restricted_access_audit") == [
-        ("weespas-user-0042", "staff", "hierarchy.read_restricted", "resolving a duplicate unit report (synthetic)", "req-audit-0001",
-         ops.rows("SELECT rolname FROM pg_roles WHERE rolname LIKE '%twin_reviewer'")[0][0])]
+    # twin 0021: the committed request, then the read — both attributed to the verified reviewer
+    recorder = ops.rows("SELECT rolname FROM pg_roles WHERE rolname LIKE '%twin_reviewer'")[0][0]
+    assert ops.rows("SELECT subject, role, action, reason, request_id, recorded_by FROM restricted_access_audit ORDER BY at") == [
+        ("weespas-user-0042", "staff", action, "resolving a duplicate unit report (synthetic)", "req-audit-0001", recorder)
+        for action in ("hierarchy.read_requested", "hierarchy.read_restricted")]
     # with the audit path unavailable the restricted read is refused, not served unrecorded
     no_review = Api(ops, api.keys, review=False)
     try:
@@ -434,7 +448,7 @@ def test_restricted_dwellings_never_leave_through_lookup_and_reading_them_is_aud
         assert no_review.get(f"/v1/assets/{b.wsp_id}/hierarchy").json()["restricted_relations"] == "not_disclosed"
     finally:
         no_review.close()
-    assert ops.scalar("SELECT count(*) FROM restricted_access_audit") == 1
+    assert ops.scalar("SELECT count(*) FROM restricted_access_audit") == 2          # unchanged: the request and the read above
 
 
 # ---- proposals and evidence ----------------------------------------------------------------------------------------

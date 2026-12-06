@@ -14,6 +14,7 @@ from PE.commerce.core.config import settings
 from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas import order as schemas
 from PE.commerce.services import settlement
+from PE.commerce.core.permissions import OWNER_ACCOUNT, SELF, declare
 
 router = APIRouter(tags=["orders"])
 
@@ -44,6 +45,7 @@ def _require_party(db: Session, order, principal: CommercePrincipal):
 # ----------------------------- state-changing -----------------------------
 
 @router.post("/orders", response_model=schemas.OrderOut, status_code=201)
+@declare(SELF)
 def open_order(
     body: schemas.OrderOpen,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
@@ -58,6 +60,7 @@ def open_order(
 
 
 @router.post("/orders/{order_id}/counter", response_model=schemas.OrderOut)
+@declare("sales.order.negotiate", binding=OWNER_ACCOUNT, also=(SELF,))
 def counter(
     order_id: str,
     body: schemas.CounterBody,
@@ -73,6 +76,7 @@ def counter(
 
 
 @router.post("/orders/{order_id}/accept", response_model=schemas.OrderOut)
+@declare("sales.order.negotiate", binding=OWNER_ACCOUNT, also=(SELF,))
 def accept(
     order_id: str,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
@@ -85,6 +89,7 @@ def accept(
 
 
 @router.post("/orders/{order_id}/cancel", response_model=schemas.OrderOut)
+@declare("sales.order.cancel", binding=OWNER_ACCOUNT, also=(SELF,))
 def cancel(
     order_id: str,
     db: Session = Depends(scoped_db),
@@ -97,6 +102,7 @@ def cancel(
 
 
 @router.post("/orders/{order_id}/settle", response_model=schemas.OrderOut)
+@declare(SELF)
 def settle(
     order_id: str,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
@@ -111,6 +117,7 @@ def settle(
 # ----------------------------- reads -----------------------------
 
 @router.get("/orders/{order_id}", response_model=schemas.OrderDetail)
+@declare("sales.order.read", binding=OWNER_ACCOUNT, also=(SELF,))
 def get_order(
     order_id: str,
     db: Session = Depends(scoped_db),
@@ -128,6 +135,7 @@ def get_order(
 
 
 @router.get("/me/orders", response_model=schemas.OrderPage)
+@declare("sales.order.read", binding=OWNER_ACCOUNT, also=(SELF,))
 def my_orders(
     role: str = Query(default="buyer", pattern="^(buyer|seller)$"),
     cursor: str | None = Query(default=None),

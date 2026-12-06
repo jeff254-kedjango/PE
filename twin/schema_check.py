@@ -52,6 +52,8 @@ TABLES_BY_VERSION = {
     21: ("twin_operator_designation", "restricted_read_request", "match_label_set_legacy"),
     # 22 adds no table: row-level security on contribution_submission and twin_operator_designation for the
     # contribution credential (contribution_row_security_findings below).
+    # 23 (M8 flood screening): the register of flood screening products with their scenario contract.
+    23: ("flood_product",),
 }
 # The spatial indexes queries depend on: (version, index, table, access method).
 SPATIAL_INDEXES = (
@@ -63,6 +65,7 @@ SPATIAL_INDEXES = (
     (5, "ix_hydro_river_geom", "hydro_river", "gist"),
     (5, "ix_raster_asset_footprint", "raster_asset", "gist"),
     (6, "ix_m4_candidate_geom", "m4_candidate", "gist"),
+    (23, "ix_flood_product_footprint", "flood_product", "gist"),
 )
 
 

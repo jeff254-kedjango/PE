@@ -193,10 +193,13 @@ def _snapshot(url: str) -> dict:
     insp = inspect(eng)
     out: dict = {"counts": {}}
     with eng.connect() as c:
-        # tables NEW in or after M7 (2026-12-05: + building_reviewer_designations, OD-30) — not pre-M7 data
+        # tables NEW in or after M7 (2026-12-05: + building_reviewer_designations, OD-30; M8 / WP-C8: + the five
+        # shop-governance tables, whose own upgrade test is tests/test_governance_migration.py) — not pre-M7 data
         for table in sorted(set(insp.get_table_names()) - {"spatial_ref_sys", "businesses",
                                                              "business_identity_events", "shop_building_reviews",
-                                                             "building_reviewer_designations"}):
+                                                             "building_reviewer_designations", "memberships",
+                                                             "membership_invitations", "permission_approvals",
+                                                             "permission_decisions", "service_purpose_records"}):
             out["counts"][table] = c.execute(text(f"SELECT count(*) FROM {table}")).scalar()   # nosec B608
         cast = "CAST({} AS TEXT)" if eng.dialect.name == "sqlite" else "{}::text"
         shop_cols = ", ".join(cast.format(col) if col in ("created_at", "building_identity_checked_at") else col

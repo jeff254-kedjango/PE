@@ -46,6 +46,8 @@ from PE.commerce.routers.shop_ranking import router as shop_ranking_router
 from PE.commerce.routers.shop_views import router as shop_views_router
 # WeesStock F4: investor-facing market (consent-gated discovery/analytics — no transactions).
 from PE.commerce.routers.weesstock import router as weesstock_router
+from PE.commerce.routers.governance import router as governance_router
+from PE.commerce.core import permissions
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +86,13 @@ async def lifespan(_app: FastAPI):
             "commerce starting with auth DISABLED (no JWT public key) — dev only; "
             "every protected endpoint will return 503 until a key is provisioned."
         )
+    # OD-29: an Owner-APPROVED permission grid, if one is configured — a proposal, an unapproved file or one that
+    # touches a governance / approval / financial permission refuses the start (core/permissions.py validate_grid).
+    if settings.commerce_permission_grid_file.strip():
+        grid = permissions.load_grid_file(settings.commerce_permission_grid_file.strip())
+        permissions.apply_grid(grid)
+        logger.warning("commerce: permission grid in force: %s (%d permission(s) adjusted)",
+                       grid.approval_reference, len(grid.outcomes))
     # Schema (DATABASE_SCHEMA_STARTUP, config.py): "create" builds / upgrades it (development);
     # "verify" (production) changes nothing and refuses to start unless it is complete and the
     # connection is a restricted runtime role (core/schema_check.py, ops/README.md).
@@ -157,6 +166,7 @@ app.add_middleware(RequestContext)
 
 
 @app.get("/health/ready", tags=["health"])
+@permissions.declare(permissions.PUBLIC)
 def readiness():
     """200 only when this instance can serve: its database answers, Redis answers (every money
     action checks the denylist there and fails closed without it), and start-up created or verified
@@ -186,6 +196,7 @@ def readiness():
 
 
 @app.get("/health", tags=["health"])
+@permissions.declare(permissions.PUBLIC)
 def health() -> dict:
     # `authorization` lets an operator confirm every instance runs the M3 enforcement path
     # (a pre-M3 instance does not report it) — SECURITY.md §11.12 rollout.
@@ -194,6 +205,7 @@ def health() -> dict:
 
 
 @app.get("/health/authority", tags=["health"])
+@permissions.declare(permissions.PUBLIC)
 def authority_health():
     """Readiness: can this instance obtain session decisions right now? 503 → every
     authenticated request is being refused (fail closed). Counts only, no tokens."""
@@ -217,3 +229,9 @@ app.include_router(search_router, prefix="/api/v1", tags=["search"])
 app.include_router(shop_ranking_router, prefix="/api/v1", tags=["ranking"])
 app.include_router(shop_views_router, prefix="/api/v1", tags=["shop-views"])
 app.include_router(weesstock_router, prefix="/api/v1", tags=["weesstock"])
+# M8 / WP-C8: memberships, invitations, approvals and permission introspection (routers/governance.py).
+app.include_router(governance_router, prefix="/api/v1", tags=["governance"])
+
+# AC-C8-6: every route declares its permission (core/permissions.py). An application with an undeclared route does
+# not start — it is refused here, at import, not found later.
+permissions.check_routes(app)

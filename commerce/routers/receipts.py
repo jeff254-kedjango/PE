@@ -13,11 +13,13 @@ from PE.commerce.core.config import settings
 from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas import receipt as schemas
 from PE.commerce.services import receipts, settlement
+from PE.commerce.core.permissions import OWNER_ACCOUNT, SELF, declare
 
 router = APIRouter(tags=["receipts"])
 
 
 @router.get("/orders/{order_id}/receipt", response_model=schemas.ReceiptOut)
+@declare("records.receipt.read", binding=OWNER_ACCOUNT, also=(SELF,))
 def get_order_receipt(
     order_id: str,
     db: Session = Depends(scoped_db),
@@ -39,6 +41,7 @@ def get_order_receipt(
 
 
 @router.get("/me/receipts", response_model=schemas.ReceiptPage)
+@declare("records.receipt.read", binding=OWNER_ACCOUNT, also=(SELF,))
 def my_receipts(
     role: str = Query(default="buyer", pattern="^(buyer|seller)$"),
     cursor: str | None = Query(default=None),

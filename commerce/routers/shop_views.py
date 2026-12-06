@@ -41,6 +41,7 @@ from PE.commerce.models.seller import Seller, Shop
 from PE.commerce.schemas import shop_views as shop_view_schemas
 from PE.commerce.services import live_viewers as live_svc
 from PE.commerce.services import shop_views as svc
+from PE.commerce.core.permissions import OWNER_ACCOUNT, SELF, declare
 
 # Anon-tolerant bearer — the heartbeat endpoint fails-OPEN (a signed-out viewer must be able
 # to ping). Signed-in tokens are still verified with the FULL discipline of the shared
@@ -108,6 +109,7 @@ _scoped_db_optional = tenancy.scoped_db_for(_optional_principal)
     response_model=shop_view_schemas.HeartbeatOut,
     status_code=200,
 )
+@declare(SELF)
 def record_heartbeat(
     body: shop_view_schemas.HeartbeatIn,
     shop_id: str = Path(..., min_length=1),
@@ -151,6 +153,7 @@ def record_heartbeat(
     "/{shop_id}/live-count",
     response_model=shop_view_schemas.LiveCountOut,
 )
+@declare("customers.presence.read", binding=OWNER_ACCOUNT)
 def live_count(
     shop_id: str = Path(..., min_length=1),
     db: Session = Depends(scoped_db),
@@ -174,6 +177,7 @@ def live_count(
     "/{shop_id}/live-viewers",
     response_model=shop_view_schemas.LiveViewersOut,
 )
+@declare("customers.presence.read", binding=OWNER_ACCOUNT)
 def live_viewers(
     shop_id: str = Path(..., min_length=1),
     db: Session = Depends(scoped_db),
@@ -220,6 +224,7 @@ def live_viewers(
     "/{shop_id}/view-history",
     response_model=shop_view_schemas.ViewHistoryOut,
 )
+@declare("customers.presence.read", binding=OWNER_ACCOUNT)
 def view_history(
     shop_id: str = Path(..., min_length=1),
     since: Optional[datetime] = Query(default=None),
@@ -257,6 +262,7 @@ def view_history(
     response_model=shop_view_schemas.PromoteAllOut,
     status_code=200,
 )
+@declare("catalogue.promotion.manage", binding=OWNER_ACCOUNT)
 def promote_all(
     shop_id: str = Path(..., min_length=1),
     duration_seconds: int = Query(..., gt=0),

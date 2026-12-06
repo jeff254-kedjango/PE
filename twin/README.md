@@ -12,6 +12,7 @@ implementation candidate, see docs/insar-city-digital-twin/14). 2D vector tiles 
 | M2 spatial core: database, roles, migrations, provenance / observation contract, InSAR publication boundary | **Implemented and verified** |
 | M3 environmental layers | technical **ACCEPTED WITH LIMITATIONS** (2026-11-24); distribution **NOT CLEARED** (legal review pending) — details below |
 | Rainfall: TAMSAT 3.1 and NASA GPM IMERG V07B as separate layers (migration 0011, `ingest_rainfall.py`, `../dev/rainfall/`) | TAMSAT **implemented and verified on real acquired data** (2020; 2026-12-01, incl. ingestion of the real bundle into a disposable twin database); IMERG **implemented, verified on synthetic fixtures only** (no NASA Earthdata account) — `../dev/rainfall/README.md` |
+| M8 flood-hazard regional screening (migration 0023, `ingest_flood.py`, `flood_contract.py`, `api/flood.py`, `../dev/flood/`) | **implemented; one real regional run produced (2026-12-06) — UNVALIDATED**: terrain screening indices at 30 m ("regional") for the three counties and one TAMSAT 3.1 rainfall-input product per county (2020 only); return period **not established**; CSI validation **NOT VERIFIED** (no independently mapped event extent); coastal inundation, scenario hazard, IMERG, drainage: explicit `not_acquired` / `unavailable` states — `../docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md` |
 | M4 building inventory | **implemented and executed on real data; not accepted** (no reference sample) — `inventory/README.md` |
 | M5.1 identity foundation, M5.2 WS1 identity operations, twin API, review workbench | **implemented**; engineering verification in progress (`../docs/insar-city-digital-twin/engineering-acceptance-register.md`); **not owner-accepted** |
 | M5.2 Workstream 2 (Weespas listings, Commerce shops, InSAR references → `wsp:` identities; migrations `0013`, `0014`) | **implemented (committed by the owner as `1a7ef10`) and verified in CI** — suites on SQLite and PostgreSQL, and the release-tier cross-service check over real processes (2026-12-02; hardening uncommitted); **NOT ACCEPTED**; no real record linked — [13](../docs/insar-city-digital-twin/13-m5-2-ws2-application-integration.md) |
@@ -39,6 +40,7 @@ exists (ADR-0014). It already holds the provenance, generation and validate-then
 | `publish_insar.py` | The publication boundary: a validated InSAR generation → the twin, with a mandatory `--expect-origin` |
 | `ingest_m3.py` | M3 integration: ingests the validator's bundle (`dev/m3qa`) — boundaries of both sources with a code crosswalk, catchments, processing extents, coverage, lineage — only for layers whose QA gate passed |
 | `migrations/0011_rainfall_providers.sql`, `ingest_rainfall.py` | **Rainfall (ADR-0013)**: the TAMSAT 3.1 and NASA GPM IMERG V07B data sources and the `PE_RAINFALL_DATA_ROOT` storage area; ingestion of a validated `pe-rainfall-bundle/1` (one layer per provider, never merged) — `../dev/rainfall/README.md` |
+| `migrations/0023_m8_flood_screening.sql`, `flood_contract.py`, `ingest_flood.py`, `api/flood.py` | **M8 flood-hazard regional screening**: the `flood_product` register (the database holds the scenario contract: regional-screening class only, "regional" label from 30 m, scenario + date mandatory, return period "not established" unless established with its basis, validation NOT VERIFIED unless a CSI is measured against independent real evidence); the flood-layer contract with the state, reason and external dependency of every layer that has no data; ingestion of a `pe-flood-bundle/1` written by `../dev/flood/` (lineage, products, coverage per layer × county × dimension — missing data recorded as missing); `GET /v1/flood/coverage`, `/v1/flood/products`, `/v1/flood/at` — coverage states and scenario metadata, never a hazard value |
 | `inventory/` | **M4 county-wide building inventory** (batch; DuckDB over GeoParquet, no database server): source ingestion with full accounting, cross-source match / duplicate / merge diagnostics, run-scoped candidates, the 05 §6.1 quality assessor and its reference-data contract — `inventory/README.md` (the M4 record; a separate `10-m4-…` document was never written) |
 | `migrations/0006_m5_identity_evidence.sql`, `0007_m5_identity_admission.sql`, `0008_m5_identity_hardening.sql` | **M5.1**: the M4 evidence (source records with deterministic occurrence keys, candidates, members, every evaluated pair, run provenance), the identifier ledger, admission policies and decisions, lifecycle and lineage safeguards |
 | `identity/` | **M5.1 permanent asset identity foundation**: resumable, verifiable import of an M4 run (`python -m PE.twin.identity import`), controlled and idempotent admission of a candidate into `asset` under an approved policy, lifecycle operations. No policy is installed: nothing is admitted until the owner approves one. *(Corrected 2026-12-04: D-1 and D-2 were approved on 4 December 2026; migration `0015` installs the production admission policies, the matching authorisation and the automatic operating mode — `identity/README.md`.)* See `identity/README.md` and `docs/insar-city-digital-twin/11-m5-1-identity-foundation.md` |
@@ -60,6 +62,32 @@ Design and evidence: `docs/insar-city-digital-twin/08-m2-spatial-foundation.md`.
 ---
 
 ## Record by milestone (moved from the root README, 2026-11-30)
+
+### M8 — flood-hazard regional screening
+
+Method, limits, outputs and what is blocked: `../docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md`.
+
+```bash
+# 1. the screening run (system Python with GDAL, like dev/m3qa and dev/rainfall) — reads the accepted M3 derived
+#    products and a VALIDATED rainfall bundle, writes a NEW run directory; nothing is downloaded
+cd dev && /usr/bin/python3 -m flood run --out ~/.local/share/pe-m8-flood --data-root ~/.local/share/pe-m3-inputs \
+    --rainfall-bundle <rainfall root>/bundles/rainfall-bundle-<id>.json --rainfall-root <rainfall root>
+/usr/bin/python3 -m flood verify ~/.local/share/pe-m8-flood/runs/<run id>
+
+# 2. registration in the twin (after the M3 ingestion: a flood bundle never creates geography)
+export TWIN_DATABASE_URL=postgresql+psycopg2://twin_worker@db:5432/twin
+python -m PE.twin.ingest_flood <run dir>/flood-bundle.json --run-dir <run dir>
+python -m PE.twin.ingest_flood --coverage-only        # only the states of layers that have no product
+```
+
+- Every product is a **regional screening** index (30 m): not a validated hydraulic model, not a site-level depth, not
+  an authoritative warning. Return period: **not established**. Validation against mapped event extents: **NOT VERIFIED**.
+- The API returns a coverage **state** per layer and county (ADR-0009) and scenario metadata — never a hazard value. A
+  layer without data answers `not_acquired` / `unavailable` with its reason and external dependency; that is never a
+  statement of low or no hazard.
+- TAMSAT 3.1 and IMERG V07B are separate products; TAMSAT is acquired for 2020 only; IMERG is not acquired. CHIRPS is
+  not used.
+- Tests: `dev/flood/tests` (system Python), `tests/test_ingest_flood.py`, `tests/test_twin_api_flood.py`.
 
 ### M3 — environmental and geographic foundation (digital twin)
 

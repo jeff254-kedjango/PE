@@ -64,7 +64,7 @@ def test_upgrade_from_the_m2_m3_baseline_keeps_every_object_and_row(new_twin):
     after_counts = table_counts(db.superuser(), ("asset", "asset_geometry_version", "observation", "provenance", "data_source"))
     assert {k: after_counts[k] for k in ("asset", "asset_geometry_version", "observation", "provenance")} == \
            {k: counts[k] for k in ("asset", "asset_geometry_version", "observation", "provenance")}
-    assert after_counts["data_source"] == counts["data_source"] + 8            # Microsoft footprints, M4 candidates; TAMSAT, IMERG; 0013: the three native reference namespaces (M5.2 WS2); 0015: project-held footprints (Owner decision D-1, 2026-12-04)
+    assert after_counts["data_source"] == counts["data_source"] + 9            # Microsoft footprints, M4 candidates; TAMSAT, IMERG; 0013: the three native reference namespaces (M5.2 WS2); 0015: project-held footprints (Owner decision D-1, 2026-12-04); 0023: the M8 flood screening source
     assert rows(db.superuser(), "SELECT wsp_id, asset_uid::text, status FROM asset ORDER BY 1") == ids
     # identities issued before the upgrade are on the ledger
     assert rows(db.superuser(), "SELECT wsp_id, asset_uid::text FROM wsp_identity_ledger ORDER BY 1") == [(w, u) for w, u, _ in ids]

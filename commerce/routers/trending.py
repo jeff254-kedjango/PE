@@ -18,11 +18,13 @@ from PE.commerce.core.auth import CommercePrincipal, get_current_principal
 from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas.trending import TrendingSlate, to_trending_slate
 from PE.commerce.services import trending, trending_cache
+from PE.commerce.core.permissions import DISCOVERY, declare
 
 router = APIRouter(prefix="/trending", tags=["trending"])
 
 
 @router.get("", response_model=TrendingSlate)
+@declare(DISCOVERY)
 def get_trending(
     lat: float = Query(..., ge=-90.0, le=90.0),
     lng: float = Query(..., ge=-180.0, le=180.0),

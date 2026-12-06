@@ -36,6 +36,10 @@ const AgentsPage = lazy(() => import('./pages/AgentsPage'));
 const AgentProfilePage = lazy(() => import('./pages/AgentProfilePage'));
 const TradePage = lazy(() => import('./pages/TradePage'));
 const SellerConsolePage = lazy(() => import('./pages/SellerConsolePage'));
+// Staff and roles of a business (M8 / WP-C8) — inside the seller console.
+const TeamPage = lazy(() => import('./pages/TeamPage'));
+const BusinessTeamPage = lazy(() => import('./pages/BusinessTeamPage'));
+const ShopTeamPage = lazy(() => import('./pages/ShopTeamPage'));
 const MarketsPage = lazy(() => import('./pages/MarketsPage'));
 const MarketDetailPage = lazy(() => import('./pages/MarketDetailPage'));
 // §8 storefront page — /shop/:key handles both the canonical shareable URL (/shop/@<handle>) and
@@ -382,6 +386,12 @@ const AppContent: React.FC = () => {
         {/* Commerce buyer feed (FE-1). The :sellerId variant deep-links a storefront panel open. */}
         <Route path="/trade" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><TradePage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/sell" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><SellerConsolePage /></Suspense></SessionGate></RouteErrorBoundary>} />
+        {/* Staff and roles (M8 / WP-C8): the member's own roles + invitations; the Owner's management of
+            one business; one shop's approvals + the caller's permissions. These routes authorise nothing:
+            each page asks the commerce backend and shows its refusal to a person with no role there. */}
+        <Route path="/trade/sell/team" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><TeamPage /></Suspense></SessionGate></RouteErrorBoundary>} />
+        <Route path="/trade/sell/team/businesses/:businessId" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><BusinessTeamPage /></Suspense></SessionGate></RouteErrorBoundary>} />
+        <Route path="/trade/sell/team/shops/:shopId" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><ShopTeamPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/sellers/:sellerId" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><TradePage /></Suspense></SessionGate></RouteErrorBoundary>} />
         {/* WeesStock investor market (§F4) — discovery/analytics only, consent-gated. */}
         <Route path="/markets" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><MarketsPage /></Suspense></SessionGate></RouteErrorBoundary>} />

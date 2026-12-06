@@ -373,7 +373,7 @@ def moderate_comment(
         # (OD-28; core/tenancy.py), never as the runtime role with a wider context. Production without that
         # credential → PurposeUnavailable (router: 503).
         from PE.commerce.core import tenancy
-        with tenancy.purpose_session("staff", fallback=db) as sdb:
+        with tenancy.purpose_session("staff", fallback=db, operation="comment.moderate") as sdb:
             comment = sdb.query(ListingComment).filter(ListingComment.id == comment_id).one_or_none()
             if comment is None:
                 return False

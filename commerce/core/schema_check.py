@@ -11,6 +11,9 @@ or the connected role is not a restricted runtime role: elevated attributes, own
 SET ROLE an owner, may CREATE in the schema or the database, holds TRUNCATE / TRIGGER / REFERENCES,
 or may UPDATE / DELETE the append-only order event log or receipts; or a commerce table lacks row-level
 security ENABLED and FORCED, a tenant policy, a context function or an aggregate view (core/rls.py — OD-27).
+M8 / WP-C8: the same checks cover the five shop-governance tables (their policies: core/rls_governance.py), their six
+guards (ops/db/privileges.py COMMERCE.guards) and the append-only decision and purpose logs — a database that misses
+one of them is refused (tests/test_governance_isolation_postgres.py).
 Findings name roles, tables and columns only — never a credential.
 """
 from __future__ import annotations

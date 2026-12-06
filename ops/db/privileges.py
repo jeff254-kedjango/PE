@@ -396,7 +396,12 @@ COMMERCE = RoleModel(
     readwrite=("commerce_app", "commerce_sweeper", "commerce_references", "commerce_staff"),
     #   commerce_ranking     shop ranking: SETTLED orders of peer shops (read)
     #   commerce_weesstock   WeesStock market: orders / receipts / inquiries of CONSENTING sellers only (read)
-    readonly=("commerce_ranking", "commerce_weesstock"),
+    # M8 / WP-C8 (AC-C8-8): both read exactly as before, and may additionally INSERT into ONE table — the append-only
+    # purpose log, where each cross-shop operation records its purpose under the role that ran it (row policies admit
+    # a role's own purpose only: commerce/core/rls_governance.py). They are therefore "submitters" of this model.
+    readonly=(),
+    submitters=(("commerce_ranking", ("service_purpose_records",)),
+                ("commerce_weesstock", ("service_purpose_records",))),
     backup="commerce_backup",
     # M7 security hardening: the tenant principal is a VERIFIED assertion of the session authority (ops/db/assertions.py)
     verifier="commerce_verifier",
@@ -406,7 +411,10 @@ COMMERCE = RoleModel(
     # a shop location or its building association — attribution the runtime role can only add to.
     # building_reviewer_designations (OD-30): the Project Owner's designations of building-review reviewers —
     # one row per decision, a withdrawal is a new row.
-    append_only=("order_events", "receipts", "business_identity_events", "building_reviewer_designations"),
+    # permission_decisions (M8 / WP-C8): the attribution of every sensitive action — actor, shop, permission, outcome,
+    # approver. service_purpose_records (AC-C8-8): the purpose each cross-shop service operation recorded.
+    append_only=("order_events", "receipts", "business_identity_events", "building_reviewer_designations",
+                 "permission_decisions", "service_purpose_records"),
     # Written by the migration credential only (building_references designate-reviewer / withdraw-reviewer): no
     # runtime or service role can designate a reviewer, itself included.
     migration_only=("building_reviewer_designations",),
@@ -430,6 +438,21 @@ COMMERCE = RoleModel(
               1 | 2 | 4 | 16),
         Guard("business_identity_events", "trg_business_identity_events_acceptance",
               "business_identity_event_acceptance_guard", 1 | 2 | 4),
+        # M8 / WP-C8 shop governance (commerce/core/rls_governance.py GOVERNANCE_GUARD_DDL), for every writer:
+        # a membership is created only as its accepted invitation offered it, is never deleted, and changes only by
+        # its revocation, once; an invitation is answered or revoked once; an approval is decided once by the Owner or
+        # an active Manager of the shop who is not the requester, and used once; a permission decision that claims an
+        # approval names a valid one; the decision log and the purpose log are append-only for every role.
+        Guard("memberships", "trg_memberships_guard", "memberships_guard", 1 | 2 | 4 | 8 | 16),
+        Guard("membership_invitations", "trg_membership_invitations_guard", "membership_invitations_guard",
+              1 | 2 | 4 | 8 | 16),
+        Guard("permission_approvals", "trg_permission_approvals_guard", "permission_approvals_guard",
+              1 | 2 | 4 | 8 | 16),
+        Guard("permission_decisions", "trg_permission_decisions_guard", "permission_decisions_guard", 1 | 2 | 4),
+        Guard("permission_decisions", "trg_permission_decisions_append_only", "commerce_append_only",
+              APPEND_ONLY_TGTYPE),
+        Guard("service_purpose_records", "trg_service_purpose_records_append_only", "commerce_append_only",
+              APPEND_ONLY_TGTYPE),
     ),
     # PostGIS is not a trusted extension (superuser only); pg_trgm backs the search indexes.
     extensions=("postgis", "pg_trgm"),
@@ -443,6 +466,8 @@ COMMERCE_ROW_SECURITY = (
     "business_identity_events", "shop_building_reviews", "shop_sponsored_cap_overrides", "shop_subscriptions",
     "shop_view_events", "boost_grants", "boost_allowances", "orders", "order_events", "receipts", "saved_listings",
     "comment_likes", "ranking_entitlements", "idempotency_keys", "listing_inquiries", "building_reviewer_designations",
+    # M8 / WP-C8: shop governance and the purpose log
+    "memberships", "membership_invitations", "permission_approvals", "permission_decisions", "service_purpose_records",
 )
 
 # The digital-twin spatial core (docs/insar-city-digital-twin/08-m2-spatial-foundation.md): its own
@@ -479,7 +504,9 @@ _TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publicatio
                      "identity_operation_authority",
                      # 0021 (M7 security hardening): reviewer / contributor designations, committed restricted-read
                      # requests, the independent references whose provenance cannot be verified
-                     "twin_operator_designation", "restricted_read_request", "match_label_set_legacy")
+                     "twin_operator_designation", "restricted_read_request", "match_label_set_legacy",
+                     # 0023 (M8 flood screening): the register of flood screening products and their scenario contract
+                     "flood_product")
 # (ROW_BEFORE_UPDATE_DELETE_TGTYPE — the row guard on the mutable identity tables — is defined above.)
 # Deferred lineage checks: CONSTRAINT TRIGGER AFTER INSERT, FOR EACH ROW.
 ROW_AFTER_INSERT_TGTYPE = 1 | 4

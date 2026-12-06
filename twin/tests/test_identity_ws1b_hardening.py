@@ -27,6 +27,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from PE.ops.db import assertions as DBA
 from PE.twin.identity import adjudication as J
 from PE.twin.identity import admission as A
 from PE.twin.identity import hierarchy as H
@@ -35,7 +36,10 @@ from PE.twin.identity import lifecycle as L
 from PE.twin.identity import matching as M
 from PE.twin.identity import registration as R
 
-from .operations_support import REVIEWER, SYSTEM_POLICY, ops, reviewer_engine, simulated_provenance, ws1_runs, ws1_template  # noqa: F401
+from .conftest import twin_assertion
+from .operations_support import (REVIEWER, SYSTEM_POLICY, designate_reviewers, ops, reviewer_engine, simulated_provenance,  # noqa: F401
+                                 ws1_runs, ws1_template)
+from .test_database_privilege_boundary import dwelling, restricted_read
 from .test_identity_adjudication import adjudication_row, cand_ref, status
 from .test_identity_matching import setup_scenarios
 from .test_identity_registry_ops import decide as decide_with_exact_key
@@ -96,10 +100,13 @@ def refine(ops, wsp_id: str, to_candidate: str) -> None:
 
 def raw_request(ops, proposal: dict, outcome: str, payload, key: str, merge_kind=None) -> str:
     """A request written with the reviewer credential WITHOUT the library's validation — what a compromised or
-    faulty submitter could file (the credential may INSERT any object as the payload)."""
+    faulty submitter could file (the credential may INSERT any object as the payload). Twin 0021: what it cannot do
+    is file in another name or in none — the row names the reviewer of the session the database verified for this
+    transaction, so the raw INSERT presents that session first, as the API does."""
     re = reviewer_engine(ops.db)
     try:
         with re.begin() as c:
+            DBA.establish(c, twin_assertion(REVIEWER["reviewer_subject"], REVIEWER["reviewer_role"]), DBA.AUD_TWIN)
             return c.execute(text("""
                 INSERT INTO adjudication_request (idempotency_key, request_sha256, proposal_uid, evidence_fingerprint, outcome, merge_kind,
                                                   reason, payload, reviewer_subject, reviewer_role, authorization_evidence)
@@ -225,6 +232,17 @@ def test_a_request_that_cannot_be_executed_is_refused_and_does_not_block_the_que
     s = setup_scenarios(ops)
     split_p = ops.proposal(candidate_id=ops.candidate("SPLIT_1", "microsoft"), b_wsp=s["assets"]["SPLIT"].wsp_id)
     same_p = ops.proposal(candidate_id=ops.candidate("SAME", "microsoft"), b_wsp=s["assets"]["SAME"].wsp_id)
+    # the raw INSERT needs the verified session (twin 0021): without one the database files nothing at all
+    re = reviewer_engine(ops.db)
+    with pytest.raises(DBAPIError, match="twin adjudication_request: no verified session") as unverified:
+        with re.begin() as c:
+            c.execute(text("INSERT INTO adjudication_request (idempotency_key, request_sha256, proposal_uid, evidence_fingerprint, "
+                           "outcome, reason, payload, reviewer_subject, reviewer_role, authorization_evidence) VALUES "
+                           "('poison-0000', :sha, CAST(:p AS uuid), :fp, 'split', 'raw request (synthetic)', '{}', :sub, 'staff', '{}')"),
+                      {"sha": "0" * 64, "p": split_p["proposal_uid"], "fp": split_p["evidence_fingerprint"],
+                       "sub": REVIEWER["reviewer_subject"]})
+    re.dispose()
+    assert unverified.value.orig.pgcode == "42501" and ops.scalar("SELECT count(*) FROM adjudication_request") == 0
     bad = [raw_request(ops, split_p, "split", {"children": [{"processing_run_id": 1, "candidate_id": 1},
                                                             {"processing_run_id": 2, "candidate_id": 2}]}, "poison-0001"),
            raw_request(ops, split_p, "split", {}, "poison-0002"),
@@ -743,11 +761,20 @@ def test_the_same_key_with_the_same_content_is_a_replay_and_with_other_content_i
         again = submit()
         assert again == {**first, "replay": True}
     assert ops.scalar("SELECT count(*) FROM adjudication_request") == 1
+    # another reviewer under the same key. Twin 0021: the database hears a DESIGNATED reviewer only, so an account
+    # that is not one is refused before the key is even looked at (nothing filed, the request on file untouched) …
+    with pytest.raises(J.AdjudicationNotAuthorised, match="not designated for identity_review"):
+        submit(reviewer_subject="weespas-user-0999")
+    assert ops.scalar("SELECT count(*) FROM adjudication_request") == 1
+    # … and once it is a reviewer (TEST FIXTURE designation), the key with ITS decision is other content: a conflict
+    designate_reviewers(ops.db, "weespas-user-0999")
     for change in ({"outcome": "same"}, {"reason": "another reason (synthetic)"}, {"reviewer_subject": "weespas-user-0999"},
                    {"outcome": "not_a_building", "payload": {"applies_to": "candidate"}}, {"prop": other}):
         with pytest.raises(A.IdempotencyConflict):
             submit(**change)
     assert ops.scalar("SELECT count(*) FROM adjudication_request") == 1
+    assert ops.rows("SELECT reviewer_subject, outcome, reason FROM adjudication_request") == [
+        (REVIEWER["reviewer_subject"], "different", "two houses (synthetic)")]
     # the decision itself: applied once; applying the request again returns the decision on record
     one, two = J.apply(w, first["request_uid"]), J.apply(w, first["request_uid"])
     assert (one["status"], one["replay"], two["status"], two["replay"]) == ("applied", False, "applied", True)
@@ -963,21 +990,61 @@ def test_when_and_by_whom_a_request_or_an_audit_record_was_written_is_assigned_b
     p = ops.proposal(candidate_id=ops.candidate("SAME", "microsoft"), b_wsp=s["assets"]["SAME"].wsp_id)
     first = file(ops, p, "different", key="server-time-0001")
     re = reviewer_engine(ops.db)
+    back_dated = text("""
+        INSERT INTO adjudication_request (idempotency_key, request_sha256, proposal_uid, evidence_fingerprint, outcome, reason,
+                                          reviewer_subject, reviewer_role, authorization_evidence, submitted_at, recorded_by)
+        VALUES ('server-time-0002', :sha, CAST(:p AS uuid), :fp, 'same', 'back-dated (synthetic)', :sub, 'staff', '{}',
+                '2001-01-01T00:00:00Z', 'somebody_else') RETURNING request_uid::text""")
+    args = {"sha": "1" * 64, "p": p["proposal_uid"], "fp": p["evidence_fingerprint"]}
+    session = lambda c: DBA.establish(c, twin_assertion(REVIEWER["reviewer_subject"], "staff"), DBA.AUD_TWIN)   # noqa: E731
+    # by whom, since twin 0021: the reviewer of a request is the VERIFIED session's, never the row's — without a session,
+    # or naming another account than the session's (WS1.a's forged row did), the back-dated row is not filed at all
+    for sub, verified, why in ((REVIEWER["reviewer_subject"], False, "no verified session"),
+                               ("weespas-user-0099", True, "names another account or role than the verified caller")):
+        with pytest.raises(DBAPIError, match=why) as refused:
+            with re.begin() as c:
+                if verified:
+                    session(c)
+                c.execute(back_dated, {**args, "sub": sub})
+        assert refused.value.orig.pgcode == "42501"
+    assert ops.rows("SELECT request_uid::text FROM adjudication_request") == [(first,)]
+    # when, and by which database role: the verified reviewer writes `submitted_at` and `recorded_by` — the server's stand
     with re.begin() as c:
-        forged = c.execute(text("""
-            INSERT INTO adjudication_request (idempotency_key, request_sha256, proposal_uid, evidence_fingerprint, outcome, reason,
-                                              reviewer_subject, reviewer_role, authorization_evidence, submitted_at, recorded_by)
-            VALUES ('server-time-0002', :sha, CAST(:p AS uuid), :fp, 'same', 'back-dated (synthetic)', 'weespas-user-0099', 'staff', '{}',
-                    '2001-01-01T00:00:00Z', 'somebody_else') RETURNING request_uid::text"""),
-                           {"sha": "1" * 64, "p": p["proposal_uid"], "fp": p["evidence_fingerprint"]}).scalar()
-        c.execute(text("INSERT INTO restricted_access_audit (subject, role, action, reason, request_id, at, recorded_by) "
-                       "VALUES ('weespas-user-0099', 'staff', 'x.read', 'a reason', 'req-00000001', '2001-01-01T00:00:00Z', 'somebody_else')"))
-    re.dispose()
+        session(c)
+        forged = c.execute(back_dated, {**args, "sub": REVIEWER["reviewer_subject"]}).scalar()
     rows = dict((r[0], r[1:]) for r in ops.rows("SELECT request_uid::text, submitted_at > now() - interval '5 minutes', recorded_by "
                                                  "FROM adjudication_request"))
     role = ops.rows("SELECT rolname FROM pg_roles WHERE rolname LIKE '%twin_reviewer'")[0][0]
     assert rows[forged] == (True, role) and rows[first] == (True, role)
-    assert ops.rows("SELECT at > now() - interval '5 minutes', recorded_by FROM restricted_access_audit") == [(True, role)]
+    # the audit record. Twin 0021: the reviewer credential no longer INSERTs one at all (with or without a session) …
+    audit_forged = text("INSERT INTO restricted_access_audit (subject, role, action, reason, request_id, at, recorded_by) "
+                        "VALUES ('weespas-user-0099', 'staff', 'x.read', 'a reason', 'req-00000001', '2001-01-01T00:00:00Z', 'somebody_else')")
+    for verified in (False, True):
+        with pytest.raises(DBAPIError, match="permission denied for table restricted_access_audit") as refused:
+            with re.begin() as c:
+                if verified:
+                    session(c)
+                c.execute(audit_forged)
+        assert refused.value.orig.pgcode == "42501"
+    assert ops.scalar("SELECT count(*) FROM restricted_access_audit") == 0
+    # … the audited functions write it (they take no time and no author), and both of a read's records carry the
+    # server's time and the database role that asked
+    d = dwelling(ops, s["assets"]["FAR"], idem="server-time-dwelling")
+    doc = restricted_read(re, d["wsp_id"], "asset", "checking a unit report (synthetic)", "req-00000002",
+                          REVIEWER["reviewer_subject"], "staff")
+    assert doc["data"]["wsp_id"] == d["wsp_id"]
+    audit = "SELECT action, subject, at > now() - interval '5 minutes', recorded_by FROM restricted_access_audit ORDER BY at"
+    assert ops.rows(audit) == [("asset.read_requested", REVIEWER["reviewer_subject"], True, role),
+                               ("asset.read_restricted", REVIEWER["reviewer_subject"], True, role)]
+    re.dispose()
+    # … and the rule of migration 0010 itself still stands for a writer that CAN insert the table (the migration
+    # credential, a TEST FIXTURE row): a forged time and author are replaced by the server's
+    mig = ops.db.migration_engine()
+    with mig.begin() as c:
+        migrator = c.execute(text("SELECT session_user")).scalar()
+        c.execute(audit_forged)
+    mig.dispose()
+    assert migrator != "somebody_else" and ops.rows(audit)[2:] == [("x.read", "weespas-user-0099", True, migrator)]
     w = ops.worker()
     with w.connect() as c:
         assert J.pending(c) == [first, forged]                           # the queue order is the order of arrival

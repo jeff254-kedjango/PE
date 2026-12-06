@@ -1,0 +1,84 @@
+{
+  "approval_reference": "",
+  "grid": {
+    "catalogue.discount.manage": {
+      "staff:catalogue_assistant": "approval_required"
+    },
+    "catalogue.listing.create": {
+      "staff:catalogue_assistant": "allowed"
+    },
+    "catalogue.listing.delete": {
+      "staff:catalogue_assistant": "approval_required"
+    },
+    "catalogue.listing.update": {
+      "staff:catalogue_assistant": "allowed"
+    },
+    "catalogue.promotion.manage": {
+      "staff:catalogue_assistant": "approval_required"
+    },
+    "catalogue.publish": {
+      "staff:catalogue_assistant": "approval_required"
+    },
+    "catalogue.variant.manage": {
+      "staff:catalogue_assistant": "allowed"
+    },
+    "customers.conversation.reply": {
+      "staff:customer_assistant": "allowed"
+    },
+    "customers.inquiry.mark_read": {
+      "staff:customer_assistant": "allowed",
+      "staff:sales_assistant": "allowed"
+    },
+    "customers.inquiry.read": {
+      "staff:customer_assistant": "allowed",
+      "staff:sales_assistant": "allowed"
+    },
+    "customers.presence.read": {
+      "staff:customer_assistant": "allowed"
+    },
+    "customers.profile.read": {
+      "staff:customer_assistant": "allowed"
+    },
+    "inventory.stock.adjust": {
+      "staff:stock_assistant": "allowed"
+    },
+    "inventory.stock.read": {
+      "staff:fulfilment_assistant": "allowed",
+      "staff:sales_assistant": "allowed",
+      "staff:stock_assistant": "allowed"
+    },
+    "inventory.transfer.manage": {
+      "staff:stock_assistant": "approval_required"
+    },
+    "reputation.comment.moderate": {
+      "staff:customer_assistant": "approval_required"
+    },
+    "reputation.review.reply": {
+      "staff:customer_assistant": "approval_required"
+    },
+    "sales.basket.manage": {
+      "staff:sales_assistant": "allowed"
+    },
+    "sales.fulfilment.update": {
+      "staff:fulfilment_assistant": "allowed"
+    },
+    "sales.order.cancel": {
+      "staff:fulfilment_assistant": "approval_required",
+      "staff:sales_assistant": "approval_required"
+    },
+    "sales.order.negotiate": {
+      "staff:sales_assistant": "allowed"
+    },
+    "sales.order.read": {
+      "staff:cashier": "allowed",
+      "staff:fulfilment_assistant": "allowed",
+      "staff:sales_assistant": "allowed"
+    },
+    "shop_profile.storefront.read": {
+      "staff:catalogue_assistant": "allowed",
+      "staff:sales_assistant": "allowed",
+      "staff:stock_assistant": "allowed"
+    }
+  },
+  "status": "PROPOSAL - not approved by the Project Owner (OD-29); the service refuses to load this file"
+}

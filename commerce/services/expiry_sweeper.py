@@ -88,11 +88,14 @@ def _tick() -> int:
     whose policies admit pending orders → EXPIRED and their events, nothing else). Production without it: every
     tick is refused (core/tenancy.py) — never the runtime credential. Development: DATABASE_URL."""
     try:
-        with tenancy.purpose_session("sweeper") as db:
+        # AC-C8-8: the sweeper records its purpose when it ACTED (a tick that expired nothing leaves no row).
+        with tenancy.purpose_session("sweeper", record=False) as db:
             try:
                 n = run_once(db)
                 if n:
                     logger.info("expiry sweep: expired %d pending negotiation(s)", n)
+                    if tenancy.purpose_of(db) == "sweeper":
+                        tenancy.record_purpose(db, "sweeper", "orders.expire_stale", {"expired": n})
                 return n
             except Exception:
                 logger.exception("expiry sweep tick failed; will retry next interval")

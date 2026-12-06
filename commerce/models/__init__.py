@@ -7,6 +7,9 @@ from PE.commerce.models.seller import (  # noqa: F401
 from PE.commerce.models.business import (  # noqa: F401
     Business, BusinessIdentityEvent, BuildingReviewerDesignation, ShopBuildingReview,
 )
+from PE.commerce.models.governance import (  # noqa: F401
+    Membership, MembershipInvitation, PermissionApproval, PermissionDecision, ServicePurposeRecord,
+)
 from PE.commerce.models.listing import Listing  # noqa: F401
 from PE.commerce.models.engagement import SavedListing, ListingInquiry, ListingComment, CommentLike  # noqa: F401
 from PE.commerce.models.order import Order, OrderEvent, IdempotencyKey  # noqa: F401
@@ -40,4 +43,9 @@ __all__ = [
     "RankingEntitlement",
     "ShopViewEvent",
     "Neighbourhood",
+    "Membership",
+    "MembershipInvitation",
+    "PermissionApproval",
+    "PermissionDecision",
+    "ServicePurposeRecord",
 ]

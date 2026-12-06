@@ -364,7 +364,7 @@ def compute_shop_rank(
     # commerce_ranking reads SETTLED orders and nothing else private) — never as the runtime role. Only the
     # caller's own numbers, its rank and the peer count leave this function.
     from PE.commerce.core import tenancy
-    with tenancy.purpose_session("ranking", fallback=db) as rdb:
+    with tenancy.purpose_session("ranking", fallback=db, operation="ranking.peer_signals") as rdb:
         scores = compute_shop_scores(
             rdb,
             center_lat=shop.lat,

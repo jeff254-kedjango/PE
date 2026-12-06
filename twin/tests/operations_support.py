@@ -221,6 +221,22 @@ def reviewer_engine(db):
     return db.engine(db.model.submitter_roles[0])
 
 
+def designate_reviewers(db, *subjects: str) -> None:
+    """TEST FIXTURE (twin 0021): designate further SYNTHETIC accounts as identity reviewers, in a disposable test
+    database only, with the migration credential (twin_operator_designation is migration-only) — as the harness does
+    for conftest.TEST_REVIEWERS. A test that needs a SECOND reviewer names it here; without a designation the
+    database refuses the account's request when it is filed."""
+    eng = db.migration_engine()
+    try:
+        with eng.begin() as c:
+            for subject in subjects:
+                c.execute(text("INSERT INTO twin_operator_designation (subject, capability, action, designated_by, "
+                               "approval_reference) VALUES (:s, 'identity_review', 'designate', "
+                               "'TEST FIXTURE (synthetic)', 'TEST-ONLY')"), {"s": subject})
+    finally:
+        eng.dispose()
+
+
 def simulated_provenance(db, label: str = "ws1-hierarchy") -> str:
     """A provenance record that rests on simulation (test fixtures only): what a synthetic unit is registered with."""
     from .helpers import simulated_provenance as sp
@@ -232,5 +248,5 @@ def simulated_provenance(db, label: str = "ws1-hierarchy") -> str:
         eng.dispose()
 
 
-__all__ = ["MS_SCENARIO", "Ops", "REVIEWER", "REVIEWER_POLICY", "SCENARIO", "STRICT_POLICY", "SYSTEM_POLICY", "ops",
+__all__ = ["MS_SCENARIO", "Ops", "REVIEWER", "REVIEWER_POLICY", "SCENARIO", "STRICT_POLICY", "SYSTEM_POLICY", "designate_reviewers", "ops",
            "ops_unauthorised", "reviewer_engine", "simulated_provenance", "text", "ws1_runs", "ws1_template"]

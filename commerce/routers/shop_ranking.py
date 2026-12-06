@@ -30,6 +30,7 @@ from PE.commerce.core.auth import CommercePrincipal, require_scope
 from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas import ranking as ranking_schemas
 from PE.commerce.services import ranking_entitlement, shop_ranking
+from PE.commerce.core.permissions import OWNER_ACCOUNT, declare
 
 router = APIRouter(prefix="/sellers", tags=["ranking"])
 
@@ -92,6 +93,7 @@ def _clear_cache_for_tests() -> None:
 
 
 @router.get("/me/ranking", response_model=None)  # response_model=None: a Union response
+@declare("records.ranking.read", binding=OWNER_ACCOUNT)
 def my_ranking(
     radius_km: float = Query(default=10.0, gt=0.0, le=_MAX_RADIUS_KM),
     db: Session = Depends(scoped_db),

@@ -16,6 +16,7 @@ from PE.commerce.core.config import settings
 from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas.search import TradeSearchResponse, to_search_response
 from PE.commerce.services import search
+from PE.commerce.core.permissions import DISCOVERY, declare
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +24,7 @@ router = APIRouter(prefix="/search", tags=["search"])
 
 
 @router.get("", response_model=TradeSearchResponse)
+@declare(DISCOVERY)
 def search_trade(
     q: str = Query(..., max_length=200),
     lat: float = Query(..., ge=-90.0, le=90.0),

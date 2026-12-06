@@ -37,7 +37,7 @@ function withBearer(init: RequestInit | undefined, token: string): RequestInit {
  *  second refusal is a DownstreamAuthError for the caller — never a sign-out, never a loop. If
  *  the Weespas session itself is gone, the re-mint is refused by Weespas and its normal 401
  *  handling (sign-in) runs. */
-async function commerceFetch(input: RequestInfo, init: RequestInit | undefined, credentials: RequestCredentials) {
+export async function commerceFetch(input: RequestInfo, init: RequestInit | undefined, credentials: RequestCredentials) {
   let response = await fetch(input, { credentials, ...init });
   if (response.status !== 401) return response;
   const rejected = bearerOf(init);
@@ -83,7 +83,7 @@ export async function getCommerceSession(weespasToken: string): Promise<Commerce
 }
 
 /** The commerce API prefix on a given base origin. */
-function apiBase(commerceUrl: string): string {
+export function apiBase(commerceUrl: string): string {
   return `${commerceUrl.replace(/\/$/, '')}/api/v1`;
 }
 

@@ -259,7 +259,11 @@ PUBLIC = {"sellers": 2, "shops": 2, "listings": 2, "reviews": 1, "listing_commen
 PRIVATE_ZERO = {t: 0 for t in ("businesses", "business_identity_events", "shop_building_reviews", "shop_subscriptions",
                                "shop_view_events", "boost_allowances", "orders", "order_events", "receipts",
                                "idempotency_keys", "saved_listings", "comment_likes", "ranking_entitlements",
-                               "listing_inquiries", "building_reviewer_designations")}
+                               "listing_inquiries", "building_reviewer_designations",
+                               # M8 / WP-C8: the shop-governance tables hold no row here — and stay unreachable
+                               # (their own suite: tests/test_governance_isolation_postgres.py)
+                               "memberships", "membership_invitations", "permission_approvals",
+                               "permission_decisions", "service_purpose_records")}
 NO_CONTEXT = {**PUBLIC, **PRIVATE_ZERO, "boost_grants": 1, "shop_sponsored_cap_overrides": 1}
 EXPECTED = {
     None: NO_CONTEXT,
@@ -598,6 +602,15 @@ def test_the_api_runs_every_transaction_of_a_request_under_its_principal(iso):
     finally:
         app.dependency_overrides.clear()
         with iso.engine(None).begin() as c:
+            # M8 / WP-C8: registering the business left its attribution row (services/attribution.py) in the
+            # append-only decision log, which no role can delete: the superuser of this DISPOSABLE database lifts
+            # the guard for the clean-up of the test's own row, and puts it back.
+            assert c.execute(text("SELECT count(*) FROM permission_decisions WHERE actor_user_uuid = :a "
+                                  "AND permission = 'shop_profile.business.register'"), {"a": ALICE}).scalar() == 1
+            c.execute(text("ALTER TABLE permission_decisions DISABLE TRIGGER trg_permission_decisions_append_only"))
+            c.execute(text("DELETE FROM permission_decisions WHERE business_id IN "
+                           "(SELECT id FROM businesses WHERE trading_name = 'Alice Two')"))
+            c.execute(text("ALTER TABLE permission_decisions ENABLE TRIGGER trg_permission_decisions_append_only"))
             c.execute(text("DELETE FROM business_identity_events WHERE business_id IN "
                            "(SELECT id FROM businesses WHERE trading_name = 'Alice Two')"))
             c.execute(text("DELETE FROM businesses WHERE trading_name = 'Alice Two'"))

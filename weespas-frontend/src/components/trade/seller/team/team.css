@@ -1,0 +1,318 @@
+/* ==========================================================================
+   TEAM — the seller console's staff-and-roles screens (M8 / WP-C8).
+   Same calm-admin chrome as the console's cards: existing tokens, no new palette.
+   Buttons and fields are the shared seller-btn / seller-field (sellerForm.css).
+   ========================================================================== */
+
+.team-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+}
+
+.team-nav a,
+a.team__btn {
+  text-decoration: none;
+  display: inline-block;
+}
+
+.team {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5, 20px);
+}
+
+.team__crumbs {
+  font-size: 0.85rem;
+  color: var(--color-text-secondary);
+}
+
+.team__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  border-bottom: 1px solid var(--color-border, #e5e7eb);
+  padding-bottom: var(--space-2, 8px);
+}
+
+.team__tab {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill, 999px);
+  background: transparent;
+  padding: var(--space-2, 8px) var(--space-4, 16px);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: var(--weight-semibold, 600);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.team__tab[aria-selected='true'] {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.team__tab:focus-visible,
+.team__btn:focus-visible,
+.team-nav a:focus-visible {
+  outline: 2px solid var(--color-primary-light, #10b981);
+  outline-offset: 2px;
+}
+
+.team__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  padding: var(--space-4, 16px);
+  border: 1px solid var(--color-border, #e5e7eb);
+  border-radius: 16px;
+  background: var(--color-surface, #ffffff);
+  min-width: 0;
+}
+
+.team__panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  flex-wrap: wrap;
+}
+
+.team__panel h2,
+.team__panel h3 {
+  margin: 0;
+  color: var(--color-text-primary);
+}
+
+.team__panel h2 { font-size: 1.1rem; }
+.team__panel h3 { font-size: 0.98rem; }
+
+.team__filters {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4, 16px);
+  flex-wrap: wrap;
+}
+
+.team__filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  font-size: 0.85rem;
+  color: var(--color-text-secondary);
+}
+
+.team__filter select {
+  padding: var(--space-1, 4px) var(--space-2, 8px);
+  border: 1px solid rgba(2, 44, 34, 0.16);
+  border-radius: var(--radius-md, 8px);
+  font: inherit;
+  background: var(--color-bg-white, #fff);
+}
+
+.team__state {
+  margin: 0;
+  color: var(--color-text-secondary);
+  padding: var(--space-3, 12px) 0;
+}
+
+.team__note {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+.team__notice {
+  margin: 0;
+  padding: var(--space-3, 12px);
+  border-radius: var(--radius-md, 8px);
+  background: var(--color-surface-alt, rgba(0, 0, 0, 0.04));
+  border-left: 3px solid var(--color-warning, #b45309);
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--color-text-primary);
+}
+
+.team__refusal {
+  margin: 0;
+  padding: var(--space-3, 12px);
+  border-radius: var(--radius-md, 8px);
+  border-left: 3px solid var(--color-danger, #c0392b);
+  background: rgba(192, 57, 43, 0.06);
+  color: var(--color-danger, #b3261e);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.team__table-wrap {
+  overflow-x: auto;
+}
+
+.team__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+
+.team__table th,
+.team__table td {
+  text-align: left;
+  vertical-align: top;
+  padding: var(--space-2, 8px);
+  border-bottom: 1px solid var(--color-border, #e5e7eb);
+}
+
+.team__table thead th {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.team__table tbody th {
+  font-weight: var(--weight-semibold, 600);
+}
+
+.team__table tr[aria-current='true'] {
+  background: var(--color-surface-alt, rgba(0, 0, 0, 0.04));
+}
+
+.team__table td[data-outcome='allowed'] { color: var(--color-success-fg, #08745e); }
+.team__table td[data-outcome='denied'] { color: var(--color-text-secondary); }
+.team__table td[data-outcome='approval_required'] { color: var(--color-warning, #b45309); }
+
+.team__sub {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: var(--weight-regular, 400);
+  color: var(--color-text-secondary);
+}
+
+.team__muted { color: var(--color-text-secondary); }
+
+.team__id {
+  font-family: monospace;
+  font-size: 0.82em;
+  word-break: break-all;
+}
+
+.team__you { color: var(--color-text-secondary); }
+
+.team__btn {
+  padding: var(--space-1, 4px) var(--space-3, 12px);
+  font-size: 0.82rem;
+}
+
+.team__cards,
+.team__profiles,
+.team__shops {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+}
+
+.team__card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  padding: var(--space-3, 12px);
+  border: 1px solid var(--color-border, #e5e7eb);
+  border-radius: var(--radius-md, 8px);
+}
+
+.team__card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.team__card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+.team__card > .team__refusal { flex-basis: 100%; }
+
+.team__shops {
+  margin-top: var(--space-2, 8px);
+  font-size: 0.86rem;
+}
+
+.team__invite,
+.team__detail {
+  padding: var(--space-4, 16px);
+  border: 1px solid var(--color-border, #e5e7eb);
+  border-radius: var(--radius-md, 8px);
+}
+
+.team__invite h3 { margin: 0; }
+
+.team__detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+}
+
+.team__fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+}
+
+.team__fieldset legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 0.85rem;
+  font-weight: var(--weight-semibold, 600);
+  color: var(--color-text-primary);
+}
+
+.team__dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1, 4px) var(--space-4, 16px);
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.team__dl dt { color: var(--color-text-secondary); }
+.team__dl dd { margin: 0; min-width: 0; }
+
+.team__pre {
+  margin: 0;
+  padding: var(--space-2, 8px);
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.8rem;
+  background: var(--color-surface-alt, rgba(0, 0, 0, 0.04));
+  border-radius: var(--radius-sm, 6px);
+}
+
+/* Visually hidden, read by assistive technology (button targets, table captions). */
+.team__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

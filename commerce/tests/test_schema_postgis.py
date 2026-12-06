@@ -204,10 +204,17 @@ def test_fresh_install_and_every_later_boot(new_db):
     # 2026-12-05 (OD-27 / OD-30): three guards joined the location-revision trigger (commerce/core/rls.py,
     # core/database.py); every one is a registered guard of ops/db/privileges.py COMMERCE.
     # 2026-12-06 (OD-30 at the database, post-checkpoint): the two acceptance guards (core/rls.py REVIEW_GUARD_DDL).
+    # M8 / WP-C8 (shop governance): six more guards (core/rls_governance.py GOVERNANCE_GUARD_DDL), registered too.
     assert [t[:2] for t in first["__triggers__"]] == [
         ("building_reviewer_designations", "trg_building_reviewer_designations_append_only"),
         ("business_identity_events", "trg_business_identity_events_acceptance"),
         ("listings", "trg_listings_party_write_guard"),
+        ("membership_invitations", "trg_membership_invitations_guard"),
+        ("memberships", "trg_memberships_guard"),
+        ("permission_approvals", "trg_permission_approvals_guard"),
+        ("permission_decisions", "trg_permission_decisions_append_only"),
+        ("permission_decisions", "trg_permission_decisions_guard"),
+        ("service_purpose_records", "trg_service_purpose_records_append_only"),
         ("shop_building_reviews", "trg_shop_building_reviews_acceptance"),
         ("shops", "trg_shops_business_immutable"), ("shops", "trg_shops_location_revision")]
     for table in Base.metadata.sorted_tables:

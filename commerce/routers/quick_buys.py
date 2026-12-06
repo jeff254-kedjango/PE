@@ -20,6 +20,7 @@ from PE.commerce.core.config import settings
 from PE.commerce.core.tenancy import scoped_db
 from PE.commerce.schemas.quick_buys import QuickBuyItem, QuickBuysResponse
 from PE.commerce.services import quick_buys
+from PE.commerce.core.permissions import DISCOVERY, declare
 
 router = APIRouter(prefix="/quick-buys", tags=["quick-buys"])
 
@@ -39,6 +40,7 @@ def _parse_categories(raw: str | None) -> tuple[str, ...]:
 
 
 @router.get("", response_model=QuickBuysResponse)
+@declare(DISCOVERY)
 def get_quick_buys(
     lat: float = Query(..., ge=-90.0, le=90.0),
     lng: float = Query(..., ge=-180.0, le=180.0),

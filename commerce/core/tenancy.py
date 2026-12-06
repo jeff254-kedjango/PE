@@ -232,6 +232,38 @@ def _criteria(principal: Optional[str]):
         with_loader_criteria(Business, Business.owner_user_uuid == p, include_aliases=True),
         with_loader_criteria(BusinessIdentityEvent, BusinessIdentityEvent.business_id.in_(my_businesses),
                              include_aliases=True),
+        *_governance_criteria(p, my_businesses),
+    )
+
+
+def _governance_criteria(p: str, my_businesses):
+    """The shop-governance entities (M8 / WP-C8), by the rule of their database policies (core/rls_governance.py):
+    the person's own rows, the business Owner's, and — approval requests — a Manager whose membership IN FORCE
+    covers the shop."""
+    from sqlalchemy import false, or_
+
+    from PE.commerce.core.database import utcnow
+    from PE.commerce.models.governance import (
+        Membership, MembershipInvitation, PermissionApproval, PermissionDecision, ServicePurposeRecord,
+    )
+    now = utcnow()
+    covering_manager = exists().where(
+        Membership.user_uuid == p, Membership.business_id == PermissionApproval.business_id,
+        or_(Membership.shop_id.is_(None), Membership.shop_id == PermissionApproval.shop_id),
+        Membership.role == "manager", Membership.revoked_at.is_(None),
+        or_(Membership.ends_at.is_(None), Membership.ends_at > now))
+    return (
+        with_loader_criteria(Membership, (Membership.user_uuid == p) | Membership.business_id.in_(my_businesses),
+                             include_aliases=True),
+        with_loader_criteria(MembershipInvitation, (MembershipInvitation.invitee_user_uuid == p)
+                             | MembershipInvitation.business_id.in_(my_businesses), include_aliases=True),
+        with_loader_criteria(PermissionApproval, (PermissionApproval.requested_by == p)
+                             | PermissionApproval.business_id.in_(my_businesses) | covering_manager,
+                             include_aliases=True),
+        with_loader_criteria(PermissionDecision, (PermissionDecision.actor_user_uuid == p)
+                             | (PermissionDecision.approver_user_uuid == p)
+                             | PermissionDecision.business_id.in_(my_businesses), include_aliases=True),
+        with_loader_criteria(ServicePurposeRecord, false(), include_aliases=True),     # no principal reads the log
     )
 
 
@@ -331,10 +363,34 @@ def purpose_engine(purpose: str):
         return eng
 
 
+def record_purpose(db: Session, purpose: str, operation: str, detail: Optional[dict] = None) -> None:
+    """Append the purpose of a cross-shop service operation to ``service_purpose_records`` (AC-C8-8) and COMMIT it,
+    on the purpose's own session. The role is the database's ``session_user`` — a row policy admits a purpose role's
+    OWN purpose under its real role only (core/rls_governance.py); the runtime role can write none. A failure raises:
+    an operation whose purpose cannot be recorded does not run."""
+    import json
+    import uuid
+    params = {"id": str(uuid.uuid4()), "purpose": purpose, "operation": operation[:80],
+              "detail": json.dumps(detail, sort_keys=True) if detail else None}
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("INSERT INTO service_purpose_records (id, purpose, operation, db_role, detail) "
+                        "VALUES (:id, :purpose, :operation, session_user::text, :detail)"), params)
+    else:
+        db.execute(text("INSERT INTO service_purpose_records (id, purpose, operation, db_role, detail) "
+                        "VALUES (:id, :purpose, :operation, 'development', :detail)"), params)
+    db.commit()
+
+
 @contextmanager
-def purpose_session(purpose: str, *, fallback: Optional[Session] = None) -> Iterator[Session]:
+def purpose_session(purpose: str, *, fallback: Optional[Session] = None, operation: Optional[str] = None,
+                    record: bool = True) -> Iterator[Session]:
     """A session on ``purpose``'s own database role. Production without that credential: PurposeUnavailable.
-    Development without it: ``fallback`` (the caller's session) or a new ``SessionLocal`` session."""
+    Development without it: ``fallback`` (the caller's session) or a new ``SessionLocal`` session.
+
+    On the purpose's own role the operation RECORDS ITS PURPOSE first (``record_purpose``; ``operation`` names it,
+    default: the purpose) — ``record=False`` only for a caller that records itself when it acted (the sweeper: a tick
+    that expired nothing leaves no row). A development run on the caller's session records nothing: it is not a
+    cross-shop identity."""
     from PE.commerce.core import database
     from PE.commerce.core.config import settings
 
@@ -363,6 +419,8 @@ def purpose_session(purpose: str, *, fallback: Optional[Session] = None) -> Iter
     db = Session(bind=engine, autoflush=False)
     db.info[_INFO_PURPOSE] = purpose
     try:
+        if record:
+            record_purpose(db, purpose, operation or purpose)
         yield db
     finally:
         db.close()

@@ -54,6 +54,16 @@ class Settings(BaseSettings):
     commerce_staff_database_url: str = ""         # commerce_staff     — sponsored-cap decisions, staff moderation
     commerce_ranking_database_url: str = ""       # commerce_ranking   — shop ranking peer signals (read)
     commerce_weesstock_database_url: str = ""     # commerce_weesstock — WeesStock market of consenting sellers (read)
+    # M8 / WP-C8 — shop governance (services/memberships.py, services/authorisation.py). Engineering bounds, not
+    # product rules: how long an invitation can be accepted (default / the most an Owner may ask for), and how long an
+    # approval request — and the approval given on it — stays usable.
+    membership_invitation_ttl_hours: int = 72
+    membership_invitation_max_ttl_hours: int = 720
+    approval_ttl_minutes: int = 30
+    # An Owner-APPROVED permission grid (OD-29; core/permissions.py validate_grid). Empty = the safe minimum alone.
+    # A file that is a proposal, names no approval, or changes a governance / approval / financial permission is
+    # refused at start-up.
+    commerce_permission_grid_file: str = ""
     # TLS of the database link (ops/db/connection_security.py; ops/README.md §1.3). Production with a
     # REMOTE database host requires DATABASE_SSLMODE=verify-full and DATABASE_SSLROOTCERT=<CA file>
     # (or sslmode= / sslrootcert= in the URL): refused at start-up otherwise — never a silent

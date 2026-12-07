@@ -376,7 +376,7 @@ def retry_delay(attempt: int, retry_after: Optional[str] = None) -> float:
                 # Neither a number nor an HTTP date: the header is ignored, the computed backoff below applies.
                 logging.debug("Ignoring unparsable Retry-After header %r (%s); using computed backoff",
                               retry_after[:64], exc.__class__.__name__)
-    jitter = random.uniform(0.0, 2.0)  # nosec B311: retry-delay jitter that spreads reconnects; it is never a secret, token, identifier or file name
+    jitter = random.uniform(0.0, 2.0)  # nosec B311  # retry-delay jitter that spreads reconnects; it is never a secret, token, identifier or file name
     return min(3.0 * (2 ** max(0, attempt - 1)) + jitter, 120.0)
 
 

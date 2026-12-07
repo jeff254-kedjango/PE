@@ -363,3 +363,25 @@ accepted as risk; `ci/baselines/bandit.json` unchanged):
 * Earlier the same day (2026-12-05 entry above): the 3 secret-scan false positives of commit `3a43f04` and the 5 bandit
   pairs; still passing.
 
+### 2026-12-07 — M8 hardening completion: the `# nosec` comment grammar (H10)
+
+* **Defect.** bandit 1.9.4 reads everything after `# nosec` up to the next `#` as its list of tests and tries every
+  word as a rule id or a rule NAME. The project's form `# nosec B###: reason` therefore let the wording of a reason
+  widen a suppression (`md5`, `pickle`, `eval`, `random` … are test names), and the audit accepted it. An id bandit
+  does not know (`B999`, `b608`) silences every rule on its line. Proven with the installed scanner:
+  `ci/tests/test_nosec_bandit_integration.py`.
+* **Form, from this date:** `# nosec B###  # reason` (several ids: `# nosec B603, B607  # reason`). The second `#`
+  ends bandit's list; the reason is never parsed. Earlier entries of this file that quote `# nosec B###: reason`
+  describe the form in force when they were written.
+* **Gate** (`ci/scripts/nosec_gate.py`, step `sast-nosec-audit`): judges every comment token of every file the scan
+  read — not only files with a finding — and accepts only that form: ids only, each a rule of the pinned bandit
+  (`ci/security/bandit-rules.json`), comma-separated, then `#`, then a reason of words. It recomputes with bandit's own
+  two patterns what each comment suppresses and requires it to equal the ids named, and fails when a finding is
+  suppressed under a rule no comment of its file names. New step `sast-nosec-grammar`: the pinned rule list and both
+  patterns must equal the installed bandit's, and the grammar proof is re-run with the real scanner.
+* **Existing comments:** all 365 (65 files) converted mechanically, comment tokens only. Both scans are identical
+  finding for finding before and after (196 visible; 557 with `--ignore-nosec`; 361 suppressed in 124 pairs); the
+  inventory, the ledger and the baseline are unchanged. None of the 365 was widened by a rule NAME at 6026fd9; seven
+  named two ids on purpose (`B603 B607`) and still do.
+* **Not changed:** scan paths, exclusions, severities, the ratchet, the inventory's dispositions.
+

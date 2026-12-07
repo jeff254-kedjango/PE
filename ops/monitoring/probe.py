@@ -110,7 +110,7 @@ def _redis_url(check: dict) -> str:
 def check_http(c: dict, now: float) -> tuple[bool, str]:
     req = urllib.request.Request(c["url"], headers={"User-Agent": "pe-probe/1", "X-Request-ID": f"probe-{int(now)}"})
     try:
-        with urllib.request.urlopen(req, timeout=c.get("timeout_s", DEFAULTS["timeout_s"])) as r:  # nosec B310: the check's "url" from the operator's --config file; not derived from any response or request
+        with urllib.request.urlopen(req, timeout=c.get("timeout_s", DEFAULTS["timeout_s"])) as r:  # nosec B310  # the check's "url" from the operator's --config file; not derived from any response or request
             code = r.status
     except urllib.error.HTTPError as e:
         code = e.code
@@ -173,7 +173,7 @@ def _post(url: str, payload: dict, timeout: float) -> Optional[str]:
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json",
                                                           "User-Agent": "pe-probe/1"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310: webhook URL from the operator's environment (url_env); not derived from any response or request
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310  # webhook URL from the operator's environment (url_env); not derived from any response or request
             return None if 200 <= r.status < 300 else f"HTTP {r.status}"
     except (urllib.error.URLError, OSError) as e:
         return type(getattr(e, "reason", e)).__name__

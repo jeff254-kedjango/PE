@@ -56,7 +56,7 @@ import platform
 import random
 import resource
 import shutil
-import subprocess  # nosec B404: runs git / tar (absolute paths from shutil.which) and this interpreter with argv lists, never a shell
+import subprocess  # nosec B404  # runs git / tar (absolute paths from shutil.which) and this interpreter with argv lists, never a shell
 import sys
 import tempfile
 import time
@@ -87,8 +87,8 @@ def extract_baselines(root: Path) -> None:
         base = root / pkg
         base.mkdir(parents=True)
         (base / "__init__.py").write_text("")
-        tar = subprocess.run([git, "-C", str(REPO), "archive", commit, "twin/inventory"], check=True, capture_output=True).stdout  # nosec B603: git resolved by _exe; REPO is this file's repository, commit one of the BASELINES literals
-        subprocess.run([tar_exe, "-x", "-C", str(base), "--strip-components=1", "--wildcards", "twin/inventory/*.py"],  # nosec B603: tar resolved by _exe; base is under the caller's TemporaryDirectory, the input is the git archive above
+        tar = subprocess.run([git, "-C", str(REPO), "archive", commit, "twin/inventory"], check=True, capture_output=True).stdout  # nosec B603  # git resolved by _exe; REPO is this file's repository, commit one of the BASELINES literals
+        subprocess.run([tar_exe, "-x", "-C", str(base), "--strip-components=1", "--wildcards", "twin/inventory/*.py"],  # nosec B603  # tar resolved by _exe; base is under the caller's TemporaryDirectory, the input is the git archive above
                        input=tar, check=True)
 
 
@@ -103,7 +103,7 @@ def sparse_graph(n_refs: int, seed: int, contested: float = 0.08) -> list[tuple]
     """n_refs reference buildings. 1 − contested − 0.05 of them have one eligible candidate; `contested` of
     them sit in a small contested component (two candidates for one reference; one candidate for two
     references; or the greedy counterexample shape C1–R1, C1–R2, C2–R1); 5 % have no eligible candidate."""
-    rng, pairs, c = random.Random(seed), [], 0  # nosec B311: seeded generator of synthetic benchmark match graphs (seed from WORKLOADS), reproducible on purpose
+    rng, pairs, c = random.Random(seed), [], 0  # nosec B311  # seeded generator of synthetic benchmark match graphs (seed from WORKLOADS), reproducible on purpose
     r = 0
     while r < n_refs:
         u = rng.random()
@@ -129,7 +129,7 @@ def sparse_graph(n_refs: int, seed: int, contested: float = 0.08) -> list[tuple]
 
 def dense_graph(n: int, seed: int, density: float = 1.0) -> list[tuple]:
     """One component: n candidates × n references, each pair eligible with probability `density`."""
-    rng = random.Random(seed)  # nosec B311: seeded generator of synthetic benchmark match graphs (seed from WORKLOADS), reproducible on purpose
+    rng = random.Random(seed)  # nosec B311  # seeded generator of synthetic benchmark match graphs (seed from WORKLOADS), reproducible on purpose
     pairs = [(f"c{i:04d}", f"r{j:04d}", *_val(rng)) for i in range(n) for j in range(n) if rng.random() < density or i == j]
     rng.shuffle(pairs)
     return pairs
@@ -137,7 +137,7 @@ def dense_graph(n: int, seed: int, density: float = 1.0) -> list[tuple]:
 
 def multi_component_graph(n_components: int, seed: int) -> list[tuple]:
     """Disconnected components of mixed shapes: single pairs, stars, chains (2–8 candidates), complete k × k (k 2–5)."""
-    rng, pairs = random.Random(seed), []  # nosec B311: seeded generator of synthetic benchmark match graphs (seed from WORKLOADS), reproducible on purpose
+    rng, pairs = random.Random(seed), []  # nosec B311  # seeded generator of synthetic benchmark match graphs (seed from WORKLOADS), reproducible on purpose
     for k in range(n_components):
         shape = rng.choice(["pair", "star_r", "star_c", "chain", "complete"])
         p = f"g{k}_"
@@ -377,7 +377,7 @@ def bench_load(n_rows, warmup, reps):
     from PE.twin.inventory import quality
     start = importlib.import_module("m4r2hbase.inventory.quality")
     same_code = Path(start.__file__).read_bytes() == Path(quality.__file__).read_bytes()
-    rng = random.Random(8)  # nosec B311: seeded generator of synthetic benchmark IoU / distance values for the DuckDB load, reproducible on purpose
+    rng = random.Random(8)  # nosec B311  # seeded generator of synthetic benchmark IoU / distance values for the DuckDB load, reproducible on purpose
     m11 = [(f"cand-{i:07d}", f"ref-{i:07d}", *_val(rng)) for i in range(n_rows)]
     cols = {"cid": "VARCHAR", "rid": "VARCHAR", "iou": "DOUBLE", "cd": "DOUBLE"}
     con = duckdb.connect()
@@ -430,7 +430,7 @@ def write_osm_fixture(path: Path, n_relations: int, seed: int) -> dict:
     R2 tests cover: outer + hole (40 %), two outers + hole (20 %), outer + two holes (15 %), island in a hole
     (15 %), outer split over two ways + hole (10 %). All valid — the cost measured is that of checking them."""
     from PE.twin.tests import inventory_fixture as F
-    rng = random.Random(seed)  # nosec B311: seeded generator of synthetic benchmark OSM relation shapes (seed 7 from bench_osm), reproducible on purpose
+    rng = random.Random(seed)  # nosec B311  # seeded generator of synthetic benchmark OSM relation shapes (seed 7 from bench_osm), reproducible on purpose
     nodes, ways, rels, nid, wid = {}, [], [], [0], [0]
 
     def ring(x, y, w, h=None):
@@ -546,13 +546,13 @@ def bench_osm(n_relations, warmup, reps, n_blocks, tmp: Path, base_root: Path, v
     blocks: dict = {v: [] for v in variants}
     for b in range(n_blocks):
         for variant in variants[b % len(variants):] + variants[:b % len(variants)]:
-            res = subprocess.run([sys.executable, __file__, "--osm-worker", variant, "--pbf", str(pbf), "--warmup", str(warmup),  # nosec B603: this interpreter re-runs this file; variant is one of the literal tuples passed by main, pbf the fixture written above, the rest ints
+            res = subprocess.run([sys.executable, __file__, "--osm-worker", variant, "--pbf", str(pbf), "--warmup", str(warmup),  # nosec B603  # this interpreter re-runs this file; variant is one of the literal tuples passed by main, pbf the fixture written above, the rest ints
                                   "--reps", str(per_block)], check=True, capture_output=True, text=True, env=env)
             blocks[variant].append(json.loads(res.stdout.strip().splitlines()[-1]))
     single: dict = {v: [] for v in variants}        # peak memory of ONE run of the stage in a process of its own
     for b in range(memory_runs):
         for variant in variants[b % len(variants):] + variants[:b % len(variants)]:
-            res = subprocess.run([sys.executable, __file__, "--osm-worker", variant, "--pbf", str(pbf), "--warmup", "0",  # nosec B603: this interpreter re-runs this file; variant is one of the literal tuples passed by main, pbf the fixture written above
+            res = subprocess.run([sys.executable, __file__, "--osm-worker", variant, "--pbf", str(pbf), "--warmup", "0",  # nosec B603  # this interpreter re-runs this file; variant is one of the literal tuples passed by main, pbf the fixture written above
                                   "--reps", "1"], check=True, capture_output=True, text=True, env=env)
             single[variant].append(json.loads(res.stdout.strip().splitlines()[-1])["peak_rss_kb"])
     for variant, bl in blocks.items():
@@ -596,7 +596,7 @@ def environment():
     cpu = next((line.split(":", 1)[1].strip() for line in open("/proc/cpuinfo") if line.startswith("model name")), None) \
         if os.path.exists("/proc/cpuinfo") else None
     git_exe = _exe("git")
-    git = lambda *a: subprocess.run([git_exe, "-C", str(REPO), *a], capture_output=True, text=True).stdout.strip()   # noqa: E731  # nosec B603: git resolved by _exe; REPO is this file's repository, a is ("rev-parse", "HEAD") / ("status", "--short") below
+    git = lambda *a: subprocess.run([git_exe, "-C", str(REPO), *a], capture_output=True, text=True).stdout.strip()   # noqa: E731  # nosec B603  # git resolved by _exe; REPO is this file's repository, a is ("rev-parse", "HEAD") / ("status", "--short") below
     return {"measured_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "python": platform.python_version(),
             "platform": platform.platform(), "cpu": cpu, "logical_cpus": os.cpu_count(), "duckdb": duckdb.__version__,
             "git_head": git("rev-parse", "HEAD"), "baseline_r2_commit": R2_BASELINE, "baseline_r1_commit": R1_BASELINE,

@@ -292,7 +292,7 @@ def _audit_footprints(aoi: AOI, r: Report, paths: Paths) -> bool:
                    count(*) FILTER (WHERE geom_wkb IS NULL OR ST_IsEmpty(ST_GeomFromWKB(geom_wkb))
                                     OR NOT ST_IsValid(ST_GeomFromWKB(geom_wkb))),
                    count(*) FILTER (WHERE {id_col} IS NULL)
-              FROM read_parquet(?)""", [str(f)]).fetchone()  # nosec B608: id_col is one of the two literals in the dict above (KeyError otherwise); the path is bound
+              FROM read_parquet(?)""", [str(f)]).fetchone()  # nosec B608  # id_col is one of the two literals in the dict above (KeyError otherwise); the path is bound
         con.close()
     except Exception as e:  # noqa: BLE001 — unreadable / wrong schema
         r.problems.append(f"footprint input unreadable or missing columns ({type(e).__name__}: {str(e)[:120]})")

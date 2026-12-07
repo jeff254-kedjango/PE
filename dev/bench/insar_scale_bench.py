@@ -32,7 +32,7 @@ import argparse
 import json
 import os
 import shutil
-import subprocess  # nosec B404: starts the code under test with fixed argv
+import subprocess  # nosec B404  # starts the code under test with fixed argv
 import sys
 import tempfile
 import threading
@@ -155,7 +155,7 @@ class _DiskSampler:
 
 def _rmtree(d: Path) -> None:
     for root, dirs, files in os.walk(d):
-        os.chmod(root, 0o755)  # nosec B103: the benchmark's own sealed scratch generations, before deleting them
+        os.chmod(root, 0o755)  # nosec B103  # the benchmark's own sealed scratch generations, before deleting them
     shutil.rmtree(d, ignore_errors=True)
 
 
@@ -193,7 +193,7 @@ def _prepare_api_data(variant: str, tree: Path, fixture: Path, work: Path) -> Pa
     if variant == "orig":
         code = ("import sys; sys.path.insert(0, '.'); from pathlib import Path; from scripts import seed_synthetic as s;"
                 f"s.PARQUET_DIR = Path({str(fixture)!r}); s.write_aoi_registry(); s.build_duckdb()")
-        subprocess.run([sys.executable, "-c", code], cwd=tree, check=True, capture_output=True,  # nosec B603: this interpreter running the snippet above; the fixture path is embedded with repr(), no shell
+        subprocess.run([sys.executable, "-c", code], cwd=tree, check=True, capture_output=True,  # nosec B603  # this interpreter running the snippet above; the fixture path is embedded with repr(), no shell
                        env=_env(variant, None, work))
         return None
     data = work / f"api-data-{variant}"
@@ -210,7 +210,7 @@ for t in ds.TABLES:
 c.finalize(producer={{"tool": "insar_scale_bench"}}, aoi_entries={{a: ds.seeded_entry(aois.by_code(a), "synthetic") for a in {AOIS!r}}})
 ds.activate(d, c.dir, validated=True, reason="bench")
 """
-    r = subprocess.run([sys.executable, "-c", code], cwd=tree, capture_output=True, text=True,  # nosec B603: this interpreter running the snippet above; the two paths are embedded with repr(), no shell
+    r = subprocess.run([sys.executable, "-c", code], cwd=tree, capture_output=True, text=True,  # nosec B603  # this interpreter running the snippet above; the two paths are embedded with repr(), no shell
                        env=_env(variant, data, work))
     if r.returncode:
         raise SystemExit(f"{variant}: preparing API data failed: {r.stderr[-3000:]}")
@@ -221,7 +221,7 @@ def _api_child(variant: str, tree: Path, data: Path | None, warmup: int, reps: i
                endpoint_reqs: int) -> dict:
     samples: dict[str, list] = {}
     for i in range(warmup + reps):
-        r = subprocess.run([sys.executable, "-c", _STARTUP], cwd=tree, env=_env(variant, data, work),  # nosec B603: this interpreter running the literal _STARTUP snippet; no shell
+        r = subprocess.run([sys.executable, "-c", _STARTUP], cwd=tree, env=_env(variant, data, work),  # nosec B603  # this interpreter running the literal _STARTUP snippet; no shell
                            capture_output=True, text=True, timeout=3600)
         if r.returncode:
             return {"error": r.stderr[-3000:]}
@@ -238,7 +238,7 @@ def _api_child(variant: str, tree: Path, data: Path | None, warmup: int, reps: i
 def _endpoints(variant, tree, data, work, n) -> dict:
     import httpx
     port = common.free_port()
-    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port),  # nosec B603: this interpreter running uvicorn on a port from free_port(); literal argv, no shell
+    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port),  # nosec B603  # this interpreter running uvicorn on a port from free_port(); literal argv, no shell
                              "--no-access-log", "--log-level", "warning"], cwd=tree,
                             env=_env(variant, data, work), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
@@ -291,7 +291,7 @@ def _run_child(argv: list[str], cwd: Path) -> tuple[dict, float]:
         quiet = common.wait_quiet()
         f = common.Foreign().start()
         probe = common.cpu_probe_ms()
-        r = subprocess.run([sys.executable, str(Path(__file__).resolve()), *argv], cwd=cwd, capture_output=True, text=True)  # nosec B603: this interpreter re-running this file; argv is built by main() from the operator's own CLI, no shell
+        r = subprocess.run([sys.executable, str(Path(__file__).resolve()), *argv], cwd=cwd, capture_output=True, text=True)  # nosec B603  # this interpreter re-running this file; argv is built by main() from the operator's own CLI, no shell
         foreign = f.cores()
         if r.returncode:
             raise SystemExit(f"child failed: {' '.join(argv)}\n{r.stderr[-4000:]}")

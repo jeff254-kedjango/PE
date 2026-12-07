@@ -122,7 +122,7 @@ def provider_count_check(con, raw_root: Path, staged: dict) -> list[dict]:
     if not files or not thr.is_file():
         return []
     pub = {r["t"]: r["n"] for r in rows(con, f"""SELECT s2_token::VARCHAR AS t, building_count AS n
-                                               FROM read_csv({sql_str(thr)}, header = true, types = {{'s2_token': 'VARCHAR'}})""")}  # nosec B608: only the thresholds CSV path under raw_root is interpolated, quoted by sql_str
+                                               FROM read_csv({sql_str(thr)}, header = true, types = {{'s2_token': 'VARCHAR'}})""")}  # nosec B608  # only the thresholds CSV path under raw_root is interpolated, quoted by sql_str
     out = []
     for f in files:
         p = pub.get(str(f["tile_id"]))
@@ -142,7 +142,7 @@ def coverage_report(con, cfg, ctx: dict) -> dict:
         acquired = sorted(str(f["tile_id"]) for f in ctx["manifest"]["files"] if f["source"] == "google")
         ids = ", ".join(sql_str(t) for t in acquired)
         con.execute(f"CREATE OR REPLACE TEMP TABLE g_tile AS SELECT tile_id::VARCHAR AS tile_id, tile_url, geom::GEOMETRY AS geom "
-                    f"FROM ST_Read({sql_str(raw_root / raw.GOOGLE_TILES)})")  # nosec B608: only the google/tiles.geojson path under raw_root is interpolated, quoted by sql_str
+                    f"FROM ST_Read({sql_str(raw_root / raw.GOOGLE_TILES)})")  # nosec B608  # only the google/tiles.geojson path under raw_root is interpolated, quoted by sql_str
         per_source["google"] = {
             "tiling": "S2 level-4 cells (google/tiles.geojson)", "acquired_tiles": acquired,
             "counties": rows(con, f"""
@@ -153,7 +153,7 @@ def coverage_report(con, cfg, ctx: dict) -> dict:
                            / ST_Area(any_value(e.baseline)) AS baseline_area_fraction_in_acquired_tiles,
                        ST_Area(ST_Intersection(any_value(e.geom), ST_Union_Agg(t.geom) FILTER (WHERE t.tile_id IN ({ids}))))
                            / ST_Area(any_value(e.geom)) AS processing_extent_fraction_in_acquired_tiles
-                FROM extent e JOIN g_tile t ON ST_Intersects(e.geom, t.geom) GROUP BY e.county_key ORDER BY 1""")}  # nosec B608: ids are the acquisition manifest's google tile ids, each quoted by sql_str
+                FROM extent e JOIN g_tile t ON ST_Intersects(e.geom, t.geom) GROUP BY e.county_key ORDER BY 1""")}  # nosec B608  # ids are the acquisition manifest's google tile ids, each quoted by sql_str
         for c in per_source["google"]["counties"]:
             for t in c["intersecting_not_acquired"] or []:
                 url = con.execute("SELECT tile_url FROM g_tile WHERE tile_id = ?", [t]).fetchone()[0]

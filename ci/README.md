@@ -257,7 +257,7 @@ Until the rulesets exist, these checks report results but **do not block** merge
 | an npm dependency | `npm install` in the project, then commit `package-lock.json` (CI uses `npm ci`) |
 | a new advisory blocks CI | upgrade the package, or record it in `ci/security/vulnerability-baseline.json` with evidence and a disposition (`SECURITY_BASELINE.md`) |
 | a verified secret false positive | in the working tree: a content-bound allowlist in `.gitleaks.toml` (one rule AND one file AND the exact matched text); in history: its commit-bound fingerprint in `.gitleaksignore` — both with the evidence in a comment |
-| a reviewed bandit false positive | `# nosec B###: <reason>` on its line, and the (file, rule) pair with a `REVIEWED: <conclusion>` disposition in `ci/security/nosec-inventory.json` (`sast-nosec-audit` fails otherwise) |
+| a reviewed bandit false positive | `# nosec B###  # <reason>` on its line (ids only before the second `#`: bandit reads every word up to it as a rule id or rule NAME, so a reason there can widen the suppression — `sast-nosec-audit` refuses any other form), and the (file, rule) pair with a `REVIEWED: <conclusion>` disposition in `ci/security/nosec-inventory.json` (`sast-nosec-audit` fails otherwise) |
 | fixed lint / bandit / ruff findings | rerun the ratchet with `--write` (`ci/scripts/ratchet.py`) to tighten the baseline |
 | a test that genuinely cannot run in CI | do not skip it: provide its dependency. Only a property of the test itself (e.g. one viewport) goes into `ci/skip-allowlist.txt` |
 | a new CI job | add it to `_pipeline.yml`, to the `gate` job's `needs`, and to `ci/scripts/gate.py` `TIERS` (the parity check enforces all three) |

@@ -39,7 +39,7 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess  # nosec B404: runs only git and tar, each resolved to an absolute path by _tool(), with list argv and no shell
+import subprocess  # nosec B404  # runs only git and tar, each resolved to an absolute path by _tool(), with list argv and no shell
 from pathlib import Path
 
 PACKAGE = "PE"
@@ -78,7 +78,7 @@ def _tool(name: str) -> str:
 
 
 def _git(repo: Path, *args: str, text: bool = True):
-    return subprocess.run([_tool("git"), "-C", str(repo), *args], check=True, capture_output=True, text=text).stdout  # nosec B603: list argv without a shell; git by absolute path (_tool), literal sub-commands from this module, rev validated as 40 hex digits
+    return subprocess.run([_tool("git"), "-C", str(repo), *args], check=True, capture_output=True, text=text).stdout  # nosec B603  # list argv without a shell; git by absolute path (_tool), literal sub-commands from this module, rev validated as 40 hex digits
 
 
 def sha256_file(path: Path) -> str:
@@ -186,8 +186,8 @@ def materialise_baseline(repo: Path, rev: str, dest: Path) -> dict:
     if root.exists():
         shutil.rmtree(root)
     pkg.mkdir(parents=True)
-    tar = subprocess.run([_tool("git"), "-C", str(repo), "archive", "--format=tar", rev], check=True, capture_output=True).stdout  # nosec B603: list argv without a shell; git by absolute path (_tool); rev was checked above to be exactly 40 hex digits and to resolve to itself
-    subprocess.run([_tool("tar"), "-x", "-C", str(pkg)], input=tar, check=True)  # nosec B603: list argv without a shell; tar by absolute path (_tool); pkg is the directory created just above; stdin is the archive git produced
+    tar = subprocess.run([_tool("git"), "-C", str(repo), "archive", "--format=tar", rev], check=True, capture_output=True).stdout  # nosec B603  # list argv without a shell; git by absolute path (_tool); rev was checked above to be exactly 40 hex digits and to resolve to itself
+    subprocess.run([_tool("tar"), "-x", "-C", str(pkg)], input=tar, check=True)  # nosec B603  # list argv without a shell; tar by absolute path (_tool); pkg is the directory created just above; stdin is the archive git produced
     listed = sorted(f for f in _git(repo, "ls-tree", "-r", "--name-only", "-z", rev).split("\0") if f)
     digest = tree_digest(pkg)
     if sorted(digest["per_file"]) != listed:

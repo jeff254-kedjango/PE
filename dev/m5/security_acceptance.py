@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import argparse
 import re
-import subprocess  # nosec B404: runs only git, resolved to an absolute path by common.executable(), to list the files of the secrets scan; list argv, no shell
+import subprocess  # nosec B404  # runs only git, resolved to an absolute path by common.executable(), to list the files of the secrets scan; list argv, no shell
 import sys
 import tempfile
 from pathlib import Path
@@ -128,7 +128,7 @@ def probes(db, run_no: int, cand_free: str, asset_uid: str, wsp_id: str, src: tu
         probe(out, who, eng, "SELECT count(*) FROM v_m4_import_accounting", "", "read the import accounting view")
         for t in ("m4_candidate", "identity_decision", "identity_admission", "asset", "asset_xref", "asset_lineage",
                   "wsp_identity_ledger", "m4_import", "m4_import_batch", "identity_policy", "match_validation", "source_record"):
-            probe(out, who, eng, f"DELETE FROM {t}", "permission denied", f"DELETE FROM {t}")  # nosec B608: t iterates the literal tuple of table names of the enclosing for statement
+            probe(out, who, eng, f"DELETE FROM {t}", "permission denied", f"DELETE FROM {t}")  # nosec B608  # t iterates the literal tuple of table names of the enclosing for statement
             probe(out, who, eng, f"TRUNCATE {t}", "permission denied|must be owner", f"TRUNCATE {t}")
         probe(out, who, eng, policy, "permission denied", "write an admission policy")
         probe(out, who, eng, decision, "permission denied", "record an admit decision", {"r": run_no, "c": cand_free})
@@ -156,7 +156,7 @@ def probes(db, run_no: int, cand_free: str, asset_uid: str, wsp_id: str, src: tu
     for t in ("wsp_identity_ledger", "identity_decision", "identity_admission", "identity_admission_member", "asset_lineage",
               "m4_candidate", "m4_candidate_member", "m4_match_pair", "m4_source_footprint", "source_record", "m4_run",
               "m4_import_batch", "m4_rejected_record"):
-        probe(out, "twin_worker", w, f"DELETE FROM {t}", "permission denied", f"DELETE FROM {t} (append-only)")  # nosec B608: t iterates the literal tuple of table names of the enclosing for statement
+        probe(out, "twin_worker", w, f"DELETE FROM {t}", "permission denied", f"DELETE FROM {t} (append-only)")  # nosec B608  # t iterates the literal tuple of table names of the enclosing for statement
     probe(out, "twin_worker", w, "UPDATE m4_candidate SET candidate_status = 'single_source'", "permission denied", "rewrite candidate evidence")
     probe(out, "twin_worker", w, "UPDATE source_record SET source_native_id = 'x'", "permission denied", "rewrite a source record")
     probe(out, "twin_worker", w, "UPDATE identity_decision SET decision = 'reject'", "permission denied", "rewrite a decision")
@@ -188,7 +188,7 @@ def probes(db, run_no: int, cand_free: str, asset_uid: str, wsp_id: str, src: tu
     probe(out, "twin_worker", w, "SET ROLE twin_owner", "permission denied", "become the owner role")
     # the views carry the write grants of a mutable table; none of them is updatable, so nothing can be written through one
     for v in VIEWS:
-        probe(out, "twin_worker", w, f"DELETE FROM {v}", "cannot delete from view", f"DELETE through the view {v}")  # nosec B608: v iterates the module constant VIEWS (literal view names, defined above)
+        probe(out, "twin_worker", w, f"DELETE FROM {v}", "cannot delete from view", f"DELETE through the view {v}")  # nosec B608  # v iterates the module constant VIEWS (literal view names, defined above)
     with sup.connect() as c:
         updatable = [r[0] for r in c.execute(text("SELECT table_name FROM information_schema.views WHERE table_schema = 'public' "
                                                   "AND table_name = ANY (:v) AND is_updatable = 'YES'"), {"v": list(VIEWS)})]
@@ -198,7 +198,7 @@ def probes(db, run_no: int, cand_free: str, asset_uid: str, wsp_id: str, src: tu
     # ---- the owner role (what a migration runs as): bound by the guards, although it holds every privilege ---------
     for t in ("wsp_identity_ledger", "identity_decision", "identity_admission", "asset_lineage", "m4_candidate", "source_record",
               "m4_import_batch"):
-        probe(out, "owner", sup, f"DELETE FROM {t}", "append-only", f"DELETE FROM {t}", role=own)  # nosec B608: t iterates the literal tuple of table names of the enclosing for statement
+        probe(out, "owner", sup, f"DELETE FROM {t}", "append-only", f"DELETE FROM {t}", role=own)  # nosec B608  # t iterates the literal tuple of table names of the enclosing for statement
         probe(out, "owner", sup, f"TRUNCATE {t}", "append-only|cannot truncate a table referenced in a foreign key", f"TRUNCATE {t}",
               role=own)
     probe(out, "owner", sup, "DELETE FROM asset WHERE wsp_id = :w", "never deleted", "delete an asset", {"w": wsp_id}, role=own)
@@ -280,15 +280,15 @@ def main() -> int:
             audit_after = P.audit(c, db.model)
             secdef = c.execute(text("""SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef
                                          AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')""")).scalar()
-            leftovers = {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in ("asset", "identity_decision", "identity_policy")}  # nosec B608: t iterates the literal tuple of three table names at the end of this line
+            leftovers = {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in ("asset", "identity_decision", "identity_policy")}  # nosec B608  # t iterates the literal tuple of three table names at the end of this line
         ready = {}
         for role in ("twin_worker", "twin_api"):
             with db.engine(role).connect() as c:
                 ready[role] = schema_check.ready(c, db.model)
-        tracked = subprocess.run([X.executable("git"), "-C", str(X.REPO), "ls-files", "-z", "--", "twin/identity", "twin/migrations", "dev/m5",  # nosec B603: list argv, no shell; git by absolute path (common.executable); X.REPO is this checkout, every other argument is literal
+        tracked = subprocess.run([X.executable("git"), "-C", str(X.REPO), "ls-files", "-z", "--", "twin/identity", "twin/migrations", "dev/m5",  # nosec B603  # list argv, no shell; git by absolute path (common.executable); X.REPO is this checkout, every other argument is literal
                                   "docs/insar-city-digital-twin", "twin/tests/identity_support.py", "twin/tests/test_identity_evidence.py",
                                   "twin/tests/test_identity_admission.py"], capture_output=True, text=True).stdout.split("\0")
-        untracked = subprocess.run([X.executable("git"), "-C", str(X.REPO), "ls-files", "-z", "--others", "--exclude-standard"], capture_output=True,  # nosec B603: list argv, no shell; git by absolute path (common.executable); X.REPO is this checkout, every other argument is literal
+        untracked = subprocess.run([X.executable("git"), "-C", str(X.REPO), "ls-files", "-z", "--others", "--exclude-standard"], capture_output=True,  # nosec B603  # list argv, no shell; git by absolute path (common.executable); X.REPO is this checkout, every other argument is literal
                                    text=True).stdout.split("\0")
         secrets = scan_secrets([X.REPO / p for p in (*tracked, *untracked) if p] + [out])
         ok = (bad == 0 and all(p["status"] == "PASS" for p in prb) and all(d["status"] == "PASS" for d in dflt)

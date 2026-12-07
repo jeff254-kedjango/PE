@@ -40,7 +40,7 @@ import json
 import multiprocessing as mp
 import os
 import random
-import subprocess  # nosec B404: starts the app under test with fixed argv
+import subprocess  # nosec B404  # starts the app under test with fixed argv
 import sys
 import tempfile
 import threading
@@ -117,7 +117,7 @@ def _client_proc(base, ctx, conc, total, deadline, seed, out_path, rate=None):
     async def run():
         names = [n for n, _ in MIX]
         weights = [w for _, w in MIX]
-        rng = random.Random(seed)  # nosec B311: a reproducible request mix, not a secret
+        rng = random.Random(seed)  # nosec B311  # a reproducible request mix, not a secret
         recs = []
         remaining = [total]
         t_base = time.time()
@@ -311,7 +311,7 @@ def main() -> int:
     work = Path(os.environ.get("BENCH_WORK") or tempfile.gettempdir()) / f"insar-load-{os.getpid()}"
     work.mkdir(parents=True, exist_ok=True)
     t_start = time.monotonic()
-    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port), "--workers",  # nosec B603: this interpreter running uvicorn; port from the kernel, workers is an argparse int, no shell
+    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port), "--workers",  # nosec B603  # this interpreter running uvicorn; port from the kernel, workers is an argparse int, no shell
                              str(a.workers), "--no-access-log", "--log-level", "warning"], cwd=a.tree, env=env,
                             stdout=subprocess.DEVNULL, stderr=open(work / "server.err", "w"))
     base = f"http://127.0.0.1:{port}"

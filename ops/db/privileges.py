@@ -1189,7 +1189,7 @@ def _table_privilege_findings(conn, role: str, schema: str, *, allowed: set[str]
     checks = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
     # Only the constant privilege names above are interpolated; role and schema are bound parameters.
     cols = ", ".join(f"has_table_privilege(:r, c.oid, '{p}')" for p in checks)
-    query = "SELECT c.relname, " + cols + _TABLES_OF_SCHEMA  # nosec B608: constants only
+    query = "SELECT c.relname, " + cols + _TABLES_OF_SCHEMA  # nosec B608  # constants only
     rows = _rows(conn, query, r=role, s=schema)
     for name, *flags in rows:
         have = {p for p, f in zip(checks, flags) if f}
@@ -1342,7 +1342,7 @@ def _backup_findings(conn, role: str, schema: str) -> list[str]:
     if _server_version(conn) >= 170000:
         privs.append("MAINTAIN")
     cols = ", ".join(f"has_table_privilege(:r, c.oid, '{p}')" for p in privs)
-    query = "SELECT c.relname, c.relkind, c.relrowsecurity, " + cols + _RELATIONS_OF_SCHEMA  # nosec B608: constants only
+    query = "SELECT c.relname, c.relkind, c.relrowsecurity, " + cols + _RELATIONS_OF_SCHEMA  # nosec B608  # constants only
     rows = _rows(conn, query, r=role, s=schema)
     rls_tables = []
     for name, kind, rls, *flags in rows:

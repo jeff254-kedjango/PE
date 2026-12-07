@@ -26,7 +26,7 @@ import math
 import os
 import platform
 import shutil
-import subprocess  # nosec B404: runs only initdb / pg_ctl of the PostgreSQL bin directory (conftest.pg_bin) and git resolved by executable(); list argv, no shell
+import subprocess  # nosec B404  # runs only initdb / pg_ctl of the PostgreSQL bin directory (conftest.pg_bin) and git resolved by executable(); list argv, no shell
 import sys
 import tempfile
 import time
@@ -69,21 +69,21 @@ class BenchCluster(C.Cluster):
     def restart(self):
         opts = f"-p {self.port} -c listen_addresses=127.0.0.1 -k {self.dir} -c password_encryption=scram-sha-256 " + \
             " ".join(f"-c {k}={v}" for k, v in self.settings.items())
-        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-w", "-l", self.dir / "log", "-o", opts, "start"],  # nosec B603: list argv, no shell; pg_ctl by absolute path under conftest.pg_bin(); opts = this cluster's own port and directory plus the settings dict (BENCH_SETTINGS or a caller's literal dict)
+        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-w", "-l", self.dir / "log", "-o", opts, "start"],  # nosec B603  # list argv, no shell; pg_ctl by absolute path under conftest.pg_bin(); opts = this cluster's own port and directory plus the settings dict (BENCH_SETTINGS or a caller's literal dict)
                        check=True, capture_output=True)
         return self
 
     def start(self):
-        subprocess.run([self.bin / "initdb", "-D", self.dir / "data", "-U", self.superuser, "--auth=trust", "-E", "UTF8",  # nosec B603: list argv, no shell; initdb by absolute path under conftest.pg_bin(); the data directory is the mkdtemp directory of __init__, the user the literal "pgbench"
+        subprocess.run([self.bin / "initdb", "-D", self.dir / "data", "-U", self.superuser, "--auth=trust", "-E", "UTF8",  # nosec B603  # list argv, no shell; initdb by absolute path under conftest.pg_bin(); the data directory is the mkdtemp directory of __init__, the user the literal "pgbench"
                         "--locale=C"], check=True, capture_output=True)
         opts = f"-p {self.port} -c listen_addresses=127.0.0.1 -k {self.dir} -c password_encryption=scram-sha-256 " + \
             " ".join(f"-c {k}={v}" for k, v in self.settings.items())
-        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-w", "-l", self.dir / "log", "-o", opts, "start"],  # nosec B603: list argv, no shell; pg_ctl by absolute path under conftest.pg_bin(); opts = the free port and mkdtemp directory of __init__ plus the settings dict (BENCH_SETTINGS or a caller's literal dict)
+        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-w", "-l", self.dir / "log", "-o", opts, "start"],  # nosec B603  # list argv, no shell; pg_ctl by absolute path under conftest.pg_bin(); opts = the free port and mkdtemp directory of __init__ plus the settings dict (BENCH_SETTINGS or a caller's literal dict)
                        check=True, capture_output=True)
         return self
 
     def stop(self, keep: bool = False):
-        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-m", "fast", "stop"], capture_output=True)  # nosec B603: list argv, no shell; pg_ctl by absolute path under conftest.pg_bin(); only this cluster's own data directory and literal options
+        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-m", "fast", "stop"], capture_output=True)  # nosec B603  # list argv, no shell; pg_ctl by absolute path under conftest.pg_bin(); only this cluster's own data directory and literal options
         if not keep:
             shutil.rmtree(self.dir, ignore_errors=True)
 
@@ -195,8 +195,8 @@ def environment(cluster=None) -> dict:
         "load_note": "the host is shared: the load average includes work outside this process tree",
         "versions": {"duckdb": duckdb.__version__, "pyarrow": pyarrow.__version__, "psycopg2": psycopg2.__version__,
                      "sqlalchemy": sqlalchemy.__version__, IMPORTER_NAME: IMPORTER_VERSION},
-        "git_head": subprocess.run([executable("git"), "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),  # nosec B603: list argv, no shell; git by absolute path (executable()); REPO is this file's checkout, the rest is literal
-        "git_status_porcelain": subprocess.run([executable("git"), "-C", str(REPO), "status", "--porcelain"], capture_output=True,  # nosec B603: list argv, no shell; git by absolute path (executable()); REPO is this file's checkout, the rest is literal
+        "git_head": subprocess.run([executable("git"), "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),  # nosec B603  # list argv, no shell; git by absolute path (executable()); REPO is this file's checkout, the rest is literal
+        "git_status_porcelain": subprocess.run([executable("git"), "-C", str(REPO), "status", "--porcelain"], capture_output=True,  # nosec B603  # list argv, no shell; git by absolute path (executable()); REPO is this file's checkout, the rest is literal
                                                text=True).stdout.splitlines(),
         "source": package_origin(),
         "source_digest": _source_digest(),

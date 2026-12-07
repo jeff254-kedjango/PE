@@ -249,7 +249,7 @@ ins AS (
     ON CONFLICT (evidence_fingerprint, method_id, config_sha256) DO NOTHING
     RETURNING proposal_uid)
 SELECT (SELECT count(*) FROM subj), (SELECT count(*) FROM pairs), (SELECT count(*) FROM k), (SELECT count(*) FROM ins)
-"""    # nosec B608: constant fragments only
+"""    # nosec B608  # constant fragments only
 
 _ASSET_ASSET_SQL = f"""
 WITH cur AS (
@@ -303,7 +303,7 @@ ins AS (
     ON CONFLICT (evidence_fingerprint, method_id, config_sha256) DO NOTHING
     RETURNING proposal_uid)
 SELECT (SELECT count(*) FROM cur), (SELECT count(*) FROM pairs), (SELECT count(*) FROM k), (SELECT count(*) FROM ins)
-"""    # nosec B608: constant fragments only
+"""    # nosec B608  # constant fragments only
 
 
 def run_matching(engine, processing_run_id: Optional[str] = None, *, config: Optional[dict] = None,

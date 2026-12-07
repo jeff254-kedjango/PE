@@ -615,11 +615,17 @@ class CsiTests(Tmp):
         s_self = validation.score_files(p, p, rule={"op": "<=", "value": 2}, observed_flooded_value=1.0)
         with self.assertRaisesRegex(validation.EvidenceRefused, "not validated against itself"):
             validation.record(s_self, evidence_class="independent_real", observed_source=src, run_bundle=bundle)
-        ok = validation.record(s, evidence_class="independent_real", observed_source=src, run_bundle=bundle)
-        self.assertEqual((ok["acceptance"], ok["real_world_validation"], ok["run_id"], ok["threshold"]), ("PASS", True, "m8f-test", 0.5))
+        # a SYNTHETIC stand-in for an approval record, to exercise the code path only: no binary-extent rule is approved
+        approval = {"decision_id": "TEST-ONLY-not-a-decision", "approved_by": "test fixture", "approved_on": "2020-01-01",
+                    "rule": {"op": "<=", "value": 2}}
+        ok = validation.record(s, evidence_class="independent_real", observed_source=src, run_bundle=bundle, rule_approval=approval)
+        self.assertEqual((ok["acceptance"], ok["real_world_validation"], ok["run_id"], ok["threshold"], ok["result_class"]),
+                         ("PASS", True, "m8f-test", 0.5, "formal"))
+        self.assertEqual(ok["threshold_status"], "provisional (05 §6.7)")           # a pass does not approve the threshold
+        self.assertIn("provisional threshold", ok["statement"])
         low, p2, _ = self._scored(csi_one=False)
         bundle2 = {**bundle, "files": {"pred.tif": {"sha256": F.sha(p2)}}}
-        bad = validation.record(low, evidence_class="independent_real", observed_source=src, run_bundle=bundle2)
+        bad = validation.record(low, evidence_class="independent_real", observed_source=src, run_bundle=bundle2, rule_approval=approval)
         self.assertEqual(bad["acceptance"], "FAIL")
         self.assertAlmostEqual(low["csi"], 1 / 3)
         # no flooded cell in either raster: nothing was measured
@@ -629,6 +635,32 @@ class CsiTests(Tmp):
         rec = validation.record(none, evidence_class="independent_real", observed_source=src,
                                 run_bundle={**bundle, "files": {"pred.tif": {"sha256": F.sha(pz)}}})
         self.assertEqual((none["csi"], rec["acceptance"], rec["real_world_validation"]), (None, "NOT VERIFIED", False))
+
+    def test_a_real_comparison_under_an_unapproved_rule_is_exploratory_never_an_acceptance(self):
+        """M8 hardening completion (H5): the harness cannot turn an engineer's rule or the provisional 0.5 into a PASS."""
+        s, p, o = self._scored()
+        src = {"source_id": "example.event", "event": "documented event", "event_date": "2020-05-01",
+               "mapping_method": "independent mapping", "licence": "stated licence", "authorisation": "recorded authorisation"}
+        bundle = {"run_id": "m8f-test", "inputs": [], "files": {"pred.tif": {"sha256": F.sha(p)}}}
+        for score, pred in ((s, p), self._scored(csi_one=False)[:2]):
+            b = {**bundle, "files": {"pred.tif": {"sha256": F.sha(pred)}}}
+            rec = validation.record(score, evidence_class="independent_real", observed_source=src, run_bundle=b)
+            self.assertEqual((rec["acceptance"], rec["real_world_validation"], rec["result_class"]), ("NOT VERIFIED", False, "exploratory"))
+            self.assertIn("EXPLORATORY", rec["statement"])
+            self.assertNotIn("rule_approval", rec)
+            self.assertEqual(rec["score"]["csi"], score["csi"])                       # the number is reported, not hidden
+        # an approval must be complete, and must be of the rule that was scored
+        good = {"decision_id": "TEST-ONLY-not-a-decision", "approved_by": "test fixture", "approved_on": "2020-01-01",
+                "rule": {"op": "<=", "value": 2}}
+        for wrong in ({}, {**good, "decision_id": " "}, {**good, "approved_by": ""}, {k: v for k, v in good.items() if k != "approved_on"},
+                      {**good, "rule": {"op": "<=", "value": 3}}, {**good, "rule": {"op": ">=", "value": 2}},
+                      {**good, "rule": None}, {**good, "rule": {"op": "<=", "value": True}}, "approved", ["x"]):
+            with self.subTest(wrong=str(wrong)[:50]), self.assertRaises(validation.EvidenceRefused):
+                validation.record(s, evidence_class="independent_real", observed_source=src, run_bundle=bundle, rule_approval=wrong)
+        # an approval never rescues a synthetic fixture
+        rec = validation.record(s, evidence_class="synthetic_fixture", rule_approval=good)
+        self.assertEqual((rec["acceptance"], rec["real_world_validation"]), ("NOT VERIFIED", False))
+        self.assertNotIn("result_class", rec)
 
     def test_csi_command(self):
         s, p, o = self._scored()

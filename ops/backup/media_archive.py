@@ -45,7 +45,7 @@ import os
 import queue
 import re
 import stat
-import subprocess  # nosec B404: runs gpg with fixed argument vectors
+import subprocess  # nosec B404  # runs gpg with fixed argument vectors
 import sys
 import tarfile
 import tempfile
@@ -700,7 +700,7 @@ def write_encrypted_archive(src: Path, dst: Path, gpg_cmd: list[str], *, binding
     """create_archive → SHA-256 of the clear-text stream → gpg (stdin → `dst`), in one streamed pass:
     no clear-text archive is ever written to disk. `gpg_cmd` must read stdin and write --output dst."""
     errf = tempfile.TemporaryFile()
-    proc = subprocess.Popen(gpg_cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errf,  # nosec B603: argv list built by the caller (pg_backup: "gpg" + MEDIA_GPG_ARGS + passphrase file + output path); no shell
+    proc = subprocess.Popen(gpg_cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errf,  # nosec B603  # argv list built by the caller (pg_backup: "gpg" + MEDIA_GPG_ARGS + passphrase file + output path); no shell
                             start_new_session=True)
     dog = _Deadline(proc, timeout)
     _widen_pipe(proc.stdin)
@@ -945,7 +945,7 @@ def verify_encrypted(enc: Path, meta: dict, gpg_decrypt_cmd: list[str], *, bindi
         tmpfile = tmpdir / "media.tar.gz"
         tee_fd = os.open(tmpfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW | _O_CLOEXEC, 0o600)
     errf = tempfile.TemporaryFile()
-    proc = subprocess.Popen(gpg_decrypt_cmd, stdout=subprocess.PIPE, stderr=errf,  # nosec B603: argv list from pg_backup._gpg_decrypt_cmd (literal gpg options + two paths); no shell
+    proc = subprocess.Popen(gpg_decrypt_cmd, stdout=subprocess.PIPE, stderr=errf,  # nosec B603  # argv list from pg_backup._gpg_decrypt_cmd (literal gpg options + two paths); no shell
                             start_new_session=True)
     dog = _Deadline(proc, timeout)
     _widen_pipe(proc.stdout)

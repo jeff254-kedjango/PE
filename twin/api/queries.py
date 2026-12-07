@@ -70,7 +70,7 @@ _FEATURE_SQL = f"""
        AND (%(status)s::text IS NULL OR s.status = %(status)s)
        AND (%(after)s::text IS NULL OR s.wsp_id > %(after)s)
        AND {{spatial}}
-     ORDER BY s.wsp_id LIMIT %(limit)s"""    # nosec B608: every interpolation (_geojson, _PROVENANCE, BUILDING) is a constant of this module; {spatial} is filled later from module literals; request values are bound parameters
+     ORDER BY s.wsp_id LIMIT %(limit)s"""    # nosec B608  # every interpolation (_geojson, _PROVENANCE, BUILDING) is a constant of this module; {spatial} is filled later from module literals; request values are bound parameters
 
 
 def _features(cur, spatial: str, params: dict, status: Optional[str], cursor: Optional[str], limit: int) -> dict:
@@ -137,7 +137,7 @@ def asset(cur, wsp_id: str) -> Optional[dict]:
           LEFT JOIN wsp_identity_ledger l ON l.wsp_id = s.wsp_id
           LEFT JOIN asset_geometry_version v ON v.asset_uid = s.asset_uid AND v.superseded_at IS NULL
           LEFT JOIN provenance pr ON pr.provenance_uid = v.provenance_uid
-         WHERE s.wsp_id = %s""", (wsp_id,))   # nosec B608: constants only
+         WHERE s.wsp_id = %s""", (wsp_id,))   # nosec B608  # constants only
     row = cur.fetchone()
     if row is None:
         return None
@@ -214,7 +214,7 @@ def geometry_versions(cur, asset_uid: str) -> list[dict]:
                v.superseded_at, v.superseded_at IS NULL, CASE WHEN pr.provenance_uid IS NULL THEN NULL ELSE {_PROVENANCE} END,
                ST_Area(v.geom::geography)
           FROM asset_geometry_version v LEFT JOIN provenance pr ON pr.provenance_uid = v.provenance_uid
-         WHERE v.asset_uid = %s ORDER BY v.version DESC LIMIT %s""", (asset_uid, config.DETAIL_MAX))   # nosec B608: constants only
+         WHERE v.asset_uid = %s ORDER BY v.version DESC LIMIT %s""", (asset_uid, config.DETAIL_MAX))   # nosec B608  # constants only
     cols = ("version", "geometry", "geometry_sha256", "valid_from", "valid_to", "recorded_at", "superseded_at", "current",
             "provenance", "area_m2")
     return geometry_version_rows([dict(zip(cols, r)) for r in reversed(cur.fetchall())])   # the newest DETAIL_MAX, oldest first
@@ -299,7 +299,7 @@ def candidate(cur, processing_run_id: str, candidate_id: str) -> Optional[dict]:
                c.review_reasons, c.member_sources, c.detection_confidence, c.match_confidence, c.source_corroboration,
                c.identity_status, {_geojson('c.geom')}, c.geometry_sha256, c.run_no
           FROM v_candidate_resolution v JOIN m4_candidate c ON c.run_no = v.run_no AND c.candidate_id = v.candidate_id
-         WHERE v.processing_run_id = %s AND v.candidate_id = %s""", (processing_run_id, candidate_id))   # nosec B608: _geojson() of a literal column; values are bound
+         WHERE v.processing_run_id = %s AND v.candidate_id = %s""", (processing_run_id, candidate_id))   # nosec B608  # _geojson() of a literal column; values are bound
     row = cur.fetchone()
     if row is None:
         return None
@@ -324,7 +324,7 @@ def candidate_members(cur, run_no: int, candidate_id: str) -> list[dict]:
           JOIN m4_source_footprint f ON f.run_no = m.run_no AND f.footprint_id = m.footprint_id
           JOIN source_record r ON r.source_record_key = f.source_record_key
           JOIN source_file sf ON sf.file_no = r.file_no JOIN source_release sr ON sr.release_no = sf.release_no
-         WHERE m.run_no = %s AND m.candidate_id = %s ORDER BY f.source_key, f.source_record_key""", (run_no, candidate_id))  # nosec B608: _geojson() of a literal column; values are bound
+         WHERE m.run_no = %s AND m.candidate_id = %s ORDER BY f.source_key, f.source_record_key""", (run_no, candidate_id))  # nosec B608  # _geojson() of a literal column; values are bound
     cols = ("footprint_id", "source_id", "source_key", "source_record_key", "source_native_id", "source_release", "source_file",
             "source_locator", "is_representative", "source_confidence", "source_height_m", "geometry_sha256", "geometry_ops",
             "geometry_valid_in_source", "area_m2", "licence_id", "geometry", "referenced_by_wsp_id")
@@ -412,7 +412,7 @@ def proposal(cur, proposal_uid: str) -> Optional[dict]:
                (SELECT {_geojson('c.geom')} FROM m4_candidate c WHERE c.run_no = p.run_no AND c.candidate_id = p.candidate_id),
                (SELECT g.version FROM asset_geometry_version g WHERE g.asset_uid = p.b_asset_uid AND g.superseded_at IS NULL),
                (SELECT g.version FROM asset_geometry_version g WHERE g.asset_uid = p.a_asset_uid AND g.superseded_at IS NULL)
-          FROM match_proposal p JOIN match_run mr ON mr.match_run_uid = p.match_run_uid WHERE p.proposal_uid = %s""",   # nosec B608: constants only
+          FROM match_proposal p JOIN match_run mr ON mr.match_run_uid = p.match_run_uid WHERE p.proposal_uid = %s""",   # nosec B608  # constants only
                 (proposal_uid,))
     (features, m4_pairs, a_rec, b_rec, a_ver, a_sha, b_ver, b_sha, method, cfg_sha, cfg, mr_uid, mr_at, run_no, a_uid, b_uid,
      b_geom, a_asset_geom, cand_geom, b_now, a_now) = cur.fetchone()

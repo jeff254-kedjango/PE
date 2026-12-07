@@ -67,27 +67,27 @@ VIEW_SESSION_PATTERN = r"[!-~]{1,64}"
 ASSERTION_AUDIENCE = "pe-db:commerce"
 ASSERTION_PURPOSE = "tenant"
 PRINCIPAL_BODY = (
-    " SELECT CASE WHEN c ->> 'pur' = '" + ASSERTION_PURPOSE + "' AND (c ->> 'sub') ~ '^" + PRINCIPAL_PATTERN + "$' "  # nosec B608: module constants only
+    " SELECT CASE WHEN c ->> 'pur' = '" + ASSERTION_PURPOSE + "' AND (c ->> 'sub') ~ '^" + PRINCIPAL_PATTERN + "$' "  # nosec B608  # module constants only
     "THEN c ->> 'sub' END FROM (SELECT pe_auth.claims('" + ASSERTION_AUDIENCE + "') AS c) x ")
 FUNCTIONS: tuple[str, ...] = (
-    "CREATE OR REPLACE FUNCTION commerce_principal() RETURNS text LANGUAGE sql STABLE PARALLEL RESTRICTED "  # nosec B608: constant DDL of module constants
+    "CREATE OR REPLACE FUNCTION commerce_principal() RETURNS text LANGUAGE sql STABLE PARALLEL RESTRICTED "  # nosec B608  # constant DDL of module constants
     "SET search_path = pg_catalog, public AS $$" + PRINCIPAL_BODY + "$$",
-    "CREATE OR REPLACE FUNCTION commerce_view_session() RETURNS text LANGUAGE sql STABLE PARALLEL SAFE AS $$ "  # nosec B608: constant DDL; the only interpolated value is VIEW_SESSION_PATTERN, a module constant
+    "CREATE OR REPLACE FUNCTION commerce_view_session() RETURNS text LANGUAGE sql STABLE PARALLEL SAFE AS $$ "  # nosec B608  # constant DDL; the only interpolated value is VIEW_SESSION_PATTERN, a module constant
     "SELECT CASE WHEN s ~ '^" + VIEW_SESSION_PATTERN + "$' THEN s END "
     "FROM (SELECT current_setting('pe.view_session', true) AS s) x $$",
 )
 
 P = "(SELECT commerce_principal())"
 VS = "(SELECT commerce_view_session())"
-MY_SELLERS = f"(SELECT s.id FROM sellers s WHERE s.user_uuid = {P})"  # nosec B608: policy predicate built from module constants only; the principal comes from commerce_principal(), i.e. the database-verified assertion (pe_auth.claims), never from text built here
-MY_BUSINESSES = f"(SELECT b.id FROM businesses b WHERE b.owner_user_uuid = {P})"  # nosec B608: policy predicate built from module constants only; the principal comes from commerce_principal(), i.e. the database-verified assertion (pe_auth.claims), never from text built here
-MY_SHOPS = f"(SELECT sh.id FROM shops sh WHERE sh.seller_id IN {MY_SELLERS} OR sh.business_id IN {MY_BUSINESSES})"  # nosec B608: policy predicate built from module constants only; the principal comes from commerce_principal(), i.e. the database-verified assertion (pe_auth.claims), never from text built here
-MY_LISTINGS = f"(SELECT l.id FROM listings l WHERE l.seller_id IN {MY_SELLERS})"  # nosec B608: policy predicate built from module constants only; the principal comes from commerce_principal(), i.e. the database-verified assertion (pe_auth.claims), never from text built here
+MY_SELLERS = f"(SELECT s.id FROM sellers s WHERE s.user_uuid = {P})"  # nosec B608  # policy predicate built from module constants only; the principal comes from commerce_principal(), i.e. the database-verified assertion (pe_auth.claims), never from text built here
+MY_BUSINESSES = f"(SELECT b.id FROM businesses b WHERE b.owner_user_uuid = {P})"  # nosec B608  # policy predicate built from module constants only; the principal comes from commerce_principal(), i.e. the database-verified assertion (pe_auth.claims), never from text built here
+MY_SHOPS = f"(SELECT sh.id FROM shops sh WHERE sh.seller_id IN {MY_SELLERS} OR sh.business_id IN {MY_BUSINESSES})"  # nosec B608  # policy predicate built from module constants only; the principal comes from commerce_principal(), i.e. the database-verified assertion (pe_auth.claims), never from text built here
+MY_LISTINGS = f"(SELECT l.id FROM listings l WHERE l.seller_id IN {MY_SELLERS})"  # nosec B608  # policy predicate built from module constants only; the principal comes from commerce_principal(), i.e. the database-verified assertion (pe_auth.claims), never from text built here
 # "the order is visible to this role": a correlated primary-key probe, evaluated under the invoker's own orders
 # policies. (The first form, IN (SELECT id FROM orders), computed every visible order first: 22 ms per read of
 # one order's events on 20 000 orders, against 0.2 ms — tests/test_tenant_isolation_postgres.py, policy cost.)
 def _order_visible(column: str) -> str:
-    return f"EXISTS (SELECT 1 FROM orders o WHERE o.id = {column})"  # nosec B608: called only with literal column names of this module
+    return f"EXISTS (SELECT 1 FROM orders o WHERE o.id = {column})"  # nosec B608  # called only with literal column names of this module
 LISTED_SELLERS = "(SELECT s.id FROM sellers s WHERE s.weesstock_listed)"
 OPEN = "('REQUESTED', 'OFFERED', 'COUNTERED')"
 
@@ -153,9 +153,9 @@ POLICIES: tuple[Policy, ...] = (
     # The buyer settling a locked order takes (or, on a failed rail, returns) ONE unit of that listing's stock —
     # nothing else: trg_listings_party_write_guard refuses any other change by a non-seller.
     Policy("listings", "pe_buyer_stock_update", "UPDATE",
-           using=f"id IN (SELECT o.listing_id FROM orders o WHERE o.buyer_uuid = {P} "  # nosec B608: policy definition built from module constants only
+           using=f"id IN (SELECT o.listing_id FROM orders o WHERE o.buyer_uuid = {P} "  # nosec B608  # policy definition built from module constants only
                  "AND o.status IN ('PRICE_LOCKED', 'SETTLING'))",
-           check=f"id IN (SELECT o.listing_id FROM orders o WHERE o.buyer_uuid = {P} "  # nosec B608: policy definition built from module constants only
+           check=f"id IN (SELECT o.listing_id FROM orders o WHERE o.buyer_uuid = {P} "  # nosec B608  # policy definition built from module constants only
                  "AND o.status IN ('PRICE_LOCKED', 'SETTLING'))"),
 
     _public_read("reviews"),
@@ -231,7 +231,7 @@ POLICIES: tuple[Policy, ...] = (
 
     Policy("receipts", "pe_party_select", "SELECT", using=f"buyer_uuid = {P} OR seller_id IN {MY_SELLERS}"),
     Policy("receipts", "pe_party_insert", "INSERT",
-           check=f"order_id IN (SELECT o.id FROM orders o WHERE o.buyer_uuid = {P} OR o.seller_id IN {MY_SELLERS})"),  # nosec B608: policy definition built from module constants only
+           check=f"order_id IN (SELECT o.id FROM orders o WHERE o.buyer_uuid = {P} OR o.seller_id IN {MY_SELLERS})"),  # nosec B608  # policy definition built from module constants only
     Policy("receipts", "pe_weesstock_select", "SELECT", using=f"seller_id IN {LISTED_SELLERS}", to="weesstock"),
 
     # --- buyer / user-scoped -------------------------------------------------------------------------------------
@@ -282,7 +282,7 @@ LISTINGS_GUARD_TRIGGER, LISTINGS_GUARD_FUNCTION = "trg_listings_party_write_guar
 # A shop never changes business (WP-C7: a building event never moves a shop to another business; no route moves one).
 SHOPS_BUSINESS_TRIGGER, SHOPS_BUSINESS_FUNCTION = "trg_shops_business_immutable", "shops_business_immutable"
 GUARD_DDL: tuple[str, ...] = (
-    f"CREATE OR REPLACE FUNCTION {LISTINGS_GUARD_FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $fn$ "  # nosec B608: trigger DDL of module constants only
+    f"CREATE OR REPLACE FUNCTION {LISTINGS_GUARD_FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $fn$ "  # nosec B608  # trigger DDL of module constants only
     "DECLARE p text := commerce_principal(); "
     "BEGIN "
     "IF p IS NULL OR EXISTS (SELECT 1 FROM sellers s WHERE s.id = OLD.seller_id AND s.user_uuid = p) THEN "
@@ -292,7 +292,7 @@ GUARD_DDL: tuple[str, ...] = (
     "RAISE EXCEPTION 'only the seller changes a listing; a buyer settling changes its stock by one unit' "
     "USING ERRCODE = '42501'; END IF; "
     "RETURN NEW; END $fn$",
-    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "  # nosec B608: DDL of module constants
+    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "  # nosec B608  # DDL of module constants
     f"'{LISTINGS_GUARD_TRIGGER}' AND tgrelid = 'listings'::regclass AND NOT tgisinternal) THEN "
     f"CREATE TRIGGER {LISTINGS_GUARD_TRIGGER} BEFORE UPDATE ON listings "
     f"FOR EACH ROW EXECUTE FUNCTION {LISTINGS_GUARD_FUNCTION}(); END IF; END $$",
@@ -300,7 +300,7 @@ GUARD_DDL: tuple[str, ...] = (
     "BEGIN IF OLD.business_id IS NOT NULL AND NEW.business_id IS DISTINCT FROM OLD.business_id THEN "
     "RAISE EXCEPTION 'a shop never changes its business' USING ERRCODE = '23514'; END IF; "
     "RETURN NEW; END $fn$",
-    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "  # nosec B608: DDL of module constants
+    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "  # nosec B608  # DDL of module constants
     f"'{SHOPS_BUSINESS_TRIGGER}' AND tgrelid = 'shops'::regclass AND NOT tgisinternal) THEN "
     f"CREATE TRIGGER {SHOPS_BUSINESS_TRIGGER} BEFORE UPDATE ON shops "
     f"FOR EACH ROW EXECUTE FUNCTION {SHOPS_BUSINESS_FUNCTION}(); END IF; END $$",
@@ -453,7 +453,7 @@ def install(conn, model=None) -> dict:
     for stmt in FUNCTIONS:
         conn.execute(text(stmt))
     for name, query in VIEWS.items():
-        conn.execute(text(f"CREATE OR REPLACE VIEW {name} AS {query}"))  # nosec B608: constants, quoted names
+        conn.execute(text(f"CREATE OR REPLACE VIEW {name} AS {query}"))  # nosec B608  # constants, quoted names
     for stmt in (*GUARD_DDL, *REVIEW_GUARD_DDL, *GOVERNANCE_GUARD_DDL):
         conn.execute(text(stmt))
     changed = 0
@@ -472,15 +472,15 @@ def install(conn, model=None) -> dict:
             "WHERE polrelid = to_regclass(:t) AND polname LIKE 'pe\\_%'"), {"t": table})}
         if have != {n: _fingerprint(s) for n, s in desired.items()}:
             for name in have:
-                conn.execute(text(f"DROP POLICY {q(name)} ON {q(table)}"))  # nosec B608: constants, quoted names
+                conn.execute(text(f"DROP POLICY {q(name)} ON {q(table)}"))  # nosec B608  # constants, quoted names
             for name, sql in desired.items():
-                conn.execute(text(sql))  # nosec B608: built from the module's policy constants
-                conn.execute(text(f"COMMENT ON POLICY {q(name)} ON {q(table)} IS '{_fingerprint(sql)}'"))  # nosec B608: constants, quoted names
+                conn.execute(text(sql))  # nosec B608  # built from the module's policy constants
+                conn.execute(text(f"COMMENT ON POLICY {q(name)} ON {q(table)} IS '{_fingerprint(sql)}'"))  # nosec B608  # constants, quoted names
             changed += 1
         if not rls:
-            conn.execute(text(f"ALTER TABLE {q(table)} ENABLE ROW LEVEL SECURITY"))  # nosec B608: constants, quoted names
+            conn.execute(text(f"ALTER TABLE {q(table)} ENABLE ROW LEVEL SECURITY"))  # nosec B608  # constants, quoted names
         if not forced:
-            conn.execute(text(f"ALTER TABLE {q(table)} FORCE ROW LEVEL SECURITY"))  # nosec B608: constants, quoted names
+            conn.execute(text(f"ALTER TABLE {q(table)} FORCE ROW LEVEL SECURITY"))  # nosec B608  # constants, quoted names
     return {"tables": len(TABLES), "policy_sets_replaced": changed}
 
 

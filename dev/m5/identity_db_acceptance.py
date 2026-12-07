@@ -27,10 +27,10 @@ import argparse
 import hashlib
 import json
 import os
-import subprocess  # nosec B404: runs this checkout's own test suite and git with fixed argument vectors
+import subprocess  # nosec B404  # runs this checkout's own test suite and git with fixed argument vectors
 import sys
 import time
-import xml.etree.ElementTree as ET  # nosec B405: parses the JUnit file this script's own pytest run wrote
+import xml.etree.ElementTree as ET  # nosec B405  # parses the JUnit file this script's own pytest run wrote
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -108,7 +108,7 @@ REQUIREMENTS = {
 
 
 def git(*a: str) -> str:
-    return subprocess.run(["git", "-C", str(REPO), *a], capture_output=True, text=True).stdout   # nosec B603 B607: git from PATH, argument vector, no shell; callers pass literals
+    return subprocess.run(["git", "-C", str(REPO), *a], capture_output=True, text=True).stdout   # nosec B603, B607  # git from PATH, argument vector, no shell; callers pass literals
 
 
 def migrations() -> list[dict]:
@@ -117,7 +117,7 @@ def migrations() -> list[dict]:
         sha = hashlib.sha256(f.read_bytes()).hexdigest()
         same_as = [rev for rev in ("fe86151951f84fef8f09b12dcc3f9b8b6e887858", "00525e129891497f67146f86ddf0bd493ef26083",
                                    "cc001a77d71ad1dbef80e5a9f33a3bdd1c37e9a5")
-                   if hashlib.sha256(subprocess.run(["git", "-C", str(REPO), "show", f"{rev}:twin/migrations/{f.name}"],   # nosec B603 B607: git from PATH, no shell; rev is a literal above, f.name a file of this checkout
+                   if hashlib.sha256(subprocess.run(["git", "-C", str(REPO), "show", f"{rev}:twin/migrations/{f.name}"],   # nosec B603, B607  # git from PATH, no shell; rev is a literal above, f.name a file of this checkout
                                                     capture_output=True).stdout).hexdigest() == sha]
         out.append({"version": int(f.name[:4]), "file": f.name, "sha256": sha, "bytes": f.stat().st_size,
                     "byte_identical_to_commits": [r[:7] for r in same_as]})
@@ -127,7 +127,7 @@ def migrations() -> list[dict]:
 def outcomes(junit: Path) -> dict:
     """test id (file.py::name) → passed | failed | error | skipped."""
     res = {}
-    for tc in ET.parse(junit).getroot().iter("testcase"):   # nosec B314: the JUnit file this script's own pytest run wrote
+    for tc in ET.parse(junit).getroot().iter("testcase"):   # nosec B314  # the JUnit file this script's own pytest run wrote
         key = tc.get("classname", "").split(".")[-1] + ".py::" + tc.get("name")
         res[key] = ("failed" if tc.find("failure") is not None else "error" if tc.find("error") is not None
                     else "skipped" if tc.find("skipped") is not None else "passed")
@@ -165,7 +165,7 @@ def one_run(n: int, out: Path, python: str, alias: str) -> dict:
            "-o", "junit_family=xunit2", *SELECTION]
     t0 = time.time()
     with open(d / "pytest.log", "w") as log:
-        rc = subprocess.run(cmd, cwd=str(REPO / "twin"), env=env, stdout=log, stderr=subprocess.STDOUT).returncode   # nosec B603: the given interpreter running pytest; fixed vector, no shell, TWIN_/PG* stripped from env
+        rc = subprocess.run(cmd, cwd=str(REPO / "twin"), env=env, stdout=log, stderr=subprocess.STDOUT).returncode   # nosec B603  # the given interpreter running pytest; fixed vector, no shell, TWIN_/PG* stripped from env
     res = outcomes(d / "junit.xml") if (d / "junit.xml").exists() else {}
     counts = {k: sum(1 for v in res.values() if v == k) for k in ("passed", "failed", "error", "skipped")}
     cluster = json.loads((d / "cluster.json").read_text()) if (d / "cluster.json").exists() else None

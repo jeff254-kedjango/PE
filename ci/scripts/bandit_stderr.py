@@ -2,8 +2,10 @@
 
     python3 ci/scripts/bandit_stderr.py <bandit.stderr.log>
 
-bandit reads everything after `# nosec` up to the next `#` as a list of rule ids or names. The project's comments are
-`# nosec B###: reason`, so every WORD of every reason is tried as a rule name and refused with one line each:
+bandit reads everything after `# nosec` up to the next `#` as a list of rule ids or names. Until 2026-12-07 the project's
+comments were `# nosec B###: reason`, so every WORD of every reason was tried as a rule name and refused with one line each
+(since then the form is `# nosec B###  # reason`, enforced by nosec_gate.py, and the count below is expected to be 0 — a
+non-zero count means a comment bandit is parsing words of):
 
     [manager] WARNING Test in comment: <word> is not a test name or id, ignoring
 

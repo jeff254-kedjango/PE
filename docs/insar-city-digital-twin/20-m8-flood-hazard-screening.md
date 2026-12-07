@@ -253,6 +253,54 @@ Until 1 – 9 exist the status stays **NOT VERIFIED — DATA-BLOCKED**; the harn
 `independent_real` validation without source, event, date, method, licence / authorisation and the scored run's
 bundle, and refuses an observation that is an input or a product of that run.
 
+#### 1.7.2 Data-readiness inspection of 2026-12-07 and the procedure for when data is supplied
+
+*Added by the M8 hardening completion work (2026-12-07; record:
+`21-m8-hardening-completion-2026-12-07.md`). Status unchanged: **NOT VERIFIED — DATA-BLOCKED**.*
+
+**What was inspected (local storage only; nothing was downloaded).** The data roots under `~/.local/share/`
+(`pe-m3-inputs`, `pe-m3-derived`, `pe-m8-flood`, `pe-rainfall*`, `pe-m7-insar`, `pe-s2`, `pe-m6-inputs`) and a search of
+the home directory for files named like an observed flood or water extent. Result:
+
+| What is on disk | Is it a reference extent for a CSI? |
+|---|---|
+| The outputs of the flood runs themselves (`pe-m8-flood/…`: HAND, sink depth, upstream area, TWI, rainfall volume, classes) | **No** — the model's own products; the harness refuses a product of the scored run as the observation |
+| Copernicus DEM GLO-30 and the layers derived from it | **No** — the model's input |
+| ESA WorldCover 2021 (includes a permanent-water class) | **No** — land cover, not an event; permanent water is not a flood extent; it is at most a mask an observation would name |
+| TAMSAT 3.1 rainfall (2020), CHIRPS crops (M3 record) | **No** — rainfall, an input / context layer, not an observed extent |
+| HydroBASINS / HydroRIVERS, county boundaries | **No** — reference geometry |
+| The Sentinel-1 frame plan (`pe-m7-insar`: catalogue metadata only) | **No** — no imagery, and no flood map was derived or supplied; deriving one here would not be an *independently mapped* extent |
+| DS-FLD-001 … 008, 013 (03 §E) | **Not acquired**; licences NOT VERIFIED; scenario hazard maps would in any case be models, not event observations |
+
+No independently mapped, authorised extent of a real flood event exists locally. No real-world CSI was computed —
+not exploratory either — and no synthetic reference was produced in its place.
+
+**Harness change (fail closed).** `flood.validation.record` now separates an *exploratory* real comparison from a
+*formal* one. Without the Project Owner's recorded approval of the binary-extent rule (`--rule-approval`: decision id,
+approver, date, and the rule itself, which must equal the rule scored) a comparison with a real observation is
+recorded with `result_class: "exploratory"`, acceptance **NOT VERIFIED** and `real_world_validation: false`; the counts
+and the CSI are still reported. Before this change the harness would have written **PASS** for any engineer-chosen
+rule that scored ≥ 0.5. The threshold stays recorded as provisional in every record.
+
+**Procedure once items 1 – 9 of §1.7.1 are supplied** (each step is recorded; nothing here has been run on real data):
+
+1. Place the observation as received in a new directory outside the checkout; record its SHA-256, source, licence
+   and the Owner's authorisation in an `observed-source.json` (`source_id`, `event`, `event_date`, `mapping_method`,
+   `licence`, `authorisation`).
+2. Record the Owner-approved binary-extent rule **before opening the observation**: `rule-approval.json`
+   (`decision_id`, `approved_by`, `approved_on`, `rule: {op, value}`), naming the index layer it applies to.
+3. Rasterise / align the observation on the scored product's grid explicitly — `flood.validation.to_grid(observed,
+   like=<product>, out)` (nearest neighbour; the alignment is returned for the record). Cells the observation did not
+   cover must be NoData, not 0, so that "not observed" is excluded and counted rather than scored as "not flooded".
+4. Score and record:
+   `PYTHONPATH=dev python3 -m flood csi --predicted <product.tif> --observed <aligned.tif> --op '<op>' --value <x>
+   --evidence independent_real --observed-source observed-source.json --run-bundle <run>/flood-bundle.json
+   --rule-approval rule-approval.json`.
+   The record states hits, misses, false alarms, correct negatives, compared and excluded cells, CSI = hits / (hits +
+   misses + false alarms), the rule, both file checksums, the run id and the evidence class.
+5. Report the result with its comparison area, the event, and the observation's stated limitations. A formal PASS /
+   FAIL is against a threshold that is still provisional; acceptance is the Project Owner's.
+
 ### 1.8 Twin integration
 
 - **Migration `0023_m8_flood_screening.sql`** (forward-only): one `data_source` row (`m8.flood_terrain_screening`) and

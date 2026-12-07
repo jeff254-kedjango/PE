@@ -31,7 +31,7 @@ import platform
 import shutil
 import socket
 import statistics
-import subprocess  # nosec B404: starts the app under test with fixed argv
+import subprocess  # nosec B404  # starts the app under test with fixed argv
 import sys
 import tempfile
 import time
@@ -143,7 +143,7 @@ def _env() -> dict:
 def bench_startup(reps: int) -> dict:
     ms, rss, n = [], [], None
     for _ in range(reps):
-        r = subprocess.run([sys.executable, "-c", _STARTUP], env=_env(), cwd=str(BACKEND),  # nosec B603: this interpreter running the literal _STARTUP snippet; no shell
+        r = subprocess.run([sys.executable, "-c", _STARTUP], env=_env(), cwd=str(BACKEND),  # nosec B603  # this interpreter running the literal _STARTUP snippet; no shell
                            capture_output=True, text=True, timeout=600)
         if r.returncode != 0:
             raise SystemExit(f"startup failed: {r.stderr[-2000:]}")
@@ -178,7 +178,7 @@ async def _load(port: int, codes: list[str], total: int, conc: int) -> tuple[lis
 def bench_bundle() -> dict:
     import httpx
     port = _port()
-    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port),  # nosec B603: this interpreter running uvicorn on a port from _port(); literal argv, no shell
+    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port),  # nosec B603  # this interpreter running uvicorn on a port from _port(); literal argv, no shell
                              "--no-access-log", "--log-level", "warning"], env=_env(), cwd=str(BACKEND),
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:

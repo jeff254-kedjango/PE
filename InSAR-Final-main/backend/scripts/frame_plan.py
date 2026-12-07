@@ -226,7 +226,7 @@ def _http_get(url: str, timeout: float = 120.0) -> bytes:
     if not url.startswith("https://"):
         raise Refused("catalogue queries use HTTPS only")
     req = urllib.request.Request(url, headers={"User-Agent": "insar-frame-plan/1", "Accept": "application/geo+json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:      # noqa: S310  # nosec B310: the scheme is checked two lines above (https only, else Refused); no file: or custom scheme reaches this call
+    with urllib.request.urlopen(req, timeout=timeout) as resp:      # noqa: S310  # nosec B310  # the scheme is checked two lines above (https only, else Refused); no file: or custom scheme reaches this call
         if resp.status != 200:
             raise Refused(f"catalogue query failed: HTTP {resp.status}")
         data = resp.read(MAX_RESPONSE_BYTES + 1)

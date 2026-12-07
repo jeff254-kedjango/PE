@@ -706,7 +706,7 @@ def _return_freed_memory() -> None:
     the bundles otherwise leaves ~100 MiB per AOI resident at 10× (measured)."""
     try:
         pa.default_memory_pool().release_unused()
-    except Exception:  # noqa: BLE001  # nosec B110: releasing memory is best effort; failing to must not fail the caller
+    except Exception:  # noqa: BLE001  # nosec B110  # releasing memory is best effort; failing to must not fail the caller
         pass
     try:
         import ctypes

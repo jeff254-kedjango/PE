@@ -32,7 +32,7 @@ import json
 import os
 import resource
 import statistics
-import subprocess  # nosec B404: starts the code under test with fixed argv
+import subprocess  # nosec B404  # starts the code under test with fixed argv
 import sys
 import tempfile
 import threading
@@ -76,7 +76,7 @@ def run_measured(tree: Path, argv: list[str], env_extra: dict | None = None, tim
     oom0, swap0 = mb.oom_kills(), mb.swap_free_kb()
     ru0 = resource.getrusage(resource.RUSAGE_CHILDREN)
     t0 = time.monotonic()
-    proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *argv, "--marker-fd", str(w)],  # nosec B603: this interpreter re-running this file; argv is built by cmd_run from the operator's own CLI, no shell
+    proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *argv, "--marker-fd", str(w)],  # nosec B603  # this interpreter re-running this file; argv is built by cmd_run from the operator's own CLI, no shell
                             cwd=tree, env=env, pass_fds=(w,), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     os.close(w)
     mon = IOMonitor(proc.pid)
@@ -122,7 +122,7 @@ def run_measured(tree: Path, argv: list[str], env_extra: dict | None = None, tim
 def _rm_generation(d: Path) -> None:
     import shutil
     for root, dirs, files in os.walk(d):
-        os.chmod(root, 0o755)  # nosec B103: the benchmark's own sealed scratch generation, before deleting it
+        os.chmod(root, 0o755)  # nosec B103  # the benchmark's own sealed scratch generation, before deleting it
     shutil.rmtree(d, ignore_errors=True)
 
 
@@ -192,7 +192,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     ds.activate(d, c.dir, validated=True, reason="bench-base")
 print(c.dir.name)
 """
-    r = subprocess.run([sys.executable, "-c", code], cwd=tree, capture_output=True, text=True, check=True)  # nosec B603: this interpreter running the snippet above; the two paths are embedded with repr(), no shell
+    r = subprocess.run([sys.executable, "-c", code], cwd=tree, capture_output=True, text=True, check=True)  # nosec B603  # this interpreter running the snippet above; the two paths are embedded with repr(), no shell
     return r.stdout.strip().splitlines()[-1]
 
 

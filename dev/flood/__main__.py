@@ -52,6 +52,8 @@ def main(argv=None) -> int:
     c.add_argument("--evidence", choices=("synthetic_fixture", "independent_real"), required=True)
     c.add_argument("--observed-source", type=Path, help="JSON: source_id, event, event_date, mapping_method, licence, authorisation")
     c.add_argument("--run-bundle", type=Path, help="flood-bundle.json of the run being scored (independence check)")
+    c.add_argument("--rule-approval", type=Path, help="JSON: decision_id, approved_by, approved_on, rule {op, value} — the Project "
+                   "Owner's recorded approval of the binary-extent rule; without it a real comparison is EXPLORATORY (NOT VERIFIED)")
     a = ap.parse_args(argv)
     from . import pipeline, validation
     try:
@@ -74,7 +76,8 @@ def main(argv=None) -> int:
         score = validation.score_files(a.predicted, a.observed, rule={"op": a.op, "value": a.value})
         rec = validation.record(score, evidence_class=a.evidence,
                                 observed_source=json.loads(a.observed_source.read_text()) if a.observed_source else None,
-                                run_bundle=json.loads(a.run_bundle.read_text()) if a.run_bundle else None)
+                                run_bundle=json.loads(a.run_bundle.read_text()) if a.run_bundle else None,
+                                rule_approval=json.loads(a.rule_approval.read_text()) if a.rule_approval else None)
         print(json.dumps(rec, indent=1))
         return 0
     except (pipeline.Refused, validation.GridMismatch, validation.EvidenceRefused) as exc:

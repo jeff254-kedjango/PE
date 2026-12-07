@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-LOCK_PATHS = ["/tmp/pe-host-bench.lock", "/tmp/pe-bench-host.lock"]  # nosec B108: fixed names on purpose (host-wide lock shared with product_bench.py); host_lock opens them O_NOFOLLOW
+LOCK_PATHS = ["/tmp/pe-host-bench.lock", "/tmp/pe-bench-host.lock"]  # nosec B108  # fixed names on purpose (host-wide lock shared with product_bench.py); host_lock opens them O_NOFOLLOW
 QUIET_CPU, DISTURBED_CPU, MAX_ATTEMPTS = 1.3, 1.5, 3
 _HZ = os.sysconf("SC_CLK_TCK")
 

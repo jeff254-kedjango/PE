@@ -69,7 +69,7 @@ def build_pairs(con, params: Params, counties: list[str]) -> None:
         con.execute(f"""CREATE OR REPLACE TEMP TABLE fpm AS
                         SELECT footprint_id, source_key, source_confidence, g_utm AS g, ST_Area(g_utm) AS area,
                                ST_Centroid(g_utm) AS c
-                        FROM footprint WHERE status = 'included' AND county_key = {sql_str(county)}""")  # nosec B608: county is a config.COUNTIES key (pipeline passes sorted(COUNTIES)), quoted by sql_str
+                        FROM footprint WHERE status = 'included' AND county_key = {sql_str(county)}""")  # nosec B608  # county is a config.COUNTIES key (pipeline passes sorted(COUNTIES)), quoted by sql_str
         con.execute("""CREATE OR REPLACE TEMP TABLE raw_pair AS
                        SELECT a.footprint_id AS a_id, b.footprint_id AS b_id
                        FROM fpm a JOIN fpm b ON ST_Intersects(a.g, b.g)""")
@@ -97,7 +97,7 @@ def build_pairs(con, params: Params, counties: list[str]) -> None:
                    a_src = b_src AND iou >= {p.match_iou},
                    a_src <> b_src AND ovs >= {p.containment_overlap}
                        AND (iou < {p.match_iou} OR cd > {p.match_centroid_m} OR hd > {p.conflict_hausdorff_m})
-            FROM c""")  # nosec B608: thresholds are numeric config.Params defaults (none CLI-settable), rule ids/confidences the RULES constant; county is quoted by sql_str
+            FROM c""")  # nosec B608  # thresholds are numeric config.Params defaults (none CLI-settable), rule ids/confidences the RULES constant; county is quoted by sql_str
         con.execute("DROP TABLE raw_pair")
         con.execute("DROP TABLE fpm")
 
@@ -117,7 +117,7 @@ def build_coverage_flags(con, params: Params) -> None:
         SELECT county_key, big AS footprint_id, big_src AS source_key, small_src AS other_source_key,
                count(*) AS n_covered, list(small ORDER BY small) AS covered_footprint_ids,
                'possible_merged_footprint' AS flag
-        FROM d GROUP BY ALL HAVING count(*) >= 2""")  # nosec B608: t is Params.containment_overlap, a numeric config.Params default with no CLI or file input
+        FROM d GROUP BY ALL HAVING count(*) >= 2""")  # nosec B608  # t is Params.containment_overlap, a numeric config.Params default with no CLI or file input
 
 
 SHARED_ORIGIN_INTERPRETATION = (
@@ -151,7 +151,7 @@ def build_shared_origin(con, params: Params) -> None:
         FROM match_pair p JOIN footprint fa ON fa.footprint_id = p.a_footprint_id
              JOIN footprint fb ON fb.footprint_id = p.b_footprint_id
         WHERE p.relation = 'cross_source' AND p.iou >= {params.shared_origin_min_iou}
-          AND p.hausdorff_m <= {params.shared_origin_max_hausdorff_m}""")  # nosec B608: the two thresholds are Params.shared_origin_* floats (defaults, or CLI options parsed by argparse type=float); the text constant is quoted by sql_str
+          AND p.hausdorff_m <= {params.shared_origin_max_hausdorff_m}""")  # nosec B608  # the two thresholds are Params.shared_origin_* floats (defaults, or CLI options parsed by argparse type=float); the text constant is quoted by sql_str
 
 
 def build_candidates(con, params: Params, run_id: str, max_iter: int = 64) -> dict:
@@ -186,7 +186,7 @@ def build_candidates(con, params: Params, run_id: str, max_iter: int = 64) -> di
         SELECT k.candidate_id, m.county_key, m.footprint_id, m.source_key,
                row_number() OVER (PARTITION BY m.lab ORDER BY m.prio, m.source_confidence DESC NULLS LAST, m.footprint_id) = 1
                    AS is_representative
-        FROM m JOIN k USING (lab)""")  # nosec B608: prio is built from Params.representative_priority, each key quoted by sql_str, with enumerate() integers; the run_id suffix is quoted by sql_str
+        FROM m JOIN k USING (lab)""")  # nosec B608  # prio is built from Params.representative_priority, each key quoted by sql_str, with enumerate() integers; the run_id suffix is quoted by sql_str
     con.execute("DROP TABLE label")
     con.execute("DROP TABLE edge")
     # The candidate table is put together from eight per-candidate aggregates. As CTEs of ONE statement they were all
@@ -309,6 +309,6 @@ def build_frame(con, params: Params) -> None:
                CASE WHEN coalesce(c.n, 0) >= {params.stratum_urban_min_per_cell} THEN 'urban'
                     WHEN coalesce(c.n, 0) >= {params.stratum_peri_urban_min_per_cell} THEN 'peri_urban'
                     ELSE 'rural' END AS stratum_provisional
-        FROM u LEFT JOIN c USING (county_key, h3_r9) LEFT JOIN s USING (county_key, h3_r9)""")  # nosec B608: r and the two stratum minima are integer config.Params defaults (h3_coverage_res, stratum_*_min_per_cell) with no CLI or file input
+        FROM u LEFT JOIN c USING (county_key, h3_r9) LEFT JOIN s USING (county_key, h3_r9)""")  # nosec B608  # r and the two stratum minima are integer config.Params defaults (h3_coverage_res, stratum_*_min_per_cell) with no CLI or file input
     con.execute("""UPDATE candidate SET stratum_provisional = f.stratum_provisional
                    FROM h3_frame f WHERE f.county_key = candidate.county_key AND f.h3_r9 = candidate.h3_r9""")

@@ -81,7 +81,7 @@ def main() -> int:
     need = 100 + a.create * a.repetitions + 2000
     if a.bulk < need:
         raise SystemExit(f"--bulk must be at least {need}")
-    rng = random.Random(20261127)  # nosec B311: fixed seed on purpose — it only shuffles and samples benchmark subjects reproducibly; nothing it draws is an identifier, key or secret
+    rng = random.Random(20261127)  # nosec B311  # fixed seed on purpose — it only shuffles and samples benchmark subjects reproducibly; nothing it draws is an identifier, key or secret
     if (a.run_dir is None) == (a.attach is None):
         raise SystemExit("give exactly one of --run-dir and --attach")
     if a.attach:
@@ -126,7 +126,7 @@ def main() -> int:
                             GROUP BY 1, 2 ORDER BY 1""")
             doc["database"] = {"runs": [{"processing_run_id": r[0], "evidence_class": r[1], "candidates": r[2]} for r in cur.fetchall()]}
             for t in ("m4_candidate", "m4_candidate_member", "m4_source_footprint", "source_record", "m4_match_pair"):
-                cur.execute(f"SELECT count(*) FROM {t}")  # nosec B608: t iterates the literal tuple of table names on the line above
+                cur.execute(f"SELECT count(*) FROM {t}")  # nosec B608  # t iterates the literal tuple of table names on the line above
                 doc["database"][t] = cur.fetchone()[0]
             cur.execute("""SELECT c.candidate_id FROM m4_candidate c JOIN m4_run r USING (run_no) WHERE r.processing_run_id = %s
                               AND c.candidate_status = 'single_source' AND NOT c.review_required ORDER BY c.candidate_id""", (bulk_rid,))
@@ -135,9 +135,9 @@ def main() -> int:
             cur.execute("SET LOCAL statement_timeout = 0")
 
             def drawn(column: str, source: str, where: str, params: tuple) -> list:
-                cur.execute(f"SELECT count(*) FROM {source} WHERE {where}", params)  # nosec B608: drawn() is local and called three times just below with literal column / table / predicate text only; the run id is bound (%s, params)
+                cur.execute(f"SELECT count(*) FROM {source} WHERE {where}", params)  # nosec B608  # drawn() is local and called three times just below with literal column / table / predicate text only; the run id is bound (%s, params)
                 k = max(1, cur.fetchone()[0] // 20000)
-                cur.execute(f"SELECT {column} FROM {source} WHERE {where} AND abs(hashtext({column})) %% {k} = 0", params)  # nosec B608: column / source / where are the literals of the three drawn() calls below, k is an int computed from count(*); the run id is bound (%s, params)
+                cur.execute(f"SELECT {column} FROM {source} WHERE {where} AND abs(hashtext({column})) %% {k} = 0", params)  # nosec B608  # column / source / where are the literals of the three drawn() calls below, k is an int computed from count(*); the run id is bound (%s, params)
                 return [r[0] for r in cur.fetchall()]
             run_no = "(SELECT run_no FROM m4_run WHERE processing_run_id = %s)"
             real_cands = drawn("candidate_id", "m4_candidate", f"run_no = {run_no}", (real_rid,))
@@ -257,11 +257,11 @@ def main() -> int:
         one, cand = look[0], rc[0]
         run_no = "(SELECT run_no FROM m4_run WHERE processing_run_id = %(r)s)"
         doc["query_plans"] = {
-            "candidate by run + id": explain(conn, f"SELECT * FROM v_candidate_identity v WHERE v.run_no = {run_no} AND v.candidate_id = %(c)s",  # nosec B608: run_no is the literal sub-select assigned two lines above; run and candidate ids are bound (%(r)s, %(c)s)
+            "candidate by run + id": explain(conn, f"SELECT * FROM v_candidate_identity v WHERE v.run_no = {run_no} AND v.candidate_id = %(c)s",  # nosec B608  # run_no is the literal sub-select assigned two lines above; run and candidate ids are bound (%(r)s, %(c)s)
                                               {"r": real_rid, "c": cand}),
             "candidate members": explain(conn, f"""SELECT m.footprint_id, f.source_record_key FROM m4_candidate_member m
                 JOIN m4_source_footprint f ON f.run_no = m.run_no AND f.footprint_id = m.footprint_id
-                WHERE m.run_no = {run_no} AND m.candidate_id = %(c)s""", {"r": real_rid, "c": cand}),  # nosec B608: run_no is the literal sub-select assigned above the dict; run and candidate ids are bound (%(r)s, %(c)s)
+                WHERE m.run_no = {run_no} AND m.candidate_id = %(c)s""", {"r": real_rid, "c": cand}),  # nosec B608  # run_no is the literal sub-select assigned above the dict; run and candidate ids are bound (%(r)s, %(c)s)
             "xref by source record key": explain(conn, "SELECT * FROM asset_xref x WHERE x.source_id = %(s)s AND x.external_id = %(e)s",
                                                   {"s": one[1], "e": one[2]}),
             "xref by asset": explain(conn, "SELECT x.* FROM asset_xref x JOIN asset s USING (asset_uid) WHERE s.wsp_id = %(w)s", {"w": one[0]}),
@@ -270,7 +270,7 @@ def main() -> int:
             "source record by native id": explain(conn, "SELECT source_record_key FROM source_record WHERE source_native_id = %(n)s",
                                                    {"n": rw[0]}),
             "pairs of a footprint": explain(conn, f"""SELECT p.pair_id FROM m4_match_pair p WHERE p.run_no = {run_no}
-                AND p.a_footprint_id = (SELECT footprint_id FROM m4_candidate_member WHERE run_no = {run_no} AND candidate_id = %(c)s LIMIT 1)""",  # nosec B608: run_no is the literal sub-select assigned above the dict; run and candidate ids are bound (%(r)s, %(c)s)
+                AND p.a_footprint_id = (SELECT footprint_id FROM m4_candidate_member WHERE run_no = {run_no} AND candidate_id = %(c)s LIMIT 1)""",  # nosec B608  # run_no is the literal sub-select assigned above the dict; run and candidate ids are bound (%(r)s, %(c)s)
                                              {"r": real_rid, "c": cand}),
             "candidates intersecting a point (GiST)": explain(conn, """SELECT c.candidate_id FROM m4_candidate c
                 WHERE ST_Intersects(c.geom, (SELECT ST_Centroid(geom) FROM m4_candidate WHERE candidate_id = %(c)s))""", {"c": cand}),

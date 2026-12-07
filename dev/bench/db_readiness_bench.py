@@ -30,7 +30,7 @@ import os
 import secrets
 import shutil
 import statistics
-import subprocess  # nosec B404: runs initdb / pg_ctl of --pg-bin, redis-server and this interpreter with argv lists, never a shell
+import subprocess  # nosec B404  # runs initdb / pg_ctl of --pg-bin, redis-server and this interpreter with argv lists, never a shell
 import sys
 import tempfile
 import textwrap
@@ -111,15 +111,15 @@ class Cluster:
         s.close()
 
     def start(self):
-        subprocess.run([self.bin / "initdb", "-D", self.dir / "data", "-U", "pgbench_su", "--auth=trust", "-E", "UTF8",  # nosec B603: initdb of the operator's --pg-bin directory (or the /usr/lib/postgresql glob in main), argv list; -D is this object's mkdtemp directory
+        subprocess.run([self.bin / "initdb", "-D", self.dir / "data", "-U", "pgbench_su", "--auth=trust", "-E", "UTF8",  # nosec B603  # initdb of the operator's --pg-bin directory (or the /usr/lib/postgresql glob in main), argv list; -D is this object's mkdtemp directory
                         "--locale=C"], check=True, capture_output=True)
-        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-w", "-l", self.dir / "log", "-o",  # nosec B603: pg_ctl of the same pg_bin, argv list; the -o string holds only the port from getsockname() and the mkdtemp directory
+        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-w", "-l", self.dir / "log", "-o",  # nosec B603  # pg_ctl of the same pg_bin, argv list; the -o string holds only the port from getsockname() and the mkdtemp directory
                         f"-p {self.port} -c listen_addresses=127.0.0.1 -k {self.dir} -c max_connections=100", "start"],
                        check=True, capture_output=True)
         return self
 
     def stop(self):
-        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-m", "fast", "stop"], capture_output=True)  # nosec B603: pg_ctl of the same pg_bin, argv list; -D is this object's mkdtemp directory
+        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-m", "fast", "stop"], capture_output=True)  # nosec B603  # pg_ctl of the same pg_bin, argv list; -D is this object's mkdtemp directory
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def url(self, db="postgres", user="pgbench_su"):
@@ -150,7 +150,7 @@ def _env(root: str, **extra) -> dict:
 
 
 def _worker(root: str, kind: str, url: str, warm: int, n: int) -> dict:
-    r = subprocess.run([sys.executable, "-c", _WORKER, kind, str(warm), str(n)], env=_env(root, DATABASE_URL=url,  # nosec B603: this interpreter runs the _WORKER literal above; kind is "runtime" / "verify" from main, warm / n are argparse ints
+    r = subprocess.run([sys.executable, "-c", _WORKER, kind, str(warm), str(n)], env=_env(root, DATABASE_URL=url,  # nosec B603  # this interpreter runs the _WORKER literal above; kind is "runtime" / "verify" from main, warm / n are argparse ints
                        DATABASE_SCHEMA_STARTUP="verify"), capture_output=True, text=True, timeout=1800,
                        cwd=tempfile.gettempdir())
     line = next((ln for ln in r.stdout.splitlines() if ln.startswith("RESULT ")), None)
@@ -173,7 +173,7 @@ def _build_db(cl: Cluster, new_root: str) -> tuple[str, str, str]:
             P.provision(c, P.WEESPAS, log=lambda *_: None)
         e.dispose()
     """)
-    r = subprocess.run([sys.executable, "-c", code], env=_env(new_root, DATABASE_URL=cl.url(name)), capture_output=True,  # nosec B603: this interpreter runs the literal above; the only interpolation is repr() of cl.url(name) — loopback URL of the throwaway cluster, name = "bench_" + uuid hex
+    r = subprocess.run([sys.executable, "-c", code], env=_env(new_root, DATABASE_URL=cl.url(name)), capture_output=True,  # nosec B603  # this interpreter runs the literal above; the only interpolation is repr() of cl.url(name) — loopback URL of the throwaway cluster, name = "bench_" + uuid hex
                        text=True, timeout=600)
     if r.returncode:
         raise RuntimeError(r.stderr[-3000:])
@@ -182,7 +182,7 @@ def _build_db(cl: Cluster, new_root: str) -> tuple[str, str, str]:
 
 def _adopt(cl, new_root, name, mig_url) -> float:
     t = time.perf_counter()
-    r = subprocess.run([sys.executable, "-m", "PE.weespas.scripts.db_migrate", "adopt-legacy", "--database", name],  # nosec B603: this interpreter, fixed module; name is the "bench_" + uuid hex database made by _build_db
+    r = subprocess.run([sys.executable, "-m", "PE.weespas.scripts.db_migrate", "adopt-legacy", "--database", name],  # nosec B603  # this interpreter, fixed module; name is the "bench_" + uuid hex database made by _build_db
                        env=_env(new_root, APP_ENV="production", ALEMBIC_DATABASE_URL=mig_url,
                                 ALEMBIC_SET_ROLE="weespas_owner", DATABASE_URL=mig_url),
                        capture_output=True, text=True, timeout=600, cwd=str(Path(new_root) / "PE" / "weespas"))
@@ -212,7 +212,7 @@ def main(argv=None) -> int:
     cl = Cluster(pg_bin).start()
     target = Cluster(pg_bin).start()
     rdir = Path(tempfile.mkdtemp(prefix="pebr"))
-    redis = subprocess.Popen([redis_server, "--port", "0", "--unixsocket", str(rdir / "r.sock"), "--save", "",  # nosec B603: absolute path from shutil.which above, argv list; the socket / dir are this run's mkdtemp directory
+    redis = subprocess.Popen([redis_server, "--port", "0", "--unixsocket", str(rdir / "r.sock"), "--save", "",  # nosec B603  # absolute path from shutil.which above, argv list; the socket / dir are this run's mkdtemp directory
                               "--appendonly", "no", "--dir", str(rdir)], stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL)
     redis_url = f"unix://{rdir / 'r.sock'}?db=0"
@@ -272,7 +272,7 @@ def main(argv=None) -> int:
         for i in range(a.reps):
             dest = work / f"d{i}"
             t = time.perf_counter()
-            r = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_backup", "--service", "weespas", "--dest", str(dest)],  # nosec B603: this interpreter, fixed module; dest is under this run's mkdtemp directory
+            r = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_backup", "--service", "weespas", "--dest", str(dest)],  # nosec B603  # this interpreter, fixed module; dest is under this run's mkdtemp directory
                                env=_env(a.new_root, PG_BIN=str(pg_bin), BACKUP_DATABASE_URL=cl.url(name, "weespas_backup"),
                                         BACKUP_PASSPHRASE_FILE=str(pf)), capture_output=True, text=True, timeout=600)
             el = time.perf_counter() - t
@@ -294,7 +294,7 @@ def main(argv=None) -> int:
                                              "COOKIE_SECURE": "false"}}, keep=False)
                 print("DRILL " + json.dumps(rep))
             """)
-            r = subprocess.run([sys.executable, "-c", code], env=_env(a.new_root, PG_BIN=str(pg_bin), DATABASE_URL=target.url()),  # nosec B603: this interpreter runs the literal above; every interpolated value goes through repr() (mkdtemp paths, loopback URLs, --new-root, a fresh token) except the loop index i
+            r = subprocess.run([sys.executable, "-c", code], env=_env(a.new_root, PG_BIN=str(pg_bin), DATABASE_URL=target.url()),  # nosec B603  # this interpreter runs the literal above; every interpolated value goes through repr() (mkdtemp paths, loopback URLs, --new-root, a fresh token) except the loop index i
                                capture_output=True, text=True, timeout=900)
             line = next((ln for ln in r.stdout.splitlines() if ln.startswith("DRILL ")), None)
             rep = json.loads(line[6:]) if line else {"ok": False, "error": r.stderr[-2000:]}

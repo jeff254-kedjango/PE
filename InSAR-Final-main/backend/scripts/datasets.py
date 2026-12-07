@@ -304,7 +304,7 @@ def seal(gen_dir: Path, *, top: bool = True) -> None:
 def unseal_copy(path: Path) -> None:
     """Make a COPY of sealed partitions (carried into a candidate) writable again."""
     for root, dirs, files in os.walk(path):
-        os.chmod(root, 0o755)  # nosec B103: a candidate's own copy, writable again (the default directory mode)
+        os.chmod(root, 0o755)  # nosec B103  # a candidate's own copy, writable again (the default directory mode)
         for f in files:
             os.chmod(os.path.join(root, f), 0o644)
 
@@ -517,7 +517,7 @@ SELECT aoi_code, count(*), count(*) - count(DISTINCT building_id),
        count(*) FILTER (WHERE osm_id IS NULL)
   FROM (SELECT aoi_code, building_id, velocity_sigma_mm_yr, velocity_ew_sigma_mm_yr, decomposition_mode,
                classification, footprint_source, open_buildings_id, osm_id FROM buildings{{w}})
- GROUP BY aoi_code""".format(stable=CLASS_STABLE_ANCHOR)  # nosec B608: only the module constant CLASS_STABLE_ANCHOR (the int 3) is formatted in
+ GROUP BY aoi_code""".format(stable=CLASS_STABLE_ANCHOR)  # nosec B608  # only the module constant CLASS_STABLE_ANCHOR (the int 3) is formatted in
 _B_KEYS = ("buildings", "building_duplicates", "sigma_finite", "ew_sigma_finite", "decomposed_2look",
            "unmeasured_stable", "footprint_sources", "open_buildings_id_null", "osm_id_null")
 
@@ -792,7 +792,7 @@ def _geometry_stats(cur, workers: int = 1, *, where: str = "", params=None, batc
     import numpy as np
     import shapely
     out: dict[str, dict] = {}
-    reader = arrow_batches(cur.execute(f"SELECT aoi_code, ST_AsWKB(geom) AS wkb FROM buildings{where}",  # nosec B608: `where` is "" or the literal _AOI_FILTER (units() in _row_checks); the AOI is bound as $aoi
+    reader = arrow_batches(cur.execute(f"SELECT aoi_code, ST_AsWKB(geom) AS wkb FROM buildings{where}",  # nosec B608  # `where` is "" or the literal _AOI_FILTER (units() in _row_checks); the AOI is bound as $aoi
                                        params or []), batch)
     for rb in reader:
         codes = rb.column(0).to_numpy(zero_copy_only=False)
@@ -844,7 +844,7 @@ def _release_memory() -> None:
     try:
         import pyarrow as pa
         pa.default_memory_pool().release_unused()
-    except Exception:  # noqa: BLE001  # nosec B110: releasing memory is best effort; failing to must not fail the caller
+    except Exception:  # noqa: BLE001  # nosec B110  # releasing memory is best effort; failing to must not fail the caller
         pass
 
 
@@ -1218,7 +1218,7 @@ def _row_checks(con, codes: Iterable[str], parquet_dir: Optional[Path] = None, *
         try:
             out = []
             for view in ("buildings", "subsidence_time_series", "environmental_index", "coh_series"):
-                out += [(r[0], {}) for r in cur.execute(f"SELECT DISTINCT aoi_code FROM {view}").fetchall()]  # nosec B608: view is one of the four literals of the tuple on the line above
+                out += [(r[0], {}) for r in cur.execute(f"SELECT DISTINCT aoi_code FROM {view}").fetchall()]  # nosec B608  # view is one of the four literals of the tuple on the line above
             return out
         finally:
             cur.close()
@@ -1992,7 +1992,7 @@ class Candidate:
         active: marking it would take the served dataset down)."""
         if self.dir.exists() and ((self.dir / MARK_CANDIDATE).exists() or (self.dir / MARK_FAILED).exists()):
             if not os.access(self.dir, os.W_OK):
-                os.chmod(self.dir, 0o755)  # nosec B103: an unfinished candidate, to record its failure
+                os.chmod(self.dir, 0o755)  # nosec B103  # an unfinished candidate, to record its failure
             (self.dir / MARK_FAILED).write_text(reason[:4000] + "\n")
 
     def finalize(self, *, producer: dict, aoi_entries: Optional[dict] = None,

@@ -22,7 +22,7 @@ import hashlib
 import json
 import math
 import shutil
-import subprocess  # nosec B404: used only by prepare() to run GDAL (gdal_translate, gdalinfo): absolute paths from shutil.which, argument lists, no shell
+import subprocess  # nosec B404  # used only by prepare() to run GDAL (gdal_translate, gdalinfo): absolute paths from shutil.which, argument lists, no shell
 import tempfile
 from pathlib import Path
 
@@ -170,9 +170,9 @@ def prepare(source_tif: Path, out_dir: Path, window=KENYA_WINDOW) -> dict:
     cols, rows = round((e - w) / STEP_DEG) + 1, round((n - s) / STEP_DEG) + 1
     with tempfile.TemporaryDirectory() as tmp:
         raw = Path(tmp) / "w.f32"
-        subprocess.run([translate, "-q", "-srcwin", str(col0), str(row0), str(cols), str(rows), "-of", "ENVI",  # nosec B603: argument list, no shell: gdal_translate resolved by shutil.which; integers computed here, the source file verified by SHA-256 above, a temporary output path
+        subprocess.run([translate, "-q", "-srcwin", str(col0), str(row0), str(cols), str(rows), "-of", "ENVI",  # nosec B603  # argument list, no shell: gdal_translate resolved by shutil.which; integers computed here, the source file verified by SHA-256 above, a temporary output path
                         "-ot", "Float32", str(source_tif), str(raw)], check=True)
-        info = subprocess.run([info_tool, str(raw)], check=True, capture_output=True, text=True).stdout  # nosec B603: argument list, no shell: gdalinfo resolved by shutil.which on the temporary file just written
+        info = subprocess.run([info_tool, str(raw)], check=True, capture_output=True, text=True).stdout  # nosec B603  # argument list, no shell: gdalinfo resolved by shutil.which on the temporary file just written
         a = np.fromfile(raw, dtype="<f4").reshape(rows, cols)
     origin = next(line for line in info.splitlines() if line.startswith("Origin = "))
     ox, oy = (float(v) for v in origin.split("(")[1].rstrip(")").split(","))

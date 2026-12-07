@@ -96,7 +96,7 @@ def validate_location(conn, name, county, lon, lat, why) -> dict:
             x, y, back = _point(conn, f"""
                 SELECT ST_X(t), ST_Y(t),
                        ST_Distance(ST_Transform(t, 4326)::geography, {pt}::geography)
-                  FROM (SELECT ST_Transform({pt}, :srid) AS t) q""", lon=lon, lat=lat, srid=srid)  # nosec B608: only the local literal `pt` (a fragment with :lon/:lat placeholders) is interpolated; lon, lat and srid are bound
+                  FROM (SELECT ST_Transform({pt}, :srid) AS t) q""", lon=lon, lat=lat, srid=srid)  # nosec B608  # only the local literal `pt` (a fragment with :lon/:lat placeholders) is interpolated; lon, lat and srid are bound
             r[f"epsg_{srid}"] = {"x": x, "y": y, "round_trip_error_m": back}
         except Exception as exc:  # noqa: BLE001 — a failed transformation is the finding
             r["failures"].append(f"EPSG:4326 → {srid}: {type(exc).__name__}: {exc}")
@@ -115,7 +115,7 @@ def validate_location(conn, name, county, lon, lat, why) -> dict:
             SELECT ST_Distance(a::geography, b::geography),
                    ST_Distance(ST_Transform(a, 32737), ST_Transform(b, 32737)),
                    ST_Distance(ST_Transform(a, 32736), ST_Transform(b, 32736))
-              FROM (SELECT {pt} AS a, ST_SetSRID(ST_MakePoint(:lon2, :lat2), 4326) AS b) q""",  # nosec B608: only the local literal `pt` (a fragment with :lon/:lat placeholders) is interpolated; all coordinates are bound
+              FROM (SELECT {pt} AS a, ST_SetSRID(ST_MakePoint(:lon2, :lat2), 4326) AS b) q""",  # nosec B608  # only the local literal `pt` (a fragment with :lon/:lat placeholders) is interpolated; all coordinates are bound
                                lon=lon, lat=lat, lon2=lon2, lat2=lat2)
         r[f"baseline_{label}"] = {
             "geodesic_vincenty_m": geod, "geodesic_postgis_geography_m": geog,

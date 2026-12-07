@@ -139,6 +139,15 @@ print(sum(1 for f in sys.stdin.buffer.read().split(b"\0") if f and os.path.lexis
           ci/security/nosec-inventory.json "$PE_REPO_ROOT" "$PE_REPORTS"
       }
       pe_step sast-nosec-audit nosec_run
+      # The audit judges every `# nosec` comment against the pinned bandit's rule ids, rule names and comment patterns
+      # (ci/security/bandit-rules.json) without importing bandit. This step holds that file to the INSTALLED bandit and
+      # re-proves the comment grammar with the real scanner (a reason must not widen a suppression; an unknown id must
+      # not pass): a bandit upgrade that changes either fails here, before the audit's verdict can be trusted.
+      nosec_grammar() {
+        "$tools/python" ci/scripts/nosec_gate.py --check-rules \
+          && PE_REQUIRE_BANDIT=1 python3 -m unittest ci.tests.test_nosec_bandit_integration
+      }
+      pe_step sast-nosec-grammar nosec_grammar
       ruff_run() {
         local rc=0
         "$tools/ruff" check --no-cache --select E9,F63,F7,F82 --output-format json \

@@ -28,7 +28,7 @@ def load_boundaries(con, raw_root: Path, crosscheck: Path | None, params: Params
     the processing extent = their union (ADR-0012), cut into grid pieces for fast exact tests."""
     path = raw_root / raw.BOUNDARY_FILE
     meta = rows(con, f"SELECT layers[1].geometry_fields[1].crs.auth_name a, layers[1].geometry_fields[1].crs.auth_code c, "
-                     f"layers[1].feature_count n FROM ST_Read_Meta({sql_str(path)})")[0]  # nosec B608: only the boundary file path (raw_root / raw.BOUNDARY_FILE) is interpolated, quoted by sql_str
+                     f"layers[1].feature_count n FROM ST_Read_Meta({sql_str(path)})")[0]  # nosec B608  # only the boundary file path (raw_root / raw.BOUNDARY_FILE) is interpolated, quoted by sql_str
     if (meta["a"], str(meta["c"])) != ("EPSG", "4326"):
         raise InventoryError(f"{path}: CRS is {meta['a']}:{meta['c']}, expected EPSG:4326")
     isos = ", ".join(sql_str(c["iso"]) for c in COUNTIES.values())
@@ -37,7 +37,7 @@ def load_boundaries(con, raw_root: Path, crosscheck: Path | None, params: Params
         SELECT CASE shapeISO {' '.join(f"WHEN {sql_str(c['iso'])} THEN {sql_str(k)}" for k, c in COUNTIES.items())} END county_key,
                shapeName AS name, shapeISO AS iso, shapeID AS shape_id, geom::GEOMETRY AS geom,
                ST_IsValid(geom::GEOMETRY) AS valid_in_source, ST_NPoints(geom::GEOMETRY) AS n_vertices
-        FROM ST_Read({sql_str(path)}) WHERE shapeISO IN ({isos})""")  # nosec B608: ISO codes and county keys are the config.COUNTIES constants and the file path; each is quoted by sql_str
+        FROM ST_Read({sql_str(path)}) WHERE shapeISO IN ({isos})""")  # nosec B608  # ISO codes and county keys are the config.COUNTIES constants and the file path; each is quoted by sql_str
     found = rows(con, "SELECT county_key, name, iso, shape_id, valid_in_source, n_vertices, ST_GeometryType(geom)::VARCHAR gtype, "
                       "ST_Area_Spheroid(ST_FlipCoordinates(geom)) / 1e6 AS area_km2 FROM county ORDER BY county_key")
     for key, c in COUNTIES.items():
@@ -60,7 +60,7 @@ def load_boundaries(con, raw_root: Path, crosscheck: Path | None, params: Params
             SELECT CASE adm1_pcode {' '.join(f"WHEN {sql_str(c['codab_pcode'])} THEN {sql_str(k)}" for k, c in COUNTIES.items())} END county_key,
                    adm1_name AS name, adm1_pcode AS pcode, CASE WHEN ST_IsValid(geom::GEOMETRY) THEN geom::GEOMETRY
                                                                 ELSE ST_MakeValid(geom::GEOMETRY) END AS geom
-            FROM ST_Read({sql_str(src)}) WHERE adm1_pcode IN ({pcs})""")  # nosec B608: pcodes and county keys are the config.COUNTIES constants, src is the cross-check file path; each is quoted by sql_str
+            FROM ST_Read({sql_str(src)}) WHERE adm1_pcode IN ({pcs})""")  # nosec B608  # pcodes and county keys are the config.COUNTIES constants, src is the cross-check file path; each is quoted by sql_str
         n = con.execute("SELECT count(*) FROM county_x").fetchone()[0]
         if n != len(COUNTIES):
             raise InventoryError(f"{crosscheck}: expected {len(COUNTIES)} cross-check counties by pcode, found {n}")
@@ -102,10 +102,10 @@ def load_boundaries(con, raw_root: Path, crosscheck: Path | None, params: Params
                 SELECT county_key, ST_Covers(geom, cell) AS interior,
                        CASE WHEN ST_Covers(geom, cell) THEN cell ELSE ST_CollectionExtract(ST_Intersection(geom, cell), 3) END AS geom
                 FROM cells WHERE ST_Intersects(geom, cell))
-            SELECT county_key, {sql_str(part)}, interior, geom FROM cut WHERE NOT ST_IsEmpty(geom) AND ST_Area(geom) > 0""")  # nosec B608: col/part are the two literal pairs of this loop (part via sql_str); g is Params.piece_grid_deg, a numeric config.Params default with no CLI or file input
+            SELECT county_key, {sql_str(part)}, interior, geom FROM cut WHERE NOT ST_IsEmpty(geom) AND ST_Area(geom) > 0""")  # nosec B608  # col/part are the two literal pairs of this loop (part via sql_str); g is Params.piece_grid_deg, a numeric config.Params default with no CLI or file input
     m = params.bbox_margin_deg
     report["bboxes"] = rows(con, f"""SELECT county_key, ST_XMin(geom) - {m} AS w, ST_YMin(geom) - {m} AS s,
-                                            ST_XMax(geom) + {m} AS e, ST_YMax(geom) + {m} AS n FROM extent ORDER BY 1""")  # nosec B608: m is Params.bbox_margin_deg, a numeric config.Params default with no CLI or file input
+                                            ST_XMax(geom) + {m} AS e, ST_YMax(geom) + {m} AS n FROM extent ORDER BY 1""")  # nosec B608  # m is Params.bbox_margin_deg, a numeric config.Params default with no CLI or file input
     report["pieces"] = rows(con, "SELECT county_key, part, count(*) AS pieces, count(*) FILTER (WHERE interior) AS interior "
                                  "FROM piece GROUP BY ALL ORDER BY 1, 2")
     return report
@@ -182,7 +182,7 @@ def _acc(con, source_key: str, source_file: str, bucket: str, n: int) -> None:
 
 def _acc_many(con, source_key: str, source_file: str, buckets: dict) -> None:
     """Several buckets of one file in ONE statement (each statement has a fixed cost that a small file feels)."""
-    con.execute("INSERT INTO accounting VALUES " + ", ".join(["(?, ?, ?, ?)"] * len(buckets)),  # nosec B608: only '(?, ?, ?, ?)' placeholder groups are concatenated, one per bucket; every value is bound
+    con.execute("INSERT INTO accounting VALUES " + ", ".join(["(?, ?, ?, ?)"] * len(buckets)),  # nosec B608  # only '(?, ?, ?, ?)' placeholder groups are concatenated, one per bucket; every value is bound
                 [x for bucket, n in buckets.items() for x in (source_key, source_file, bucket, int(n or 0))])
 
 
@@ -220,7 +220,7 @@ def consolidate_occurrences(con, source_key: str) -> None:
     for role in ("exact_duplicate_in_source", "variant_of_footprint_in_source"):
         con.execute(f"""INSERT INTO accounting
                         SELECT source_key, source_file, {sql_str(role)}, count(*) FROM occ
-                        WHERE source_key = ? AND occurrence_role = {sql_str(role)} GROUP BY ALL""", [source_key])  # nosec B608: role is one of the two literals of this loop, quoted by sql_str; source_key is bound
+                        WHERE source_key = ? AND occurrence_role = {sql_str(role)} GROUP BY ALL""", [source_key])  # nosec B608  # role is one of the two literals of this loop, quoted by sql_str; source_key is bound
     # one stg row per footprint key: the row staged from the primary occurrence's file
     con.execute("""DELETE FROM stg WHERE source_key = ? AND NOT EXISTS (
                        SELECT 1 FROM occ o WHERE o.occurrence_role = 'primary' AND o.footprint_id = stg.footprint_id
@@ -249,11 +249,11 @@ def consolidate_occurrences(con, source_key: str) -> None:
                count(*) FILTER (WHERE occurrence_role = 'exact_duplicate_in_source') AS n_dup,
                count(*) FILTER (WHERE occurrence_role = 'variant_of_footprint_in_source') AS n_var,
                {agreed}, {conflicts} AS conflicts, {values} AS vals
-        FROM occ SEMI JOIN occ_multi USING (footprint_id) WHERE source_key = ? GROUP BY footprint_id""", [source_key])  # nosec B608: agreed/conflicts/values are built above from the OCC_ATTRIBUTES module constant; source_key is bound
+        FROM occ SEMI JOIN occ_multi USING (footprint_id) WHERE source_key = ? GROUP BY footprint_id""", [source_key])  # nosec B608  # agreed/conflicts/values are built above from the OCC_ATTRIBUTES module constant; source_key is bound
     con.execute(f"""
         INSERT INTO occ_agg
         SELECT footprint_id, 1, [source_file], 0, 0, {', '.join(OCC_ATTRIBUTES)}, []::VARCHAR[], '{{}}'
-        FROM occ ANTI JOIN occ_multi USING (footprint_id) WHERE source_key = ?""", [source_key])  # nosec B608: the column list is the OCC_ATTRIBUTES module constant; source_key is bound
+        FROM occ ANTI JOIN occ_multi USING (footprint_id) WHERE source_key = ?""", [source_key])  # nosec B608  # the column list is the OCC_ATTRIBUTES module constant; source_key is bound
     con.execute("DROP TABLE occ_multi")
     con.execute("""
         UPDATE stg SET source_occurrences = a.n, source_files = a.files, source_file_count = len(a.files),
@@ -288,7 +288,7 @@ def stage_google(con, raw_root: Path, files: list[dict], bboxes: list[dict], log
                   FROM read_csv({sql_str(path)}, header = true, auto_detect = false, delim = ',', quote = '"', escape = '"',
                        columns = {{'latitude': 'VARCHAR', 'longitude': 'VARCHAR', 'area_in_meters': 'VARCHAR',
                                    'confidence': 'VARCHAR', 'geometry': 'VARCHAR', 'full_plus_code': 'VARCHAR'}})
-                       WITH ORDINALITY)""")  # nosec B608: inb is bbox_predicate(): literal column expressions, bounds checked finite numbers by _bbox_bound; the tile path is quoted by sql_str
+                       WITH ORDINALITY)""")  # nosec B608  # inb is bbox_predicate(): literal column expressions, bounds checked finite numbers by _bbox_bound; the tile path is quoted by sql_str
         total, kept = con.execute("SELECT count(*), count(*) FILTER (WHERE keep) FROM g_scan").fetchone()
         fid = f"'{prefix}:' || left(sha256(coalesce(plus_code, '') || '|' || coalesce(wkt, '')), 20)"
         con.execute(f"""
@@ -297,14 +297,14 @@ def stage_google(con, raw_root: Path, files: list[dict], bboxes: list[dict], log
                    'csv_data_row', rn, 'csv_data_row:' || rn, plus_code, rec_sha,
                    TRY_CAST(confidence AS DOUBLE), TRY_CAST(area AS DOUBLE), NULL, TRY_CAST(lat AS DOUBLE), TRY_CAST(lon AS DOUBLE),
                    NULL, NULL, NULL
-            FROM g_scan WHERE keep""")  # nosec B608: fid uses the SOURCES['google']['id_prefix'] constant; the manifest's path and tile_id are quoted by sql_str
+            FROM g_scan WHERE keep""")  # nosec B608  # fid uses the SOURCES['google']['id_prefix'] constant; the manifest's path and tile_id are quoted by sql_str
         con.execute(f"""
             INSERT INTO stg ({STG_COLS})
             SELECT 'google', fid, {sql_str(f['path'])}, {sql_str(f['tile_id'])}, plus_code, NULL, TRY(ST_GeomFromText(wkt)),
                    left(wkt, 300), NULL, NULL, NULL, NULL, NULL, 'csv_data_row:' || rn, rec_sha, NULL
             FROM (SELECT {fid} AS fid, arg_min(wkt, rn) AS wkt, arg_min(plus_code, rn) AS plus_code, min(rn) AS rn,
                          arg_min(rec_sha, rn) AS rec_sha
-                  FROM g_scan WHERE keep GROUP BY {fid})""")  # nosec B608: STG_COLS is a module constant, fid uses the SOURCES id_prefix constant; the manifest's path and tile_id are quoted by sql_str
+                  FROM g_scan WHERE keep GROUP BY {fid})""")  # nosec B608  # STG_COLS is a module constant, fid uses the SOURCES id_prefix constant; the manifest's path and tile_id are quoted by sql_str
         _acc(con, "google", f["path"], "rows_read", total)
         _acc(con, "google", f["path"], "outside_processing_extent", total - kept)
         _acc(con, "google", f["path"], "exact_duplicate_in_source", 0)        # surplus counted by consolidate_occurrences
@@ -356,7 +356,7 @@ def stage_microsoft(con, raw_root: Path, files: list[dict], bboxes: list[dict], 
                         FROM read_csv({sql_str(path)}, header = false, auto_detect = false, delim = chr(1),
                                       quote = '', escape = '', columns = {{'line': 'VARCHAR'}}, max_line_size = 16777216)
                              WITH ORDINALITY
-                        WHERE length(trim(line)) > 0))""")  # nosec B608: inb is bbox_predicate(): literal column expressions, bounds checked finite numbers by _bbox_bound; props_expr / bad_excerpt / good_excerpt are module constants (PROJECT_RETAINED_PROPERTIES keys, a quoted literal); the tile path is quoted by sql_str
+                        WHERE length(trim(line)) > 0))""")  # nosec B608  # inb is bbox_predicate(): literal column expressions, bounds checked finite numbers by _bbox_bound; props_expr / bad_excerpt / good_excerpt are module constants (PROJECT_RETAINED_PROPERTIES keys, a quoted literal); the tile path is quoted by sql_str
         total, kept = con.execute("SELECT count(*), count(*) FILTER (WHERE keep) FROM m_scan").fetchone()
         fid = f"'{prefix}:' || left(sha256(idt), 20)"
         con.execute(f"""
@@ -364,12 +364,12 @@ def stage_microsoft(con, raw_root: Path, files: list[dict], bboxes: list[dict], 
             SELECT {sql_str(source_key)}, {fid}, {sql_str(f['path'])} || '#geojsonl_line:' || ln, {sql_str(f['path'])}, {sql_str(f['tile_id'])},
                    'geojsonl_line', ln, 'geojsonl_line:' || ln, NULL, rec_sha,
                    confidence, NULL, CASE WHEN height >= 0 THEN height END, NULL, NULL, props, NULL, NULL
-            FROM m_scan WHERE keep""")  # nosec B608: fid uses a SOURCES id_prefix constant and source_key is one of two literals quoted by sql_str; the manifest's path and tile_id are quoted by sql_str
+            FROM m_scan WHERE keep""")  # nosec B608  # fid uses a SOURCES id_prefix constant and source_key is one of two literals quoted by sql_str; the manifest's path and tile_id are quoted by sql_str
         con.execute(f"""
             INSERT INTO stg ({STG_COLS})
             SELECT {sql_str(source_key)}, {fid}, {sql_str(f['path'])}, {sql_str(f['tile_id'])}, NULL, NULL, arg_min(g, ln),
                    arg_min(excerpt, ln), NULL, NULL, NULL, NULL, NULL, 'geojsonl_line:' || min(ln), arg_min(rec_sha, ln), NULL
-            FROM m_scan WHERE keep GROUP BY {fid}""")  # nosec B608: STG_COLS is a module constant, fid uses a SOURCES id_prefix constant, source_key is one of two literals quoted by sql_str; the manifest's path and tile_id are quoted by sql_str
+            FROM m_scan WHERE keep GROUP BY {fid}""")  # nosec B608  # STG_COLS is a module constant, fid uses a SOURCES id_prefix constant, source_key is one of two literals quoted by sql_str; the manifest's path and tile_id are quoted by sql_str
         _acc(con, source_key, f["path"], "rows_read", total)
         _acc(con, source_key, f["path"], "outside_processing_extent", total - kept)
         _acc(con, source_key, f["path"], "exact_duplicate_in_source", 0)        # surplus counted by consolidate_occurrences
@@ -500,16 +500,16 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
     src = f"ST_ReadOSM({sql_str(pbf)})"
     is_b = "tags['building'] IS NOT NULL AND tags['building'] <> 'no'"
     con.execute(f"""CREATE OR REPLACE TEMP TABLE osm_rel AS
-                    SELECT id, tags, refs, ref_roles, ref_types FROM {src} WHERE kind = 'relation' AND {is_b}""")  # nosec B608: src is ST_ReadOSM(sql_str(pbf path)); is_b is the literal tag predicate defined above
+                    SELECT id, tags, refs, ref_roles, ref_types FROM {src} WHERE kind = 'relation' AND {is_b}""")  # nosec B608  # src is ST_ReadOSM(sql_str(pbf path)); is_b is the literal tag predicate defined above
     con.execute("""
         CREATE OR REPLACE TEMP TABLE osm_rel_member AS
         SELECT id AS rel_id, idx, ref_types[idx]::VARCHAR AS mtype, refs[idx] AS ref, ref_roles[idx] AS role
         FROM (SELECT id, refs, ref_types, ref_roles, unnest(generate_series(1, len(refs))) AS idx FROM osm_rel)""")
     con.execute(f"""CREATE OR REPLACE TEMP TABLE osm_way AS
                     SELECT id, ({is_b}) AS is_building, tags, refs FROM {src}
-                    WHERE kind = 'way' AND (({is_b}) OR id IN (SELECT ref FROM osm_rel_member WHERE mtype = 'way'))""")  # nosec B608: src is ST_ReadOSM(sql_str(pbf path)); is_b is the literal tag predicate defined above
+                    WHERE kind = 'way' AND (({is_b}) OR id IN (SELECT ref FROM osm_rel_member WHERE mtype = 'way'))""")  # nosec B608  # src is ST_ReadOSM(sql_str(pbf path)); is_b is the literal tag predicate defined above
     con.execute(f"""CREATE OR REPLACE TEMP TABLE osm_node AS
-                    SELECT id, lon, lat FROM {src} WHERE kind = 'node' AND {bbox_predicate(bboxes, 'lon', 'lat')}""")  # nosec B608: src is ST_ReadOSM(sql_str(pbf path)); bbox_predicate() gets literal column names and bounds checked by _bbox_bound
+                    SELECT id, lon, lat FROM {src} WHERE kind = 'node' AND {bbox_predicate(bboxes, 'lon', 'lat')}""")  # nosec B608  # src is ST_ReadOSM(sql_str(pbf path)); bbox_predicate() gets literal column names and bounds checked by _bbox_bound
     # ways with at least one node in the bbox; relations with such a member way; then EVERY member way of
     # those relations (a member far from the bbox must not look 'missing'), then every node they reference
     near = con.execute("""CREATE OR REPLACE TEMP TABLE osm_near AS
@@ -526,7 +526,7 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
     con.execute(f"""INSERT INTO osm_node
                     SELECT id, lon, lat FROM {src} WHERE kind = 'node' AND id IN (
                         SELECT node_ref FROM (SELECT unnest(w.refs) AS node_ref FROM osm_way w JOIN osm_near USING (id))
-                        EXCEPT SELECT id FROM osm_node)""")  # nosec B608: src is ST_ReadOSM(sql_str(pbf path)); nothing else is interpolated
+                        EXCEPT SELECT id FROM osm_node)""")  # nosec B608  # src is ST_ReadOSM(sql_str(pbf path)); nothing else is interpolated
     con.execute("CREATE OR REPLACE TEMP TABLE osm_line (id BIGINT, nref INTEGER, nfound INTEGER, closed BOOLEAN, line GEOMETRY)")
     for k in range(chunks):
         con.execute(f"""
@@ -537,7 +537,7 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
             j AS (SELECT u.id, u.idx, u.nref, u.closed, n.lon, n.lat FROM u JOIN osm_node n ON n.id = u.node_ref)
             SELECT id, any_value(nref), count(*), any_value(closed),
                    CASE WHEN count(*) >= 2 THEN ST_MakeLine(list(ST_Point(lon, lat) ORDER BY idx)) END
-            FROM j GROUP BY id""")  # nosec B608: chunks and k are integers computed in this function (k from range(chunks))
+            FROM j GROUP BY id""")  # nosec B608  # chunks and k are integers computed in this function (k from range(chunks))
     tags_json = "json_object(" + ", ".join(f"{sql_str(k)}, tags[{sql_str(k)}]" for k in OSM_TAG_KEYS) + ")::VARCHAR"
     rel_tags_json = "json_object(" + ", ".join(f"{sql_str(k)}, r.tags[{sql_str(k)}]" for k in OSM_RELATION_TAG_KEYS) + ")::VARCHAR"
     n_way, threads = con.execute("SELECT count(*), current_setting('threads')::INTEGER FROM osm_way WHERE is_building").fetchone()
@@ -550,7 +550,7 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
                CASE WHEN l.nfound <> l.nref THEN 'osm_missing_nodes'
                     WHEN NOT l.closed OR l.nref < 4 THEN 'osm_way_not_closed' END,
                NULL, NULL, NULL, {tags_json.replace('tags[', 'w.tags[')}, 'osm_element:way/' || w.id, NULL, NULL
-        FROM osm_way w JOIN osm_line l USING (id) WHERE w.is_building""")  # nosec B608: STG_COLS and tags_json come from module constants (OSM_TAG_KEYS through sql_str); relpath is quoted by sql_str
+        FROM osm_way w JOIN osm_line l USING (id) WHERE w.is_building""")  # nosec B608  # STG_COLS and tags_json come from module constants (OSM_TAG_KEYS through sql_str); relpath is quoted by sql_str
     way_in = con.execute("SELECT count(*) FROM stg WHERE source_key = 'osm'").fetchone()[0]
     _assemble_relations(con, grid, threads)
     con.execute(f"""
@@ -559,7 +559,7 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
                'relation/' || r.id || ' type=' || coalesce(r.tags['type'], 'NULL') || ' members=' || a.n_members
                    || ' outer=' || a.n_outer_members || ' inner=' || a.n_inner_members || ' status=' || a.assembly_status,
                a.reason, NULL, NULL, NULL, {rel_tags_json}, 'osm_element:relation/' || r.id, NULL, a.members_json
-        FROM osm_rel r JOIN osm_relation a ON a.relation_id = r.id""")  # nosec B608: STG_COLS and rel_tags_json come from module constants (OSM_RELATION_TAG_KEYS through sql_str); relpath is quoted by sql_str
+        FROM osm_rel r JOIN osm_relation a ON a.relation_id = r.id""")  # nosec B608  # STG_COLS and rel_tags_json come from module constants (OSM_RELATION_TAG_KEYS through sql_str); relpath is quoted by sql_str
     con.execute("UPDATE stg SET pre_reason = 'osm_relation_unbuildable' "
                 "WHERE source_key = 'osm' AND source_native_id LIKE 'relation/%' AND pre_reason IS NULL "
                 "AND (g0 IS NULL OR ST_IsEmpty(g0))")
@@ -583,7 +583,7 @@ def stage_osm(con, pbf: Path, relpath: str, bboxes: list[dict], log, chunks: int
                (SELECT coalesce(sum(len(refs)), 0) FROM osm_rel WHERE id IN (SELECT relation_id FROM osm_relation)),
                (SELECT count(*) FROM osm_relation_member)
         FROM (SELECT count(*) FILTER (WHERE kind = 'way') AS ways, count(*) FILTER (WHERE kind = 'relation') AS relations
-              FROM {src} WHERE kind IN ('way', 'relation') AND {is_b}) c""").fetchone()  # nosec B608: src is ST_ReadOSM(sql_str(pbf path)); is_b is the literal tag predicate defined above
+              FROM {src} WHERE kind IN ('way', 'relation') AND {is_b}) c""").fetchone()  # nosec B608  # src is ST_ReadOSM(sql_str(pbf path)); is_b is the literal tag predicate defined above
     recon = {"building_ways_in_pbf": chk[0], "building_relations_in_pbf": chk[1],
              "members_of_staged_relations_in_pbf": chk[2], "member_rows_classified": chk[3],
              "status": "PASS" if (chk[0], chk[1], chk[2]) == (n_way, n_rel, chk[3]) else "FAIL"}
@@ -755,12 +755,12 @@ def _assemble_relations(con, grid: float, threads: int | None = None) -> None:
                                                list_sort(list({{'k': idx, 'g': line}})), x -> x.g))) AS mg
                                     FROM osm_mem
                                     WHERE rel_id IN (SELECT relation_id FROM rel_pre WHERE reason IS NULL){SLICE_PREDICATE}
-                                    GROUP BY rel_id, role))))""",  # nosec B608: metric is built from the STORAGE_CRS / METRIC_CRS constants; SLICE_PREDICATE is a constant marker that _sliced replaces with integers
+                                    GROUP BY rel_id, role))))""",  # nosec B608  # metric is built from the STORAGE_CRS / METRIC_CRS constants; SLICE_PREDICATE is a constant marker that _sliced replaces with integers
                     "rel_id", slice_count(threads, staged, OSM_RING_SLICE_MIN_RELATIONS))
     con.execute(f"""
         CREATE OR REPLACE TEMP TABLE rel_poly AS
         WITH r AS MATERIALIZED ({rings})
-        SELECT * EXCLUDE (pm), ST_Area(pm) AS ring_area_m2, ST_Perimeter(pm) AS ring_perimeter_m FROM r""")  # nosec B608: rings is the statement built just above from module constants and integer slice numbers
+        SELECT * EXCLUDE (pm), ST_Area(pm) AS ring_area_m2, ST_Perimeter(pm) AS ring_perimeter_m FROM r""")  # nosec B608  # rings is the statement built just above from module constants and integer slice numbers
     # (the row carries the inner ring itself, so that neither the hole lists nor the overlap test join rel_poly again)
     con.execute("""
         CREATE OR REPLACE TEMP TABLE rel_hole AS
@@ -836,7 +836,7 @@ def _assemble_relations(con, grid: float, threads: int | None = None) -> None:
               FROM rel_pre p LEFT JOIN rs ON rs.rel_id = p.relation_id LEFT JOIN placed o ON o.rel_id = p.relation_id
                    LEFT JOIN g ON g.rel_id = p.relation_id
                    LEFT JOIN io ON io.rel_id = p.relation_id
-                   LEFT JOIN oo ON oo.rel_id = p.relation_id)"""  # nosec B608: tol is repr(OSM_RING_OVERLAP_REL_TOLERANCE), metric the CRS constants, area_tolerance_sql() two module constants around literal column names
+                   LEFT JOIN oo ON oo.rel_id = p.relation_id)"""  # nosec B608  # tol is repr(OSM_RING_OVERLAP_REL_TOLERANCE), metric the CRS constants, area_tolerance_sql() two module constants around literal column names
     polygonal = "gn IS NOT NULL AND NOT ST_IsEmpty(gn) AND ST_GeometryType(gn)::VARCHAR IN ('POLYGON', 'MULTIPOLYGON')"
     # (each slice measures the geometries it normalised: numbers leave it, no second copy of a geometry)
     normalised = _sliced(f"""
@@ -847,7 +847,7 @@ def _assemble_relations(con, grid: float, threads: int | None = None) -> None:
             FROM (SELECT *, {polygonal} AS polygonal
                   FROM (SELECT relation_id, n_parts AS asm_parts, n_holes AS asm_holes, outer_area - inner_area AS ring_area,
                                tolerance, {reduce_precision_sql('g_built', grid)} AS gn
-                        FROM a WHERE reason1 IS NULL{SLICE_PREDICATE}))""",  # nosec B608: metric/polygonal are constants and literals; grid is the float that stage_osm converts and range-checks (0 < grid < 1)
+                        FROM a WHERE reason1 IS NULL{SLICE_PREDICATE}))""",  # nosec B608  # metric/polygonal are constants and literals; grid is the float that stage_osm converts and range-checks (0 < grid < 1)
                          "relation_id", slice_count(threads, staged, OSM_NORMALISE_SLICE_MIN_RELATIONS))
     # Where the grid really moved the vertices, the area is no longer that of the rings as assembled. Those
     # relations — none when the source coordinates already lie on the grid, as OSM's do on the default grid —
@@ -863,7 +863,7 @@ def _assemble_relations(con, grid: float, threads: int | None = None) -> None:
                          CASE WHEN {polygonal} AND ST_IsValid(gn) THEN TRY(ST_Transform(gn, {metric})) END AS pm
                   FROM (SELECT rel_id, role, ring_no, {reduce_precision_sql('poly', grid)} AS gn
                         FROM rel_poly WHERE rel_id IN (SELECT relation_id FROM n WHERE {needs_rings})))
-            GROUP BY rel_id)"""  # nosec B608: polygonal, metric and needs_rings are literals/constants above; grid is the float range-checked in stage_osm
+            GROUP BY rel_id)"""  # nosec B608  # polygonal, metric and needs_rings are literals/constants above; grid is the float range-checked in stage_osm
 
     def result_sql(with_rings: bool) -> str:
         nr_cte, nr_join, on_rings, ring_residual, ring_ok = "", "", "false", "NULL::DOUBLE", "false"
@@ -921,7 +921,7 @@ def _assemble_relations(con, grid: float, threads: int | None = None) -> None:
                      CASE WHEN a.reason1 IS NULL THEN coalesce(n.topology, false) END AS normalisation_preserves_topology,
                      CASE WHEN a.reason1 IS NULL AND coalesce(n.topology, false)
                           THEN coalesce(n.as_assembled, false) OR {ring_ok} END AS normalised_area_conserved
-              FROM a LEFT JOIN n ON n.relation_id = a.relation_id {nr_join})"""  # nosec B608: every fragment is composed in this function from literals, module constants, integer slice numbers and the range-checked float grid
+              FROM a LEFT JOIN n ON n.relation_id = a.relation_id {nr_join})"""  # nosec B608  # every fragment is composed in this function from literals, module constants, integer slice numbers and the range-checked float grid
 
     con.execute(result_sql(with_rings=False))
     # without `nr`, a relation whose normalisation kept its topology but not the area of its rings as assembled is
@@ -984,7 +984,7 @@ def build_footprints(con, params: Params, run_id: str, pipeline_version: str, fi
                g1 IS NOT NULL AND NOT (isfinite(ST_XMin(g1)) AND isfinite(ST_YMin(g1)) AND ST_XMin(g1) >= -180 AND ST_XMax(g1) <= 180
                                        AND ST_YMin(g1) >= -90 AND ST_YMax(g1) <= 90) AS coords_bad,
                {normalise_sql('g1', params.coord_grid_deg)}
-        FROM (SELECT *, CASE WHEN g0 IS NOT NULL THEN ST_Force2D(g0) END AS g1 FROM stg) s""")  # nosec B608: normalise_sql() gets the literal column name 'g1' and Params.coord_grid_deg, a numeric config.Params default with no CLI or file input
+        FROM (SELECT *, CASE WHEN g0 IS NOT NULL THEN ST_Force2D(g0) END AS g1 FROM stg) s""")  # nosec B608  # normalise_sql() gets the literal column name 'g1' and Params.coord_grid_deg, a numeric config.Params default with no CLI or file input
     con.execute("""UPDATE norm SET g = NULL WHERE g IS NOT NULL AND (ST_IsEmpty(g) OR NOT ST_IsValid(g)
                    OR ST_GeometryType(g)::VARCHAR NOT IN ('POLYGON', 'MULTIPOLYGON') OR coords_bad)""")
     step('geometry normalised')
@@ -1026,7 +1026,7 @@ def build_footprints(con, params: Params, run_id: str, pipeline_version: str, fi
                         SELECT s2_token::VARCHAR AS tile, "confidence_threshold_80%_precision" AS t80,
                                "confidence_threshold_85%_precision" AS t85, "confidence_threshold_90%_precision" AS t90
                         FROM read_csv({sql_str(thresholds_path)}, header = true, all_varchar = false,
-                                      types = {{'s2_token': 'VARCHAR'}})""")  # nosec B608: only the thresholds file path (raw_root / raw.GOOGLE_THRESHOLDS) is interpolated, quoted by sql_str
+                                      types = {{'s2_token': 'VARCHAR'}})""")  # nosec B608  # only the thresholds file path (raw_root / raw.GOOGLE_THRESHOLDS) is interpolated, quoted by sql_str
     else:
         con.execute("CREATE OR REPLACE TEMP TABLE g_thr (tile VARCHAR, t80 DOUBLE, t85 DOUBLE, t90 DOUBLE)")
 
@@ -1092,7 +1092,7 @@ def build_footprints(con, params: Params, run_id: str, pipeline_version: str, fi
         FROM (SELECT *, ST_GeometryType(g)::VARCHAR AS geometry_type_ FROM base) n
         LEFT JOIN src_file f USING (source_file)
         LEFT JOIN nonunique u ON u.source_key = n.source_key AND u.source_native_id = n.source_native_id
-        LEFT JOIN g_thr t ON n.source_key = 'google' AND t.tile = n.source_tile_id""")  # nosec B608: CRS codes are config constants; resolutions, areas and grid are numeric config.Params defaults (no CLI or file input); SOURCES fields, releases, run_id and version are quoted by sql_str
+        LEFT JOIN g_thr t ON n.source_key = 'google' AND t.tile = n.source_tile_id""")  # nosec B608  # CRS codes are config constants; resolutions, areas and grid are numeric config.Params defaults (no CLI or file input); SOURCES fields, releases, run_id and version are quoted by sql_str
 
     step('footprint table built')
     # individually rejected records (no usable geometry): reason by first failing check
@@ -1133,7 +1133,7 @@ def build_footprints(con, params: Params, run_id: str, pipeline_version: str, fi
                fp.county_key, {sql_str(run_id)} AS processing_run_id
         FROM occ o LEFT JOIN src_file sf ON sf.source_file = o.source_file
         LEFT JOIN footprint fp ON fp.footprint_id = o.footprint_id
-        LEFT JOIN rejected_record r ON r.record_key = o.footprint_id""")  # nosec B608: only run_id ('m4run-' + hex digest from pipeline.run_identity) is interpolated, quoted by sql_str
+        LEFT JOIN rejected_record r ON r.record_key = o.footprint_id""")  # nosec B608  # only run_id ('m4run-' + hex digest from pipeline.run_identity) is interpolated, quoted by sql_str
     step('source occurrences resolved')
     for t in ("norm", "membership", "stg"):
         con.execute(f"DROP TABLE {t}")

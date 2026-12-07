@@ -33,7 +33,7 @@ import platform
 import queue
 import random
 import re
-import subprocess  # nosec B404: runs initdb / pg_ctl of the test Cluster's PostgreSQL bin directory with argv lists, never a shell
+import subprocess  # nosec B404  # runs initdb / pg_ctl of the test Cluster's PostgreSQL bin directory with argv lists, never a shell
 import sys
 import threading
 import time
@@ -161,10 +161,10 @@ def timed_queries(eng, n: int, make, rng) -> tuple[list[float], int, list[int]]:
 
 
 def rounds(eng, name, make, *, warm: int, n: int, k: int, seed: int) -> dict:
-    timed_queries(eng, warm, make, random.Random(seed))  # nosec B311: seeded generator of benchmark query parameters (bboxes / points near the simulated data), reproducible on purpose; no secret or identifier
+    timed_queries(eng, warm, make, random.Random(seed))  # nosec B311  # seeded generator of benchmark query parameters (bboxes / points near the simulated data), reproducible on purpose; no secret or identifier
     out = []
     for r in range(k):
-        ms, err, sizes = timed_queries(eng, n, make, random.Random(seed + 1 + r))  # nosec B311: seeded generator of benchmark query parameters (bboxes / points near the simulated data), reproducible on purpose; no secret or identifier
+        ms, err, sizes = timed_queries(eng, n, make, random.Random(seed + 1 + r))  # nosec B311  # seeded generator of benchmark query parameters (bboxes / points near the simulated data), reproducible on purpose; no secret or identifier
         out.append({**summary(ms, err), "rows_median": pct(sizes, 50), "rows_max": max(sizes) if sizes else None})
     print(f"  {name}: " + "; ".join(f"p50 {x['median_ms']:.2f} p95 {x['p95_ms']:.2f} p99 {x['p99_ms']:.2f} ms" for x in out), flush=True)
     return {"warmup_queries": warm, "queries_per_round": n, "rounds": out}
@@ -174,7 +174,7 @@ def concurrent_round(url: str, pts, *, rate: float, conns: int, warmup_s: float,
     """Open model: a scheduler emits requests at `rate`/s; `conns` workers execute them; latency is
     completion − scheduled time, so queueing behind a slow database is counted, not hidden."""
     eng = create_engine(url, pool_size=conns, max_overflow=0, pool_pre_ping=False)
-    rng = random.Random(seed)  # nosec B311: seeded generator of benchmark query parameters (bboxes / points near the simulated data), reproducible on purpose; no secret or identifier
+    rng = random.Random(seed)  # nosec B311  # seeded generator of benchmark query parameters (bboxes / points near the simulated data), reproducible on purpose; no secret or identifier
     q: queue.Queue = queue.Queue()
     lat: list[tuple[float, float, str, bool]] = []
     lock = threading.Lock()
@@ -266,9 +266,9 @@ def main(argv=None) -> int:
                     "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     "data": "deterministic SIMULATED test data (twin/tests/helpers.py); not real buildings or places"}
     try:
-        subprocess.run([cl.bin / "initdb", "-D", cl.dir / "data", "-U", "bench", "--auth=trust", "-E", "UTF8",  # nosec B603: initdb of twin/tests/conftest.pg_bin() (PE_PG_BIN or /usr/lib/postgresql/*/bin), argv list; -D is the Cluster's mkdtemp directory
+        subprocess.run([cl.bin / "initdb", "-D", cl.dir / "data", "-U", "bench", "--auth=trust", "-E", "UTF8",  # nosec B603  # initdb of twin/tests/conftest.pg_bin() (PE_PG_BIN or /usr/lib/postgresql/*/bin), argv list; -D is the Cluster's mkdtemp directory
                         "--locale=C"], check=True, capture_output=True)
-        subprocess.run([cl.bin / "pg_ctl", "-D", cl.dir / "data", "-w", "-l", cl.dir / "log", "-o",  # nosec B603: pg_ctl of the same bin directory, argv list; the -o string holds the Cluster's free port, its mkdtemp directory and --shared-buffers, pattern-checked after parse_args
+        subprocess.run([cl.bin / "pg_ctl", "-D", cl.dir / "data", "-w", "-l", cl.dir / "log", "-o",  # nosec B603  # pg_ctl of the same bin directory, argv list; the -o string holds the Cluster's free port, its mkdtemp directory and --shared-buffers, pattern-checked after parse_args
                         f"-p {cl.port} -c listen_addresses=127.0.0.1 -k {cl.dir} -c max_connections=200 "
                         f"-c shared_buffers={a.shared_buffers}", "start"], check=True, capture_output=True)
         sampler = Sampler(cl.dir / "data")

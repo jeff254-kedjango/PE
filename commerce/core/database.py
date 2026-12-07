@@ -491,7 +491,7 @@ POSTGRES_LOCATION_REVISION_DDL: tuple[str, ...] = (
     "RETURN NEW; END $fn$",
     # CREATE TRIGGER has no IF NOT EXISTS: the catalogue guard keeps every later boot from taking the
     # table lock again (the function above is replaced in place, so the trigger always runs this body).
-    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "  # nosec B608: DDL text; the only interpolated fragments are the two module constants above (trigger and function name), no input
+    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "  # nosec B608  # DDL text; the only interpolated fragments are the two module constants above (trigger and function name), no input
     f"'{SHOPS_LOCATION_REVISION_TRIGGER}' AND tgrelid = 'shops'::regclass AND NOT tgisinternal) THEN "
     f"CREATE TRIGGER {SHOPS_LOCATION_REVISION_TRIGGER} BEFORE UPDATE ON shops "
     f"FOR EACH ROW EXECUTE FUNCTION {SHOPS_LOCATION_REVISION_FUNCTION}(); END IF; END $$",
@@ -501,7 +501,7 @@ POSTGRES_LOCATION_REVISION_DDL: tuple[str, ...] = (
 # same statement's transaction (recursive triggers are off by default, so the correction does not
 # re-fire it). ``IS NOT`` is SQLite's null-safe inequality.
 SQLITE_LOCATION_REVISION_DDL: tuple[str, ...] = (
-    f"CREATE TRIGGER IF NOT EXISTS {SHOPS_LOCATION_REVISION_TRIGGER} AFTER UPDATE ON shops FOR EACH ROW "  # nosec B608: DDL text; the only interpolated fragment is the module constant above (trigger name), no input
+    f"CREATE TRIGGER IF NOT EXISTS {SHOPS_LOCATION_REVISION_TRIGGER} AFTER UPDATE ON shops FOR EACH ROW "  # nosec B608  # DDL text; the only interpolated fragment is the module constant above (trigger name), no input
     "WHEN ((NEW.lat IS NOT OLD.lat OR NEW.lng IS NOT OLD.lng OR NEW.location_status IS NOT OLD.location_status) "
     "AND NEW.location_revision <= OLD.location_revision) "
     "OR NEW.location_revision < OLD.location_revision "
@@ -521,7 +521,7 @@ POSTGRES_DESIGNATION_GUARD_DDL: tuple[str, ...] = (
     f"CREATE OR REPLACE FUNCTION {DESIGNATION_GUARD_FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $fn$ "
     "BEGIN RAISE EXCEPTION 'building_reviewer_designations is append-only (a withdrawal is a new row)' "
     "USING ERRCODE = '42501'; END $fn$",
-    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "  # nosec B608: DDL text of module constants
+    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "  # nosec B608  # DDL text of module constants
     f"'{DESIGNATION_GUARD_TRIGGER}' AND tgrelid = 'building_reviewer_designations'::regclass AND NOT tgisinternal) "
     f"THEN CREATE TRIGGER {DESIGNATION_GUARD_TRIGGER} BEFORE UPDATE OR DELETE OR TRUNCATE "
     f"ON building_reviewer_designations FOR EACH STATEMENT EXECUTE FUNCTION {DESIGNATION_GUARD_FUNCTION}(); "

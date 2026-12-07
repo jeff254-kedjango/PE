@@ -500,10 +500,10 @@ class TestEndToEnd(Fixture):
 
     def test_decision_rule_and_gate_dependencies(self):
         g = lambda *s: {f"g{i}": {"status": x} for i, x in enumerate(s)}
-        self.assertEqual(render.decision(g("PASS", "PASS")), "ACCEPTED")
-        self.assertEqual(render.decision(g("PASS", "PASS_WITH_LIMITATIONS")), "ACCEPTED_WITH_LIMITATIONS")   # only ever an APPROVED one
+        self.assertEqual(render.decision(g("PASS", "PASS"), uncovered_not_passing=[]), "ACCEPTED")
+        self.assertEqual(render.decision(g("PASS", "PASS_WITH_LIMITATIONS"), uncovered_not_passing=[]), "ACCEPTED_WITH_LIMITATIONS")   # only ever an APPROVED one
         for bad in ("FAIL", "NOT_VERIFIED", "BLOCKED"):
-            self.assertEqual(render.decision(g("PASS", bad)), "INCOMPLETE")
+            self.assertEqual(render.decision(g("PASS", bad), uncovered_not_passing=[]), "INCOMPLETE")
         r = Report()
         r.add(id="extents.x", requirement="", threshold="", authority="", measured=1, status="PASS", dataset="", scope="", method="")
         r.add(id="hydrology.hydrobasins.x", requirement="", threshold="", authority="", measured=1, status="FAIL", dataset="", scope="", method="")
@@ -567,7 +567,11 @@ class TestEndToEnd(Fixture):
                     self.assertEqual({c["id"]: c["status"] for c in acc["checks"]}[bad_id], st)
                     self.assertIn(f"[{bad_id}]", printed)
                     # the gate table alone would have accepted it: that is exactly what must not decide
-                    self.assertEqual(render.decision(acc["meta"]["gates"]), "ACCEPTED_WITH_LIMITATIONS")
+                    self.assertEqual(render.decision(acc["meta"]["gates"], uncovered_not_passing=[]), "ACCEPTED_WITH_LIMITATIONS")
+                    # and the production path did hand the uncovered id to the decision
+                    self.assertEqual(render.decision(acc["meta"]["gates"],
+                                                     uncovered_not_passing=acc["meta"]["check_accounting"]["not_passing_uncovered"]),
+                                     "INCOMPLETE")
 
 
 class TestDecisionAccounting(unittest.TestCase):
@@ -586,7 +590,60 @@ class TestDecisionAccounting(unittest.TestCase):
 
     def _decide(self, r):
         acct = render.accounting(r)
-        return render.decision(render.gates(r), acct["not_passing_uncovered"]), acct
+        return render.decision(render.gates(r), uncovered_not_passing=acct["not_passing_uncovered"]), acct
+
+    def test_the_uncovered_failures_cannot_be_left_out_of_the_decision(self):
+        """Fail closed by construction (M8 hardening completion, H1): no default, keyword-only, type-checked."""
+        import inspect
+        p = inspect.signature(render.decision).parameters["uncovered_not_passing"]
+        self.assertIs(p.default, inspect.Parameter.empty)
+        self.assertEqual(p.kind, inspect.Parameter.KEYWORD_ONLY)
+        g = render.gates(self._report())
+        self.assertEqual({v["status"] for v in g.values()}, {"PASS"})          # the gate table alone would accept
+        with self.assertRaises(TypeError):
+            render.decision(g)                                                  # omitted
+        with self.assertRaises(TypeError):
+            render.decision(g, ["rasters.dataset_under_no_gate.coverage"])      # positional: not silently mis-bound
+        for wrong in (None, "", "rasters.x", 0, False, {"rasters.x": "FAIL"}, [None], [""], [1], iter(["rasters.x"])):
+            with self.subTest(wrong=repr(wrong)[:40]), self.assertRaises(TypeError):
+                render.decision(g, uncovered_not_passing=wrong)                 # never read as "nothing uncovered"
+        for kind in (list, tuple, set, frozenset):
+            self.assertEqual(render.decision(g, uncovered_not_passing=kind()), "ACCEPTED")
+            self.assertEqual(render.decision(g, uncovered_not_passing=kind(["rasters.dataset_under_no_gate.coverage"])), "INCOMPLETE")
+
+    def test_every_caller_passes_the_accounting_to_the_decision(self):
+        """Every call of render.decision in the repository's Python names the keyword; the production caller
+        (m3qa.__main__.run) passes the `not_passing_uncovered` of the accounting of the SAME report."""
+        import ast
+        repo = Path(__file__).resolve().parents[3]
+        calls = []
+        for path in sorted(p for d in ("dev", "twin", "ops", "ci") for p in (repo / d).rglob("*.py")
+                           if "node_modules" not in p.parts and ".venv" not in p.parts):
+            try:
+                tree = ast.parse(path.read_text(errors="replace"))
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "decision" \
+                        and isinstance(node.func.value, ast.Name) and node.func.value.id == "render":
+                    calls.append((path.relative_to(repo).as_posix(), node))
+        production = [(f, n) for f, n in calls if "/tests/" not in f]
+        self.assertEqual([f for f, _ in production], ["dev/m3qa/__main__.py"])
+        node = production[0][1]
+        self.assertEqual(len(node.args), 1)
+        self.assertEqual([k.arg for k in node.keywords], ["uncovered_not_passing"])
+        self.assertEqual(ast.unparse(node.keywords[0].value), "acct['not_passing_uncovered']")
+        src = (repo / "dev/m3qa/__main__.py").read_text()
+        self.assertEqual(src.count("acct = render.accounting(report)"), 1)
+        self.assertLess(src.index("gates = render.gates(report)"), src.index("acct = render.accounting(report)"))
+        self.assertLess(src.index("acct = render.accounting(report)"), src.index("render.decision(gates, uncovered_not_passing="))
+        self.assertGreater(len(calls), 3)
+        for f, n in calls:
+            if any(isinstance(a, ast.Starred) for a in n.args) or any(k.arg is None for k in n.keywords):
+                self.fail(f"{f}:{n.lineno}: decision() called with * / ** arguments")
+            if "uncovered_not_passing" not in [k.arg for k in n.keywords]:
+                # the only calls without it are the ones asserting that it raises
+                self.assertEqual(f, "dev/m3qa/tests/test_m3qa.py")
 
     def test_relations(self):
         self.assertEqual(render.relation("rasters.soilgrids_2_native.nodata"), "gating")

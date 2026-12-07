@@ -105,7 +105,7 @@ def main() -> int:
         for e in engines:
             e.dispose()
         with db.superuser().connect() as c:
-            totals = {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in (  # nosec B608: t iterates the literal tuple of table names that follows in this statement
+            totals = {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in (  # nosec B608  # t iterates the literal tuple of table names that follows in this statement
                 "asset", "wsp_identity_ledger", "identity_decision", "identity_admission", "identity_admission_member", "asset_xref",
                 "asset_geometry_version", "asset_lineage")}
             dup = c.execute(text("SELECT count(*) FROM (SELECT 1 FROM asset_xref WHERE valid_to IS NULL GROUP BY external_id HAVING count(*) > 1) x")).scalar()

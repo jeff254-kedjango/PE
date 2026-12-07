@@ -43,7 +43,7 @@ import argparse
 import hashlib
 import json
 import math
-import random  # nosec B311: a seeded, reproducible fixture generator — nothing here is a secret
+import random  # nosec B311  # a seeded, reproducible fixture generator — nothing here is a secret
 import sys
 from pathlib import Path
 
@@ -212,7 +212,7 @@ class World:
 
     def __init__(self, profile: str, seed: int):
         self.profile, self.p = profile, PROFILES[profile]
-        self.rng = random.Random(f"{GENERATOR}/{VERSION}/{seed}/{profile}")   # nosec B311: seeded on purpose — the same seed must give the same fixture
+        self.rng = random.Random(f"{GENERATOR}/{VERSION}/{seed}/{profile}")   # nosec B311  # seeded on purpose — the same seed must give the same fixture
         self.origin = utm_forward(*self.p["origin"], METRIC_SRID)
         self.site_no = 0
         self.building_no = 0

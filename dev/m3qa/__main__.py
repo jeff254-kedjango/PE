@@ -223,7 +223,7 @@ def run(data_root: Path, work_root: Path, out: Path, *, verify_hashes: bool = Tr
             "processing_extents": "corrected (derived area, ADR-0012 union policy, 2 km ground buffer); the EPSG:6933 artifact is superseded"}
     gates = render.gates(report)
     acct = render.accounting(report)
-    meta["m3_decision"] = render.decision(gates, acct["not_passing_uncovered"])
+    meta["m3_decision"] = render.decision(gates, uncovered_not_passing=acct["not_passing_uncovered"])
     meta["check_accounting"] = acct
     meta["external_distribution"] = render.EXTERNAL_DISTRIBUTION
     meta["gates"] = gates

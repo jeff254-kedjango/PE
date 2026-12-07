@@ -65,7 +65,7 @@ import json
 import os
 import random
 import statistics
-import subprocess  # nosec B404: used once, in _run_module(), with an argument LIST and no shell (see the note there)
+import subprocess  # nosec B404  # used once, in _run_module(), with an argument LIST and no shell (see the note there)
 import sys
 import time
 import zipfile
@@ -1020,7 +1020,7 @@ def stage_command(stage: str, aoi_code: str, track: Optional[str] = None, *, pub
 def _run_module(args: list[str], env: dict[str, str]) -> int:
     """Run `python <args>` from backend/ in this interpreter's environment; output goes to the
     terminal. Returns the exit code."""
-    return subprocess.run([sys.executable, *args], cwd=str(BACKEND_DIR), env={**os.environ, **env}).returncode  # nosec B603: no shell; argv is this interpreter plus a module name and flags built by stage_command() from the fixed STAGES table, with the operator's own AOI code and track as separate list items
+    return subprocess.run([sys.executable, *args], cwd=str(BACKEND_DIR), env={**os.environ, **env}).returncode  # nosec B603  # no shell; argv is this interpreter plus a module name and flags built by stage_command() from the fixed STAGES table, with the operator's own AOI code and track as separate list items
 
 
 def run_stage(stage: str, aoi_code: str, track: Optional[str] = None, *, publish: bool = False,

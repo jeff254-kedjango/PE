@@ -61,7 +61,7 @@ def window_bounds(gt, win) -> list:
 
 def _head(url: str) -> dict:
     req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "pe-m3qa/1"})
-    with urllib.request.urlopen(req, timeout=60) as r:  # nosec B310: only caller _one_layer passes layer_url(): the https constant BASE_URL + property/depth/statistic names from spec.SOIL_* constants
+    with urllib.request.urlopen(req, timeout=60) as r:  # nosec B310  # only caller _one_layer passes layer_url(): the https constant BASE_URL + property/depth/statistic names from spec.SOIL_* constants
         return {"etag": r.headers.get("ETag"), "last_modified": r.headers.get("Last-Modified"),
                 "content_length": int(r.headers.get("Content-Length") or 0)}
 
@@ -71,7 +71,7 @@ def _download(url: str, tries: int = 5) -> bytes:
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "pe-m3qa/1"})
-            with urllib.request.urlopen(req, timeout=300) as r:  # nosec B310: callers _one_layer / _verify_layer pass layer_url(): the https constant BASE_URL + property/depth/statistic names from spec.SOIL_* constants
+            with urllib.request.urlopen(req, timeout=300) as r:  # nosec B310  # callers _one_layer / _verify_layer pass layer_url(): the https constant BASE_URL + property/depth/statistic names from spec.SOIL_* constants
                 return r.read()
         except Exception as exc:     # noqa: BLE001 — retried, then raised
             last = exc

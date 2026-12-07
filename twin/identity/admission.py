@@ -88,7 +88,7 @@ def _existing(cur, where: str, params: tuple) -> Optional[tuple]:
     cur.execute(f"""SELECT s.wsp_id, a.asset_uid::text, a.decision_uid::text, a.idempotency_key, a.request_sha256, a.candidate_id,
                            r.processing_run_id
                       FROM identity_admission a JOIN asset s ON s.asset_uid = a.asset_uid JOIN m4_run r ON r.run_no = a.run_no
-                     WHERE {where}""", params)   # nosec B608: `where` is one of the two literal predicates passed by admit_in_transaction() (idempotency key / run and candidate); values are bound
+                     WHERE {where}""", params)   # nosec B608  # `where` is one of the two literal predicates passed by admit_in_transaction() (idempotency key / run and candidate); values are bound
     return cur.fetchone()
 
 
@@ -374,7 +374,7 @@ def xrefs(conn, *, wsp_id: Optional[str] = None, source_id: Optional[str] = None
                            x.valid_from, x.valid_to, r.source_native_id
                       FROM asset_xref x JOIN asset s ON s.asset_uid = x.asset_uid
                       LEFT JOIN source_record r ON r.source_record_key = x.external_id
-                     WHERE {where} ORDER BY x.source_id, x.external_id, x.valid_from""", params)   # nosec B608: `where` is one of the two literal predicates chosen at the top of this function; wsp_id / source_id / external_id are bound
+                     WHERE {where} ORDER BY x.source_id, x.external_id, x.valid_from""", params)   # nosec B608  # `where` is one of the two literal predicates chosen at the top of this function; wsp_id / source_id / external_id are bound
     cols = ("wsp_id", "source_id", "external_id", "source_version", "match_method", "match_confidence", "review_state",
             "valid_from", "valid_to", "source_native_id")
     return [dict(zip(cols, r)) for r in cur.fetchall()]

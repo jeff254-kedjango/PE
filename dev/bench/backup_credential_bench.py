@@ -34,7 +34,7 @@ import secrets
 import shutil
 import socket
 import statistics
-import subprocess  # nosec B404: starts initdb / pg_ctl / the backup tools with fixed argv
+import subprocess  # nosec B404  # starts initdb / pg_ctl / the backup tools with fixed argv
 import sys
 import tarfile
 import tempfile
@@ -59,7 +59,7 @@ def _pgbin() -> Path:
 
 
 def _sh(argv, env=None, cwd=None, timeout=7200) -> subprocess.CompletedProcess:
-    r = subprocess.run(argv, env=env, cwd=cwd, capture_output=True, text=True, timeout=timeout)  # nosec B603: argv list, no shell; callers pass PG_BIN tools, sys.executable or gpg with this script's own arguments
+    r = subprocess.run(argv, env=env, cwd=cwd, capture_output=True, text=True, timeout=timeout)  # nosec B603  # argv list, no shell; callers pass PG_BIN tools, sys.executable or gpg with this script's own arguments
     if r.returncode != 0:
         raise SystemExit(f"{argv[:4]} failed ({r.returncode}): {r.stdout[-1500:]} {r.stderr[-1500:]}")
     return r
@@ -76,11 +76,11 @@ def _extract(rev: str, dest: Path) -> Path:
     if rev.startswith("-"):
         raise SystemExit(f"--before must be a revision, not an option: {rev!r}")
     (dest / "PE").mkdir(parents=True)
-    tar = subprocess.run([git, "-C", str(REPO), "archive", "--format=tar", rev, "weespas", "ops"],  # nosec B603: absolute git from shutil.which; rev (--before) is refused above when it looks like an option; no shell
+    tar = subprocess.run([git, "-C", str(REPO), "archive", "--format=tar", rev, "weespas", "ops"],  # nosec B603  # absolute git from shutil.which; rev (--before) is refused above when it looks like an option; no shell
                          check=True, capture_output=True).stdout
     (dest / "src.tar").write_bytes(tar)
     with tarfile.open(dest / "src.tar") as tf:
-        tf.extractall(dest / "PE")  # nosec B202: the tar is the `git archive` of this repository made just above (tree paths cannot be absolute or contain ..)
+        tf.extractall(dest / "PE")  # nosec B202  # the tar is the `git archive` of this repository made just above (tree paths cannot be absolute or contain ..)
     (dest / "src.tar").unlink()
     return dest
 
@@ -123,7 +123,7 @@ def main() -> int:
             _sh([sys.executable, "-m", "PE.weespas.scripts.db_migrate", "install", "--prefix", prefix], env=env,
                 cwd=str(roots[v] / "PE" / "weespas"))
             _sh([*psql, "-d", db, "-c",
-                 "INSERT INTO search_logs (id, query_text, latitude, longitude, radius_km, result_count, created_at) "  # nosec B608: a.rows is an argparse type=int; the rest is literal
+                 "INSERT INTO search_logs (id, query_text, latitude, longitude, radius_km, result_count, created_at) "  # nosec B608  # a.rows is an argparse type=int; the rest is literal
                  "SELECT md5(g::text) || g, 'apartments near ' || (g % 997) || ' ' || repeat(md5((g*7)::text), 2), "
                  "-1.29 + (g % 1000) / 100000.0, 36.82 + (g % 777) / 100000.0, (g % 25) + 1, g % 50, "
                  "timestamptz '2026-01-01 00:00:00+00' + g * interval '1 second' "
@@ -135,7 +135,7 @@ def main() -> int:
         fingerprints = {v: _sh([*psql, "-d", f"bench_{v}", "-c", fp_sql]).stdout.strip() for v in ("pre", "post")}
         if fingerprints["pre"] != fingerprints["post"]:
             raise SystemExit(f"the two databases differ: {fingerprints}")
-        membership = {v: _sh([*psql, "-d", "postgres", "-c", "SELECT coalesce(string_agg(g.rolname, ','), '-') "  # nosec B608: v is one of the literals "pre" / "post" of the loop
+        membership = {v: _sh([*psql, "-d", "postgres", "-c", "SELECT coalesce(string_agg(g.rolname, ','), '-') "  # nosec B608  # v is one of the literals "pre" / "post" of the loop
                                   "FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member JOIN pg_roles g "
                                   f"ON g.oid = m.roleid WHERE r.rolname = '{v}_weespas_backup'"]).stdout.strip()
                       for v in ("pre", "post")}
@@ -152,7 +152,7 @@ def main() -> int:
                 env = {**base_env, "PYTHONPATH": str(roots[v]), "BACKUP_PASSPHRASE_FILE": str(pf),
                        "BACKUP_DATABASE_URL": f"postgresql://{v}_weespas_backup@127.0.0.1:{port}/{db}"}
                 t0 = time.monotonic()
-                r = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_backup", "--service", "weespas",  # nosec B603: this interpreter running the repository's backup module; dest is under this run's mkdtemp
+                r = subprocess.run([sys.executable, "-m", "PE.ops.backup.pg_backup", "--service", "weespas",  # nosec B603  # this interpreter running the repository's backup module; dest is under this run's mkdtemp
                                     "--dest", str(dest)], env=env, capture_output=True, text=True, timeout=7200)
                 backup_s = time.monotonic() - t0
                 st = json.loads((dest / "latest.json").read_text())
@@ -172,7 +172,7 @@ def main() -> int:
                      "--exit-on-error", "--no-password", "--dbname", rdb, str(clear)])
                 restore_s = time.monotonic() - t0
                 fp = _sh([*psql, "-d", rdb, "-c", fp_sql]).stdout.strip()
-                counts_ok = all(int(_sh([*psql, "-d", rdb, "-c", "SELECT count(*) FROM public." + _qi(t)]).stdout) == n  # nosec B608: t (a key of the backup manifest) is quoted as an identifier by _qi
+                counts_ok = all(int(_sh([*psql, "-d", rdb, "-c", "SELECT count(*) FROM public." + _qi(t)]).stdout) == n  # nosec B608  # t (a key of the backup manifest) is quoted as an identifier by _qi
                                 for t, n in m["row_counts"].items())
                 run = {"pair": i + 1, "variant": v, "backup_s": round(backup_s, 3), "pg_dump_s": m["dump_seconds"],
                        "decrypt_s": round(decrypt_s, 3), "restore_s": round(restore_s, 3),
@@ -195,7 +195,7 @@ def main() -> int:
         out["summary"] = summary
         print(json.dumps(out, indent=1))
     finally:
-        subprocess.run([str(pgbin / "pg_ctl"), "-D", str(data), "-m", "immediate", "stop"], capture_output=True)  # nosec B603: pg_ctl of PG_BIN (absolute) stopping this run's own scratch cluster; no shell
+        subprocess.run([str(pgbin / "pg_ctl"), "-D", str(data), "-m", "immediate", "stop"], capture_output=True)  # nosec B603  # pg_ctl of PG_BIN (absolute) stopping this run's own scratch cluster; no shell
         shutil.rmtree(work, ignore_errors=True)
     return 0
 

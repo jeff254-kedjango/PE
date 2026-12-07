@@ -90,21 +90,21 @@ def probes(db, cluster) -> list[dict]:
     out.append({"probe": "asset.asset_uid is uuid, asset.wsp_id is text", "status": "PASS" if types == {"asset_uid": "uuid", "wsp_id": "text"} else "FAIL",
                 "detail": str(types)})
     out.append(refused(w, "INSERT INTO asset (wsp_id, kind, origin_class) VALUES ('wsp:building:lowercase-not-ulid', 'building', 'simulated')", "asset_wsp_id_check"))
-    out.append(refused(w, f"INSERT INTO asset (wsp_id, kind, origin_class) VALUES ('{WSP}', 'parcel', 'simulated')", "asset_check"))  # nosec B608: only the module constant WSP (a literal test identifier, defined above) is interpolated
-    out.append(refused(w, f"INSERT INTO asset (wsp_id, kind, status, origin_class) VALUES ('{WSP}', 'building', 'provisional', 'simulated')", "asset_status_check"))  # nosec B608: only the module constant WSP (a literal test identifier, defined above) is interpolated
+    out.append(refused(w, f"INSERT INTO asset (wsp_id, kind, origin_class) VALUES ('{WSP}', 'parcel', 'simulated')", "asset_check"))  # nosec B608  # only the module constant WSP (a literal test identifier, defined above) is interpolated
+    out.append(refused(w, f"INSERT INTO asset (wsp_id, kind, status, origin_class) VALUES ('{WSP}', 'building', 'provisional', 'simulated')", "asset_status_check"))  # nosec B608  # only the module constant WSP (a literal test identifier, defined above) is interpolated
     with w.begin() as c:
-        c.execute(text(f"INSERT INTO asset (wsp_id, kind, origin_class) VALUES ('{WSP}', 'building', 'simulated') RETURNING asset_uid::text")).scalar()  # nosec B608: only the module constant WSP (a literal test identifier, defined above) is interpolated
-    out.append(refused(w, f"INSERT INTO asset (wsp_id, kind, origin_class) VALUES ('{WSP}', 'building', 'simulated')", "duplicate key"))  # nosec B608: only the module constant WSP (a literal test identifier, defined above) is interpolated
+        c.execute(text(f"INSERT INTO asset (wsp_id, kind, origin_class) VALUES ('{WSP}', 'building', 'simulated') RETURNING asset_uid::text")).scalar()  # nosec B608  # only the module constant WSP (a literal test identifier, defined above) is interpolated
+    out.append(refused(w, f"INSERT INTO asset (wsp_id, kind, origin_class) VALUES ('{WSP}', 'building', 'simulated')", "duplicate key"))  # nosec B608  # only the module constant WSP (a literal test identifier, defined above) is interpolated
     # immutability and no deletion — for the runtime role and for the owner role
     for eng, who in ((w, "twin_worker"), (owner, "twin_owner")):
-        out.append(refused(eng, f"UPDATE asset SET wsp_id = 'wsp:building:01ARZ3NDEKTSV4RRFFQ69G5FAW' WHERE wsp_id = '{WSP}'", "only (status, valid_to) may change"))  # nosec B608: only the module constant WSP (a literal test identifier, defined above) is interpolated
-        out.append(refused(eng, f"DELETE FROM asset WHERE wsp_id = '{WSP}'", "never deleted"))  # nosec B608: only the module constant WSP (a literal test identifier, defined above) is interpolated
+        out.append(refused(eng, f"UPDATE asset SET wsp_id = 'wsp:building:01ARZ3NDEKTSV4RRFFQ69G5FAW' WHERE wsp_id = '{WSP}'", "only (status, valid_to) may change"))  # nosec B608  # only the module constant WSP (a literal test identifier, defined above) is interpolated
+        out.append(refused(eng, f"DELETE FROM asset WHERE wsp_id = '{WSP}'", "never deleted"))  # nosec B608  # only the module constant WSP (a literal test identifier, defined above) is interpolated
         out[-1]["probe"] += f" [{who}]"
     # a physically deleted identity (superuser, guard switched off) is still not reusable
     cluster.admin("ALTER TABLE asset DISABLE TRIGGER trg_asset_guard", db=db.name)
-    cluster.admin(f"DELETE FROM asset WHERE wsp_id = '{WSP}'", db=db.name)  # nosec B608: only the module constant WSP (a literal test identifier, defined above) is interpolated
+    cluster.admin(f"DELETE FROM asset WHERE wsp_id = '{WSP}'", db=db.name)  # nosec B608  # only the module constant WSP (a literal test identifier, defined above) is interpolated
     cluster.admin("ALTER TABLE asset ENABLE TRIGGER trg_asset_guard", db=db.name)
-    out.append(refused(w, f"INSERT INTO asset (wsp_id, kind, origin_class) VALUES ('{WSP}', 'building', 'simulated')", "wsp_identity_ledger_pkey"))  # nosec B608: only the module constant WSP (a literal test identifier, defined above) is interpolated
+    out.append(refused(w, f"INSERT INTO asset (wsp_id, kind, origin_class) VALUES ('{WSP}', 'building', 'simulated')", "wsp_identity_ledger_pkey"))  # nosec B608  # only the module constant WSP (a literal test identifier, defined above) is interpolated
     out[-1]["probe"] = "re-issue of a physically deleted wsp_id"
     out.append(refused(w, "DELETE FROM wsp_identity_ledger", "permission denied"))
     out.append(refused(owner, "DELETE FROM wsp_identity_ledger", "append-only"))
@@ -162,13 +162,13 @@ def run_instance(root: Path, path: str, n: int) -> dict:
                 insert_assets_with_footprints(c, prov, points(150))
             before = catalog_lines(db.superuser())
             with db.superuser().connect() as c:
-                counts = {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in M2_TABLES}  # nosec B608: t iterates the module constant M2_TABLES (literal table names, defined above)
+                counts = {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in M2_TABLES}  # nosec B608  # t iterates the module constant M2_TABLES (literal table names, defined above)
                 ids = c.execute(text("SELECT md5(string_agg(wsp_id || asset_uid::text || status, ',' ORDER BY wsp_id)) FROM asset")).scalar()
                 sources = {r[0]: r[1] for r in c.execute(text("SELECT source_id, md5(CAST(d AS text)) FROM data_source d"))}
             applied = db.migrate()
             after = catalog_lines(db.superuser())
             with db.superuser().connect() as c:
-                counts2 = {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in M2_TABLES}  # nosec B608: t iterates the module constant M2_TABLES (literal table names, defined above)
+                counts2 = {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in M2_TABLES}  # nosec B608  # t iterates the module constant M2_TABLES (literal table names, defined above)
                 ids2 = c.execute(text("SELECT md5(string_agg(wsp_id || asset_uid::text || status, ',' ORDER BY wsp_id)) FROM asset")).scalar()
                 ledger = c.execute(text("SELECT count(*) FROM asset a JOIN wsp_identity_ledger l USING (wsp_id, asset_uid)")).scalar()
                 sources2 = {r[0]: r[1] for r in c.execute(text("SELECT source_id, md5(CAST(d AS text)) FROM data_source d"))}

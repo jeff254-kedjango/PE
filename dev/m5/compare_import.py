@@ -49,7 +49,7 @@ import shutil
 import signal
 import socket
 import statistics
-import subprocess  # nosec B404: runs only initdb / pg_ctl of pg_bin() and this interpreter on the neutral copy of _bench_unit.py; list argv, no shell
+import subprocess  # nosec B404  # runs only initdb / pg_ctl of pg_bin() and this interpreter on the neutral copy of _bench_unit.py; list argv, no shell
 import sys
 import tempfile
 import time
@@ -163,19 +163,19 @@ class Cluster:
         s.close()
 
     def start(self):
-        subprocess.run([self.bin / "initdb", "-D", self.dir / "data", "-U", SUPERUSER, "--auth=trust", "-E", "UTF8", "--locale=C"],  # nosec B603: list argv, no shell; initdb by absolute path under pg_bin(); the data directory is the mkdtemp directory of __init__, the rest is literal
+        subprocess.run([self.bin / "initdb", "-D", self.dir / "data", "-U", SUPERUSER, "--auth=trust", "-E", "UTF8", "--locale=C"],  # nosec B603  # list argv, no shell; initdb by absolute path under pg_bin(); the data directory is the mkdtemp directory of __init__, the rest is literal
                        check=True, capture_output=True)
         opts = f"-p {self.port} -c listen_addresses=127.0.0.1 -k {self.socket_dir} -c password_encryption=scram-sha-256 " + \
             " ".join(f"-c {k}={v}" for k, v in BENCH_SETTINGS.items())
-        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-w", "-l", self.dir / "log", "-o", opts, "start"],  # nosec B603: list argv, no shell; pg_ctl by absolute path under pg_bin(); opts = the port and mkdtemp socket directory of __init__ plus the literal BENCH_SETTINGS
+        subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-w", "-l", self.dir / "log", "-o", opts, "start"],  # nosec B603  # list argv, no shell; pg_ctl by absolute path under pg_bin(); opts = the port and mkdtemp socket directory of __init__ plus the literal BENCH_SETTINGS
                        check=True, capture_output=True)
         return self
 
     def stop(self):
         if (self.dir / "data" / "postmaster.pid").exists():
-            r = subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-m", "fast", "-w", "-t", "60", "stop"], capture_output=True)  # nosec B603: list argv, no shell; pg_ctl by absolute path under pg_bin(); only this cluster's own data directory and literal options
+            r = subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-m", "fast", "-w", "-t", "60", "stop"], capture_output=True)  # nosec B603  # list argv, no shell; pg_ctl by absolute path under pg_bin(); only this cluster's own data directory and literal options
             if r.returncode != 0:
-                subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-m", "immediate", "-w", "stop"], capture_output=True)  # nosec B603: list argv, no shell; pg_ctl by absolute path under pg_bin(); only this cluster's own data directory and literal options
+                subprocess.run([self.bin / "pg_ctl", "-D", self.dir / "data", "-m", "immediate", "-w", "stop"], capture_output=True)  # nosec B603  # list argv, no shell; pg_ctl by absolute path under pg_bin(); only this cluster's own data directory and literal options
         shutil.rmtree(self.dir, ignore_errors=True)
         shutil.rmtree(self.socket_dir, ignore_errors=True)
 
@@ -406,7 +406,7 @@ def main() -> int:
                    "--workers", str(a.workers), "--", *a.import_arg]
             with open(runs_dir / f"{label}.unit.log", "w") as log:
                 # its own process group, so that an interruption stops the unit AND its importer children
-                proc = state["unit"] = subprocess.Popen(cmd, env=env, cwd=str(neutral), stdout=log, stderr=subprocess.STDOUT,  # nosec B603: cmd (built just above) is a list, no shell: sys.executable, the neutral copy of _bench_unit.py, this cluster's directory and port, resolved paths, the operator's --import-arg values after "--"
+                proc = state["unit"] = subprocess.Popen(cmd, env=env, cwd=str(neutral), stdout=log, stderr=subprocess.STDOUT,  # nosec B603  # cmd (built just above) is a list, no shell: sys.executable, the neutral copy of _bench_unit.py, this cluster's directory and port, resolved paths, the operator's --import-arg values after "--"
                                                         start_new_session=True)
                 state["label"] = label
                 try:
@@ -624,7 +624,7 @@ def main() -> int:
     (out / f"{name}.md").write_text("\n".join(md) + "\n")
     print(json.dumps({"status": overall, "ratios": {k: (None if v is None else round(v, 4)) for k, v in ratios.items()},
                       "gates": {k: g["status"] for k, g in gates.items()}}), flush=True)
-    return {"PASS": 0, "FAIL": 1, "NOT VERIFIED": 3}[overall]  # nosec B105: "PASS" is a gate status mapped to the exit code 0, not a password
+    return {"PASS": 0, "FAIL": 1, "NOT VERIFIED": 3}[overall]  # nosec B105  # "PASS" is a gate status mapped to the exit code 0, not a password
 
 
 if __name__ == "__main__":

@@ -671,7 +671,7 @@ def decision(conn, *, request_uid: Optional[str] = None, adjudication_uid: Optio
                ARRAY(SELECT e::text FROM unnest(d.lineage_event_uids) e),
                ARRAY(SELECT s.wsp_id FROM asset s WHERE s.asset_uid = ANY (d.affected_assets) ORDER BY 1)
           FROM adjudication_request q LEFT JOIN identity_adjudication d ON d.request_uid = q.request_uid
-         WHERE {where}""", (arg,))   # nosec B608: one of two constants
+         WHERE {where}""", (arg,))   # nosec B608  # one of two constants
     row = cur.fetchone()
     if row is None:
         return None
@@ -697,7 +697,7 @@ def history(conn, *, wsp_id: Optional[str] = None, proposal_uid: Optional[str] =
                q.evidence_fingerprint, d.after_state -> 'effects'
           FROM adjudication_request q JOIN match_proposal p ON p.proposal_uid = q.proposal_uid
           LEFT JOIN identity_adjudication d ON d.request_uid = q.request_uid
-         WHERE {where} ORDER BY q.submitted_at DESC, q.request_uid DESC LIMIT %s""", (*arg, limit))   # nosec B608: constants
+         WHERE {where} ORDER BY q.submitted_at DESC, q.request_uid DESC LIMIT %s""", (*arg, limit))   # nosec B608  # constants
     cols = ("request_uid", "proposal_uid", "outcome", "merge_kind", "reason", "reviewer_subject", "reviewer_role", "submitted_at",
             "status", "refusal", "decided_at", "adjudication_uid", "evidence_fingerprint", "effects")
     return [dict(zip(cols, r)) for r in reversed(cur.fetchall())]      # the newest `limit`, oldest first

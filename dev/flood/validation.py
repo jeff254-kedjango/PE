@@ -148,12 +148,21 @@ def score_files(predicted_path: Path, observed_path: Path, *, rule: dict, observ
 
 
 def record(score: dict, *, evidence_class: str, observed_source: Optional[dict] = None, run_bundle: Optional[dict] = None,
-           threshold: float = CSI_THRESHOLD) -> dict:
+           rule_approval: Optional[dict] = None, threshold: float = CSI_THRESHOLD) -> dict:
     """The validation record of a score: what it is evidence of, and the acceptance it supports.
 
     `observed_source` (required for `independent_real`): {"source_id", "event", "event_date", "mapping_method",
     "licence", "authorisation"} — all non-empty. `run_bundle` (the pe-flood-bundle/1 of the run being scored, required
     for `independent_real`): the observed extent must be neither one of its inputs nor one of its products.
+
+    `rule_approval` — the Project Owner's recorded approval of the BINARY-EXTENT RULE used (`score["rule"]`: which
+    operator and value turn a screening index into flooded / not flooded): {"decision_id", "approved_by",
+    "approved_on", "rule": {"op", "value"}}, all non-empty, its rule equal to the rule scored. The products are indices,
+    not extents, and no such rule is approved (20-m8-flood-hazard-screening.md §1.7.1 item 9). Without it a comparison
+    with a real observation is recorded as EXPLORATORY: the counts and the CSI are reported, the acceptance stays
+    NOT VERIFIED and `real_world_validation` stays False — this function never turns an engineer's choice of rule,
+    or the provisional threshold, into a formal PASS / FAIL. With it the result is PASS / FAIL against the threshold,
+    which is still recorded as provisional; acceptance itself remains the Project Owner's.
     """
     if evidence_class not in EVIDENCE_CLASSES:
         raise EvidenceRefused(f"evidence class {evidence_class!r} is not one of {EVIDENCE_CLASSES}")
@@ -182,10 +191,29 @@ def record(score: dict, *, evidence_class: str, observed_source: Optional[dict] 
         if score["csi"] is None:
             out.update(acceptance=NOT_VERIFIED, real_world_validation=False,
                        statement="CSI UNDEFINED: neither raster has a flooded cell in the compared area — no skill is measured")
+        elif rule_approval is None:
+            out.update(acceptance=NOT_VERIFIED, real_world_validation=False, result_class="exploratory",
+                       observed_source=dict(src), run_id=run_bundle.get("run_id"),
+                       statement=f"EXPLORATORY: CSI {score['csi']:.4f} against an independently mapped extent, under a "
+                                 "binary-extent rule that has NO recorded Project Owner approval — reported, not a "
+                                 "validation result and not compared with the provisional threshold for acceptance")
         else:
+            need_a = ("decision_id", "approved_by", "approved_on")
+            lacking = [k for k in need_a if not str((rule_approval or {}).get(k) or "").strip()] \
+                if isinstance(rule_approval, dict) else list(need_a)
+            if lacking:
+                raise EvidenceRefused(f"the approval of the binary-extent rule must record {lacking}")
+            approved = rule_approval.get("rule")
+            if not isinstance(approved, dict) or approved.get("op") != score["rule"].get("op") \
+                    or not isinstance(approved.get("value"), (int, float)) or isinstance(approved.get("value"), bool) \
+                    or float(approved["value"]) != float(score["rule"]["value"]):
+                raise EvidenceRefused("the approved binary-extent rule is not the rule that was scored: "
+                                      f"approved {approved!r}, scored {score['rule']!r}")
             ok = score["csi"] >= threshold
-            out.update(acceptance="PASS" if ok else "FAIL", real_world_validation=True, observed_source=dict(src),
-                       run_id=run_bundle.get("run_id"),
-                       statement=f"CSI {score['csi']:.4f} {'≥' if ok else '<'} {threshold} against an independently mapped extent")
+            out.update(acceptance="PASS" if ok else "FAIL", real_world_validation=True, result_class="formal",
+                       observed_source=dict(src), run_id=run_bundle.get("run_id"), rule_approval=dict(rule_approval),
+                       statement=f"CSI {score['csi']:.4f} {'≥' if ok else '<'} {threshold} (provisional threshold) against an "
+                                 "independently mapped extent, under the Owner-approved binary-extent rule "
+                                 f"{rule_approval['decision_id']}")
     out["record_sha256"] = hashlib.sha256(json.dumps(out, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     return out

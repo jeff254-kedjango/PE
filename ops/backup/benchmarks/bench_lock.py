@@ -30,7 +30,7 @@ import errno
 import os
 import stat
 
-LOCK_PATH = "/tmp/weespas-disaster-recovery-benchmark.lock"  # nosec B108: fixed host-wide lock name shared on purpose; acquire_benchmark_lock opens it O_RDONLY|O_CREAT|O_NOFOLLOW, never writes or truncates, and refuses non-regular / multiply linked / replaced files
+LOCK_PATH = "/tmp/weespas-disaster-recovery-benchmark.lock"  # nosec B108  # fixed host-wide lock name shared on purpose; acquire_benchmark_lock opens it O_RDONLY|O_CREAT|O_NOFOLLOW, never writes or truncates, and refuses non-regular / multiply linked / replaced files
 EXIT_LOCK_HELD = 75
 EXIT_LOCK_UNAVAILABLE = 69
 

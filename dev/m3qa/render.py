@@ -111,11 +111,21 @@ def accounting_line(acct: dict) -> str:
             f"{' [' + ', '.join(un) + ']' if un else ''}")
 
 
-def decision(g: dict, uncovered_not_passing=()) -> str:
+def decision(g: dict, *, uncovered_not_passing) -> str:
     """TECHNICAL decision. ACCEPTED: every mandatory gate PASS. ACCEPTED_WITH_LIMITATIONS: every gate PASS or an
     owner-APPROVED PASS_WITH_LIMITATIONS (unapproved limitations are already NOT_VERIFIED). INCOMPLETE otherwise —
     including when any check that no gate reads and no documented exemption covers (`accounting`) does not pass.
-    External distribution clearance is a separate status (never decided here)."""
+    External distribution clearance is a separate status (never decided here).
+
+    `uncovered_not_passing` is REQUIRED, by keyword, with no default: the ids `accounting(report)` returns as
+    `not_passing_uncovered`. A caller cannot leave it out (TypeError) — a default of "none" would let a new caller
+    decide from the gate table alone, which is exactly the concealment the accounting exists to prevent. It must be a
+    list, tuple, set or frozenset of check ids (an empty one when there are none): None, a string or anything else is
+    refused rather than read as "nothing uncovered"."""
+    if not isinstance(uncovered_not_passing, (list, tuple, set, frozenset)) \
+            or not all(isinstance(i, str) and i for i in uncovered_not_passing):
+        raise TypeError("decision(): uncovered_not_passing must be the list of check ids from accounting(report)"
+                        f"['not_passing_uncovered'], got {type(uncovered_not_passing).__name__}")
     if uncovered_not_passing:
         return "INCOMPLETE"
     st = {v["status"] for v in g.values()}

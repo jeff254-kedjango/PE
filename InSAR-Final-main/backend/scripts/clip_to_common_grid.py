@@ -316,7 +316,7 @@ def _conda_mosaic(slice_dirs: list[Path], out_dir: Path) -> None:
         )
     cmd = [str(conda_bin), "run", "-n", MINTPY_ENV, "python", "-m", "scripts.mosaic_slices",
            "--out", str(out_dir), *(str(d) for d in slice_dirs)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(BACKEND_DIR))  # nosec B603: no shell; argv is the mintpy environment's conda, a fixed module name and local directory paths as separate list items
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(BACKEND_DIR))  # nosec B603  # no shell; argv is the mintpy environment's conda, a fixed module name and local directory paths as separate list items
     if proc.returncode != 0:
         raise RuntimeError(f"slice mosaic failed for {out_dir.name} (rc={proc.returncode}):\n{proc.stderr}")
 

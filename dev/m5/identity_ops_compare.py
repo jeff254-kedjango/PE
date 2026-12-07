@@ -45,7 +45,7 @@ import os
 import re
 import shutil
 import statistics
-import subprocess  # nosec B404: runs git and this checkout's own benchmark with fixed argument vectors
+import subprocess  # nosec B404  # runs git and this checkout's own benchmark with fixed argument vectors
 import sys
 import time
 from pathlib import Path
@@ -84,7 +84,7 @@ _COMMIT_ID = re.compile(r"[0-9a-f]{40}\Z")
 
 
 def git(*a: str, binary: bool = False):
-    r = subprocess.run(["git", "-C", str(REPO), *a], capture_output=True)   # nosec B603 B607: git from PATH, argument vector, no shell
+    r = subprocess.run(["git", "-C", str(REPO), *a], capture_output=True)   # nosec B603, B607  # git from PATH, argument vector, no shell
     return r.stdout if binary else r.stdout.decode()
 
 
@@ -110,8 +110,8 @@ def export(rev: str, dest: Path) -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     for cmd in (["git", "clone", "--quiet", "--shared", "--no-checkout", str(REPO), str(tree)],
                 ["git", "-C", str(tree), "checkout", "--quiet", "--detach", rev]):
-        subprocess.run(cmd, check=True, capture_output=True)   # nosec B603 B607: git from PATH, no shell; rev is a verified 40-hex commit id
-    head = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()   # nosec B603 B607: git from PATH, fixed vector, no shell
+        subprocess.run(cmd, check=True, capture_output=True)   # nosec B603, B607  # git from PATH, no shell; rev is a verified 40-hex commit id
+    head = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()   # nosec B603, B607  # git from PATH, fixed vector, no shell
     if head != rev:
         raise SystemExit(f"the clone for {rev} is at {head}")
     shutil.copyfile(HARNESS, tree / "dev" / "m5" / "identity_ops_benchmark.py")
@@ -153,7 +153,7 @@ def one_run(tree: Path, alias: Path, out: Path, work: Path, a) -> tuple[dict | N
            "--decisions-per-caller", str(a.decisions_per_caller)]
     t0 = time.perf_counter()
     with open(out.parent / (out.name + ".log"), "w") as log:
-        rc = subprocess.run(cmd, env=env, cwd=str(tree), stdout=log, stderr=subprocess.STDOUT).returncode  # nosec B603: this interpreter running the benchmark; argparse-typed values, no shell
+        rc = subprocess.run(cmd, env=env, cwd=str(tree), stdout=log, stderr=subprocess.STDOUT).returncode  # nosec B603  # this interpreter running the benchmark; argparse-typed values, no shell
     wall = time.perf_counter() - t0
     f = out / "identity-ops-benchmark.json"
     doc = json.loads(f.read_text()) if rc == 0 and f.exists() else None

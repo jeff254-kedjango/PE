@@ -33,7 +33,7 @@ import random
 import re
 import resource
 import signal
-import subprocess  # nosec B404: starts this checkout's own API, worker and test authority with fixed argument vectors
+import subprocess  # nosec B404  # starts this checkout's own API, worker and test authority with fixed argument vectors
 import sys
 import threading
 import time
@@ -187,7 +187,7 @@ class Stage:
 
     def __enter__(self):
         cols = ", ".join(PG_DB_COUNTERS)
-        self.db0 = self._pg(f"SELECT {cols} FROM pg_stat_database WHERE datname = :d")   # nosec B608: constant column names
+        self.db0 = self._pg(f"SELECT {cols} FROM pg_stat_database WHERE datname = :d")   # nosec B608  # constant column names
         self.bg0 = self._pg("SELECT buffers_checkpoint + buffers_clean + buffers_backend FROM pg_stat_bgwriter")
         self.host0, self.t0 = _host_cpu(), time.perf_counter()
         self._tick(_proc_children())
@@ -202,7 +202,7 @@ class Stage:
         wall = time.perf_counter() - self.t0
         h1 = _host_cpu()
         cols = ", ".join(PG_DB_COUNTERS)
-        db1 = self._pg(f"SELECT {cols} FROM pg_stat_database WHERE datname = :d")         # nosec B608: constant column names
+        db1 = self._pg(f"SELECT {cols} FROM pg_stat_database WHERE datname = :d")         # nosec B608  # constant column names
         bg1 = self._pg("SELECT buffers_checkpoint + buffers_clean + buffers_backend FROM pg_stat_bgwriter")
         cpu = {}
         for g in self.groups:
@@ -296,7 +296,7 @@ class Client:
                                      headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json", **(headers or {})})
         t0 = time.perf_counter()
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:      # nosec B310: http://127.0.0.1 only (the server started below)
+            with urllib.request.urlopen(req, timeout=30) as r:      # nosec B310  # http://127.0.0.1 only (the server started below)
                 data, status = r.read(), r.status
         except urllib.error.HTTPError as e:
             data, status = e.read(), e.code
@@ -335,7 +335,7 @@ def main() -> int:
     CM.require_own_checkout()
     out = CM.guard_out(a.out)
     work = CM.guard_out(a.work or out / "work")
-    rng = random.Random(52)                                      # nosec B311: a reproducible request mix, not a secret
+    rng = random.Random(52)                                      # nosec B311  # a reproducible request mix, not a secret
     doc = {"what": "M5.2 WS1 identity operations — bounded DEV measurements on a SYNTHETIC workload",
            "label": "DEV · SYNTHETIC · BOUNDED — not SRV-REF acceptance, not county scale",
            "parameters": {"buildings": a.buildings, "warmup": a.warmup, "samples": a.samples, "clients": a.clients,
@@ -454,18 +454,18 @@ def main() -> int:
                                  WHERE v.superseded_at IS NULL AND s.kind = 'building' AND s.status = 'active'
                                    AND v.geom && ST_MakeEnvelope({lon0 - 0.001}, {lat0 - 0.001}, {lon0 + 0.001}, {lat0 + 0.001}, 4326)
                                    AND ST_Intersects(v.geom, ST_MakeEnvelope({lon0 - 0.001}, {lat0 - 0.001}, {lon0 + 0.001}, {lat0 + 0.001}, 4326))
-                                 ORDER BY s.wsp_id LIMIT 501"""),      # nosec B608: floats computed here
+                                 ORDER BY s.wsp_id LIMIT 501"""),      # nosec B608  # floats computed here
                               ("point, 25 m — geography distance only (the form of the WS1.a API)",
                                f"""SELECT s.wsp_id FROM asset_geometry_version v JOIN asset s ON s.asset_uid = v.asset_uid
                                  WHERE v.superseded_at IS NULL AND s.kind = 'building' AND s.status = 'active'
                                    AND ST_DWithin(v.geom::geography, ST_SetSRID(ST_MakePoint({lon0}, {lat0}), 4326)::geography, 25)
-                                 ORDER BY s.wsp_id LIMIT 501"""),      # nosec B608: floats computed here
+                                 ORDER BY s.wsp_id LIMIT 501"""),      # nosec B608  # floats computed here
                               ("point, 25 m — index-supported box, then the exact distance (the form of the WS1.b API)",
                                f"""SELECT s.wsp_id FROM asset_geometry_version v JOIN asset s ON s.asset_uid = v.asset_uid
                                  WHERE v.superseded_at IS NULL AND s.kind = 'building' AND s.status = 'active'
                                    AND v.geom && ST_Envelope(ST_Buffer(ST_SetSRID(ST_MakePoint({lon0}, {lat0}), 4326)::geography, 28.5)::geometry)
                                    AND ST_DWithin(v.geom::geography, ST_SetSRID(ST_MakePoint({lon0}, {lat0}), 4326)::geography, 25)
-                                 ORDER BY s.wsp_id LIMIT 501""")):      # nosec B608: floats computed here
+                                 ORDER BY s.wsp_id LIMIT 501""")):      # nosec B608  # floats computed here
                 rows = [r[0] for r in c.execute(text("EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) " + sql))]
                 plans[name] = {"uses_gist_index": any("ix_asset_geometry_geom" in r for r in rows),
                                "execution_time_ms": float(next(r for r in rows if r.startswith("Execution Time")).split()[2]),
@@ -479,7 +479,7 @@ def main() -> int:
         secret = "bench-" + os.urandom(12).hex()
 
         def spawn(name, cmd, env):
-            p = subprocess.Popen([str(x) for x in cmd], env={**CM.child_env(), **env}, stdout=open(out / f"{name}.log", "w"),   # nosec B603: this interpreter, module names and ports from this function; no shell
+            p = subprocess.Popen([str(x) for x in cmd], env={**CM.child_env(), **env}, stdout=open(out / f"{name}.log", "w"),   # nosec B603  # this interpreter, module names and ports from this function; no shell
                                  stderr=subprocess.STDOUT, start_new_session=True)
             procs.append(p)
             return p
@@ -501,7 +501,7 @@ def main() -> int:
         ST.wait_http(f"http://127.0.0.1:{p_api}/readyz", name="twin API")
         req = urllib.request.Request(f"http://127.0.0.1:{p_auth}/__test/token", method="POST", data=json.dumps(
             {"sub": "weespas-user-0042", "role": "staff"}).encode(), headers={"Content-Type": "application/json"})
-        token = json.loads(urllib.request.urlopen(req, timeout=10).read())["token"]      # nosec B310: http://127.0.0.1 only
+        token = json.loads(urllib.request.urlopen(req, timeout=10).read())["token"]      # nosec B310  # http://127.0.0.1 only
         client = Client(f"http://127.0.0.1:{p_api}", token)
         with db.superuser().connect() as c:
             wsp = [r[0] for r in c.execute(text("SELECT wsp_id FROM asset WHERE status = 'active' ORDER BY wsp_id"))]

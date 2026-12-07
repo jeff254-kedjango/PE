@@ -237,7 +237,7 @@ def fetch(root: Path) -> dict:
             continue
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "pe-m3qa/1 (licence evidence)"})
-            with urllib.request.urlopen(req, timeout=120) as r:  # nosec B310: url is a value of the module dict DOCUMENTS above, all https literals; nothing external names it
+            with urllib.request.urlopen(req, timeout=120) as r:  # nosec B310  # url is a value of the module dict DOCUMENTS above, all https literals; nothing external names it
                 data = r.read()
                 meta = {"http_status": r.status, "content_type": r.headers.get("Content-Type"),
                         "last_modified": r.headers.get("Last-Modified"), "etag": r.headers.get("ETag"), "final_url": r.geturl()}

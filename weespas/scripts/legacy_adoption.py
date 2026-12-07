@@ -289,7 +289,7 @@ def refingerprint(conn, before: dict, schema: str = "public") -> dict:
         h, n = hashlib.sha256(), 0
         sel = ", ".join(f"{q(c)}::text" for c in cols)
         order = ", ".join(q(c) for c in pk)
-        result = conn.execute(text(f"SELECT {sel} FROM {q(schema)}.{q(t)} ORDER BY {order}"))  # nosec B608: schema, table and columns (pg_catalog names) each pass the dialect's identifier quote; no values
+        result = conn.execute(text(f"SELECT {sel} FROM {q(schema)}.{q(t)} ORDER BY {order}"))  # nosec B608  # schema, table and columns (pg_catalog names) each pass the dialect's identifier quote; no values
         for row in result:
             h.update(repr(tuple(row)).encode())
             h.update(b"\x1e")
@@ -317,7 +317,7 @@ def otp_scrub_counts(conn, schema: str = "public") -> dict:
     q = conn.dialect.identifier_preparer.quote
     counts = {}
     for c in SCRUBBED_COLUMNS["users"]:
-        counts[c] = (conn.execute(text(f"SELECT count(*) FROM {q(schema)}.users WHERE {q(c)} IS NOT NULL")).scalar()  # nosec B608: schema is identifier-quoted; c is a literal of SCRUBBED_COLUMNS, also quoted
+        counts[c] = (conn.execute(text(f"SELECT count(*) FROM {q(schema)}.users WHERE {q(c)} IS NOT NULL")).scalar()  # nosec B608  # schema is identifier-quoted; c is a literal of SCRUBBED_COLUMNS, also quoted
                      if c in have else 0)
     return counts
 

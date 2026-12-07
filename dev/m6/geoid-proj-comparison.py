@@ -14,7 +14,7 @@ the same points. Writes a JSON report with the largest difference.
 import json
 import os
 import shutil
-import subprocess  # nosec B404: runs PROJ's cs2cs (resolved by shutil.which) with argument lists, never a shell
+import subprocess  # nosec B404  # runs PROJ's cs2cs (resolved by shutil.which) with argument lists, never a shell
 import sys
 from pathlib import Path
 
@@ -40,7 +40,7 @@ def main(window_dir: str, source_dir: str, report: str) -> int:
     if not cs2cs:
         print("PROJ's cs2cs is needed", file=sys.stderr)
         return 1
-    out = subprocess.run([cs2cs, "-d", "9", "EPSG:9518", "EPSG:4979"], input=lines, capture_output=True, text=True,  # nosec B603: argument list, no shell: cs2cs resolved by shutil.which, literal EPSG codes, coordinates written by this script on stdin
+    out = subprocess.run([cs2cs, "-d", "9", "EPSG:9518", "EPSG:4979"], input=lines, capture_output=True, text=True,  # nosec B603  # argument list, no shell: cs2cs resolved by shutil.which, literal EPSG codes, coordinates written by this script on stdin
                          env=env, check=True).stdout.split("\n")
     proj_h = np.array([float(line.split()[2]) for line in out if line.strip()])
     ours = g.ellipsoidal(big_h, p[:, 0], p[:, 1])
@@ -51,7 +51,7 @@ def main(window_dir: str, source_dir: str, report: str) -> int:
     k = int(np.argmax(diff))
     applied = float(np.abs(proj_h - big_h).min())                  # PROJ really applied a separation (not a no-op)
     res = {"what": "geoid service h = H + N vs PROJ cs2cs EPSG:9518 -> EPSG:4979 (vgridshift on us_nga_egm08_25.tif)",
-           "proj": subprocess.run([cs2cs], capture_output=True, text=True).stderr.strip().splitlines()[0],  # nosec B603: argument list, no shell: the same resolved cs2cs, no arguments (prints its version)
+           "proj": subprocess.run([cs2cs], capture_output=True, text=True).stderr.strip().splitlines()[0],  # nosec B603  # argument list, no shell: the same resolved cs2cs, no arguments (prints its version)
            "model_window_sha256": g.meta["sha256"], "source_sha256": g.meta["source"]["sha256"],
            "points": int(len(p)), "random": 20000, "nodes": int(len(nodes)),
            "max_abs_difference_m": float(diff.max()), "mean_abs_difference_m": float(diff.mean()),

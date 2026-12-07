@@ -8,6 +8,12 @@
 > counts: [wp-c8-acceptance-record.md](wp-c8-acceptance-record.md). Generated reference:
 > [permission-catalogue.md](permission-catalogue.md); the proposal for the Owner:
 > [permission-grid-proposal.md](permission-grid-proposal.md) (not policy).
+> **Reconciliation 2026-12-07 (documentation only).** Committed as `6934d44` ("uncommitted" above is the state of
+> 2026-12-06); still not accepted by the Project Owner. Read this document in four layers: **implemented behaviour**
+> (§2 – §5); **test evidence** (the acceptance record — AC-C8-3 NOT VERIFIED as written, AC-C8-7 proven on a probe
+> route under a test-only grid); **proposed policy awaiting the Owner** (the generated grid proposal — a proposal, not
+> "the grid", loaded by nothing); **unresolved Owner decisions** (OD-29; the details of OD-30 — §6). The safe minimum
+> is an engineering default in force until the Owner decides; it is not a policy the Owner approved.
 
 ## 1. The rules (established — not re-decided here)
 
@@ -16,7 +22,7 @@
 | Weespas is the only identity authority; a membership names a Weespas `user_uuid`; Commerce stores no credential | every acting person is the verified token `sub`; no route takes a person's identity from the request |
 | A business role (Owner / Manager / Staff) is not a Weespas role; no staff / admin bypass | the engine reads `businesses.owner_user_uuid` and `memberships` only (`test_memberships.py::test_a_weespas_staff_or_admin_role_opens_nothing`) |
 | `wsp_id` ≠ `business_id` ≠ `shop_id`; no building owner | unchanged from WP-C7; a membership is of a business, optionally of one shop location |
-| The Owner appoints, replaces and removes the Manager | Owner-only permissions `staff.manager.appoint` / `.remove`, fixed (no grid can change them); database: only the Owner inserts an invitation and revokes a membership |
+| The Owner appoints or replaces the Manager, under the applicable governance rules (OD-30, settled part) | Owner-only permissions `staff.manager.appoint` / `.remove`, fixed (no grid can change them); database: only the Owner inserts an invitation and revokes a membership. *(Clarified 2026-12-07: this row read "appoints, replaces and removes". What is established is "appoint or replace"; how a removal works — notice, hand-over, what happens to grants — is an open detail of OD-30, and what is built for it is the safe minimum of §6 nos. 7 and 8.)* |
 | The Owner reads financial records read-only; a Manager cannot rewrite or delete financial history | `financial_read`: Owner only; `financial_write`: nobody; the financial tables' policies and append-only grants are unchanged (M7) |
 | Staff are people with a duty profile — a named bundle, not a role | `memberships.role = 'staff'` + `duty_profile` (six names; a CHECK) |
 | Nobody grants beyond their own authority | `memberships.grant_within_authority` + the Owner-only database policies |
@@ -63,7 +69,7 @@ attribution; `commerce/core/shop_context.py` — the FastAPI dependency.
 | financial_write | denied | denied | denied |
 | member (own authority, own requests) | allowed | allowed | allowed |
 
-**An Owner-approved grid (OD-29)** is a JSON document (`{"approval_reference": …, "grid": {permission: {"manager" |
+**An Owner-approved grid (OD-29)** — none exists; OD-29 is open — would be a JSON document (`{"approval_reference": …, "grid": {permission: {"manager" |
 "staff:<profile>": outcome}}}`) named by `COMMERCE_PERMISSION_GRID_FILE`. It may change `operation` permissions for
 Manager and for a duty profile, nothing else; a document without an approval reference, marked a proposal, or
 touching a governance / approval / financial permission refuses the start. The proposal engineering prepared is
@@ -225,13 +231,18 @@ calls another function; the runtime role may UPDATE / DELETE `permission_decisio
 
 ## 6. Safe-minimum choices awaiting the Owner
 
+None of the rows below is a rule the Owner made or approved. Each is the most restrictive behaviour engineering
+could build while the decision is open, so that nothing has to be taken back from anybody when the Owner decides;
+each stays in force only until then. "Awaiting" names the open decision. *(Sentence added 2026-12-07; the rows are
+those of 2026-12-06, with nos. 4 and 5 clarified.)*
+
 | # | Choice made (most restrictive reading) | Awaiting | To change it |
 |---|---|---|---|
 | 1 | Every duty-profile bundle is empty: Staff hold only the member basics (own authority, own approval requests) | OD-29 | an approved grid file |
 | 2 | No operation is approval-required | OD-29 | an approved grid file |
 | 3 | A Manager is allowed every *operation* permission within the scope of the membership; nothing of governance, nothing financial | OD-29 | an approved grid may restrict cells for Manager |
-| 4 | Only the Owner invites, assigns duty profiles and removes — a Manager manages no Staff | OD-30 | permission kinds + the two Owner-only database policies (a release) |
-| 5 | A Manager cannot appoint a Manager | OD-30 (and the Owner's established rule) | — |
+| 4 | Only the Owner invites, assigns duty profiles and removes — a Manager manages no Staff. **This is narrower than the agreed direction** (register OD-30 "Agreed": "the Manager manages staff and their permissions; nobody grants beyond their own authority"; plan F-09): Manager-run staff management is **not implemented**, because who may grant which permission is open | OD-30 (grant rules), OD-29 | permission kinds + the two Owner-only database policies (a release) |
+| 5 | A Manager cannot appoint a Manager | OD-30 — **open**: that the *Owner* may appoint or replace the Manager is settled; whether a Manager may appoint another Manager is not decided | — |
 | 6 | One Manager in force per scope (the business as a whole; each shop location) | OD-30 | drop index `uq_memberships_active_manager` |
 | 7 | Replacement is "remove, then invite": no notice period, no hand-over state | OD-30 | — |
 | 8 | Approvals a removed Manager gave and that were not yet used are **voided**; used ones stand; memberships the Owner granted are unaffected (a Manager grants none) | OD-30 | `memberships.revoke_membership` |

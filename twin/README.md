@@ -12,7 +12,7 @@ implementation candidate, see docs/insar-city-digital-twin/14). 2D vector tiles 
 | M2 spatial core: database, roles, migrations, provenance / observation contract, InSAR publication boundary | **Implemented and verified** |
 | M3 environmental layers | technical **ACCEPTED WITH LIMITATIONS** (2026-11-24); distribution **NOT CLEARED** (legal review pending) — details below |
 | Rainfall: TAMSAT 3.1 and NASA GPM IMERG V07B as separate layers (migration 0011, `ingest_rainfall.py`, `../dev/rainfall/`) | TAMSAT **implemented and verified on real acquired data** (2020; 2026-12-01, incl. ingestion of the real bundle into a disposable twin database); IMERG **implemented, verified on synthetic fixtures only** (no NASA Earthdata account) — `../dev/rainfall/README.md` |
-| M8 flood-hazard regional screening (migration 0023, `ingest_flood.py`, `flood_contract.py`, `api/flood.py`, `../dev/flood/`) | **implemented; one real regional run produced (2026-12-06) — UNVALIDATED**: terrain screening indices at 30 m ("regional") for the three counties and one TAMSAT 3.1 rainfall-input product per county (2020 only); return period **not established**; CSI validation **NOT VERIFIED** (no independently mapped event extent); coastal inundation, scenario hazard, IMERG, drainage: explicit `not_acquired` / `unavailable` states — `../docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md` |
+| M8 flood-hazard regional screening (migration 0023, `ingest_flood.py`, `flood_contract.py`, `api/flood.py`, `../dev/flood/`) | **implemented; one real regional run produced (2026-12-06) — UNVALIDATED**: terrain screening indices at 30 m ("regional") for the three counties and one TAMSAT 3.1 rainfall-input product per county (2020 only); return period **not established**; real-world CSI validation **NOT VERIFIED — DATA-BLOCKED** (no independently mapped event extent; the tests are synthetic engineering verification); coastal inundation, scenario hazard, IMERG, drainage: explicit `not_acquired` / `unavailable` states — `../docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md` |
 | M4 building inventory | **implemented and executed on real data; not accepted** (no reference sample) — `inventory/README.md` |
 | M5.1 identity foundation, M5.2 WS1 identity operations, twin API, review workbench | **implemented**; engineering verification in progress (`../docs/insar-city-digital-twin/engineering-acceptance-register.md`); **not owner-accepted** |
 | M5.2 Workstream 2 (Weespas listings, Commerce shops, InSAR references → `wsp:` identities; migrations `0013`, `0014`) | **implemented (committed by the owner as `1a7ef10`) and verified in CI** — suites on SQLite and PostgreSQL, and the release-tier cross-service check over real processes (2026-12-02; hardening uncommitted); **NOT ACCEPTED**; no real record linked — [13](../docs/insar-city-digital-twin/13-m5-2-ws2-application-integration.md) |
@@ -81,13 +81,18 @@ python -m PE.twin.ingest_flood --coverage-only        # only the states of layer
 ```
 
 - Every product is a **regional screening** index (30 m): not a validated hydraulic model, not a site-level depth, not
-  an authoritative warning. Return period: **not established**. Validation against mapped event extents: **NOT VERIFIED**.
+  an authoritative warning. Return period: **not established**. Validation against independently mapped event extents:
+  **NOT VERIFIED — DATA-BLOCKED** (an Owner / external-data dependency; what is required: doc 20 §1.7.1).
 - The API returns a coverage **state** per layer and county (ADR-0009) and scenario metadata — never a hazard value. A
   layer without data answers `not_acquired` / `unavailable` with its reason and external dependency; that is never a
   statement of low or no hazard.
 - TAMSAT 3.1 and IMERG V07B are separate products; TAMSAT is acquired for 2020 only; IMERG is not acquired. CHIRPS is
   not used.
-- Tests: `dev/flood/tests` (system Python), `tests/test_ingest_flood.py`, `tests/test_twin_api_flood.py`.
+- Tests: `dev/flood/tests` (system Python), `tests/test_ingest_flood.py`, `tests/test_twin_api_flood.py`. They run on
+  synthetic rasters and fixtures: **synthetic engineering verification** of the software (the CSI harness included) —
+  not a measurement of flood-extent skill. Acceptance is three separate lines (doc 20 §1.11): processing / software
+  tests PASS; synthetic scenario evaluation is software verification only; independent real-world validation
+  NOT VERIFIED — DATA-BLOCKED.
 
 ### M3 — environmental and geographic foundation (digital twin)
 

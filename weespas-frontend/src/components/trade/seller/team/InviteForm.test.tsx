@@ -21,8 +21,10 @@ const PROFILES = [
   { key: "stock_assistant", title: "Stock assistant", permissions: [] },
 ];
 
-function renderForm(profiles: typeof PROFILES | null = PROFILES) {
-  return renderTeam(<InviteForm session={SESSION} businessId={BUSINESS} shops={SHOPS} profiles={profiles ?? undefined} />);
+function renderForm(profiles: typeof PROFILES | null = PROFILES, provisional = false) {
+  return renderTeam(
+    <InviteForm session={SESSION} businessId={BUSINESS} shops={SHOPS} profiles={profiles ?? undefined} provisional={provisional} />,
+  );
 }
 const type = (label: RegExp | string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -54,10 +56,30 @@ describe("InviteForm — what is sent", () => {
     fillStaff();
     fireEvent.click(screen.getByRole("radio", { name: /Manager/ }));
     expect(screen.queryByLabelText("Duty profile")).not.toBeInTheDocument();
-    expect(screen.getByTestId("invite-manager-note")).toHaveTextContent("remove, then invite");
+    expect(screen.getByTestId("invite-manager-note")).toHaveTextContent(
+      "If the service answers that the scope you choose already has a Manager, remove that Manager first, then invite the new one.",
+    );
     submit();
     await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
     expect(mockCreate).toHaveBeenCalledWith(SESSION, BUSINESS, { invitee_user_uuid: "user-9", role: "manager" });
+  });
+
+  it("states no Manager-count or replacement rule as policy (OD-30 details are undecided)", () => {
+    renderForm();
+    fireEvent.click(screen.getByRole("radio", { name: /Manager/ }));
+    // The radio names the role and nothing else: no "one per business / one per shop" rule.
+    expect(screen.getByRole("radio", { name: /Manager/ }).closest("label")).toHaveTextContent(/^\s*Manager\s*$/);
+    expect(screen.getByTestId("invite-form")).not.toHaveTextContent(/one per (business|shop)/i);
+    // Without the backend's provisional-policy label nothing is said about a pending decision.
+    expect(screen.queryByTestId("invite-manager-provisional")).not.toBeInTheDocument();
+  });
+
+  it("while the backend names the provisional policy, the Manager rule is labelled as awaiting the Owner’s decision", () => {
+    renderForm(PROFILES, true);
+    fireEvent.click(screen.getByRole("radio", { name: /Manager/ }));
+    expect(screen.getByTestId("invite-manager-provisional")).toHaveTextContent(
+      "have not been decided yet (awaiting the Project Owner’s decision)",
+    );
   });
 
   it("a shop scope, a lifetime and an end date are sent when given (the end date as ISO-8601 UTC)", async () => {

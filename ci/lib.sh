@@ -27,6 +27,7 @@ mkdir -p "$PE_WORK" "$PE_REPORTS"
 PE_IN_GHA="${GITHUB_ACTIONS:-false}"
 _PE_CLEANUP=()
 _PE_FAILED=()
+_PE_NOT_RUN=()
 
 pe_log()   { printf '\033[1;34m[ci]\033[0m %s\n' "$*" >&2; }
 pe_error() { if [ "$PE_IN_GHA" = "true" ]; then echo "::error::$*" >&2; else printf '\033[1;31m[ci] ERROR\033[0m %s\n' "$*" >&2; fi; }
@@ -297,10 +298,24 @@ pe_step() {
   return 0
 }
 
+# pe_not_run NAME REASON… : a check that this run did NOT perform (its tool is absent and the check is optional on
+# this machine). It is recorded as its own row — `NOT RUN`, never `pass` — with its reason in $PE_REPORTS/NAME.log, so
+# that neither the step table nor summary.json can be read as "NAME passed". It does not fail the job: whether a
+# check may be absent is decided by the caller, before calling this.
+pe_not_run() {
+  local name="$1"; shift
+  printf 'NOT RUN: %s\n' "$*" > "$PE_REPORTS/$name.log"
+  printf '%s\t%s\t%s\n' "$name" "NOT RUN" 0 >> "$PE_REPORTS/steps.tsv"
+  _PE_NOT_RUN+=("$name")
+  if [ "$PE_IN_GHA" = "true" ]; then echo "::warning::$name NOT RUN: $*" >&2
+  else printf '\033[1;33m[ci] NOT RUN\033[0m %s: %s\n' "$name" "$*" >&2; fi
+}
+
 pe_finish() {
   python3 "$PE_REPO_ROOT/ci/scripts/report.py" "$PE_REPORTS" || true
   if [ ${#_PE_FAILED[@]} -gt 0 ]; then pe_die "failed: ${_PE_FAILED[*]}"; fi
-  pe_log "all steps passed"
+  if [ ${#_PE_NOT_RUN[@]} -gt 0 ]; then pe_log "every step that ran passed — NOT RUN (no result, not a pass): ${_PE_NOT_RUN[*]}"
+  else pe_log "all steps passed"; fi
 }
 
 # pe_floor SUITE REPORT [user-args…] — the suite executed at least its recorded number of tests

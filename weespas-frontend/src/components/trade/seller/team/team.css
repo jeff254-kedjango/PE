@@ -148,6 +148,11 @@ a.team__btn {
 
 .team__table-wrap {
   overflow-x: auto;
+  /* The containing block of the visually-hidden texts inside the table (.team__sr is absolutely positioned):
+     without it they are laid out against the PAGE at the far end of a wide table, outside this scroll box,
+     and widen the whole document — on a phone the page then scrolls sideways and a dialog's buttons fall
+     off the screen (found by e2e/team-governance.e2e.cjs on the mobile project, 2026-12-07). */
+  position: relative;
 }
 
 .team__table {
@@ -257,6 +262,17 @@ a.team__btn {
 }
 
 .team__invite h3 { margin: 0; }
+
+/* The two optional fields sit side by side where there is room and stack on a narrow screen (an
+   unwrapped row is wider than a phone: the date field alone needs ~250px). */
+.team__invite .seller-field--row {
+  flex-wrap: wrap;
+}
+
+.team__invite .seller-field--row > .seller-field {
+  flex: 1 1 220px;
+  min-width: 0;
+}
 
 .team__detail {
   display: flex;

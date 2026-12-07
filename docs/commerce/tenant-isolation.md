@@ -10,6 +10,23 @@
 > **Update 2026-12-06 (M8 / WP-C8, engineering — not an owner acceptance).** Memberships, invitations, approvals,
 > the permission-decision log and the purpose log are built and under this mechanism: [shop-governance.md](shop-governance.md).
 > This document gained their rows in §2 and the purpose record in §3; nothing of the M7 mechanism was changed.
+> **Reconciliation 2026-12-07 (documentation only).** "Uncommitted" above is the state of 2026-12-05 / 06: the M7
+> mechanism is committed (`8fe34b3` … `7b1ace5`), the WP-C8 additions in `6934d44`. Still not accepted by the Project
+> Owner. **What is the Owner's and what is engineering's:** the *direction* is Owner-approved — the Project Owner's
+> assignments of 2026-12-05 and 2026-12-06 (§3) call it "the Owner-approved OD-27/OD-28 tenant-isolation design":
+> PostgreSQL RLS for private Commerce data, application-level authorisation and scoped repositories kept, missing or
+> invalid scope fails closed, the application role neither bypasses RLS nor acquires another tenant's authority,
+> buyers keep access to their own orders, receipts and events, cross-shop service access only for explicitly
+> authorised purposes, no general-purpose RLS bypass for `commerce_app`. **Engineering choices inside that direction,
+> not separately ruled by the Owner and open to review** (they are described below as what is built, not as
+> decisions): the tenant key (policies derive business and shop from the verified principal and its memberships —
+> no client-chosen key); no scope column added to `orders` / `receipts` / `order_events`; `FORCE ROW LEVEL SECURITY`
+> binding the table owner; one role per cross-shop purpose rather than one service role; `commerce_app` keeping
+> table-wide DML limited by the policies. *One point is left unresolved for the Owner's confirmation:* the status line
+> above (2026-12-05) lists "one database role per cross-shop purpose" inside the approved direction, while the
+> Owner's written text quoted here says "explicitly authorised purposes" and does not name the number of roles; the
+> register (2026-12-06) treats one-role-per-purpose as an engineering choice. Neither statement was altered.
+> Corrections of this date are marked in place (§2 `order_events`, §4, §5 F-1 … F-3).
 
 ## 1. The mechanism
 
@@ -47,7 +64,7 @@ gains nothing by setting a principal.
 | `boost_grants` | private-shop (+ LIVE grants readable: the sponsored lane) | own, or `started_at <= now() < expires_at` | own seller |
 | `boost_allowances` | private-shop | own seller | own seller |
 | `orders` | financial | buyer or seller party | buyer inserts; parties update; sweeper: pending → EXPIRED; ranking: SETTLED (read); WeesStock: consenting sellers (read) |
-| `order_events` | financial (append-only), **join policy** `order_id IN (SELECT id FROM orders)` — visible exactly when its order is, for the same role | as the order | insert on a visible order (app, sweeper) |
+| `order_events` | financial (append-only), **join policy** through its order — the correlated form `EXISTS (SELECT 1 FROM orders o WHERE o.id = order_events.order_id)` (`rls._order_visible`; *corrected 2026-12-07: this cell named the first, uncorrelated `IN (SELECT id FROM orders)` form, which §8 records as replaced*) — visible exactly when its order is, for the same role | as the order | insert on a visible order (app, sweeper) |
 | `receipts` | financial (append-only) | buyer or seller party; WeesStock: consenting sellers | insert on an order P is party to |
 | `saved_listings` | buyer / user | own | own; counts via `listing_save_counts` |
 | `comment_likes` | user | own | own; counts via `comment_like_counts` |
@@ -111,7 +128,8 @@ never run as `commerce_app`. Development (single-role stacks, SQLite) uses the c
 - a buyer changes nothing of a listing but one unit of stock of a listing it holds a locked order on; no role moves
   a shop to another business.
 
-**Only the application guarantees** (residual risks):
+**Only the application guarantees** (residual risks; item 1 was closed at the database on 2026-12-06 and is kept
+here as dated history — it is no longer an application-only guarantee):
 
 1. **Who the principal is — CLOSED at the database by the M7 security hardening (2026-12-06).** Until then any holder
    of the `commerce_app` credential with arbitrary SQL could `set_config('pe.principal', <anyone>)` and act as that
@@ -126,7 +144,11 @@ never run as `commerce_app`. Development (single-role stacks, SQLite) uses the c
 2. **Columns.** Row policies do not hide columns. A public-read row (`listings.stock_qty`, `shops.seller_id`) is
    readable in full by `commerce_app`; which fields a response carries is the API schema's.
 3. **The heartbeat session id** is client-chosen (as before): whoever knows another anonymous visitor's session id
-   can overwrite that visitor's row (no tenant data; see §5 F-3).
+   can overwrite that visitor's row (no tenant data; see §5 F-3). **Open defect (recorded 2026-12-06 in the
+   [WP-C8 acceptance record](wp-c8-acceptance-record.md) §4 no. 2, not fixed):** on PostgreSQL a *signed-in*
+   visitor whose heartbeat reuses a `session_id` another signed-in visitor already used for the same shop gets
+   HTTP 500 — the other visitor's row is invisible under row security, the insert meets the unique index and the
+   retry finds no row (`services/shop_views.py` `record_heartbeat`). Nothing leaks; the caller's own heartbeat fails.
 4. **Purpose roles have broad table GRANTS** (the RoleModel's readwrite / readonly categories); their reach is
    their policies. Per-role table grants need a RoleModel extension in `ops/db/privileges.py` (generic code).
 5. **Owner and backup** are outside the policies by design (owner: explicit all-rows policy for migrations;
@@ -139,6 +161,19 @@ never run as `commerce_app`. Development (single-role stacks, SQLite) uses the c
 | F-1 | `GET /shops/{shop_id}/seller` returns the shop owner's Weespas `user_uuid` to any signed-in caller | consumed by Weespas (`weespas/services/commerce_read_client.py`, pair-radiate); an Owner decision whether the owner id is published |
 | F-2 | `GET /sellers/{seller_id}/reviews` returns `reviewer_uuid` and `order_id` of each review to any signed-in caller | the frontend's type carries the fields; customer pseudonymous ids are customer data (§14.2) |
 | F-3 | `GET /me/saves` returns other sellers' `stock_qty`, `low_stock_threshold` for the saved listings | §14.2 "never public: stock quantities" is defined for WP-C8 / C11 |
+
+*Note 2026-12-07 on F-1 … F-3 (the rows above are the M7 record and are kept).* F-1 no longer describes the code: since
+2026-12-05 `GET /shops/{shop_id}/seller` requires the service scope `resolve:shop-owner`
+(`commerce/routers/sellers.py`: `require_scope(SHOP_OWNER_RESOLVE_SCOPE)`; a user's own session token does not carry
+it — 403) and is declared `platform`, not discovery. Whether the owner id is published at all remains the Owner's
+decision; today it is returned to the Weespas service credential only. F-2 no longer describes the code either:
+the route answers with `PublicReviewOut` (`commerce/schemas/review.py`), which has no `reviewer_uuid` and no
+`order_id`, and `tests/test_public_discovery_fields.py` pins that field set. **F-3 still stands:**
+`GET /me/saves` returns the full `ListingOut` of each saved listing, including another seller's `stock_qty` and
+`low_stock_threshold`. The route is declared `self`, so it is **outside** the 18 discovery routes that the AC-C8-3
+test covers; "never public: stock quantities" is therefore proven for the discovery routes only. Not changed
+(a customer-facing response); it needs the Owner's ruling with the other public fields of
+[WP-C8 acceptance record](wp-c8-acceptance-record.md) §3 (AC-C8-3 is **NOT VERIFIED as written**).
 
 No response returns a registration reference, a legal name, `businesses.owner_user_uuid` or a financial figure of
 another business (`test_business_identity.py`, `test_shops_by_property.py`).
@@ -156,7 +191,7 @@ designation. A refusal is recorded (`shop_building_review_refused`). The WP-C7 c
 acceptance exists and is gated.
 
 **Enforced by the database as well (post-checkpoint hardening, 2026-12-06, on `85389df`; uncommitted, awaiting
-review).** Until then the designation was checked by the application only, and a holder of the
+review — *committed since, in `7b1ace5`*).** Until then the designation was checked by the application only, and a holder of the
 `commerce_references` credential could write an acceptance with plain SQL. Now: the session authority issues a
 `building_review` assertion for the reviewer's own token (key profile `commerce-review`, presenter
 `commerce_references` only); `accept_review` presents it in the acceptance's transaction; the guards

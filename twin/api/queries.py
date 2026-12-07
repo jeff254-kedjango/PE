@@ -70,7 +70,7 @@ _FEATURE_SQL = f"""
        AND (%(status)s::text IS NULL OR s.status = %(status)s)
        AND (%(after)s::text IS NULL OR s.wsp_id > %(after)s)
        AND {{spatial}}
-     ORDER BY s.wsp_id LIMIT %(limit)s"""    # nosec B608: the two placeholders are constants of this module
+     ORDER BY s.wsp_id LIMIT %(limit)s"""    # nosec B608: every interpolation (_geojson, _PROVENANCE, BUILDING) is a constant of this module; {spatial} is filled later from module literals; request values are bound parameters
 
 
 def _features(cur, spatial: str, params: dict, status: Optional[str], cursor: Optional[str], limit: int) -> dict:

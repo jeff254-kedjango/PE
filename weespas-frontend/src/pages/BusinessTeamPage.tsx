@@ -25,7 +25,7 @@ import InvitationsPanel from '../components/trade/seller/team/InvitationsPanel';
 import DecisionLog from '../components/trade/seller/team/DecisionLog';
 import PermissionCatalogue from '../components/trade/seller/team/PermissionCatalogue';
 import Refusal from '../components/trade/seller/team/Refusal';
-import { roleLabel } from '../components/trade/seller/team/teamText';
+import { isSafeMinimum, roleLabel } from '../components/trade/seller/team/teamText';
 
 type Tab = 'members' | 'invitations' | 'log' | 'permissions';
 const TABS: { id: Tab; label: string }[] = [
@@ -100,7 +100,8 @@ const BusinessTeam: React.FC<{ session: CommerceSession; businessId: string }> =
         {tab === 'invitations' && (
           <>
             {allowed(permitted, 'staff.invitation.create')
-              ? <InviteForm session={session} businessId={businessId} shops={shops} profiles={profiles} />
+              ? <InviteForm session={session} businessId={businessId} shops={shops} profiles={profiles}
+                            provisional={isSafeMinimum(permitted.policy)} />
               : <NotAllowed mine={permitted} what="inviting people" permission="staff.invitation.create" />}
             {allowed(permitted, 'staff.invitation.read')
               ? <InvitationsPanel session={session} businessId={businessId} shops={shops} profiles={profiles}

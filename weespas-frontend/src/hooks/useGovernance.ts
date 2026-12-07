@@ -6,11 +6,12 @@
 //
 // A refusal by the backend (GovernanceApiError) is an ANSWER, not a fault: it is never retried. The screens
 // show it.
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { DownstreamAuthError } from '../api/config';
 import type { CommerceSession } from '../api/commerce';
 import {
   GovernanceApiError,
+  isAuthorityRefusal,
   acceptInvitation,
   cancelApproval,
   createInvitation,
@@ -61,6 +62,31 @@ const STALE_MS = 15_000;
 function need<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error('Governance request made before it was ready.');
   return value;
+}
+
+/** The backend refused a management request for lack of authority (the uniform 404, or 403 permission-denied)
+ *  although the screen that made it was drawn from an earlier introspection answer — the caller was removed,
+ *  or their role ended, in between. The introspection (…/permissions/mine, /me/memberships) is asked again, so
+ *  the page shows what the backend says NOW: its refusal, in place of the role, the controls and the rows the
+ *  earlier answer had allowed. Nothing is decided here; only the cached answer is dropped. */
+function reaskAuthority(qc: QueryClient, session: CommerceSession | null, error: unknown): void {
+  if (!isAuthorityRefusal(error)) return;
+  void qc.invalidateQueries({
+    queryKey: key(session),
+    predicate: (q) => q.queryKey.includes('permissions-mine') || q.queryKey.includes('memberships'),
+  });
+}
+
+/** A management read: its answer as it is; an authority refusal also re-asks the introspection (above). */
+function managed<T>(qc: QueryClient, session: CommerceSession | null, run: () => Promise<T>): () => Promise<T> {
+  return async () => {
+    try {
+      return await run();
+    } catch (error) {
+      reaskAuthority(qc, session, error);
+      throw error;
+    }
+  };
 }
 
 // ----------------------------- introspection -----------------------------
@@ -133,9 +159,10 @@ export function useAnswerInvitation(session: CommerceSession | null) {
 // ----------------------------- the Owner: members and invitations -----------------------------
 
 export function useMembers(session: CommerceSession | null, businessId: string, includeEnded: boolean, enabled = true) {
+  const qc = useQueryClient();
   return useQuery<MembersOut, Error>({
     queryKey: key(session, 'business', businessId, 'members', includeEnded),
-    queryFn: () => listMembers(need(session), businessId, includeEnded),
+    queryFn: managed(qc, session, () => listMembers(need(session), businessId, includeEnded)),
     enabled: !!session && enabled,
     staleTime: STALE_MS,
     retry: governanceRetry,
@@ -146,8 +173,9 @@ export function useRevokeMembership(session: CommerceSession | null, businessId:
   const qc = useQueryClient();
   return useMutation<MemberOut, Error, { membershipId: string; reason?: string }>({
     mutationFn: ({ membershipId, reason }) => revokeMembership(need(session), businessId, membershipId, reason),
-    onSettled: () => {
+    onSettled: (_data, error) => {
       qc.invalidateQueries({ queryKey: key(session, 'business', businessId, 'members') });
+      reaskAuthority(qc, session, error);
     },
   });
 }
@@ -158,9 +186,10 @@ export function useBusinessInvitations(
   state: InvitationState | undefined,
   enabled = true,
 ) {
+  const qc = useQueryClient();
   return useQuery<InvitationsOut, Error>({
     queryKey: key(session, 'business', businessId, 'invitations', state ?? 'all'),
-    queryFn: () => listBusinessInvitations(need(session), businessId, state),
+    queryFn: managed(qc, session, () => listBusinessInvitations(need(session), businessId, state)),
     enabled: !!session && enabled,
     staleTime: STALE_MS,
     retry: governanceRetry,
@@ -171,8 +200,9 @@ export function useCreateInvitation(session: CommerceSession | null, businessId:
   const qc = useQueryClient();
   return useMutation<InvitationOut, Error, InvitationCreate>({
     mutationFn: (body) => createInvitation(need(session), businessId, body),
-    onSettled: () => {
+    onSettled: (_data, error) => {
       qc.invalidateQueries({ queryKey: key(session, 'business', businessId, 'invitations') });
+      reaskAuthority(qc, session, error);
     },
   });
 }
@@ -181,8 +211,9 @@ export function useRevokeInvitation(session: CommerceSession | null, businessId:
   const qc = useQueryClient();
   return useMutation<InvitationOut, Error, { invitationId: string; reason?: string }>({
     mutationFn: ({ invitationId, reason }) => revokeInvitation(need(session), businessId, invitationId, reason),
-    onSettled: () => {
+    onSettled: (_data, error) => {
       qc.invalidateQueries({ queryKey: key(session, 'business', businessId, 'invitations') });
+      reaskAuthority(qc, session, error);
     },
   });
 }
@@ -199,14 +230,15 @@ export function usePermissionDecisions(
   shopId: string | undefined,
   enabled = true,
 ) {
+  const qc = useQueryClient();
   return useInfiniteQuery<DecisionsOut, Error>({
     queryKey: key(session, 'business', businessId, 'decisions', shopId ?? 'all'),
     queryFn: ({ pageParam }) =>
-      listPermissionDecisions(need(session), businessId, {
+      managed(qc, session, () => listPermissionDecisions(need(session), businessId, {
         shop_id: shopId,
         limit: DECISIONS_PAGE_SIZE,
         before: (pageParam as string | undefined) ?? undefined,
-      }),
+      }))(),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) =>
       last.decisions.length < DECISIONS_PAGE_SIZE ? undefined : last.decisions[last.decisions.length - 1].created_at,
@@ -225,9 +257,10 @@ export function useShopApprovals(
   mine: boolean,
   enabled = true,
 ) {
+  const qc = useQueryClient();
   return useQuery<ApprovalsOut, Error>({
     queryKey: key(session, 'shop', shopId, 'approvals', 'list', state ?? 'all', mine),
-    queryFn: () => listShopApprovals(need(session), shopId, { state, mine }),
+    queryFn: managed(qc, session, () => listShopApprovals(need(session), shopId, { state, mine })),
     enabled: !!session && enabled,
     staleTime: STALE_MS,
     retry: governanceRetry,
@@ -235,9 +268,10 @@ export function useShopApprovals(
 }
 
 export function useApproval(session: CommerceSession | null, shopId: string, approvalId: string | null) {
+  const qc = useQueryClient();
   return useQuery<ApprovalOut, Error>({
     queryKey: key(session, 'shop', shopId, 'approvals', 'one', approvalId),
-    queryFn: () => getApproval(need(session), shopId, need(approvalId)),
+    queryFn: managed(qc, session, () => getApproval(need(session), shopId, need(approvalId))),
     enabled: !!session && !!approvalId,
     staleTime: 0, // a request can be decided, cancelled or expire at any moment: always the server's state
     retry: governanceRetry,
@@ -256,8 +290,9 @@ export function useApprovalAction(session: CommerceSession | null, shopId: strin
       a.action === 'cancel'
         ? cancelApproval(need(session), shopId, a.approvalId)
         : decideApproval(need(session), shopId, a.approvalId, a.action, a.note),
-    onSettled: () => {
+    onSettled: (_data, error) => {
       qc.invalidateQueries({ queryKey: key(session, 'shop', shopId, 'approvals') });
+      reaskAuthority(qc, session, error);
     },
   });
 }

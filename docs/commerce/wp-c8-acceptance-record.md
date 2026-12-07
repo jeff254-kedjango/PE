@@ -5,6 +5,29 @@
 > Statuses use only PASS / FAIL / NOT RUN / BLOCKED / NOT VERIFIED; PASS only with an executed test of this record.
 > Evidence directory: `~/.local/share/pe-evidence/m8-s7b1ace5/commerce/` — one log per group (the exact command, the
 > working directory, start / end, the exit code, pytest's summary line).
+>
+> **Reconciliation 2026-12-07 (M8 follow-up hardening; documentation only — no test was re-run for it and no result
+> changed).** The work was committed as `6934d44`; "uncommitted" above is the state of 2026-12-06. Every test file
+> and test function named in §1 was checked to exist at `6934d44`. §0 was added so that four different things are
+> never read as one. Two statements below were true on 2026-12-06 and are now history, marked in place: defect 3 of
+> §4 (the stale F-1 note is now annotated in `tenant-isolation.md`) and the "pins will fail" remark of §5 / §6 (the
+> integrator applied the two lines; `weespas/tests/test_db_readiness_unit.py` carries them at `6934d44`).
+
+## 0. Status at a glance — four things kept apart
+
+| Kind | What it covers here | Where |
+|---|---|---|
+| **Implemented behaviour** | memberships and invitations; the permission engine with the **safe minimum** (Owner: governance; Manager: operations within the scope of the membership; Staff: the duty profile, every bundle **empty**; nothing financial delegable); in-app approvals; the decision log; row-level security derived from memberships in force; a purpose record per cross-shop operation | [shop-governance.md](shop-governance.md), [tenant-isolation.md](tenant-isolation.md) |
+| **Passing test evidence** (engineering; not an Owner acceptance) | AC-C8-1, -2, -4, -5, -6, -8: PASS. AC-C8-7: PASS for the **mechanism only** — on a probe route under a test-only grid, because no production route is approval-required under the safe minimum. AC-C8-3: **NOT VERIFIED as written** (PASS only for what is tested; public fields outside plan §14.2's list remain — §3) | §1, §2 |
+| **Proposed policy — awaiting the Owner, not in force** | the permission-grid **proposal** (`permission-grid-proposal.md` / `.json`, generated, marked NOT POLICY, refused by the loader). It is a proposal; it is not "the grid" | OD-29 |
+| **Unresolved Owner decisions** | **OD-29** the detailed grid; the **details of OD-30** (how many Managers; whether a Manager may appoint a Manager; removal notice and hand-over; what happens to grants after a removal; who accepts a shop-building review — today, unchanged, the Owner-designated reviewer of M7); whether the pre-existing public fields of §3 stay public (AC-C8-3); OD-31 (WP-C10). Each safe-minimum choice made meanwhile: [shop-governance.md §6](shop-governance.md) | register OD-29 … OD-31 |
+
+Not open, and not re-asked: the **direction** of OD-27 / OD-28 (Owner-approved; row-level security for private
+Commerce data, scoped repositories kept, fail closed, no general bypass for `commerce_app`, cross-shop access only
+for explicitly authorised purposes) and the settled part of OD-30 (the business Owner may appoint or replace the
+Manager under the applicable governance rules, and reads the business's financial records read-only). The
+implementation details inside the OD-27 / OD-28 direction that the Owner did not separately rule on are engineering
+choices open to review (register, OD-27 / OD-28 reconciliation notes).
 
 ## 1. Acceptance criteria
 
@@ -16,7 +39,7 @@
 | **AC-C8-4** ≥ 1 000 interleaved requests for two shops on a shared pool, 0 leaks | **PASS** | `test_governance_isolation_postgres.py::test_ac_c8_4_one_thousand_interleaved_requests_of_two_shops_on_a_shared_pool_leak_nothing`: 1 040 API requests, 8 threads, a pool of 2 connections as `commerce_app`: 0 leaks, 0 errors; no idle pooled connection carries a principal. (Transaction level, M7: 2 400 pooled transactions, `test_tenant_isolation_postgres.py`) | `ac-c8-2-4-5-8-…-realroles.log`, `commerce-c8-pool-interleaved.json` |
 | **AC-C8-5** a revoked / ended membership is refused on the next request while the Weespas session stays valid | **PASS** | API: `tests/test_revocation_midsession.py` (3 tests; a real HTTP session authority answering "active" throughout; the first request after the revocation is 404). Database: `test_ac_c8_5_a_revoked_membership_is_refused_on_the_next_statement_of_an_open_transaction`, `test_ac_c8_5_a_membership_past_its_end_is_refused_on_the_next_statement` | `ac-c8-5-revocation-api-{sqlite,postgres}.log`, `ac-c8-2-4-5-8-…-realroles.log` |
 | **AC-C8-6** every route declares a permission; an undeclared route fails | **PASS** | `tests/test_permission_coverage.py` (7 tests); `main.py` refuses to import with an undeclared route (`permissions.check_routes`) | `ac-c8-6-permission-coverage-{sqlite,postgres}.log` |
-| **AC-C8-7** approval-required without approval refused; with approval both persons recorded | **PASS** (mechanism; no production route is approval-required under the safe minimum) | `tests/test_permission_engine.py::test_ac_c8_7_…` (7 tests) on a probe route declared and enforced as a production route, under a synthetic grid; + `test_the_database_refuses_a_decision_that_claims_an_approval_it_does_not_have`; database: the forgery cases of AC-C8-2 | `ac-c8-7-permission-engine-approvals-{sqlite,postgres}.log` |
+| **AC-C8-7** approval-required without approval refused; with approval both persons recorded | **PASS** (mechanism only; no production route is approval-required under the safe minimum, so no production operation exercises it) | `tests/test_permission_engine.py::test_ac_c8_7_…` (7 tests) on a probe route declared and enforced as a production route, under a synthetic, **test-only** grid (not the proposal, not an approved grid); + `test_the_database_refuses_a_decision_that_claims_an_approval_it_does_not_have`; database: the forgery cases of AC-C8-2 | `ac-c8-7-permission-engine-approvals-{sqlite,postgres}.log` |
 | **AC-C8-8** a cross-shop service operation runs only under its own identity and records its purpose | **PASS** | `test_governance_isolation_postgres.py::test_ac_c8_8_…` (3 tests): each purpose role records its own purpose under its `session_user`; another purpose, another role name and the runtime role are refused (42501); a real route (WeesStock market) runs on `commerce_weesstock` and leaves its record | `ac-c8-2-4-5-8-…-realroles.log` |
 
 Further required evidence:
@@ -70,13 +93,19 @@ data, orders, receipts, inquiries, presence entries, registration references, th
 id. `GET /shops/{shop_id}/seller` (the owner's Weespas id, for the Weespas contact uplink) requires the service
 scope and is declared `platform`, not discovery.
 
+*Scope of that sentence, stated 2026-12-07:* "never in a public response" is tested on the **18 discovery routes**.
+One `self` route is outside it and does return a quantity: `GET /me/saves` answers the full `ListingOut` of each
+saved listing, with another seller's `stock_qty` and `low_stock_threshold` (finding F-3 of
+[tenant-isolation.md §5](tenant-isolation.md), M7, unchanged). It is one more reason AC-C8-3 is NOT VERIFIED as
+written, and it is the Owner's ruling with the table above.
+
 ## 4. Defects found
 
 | # | Defect | Where | State |
 |---|---|---|---|
 | 1 | The PostgreSQL test harness left an engine on the TEMPLATE database to the garbage collector; when the collector was late, the first tests of a PostgreSQL pass failed with `source database … is being accessed by other users` | `commerce/tests/conftest.py` (`_pg_template`; since the OD-30 hardening) | **Fixed**: the engine is disposed, and the fixture now fails by itself, naming the cause, if anything stays connected to the template |
-| 2 | On PostgreSQL, a signed-in visitor whose heartbeat reuses the `session_id` another signed-in visitor already used for the same shop gets **500** (the other visitor's row is invisible under row security, the insert hits the unique index, the retry finds no row) | `commerce/services/shop_views.py` `record_heartbeat` (M7) | **Not fixed** (customer-facing behaviour outside WP-C8; nothing leaks — the caller only fails its own heartbeat). Reported |
-| 3 | `docs/commerce/tenant-isolation.md` §5 F-1 says `GET /shops/{shop_id}/seller` answers "any signed-in caller": the route requires the service scope (403 otherwise) | documentation | Not edited (the finding table is the M7 record); stated here |
+| 2 | On PostgreSQL, a signed-in visitor whose heartbeat reuses the `session_id` another signed-in visitor already used for the same shop gets **500** (the other visitor's row is invisible under row security, the insert hits the unique index, the retry finds no row) | `commerce/services/shop_views.py` `record_heartbeat` (M7) | **Not fixed — OPEN DEFECT** (customer-facing behaviour outside WP-C8; nothing leaks — the caller only fails its own heartbeat). Reported. *2026-12-07:* still open at `6934d44` (the code path is unchanged; not re-executed for this note); no test pins it; also listed in §5 |
+| 3 | `docs/commerce/tenant-isolation.md` §5 F-1 says `GET /shops/{shop_id}/seller` answers "any signed-in caller": the route requires the service scope (403 otherwise) | documentation | Not edited on 2026-12-06 (the finding table is the M7 record); stated here. *2026-12-07:* a dated note at F-1 in `tenant-isolation.md` §5 now says so (the M7 row is kept); verified in `commerce/routers/sellers.py` — `require_scope("resolve:shop-owner")`, declared `platform` |
 
 ## 5. What this work did not do
 
@@ -85,16 +114,21 @@ scope and is declared `platform`, not discovery.
 - No financial delegation, payment, refund, notification, discovery, chat or reputation work (WP-C9 … C13).
 - No Owner-approved grid: the proposal is a document ([permission-grid-proposal.md](permission-grid-proposal.md)).
 - No PIN: approvals are in-app decisions of the signed-in approver.
+- **Open defect carried forward (§4 no. 2):** on PostgreSQL a signed-in visitor's heartbeat that reuses a
+  `session_id` another signed-in visitor used for the same shop answers 500. An M7 defect, not fixed by WP-C8.
+- AC-C8-7 is proven on a probe route under a test-only grid; AC-C8-3 is NOT VERIFIED as written (§1, §3).
 - `ci/baselines/test-floors.json`, `weespas/tests/test_db_readiness_unit.py` (which pins the Commerce role model:
   `COMMERCE.readonly`, `COMMERCE.append_only`) and the plan / register documents were not edited — outside this
-  workstream's directories; the pins need the two lines of §6.
+  workstream's directories; the pins need the two lines of §6. *(State of 2026-12-06. Since then the pins were
+  updated by the integrator, and the plan and register carry dated reconciliation notes.)*
 - `ci/test-cross-service.sh`, the browser suites and `ci/security.sh` were not run by this workstream (NOT RUN).
   Checked directly: `bandit` over the changed service modules — no finding, and the same 13 suppressed findings of
   `core/rls.py` as on `7b1ace5` (no `# nosec` added); `ruff` (E9, F63, F7, F82) clean.
 
 ## 6. For the integrator
 
-`weespas/tests/test_db_readiness_unit.py` pins the Commerce role model and will fail until it follows it:
+`weespas/tests/test_db_readiness_unit.py` pins the Commerce role model and will fail until it follows it
+*(written 2026-12-06; done — the file carries these assertions at `6934d44`)*:
 
 ```python
 assert P.COMMERCE.readonly == () and P.COMMERCE.submitter_roles == ("commerce_ranking", "commerce_weesstock")

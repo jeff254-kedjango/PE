@@ -55,10 +55,69 @@ def gates(report) -> dict:
     return out
 
 
-def decision(g: dict) -> str:
+# Check-id namespaces that are DOCUMENTED as recorded-but-not-gating. Exactly one exists: the superseded WCS SoilGrids
+# subsets (spec.SUPERSEDED_DATASETS["soilgrids_2"]; rasters.soilgrids_historical), kept on record so their defect stays
+# visible — 09-m3-environmental-acceptance.md §F.1: "`historical.*` checks (superseded WCS SoilGrids) are recorded but
+# gate nothing". Nothing else is exempt: a check that is under no gate and not listed here is UNCOVERED, and an
+# uncovered check that does not pass makes the decision INCOMPLETE (it can never be concealed by the gate table).
+NON_GATING = {
+    "historical.rasters.soilgrids_2": "superseded input soilgrids_2 (WCS subsets), replaced by soilgrids_2_native — "
+                                      "recorded, gates nothing (09-m3-environmental-acceptance.md §F.1)",
+}
+NOT_PASSING = ("BLOCKED", "FAIL", "NOT_VERIFIED")
+_GATE_PREFIXES = tuple(p for cfg in GATES.values() for p in cfg["checks"])
+
+
+def _under(check_id: str, prefixes) -> bool:
+    return any(check_id == p or check_id.startswith(p + ".") for p in prefixes)
+
+
+def relation(check_id: str) -> str:
+    """'gating' (read by a mandatory gate), 'non_gating' (documented exemption, NON_GATING) or 'uncovered'."""
+    if _under(check_id, _GATE_PREFIXES):
+        return "gating"
+    return "non_gating" if _under(check_id, NON_GATING) else "uncovered"
+
+
+def accounting(report) -> dict:
+    """How every check relates to the decision, traceable to check ids. The status of a check is never changed here:
+    a FAIL stays a FAIL; this states whether a gate reads it. `counts[relation][status]` partitions `summary`."""
+    from .report import STATUSES
+    counts = {r: {s: 0 for s in STATUSES} for r in ("gating", "non_gating", "uncovered")}
+    ids = {r: [] for r in counts}
+    basis = {}
+    for c in report.checks:
+        r = relation(c.id)
+        counts[r][c.status] += 1
+        if c.status in NOT_PASSING:
+            ids[r].append(c.id)
+            if r == "non_gating":
+                basis[c.id] = next(v for k, v in NON_GATING.items() if _under(c.id, [k]))
+    return {"counts": counts,
+            "not_passing_gating": sorted(ids["gating"]),
+            "not_passing_non_gating": {i: basis[i] for i in sorted(ids["non_gating"])},
+            "not_passing_uncovered": sorted(ids["uncovered"])}
+
+
+def accounting_line(acct: dict) -> str:
+    """One line stating the relation between the status counts and the decision."""
+    n = {r: {s: acct["counts"][r][s] for s in NOT_PASSING} for r in acct["counts"]}
+    part = lambda r: ", ".join(f"{s} {n[r][s]}" for s in ("FAIL", "NOT_VERIFIED", "BLOCKED"))
+    ng, un = acct["not_passing_non_gating"], acct["not_passing_uncovered"]
+    return (f"not passing, by relation to the decision — gating: {part('gating')}; "
+            f"non-gating (superseded historical inputs, recorded only): {part('non_gating')}"
+            f"{' [' + ', '.join(ng) + ']' if ng else ''}; "
+            f"uncovered (under no gate, no documented exemption — decision INCOMPLETE if any): {part('uncovered')}"
+            f"{' [' + ', '.join(un) + ']' if un else ''}")
+
+
+def decision(g: dict, uncovered_not_passing=()) -> str:
     """TECHNICAL decision. ACCEPTED: every mandatory gate PASS. ACCEPTED_WITH_LIMITATIONS: every gate PASS or an
-    owner-APPROVED PASS_WITH_LIMITATIONS (unapproved limitations are already NOT_VERIFIED). INCOMPLETE otherwise.
+    owner-APPROVED PASS_WITH_LIMITATIONS (unapproved limitations are already NOT_VERIFIED). INCOMPLETE otherwise —
+    including when any check that no gate reads and no documented exemption covers (`accounting`) does not pass.
     External distribution clearance is a separate status (never decided here)."""
+    if uncovered_not_passing:
+        return "INCOMPLETE"
     st = {v["status"] for v in g.values()}
     if st <= {"PASS"}:
         return "ACCEPTED"
@@ -85,6 +144,17 @@ def markdown(report, meta: dict, perf: dict) -> str:
     L += [f"| {g} | **{s['status']}** | {s['own_status']} | {', '.join(s['depends']) or '—'} | "
           f"{', '.join('`' + x + '`' for x in s['failing_checks'][:8]) or '—'}{' …' if len(s['failing_checks']) > 8 else ''} | "
           f"{'; '.join(s['approvals']) or '—'} |" for g, s in meta["gates"].items()]
+    acct = meta.get("check_accounting")
+    if acct:
+        L += ["", "### Checks that do not pass, by relation to the decision", "",
+              "The status of a check is never altered by this table; it states which failures the gates read.", "",
+              "| Relation | FAIL | NOT_VERIFIED | BLOCKED | Check ids |", "|---|---|---|---|---|"]
+        for r, label, ids in (("gating", "gating (read by a mandatory gate)", acct["not_passing_gating"]),
+                              ("non_gating", "non-gating (superseded historical inputs: recorded, gate nothing)", list(acct["not_passing_non_gating"])),
+                              ("uncovered", "uncovered (no gate, no documented exemption → INCOMPLETE)", acct["not_passing_uncovered"])):
+            k = acct["counts"][r]
+            L.append(f"| {label} | {k['FAIL']} | {k['NOT_VERIFIED']} | {k['BLOCKED']} | {', '.join('`' + i + '`' for i in ids) or '—'} |")
+        L += [f"- `{i}`: {b}" for i, b in acct["not_passing_non_gating"].items()]
     L += ["", f"Pixel inclusion rule: {meta['pixel_inclusion_rule']}. Areas: {meta['area_method']}.", "",
           "## Checks", "", "| Status | Check | Requirement | Threshold | Measured | Authority |", "|---|---|---|---|---|---|"]
     for c in sorted(report.checks, key=lambda c: (ORDER.index(c.status) if c.status in ORDER else 9, c.id)):

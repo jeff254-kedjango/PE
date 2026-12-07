@@ -60,6 +60,12 @@ finds one.
 - `device-sessions.e2e.cjs` — per-device sessions across Weespas, commerce and InSAR (see the section on it below).
 - `downstream.e2e.cjs` — commerce and InSAR from a signed-in browser; needs `E2E_DOWNSTREAM=1`
   (otherwise reported as skipped). `dev/e2e/insar_nodata_fixture.py` builds its InSAR data.
+- `team-governance.e2e.cjs` — the seller console's staff-and-roles screens (M8 / WP-C8) against the real
+  Commerce API with real Weespas sessions; needs `E2E_DOWNSTREAM=1`. The Owner invites and removes through
+  the screens; only the invited person accepts; a Staff member, a Manager and another business's Owner are
+  refused by the backend (403 / the uniform 404) and the screens show that refusal — also with a forged role
+  in localStorage / the URL; a removed member's open page becomes the refusal on their next request. Also
+  asserts the pages clear the fixed navbar and never scroll sideways (desktop and mobile projects).
 - `helpers.cjs` — outbox reader, API helpers, page helpers.
 - `global-setup.cjs` — creates the one admin the scenarios need through the real procedure:
   sign up + verify, then `python -m PE.weespas.scripts.bootstrap_admin --email … --phone-last4 …`.

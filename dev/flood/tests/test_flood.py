@@ -437,6 +437,40 @@ class RunTests(Tmp):
         for o in ("o1", "o2", "o3", "o4", "o5", "o6", "o7", "o8"):
             self.assertFalse(list((self.tmp / o).glob("runs/m8f-*")), o)             # nothing was published
 
+    # ---- M8 hardening WP-H9: the CRS of a rainfall crop is read from the crop and verified, never assumed ------------------
+
+    def test_a_rainfall_crop_without_a_crs_or_in_another_crs_is_refused_never_placed_by_assumption(self):
+        fx = F.derived_root(self.tmp / "d")
+        # the bundle is intact (its hashes match the crops): only the CRS the crop itself declares is wrong
+        for name, epsg, msg in (("nocrs", None, "declares no CRS"), ("othercrs", 32737, "CRS is EPSG:32737, not EPSG:4326")):
+            for month in (None, "2020-04"):                    # the wettest-month scan and the fixed-month reprojection
+                with self.subTest(crop=name, rain_month=month):
+                    rb = F.rainfall_bundle(self.tmp / f"rain-{name}-{month}", crop_epsg=epsg)
+                    out = self.tmp / f"o-{name}-{month}"
+                    with self.assertRaisesRegex(pipeline.Refused, msg):
+                        pipeline.run(fx["root"], out, rainfall_bundle=rb, rainfall_root=self.tmp / f"rain-{name}-{month}",
+                                     **({"rain_month": month} if month else {}))
+                    self.assertFalse(list(out.glob("runs/m8f-*")))                         # nothing was published
+
+    def test_open_rain_and_the_two_readers_verify_the_declared_crs(self):
+        arr = np.full((20, 20), 5.0, dtype=np.float32)
+        gt = (36.0, 0.05, 0.0, -0.6, 0.0, -0.05)
+        ok = F.raster(self.tmp / "ok.tif", arr, gt, epsg=4326, unit="mm")
+        missing = F.raster(self.tmp / "missing.tif", arr, gt, epsg=None, unit="mm")
+        other = F.raster(self.tmp / "other.tif", arr, gt, epsg=32737, unit="mm")
+        extent = ogr.CreateGeometryFromJson(json.dumps({"type": "Polygon", "coordinates": [[[36.2, -0.8], [36.6, -0.8], [36.6, -1.2],
+                                                                                           [36.2, -1.2], [36.2, -0.8]]]}))
+        grid = {"gt": (F.X0, 30.0, 0.0, F.Y0, 0.0, -30.0), "size": (COLS, ROWS), "wkt": F.srs(spec.EPSG).ExportToWkt()}
+        # valid, matching CRS: the extent is laid on the crop as is; valid, DIFFERENT target CRS: an explicit reprojection
+        self.assertEqual(pipeline.extent_mean_rain(ok, extent), 5.0)
+        on = pipeline.rain_on_grid(ok, grid)
+        self.assertEqual((on.shape, float(np.nanmin(on)), int(np.isnan(on).sum())), ((ROWS, COLS), 5.0, 0))
+        for path, msg in ((missing, "declares no CRS"), (other, "not EPSG:4326")):
+            for call in (lambda p: pipeline.open_rain(p), lambda p: pipeline.extent_mean_rain(p, extent),
+                         lambda p: pipeline.rain_on_grid(p, grid)):
+                with self.assertRaisesRegex(pipeline.Refused, msg):
+                    call(path)
+
     def test_command_line(self):
         fx = F.derived_root(self.tmp / "derived")
         buf, err = io.StringIO(), io.StringIO()

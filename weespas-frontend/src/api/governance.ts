@@ -89,6 +89,15 @@ async function parseError(response: Response): Promise<GovernanceApiError> {
   return new GovernanceApiError(response.status, 'unknown');
 }
 
+/** True when the backend answered that the caller has no authority for what was asked: the uniform 404
+ *  `not-found` (no role in force there — or it ended a moment ago) or 403 `permission-denied`. A screen that
+ *  was drawn from an earlier introspection answer must then ask the backend for the caller's authority again
+ *  instead of going on showing what that earlier answer allowed. */
+export function isAuthorityRefusal(err: unknown): boolean {
+  return err instanceof GovernanceApiError
+    && ((err.status === 404 && err.code === 'not-found') || (err.status === 403 && err.code === 'permission-denied'));
+}
+
 // ----------------------------- transport -----------------------------
 
 /** The header that names an approved request when the SAME operation is repeated (§3 "Approval"). */

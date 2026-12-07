@@ -116,7 +116,11 @@ print(sum(1 for f in sys.stdin.buffer.read().split(b"\0") if f and os.path.lexis
       bandit_run() {
         local rc=0
         "$tools/bandit" -q -r "${py_targets[@]}" -x '*/.venv/*,*/node_modules/*,*/tests/*,*/e2e/*' \
-          -f json -o "$PE_REPORTS/bandit.json" || rc=$?
+          -f json -o "$PE_REPORTS/bandit.json" 2> "$PE_REPORTS/bandit.stderr.log" || rc=$?
+        # bandit's stderr is kept whole in bandit.stderr.log. Shown here: every line of it EXCEPT the per-word parser
+        # warnings about `# nosec` reasons (thousands of them, one per word), which are counted in one line instead —
+        # shown before the exit status is judged, so that a failing scan's messages are never lost.
+        python3 ci/scripts/bandit_stderr.py "$PE_REPORTS/bandit.stderr.log"
         [ "$rc" -le 1 ] || return "$rc"          # 1 = findings (the ratchet decides)
         python3 ci/scripts/ratchet.py bandit "$PE_REPORTS/bandit.json" ci/baselines/bandit.json "$PE_REPO_ROOT"
       }
@@ -166,15 +170,27 @@ print(sum(1 for f in sys.stdin.buffer.read().split(b"\0") if f and os.path.lexis
       ;;
     workflows)
       al="$(pe_tool actionlint "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" "$ACTIONLINT_SHA256" actionlint)"
-      command -v shellcheck >/dev/null || pe_log "shellcheck not installed: actionlint checks workflow syntax/expressions only (GitHub runners have it)"
+      # ShellCheck is not one of this script's pinned tools (no download is defined for it): it runs where the machine
+      # has it — the hosted runners do. Where it is absent, each check it would have made is recorded as NOT RUN, in
+      # the step table and in summary.json: `bash -n` (syntax) and actionlint's own checks are different checks and
+      # their `pass` says nothing about ShellCheck. On a hosted runner its absence FAILS the step instead: a hosted
+      # run is the one place these checks are made, and it must not go green without them.
+      shellcheck_absent() {      # STEP WHAT
+        if [ "$PE_IN_GHA" = "true" ]; then
+          pe_step "$1" bash -c 'echo "shellcheck is not installed on this CI runner: ShellCheck of $0 was NOT RUN"; exit 1' "$2"
+        else
+          pe_not_run "$1" "shellcheck is not installed on this machine: ShellCheck of $2 did not run (hosted CI runners have it)"
+        fi
+      }
       pe_step workflows-actionlint "$al" -color
+      command -v shellcheck >/dev/null || shellcheck_absent workflows-actionlint-shellcheck "the workflows' run: blocks (actionlint checked workflow syntax and expressions only)"
       pe_step lock-tools pe_setup_venv tools
       pe_step workflows-gate-parity "$(pe_venv tools)/bin/python" ci/scripts/pipeline_jobs.py --check
-      pe_step ci-scripts-syntax bash -c 'for f in ci/*.sh weespas-frontend/e2e/run-auth-e2e.sh; do bash -n "$f" || exit 1; done; echo "bash -n: ok"'
+      pe_step ci-scripts-syntax bash -c 'for f in ci/*.sh weespas-frontend/e2e/run-auth-e2e.sh; do bash -n "$f" || exit 1; done; echo "bash -n (syntax only — not ShellCheck): ok"'
       if command -v shellcheck >/dev/null; then
         pe_step ci-scripts-shellcheck shellcheck -x -S warning ci/*.sh
       else
-        pe_log "shellcheck not installed: ci/*.sh checked with bash -n only (CI runners have shellcheck)"
+        shellcheck_absent ci-scripts-shellcheck "ci/*.sh (they passed bash -n, a syntax check only)"
       fi
       ;;
     *) pe_die "unknown check '$check' (secrets deps sast config workflows)" ;;

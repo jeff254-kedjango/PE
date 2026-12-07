@@ -37,6 +37,8 @@ def _source_checks(name: str, src: dict, report: Report) -> None:
                status=gate(len(set(c for c in codes if c)) == 47 and all(codes)), dataset=ds, scope="47 counties",
                method="uniqueness of the source code field")
     srs = src["srs"]
+    if srs is None:     # every later area / distance treats these coordinates as EPSG:4326: that is never assumed
+        raise geo.CRSError(f"boundaries.{name}: the layer declares no CRS — refused (a CRS is never assumed)")
     try:
         srs.AutoIdentifyEPSG()
     except RuntimeError:

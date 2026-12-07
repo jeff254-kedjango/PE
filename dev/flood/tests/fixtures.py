@@ -118,7 +118,7 @@ def derived_root(root: Path, *, z=None, res=30.0, county="Nairobi", iso="KE-30",
 
 
 def rainfall_bundle(root: Path, *, providers=("tamsat",), months=("2020-03", "2020-04"), value_mm=None, gate="PASS",
-                    nodata_cells=(), source_override=None) -> Path:
+                    nodata_cells=(), source_override=None, crop_epsg=4326) -> Path:
     """A validated rainfall bundle whose crops cover the fixture grid. TAMSAT: monthly totals in mm on 0.0375°;
     IMERG: mean rate in mm/hr on 0.1°. `value_mm[month]` is the uniform value written (TAMSAT mm; IMERG mm/hr)."""
     specs = {"tamsat": ("rainfall_tamsat_v3_1_monthly", "rain.tamsat_v3_1", "mm", 0.0375, "tamsat_v3_1_monthly", "3.1"),
@@ -138,7 +138,7 @@ def rainfall_bundle(root: Path, *, providers=("tamsat",), months=("2020-03", "20
             for (r, c) in nodata_cells:
                 arr[r, c] = NODATA
             rel = f"processed/{dataset}/{prov}.{month}.tif"
-            p = raster(root / rel, arr, gt, epsg=4326, unit=unit)
+            p = raster(root / rel, arr, gt, epsg=crop_epsg, unit=unit)      # crop_epsg=None: a crop that declares NO CRS
             y, mth = int(month[:4]), int(month[5:7])
             nxt = f"{y + 1}-01-01" if mth == 12 else f"{y}-{mth + 1:02d}-01"
             files[rel] = {"sha256": sha(p), "bytes": p.stat().st_size}

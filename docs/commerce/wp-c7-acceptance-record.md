@@ -14,6 +14,12 @@
 > verified reviewer (the "who may accept" row below is superseded); `apply` with a stale entry is `partial`, exit 3;
 > a shop's `business_id` is now immutable at the database (`trg_shops_business_immutable`). The WP-C7 acceptance
 > tests were re-run on both passes with the change (counts in the hand-over report of 2026-12-05).
+>
+> *Reconciliation 2026-12-07 (documentation only):* the status paragraph above and the AC-C7-8 row say OD-27 and
+> OD-28 are "**open**" and that WP-C8 was "not started" — true on 2026-12-04, kept as that date's record, and **not
+> the current state**: the direction of OD-27 / OD-28 is Owner-approved and database isolation is in force since M7
+> ([tenant-isolation.md](tenant-isolation.md)); WP-C8 is implemented and tested by engineering
+> ([wp-c8-acceptance-record.md](wp-c8-acceptance-record.md)). Still open: OD-29 and the details of OD-30.
 
 ## 1. What was built
 
@@ -126,6 +132,6 @@ No test, floor, skip list or threshold was lowered or disabled.
 | A split is not driven end to end against the registry (merge and retirement are) | NOT VERIFIED end to end; unit-level only |
 | The web clients (`weespas-frontend`, the InSAR frontend) were not checked against a shop with `lat` / `lng` null, nor do they show `business_id` or the location details yet | NOT VERIFIED |
 | During a rolling deployment the previous release cannot create shops after the migration | operating note |
-| Who may accept a building review (today: the named operator running the tool) | open detail for WP-C8 — recorded under OD-30 |
+| Who may accept a building review (today: the named operator running the tool) | open detail for WP-C8 — recorded under OD-30. *(Superseded 2026-12-05 / 06: only an Owner-designated, Weespas-verified reviewer accepts, nobody is designated by default, and the database enforces it. Whether the business Owner or a Manager should confirm instead remains an open detail of OD-30.)* |
 | Retention and account-erasure rules for `businesses` and `business_identity_events` | not implemented (Commerce has none for sellers either); rows proposed for the privacy documents |
 | The agreement document itself is still not in the repository | unchanged (15 §0.2) |

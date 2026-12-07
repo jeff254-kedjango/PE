@@ -31,7 +31,15 @@ def main() -> int:
     if suite not in floors:
         print(f"test floor: no floor recorded for {suite!r} in {FLOORS.name} — add one")
         return 1
-    n, floor = count(report), floors[suite]
+    floor = floors[suite]
+    # A floor of 0 (or true, or "1679") would pass a suite that executed nothing: only a positive integer is a floor.
+    if type(floor) is not int or floor < 1:
+        print(f"test floor: the floor recorded for {suite!r} in {FLOORS.name} is {floor!r}, not a positive integer")
+        return 1
+    if not report.is_file():
+        print(f"test floor: {suite} has no report at {report} — the suite did not run to its end; nothing was counted")
+        return 1
+    n = count(report)
     if n < floor:
         print(f"test floor: {suite} executed {n} tests, FEWER than its floor of {floor} — "
               f"{floor - n} test(s) removed or not collected. Restore them, or lower the floor in a reviewed change.")

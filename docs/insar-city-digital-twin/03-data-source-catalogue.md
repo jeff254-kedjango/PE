@@ -153,7 +153,7 @@ downloaded for M8. Details: [20-m8-flood-hazard-screening.md](20-m8-flood-hazard
 | DS-FLD-008 Fathom | no (commercial) | no | — (part of the scenario-hazard dependency) |
 | DS-FLD-011 / DS-FLD-012 dams | no | no | — |
 | DS-FLD-014 urban drainage network | no (no source known; partner-dependent) | no | `unavailable` |
-| Independently mapped flood event extents (e.g. Sentinel-1 flood maps of a documented event) | **none** | no | `not_acquired` — CSI validation of every flood product is NOT VERIFIED |
+| Independently mapped flood event extents (e.g. Sentinel-1 flood maps of a documented event) | **none** | no | `not_acquired` — CSI validation of every flood product is **NOT VERIFIED — DATA-BLOCKED** (an Owner / external-data dependency; what such an extent must bring — source and method, event window, CRS and resolution, coverage footprint, licence and Owner authorisation, checksum, limitations — and the binary-extent rule that must be fixed first: [20 §1.7.1](20-m8-flood-hazard-screening.md#171-what-is-required-to-move-real-world-validation-forward)). No candidate dataset has been identified, verified or acquired |
 
 In-house product (not an external source): the M8 regional screening indices, twin data source
 `m8.flood_terrain_screening` (migration 0023) — derived from DS-ENV-001, the M3 processing extents and DS-FLD-015.

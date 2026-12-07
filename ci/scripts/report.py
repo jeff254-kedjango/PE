@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -23,6 +24,24 @@ def _junit(path: Path) -> dict:
         total["time"] += float(s.get("time", 0.0))
     total["passed"] = total["tests"] - total["failures"] - total["errors"] - total["skipped"]
     return total
+
+
+_PYTEST_END = re.compile(r"^=+ (.*\bin [0-9.]+s\b.*) =+$")
+
+
+def _deselected(log: Path) -> int | None:
+    """The number of tests pytest DESELECTED in the run whose output is `log` (its last summary line: "1679 passed,
+    3 deselected, … in 1723.71s"). A deselected test is not run and is not in the JUnit report, so no count taken from
+    that report shows it — "0 skipped" does not mean "everything collected ran". None: no pytest summary line to read
+    (another runner, or no log), which is "not known", never "0"."""
+    try:
+        ends = [m.group(1) for m in map(_PYTEST_END.match, log.read_text(errors="replace").splitlines()) if m]
+    except OSError:
+        return None
+    if not ends:
+        return None
+    found = re.search(r"\b(\d+) deselected\b", ends[-1])
+    return int(found.group(1)) if found else 0
 
 
 def _playwright(path: Path) -> dict | None:
@@ -45,6 +64,8 @@ def main() -> int:
             name, status, secs = line.split("\t")
             steps.append({"step": name, "status": status, "seconds": int(secs)})
     suites = {p.name.removesuffix(".junit.xml"): _junit(p) for p in sorted(reports.glob("*.junit.xml"))}
+    for name, r in suites.items():
+        r["deselected"] = _deselected(reports / f"{name}.log")       # beside the JUnit report: the step's own log
     for p in sorted(reports.glob("*.playwright.json")):
         r = _playwright(p)
         if r is not None:
@@ -53,14 +74,22 @@ def main() -> int:
     (reports / "summary.json").write_text(json.dumps({"steps": steps, "suites": suites}, indent=2))
 
     lines = ["| step | result | seconds |", "|---|---|---:|"]
-    lines += [f"| {s['step']} | {'✅ pass' if s['status'] == 'pass' else '❌ ' + s['status']} | {s['seconds']} |"
-              for s in steps]
+    # `NOT RUN` (ci/lib.sh pe_not_run): the check was not performed — neither a pass nor a failure, and shown as neither.
+    mark = lambda status: "✅ pass" if status == "pass" else "⚪ NOT RUN" if status == "NOT RUN" else "❌ " + status
+    lines += [f"| {s['step']} | {mark(s['status'])} | {s['seconds']} |" for s in steps]
+    not_run = [s["step"] for s in steps if s["status"] == "NOT RUN"]
+    if not_run:
+        lines += ["", f"NOT RUN — no result, not a pass: {', '.join(not_run)} (the reason is in each step's log)."]
     if suites:
-        lines += ["", "| suite | tests | passed | failed | errors | skipped | seconds |",
-                  "|---|---:|---:|---:|---:|---:|---:|"]
+        lines += ["", "| suite | tests | passed | failed | errors | skipped | deselected (not run) | seconds |",
+                  "|---|---:|---:|---:|---:|---:|---:|---:|"]
         lines += [f"| {n} | {r['tests']} | {r['passed']} | {r['failures']} | {r['errors']} | {r['skipped']}"
-                  f"{' (+' + str(r['flaky']) + ' flaky)' if r.get('flaky') else ''} | {r['time']:.0f} |"
+                  f"{' (+' + str(r['flaky']) + ' flaky)' if r.get('flaky') else ''}"
+                  f" | {'n/a' if r.get('deselected') is None else r['deselected']} | {r['time']:.0f} |"
                   for n, r in suites.items()]
+        if any(r.get("deselected") for r in suites.values()):
+            lines += ["", "Deselected tests were not run and are in none of the other columns (`tests` = executed); "
+                          "the step's log names them (`pe-guard: DESELECTED`)."]
     text = "\n".join(lines)
     print(text)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")

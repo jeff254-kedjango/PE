@@ -5,10 +5,18 @@
   risk R-02). The Commerce work package WP-C8 is recorded elsewhere.
 - **Status in one line:** a first flood-hazard **regional screening** capability is implemented and one real regional
   run exists for Nairobi, Mombasa and Nakuru. It is **not validated**: flood-extent skill (CSI, [05 §6.7](05-performance-and-quality-specification.md))
-  is **NOT VERIFIED** because no independently mapped event extent is acquired. Coastal inundation, scenario hazard with
+  is **NOT VERIFIED — DATA-BLOCKED** because no independently mapped event extent is acquired. Coastal inundation, scenario hazard with
   return periods, IMERG-forced products and drainage networks are **not produced**; each has an explicit coverage state.
 
 Nothing in this record is an Owner decision. Nothing was downloaded or acquired for it.
+
+> **Documentation note, 2026-12-07 (M8 follow-up hardening; no result was added or changed).** The M8 work described
+> here as "uncommitted" was committed as `6934d44`; the evidence cited below is that of 2026-12-06 and was not re-run
+> for this note. One wording is now used wherever this project states the real-world validation of the flood
+> products: **NOT VERIFIED — DATA-BLOCKED**. The acceptance summary is three separate lines
+> ([§1.11](#111-acceptance-summary--three-separate-lines)); what an observation must bring before the third line can
+> move is listed in [§1.7.1](#171-what-is-required-to-move-real-world-validation-forward). CSI ≥ 0.5 stays a
+> **provisional** target (05 §6.7; Project Owner's assignment of 2026-12-06, §4.5) and was not changed.
 
 ## 1. Flood section
 
@@ -211,8 +219,39 @@ product). A recorded default never replaces an existing record.
   — needs source id, event, date, mapping method, licence and authorisation, and the bundle of the scored run; it is
   refused when the observation is an input or a product of that run (a model is not scored against itself or its own
   construction data).
-- **Real-world result:** **NOT VERIFIED.** No independently mapped, authorised flood event extent is on disk. No CSI
-  was computed against any real observation. The threshold of 0.5 is provisional (05 §6.7).
+- **Real-world result:** **NOT VERIFIED — DATA-BLOCKED.** No independently mapped, authorised flood event extent is
+  on disk. No CSI was computed against any real observation. The threshold of 0.5 is provisional (05 §6.7).
+- **Synthetic result:** the harness is exercised on synthetic rasters only (§1.10). That is **synthetic engineering
+  verification** of the software — arithmetic, NoData handling, grid refusal, evidence-class rules. No synthetic score
+  is a measure of the skill of any flood product, and none is reported as one.
+
+#### 1.7.1 What is required to move real-world validation forward
+
+This is an **Owner / external-data dependency**. Engineering cannot satisfy it from the data on disk, and nothing
+below is claimed to exist or to be available. An observation that could support a CSI needs **all** of:
+
+1. **An independently mapped flood-event extent for a documented event inside the processed counties** (Nairobi,
+   Mombasa or Nakuru processing extents) — independent of this model's inputs, of its outputs and of any data used
+   to calibrate or tune it.
+2. **Source and mapping method** — e.g. a satellite-derived flood map or a surveyed extent — with who produced it.
+3. **The event's date / time window**, and the acquisition time of the observation within it.
+4. **Geometry in a stated CRS**, with its spatial resolution or minimum mapping unit.
+5. **The coverage footprint of the observation**, so that "not flooded" can be told from "not observed".
+6. **Licence, and the Project Owner's authorisation for this use.**
+7. **Provenance and a checksum** of the file as received.
+8. **Known limitations** — e.g. cloud, urban layover / shadow in radar, the permanent-water mask that was applied.
+
+And, separately from the observation:
+
+9. **An Owner-approved rule for deriving a binary flooded / not-flooded extent from a screening index.** The products
+   of this run are terrain indices and an upstream rainfall volume — **not flood extents**. A CSI compares two binary
+   extents, so a threshold on a named index (which layer, which value, which direction) has to be chosen. That rule
+   must be **fixed and recorded before the observation is looked at**; a threshold chosen after seeing the
+   observation would be a fit, not a validation. No such rule is approved, and engineering has not proposed a value.
+
+Until 1 – 9 exist the status stays **NOT VERIFIED — DATA-BLOCKED**; the harness refuses to record an
+`independent_real` validation without source, event, date, method, licence / authorisation and the scored run's
+bundle, and refuses an observation that is an input or a product of that run.
 
 ### 1.8 Twin integration
 
@@ -239,7 +278,7 @@ product). A recorded default never replaces an existing record.
 
 | Item | Blocked by |
 |---|---|
-| CSI acceptance (05 §6.7) | an independently mapped, authorised event extent (e.g. a Sentinel-1 flood map of a documented event) with licence and method |
+| CSI acceptance (05 §6.7) — **NOT VERIFIED — DATA-BLOCKED** | an independently mapped, authorised event extent (e.g. a Sentinel-1 flood map of a documented event) with licence and method, **and** an Owner-approved rule for deriving a binary extent from a screening index — the full list is §1.7.1. An Owner / external-data dependency |
 | Coastal inundation, Mombasa (07 M8 row) | DS-FLD-001 / DS-FLD-013: licence verification and acquisition (World Bank SFRA); tide / surge / sea-level scenario definitions |
 | Scenario hazard with return periods | county flood GIS (R-02) or a calibrated hydraulic model; drainage data (DS-FLD-014, partner-dependent); a frequency analysis |
 | IMERG-forced product | NASA Earthdata Login credentials (DS-FLD-010) |
@@ -257,7 +296,7 @@ counts): `~/.local/share/pe-evidence/m8-s7b1ace5/flood/`.
 
 | What | Result | Log |
 |---|---|---|
-| `dev/flood/tests` (system Python + GDAL; synthetic rasters): terrain indices against hand-computed values, NoData, missing-contribution propagation, determinism, the run (byte-identical repeats, grid / CRS / units / NoData, upstream catchment across a county boundary, scenario contract 100 %, provider separation, input provenance, refusals, accepted inputs never written), CSI and the validation harness | 33 tests, all pass | `dev-flood-unittest.log` |
+| `dev/flood/tests` (system Python + GDAL; synthetic rasters): terrain indices against hand-computed values, NoData, missing-contribution propagation, determinism, the run (byte-identical repeats, grid / CRS / units / NoData, upstream catchment across a county boundary, scenario contract 100 %, provider separation, input provenance, refusals, accepted inputs never written), CSI and the validation harness — **synthetic engineering verification**; the 9 CSI / harness tests (`CsiTests`) prove the software's arithmetic and refusal rules, not the skill of any product | 33 tests, all pass | `dev-flood-unittest.log` |
 | `twin/tests/test_ingest_flood.py` (migration 0023, database-level contract, ingestion, lineage, coverage states and transitions, refusals, preservation of M3 records) and `twin/tests/test_twin_api_flood.py` (state disclosure, scenario metadata, fail-closed) | 77 tests, all pass (68 + 9) | `twin-flood-tests.log` |
 | 14 existing twin test files that migration 0023 or the new routes touch (route inventory, upgrade tests, privileges, provisioning, M3 and rainfall ingestion, backup, API) | 234 tests: 232 pass after one count was corrected and re-run; **2 fail** in `tests/test_twin_api.py` — they fail on `7b1ace5` itself, independently of M8 (the session-authority answer and the restricted-read audit rows of migration 0021) | `twin-neighbour-tests.log`, `twin-neighbour-rerun-identity-evidence.log` |
 | Real run, three counties | exit 0; 15 COGs + 21 STAC documents; `flood verify`: 36 files intact | `real-run.log`, `real-run-verify.log` |
@@ -270,7 +309,18 @@ Not run:
 - **Ingestion of the real bundle into a twin database** — NOT RUN. No persistent twin database exists, and a disposable
   one would first need the real M3 generation, whose ingestion bundle is not on disk (re-running the M3 validation was
   out of scope). The ingestion path is tested with the bundle the real pipeline writes on synthetic terrain.
-- **CSI against a real event** — NOT VERIFIED (§1.7).
+- **CSI against a real event** — NOT VERIFIED — DATA-BLOCKED (§1.7, §1.7.1).
 - **IMERG on a real granule** — NOT RUN (no granule; synthetic crops only).
 
 Synthetic fixtures test the software. They are not observations and not validation of any flood product.
+
+### 1.11 Acceptance summary — three separate lines
+
+Added 2026-12-07 from the evidence of 2026-12-06 above (nothing re-run; no number is new). The three lines answer
+three different questions and are never merged: a PASS on line 1 or 2 says nothing about line 3.
+
+| # | Line | Status | Basis |
+|---|---|---|---|
+| 1 | **Processing / software tests** — does the software do what its specification says? | **PASS** | `dev/flood/tests` 33 of 33; `twin/tests/test_ingest_flood.py` + `test_twin_api_flood.py` 77 of 77 (68 + 9); the real three-county run exit 0, 36 files verified against the manifest, 38 of 38 files byte-identical when reproduced; the real bundle passes the twin's flood contract (§1.10). Of the 234 tests in the 14 neighbouring twin files, 2 in `tests/test_twin_api.py` failed — they are not flood tests and failed on `7b1ace5` itself (§1.10) |
+| 2 | **Synthetic scenario evaluation** — does the CSI harness compute and classify correctly on constructed rasters? | **Software verification only — not accuracy** (its tests are inside line 1's 33: the 9 `CsiTests`) | evidence class `synthetic_fixture`; the harness records acceptance **NOT VERIFIED** for a synthetic fixture whatever it scores (`test_a_synthetic_fixture_is_never_validation_whatever_it_scores`); the database refuses to store a synthetic fixture as validation (§1.5). No synthetic score is reported anywhere as flood-extent skill |
+| 3 | **Independent real-world validation** — flood-extent CSI ≥ 0.5 (provisional, 05 §6.7) against an independently mapped event extent | **NOT VERIFIED — DATA-BLOCKED** | no independently mapped, authorised event extent exists on disk; no CSI was computed against a real observation; no binary-extent rule is approved. Requirements: §1.7.1. Owner / external-data dependency |

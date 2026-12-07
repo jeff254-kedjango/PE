@@ -23,6 +23,15 @@
 > **not decided** by WP-C7 — it delivers the evidence, the decision stays the owner's
 > ([§5](#5-wp-c7--m7-commerce-identity-foundation) AC-C7-8, [§16](#16-open-owner-decisions)). The allocation M7 – M13
 > and every exclusion are unchanged.
+>
+> **Reconciliation 2026-12-07 (documentation only; M8 follow-up hardening).** Statements in this plan dated
+> 2026-12-04 that OD-27 / OD-28 are "open", "not decided" or "still open", that database isolation is "MISSING" /
+> "no RLS", and that WP-C8 is "not" implemented are the record of that date. The current state, kept in four
+> separate kinds: **implemented** — database tenant isolation (M7) and WP-C8's memberships, permission engine,
+> approvals, decision log and purpose records (M8, backend and database), under the safe minimum; **tested by
+> engineering, not accepted by the Owner** — [§6.1](#61-wp-c8--status-record-2026-12-07); **proposed, not in force**
+> — the permission-grid proposal for OD-29; **unresolved Owner decisions** — OD-29, the details of OD-30, OD-31 …
+> OD-39. The *direction* of OD-27 / OD-28 is Owner-approved (§16, reconciliation of 2026-12-06) and is not reopened.
 
 Contents: [0](#0-authority-sources-and-how-to-read-this-plan) authority and sources ·
 [1](#1-product-vision-and-principles-agreed) principles · [2](#2-domain-identity-and-relationships) domain identity ·
@@ -194,6 +203,16 @@ re-pointing a shop; *Tenant isolation, database level* — still **MISSING** (me
 `business_id` (the route is `GET /insar/shops/by-building?wsp_id=…`, a query parameter — this plan's
 `/by-building/{wsp_id}` spelling in AC-C7-3 was never the route's). Evidence: §5.1.
 
+**Reconciliation 2026-12-07.** Two rows of the paragraph above are no longer the current state (it stays as the
+record of 2026-12-04): *Tenant isolation, database level* — **IMPLEMENTED** since M7 (2026-12-05 / 06) on the
+Owner-approved direction: row-level security ENABLED and FORCED on every Commerce table, a database-verified
+principal, five purpose roles ([`tenant-isolation.md`](../commerce/tenant-isolation.md)); the test that asserted the
+absence of row security was replaced by tests of its presence. *Roles Owner / Manager / Staff, duty profiles,
+approvals, permission catalogue* — **PARTIAL**: memberships, the engine, approvals and the catalogue are built and
+tested (M8, [`shop-governance.md`](../commerce/shop-governance.md)) under the **safe minimum** — every Staff
+duty-profile bundle is empty and no operation is approval-required until the Owner approves a grid (OD-29); members
+do not yet operate the M7 seller routes (WP-C9 / WP-C10).
+
 ---
 
 ## 4. The sequence M7 – M13
@@ -246,6 +265,8 @@ every later package builds on them.
 owner decision, which a work package cannot deliver. WP-C7's deliverable is the **spike and its evidence**; OD-27 and
 OD-28 remain open owner decisions (latest safe point unchanged: before WP-C8 builds database isolation in M8). The
 sequence and the placements above are unchanged.
+*(State of 2026-12-04. The direction of OD-27 / OD-28 has since been approved by the Owner and implemented in M7,
+ahead of WP-C8 — §16, reconciliation of 2026-12-06.)*
 
 ---
 
@@ -307,6 +328,8 @@ sequence and the placements above are unchanged.
       *Corrected 2026-12-04:* a decision of the owner is not something the work package can pass or fail.
       **AC-C7-8 is: the isolation spike and the evidence the owner needs for OD-27 / OD-28 are delivered** (measured
       options, a recommendation, the exact decisions requested). OD-27 and OD-28 stay open until the owner decides.
+      *(2026-12-07: the Owner has since approved their direction — §16. Item 12 below is likewise the state of
+      2026-12-04.)*
 11. **Verification.** `commerce/tests/test_business_identity.py` (AC-C7-1 … 5), `test_shop_location.py`,
     `test_business_migration.py` (AC-C7-7, SQLite and PostgreSQL), `dev/e2e/ws2_identity_e2e.py` extended (AC-C7-6),
     `ci/test-backend.sh commerce` both passes.
@@ -466,6 +489,40 @@ outcome**: `building_references apply` reports `status: partial` and exits 3 whe
     delegation is a time-bounded membership-scoped grant on top of it.
 - **Evidence.** Suite reports including the database-level isolation tests; the permission catalogue as a generated
   document; privacy traceability updated. **Exclusions.** No financial delegation (WP-C10); no customer-facing change.
+
+### 6.1 WP-C8 — status record (2026-12-07)
+
+Engineering record, not an acceptance by the Project Owner. The full record, with the evidence log of every row, is
+[`docs/commerce/wp-c8-acceptance-record.md`](../commerce/wp-c8-acceptance-record.md) (tests executed 2026-12-06 on
+`7b1ace5` + the then-uncommitted work, committed as `6934d44`; not re-run for this note). §6 above is the plan as
+written on 2026-12-04 and is unchanged.
+
+| Criterion | Recorded status | Tests (all in `commerce/tests/`; each file and function exists at `6934d44`) |
+|---|---|---|
+| AC-C8-1 | PASS | `test_tenant_isolation_api.py` (4) |
+| AC-C8-2 | PASS | `test_governance_isolation_postgres.py::test_ac_c8_2_…`; M7 tables: `test_tenant_isolation_postgres.py` |
+| AC-C8-3 | **NOT VERIFIED as written**; PASS for what is tested | `test_public_discovery_fields.py` (4). Fields that were public before WP-C8 and are not in §14.2's list remain; removing them is a customer-facing change and the Owner's decision |
+| AC-C8-4 | PASS | `test_governance_isolation_postgres.py::test_ac_c8_4_one_thousand_interleaved_requests_of_two_shops_on_a_shared_pool_leak_nothing` |
+| AC-C8-5 | PASS | `test_revocation_midsession.py` (3); `test_governance_isolation_postgres.py::test_ac_c8_5_…` (2) |
+| AC-C8-6 | PASS | `test_permission_coverage.py` (7); the application refuses to import with an undeclared route |
+| AC-C8-7 | PASS for the **mechanism only** | `test_permission_engine.py::test_ac_c8_7_…` (7) — on a probe route under a test-only grid: no production route is approval-required under the safe minimum |
+| AC-C8-8 | PASS | `test_governance_isolation_postgres.py::test_ac_c8_8_…` (3) |
+
+**Item 11 of §6 names test files as planned; three were built under other names.** `postgres/test_tenant_isolation_db.py`
+→ `test_tenant_isolation_postgres.py` and `test_governance_isolation_postgres.py`; `test_pool_context_isolation.py` →
+the pool tests inside those two files; the others exist as named. "Cross-service revocation suite extended" and the
+seller-console screens (item 9) are **not** covered by the WP-C8 acceptance record: it records `ci/test-cross-service.sh`
+and the browser suites as NOT RUN by that workstream.
+
+**Policy and decisions.** In force: the **safe minimum** of item 12 (Owner: governance; Manager: operations within the
+scope of the membership; Staff: by duty profile, every bundle empty; nothing financial delegable) — an engineering
+default, not an approved policy. **Proposed, awaiting the Owner:** the generated permission-grid proposal
+([`permission-grid-proposal.md`](../commerce/permission-grid-proposal.md)) — marked NOT POLICY and refused by the
+loader; it is a proposal for OD-29, not the grid. **Unresolved:** OD-29; the details of OD-30 (the safe-minimum choice
+made for each: [`shop-governance.md` §6](../commerce/shop-governance.md)); whether the public fields outside §14.2
+stay public. **Settled, not re-asked:** the direction of OD-27 / OD-28; the business Owner may appoint or replace the
+Manager and reads financial records read-only. **Open defect carried from M7:** the heartbeat 500 of the acceptance
+record §4 no. 2.
 
 ## 7. WP-C9 — M9: Core shop operations
 
@@ -820,6 +877,15 @@ by the runs in the [record](../commerce/wp-c7-acceptance-record.md)):
 | F-07 | PARTIAL | IMPLEMENTED, with one stated limit | own keys enforced in the service and by unique indexes; a business without a registration reference has no key; AC-C7-5 |
 | F-08 | PARTIAL | PARTIAL — the M7 part IMPLEMENTED | the Owner is the owner of the business / shop account, not of a building, and is the only role (owner-only control). Appointing or replacing the Manager and read-only access to financial records are the Owner's **agreed** authority (not open); their implementation, with Manager / Staff, is WP-C8 (M8) |
 
+**F-08 … F-17 after M7 isolation and WP-C8 (note of 2026-12-07).** For these rows too the "Status today" column
+is the baseline of 2026-12-04; in particular F-15's "MISSING — no RLS (asserted)" and F-16's "no service identities"
+are no longer the state of the code (row-level security and five purpose roles exist since M7). This note assigns no
+new per-feature status: what is implemented, what its tests show, and what waits for the Owner are in
+[§6.1](#61-wp-c8--status-record-2026-12-07) and the acceptance record. Not delivered by WP-C8, by its own record:
+members operating the M7 seller routes (F-09's operations, WP-C9 / WP-C10), non-empty duty-profile bundles (F-10,
+OD-29), a production operation that requires approval and a PIN (F-11, OD-29), delegation (F-17's delegation part,
+WP-C10).
+
 ---
 
 ## 13. Architecture and integration
@@ -863,7 +929,7 @@ cross-shop service its own least-privilege identity and an auditable purpose.
 
 | Requirement | Package | Existing record |
 |---|---|---|
-| Shop data private by default; cross-shop denial at API **and** database | WP-C8 | PRIV-SHOP-01, -02 (PASS, application level), PRIV-SHOP-06 (AWAITING APPROVAL → OD-27) |
+| Shop data private by default; cross-shop denial at API **and** database | WP-C8 | PRIV-SHOP-01, -02 (PASS, application level), PRIV-SHOP-06 (AWAITING APPROVAL → OD-27) *(record of 2026-12-04; database enforcement is built since M7 on the Owner-approved OD-27 direction — the status of the PRIV-SHOP-06 row itself is kept in `docs/privacy/privacy-traceability.md`)* |
 | Financial delegates | WP-C10 | PRIV-SHOP-05 (FUTURE) |
 | Published fields of a listed shop (credit profile) | WP-C11 if wanted | PRIV-SHOP-04 (AWAITING APPROVAL, OD-25) |
 | Viewer phone to shop owner on follow | WP-C12 (presence / contact rules) | PRIV-SHOP-07 (PARTIAL, OD-25) |
@@ -911,9 +977,9 @@ Summary:
 
 | ID | Decision | Affects | Latest safe point | Proceeds meanwhile |
 |---|---|---|---|---|
-| OD-27 | Database tenant-isolation mechanism for Commerce (the PRIV-SHOP-06 question, until now parked under OD-22) | WP-C8 | end of M7 | WP-C7; isolation spike |
-| OD-28 | `commerce_app` grants after isolation; cross-shop service identities and purposes | WP-C8 | end of M7 | WP-C7 |
-| OD-29 | Detailed permission catalogue Owner / Manager / Staff (and profiles) | WP-C8 – C12 | start of M8 | engine + minimal catalogue |
+| OD-27 | Database tenant-isolation mechanism for Commerce (the PRIV-SHOP-06 question, until now parked under OD-22) *(row of 2026-12-04; **direction approved by the Owner and implemented in M7** — reconciliation below)* | WP-C8 | end of M7 | WP-C7; isolation spike |
+| OD-28 | `commerce_app` grants after isolation; cross-shop service identities and purposes *(row of 2026-12-04; **direction approved by the Owner and implemented in M7** — reconciliation below)* | WP-C8 | end of M7 | WP-C7 |
+| OD-29 | Detailed permission catalogue Owner / Manager / Staff (and profiles) — **OPEN**; *2026-12-07:* engineering delivered a proposal (generated, marked NOT POLICY, loaded by nothing); it is not approved | WP-C8 – C12 | start of M8 | engine + minimal catalogue (the safe minimum, in force) |
 | OD-30 | ~~Manager appointment / removal authority~~ *(corrected 2026-12-04: the authority is **established** — the business Owner appoints or replaces the Manager, and reads financial records read-only; it is not open)*. Open: the detailed governance rules, and who may grant which permission | WP-C8 | start of M8 | Owner-only appointment |
 | OD-31 | Delegation caps, transaction limits, shifts, extra approvals | WP-C10 | start of M10 | mechanism without caps beyond scope, time and the Manager's authority |
 | OD-32 | WeeStock protected source records and immutable fields | WP-C10 | start of M10 | receipts + order events stay append-only |
@@ -937,6 +1003,14 @@ records, cross-shop access only through explicitly authorised purposes, no gener
 implemented (M7; [`docs/commerce/tenant-isolation.md`](../commerce/tenant-isolation.md)) and WP-C8 builds on it. The
 implementation details the Owner did not separately rule on are listed in the register entries. Still open for
 WP-C8: **OD-29** (the detailed permission grid) and the **details of OD-30**.
+
+*Precision added 2026-12-07.* "Approved … on 2026-12-05" above is the date of the earliest written record available
+to engineering — the Project Owner's M7 engineering-hardening assignment of 2026-12-05, which already speaks of "the
+Owner-approved OD-27/OD-28 tenant-isolation design". No separate approval document with its own date is in the
+repository; the approval is therefore dated "on or before 2026-12-05", and no other date is asserted. The open
+details of OD-30 are: how many Managers; whether a Manager may appoint a Manager; removal notice and hand-over; what
+happens to grants after a removal; who accepts a shop-building review (today, unchanged: the Owner-designated
+reviewer of M7). WP-C8 was built on the safe minimum for each ([§6.1](#61-wp-c8--status-record-2026-12-07)).
 
 Already open and referenced, not re-decided: OD-21 (ADC in M13), OD-22 (privacy policy status; its Commerce
 scheduling gap is answered for Commerce by this plan), OD-23 (exceptional access), OD-24 (retention), OD-25 (contact

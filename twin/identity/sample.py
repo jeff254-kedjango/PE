@@ -60,7 +60,7 @@ def build_sample(run_dir: Path, out_dir: Path, *, candidates: int = 100_000, see
             SELECT candidate_id, county_key, sources, candidate_status FROM (
                 SELECT *, row_number() OVER (PARTITION BY county_key, sources, candidate_status ORDER BY {h}candidate_id), candidate_id) AS k,
                        count(*) OVER (PARTITION BY county_key, sources, candidate_status) AS n FROM cand)
-             WHERE k <= least(n, greatest({int(min_per_stratum)}, ceil({int(candidates)} * n / {total}::DOUBLE)))""")   # nosec B608: DuckDB statement; `h` is md5('<seed quoted by _q>' || …, the three numbers are int()/a count(*) result
+             WHERE k <= least(n, greatest({int(min_per_stratum)}, ceil({int(candidates)} * n / {total}::DOUBLE)))""")   # nosec B608: DuckDB statement; `h` is a digest of '<seed quoted by _q>' || …, the three numbers are int()/a count(*) result
         con.execute("CREATE TABLE core_fp AS SELECT footprint_id FROM mem SEMI JOIN core USING (candidate_id)")
         con.execute(f"""CREATE TABLE touch AS SELECT pair_id, a_footprint_id, b_footprint_id
                           FROM read_parquet('{r}/diagnostics/match_pairs/*.parquet') p
@@ -73,7 +73,7 @@ def build_sample(run_dir: Path, out_dir: Path, *, candidates: int = 100_000, see
         con.execute(f"""INSERT INTO s_fp SELECT footprint_id FROM (
                             SELECT footprint_id, row_number() OVER (PARTITION BY source_key ORDER BY {h}footprint_id), footprint_id) AS k
                               FROM read_parquet('{r}/inventory/source_footprints/*/*.parquet') WHERE status = 'excluded')
-                         WHERE k <= {int(excluded_per_source)}""")   # nosec B608: DuckDB statement; `r` is the run directory path with quotes doubled by _q, `h` is md5('<seed quoted by _q>' || …, the limit is int()
+                         WHERE k <= {int(excluded_per_source)}""")   # nosec B608: DuckDB statement; `r` is the run directory path with quotes doubled by _q, `h` is a digest of '<seed quoted by _q>' || …, the limit is int()
         con.execute(f"""CREATE TABLE s_pair AS SELECT pair_id FROM read_parquet('{r}/diagnostics/match_pairs/*.parquet')
                          WHERE a_footprint_id IN (SELECT footprint_id FROM s_fp) AND b_footprint_id IN (SELECT footprint_id FROM s_fp)""")   # nosec B608: DuckDB statement; only `r` is the run directory path with quotes doubled by _q, inside a string literal
         left_out = con.execute(f"""SELECT count(*) FROM read_parquet('{r}/diagnostics/match_pairs/*.parquet')
@@ -88,7 +88,7 @@ def build_sample(run_dir: Path, out_dir: Path, *, candidates: int = 100_000, see
                             SELECT occurrence_key, row_number() OVER (PARTITION BY source_key ORDER BY {h}occurrence_key), occurrence_key) AS k
                               FROM read_parquet('{r}/inventory/source_occurrences/*/*.parquet')
                              WHERE record_disposition = 'outside_processing_extent')
-                         WHERE k <= {int(outside_per_source)}""")   # nosec B608: DuckDB statement; `r` is the run directory path with quotes doubled by _q, `h` is md5('<seed quoted by _q>' || …, the limit is int()
+                         WHERE k <= {int(outside_per_source)}""")   # nosec B608: DuckDB statement; `r` is the run directory path with quotes doubled by _q, `h` is a digest of '<seed quoted by _q>' || …, the limit is int()
         keep = {"source_footprints": "footprint_id IN (SELECT footprint_id FROM s_fp)",
                 "source_occurrences": "occurrence_key IN (SELECT occurrence_key FROM s_occ)",
                 "building_candidates": "candidate_id IN (SELECT candidate_id FROM s_cand)",

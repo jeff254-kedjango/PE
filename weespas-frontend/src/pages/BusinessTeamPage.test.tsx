@@ -23,7 +23,7 @@ import { useCommerceSession } from "../hooks/useCommerceSession";
 import { GOVERNANCE_NETWORK_FUNCTIONS } from "../test-utils/governanceMock";
 
 import {
-  BUSINESS, MANAGER, OWNER, SESSION, authority, catalogue, invitation, member, myMemberships, ownerMember,
+  BUSINESS, MANAGER, OWNER, POLICY, SESSION, authority, catalogue, invitation, member, myMemberships, ownerMember,
   permissionsMine, refusal, renderTeam,
 } from "../test-utils/governanceHarness";
 import BusinessTeamPage from "./BusinessTeamPage";
@@ -192,6 +192,40 @@ describe("BusinessTeamPage — the Owner", () => {
     const alert = await screen.findByTestId("team-refusal");
     expect(alert).toHaveTextContent("Couldn’t load the members. Your role does not allow this (permission: staff.member.read).");
     expect(screen.queryByTestId("members-table")).not.toBeInTheDocument();
+  });
+
+  it("authority lost in between (a management request answered 404): the page asks again and shows the refusal — no role, no tabs, no rows", async () => {
+    // The page was drawn from an introspection answer that allowed everything …
+    mockMine.mockResolvedValueOnce(permissionsMine("owner"));
+    // … and the backend now answers the uniform 404 to every request about this business.
+    mockMine.mockRejectedValue(refusal(404, "not-found"));
+    mockInvitations.mockRejectedValue(refusal(404, "not-found"));
+    renderPage();
+    await screen.findByTestId("members-table");
+    expect(screen.getByTestId("business-team-role")).toHaveTextContent("your role: Owner");
+    tab("Invitations");
+    await waitFor(() => expect(screen.queryByRole("tablist")).not.toBeInTheDocument());
+    const alert = screen.getByTestId("team-refusal");
+    expect(alert).toHaveAttribute("data-code", "not-found");
+    expect(alert).toHaveTextContent("This page cannot be shown.");
+    expect(screen.queryByTestId("business-team-role")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("members-table")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("invite-form")).not.toBeInTheDocument();
+    expect(mockMine).toHaveBeenCalledTimes(2);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [POLICY, true],
+    ["approved grid (OWNER-REF-1)", false],
+  ])("the invite form labels the Manager rule as awaiting the Owner only when the backend’s policy says so (%s)", async (policy, shown) => {
+    mockMine.mockResolvedValue(permissionsMine("owner", { policy }));
+    renderPage();
+    await screen.findByTestId("members-table");
+    tab("Invitations");
+    fireEvent.click(screen.getByRole("radio", { name: /Manager/ }));
+    expect(screen.getByTestId("invite-manager-note")).toBeInTheDocument();
+    expect(screen.queryAllByTestId("invite-manager-provisional")).toHaveLength(shown ? 1 : 0);
   });
 
   it("the backend’s refusal of an invitation is shown even though the form was offered", async () => {

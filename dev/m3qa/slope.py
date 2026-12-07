@@ -301,7 +301,7 @@ def validate_file(slope_path: Path, dem_path: Path, extent_wgs84, block_rows: in
         rr = rb.ReadAsArray(0, r0, xs, h)
         valid = arr != nod
         bgt = (gt[0], gt[1], 0.0, gt[3] + r0 * gt[5], 0.0, gt[5])
-        mask = geo.mask_for_window(ext_utm, bgt, xs, h, s.GetProjection())
+        mask = geo.mask_for_window(ext_utm, bgt, xs, h, s.GetProjection(), geom_srs=geo.srs_epsg(EPSG), what=Path(slope_path).name)
         n += arr.size
         n_valid += int(valid.sum())
         n_ext += int(mask.sum())

@@ -12,7 +12,7 @@ locked decisions). Project overview: [`../README.md`](../README.md).
 
 **Development plan.** Commerce's next development is planned as one work package in each milestone M7 – M13 (owner
 directive 2026-12-04): [15 — Commerce development plan](../docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md)
-(what each milestone builds, its acceptance criteria and tests, the open decisions OD-27 … OD-39). The status table
+(what each milestone builds, its acceptance criteria and tests, the decisions OD-27 … OD-39 — the direction of OD-27 / OD-28 and the Owner's authority in OD-30 are settled, the others open). The status table
 below is the implementation as it stands; the plan's §3 maps it to the agreed product direction.
 
 **M7 — WP-C7, Commerce identity foundation (implemented 2026-12-04).** Building, business and shop location are three
@@ -20,6 +20,7 @@ identities: [what was built and how it was verified](../docs/commerce/wp-c7-acce
 permissions, database tenant isolation, operations, money, discovery, shop floor, reputation) are **not** implemented.
 The tenant-isolation mechanism is still the owner's decision (OD-27 / OD-28):
 [isolation design spike — evidence and options](../docs/commerce/isolation-options.md).
+*(The paragraph above is the state of 2026-12-04, kept as history; it is superseded by the next one.)*
 
 **M8 — WP-C8, shop governance, permissions and tenant isolation (backend + database; implemented 2026-12-06, not
 accepted by the owner).** Memberships (Manager / Staff with a duty profile; the Owner stays
@@ -34,6 +35,17 @@ The paragraph above predates it: database tenant isolation (OD-27 / OD-28) is in
 ([tenant-isolation.md](../docs/commerce/tenant-isolation.md)); roles and permissions are WP-C8; **not** implemented
 are M9 – M13 (operations by members, money, delegation, discovery, shop floor, reputation).
 
+Four things, kept apart (2026-12-07): **implemented** — the above, under the **safe minimum** (Owner: governance;
+Manager: operations within the scope of the membership; Staff: the duty profile, every bundle empty; nothing financial
+delegable). **Tested** by engineering, not accepted by the Owner — AC-C8-1, -2, -4, -5, -6, -8 PASS; AC-C8-7 PASS for
+the mechanism only (a probe route under a test-only grid: no production route is approval-required under the safe
+minimum); AC-C8-3 NOT VERIFIED as written. **Proposed, not in force** — the permission-grid proposal (a proposal for
+the Owner, loaded by nothing). **Unresolved Owner decisions** — OD-29 (the grid) and the details of OD-30 (Manager
+count, Manager-appoints-Manager, removal notice and hand-over, grants after removal, who accepts a building review).
+Settled and not re-asked: the direction of OD-27 / OD-28; the business Owner may appoint or replace the Manager and
+reads financial records read-only. Known open defect: a signed-in visitor's heartbeat reusing another signed-in
+visitor's `session_id` answers 500 on PostgreSQL (acceptance record §4).
+
 ## Status
 
 | Area | State |
@@ -44,9 +56,9 @@ are M9 – M13 (operations by members, money, delegation, discovery, shop floor,
 | Settlement and orders (`orders.py`) | **Partially implemented**: the ledger and state machine are in place, with append-only `order_events` / `receipts` and a Redis denylist that fails closed; the payment rail is a **stub** (no live M-Pesa) |
 | WeesStock discovery and analytics (`weesstock.py`) | **Implemented** as discovery and analytics only: nothing transacts |
 | Authentication | every protected request checks the Weespas session authority (`POST /internal/auth/introspect`, `SECURITY.md` §11.12); 503 when it is unreachable or not configured. In production the service refuses to start without its JWT public key |
-| Database roles | `commerce_owner` / `commerce_migrator` / `commerce_app` (DML only; `ops/README.md`); schema changed only by `python -m PE.commerce.scripts.db_migrate` (credential `COMMERCE_MIGRATION_DATABASE_URL`); verify-only start-up in production |
-| Shop governance (M8 / WP-C8: `routers/governance.py`, `core/permissions.py`, `core/shop_context.py`, `services/memberships.py`, `services/authorisation.py`, `services/attribution.py`, `models/governance.py`, `core/rls_governance.py`) | **Implemented and tested** (2026-12-06, backend + database): memberships and invitations, the permission engine (allowed / denied / approval-required) with the **safe-minimum** policy, approvals, the decision log, policies and guards for the five new tables, a purpose record for every cross-shop service operation. **Not implemented:** the seller-console screens; members operating the M7 seller routes (WP-C9 / WP-C10); financial delegation (WP-C10); an Owner-approved grid (OD-29) |
-| Business / shop-location identity (M7, `routers/businesses.py`, `services/businesses.py`, `models/business.py`) | **Implemented and verified** (2026-12-04): `businesses` (`business_id`), every shop in exactly one business, shop-location details, shops without a point, duplicate rules by the entity's own key, owner-only control, building changes reported for review. **Not implemented:** Manager / Staff roles (M8), database-level isolation between shops (M8, mechanism undecided) |
+| Database roles | `commerce_owner` / `commerce_migrator` / `commerce_app` (DML only, bound by row-level security; `ops/README.md`) and, since M7, five purpose roles for cross-shop operations (`commerce_sweeper`, `commerce_references`, `commerce_staff`, `commerce_ranking`, `commerce_weesstock`); schema changed only by `python -m PE.commerce.scripts.db_migrate` (credential `COMMERCE_MIGRATION_DATABASE_URL`); verify-only start-up in production |
+| Shop governance (M8 / WP-C8: `routers/governance.py`, `core/permissions.py`, `core/shop_context.py`, `services/memberships.py`, `services/authorisation.py`, `services/attribution.py`, `models/governance.py`, `core/rls_governance.py`) | **Implemented and tested** (2026-12-06, backend + database): memberships and invitations, the permission engine (allowed / denied / approval-required) with the **safe-minimum** policy, approvals, the decision log, policies and guards for the five new tables, a purpose record for every cross-shop service operation. **Not implemented:** the seller-console screens *(as of the backend work of 2026-12-06; team screens have since been added in `weespas-frontend` — `BusinessTeamPage`, `ShopTeamPage` — and are verified by the frontend workstream, not by the WP-C8 acceptance record)*; members operating the M7 seller routes (WP-C9 / WP-C10); financial delegation (WP-C10); an Owner-approved grid (OD-29) |
+| Business / shop-location identity (M7, `routers/businesses.py`, `services/businesses.py`, `models/business.py`) | **Implemented and verified** (2026-12-04): `businesses` (`business_id`), every shop in exactly one business, shop-location details, shops without a point, duplicate rules by the entity's own key, owner-only control, building changes reported for review. **Not implemented:** Manager / Staff roles (M8), database-level isolation between shops (M8, mechanism undecided) *(state of 2026-12-04; since then both are built — database isolation in M7 on the Owner-approved direction, Manager / Staff memberships in M8: the rows above and the bullet "Tenant isolation at the database" below)* |
 
 ## Building, business, shop location (M7)
 
@@ -60,7 +72,8 @@ are M9 – M13 (operations by members, money, delegation, discovery, shop floor,
   have no shop; a shop may have no building and no point. A shop without a point is in no building, is not listed by
   building discovery and cannot hold listings (a listing carries its shop's position).
 - **Being in a building is not owning it.** Commerce has no building-ownership field. The Owner here is the owner of
-  the business / shop account. Roles other than the owner do not exist yet (M8).
+  the business / shop account. Roles other than the owner do not exist yet (M8) *(written 2026-12-04; Manager and
+  Staff memberships exist since WP-C8 — they hold no building or business ownership either)*.
 - **Duplicates are decided on the entity's own key**: a business by (owner, registration reference — compared as
   letters and digits only); a shop location by (business, building, floor, unit) once it is linked to a building and
   states a floor or a unit. `wsp_id` alone is never unique: two shops in one building are two shops. A business
@@ -71,7 +84,8 @@ are M9 – M13 (operations by members, money, delegation, discovery, shop floor,
   discovery, which lists linked shops — its floor, unit, shop number, entrance and wayfinding text.
 - **A building event never moves a shop or merges businesses.** When the registry merges, splits or retires a
   building, `building_references apply` does not point the shop at another building: it reports the change
-  (`review_required`, `building_changes` in its summary; a row in `shop_building_reviews`) and a named person accepts
+  (`review_required`, `building_changes` in its summary; a row in `shop_building_reviews`) and a named person — since
+  2026-12-05 only an Owner-designated, Weespas-verified reviewer (see "Who may accept a building review" below) — accepts
   it for that one shop (`building_references reviews` / `accept REVIEW_ID --actor …`). A shop whose building simply
   ended becomes explicitly not linked and is reported too. No path touches `shops.business_id`.
 - **A twin result is applied to the shop state it was exported for** (hardening of 2026-12-05). Every exported
@@ -159,7 +173,10 @@ node commerce/e2e/run_all.js     # live checks against a running stack (commerce
   the parties; one owner never reads another's shop; staff and administrators have no route to a shop's finances;
   a shop is listed on WeStock only by its owner's switch (default off) — all enforced in the application and tested.
   Not implemented: financial delegates and shop managers (resource-level grants); database-level isolation between
-  shops (one runtime role reads every shop's rows — measured in the M7 spike; the mechanism is OD-27, undecided). Awaiting the owner: which figures a WeStock listing publishes,
+  shops (one runtime role reads every shop's rows — measured in the M7 spike; the mechanism is OD-27, undecided).
+  *(That sentence is the state of 2026-12-04. Now: database-level isolation between shops is in force since M7 on the
+  Owner-approved OD-27 / OD-28 direction; Manager / Staff memberships exist since M8 but do not yet operate the seller
+  routes; financial delegates are still not implemented — WP-C10.)* Awaiting the owner: which figures a WeStock listing publishes,
   and an explicit viewer setting for sharing a phone number with a shop (today: following the shop). See
   [`privacy-traceability.md`](../docs/privacy/privacy-traceability.md) PRIV-SHOP-01 … 07.
 - The demo seeders (`dev/commerce-*-demo.sh`) fabricate synthetic sellers and are double-gated off in production.

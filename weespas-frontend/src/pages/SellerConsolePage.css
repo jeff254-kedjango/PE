@@ -7,7 +7,11 @@
                                 sized for a single column and squeezed the new LEFT column below
                                 the width where the rank number and radius slider can breathe. */
   margin: 0 auto;
-  padding: var(--space-6) var(--space-5) var(--space-10);
+  /* Top padding clears the FIXED navbar (--navbar-total: the 64px row plus its own padding ≈ 88px), as
+     TradePage does. Without it the console header — the title and its links, the staff-and-roles entries
+     ("Manage people", "My roles") among them — and the heading of every team page lay UNDER the navbar,
+     where a pointer cannot reach them (found by e2e/team-governance.e2e.cjs, 2026-12-07). */
+  padding: calc(var(--navbar-total, 88px) + var(--space-6)) var(--space-5) var(--space-10);
 }
 
 /* ── Two-column layout (§8 Chunk B) ────────────────────────────────────────
@@ -74,6 +78,6 @@
   justify-items: center;
   gap: var(--space-4);
   text-align: center;
-  padding: var(--space-10) var(--space-5);
+  padding: calc(var(--navbar-total, 88px) + var(--space-10)) var(--space-5) var(--space-10);
 }
 

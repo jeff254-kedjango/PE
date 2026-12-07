@@ -79,10 +79,10 @@ FUNCTIONS: tuple[str, ...] = (
 
 P = "(SELECT commerce_principal())"
 VS = "(SELECT commerce_view_session())"
-MY_SELLERS = f"(SELECT s.id FROM sellers s WHERE s.user_uuid = {P})"  # nosec B608: policy predicate built from module constants only; the principal is a bound set_config parameter
-MY_BUSINESSES = f"(SELECT b.id FROM businesses b WHERE b.owner_user_uuid = {P})"  # nosec B608: policy predicate built from module constants only; the principal is a bound set_config parameter
-MY_SHOPS = f"(SELECT sh.id FROM shops sh WHERE sh.seller_id IN {MY_SELLERS} OR sh.business_id IN {MY_BUSINESSES})"  # nosec B608: policy predicate built from module constants only; the principal is a bound set_config parameter
-MY_LISTINGS = f"(SELECT l.id FROM listings l WHERE l.seller_id IN {MY_SELLERS})"  # nosec B608: policy predicate built from module constants only; the principal is a bound set_config parameter
+MY_SELLERS = f"(SELECT s.id FROM sellers s WHERE s.user_uuid = {P})"  # nosec B608: policy predicate built from module constants only; the principal comes from commerce_principal(), i.e. the database-verified assertion (pe_auth.claims), never from text built here
+MY_BUSINESSES = f"(SELECT b.id FROM businesses b WHERE b.owner_user_uuid = {P})"  # nosec B608: policy predicate built from module constants only; the principal comes from commerce_principal(), i.e. the database-verified assertion (pe_auth.claims), never from text built here
+MY_SHOPS = f"(SELECT sh.id FROM shops sh WHERE sh.seller_id IN {MY_SELLERS} OR sh.business_id IN {MY_BUSINESSES})"  # nosec B608: policy predicate built from module constants only; the principal comes from commerce_principal(), i.e. the database-verified assertion (pe_auth.claims), never from text built here
+MY_LISTINGS = f"(SELECT l.id FROM listings l WHERE l.seller_id IN {MY_SELLERS})"  # nosec B608: policy predicate built from module constants only; the principal comes from commerce_principal(), i.e. the database-verified assertion (pe_auth.claims), never from text built here
 # "the order is visible to this role": a correlated primary-key probe, evaluated under the invoker's own orders
 # policies. (The first form, IN (SELECT id FROM orders), computed every visible order first: 22 ms per read of
 # one order's events on 20 000 orders, against 0.2 ms — tests/test_tenant_isolation_postgres.py, policy cost.)

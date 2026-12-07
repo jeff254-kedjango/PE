@@ -8,6 +8,12 @@
 > [15 §5](../insar-city-digital-twin/15-commerce-development-plan-m7-m13.md#5-wp-c7--m7-commerce-identity-foundation),
 > acceptance criterion AC-C7-8. The prototypes live in `dev/bench/commerce_isolation_spike.py` and ran on a
 > throwaway database.
+>
+> **Reading note, 2026-12-07 (documentation only).** Every "today" in §1 – §7 is **2026-12-04, before the M7
+> isolation work**: "the database enforces no boundary", "one runtime role", "nothing selected", "not built" and
+> "the decisions requested" describe that date and are kept as the spike's record. They are **not** the current
+> state: row-level security is ENABLED and FORCED on every Commerce table since M7
+> ([tenant-isolation.md](tenant-isolation.md)). How each requested decision stands now is in the note at the end of §7.
 
 ## 1. Summary
 
@@ -219,6 +225,26 @@ single-equality policy).
 
 **Not decided by this report, not built, and not blocking WP-C7:** all of the above. Latest safe point unchanged:
 before WP-C8 builds database isolation in M8.
+
+**Outcome, recorded 2026-12-07 (the paragraph above is the state of 2026-12-04).** Source: the Project Owner's
+assignments of 2026-12-05 (M7 engineering hardening) and 2026-12-06 (M7 security hardening, §3 "Commerce authority"),
+which direct engineering to "Preserve the Owner-approved OD-27/OD-28 tenant-isolation design: PostgreSQL RLS is
+required for private Commerce data. Application-level authorization and scoped repositories remain in place. Missing
+or invalid scope fails closed. The application role must not bypass RLS or acquire another tenant's authority. Buyer
+access to their own orders, receipts and associated events must continue. Cross-shop service access remains limited
+to explicitly authorised purposes. Do not create a general-purpose RLS bypass for commerce_app."
+
+| Requested decision | Stands as | What is built |
+|---|---|---|
+| 1 Mechanism | **Owner-approved direction**: RLS for private data + scoped repositories, fail closed — option (d) | as approved (M7) |
+| 4 Buyers | **Owner-approved direction**: buyers keep access to their own orders, receipts and events | a party branch in the policies |
+| 2 Tenant key | not separately ruled — an engineering choice, open to review | policies derive business and shop from the verified principal and, since WP-C8, its memberships in force; no client-chosen key |
+| 3 Scope keys on the financial tables | not separately ruled — an engineering choice, open to review | none added; the policy reaches the owner through `seller_id` / the order |
+| 5 `FORCE ROW LEVEL SECURITY` | not separately ruled — an engineering choice, open to review | forced: the table owner is bound; an explicit all-rows policy serves migrations |
+| 6 Service identities | **Owner-approved direction**: cross-shop access only for explicitly authorised purposes; the shape (one role per purpose, or one service role) not separately ruled | one role per purpose (five) |
+| 7 `commerce_app` after isolation | **Owner-approved direction**: no general-purpose bypass; whether its grants are narrowed table by table not separately ruled | table-wide DML limited by the policies |
+
+Nothing in this table is a new decision; the rows marked "not separately ruled" are not to be read as approved.
 
 ## 8. Limits of the spike
 

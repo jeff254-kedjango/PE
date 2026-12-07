@@ -220,11 +220,32 @@ def month_hours(month: str) -> float:
     return 24.0 * calendar.monthrange(y, m)[1]
 
 
+def open_rain(rain_path: Path):
+    """A rainfall crop, opened only when it DECLARES EPSG:4326 (the CRS dev/rainfall writes its crops in). A crop with
+    no CRS, an unreadable CRS or another CRS is refused: GDAL would otherwise place it by assuming that its CRS matches
+    the other side's, and every cell of the result would be wrong or silently missing."""
+    ds = gdal.Open(str(rain_path))
+    wkt = ds.GetProjection()
+    if not wkt or not wkt.strip():
+        raise Refused(f"{Path(rain_path).name}: the rainfall crop declares no CRS — refused (a CRS is never assumed)")
+    try:
+        srs = osr.SpatialReference(wkt=wkt)
+    except RuntimeError as exc:
+        raise Refused(f"{Path(rain_path).name}: the rainfall crop's CRS cannot be read ({str(exc)[:120]}) — refused") from None
+    srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)      # as _srs(): IsSame also compares the axis mapping
+    if not srs.IsSame(_srs(4326)):
+        code = srs.GetAuthorityCode(None)
+        raise Refused(f"{Path(rain_path).name}: the rainfall crop's CRS is {'EPSG:' + code if code else srs.GetName()}, "
+                      "not EPSG:4326 — refused, not reprojected by assumption")
+    return ds
+
+
 def rain_on_grid(rain_path: Path, grid: dict) -> np.ndarray:
     """The provider's value of the cell that contains each grid-cell centre (nearest; no interpolation). NaN where the
     provider has no value."""
     xs, ys = grid["size"]
     gt = grid["gt"]
+    open_rain(rain_path)        # the source CRS of this reprojection is the one the crop declares, verified — never assumed
     out = gdal.Warp("", str(rain_path), format="MEM", dstSRS=grid["wkt"], resampleAlg="near", errorThreshold=0,
                     outputBounds=(gt[0], gt[3] + ys * gt[5], gt[0] + xs * gt[1], gt[3]), width=xs, height=ys,
                     dstNodata=spec.NODATA, outputType=gdal.GDT_Float32, warpOptions=["INIT_DEST=NO_DATA"])
@@ -234,7 +255,7 @@ def rain_on_grid(rain_path: Path, grid: dict) -> np.ndarray:
 
 def extent_mean_rain(rain_path: Path, extent_wgs84: ogr.Geometry) -> Optional[float]:
     """Mean of the provider's cells whose centre lies in the extent (cells it touches when none does)."""
-    ds = gdal.Open(str(rain_path))
+    ds = open_rain(rain_path)   # the EPSG:4326 extent is laid on this grid untransformed: the crop must declare EPSG:4326
     b = ds.GetRasterBand(1)
     a = b.ReadAsArray().astype(np.float64)
     ok = np.isfinite(a) & (a != b.GetNoDataValue())

@@ -108,6 +108,42 @@ describe("ShopTeamPage", () => {
     expect(screen.queryByTestId("approval-reject")).not.toBeInTheDocument();
   });
 
+  it("removed in between (a decision answered 404): the page asks again and shows the refusal — no role, no requests, no controls", async () => {
+    // Drawn from an introspection answer that made the caller a Manager of the shop …
+    mockMine.mockResolvedValueOnce(permissionsMine("manager", { shop_id: SHOP }));
+    // … who was removed meanwhile: the backend now answers the uniform 404 to everything about the shop.
+    mockMine.mockRejectedValue(refusal(404, "not-found"));
+    vi.mocked(api.decideApproval).mockRejectedValue(refusal(404, "not-found"));
+    renderPage();
+    fireEvent.click(await screen.findByTestId("approval-open"));
+    mockApprovals.mockRejectedValue(refusal(404, "not-found"));
+    mockGet.mockRejectedValue(refusal(404, "not-found"));
+    fireEvent.click(await screen.findByTestId("approval-approve"));
+    await waitFor(() => expect(screen.queryByTestId("my-permissions-role")).not.toBeInTheDocument());
+    const alert = screen.getByTestId("team-refusal");
+    expect(alert).toHaveAttribute("data-code", "not-found");
+    expect(alert).toHaveTextContent("This page cannot be shown.");
+    expect(screen.queryByTestId("approvals-table")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("approval-detail")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("approval-approve")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("my-permissions-table")).not.toBeInTheDocument();
+    // Asked again after the first answer (once per refused request: the decision, the re-read list and detail).
+    expect(mockMine.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("removed in between (the list answered 404 on a filter change): the page asks again and shows the refusal", async () => {
+    mockMine.mockResolvedValueOnce(permissionsMine("manager", { shop_id: SHOP }));
+    mockMine.mockRejectedValue(refusal(404, "not-found"));
+    renderPage();
+    await screen.findByTestId("approvals-table");
+    mockApprovals.mockRejectedValue(refusal(404, "not-found"));
+    fireEvent.change(screen.getByTestId("approvals-state"), { target: { value: "approved" } });
+    await waitFor(() => expect(screen.queryByTestId("my-permissions-role")).not.toBeInTheDocument());
+    expect(screen.getByTestId("team-refusal")).toHaveAttribute("data-code", "not-found");
+    expect(screen.queryByTestId("approvals-table")).not.toBeInTheDocument();
+  });
+
   it("the backend’s refusal of a decision is shown even though the introspection offered the control", async () => {
     vi.mocked(api.decideApproval).mockRejectedValue(refusal(403, "permission-denied", { permission: "staff.approval.decide" }));
     renderPage();

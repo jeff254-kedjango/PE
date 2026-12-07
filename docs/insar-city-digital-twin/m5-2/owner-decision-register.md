@@ -795,6 +795,14 @@ below are the detailed matters the Commerce agreement leaves open (as restated b
 states what is already agreed, what is open, why it matters, the latest safe point, the options and a recommendation;
 nothing in the roadmap is blocked as a whole by any of them (15 §16: what proceeds meanwhile).
 
+> **Status index, 2026-12-07 (documentation reconciliation — no decision is added, changed or implied).** "Nothing
+> here is decided" above is the state of 2026-12-04. As of this date: **OD-27, OD-28** — the *direction* is
+> Owner-approved and implemented; the implementation details not separately ruled are listed in each entry as
+> engineering choices open to review. **OD-29** — **OPEN**; an engineering *proposal* exists and is not policy.
+> **OD-30** — the Owner's authority is **SETTLED** (correction of 2026-12-04; not to be re-asked); its detailed rules
+> are **OPEN**. **OD-31 … OD-39** — open, unchanged. Where an entry's numbered items say "Open" or "Today" they are
+> the text of 2026-12-04; the dated notes at the head of the entry give the later state.
+
 ## OD-27 — Commerce database tenant-isolation mechanism
 
 > **Reconciliation 2026-12-06 — the DIRECTION is Owner-approved (2026-12-05); this entry's "STILL OPEN" below is the
@@ -814,6 +822,11 @@ nothing in the roadmap is blocked as a whole by any of them (15 §16: what proce
 > review:** (2) the tenant key (policies resolve business and shop from the verified principal; no client-chosen
 > key); (3) no scope column was added to `orders` / `receipts` / `order_events` (policies join through the seller /
 > shop); (5) the table owner IS bound (`FORCE ROW LEVEL SECURITY`).
+> **Precision, 2026-12-07.** "Owner-approved (2026-12-05)" here, in OD-28 and in the summary table means: the earliest
+> written record available to engineering is the Project Owner's assignment of 2026-12-05, which already calls the
+> design "Owner-approved". No separate approval document with its own date is in the repository; read the date as
+> "on or before 2026-12-05". No other date is asserted. Item 2 below ("Open … Today: one runtime role … no RLS") is
+> the state of 2026-12-04 and no longer describes the code.
 >
 > **2026-12-04 — STILL OPEN; the M7 spike's evidence is delivered (WP-C7, AC-C7-8).** Nothing was selected and
 > nothing was built into Commerce. Report: [`docs/commerce/isolation-options.md`](../../commerce/isolation-options.md);
@@ -887,6 +900,18 @@ nothing in the roadmap is blocked as a whole by any of them (15 §16: what proce
 
 ## OD-29 — Detailed permission catalogue for Owner, Manager and Staff
 
+> **Status 2026-12-07 — OPEN. Not decided; nothing below is approved.** Under option (a) of item 5 engineering
+> delivered, with WP-C8 (M8), a **proposal** for the Owner: `docs/commerce/permission-grid-proposal.md` / `.json`,
+> generated from the permission engine, marked "NOT POLICY", and refused by the service's grid loader (a document
+> marked a proposal, or without the Owner's approval reference, stops the start). It is a proposal — it is not "the
+> grid", and no cell of it is in force. **In force meanwhile** is the safe minimum of item 7, as built: the Owner
+> holds governance; a Manager holds the operation permissions within the scope of the membership; Staff hold only
+> their duty profile, and every duty-profile bundle is **empty** until a grid is approved; nothing financial is
+> delegable in WP-C8; no operation is approval-required. What the Owner is asked: to approve, change or replace the
+> proposed grid (which operations each duty profile holds, which need approval, whether any Manager cell is
+> restricted). The latest safe point of item 4 ("start of M8") has passed without a decision; the safe minimum is
+> what protected it.
+
 1. **Agreed.** Three roles; Staff are individuals with duty profiles (sales, cashier, stock, catalogue, customer,
    fulfilment assistant); outcomes allowed / denied / approval required (e.g. Manager approval or PIN for sensitive
    refunds); the nine catalogue areas of 15 WP-C8; Owner read-only on finances; Manager cannot delete or rewrite
@@ -912,6 +937,24 @@ nothing in the roadmap is blocked as a whole by any of them (15 §16: what proce
 > One further detail arose in WP-C7 and belongs here: a building change reported for review
 > (`shop_building_reviews`) is accepted today by the named operator who runs the tool — whether the business Owner
 > (or, later, the Manager) should confirm it is a governance rule for WP-C8.
+>
+> **Reconciliation 2026-12-07 (no decision added).** Two sentences of the note above describe 2026-12-04 and are
+> superseded as facts: (1) "no Manager or Staff exists yet" — Manager and Staff memberships were built in WP-C8
+> (M8, `docs/commerce/shop-governance.md`); (2) "accepted today by the named operator who runs the tool" — since the
+> M7 hardening (2026-12-05 / 06) a building review is accepted only by a reviewer the Project Owner designated;
+> nobody is designated by default; not a Manager, Staff, staff or admin role by default; enforced by the database
+> since the M7 post-checkpoint work (`docs/commerce/tenant-isolation.md` §6). WP-C8 did not change that mechanism.
+> **Settled, not re-asked** (Project Owner's assignment of 2026-12-06, §5.3): the business Owner may appoint or
+> replace the Manager under the applicable governance rules, and has read-only access to the business's financial
+> records. **Still open — the Owner's to decide:** how many Managers; whether a Manager may appoint another Manager;
+> removal notice and hand-over; what happens to grants after a removal; who has authority to accept a shop-building
+> review (today: the Owner-designated reviewer, unchanged); and who may grant which permission (with OD-29).
+> **Built meanwhile, as engineering safe minimums and not as rules:** only the Owner invites and removes members; a
+> Manager cannot appoint a Manager and manages no Staff; one Manager in force per scope; replacement is "remove,
+> then invite" with no notice or hand-over state; a removed Manager's unused approvals are voided
+> (`docs/commerce/shop-governance.md` §6, each row with the decision it awaits). Note that "a Manager manages no
+> Staff" is narrower than item 1 below ("the Manager manages staff and their permissions"): that agreed capability
+> is not implemented until the grant rules are decided.
 
 1. **Agreed.** The Owner can appoint or replace the Manager "under the applicable governance rules"; the Manager
    manages staff and their permissions; nobody grants beyond their own authority.
@@ -1024,8 +1067,8 @@ nothing in the roadmap is blocked as a whole by any of them (15 §16: what proce
 |---|---|---|---|
 | OD-27 | Commerce database tenant-isolation mechanism — **DIRECTION APPROVED by the Owner 2026-12-05** (RLS for private data + scoped repositories; fail closed; buyer reads own records) and implemented in M7; three implementation details not separately ruled — see the entry's reconciliation note of 2026-12-06 (M8) *(was: OPEN, 2026-12-04)* | OD-22 (parked PRIV-SHOP-06), M7 spike | row-level security ENABLED + FORCED on every Commerce table (in force) |
 | OD-28 | `commerce_app` grants after isolation; service identities — **DIRECTION APPROVED by the Owner 2026-12-05** (cross-shop access only for explicitly authorised purposes; no general bypass) and implemented in M7 as one role per purpose — see the entry's reconciliation note of 2026-12-06 (M8) *(was: OPEN, 2026-12-04)* | OD-27 | five purpose roles besides `commerce_app` (in force) |
-| OD-29 | Permission catalogue Owner / Manager / Staff | — | minimal catalogue; nothing financial delegable |
-| OD-30 | ~~Manager appointment / removal~~ detailed governance rules of Manager appointment / removal; grant rules *(corrected 2026-12-04: that the Owner appoints or replaces the Manager is established, not open)* | OD-29 | Owner-only appointment |
+| OD-29 | Permission catalogue Owner / Manager / Staff — **OPEN** *(2026-12-07: an engineering proposal is delivered; not approved, not in force)* | — | minimal catalogue; nothing financial delegable (the safe minimum: Staff bundles empty) |
+| OD-30 | ~~Manager appointment / removal~~ detailed governance rules of Manager appointment / removal; grant rules *(corrected 2026-12-04: that the Owner appoints or replaces the Manager is established, not open)* — details **OPEN** *(2026-12-07: see the entry's reconciliation note)* | OD-29 | Owner-only appointment; one Manager per scope; building reviews accepted only by the Owner-designated reviewer |
 | OD-31 | Delegation caps and limits | — | mechanism without caps beyond scope, time, authority |
 | OD-32 | WeeStock protected records and fields | WeeStock's own definition | receipts and order events append-only |
 | OD-33 | Receipt channel precedence and retry | OD-26 b, vendor prices | in-app only |

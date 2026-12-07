@@ -109,6 +109,34 @@ def raster_srs(wkt: str) -> osr.SpatialReference:
     return s
 
 
+class CRSError(ValueError):
+    """An input has no CRS, a CRS that cannot be read, or not the CRS the operation needs. A CRS is never assumed."""
+
+
+def _crs_label(s: osr.SpatialReference) -> str:
+    code = s.GetAuthorityCode(None)
+    return f"{s.GetAuthorityName(None)}:{code}" if code else (s.GetName() or "unnamed CRS")
+
+
+def verified_srs(wkt: str, what: str) -> osr.SpatialReference:
+    """The CRS an input DECLARES, or CRSError: missing and unreadable CRS metadata are refused, never defaulted."""
+    if not wkt or not wkt.strip():
+        raise CRSError(f"{what}: no CRS is declared — refused (a CRS is never assumed)")
+    try:
+        s = raster_srs(wkt)
+    except RuntimeError as exc:
+        raise CRSError(f"{what}: the declared CRS cannot be read ({str(exc)[:120]}) — refused (a CRS is never assumed)") from None
+    return s
+
+
+def require_crs(wkt: str, expected: osr.SpatialReference, what: str) -> osr.SpatialReference:
+    """`verified_srs`, and CRSError unless it is the same CRS as `expected` (OSR IsSame)."""
+    s = verified_srs(wkt, what)
+    if not s.IsSame(expected):
+        raise CRSError(f"{what}: CRS is {_crs_label(s)}, the operation needs {_crs_label(expected)} — refused, not reprojected")
+    return s
+
+
 def transformed(g: ogr.Geometry, dst: osr.SpatialReference, src: osr.SpatialReference = None) -> ogr.Geometry:
     src = src if src is not None else _tl("WGS84")
     h = g.Clone()
@@ -178,16 +206,22 @@ def extents(root) -> List[dict]:
     return [{**a, "geom": g} for a, g in feats], srs
 
 
-def mask_for_window(geom: ogr.Geometry, gt, xsize: int, ysize: int, srs_wkt: str, *, all_touched=False):
+def mask_for_window(geom: ogr.Geometry, gt, xsize: int, ysize: int, srs_wkt: str, *, geom_srs: osr.SpatialReference,
+                    all_touched=False, what: str = "raster"):
     """uint8 mask of the window: 1 where the pixel CENTRE falls inside `geom` (GDAL rasterisation,
-    ALL_TOUCHED=FALSE — the documented inclusion rule), `geom` given in the raster's CRS."""
+    ALL_TOUCHED=FALSE — the documented inclusion rule).
+
+    `srs_wkt` is the CRS the raster declares and `geom_srs` the CRS `geom` is in; both are explicit and must be the
+    SAME CRS. A raster with no / an unreadable CRS, or a geometry in another CRS, raises CRSError: nothing is assumed
+    and nothing is reprojected here. The verified CRS is set on both sides, so GDAL has no transformation to build."""
     import numpy as np
+    rs = require_crs(srs_wkt, geom_srs, what)
     drv = gdal.GetDriverByName("MEM")
     ds = drv.Create("", xsize, ysize, 1, gdal.GDT_Byte)
     ds.SetGeoTransform(gt)
-    ds.SetProjection(srs_wkt)
+    ds.SetProjection(rs.ExportToWkt())
     mem = ogr.GetDriverByName("Memory").CreateDataSource("m")
-    lyr = mem.CreateLayer("g")           # geometry is already in the raster CRS: no SRS, so GDAL never reprojects
+    lyr = mem.CreateLayer("g", srs=rs)
     f = ogr.Feature(lyr.GetLayerDefn())
     f.SetGeometry(geom)
     lyr.CreateFeature(f)

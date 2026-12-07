@@ -67,6 +67,19 @@ plan, its feature traceability and the open decisions (OD-27 … OD-39) are in
 [15 — Commerce development plan](15-commerce-development-plan-m7-m13.md). A milestone is accepted with its Commerce
 work package; the Commerce sequence is WP-C7 → C8 → C9 → C10 → (C11, C12) → C13 (15 §4).
 
+**M8 status note (2026-12-07; engineering record, not an Owner acceptance — the M8 row above is unchanged).**
+*Flood:* a first regional screening capability exists (terrain indices at 30 m and one TAMSAT rainfall-input product
+per county; [20](20-m8-flood-hazard-screening.md)). Against the row's verification requirement: processing / software
+tests **PASS**; the CSI harness is exercised on synthetic fixtures only — software verification, not accuracy; the
+flood-extent CSI of 05 §6.7 (≥ 0.5, provisional) against an independently mapped event extent is **NOT VERIFIED —
+DATA-BLOCKED** (no such extent exists on disk; requirements: 20 §1.7.1; an Owner / external-data dependency).
+"Coastal inundation Mombasa" and "event observations" are **not produced** (coverage states `not_acquired`); coverage
+states are recorded for every layer without a model. *R-02* stays open as written: no county flood GIS for Nairobi or
+Nakuru was found or acquired; the in-house mitigation delivered is the labelled regional screening, which is
+unvalidated and is not a substitute for a scenario hazard map. *Commerce WP-C8:* implemented and tested by
+engineering; per-criterion status, the proposed (not approved) permission grid and the open Owner decisions are in
+[wp-c8-acceptance-record.md](../commerce/wp-c8-acceptance-record.md) — AC-C8-3 is NOT VERIFIED as written.
+
 ## 3. Decision register status summary
 
 | Kind | Items |

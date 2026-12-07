@@ -10,6 +10,11 @@
 //
 // The duty profiles offered are the ones GET /permissions/catalogue returns; the shops are the ones
 // GET /me/memberships lists for this business.
+//
+// How many Managers a business may have and how a Manager is replaced are NOT decided (OD-30 details). The
+// form states no such rule as policy: it says what to do if the service answers that the scope already has a
+// Manager, and — while the backend names the provisional policy (`provisional`) — that the rule is awaiting
+// the Project Owner's decision.
 import React, { useState } from 'react';
 import { useToast } from '../../../../context/ToastContext';
 import { useCreateInvitation } from '../../../../hooks/useGovernance';
@@ -29,6 +34,8 @@ interface InviteFormProps {
   shops: ShopRef[];
   /** undefined while the catalogue loads / if it could not be loaded. */
   profiles: DutyProfileOut[] | undefined;
+  /** The backend's `policy` label names the provisional (safe-minimum) policy — teamText.isSafeMinimum. */
+  provisional?: boolean;
 }
 
 interface Errors {
@@ -38,7 +45,7 @@ interface Errors {
   ends?: string;
 }
 
-const InviteForm: React.FC<InviteFormProps> = ({ session, businessId, shops, profiles }) => {
+const InviteForm: React.FC<InviteFormProps> = ({ session, businessId, shops, profiles, provisional = false }) => {
   const { toast } = useToast();
   const create = useCreateInvitation(session, businessId);
   const [invitee, setInvitee] = useState('');
@@ -133,7 +140,7 @@ const InviteForm: React.FC<InviteFormProps> = ({ session, businessId, shops, pro
         <label className="seller-toggle">
           <input type="radio" name="invite-role" value="manager" checked={role === 'manager'} disabled={busy}
                  onChange={() => setRole('manager')} />
-          Manager — one per business, and one per shop
+          Manager
         </label>
       </fieldset>
 
@@ -157,8 +164,15 @@ const InviteForm: React.FC<InviteFormProps> = ({ session, businessId, shops, pro
       )}
       {role === 'manager' && (
         <p className="seller-field__hint" data-testid="invite-manager-note">
-          A Manager has no duty profile. If there is already a Manager for the scope you choose, remove them
-          first — replacing a Manager is “remove, then invite”.
+          A Manager has no duty profile. If the service answers that the scope you choose already has a
+          Manager, remove that Manager first, then invite the new one.
+          {provisional && (
+            <span className="team__sub" data-testid="invite-manager-provisional">
+              How many Managers a business may have, and how a Manager is replaced, have not been decided yet
+              (awaiting the Project Owner’s decision). Until they are, the service applies its most restrictive
+              rule.
+            </span>
+          )}
         </p>
       )}
 

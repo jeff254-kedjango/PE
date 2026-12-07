@@ -664,6 +664,30 @@ built or run**: every row is **NOT RUN** until its milestone executes it; "Curre
 | CW-C13 | Reputation, verification, integration: AC-C13-1 … AC-C13-5 (verified vs unverified always distinguishable; moderation and disputes recorded; cross-platform suite first-time pass; every F-01 … F-55 PASS or waived; security review closed) | M13 | verified reviews IMPLEMENTED; rest MISSING | NOT RUN — planned for M13 | OD-38 |
 | CW-DOC | The Commerce Product & Architecture Agreement is in the repository, so that the plan can be checked against it | owner | **not in the repository** (searched: tree, 91 revisions, home directory) — the plan uses the owner's restatement of 2026-12-04 | BLOCKED — owner to add the document | — |
 
+### 11.1 M8 — rows added 2026-12-07 (Commerce WP-C8; flood-hazard screening)
+
+Added by the M8 follow-up hardening as a documentation reconciliation: **no check was run for these rows on
+2026-12-07**; every result is that of the run of 2026-12-06 named in the row (tree `7b1ace5` + the then-uncommitted
+M8 work, committed as `6934d44`), read from its evidence under `~/.local/share/pe-evidence/m8-s7b1ace5/`. The
+"NOT RUN — planned" statuses of CW-C7 and CW-C8 in the table above, and "database-level MISSING (no RLS, asserted)",
+are the record of 2026-12-04 (CW-C7 ran in M7: §12, §13). Engineering results — not an acceptance by the Project
+Owner.
+
+| ID | Requirement | Evidence (2026-12-06) | Result | Status |
+|---|---|---|---|---|
+| CW-C8-SUITE | Commerce suite with WP-C8, both passes | `commerce/full-tier-run.log`, `full-tier/` (`ci/test-backend.sh commerce`) | SQLite 1 682 / 1 682; PostgreSQL as `commerce_app` 1 679 / 1 679 (3 SQLite-only tests deselected by the script); exit 0 | **PASS** |
+| CW-C8-1, -2, -4, -5, -6, -8 | AC-C8-1, -2, -4, -5, -6, -8 (15 §6 item 10) | `commerce/ac-c8-*.log`; [WP-C8 acceptance record](../commerce/wp-c8-acceptance-record.md) §1 | each criterion's tests pass on SQLite and PostgreSQL (the database criteria on PostgreSQL with the real roles: 99 tests) | **PASS** |
+| CW-C8-3 | AC-C8-3: public discovery returns **only** the published field list (15 §14.2) and works without shop context | `commerce/ac-c8-3-public-discovery-{sqlite,postgres}.log` (4 tests each) | works without shop context; no never-public field on the 18 discovery routes; **but** fields that were public before WP-C8 and are not in §14.2's list remain (acceptance record §3) | **NOT VERIFIED** as written — the field list is the Owner's decision; PASS only for what is tested |
+| CW-C8-7 | AC-C8-7: approval-required refused without approval; both persons recorded with it | `commerce/ac-c8-7-permission-engine-approvals-{sqlite,postgres}.log` | 97 tests pass per engine, 7 of them the criterion's — on a probe route under a test-only grid | **PASS** for the mechanism only: no production route is approval-required under the safe minimum (OD-29 open) |
+| CW-C8-POLICY | The permission grid in force is Owner-approved | — | in force: the engineering **safe minimum**; a grid **proposal** exists, marked NOT POLICY and refused by the loader | **NOT VERIFIED** — awaiting the Owner (OD-29; details of OD-30) |
+| CW-C8-DEFECT | Visitor heartbeat on PostgreSQL (M7 code) | acceptance record §4 no. 2 | reported by the WP-C8 workstream: a signed-in visitor reusing another signed-in visitor's `session_id` for the same shop gets HTTP 500; nothing leaks. No test pins it and no log of it is in the evidence directory; the code path is unchanged at `6934d44` | **NOT VERIFIED** — open defect, reported, not fixed, not re-executed for this row |
+| M8-FLD-SW | Flood screening — processing / software tests | `flood/dev-flood-unittest.log`, `flood/twin-flood-tests.log`, `flood/real-run*.log` | `dev/flood/tests` 33 / 33; twin flood tests 77 / 77; real three-county run exit 0, 36 files verified, 38 of 38 files byte-identical on reproduction | **PASS** (software). Not flood tests: 2 of the 234 tests in the 14 neighbouring twin files failed, on `7b1ace5` itself ([20 §1.10](20-m8-flood-hazard-screening.md)) |
+| M8-FLD-SYN | Flood — synthetic scenario evaluation (the CSI harness on constructed rasters) | `flood/dev-flood-unittest.log` (the 9 `CsiTests`, inside the 33 above) | the harness computes, refuses and classifies as specified; a synthetic fixture is recorded as NOT VERIFIED whatever it scores | **Software verification only — not accuracy**; no synthetic score is evidence of flood-extent skill |
+| M8-FLD-CSI | Flood — independent real-world validation: CSI ≥ 0.5 (provisional, 05 §6.7) against an independently mapped event extent | none exists | no independently mapped, authorised event extent on disk; no CSI computed against a real observation; no approved rule for deriving a binary extent from a screening index | **NOT VERIFIED — DATA-BLOCKED** (Owner / external-data dependency; requirements: [20 §1.7.1](20-m8-flood-hazard-screening.md#171-what-is-required-to-move-real-world-validation-forward)) |
+
+"DATA-BLOCKED" qualifies NOT VERIFIED here (the status table above has no such value of its own): the acceptance is
+not established **because** the observation it needs does not exist — not because a check failed.
+
 ## 12. M7 integrated hardening (2026-12-05; tree `3a43f04` + uncommitted changes) — current verification
 
 Engineering verification only: **nothing here is an Owner acceptance**, and no Owner decision was taken. Everything

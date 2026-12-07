@@ -101,7 +101,7 @@ def zone_stats(path: Path, zones: Dict[str, ogr.Geometry], classify: Callable, m
     ds = gdal.Open(str(path))
     band = ds.GetRasterBand(1)
     gt, wkt = ds.GetGeoTransform(), ds.GetProjection()
-    rsrs = geo.raster_srs(wkt)
+    rsrs = geo.verified_srs(wkt, Path(path).name)       # the CRS the file declares; none / unreadable → CRSError
     zone_srs = zone_srs if zone_srs is not None else geo.WGS84
     tz = {k: geo.transformed(g, rsrs, zone_srs) for k, g in zones.items()}
     accs = {k: make_acc() for k in zones}
@@ -118,7 +118,7 @@ def zone_stats(path: Path, zones: Dict[str, ogr.Geometry], classify: Callable, m
             bgt = (gt[0] + x0 * gt[1], gt[1], 0.0, gt[3] + r * gt[5], 0.0, gt[5])
             nod, inv, nonfin = classify(vals)
             for k, g in tz.items():
-                m = geo.mask_for_window(g, bgt, w, rows, wkt)
+                m = geo.mask_for_window(g, bgt, w, rows, wkt, geom_srs=rsrs, what=Path(path).name)
                 if m.any():
                     accs[k].add(vals[m], nod[m], inv[m], int(nonfin[m].sum()) if hasattr(nonfin, "sum") else 0)
     ds = None
@@ -386,7 +386,8 @@ def soilgrids(root, report, targets, extents_by_county, perf) -> dict:
             fill = (ph == 0) & (bd == 0)
             if not zone_px:
                 for k, g in zones.items():
-                    zone_px[k] = geo.mask_for_window(geo.transformed(g, s), gt, ref["size"][0], ref["size"][1], wkt)
+                    zone_px[k] = geo.mask_for_window(geo.transformed(g, s), gt, ref["size"][0], ref["size"][1], wkt,
+                                                     geom_srs=s, what=f"{county}/{files[0].name}")
             d = {"fill_rule": "phh2o_mean == 0 AND bdod_mean == 0 (undeclared fill; inferred)", "zones": {}}
             texture = sum(gdal.Open(str(cdir / f"{p}_{depth}_mean.tif")).ReadAsArray().astype(np.int32) for p in ("clay", "sand", "silt"))
             lo_t, hi_t = spec.THRESHOLDS["texture_sum_tolerance"]["value"]
@@ -482,6 +483,7 @@ def chirps(root, report, targets, extents_by_county, perf) -> dict:
     months = []
     series = {c: {k: [] for k in ZONES} for c in spec.COUNTIES}
     masks = None
+    crs_refused = []
     nod_pct = {c: {k: 0.0 for k in ZONES} for c in spec.COUNTIES}
     nbytes = 0
     for f in files:
@@ -489,6 +491,12 @@ def chirps(root, report, targets, extents_by_county, perf) -> dict:
         ds = gdal.Open(str(f))
         b = ds.GetRasterBand(1)
         gt, wkt = ds.GetGeoTransform(), ds.GetProjection()
+        try:        # the zones are EPSG:4326 and are laid on this grid untransformed: the file must DECLARE EPSG:4326
+            geo.require_crs(wkt, geo.WGS84, f.name)
+        except geo.CRSError as exc:
+            crs_refused.append(str(exc))
+            ds = None
+            continue
         key = (ds.RasterXSize, ds.RasterYSize, gt, gdal.GetDataTypeName(b.DataType))
         ref = ref or key
         if key != ref or (ds.RasterXSize, ds.RasterYSize) != p["size"] or abs(gt[1] - p["pixel"]) > 0 or key[3] != p["type"]:
@@ -503,13 +511,16 @@ def chirps(root, report, targets, extents_by_county, perf) -> dict:
         if bad:
             bad_vals[f.name] = bad
         if masks is None:
-            masks = {c: {k: geo.mask_for_window(g, gt, a.shape[1], a.shape[0], wkt)
+            masks = {c: {k: geo.mask_for_window(g, gt, a.shape[1], a.shape[0], wkt, geom_srs=geo.WGS84, what=f.name)
                          for k, g in _zones(targets, extents_by_county, c).items()} for c in spec.COUNTIES}
         for c in spec.COUNTIES:
             for k, m in masks[c].items():
                 sel = m & ~nod
                 series[c][k].append(float(a[sel].mean()) if sel.any() else None)
                 nod_pct[c][k] = max(nod_pct[c][k], 100 * float((m & nod).sum()) / max(1, int(m.sum())))
+    if crs_refused:     # no statistic is produced under an assumed CRS: the phase is BLOCKED with the files named
+        raise geo.CRSError(f"{len(crs_refused)} of {len(files)} CHIRPS rasters without a verified EPSG:4326 CRS: "
+                           + "; ".join(crs_refused[:5]) + (" …" if len(crs_refused) > 5 else ""))
     want = []
     y, mo = spec.CHIRPS_FIRST
     while (y, mo) <= spec.CHIRPS_LAST:
@@ -718,7 +729,8 @@ def soilgrids_native(root, report, targets, extents_by_county, perf, approvals=N
         gt, wkt = ref["geotransform"], ref["wkt"]
         zones = _zones(targets, extents_by_county, cty)
         fp = footprint_wgs84(files[0])
-        masks = {k: geo.mask_for_window(geo.transformed(g, geo.IGH), gt, ref["size"][0], ref["size"][1], wkt) for k, g in zones.items()}
+        masks = {k: geo.mask_for_window(geo.transformed(g, geo.IGH), gt, ref["size"][0], ref["size"][1], wkt, geom_srs=geo.IGH,
+                                        what=f"{cty}/{files[0].name}") for k, g in zones.items()}
         masks_by_county[cty] = (masks["processing_extent"], gt, wkt)
         cov[cty] = {k: coverage_pct(g, [fp]) for k, g in zones.items()}
         res = {"window": {"geotransform": gt, "size": ref["size"]}, "zone_cells": {k: int(m.sum()) for k, m in masks.items()},

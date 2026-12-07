@@ -125,6 +125,21 @@ A **gate** takes the worst status of its own checks and of the gates it depends 
 and hydrobasins; slope on the DEM and the extents). The **decision** is `ACCEPTED` only when every gate is PASS or
 an owner-approved PASS_WITH_LIMITATIONS; otherwise `INCOMPLETE`. A missing piece of evidence is never PASS.
 
+**Failures and the decision (`meta.check_accounting`).** `summary` counts every check by status, whether or not a gate
+reads it, so an accepted run can still show `FAIL: n`. The relation is stated explicitly, by check id, in
+`meta.check_accounting`, in `acceptance.md` and on the console line `not passing, by relation to the decision`:
+
+- **gating** — read by a mandatory gate: any FAIL / NOT_VERIFIED / BLOCKED here makes its gate, and the decision, fail;
+- **non-gating** — only `historical.rasters.soilgrids_2.*`: the superseded WCS SoilGrids subsets, measured so their
+  defect stays on record (09 §F.1: "recorded but gate nothing"). Their status is never changed — a FAIL stays a FAIL;
+- **uncovered** — under no gate and not in that documented namespace. An uncovered check that does not pass makes the
+  decision `INCOMPLETE`: the gate table can never conceal a failure. A new exemption is an owner decision, not a code default.
+
+**CRS.** The CRS of every raster is read from the file and verified; zone geometries are laid on a raster only with
+both CRSs stated and equal (`geo.mask_for_window(..., geom_srs=…)`), after an explicit transformation where they
+differ. A raster or boundary layer with no CRS, an unreadable CRS or an unexpected CRS raises `geo.CRSError` (the
+phase is `BLOCKED`) or fails its grid check — a CRS is never assumed.
+
 ## Methods
 
 - **Pixels in a zone.** Pixel centre inside the polygon (GDAL rasterisation `ALL_TOUCHED=FALSE`, raster CRS). Zones:

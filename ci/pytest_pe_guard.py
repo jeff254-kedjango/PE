@@ -62,6 +62,7 @@ def _reason(report) -> str:
 class _Guard:
     def __init__(self):
         self.skips: list[tuple[str, str]] = []
+        self.deselected: list[str] = []
 
     def pytest_collection_finish(self, session):
         root = os.environ.get("PE_REPO_ROOT")
@@ -91,6 +92,11 @@ class _Guard:
                 pytest.exit(msg, returncode=3)
             print("\n" + msg, file=sys.stderr)
 
+    def pytest_deselected(self, items):
+        # A deselected test (--deselect, -k, -m) is NOT a skip: it is never run, it is absent from the JUnit report and
+        # from every count taken from it ("0 skipped" says nothing about it). Named here so that the log does.
+        self.deselected.extend(item.nodeid for item in items)
+
     def pytest_runtest_logreport(self, report):
         if report.skipped:
             self.skips.append((report.nodeid, _reason(report)))
@@ -105,6 +111,11 @@ class _Guard:
         write = (lambda s: tr.write_line(s)) if tr else print
         write(f"pe-guard: {len(self.skips)} skipped/xfailed ({len(allowed)} allowlisted, "
               f"{len(refused)} not){'' if _ON else ' [guard off: PE_CI_GUARD unset]'}")
+        write(f"pe-guard: {len(self.deselected)} deselected (not run, not in the JUnit report, not counted as skipped)")
+        for nodeid in self.deselected[:25]:
+            write(f"pe-guard: DESELECTED  {nodeid}")
+        if len(self.deselected) > 25:
+            write(f"pe-guard: DESELECTED  … and {len(self.deselected) - 25} more")
         for nodeid, reason, why in allowed:
             write(f"pe-guard: ALLOWED  {nodeid}: {reason}  [{why}]")
         for nodeid, reason, _ in refused:

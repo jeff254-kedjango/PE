@@ -173,7 +173,7 @@ def sha256(path: Path) -> str:
 
 
 def run(argv: list[str], env: dict | None = None, timeout: int = 7200) -> subprocess.CompletedProcess:
-    r = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout)  # nosec B603: argv list, no shell; callers pass pg_tool() binaries or gpg with literal options and file paths, secrets via env / files
+    r = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout)  # nosec B603: argv list, no shell; callers pass pg_tool() binaries or gpg with literal options and file paths, secrets via env / files; offsite() passes the operator-configured BACKUP_OFFSITE_CMD split by shlex (deployment configuration, never request data)
     if r.returncode != 0:
         # stderr of these tools names files, roles and objects — never the password (it is not in argv)
         raise RuntimeError(f"{Path(argv[0]).name} failed (exit {r.returncode}): {r.stderr.strip()[-800:]}")

@@ -19,6 +19,7 @@ import {
   getMyShopPermissions,
   getPermissionCatalogue,
   governanceRequest,
+  isAuthorityRefusal,
   listBusinessInvitations,
   listMembers,
   listMyInvitations,
@@ -285,5 +286,30 @@ describe('error mapping', () => {
     const err = await getMyMemberships(SESSION).catch((e) => e);
     expect(err).toBeInstanceOf(TypeError);
     expect(err).not.toBeInstanceOf(GovernanceApiError);
+  });
+});
+
+describe('isAuthorityRefusal — "the backend says you have no authority for this"', () => {
+  it.each([
+    [404, 'not-found', true],
+    [403, 'permission-denied', true],
+    // Refusals about the THING asked, not about who is asking: the screen's authority is unchanged.
+    [403, 'approval-required', false],
+    [403, 'approval-invalid', false],
+    [403, 'self-approval', false],
+    [409, 'manager-exists', false],
+    [409, 'membership-not-active', false],
+    [410, 'invitation-expired', false],
+    [422, 'validation', false],
+    [503, 'unavailable', false],
+    [404, 'unknown', false],
+  ])('%i %s → %s', (status, code, expected) => {
+    expect(isAuthorityRefusal(new GovernanceApiError(status, code))).toBe(expected);
+  });
+
+  it('is false for anything that is not a backend answer', () => {
+    expect(isAuthorityRefusal(new TypeError('Failed to fetch'))).toBe(false);
+    expect(isAuthorityRefusal(new DownstreamAuthError('commerce', 'x'))).toBe(false);
+    expect(isAuthorityRefusal(undefined)).toBe(false);
   });
 });

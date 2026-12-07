@@ -222,7 +222,9 @@ def run(data_root: Path, work_root: Path, out: Path, *, verify_hashes: bool = Tr
             "area_method": "EPSG:6933 equal-area; distances: exact geodesic (AEQD centred on each measured point)",
             "processing_extents": "corrected (derived area, ADR-0012 union policy, 2 km ground buffer); the EPSG:6933 artifact is superseded"}
     gates = render.gates(report)
-    meta["m3_decision"] = render.decision(gates)
+    acct = render.accounting(report)
+    meta["m3_decision"] = render.decision(gates, acct["not_passing_uncovered"])
+    meta["check_accounting"] = acct
     meta["external_distribution"] = render.EXTERNAL_DISTRIBUTION
     meta["gates"] = gates
     if "outputs" in phases and inv and b and h and ex and rast:
@@ -274,6 +276,7 @@ def run(data_root: Path, work_root: Path, out: Path, *, verify_hashes: bool = Tr
     for g, s in gates.items():
         print(f"  {s['status']:<22} {g}")
     print(f"checks: {json.dumps(report.to_dict(meta)['summary'])}; {perf['total_seconds']:.0f} s; peak RSS {perf['peak_rss_mb']:.0f} MiB")
+    print(render.accounting_line(acct))
     return 0 if meta["m3_decision"] in ("ACCEPTED", "ACCEPTED_WITH_LIMITATIONS") else 1
 
 

@@ -281,6 +281,120 @@ class TestRasters(Fixture):
         self.assertEqual(c["rasters.chirps_v3_monthly_m3_extent.values"].measured["cells"], 2)
         self.assertEqual(c["rasters.chirps_v3_monthly_m3_extent.grid"].measured["nodata_not_-9999"], 1)
 
+    # ---- M8 hardening WP-H9: a CRS is read from the input and verified, never assumed --------------------------------
+
+    def _rewrite(self, path, wkt):
+        ds = gdal.Open(str(path)); a = ds.ReadAsArray(); gt = ds.GetGeoTransform(); b = ds.GetRasterBand(1)
+        nodata, dtype, md = b.GetNoDataValue(), b.DataType, ds.GetMetadata(); ds = None
+        path.unlink()
+        ds = gdal.GetDriverByName("GTiff").Create(str(path), a.shape[1], a.shape[0], 1, dtype)
+        ds.SetGeoTransform(gt)
+        if wkt:
+            ds.SetProjection(wkt)
+        ds.SetMetadata(md)
+        ds.GetRasterBand(1).SetNoDataValue(nodata) if nodata is not None else None
+        ds.GetRasterBand(1).WriteArray(a); ds = None
+
+    def test_a_chirps_raster_without_a_crs_or_in_another_crs_blocks_the_phase_and_yields_no_statistic(self):
+        # same grid, same values: only the CRS the file declares differs — the zones (EPSG:4326) must not be laid on it
+        for wkt, msg in (("", "no CRS is declared"), (geo.srs_epsg(32737).ExportToWkt(), "CRS is EPSG:32737, the operation needs EPSG:4326")):
+            for month in ("2020.11", "2021.01"):                 # the fixture's first file (it builds the masks) and its last
+                with self.subTest(crs=wkt[:20], month=month):
+                    d = self.copy() / "data"
+                    self._rewrite(d / f"rainfall/chirps_v3/monthly_m3_extent_v2/chirps-v3.0.{month}.tif", wkt)
+                    r = Report(); bnd = boundaries.run(d, r)
+                    with self.assertRaisesRegex(geo.CRSError, f"chirps-v3.0.{month}.tif: {msg}"):
+                        rasters.chirps(d, r, bnd["targets"], self.ebc, {})
+                    self.assertFalse([c.id for c in r.checks if c.id.startswith("rasters.chirps")])      # nothing reported as measured
+
+    def test_a_chirps_raster_without_a_crs_makes_the_whole_run_incomplete(self):
+        d = self.copy()
+        self._rewrite(d / "data/rainfall/chirps_v3/monthly_m3_extent_v2/chirps-v3.0.2020.12.tif", "")
+        o = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, o, True)
+        self.assertEqual(cli.run(d / "data", d / "work", o, derived_root=d / "derived", approvals=self.all), 1)
+        acc = json.loads((o / "acceptance.json").read_text())
+        self.assertEqual(acc["meta"]["m3_decision"], "INCOMPLETE")
+        blocked = {c["id"]: c for c in acc["checks"] if c["status"] == "BLOCKED"}
+        self.assertIn("CRSError: 1 of", blocked["phase.rasters_chirps"]["measured"])
+        self.assertIn("chirps-v3.0.2020.12.tif: no CRS is declared", blocked["phase.rasters_chirps"]["measured"])
+        self.assertEqual(acc["meta"]["gates"]["chirps_v3"]["status"], "BLOCKED")
+
+    def test_a_dem_tile_without_a_crs_fails_the_grid_check_and_is_never_read_for_statistics(self):
+        d = self.copy() / "data"
+        tiles = sorted((d / "elevation/copernicus_glo30").glob("*.tif"))
+        self._rewrite(tiles[0], "")
+        r = Report(); bnd = boundaries.run(d, r)
+        with mock.patch.object(rasters, "zone_stats", wraps=rasters.zone_stats) as zs:
+            rasters.dem(d, r, bnd["targets"], self.ebc, {})
+        c = self.by_id(r)
+        self.assertEqual(c["rasters.copernicus_dem_glo30_public.grid"].status, "FAIL")
+        self.assertIn(tiles[0].name, c["rasters.copernicus_dem_glo30_public.grid"].note)
+        self.assertNotIn(tiles[0], [call.args[0] for call in zs.call_args_list])
+
+    def test_a_boundary_layer_without_a_crs_is_refused_with_an_explicit_error(self):
+        d = self.copy() / "data"
+        tmp = d.parent / "v"; tmp.mkdir()
+        feats = F.counties()
+        F._write_vector(tmp / "geoBoundaries-KEN-ADM1.shp", "ESRI Shapefile",
+                        [({"shapeName": f["name"], "shapeISO": f["iso"], "shapeID": str(i)}, f["geom"]) for i, f in enumerate(feats)],
+                        [(k, ogr.OFTString) for k in ("shapeName", "shapeISO", "shapeID")])
+        members = [p for p in sorted(tmp.glob("geoBoundaries-KEN-ADM1.*")) if p.suffix != ".prj"]      # the CRS sidecar is absent
+        self.assertEqual(len(members), 3)
+        F._zip(d / "boundaries/geoboundaries/geoBoundaries-KEN-ADM1-all.zip", members)
+        with self.assertRaisesRegex(geo.CRSError, "boundaries.geoboundaries: the layer declares no CRS"):
+            boundaries.run(d, Report())
+
+
+class TestCrsVerification(unittest.TestCase):
+    """geo.mask_for_window / rasters.zone_stats: both CRSs explicit and verified; no fixture root needed."""
+    GT = (36.0, 0.05, 0.0, 0.0, 0.0, -0.05)
+
+    def setUp(self):
+        self.poly = F.box(36.2, -0.6, 36.6, -0.2)                # 8 × 8 cell centres of a 20 × 20 0.05° grid
+        self.wgs84 = geo.WGS84.ExportToWkt()
+        self.messages = []
+        gdal.PushErrorHandler(lambda cls, no, msg: self.messages.append(msg))        # RECORDS every GDAL message of this thread
+        self.addCleanup(gdal.PopErrorHandler)
+
+    def test_valid_matching_crs_gives_the_pixel_centre_mask_and_gdal_has_nothing_to_assume(self):
+        m = geo.mask_for_window(self.poly, self.GT, 20, 20, self.wgs84, geom_srs=geo.WGS84)
+        self.assertEqual((int(m.sum()), bool(m[4:12, 4:12].all())), (64, True))
+        self.assertEqual(self.messages, [])                      # in particular no "assuming matching coordinate systems"
+
+    def test_missing_unreadable_and_incompatible_crs_are_refused(self):
+        utm = geo.srs_epsg(32737)
+        cases = (("", geo.WGS84, "no CRS is declared"), ("   ", geo.WGS84, "no CRS is declared"),
+                 ("GEOGCS[broken", geo.WGS84, "declared CRS cannot be read"),
+                 (utm.ExportToWkt(), geo.WGS84, "CRS is EPSG:32737, the operation needs EPSG:4326"),      # raster in another CRS
+                 (self.wgs84, utm, "CRS is EPSG:4326, the operation needs EPSG:32737"))                   # geometry in another CRS
+        for wkt, gsrs, msg in cases:
+            with self.subTest(msg=msg), self.assertRaisesRegex(geo.CRSError, f"t.tif: .*{msg}"):
+                geo.mask_for_window(self.poly, self.GT, 20, 20, wkt, geom_srs=gsrs, what="t.tif")
+
+    def test_the_geometry_crs_must_be_stated_there_is_no_default(self):
+        with self.assertRaises(TypeError):
+            geo.mask_for_window(self.poly, self.GT, 20, 20, self.wgs84)
+
+    def test_zone_statistics_reproject_the_zone_explicitly_and_refuse_a_raster_without_a_crs(self):
+        tmp = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, tmp, True)
+        utm = geo.srs_epsg(32737)
+        a = np.arange(400, dtype=np.float32).reshape(20, 20)
+        gt = (250020.0, 30.0, 0.0, 9860010.0, 0.0, -30.0)
+        F._raster(tmp / "utm.tif", a, gt, utm.ExportToWkt())
+        zone_utm = F.box(250020.0 + 95, 9860010.0 - 410, 250020.0 + 385, 9860010.0 - 110)     # centres: cols 3..12, rows 4..13
+        zone_wgs = geo.transformed(zone_utm, geo.WGS84, utm)
+        classify = lambda v: (np.zeros(v.shape, bool), np.zeros(v.shape, bool), np.zeros(v.shape, bool))
+        acc = lambda: rasters.Acc((0, 400), 100)
+        same, _ = rasters.zone_stats(tmp / "utm.tif", {"z": zone_utm}, classify, acc, zone_srs=utm)       # valid, matching
+        repro, _ = rasters.zone_stats(tmp / "utm.tif", {"z": zone_wgs}, classify, acc)                    # valid, reprojected
+        self.assertEqual(same["z"].result()["pixels"], 100)
+        self.assertEqual((repro["z"].result()["pixels"], repro["z"].result()["min"], repro["z"].result()["max"]),
+                         (100, float(a[4, 3]), float(a[13, 12])))
+        self.assertEqual(self.messages, [])
+        F._raster(tmp / "none.tif", a, gt, "")
+        with self.assertRaisesRegex(geo.CRSError, "none.tif: no CRS is declared"):
+            rasters.zone_stats(tmp / "none.tif", {"z": zone_wgs}, classify, acc)
+
 
 # ---- 5/6. hydrology -----------------------------------------------------------------------------------
 
@@ -397,6 +511,139 @@ class TestEndToEnd(Fixture):
         self.assertEqual(gates["processing_extents"]["own_status"], "PASS")
         self.assertEqual(gates["processing_extents"]["status"], "FAIL")                 # a dependency fails → the gate fails
         self.assertEqual(gates["boundaries"]["status"], "NOT_VERIFIED")                 # no evidence is never PASS
+
+    # ---- M8 hardening WP-H1: the decision can never conceal a failure; decision and counts are consistent -------------
+
+    def _accepted_run(self, extra=None):
+        """validate with every owner decision approved; `extra(report)` may add a check while the phases run."""
+        import contextlib
+        import io
+        o = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, o, True)
+        real = rasters.worldcover
+
+        def worldcover(root, report, *a, **k):
+            if extra:
+                extra(report)
+            return real(root, report, *a, **k)
+        buf = io.StringIO()
+        with mock.patch.object(rasters, "worldcover", worldcover), contextlib.redirect_stdout(buf):
+            rc = cli.run(self.root, self.work, o, derived_root=self.droot, approvals=self.all)
+        return rc, json.loads((o / "acceptance.json").read_text()), buf.getvalue(), (o / "acceptance.md").read_text()
+
+    def test_accepted_decision_and_failure_counts_are_consistent_and_traceable_to_check_ids(self):
+        rc, acc, printed, md = self._accepted_run()
+        self.assertEqual((rc, acc["meta"]["m3_decision"]), (0, "ACCEPTED_WITH_LIMITATIONS"))
+        acct, status = acc["meta"]["check_accounting"], {c["id"]: c["status"] for c in acc["checks"]}
+        failed = sorted(i for i, s in status.items() if s in render.NOT_PASSING)
+        # the synthetic root's one FAIL is the superseded WCS SoilGrids record: still a FAIL, documented as non-gating
+        self.assertEqual(failed, ["historical.rasters.soilgrids_2.coverage"])
+        self.assertEqual(status["historical.rasters.soilgrids_2.coverage"], "FAIL")           # never relabelled
+        self.assertEqual(acc["summary"]["FAIL"], 1)
+        self.assertEqual(acct["not_passing_gating"], [])
+        self.assertEqual(acct["not_passing_uncovered"], [])
+        self.assertEqual(list(acct["not_passing_non_gating"]), failed)
+        self.assertIn("§F.1", acct["not_passing_non_gating"][failed[0]])                      # the documented basis is cited
+        for s, n in acc["summary"].items():                                                   # the three relations partition the summary
+            self.assertEqual(sum(acct["counts"][r][s] for r in ("gating", "non_gating", "uncovered")), n, s)
+        self.assertTrue(all(not g["failing_checks"] for g in acc["meta"]["gates"].values()))
+        line = next(l for l in printed.splitlines() if l.startswith("not passing, by relation"))
+        self.assertIn("gating: FAIL 0, NOT_VERIFIED 0, BLOCKED 0;", line)
+        self.assertIn("recorded only): FAIL 1, NOT_VERIFIED 0, BLOCKED 0 [historical.rasters.soilgrids_2.coverage]", line)
+        self.assertIn("INCOMPLETE if any): FAIL 0, NOT_VERIFIED 0, BLOCKED 0", line)
+        self.assertIn("| non-gating (superseded historical inputs: recorded, gate nothing) | 1 | 0 | 0 | "
+                      "`historical.rasters.soilgrids_2.coverage` |", md)
+
+    def test_a_failure_that_no_gate_reads_and_no_exemption_covers_makes_the_run_incomplete(self):
+        # (every status × id shape is covered without a full run in TestDecisionAccounting)
+        for bad_id, statuses in (("rasters.dataset_under_no_gate.coverage", ("FAIL",)),
+                                 ("historical.rasters.some_other_dataset.coverage", ("NOT_VERIFIED",))):
+            for st in statuses:
+                with self.subTest(id=bad_id, status=st):
+                    rc, acc, printed, _ = self._accepted_run(lambda rep: rep.add(
+                        id=bad_id, requirement="synthetic negative case", threshold=1, authority="PRODUCT", measured=0,
+                        status=st, dataset="synthetic", scope="synthetic", method="injected by the test"))
+                    self.assertEqual((rc, acc["meta"]["m3_decision"]), (1, "INCOMPLETE"))
+                    self.assertEqual(acc["meta"]["check_accounting"]["not_passing_uncovered"], [bad_id])
+                    self.assertEqual({c["id"]: c["status"] for c in acc["checks"]}[bad_id], st)
+                    self.assertIn(f"[{bad_id}]", printed)
+                    # the gate table alone would have accepted it: that is exactly what must not decide
+                    self.assertEqual(render.decision(acc["meta"]["gates"]), "ACCEPTED_WITH_LIMITATIONS")
+
+
+class TestDecisionAccounting(unittest.TestCase):
+    """render.accounting / render.decision on hand-built reports and on the committed final M3 evidence (read only)."""
+
+    @staticmethod
+    def _report(extra=()):
+        r = Report()
+        for g, cfg in render.GATES.items():                       # one passing check under every mandatory gate
+            if g != "phases_ran":
+                r.add(id=next(p for p in cfg["checks"] if not p.startswith("phase")) + ".x", requirement="", threshold="",
+                      authority="", measured=1, status="PASS", dataset="", scope="", method="")
+        for cid, st in extra:
+            r.add(id=cid, requirement="", threshold="", authority="", measured=0, status=st, dataset="", scope="", method="")
+        return r
+
+    def _decide(self, r):
+        acct = render.accounting(r)
+        return render.decision(render.gates(r), acct["not_passing_uncovered"]), acct
+
+    def test_relations(self):
+        self.assertEqual(render.relation("rasters.soilgrids_2_native.nodata"), "gating")
+        self.assertEqual(render.relation("historical.rasters.soilgrids_2.coverage"), "non_gating")
+        self.assertEqual(render.relation("historical.rasters.soilgrids_2"), "non_gating")
+        for cid in ("historical.rasters.soilgrids_2_native.nodata", "historical.rasters.soilgrids_20.x", "historical.extents.x",
+                    "historical", "rasters.soilgrids_2.coverage", "licence.soilgrids_2x", "anything.else"):
+            self.assertEqual(render.relation(cid), "uncovered", cid)
+
+    def test_all_gates_passing_is_accepted_and_only_then(self):
+        d, acct = self._decide(self._report())
+        self.assertEqual(d, "ACCEPTED")
+        self.assertEqual((acct["not_passing_gating"], acct["not_passing_non_gating"], acct["not_passing_uncovered"]), ([], {}, []))
+
+    def test_no_failure_is_concealed_whatever_its_id(self):
+        for st in render.NOT_PASSING:
+            d, acct = self._decide(self._report([("rasters.dataset_under_no_gate.x", st)]))      # no gate reads it
+            self.assertEqual(d, "INCOMPLETE", st)
+            self.assertEqual(acct["not_passing_uncovered"], ["rasters.dataset_under_no_gate.x"])
+            d, acct = self._decide(self._report([("extents.buffer.y", st)]))                     # a gate reads it
+            self.assertEqual(d, "INCOMPLETE", st)
+            self.assertEqual(acct["not_passing_gating"], ["extents.buffer.y"])
+        d, acct = self._decide(self._report([("historical.rasters.soilgrids_2.resolution", "FAIL")]))
+        self.assertEqual(d, "ACCEPTED")                                # the one documented exemption — and it is stated
+        self.assertEqual(list(acct["not_passing_non_gating"]), ["historical.rasters.soilgrids_2.resolution"])
+        self.assertEqual(acct["counts"]["non_gating"]["FAIL"], 1)
+
+    def test_every_not_passing_check_is_listed_exactly_once_and_statuses_are_untouched(self):
+        extra = [("rasters.dataset_under_no_gate.x", "FAIL"), ("extents.buffer.y", "NOT_VERIFIED"),
+                 ("historical.rasters.soilgrids_2.resolution", "FAIL"), ("boundaries.z", "BLOCKED")]
+        r = self._report(extra)
+        before = {c.id: c.status for c in r.checks}
+        acct = render.accounting(r)
+        listed = acct["not_passing_gating"] + list(acct["not_passing_non_gating"]) + acct["not_passing_uncovered"]
+        self.assertEqual(sorted(listed), sorted(i for i, _ in extra))
+        self.assertEqual(len(listed), len(set(listed)))
+        self.assertEqual({c.id: c.status for c in r.checks}, before)
+        summary = r.to_dict({})["summary"]
+        for s, n in summary.items():
+            self.assertEqual(sum(acct["counts"][k][s] for k in acct["counts"]), n, s)
+
+    def test_the_committed_final_m3_evidence_is_consistent_under_the_stated_rule(self):
+        """dev/bench/results/m3/final/acceptance.json (real data, 2026-11-24): ACCEPTED_WITH_LIMITATIONS with FAIL 3.
+        Read only. Its three FAILs are exactly the superseded-WCS records; no gate fails and nothing is uncovered."""
+        from m3qa.report import Check
+        p = Path(__file__).resolve().parents[2] / "bench/results/m3/final/acceptance.json"
+        if not p.is_file():
+            self.skipTest(f"{p} not present")
+        doc = json.loads(p.read_text())
+        r = Report(checks=[Check(**c) for c in doc["checks"]])
+        d, acct = self._decide(r)
+        self.assertEqual((d, doc["meta"]["m3_decision"], doc["summary"]["FAIL"]), ("ACCEPTED_WITH_LIMITATIONS",) * 2 + (3,))
+        self.assertEqual(list(acct["not_passing_non_gating"]), ["historical.rasters.soilgrids_2.coverage",
+                                                                "historical.rasters.soilgrids_2.native_lattice",
+                                                                "historical.rasters.soilgrids_2.resolution"])
+        self.assertEqual((acct["not_passing_gating"], acct["not_passing_uncovered"]), ([], []))
+        self.assertEqual(render.gates(r), doc["meta"]["gates"])                # the recorded gate table is reproduced
 
 
 if __name__ == "__main__":

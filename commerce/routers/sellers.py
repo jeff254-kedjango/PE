@@ -97,7 +97,10 @@ def adjust_stock(
     db: Session = Depends(scoped_db),
     principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.ListingOut:
-    listing = catalog.adjust_stock(db, principal.sub, listing_id, body)
+    try:
+        listing = catalog.adjust_stock(db, principal.sub, listing_id, body)
+    except catalog.ListingHasVariants:      # M9: stock of an item with variants moves per variant
+        raise HTTPException(status_code=409, detail="listing-has-variants")
     if listing is None:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
     return schemas.to_listing_out(listing)

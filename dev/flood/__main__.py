@@ -6,6 +6,9 @@
   verify    every file of a run directory against its manifest:      python3 -m flood verify RUN_DIR
   csi       score a prediction against an observed extent on the SAME grid (refused otherwise):
             python3 -m flood csi --predicted P.tif --observed O.tif --op '<=' --value 5 --evidence synthetic_fixture
+            A real comparison (--evidence independent_real --observed-source S.json --run-bundle flood-bundle.json) is
+            FORMAL only under the Project Owner's approvals listed in dev/flood/owner-approvals.json (EMPTY): there
+            is no option that supplies an approval or a threshold. Otherwise it is EXPLORATORY — NOT VERIFIED.
 
 Nothing is downloaded. Exit status: 0 done, 1 refused / verification findings, 2 usage error.
 """
@@ -52,8 +55,6 @@ def main(argv=None) -> int:
     c.add_argument("--evidence", choices=("synthetic_fixture", "independent_real"), required=True)
     c.add_argument("--observed-source", type=Path, help="JSON: source_id, event, event_date, mapping_method, licence, authorisation")
     c.add_argument("--run-bundle", type=Path, help="flood-bundle.json of the run being scored (independence check)")
-    c.add_argument("--rule-approval", type=Path, help="JSON: decision_id, approved_by, approved_on, rule {op, value} — the Project "
-                   "Owner's recorded approval of the binary-extent rule; without it a real comparison is EXPLORATORY (NOT VERIFIED)")
     a = ap.parse_args(argv)
     from . import pipeline, validation
     try:
@@ -76,8 +77,7 @@ def main(argv=None) -> int:
         score = validation.score_files(a.predicted, a.observed, rule={"op": a.op, "value": a.value})
         rec = validation.record(score, evidence_class=a.evidence,
                                 observed_source=json.loads(a.observed_source.read_text()) if a.observed_source else None,
-                                run_bundle=json.loads(a.run_bundle.read_text()) if a.run_bundle else None,
-                                rule_approval=json.loads(a.rule_approval.read_text()) if a.rule_approval else None)
+                                run_bundle=json.loads(a.run_bundle.read_text()) if a.run_bundle else None)
         print(json.dumps(rec, indent=1))
         return 0
     except (pipeline.Refused, validation.GridMismatch, validation.EvidenceRefused) as exc:

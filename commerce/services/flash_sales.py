@@ -105,7 +105,7 @@ def _comparable_prices(db: Session, listing, now: datetime) -> list[int]:
     self_id = str(listing.id)
     common = [
         Listing.shop_id.in_(category_shop_ids),
-        Listing.is_active.is_(True),
+        Listing.is_public_clause(),   # active AND published (M9: a draft / withdrawn item is in no public lane)
         proximity._buyable_or_post(),
         Listing.id != self_id,
     ]
@@ -285,7 +285,7 @@ def build_flash_sales(
             db.query(Listing, distance.label("distance_m"))
             .filter(
                 _active_flash(now),
-                Listing.is_active.is_(True),
+                Listing.is_public_clause(),   # active AND published (M9: a draft / withdrawn item is in no public lane)
                 proximity._buyable_or_post(),
             )
             .order_by(Listing.flash_score.desc(), Listing.id.asc())
@@ -299,7 +299,7 @@ def build_flash_sales(
         db.query(Listing)
         .filter(
             _active_flash(now),
-            Listing.is_active.is_(True),
+            Listing.is_public_clause(),   # active AND published (M9: a draft / withdrawn item is in no public lane)
             proximity._buyable_or_post(),
         )
         .order_by(Listing.flash_score.desc(), Listing.id.asc())

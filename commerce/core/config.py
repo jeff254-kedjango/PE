@@ -258,6 +258,11 @@ class Settings(BaseSettings):
     # has no DST, but using a named zone keeps the reset honest if the deploy region differs.
     boost_business_tz: str = "Africa/Nairobi"
 
+    # ---- M9 / WP-C9 core shop operations ----
+    # The timezone of a shop that never set one (shop_settings.timezone): opening hours, "open now" and
+    # date-specific exceptions are evaluated in the shop's own IANA zone (core/opening_hours.py).
+    shop_default_timezone: str = "Africa/Nairobi"
+
     # ---- Sponsored lane (the bounded, labelled feed injection — §8.3) ----
     # One sponsored slot every N organic items (the relevance dial). 0 disables the sponsored lane
     # entirely (organic-only feed). Tuned against buyer conversion once live.

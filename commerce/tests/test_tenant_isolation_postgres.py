@@ -263,7 +263,13 @@ PRIVATE_ZERO = {t: 0 for t in ("businesses", "business_identity_events", "shop_b
                                # M8 / WP-C8: the shop-governance tables hold no row here — and stay unreachable
                                # (their own suite: tests/test_governance_isolation_postgres.py)
                                "memberships", "membership_invitations", "permission_approvals",
-                               "permission_decisions", "service_purpose_records")}
+                               "permission_decisions", "service_purpose_records",
+                               # M9 / WP-C9: the core-shop-operations tables hold no row here either (their own
+                               # suite: tests/test_operations_isolation_postgres.py)
+                               "shop_settings", "shop_opening_hours", "shop_hours_exceptions", "listing_variants",
+                               "catalogue_events", "offers", "inventory_ledger", "suppliers", "supplier_prices",
+                               "stock_transfers", "baskets", "basket_lines", "shop_orders", "shop_order_lines",
+                               "shop_order_events")}
 NO_CONTEXT = {**PUBLIC, **PRIVATE_ZERO, "boost_grants": 1, "shop_sponsored_cap_overrides": 1}
 EXPECTED = {
     None: NO_CONTEXT,

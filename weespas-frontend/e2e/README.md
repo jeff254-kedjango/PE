@@ -66,6 +66,28 @@ finds one.
   refused by the backend (403 / the uniform 404) and the screens show that refusal — also with a forged role
   in localStorage / the URL; a removed member's open page becomes the refusal on their next request. Also
   asserts the pages clear the fixed navbar and never scroll sideways (desktop and mobile projects).
+- `shop-operations.e2e.cjs` — core shop operations, the SELLER side (M9 / WP-C9,
+  `docs/commerce/shop-operations.md`) against the real Commerce API with real Weespas sessions; needs
+  `E2E_DOWNSTREAM=1`. An Owner with two branches of one business sets different hours and settings on each
+  (a change to one does not alter the other; "open now" is the server's evaluation); a product with three
+  variants is a draft (not on the shop page, the storefront, the feed or search for a visitor or another
+  customer) → published → withdrawn; a stock adjustment appears in the ledger with its reason and person;
+  a transfer shows both linked ledger rows and is refused towards another business; suppliers are business
+  records; an offer created through the form changes the customer's price (the server's computation) until it
+  is ended; a Staff member (invited, then accepting in their own browser) is offered no M9 operation and is
+  answered 403 on each, a Manager works only within the shop of their membership, another business's Owner
+  gets the uniform 404, a signed-out visitor the sign-in gate and no Commerce call.
+- `basket-orders.e2e.cjs` — the CUSTOMER side and fulfilment (M9 / WP-C9); needs `E2E_DOWNSTREAM=1`. A
+  customer fills a basket with four lines (three variants + a plain item) priced by the server, is refused
+  when asking for more than there is, checks out into exactly ONE order (the same request again returns the
+  same order); the seller moves it accepted → prepared → ready → collected through the moves the server
+  offers, an invalid jump is refused, another order is cancelled with a reason (shown with the person), a
+  delivery order goes dispatched → delivered; the customer sees each state, the shop as "The shop" and no
+  claim of payment (none exists in M9); the responses a visitor's browser received carry no stock quantity,
+  supplier or sales field.
+- `shop-ops-helpers.cjs` — what the two specs above share: real sign-ups with their Weespas-minted Commerce
+  token, a business with mapped shops at a point of its own per run (the visiting browser is given that
+  location, so the feed it loads holds only that run's listings), the browser→Commerce call record.
 - `helpers.cjs` — outbox reader, API helpers, page helpers.
 - `global-setup.cjs` — creates the one admin the scenarios need through the real procedure:
   sign up + verify, then `python -m PE.weespas.scripts.bootstrap_admin --email … --phone-last4 …`.

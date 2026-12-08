@@ -19,6 +19,10 @@ from PE.commerce.models.boost import BoostGrant, BoostAllowance  # noqa: F401
 from PE.commerce.models.ranking import RankingEntitlement  # noqa: F401
 from PE.commerce.models.shop_view import ShopViewEvent  # noqa: F401
 from PE.commerce.models.neighbourhood import Neighbourhood  # noqa: F401
+from PE.commerce.models.operations import (  # noqa: F401
+    Basket, BasketLine, CatalogueEvent, InventoryLedger, ListingVariant, Offer, ShopHoursException,
+    ShopOpeningHours, ShopOrder, ShopOrderEvent, ShopOrderLine, ShopSettings, StockTransfer, Supplier, SupplierPrice,
+)
 
 __all__ = [
     "Seller",
@@ -48,4 +52,19 @@ __all__ = [
     "PermissionApproval",
     "PermissionDecision",
     "ServicePurposeRecord",
+    "ShopSettings",
+    "ShopOpeningHours",
+    "ShopHoursException",
+    "ListingVariant",
+    "CatalogueEvent",
+    "Offer",
+    "InventoryLedger",
+    "Supplier",
+    "SupplierPrice",
+    "StockTransfer",
+    "Basket",
+    "BasketLine",
+    "ShopOrder",
+    "ShopOrderLine",
+    "ShopOrderEvent",
 ]

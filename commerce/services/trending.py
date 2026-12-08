@@ -161,7 +161,7 @@ def build_slate(
         .join(Shop, Listing.shop_id == Shop.id)
         .filter(
             Listing.id.in_(listing_ids),
-            Listing.is_active.is_(True),
+            Listing.is_public_clause(),   # active AND published (M9: a draft / withdrawn item is in no public lane)
             Listing.stock_qty > 0,
         )
         .all()

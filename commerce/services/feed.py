@@ -105,7 +105,7 @@ def _sponsored_listings(db, lat, lng, *, exclude_ids: set[str], now, kind=None) 
         from PE.commerce.models.listing import Listing as _L
         rows = (
             db.query(_L.id, _L.shop_id)
-            .filter(_L.shop_id.in_(list(shop_targets.keys())))
+            .filter(_L.shop_id.in_(list(shop_targets.keys())), _L.is_public_clause())
             .limit(settings.feed_sponsored_max_candidates)
             .all()
         )

@@ -145,7 +145,9 @@ POLICIES: tuple[Policy, ...] = (
            check=f"seller_id IN {MY_SELLERS} AND business_id IN {MY_BUSINESSES}"),
     Policy("shops", "pe_references_update", "UPDATE", using="true", check="true", to="references"),
 
-    _public_read("listings"),
+    # M9 / WP-C9 (F-21): a DRAFT catalogue item is no public row — it is read by the shop's operators only
+    # (core/rls_operations.py pe_operator_read). Every other status reads as before.
+    Policy("listings", "pe_public_read", "SELECT", using="catalogue_status <> 'draft'", to="public"),
     Policy("listings", "pe_owner_insert", "INSERT", check=f"seller_id IN {MY_SELLERS} AND shop_id IN {MY_SHOPS}"),
     Policy("listings", "pe_owner_update", "UPDATE", using=f"seller_id IN {MY_SELLERS}",
            check=f"seller_id IN {MY_SELLERS} AND shop_id IN {MY_SHOPS}"),
@@ -264,6 +266,15 @@ from PE.commerce.core.rls_governance import (  # noqa: E402
 POLICIES = POLICIES + tuple(Policy(table, name, command, using=using, check=check, to=to)
                             for table, name, command, using, check, to in GOVERNANCE_POLICIES)
 
+# --- core shop operations (M9 / WP-C9): branch settings and hours, variants, offers, the inventory ledger, suppliers,
+# transfers, baskets, shop orders — core/rls_operations.py (literal SQL; operators derived from memberships in force).
+from PE.commerce.core.rls_operations import (  # noqa: E402
+    OPERATIONS_GUARD_DDL, OPERATIONS_GUARDS, OPERATIONS_POLICIES,
+)
+
+POLICIES = POLICIES + tuple(Policy(table, name, command, using=using, check=check, to=to)
+                            for table, name, command, using, check, to in OPERATIONS_POLICIES)
+
 # Aggregates of private rows that the public surfaces show (counts only). Owned by the owner role: a view reads its
 # tables with its OWNER's rights, and the owner's all-rows policy lets it count every row. Nothing but the
 # aggregate leaves the view.
@@ -287,8 +298,19 @@ GUARD_DDL: tuple[str, ...] = (
     "BEGIN "
     "IF p IS NULL OR EXISTS (SELECT 1 FROM sellers s WHERE s.id = OLD.seller_id AND s.user_uuid = p) THEN "
     "RETURN NEW; END IF; "
-    "IF (to_jsonb(NEW) - 'stock_qty') IS DISTINCT FROM (to_jsonb(OLD) - 'stock_qty') "
-    "OR abs(NEW.stock_qty - OLD.stock_qty) > 1 THEN "
+    # M9 / WP-C9: an OPERATOR of the shop (the business Owner, a membership in force — commerce_operates_shop,
+    # core/rls_operations.py) changes the listing, never its shop or seller.
+    "IF commerce_operates_shop(OLD.shop_id) THEN "
+    "IF NEW.shop_id IS DISTINCT FROM OLD.shop_id OR NEW.seller_id IS DISTINCT FROM OLD.seller_id THEN "
+    "RAISE EXCEPTION 'a listing never changes its shop or its seller' USING ERRCODE = '42501'; END IF; "
+    "RETURN NEW; END IF; "
+    "IF (to_jsonb(NEW) - 'stock_qty') IS DISTINCT FROM (to_jsonb(OLD) - 'stock_qty') THEN "
+    "RAISE EXCEPTION 'only the seller changes a listing; a buyer settling changes its stock by one unit' "
+    "USING ERRCODE = '42501'; END IF; "
+    # … a buyer: one unit (a legacy order settling), or the quantity of its own shop order being placed / cancelled
+    "IF abs(NEW.stock_qty - OLD.stock_qty) > 1 AND abs(NEW.stock_qty - OLD.stock_qty) > COALESCE(("
+    "SELECT sum(l.quantity) FROM shop_order_lines l JOIN shop_orders o ON o.id = l.order_id "
+    "WHERE l.listing_id = OLD.id AND o.buyer_uuid = p AND o.fulfilment_status = 'placed'), 0) THEN "
     "RAISE EXCEPTION 'only the seller changes a listing; a buyer settling changes its stock by one unit' "
     "USING ERRCODE = '42501'; END IF; "
     "RETURN NEW; END $fn$",
@@ -454,7 +476,7 @@ def install(conn, model=None) -> dict:
         conn.execute(text(stmt))
     for name, query in VIEWS.items():
         conn.execute(text(f"CREATE OR REPLACE VIEW {name} AS {query}"))  # nosec B608  # constants, quoted names
-    for stmt in (*GUARD_DDL, *REVIEW_GUARD_DDL, *GOVERNANCE_GUARD_DDL):
+    for stmt in (*GUARD_DDL, *REVIEW_GUARD_DDL, *GOVERNANCE_GUARD_DDL, *OPERATIONS_GUARD_DDL):
         conn.execute(text(stmt))
     changed = 0
     for table in TABLES:

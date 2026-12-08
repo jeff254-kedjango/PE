@@ -7,11 +7,14 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from PE.twin import flood_contract as C
+from PE.twin import ingest_flood as F
 
 from .api_support import Api, keys  # noqa: F401
-from .flood_support import IMERG, TAMSAT, changed, flood_run, ingest, ingest_m3_units, measured, q  # noqa: F401
+from .flood_support import (IMERG, TAMSAT, TWI, add_test_only_approvals, changed, flood_run, flood_validation, ingest,  # noqa: F401
+                            ingest_m3_units, measured, q, register)
 
 
 def err(r) -> tuple:
@@ -122,8 +125,9 @@ def test_products_carry_the_complete_scenario_contract(flood_api, flood_run):
                          and p["resolution_m"] and p["resolution_label"] and p["limitations"] and p["inputs"] and p["file"]["sha256"])
         assert (p["label"], p["product_class"], p["resolution_label"], p["resolution_m"]) == ("REGIONAL SCREENING", "regional_screening", "regional", 30.0)
         assert (p["return_period"], p["return_period_basis"]) == ("not established", None)
-        assert p["validation"] == {"status": "NOT VERIFIED", "evidence_class": "none", "method": s["validation"]["method"],
-                                   "evidence_ref": None, "csi": None}
+        assert p["validation"] == {"status": "NOT VERIFIED", "result_class": "none", "evidence_class": "none",
+                                   "method": s["validation"]["method"], "evidence_ref": None, "csi": None, "evidence": [],
+                                   "declared_unverified": None}
         assert (p["crs"], p["nodata"], p["units"], p["run_id"]) == ("EPSG:32737", -9999.0, s["units"], flood_run["bundle"]["run_id"])
         assert p["file"]["sha256"] == s["sha256"] and p["file"]["served"] is False
         assert p["statements"] == {"validated_hydraulic_model": False, "site_level_depth": False, "authoritative_warning": False}
@@ -171,13 +175,18 @@ def test_at_a_point_the_answer_is_the_state_of_each_layer_never_a_depth(flood_ap
 
 
 def test_a_validated_record_without_a_measured_validation_behind_it_is_not_believed(flood_api):
+    by_hand = """INSERT INTO coverage_record (layer, admin_unit_uid, dimension, state, origin_basis, evaluated_at, evidence_ref)
+                 SELECT 'flood_terrain_twi', u.admin_unit_uid, d::coverage_dimension, 'validated', '{external_reference}',
+                        now(), 'by hand' FROM admin_unit u, unnest(ARRAY['geographic', 'analytical', 'quality']) d
+                  WHERE u.code = 'KE-31'"""
     su = flood_api.db.superuser()
     try:
-        with su.begin() as c:                                             # by hand, as no ingestion path would write it
-            c.execute(text("""INSERT INTO coverage_record (layer, admin_unit_uid, dimension, state, origin_basis, evaluated_at, evidence_ref)
-                              SELECT 'flood_terrain_twi', u.admin_unit_uid, d::coverage_dimension, 'validated', '{external_reference}',
-                                     now(), 'by hand' FROM admin_unit u, unnest(ARRAY['geographic', 'analytical', 'quality']) d
-                               WHERE u.code = 'KE-31'"""))
+        with pytest.raises(DBAPIError, match="twin flood: coverage"):     # twin 0024: the database refuses the record itself …
+            with su.begin() as c:
+                c.execute(text(by_hand))
+        with su.begin() as c:                                             # … so it is forced in with the triggers switched off,
+            c.execute(text("SET LOCAL session_replication_role = replica"))   # by hand, as no ingestion path would write it
+            c.execute(text(by_hand))
     finally:
         su.dispose()
     c = _by(flood_api.get("/v1/flood/coverage", layer="flood_terrain_twi").json()["coverage"])
@@ -189,17 +198,41 @@ def test_a_validated_record_without_a_measured_validation_behind_it_is_not_belie
     assert (p["coverage_state"], p["validation"]["status"], p["value"]) == ("inconsistent_validation_record", "NOT VERIFIED", None)
 
 
-def test_a_measured_validation_changes_the_state_and_still_no_value_is_served(flood_api, flood_run):
-    ingest(flood_api.db, changed(flood_run["bundle"], lambda d: measured(d, "flood_terrain_hand", "KE-30", 0.71)))
+def test_a_declared_measured_validation_changes_nothing_and_a_verified_formal_pass_still_serves_no_value(flood_api, flood_run,
+                                                                                                          flood_validation):
+    """M8 closure. Before it, a bundle DECLARING a MEASURED CSI of 0.71 was ingested and the layer answered
+    'validated_with_limitations'. Now the declaration is refused and nothing changes; the state changes only behind a
+    verified FORMAL PASS (here: synthetic records under TEST-ONLY approvals in the disposable database) — and even
+    then no value is served."""
+    with pytest.raises(F.Refused, match="a bundle cannot declare its own validation"):
+        ingest(flood_api.db, changed(flood_run["bundle"], lambda d: measured(d, "flood_terrain_hand", "KE-30", 0.71)))
     by = _by(flood_api.get("/v1/flood/coverage", layer="flood_terrain_hand").json()["coverage"])
     c = by[("flood_terrain_hand", "KE-30")]
-    assert (c["state"], c["state_source"], c["products"]) == ("validated_with_limitations", "coverage_record", 2)
+    assert (c["state"], c["state_source"], c["products"]) == ("processed_awaiting_qc", "coverage_record", 1)
+    assert (c["value"], c["value_status"]) == (None, "withheld")
+    only = flood_api.get("/v1/flood/products", layer="flood_terrain_hand", county="KE-30").json()["products"]
+    assert len(only) == 1 and (only[0]["validation"]["status"], only[0]["validation"]["csi"]) == ("NOT VERIFIED", None)
+    # an EXPLORATORY comparison (no approval in the registry) is reported as one and changes nothing
+    register(flood_api.db, flood_validation["records"]["exploratory"])
+    by = _by(flood_api.get("/v1/flood/coverage", layer=TWI).json()["coverage"])
+    assert (by[(TWI, "KE-30")]["state"], by[(TWI, "KE-30")]["value_status"]) == ("processed_awaiting_qc", "withheld")
+    p = flood_api.get("/v1/flood/products", layer=TWI, county="KE-30").json()["products"][0]
+    assert (p["validation"]["status"], p["validation"]["result_class"], p["validation"]["csi"], p["coverage_state"]) == \
+        ("NOT VERIFIED", "exploratory", None, "processed_awaiting_qc")
+    assert "NOT a validation result" in p["validation"]["evidence"][0]["statement"]
+    # a verified formal PASS (TEST-ONLY approvals; the owner path): the state changes — and still no value is served
+    add_test_only_approvals(flood_api.db, flood_validation)
+    register(flood_api.db, flood_validation["records"]["formal_pass"], owner_path=True)
+    by = _by(flood_api.get("/v1/flood/coverage", layer=TWI).json()["coverage"])
+    c = by[(TWI, "KE-30")]
+    assert (c["state"], c["state_source"], c["products"]) == ("validated_with_limitations", "coverage_record", 1)
     assert (c["value"], c["value_status"]) == (None, "not_served_by_this_api")
-    assert by[("flood_terrain_hand", "KE-28")]["state"] == "processed_awaiting_qc"
-    newest = flood_api.get("/v1/flood/products", layer="flood_terrain_hand", county="KE-30").json()["products"][0]
-    assert newest["validation"]["status"] == "MEASURED" and newest["validation"]["csi"] == 0.71
+    assert by[(TWI, "KE-28")]["state"] == "processed_awaiting_qc"
+    newest = flood_api.get("/v1/flood/products", layer=TWI, county="KE-30").json()["products"][0]
+    assert newest["validation"]["status"] == "FORMAL PASS" and newest["validation"]["csi"] == flood_validation["records"]["formal_pass"]["score"]["csi"]
     assert (newest["label"], newest["return_period"], newest["coverage_state"]) == ("REGIONAL SCREENING", "not established", "validated_with_limitations")
     assert newest["statements"]["validated_hydraulic_model"] is False     # a validated SCREENING layer is still not a hydraulic model
+    assert _no_value_anywhere(flood_api.get("/v1/flood/products").json()) and _no_value_anywhere(flood_api.get("/v1/flood/coverage").json())
 
 
 def test_the_openapi_contract_documents_the_flood_paths(bare):

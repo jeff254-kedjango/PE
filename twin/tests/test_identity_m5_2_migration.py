@@ -44,7 +44,13 @@ _FUNCTIONS_AFTER_0010 = ("twin_contribution_submission_stamp", "twin_contributio
                          # twin 0021 (M7 security hardening): the verified-filer check, on adjudication_request (a table of
                          # 0009). Missing from this list on 85389df: the two upgrade tests below failed there with
                          # "guard trg_adjudication_request_verified_reviewer on adjudication_request is MISSING".
-                         "twin_verified_filer_check")
+                         "twin_verified_filer_check",
+                         # twin 0024 (M8 closure): a flood coverage record says validated only behind a verified formal
+                         # PASS — a guard on coverage_record, a table that exists at version 10
+                         "twin_flood_coverage_validated_check",
+                         # twin 0025 (M9 landslide screening): no landslide coverage record can say validated — likewise a
+                         # guard on coverage_record
+                         "twin_landslide_coverage_never_validated")
 
 
 def MODEL_AT_0010(model):

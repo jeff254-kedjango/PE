@@ -1486,6 +1486,11 @@ export interface ListingOut {
   flash_reference_cents: number | null;
   is_flash_active: boolean;
   created_at: string;
+  /** M9 (shop-operations.md §3, added fields): `draft` / `withdrawn` items are in no public response;
+   *  `has_variants` items hold their stock per variant. Absent on answers of an older service. */
+  catalogue_status?: 'draft' | 'published' | 'withdrawn' | 'removed';
+  product_category?: string | null;
+  has_variants?: boolean;
 }
 
 /** POS stock change — EXACTLY ONE of stock_qty (absolute) or delta (relative). The server 422s if

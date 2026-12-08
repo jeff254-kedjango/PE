@@ -5,6 +5,7 @@ validation of any flood product."""
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import subprocess
@@ -73,10 +74,93 @@ def ingest(db, doc, **kw):
 
 
 def measured(doc: dict, layer: str, iso: str, csi: float, evidence_class: str = "independent_real") -> None:
-    """Marks one product as validated by a measured CSI (the fields a real validation record would supply)."""
+    """DECLARES one product validated by a measured CSI — what the rule before the M8 closure believed. Under the rule
+    now it is a self-assertion (a bundle cannot carry its own validation): a bundle changed like this is REFUSED."""
     for p in doc["products"]:
         if p["layer"] == layer and p["county_iso"] == iso:
             p["validation"] = {"status": "MEASURED", "evidence_class": evidence_class, "csi": csi,
                                "method": p["validation"]["method"], "evidence_ref": "validation record (test)"}
             p["coverage_state"] = "validated_with_limitations" if csi >= 0.5 and evidence_class == "independent_real" \
                 else "processed_awaiting_qc"
+
+
+# ---- M8 closure: validation records and TEST-ONLY approvals ----------------------------------------------------------
+
+TWI = "flood_terrain_twi"
+
+
+@pytest.fixture(scope="session")
+def flood_validation(flood_run, tmp_path_factory) -> dict:
+    """TEST FIXTURES: {"records": {name: pe-flood-validation/2 record}, "approvals": {...}, "rule_value", …} made by the
+    real dev/flood harness (dev/flood/tests/make_validation.py) for the synthetic run. The "observations" and the
+    "approvals" behind the formal records are invented test stand-ins — not evidence, not Owner decisions."""
+    py = m3_python()
+    if py is None:
+        require_or_skip("no Python with GDAL bindings (TWIN_M3_PYTHON) to build the synthetic validation records")
+    out = tmp_path_factory.mktemp("flood-validation")
+    r = subprocess.run([str(py), str(REPO / "dev/flood/tests/make_validation.py"), str(flood_run["run_dir"]), str(out)],
+                       cwd=str(REPO), env={**os.environ, "PYTHONPATH": str(REPO / "dev")}, capture_output=True, text=True,
+                       timeout=600)
+    if r.returncode != 0:
+        pytest.fail(f"synthetic validation records not built:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+def rehash(record: dict, change=None) -> dict:
+    """A copy of a validation record after `change(rec)`, with its integrity hash computed again — what anyone can do:
+    the hash proves a record was not altered, not who wrote it."""
+    from PE.twin import flood_contract as C
+    rec = copy.deepcopy(record)
+    if change:
+        change(rec)
+    rec["record_sha256"] = hashlib.sha256(C.validation_record_text(rec).encode("utf-8")).hexdigest()
+    return rec
+
+
+def register(db, record: dict, *, owner_path: bool = False, **kw):
+    """Registers a validation record: with the runtime credential (twin_worker), or through the owner path (the
+    migration credential, as an operator would)."""
+    eng = db.migration_engine() if owner_path else db.worker()
+    try:
+        return F.register_validation(eng, record, **kw)
+    finally:
+        eng.dispose()
+
+
+_TEST_APPROVAL = """
+    INSERT INTO flood_validation_approval (action, kind, metric, threshold, rule_layer, rule_op, rule_value, approved_by,
+                                           decision_reference, decided_on)
+    VALUES ('approve', :kind, :metric, :threshold, :layer, :op, :value,
+            'TEST FIXTURE: stands in for the Project Owner (not a decision)', 'TEST-ONLY', DATE '2020-01-01')
+    RETURNING approval_uid::text"""
+
+
+def add_test_only_approvals(db, flood_validation, *, threshold=True, rule=True) -> dict:
+    """TEST FIXTURE: writes TEST-ONLY approval rows into the registry of a DISPOSABLE test database, with the migration
+    credential (the only path that can) — the threshold and the rule the fixture records were scored under. They stand
+    in for decisions the Project Owner has NOT taken; no approval ships in any migration or file."""
+    a, out = flood_validation["approvals"], {}
+    eng = db.migration_engine()
+    try:
+        with eng.begin() as c:
+            if threshold:
+                out["threshold"] = c.execute(text(_TEST_APPROVAL), {"kind": "csi_threshold", "metric": "csi", "layer": None, "op": None,
+                                                                  "threshold": a["threshold"]["threshold"], "value": None}).scalar()
+            if rule:
+                out["rule"] = c.execute(text(_TEST_APPROVAL), {"kind": "binary_extent_rule", "metric": None, "threshold": None,
+                                                             "layer": a["rule"]["layer"], "op": a["rule"]["op"],
+                                                             "value": a["rule"]["value"]}).scalar()
+    finally:
+        eng.dispose()
+    return out
+
+
+def withdraw_approval(db, approval_uid: str, kind: str) -> None:
+    eng = db.migration_engine()
+    try:
+        with eng.begin() as c:
+            c.execute(text("INSERT INTO flood_validation_approval (action, kind, withdraws, approved_by, decision_reference, decided_on) "
+                           "VALUES ('withdraw', :k, CAST(:u AS uuid), 'TEST FIXTURE (not a decision)', 'TEST-ONLY', DATE '2020-01-02')"),
+                      {"k": kind, "u": approval_uid})
+    finally:
+        eng.dispose()

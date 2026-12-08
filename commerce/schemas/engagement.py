@@ -24,10 +24,51 @@ class SaveToggleOut(BaseModel):
     save_count: int
 
 
+# What a BUYER is shown of a listing it saved. Until M9 this was the seller-console ``ListingOut`` — which handed any
+# buyer another seller's stock quantity, reorder threshold and ranking weight (the WP-C8 finding; plan §14.2: stock
+# quantities are never public). The saved view now carries availability as a boolean (``is_out_of_stock``) and none
+# of: stock_qty, low_stock_threshold, is_low_stock, intent_weight, catalogue_status. Every other field is unchanged.
+SAVED_LISTING_PRIVATE_FIELDS = frozenset(
+    {"stock_qty", "low_stock_threshold", "is_low_stock", "intent_weight", "catalogue_status"})
+
+
+class SavedListingItemOut(BaseModel):
+    id: str
+    shop_id: str
+    seller_id: str
+    property_uuid: str | None = None
+    title: str
+    description: str | None = None
+    price_cents: int
+    currency: str
+    media_urls: list[str] = Field(default_factory=list)
+    is_active: bool
+    pricing_mode: str
+    is_short_video: bool = False
+    post_kind: str = "product"
+    is_out_of_stock: bool
+    product_category: str | None = None
+    has_variants: bool = False
+    promo_mode: str | None = None
+    promo_started_at: datetime | None = None
+    promo_expires_at: datetime | None = None
+    is_promoted: bool = False
+    flash_price_cents: int | None = None
+    flash_started_at: datetime | None = None
+    flash_expires_at: datetime | None = None
+    flash_reference_cents: int | None = None
+    is_flash_active: bool = False
+    created_at: datetime | None = None
+
+
+def to_saved_listing_item(listing: ListingOut) -> SavedListingItemOut:
+    return SavedListingItemOut(**listing.model_dump(exclude=set(SAVED_LISTING_PRIVATE_FIELDS)))
+
+
 class SavedListingOut(BaseModel):
-    """A saved listing: when it was saved + the full listing (reused ListingOut shape)."""
+    """A saved listing: when it was saved + the listing as a BUYER may see it (no stock quantity)."""
     saved_at: datetime
-    listing: ListingOut
+    listing: SavedListingItemOut
 
 
 class SavedListingPage(BaseModel):

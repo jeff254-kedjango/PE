@@ -117,6 +117,25 @@ describe('ViewingCard — live tab (C+)', () => {
     expect(rows[1]).toHaveTextContent(/CBD/);
   });
 
+  it('two viewers sharing one session_id are two rows with distinct keys (no duplicate-key warning)', async () => {
+    // The backend keeps one shop-view row per (shop, session_id, viewer): a shared device / browser profile
+    // gives two signed-in viewers — and a guest — the same session_id.
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockLive.mockResolvedValue(liveOut([
+      viewer({ session_id: 'shared', viewer_uuid: 'user-1', display_name: 'Alice', area_label: 'Kilimani' }),
+      viewer({ session_id: 'shared', viewer_uuid: 'user-2', display_name: 'Bob', area_label: 'CBD' }),
+      { ...viewer({ session_id: 'shared', display_name: 'Guest', area_label: 'Karen' }), viewer_uuid: null },
+    ]));
+    renderCard();
+    const rows = await screen.findAllByTestId('viewing-card-viewer-row');
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringContaining('Alice'), expect.stringContaining('Bob'), expect.stringContaining('Guest'),
+    ]);
+    const duplicateKey = errors.mock.calls.filter((args) => args.some((a) => /same key|unique "key"/i.test(String(a))));
+    errors.mockRestore();
+    expect(duplicateKey).toEqual([]);
+  });
+
   it('shows the (N) counter next to the header', async () => {
     mockLive.mockResolvedValue(liveOut([
       viewer({ session_id: 's1' }),

@@ -113,8 +113,14 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("shop_profile.weesstock_consent.read", "Read the business's WeesStock market consent", GOVERNANCE,
        sensitive=False),
     _p("shop_profile.weesstock_consent.manage", "Switch the business's WeesStock market consent", GOVERNANCE),
-    _p("shop_profile.hours.manage", "Set opening hours and exceptions", OPERATION, planned="WP-C9"),
-    _p("shop_profile.settings.manage", "Change branch settings", OPERATION, planned="WP-C9"),
+    # M9 / WP-C9: the nine operations WP-C8 planned for this package are in use (routers/branches.py, catalogue.py,
+    # inventory.py, baskets.py, shop_orders.py). One key was ADDED — shop_profile.profile.update: no existing key
+    # named "edit the published profile of a shop" (location.update is the location, settings.manage the branch
+    # settings), and the OD-29 grid must be able to tell the three apart.
+    _p("shop_profile.profile.update", "Edit the shop's published profile (name, description, contact, media, "
+       "category)", OPERATION),
+    _p("shop_profile.hours.manage", "Set opening hours and exceptions", OPERATION),
+    _p("shop_profile.settings.manage", "Change branch settings", OPERATION),
     # --- 2. catalogue, media, variants, prices, discounts, promotions ------------------------------------------------
     _p("catalogue.listing.create", "Create a product, service or post", OPERATION),
     _p("catalogue.listing.update", "Edit a listing (title, description, media, price)", OPERATION),
@@ -125,20 +131,20 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("catalogue.sponsored_cap.read", "Read the status of the shop's sponsored-lane cap application", OPERATION,
        sensitive=False),
     _p("catalogue.sponsored_cap.manage", "Apply for the shop's sponsored-lane cap", OPERATION),
-    _p("catalogue.variant.manage", "Manage variants and their prices", OPERATION, planned="WP-C9"),
-    _p("catalogue.discount.manage", "Manage offers and discount rules", OPERATION, planned="WP-C9"),
-    _p("catalogue.publish", "Publish or withdraw a draft catalogue item", OPERATION, planned="WP-C9"),
+    _p("catalogue.variant.manage", "Manage variants and their prices", OPERATION),
+    _p("catalogue.discount.manage", "Manage offers and discount rules", OPERATION),
+    _p("catalogue.publish", "Publish or withdraw a draft catalogue item", OPERATION),
     # --- 3. inventory, adjustments, transfers, suppliers -------------------------------------------------------------
     _p("inventory.stock.read", "Read stock levels and the low-stock list", OPERATION, sensitive=False),
     _p("inventory.stock.adjust", "Adjust stock (single or bulk)", OPERATION),
-    _p("inventory.transfer.manage", "Transfer stock between branches", OPERATION, planned="WP-C9"),
-    _p("inventory.supplier.manage", "Manage suppliers and supplier prices", OPERATION, planned="WP-C9"),
+    _p("inventory.transfer.manage", "Transfer stock between branches", OPERATION),
+    _p("inventory.supplier.manage", "Manage suppliers and supplier prices", OPERATION),
     # --- 4. baskets, sales, orders, cancellations, fulfilment --------------------------------------------------------
     _p("sales.order.read", "Read the shop's orders", OPERATION, sensitive=False),
     _p("sales.order.negotiate", "Accept or counter an order", OPERATION),
     _p("sales.order.cancel", "Cancel an order", OPERATION),
-    _p("sales.basket.manage", "Assist a customer's basket", OPERATION, planned="WP-C9"),
-    _p("sales.fulfilment.update", "Move an order through its fulfilment states", OPERATION, planned="WP-C9"),
+    _p("sales.basket.manage", "Assist a customer's basket", OPERATION),
+    _p("sales.fulfilment.update", "Move an order through its fulfilment states", OPERATION),
     # --- 5. payments, cash, refunds, reversals, settlements (nothing here is delegable in WP-C8) ---------------------
     _p("payments.payment.take", "Take a payment", FINANCIAL_WRITE, planned="WP-C10"),
     _p("payments.cash.record", "Record cash", FINANCIAL_WRITE, planned="WP-C10"),

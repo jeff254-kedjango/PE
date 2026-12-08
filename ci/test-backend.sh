@@ -19,7 +19,8 @@
 #                      M3 ingestion (synthetic validator bundle); plus the dev/m3qa validator's offline tests,
 #                      the M3 input downloader's network-policy tests (dev/scripts/tests/test_download_m3_inputs.py),
 #                      the rainfall providers' tests (dev/rainfall/tests: TAMSAT 3.1, NASA GPM IMERG V07B),
-#                      the M8 flood screening tests (dev/flood/tests: terrain indices, scenario contract, CSI harness)
+#                      the M8 flood screening tests (dev/flood/tests: terrain indices, scenario contract, CSI harness),
+#                      the M9 landslide screening tests (dev/landslide/tests: terrain factors, the run, AUC harness)
 #                      and the M4 building inventory (twin/inventory: DuckDB + spatial/h3 extensions, artificial fixtures);
 #                      M5.1 identity (twin/identity): evidence import (repeat, resume, replay, refusal), source-record
 #                      keys, controlled admission (idempotency, 25 concurrent attempts), lifecycle and lineage safeguards
@@ -138,6 +139,11 @@ case "$suite" in
     # M8 flood-hazard regional screening (dev/flood): terrain indices, the run's determinism and scenario contract, upstream
     # catchment handling, and the CSI validation harness — on SYNTHETIC rasters with the system GDAL. No network, no real data.
     pe_step flood-unittest env PYTHONPATH="$PE_REPO_ROOT/dev" /usr/bin/python3 -X faulthandler -m unittest discover -v -s "$PE_REPO_ROOT/dev/flood/tests" -t "$PE_REPO_ROOT/dev"
+    # M9 landslide terrain screening (dev/landslide): factor math on analytic surfaces, NoData and CRS refusals, the run's
+    # determinism and its REGIONAL / PROVISIONAL / UNVALIDATED contract, the ROC AUC harness (fail closed) and the blocked
+    # train / calibrate / validate split — on SYNTHETIC rasters and invented labels with the system GDAL. No network, no
+    # real data; synthetic results are software tests, never accuracy.
+    pe_step landslide-unittest env PYTHONPATH="$PE_REPO_ROOT/dev" /usr/bin/python3 -X faulthandler -m unittest discover -v -s "$PE_REPO_ROOT/dev/landslide/tests" -t "$PE_REPO_ROOT/dev"
     export TWIN_PG_KEEP_LOG="$PE_REPORTS/twin-cluster.log"
     pe_pytest "$suite" twin "$dir" tests "$@"
     pe_floor "$suite" "$PE_REPORTS/$suite.junit.xml" "$@"

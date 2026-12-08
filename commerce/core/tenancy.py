@@ -233,6 +233,53 @@ def _criteria(principal: Optional[str]):
         with_loader_criteria(BusinessIdentityEvent, BusinessIdentityEvent.business_id.in_(my_businesses),
                              include_aliases=True),
         *_governance_criteria(p, my_businesses),
+        *_operations_criteria(p, my_businesses),
+    )
+
+
+def _operations_criteria(p: str, my_businesses):
+    """The PRIVATE entities of the core shop operations (M9 / WP-C9), by the rule of their database policies
+    (core/rls_operations.py): a shop's OPERATORS — the Owner of its business and the persons with a membership in
+    force that covers it — reach its ledger, transfers and publication history; the Owner and business-wide members
+    the suppliers; a basket and a shop order are their customer's and the shop operators'. (Published entities —
+    settings, hours, variants, live offers, listings — carry no criterion here: the services' queries select what is
+    public, and PostgreSQL hides a draft listing itself.)"""
+    from sqlalchemy import or_
+
+    from PE.commerce.core.database import utcnow
+    from PE.commerce.models.governance import Membership
+    from PE.commerce.models.operations import (
+        Basket, BasketLine, CatalogueEvent, InventoryLedger, ShopOrder, ShopOrderEvent, ShopOrderLine, StockTransfer,
+        Supplier, SupplierPrice,
+    )
+    from PE.commerce.models.seller import Shop
+    now = utcnow()
+    in_force = (Membership.user_uuid == p, Membership.revoked_at.is_(None),
+                or_(Membership.ends_at.is_(None), Membership.ends_at > now))
+    operated = select(Shop.id).where(or_(
+        Shop.business_id.in_(my_businesses),
+        exists().where(Membership.business_id == Shop.business_id,
+                       or_(Membership.shop_id.is_(None), Membership.shop_id == Shop.id), *in_force))).scalar_subquery()
+    business_wide = select(Membership.business_id).where(Membership.shop_id.is_(None), *in_force).scalar_subquery()
+    my_baskets = select(Basket.id).where((Basket.customer_uuid == p) | Basket.shop_id.in_(operated)).scalar_subquery()
+    my_orders = select(ShopOrder.id).where((ShopOrder.buyer_uuid == p) | ShopOrder.shop_id.in_(operated)
+                                           ).scalar_subquery()
+    return (
+        with_loader_criteria(InventoryLedger, InventoryLedger.shop_id.in_(operated), include_aliases=True),
+        with_loader_criteria(CatalogueEvent, CatalogueEvent.shop_id.in_(operated), include_aliases=True),
+        with_loader_criteria(StockTransfer, StockTransfer.from_shop_id.in_(operated)
+                             | StockTransfer.to_shop_id.in_(operated), include_aliases=True),
+        with_loader_criteria(Supplier, Supplier.business_id.in_(my_businesses)
+                             | Supplier.business_id.in_(business_wide), include_aliases=True),
+        with_loader_criteria(SupplierPrice, SupplierPrice.business_id.in_(my_businesses)
+                             | SupplierPrice.business_id.in_(business_wide), include_aliases=True),
+        with_loader_criteria(Basket, (Basket.customer_uuid == p) | Basket.shop_id.in_(operated),
+                             include_aliases=True),
+        with_loader_criteria(BasketLine, BasketLine.basket_id.in_(my_baskets), include_aliases=True),
+        with_loader_criteria(ShopOrder, (ShopOrder.buyer_uuid == p) | ShopOrder.shop_id.in_(operated),
+                             include_aliases=True),
+        with_loader_criteria(ShopOrderLine, ShopOrderLine.order_id.in_(my_orders), include_aliases=True),
+        with_loader_criteria(ShopOrderEvent, ShopOrderEvent.order_id.in_(my_orders), include_aliases=True),
     )
 
 

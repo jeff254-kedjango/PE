@@ -131,6 +131,8 @@ def _create_tables(bind, model=None) -> None:
     elif bind.dialect.name == "sqlite":
         _upgrade_sqlite_business_identity(bind)
         _upgrade_sqlite_location_revision(bind)
+        _upgrade_sqlite_operations(bind)
+        _upgrade_sqlite_shop_view_key(bind)
 
     # Seed the Nairobi-metro neighbourhood rectangles (§8 Chunk C+). Idempotent: INSERT OR
     # IGNORE / ON CONFLICT DO NOTHING per slug — a restart on an already-seeded DB is a
@@ -357,8 +359,16 @@ _ADDITIVE_DDL: tuple[str, ...] = (
     "  last_heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),"
     "  source VARCHAR(24) NOT NULL DEFAULT 'storefront_page'"
     ")",
-    "CREATE UNIQUE INDEX IF NOT EXISTS ux_shop_view_events_shop_session "
-    "ON shop_view_events (shop_id, session_id)",
+    # 2026-12-07 (engineering correction, docs/commerce/wp-c8-acceptance-record.md §4 no. 2): the upsert key is
+    # (shop_id, session_id, VIEWER) — it was (shop_id, session_id), ux_shop_view_events_shop_session. A session id is
+    # the browser's and outlives a logout, so two people legitimately send the same one; under row security the
+    # second could not see the first's row, hit the old index and got 500. Forward-only, on an existing database:
+    # the new index is built first (it cannot fail — every existing row is already unique on the NARROWER old key,
+    # and no row is changed), THEN the superseded index is dropped, in the one transaction of this DDL. The drop is
+    # the second statement here that is not an ADD: it removes a constraint, never data, and is a no-op afterwards.
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_shop_view_events_shop_session_viewer "
+    "ON shop_view_events (shop_id, session_id, COALESCE(viewer_uuid, ''))",
+    "DROP INDEX IF EXISTS ux_shop_view_events_shop_session",
     "CREATE INDEX IF NOT EXISTS ix_shop_view_events_shop_hb "
     "ON shop_view_events (shop_id, last_heartbeat_at DESC)",
     "CREATE INDEX IF NOT EXISTS ix_shop_view_events_shop_viewed "
@@ -530,6 +540,13 @@ POSTGRES_DESIGNATION_GUARD_DDL: tuple[str, ...] = (
 
 _ADDITIVE_DDL = _ADDITIVE_DDL + POSTGRES_LOCATION_REVISION_DDL + POSTGRES_DESIGNATION_GUARD_DDL
 
+# M9 / WP-C9 (core shop operations): the listings columns of the catalogue workflow, the non-negative stock check and
+# the OPENING BALANCE of the inventory ledger — literal statements in core/rls_operations.py (OPERATIONS_ADDITIVE_DDL),
+# appended so they run in the same transaction, after every table exists.
+from PE.commerce.core.rls_operations import OPERATIONS_ADDITIVE_DDL  # noqa: E402
+
+_ADDITIVE_DDL = _ADDITIVE_DDL + OPERATIONS_ADDITIVE_DDL
+
 
 # Global trade-search trigram indexes (navbar unified search) — a PERFORMANCE optimisation applied
 # SEPARATELY from the hard additive DDL above, and fail-SOFT. services.search matches a
@@ -669,6 +686,47 @@ def _upgrade_sqlite_location_revision(bind) -> None:
             conn.exec_driver_sql(stmt)
         if "shop_source_state" not in [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(shop_building_reviews)")]:
             conn.exec_driver_sql("ALTER TABLE shop_building_reviews ADD COLUMN shop_source_state VARCHAR(32)")
+
+
+def _upgrade_sqlite_shop_view_key(bind) -> None:
+    """2026-12-07: the heartbeat upsert key of a SQLite (development / test) database that predates it — the same
+    two statements, in the same order, as the PostgreSQL path (_ADDITIVE_DDL): the (shop, session, viewer) unique
+    index, then the superseded (shop, session) one is dropped. No row changes; idempotent."""
+    with bind.begin() as conn:
+        conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ux_shop_view_events_shop_session_viewer "
+                             "ON shop_view_events (shop_id, session_id, COALESCE(viewer_uuid, ''))")
+        conn.exec_driver_sql("DROP INDEX IF EXISTS ux_shop_view_events_shop_session")
+
+
+def _upgrade_sqlite_operations(bind) -> None:
+    """The M9 / WP-C9 upgrade of a SQLite (development / test) database: the four ``listings`` columns of the
+    catalogue workflow (constant defaults — SQLite's ALTER TABLE can add them; every existing listing stays
+    PUBLISHED), 'removed' for a listing soft-deleted before M9, and the OPENING BALANCE of the inventory ledger — one
+    row per existing product listing equal to its current quantity, only where it has no ledger row yet. The SQLite
+    spelling of OPERATIONS_ADDITIVE_DDL (core/rls_operations.py); idempotent; no quantity is changed. (The
+    non-negative CHECK is part of a table create_all builds; SQLite cannot add one to an existing table.)"""
+    with bind.begin() as conn:
+        columns = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(listings)")]
+        if "catalogue_status" not in columns:
+            conn.exec_driver_sql("ALTER TABLE listings ADD COLUMN catalogue_status VARCHAR(16) NOT NULL DEFAULT 'published'")
+        if "product_category" not in columns:
+            conn.exec_driver_sql("ALTER TABLE listings ADD COLUMN product_category VARCHAR(40)")
+        if "item_kind" not in columns:
+            conn.exec_driver_sql("ALTER TABLE listings ADD COLUMN item_kind VARCHAR(16) NOT NULL DEFAULT 'product'")
+        if "has_variants" not in columns:
+            conn.exec_driver_sql("ALTER TABLE listings ADD COLUMN has_variants BOOLEAN NOT NULL DEFAULT 0")
+        conn.exec_driver_sql(
+            "UPDATE listings SET catalogue_status = 'removed' WHERE is_active = 0 AND catalogue_status = 'published'")
+        conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_listings_shop_status ON listings (shop_id, catalogue_status)")
+        conn.exec_driver_sql(
+            "INSERT INTO inventory_ledger (business_id, shop_id, listing_id, variant_id, delta, balance_after, reason, "
+            "actor_user_uuid, actor_kind, note, created_at) "
+            "SELECT s.business_id, l.shop_id, l.id, NULL, l.stock_qty, l.stock_qty, 'opening_balance', "
+            "'commerce schema upgrade (M9)', 'migration', "
+            "'opening balance: the quantity on hand when the ledger began', CURRENT_TIMESTAMP "
+            "FROM listings l JOIN shops s ON s.id = l.shop_id "
+            "WHERE l.post_kind = 'product' AND l.has_variants = 0 AND l.stock_qty >= 0 "
+            "AND NOT EXISTS (SELECT 1 FROM inventory_ledger g WHERE g.listing_id = l.id)")
 
 
 def apply_row_security(bind=None, model=None) -> dict:

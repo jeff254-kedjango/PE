@@ -17,10 +17,19 @@ interface TeamShellProps {
   eyebrow?: string;
   /** Show the link back to "My roles" (every page but that one). */
   backToRoles?: boolean;
+  /** What the sign-in gate says (default: the staff-and-roles sentence). */
+  gateText?: string;
+  /** Replaces the header links (default: "My roles" / "Seller console"). */
+  nav?: React.ReactNode;
+  /** Where the sign-in link returns to (the `next` of /login; default: the seller console). */
+  gateNext?: string;
   children: (session: CommerceSession) => React.ReactNode;
 }
 
-const TeamShell: React.FC<TeamShellProps> = ({ title, eyebrow = 'Staff and roles', backToRoles, children }) => {
+const TeamShell: React.FC<TeamShellProps> = ({
+  title, eyebrow = 'Staff and roles', backToRoles, gateText = 'Sign in to see your roles and invitations.', nav,
+  gateNext = 'trade/sell', children,
+}) => {
   const { isAuthenticated } = useAuth();
   const { session, isLoading, error } = useCommerceSession();
 
@@ -29,8 +38,8 @@ const TeamShell: React.FC<TeamShellProps> = ({ title, eyebrow = 'Staff and roles
       <div className="seller-console seller-console--gate">
         <PageMeta title={title} description="Staff and roles of a business on Weespas." />
         <h1>{title}</h1>
-        <p>Sign in to see your roles and invitations.</p>
-        <Link to="/login?next=trade/sell" className="seller-btn seller-btn--primary">Sign in</Link>
+        <p>{gateText}</p>
+        <Link to={`/login?next=${gateNext}`} className="seller-btn seller-btn--primary">Sign in</Link>
       </div>
     );
   }
@@ -43,10 +52,12 @@ const TeamShell: React.FC<TeamShellProps> = ({ title, eyebrow = 'Staff and roles
           <p className="eyebrow">{eyebrow}</p>
           <h1>{title}</h1>
         </div>
-        <nav className="team-nav" aria-label="Seller console">
-          {backToRoles && <Link to={TEAM_PATH} className="seller-btn seller-btn--ghost">My roles</Link>}
-          <Link to="/trade/sell" className="seller-btn seller-btn--ghost">Seller console</Link>
-        </nav>
+        {nav ?? (
+          <nav className="team-nav" aria-label="Seller console">
+            {backToRoles && <Link to={TEAM_PATH} className="seller-btn seller-btn--ghost">My roles</Link>}
+            <Link to="/trade/sell" className="seller-btn seller-btn--ghost">Seller console</Link>
+          </nav>
+        )}
       </header>
 
       {isLoading && <p className="seller-console__state" role="status">Connecting…</p>}

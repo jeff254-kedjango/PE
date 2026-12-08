@@ -40,7 +40,7 @@ vi.mock('../components/trade/Storefront', () => ({
   ),
 }));
 
-import { getPublicStorefront, type PublicStorefront } from '../api/commerce';
+import { getPublicStorefront, getPublicStorefrontByHandle, type PublicStorefront } from '../api/commerce';
 import ShopPage from './ShopPage';
 
 const mockStorefront = vi.mocked(getPublicStorefront);
@@ -125,5 +125,49 @@ describe('ShopPage — /shop/<sellerId> canonical redirect', () => {
       const marker = screen.getByTestId('storefront-mock');
       expect(JSON.parse(marker.getAttribute('data-entry')!)).toEqual({ handle: 'mama-mboga' });
     });
+  });
+});
+
+// M9 / WP-C9: the top bar links each shop of the resolved storefront to its basket page. The shop ids are
+// the ones the public storefront answer carries — nothing is derived from the address.
+describe('ShopPage — "Order from this shop" links (M9)', () => {
+  const twoShops = (handle: string | null) => storefront({
+    shops: [
+      { shop: { id: 'shop1', seller_id: 'sel1', name: 'Mama Njeri', handle, property_uuid: null, lat: -1.29, lng: 36.82,
+        created_at: '2026-06-29T00:00:00Z' }, listings: [] },
+      { shop: { id: 'shop 2/b', seller_id: 'sel1', name: 'Mama Njeri Westlands', handle: null, property_uuid: null, lat: -1.26,
+        lng: 36.8, created_at: '2026-07-02T00:00:00Z' }, listings: [] },
+    ],
+  });
+
+  it('sellerId branch: one basket link per shop of the storefront, to /trade/shops/<shop id>', async () => {
+    mockStorefront.mockResolvedValue(twoShops(null));
+    renderAt('/shop/sel1');
+    await waitFor(() => expect(screen.getAllByTestId('shop-page-basket')).toHaveLength(2));
+    const links = screen.getAllByTestId('shop-page-basket');
+    expect(links.map((l) => l.getAttribute('href'))).toEqual(['/trade/shops/shop1', '/trade/shops/shop%202%2Fb']);
+    expect(links.map((l) => l.textContent)).toEqual(['Order from Mama Njeri', 'Order from Mama Njeri Westlands']);
+    expect(mockStorefront).toHaveBeenCalledWith({ token: 'tok', commerce_url: 'http://c' }, 'sel1');
+    // The way home stays, and the storefront itself is still mounted.
+    expect(screen.getByTestId('shop-page-back').getAttribute('href')).toBe('/trade');
+    expect(screen.getByTestId('storefront-mock')).toBeInTheDocument();
+  });
+
+  it('@handle branch: one basket link per shop of the storefront resolved by handle', async () => {
+    vi.mocked(getPublicStorefrontByHandle).mockResolvedValue(twoShops('mama-mboga'));
+    renderAt('/shop/@mama-mboga');
+    await waitFor(() => expect(screen.getAllByTestId('shop-page-basket')).toHaveLength(2));
+    expect(screen.getAllByTestId('shop-page-basket').map((l) => l.getAttribute('href'))).toEqual(
+      ['/trade/shops/shop1', '/trade/shops/shop%202%2Fb'],
+    );
+    expect(vi.mocked(getPublicStorefrontByHandle)).toHaveBeenCalledWith({ token: 'tok', commerce_url: 'http://c' }, 'mama-mboga');
+    expect(JSON.parse(screen.getByTestId('storefront-mock').getAttribute('data-entry') ?? '{}')).toEqual({ handle: 'mama-mboga' });
+  });
+
+  it('until the storefront has answered there is no basket link — only the way back', () => {
+    mockStorefront.mockReturnValue(new Promise(() => undefined));
+    renderAt('/shop/sel1');
+    expect(screen.getByTestId('shop-page-back')).toBeInTheDocument();
+    expect(screen.queryByTestId('shop-page-basket')).not.toBeInTheDocument();
   });
 });

@@ -428,11 +428,18 @@ def test_a_version_21_database_upgrades_additively_to_the_privileges_of_a_fresh_
     the policies and every role's privileges are those of a fresh install; a second run applies nothing."""
     db = new_twin(target=21)
     # the role model of the PREVIOUS release: no read allow-list — and none of the tables a migration after 21 adds
-    # (twin 0023, M8: flood_product, an append-only table with its guard), which a version-21 database does not have
+    # (twin 0023, M8: flood_product, an append-only table with its guard; twin 0024, M8 closure: the flood validation
+    # approvals and evidence, and the guard 0024 adds to coverage_record — a table that exists at version 21), which a
+    # version-21 database does not have
     later = frozenset(t for v, tables in schema_check.TABLES_BY_VERSION.items() if v > 21 for t in tables)
     previous = dataclasses.replace(db.model, submitter_reads=(),
                                    append_only=tuple(t for t in db.model.append_only if t not in later),
-                                   guards=tuple(g for g in db.model.guards if g.table not in later))
+                                   # twin 0024: flood_validation_approval is migration-only as well as append-only
+                                   migration_only=tuple(t for t in db.model.migration_only if t not in later),
+                                   guards=tuple(g for g in db.model.guards if g.table not in later
+                                                and g.function not in ("twin_flood_coverage_validated_check",
+                                                                       # twin 0025, M9: the guard on coverage_record
+                                                                       "twin_landslide_coverage_never_validated")))
     su, con, api, worker = db.superuser(), db.engine("twin_contributor"), db.api(), db.worker()
     try:
         with su.begin() as c:
@@ -457,9 +464,11 @@ def test_a_version_21_database_upgrades_additively_to_the_privileges_of_a_fresh_
         # the MIGRATION ALONE (before the role model re-applies its grants) already closes it
         eng = db.migration_engine()
         try:
-            # (23 — M8 flood screening, a later migration — is applied by the same run; it adds one table and one
-            # reference row and touches nothing of the contribution path)
-            assert M.apply(eng.begin, db.model, database=db.name, log=lambda *_: None) == [22, 23]
+            # (23 — M8 flood screening — and 24 — M8 closure: formal flood validation — are later migrations applied by
+            # the same run; they add flood tables, one reference row and a guard on flood coverage records, and touch
+            # nothing of the contribution path; 25 — M9 landslide screening — likewise: one register, one reference row
+            # and a guard on landslide coverage records)
+            assert M.apply(eng.begin, db.model, database=db.name, log=lambda *_: None) == [22, 23, 24, 25]
         finally:
             eng.dispose()
         assert q(con, "SELECT count(*) FROM contribution_submission") == [(0,)]

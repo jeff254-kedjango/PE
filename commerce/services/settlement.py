@@ -24,10 +24,11 @@ import base64
 import hashlib
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import tuple_, update
+from sqlalchemy import select, tuple_, update
 from sqlalchemy.orm import Session
 
 from PE.commerce.core.config import settings
+from PE.commerce.core.database import utcnow
 from PE.commerce.models.listing import POST_KIND_PRODUCT, Listing
 from PE.commerce.models.order import (
     OPEN_STATUSES,
@@ -183,7 +184,7 @@ def _record_idem(db: Session, scope: str, idem_key: str, order_id: str, status_c
 def _active_listing(db: Session, listing_id: str) -> Listing | None:
     return (
         db.query(Listing)
-        .filter(Listing.id == listing_id, Listing.is_active.is_(True))
+        .filter(Listing.id == listing_id, Listing.is_public_clause())    # M9: active AND published
         .one_or_none()
     )
 
@@ -248,27 +249,48 @@ def list_my_orders(db: Session, user_uuid: str, *, as_seller: bool = False,
     return page, next_cursor
 
 
-def _take_unit(db: Session, listing_id: str) -> bool:
+def _ledger(db: Session, order: Order, delta: int, reason: str, actor_uuid: str, actor_kind: str) -> None:
+    """M9 (WP-C9, F-22): the unit a settlement takes (or returns) is a stock change like any other — it leaves its
+    inventory-ledger row (delta, the resulting balance, who settled, the order) in the same transaction."""
+    from PE.commerce.models.operations import InventoryLedger, REF_ORDER
+    from PE.commerce.models.seller import Shop
+    row = db.execute(
+        select(Listing.stock_qty, Listing.shop_id, Shop.business_id)
+        .join(Shop, Shop.id == Listing.shop_id).where(Listing.id == order.listing_id)
+    ).one()
+    db.add(InventoryLedger(
+        business_id=row.business_id, shop_id=row.shop_id, listing_id=order.listing_id, variant_id=None,
+        delta=delta, balance_after=row.stock_qty, reason=reason, actor_user_uuid=actor_uuid,
+        actor_kind=actor_kind, reference_type=REF_ORDER, reference_id=order.id, created_at=utcnow()))
+    db.flush()
+
+
+def _take_unit(db: Session, order: Order, actor_uuid: str, actor_kind: str) -> bool:
     """Decrement the listing's stock by one iff a unit is left. A single conditional UPDATE, so
     concurrent settles serialise on the row (Postgres row lock) and never drive stock below 0.
-    Caller commits."""
+    Caller commits. (M9: with its ``sale`` ledger row.)"""
     res = db.execute(
         update(Listing)
-        .where(Listing.id == listing_id, Listing.stock_qty >= 1)
+        .where(Listing.id == order.listing_id, Listing.stock_qty >= 1)
         .values(stock_qty=Listing.stock_qty - 1)
         .execution_options(synchronize_session=False)
     )
-    return res.rowcount == 1
+    if res.rowcount != 1:
+        return False
+    _ledger(db, order, -1, "sale", actor_uuid, actor_kind)
+    return True
 
 
-def _return_unit(db: Session, listing_id: str) -> None:
-    """Undo ``_take_unit`` when the settlement did not go through. Caller commits."""
+def _return_unit(db: Session, order: Order, actor_uuid: str, actor_kind: str) -> None:
+    """Undo ``_take_unit`` when the settlement did not go through. Caller commits. (M9: with its
+    compensating ``sale_reversal`` ledger row — the ledger is never edited.)"""
     db.execute(
         update(Listing)
-        .where(Listing.id == listing_id)
+        .where(Listing.id == order.listing_id)
         .values(stock_qty=Listing.stock_qty + 1)
         .execution_options(synchronize_session=False)
     )
+    _ledger(db, order, 1, "sale_reversal", actor_uuid, actor_kind)
 
 
 def _party_role(order: Order, user_uuid: str, seller: Seller | None) -> str | None:
@@ -317,6 +339,10 @@ def open_order(db: Session, buyer_uuid: str, listing_id: str, *, offer_cents: in
     own = _seller_for(db, buyer_uuid)
     if own is not None and listing.seller_id == own.id:
         raise ForbiddenError("You cannot order from your own shop")
+    # M9 (WP-C9): an item with variants is priced and stocked per variant — it is ordered from the shop basket
+    # (services/shop_orders.py), never as a single-listing order (which could not say WHICH variant was sold).
+    if listing.has_variants:
+        raise ConflictError("This listing has variants: order it from the shop basket")
     if listing.stock_qty <= 0:
         raise ConflictError("This listing is out of stock")
 
@@ -501,7 +527,8 @@ def settle(db: Session, user_uuid: str, order_id: str, *, idem_key: str) -> Orde
         raise ConflictError(f"Cannot settle an order in state {order.status}")
     # The sale takes one unit, atomically, before anything is recorded — two buyers racing
     # for the last unit can't both settle. A lost CAS below rolls this back with it.
-    if not _take_unit(db, order.listing_id):
+    actor_kind = "customer" if order.buyer_uuid == user_uuid else "owner"
+    if not _take_unit(db, order, user_uuid, actor_kind):
         db.rollback()
         raise ConflictError("This listing is out of stock")
 
@@ -532,7 +559,7 @@ def settle(db: Session, user_uuid: str, order_id: str, *, idem_key: str) -> Orde
         # it is verifiable against the tamper-evident event log. Idempotent on re-settle.
         receipts.issue_receipt(db, order, chain_tip_hash=settle_ok.row_hash)
     else:
-        _return_unit(db, order.listing_id)  # nothing was sold
+        _return_unit(db, order, user_uuid, actor_kind)  # nothing was sold
         _cas(db, order, expected_status=STATUS_SETTLING, expected_version=order.version, changes={
             "status": STATUS_SETTLEMENT_FAILED,
         })

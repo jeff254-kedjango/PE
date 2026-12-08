@@ -1,6 +1,6 @@
 """Storefront view tracking (§8, Chunk C) — the Viewing Card's data source.
 
-A row per (shop_id, session_id) visit — NOT a row per heartbeat. First heartbeat inserts;
+A row per (shop_id, session_id, viewer) visit — NOT a row per heartbeat. First heartbeat inserts;
 subsequent heartbeats in the same visit UPDATE ``last_heartbeat_at`` on the existing row. This
 keeps storage O(unique visits per shop), keeps history queries free of GROUP BY, and makes the
 "who is live right now" probe a range scan on ``(shop_id, last_heartbeat_at DESC)``.
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import Column, DateTime, Float, ForeignKey, Index, String
+from sqlalchemy import Column, DateTime, Float, ForeignKey, Index, String, text
 from sqlalchemy.sql import func
 
 from PE.commerce.core.database import Base, utcnow
@@ -31,7 +31,8 @@ VIEW_SOURCES = (VIEW_SOURCE_STOREFRONT,)
 
 class ShopViewEvent(Base):
     """A single visit to a shop's storefront. ``last_heartbeat_at`` is refreshed on every ping
-    from the same (shop_id, session_id); a fresh session_id starts a new row."""
+    from the same (shop_id, session_id) and viewer; a fresh session_id — or another viewer on the
+    same one (a shared browser) — starts a new row."""
     __tablename__ = "shop_view_events"
 
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()), index=True)
@@ -66,11 +67,19 @@ class ShopViewEvent(Base):
     last_lng = Column(Float, nullable=True)
 
     __table_args__ = (
-        # (shop_id, session_id) is the natural upsert key: a heartbeat from the same session
-        # UPDATE-in-places instead of inserting a duplicate. Uniqueness lets the service use a
-        # single SELECT + UPDATE-or-INSERT without a race window (a concurrent insert on the
-        # same key fails, is retried as an update — see services/shop_views.py).
-        Index("ux_shop_view_events_shop_session", "shop_id", "session_id", unique=True),
+        # (shop_id, session_id, viewer) is the upsert key: a heartbeat from the same session of
+        # the same viewer UPDATE-in-places instead of inserting a duplicate. Uniqueness lets the
+        # service use a single SELECT + UPDATE-or-INSERT without a race window (a concurrent insert
+        # on the same key fails, is retried as an update — see services/shop_views.py).
+        # 2026-12-07 (engineering correction): the key was (shop_id, session_id). The session id is
+        # the BROWSER's (localStorage): it survives a logout and the next person's login, so two
+        # people — or a person and a signed-out visitor — legitimately send the same one. Row
+        # security shows a visitor only the anonymous row or its own row of its session
+        # (core/rls.py), so the second person's INSERT met a row it may not see and the heartbeat
+        # answered 500 on PostgreSQL. Each viewer of a session now has its own row; the anonymous
+        # viewer (NULL) is one more viewer — COALESCE, because NULLs are distinct in a unique index.
+        Index("ux_shop_view_events_shop_session_viewer", "shop_id", "session_id",
+              text("COALESCE(viewer_uuid, '')"), unique=True),
         # Live-count probe: "rows in this shop where last_heartbeat_at > now - LIVE_WINDOW". The
         # DESC index means the fresh rows are at the front — an index range scan bounded by the
         # freshness cutoff. Cost is O(live) not O(all-time visits).

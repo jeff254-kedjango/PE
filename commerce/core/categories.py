@@ -36,6 +36,40 @@ SHOP_CATEGORIES: tuple[str, ...] = (
 _CATEGORY_SET = frozenset(SHOP_CATEGORIES)
 
 
+# ----------------------------- product / service categories (M9 / WP-C9, F-19) -----------------------------
+# The CATALOGUE taxonomy — what an ITEM is — beside the shop category above (what a SHOP is). A fixed allow-list,
+# validated at the API edge like the shop category; an item carries the slug (listings.product_category) or none.
+# (slug, display name, kind) — kind: "product" | "service".
+PRODUCT_CATEGORIES: tuple[tuple[str, str, str], ...] = (
+    ("fresh-produce", "Fresh produce", "product"),
+    ("meat-fish", "Meat and fish", "product"),
+    ("bakery-goods", "Bread and baked goods", "product"),
+    ("groceries", "Groceries and household", "product"),
+    ("beverages", "Beverages", "product"),
+    ("prepared-food", "Prepared food and meals", "product"),
+    ("clothing", "Clothing", "product"),
+    ("footwear", "Footwear", "product"),
+    ("beauty-care", "Beauty and personal care", "product"),
+    ("health", "Health and pharmacy items", "product"),
+    ("electronics-phones", "Electronics and phones", "product"),
+    ("home-furniture", "Home and furniture", "product"),
+    ("hardware-tools", "Hardware and tools", "product"),
+    ("stationery-books", "Stationery and books", "product"),
+    ("other-products", "Other products", "product"),
+    ("repair-services", "Repairs and maintenance", "service"),
+    ("beauty-services", "Salon and beauty services", "service"),
+    ("tailoring-services", "Tailoring and alterations", "service"),
+    ("printing-services", "Printing and photocopy", "service"),
+    ("other-services", "Other services", "service"),
+)
+_PRODUCT_CATEGORY_SET = frozenset(slug for slug, _name, _kind in PRODUCT_CATEGORIES)
+
+
+def is_valid_product_category(value: str | None) -> bool:
+    """True iff ``value`` is a known product / service category slug."""
+    return value in _PRODUCT_CATEGORY_SET
+
+
 def is_valid_category(value: str | None) -> bool:
     """True iff ``value`` is a known category slug. ``None`` (unset) is accepted by the schema
     separately — this guards only that a SUPPLIED category is one we recognise."""

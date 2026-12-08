@@ -242,7 +242,7 @@ def _outer_query(db, lat, lng, near_radius_m, outer_cap_m, filters, *, exclude_i
     q = (
         db.query(Listing, distance.label("distance_m"))
         .filter(
-            Listing.is_active.is_(True),
+            Listing.is_public_clause(),   # active AND published (M9: a draft / withdrawn item is in no public lane)
             proximity._buyable_or_post(),
             proximity._not_expired_story(now),
             outer_pred,                       # within the outer cap

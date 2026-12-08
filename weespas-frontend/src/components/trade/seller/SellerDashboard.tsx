@@ -2,11 +2,13 @@
 // with price, stock state, promo state, and inline POS (StockControl). Traditional admin layout —
 // NOT the social feed look (the locked "shops are catalogue / feed is social" split).
 import React from 'react';
+import { Link } from 'react-router';
 import TrustedImage from '../../ui/TrustedImage';
 import { useMyStorefront } from '../../../hooks/useMyStorefront';
 import { formatPrice, type CommerceSession, type ListingOut, type ShopOut } from '../../../api/commerce';
 import BulkStockUpload from './BulkStockUpload';
 import StockControl from './StockControl';
+import { shopOpsPath } from '../ops/opsPaths';
 import './SellerDashboard.css';
 
 interface SellerDashboardProps {
@@ -108,9 +110,20 @@ const SellerDashboard: React.FC<SellerDashboardProps> = ({ session, onCreateShop
                         {li.is_promoted && <em className="seller-dash__promo"> · Selling now</em>}
                       </span>
                       <span className={`seller-dash__stock seller-dash__stock--${badge.cls}`}>{badge.label}</span>
+                      {/* M9: a draft / withdrawn item is in no public response; say so (the backend's status). */}
+                      {(li.catalogue_status === 'draft' || li.catalogue_status === 'withdrawn') && (
+                        <span className="seller-dash__sub" data-testid="dash-catalogue-status">
+                          {li.catalogue_status === 'draft' ? 'Draft — not visible to customers' : 'Withdrawn — not visible to customers'}
+                        </span>
+                      )}
                     </div>
                     <div className="seller-dash__row-actions">
-                      <StockControl session={session} listingId={li.id} stockQty={li.stock_qty} />
+                      {/* M9: an item with variants holds its stock per variant — the backend refuses this
+                          per-listing stepper for it (409 listing-has-variants); stock is adjusted per variant
+                          on the shop's Stock tab. */}
+                      {li.has_variants
+                        ? <Link to={shopOpsPath(li.shop_id, 'stock')} className="seller-dash__reach-btn" data-testid="dash-variant-stock">Stock per variant</Link>
+                        : <StockControl session={session} listingId={li.id} stockQty={li.stock_qty} />}
                       <div className="seller-dash__reach">
                         <button type="button" className="seller-dash__reach-btn" onClick={() => onEdit(li)}
                                 data-testid="dash-edit">

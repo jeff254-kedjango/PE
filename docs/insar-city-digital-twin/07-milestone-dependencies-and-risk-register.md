@@ -80,6 +80,19 @@ unvalidated and is not a substitute for a scenario hazard map. *Commerce WP-C8:*
 engineering; per-criterion status, the proposed (not approved) permission grid and the open Owner decisions are in
 [wp-c8-acceptance-record.md](../commerce/wp-c8-acceptance-record.md) — AC-C8-3 is NOT VERIFIED as written.
 
+**M9 status note (2026-12-07; engineering record, not an Owner acceptance — the M9 row above is unchanged).**
+*Landslide:* a first terrain screening capability exists for the three counties, Nakuru processed first (factor
+layers — aspect, profile / plan curvature, local relief — and one unitless screening index from the M3 surface model
+and its slope product, 30 m, labelled regional; [22](22-m9-landslide-susceptibility-screening.md)). It is
+**PROVISIONAL and UNVALIDATED**: nothing is trained or calibrated, the index weights are engineering assumptions, and
+no hazard classes or probabilities are produced. Against the row's verification requirement: processing / software
+tests — see 22 §7; the AUC harness is exercised on synthetic fixtures only (software verification, not accuracy); the
+ROC AUC of 05 §6.7 (≥ 0.75, **provisional** — not an Owner-approved acceptance threshold) against a held-out
+inventory is **NOT VERIFIED — DATA-BLOCKED**: the inventory gap of the row (DS-LS-004) is unchanged, and NASA COOLR /
+LHASA are not acquired (requirements and procedure: 22 §5). "Susceptibility for 3 counties" is therefore delivered
+only as a terrain screening, not as a validated susceptibility model. The twin has no path that lets a landslide
+layer be recorded as validated (migration 0025). *Commerce WP-C9:* recorded elsewhere.
+
 ## 3. Decision register status summary
 
 | Kind | Items |

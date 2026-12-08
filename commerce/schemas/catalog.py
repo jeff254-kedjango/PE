@@ -337,6 +337,11 @@ class ListingOut(BaseModel):
     # Derived POS flags — computed once at serialization, not stored.
     is_out_of_stock: bool
     is_low_stock: bool
+    # M9 / WP-C9 (additive): the catalogue workflow status (draft | published | withdrawn | removed), the product /
+    # service category and whether the listing has variants (its stock is then the sum of its variants).
+    catalogue_status: str = "published"
+    product_category: str | None = None
+    has_variants: bool = False
     # §8 ephemerality — the seller's own view of a "selling now" window. ``promo_mode`` is None
     # when un-promoted; the timestamps describe the window. ``is_promoted`` is the live state
     # (window open at serialization time) — the same single source of truth the feed uses
@@ -706,6 +711,9 @@ def to_listing_out(listing, now: datetime | None = None) -> ListingOut:
         post_kind=listing.post_kind,
         is_out_of_stock=out_of_stock,
         is_low_stock=low_stock,
+        catalogue_status=getattr(listing, "catalogue_status", None) or "published",
+        product_category=getattr(listing, "product_category", None),
+        has_variants=bool(getattr(listing, "has_variants", False)),
         promo_mode=listing.promo_mode,
         promo_started_at=listing.promo_started_at,
         promo_expires_at=listing.promo_expires_at,

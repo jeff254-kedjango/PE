@@ -16,6 +16,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from osgeo import gdal, ogr, osr
@@ -593,11 +594,45 @@ class CsiTests(Tmp):
         with self.assertRaises(validation.EvidenceRefused):
             validation.record(s, evidence_class="model_output")
 
+    SRC = {"source_id": "example.event", "event": "documented event", "event_date": "2020-05-01",
+           "mapping_method": "independent mapping", "licence": "stated licence", "authorisation": "recorded authorisation"}
+
+    @staticmethod
+    def _bundle(pred, **over):
+        """A minimal SYNTHETIC run bundle whose one product is the scored prediction (terrain HAND)."""
+        return {"run_id": "m8f-test", "bundle_sha256": "b" * 64, "model": {"id": MODEL_ID, "version": MODEL_VERSION},
+                "inputs": [{"path": "dem", "sha256": "a" * 64}], "files": {"pred.tif": {"sha256": F.sha(pred)}},
+                "products": [{"layer": "flood_terrain_hand", "county_iso": "KE-30", "scenario": {"id": "terrain"},
+                              "path": "pred.tif", "sha256": F.sha(pred)}], **over}
+
+    def _approvals_file(self, *entries, raw=None):
+        """TEST FIXTURE ONLY — a temporary stand-in for dev/flood/owner-approvals.json, swapped in by patching the
+        module constant (there is no public way to supply approvals). Never policy: nothing here is an Owner decision."""
+        path = self.tmp / f"TEST-ONLY-owner-approvals-{len(list(self.tmp.glob('TEST-ONLY-*')))}.json"
+        path.write_text(raw if raw is not None else json.dumps({"format": validation.APPROVALS_FORMAT, "approvals": list(entries)}))
+        return mock.patch.object(validation, "OWNER_APPROVALS", path)
+
+    T_OK = {"id": "TEST-ONLY-threshold", "decision": "APPROVED", "kind": "csi_threshold", "metric": "csi", "threshold": 0.6,
+            "approved_by": "TEST FIXTURE (not the Project Owner)", "date": "2020-01-01", "reference": "TEST-ONLY"}
+    R_OK = {"id": "TEST-ONLY-rule", "decision": "APPROVED", "kind": "binary_extent_rule", "layer": "flood_terrain_hand",
+            "op": "<=", "value": 2, "approved_by": "TEST FIXTURE (not the Project Owner)", "date": "2020-01-01",
+            "reference": "TEST-ONLY"}
+
+    def test_the_shipped_owner_approvals_file_is_empty(self):
+        """Nothing is approved: the file the repository ships lists no approval, so no real comparison is formal."""
+        shipped = Path(validation.__file__).resolve().parent / "owner-approvals.json"
+        self.assertEqual(validation.OWNER_APPROVALS, shipped)
+        doc = json.loads(shipped.read_text())
+        self.assertEqual((doc["format"], doc["approvals"]), (validation.APPROVALS_FORMAT, []))
+        self.assertEqual(sorted(doc), ["approvals", "description", "format"])
+        a = validation.load_owner_approvals()
+        self.assertEqual((a["csi_threshold"], a["binary_extent_rule"], a["path"]), ([], [], "dev/flood/owner-approvals.json"))
+        self.assertEqual(validation.PROVISIONAL_CSI_THRESHOLD, 0.5)
+        self.assertFalse(hasattr(validation, "CSI_THRESHOLD"))            # the provisional value is not an acceptance threshold
+
     def test_real_validation_needs_an_independent_authorised_observation(self):
         s, p, o = self._scored()
-        src = {"source_id": "example.event", "event": "documented event", "event_date": "2020-05-01",
-               "mapping_method": "independent mapping", "licence": "stated licence", "authorisation": "recorded authorisation"}
-        bundle = {"run_id": "m8f-test", "inputs": [{"path": "dem", "sha256": "a" * 64}], "files": {"pred.tif": {"sha256": F.sha(p)}}}
+        src, bundle = self.SRC, self._bundle(p)
         with self.assertRaisesRegex(validation.EvidenceRefused, "must record"):
             validation.record(s, evidence_class="independent_real", run_bundle=bundle)
         with self.assertRaisesRegex(validation.EvidenceRefused, r"\['licence'\]"):
@@ -609,58 +644,142 @@ class CsiTests(Tmp):
                     {**bundle, "files": {"pred.tif": {"sha256": F.sha(p)}, "other.tif": {"sha256": F.sha(o)}}}):
             with self.assertRaisesRegex(validation.EvidenceRefused, "not validated against itself"):
                 validation.record(s, evidence_class="independent_real", observed_source=src, run_bundle=own)
-        with self.assertRaisesRegex(validation.EvidenceRefused, "not a product of the named run"):
-            validation.record(s, evidence_class="independent_real", observed_source=src, run_bundle={**bundle, "files": {}})
+        # the exact product: the prediction must be ONE product of the named run — a file of the run is not enough
+        for other in ({**bundle, "files": {}}, {**bundle, "products": []},
+                      {**bundle, "products": bundle["products"] * 2},
+                      {**bundle, "products": [{**bundle["products"][0], "sha256": "c" * 64}]}):
+            with self.assertRaisesRegex(validation.EvidenceRefused, "not a product of the named run"):
+                validation.record(s, evidence_class="independent_real", observed_source=src, run_bundle=other)
         # the model scored against its own output
         s_self = validation.score_files(p, p, rule={"op": "<=", "value": 2}, observed_flooded_value=1.0)
         with self.assertRaisesRegex(validation.EvidenceRefused, "not validated against itself"):
             validation.record(s_self, evidence_class="independent_real", observed_source=src, run_bundle=bundle)
-        # a SYNTHETIC stand-in for an approval record, to exercise the code path only: no binary-extent rule is approved
-        approval = {"decision_id": "TEST-ONLY-not-a-decision", "approved_by": "test fixture", "approved_on": "2020-01-01",
-                    "rule": {"op": "<=", "value": 2}}
-        ok = validation.record(s, evidence_class="independent_real", observed_source=src, run_bundle=bundle, rule_approval=approval)
-        self.assertEqual((ok["acceptance"], ok["real_world_validation"], ok["run_id"], ok["threshold"], ok["result_class"]),
-                         ("PASS", True, "m8f-test", 0.5, "formal"))
-        self.assertEqual(ok["threshold_status"], "provisional (05 §6.7)")           # a pass does not approve the threshold
-        self.assertIn("provisional threshold", ok["statement"])
-        low, p2, _ = self._scored(csi_one=False)
-        bundle2 = {**bundle, "files": {"pred.tif": {"sha256": F.sha(p2)}}}
-        bad = validation.record(low, evidence_class="independent_real", observed_source=src, run_bundle=bundle2, rule_approval=approval)
-        self.assertEqual(bad["acceptance"], "FAIL")
-        self.assertAlmostEqual(low["csi"], 1 / 3)
-        # no flooded cell in either raster: nothing was measured
+        # no flooded cell in either raster: nothing was measured — even under (test-only) approvals
         z = np.full((6, 6), 9.0)
         pz, oz = self._pair(z, np.zeros((6, 6)))
         none = validation.score_files(pz, oz, rule={"op": "<=", "value": 2})
-        rec = validation.record(none, evidence_class="independent_real", observed_source=src,
-                                run_bundle={**bundle, "files": {"pred.tif": {"sha256": F.sha(pz)}}})
+        with self._approvals_file(self.T_OK, self.R_OK):
+            rec = validation.record(none, evidence_class="independent_real", observed_source=src, run_bundle=self._bundle(pz))
         self.assertEqual((none["csi"], rec["acceptance"], rec["real_world_validation"]), (None, "NOT VERIFIED", False))
-
-    def test_a_real_comparison_under_an_unapproved_rule_is_exploratory_never_an_acceptance(self):
-        """M8 hardening completion (H5): the harness cannot turn an engineer's rule or the provisional 0.5 into a PASS."""
-        s, p, o = self._scored()
-        src = {"source_id": "example.event", "event": "documented event", "event_date": "2020-05-01",
-               "mapping_method": "independent mapping", "licence": "stated licence", "authorisation": "recorded authorisation"}
-        bundle = {"run_id": "m8f-test", "inputs": [], "files": {"pred.tif": {"sha256": F.sha(p)}}}
-        for score, pred in ((s, p), self._scored(csi_one=False)[:2]):
-            b = {**bundle, "files": {"pred.tif": {"sha256": F.sha(pred)}}}
-            rec = validation.record(score, evidence_class="independent_real", observed_source=src, run_bundle=b)
-            self.assertEqual((rec["acceptance"], rec["real_world_validation"], rec["result_class"]), ("NOT VERIFIED", False, "exploratory"))
-            self.assertIn("EXPLORATORY", rec["statement"])
-            self.assertNotIn("rule_approval", rec)
-            self.assertEqual(rec["score"]["csi"], score["csi"])                       # the number is reported, not hidden
-        # an approval must be complete, and must be of the rule that was scored
-        good = {"decision_id": "TEST-ONLY-not-a-decision", "approved_by": "test fixture", "approved_on": "2020-01-01",
-                "rule": {"op": "<=", "value": 2}}
-        for wrong in ({}, {**good, "decision_id": " "}, {**good, "approved_by": ""}, {k: v for k, v in good.items() if k != "approved_on"},
-                      {**good, "rule": {"op": "<=", "value": 3}}, {**good, "rule": {"op": ">=", "value": 2}},
-                      {**good, "rule": None}, {**good, "rule": {"op": "<=", "value": True}}, "approved", ["x"]):
-            with self.subTest(wrong=str(wrong)[:50]), self.assertRaises(validation.EvidenceRefused):
-                validation.record(s, evidence_class="independent_real", observed_source=src, run_bundle=bundle, rule_approval=wrong)
-        # an approval never rescues a synthetic fixture
-        rec = validation.record(s, evidence_class="synthetic_fixture", rule_approval=good)
-        self.assertEqual((rec["acceptance"], rec["real_world_validation"]), ("NOT VERIFIED", False))
         self.assertNotIn("result_class", rec)
+
+    def test_a_real_comparison_without_both_owner_approvals_is_exploratory_never_an_acceptance(self):
+        """M8 closure: with the shipped (empty) approvals file, a real comparison is EXPLORATORY — whatever it scores."""
+        s, p, o = self._scored()
+        for score, pred in ((s, p), self._scored(csi_one=False)[:2]):
+            rec = validation.record(score, evidence_class="independent_real", observed_source=self.SRC, run_bundle=self._bundle(pred))
+            self.assertEqual((rec["acceptance"], rec["real_world_validation"], rec["result_class"], rec["threshold"]),
+                             ("NOT VERIFIED", False, "exploratory", None))
+            self.assertIn("EXPLORATORY", rec["statement"])
+            self.assertIn("PROVISIONAL", rec["threshold_status"])                     # 0.5 is named, and not applied
+            self.assertNotIn("approvals", rec)
+            self.assertEqual(len(rec["missing_approvals"]), 2)
+            self.assertEqual(rec["score"]["csi"], score["csi"])                       # the number is reported, not hidden
+            self.assertEqual(rec["rule"], {"layer": "flood_terrain_hand", "op": "<=", "value": 2})
+            self.assertEqual((rec["product"]["sha256"], rec["run"]["run_id"], rec["run"]["bundle_sha256"]),
+                             (F.sha(pred), "m8f-test", "b" * 64))
+            self.assertEqual(rec["record_sha256"], validation.record_sha256(rec))
+        # ONE approval is not enough: an unapproved threshold, or an unapproved rule, leaves the result exploratory
+        for entries, lacking in (((self.R_OK,), "csi_threshold"), ((self.T_OK,), "binary_extent_rule")):
+            with self._approvals_file(*entries):
+                rec = validation.record(s, evidence_class="independent_real", observed_source=self.SRC, run_bundle=self._bundle(p))
+            self.assertEqual((rec["acceptance"], rec["result_class"], rec["threshold"]), ("NOT VERIFIED", "exploratory", None))
+            self.assertEqual(len(rec["missing_approvals"]), 1)
+            self.assertTrue(rec["missing_approvals"][0].startswith(lacking))
+        # an approval of ANOTHER rule (value, operator, layer) does not approve the rule that was scored; an entry that
+        # is incomplete, not APPROVED or of another metric is not an approval; two thresholds are ambiguous
+        for entries in ((self.T_OK, {**self.R_OK, "value": 3}), (self.T_OK, {**self.R_OK, "op": ">="}),
+                        (self.T_OK, {**self.R_OK, "layer": "flood_terrain_twi"}), (self.T_OK, {**self.R_OK, "value": True}),
+                        (self.T_OK, {**self.R_OK, "decision": "PROPOSED"}), (self.T_OK, {**self.R_OK, "approved_by": " "}),
+                        (self.T_OK, {k: v for k, v in self.R_OK.items() if k != "reference"}),
+                        ({**self.T_OK, "metric": "f1"}, self.R_OK), ({**self.T_OK, "threshold": 0}, self.R_OK),
+                        ({**self.T_OK, "threshold": "0.5"}, self.R_OK), ({**self.T_OK, "date": ""}, self.R_OK),
+                        (self.T_OK, {**self.T_OK, "id": "TEST-ONLY-second", "threshold": 0.4}, self.R_OK),
+                        ("approved", ["x"], None)):
+            with self.subTest(entries=str(entries)[-80:]), self._approvals_file(*entries):
+                rec = validation.record(s, evidence_class="independent_real", observed_source=self.SRC, run_bundle=self._bundle(p))
+                self.assertEqual((rec["acceptance"], rec["real_world_validation"], rec["result_class"]),
+                                 ("NOT VERIFIED", False, "exploratory"))
+        # an approvals file that cannot be read is refused — never read as "nothing to check" nor as an approval
+        for raw in ("{not json", json.dumps({"format": "something-else/1", "approvals": [self.T_OK, self.R_OK]}),
+                    json.dumps([self.T_OK, self.R_OK]), json.dumps({"format": validation.APPROVALS_FORMAT, "approvals": "all"})):
+            with self._approvals_file(raw=raw), self.assertRaisesRegex(validation.EvidenceRefused, "Owner approvals file"):
+                validation.record(s, evidence_class="independent_real", observed_source=self.SRC, run_bundle=self._bundle(p))
+
+    def test_nothing_a_caller_supplies_makes_a_result_formal(self):
+        """The self-asserted approval path is gone: no argument, no option, no environment variable is an approval."""
+        import inspect
+        s, p, o = self._scored()
+        self.assertEqual(sorted(inspect.signature(validation.record).parameters),
+                         ["evidence_class", "observed_source", "run_bundle", "score"])
+        fake = {"decision_id": "OD-99 (invented)", "approved_by": "Project Owner", "approved_on": "2026-12-07",
+                "rule": {"op": "<=", "value": 2}}
+        for kw in ({"rule_approval": fake}, {"threshold": 0.5}, {"approvals": [self.T_OK, self.R_OK]}):
+            with self.assertRaises(TypeError):
+                validation.record(s, evidence_class="independent_real", observed_source=self.SRC, run_bundle=self._bundle(p), **kw)
+        # approval-looking content inside the caller's inputs is carried nowhere and changes nothing
+        rec = validation.record({**s, "rule_approval": fake, "threshold": 0.5}, evidence_class="independent_real",
+                                observed_source={**self.SRC, "rule_approval": fake, "approved_by": "Project Owner"},
+                                run_bundle={**self._bundle(p), "rule_approval": fake, "approvals": [self.T_OK, self.R_OK]})
+        self.assertEqual((rec["acceptance"], rec["real_world_validation"], rec["result_class"], rec["threshold"]),
+                         ("NOT VERIFIED", False, "exploratory", None))
+        self.assertEqual(sorted(rec["observed_source"]), sorted(self.SRC))
+        # the command line: the old option is not an option any more, and none replaces it
+        (self.tmp / "src.json").write_text(json.dumps(self.SRC))
+        (self.tmp / "bundle.json").write_text(json.dumps(self._bundle(p)))
+        (self.tmp / "approval.json").write_text(json.dumps(fake))
+        base = ["csi", "--predicted", str(p), "--observed", str(o), "--op", "<=", "--value", "2", "--evidence", "independent_real",
+                "--observed-source", str(self.tmp / "src.json"), "--run-bundle", str(self.tmp / "bundle.json")]
+        for extra in (["--rule-approval", str(self.tmp / "approval.json")], ["--threshold", "0.5"],
+                      ["--approvals", str(self.tmp / "approval.json")], ["--owner-approvals", str(self.tmp / "approval.json")]):
+            with self.subTest(extra=extra[0]), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exit_:
+                cli.main(base + extra)
+            self.assertEqual(exit_.exception.code, 2)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), mock.patch.dict("os.environ", {"PE_FLOOD_OWNER_APPROVALS": str(self.tmp / "approval.json"),
+                                                                             "PE_M3_OWNER_DECISIONS": str(self.tmp / "approval.json")}):
+            rc = cli.main(base)
+        rec = json.loads(buf.getvalue())
+        self.assertEqual((rc, rec["acceptance"], rec["result_class"], rec["score"]["csi"]), (0, "NOT VERIFIED", "exploratory", 1.0))
+        # a synthetic fixture is never validation, approvals or not
+        with self._approvals_file(self.T_OK, self.R_OK):
+            rec = validation.record(s, evidence_class="synthetic_fixture")
+        self.assertEqual((rec["acceptance"], rec["real_world_validation"], rec["threshold"]), ("NOT VERIFIED", False, None))
+        self.assertNotIn("result_class", rec)
+
+    def test_formal_only_under_both_approvals_of_exactly_the_rule_and_the_threshold(self):
+        """The positive path, under TEST-ONLY approvals in a temporary file (nothing is approved in the repository)."""
+        s, p, o = self._scored()
+        low, p2, _ = self._scored(csi_one=False)
+        self.assertAlmostEqual(low["csi"], 1 / 3)
+        with self._approvals_file(self.T_OK, self.R_OK):
+            ok = validation.record(s, evidence_class="independent_real", observed_source=self.SRC, run_bundle=self._bundle(p))
+            bad = validation.record(low, evidence_class="independent_real", observed_source=self.SRC, run_bundle=self._bundle(p2))
+            # the same data under ANOTHER rule value is not the approved rule: exploratory
+            s3 = validation.score_files(p, o, rule={"op": "<=", "value": 3})
+            other = validation.record(s3, evidence_class="independent_real", observed_source=self.SRC, run_bundle=self._bundle(p))
+        self.assertEqual((ok["acceptance"], ok["real_world_validation"], ok["result_class"], ok["threshold"]), ("PASS", True, "formal", 0.6))
+        self.assertEqual((ok["approvals"]["csi_threshold"]["id"], ok["approvals"]["binary_extent_rule"]["id"]),
+                         ("TEST-ONLY-threshold", "TEST-ONLY-rule"))
+        self.assertEqual(len(ok["approvals"]["registry"]["sha256"]), 64)
+        self.assertIn("TEST-ONLY-threshold", ok["threshold_status"])
+        self.assertEqual((bad["acceptance"], bad["result_class"], bad["threshold"]), ("FAIL", "formal", 0.6))
+        self.assertEqual((other["acceptance"], other["result_class"]), ("NOT VERIFIED", "exploratory"))
+        # the threshold is the APPROVED one — not the provisional 0.5: a CSI between them fails
+        pred = np.full((6, 6), 9.0)
+        pred[:, :3] = 1.0
+        obs = np.zeros((6, 6))
+        obs[:, :3] = 1
+        obs[:4, 3:5] = 1                                                   # 18 hits, 8 misses: CSI 18 / 26 = 0.69
+        pm, om = self._pair(pred, obs)
+        mid = validation.score_files(pm, om, rule={"op": "<=", "value": 2})
+        self.assertTrue(0.5 < mid["csi"] < 0.75)
+        with self._approvals_file({**self.T_OK, "threshold": 0.75}, self.R_OK):
+            rec = validation.record(mid, evidence_class="independent_real", observed_source=self.SRC, run_bundle=self._bundle(pm))
+        self.assertEqual((rec["acceptance"], rec["threshold"]), ("FAIL", 0.75))
+        # the integrity hash covers the whole record
+        self.assertEqual(ok["record_sha256"], validation.record_sha256(ok))
+        self.assertNotEqual(validation.record_sha256({**ok, "acceptance": "FAIL"}), ok["record_sha256"])
 
     def test_csi_command(self):
         s, p, o = self._scored()

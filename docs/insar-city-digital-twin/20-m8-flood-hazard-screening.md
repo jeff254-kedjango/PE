@@ -372,3 +372,170 @@ three different questions and are never merged: a PASS on line 1 or 2 says nothi
 | 1 | **Processing / software tests** — does the software do what its specification says? | **PASS** | `dev/flood/tests` 33 of 33; `twin/tests/test_ingest_flood.py` + `test_twin_api_flood.py` 77 of 77 (68 + 9); the real three-county run exit 0, 36 files verified against the manifest, 38 of 38 files byte-identical when reproduced; the real bundle passes the twin's flood contract (§1.10). Of the 234 tests in the 14 neighbouring twin files, 2 in `tests/test_twin_api.py` failed — they are not flood tests and failed on `7b1ace5` itself (§1.10) |
 | 2 | **Synthetic scenario evaluation** — does the CSI harness compute and classify correctly on constructed rasters? | **Software verification only — not accuracy** (its tests are inside line 1's 33: the 9 `CsiTests`) | evidence class `synthetic_fixture`; the harness records acceptance **NOT VERIFIED** for a synthetic fixture whatever it scores (`test_a_synthetic_fixture_is_never_validation_whatever_it_scores`); the database refuses to store a synthetic fixture as validation (§1.5). No synthetic score is reported anywhere as flood-extent skill |
 | 3 | **Independent real-world validation** — flood-extent CSI ≥ 0.5 (provisional, 05 §6.7) against an independently mapped event extent | **NOT VERIFIED — DATA-BLOCKED** | no independently mapped, authorised event extent exists on disk; no CSI was computed against a real observation; no binary-extent rule is approved. Requirements: §1.7.1. Owner / external-data dependency |
+
+---
+
+## 2. M8 closure — twin flood validation fails closed (added 2026-12-07)
+
+This section is an addition. It supersedes the statements of §1.5 ("validation is `NOT VERIFIED` unless a CSI is
+`MEASURED` with evidence class `independent_real` and its record"), §1.7.2 ("Harness change": the `--rule-approval`
+option) and §1.8 where they describe how a product reaches a validated state; those paragraphs remain as the record of
+their date. **Nothing here changes line 3 of §1.11: real-world flood CSI is NOT VERIFIED — DATA-BLOCKED.** Hardening
+the software does not produce an observation, an approved threshold or an approved rule.
+
+### 2.1 The defect (verified on `fa1fc89`)
+
+- `twin/flood_contract.py` `coverage_state_for` returned `validated_with_limitations` for a product whose bundle said
+  `validation.status = MEASURED`, `evidence_class = independent_real` and a `csi` ≥ the hard-coded `CSI_THRESHOLD = 0.5`.
+  `check_product` / `check_bundle` asked for nothing more than a non-empty `evidence_ref` string. Ingestion wrote the
+  coverage records in that state, and `twin/api/flood.py` believed a `validated` coverage record whenever a
+  `flood_product` row with those three column values existed in the same generation. All four values are the
+  writer's own declaration: a re-signed bundle, or a row typed into the database, was enough.
+- `dev/flood/validation.py` `record(..., rule_approval=…, threshold=0.5)` turned a real comparison into a FORMAL
+  PASS / FAIL when the caller passed an object with a decision id, an approver and a date. Those are self-asserted
+  strings. The threshold 0.5 is provisional (05 §6.7) and has no Project Owner approval; no binary-extent rule has one.
+- Reproduced before the fix by `twin/tests/test_flood_forged_validation.py` (2 of 2 FAILED on `fa1fc89`: a re-signed
+  bundle claiming CSI 0.71 was served as `validated_with_limitations`; a hand-inserted MEASURED product with hand-inserted
+  coverage records was served as `validated_with_limitations`).
+
+### 2.2 The rule
+
+A flood product — and the coverage of its layer × county — is `validated_with_limitations` only when a **formal PASS
+is verified**. Where each condition is enforced (H = `dev/flood` harness, C = `twin/flood_contract.py`, I =
+`twin/ingest_flood.py register_validation`, D = database, migration 0024, A = `twin/api/flood.py`):
+
+| # | Condition | Enforced by |
+|---|---|---|
+| 1 | the evidence is of the exact product validated | H (the prediction must be exactly one product of the run's bundle) · C · I (the one `flood_product` row with the record's generation, checksum, run, model, layer, county, scenario) · D (`twin_flood_evidence_refusal`) |
+| 2 | checksum, run identity, model version and provenance match | I · D (product checksum, run id, generation = the run's bundle SHA-256, model id / version) |
+| 3 | the observation is independently mapped, authorised, of a documented event | H · C · D (source, event, date, mapping method, licence, authorisation all recorded; a synthetic fixture cannot be stored). **What this proves is that the record documents them — not that the documentation is true** (§2.5) |
+| 4 | the observation is neither an input nor an output of the run | H (against the run's bundle) · I · D (against every file the generation recorded: `processing_input`, `flood_product`) |
+| 5 | the record is complete and its integrity hash is correct | C (`check_validation_record`) · D (the row stores the exact hashed text; the database re-hashes it and compares every column with it) |
+| 6 | the result is FORMAL, not EXPLORATORY | H · C · D (an exploratory row carries no acceptance, threshold or approval; it is never upgraded) |
+| 7 | the Owner approved the exact CSI threshold | H (`dev/flood/owner-approvals.json`) · I · D (`flood_validation_approval`, kind `csi_threshold`) |
+| 8 | the Owner approved the exact binary-extent rule | H · I · D (kind `binary_extent_rule`: index layer, operator, value) |
+| 9 | both approvals are verifiable against an Owner-controlled record, not strings in the record | D: the approvals are **rows of `flood_validation_approval`**, a table no runtime credential can write; approval text inside a record is ignored everywhere in the twin |
+| 10 | the approved rule is the rule actually scored | H · C · D (layer, operator and value equal; the record's rule must equal the scored rule) |
+| 11 | the threshold is the approved value of the approved metric | I · D (`metric = 'csi'`, threshold equal to the approval row's) |
+| 12 | the formal result passes the approved threshold | C · D (`acceptance = PASS` ⇔ CSI ≥ approved threshold; `v_flood_formal_validation.elevates` = at least one verified formal PASS **and no** verified formal FAIL) · A |
+
+Every path applies it:
+
+- `coverage_state_for(product)` returns `processed_awaiting_qc` whatever the product declares; only an assessment of
+  a formal PASS matched against registry rows (`assess_validation`) for exactly that checksum and run lifts it.
+- `check_product` / `check_bundle` / bundle ingestion: **a bundle cannot declare its own validation** — status
+  `MEASURED` or a validated coverage state in a bundle refuses the whole bundle. A validation record is made after
+  the run, against the registered product, and registered separately.
+- `register_validation` (`python -m PE.twin.ingest_flood --validation-record RECORD.json [--owner-path]`): an
+  exploratory record is stored as such and changes no state; a formal record is refused unless both approvals are in
+  force in the registry, and is accepted only through the owner path (the migration credential) — the runtime
+  credentials never register an acceptance. A verified formal PASS appends the `validated_with_limitations` coverage
+  records of that layer × county × generation; a formal FAIL never lifts a state and takes back one that was lifted.
+- Database: a `coverage_record` of a flood layer in state `validated_with_limitations` is refused unless a product of
+  that layer, county and generation elevates; plain `validated` is refused for flood layers.
+- API (`/v1/flood/coverage`, `/products`, `/at`): the state is `validated_with_limitations` only when every
+  dimension's record is of a generation with an elevating product, evaluated at request time; otherwise
+  `inconsistent_validation_record`, value withheld. A product is reported `NOT VERIFIED` unless it has a verified
+  formal result; a declared score without one is not repeated (`declared_unverified`); an exploratory comparison is
+  labelled as one. No route returns a hazard value, a product file or a validation record.
+- `python -m PE.twin.ingest_flood --verify-only` reports validated flood coverage without formal proof, products that
+  declare a measured validation without it, and evidence rows that do not verify.
+
+### 2.3 Migration `0024_m8_flood_formal_validation.sql`
+
+Forward-only; 0001 – 0023 untouched; no grant, no `SECURITY DEFINER`, no row written.
+
+| Object | What it is |
+|---|---|
+| `flood_validation_approval` (table, **empty**) | the Project Owner's approvals: `approve` rows of kind `csi_threshold` (metric `csi`, threshold) or `binary_extent_rule` (index layer, operator, value), with approver, decision reference, decision date; `withdraw` rows naming the approval they end. Database-stamped `recorded_at` / `recorded_by` |
+| `flood_validation_evidence` (table, empty) | one validation record of one product: the exact hashed text, its hash, product / generation / run / model / checksum, evidence class (`independent_real` only), result class (`exploratory` \| `formal`), acceptance, rule, threshold, counts, CSI, observation source + checksum, the two approval rows |
+| `twin_flood_trusted_writer(role)` | whether a role is a member of the owner of the approval registry (the owner role, the migration credential, a superuser) — no runtime role is |
+| `twin_flood_approval_in_force(uid, kind)` | an `approve` row of that kind, recorded by a trusted writer, not withdrawn |
+| `twin_flood_evidence_refusal(row)` | why an evidence row does not verify (NULL: it does) — conditions 1 – 12 above. Used when the row is written and every time it is read |
+| triggers | `trg_flood_validation_approval_check` (only a trusted writer; a withdrawal names an approval of its kind) · `trg_flood_validation_evidence_check` (the row must verify; a FORMAL row only from a trusted writer) · append-only guards on both tables · `trg_coverage_record_flood_validated` on `coverage_record` |
+| `v_flood_formal_validation` (view) | per product: verified formal PASS / FAIL counts and `elevates` |
+
+Privileges (applied by the role model, `ops/db/privileges.py` `TWIN`; audited by `P.audit`): `flood_validation_approval`
+is **migration-only and append-only** — `twin_worker`, `twin_api`, `twin_reviewer` hold SELECT only, `twin_contributor`
+nothing; nobody, the owner included, can UPDATE / DELETE / TRUNCATE. `flood_validation_evidence` is append-only —
+`twin_worker` SELECT + INSERT (exploratory rows only: the trigger refuses a formal row from it), `twin_api` and
+`twin_reviewer` SELECT, `twin_contributor` nothing. `flood_product` is unchanged: its `validation_status = 'MEASURED'`
+remains storable and is a declaration nothing derives a state from. Existing rows keep their truthful state; nothing
+in any database is formally validated by this migration.
+
+### 2.4 The harness (`dev/flood`)
+
+`record()` has no approval argument and no threshold argument; `python3 -m flood csi` has no `--rule-approval`. A real
+comparison is FORMAL only when `dev/flood/owner-approvals.json` — read from that path only, **shipped empty** — lists
+exactly one approved CSI threshold and an approval of exactly the rule scored. Otherwise: synthetic fixture → NOT
+VERIFIED; real independent comparison → EXPLORATORY, NOT VERIFIED, counts and CSI reported, the provisional 0.5 named
+and not applied. Records are `pe-flood-validation/2` (they name the product, the run's bundle, the model and the rule's
+index layer).
+
+Procedure of §1.7.2 as it stands now (steps 1 and 3 unchanged; nothing here has been run on real data):
+
+- step 2 — there is no `rule-approval.json`. The Owner's two decisions (threshold; rule per index layer) are recorded,
+  before the observation is opened, (a) as entries of `dev/flood/owner-approvals.json` committed through review, and
+  (b) as rows of `flood_validation_approval` in the twin database, written through the owner role;
+- step 4 — `PYTHONPATH=dev python3 -m flood csi --predicted <product.tif> --observed <aligned.tif> --op '<op>' --value <x>
+  --evidence independent_real --observed-source observed-source.json --run-bundle <run>/flood-bundle.json` (no approval
+  option exists);
+- step 5 — after review of the record and of the observation: `python -m PE.twin.ingest_flood --validation-record
+  <record.json> --owner-path` (a formal record), or without `--owner-path` (an exploratory one). Then
+  `python -m PE.twin.ingest_flood --verify-only`.
+
+### 2.5 What "independently verifiable" rests on — and what it does not
+
+- **It rests on access control, not on a signature.** An approval is believed because it is a row of a table that only
+  the owner role can write (through a reviewed migration or the migration credential), that nobody can rewrite, and
+  whose writer the database itself stamps. It is not a cryptographic signature of the Project Owner. Whoever holds
+  the migration credential — or a PostgreSQL superuser — can record a row that says the Owner approved something.
+  Keeping that credential with the Owner / the release process is an operational control outside the software.
+  If the requirement is proof that survives a compromised migration credential, the Owner would need to supply a
+  signing key held outside the deployment (and the public key pinned in the repository), and sign each approval
+  (kind, exact values, decision reference, date); the registry row would then carry the signature and the database or
+  the API would verify it. That is not built.
+- **The harness file is weaker than the registry.** `dev/flood/owner-approvals.json` proves only that the entry is in
+  the working tree the harness ran in; anyone who can edit that tree can add one. A FORMAL record of the harness is
+  therefore a classification, not proof — which is why the twin ignores the approvals a record quotes and uses its
+  own registry.
+- **The measurement itself is trusted to whoever registers it.** The database verifies that a record is intact, bound
+  to the exact product and consistent (CSI = counts' CSI; PASS ⇔ CSI ≥ approved threshold). It cannot recompute the
+  counts: the rasters are files outside the database. A formal row is therefore accepted only from the owner path;
+  an operator who registers a record with invented counts under genuine approvals would not be detected by the
+  software. Likewise the observation's source, licence and authorisation are checked for presence, not for truth.
+  Review of the record and of the observation before the operator step remains a human control.
+- **A superuser who disables triggers** can store rows the guards refuse. Such rows are not believed: the view and the
+  API verify again at read time (tests 5 and 11).
+- After a restore under different role names, `recorded_by` no longer names a member of the registry's owner and the
+  approvals stop counting (fail closed) until re-recorded.
+
+### 2.6 What the Project Owner must supply or decide (unchanged, restated)
+
+1. An independently mapped, authorised extent of a documented flood event, with its licence and mapping method
+   (§1.7.1) — **none exists on disk**.
+2. The CSI threshold for formal acceptance (0.5 is provisional), as a recorded decision.
+3. The binary-extent rule per index layer (operator and value), as a recorded decision, before the observation is opened.
+4. Who records approvals in the registry and who holds the migration credential; whether access control suffices as
+   proof of approval or a signature is required (§2.5).
+5. Whether one formal FAIL should bar a product permanently (the rule implemented: any verified formal FAIL bars
+   elevation) or a later PASS on another event may supersede it.
+
+Until 1 – 3 exist the registry and the approvals file stay empty and every flood product is NOT VERIFIED.
+
+### 2.7 Tests and evidence (2026-12-07)
+
+Evidence directory: `~/.local/share/pe-evidence/m9-sfa1fc89/m8-flood/` (each log: command, working directory, exit
+code, counts). Everything is synthetic: the run, the "observations" (derived from the synthetic products), and the
+approvals of the positive path (TEST-ONLY rows in disposable databases, TEST-ONLY temporary files for the harness).
+
+| Run | Result |
+|---|---|
+| Before the fix — `tests/test_flood_forged_validation.py` on a `git archive` of `fa1fc89` | 2 executed, **2 FAILED** (the forged claims were served as `validated_with_limitations`) — the defect |
+| After — `dev/flood/tests` (system Python) | 39 executed, 39 passed |
+| After — `tests/test_flood_formal_validation.py` (19: the fifteen cases, the empty registry / approvals file, runtime roles cannot write the registry, migration 0024 forward-only and row-preserving, evidence append-only) · `test_flood_forged_validation.py` (2) · `test_twin_api_flood.py` (9) · `test_ingest_flood.py` (71) | 101 executed, 101 passed |
+| After — files that pin the migration list, catalogues, role privileges and coverage records (`test_contribution_credential_least_privilege`, `test_verified_reviewer_identity`, `test_identity_m5_2_migration`, `test_database_privilege_boundary`, `test_privileges`, `test_provisioning`, `test_dwelling_row_security`, `test_identity_evidence`, `test_ingest_m3`, `test_twin_api`, one test of `test_contributions`) | 186 executed, 186 passed on the final state (a first run of the first six: 103 of 105 — the two failures named only the M9 landslide guard, whose pin was added afterwards; rerun 9 of 9) |
+
+The full twin tier was not run by this work item. Status, in the vocabulary of §1.11: **hardened software contract —
+PASS** (focused suites above); **real-world flood CSI — NOT VERIFIED — DATA-BLOCKED** (unchanged: no observation, no
+approved threshold, no approved rule).

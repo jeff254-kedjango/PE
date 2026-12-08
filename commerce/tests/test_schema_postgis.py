@@ -41,7 +41,8 @@ pytestmark = [
 REPO = Path(__file__).resolve().parents[2]
 # The initial import, M2 — the previous release (the one weespas' migration test also uses) — and M7 / WP-C7
 # as delivered (business identity; before shops.location_revision and its trigger: the WP-C7 hardening).
-EARLIER_RELEASES = ("c6d44bd", "5653671", "3a43f04")
+# … and M8 / WP-C8 as delivered (before the WP-C9 catalogue columns, the inventory ledger and its opening balances).
+EARLIER_RELEASES = ("c6d44bd", "5653671", "3a43f04", "fa1fc89")
 # Tables the database has that the models do not declare: PostGIS' own catalogue.
 _NOT_OURS = {"spatial_ref_sys"}
 
@@ -205,9 +206,14 @@ def test_fresh_install_and_every_later_boot(new_db):
     # core/database.py); every one is a registered guard of ops/db/privileges.py COMMERCE.
     # 2026-12-06 (OD-30 at the database, post-checkpoint): the two acceptance guards (core/rls.py REVIEW_GUARD_DDL).
     # M8 / WP-C8 (shop governance): six more guards (core/rls_governance.py GOVERNANCE_GUARD_DDL), registered too.
+    # M9 / WP-C9 (core shop operations): ten more guards (core/rls_operations.py OPERATIONS_GUARD_DDL), registered too.
     assert [t[:2] for t in first["__triggers__"]] == [
         ("building_reviewer_designations", "trg_building_reviewer_designations_append_only"),
         ("business_identity_events", "trg_business_identity_events_acceptance"),
+        ("catalogue_events", "trg_catalogue_events_append_only"),
+        ("inventory_ledger", "trg_inventory_ledger_append_only"),
+        ("inventory_ledger", "trg_inventory_ledger_guard"),
+        ("listing_variants", "trg_listing_variants_party_write_guard"),
         ("listings", "trg_listings_party_write_guard"),
         ("membership_invitations", "trg_membership_invitations_guard"),
         ("memberships", "trg_memberships_guard"),
@@ -216,7 +222,13 @@ def test_fresh_install_and_every_later_boot(new_db):
         ("permission_decisions", "trg_permission_decisions_guard"),
         ("service_purpose_records", "trg_service_purpose_records_append_only"),
         ("shop_building_reviews", "trg_shop_building_reviews_acceptance"),
-        ("shops", "trg_shops_business_immutable"), ("shops", "trg_shops_location_revision")]
+        ("shop_order_events", "trg_shop_order_events_append_only"),
+        ("shop_order_lines", "trg_shop_order_lines_append_only"),
+        ("shop_orders", "trg_shop_orders_guard"),
+        ("shops", "trg_shops_business_immutable"), ("shops", "trg_shops_location_revision"),
+        ("shops", "trg_shops_member_write_guard"),
+        ("stock_transfers", "trg_stock_transfers_append_only"),
+        ("stock_transfers", "trg_stock_transfers_guard")]
     for table in Base.metadata.sorted_tables:
         assert table.name in first, f"table {table.name!r} not created"
         have = {c[0] for c in first[table.name]["columns"]}

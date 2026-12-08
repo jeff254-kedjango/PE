@@ -56,7 +56,8 @@ def my_saves(
         db, principal.sub, cursor=cursor, limit=_page_size(limit)
     )
     items = [
-        schemas.SavedListingOut(saved_at=saved.created_at, listing=to_listing_out(listing))
+        schemas.SavedListingOut(saved_at=saved.created_at,
+                                listing=schemas.to_saved_listing_item(to_listing_out(listing)))
         for saved, listing in rows
     ]
     return schemas.SavedListingPage(items=items, next_cursor=next_cursor)

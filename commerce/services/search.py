@@ -107,7 +107,7 @@ def search_trade(
         db.query(Listing, Shop.name, Shop.category, distance.label("distance_m"))
         .join(Shop, Listing.shop_id == Shop.id)
         .filter(
-            Listing.is_active.is_(True),
+            Listing.is_public_clause(),   # active AND published (M9: a draft / withdrawn item is in no public lane)
             proximity._buyable_or_post(),        # a sold-out product is not a buyable search hit
             proximity._not_expired_story(now),   # an expired story post is gone from discovery too
             text_match,

@@ -18,8 +18,9 @@
 | `shop_profile.location.update` | Change a shop's location details and point | in use | denied | denied | denied | denied | denied | denied |
 | `shop_profile.handle.claim` | Claim the shop's shareable handle | in use | denied | denied | denied | denied | denied | denied |
 | `shop_profile.storefront.read` | Read the seller console storefront (every listing, with stock) | in use | **allowed** | denied | **allowed** | **allowed** | denied | denied |
-| `shop_profile.hours.manage` | Set opening hours and exceptions | planned (WP-C9) | denied | denied | denied | denied | denied | denied |
-| `shop_profile.settings.manage` | Change branch settings | planned (WP-C9) | denied | denied | denied | denied | denied | denied |
+| `shop_profile.profile.update` | Edit the shop's published profile (name, description, contact, media, category) | in use | denied | denied | denied | **approval_required** | denied | denied |
+| `shop_profile.hours.manage` | Set opening hours and exceptions | in use | **approval_required** | denied | denied | denied | denied | denied |
+| `shop_profile.settings.manage` | Change branch settings | in use | denied | denied | denied | denied | denied | denied |
 | `catalogue.listing.create` | Create a product, service or post | in use | denied | denied | denied | **allowed** | denied | denied |
 | `catalogue.listing.update` | Edit a listing (title, description, media, price) | in use | denied | denied | denied | **allowed** | denied | denied |
 | `catalogue.listing.delete` | Remove a listing | in use | denied | denied | denied | **approval_required** | denied | denied |
@@ -28,18 +29,18 @@
 | `catalogue.boost.manage` | Open or end a Boost | in use | denied | denied | denied | denied | denied | denied |
 | `catalogue.sponsored_cap.read` | Read the status of the shop's sponsored-lane cap application | in use | denied | denied | denied | denied | denied | denied |
 | `catalogue.sponsored_cap.manage` | Apply for the shop's sponsored-lane cap | in use | denied | denied | denied | denied | denied | denied |
-| `catalogue.variant.manage` | Manage variants and their prices | planned (WP-C9) | denied | denied | denied | **allowed** | denied | denied |
-| `catalogue.discount.manage` | Manage offers and discount rules | planned (WP-C9) | denied | denied | denied | **approval_required** | denied | denied |
-| `catalogue.publish` | Publish or withdraw a draft catalogue item | planned (WP-C9) | denied | denied | denied | **approval_required** | denied | denied |
+| `catalogue.variant.manage` | Manage variants and their prices | in use | denied | denied | denied | **allowed** | denied | denied |
+| `catalogue.discount.manage` | Manage offers and discount rules | in use | denied | denied | denied | **approval_required** | denied | denied |
+| `catalogue.publish` | Publish or withdraw a draft catalogue item | in use | denied | denied | denied | **approval_required** | denied | denied |
 | `inventory.stock.read` | Read stock levels and the low-stock list | in use | **allowed** | denied | **allowed** | denied | denied | **allowed** |
 | `inventory.stock.adjust` | Adjust stock (single or bulk) | in use | denied | denied | **allowed** | denied | denied | denied |
-| `inventory.transfer.manage` | Transfer stock between branches | planned (WP-C9) | denied | denied | **approval_required** | denied | denied | denied |
-| `inventory.supplier.manage` | Manage suppliers and supplier prices | planned (WP-C9) | denied | denied | denied | denied | denied | denied |
+| `inventory.transfer.manage` | Transfer stock between branches | in use | denied | denied | **approval_required** | denied | denied | denied |
+| `inventory.supplier.manage` | Manage suppliers and supplier prices | in use | denied | denied | denied | denied | denied | denied |
 | `sales.order.read` | Read the shop's orders | in use | **allowed** | **allowed** | denied | denied | denied | **allowed** |
 | `sales.order.negotiate` | Accept or counter an order | in use | **allowed** | denied | denied | denied | denied | denied |
 | `sales.order.cancel` | Cancel an order | in use | **approval_required** | denied | denied | denied | denied | **approval_required** |
-| `sales.basket.manage` | Assist a customer's basket | planned (WP-C9) | **allowed** | denied | denied | denied | denied | denied |
-| `sales.fulfilment.update` | Move an order through its fulfilment states | planned (WP-C9) | denied | denied | denied | denied | denied | **allowed** |
+| `sales.basket.manage` | Assist a customer's basket | in use | **allowed** | denied | denied | denied | denied | denied |
+| `sales.fulfilment.update` | Move an order through its fulfilment states | in use | denied | denied | denied | denied | denied | **allowed** |
 | `customers.inquiry.read` | Read the shop's customer inquiries | in use | **allowed** | denied | denied | denied | **allowed** | denied |
 | `customers.inquiry.mark_read` | Mark a customer inquiry read | in use | **allowed** | denied | denied | denied | **allowed** | denied |
 | `customers.presence.read` | Read who is viewing the shop now, and the view history | in use | denied | denied | denied | denied | **allowed** | denied |

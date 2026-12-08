@@ -178,7 +178,9 @@ SESSION_ROUTES = {("GET", "/v1/me"), ("GET", "/v1/assets"), ("POST", "/v1/assets
                   # M6: 3D content (twin/api/tiles3d.py) — for any session, like the assets it is drawn from
                   ("GET", "/v1/3d"), ("GET", "/v1/3d/tiles/{path:path}"), ("GET", "/v1/3d/terrain/{z}/{x}/{y}.png"),
                   # M8: flood layers (twin/api/flood.py) — coverage states and scenario metadata, never a hazard value
-                  ("GET", "/v1/flood/coverage"), ("GET", "/v1/flood/products"), ("GET", "/v1/flood/at")}
+                  ("GET", "/v1/flood/coverage"), ("GET", "/v1/flood/products"), ("GET", "/v1/flood/at"),
+                  # M9: landslide layers (twin/api/landslide.py) — coverage states and product metadata, never a value
+                  ("GET", "/v1/landslide/coverage"), ("GET", "/v1/landslide/products"), ("GET", "/v1/landslide/at")}
 OPEN_ROUTES = {("GET", "/healthz"), ("GET", "/readyz")}
 
 
@@ -191,10 +193,12 @@ def _dependencies(dependant, seen=None) -> set:
 
 
 def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_session(api):
-    """32 application routes: 30 under /v1 (17 for any session — 3 of them the M6 3D content routes added on
-    2026-12-03 and 3 the M8 flood coverage / product-metadata routes added on 2026-12-06 —, 9 for an identity reviewer
-    and, since M7 (2026-12-04), 4 for a data contributor; 3 of the 32 are POST) and 2 unauthenticated service probes.
-    (24 before M7: the 4 contribution routes and the reviewer's reference-label-set listing were added; 29 before M8.)
+    """35 application routes: 33 under /v1 (20 for any session — 3 of them the M6 3D content routes added on
+    2026-12-03, 3 the M8 flood coverage / product-metadata routes added on 2026-12-06 and 3 the M9 landslide coverage /
+    product-metadata routes added on 2026-12-07 —, 9 for an identity reviewer and, since M7 (2026-12-04), 4 for a data
+    contributor; 3 of the 35 are POST) and 2 unauthenticated service probes.
+    (24 before M7: the 4 contribution routes and the reviewer's reference-label-set listing were added; 29 before M8;
+    32 before M9.)
     Development adds 4 framework routes (the contract and its pages). Nothing is mounted: the 3D tiles are served by
     routes with the session dependency, not by a static mount. A route added without a session dependency fails here."""
     from fastapi.routing import APIRoute
@@ -205,7 +209,7 @@ def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_ses
         if isinstance(r, APIRoute):
             for m in r.methods:
                 found[(m, r.path)] = _dependencies(r.dependant)
-    assert set(found) == REVIEWER_ROUTES | SESSION_ROUTES | CONTRIBUTOR_ROUTES | OPEN_ROUTES and len(found) == 32
+    assert set(found) == REVIEWER_ROUTES | SESSION_ROUTES | CONTRIBUTOR_ROUTES | OPEN_ROUTES and len(found) == 35
     for key in REVIEWER_ROUTES:
         assert {"reviewer", "authenticate"} <= found[key], key
     for key in CONTRIBUTOR_ROUTES:

@@ -166,8 +166,29 @@ review): the inputs are authorised for internal engineering, and no Owner decisi
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | DS-LS-001 | NASA LHASA v2 | NASA GSFC | https://github.com/nasa/lhasa | Global | ≈1 km | Archive 2015-04-03–2021-02-10; nowcast daily | NOT ACQUIRED | Daily | GeoTIFF | NOT VERIFIED | Download | Too coarse for slope units | — | — | PUBLIC-DOWNLOAD (S) | S 2026-11-24 |
 | DS-LS-002 | NASA Global Landslide Catalog / COOLR | NASA GSFC | https://landslides.nasa.gov/viewer | Global (Kenya events sparse, NOT VERIFIED) | Point | Export snapshot 2016-03-07; COOLR ongoing | NOT ACQUIRED | Ongoing | CSV / SHP | NOT VERIFIED | Download | Reporting bias | — | — | PUBLIC-DOWNLOAD (S) | S 2026-11-24 |
-| DS-LS-003 | Slope / aspect / curvature | Derived from DS-ENV-001 | NOT APPLICABLE | All | 30 m | — | NOT ACQUIRED | Per DEM | COG | Inherits DS-ENV-001 | Derived | DSM bias in built areas | Derive | DS-ENV-001 | NOT VERIFIED | 2026-11-24 |
+| DS-LS-003 | Slope / aspect / curvature | Derived from DS-ENV-001 | NOT APPLICABLE | Processing extents of Nairobi, Mombasa, Nakuru | 30 m | Surface epoch 2011–2015 | DERIVED in-house: slope = M3 product (2026-11-24); aspect, profile / plan curvature, local relief and a screening index = M9 run `m9l-411a46d3a3c5f7207fac` (2026-12-07) | Per DEM | COG | Inherits DS-ENV-001 | Derived | DSM bias in built areas; **unvalidated** | Derive | DS-ENV-001 | DERIVED — REGIONAL, PROVISIONAL, UNVALIDATED ([22](22-m9-landslide-susceptibility-screening.md)) | 2026-12-07 |
 | DS-LS-004 | National landslide inventory | National Disaster Operations Centre / county disaster units | UNKNOWN | — | — | — | NOT ACQUIRED | — | — | — | Agreement | **Gap** | — | — | UNAVAILABLE | 2026-11-24 |
+
+#### F.1 Availability for M9 landslide screening — checked on the build host, 2026-12-07
+
+What is actually on disk (`~/.local/share/`), by re-hashing the M3 manifests' files and by a name search of the host.
+Nothing was downloaded or acquired for M9. Details: [22-m9-landslide-susceptibility-screening.md](22-m9-landslide-susceptibility-screening.md).
+
+| Source | On disk | Used by the M9 screening run | Coverage state recorded for the dependent layer |
+|---|---|---|---|
+| DS-LS-003 / DS-ENV-001 surface model and slope (M3 derived, EPSG:32737, 30 m; a DSM, not bare earth) | yes — 3 + 3 COGs, every file equal to its manifest checksum; slope equals Horn's slope of the surface model on every cell | yes — slope reused as it is; aspect, curvature, relief derived on the same grid | `processed_awaiting_qc` once a run is registered (never higher in this version) |
+| DS-LS-001 NASA LHASA v2 | **no**; licence NOT VERIFIED | no | `landslide_susceptibility_global_lhasa`: `not_acquired` |
+| DS-LS-002 NASA GLC / COOLR | **no**; licence NOT VERIFIED | no | `landslide_inventory_global_coolr`: `not_acquired` |
+| DS-LS-004 national / county landslide inventory | **no** — no source known; needs an agreement with NDOC / county disaster units | no | `landslide_inventory_national`: `unavailable` — ROC AUC validation of every landslide product is **NOT VERIFIED — DATA-BLOCKED** (requirements and procedure: [22 §5](22-m9-landslide-susceptibility-screening.md#5-validation-status)) |
+| DS-ENV-007 WorldCover 2021, DS-ENV-009 SoilGrids 2.0, DS-ENV-005 HydroRIVERS | yes (checksums match) | **no** — no supported relation to slope failure without an inventory | — |
+| DS-ENV-010 geology | no | no | — |
+| DS-FLD-015 TAMSAT 3.1 (2020 only), DS-FLD-010 IMERG V07B (not acquired), DS-FLD-009 CHIRPS (M3 record) | as §E.1 | **no** — three separate providers, none used, none substituted; no trigger model exists | `landslide_rainfall_trigger`: `unavailable` |
+| Any file whose name suggests a landslide inventory | **none** (94,386 files scanned under the home directory and the temporary / data directories) | — | — |
+
+In-house product (not an external source): the M9 terrain screening layers, twin data source
+`m9.landslide_terrain_screening` (migration 0025) — derived from DS-ENV-001 and the M3 processing extents. Its
+licensing states are the schema defaults (`internal_use` not recorded as authorised, distribution pending legal
+review). No trained or calibrated susceptibility model exists (`landslide_susceptibility_model`: `unavailable`).
 
 ### G. Critical infrastructure
 
@@ -216,6 +237,7 @@ review): the inputs are authorised for internal engineering, and no Owner decisi
 | Flood hazard GIS | **gap** (report only, DS-FLD-004) | DS-FLD-001 (public download, S) | **gap** (report only, DS-FLD-003) |
 | Flood screening (in-house, M8) | regional 30 m terrain screening + TAMSAT 2020 rainfall input — unvalidated (§E.1) | same; coastal inundation **not acquired** | same |
 | Landslide | coarse global only | coarse global only | coarse global only (rift escarpments make this the highest need) |
+| Landslide screening (in-house, M9) | regional 30 m terrain factors + uncalibrated screening index on a DSM — provisional, unvalidated; **no inventory** (§F.1) | same | same; processed first |
 | InSAR | S1 public; pipeline exists for 4 Nairobi AOIs | 1 AOI | **no AOI** |
 
 ## 4. Verification backlog (blocking items)

@@ -569,6 +569,36 @@ record §4 no. 2.
     (discovery); shop context of a basket → WP-C12 (assistance in the shop).
 - **Evidence.** Suite reports; journeys. **Exclusions.** No payment capture or financial record; no live rail change.
 
+### 7.1 WP-C9 — status record (2026-12-07)
+
+Engineering record, not an acceptance by the Project Owner. The full record, with the evidence log of every row, is
+[`docs/commerce/wp-c9-acceptance-record.md`](../commerce/wp-c9-acceptance-record.md); the HTTP contract and the
+design are [`docs/commerce/shop-operations.md`](../commerce/shop-operations.md). Built on `fa1fc89`, uncommitted at
+the time of this note. §7 above is the plan as written on 2026-12-04 and is unchanged.
+
+| Criterion | Recorded status | Tests (all in `commerce/tests/`) |
+|---|---|---|
+| AC-C9-1 | PASS | `test_branches.py::test_ac_c9_1_…` (2); database: `test_operations_isolation_postgres.py` |
+| AC-C9-2 | PASS | `test_catalogue_variants.py::test_ac_c9_2_…` (3); under real concurrency: `test_operations_concurrency_postgres.py` |
+| AC-C9-3 | PASS | `test_catalogue_publishing.py::test_ac_c9_3_…` — every `discovery` route and every customer route that names a listing, swept; drafts also hidden by row-level security |
+| AC-C9-4 | PASS | `test_basket_orders.py::test_ac_c9_4_…`, `test_fulfilment.py::test_ac_c9_4_…` (2) |
+| AC-C9-5 | PASS for the **production safe minimum** (Staff refused every M9 operation) and for the **engine** (each operation allowed under a test-only grid) | `test_operation_permissions.py` (5). "Allowed with the permission" is proven under a synthetic grid only: no Staff member can run an M9 operation in production until OD-29 is approved |
+| AC-C9-6 | PASS for the M9 responses and for `GET /me/saves` (a pre-existing leak, closed); the pre-existing public fields outside §14.2 are unchanged (AC-C8-3 stays NOT VERIFIED as written) | `test_api_disclosure.py` (6) |
+
+**Item 11 of §7** names eight test files; all exist as named, plus `test_offers.py`, `test_api_disclosure.py` and the
+two PostgreSQL suites. The seller-console browser journeys and the customer screens of item 9 are the frontend
+workstream's and are not covered by this record.
+
+**What was decided in engineering (open to review).** A catalogue item is the existing listing; variants are child
+rows. A basket order is a new aggregate (`shop_orders`) beside the legacy single-listing `orders`, which is unchanged
+— WP-C10 attaches payment to it. Stock is decremented when the order is placed and returned on cancellation. One
+permission key was added (`shop_profile.profile.update`); the nine planned WP-C9 keys are in use.
+
+**Policy and decisions.** In force: the WP-C8 **safe minimum**. **Proposed, awaiting the Owner:** the regenerated
+permission-grid proposal now carries cells for the M9 operations — still NOT POLICY, still refused by the loader.
+**Unresolved:** OD-29 (until then Staff cannot operate any M9 route); the details of OD-30; whether the public
+fields outside §14.2 — including the new M9 ones listed in the acceptance record §5 — stay public.
+
 ## 8. WP-C10 — M10: Orders to money — financial integrity, delegation, receipts, notifications, WeeStock, eTIMS path
 
 1. **Original objective** (07 §2): *Critical Infrastructure Intelligence* — "Roads, bridges, dams, utilities,

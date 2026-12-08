@@ -33,48 +33,49 @@ A route bound `owner-account` (§4) is reached by the business Owner only, whate
 | `shop_profile.business.register` | Register a business (the caller becomes its Owner) | governance | in use | allowed | denied | denied | yes | `POST /api/v1/businesses` |
 | `shop_profile.business.read` | Read the business record (legal name, registration reference) and its shop locations | governance | in use | allowed | denied | denied | no | `GET /api/v1/businesses`<br>`GET /api/v1/businesses/{business_id}`<br>`GET /api/v1/businesses/{business_id}/shops` |
 | `shop_profile.shop.create` | Open a shop location of the business | governance | in use | allowed | denied | denied | yes | `POST /api/v1/shops` |
-| `shop_profile.location.update` | Change a shop's location details and point | operation | in use | allowed | allowed | denied | yes | `PATCH /api/v1/shops/{shop_id}/location` |
+| `shop_profile.location.update` | Change a shop's location details and point | operation | in use | allowed | allowed | denied | yes | `PATCH /api/v1/shops/{shop_id}/branch/location`<br>`PATCH /api/v1/shops/{shop_id}/location` |
 | `shop_profile.handle.claim` | Claim the shop's shareable handle | operation | in use | allowed | allowed | denied | yes | `PATCH /api/v1/shops/{shop_id}/handle` |
-| `shop_profile.storefront.read` | Read the seller console storefront (every listing, with stock) | operation | in use | allowed | allowed | denied | no | `GET /api/v1/shops/mine` |
+| `shop_profile.storefront.read` | Read the seller console storefront (every listing, with stock) | operation | in use | allowed | allowed | denied | no | `GET /api/v1/shops/mine`<br>`GET /api/v1/shops/{shop_id}/branch`<br>`GET /api/v1/shops/{shop_id}/catalogue`<br>`GET /api/v1/shops/{shop_id}/catalogue/items/{listing_id}`<br>`GET /api/v1/shops/{shop_id}/offers` |
 | `shop_profile.weesstock_consent.read` | Read the business's WeesStock market consent | governance | in use | allowed | denied | denied | no | `GET /api/v1/weesstock/me/listing` |
 | `shop_profile.weesstock_consent.manage` | Switch the business's WeesStock market consent | governance | in use | allowed | denied | denied | yes | `POST /api/v1/weesstock/me/listing` |
-| `shop_profile.hours.manage` | Set opening hours and exceptions | operation | planned (WP-C9) | allowed | allowed | denied | yes | — |
-| `shop_profile.settings.manage` | Change branch settings | operation | planned (WP-C9) | allowed | allowed | denied | yes | — |
+| `shop_profile.profile.update` | Edit the shop's published profile (name, description, contact, media, category) | operation | in use | allowed | allowed | denied | yes | `PATCH /api/v1/shops/{shop_id}/branch/profile` |
+| `shop_profile.hours.manage` | Set opening hours and exceptions | operation | in use | allowed | allowed | denied | yes | `PUT /api/v1/shops/{shop_id}/hours`<br>`DELETE /api/v1/shops/{shop_id}/hours/exceptions/{on_date}`<br>`PUT /api/v1/shops/{shop_id}/hours/exceptions/{on_date}` |
+| `shop_profile.settings.manage` | Change branch settings | operation | in use | allowed | allowed | denied | yes | `PATCH /api/v1/shops/{shop_id}/settings` |
 
 ### 3.2 Catalogue, media, variants, prices, discounts and promotions (`catalogue`)
 
 | Permission | What | Kind | Status | Owner | Manager | Staff | Attributed | Routes |
 |---|---|---|---|---|---|---|---|---|
-| `catalogue.listing.create` | Create a product, service or post | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/posts`<br>`POST /api/v1/shops/{shop_id}/listings` |
-| `catalogue.listing.update` | Edit a listing (title, description, media, price) | operation | in use | allowed | allowed | denied | yes | `PATCH /api/v1/listings/{listing_id}` |
+| `catalogue.listing.create` | Create a product, service or post | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/posts`<br>`POST /api/v1/shops/{shop_id}/catalogue/items`<br>`POST /api/v1/shops/{shop_id}/listings` |
+| `catalogue.listing.update` | Edit a listing (title, description, media, price) | operation | in use | allowed | allowed | denied | yes | `PATCH /api/v1/listings/{listing_id}`<br>`PATCH /api/v1/shops/{shop_id}/catalogue/items/{listing_id}` |
 | `catalogue.listing.delete` | Remove a listing | operation | in use | allowed | allowed | denied | yes | `DELETE /api/v1/listings/{listing_id}` |
 | `catalogue.promotion.manage` | Open or end a selling-now window or a flash sale | operation | in use | allowed | allowed | denied | yes | `DELETE /api/v1/listings/{listing_id}/flash-sale`<br>`POST /api/v1/listings/{listing_id}/flash-sale`<br>`POST /api/v1/listings/{listing_id}/promote`<br>`DELETE /api/v1/listings/{listing_id}/promotion`<br>`POST /api/v1/shops/{shop_id}/promote-all` |
 | `catalogue.boost.read` | Read the remaining Boost chances | operation | in use | allowed | allowed | denied | no | `GET /api/v1/boosts/allowances` |
 | `catalogue.boost.manage` | Open or end a Boost | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/boosts`<br>`DELETE /api/v1/boosts/{grant_id}` |
 | `catalogue.sponsored_cap.read` | Read the status of the shop's sponsored-lane cap application | operation | in use | allowed | allowed | denied | no | `GET /api/v1/shops/{shop_id}/sponsored-cap` |
 | `catalogue.sponsored_cap.manage` | Apply for the shop's sponsored-lane cap | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/shops/{shop_id}/sponsored-cap` |
-| `catalogue.variant.manage` | Manage variants and their prices | operation | planned (WP-C9) | allowed | allowed | denied | yes | — |
-| `catalogue.discount.manage` | Manage offers and discount rules | operation | planned (WP-C9) | allowed | allowed | denied | yes | — |
-| `catalogue.publish` | Publish or withdraw a draft catalogue item | operation | planned (WP-C9) | allowed | allowed | denied | yes | — |
+| `catalogue.variant.manage` | Manage variants and their prices | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/shops/{shop_id}/catalogue/items/{listing_id}/variants`<br>`DELETE /api/v1/shops/{shop_id}/catalogue/items/{listing_id}/variants/{variant_id}`<br>`PATCH /api/v1/shops/{shop_id}/catalogue/items/{listing_id}/variants/{variant_id}` |
+| `catalogue.discount.manage` | Manage offers and discount rules | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/shops/{shop_id}/offers`<br>`PATCH /api/v1/shops/{shop_id}/offers/{offer_id}`<br>`POST /api/v1/shops/{shop_id}/offers/{offer_id}/end` |
+| `catalogue.publish` | Publish or withdraw a draft catalogue item | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/shops/{shop_id}/catalogue/items/{listing_id}/publish`<br>`POST /api/v1/shops/{shop_id}/catalogue/items/{listing_id}/withdraw` |
 
 ### 3.3 Inventory, adjustments, transfers and suppliers (`inventory`)
 
 | Permission | What | Kind | Status | Owner | Manager | Staff | Attributed | Routes |
 |---|---|---|---|---|---|---|---|---|
-| `inventory.stock.read` | Read stock levels and the low-stock list | operation | in use | allowed | allowed | denied | no | `GET /api/v1/sellers/me/low-stock` |
-| `inventory.stock.adjust` | Adjust stock (single or bulk) | operation | in use | allowed | allowed | denied | yes | `PATCH /api/v1/listings/{listing_id}/stock`<br>`POST /api/v1/sellers/me/stock/bulk-csv` |
-| `inventory.transfer.manage` | Transfer stock between branches | operation | planned (WP-C9) | allowed | allowed | denied | yes | — |
-| `inventory.supplier.manage` | Manage suppliers and supplier prices | operation | planned (WP-C9) | allowed | allowed | denied | yes | — |
+| `inventory.stock.read` | Read stock levels and the low-stock list | operation | in use | allowed | allowed | denied | no | `GET /api/v1/sellers/me/low-stock`<br>`GET /api/v1/shops/{shop_id}/inventory`<br>`GET /api/v1/shops/{shop_id}/inventory/ledger`<br>`GET /api/v1/shops/{shop_id}/inventory/transfers` |
+| `inventory.stock.adjust` | Adjust stock (single or bulk) | operation | in use | allowed | allowed | denied | yes | `PATCH /api/v1/listings/{listing_id}/stock`<br>`POST /api/v1/sellers/me/stock/bulk-csv`<br>`POST /api/v1/shops/{shop_id}/inventory/adjustments` |
+| `inventory.transfer.manage` | Transfer stock between branches | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/shops/{shop_id}/inventory/transfers` |
+| `inventory.supplier.manage` | Manage suppliers and supplier prices | operation | in use | allowed | allowed | denied | yes | `GET /api/v1/businesses/{business_id}/suppliers`<br>`POST /api/v1/businesses/{business_id}/suppliers`<br>`GET /api/v1/businesses/{business_id}/suppliers/{supplier_id}`<br>`PATCH /api/v1/businesses/{business_id}/suppliers/{supplier_id}`<br>`PUT /api/v1/businesses/{business_id}/suppliers/{supplier_id}/prices`<br>`DELETE /api/v1/businesses/{business_id}/suppliers/{supplier_id}/prices/{price_id}` |
 
 ### 3.4 Baskets, sales, orders, cancellations and fulfilment (`sales`)
 
 | Permission | What | Kind | Status | Owner | Manager | Staff | Attributed | Routes |
 |---|---|---|---|---|---|---|---|---|
-| `sales.order.read` | Read the shop's orders | operation | in use | allowed | allowed | denied | no | `GET /api/v1/me/orders`<br>`GET /api/v1/orders/{order_id}` |
+| `sales.order.read` | Read the shop's orders | operation | in use | allowed | allowed | denied | no | `GET /api/v1/me/orders`<br>`GET /api/v1/orders/{order_id}`<br>`GET /api/v1/shops/{shop_id}/shop-orders`<br>`GET /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}` |
 | `sales.order.negotiate` | Accept or counter an order | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/orders/{order_id}/accept`<br>`POST /api/v1/orders/{order_id}/counter` |
-| `sales.order.cancel` | Cancel an order | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/orders/{order_id}/cancel` |
-| `sales.basket.manage` | Assist a customer's basket | operation | planned (WP-C9) | allowed | allowed | denied | yes | — |
-| `sales.fulfilment.update` | Move an order through its fulfilment states | operation | planned (WP-C9) | allowed | allowed | denied | yes | — |
+| `sales.order.cancel` | Cancel an order | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/orders/{order_id}/cancel`<br>`POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/cancel` |
+| `sales.basket.manage` | Assist a customer's basket | operation | in use | allowed | allowed | denied | yes | `GET /api/v1/shops/{shop_id}/baskets`<br>`GET /api/v1/shops/{shop_id}/baskets/{basket_id}`<br>`PUT /api/v1/shops/{shop_id}/baskets/{basket_id}/items` |
+| `sales.fulfilment.update` | Move an order through its fulfilment states | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/fulfilment`<br>`POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/notes` |
 
 ### 3.5 Payments, cash, refunds, reversals and settlements (`payments`)
 
@@ -158,6 +159,14 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `GET /api/v1/businesses/{business_id}/permission-decisions` | `staff.audit.read` | membership (business) | — |
 | `GET /api/v1/businesses/{business_id}/permissions/mine` | `staff.membership.read_own` | membership (business) | — |
 | `GET /api/v1/businesses/{business_id}/shops` | `shop_profile.business.read` | owner-account | — |
+| `GET /api/v1/businesses/{business_id}/suppliers` | `inventory.supplier.manage` | membership (business) | — |
+| `POST /api/v1/businesses/{business_id}/suppliers` | `inventory.supplier.manage` | membership (business) | — |
+| `GET /api/v1/businesses/{business_id}/suppliers/{supplier_id}` | `inventory.supplier.manage` | membership (business) | — |
+| `PATCH /api/v1/businesses/{business_id}/suppliers/{supplier_id}` | `inventory.supplier.manage` | membership (business) | — |
+| `PUT /api/v1/businesses/{business_id}/suppliers/{supplier_id}/prices` | `inventory.supplier.manage` | membership (business) | — |
+| `DELETE /api/v1/businesses/{business_id}/suppliers/{supplier_id}/prices/{price_id}` | `inventory.supplier.manage` | membership (business) | — |
+| `GET /api/v1/catalogue/categories` | `discovery` | — | — |
+| `GET /api/v1/catalogue/items/{listing_id}` | `discovery` | — | — |
 | `PATCH /api/v1/comments/{comment_id}/hidden` | `reputation.comment.moderate` | owner-account | platform |
 | `POST /api/v1/comments/{comment_id}/like` | `self` | — | — |
 | `GET /api/v1/feed` | `discovery` | — | — |
@@ -174,6 +183,7 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `DELETE /api/v1/listings/{listing_id}/promotion` | `catalogue.promotion.manage` | owner-account | — |
 | `POST /api/v1/listings/{listing_id}/save` | `self` | — | — |
 | `PATCH /api/v1/listings/{listing_id}/stock` | `inventory.stock.adjust` | owner-account | — |
+| `GET /api/v1/me/baskets` | `self` | — | — |
 | `GET /api/v1/me/inquiries` | `customers.inquiry.read` | owner-account | — |
 | `GET /api/v1/me/invitations` | `self` | — | — |
 | `POST /api/v1/me/invitations/{invitation_id}/accept` | `self` | — | — |
@@ -182,6 +192,10 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `GET /api/v1/me/orders` | `sales.order.read` | owner-account | self |
 | `GET /api/v1/me/receipts` | `records.receipt.read` | owner-account | self |
 | `GET /api/v1/me/saves` | `self` | — | — |
+| `GET /api/v1/me/shop-orders` | `self` | — | — |
+| `GET /api/v1/me/shop-orders/{shop_order_id}` | `self` | — | — |
+| `POST /api/v1/me/shop-orders/{shop_order_id}/cancel` | `self` | — | — |
+| `POST /api/v1/me/shop-orders/{shop_order_id}/notes` | `self` | — | — |
 | `POST /api/v1/orders` | `self` | — | — |
 | `GET /api/v1/orders/{order_id}` | `sales.order.read` | owner-account | self |
 | `POST /api/v1/orders/{order_id}/accept` | `sales.order.negotiate` | owner-account | self |
@@ -210,18 +224,57 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `GET /api/v1/shops/{shop_id}/approvals/{approval_id}` | `staff.approval.request` | membership (shop) | — |
 | `POST /api/v1/shops/{shop_id}/approvals/{approval_id}/cancel` | `staff.approval.request` | membership (shop) | — |
 | `POST /api/v1/shops/{shop_id}/approvals/{approval_id}/decide` | `staff.approval.decide` | membership (shop) | — |
+| `DELETE /api/v1/shops/{shop_id}/basket` | `self` | — | — |
+| `GET /api/v1/shops/{shop_id}/basket` | `self` | — | — |
+| `POST /api/v1/shops/{shop_id}/basket/checkout` | `self` | — | — |
+| `PUT /api/v1/shops/{shop_id}/basket/items` | `self` | — | — |
+| `GET /api/v1/shops/{shop_id}/baskets` | `sales.basket.manage` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/baskets/{basket_id}` | `sales.basket.manage` | membership (shop) | — |
+| `PUT /api/v1/shops/{shop_id}/baskets/{basket_id}/items` | `sales.basket.manage` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/branch` | `shop_profile.storefront.read` | membership (shop) | — |
+| `PATCH /api/v1/shops/{shop_id}/branch/location` | `shop_profile.location.update` | membership (shop) | — |
+| `PATCH /api/v1/shops/{shop_id}/branch/profile` | `shop_profile.profile.update` | membership (shop) | — |
 | `GET /api/v1/shops/{shop_id}/building` | `discovery` | — | — |
+| `GET /api/v1/shops/{shop_id}/catalogue` | `shop_profile.storefront.read` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/catalogue/items` | `catalogue.listing.create` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/catalogue/items/{listing_id}` | `shop_profile.storefront.read` | membership (shop) | — |
+| `PATCH /api/v1/shops/{shop_id}/catalogue/items/{listing_id}` | `catalogue.listing.update` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/catalogue/items/{listing_id}/publish` | `catalogue.publish` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/catalogue/items/{listing_id}/variants` | `catalogue.variant.manage` | membership (shop) | — |
+| `DELETE /api/v1/shops/{shop_id}/catalogue/items/{listing_id}/variants/{variant_id}` | `catalogue.variant.manage` | membership (shop) | — |
+| `PATCH /api/v1/shops/{shop_id}/catalogue/items/{listing_id}/variants/{variant_id}` | `catalogue.variant.manage` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/catalogue/items/{listing_id}/withdraw` | `catalogue.publish` | membership (shop) | — |
 | `POST /api/v1/shops/{shop_id}/follow` | `self` | — | — |
 | `PATCH /api/v1/shops/{shop_id}/handle` | `shop_profile.handle.claim` | owner-account | — |
 | `POST /api/v1/shops/{shop_id}/heartbeat` | `self` | — | — |
+| `GET /api/v1/shops/{shop_id}/hours` | `discovery` | — | — |
+| `PUT /api/v1/shops/{shop_id}/hours` | `shop_profile.hours.manage` | membership (shop) | — |
+| `DELETE /api/v1/shops/{shop_id}/hours/exceptions/{on_date}` | `shop_profile.hours.manage` | membership (shop) | — |
+| `PUT /api/v1/shops/{shop_id}/hours/exceptions/{on_date}` | `shop_profile.hours.manage` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/inventory` | `inventory.stock.read` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/inventory/adjustments` | `inventory.stock.adjust` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/inventory/ledger` | `inventory.stock.read` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/inventory/transfers` | `inventory.stock.read` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/inventory/transfers` | `inventory.transfer.manage` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/items` | `discovery` | — | — |
 | `POST /api/v1/shops/{shop_id}/listings` | `catalogue.listing.create` | owner-account | — |
 | `GET /api/v1/shops/{shop_id}/live-count` | `customers.presence.read` | owner-account | — |
 | `GET /api/v1/shops/{shop_id}/live-viewers` | `customers.presence.read` | owner-account | — |
 | `PATCH /api/v1/shops/{shop_id}/location` | `shop_profile.location.update` | owner-account | — |
+| `GET /api/v1/shops/{shop_id}/offers` | `shop_profile.storefront.read` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/offers` | `catalogue.discount.manage` | membership (shop) | — |
+| `PATCH /api/v1/shops/{shop_id}/offers/{offer_id}` | `catalogue.discount.manage` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/offers/{offer_id}/end` | `catalogue.discount.manage` | membership (shop) | — |
 | `GET /api/v1/shops/{shop_id}/permissions/mine` | `staff.membership.read_own` | membership (shop) | — |
 | `GET /api/v1/shops/{shop_id}/profile` | `discovery` | — | — |
 | `POST /api/v1/shops/{shop_id}/promote-all` | `catalogue.promotion.manage` | owner-account | — |
 | `GET /api/v1/shops/{shop_id}/seller` | `platform` | — | — |
+| `PATCH /api/v1/shops/{shop_id}/settings` | `shop_profile.settings.manage` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/shop-orders` | `sales.order.read` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}` | `sales.order.read` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/cancel` | `sales.order.cancel` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/fulfilment` | `sales.fulfilment.update` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/notes` | `sales.fulfilment.update` | membership (shop) | — |
 | `GET /api/v1/shops/{shop_id}/sponsored-cap` | `catalogue.sponsored_cap.read` | owner-account | — |
 | `POST /api/v1/shops/{shop_id}/sponsored-cap` | `catalogue.sponsored_cap.manage` | owner-account | — |
 | `GET /api/v1/shops/{shop_id}/view-history` | `customers.presence.read` | owner-account | — |
@@ -234,4 +287,4 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `GET /health/authority` | `public` | — | — |
 | `GET /health/ready` | `public` | — | — |
 
-92 routes: 18 discovery, 12 membership, 42 owner-account, 3 platform, 3 public, 14 self.
+144 routes: 22 discovery, 51 membership, 42 owner-account, 3 platform, 3 public, 23 self.

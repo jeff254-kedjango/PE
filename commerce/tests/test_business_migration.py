@@ -199,7 +199,16 @@ def _snapshot(url: str) -> dict:
                                                              "business_identity_events", "shop_building_reviews",
                                                              "building_reviewer_designations", "memberships",
                                                              "membership_invitations", "permission_approvals",
-                                                             "permission_decisions", "service_purpose_records"}):
+                                                             "permission_decisions", "service_purpose_records",
+                                                             # M9 / WP-C9: the core-shop-operations tables (their
+                                                             # own upgrade tests: tests/test_inventory_ledger.py,
+                                                             # tests/test_operations_isolation_postgres.py)
+                                                             "shop_settings", "shop_opening_hours",
+                                                             "shop_hours_exceptions", "listing_variants",
+                                                             "catalogue_events", "offers", "inventory_ledger",
+                                                             "suppliers", "supplier_prices", "stock_transfers",
+                                                             "baskets", "basket_lines", "shop_orders",
+                                                             "shop_order_lines", "shop_order_events"}):
             out["counts"][table] = c.execute(text(f"SELECT count(*) FROM {table}")).scalar()   # nosec B608
         cast = "CAST({} AS TEXT)" if eng.dialect.name == "sqlite" else "{}::text"
         shop_cols = ", ".join(cast.format(col) if col in ("created_at", "building_identity_checked_at") else col

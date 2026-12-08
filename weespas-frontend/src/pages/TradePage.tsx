@@ -231,6 +231,10 @@ const TradePage: React.FC = () => {
             <Link to="/trade/sell" className="trade-page__rail-btn trade-page__rail-btn--solid">
               Sell
             </Link>
+            {/* M9: the caller's own shop orders (baskets checked out in a shop). */}
+            <Link to="/trade/orders" className="trade-page__rail-btn trade-page__rail-btn--ghost" data-testid="trade-my-orders">
+              My orders
+            </Link>
             {/* Honest widen note above the rail shelf: the nearby shorts came from beyond the
                 immediate radius, so we say how far — distance only (never delivery). */}
             {videoWidenNote && (

@@ -10,11 +10,17 @@
      so there is only ONE mount class on Storefront now, and the page width is owned here. */
   max-width: 960px;
   margin: 0 auto;
-  padding: 0 var(--space-4);
+  /* Top padding clears the FIXED navbar (--navbar-total), as the seller console and the trade page do.
+     Without it the top bar — "Back to Trade" and the M9 "Order from <shop>" links — lay UNDER the navbar,
+     where a pointer cannot reach them (found by e2e/basket-orders.e2e.cjs, 2026-12-07). */
+  padding: calc(var(--navbar-total, 88px) + var(--space-2)) var(--space-4) 0;
 }
 
 .shop-page__topbar {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
   align-items: center;
   padding: var(--space-3) 0;
 }

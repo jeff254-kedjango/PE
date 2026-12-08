@@ -14,6 +14,7 @@ rebuilt). ``intent_weight`` and ``created_at`` are the non-spatial ranking signa
 from PE.commerce.models.geo import Geography
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Column,
     DateTime,
     Float,
@@ -46,6 +47,23 @@ PROMO_MODES = (PROMO_EVERGREEN, PROMO_STORY)
 POST_KIND_PRODUCT = "product"
 POST_KIND_POST = "post"
 POST_KINDS = (POST_KIND_PRODUCT, POST_KIND_POST)
+
+# Catalogue status (M9 / WP-C9, F-21): draft -> published <-> withdrawn; "removed" is the legacy soft delete
+# (DELETE /listings/{id}). Only a PUBLISHED, active listing is ever in a public response: every public query tests
+# ``Listing.is_public_clause()`` (is_active AND catalogue_status = 'published'), and the services keep
+# ``is_active`` equal to "published" so the older ``is_active`` filters stay correct too. The server default
+# 'published' keeps every listing that existed before M9 published.
+CATALOGUE_DRAFT = "draft"
+CATALOGUE_PUBLISHED = "published"
+CATALOGUE_WITHDRAWN = "withdrawn"
+CATALOGUE_REMOVED = "removed"
+CATALOGUE_STATUSES = (CATALOGUE_DRAFT, CATALOGUE_PUBLISHED, CATALOGUE_WITHDRAWN, CATALOGUE_REMOVED)
+
+# What a catalogue item is (F-19): a product or a service. A classification only — a service is stocked like a
+# product (its stock is its available capacity).
+ITEM_KIND_PRODUCT = "product"
+ITEM_KIND_SERVICE = "service"
+ITEM_KINDS = (ITEM_KIND_PRODUCT, ITEM_KIND_SERVICE)
 
 
 class Listing(Base):
@@ -137,9 +155,28 @@ class Listing(Base):
     # SpatiaLite-flavoured auto index breaking the SQLite test path (see Shop.geog).
     geog = Column(Geography(geometry_type="POINT", srid=4326, spatial_index=False), nullable=True)
 
+    # M9 / WP-C9 catalogue (F-19, F-21). catalogue_status: see CATALOGUE_STATUSES above. product_category: a slug
+    # of core/categories.PRODUCT_CATEGORIES (the product / service taxonomy, beside the SHOP category). has_variants:
+    # the listing has variant rows (models/operations.py ListingVariant) — its stock_qty is then the sum of its
+    # active variants, kept by services/inventory.py, and stock moves per variant.
+    catalogue_status = Column(String(16), nullable=False, default=CATALOGUE_PUBLISHED,
+                              server_default=CATALOGUE_PUBLISHED)
+    product_category = Column(String(40), nullable=True)
+    item_kind = Column(String(16), nullable=False, default=ITEM_KIND_PRODUCT, server_default=ITEM_KIND_PRODUCT)
+    has_variants = Column(Boolean, nullable=False, default=False, server_default="false")
+
     created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)  # freshness
 
     shop = relationship("Shop", back_populates="listings")
+
+    @classmethod
+    def is_public_clause(cls):
+        """The SQL predicate of "this listing may appear in a public response": active AND published."""
+        return (cls.is_active.is_(True)) & (cls.catalogue_status == CATALOGUE_PUBLISHED)
+
+    @property
+    def is_public(self) -> bool:
+        return bool(self.is_active) and self.catalogue_status == CATALOGUE_PUBLISHED
 
     __table_args__ = (
         Index("ix_listings_geog_gist", "geog", postgresql_using="gist"),
@@ -148,4 +185,8 @@ class Listing(Base):
         # and orders by recency, so all three ride one index — no table scan when stock-gating
         # the proximity query. Supersedes the old (is_active, created_at) index.
         Index("ix_listings_feed", "is_active", "stock_qty", "created_at"),
+        # M9: the seller console lists a shop's items by catalogue status.
+        Index("ix_listings_shop_status", "shop_id", "catalogue_status"),
+        # M9 (F-22): stock is never negative, whoever writes it.
+        CheckConstraint("stock_qty >= 0", name="ck_listings_stock_nonnegative"),
     )

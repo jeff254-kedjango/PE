@@ -58,6 +58,11 @@ SHOP_CARD = {"id", "seller_id", "business_id", "name", "description", "contact",
 PUBLIC_LISTING = {"id", "shop_id", "seller_id", "title", "description", "price_cents", "currency", "media_urls",
                   "pricing_mode", "post_kind", "lat", "lng", "created_at"}
 STOREFRONT = SHOP_CARD | PUBLIC_LISTING | {"shops", "shop", "listings", "display_name", "rating", "review_count"}
+# M9 / WP-C9: the public catalogue item (schemas/operations.py PublicItemOut, its variants and the applied offer)
+PUBLIC_ITEM = {"id", "shop_id", "business_id", "title", "description", "media_urls", "item_kind", "product_category",
+               "currency", "pricing_mode", "price_cents", "effective_price_cents", "offer", "in_stock",
+               "has_variants", "variants", "name", "attributes", "kind", "percent_off", "amount_off_cents",
+               "ends_at"}
 PUBLISHED = {
     "/api/v1/boosts/tiers": {"tiers", "tier", "scope_kind", "radius_m", "daily_free_cap", "duration_default_seconds",
                              "price_kes"},
@@ -86,6 +91,15 @@ PUBLISHED = {
                                         "rating", "review_count"},
     "/api/v1/weesstock/markets": None,
     "/api/v1/weesstock/markets/{seller_id}": None,
+    # --- M9 / WP-C9 (reviewed 2026-12-07 against §14.2: published name, description, media, category, variant
+    # names, public price, availability as in / out of stock — never the quantity; opening hours) ---
+    "/api/v1/catalogue/categories": {"categories", "slug", "name", "kind"},
+    "/api/v1/catalogue/items/{listing_id}": PUBLIC_ITEM,
+    "/api/v1/shops/{shop_id}/items": PUBLIC_ITEM | {"items", "next_cursor"},
+    "/api/v1/shops/{shop_id}/hours": {"shop_id", "timezone", "weekly", "exceptions", "status", "fulfilment",
+                                      "date", "closed", "opens", "closes", "note", "weekday", "overnight", "state",
+                                      "open_now", "next_change_at", "next_change_local", "evaluated_at",
+                                      "collection_offered", "delivery_offered", "preparation_minutes"},
 }
 # Public before WP-C8 and NOT named in §14.2's published list — pinned, reported, not removed here.
 BEYOND_14_2 = {
@@ -96,6 +110,12 @@ BEYOND_14_2 = {
     "shop profile": ["follower_count", "following", "contact"],
     "comment thread": ["author_uuid", "author_name"],
     "WeesStock market (consenting sellers only; OD-25)": sorted(FINANCE),
+    # M9 / WP-C9 — NEW public fields that §14.2's list does not name literally (it names "public price",
+    # "category", "variant names", "availability", "opening hours"): reported for the Owner, not hidden
+    "M9 public item": ["item_kind", "pricing_mode", "currency", "effective_price_cents", "offer", "has_variants",
+                       "attributes", "percent_off", "amount_off_cents", "ends_at"],
+    "M9 public hours": ["timezone", "status", "fulfilment", "collection_offered", "delivery_offered",
+                        "preparation_minutes", "note"],
 }
 
 

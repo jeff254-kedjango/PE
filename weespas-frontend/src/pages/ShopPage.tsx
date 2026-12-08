@@ -18,19 +18,28 @@
 import React from 'react';
 import { Link, Navigate, useParams } from 'react-router';
 import { useCommerceSession } from '../hooks/useCommerceSession';
-import { useStorefront } from '../hooks/useStorefront';
+import { useStorefront, useStorefrontByHandle } from '../hooks/useStorefront';
+import type { PublicStorefront } from '../api/commerce';
+import { shopBasketPath } from '../components/trade/ops/opsPaths';
 import Storefront from '../components/trade/Storefront';
 import './ShopPage.css';
 
 /** Shared page-mount chrome: the "back to Trade" link that sits above the Storefront. Kept as
  *  its own component so both the handle branch and the sellerId branch use the SAME chrome
  *  without duplicating markup. */
-const ShopPageShell: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+const ShopPageShell: React.FC<{ children: React.ReactNode; storefront?: PublicStorefront }> = ({ children, storefront }) => (
   <div className="shop-page" data-testid="shop-page">
     <div className="shop-page__topbar">
       <Link to="/trade" className="shop-page__back" data-testid="shop-page-back">
         <span aria-hidden="true">←</span> Back to Trade
       </Link>
+      {/* M9: each shop of this storefront has a basket page (its published items with variants, and the
+          caller's basket there). The shop ids are the ones the public storefront answer carries. */}
+      {(storefront?.shops ?? []).map(({ shop }) => (
+        <Link key={shop.id} to={shopBasketPath(shop.id)} className="shop-page__back" data-testid="shop-page-basket">
+          Order from {shop.name}
+        </Link>
+      ))}
     </div>
     {children}
   </div>
@@ -42,16 +51,25 @@ const ShopPage: React.FC = () => {
 
   // Handle path: "@handle" — the "@" is a marker only, we strip it before passing to the API.
   if (key.startsWith('@')) {
-    const handle = key.slice(1);
-    return (
-      <ShopPageShell>
-        <Storefront session={session} entry={{ handle }} />
-      </ShopPageShell>
-    );
+    return <ShopByHandleInner handle={key.slice(1)} session={session} />;
   }
 
   // Legacy sellerId path — resolve once, redirect to the canonical handle URL if the shop has one.
   return <ShopBySellerIdInner sellerId={key} session={session} />;
+};
+
+/** The handle branch. React Query dedupes on the shared key, so reading the storefront here (for the basket
+ *  links of the top bar) piggybacks on the same fetch Storefront makes. */
+const ShopByHandleInner: React.FC<{
+  handle: string;
+  session: ReturnType<typeof useCommerceSession>['session'];
+}> = ({ handle, session }) => {
+  const q = useStorefrontByHandle(session, handle || null);
+  return (
+    <ShopPageShell storefront={q.data}>
+      <Storefront session={session} entry={{ handle }} />
+    </ShopPageShell>
+  );
 };
 
 /** Split out so the useStorefront hook only runs on the sellerId branch — keeps the handle branch
@@ -69,7 +87,7 @@ const ShopBySellerIdInner: React.FC<{
     return <Navigate to={`/shop/@${encodeURIComponent(handle)}`} replace />;
   }
   return (
-    <ShopPageShell>
+    <ShopPageShell storefront={q.data}>
       <Storefront session={session} entry={{ sellerId }} />
     </ShopPageShell>
   );

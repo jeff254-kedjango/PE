@@ -103,9 +103,11 @@ def get_hydrated_live_viewers(
     # BETWEEN query returns the row with the lowest priority match). If we later find this
     # showing up in a profile we can lift to a batch query keyed by rounded coords, but at
     # ~30 live viewers × ~30 rows it's negligible.
+    # Keyed by the ROW (2026-12-07): two viewers may share a session id (a shared browser — one row
+    # each, models/shop_view.py), and each row's area is its own.
     area_by_session: dict[str, Optional[str]] = {}
     for r in rows:
-        area_by_session[r.session_id] = geo.reverse_geocode(db, r.last_lat, r.last_lng)
+        area_by_session[r.id] = geo.reverse_geocode(db, r.last_lat, r.last_lng)
 
     # 4) Batch-fetch listing titles. De-duplicated so a shop with 20 viewers all on the
     # same PDP still gets one query, not 20.
@@ -149,7 +151,7 @@ def get_hydrated_live_viewers(
             display_name=display_name,
             avatar_url=summary.avatar_url if summary else None,
             phone=phone,
-            area_label=area_by_session.get(r.session_id),
+            area_label=area_by_session.get(r.id),
             viewing_listing_id=r.viewing_listing_id,
             viewing_listing_title=(
                 title_by_id.get(r.viewing_listing_id) if r.viewing_listing_id else None

@@ -97,7 +97,7 @@ def _active_listing(db: Session, listing_id: str) -> Listing | None:
     ask about an inactive/nonexistent listing."""
     return (
         db.query(Listing)
-        .filter(Listing.id == listing_id, Listing.is_active.is_(True))
+        .filter(Listing.id == listing_id, Listing.is_public_clause())    # M9: active AND published
         .one_or_none()
     )
 
@@ -191,6 +191,9 @@ def list_my_saves(
         db.query(SavedListing, Listing)
         .join(Listing, SavedListing.listing_id == Listing.id)
         .filter(SavedListing.user_uuid == user_uuid)
+        # M9 (F-21): an item its shop WITHDREW (or a draft) is in no customer-facing response — it returns to the
+        # saved list when it is published again. (A removed listing stays listed, inactive, as before.)
+        .filter(Listing.catalogue_status.notin_(("draft", "withdrawn")))
     )
     anchor = _decode_cursor(cursor) if cursor else None
     if anchor is not None:

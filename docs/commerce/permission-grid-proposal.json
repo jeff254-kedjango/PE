@@ -47,6 +47,9 @@
       "staff:sales_assistant": "allowed",
       "staff:stock_assistant": "allowed"
     },
+    "inventory.supplier.manage": {
+      "staff:stock_assistant": "denied"
+    },
     "inventory.transfer.manage": {
       "staff:stock_assistant": "approval_required"
     },
@@ -73,6 +76,15 @@
       "staff:cashier": "allowed",
       "staff:fulfilment_assistant": "allowed",
       "staff:sales_assistant": "allowed"
+    },
+    "shop_profile.hours.manage": {
+      "staff:sales_assistant": "approval_required"
+    },
+    "shop_profile.profile.update": {
+      "staff:catalogue_assistant": "approval_required"
+    },
+    "shop_profile.settings.manage": {
+      "staff:fulfilment_assistant": "denied"
     },
     "shop_profile.storefront.read": {
       "staff:catalogue_assistant": "allowed",

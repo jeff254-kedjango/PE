@@ -8,6 +8,7 @@ import React from 'react';
 import { Link } from 'react-router';
 import type { DutyProfileOut, MyMembershipsOut } from '../../../../api/governance';
 import { businessTeamPath, shopTeamPath } from './teamPaths';
+import { shopOpsPath } from '../../ops/opsPaths';
 import { dutyProfileLabel, formatWhen, roleLabel } from './teamText';
 
 interface MyRolesProps {
@@ -53,6 +54,10 @@ const MyRoles: React.FC<MyRolesProps> = ({ data, profiles }) => (
                       <span>{s.name}</span>{' '}
                       <Link to={shopTeamPath(s.shop_id)} data-testid="my-role-shop-link">
                         My permissions and approvals<span className="team__sr"> in {s.name}</span>
+                      </Link>
+                      {' · '}
+                      <Link to={shopOpsPath(s.shop_id)} data-testid="my-role-shop-ops">
+                        Run the shop<span className="team__sr"> {s.name}</span>
                       </Link>
                     </li>
                   ))}

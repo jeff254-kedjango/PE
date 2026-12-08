@@ -29,7 +29,8 @@ from PE.commerce.core import permissions as perms
 from PE.commerce.main import app
 
 from .governance_support import (
-    API, LEGAL_NAME, PRIVATE_INQUIRY, REGISTRATION, auth, build_business, code, idem, make_client,
+    API, C9_COST_CENTS, C9_SUPPLIER, C9_SUPPLIER_CONTACT, LEGAL_NAME, PRIVATE_INQUIRY, REGISTRATION, auth,
+    build_business, code, idem, make_client,
 )
 
 ALICE, AMGR, ASTF, AINV, ABUYER = "iso-alice", "iso-amgr", "iso-astf", "iso-ainv", "iso-abuyer"
@@ -69,6 +70,18 @@ PRIVATE_STATE = {
     "membership_invitations": "business_id = :business_id",
     "permission_approvals": "business_id = :business_id",
     "permission_decisions": "business_id = :business_id",
+    # M9 / WP-C9: the private operations records of the business
+    "suppliers": "business_id = :business_id",
+    "supplier_prices": "business_id = :business_id",
+    "offers": "shop_id = :shop_id",
+    "shop_hours_exceptions": "shop_id = :shop_id",
+    "catalogue_events": "shop_id = :shop_id",
+    "inventory_ledger": "shop_id = :shop_id",
+    "baskets": "shop_id = :shop_id",
+    "basket_lines": "basket_id IN (SELECT id FROM baskets WHERE shop_id = :shop_id)",
+    "shop_orders": "shop_id = :shop_id",
+    "shop_order_lines": "shop_id = :shop_id",
+    "shop_order_events": "shop_id = :shop_id",
 }
 
 
@@ -90,7 +103,10 @@ def _private_values(w) -> list[str]:
     return [w["settled_order_id"], w["open_order_id"], w["receipt_id"], w["inquiry_id"], PRIVATE_INQUIRY + " B",
             w["membership_id"], w["manager_membership_id"], w["invitation_id"], w["approval_id"],
             "approval detail B", w["manager"], w["staff"], w["invited"], REGISTRATION + "-B",
-            "REGC8PRIVATEB", LEGAL_NAME + " B", w["grant_id"], w["override_id"]]
+            "REGC8PRIVATEB", LEGAL_NAME + " B", w["grant_id"], w["override_id"],
+            # M9 / WP-C9: the supplier, its contact and cost price, the customer's basket and shop order
+            C9_SUPPLIER + " B", C9_SUPPLIER_CONTACT + " B", str(C9_COST_CENTS), w["supplier_id"], w["price_id"],
+            w["basket_id"], w["shop_order_id"]]
 
 
 # ----------------------------- one request per route, aimed at business B -----------------------------
@@ -99,7 +115,11 @@ def _path_values(w) -> dict:
     return {"shop_id": w["shop_id"], "business_id": w["business_id"], "listing_id": w["listing_id"],
             "inquiry_id": w["inquiry_id"], "comment_id": w["comment_id"], "grant_id": w["grant_id"],
             "override_id": w["override_id"], "seller_id": w["seller_id"], "membership_id": w["membership_id"],
-            "invitation_id": w["invitation_id"], "approval_id": w["approval_id"], "handle": w["handle"]}
+            "invitation_id": w["invitation_id"], "approval_id": w["approval_id"], "handle": w["handle"],
+            # M9 / WP-C9
+            "supplier_id": w["supplier_id"], "price_id": w["price_id"], "offer_id": w["offer_id"],
+            "basket_id": w["basket_id"], "shop_order_id": w["shop_order_id"], "variant_id": w["variant_id"],
+            "on_date": w["on_date"]}
 
 
 # order_id: the open bargain for the seller's moves, the settled order for the rest
@@ -136,6 +156,43 @@ BODIES = {
     ("POST", "/api/v1/businesses/{business_id}/invitations/{invitation_id}/revoke"): lambda w: {"reason": "x"},
     ("POST", "/api/v1/businesses/{business_id}/members/{membership_id}/revoke"): lambda w: {"reason": "x"},
     ("POST", "/api/v1/shops/{shop_id}/approvals/{approval_id}/decide"): lambda w: {"decision": "approve"},
+    # --- M9 / WP-C9: a VALID body for every operation, aimed at business B ---
+    ("PATCH", "/api/v1/shops/{shop_id}/branch/profile"): lambda w: {"name": "taken over"},
+    ("PATCH", "/api/v1/shops/{shop_id}/branch/location"): lambda w: {"floor": "9"},
+    ("PATCH", "/api/v1/shops/{shop_id}/settings"): lambda w: {"delivery_offered": True},
+    ("PUT", "/api/v1/shops/{shop_id}/hours"): lambda w: {"weekly": []},
+    ("PUT", "/api/v1/shops/{shop_id}/hours/exceptions/{on_date}"): lambda w: {"closed": False, "opens": "00:00",
+                                                                             "closes": "00:00"},
+    ("POST", "/api/v1/shops/{shop_id}/catalogue/items"): lambda w: {"title": "Planted", "price_cents": 1},
+    ("PATCH", "/api/v1/shops/{shop_id}/catalogue/items/{listing_id}"): lambda w: {"price_cents": 1},
+    ("POST", "/api/v1/shops/{shop_id}/catalogue/items/{listing_id}/withdraw"): lambda w: {"reason": "sabotage"},
+    ("POST", "/api/v1/shops/{shop_id}/catalogue/items/{listing_id}/variants"): lambda w: {"name": "Planted",
+                                                                                          "price_cents": 1},
+    ("PATCH", "/api/v1/shops/{shop_id}/catalogue/items/{listing_id}/variants/{variant_id}"): lambda w: {
+        "price_cents": 1},
+    ("POST", "/api/v1/shops/{shop_id}/offers"): lambda w: {"name": "Planted", "kind": "percent", "percent_off": 95,
+                                                           "ends_at": "2027-01-01T00:00:00Z"},
+    ("PATCH", "/api/v1/shops/{shop_id}/offers/{offer_id}"): lambda w: {"name": "renamed"},
+    ("POST", "/api/v1/shops/{shop_id}/inventory/adjustments"): lambda w: {"listing_id": w["listing_id"],
+                                                                          "set_to": 0, "reason": "stock_take"},
+    ("POST", "/api/v1/shops/{shop_id}/inventory/transfers"): lambda w: {
+        "from": {"listing_id": w["listing_id"]}, "to": {"shop_id": w["shop_id"], "listing_id": w["listing_id"]},
+        "quantity": 1},
+    ("POST", "/api/v1/businesses/{business_id}/suppliers"): lambda w: {"name": "Planted supplier"},
+    ("PATCH", "/api/v1/businesses/{business_id}/suppliers/{supplier_id}"): lambda w: {"is_active": False},
+    ("PUT", "/api/v1/businesses/{business_id}/suppliers/{supplier_id}/prices"): lambda w: {
+        "listing_id": w["listing_id"], "cost_cents": 1},
+    ("PUT", "/api/v1/shops/{shop_id}/baskets/{basket_id}/items"): lambda w: {"listing_id": w["listing_id"],
+                                                                            "quantity": 0},
+    ("POST", "/api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/fulfilment"): lambda w: {"to": "accepted"},
+    ("POST", "/api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/cancel"): lambda w: {"reason": "sabotage"},
+    ("POST", "/api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/notes"): lambda w: {"note": "planted"},
+    # customer actions of A's people in B's public shop — in their own name (a basket of their own; a checkout
+    # that asks for a method the shop does not offer: nothing of B moves) — and on B's customer's order (refused)
+    ("PUT", "/api/v1/shops/{shop_id}/basket/items"): lambda w: {"listing_id": w["listing_id"], "quantity": 1},
+    ("POST", "/api/v1/shops/{shop_id}/basket/checkout"): lambda w: {"fulfilment_method": "delivery"},
+    ("POST", "/api/v1/me/shop-orders/{shop_order_id}/cancel"): lambda w: {"reason": "not mine to cancel"},
+    ("POST", "/api/v1/me/shop-orders/{shop_order_id}/notes"): lambda w: {"note": "not mine to annotate"},
 }
 QUERIES = {
     ("GET", "/api/v1/feed"): {"lat": -1.292, "lng": 36.8219},
@@ -151,7 +208,12 @@ TENANT_PARAMS = ("shop_id", "business_id", "listing_id", "order_id", "inquiry_id
 # customer actions that name a record of B (or of another person): refused
 SELF_REFUSED = {("POST", "/api/v1/orders/{order_id}/settle"), ("POST", "/api/v1/orders/{order_id}/review"),
                 ("POST", "/api/v1/me/invitations/{invitation_id}/accept"),
-                ("POST", "/api/v1/me/invitations/{invitation_id}/decline")}
+                ("POST", "/api/v1/me/invitations/{invitation_id}/decline"),
+                # M9 / WP-C9: the shop order of B's customer is nobody else's
+                ("GET", "/api/v1/me/shop-orders/{shop_order_id}"),
+                ("POST", "/api/v1/me/shop-orders/{shop_order_id}/cancel"),
+                ("POST", "/api/v1/me/shop-orders/{shop_order_id}/notes"),
+                ("POST", "/api/v1/shops/{shop_id}/basket/checkout")}
 
 
 def _request(client, who, method, template, w, n=[0]):
@@ -229,9 +291,10 @@ def test_ac_c8_1_no_cross_business_read_or_write_over_the_full_route_inventory(c
         missing = set(before[table]) - set(after[table])
         assert not missing, f"{table}: a private row of business B was changed or removed: {sorted(missing)[:2]}"
         # … and the only NEW rows are what A's people did as CUSTOMERS of B's public shop, in their own name:
-        # an order they opened (with its opening event), an inquiry and a comment they wrote
+        # an order they opened (with its opening event), an inquiry and a comment they wrote, and (M9) a basket of
+        # their own with its one line
         added = set(after[table]) - set(before[table])
-        if table in ("orders", "listing_inquiries", "listing_comments"):
+        if table in ("orders", "listing_inquiries", "listing_comments", "baskets", "basket_lines"):
             assert all(any(who in row for who in (ALICE, AMGR, ASTF)) for row in added), (table, sorted(added)[:2])
             assert len(added) == 3, (table, len(added))
         elif table == "order_events":

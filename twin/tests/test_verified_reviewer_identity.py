@@ -331,7 +331,7 @@ def test_upgrading_a_version_20_database_closes_the_spoofing_and_keeps_every_aud
             before = [tuple(r) for r in c.execute(text(
                 "SELECT audit_uid, subject, role, action, request_id FROM restricted_access_audit ORDER BY at"))]
         assert [r[1:3] for r in before] == [("weespas-admin-0001", "admin")] * 2
-        assert db.migrate() == [21, 22, 23]                     # 0021, and what this release adds after it (0022; 0023 — M8 flood)
+        assert db.migrate() == [21, 22, 23, 24, 25]             # 0021, and what this release adds after it (0022; 0023, 0024 — M8 flood; 0025 — M9 landslide)
         designate_test_operators(db)
         with su.connect() as c:                                # every earlier row is kept, unchanged
             assert [tuple(r) for r in c.execute(text(
@@ -374,7 +374,7 @@ def test_a_legacy_independent_reference_with_a_forged_author_is_not_trusted_afte
         assert db.migrate(target=20) == [20]
         with su.connect() as c:
             assert c.execute(text(klass), {"s": "legacy.forged"}).scalar() == "real_reference"    # the residual, reproduced
-        assert db.migrate() == [21, 22, 23]                     # 0021, and what this release adds after it (0022; 0023 — M8 flood)
+        assert db.migrate() == [21, 22, 23, 24, 25]             # 0021, and what this release adds after it (0022; 0023, 0024 — M8 flood; 0025 — M9 landslide)
         with su.connect() as c:
             assert c.execute(text(klass), {"s": "legacy.forged"}).scalar() == "runtime_declared_unverified"
             assert c.execute(text("SELECT label_set_id FROM match_label_set_legacy")).all() == [("legacy.forged",)]

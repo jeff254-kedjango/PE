@@ -1,0 +1,314 @@
+# 22 — M9 implementation record: landslide and slope-instability intelligence (CORE, workstream 1)
+
+- **Date:** 2026-12-07 · **Base:** `fa1fc89` + uncommitted M9 work
+- **Scope of this record:** the CORE part of milestone 9 ([07](07-milestone-dependencies-and-risk-register.md), M9 row).
+  The Commerce work package WP-C9 is recorded elsewhere.
+- **Status in one line:** a first landslide **terrain screening** capability is implemented and one real run exists
+  for Nakuru, Mombasa and Nairobi (in that order). It is **REGIONAL, PROVISIONAL and UNVALIDATED**: susceptibility
+  skill (ROC AUC, [05 §6.7](05-performance-and-quality-specification.md)) is **NOT VERIFIED — DATA-BLOCKED** because
+  no landslide inventory exists on the host. Nothing is trained or calibrated. No hazard or risk classes, no
+  probability, no thresholds are produced.
+
+Nothing in this record is an Owner decision. Nothing was downloaded or acquired for it. Synthetic fixtures tested the
+software; they establish no accuracy.
+
+## 1. Data baseline — what is actually on disk (measured 2026-12-07, not taken from documentation)
+
+Command: `cd dev && python3 -m landslide baseline …` (every file of the M3 source manifest re-hashed; the derived
+products verified against `derived-manifest.json`; evidence `01-baseline.*`). M3 source manifest SHA-256
+`43ee4c02…`, derived manifest `24df20dc…`. "Set digest" = SHA-256 of the sorted `sha256  path` lines of a dataset.
+
+| Dataset | Source · version | Licence (as recorded at acquisition) | Dates | Files · checksum state · set digest | Coverage · resolution | Used by M9 1.0.0? |
+|---|---|---|---|---|---|---|
+| Surface model (DS-ENV-001) | Copernicus DEM GLO-30 Public, DSM, EGM2008 | Copernicus WorldDEM-30 licence (ESA custom) | acquired 2026-11-24; surface epoch 2011–2015 | 11 tiles, 11 / 11 match · `ec087cca1332` | the three processing extents · 1″ | **Yes** — through the M3 derived surface model |
+| M3 surface model per county | `m3_dem_glo30_dsm_epsg32737_30m` (bilinear warp, EPSG:32737) | inherits DS-ENV-001 | built 2026-11-24 | 3 COGs, 3 / 3 match, registered, STAC items match · `d5b5ff67…` (Mombasa) `ba915d2a…` (Nairobi) `dfced402…` (Nakuru) | extent envelope + 3 cells · 30 m | **Yes** |
+| M3 slope per county (DS-LS-003) | `m3_slope_dsm_glo30_epsg32737_30m` (Horn 1981, degree) | inherits DS-ENV-001 | built 2026-11-24 | 3 COGs, 3 / 3 match, registered, STAC items match · `ea252b41…` `704967f4…` `e9825663…` | same grid · 30 m | **Yes — reused as it is** |
+| Processing extents | `m3_processing_extents_level12_geodesic2km_v2` (ADR-0012 union policy: county ∪ Level-12 upstream catchments + 2 km) | inherits HydroSHEDS / boundary sources | built 2026-11-24 | 1 file, match · `074f8602…` | 3 counties (33 / 42 / 108 basins) | **Yes** — the domain |
+| Selected catchments | `m3_selected_catchments_level12_repaired` | HydroSHEDS licence | built 2026-11-24 | 1 file, match · `5b8a40ce…` | — | **Yes** — recorded input of the domain |
+| County boundaries (DS-ADM-001) | geoBoundaries KEN ADM1 `32016919` | "Public Domain" as declared in its metadata | acquired 2026-11-24 | 2 files, match · `46b09710f7a5` | Kenya | **Only to count cells** inside / outside a county; never to clip |
+| Land cover (DS-ENV-007) | ESA WorldCover 2021 v200 | CC BY 4.0 | 2021; acquired 2026-11-24 | 6 tiles, match · `1add7af7015a` | extents · 10 m | **No** — categorical; class weights need an inventory |
+| Soil (DS-ENV-009) | SoilGrids 2.0, native 250 m IGH lattice | CC BY 4.0 | published 2020; acquired 2026-11-24 | 252 files, match · `14affb1a01a5` | extents · 250 m | **No** — texture predictions are not strength or depth |
+| Hydrology (DS-ENV-005) | HydroBASINS Africa v1c; HydroRIVERS Africa v1.0 | HydroSHEDS v1 licence | acquired 2026-11-24 | 1 + 1 archives, match · `e356a37a938d`, `a8bf7b7d6569` | Africa | **No** as a factor (the extents derive from HydroBASINS) |
+| Contributing area / TWI | M8 products `flood_terrain_upstream_area`, `flood_terrain_twi` (run `m8f-7043d899…`) | inherits DS-ENV-001 | 2026-12-06 | present | extents · 30 m | **No** — not duplicated; D8 routing on a surface model, sign and weight unsupported without an inventory |
+| Rainfall TAMSAT 3.1 (DS-FLD-015) | monthly RFE v3.1 | CC BY 4.0 | **2020 only**: 12 monthly files (+ one download-test file of 2021) | 12 validated crops in `pe-rainfall-a41c504f` and `pe-rainfall-continuation-92c4be6`; the default `pe-rainfall` root holds only an empty `.part` file | Africa · ≈ 4 km | **No** — one year of monthly totals is neither a climatology nor a trigger |
+| Rainfall IMERG V07B (DS-FLD-010) | — | licence text NOT VERIFIED | — | **not acquired**: only one CMR metadata record | — | **No** — never substituted |
+| Rainfall CHIRPS v3 (DS-FLD-009) | M3 crops, 1981-01 … 2026-10 | CC BY 4.0 (CHC statement) | acquired 2026-11-24 | 550 crops, match · `eb0c20ed5f2a` | extents · 0.05° | **No** — historical M3 record (ADR-0013) |
+| Geology (DS-ENV-010) | — | — | — | **not on disk** | — | **No** |
+| LHASA v2 (DS-LS-001) | NASA | NOT VERIFIED | — | **not acquired** | — | **No** |
+| GLC / COOLR (DS-LS-002) | NASA | NOT VERIFIED | — | **not acquired** | — | **No** |
+| National / county inventory (DS-LS-004) | NDOC / county disaster units | — | — | **unavailable** | — | **No** |
+
+**Slope product verification — PASS.** Registered in the derived manifest; every file present with its recorded size
+and SHA-256; STAC items carry the same checksums; and during the run the M3 slope was compared with Horn's slope of
+the M3 surface model on **every** cell: 34,564,060 (Nakuru), 11,980,745 (Mombasa), 8,091,720 (Nairobi) cells compared,
+largest difference 3.8 × 10⁻⁶ °, no cell valid in one and missing in the other.
+
+**Landslide inventory search.** Names matching `landslide | coolr | lhasa | ndoc | glc | global_landslide |
+mass movement | slope failure | debris flow | rockfall` were searched under the home directory, `/tmp`, `/opt`,
+`/srv`, `/var/tmp`, `/data` (94,386 files scanned). One match outside this work item's own artefacts: the directory
+`~/.local/share/pe-evidence/m8close-m9-sfa1fc89/landslide` — inspected: run logs of another engineering trajectory's
+landslide work, no observation. **No landslide inventory is on the host.**
+
+## 2. Method
+
+Module `dev/landslide` (system Python 3.10.12, GDAL 3.4.1, numpy 1.21.5, PROJ 8.2.1; no new dependency). Model
+`pe-landslide-terrain-screening` **1.0.0**. Command `cd dev && /usr/bin/python3 -m landslide run …`
+([README](../../dev/landslide/README.md)).
+
+- **Grid.** EPSG:32737, 30 m, the M3 grid cell for cell — **no resampling**. CRS is verified before any pixel is read
+  (`m3qa.geo.require_crs`): a missing, unreadable or different CRS stops the run. Surface model and slope must share
+  geotransform and size.
+- **Domain.** Valid surface cells whose centre lies in the M3 processing extent. The county boundary never clips.
+- **NoData.** −9999 in every file. A cell whose window (3 × 3 for gradient and curvature, 11 × 11 for relief) leaves
+  the raster or holds a missing height has no value. A cell whose gradient is exactly zero — the flattened water
+  surfaces of the Copernicus DEM — has no slope direction: no aspect, no curvature, **no index**. Missing is never
+  zero, never "stable", never "low".
+- **Factors** (separate continuous layers):
+  - slope — the M3 product (Horn 1981), reused; not published a second time;
+  - aspect — direction of steepest descent from the same Horn derivatives, degrees clockwise from grid north;
+  - profile and plan curvature — second derivative along / across the slope direction from the 3 × 3 derivatives of
+    Zevenbergen & Thorne (1987), 1/m; positive = concave / convergent;
+  - local relief — max − min of the surface in the 11 × 11 cell window (330 m).
+- **Screening index** (unitless, [0, 1]):
+
+  `index = 0.60·S + 0.25·R + 0.15·C` with `S = sin β` (β = M3 slope), `R = min(relief / 330 m, 1)`,
+  `C = min(max(plan curvature × 30 m, 0), 1)`.
+
+  `S` is the fraction of gravity acting along the slope; `R` is the mean gradient across the window (the height of
+  slope a 3 × 3 kernel does not see); `C` is across-slope concavity, where water converges. **The weights are
+  engineering assumptions** — fixed before any result was looked at, fitted to nothing, approved by nobody. The index
+  is an ordering of cells by terrain geometry: not a probability, not a class. No threshold on it has an established
+  meaning and none is supplied.
+- **Not used, and why** — recorded per dataset in every manifest (`spec.INPUT_DECISIONS`), see the table in §1.
+- **Reproducibility.** Run id = SHA-256 of model version, parameters and every input checksum. Manifest and bundle
+  carry input checksums, software versions, parameters, per-county statistics and their own SHA-256. COGs are encoded
+  single-threaded: the same inputs give byte-identical files.
+
+### 2.1 Limitations (recorded in every product)
+
+REGIONAL at 30 m, PROVISIONAL, UNVALIDATED · a Digital Surface Model: buildings, canopy, embankments are in it, and
+every derivative carries that bias (strongest in built-up and forested areas); vertical accuracy unverified here ·
+geometry only: no geology, soil strength or depth, groundwater, land cover or land-use change, road cuts, quarries,
+rainfall or seismic trigger, past landslides · features smaller than a few cells are not resolved · UTM scale factor
+(−0.04 % … +0.1 % in distance) · second derivatives amplify surface noise · internal engineering use only
+(distribution of products derived from the Copernicus DEM and HydroSHEDS is not cleared).
+
+## 3. Results of the real run
+
+Run `m9l-411a46d3a3c5f7207fac` · `~/.local/share/pe-m9-landslide/runs/m9l-411a46d3a3c5f7207fac/` (601 MB; 15 COGs,
+STAC catalogue, manifest `4ba64901…`, bundle `4ee130e8…`) · 191 s (Nakuru 113 s, Mombasa 45 s, Nairobi 30 s); about
+2.4 GB peak resident memory was measured on an earlier trial of the same code (that log was not kept). Inputs: the 8 M3 rasters, the extents, the catchments and the geoBoundaries archive (cell counts only).
+
+### 3.1 Extents and coverage
+
+| County | Grid (cols × rows) | Raster cells | Cells in processing extent | Domain cells (valid surface) | Domain km² | Extent cells without surface | Raster cells outside the extent (NoData) | Zero-gradient cells in domain |
+|---|---|---|---|---|---|---|---|---|
+| Nakuru | 5542 × 6241 | 34,587,622 | 17,670,111 | 17,670,111 | 15,903.1 | 0 (0 %) | 16,917,511 (48.91 %) | 231,943 (1.313 %) |
+| Mombasa | 4335 × 2767 | 11,994,945 | 6,708,026 | 6,708,026 | 6,037.2 | 0 (0 %) | 5,286,919 (44.08 %) | 142,993 (2.132 %) |
+| Nairobi | 2662 × 3044 | 8,103,128 | 5,250,007 | 5,250,007 | 4,725.0 | 0 (0 %) | 2,853,121 (35.21 %) | 3,820 (0.073 %) |
+
+The domain is larger than the county: of the domain cells, 8,288,067 (Nakuru), 251,488 (Mombasa) and 783,638
+(Nairobi) lie inside the geoBoundaries county; the rest are upstream catchment and buffer. Nothing is clipped.
+
+### 3.2 Layers — valid cells, NoData and statistics over the domain
+
+| County | Layer [unit] | Valid cells | NoData in domain | NoData % | min | p05 | p50 | mean | p95 | p99 | max |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Nakuru | aspect [degree] | 17,438,168 | 231,943 | 1.3126 | 0 | — | — | — | — | — | < 360 |
+| Nakuru | local relief [m] | 17,669,992 | 119 | 0.0007 | 0 | 4.438 | 32.73 | 41.81 | 113.8 | 171.2 | 403.6 |
+| Nakuru | plan curvature [1/m] | 17,435,704 | 234,407 | 1.3266 | −0.03681 | −0.003162 | −2.57e-05 | −5.12e-05 | 0.002982 | 0.007208 | 0.04553 |
+| Nakuru | profile curvature [1/m] | 17,435,704 | 234,407 | 1.3266 | −0.0504 | −0.003445 | 1.28e-05 | 4.99e-05 | 0.003743 | 0.008516 | 0.05795 |
+| Nakuru | **screening index [1]** | 17,435,585 | 234,526 | 1.3272 | 0.0004 | 0.0117 | 0.0802 | 0.1080 | 0.3077 | 0.4404 | 0.8939 |
+| Mombasa | aspect [degree] | 6,565,033 | 142,993 | 2.1317 | 0 | — | — | — | — | — | < 360 |
+| Mombasa | local relief [m] | 6,707,734 | 292 | 0.0044 | 0 | 3.037 | 9.82 | 14.85 | 40.21 | 80.38 | 484.4 |
+| Mombasa | plan curvature [1/m] | 6,562,664 | 145,362 | 2.1670 | −0.02816 | −0.001417 | −1.64e-05 | −3.01e-05 | 0.001277 | 0.00343 | 0.03955 |
+| Mombasa | profile curvature [1/m] | 6,562,664 | 145,362 | 2.1670 | −0.03461 | −0.001366 | 1.36e-05 | 2.98e-05 | 0.001486 | 0.004009 | 0.03224 |
+| Mombasa | **screening index [1]** | 6,562,451 | 145,575 | 2.1702 | 0.0007 | 0.0078 | 0.0253 | 0.0400 | 0.1198 | 0.2221 | 0.8374 |
+| Nairobi | aspect [degree] | 5,246,187 | 3,820 | 0.0728 | 0 | — | — | — | — | — | < 360 |
+| Nairobi | local relief [m] | 5,249,846 | 161 | 0.0031 | 0 | 2.248 | 11.58 | 18.27 | 53.53 | 99.45 | 341.0 |
+| Nairobi | plan curvature [1/m] | 5,245,649 | 4,358 | 0.0830 | −0.02906 | −0.001438 | −1.83e-05 | −2.51e-05 | 0.001287 | 0.003381 | 0.03726 |
+| Nairobi | profile curvature [1/m] | 5,245,649 | 4,358 | 0.0830 | −0.02804 | −0.001716 | −3.36e-06 | 2.35e-05 | 0.001707 | 0.00503 | 0.03195 |
+| Nairobi | **screening index [1]** | 5,245,488 | 4,519 | 0.0861 | 0.0004 | 0.0052 | 0.0282 | 0.0476 | 0.1574 | 0.2677 | 0.7334 |
+
+Where the NoData comes from: aspect and curvature have no value on zero-gradient cells (consistent with the
+flattened water surfaces of the Copernicus DEM — lakes in the Nakuru extent, the ocean at Mombasa; not checked
+against a water mask); relief has none where the 11 × 11 window leaves the raster; the index has none where any of its terms has none. Aspect is a direction: its statistics are counts per
+45° sector (in the manifest), not a mean.
+
+M3 slope over the domain (input; reporting bins are not classes):
+
+| County | mean ° | p50 | p95 | p99 | max | ≥ 15° | ≥ 25° | ≥ 35° | ≥ 45° | Surface height m |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Nakuru | 7.002 | 4.819 | 21.456 | 31.351 | 67.16 | 12.111 % (1,926.0 km²) | 2.956 % (470.1 km²) | 0.477 % (75.9 km²) | 0.039 % (6.2 km²) | 992.5 – 3,999.5 |
+| Mombasa | 2.563 | 1.547 | 8.235 | 15.705 | 67.02 | 1.114 % (67.2 km²) | 0.311 % (18.8 km²) | 0.061 % (3.7 km²) | 0.009 % (0.5 km²) | 0.0 – 1,544.1 |
+| Nairobi | 3.124 | 1.718 | 11.085 | 19.294 | 49.17 | 2.351 % (111.1 km²) | 0.328 % (15.5 km²) | 0.052 % (2.4 km²) | 0.001 % (0.1 km²) | 1,439.4 – 2,455.7 |
+
+### 3.3 Nakuru first — the escarpment-focused summary
+
+Definition (from the data, stated in the manifest): the **steep-terrain portion** of a county is the set of domain
+cells whose M3 slope is at or above the county's own 95th-percentile slope. It is a descriptive subset — not a mapped
+escarpment, not a hazard zone, not a class. The same summary exists for the other two counties.
+
+| | Nakuru | Mombasa | Nairobi |
+|---|---|---|---|
+| Slope threshold (own p95) | 21.456° | 8.235° | 11.085° |
+| Cells · area | 883,507 · 795.2 km² | 335,402 · 301.9 km² | 262,501 · 236.3 km² |
+| Bounding box (W, S, E, N) | 35.228, −1.239, 36.718, 0.443 | 38.622, −4.264, 39.779, −3.567 | 36.569, −1.844, 37.285, −1.028 |
+| Slope: p50 · mean · p95 · max | 26.07° · 27.46° · 37.76° · 67.16° | 10.88° · 13.11° · 26.67° · 67.02° | 14.68° · 16.22° · 26.48° · 49.17° |
+| Surface height: min · p50 · max | 994 · 2,335 · 3,987 m | 0 · 131 · 1,544 m | 1,448 · 1,909 · 2,453 m |
+| Local relief (330 m): p50 · mean · p95 · max | 127.0 · 132.9 · 215.4 · 403.6 m | 46.2 · 59.8 · 148.6 · 484.4 m | 61.2 · 73.0 · 154.3 · 341.0 m |
+| Plan curvature: p50 · p95 | −0.00037 · 0.00679 1/m | −0.00027 · 0.00411 1/m | −0.00021 · 0.00407 1/m |
+| Screening index: min · p50 · mean · p95 · max | 0.241 · 0.367 · 0.383 · 0.524 · 0.894 | 0.094 · 0.153 · 0.184 · 0.381 · 0.837 | 0.128 · 0.203 · 0.226 · 0.384 · 0.733 |
+| Cells without an index value | 23 | 0 | 36 |
+| Facing (cells per sector N, NE, E, SE, S, SW, W, NW) | 81,740 · 76,553 · 99,448 · 76,571 · 85,037 · 127,329 · 193,070 · 143,759 | 35,903 · 36,251 · 50,321 · 52,734 · 35,206 · 33,995 · 45,384 · 45,608 | 35,265 · 38,156 · 27,250 · 25,659 · 37,495 · 36,994 · 40,219 · 21,463 |
+
+What the numbers say, and no more: Nakuru's processing extent is by far the steepest of the three — 12.1 % of it is
+at or above 15° against 1.1 % (Mombasa) and 2.4 % (Nairobi) — and its steepest twentieth has a median local relief
+of 127 m in a 330 m window. Of that portion 52.5 % faces between south-west and north-west (464,158 of 883,507
+cells), against 37.5 % if the eight sectors were equally frequent. Which of those slopes are escarpments, and which
+have failed or may fail, the data cannot say: there is no inventory.
+
+### 3.4 Determinism
+
+| Check | Result |
+|---|---|
+| `python3 -m landslide verify <run dir>` | ok: 36 manifest files present with their size and SHA-256; manifest and bundle match their own hashes; no contract finding |
+| Independent second run into a new root (`pe-m9-landslide-repro`) | same run id; the SHA-256 of all 38 files except `run-log.json` identical (`cmp` exit 0) |
+| Third run into the same root | `reproduced (identical to the existing run directory; nothing replaced)` |
+
+## 4. Training, calibration, validation — structure only
+
+`dev/landslide/learning.py` keeps the three steps apart for the day an inventory exists, and is **not used by the
+run**: `blocked_split` assigns square blocks (never single samples) to train / calibrate / validate by a hash of block
+and seed, and drops samples within `buffer_m` of a block edge so that two samples of different folds are at least
+`2 · buffer_m` apart — with a buffer of half the relief window (165 m) no feature of a validation sample is computed
+from cells a training sample used; `assert_no_leakage` proves it on the data; `temporal_split` keeps landslides dated
+before a cut-off for fitting and later ones for validation; `fit_logistic`, `fit_platt` and the held-out AUC each
+see their own fold only. It was exercised on **synthetic fixtures only** — invented positions, factors and labels.
+Those records say "SYNTHETIC … not accuracy"; nothing fitted on them is published or used.
+
+## 5. Validation status
+
+**ROC AUC against a held-out inventory (05 §6.7; target ≥ 0.75, provisional): NOT VERIFIED — DATA-BLOCKED.**
+No independent, authorised inventory is on the host; no observation was invented; **no AUC was computed on real
+data**. Record: `20-validation-status.stdout` (`python3 -m landslide validation-status`).
+
+The harness (`dev/landslide/validation.py`):
+
+- AUC by Mann–Whitney with midranks (ties count one half; a constant score gives exactly 0.5); a single class is
+  **UNDEFINED**, never 0.5 or 1.0; samples without a score (NoData) or without a label are excluded and counted;
+  sample size, class balance and spatial coverage are part of every result.
+- A label raster must be on the product's grid, a sample file in its CRS — declared, readable, identical — or the
+  comparison is refused. Nothing is resampled or reprojected by assumption.
+- Evidence classes: `synthetic_fixture` → always NOT VERIFIED. `independent_real` → needs source, provider, licence,
+  authorisation, event dates, geometry type, mapping method, completeness, positional uncertainty, the definition of
+  the non-landslide samples and the checksum; the inventory must be neither an input nor a product of the run nor
+  anything the scored quantity was fitted on.
+- **Fail closed.** A result is formal only under a protocol registered in `validation.APPROVED_PROTOCOLS`, a constant
+  in the source that ships **empty**. The command-line option `--protocol` only names a protocol; no argument, file or
+  environment variable carries an approval. With nothing registered, a real comparison is EXPLORATORY / NOT VERIFIED.
+
+### 5.1 What is required to move it — exact data requirements
+
+1. An inventory of observed landslides inside the M3 processing extents, from a named source (DS-LS-004: National
+   Disaster Operations Centre / county disaster units, or a published scientific inventory), under a recorded licence
+   or data-sharing agreement **and** the Project Owner's authorisation.
+2. Per landslide: geometry (point, or better the source-area polygon) with its CRS, the event date or date range,
+   the mapping method, the positional uncertainty in metres.
+3. A statement of completeness: the area and period actually surveyed. Report-based catalogues (NASA GLC / COOLR) are
+   biased towards roads and settlements and sparse in Kenya.
+4. The definition of non-landslide samples (surveyed area minus mapped landslides plus a buffer — never "everywhere
+   nothing was reported"), fixed before any score is computed.
+5. Independence from the run and from any fitting data; the file's SHA-256 and its catalogue entry (03 §F).
+6. An Owner-approved validation protocol: metric, acceptance threshold (0.75 is provisional), minimum numbers of
+   landslide and non-landslide samples, the spatial / temporal hold-out rule.
+7. Enough events for the AUC's uncertainty to allow a decision.
+
+### 5.2 Procedure when data is supplied
+
+1. Register the inventory (catalogue row, licence / authorisation evidence, SHA-256) before any use.
+2. Reproject it explicitly to EPSG:32737 from its declared CRS; write the sample file
+   `{crs, samples: [{x, y, label, event_date}]}` or a 0 / 1 / NoData label raster on the product grid.
+3. Split spatially and temporally before looking at any score (`learning.blocked_split`, `learning.temporal_split`);
+   keep the split record.
+4. If a model is to be fitted: training fold only, calibration fold only (`learning.fit_calibrate_validate`). The
+   index of version 1.0.0 needs no fitting.
+5. Score the held-out fold only: `python3 -m landslide auc --index … --samples … --evidence independent_real
+   --inventory-source … --run-bundle …`.
+6. The record is EXPLORATORY until the Owner approves a protocol and it is added to `APPROVED_PROTOCOLS` by a
+   reviewed change; only then is PASS / FAIL formal.
+7. Only after a formal result may a later twin contract and migration let a coverage state rise above
+   `processed_awaiting_qc`. Version 1 has no such path.
+
+## 6. Twin integration
+
+Same pattern as M8 ([20 §1.8](20-m8-flood-hazard-screening.md#18-twin-integration)); no second registry.
+
+| Part | What |
+|---|---|
+| Migration `0025_m9_landslide_screening.sql` (forward-only; no grant, no SECURITY DEFINER) | data source `m9.landslide_terrain_screening` (schema-default licensing states: no authorisation recorded on the Owner's behalf); table `landslide_product` (append-only); trigger `trg_coverage_record_landslide_validated` on `coverage_record` |
+| `twin/landslide_contract.py` | 10 layers × 3 counties: 5 produced, 5 not (susceptibility model — unavailable; national inventory — unavailable; GLC / COOLR — not acquired; LHASA — not acquired; rainfall trigger — unavailable), each with reason and external dependency; `check_product` |
+| `twin/ingest_landslide.py` | one transaction as `twin_worker`: generation, one derivation run per county with every hashed input and product, provenance, products, coverage records per layer × county × dimension; idempotent by bundle hash; never creates geography |
+| `twin/api/landslide.py` | `GET /v1/landslide/coverage`, `/v1/landslide/products`, `/v1/landslide/at` — session required; state and metadata only |
+| Role model (`ops/db/privileges.py`) | `landslide_product` append-only: `twin_worker` SELECT + INSERT, `twin_api` SELECT, contribution credential nothing; the coverage guard registered so that its absence is an audit finding |
+
+**No path to a validated state.** In this version nothing elevates a landslide layer:
+
+| Layer of defence | What it refuses |
+|---|---|
+| Contract | a validation status other than NOT VERIFIED (there is no MEASURED), a score, an evidence class, an evidence reference, an approval, a coverage state other than `processed_awaiting_qc`, classes, thresholds, a probability, labels other than REGIONAL / PROVISIONAL / UNVALIDATED; `coverage_state_for` ignores its argument |
+| Ingestion | a re-signed bundle making any such claim, or recording training or calibration — the whole bundle, nothing written |
+| Database | `landslide_product`: `validation_status = 'NOT VERIFIED'`, `validation_evidence_class = 'none'`, `auc IS NULL`, exact labels, `surface_model = 'digital_surface_model'` — for every writer, superuser included; `coverage_record`: a landslide layer cannot be inserted as `validated` or `validated_with_limitations` |
+| API | a coverage record that says validated (possible only with the guard disabled) is not believed: state `inconsistent_validation_record`, value withheld |
+
+The API never returns a factor or index value, a statistic of the values, a class or a file: products show labels,
+scenario, epoch, validation gate, CRS, resolution, NoData, checksum, method, inputs, limitations and the valid /
+NoData cell counts. A point outside the three counties answers `no_coverage_record`, with the statement that this is
+not low susceptibility. The real run was **not** ingested into any standing database (none exists; tests use
+throwaway clusters and a synthetic run).
+
+## 7. Tests and evidence
+
+Evidence: `~/.local/share/pe-evidence/m9-sfa1fc89/m9-landslide/` (each step with command, cwd, exit code).
+
+| Suite | Executed | Passed | Failed | Skipped | Exit | Evidence |
+|---|---|---|---|---|---|---|
+| `dev/landslide/tests` — system Python 3.10 + GDAL; synthetic fixtures with explicit CRS | 62 | 62 | 0 | 0 | 0 | `40-dev-landslide-unittest.*` |
+| `twin/tests/test_ingest_landslide.py` + `twin/tests/test_twin_api_landslide.py` — PostgreSQL 14 + PostGIS, throwaway clusters, synthetic run | 115 | 115 | 0 | 0 | 0 | `30-twin-landslide.*` |
+| Existing twin files whose pins changed: `test_verified_reviewer_identity`, `test_contribution_credential_least_privilege`, `test_identity_m5_2_migration`, `test_twin_api_residual_hardening`, `test_privileges`, `test_database_privilege_boundary`, `test_provisioning`, `test_postgis` | 139 | 139 | 0 | 0 | 0 | `31-twin-pins.*` |
+| Upgrade / migration tests of `test_identity_evidence`, `test_ingest_flood`, `test_flood_formal_validation` (`-k "upgrade or migration_00 or fresh_install"`) | 6 | 6 | 0 | 0 | 0 | `32-twin-upgrade.*` |
+| bandit on `dev/landslide`, `twin/landslide_contract.py`, `twin/ingest_landslide.py`, `twin/api/landslide.py` (2,306 lines) | — | no issue; no `# nosec` | | | 0 | `50-static-bandit.*` |
+| ruff `--select E9,F63,F7,F82` on the same files and the three twin test files | — | clean | | | 0 | `51-static-ruff.*` |
+
+What the tests cover: factor math on a plane, a cone and a parabolic ridge (closed-form values); the gradient equal to
+the M3 slope function; NoData propagation through every factor and the index; a level surface has no index; CRS
+refusal (missing, unreadable, incompatible) and grid mismatch for the run and for the AUC harness; a slope that is not
+the slope of its surface; block-size independence; byte-identical reproduction; verify and tamper detection, including
+a re-signed bundle that claims validation; AUC against exhaustive pair counting, ties, single class, NoData; evidence
+classes, the empty protocol registry and the absence of any approval argument; blocked split without spatial leakage
+(brute-force distance check) and detection of a leaked sample; temporal split; twin ingestion, idempotence, refusal of
+59 contract-breaking and 6 validation-claiming bundles, 22 database refusals as worker and as superuser, the coverage
+guard for three writers, coverage states including no-product and outside-coverage, API non-disclosure, privileges.
+
+Not run by this work item: the full twin tier (run once by the lead), `dev/m3qa/tests` and `dev/flood/tests`
+(`dev/m3qa` and `dev/flood` were not modified; `dev/landslide` imports `flood.pipeline.load_m3` and `m3qa.geo`).
+
+## 8. Acceptance summary — separate lines
+
+| Line | Status |
+|---|---|
+| Engineering: pipeline, real run for three counties, determinism, NoData / CRS rules, twin integration, focused tests | **PASS** for what §7 lists as executed; the full twin tier is the lead's run |
+| Scientific: susceptibility skill, ROC AUC vs held-out inventory (05 §6.7, provisional ≥ 0.75) | **NOT VERIFIED — DATA-BLOCKED** |
+| Owner acceptance of M9 | not requested by this record |
+
+## 9. For the Project Owner
+
+1. **DS-LS-004** — a data-sharing agreement with NDOC / the county disaster units (Nakuru first) is the dependency
+   of every validation and of any fitted model. Without it M9 stays a terrain screening.
+2. **Validation protocol and threshold** — AUC ≥ 0.75 is provisional; the non-landslide sampling rule, minimum sample
+   and hold-out rule are undecided. None is registered.
+3. **Index weights** (0.60 / 0.25 / 0.15) are engineering assumptions of version 1.0.0.
+4. **DS-LS-002 (COOLR) / DS-LS-001 (LHASA)** — whether to verify their licences and acquire them, knowing their
+   limits (reporting bias, ≈ 1 km).
+5. **Authorisation of the derived products** — the data source row records none; distribution stays pending legal
+   review, as for M8.

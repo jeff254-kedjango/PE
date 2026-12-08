@@ -5,8 +5,9 @@ is known at a location — never a hazard value.
                                comes from (a coverage record, or the flood contract when no record exists), the reason,
                                the acquisition status and the external dependency of a layer that has no data
     GET /v1/flood/products     the registered screening products with their scenario contract: scenario and date, return
-                               period (or "not established"), validation status, resolution label, CRS, units, NoData,
-                               model and run, checksum, limitations
+                               period (or "not established"), validation status (what is VERIFIED — never what a
+                               product declares), resolution label, CRS, units, NoData, model and run, checksum,
+                               limitations
     GET /v1/flood/at           for a point: the county (or that the point is outside the served counties) and, per
                                layer, the coverage state and why no value is given
 
@@ -15,8 +16,15 @@ Fail closed, by construction:
     text that this is not a statement of low or no hazard; a validated layer's values are not served here either;
   * a layer × county without any coverage record is answered from the flood contract (twin/flood_contract.py) — not
     acquired / unavailable / acquired-but-unprocessed — never with silence, never with zero;
-  * a coverage record that says "validated" is believed only when a product with a MEASURED CSI against independent
-    real evidence stands behind it; otherwise the answer is `inconsistent_validation_record` and the value is withheld;
+  * a coverage record that says "validated" is believed only when, for every dimension, a product of that layer,
+    county and generation has a VERIFIED FORMAL PASS behind it — an evidence row the database verifies at the time of
+    the request (v_flood_formal_validation, migration 0024: the exact product, record hash, independent observation,
+    the Project Owner's approvals of exactly the rule scored and the threshold in force, PASS, no formal FAIL). A
+    product's own validation_status / CSI columns are declarations and decide nothing. Otherwise the answer is
+    `inconsistent_validation_record` and the value is withheld. Plain "validated" is never believed for a flood layer;
+  * a product is reported NOT VERIFIED unless such a formal result exists; a declared score without one is not
+    repeated; an EXPLORATORY comparison is reported as exploratory, with the statement that it is not a validation
+    result and says nothing about flood hazard;
   * a point outside the three counties has no coverage: the answer says so.
 
 Every route needs the Weespas session (auth.authenticate), like the rest of /v1. Product files are never served: the
@@ -45,14 +53,72 @@ _PRODUCTS_SQL = """
      ORDER BY f.recorded_at DESC, f.layer, u.code, f.scenario_id LIMIT %s"""
 
 
-def _product(r) -> dict:
+_EVIDENCE_SQL = """
+    SELECT e.product_uid::text, e.evidence_uid::text, e.result_class, e.acceptance, e.csi, e.threshold, e.rule_layer, e.rule_op,
+           e.rule_value, e.record_sha256, e.observation_sha256, e.observation_source, e.recorded_at,
+           twin_flood_evidence_refusal(e) IS NULL
+             AND (e.result_class <> 'formal' OR twin_flood_trusted_writer(e.recorded_by)) AS verified,
+           coalesce(v.elevates, false), coalesce(v.formal_fail, 0)
+      FROM flood_validation_evidence e LEFT JOIN v_flood_formal_validation v USING (product_uid)
+     WHERE e.product_uid = ANY(%s::uuid[])
+     ORDER BY e.recorded_at, e.evidence_uid"""
+_EXPLORATORY = ("EXPLORATORY comparison with an independently mapped extent: reported, NOT a validation result and not an "
+                "acceptance — the binary-extent rule and / or the CSI threshold have no Project Owner approval in force. It "
+                "says nothing about flood hazard at any place.")
+_DECLARED = ("the product record DECLARES a measured validation, and no verified formal validation evidence stands behind "
+             "it: the declaration is not believed and its score is not repeated")
+
+
+def _validation(declared: tuple, evidence: list) -> dict:
+    """What is VERIFIED about a product's validation. `declared`: the product's own columns (status, evidence class,
+    method, evidence reference, CSI) — a declaration, reported as such and never as a result. `evidence`: its
+    flood_validation_evidence rows as the database verifies them now."""
+    status, _cls, method, _ref, _csi = declared
+    rows = []
+    for (_p, uid, result_class, acceptance, csi, threshold, layer, op, value, sha, obs_sha, obs, at, verified, _el, _ff) in evidence:
+        formal = result_class == "formal"
+        rows.append({"evidence_uid": uid, "verified": bool(verified),
+                     "result_class": result_class if verified else "not_verified",
+                     "acceptance": (acceptance if formal else C.NOT_VERIFIED) if verified else C.NOT_VERIFIED,
+                     "csi": csi if verified else None, "threshold": threshold if verified and formal else None,
+                     # the rule's number is a cut-off of the screening INDEX (never under the key `value`: no hazard
+                     # value is ever served, and nothing here is one)
+                     "rule": {"layer": layer, "op": op, "cutoff": value}, "record_sha256": sha,
+                     "observation": {"source_id": (obs or {}).get("source_id"), "event": (obs or {}).get("event"),
+                                     "event_date": (obs or {}).get("event_date"), "sha256": obs_sha},
+                     "recorded_at": at,
+                     "statement": ("the evidence record does not verify (altered, not of this product, or an approval is "
+                                   "no longer in force): withheld" if not verified
+                                   else _EXPLORATORY if not formal
+                                   else f"FORMAL {acceptance} of a regional SCREENING product for one documented event under "
+                                        "the Project Owner's approved rule and threshold — not a validated hydraulic model, "
+                                        "not a statement of low or no flood hazard")})
+    elevates = bool(evidence) and bool(evidence[0][14])
+    failed = bool(evidence) and int(evidence[0][15]) > 0
+    formal_rows = [r for r in rows if r["verified"] and r["result_class"] == "formal"]
+    if elevates:
+        out_status, cls = "FORMAL PASS", "formal"
+    elif failed:
+        out_status, cls = "FORMAL FAIL", "formal"
+    else:
+        out_status = C.NOT_VERIFIED
+        cls = "exploratory" if any(r["verified"] and r["result_class"] == "exploratory" for r in rows) else "none"
+    last = formal_rows[-1] if formal_rows and cls == "formal" else None
+    return {"status": out_status, "result_class": cls, "evidence_class": "independent_real" if last else "none",
+            "method": method, "evidence_ref": f"flood_validation_evidence {last['evidence_uid']}" if last else None,
+            "csi": last["csi"] if last else None, "evidence": rows,
+            "declared_unverified": None if status == C.NOT_VERIFIED or last else {"status": status, "believed": False,
+                                                                                   "note": _DECLARED}}
+
+
+def _product(r, evidence: list) -> dict:
     a = r[29] or {}
     return {"product_uid": r[0], "layer": r[1], "county": r[2], "county_name": r[3], "product_class": r[4],
             "label": "REGIONAL SCREENING" if r[6] == "regional" else "SCREENING",
             "resolution_m": r[5], "resolution_label": r[6], "crs": r[7], "units": r[8], "nodata": r[9],
             "scenario": {"id": r[10], **(r[11] or {})}, "scenario_date": {"start": r[12], "end": r[13]},
             "return_period": r[14], "return_period_basis": r[15],
-            "validation": {"status": r[16], "evidence_class": r[17], "method": r[18], "evidence_ref": r[19], "csi": r[20]},
+            "validation": _validation((r[16], r[17], r[18], r[19], r[20]), evidence),
             "model": {"id": r[21], "version": r[22]}, "run_id": r[23],
             "file": {"storage_area": r[24], "rel_path": r[25], "sha256": r[26], "bytes": r[27],
                      "served": False, "note": "distribution not cleared — files are not served"},
@@ -88,16 +154,17 @@ def coverage(cur, county: Optional[str] = None, layer: Optional[str] = None) -> 
     for lay, code, dim, state, frac, at, ref, lims, gen in cur.fetchall():
         recorded.setdefault((lay, code), {})[dim] = {"state": state, "fraction": frac, "evaluated_at": at, "evidence_ref": ref,
                                                      "limitations": list(lims or []), "generation_uid": gen}
-    cur.execute("""SELECT f.layer, u.code, f.generation_uid::text, count(*),
-                          count(*) FILTER (WHERE f.validation_status = 'MEASURED' AND f.validation_evidence_class = 'independent_real'
-                                             AND f.csi >= %s)
-                     FROM flood_product f JOIN admin_unit u USING (admin_unit_uid) GROUP BY 1, 2, 3""", (C.CSI_THRESHOLD,))
+    # which generation of a layer × county holds a product with a formal PASS the database verifies NOW (no column of
+    # flood_product — validation_status, csi — takes part: those are declarations)
+    cur.execute("""SELECT f.layer, u.code, f.generation_uid::text, count(*), count(*) FILTER (WHERE v.elevates)
+                     FROM flood_product f JOIN admin_unit u USING (admin_unit_uid)
+                     LEFT JOIN v_flood_formal_validation v USING (product_uid) GROUP BY 1, 2, 3""")
     products: dict = {}
-    for lay, code, gen, n, measured in cur.fetchall():
-        e = products.setdefault((lay, code), {"count": 0, "measured_generations": set()})
+    for lay, code, gen, n, proven in cur.fetchall():
+        e = products.setdefault((lay, code), {"count": 0, "proven_generations": set()})
         e["count"] += n
-        if measured:
-            e["measured_generations"].add(gen)
+        if proven:
+            e["proven_generations"].add(gen)
     out = []
     for lay, spec in sorted(C.LAYERS.items()):
         if layer and lay != layer:
@@ -106,7 +173,7 @@ def coverage(cur, county: Optional[str] = None, layer: Optional[str] = None) -> 
             if county and iso != county:
                 continue
             dims = recorded.get((lay, iso))
-            prod = products.get((lay, iso), {"count": 0, "measured_generations": set()})
+            prod = products.get((lay, iso), {"count": 0, "proven_generations": set()})
             default = C.default_state(lay, iso)
             if not dims:
                 state, source = default["state"], "flood_contract_default"
@@ -121,11 +188,12 @@ def coverage(cur, county: Optional[str] = None, layer: Optional[str] = None) -> 
                     state = weakest[0]
                 elif not complete:
                     state = default["state"]
-                elif not all(dims[d]["generation_uid"] in prod["measured_generations"] for d in C.DIMENSIONS):
-                    # "validated" without a measured, independent validation behind it is not believed
+                elif "validated" in states or not all(dims[d]["generation_uid"] in prod["proven_generations"] for d in C.DIMENSIONS):
+                    # "validated" without a verified formal PASS of a product of that generation behind EVERY dimension
+                    # is not believed; plain "validated" never is (flood layers are regional screening)
                     state, source = "inconsistent_validation_record", "coverage_record_refused"
                 else:
-                    state = "validated_with_limitations" if "validated_with_limitations" in states else "validated"
+                    state = "validated_with_limitations"
                 # a layer × county WITHOUT a product keeps saying why it has none, and what it depends on
                 no_product = prod["count"] == 0
                 entry = {"reason": default["reason"] if no_product else None,
@@ -155,12 +223,22 @@ def register(app, settings, *, reading, responses=None) -> None:
         county, layer = _county(county), _layer(layer)
         with reading() as cur:
             cur.execute(_PRODUCTS_SQL, (county, county, layer, layer, limit))
-            rows = [_product(r) for r in cur.fetchall()]
+            found = cur.fetchall()
+            evidence: dict = {}
+            if found:
+                cur.execute(_EVIDENCE_SQL, ([r[0] for r in found],))
+                for e in cur.fetchall():
+                    evidence.setdefault(e[0], []).append(e)
+            rows = [_product(r, evidence.get(r[0], [])) for r in found]
             states = {(c["layer"], c["county"]): c for c in coverage(cur, county, layer)}
         for r in rows:
             c = states[(r["layer"], r["county"])]
-            r["coverage_state"] = c["state"]
-            r.update({k: c[k] for k in ("value", "value_status", "value_reason")})
+            state = c["state"]
+            if state in C.DISCLOSABLE_STATES and r["validation"]["status"] != "FORMAL PASS":
+                # the layer × county is validated through ANOTHER product: this one is not, and does not borrow the state
+                state = "processed_awaiting_qc"
+            r["coverage_state"] = state
+            r.update(C.disclosure(state))
         return {"statement": C.STATEMENT, "products": rows, "count": len(rows), "limit": limit}
 
     @app.get("/v1/flood/at", tags=["flood"], responses=responses,

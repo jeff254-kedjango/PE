@@ -9,14 +9,27 @@ Three rules everything else follows (ADR-0009; 05 §6.7; 07 M8 row):
   2. Every product is a REGIONAL SCREENING result with a scenario and a scenario date. It is not a validated hydraulic
      model, not a site-level depth and not an authoritative warning; a return period is stated only where one is
      established, otherwise the literal "not established".
-  3. Validation is NOT VERIFIED until a CSI is MEASURED against an independently mapped, real event extent. A synthetic
-     fixture tests software; it is never validation evidence.
+  3. Validation is NOT VERIFIED until a FORMAL PASS is VERIFIED (M8 closure, 2026-12-07; twin migration 0024). A
+     product, and the coverage of its layer × county, is `validated_with_limitations` only when ALL of this holds:
+       (1) the evidence is of the exact product; (2) its checksum, run, generation, model version and provenance are
+       the recorded ones; (3) the observation is an independently mapped, authorised extent of a documented event;
+       (4) it is neither an input nor an output of the run; (5) the validation record is complete and its integrity
+       hash is correct; (6) the result is FORMAL, not EXPLORATORY; (7) the Project Owner approved the exact CSI
+       threshold; (8) and the exact binary-extent rule; (9) both approvals are rows of the Owner-controlled registry
+       (flood_validation_approval — no runtime credential writes it; EMPTY), not strings in the record; (10) the
+       approved rule is the rule scored; (11) the threshold is the approved value of the approved metric; (12) the
+       result passes it.
+     Nothing a product, a bundle or a caller DECLARES is evidence: `validation.status = MEASURED`, an evidence class,
+     a CSI, a decision id or an approver's name prove nothing. A synthetic fixture tests software; it is never
+     validation evidence. The 0.5 of 05 §6.7 is PROVISIONAL — approved by nobody, applied nowhere.
 
 Nothing here invents data: a layer that depends on a source that is not acquired stays in its not-acquired /
 unavailable state, with the catalogue reference of what is missing (03-data-source-catalogue.md, DS-FLD-*).
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from typing import Optional
 
@@ -29,10 +42,17 @@ REGIONAL_FROM_M = 30.0
 RETURN_PERIOD_NOT_ESTABLISHED = "not established"
 NOT_VERIFIED = "NOT VERIFIED"
 MEASURED = "MEASURED"
-CSI_THRESHOLD = 0.5                      # 05 §6.7 (provisional)
+# 05 §6.7. PROVISIONAL: the Project Owner has approved no CSI threshold. Kept for documentation only — NOTHING compares
+# a score with it. A formal result is compared with the threshold approved in flood_validation_approval, and only there.
+PROVISIONAL_CSI_THRESHOLD = 0.5
+VALIDATION_RECORD_FORMAT = "pe-flood-validation/2"
+VALIDATION_METRIC = "csi"
+OBSERVATION_SOURCE_FIELDS = ("source_id", "event", "event_date", "mapping_method", "licence", "authorisation")
 COUNTIES = {"KE-30": "Nairobi", "KE-28": "Mombasa", "KE-31": "Nakuru"}
 DIMENSIONS = ("geographic", "analytical", "quality")
-# coverage states in which a value of the layer may be disclosed to a consumer (ADR-0009: otherwise the state itself)
+# coverage states in which a value of the layer may be disclosed to a consumer (ADR-0009: otherwise the state itself).
+# For a flood layer only 'validated_with_limitations' is ever reached, and only behind a verified formal PASS; a
+# coverage record saying plain 'validated' is not believed (twin/api/flood.py) and not storable (migration 0024).
 DISCLOSABLE_STATES = ("validated", "validated_with_limitations")
 STATEMENT = ("Regional SCREENING information. Not a validated hydraulic model, not a site-level flood depth and not an "
              "authoritative flood warning. Absence of a value, a record or a layer is not absence of flood hazard.")
@@ -156,15 +176,149 @@ def default_state(layer: str, county_iso: str) -> dict:
     return dict(LAYERS[layer]["default"][county_iso])
 
 
-def coverage_state_for(product: dict) -> str:
-    """The coverage state a registered product supports (ADR-0009). Only a MEASURED CSI at or above the threshold,
-    against independent real evidence, lifts a screening product out of 'processed_awaiting_qc' — and then only to
-    'validated_with_limitations' (it stays a regional screening result)."""
-    v = product["validation"]
-    if v["status"] == MEASURED and v.get("evidence_class") == "independent_real" and v.get("csi") is not None \
-            and v["csi"] >= CSI_THRESHOLD:
+def coverage_state_for(product: dict, formal_validation: Optional[dict] = None) -> str:
+    """The coverage state a registered product supports (ADR-0009).
+
+    A product is `processed_awaiting_qc` — whatever it declares about its own validation. It is lifted, and then only
+    to `validated_with_limitations` (it stays a regional screening result), by a `formal_validation`: the result of
+    `assess_validation` for a FORMAL PASS record of exactly this product (checksum and run), matched against the
+    approval rows read from the Owner-controlled registry of the twin database. The database decides again when the
+    evidence row and the coverage record are written (migration 0024) and whenever they are read: this function never
+    is the last word, and without a database nothing is validated."""
+    fv = formal_validation
+    if isinstance(fv, dict) and fv.get("verified") is True and fv.get("result_class") == "formal" \
+            and fv.get("acceptance") == "PASS" and fv.get("threshold_approval_uid") and fv.get("rule_approval_uid") \
+            and fv.get("product_sha256") == product.get("sha256") and fv.get("run_id") == product.get("run_id") \
+            and _SHA.match(str(product.get("sha256"))):
         return "validated_with_limitations"
     return "processed_awaiting_qc"
+
+
+def _number(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and abs(x) != float("inf")
+
+
+def _count(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool) and x >= 0
+
+
+def validation_record_text(rec: dict) -> str:
+    """The canonical text a validation record's integrity hash is computed over (dev/flood/validation.py `canonical`):
+    the record without `record_sha256`, keys sorted. The twin database stores and re-hashes exactly this text."""
+    return json.dumps({k: v for k, v in rec.items() if k != "record_sha256"}, sort_keys=True, ensure_ascii=False)
+
+
+def check_validation_record(rec: dict) -> dict:
+    """The facts of a validation record (dev/flood/validation.py, pe-flood-validation/2) once it is complete, internally
+    consistent and its integrity hash is correct. Raises ContractViolation otherwise.
+
+    The hash proves that the record was not altered after it was written — NOT who wrote it, and not that any approval
+    it quotes exists. Approvals quoted in the record are ignored here and everywhere in the twin."""
+    def bad(msg):
+        raise ContractViolation(f"validation record: {msg}")
+
+    if not isinstance(rec, dict) or rec.get("format") != VALIDATION_RECORD_FORMAT:
+        bad(f"format is not {VALIDATION_RECORD_FORMAT!r}")
+    try:
+        text = validation_record_text(rec)
+    except (TypeError, ValueError) as exc:
+        bad(f"not serialisable: {exc}")
+    if not _SHA.match(str(rec.get("record_sha256"))) or hashlib.sha256(text.encode("utf-8")).hexdigest() != rec["record_sha256"]:
+        bad("the record hash does not match the record contents (altered after it was written?)")
+    if rec.get("evidence_class") == "synthetic_fixture":
+        bad("a SYNTHETIC fixture is a test of the software — it is not validation evidence and is never registered")
+    if rec.get("evidence_class") != "independent_real":
+        bad(f"evidence class {rec.get('evidence_class')!r} is not an independently mapped real event extent")
+    if rec.get("metric_id") != VALIDATION_METRIC:
+        bad(f"metric {rec.get('metric_id')!r} is not {VALIDATION_METRIC!r}")
+    score, rule, product, run, src = (rec.get(k) for k in ("score", "rule", "product", "run", "observed_source"))
+    if not all(isinstance(x, dict) for x in (score, rule, product, run, src)):
+        bad("score, rule, product, run and observed_source are mandatory (incomplete record)")
+    lacking = [k for k in OBSERVATION_SOURCE_FIELDS if not isinstance(src.get(k), str) or not src[k].strip()]
+    if lacking or set(src) != set(OBSERVATION_SOURCE_FIELDS):
+        bad(f"the observation must record exactly {list(OBSERVATION_SOURCE_FIELDS)} (lacking or extra: "
+            f"{lacking or sorted(set(src) - set(OBSERVATION_SOURCE_FIELDS))})")
+    if not all(_count(score.get(k)) for k in ("hits", "misses", "false_alarms", "compared_cells")):
+        bad("the contingency counts are missing")
+    events = score["hits"] + score["misses"] + score["false_alarms"]
+    if events == 0 or events > score["compared_cells"] or not _number(score.get("csi")) or score["csi"] != score["hits"] / events:
+        bad("the CSI is not hits / (hits + misses + false alarms) of the recorded counts (or is undefined)")
+    if not isinstance(rule.get("layer"), str) or LAYERS.get(rule["layer"], {}).get("produced_by") is None \
+            or rule.get("op") not in ("<=", ">=", "==") \
+            or not _number(rule.get("value")):
+        bad("the binary-extent rule is {layer, op, value} on a produced flood layer")
+    srule = score.get("rule") or {}
+    if srule.get("op") != rule["op"] or not _number(srule.get("value")) or float(srule["value"]) != float(rule["value"]):
+        bad("the rule of the record is not the rule that was scored")
+    pred, obs = (score.get("predicted") or {}).get("sha256"), (score.get("observed") or {}).get("sha256")
+    if not _SHA.match(str(pred)) or not _SHA.match(str(obs)) or pred != product.get("sha256"):
+        bad("the scored prediction is not the product the record names")
+    if obs == pred:
+        bad("the observation is the product itself: a model is not validated against itself")
+    if product.get("layer") != rule["layer"] or product.get("county_iso") not in COUNTIES \
+            or not str(product.get("scenario_id") or "").strip():
+        bad("the product's layer, county and scenario are mandatory, and the rule is on the product's layer")
+    model = run.get("model") if isinstance(run.get("model"), dict) else {}
+    if not str(run.get("run_id") or "").strip() or not _SHA.match(str(run.get("bundle_sha256"))) \
+            or not str(model.get("id") or "").strip() or not str(model.get("version") or "").strip():
+        bad("run id, the run's bundle checksum, model id and model version are mandatory")
+    cls, acc, thr = rec.get("result_class"), rec.get("acceptance"), rec.get("threshold")
+    if cls == "exploratory":
+        if acc != NOT_VERIFIED or thr is not None or rec.get("real_world_validation") is not False:
+            bad("an exploratory comparison carries no acceptance and no threshold")
+    elif cls == "formal":
+        if not _number(thr) or not 0 < thr <= 1 or acc != ("PASS" if score["csi"] >= thr else "FAIL") \
+                or rec.get("real_world_validation") is not True:
+            bad("a formal result is PASS / FAIL by the comparison of its CSI with its threshold")
+    else:
+        bad(f"result class {cls!r} is neither 'exploratory' nor 'formal'")
+    return {"record_sha256": rec["record_sha256"], "record_text": text, "evidence_class": "independent_real",
+            "result_class": cls, "acceptance": acc, "metric": VALIDATION_METRIC,
+            "rule": {"layer": rule["layer"], "op": rule["op"], "value": float(rule["value"])},
+            "threshold": None if thr is None else float(thr),
+            "hits": score["hits"], "misses": score["misses"], "false_alarms": score["false_alarms"],
+            "compared_cells": score["compared_cells"], "csi": float(score["csi"]),
+            "product": {"sha256": pred, "layer": product["layer"], "county_iso": product["county_iso"],
+                        "scenario_id": product["scenario_id"]},
+            "run": {"run_id": run["run_id"], "bundle_sha256": run["bundle_sha256"], "model_id": model["id"],
+                    "model_version": model["version"]},
+            "observation_sha256": obs, "observation_source": {k: src[k] for k in OBSERVATION_SOURCE_FIELDS}}
+
+
+def assess_validation(facts: dict, approvals) -> dict:
+    """What a checked validation record (`check_validation_record`) supports, given `approvals` — the rows IN FORCE of
+    the Owner-controlled registry (flood_validation_approval), each {"approval_uid", "kind", "metric", "threshold",
+    "rule_layer", "rule_op", "rule_value"}. Nothing else is an approval: not the record's own `approvals` block, not a
+    decision id, not a name.
+
+    An exploratory record stays exploratory whatever the registry holds (it was not scored as a formal result). A
+    FORMAL record is verified only when the registry holds an approval of exactly its threshold (metric and value) and
+    an approval of exactly its rule (layer, operator, value); otherwise ContractViolation — a record that claims a
+    formal result it cannot prove is refused, not downgraded."""
+    out = {"verified": False, "result_class": facts["result_class"], "acceptance": facts["acceptance"],
+           "product_sha256": facts["product"]["sha256"], "run_id": facts["run"]["run_id"],
+           "threshold_approval_uid": None, "rule_approval_uid": None}
+    if facts["result_class"] != "formal":
+        return out
+    rows = [a for a in (approvals or ()) if isinstance(a, dict) and a.get("approval_uid")]
+    thr = [a for a in rows if a.get("kind") == "csi_threshold" and a.get("metric") == facts["metric"]
+           and _number(a.get("threshold")) and float(a["threshold"]) == facts["threshold"]]
+    rule = [a for a in rows if a.get("kind") == "binary_extent_rule" and a.get("rule_layer") == facts["rule"]["layer"]
+            and a.get("rule_op") == facts["rule"]["op"] and _number(a.get("rule_value"))
+            and float(a["rule_value"]) == facts["rule"]["value"]]
+    if not thr:
+        raise ContractViolation(f"validation record: FORMAL result refused — the Project Owner has not approved the CSI "
+                                f"threshold {facts['threshold']:g} for formal acceptance (no such approval is in force in "
+                                f"the registry; a threshold named in the record is not an approval)")
+    if not rule:
+        r = facts["rule"]
+        raise ContractViolation(f"validation record: FORMAL result refused — the Project Owner has not approved the "
+                                f"binary-extent rule that was scored ({r['layer']} {r['op']} {r['value']:g}): no such "
+                                f"approval is in force in the registry (a decision id or a name in the record is not one)")
+    if facts["acceptance"] != ("PASS" if facts["csi"] >= float(thr[0]["threshold"]) else "FAIL"):
+        raise ContractViolation("validation record: the acceptance is not the comparison with the approved threshold")
+    return {**out, "verified": True, "threshold_approval_uid": str(thr[0]["approval_uid"]),
+            "rule_approval_uid": str(rule[0]["approval_uid"])}
 
 
 def check_product(p: dict) -> None:
@@ -221,11 +375,12 @@ def check_product(p: dict) -> None:
         if v.get("csi") is not None or v.get("evidence_class") != "none":
             bad("a product that is NOT VERIFIED carries no score and no evidence class")
     elif v.get("status") == MEASURED:
-        if v.get("evidence_class") != "independent_real":
-            bad(f"evidence class {v.get('evidence_class')!r} is not validation evidence: only an independently mapped "
-                f"real event extent is (a synthetic fixture tests software)")
-        if not isinstance(v.get("csi"), (int, float)) or not 0 <= v["csi"] <= 1 or not str(v.get("evidence_ref") or "").strip():
-            bad("a measured validation needs its CSI in [0, 1] and the reference of the validation record")
+        # A product cannot be validated by what its own bundle says. A validation record is made AFTER the run, against
+        # the registered product, and is registered on its own (ingest_flood.register_validation), where it is verified.
+        bad("a bundle cannot declare its own validation (status MEASURED, an evidence class, a CSI are declarations, "
+            "not evidence): products are registered NOT VERIFIED; a validation record of the registered product is "
+            "registered separately and only a verified FORMAL PASS under the Project Owner's registered approvals "
+            "lifts the state")
     else:
         bad(f"validation status {v.get('status')!r} is neither NOT VERIFIED nor MEASURED")
     st = p["statements"]
@@ -242,7 +397,8 @@ def check_product(p: dict) -> None:
     if p["extent"].get("clipped_at_county_boundary") is not False:
         bad("the product does not state that it was computed with its upstream catchments (not clipped at the county boundary)")
     if p["coverage_state"] != coverage_state_for(p):
-        bad(f"coverage state {p['coverage_state']!r} is not the state its validation supports ({coverage_state_for(p)!r})")
+        bad(f"coverage state {p['coverage_state']!r} is not the state a product is registered in "
+            f"({coverage_state_for(p)!r}): a validated state is never declared by a bundle")
     b = p["bbox_wgs84"]
     if not (isinstance(b, list) and len(b) == 4 and -180 <= b[0] < b[2] <= 180 and -90 <= b[1] < b[3] <= 90):
         bad("bbox_wgs84 is not west, south, east, north")
@@ -251,10 +407,12 @@ def check_product(p: dict) -> None:
 def disclosure(state: Optional[str]) -> dict:
     """What a consumer is told about a VALUE of a layer in a given coverage state. This API never returns a hazard
     value; the state decides whether one could be disclosed at all."""
-    if state in DISCLOSABLE_STATES:
+    if state == "validated_with_limitations":
         return {"value": None, "value_status": "not_served_by_this_api",
-                "value_reason": "the layer is validated with limitations; values are read from the registered product files by "
-                          "an authorised internal consumer, never from this API"}
+                "value_reason": "the layer is validated with limitations (a verified formal validation of a regional "
+                                "SCREENING product — not a hydraulic model, not a statement of low or no flood hazard); "
+                                "values are read from the registered product files by an authorised internal consumer, "
+                                "never from this API"}
     return {"value": None, "value_status": "withheld",
             "value_reason": f"coverage state {state or 'no_coverage_record'!r}: no validated value exists — this is NOT a "
                       f"statement of low or no flood hazard"}

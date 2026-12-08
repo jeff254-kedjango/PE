@@ -1,0 +1,135 @@
+/* ==========================================================================
+   SHOP OPERATIONS (M9 / WP-C9) — the seller console's branch / catalogue / stock / order screens and the
+   customer's basket and order pages. Built on the team screens' chrome (team.css: panels, tables inside a
+   scroll wrapper, refusals, notices) and the shared seller-field / seller-btn (sellerForm.css): existing
+   tokens only, no new palette. Everything wraps: no row is wider than a phone.
+   ========================================================================== */
+
+.ops__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  padding: var(--space-4, 16px);
+  border: 1px solid var(--color-border, #e5e7eb);
+  border-radius: var(--radius-md, 8px);
+  min-width: 0;
+}
+
+.ops__form h3,
+.ops__form h4 { margin: 0; color: var(--color-text-primary); }
+
+.ops__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3, 12px);
+  align-items: flex-end;
+}
+
+.ops__row > .seller-field {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.ops__row > .seller-field--narrow { flex: 0 1 120px; }
+
+.ops__form .seller-field input,
+.ops__form .seller-field select,
+.ops__form .seller-field textarea,
+.ops__inline input,
+.ops__inline select {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.ops__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  align-items: center;
+}
+
+.ops__inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+.ops__inline input[type='number'] { width: 5.5rem; }
+
+.ops__inline input,
+.ops__inline select {
+  padding: var(--space-1, 4px) var(--space-2, 8px);
+  border: 1px solid rgba(2, 44, 34, 0.16);
+  border-radius: var(--radius-md, 8px);
+  font: inherit;
+  background: var(--color-bg-white, #fff);
+}
+
+.ops__status,
+.ops__state {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--color-text-primary);
+}
+
+.ops__status[data-state='open'] strong { color: var(--color-success-fg, #08745e); }
+.ops__status[data-state='unknown'] strong { color: var(--color-text-secondary); }
+
+.ops__badge {
+  display: inline-block;
+  padding: 1px var(--space-2, 8px);
+  border-radius: var(--radius-pill, 999px);
+  border: 1px solid var(--color-border, #e5e7eb);
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.ops__badge[data-tone='good'] { color: var(--color-success-fg, #08745e); border-color: currentColor; }
+.ops__badge[data-tone='warn'] { color: var(--color-warning, #b45309); border-color: currentColor; }
+
+.ops__order,
+.ops__stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  min-width: 0;
+}
+
+.ops__items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: var(--space-3, 12px);
+}
+
+.ops__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+  padding: var(--space-3, 12px);
+  border: 1px solid var(--color-border, #e5e7eb);
+  border-radius: var(--radius-md, 8px);
+  min-width: 0;
+}
+
+.ops__item h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.ops__price s { color: var(--color-text-secondary); font-weight: var(--weight-regular, 400); }
+.ops__num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ops__delta[data-sign='-'] { color: var(--color-danger, #b3261e); }
+.ops__delta[data-sign='+'] { color: var(--color-success-fg, #08745e); }
+
+.ops__entries {
+  list-style: none;
+  margin: var(--space-1, 4px) 0 0;
+  padding: 0;
+  font-size: 0.82rem;
+  color: var(--color-text-secondary);
+}
+
+.team__table td,
+.team__table th { overflow-wrap: anywhere; }

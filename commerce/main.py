@@ -47,6 +47,12 @@ from PE.commerce.routers.shop_views import router as shop_views_router
 # WeesStock F4: investor-facing market (consent-gated discovery/analytics — no transactions).
 from PE.commerce.routers.weesstock import router as weesstock_router
 from PE.commerce.routers.governance import router as governance_router
+# M9 / WP-C9 core shop operations: branch profile / hours, catalogue / variants / offers, inventory, baskets and
+# shop orders (docs/commerce/shop-operations.md).
+from PE.commerce.routers.branches import router as branches_router
+from PE.commerce.routers.catalogue import router as catalogue_router
+from PE.commerce.routers.inventory import router as inventory_router
+from PE.commerce.routers.baskets import router as baskets_router
 from PE.commerce.core import permissions
 
 logger = logging.getLogger(__name__)
@@ -231,6 +237,12 @@ app.include_router(shop_views_router, prefix="/api/v1", tags=["shop-views"])
 app.include_router(weesstock_router, prefix="/api/v1", tags=["weesstock"])
 # M8 / WP-C8: memberships, invitations, approvals and permission introspection (routers/governance.py).
 app.include_router(governance_router, prefix="/api/v1", tags=["governance"])
+# M9 / WP-C9: core shop operations — every route declares its permission and the member routes are enforced by the
+# WP-C8 engine (core/shop_context.py) and by row-level security (core/rls_operations.py).
+app.include_router(branches_router, prefix="/api/v1")
+app.include_router(catalogue_router, prefix="/api/v1")
+app.include_router(inventory_router, prefix="/api/v1")
+app.include_router(baskets_router, prefix="/api/v1")
 
 # AC-C8-6: every route declares its permission (core/permissions.py). An application with an undeclared route does
 # not start — it is refused here, at import, not found later.

@@ -17,6 +17,16 @@ Evidence. A score is real-world validation only when the observed extent is `ind
 mapped, authorised extent of a documented event, with its source, licence / authorisation and checksum recorded, and
 that is neither an input nor an output of the run being scored. A `synthetic_fixture` exercises the software only —
 its record says so and its acceptance is always NOT VERIFIED, whatever the score.
+
+Formal or exploratory (M8 closure, 2026-12-07). A real comparison is FORMAL (PASS / FAIL) only when the Project Owner
+has approved BOTH the exact CSI threshold for formal acceptance AND the exact binary-extent rule that was scored
+(which index layer, operator, value), and both approvals are listed in `dev/flood/owner-approvals.json` — a file of the
+repository, read from that path only, that ships EMPTY. Nothing a caller passes (no argument of `record`, no
+command-line option, no environment variable) is an approval or a threshold: self-asserted strings are not proof of
+the Owner's decision. Without both approvals the comparison is EXPLORATORY: counts and CSI are reported, the
+acceptance is NOT VERIFIED, and the provisional 0.5 of 05 §6.7 is not applied. What that file proves is limited — see
+`load_owner_approvals`. The twin database does not believe it: it verifies a formal record against its own
+Owner-controlled registry (flood_validation_approval, twin migration 0024).
 """
 from __future__ import annotations
 
@@ -29,10 +39,16 @@ import numpy as np
 from osgeo import gdal, osr
 
 gdal.UseExceptions()
-CSI_THRESHOLD = 0.5                      # 05 §6.7 (provisional)
+# 05 §6.7. PROVISIONAL: no Project Owner approval exists for it. It is reported for context and is NEVER applied for
+# acceptance — the only threshold a formal result is compared with is the one approved in OWNER_APPROVALS.
+PROVISIONAL_CSI_THRESHOLD = 0.5
+METRIC_ID = "csi"
 EVIDENCE_CLASSES = ("synthetic_fixture", "independent_real")
-RECORD_FORMAT = "pe-flood-validation/1"
+RECORD_FORMAT = "pe-flood-validation/2"
 NOT_VERIFIED = "NOT VERIFIED"
+OWNER_APPROVALS = Path(__file__).resolve().parent / "owner-approvals.json"
+APPROVALS_FORMAT = "pe-flood-owner-approvals/1"
+_OBSERVED_SOURCE_FIELDS = ("source_id", "event", "event_date", "mapping_method", "licence", "authorisation")
 
 
 class GridMismatch(ValueError):
@@ -147,36 +163,84 @@ def score_files(predicted_path: Path, observed_path: Path, *, rule: dict, observ
             "observed": {"path": str(observed_path), "sha256": sha256_file(Path(observed_path))}}
 
 
-def record(score: dict, *, evidence_class: str, observed_source: Optional[dict] = None, run_bundle: Optional[dict] = None,
-           rule_approval: Optional[dict] = None, threshold: float = CSI_THRESHOLD) -> dict:
+def _number(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and abs(x) != float("inf")
+
+
+def load_owner_approvals() -> dict:
+    """The Project Owner's approvals in OWNER_APPROVALS — the ONLY source of an approval in this harness.
+
+    Returns {"path", "sha256", "csi_threshold": [entry …], "binary_extent_rule": [entry …]} with the complete APPROVED
+    entries only. An absent file is no approval; a file that is unreadable or not of the expected format is REFUSED
+    (never read as "nothing to check").
+
+    What this proves, and what it does not: the entry is in the file the repository ships at this path — the Owner
+    controls what is committed there. It is not a signature: someone who can edit the working tree can edit the file,
+    so a FORMAL record of this harness is a classification under the repository's content, not proof of the Owner's
+    decision. The twin database therefore re-verifies every formal record against its own registry, which no runtime
+    credential can write."""
+    out = {"path": "dev/flood/owner-approvals.json", "sha256": None, "csi_threshold": [], "binary_extent_rule": []}
+    if not OWNER_APPROVALS.is_file():
+        return out
+    raw = OWNER_APPROVALS.read_bytes()
+    out["sha256"] = hashlib.sha256(raw).hexdigest()
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except ValueError as exc:
+        raise EvidenceRefused(f"the Owner approvals file is unreadable: {exc}") from exc
+    if not isinstance(doc, dict) or doc.get("format") != APPROVALS_FORMAT or not isinstance(doc.get("approvals"), list):
+        raise EvidenceRefused(f"the Owner approvals file is not a {APPROVALS_FORMAT} document")
+    for a in doc["approvals"]:
+        if not isinstance(a, dict) or a.get("decision") != "APPROVED" \
+                or any(not isinstance(a.get(k), str) or not a[k].strip() for k in ("id", "approved_by", "date", "reference")):
+            continue
+        if a.get("kind") == "csi_threshold" and a.get("metric") == METRIC_ID and _number(a.get("threshold")) \
+                and 0 < a["threshold"] <= 1:
+            out["csi_threshold"].append(dict(a))
+        elif a.get("kind") == "binary_extent_rule" and isinstance(a.get("layer"), str) and a["layer"].strip() \
+                and a.get("op") in ("<=", ">=", "==") and _number(a.get("value")):
+            out["binary_extent_rule"].append(dict(a))
+    return out
+
+
+def record_sha256(rec: dict) -> str:
+    """The integrity hash of a validation record: SHA-256 over its canonical JSON without `record_sha256`."""
+    return hashlib.sha256(canonical(rec).encode("utf-8")).hexdigest()
+
+
+def canonical(rec: dict) -> str:
+    """The exact text the integrity hash is computed over (the twin database stores and re-hashes this text)."""
+    return json.dumps({k: v for k, v in rec.items() if k != "record_sha256"}, sort_keys=True, ensure_ascii=False)
+
+
+def record(score: dict, *, evidence_class: str, observed_source: Optional[dict] = None, run_bundle: Optional[dict] = None) -> dict:
     """The validation record of a score: what it is evidence of, and the acceptance it supports.
 
     `observed_source` (required for `independent_real`): {"source_id", "event", "event_date", "mapping_method",
     "licence", "authorisation"} — all non-empty. `run_bundle` (the pe-flood-bundle/1 of the run being scored, required
-    for `independent_real`): the observed extent must be neither one of its inputs nor one of its products.
+    for `independent_real`): the scored prediction must be exactly one PRODUCT of that run (its layer is the index the
+    rule is applied to) and the observed extent must be neither one of its inputs nor one of its files.
 
-    `rule_approval` — the Project Owner's recorded approval of the BINARY-EXTENT RULE used (`score["rule"]`: which
-    operator and value turn a screening index into flooded / not flooded): {"decision_id", "approved_by",
-    "approved_on", "rule": {"op", "value"}}, all non-empty, its rule equal to the rule scored. The products are indices,
-    not extents, and no such rule is approved (20-m8-flood-hazard-screening.md §1.7.1 item 9). Without it a comparison
-    with a real observation is recorded as EXPLORATORY: the counts and the CSI are reported, the acceptance stays
-    NOT VERIFIED and `real_world_validation` stays False — this function never turns an engineer's choice of rule,
-    or the provisional threshold, into a formal PASS / FAIL. With it the result is PASS / FAIL against the threshold,
-    which is still recorded as provisional; acceptance itself remains the Project Owner's.
-    """
+    There is NO approval argument and NO threshold argument. The record is FORMAL (PASS / FAIL, against the approved
+    threshold) only when `load_owner_approvals()` lists exactly one approved CSI threshold and an approval of exactly
+    the rule scored — layer, operator and value. Otherwise a real comparison is EXPLORATORY: counts and CSI are
+    reported, the acceptance is NOT VERIFIED, `real_world_validation` is False, `threshold` is None (the provisional
+    0.5 is named and not applied) and `missing_approvals` says what the Owner has not approved. Acceptance of a flood
+    product remains the Project Owner's, and registration in the twin is verified again there."""
     if evidence_class not in EVIDENCE_CLASSES:
         raise EvidenceRefused(f"evidence class {evidence_class!r} is not one of {EVIDENCE_CLASSES}")
     out = {"format": RECORD_FORMAT, "metric": "Critical Success Index = hits / (hits + misses + false alarms)",
-           "threshold": threshold, "threshold_status": "provisional (05 §6.7)", "evidence_class": evidence_class,
-           "score": score}
+           "metric_id": METRIC_ID, "threshold": None,
+           "threshold_status": f"no threshold applied — the {PROVISIONAL_CSI_THRESHOLD} of 05 §6.7 is PROVISIONAL and has "
+                               "no Project Owner approval",
+           "evidence_class": evidence_class, "score": score}
     if evidence_class == "synthetic_fixture":
         out.update(acceptance=NOT_VERIFIED, real_world_validation=False,
                    statement="SYNTHETIC fixture: a test of the software only — not an observation, not validation of any "
                              "flood product")
     else:
-        need = ("source_id", "event", "event_date", "mapping_method", "licence", "authorisation")
         src = observed_source or {}
-        lacking = [k for k in need if not str(src.get(k) or "").strip()]
+        lacking = [k for k in _OBSERVED_SOURCE_FIELDS if not str(src.get(k) or "").strip()]
         if lacking:
             raise EvidenceRefused(f"an independent observed extent must record {lacking}")
         if run_bundle is None:
@@ -186,34 +250,50 @@ def record(score: dict, *, evidence_class: str, observed_source: Optional[dict] 
         if obs_sha in used or obs_sha == score["predicted"]["sha256"]:
             raise EvidenceRefused("the observed extent is an input or a product of the run being scored: a model is not "
                                   "validated against itself or against the data it was built from")
-        if score["predicted"]["sha256"] not in {f["sha256"] for f in run_bundle.get("files", {}).values()}:
-            raise EvidenceRefused("the scored prediction is not a product of the named run")
+        mine = [p for p in run_bundle.get("products", []) if p.get("sha256") == score["predicted"]["sha256"]]
+        if len(mine) != 1 or run_bundle.get("files", {}).get(mine[0].get("path"), {}).get("sha256") != mine[0]["sha256"]:
+            raise EvidenceRefused("the scored prediction is not a product of the named run (exactly one product of the "
+                                  "run's bundle must have its checksum)")
+        product = mine[0]
+        rule = {"layer": product["layer"], "op": score["rule"]["op"], "value": score["rule"]["value"]}
+        out.update(observed_source={k: str(src[k]) for k in _OBSERVED_SOURCE_FIELDS}, rule=rule,
+                   product={"layer": product["layer"], "county_iso": product.get("county_iso"),
+                            "scenario_id": (product.get("scenario") or {}).get("id"), "path": product.get("path"),
+                            "sha256": product["sha256"]},
+                   run={"run_id": run_bundle.get("run_id"), "bundle_sha256": run_bundle.get("bundle_sha256"),
+                        "model": run_bundle.get("model")})
         if score["csi"] is None:
             out.update(acceptance=NOT_VERIFIED, real_world_validation=False,
                        statement="CSI UNDEFINED: neither raster has a flooded cell in the compared area — no skill is measured")
-        elif rule_approval is None:
-            out.update(acceptance=NOT_VERIFIED, real_world_validation=False, result_class="exploratory",
-                       observed_source=dict(src), run_id=run_bundle.get("run_id"),
-                       statement=f"EXPLORATORY: CSI {score['csi']:.4f} against an independently mapped extent, under a "
-                                 "binary-extent rule that has NO recorded Project Owner approval — reported, not a "
-                                 "validation result and not compared with the provisional threshold for acceptance")
         else:
-            need_a = ("decision_id", "approved_by", "approved_on")
-            lacking = [k for k in need_a if not str((rule_approval or {}).get(k) or "").strip()] \
-                if isinstance(rule_approval, dict) else list(need_a)
-            if lacking:
-                raise EvidenceRefused(f"the approval of the binary-extent rule must record {lacking}")
-            approved = rule_approval.get("rule")
-            if not isinstance(approved, dict) or approved.get("op") != score["rule"].get("op") \
-                    or not isinstance(approved.get("value"), (int, float)) or isinstance(approved.get("value"), bool) \
-                    or float(approved["value"]) != float(score["rule"]["value"]):
-                raise EvidenceRefused("the approved binary-extent rule is not the rule that was scored: "
-                                      f"approved {approved!r}, scored {score['rule']!r}")
-            ok = score["csi"] >= threshold
-            out.update(acceptance="PASS" if ok else "FAIL", real_world_validation=True, result_class="formal",
-                       observed_source=dict(src), run_id=run_bundle.get("run_id"), rule_approval=dict(rule_approval),
-                       statement=f"CSI {score['csi']:.4f} {'≥' if ok else '<'} {threshold} (provisional threshold) against an "
-                                 "independently mapped extent, under the Owner-approved binary-extent rule "
-                                 f"{rule_approval['decision_id']}")
-    out["record_sha256"] = hashlib.sha256(json.dumps(out, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            approvals = load_owner_approvals()
+            thresholds = approvals["csi_threshold"]
+            rules = [a for a in approvals["binary_extent_rule"]
+                     if a["layer"] == rule["layer"] and a["op"] == rule["op"] and float(a["value"]) == float(rule["value"])]
+            missing = []
+            if len(thresholds) != 1:
+                missing.append("csi_threshold: no Project Owner approval of a CSI threshold for formal acceptance is recorded"
+                               if not thresholds else "csi_threshold: more than one approved threshold is recorded — ambiguous")
+            if len(rules) != 1:
+                missing.append(f"binary_extent_rule: no Project Owner approval of the rule scored ({rule['layer']} "
+                               f"{rule['op']} {rule['value']:g}) is recorded" if not rules
+                               else "binary_extent_rule: the rule scored is approved more than once — ambiguous")
+            if missing:
+                out.update(acceptance=NOT_VERIFIED, real_world_validation=False, result_class="exploratory",
+                           missing_approvals=missing,
+                           statement=f"EXPLORATORY: CSI {score['csi']:.4f} against an independently mapped extent. Reported, "
+                                     "not a validation result and not an acceptance: " + "; ".join(missing))
+            else:
+                threshold = float(thresholds[0]["threshold"])
+                ok = score["csi"] >= threshold
+                out.update(acceptance="PASS" if ok else "FAIL", real_world_validation=True, result_class="formal",
+                           threshold=threshold,
+                           threshold_status=f"approved by the Project Owner ({thresholds[0]['id']}: {thresholds[0]['reference']})",
+                           approvals={"registry": {"path": approvals["path"], "sha256": approvals["sha256"]},
+                                      "csi_threshold": thresholds[0], "binary_extent_rule": rules[0]},
+                           statement=f"FORMAL {'PASS' if ok else 'FAIL'}: CSI {score['csi']:.4f} {'≥' if ok else '<'} {threshold:g} "
+                                     f"(threshold approval {thresholds[0]['id']}) against an independently mapped extent, "
+                                     f"under the binary-extent rule approval {rules[0]['id']} — as listed in "
+                                     f"{approvals['path']}; the twin verifies both against its own registry")
+    out["record_sha256"] = record_sha256(out)
     return out

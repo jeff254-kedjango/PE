@@ -157,4 +157,44 @@ def build_business(client, db_session, tag: str, owner: str, manager: str, staff
     db_session.add(approval)
     db_session.commit()
     w["approval_id"] = str(approval.id)
+    _operations_records(client, w, tag)
     return w
+
+
+C9_SUPPLIER, C9_SUPPLIER_CONTACT = "c9-private-supplier", "c9-private-supplier-contact"
+C9_COST_CENTS = 7654321
+
+
+def _operations_records(client, w: dict, tag: str) -> None:
+    """M9 / WP-C9: the private operations records a business holds — a supplier with a cost price, a ledger, an
+    hours exception, an ended offer, a customer's basket and a shop order. No listing is added (the public
+    storefront of the WP-C8 suites stays what it was)."""
+    owner, buyer, shop_id, listing_id = w["owner"], w["buyer"], w["shop_id"], w["listing_id"]
+    r = client.post(f"{API}/businesses/{w['business_id']}/suppliers", headers=auth(owner),
+                    json={"name": f"{C9_SUPPLIER} {tag}", "contact_name": f"{C9_SUPPLIER_CONTACT} {tag}"})
+    assert r.status_code == 201, r.text
+    w["supplier_id"] = r.json()["id"]
+    r = client.put(f"{API}/businesses/{w['business_id']}/suppliers/{w['supplier_id']}/prices", headers=auth(owner),
+                   json={"listing_id": listing_id, "cost_cents": C9_COST_CENTS})
+    assert r.status_code == 200, r.text
+    w["price_id"] = r.json()["prices"][0]["id"]
+    w["on_date"] = "2026-12-25"
+    r = client.put(f"{API}/shops/{shop_id}/hours/exceptions/{w['on_date']}", json={"closed": True},
+                   headers=auth(owner))
+    assert r.status_code == 200, r.text
+    ends = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+    r = client.post(f"{API}/shops/{shop_id}/offers", headers=auth(owner),
+                    json={"name": f"c9 ended offer {tag}", "kind": "percent", "percent_off": 5, "ends_at": ends})
+    assert r.status_code == 201, r.text
+    w["offer_id"] = r.json()["id"]
+    assert client.post(f"{API}/shops/{shop_id}/offers/{w['offer_id']}/end", headers=auth(owner)).status_code == 200
+    body = {"listing_id": listing_id, "quantity": 1}
+    assert client.put(f"{API}/shops/{shop_id}/basket/items", json=body, headers=auth(buyer)).status_code == 200
+    r = client.post(f"{API}/shops/{shop_id}/basket/checkout", json={"fulfilment_method": "collection"},
+                    headers={**auth(buyer), **idem(f"c9-checkout-{tag}")})
+    assert r.status_code == 201, r.text
+    w["shop_order_id"] = r.json()["id"]
+    r = client.put(f"{API}/shops/{shop_id}/basket/items", json=body, headers=auth(buyer))    # … and a new basket
+    assert r.status_code == 200, r.text
+    w["basket_id"] = r.json()["basket_id"]
+    w["variant_id"] = "c9-no-such-variant"                # (no listing of these suites has variants)

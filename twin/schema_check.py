@@ -54,6 +54,10 @@ TABLES_BY_VERSION = {
     # contribution credential (contribution_row_security_findings below).
     # 23 (M8 flood screening): the register of flood screening products with their scenario contract.
     23: ("flood_product",),
+    # 24 (M8 closure): the Owner's approvals for formal flood validation (empty) and the validation evidence of a product.
+    24: ("flood_validation_approval", "flood_validation_evidence"),
+    # 25 (M9 landslide screening): the register of landslide terrain screening products — no validated state exists.
+    25: ("landslide_product",),
 }
 # The spatial indexes queries depend on: (version, index, table, access method).
 SPATIAL_INDEXES = (
@@ -66,6 +70,7 @@ SPATIAL_INDEXES = (
     (5, "ix_raster_asset_footprint", "raster_asset", "gist"),
     (6, "ix_m4_candidate_geom", "m4_candidate", "gist"),
     (23, "ix_flood_product_footprint", "flood_product", "gist"),
+    (25, "ix_landslide_product_footprint", "landslide_product", "gist"),
 )
 
 

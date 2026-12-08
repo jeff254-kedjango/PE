@@ -55,4 +55,35 @@ describe('MyRoles', () => {
     expect(role).toHaveTextContent('No shop is covered yet.');
     expect(screen.queryByTestId('my-role-shop-link')).not.toBeInTheDocument();
   });
+
+  // M9 / WP-C9: each shop an authority covers links to that shop's operations page (navigation only — the
+  // page itself asks the backend what the caller may do there).
+  it('each shop row has a “Run the shop” link to that shop’s operations', () => {
+    renderTeam(
+      <MyRoles
+        data={myMemberships([
+          authority({ shops: [{ shop_id: SHOP, name: 'Mama Mboga Kiambu' }, { shop_id: 'shop-2', name: 'Mama Mboga Westlands' }] }),
+          authority({ business_id: 'biz-2', business_name: 'Duka Mpya', role: 'staff', duty_profile: 'cashier', membership_id: 'm-2',
+            shop_id: 'shop-9', shops: [{ shop_id: 'shop-9', name: 'Duka Mpya Thika' }] }),
+        ], OWNER)}
+        profiles={PROFILES}
+      />,
+    );
+    const [owner, staff] = screen.getAllByTestId('my-role');
+    const ownerLinks = within(owner).getAllByTestId('my-role-shop-ops');
+    expect(ownerLinks.map((l) => l.getAttribute('href'))).toEqual([`/trade/sell/shops/${SHOP}`, '/trade/sell/shops/shop-2']);
+    expect(ownerLinks.map((l) => l.textContent)).toEqual(['Run the shop Mama Mboga Kiambu', 'Run the shop Mama Mboga Westlands']);
+    expect(within(staff).getByTestId('my-role-shop-ops')).toHaveAttribute('href', '/trade/sell/shops/shop-9');
+    // One per shop row, next to (not instead of) the permissions link.
+    expect(screen.getAllByTestId('my-role-shop-ops')).toHaveLength(3);
+    expect(screen.getAllByTestId('my-role-shop-link')).toHaveLength(3);
+    for (const item of screen.getAllByRole('listitem').filter((li) => li.closest('.team__shops'))) {
+      expect(within(item).getAllByTestId('my-role-shop-ops')).toHaveLength(1);
+    }
+  });
+
+  it('an authority that covers no shop has no “Run the shop” link', () => {
+    renderTeam(<MyRoles data={myMemberships([authority({ shops: [] })])} />);
+    expect(screen.queryByTestId('my-role-shop-ops')).not.toBeInTheDocument();
+  });
 });

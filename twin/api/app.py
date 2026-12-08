@@ -37,7 +37,7 @@ from PE.twin.identity import keys as K
 from PE.twin.identity import matching as M
 from PE.twin.identity.admission import IdempotencyConflict
 
-from . import API_VERSION, audit, config, contributions, flood, limits, queries as Q, tiles3d
+from . import API_VERSION, audit, config, contributions, flood, landslide, limits, queries as Q, tiles3d
 from .auth import Principal, authenticate, reviewer
 from .errors import ApiError
 from .session_authority import SessionAuthority
@@ -1026,6 +1026,9 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
 
     # ---- M8: flood layers — coverage states and scenario metadata, never a hazard value (twin/api/flood.py) --------
     flood.register(app, settings, reading=reading, responses=_ERRORS)
+
+    # ---- M9: landslide layers — coverage states and product metadata, never a susceptibility value (twin/api/landslide.py)
+    landslide.register(app, settings, reading=reading, responses=_ERRORS)
 
     # ---- M7: CSV data contribution (twin/api/contributions.py) -----------------------------------------------------
     contributions.register(app, settings, engine=contribution_engine, reading=reading, rid=_rid, audit_fields=_audit_fields,

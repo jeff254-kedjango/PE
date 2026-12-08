@@ -2,7 +2,7 @@
 
 Three surfaces:
   * ``record_heartbeat`` — the 30-second ping from a browser watching a storefront. Upserts on
-    (shop_id, session_id): first ping INSERTS, subsequent pings UPDATE ``last_heartbeat_at``.
+    (shop_id, session_id, viewer): first ping INSERTS, subsequent pings UPDATE ``last_heartbeat_at``.
     Runs on both anonymous and signed-in viewers; ``viewer_uuid`` is None for anons.
   * ``count_live_viewers`` — the "big number on the card". A viewer is LIVE iff their last
     heartbeat is within ``LIVE_WINDOW_SECONDS`` (default 60s — 2 missed 30s pings). O(live rows).
@@ -18,7 +18,7 @@ The heartbeat contract:
     prevents an anonymous-then-authed session from stealing a de-anonymized history slot.
 
 O(1) complexity notes:
-  * Upsert is a UNIQUE-index lookup (ux_shop_view_events_shop_session) → SELECT + INSERT-or-UPDATE.
+  * Upsert is a UNIQUE-index lookup (ux_shop_view_events_shop_session_viewer) → SELECT + INSERT-or-UPDATE.
   * Live count is a range scan on (shop_id, last_heartbeat_at DESC) cut by the freshness window.
   * History is a range scan on (shop_id, viewed_at DESC) with a keyset cursor.
 None of these are proportional to all-time view volume.
@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from sqlalchemy import case, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -72,6 +73,31 @@ def _ensure_aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
+def _visit_row(db: Session, shop_id: str, session_id: str, viewer_uuid: Optional[str]) -> Optional[ShopViewEvent]:
+    """The row a heartbeat of ``viewer_uuid`` (None = not signed in) on this session refreshes, or None.
+
+    One row per (shop, session, viewer) — ux_shop_view_events_shop_session_viewer (2026-12-07). The session id is
+    the browser's and outlives a logout, so the same one arrives from different people and from signed-out visitors:
+
+      * a signed-in viewer: its OWN row of the session if there is one; otherwise the session's anonymous row — a
+        visit that began anonymously stays anonymous, whoever signs in later; otherwise None (a new visit of its own);
+      * an anonymous visitor: the session's anonymous row, or None. Never a signed-in person's row.
+
+    The predicate is the visitor policy of core/rls.py spelled out (``session_id = <its session> AND (viewer_uuid IS
+    NULL OR viewer_uuid = <principal>)``): on PostgreSQL the database enforces it whatever this query says; on SQLite
+    (no row security) this is what keeps one person's heartbeat off another person's row.
+    """
+    q = db.query(ShopViewEvent).filter(ShopViewEvent.shop_id == shop_id, ShopViewEvent.session_id == session_id)
+    if viewer_uuid is None:
+        return q.filter(ShopViewEvent.viewer_uuid.is_(None)).one_or_none()
+    return (
+        q.filter(or_(ShopViewEvent.viewer_uuid.is_(None), ShopViewEvent.viewer_uuid == viewer_uuid))
+        # At most two rows (the unique key): the viewer's own first, the anonymous one after it.
+        .order_by(case((ShopViewEvent.viewer_uuid.is_(None), 1), else_=0))
+        .first()
+    )
+
+
 def record_heartbeat(
     db: Session,
     *,
@@ -84,14 +110,17 @@ def record_heartbeat(
     last_lat: Optional[float] = None,
     last_lng: Optional[float] = None,
 ) -> HeartbeatOutcome:
-    """Upsert a view row for (shop_id, session_id). First heartbeat inserts; subsequent
-    heartbeats refresh ``last_heartbeat_at`` on the existing row.
+    """Upsert the view row of this viewer's visit (shop_id, session_id, viewer). First heartbeat
+    inserts; subsequent heartbeats refresh ``last_heartbeat_at`` on the existing row.
 
     Args:
-      shop_id, session_id: the composite key. Neither may be empty. session_id is capped at
-        64 chars to match the DB column and prevent a rogue client from padding.
+      shop_id, session_id: the composite key, with the viewer. Neither may be empty. session_id is
+        capped at 64 chars to match the DB column and prevent a rogue client from padding.
       viewer_uuid: the weespas ``sub`` if signed in, else None. Captured ONLY on the first
-        heartbeat; a signed-in reload of an anonymous session keeps the row anonymous.
+        heartbeat; a signed-in reload of an anonymous session keeps the row anonymous. Another
+        person (or a signed-out visitor) on a session id a signed-in person already used — a
+        shared browser — gets a row of its own; nobody refreshes or reads another person's row
+        (``_visit_row``).
       now: caller-supplied clock. Tests pass a fixed instant; the endpoint passes `datetime.
         now(timezone.utc)`.
       viewing_listing_id: §8 Chunk C+. The listing the visitor is looking at RIGHT NOW.
@@ -125,11 +154,8 @@ def record_heartbeat(
     if last_lat is None or last_lng is None:
         last_lat = last_lng = None
 
-    existing = (
-        db.query(ShopViewEvent)
-        .filter(ShopViewEvent.shop_id == shop_id, ShopViewEvent.session_id == session_id)
-        .one_or_none()
-    )
+    viewer_uuid = viewer_uuid or None      # normalize empty string → NULL
+    existing = _visit_row(db, shop_id, session_id, viewer_uuid)
     if existing is not None:
         existing.last_heartbeat_at = now
         # Overwrite unconditionally — including with None. This is the "latest wins" contract.
@@ -142,7 +168,7 @@ def record_heartbeat(
 
     row = ShopViewEvent(
         shop_id=shop_id,
-        viewer_uuid=viewer_uuid or None,   # normalize empty string → NULL
+        viewer_uuid=viewer_uuid,
         session_id=session_id,
         viewed_at=now,
         last_heartbeat_at=now,
@@ -155,17 +181,17 @@ def record_heartbeat(
     try:
         db.commit()
     except IntegrityError:
-        # Race: two heartbeats from the same session hit `SELECT ... one_or_none` before either
-        # committed. The unique index catches the second INSERT; roll back and treat the second
-        # arrival as a refresh (the FIRST committed insert now IS the row). Bounded retry
+        # Race: two heartbeats from the same session of the same viewer hit the SELECT before
+        # either committed. The unique index catches the second INSERT; roll back and treat the
+        # second arrival as a refresh (the FIRST committed insert now IS the row). Bounded retry
         # (a single retry is enough — a third racing insert would have to lose the unique-index
-        # coin toss again).
+        # coin toss again). The row that won is this viewer's own (the key includes the viewer),
+        # so it is visible to it under row security; anything else (e.g. the shop was deleted
+        # meanwhile: a foreign-key violation) is not this race and is raised as it came.
         db.rollback()
-        existing = (
-            db.query(ShopViewEvent)
-            .filter(ShopViewEvent.shop_id == shop_id, ShopViewEvent.session_id == session_id)
-            .one()
-        )
+        existing = _visit_row(db, shop_id, session_id, viewer_uuid)
+        if existing is None:
+            raise
         existing.last_heartbeat_at = now
         existing.viewing_listing_id = normalized_listing
         existing.last_lat = last_lat
@@ -186,8 +212,9 @@ def count_live_viewers(db: Session, *, shop_id: str, now: datetime) -> int:
     now = _ensure_aware(now)
     cutoff = now - timedelta(seconds=LIVE_WINDOW_SECONDS)
     # last_heartbeat_at is always the newest ping for each session (upsert semantics), so a
-    # simple COUNT is correct — no DISTINCT session_id needed, the unique index already made
-    # (shop_id, session_id) one-row-per-session.
+    # simple COUNT is correct — no DISTINCT needed, the unique index already made
+    # (shop_id, session_id, viewer) one row per viewer of a session (two people on one browser's
+    # session id are two viewers).
     return (
         db.query(ShopViewEvent)
         .filter(

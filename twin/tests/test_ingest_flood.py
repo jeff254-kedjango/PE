@@ -103,7 +103,7 @@ def test_upgrade_from_22_adds_only_the_flood_register_and_ends_as_a_fresh_instal
         before_rows = _digest(db, M3_TABLES + ("coverage_record", "provenance", "dataset_generation", "processing_run",
                                                "processing_input", "data_source"))
         before = catalog_lines(su)
-        assert db.migrate() == [23] and db.migrate() == []
+        assert db.migrate(23) == [23] and db.migrate(23) == []           # 0023 alone (later migrations: below)
         after = catalog_lines(su)
         assert {x for x in before - after if not x.startswith("acl ")} == set()   # nothing of the catalogue removed or replaced
         added = {x for x in after - before if not x.startswith("acl ")}
@@ -112,12 +112,25 @@ def test_upgrade_from_22_adds_only_the_flood_register_and_ends_as_a_fresh_instal
                                               "processing_input"))
         assert all(after_rows[t] == before_rows[t] for t in after_rows)   # every earlier record as it was
         assert q(db, "SELECT count(*) FROM data_source")[0][0] == before_rows["data_source"][0] + 1
+        fresh = new_twin(target=23)
+        fsu = fresh.superuser()
+        try:
+            assert catalog_lines(su) == catalog_lines(fsu)
+        finally:
+            fsu.dispose()
+        with su.connect() as c:
+            assert schema_check.findings(c, db.model, expected_version=23) == []
+        # … and on to this release (0024 — M8 closure — and what follows): as a fresh install, audited and ready
+        assert db.migrate()[0] == 24 and db.migrate() == []
         fresh = new_twin()
         fsu = fresh.superuser()
         try:
             assert catalog_lines(su) == catalog_lines(fsu)
         finally:
             fsu.dispose()
+        after_rows = _digest(db, M3_TABLES + ("coverage_record", "provenance", "dataset_generation", "processing_run",
+                                              "processing_input"))
+        assert all(after_rows[t] == before_rows[t] for t in after_rows)   # still every earlier record as it was
         with su.connect() as c:
             assert P.audit(c, db.model) == [] and schema_check.findings(c, db.model) == []
     finally:
@@ -239,14 +252,18 @@ REFUSALS = [
     (lambda d: _first(d).update(return_period=None), "field 'return_period' is missing"),
     (lambda d: _first(d)["validation"].update(status="VALIDATED"), "neither NOT VERIFIED nor MEASURED"),
     (lambda d: _first(d)["validation"].update(csi=0.9), "carries no score"),
-    (lambda d: measured(d, "flood_terrain_hand", _first(d)["county_iso"], 0.9, "synthetic_fixture"), "a synthetic fixture tests software"),
-    (lambda d: _first(d)["validation"].update(status="MEASURED", evidence_class="independent_real", csi=0.9), "reference of the validation record"),
+    # M8 closure: a bundle cannot declare its own validation — whatever evidence class, score or record reference it names
+    (lambda d: measured(d, "flood_terrain_hand", _first(d)["county_iso"], 0.9, "synthetic_fixture"), "a bundle cannot declare its own validation"),
+    (lambda d: _first(d)["validation"].update(status="MEASURED", evidence_class="independent_real", csi=0.9), "a bundle cannot declare its own validation"),
+    (lambda d: measured(d, "flood_terrain_hand", _first(d)["county_iso"], 0.9), "a bundle cannot declare its own validation"),
+    (lambda d: measured(d, "flood_terrain_hand", _first(d)["county_iso"], 0.2), "a bundle cannot declare its own validation"),
+    (lambda d: _first(d).update(coverage_state="validated_with_limitations"), "a validated state is never declared by a bundle"),
     (lambda d: _first(d)["validation"].update(method=""), "validation method is mandatory"),
     (lambda d: _first(d)["statements"].update(validated_hydraulic_model=True), "must state that it is not a validated hydraulic model"),
     (lambda d: _first(d)["statements"].update(site_level_depth=True), "not a site-level depth"),
     (lambda d: _first(d)["statements"].pop("authoritative_warning"), "not an authoritative warning"),
     (lambda d: _first(d).update(limitations=[]), "at least one limitation"),
-    (lambda d: _first(d).update(coverage_state="validated"), "is not the state its validation supports"),
+    (lambda d: _first(d).update(coverage_state="validated"), "a validated state is never declared by a bundle"),
     (lambda d: _first(d)["extent"].update(clipped_at_county_boundary=True), "not clipped at the county boundary"),
     (lambda d: _first(d).update(units="mm"), "is not the layer's unit"),
     (lambda d: _first(d).update(nodata=None), "field 'nodata' is missing"),
@@ -287,15 +304,28 @@ def test_an_edited_bundle_and_a_changed_file_are_refused(flood_run, tmp_path):
         F.load_bundle(run / "flood-bundle.json", run)
 
 
-def test_only_a_measured_independent_score_above_the_threshold_lifts_the_state():
+def test_no_declared_validation_lifts_the_state_only_a_verified_formal_pass_of_the_exact_product_does():
+    """M8 closure. Before it, MEASURED + independent_real + CSI >= 0.5 — four declared values — gave
+    'validated_with_limitations'. Now no declaration does, and the provisional 0.5 decides nothing."""
     p = {"validation": {"status": "NOT VERIFIED", "evidence_class": "none", "csi": None}}
     assert C.coverage_state_for(p) == "processed_awaiting_qc"
-    for status, cls, csi, want in (("MEASURED", "independent_real", 0.5, "validated_with_limitations"),
-                                   ("MEASURED", "independent_real", 0.93, "validated_with_limitations"),   # never plain 'validated'
-                                   ("MEASURED", "independent_real", 0.49, "processed_awaiting_qc"),
-                                   ("MEASURED", "synthetic_fixture", 1.0, "processed_awaiting_qc"),
-                                   ("NOT VERIFIED", "independent_real", 1.0, "processed_awaiting_qc")):
-        assert C.coverage_state_for({"validation": {"status": status, "evidence_class": cls, "csi": csi}}) == want
+    for status, cls, csi in (("MEASURED", "independent_real", 0.5), ("MEASURED", "independent_real", 0.93),
+                             ("MEASURED", "independent_real", 1.0), ("MEASURED", "independent_real", 0.49),
+                             ("MEASURED", "synthetic_fixture", 1.0), ("NOT VERIFIED", "independent_real", 1.0),
+                             ("FORMAL PASS", "independent_real", 1.0)):
+        assert C.coverage_state_for({"validation": {"status": status, "evidence_class": cls, "csi": csi}}) == "processed_awaiting_qc"
+    assert C.PROVISIONAL_CSI_THRESHOLD == 0.5 and not hasattr(C, "CSI_THRESHOLD")
+    # the only way up: an assessment of a formal PASS, verified against registry rows, of exactly this product and run
+    prod = {"sha256": "a" * 64, "run_id": "m8f-x", "validation": {"status": "NOT VERIFIED"}}
+    proof = {"verified": True, "result_class": "formal", "acceptance": "PASS", "product_sha256": "a" * 64, "run_id": "m8f-x",
+             "threshold_approval_uid": "t", "rule_approval_uid": "r"}
+    assert C.coverage_state_for(prod, proof) == "validated_with_limitations"          # never plain 'validated'
+    for broken in ({"verified": False}, {"verified": "yes"}, {"result_class": "exploratory"}, {"acceptance": "FAIL"},
+                   {"acceptance": "NOT VERIFIED"}, {"product_sha256": "b" * 64}, {"run_id": "m8f-y"}, {"threshold_approval_uid": None},
+                   {"rule_approval_uid": ""}):
+        assert C.coverage_state_for(prod, {**proof, **broken}) == "processed_awaiting_qc", broken
+    for not_a_proof in (None, True, "PASS", ["PASS"], {}):
+        assert C.coverage_state_for(prod, not_a_proof) == "processed_awaiting_qc"
     assert [C.resolution_label(r) for r in (10, 29.9, 30, 90)] == ["local", "local", "regional", "regional"]
 
 
@@ -441,39 +471,45 @@ def test_layer_states_can_be_recorded_without_any_product_and_never_overwrite_a_
     assert {r[3] for r in _current(flood_db, "flood_terrain_hand")} == {"processed_awaiting_qc"}
 
 
-def test_a_measured_independent_validation_is_the_only_way_to_a_validated_state(flood_db, flood_run):
+def test_a_declared_measured_validation_is_refused_and_never_reaches_a_validated_state(flood_db, flood_run):
+    """M8 closure. Before it this test ingested bundles DECLARING a measured CSI (0.31, then 0.62) and found the second
+    one 'validated_with_limitations'. A bundle cannot carry its own validation: each is refused whole, nothing is
+    written, and no state moves. (The way to a validated state — a verified formal PASS under the Project Owner's
+    registered approvals — is tests/test_flood_formal_validation.py.)"""
     ingest(flood_db, flood_run["bundle"])
-    # CSI below the provisional threshold: measured, recorded, and the state does not move
-    low = changed(flood_run["bundle"], lambda d: measured(d, "flood_terrain_hand", "KE-30", 0.31))
-    ingest(flood_db, low)
-    assert {r[3] for r in _current(flood_db, "flood_terrain_hand") if r[1] == "KE-30"} == {"processed_awaiting_qc"}
-    ok = changed(flood_run["bundle"], lambda d: measured(d, "flood_terrain_hand", "KE-30", 0.62))
-    ingest(flood_db, ok)
-    cov = _current(flood_db, "flood_terrain_hand")
-    assert {r[3] for r in cov if r[1] == "KE-30"} == {"validated_with_limitations"}       # still a regional screening product
-    assert {r[3] for r in cov if r[1] != "KE-30"} == {"processed_awaiting_qc"}            # one county's validation is not another's
-    assert {r[3] for r in _current(flood_db, "flood_terrain_sink_depth")} == {"processed_awaiting_qc"}
+    before = (q(flood_db, "SELECT count(*) FROM flood_product"), q(flood_db, "SELECT count(*) FROM coverage_record"),
+              q(flood_db, "SELECT count(*) FROM dataset_generation"))
+    for csi, cls in ((0.31, "independent_real"), (0.62, "independent_real"), (1.0, "independent_real"), (1.0, "synthetic_fixture")):
+        with pytest.raises(F.Refused, match="a bundle cannot declare its own validation"):
+            ingest(flood_db, changed(flood_run["bundle"], lambda d: measured(d, "flood_terrain_hand", "KE-30", csi, cls)))
+    assert before == (q(flood_db, "SELECT count(*) FROM flood_product"), q(flood_db, "SELECT count(*) FROM coverage_record"),
+                      q(flood_db, "SELECT count(*) FROM dataset_generation"))
+    assert {r[3] for r in _current(flood_db) if r[0] in C.PRODUCED_LAYERS and r[0] != IMERG} == {"processed_awaiting_qc"}
     assert q(flood_db, "SELECT validation_status, csi, validation_evidence_class, product_class, resolution_label FROM flood_product f "
                        "JOIN admin_unit u USING (admin_unit_uid) WHERE layer = 'flood_terrain_hand' AND u.code = 'KE-30' "
-                       "ORDER BY recorded_at") == [("NOT VERIFIED", None, "none", "regional_screening", "regional"),
-                                                   ("MEASURED", 0.31, "independent_real", "regional_screening", "regional"),
-                                                   ("MEASURED", 0.62, "independent_real", "regional_screening", "regional")]
+                       "ORDER BY recorded_at") == [("NOT VERIFIED", None, "none", "regional_screening", "regional")]
+    assert q(flood_db, "SELECT count(*) FROM flood_validation_evidence") == q(flood_db, "SELECT count(*) FROM flood_validation_approval") == [(0,)]
     assert _verify(flood_db) == {k: 0 for k in F.VERIFY}
-    # a synthetic score never reaches the database as validation: the bundle is refused before anything is written
-    n = q(flood_db, "SELECT count(*) FROM flood_product")
-    with pytest.raises(F.Refused, match="a synthetic fixture tests software"):
-        ingest(flood_db, changed(flood_run["bundle"], lambda d: measured(d, "flood_terrain_hand", "KE-30", 1.0, "synthetic_fixture")))
-    assert q(flood_db, "SELECT count(*) FROM flood_product") == n
-    # the verification finds a 'validated' coverage record that no measured product stands behind
+    # a 'validated' coverage record no formally proven product stands behind: the database refuses it from every writer …
+    by_hand = """INSERT INTO coverage_record (layer, admin_unit_uid, dimension, state, origin_basis, evaluated_at, evidence_ref)
+                 SELECT 'flood_terrain_twi', admin_unit_uid, 'quality', 'validated', '{external_reference}', now(), 'by hand'
+                   FROM admin_unit WHERE code = 'KE-31'"""
     su = flood_db.superuser()
     try:
-        with su.begin() as c:
-            c.execute(text("""INSERT INTO coverage_record (layer, admin_unit_uid, dimension, state, origin_basis, evaluated_at, evidence_ref)
-                              SELECT 'flood_terrain_twi', admin_unit_uid, 'quality', 'validated', '{external_reference}', now(), 'by hand'
-                                FROM admin_unit WHERE code = 'KE-31'"""))
+        for eng in (flood_db.worker(), flood_db.migration_engine(), su):
+            with pytest.raises(DBAPIError, match="twin flood: coverage"):
+                with eng.begin() as c:
+                    c.execute(text(by_hand))
+        assert _verify(flood_db) == {k: 0 for k in F.VERIFY}
+        with su.begin() as c:                                             # … and one forced in with the triggers switched off
+            c.execute(text("SET LOCAL session_replication_role = replica"))
+            c.execute(text(by_hand))
     finally:
         su.dispose()
-    assert _verify(flood_db)["flood_coverage_validated_without_measured_product"] == 1
+    found = _verify(flood_db)                                             # is found by the verification
+    assert found.pop("flood_coverage_validated_without_formal_proof") == 1 and found == {k: 0 for k in found}
+    assert set(F.VERIFY) >= {"flood_coverage_validated_without_formal_proof", "flood_products_declared_measured_without_formal_proof",
+                             "flood_validation_evidence_not_verified"}
 
 
 def test_a_flood_bundle_never_creates_geography_and_a_refusal_writes_nothing(twin, flood_run):

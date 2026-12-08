@@ -414,7 +414,11 @@ COMMERCE = RoleModel(
     # permission_decisions (M8 / WP-C8): the attribution of every sensitive action — actor, shop, permission, outcome,
     # approver. service_purpose_records (AC-C8-8): the purpose each cross-shop service operation recorded.
     append_only=("order_events", "receipts", "business_identity_events", "building_reviewer_designations",
-                 "permission_decisions", "service_purpose_records"),
+                 "permission_decisions", "service_purpose_records",
+                 # M9 / WP-C9 (core shop operations): the inventory ledger (every stock change: a mistake is corrected
+                 # by a compensating row), stock transfers, the publication history of a catalogue item, the price
+                 # snapshot of a shop order's lines and its fulfilment history.
+                 "inventory_ledger", "stock_transfers", "catalogue_events", "shop_order_lines", "shop_order_events"),
     # Written by the migration credential only (building_references designate-reviewer / withdraw-reviewer): no
     # runtime or service role can designate a reviewer, itself included.
     migration_only=("building_reviewer_designations",),
@@ -453,6 +457,23 @@ COMMERCE = RoleModel(
               APPEND_ONLY_TGTYPE),
         Guard("service_purpose_records", "trg_service_purpose_records_append_only", "commerce_append_only",
               APPEND_ONLY_TGTYPE),
+        # M9 / WP-C9 core shop operations (commerce/core/rls_operations.py OPERATIONS_GUARD_DDL), for every writer:
+        # the ledger, the transfers, the publication history, the order lines and the fulfilment history are
+        # append-only; a ledger row carries THE balance of the item it names, in its shop and business; a transfer
+        # joins two shop locations of ONE business; a shop order only makes a legal fulfilment move, keeps its price
+        # snapshot and is never deleted; a customer moves a variant's stock by what it ordered, no more; a member
+        # (not the Owner) edits a shop's profile and location details only — never its point or building association.
+        Guard("inventory_ledger", "trg_inventory_ledger_append_only", "commerce_append_only", APPEND_ONLY_TGTYPE),
+        Guard("inventory_ledger", "trg_inventory_ledger_guard", "inventory_ledger_guard", 1 | 2 | 4),
+        Guard("stock_transfers", "trg_stock_transfers_append_only", "commerce_append_only", APPEND_ONLY_TGTYPE),
+        Guard("stock_transfers", "trg_stock_transfers_guard", "stock_transfers_guard", 1 | 2 | 4),
+        Guard("catalogue_events", "trg_catalogue_events_append_only", "commerce_append_only", APPEND_ONLY_TGTYPE),
+        Guard("shop_order_lines", "trg_shop_order_lines_append_only", "commerce_append_only", APPEND_ONLY_TGTYPE),
+        Guard("shop_order_events", "trg_shop_order_events_append_only", "commerce_append_only", APPEND_ONLY_TGTYPE),
+        Guard("shop_orders", "trg_shop_orders_guard", "shop_orders_guard", 1 | 2 | 8 | 16),
+        Guard("listing_variants", "trg_listing_variants_party_write_guard", "listing_variants_party_write_guard",
+              ROW_BEFORE_UPDATE_TGTYPE),
+        Guard("shops", "trg_shops_member_write_guard", "shops_member_write_guard", ROW_BEFORE_UPDATE_TGTYPE),
     ),
     # PostGIS is not a trusted extension (superuser only); pg_trgm backs the search indexes.
     extensions=("postgis", "pg_trgm"),
@@ -468,6 +489,10 @@ COMMERCE_ROW_SECURITY = (
     "comment_likes", "ranking_entitlements", "idempotency_keys", "listing_inquiries", "building_reviewer_designations",
     # M8 / WP-C8: shop governance and the purpose log
     "memberships", "membership_invitations", "permission_approvals", "permission_decisions", "service_purpose_records",
+    # M9 / WP-C9: core shop operations
+    "shop_settings", "shop_opening_hours", "shop_hours_exceptions", "listing_variants", "catalogue_events", "offers",
+    "inventory_ledger", "suppliers", "supplier_prices", "stock_transfers", "baskets", "basket_lines", "shop_orders",
+    "shop_order_lines", "shop_order_events",
 )
 
 # The digital-twin spatial core (docs/insar-city-digital-twin/08-m2-spatial-foundation.md): its own
@@ -506,7 +531,13 @@ _TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publicatio
                      # requests, the independent references whose provenance cannot be verified
                      "twin_operator_designation", "restricted_read_request", "match_label_set_legacy",
                      # 0023 (M8 flood screening): the register of flood screening products and their scenario contract
-                     "flood_product")
+                     "flood_product",
+                     # 0024 (M8 closure): the Project Owner's approvals for formal flood validation, and the validation
+                     # evidence of a product (exploratory comparisons; a formal acceptance only under those approvals)
+                     "flood_validation_approval", "flood_validation_evidence",
+                     # 0025 (M9 landslide screening): the register of landslide terrain screening products (regional,
+                     # provisional, unvalidated — no row can claim a validation result)
+                     "landslide_product")
 # (ROW_BEFORE_UPDATE_DELETE_TGTYPE — the row guard on the mutable identity tables — is defined above.)
 # Deferred lineage checks: CONSTRAINT TRIGGER AFTER INSERT, FOR EACH ROW.
 ROW_AFTER_INSERT_TGTYPE = 1 | 4
@@ -592,9 +623,12 @@ TWIN = RoleModel(
     # twin_operator_designation (0021): the Owner's designations of reviewers / contributors — like an authority.
     # restricted_read_request (0021): written by the audited-read function (owner rights) only.
     # match_label_set_legacy (0021): the independent references whose provenance cannot be verified.
+    # flood_validation_approval (0024): the Project Owner's approvals of the CSI threshold and the binary-extent rule
+    # for formal flood validation — no runtime credential can approve its own evidence. EMPTY: nothing is approved.
     migration_only=("twin_schema_migrations", "twin_database_identity", "data_source", "identity_policy",
                     "match_validation", "match_config_promotion", "identity_operation_authority",
-                    "twin_operator_designation", "restricted_read_request", "match_label_set_legacy"),
+                    "twin_operator_designation", "restricted_read_request", "match_label_set_legacy",
+                    "flood_validation_approval"),
     guards=(
         *(Guard(t, f"trg_{t}_append_only", "twin_meta_append_only" if t == "twin_schema_migrations"
                 else "twin_append_only", APPEND_ONLY_TGTYPE) for t in _TWIN_APPEND_ONLY),
@@ -691,6 +725,21 @@ TWIN = RoleModel(
         Guard("contribution_submission", "trg_contribution_submission_verified_contributor", "twin_verified_filer_check",
               ROW_BEFORE_INSERT_TGTYPE),
         Guard("twin_operator_designation", "trg_twin_operator_designation_stamp", "twin_operator_designation_stamp",
+              ROW_BEFORE_INSERT_TGTYPE),
+        # 0024 (M8 closure): an approval is recorded only by the owner path; an evidence row is verified by the database
+        # when it is written (hash, exact product, independence, approvals in force, PASS / FAIL) and a FORMAL row only by
+        # the owner path; a flood coverage record says 'validated_with_limitations' only behind a verified formal PASS.
+        # A twin database without these lets a writer declare a flood layer validated.
+        Guard("flood_validation_approval", "trg_flood_validation_approval_check", "twin_flood_validation_approval_check",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("flood_validation_evidence", "trg_flood_validation_evidence_check", "twin_flood_validation_evidence_check",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("coverage_record", "trg_coverage_record_flood_validated", "twin_flood_coverage_validated_check",
+              ROW_BEFORE_INSERT_TGTYPE),
+        # 0025 (M9 landslide screening): no landslide layer has a validated state in this version — a coverage record
+        # that says 'validated' or 'validated_with_limitations' for one is refused, whoever writes it. A twin database
+        # without this lets a writer declare an unvalidated screening layer validated.
+        Guard("coverage_record", "trg_coverage_record_landslide_validated", "twin_landslide_coverage_never_validated",
               ROW_BEFORE_INSERT_TGTYPE),
     ),
     # PostGIS is not a trusted extension: the provisioning superuser creates it.

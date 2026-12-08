@@ -1,9 +1,12 @@
-"""Integration of the M8 flood SCREENING products into the twin database (migration 0023).
+"""Integration of the M8 flood SCREENING products into the twin database (migrations 0023, 0024).
 
     export TWIN_DATABASE_URL=postgresql+psycopg2://twin_worker@db:5432/twin
     python -m PE.twin.ingest_flood BUNDLE.json [--run-dir DIR]   # ingest (DIR: re-hash every product file first)
     python -m PE.twin.ingest_flood BUNDLE.json --verify-only     # post-ingestion verification only
     python -m PE.twin.ingest_flood --coverage-only               # only the states of layers without a product
+    python -m PE.twin.ingest_flood --validation-record RECORD.json                 # an EXPLORATORY comparison
+    python -m PE.twin.ingest_flood --validation-record RECORD.json --owner-path    # a FORMAL result (operator step:
+                                                                 # TWIN_MIGRATION_DATABASE_URL, the migration credential)
 
 BUNDLE.json is written by `cd dev && python3 -m flood run …` (format pe-flood-bundle/1, authenticated by the SHA-256
 it declares over its own content). Every product is checked against the flood contract (twin/flood_contract.py) BEFORE
@@ -11,16 +14,26 @@ anything is written — one product that breaks it refuses the whole bundle:
 
   * regional screening class; a grid of 30 m or coarser labelled "regional";
   * scenario and scenario date; return period "not established" unless established with its basis;
-  * validation NOT VERIFIED, or MEASURED with a CSI against an independent real event extent and its record;
+  * validation NOT VERIFIED — always. A bundle cannot declare its own validation: one that says MEASURED is refused;
   * the statements that it is not a hydraulic model, not a site-level depth, not a warning; its limitations;
   * a rainfall-forced product names exactly its own provider's source (providers are never substituted).
 
 What is written, in ONE transaction, as the runtime role, after the readiness gate:
   dataset_generation + publication_event · per county a processing_run ('derivation') with every hashed input and
   product · per layer × county a provenance row · the flood_product rows · coverage_record rows (ADR-0009) per
-  layer × county × dimension: a product's state from its validation ('processed_awaiting_qc' while NOT VERIFIED), and —
+  layer × county × dimension: a product's state is 'processed_awaiting_qc' (it is NOT VERIFIED when it is registered), and —
   for every flood layer × county that has NO product and no coverage record yet — the layer's recorded state
   (not acquired / unavailable, with the reason and the external dependency). Missing data is recorded as missing.
+
+Validation (M8 closure; migration 0024). RECORD.json is a pe-flood-validation/2 record of `python3 -m flood csi` for ONE
+registered product. `register_validation` checks it (complete, integrity hash, internally consistent), finds the exact
+product it names (generation = the run's bundle, checksum, run, model, layer, county, scenario), refuses an observation
+that is a file of the run, and writes a flood_validation_evidence row — which the DATABASE verifies again. An
+EXPLORATORY record is stored as such and changes no state. A FORMAL record is accepted only when the Project Owner's
+approvals of exactly its threshold and exactly its rule are in force in flood_validation_approval (EMPTY: none is), and
+only through the owner path; a verified formal PASS then appends the 'validated_with_limitations' coverage records of
+that layer × county for that generation, a formal FAIL never does. Nothing a record, a bundle or an operator DECLARES —
+a CSI, a threshold, a decision id, an approver — is believed.
 
 Nothing existing is changed: every table written is append-only. Re-ingesting a bundle is a no-op (keyed by its
 SHA-256). Rasters are not copied into the database (ADR-0001). The counties' administrative units must exist (they
@@ -37,7 +50,7 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from PE.twin import flood_contract as C
 
@@ -208,7 +221,7 @@ def ingest(engine, doc: dict, *, check_ready: bool = True) -> dict:
             for p in mine:
                 inputs.append({"r": run, "p": f"{C.STORAGE_AREA}:{p['path']}", "h": p["sha256"], "b": p["bytes"],
                                "role": "screening_product"})
-                state = C.coverage_state_for(p)
+                state = C.coverage_state_for(p)           # 'processed_awaiting_qc': a bundle validates nothing
                 v = p["validation"]
                 quality = {"product_class": p["product_class"], "resolution_label": p["resolution_label"], "units": p["units"],
                            "nodata": p["nodata"], "scenario": p["scenario"], "return_period": p["return_period"],
@@ -288,6 +301,132 @@ def record_unavailable(engine, *, check_ready: bool = True) -> dict:
         return {"coverage_records": record_layers_without_product(conn, units, evidence="flood contract (twin/flood_contract.py)")}
 
 
+def approvals_in_force(conn) -> list:
+    """The Project Owner's approvals for formal flood validation that are in force — read from the registry the
+    database holds (flood_validation_approval: migration-only, append-only, EMPTY until the Owner decides)."""
+    return [dict(r._mapping) for r in _x(conn, """
+        SELECT a.approval_uid::text AS approval_uid, a.kind, a.metric, a.threshold, a.rule_layer, a.rule_op, a.rule_value
+          FROM flood_validation_approval a
+         WHERE a.action = 'approve' AND twin_flood_approval_in_force(a.approval_uid, a.kind)""")]
+
+
+def register_validation(engine, record: dict, *, check_ready: bool = True) -> dict:
+    """Registers ONE validation record (pe-flood-validation/2) as evidence of the exact product it names. Raises Refused.
+
+    Exploratory → a flood_validation_evidence row; no state changes. Formal → only with the Owner's approvals of
+    exactly its threshold and rule in force in the registry, and only when `engine` is the owner path; a verified
+    formal PASS appends 'validated_with_limitations' coverage records for the product's layer × county × generation
+    (unless a verified formal FAIL of the same product exists); a formal FAIL withdraws such a state if it is current.
+    The database verifies the row again (twin_flood_evidence_refusal) and refuses the coverage records itself when
+    the proof is not there."""
+    from PE.twin import schema_check
+    try:
+        f = C.check_validation_record(record)
+    except C.ContractViolation as exc:
+        raise Refused(f"contract: {exc}") from exc
+    try:
+        with engine.begin() as conn:
+            if check_ready:
+                # the schema first; then, for a runtime session, that it holds no more than runtime privileges (the owner
+                # path — the migration credential — is not a runtime session and is not measured as one)
+                found = schema_check.findings(conn)
+                if not found and not _x(conn, "SELECT twin_flood_trusted_writer(session_user)").scalar():
+                    found = schema_check.ready(conn)
+                if found:
+                    raise Refused("twin database not ready: " + "; ".join(found[:8]))
+            have = _x(conn, "SELECT evidence_uid::text, result_class, acceptance FROM flood_validation_evidence "
+                            "WHERE record_sha256 = :h", h=f["record_sha256"]).first()
+            if have:
+                return {"evidence_uid": have[0], "registered": False, "status": "already registered",
+                        "result_class": have[1], "acceptance": have[2]}
+            rows = _x(conn, """
+                SELECT p.product_uid::text, p.generation_uid::text, p.admin_unit_uid::text, p.limitations,
+                       p.attributes #>> '{stats,valid_fraction_of_domain}', u.name
+                  FROM flood_product p JOIN admin_unit u USING (admin_unit_uid) JOIN dataset_generation g USING (generation_uid)
+                 WHERE g.source_system = :s AND g.manifest_sha256 = :b AND p.sha256 = :h AND p.run_id = :r AND p.layer = :l
+                   AND u.code = :c AND p.scenario_id = :sc AND p.model_id = :mi AND p.model_version = :mv""",
+                      s=SOURCE_SYSTEM, b=f["run"]["bundle_sha256"], h=f["product"]["sha256"], r=f["run"]["run_id"],
+                      l=f["product"]["layer"], c=f["product"]["county_iso"], sc=f["product"]["scenario_id"],
+                      mi=f["run"]["model_id"], mv=f["run"]["model_version"]).all()
+            if len(rows) != 1:
+                raise Refused("the record is not evidence for any registered product: no flood product of this database has "
+                              "exactly its checksum, run, generation (the run's bundle), model, layer, county and scenario")
+            product, gen, unit, limitations, frac, county = rows[0]
+            if _x(conn, """SELECT EXISTS (SELECT 1 FROM processing_run pr JOIN processing_input i USING (run_uid)
+                                           WHERE pr.generation_uid = CAST(:g AS uuid) AND i.sha256 = :o)
+                               OR EXISTS (SELECT 1 FROM flood_product p WHERE p.generation_uid = CAST(:g AS uuid) AND p.sha256 = :o)""",
+                  g=gen, o=f["observation_sha256"]).scalar():
+                raise Refused("the observation is an input or a product of the run being validated: a model is not validated "
+                              "against itself or against the data it was built from")
+            try:
+                fv = C.assess_validation(f, approvals_in_force(conn))
+            except C.ContractViolation as exc:
+                raise Refused(f"contract: {exc}") from exc
+            if f["result_class"] == "formal" and not _x(conn, "SELECT twin_flood_trusted_writer(session_user)").scalar():
+                raise Refused("a FORMAL validation result is registered only through the owner path (an operator step with "
+                              "the migration credential: --owner-path) — a runtime credential records exploratory "
+                              "comparisons only")
+            uid = _x(conn, """
+                INSERT INTO flood_validation_evidence (product_uid, generation_uid, bundle_sha256, run_id, product_sha256, model_id,
+                        model_version, record_format, record_sha256, record_text, evidence_class, result_class, acceptance,
+                        metric, rule_layer, rule_op, rule_value, threshold, hits, misses, false_alarms, compared_cells, csi,
+                        observation_sha256, observation_source, threshold_approval_uid, rule_approval_uid)
+                VALUES (CAST(:p AS uuid), CAST(:g AS uuid), :b, :r, :h, :mi, :mv, :fmt, :rh, :rt, :ec, :rc, :acc, :m, :rl, :ro,
+                        :rv, :thr, :hits, :misses, :fa, :cells, :csi, :oh, CAST(:os AS jsonb), CAST(:ta AS uuid), CAST(:ra AS uuid))
+                RETURNING evidence_uid::text""",
+                     p=product, g=gen, b=f["run"]["bundle_sha256"], r=f["run"]["run_id"], h=f["product"]["sha256"],
+                     mi=f["run"]["model_id"], mv=f["run"]["model_version"], fmt=C.VALIDATION_RECORD_FORMAT,
+                     rh=f["record_sha256"], rt=f["record_text"], ec=f["evidence_class"], rc=f["result_class"],
+                     acc=f["acceptance"], m=f["metric"], rl=f["rule"]["layer"], ro=f["rule"]["op"], rv=f["rule"]["value"],
+                     thr=f["threshold"], hits=f["hits"], misses=f["misses"], fa=f["false_alarms"], cells=f["compared_cells"],
+                     csi=f["csi"], oh=f["observation_sha256"], os=json.dumps(f["observation_source"]),
+                     ta=fv["threshold_approval_uid"], ra=fv["rule_approval_uid"]).scalar()
+            out = {"evidence_uid": uid, "registered": True, "product_uid": product, "result_class": f["result_class"],
+                   "acceptance": f["acceptance"], "csi": f["csi"], "coverage_records": 0,
+                   "coverage_state": "unchanged (an exploratory comparison is not a validation result)"
+                   if f["result_class"] != "formal" else "unchanged"}
+            if f["result_class"] != "formal":
+                return out
+            elevates = bool(_x(conn, "SELECT elevates FROM v_flood_formal_validation WHERE product_uid = CAST(:p AS uuid)",
+                               p=product).scalar())
+            current = [r[0] for r in _x(conn, "SELECT state::text FROM v_coverage_current WHERE layer = :l "
+                                              "AND admin_unit_uid = CAST(:u AS uuid) AND generation_uid = CAST(:g AS uuid)",
+                                        l=f["rule"]["layer"], u=unit, g=gen)]
+            state = C.coverage_state_for({"sha256": f["product"]["sha256"], "run_id": f["run"]["run_id"]}, fv) if elevates \
+                else "processed_awaiting_qc"
+            if len(current) != len(C.DIMENSIONS):
+                # the current coverage of the layer × county is another generation's (a later run): a validation of this
+                # product says nothing about that one
+                out["coverage_state"] = "unchanged (the product's generation is not the current coverage of its layer and county)"
+                return out
+            if state == "processed_awaiting_qc" and not set(current) & set(C.DISCLOSABLE_STATES):
+                out["coverage_state"] = "unchanged (no verified formal PASS without a formal FAIL: the state is not lifted)"
+                return out
+            if state != "processed_awaiting_qc" and set(current) == {state}:
+                out["coverage_state"] = f"unchanged (already {state})"
+                return out
+            r = f["rule"]
+            lims = [f"FORMAL {f['acceptance']}: CSI {f['csi']:.4f} against threshold {f['threshold']:g} (approval "
+                    f"{fv['threshold_approval_uid']}) under the binary-extent rule {r['layer']} {r['op']} {r['value']:g} "
+                    f"(approval {fv['rule_approval_uid']}); observation {f['observation_source']['source_id']}: "
+                    f"{f['observation_source']['event']} ({f['observation_source']['event_date']})",
+                    "one event, one rule: a regional SCREENING product — not a validated hydraulic model, not a site-level "
+                    "depth, not an authoritative warning"] + list(limitations or [])
+            cov = [{"l": r["layer"], "u": unit, "d": dim, "s": state,
+                    "f": None if dim != "geographic" or frac is None else min(1.0, max(0.0, float(frac))),
+                    "o": "{external_reference}", "g": gen,
+                    "e": f"flood validation evidence {uid}: record sha256 {f['record_sha256'][:16]}; {county}",
+                    "lim": _arr(lims)} for dim in C.DIMENSIONS]
+            _rows(conn, _COVERAGE_SQL, cov)
+            out.update(coverage_records=len(cov), coverage_state=state)
+            return out
+    except DBAPIError as exc:
+        detail = str(getattr(exc, "orig", None) or exc).strip().splitlines()[0]
+        if "twin flood:" in detail:                 # the database's own refusal (migration 0024)
+            raise Refused(f"database: {detail}") from exc
+        raise
+
+
 VERIFY = {
     "flood_products_without_hashed_file": """
         SELECT count(*) FROM flood_product f JOIN provenance p USING (provenance_uid)
@@ -296,12 +435,25 @@ VERIFY = {
     "flood_products_without_current_coverage": """
         SELECT count(*) FROM flood_product f
          WHERE NOT EXISTS (SELECT 1 FROM v_coverage_current c WHERE c.layer = f.layer AND c.admin_unit_uid = f.admin_unit_uid)""",
-    "flood_coverage_validated_without_measured_product": """
+    # a flood coverage record that says validated without a verified FORMAL PASS of a product of that layer, county and
+    # generation behind it (plain 'validated' is never supported: flood layers are regional screening)
+    "flood_coverage_validated_without_formal_proof": """
         SELECT count(*) FROM v_coverage_current c
          WHERE c.layer LIKE 'flood\\_%' AND c.state IN ('validated', 'validated_with_limitations')
-           AND NOT EXISTS (SELECT 1 FROM flood_product f WHERE f.layer = c.layer AND f.admin_unit_uid = c.admin_unit_uid
-                            AND f.generation_uid = c.generation_uid AND f.validation_status = 'MEASURED'
-                            AND f.validation_evidence_class = 'independent_real' AND f.csi >= 0.5)""",
+           AND (c.state = 'validated'
+                OR NOT EXISTS (SELECT 1 FROM v_flood_formal_validation v WHERE v.layer = c.layer
+                                AND v.admin_unit_uid = c.admin_unit_uid AND v.generation_uid = c.generation_uid AND v.elevates))""",
+    # a product that DECLARES a measured validation (a 0023 column) with no verified formal evidence row: a claim
+    "flood_products_declared_measured_without_formal_proof": """
+        SELECT count(*) FROM flood_product f
+         WHERE f.validation_status <> 'NOT VERIFIED'
+           AND NOT EXISTS (SELECT 1 FROM v_flood_formal_validation v WHERE v.product_uid = f.product_uid)""",
+    # an evidence row that does not verify (any more): altered, not of its product, an approval withdrawn, a formal row
+    # not written by the owner path
+    "flood_validation_evidence_not_verified": """
+        SELECT count(*) FROM flood_validation_evidence e
+         WHERE twin_flood_evidence_refusal(e) IS NOT NULL
+            OR (e.result_class = 'formal' AND NOT twin_flood_trusted_writer(e.recorded_by))""",
     "flood_rainfall_products_under_another_provider": """
         SELECT count(*) FROM flood_product f
          WHERE (f.layer = 'flood_rainfall_upstream_volume_tamsat_v3_1') <> (coalesce(f.scenario ->> 'rainfall_source_id', '') = 'rain.tamsat_v3_1')
@@ -326,18 +478,31 @@ def main(argv=None) -> int:
     ap.add_argument("--run-dir", type=Path, help="re-hash every file of the bundle in this run directory first")
     ap.add_argument("--verify-only", action="store_true")
     ap.add_argument("--coverage-only", action="store_true", help="record only the states of layers without a product")
+    ap.add_argument("--validation-record", type=Path, help="register a pe-flood-validation/2 record of ONE registered product "
+                    "(exploratory: stored, no state changes; formal: only under the Project Owner's registered approvals)")
+    ap.add_argument("--owner-path", action="store_true", help="with --validation-record: connect with the migration "
+                    "credential (TWIN_MIGRATION_DATABASE_URL) — the only path that registers a FORMAL result. It supplies "
+                    "no approval: approvals are rows of flood_validation_approval")
     a = ap.parse_args(argv)
-    if a.bundle is None and not (a.coverage_only or a.verify_only):
-        ap.error("a bundle is required unless --coverage-only or --verify-only is given")
+    if a.bundle is None and not (a.coverage_only or a.verify_only or a.validation_record):
+        ap.error("a bundle is required unless --coverage-only, --verify-only or --validation-record is given")
+    if a.owner_path and not a.validation_record:
+        ap.error("--owner-path is only for --validation-record")
     from PE.twin import db
     try:
-        eng = db.runtime_engine(verify=True, application_name="twin-ingest-flood")
+        eng = db.migration_engine() if a.owner_path else db.runtime_engine(verify=True, application_name="twin-ingest-flood")
     except (db.ConfigurationError, db.NotReady) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     try:
         out = {}
-        if a.coverage_only:
+        if a.validation_record:
+            try:
+                rec = json.loads(a.validation_record.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise Refused(f"validation record unreadable: {exc}") from exc
+            out["validation"] = register_validation(eng, rec, check_ready=a.owner_path)
+        elif a.coverage_only:
             out["coverage"] = record_unavailable(eng, check_ready=False)
         elif not a.verify_only:
             out["ingest"] = ingest(eng, load_bundle(a.bundle, a.run_dir), check_ready=False)

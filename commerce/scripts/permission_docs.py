@@ -42,6 +42,8 @@ PROPOSAL: dict[str, dict[str, str]] = {
         "shop_profile.storefront.read": A, "inventory.stock.read": A, "sales.order.read": A,
         "sales.order.negotiate": A, "sales.order.cancel": R, "sales.basket.manage": A,
         "customers.inquiry.read": A, "customers.inquiry.mark_read": A,
+        # M9 / WP-C9: the person at the counter may correct today's hours — with a Manager's approval
+        "shop_profile.hours.manage": R,
     },
     "cashier": {
         "sales.order.read": A,
@@ -50,11 +52,16 @@ PROPOSAL: dict[str, dict[str, str]] = {
     "stock_assistant": {
         "shop_profile.storefront.read": A, "inventory.stock.read": A, "inventory.stock.adjust": A,
         "inventory.transfer.manage": R,
+        # M9 / WP-C9: suppliers and their prices are the business's private records — proposed to stay with the
+        # Owner and the Manager (an explicit "denied", so that the Owner sees the cell)
+        "inventory.supplier.manage": D,
     },
     "catalogue_assistant": {
         "shop_profile.storefront.read": A, "catalogue.listing.create": A, "catalogue.listing.update": A,
         "catalogue.listing.delete": R, "catalogue.variant.manage": A, "catalogue.publish": R,
         "catalogue.discount.manage": R, "catalogue.promotion.manage": R,
+        # M9 / WP-C9: the shop's published profile (name, description, media) — with a Manager's approval
+        "shop_profile.profile.update": R,
     },
     "customer_assistant": {
         "customers.inquiry.read": A, "customers.inquiry.mark_read": A, "customers.presence.read": A,
@@ -63,6 +70,9 @@ PROPOSAL: dict[str, dict[str, str]] = {
     },
     "fulfilment_assistant": {
         "sales.order.read": A, "sales.order.cancel": R, "sales.fulfilment.update": A, "inventory.stock.read": A,
+        # M9 / WP-C9: branch settings (timezone, collection / delivery offered, preparation time) — proposed to stay
+        # with the Owner and the Manager (an explicit "denied", so that the Owner sees the cell)
+        "shop_profile.settings.manage": D,
     },
 }
 

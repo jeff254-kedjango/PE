@@ -31,6 +31,15 @@ from PE.commerce.schemas import catalog as schemas
 from PE.commerce.services import businesses, proximity
 
 
+class ListingHasVariants(Exception):
+    """M9 (WP-C9): the listing has variants — its stock lives on them and moves per variant
+    (POST /shops/{shop_id}/inventory/adjustments), never through the single-listing stock endpoint (router → 409)."""
+
+
+def _business_id(db: Session, shop_id: str) -> str:
+    return db.query(Shop.business_id).filter(Shop.id == shop_id).scalar()
+
+
 class ShopUnmapped(Exception):
     """The caller's shop has no point yet (location_status 'unmapped'): a listing carries its shop's
     position — the proximity feed is built on it — so it cannot be created there (router → 409)."""
@@ -64,14 +73,17 @@ def _owned_shop(db: Session, shop_id: str, user_uuid: str) -> Shop | None:
     )
 
 
-def _owned_listing(db: Session, listing_id: str, user_uuid: str) -> Listing | None:
-    """The listing, only if owned by user_uuid; else None."""
-    return (
+def _owned_listing(db: Session, listing_id: str, user_uuid: str, *, for_update: bool = False) -> Listing | None:
+    """The listing, only if owned by user_uuid; else None. ``for_update``: its row is locked until the
+    transaction ends and read as it is NOW (PostgreSQL ``FOR UPDATE OF listings``; a no-op on SQLite)."""
+    query = (
         db.query(Listing)
         .join(Seller, Listing.seller_id == Seller.id)
         .filter(Listing.id == listing_id, Seller.user_uuid == user_uuid)
-        .one_or_none()
     )
+    if for_update:
+        query = query.populate_existing().with_for_update(of=Listing)
+    return query.one_or_none()
 
 
 # ----------------------------- writes -----------------------------
@@ -156,6 +168,16 @@ def create_listing(
     # Inherit the shop's position (buyers see "selling from that building").
     proximity.set_location(listing, shop.lat, shop.lng)
     db.add(listing)
+    if not is_post:
+        # M9 (WP-C9): the listing is a catalogue item, PUBLISHED at once as before; its starting quantity is the
+        # opening balance of its inventory ledger and its history says who created it.
+        from PE.commerce.services import catalogue_items, inventory
+        db.flush()
+        inventory.record_opening(db, business_id=str(shop.business_id), shop_id=str(shop.id),
+                                 listing_id=str(listing.id), variant_id=None, quantity=int(listing.stock_qty),
+                                 actor_user_uuid=user_uuid, actor_kind="owner")
+        catalogue_items.record_event(db, listing, str(shop.business_id), "created", actor_user_uuid=user_uuid,
+                                     actor_role="owner", to_status=listing.catalogue_status)
     db.commit()
     db.refresh(listing)
     return listing
@@ -236,14 +258,21 @@ def adjust_stock(
     """POS stock change on the caller's listing. Returns None if not owned (router → 404).
     ``stock_qty`` sets an absolute count; ``delta`` applies a relative change clamped at 0
     (selling the last unit lands on exactly 0 — which hides it from the buyer feed)."""
-    listing = _owned_listing(db, listing_id, user_uuid)
+    # M9 (WP-C9, F-22): the row is LOCKED while the new count is computed (two concurrent deltas cannot lose an
+    # update) and the change leaves its inventory-ledger row in the same transaction.
+    listing = _owned_listing(db, listing_id, user_uuid, for_update=True)
     if listing is None:
         return None
+    if listing.has_variants:
+        db.rollback()
+        raise ListingHasVariants()
     if body.stock_qty is not None:
-        listing.stock_qty = body.stock_qty
+        new_qty = body.stock_qty
     else:
         # delta path — schema guarantees exactly one of the two is set.
-        listing.stock_qty = max(0, listing.stock_qty + body.delta)
+        new_qty = max(0, listing.stock_qty + body.delta)
+    from PE.commerce.services import inventory
+    inventory.record_listing_set(db, listing, new_qty, reason="manual_adjustment", actor_user_uuid=user_uuid)
     db.commit()
     db.refresh(listing)
     return listing
@@ -309,8 +338,11 @@ def soft_delete_listing(db: Session, user_uuid: str, listing_id: str) -> bool:
     listing = _owned_listing(db, listing_id, user_uuid)
     if listing is None:
         return False
-    if listing.is_active:
+    if listing.is_active or listing.catalogue_status != "removed":
         listing.is_active = False
+        # M9 (WP-C9): 'removed' in the catalogue workflow (not publishable again), with who removed it.
+        from PE.commerce.services import catalogue_items
+        catalogue_items.record_removed(db, listing, user_uuid)
         db.commit()
     return True
 
@@ -497,16 +529,27 @@ def bulk_update_stock(db: Session, user_uuid: str, csv_text: str) -> BulkStockRe
     # Resolve caller ownership in ONE indexed query. Anything the caller submitted that's not
     # in this set gets silently skipped (no cross-owner existence leak).
     listing_ids = [lid for _, lid, _ in rows]
+    # M9 (WP-C9, F-22): the rows are LOCKED (in id order) for the whole upload, and every count that changes leaves
+    # its inventory-ledger row in the same transaction.
     owned = {
         li.id: li
         for li in (
             db.query(Listing)
             .join(Seller, Listing.seller_id == Seller.id)
             .filter(Seller.user_uuid == user_uuid, Listing.id.in_(listing_ids))
+            .order_by(Listing.id)
+            .populate_existing().with_for_update(of=Listing)
             .all()
         )
     }
+    for line_no, lid, _qty in rows:
+        li = owned.get(lid)
+        if li is not None and li.has_variants:
+            db.rollback()
+            raise BulkStockError(f"line {line_no}: listing {lid!r} has variants — its stock is set per variant")
 
+    from PE.commerce.services import inventory
+    business_ids: dict[str, str] = {}
     updated_ids: list[str] = []
     skipped = 0
     for _line, lid, qty in rows:
@@ -514,7 +557,10 @@ def bulk_update_stock(db: Session, user_uuid: str, csv_text: str) -> BulkStockRe
         if li is None:
             skipped += 1
             continue
-        li.stock_qty = qty
+        if li.shop_id not in business_ids:
+            business_ids[li.shop_id] = _business_id(db, li.shop_id)
+        inventory.record_listing_set(db, li, qty, reason="bulk_update", actor_user_uuid=user_uuid,
+                                     business_id=business_ids[li.shop_id])
         updated_ids.append(lid)
     db.commit()
 
@@ -583,7 +629,8 @@ def public_visible_listings(shop: Shop) -> list[Listing]:
     or inactive item is hidden; a plain post (no inventory) stays visible while active."""
     return [
         li for li in shop.listings
-        if li.is_active and (li.post_kind == POST_KIND_POST or li.stock_qty > 0)
+        # M9 (F-21): active AND published — a draft or withdrawn item is in no public storefront
+        if li.is_public and (li.post_kind == POST_KIND_POST or li.stock_qty > 0)
     ]
 
 

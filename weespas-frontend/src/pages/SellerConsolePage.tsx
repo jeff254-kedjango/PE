@@ -27,6 +27,7 @@ import RankingCard from '../components/trade/seller/RankingCard';
 import ViewingCard from '../components/trade/seller/ViewingCard';
 import WeesStockCard from '../components/trade/seller/WeesStockCard';
 import TeamNav from '../components/trade/seller/team/TeamNav';
+import OpsNav from '../components/trade/seller/ops/OpsNav';
 import '../components/trade/seller/team/team.css';
 import PageMeta from '../components/ui/PageMeta';
 import type { ListingOut, ShopOut } from '../api/commerce';
@@ -73,6 +74,9 @@ const SellerConsolePage: React.FC = () => {
         {/* M8 / WP-C8: staff and roles. Drawn from the backend's introspection — nothing for a person the
             backend lists no authority (and no waiting invitation) for. */}
         <TeamNav session={session} />
+        {/* M9 / WP-C9: core shop operations — one entry per shop (and per business, for suppliers) the backend
+            lists an authority in force for. Navigation only: each page asks the backend what the caller may do. */}
+        <OpsNav session={session} />
       </header>
 
       {sessionLoading && <p className="seller-console__state">Connecting…</p>}

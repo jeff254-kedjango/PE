@@ -141,7 +141,7 @@ def visible_listings_by_ids(
     _, distance = within_clause(db, lat, lng, 1.0)  # radius arg unused; we only take the distance expr
     filters = [
         Listing.id.in_(listing_ids),
-        Listing.is_active.is_(True),
+        Listing.is_public_clause(),   # active AND published (M9: a draft / withdrawn item is in no public lane)
         _buyable_or_post(),  # a sold-out product is dropped; a boosted post is allowed
     ]
     kind_pred = _kind_predicate(kind)
@@ -166,7 +166,7 @@ def search_listings(
     now = now or datetime.now(timezone.utc)
     predicate, distance = within_clause(db, lat, lng, radius_m)
     filters = [
-        Listing.is_active.is_(True),
+        Listing.is_public_clause(),   # active AND published (M9: a draft / withdrawn item is in no public lane)
         _buyable_or_post(),  # products need stock; posts (no inventory) are always shown
         _not_expired_story(now),
         predicate,

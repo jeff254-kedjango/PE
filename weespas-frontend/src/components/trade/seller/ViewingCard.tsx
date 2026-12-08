@@ -242,8 +242,10 @@ const ViewingCard: React.FC<ViewingCardProps> = ({ session, shop }) => {
             )}
             {live.data && live.data.items.length > 0 && (
               <ul className="viewing-card__viewers" aria-label="Live viewers">
+                {/* One row per (session, viewer): the backend keeps a shop-view row per (shop, session_id,
+                    viewer), so two viewers can share a session_id — the session alone is not a unique key. */}
                 {live.data.items.map((v) => (
-                  <ViewerRow key={v.session_id} v={v} />
+                  <ViewerRow key={`${v.session_id}:${v.viewer_uuid ?? ''}`} v={v} />
                 ))}
               </ul>
             )}

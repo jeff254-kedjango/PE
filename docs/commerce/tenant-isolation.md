@@ -149,6 +149,25 @@ here as dated history — it is no longer an application-only guarantee):
    visitor whose heartbeat reuses a `session_id` another signed-in visitor already used for the same shop gets
    HTTP 500 — the other visitor's row is invisible under row security, the insert meets the unique index and the
    retry finds no row (`services/shop_views.py` `record_heartbeat`). Nothing leaks; the caller's own heartbeat fails.
+   **Engineering correction, 2026-12-07 (after `fa1fc89`; the text above is kept as the record of 2026-12-06).**
+   The session id is the *browser's* (localStorage): it survives a logout and the next person's login, so the same
+   id legitimately arrives from two people, and from a signed-out visitor after a signed-in one (that variant
+   failed with the same 500). The unique key was (shop, session id); it is now (shop, session id, viewer) —
+   `ux_shop_view_events_shop_session_viewer` on `(shop_id, session_id, COALESCE(viewer_uuid, ''))`, the anonymous
+   viewer counting as one more viewer. The policies of `shop_view_events` (§2) are unchanged, and so are the grants
+   and roles: a visitor still reaches only the row of its session that is anonymous or its own, and now that row
+   can always exist. What each party can observe: the second visitor gets exactly the answer of a first visit
+   (`was_new_visit: true`, then refreshes) whether or not somebody else used the id — no error, no field and no
+   difference in outcome reveals the other row; it cannot read, update or be attributed that row (PostgreSQL
+   refuses; on SQLite the service applies the same predicate). The first visitor's row is untouched. The shop's
+   owner sees one viewer per row, as before — two people on one session id are two viewers. Unchanged: a visit that
+   began anonymously stays anonymous whoever signs in (the signed-in heartbeat refreshes the anonymous row, no new
+   row); the anonymous-row overwrite of the first sentence. Considered and not chosen (measured on PostgreSQL 14):
+   `INSERT … ON CONFLICT DO NOTHING` does not fail on the invisible row but records nothing — the second visitor
+   would be answered "ok" and never counted; `ON CONFLICT DO UPDATE` is refused by row security, as it should be.
+   Existing databases: the additive DDL (`core/database.py`) creates the new index — it cannot fail, the old key
+   being narrower — and then drops `ux_shop_view_events_shop_session`; no row changes. Tests:
+   `commerce/tests/test_heartbeat_session_collision_postgres.py` (SQLite and PostgreSQL passes).
 4. **Purpose roles have broad table GRANTS** (the RoleModel's readwrite / readonly categories); their reach is
    their policies. Per-role table grants need a RoleModel extension in `ops/db/privileges.py` (generic code).
 5. **Owner and backup** are outside the policies by design (owner: explicit all-rows policy for migrations;

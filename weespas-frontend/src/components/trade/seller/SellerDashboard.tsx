@@ -10,6 +10,7 @@ import BulkStockUpload from './BulkStockUpload';
 import StockControl from './StockControl';
 import { shopOpsPath } from '../ops/opsPaths';
 import './SellerDashboard.css';
+import RadarLoader from '../../ui/RadarLoader';
 
 interface SellerDashboardProps {
   session: CommerceSession | null;
@@ -36,7 +37,7 @@ function stockBadge(li: ListingOut): { label: string; cls: string } {
 const SellerDashboard: React.FC<SellerDashboardProps> = ({ session, onCreateShop, onCreateListing, onPromote, onBoost, onFlash, onEdit, onManageCap }) => {
   const { data, isLoading, isError, error } = useMyStorefront(session);
 
-  if (isLoading) return <div className="seller-dash__state" role="status">Loading your shops…</div>;
+  if (isLoading) return <div className="seller-dash__state" role="status"><RadarLoader size="sm" decorative inline />Loading your shops…</div>;
   if (isError) {
     return <div className="seller-dash__state seller-dash__state--error" role="alert">
       Couldn’t load your console. {error?.message ?? ''}

@@ -12,6 +12,7 @@ import { formatWhen } from '../team/teamText';
 import OpsField from '../../ops/OpsField';
 import { OpsRefusal } from '../../ops/OpsRefusal';
 import { formatMoney, unitKey, unitName } from '../../ops/opsText';
+import RadarLoader from '../../../ui/RadarLoader';
 
 interface SuppliersPanelProps {
   session: CommerceSession;
@@ -44,7 +45,7 @@ const SupplierDetail: React.FC<SuppliersPanelProps & { supplierId: string; onClo
 
   // `edit` is filled one render after the answer arrives: until then this is still loading — a refusal is
   // shown only when the backend gave one.
-  if (query.isLoading || (supplier && !edit)) return <p className="team__state" role="status">Loading the supplier…</p>;
+  if (query.isLoading || (supplier && !edit)) return <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the supplier…</p>;
   if (query.isError || !supplier || !edit) return <OpsRefusal error={query.error} lead="Couldn’t load the supplier." />;
 
   const busy = change.isPending;
@@ -192,7 +193,7 @@ const SuppliersPanel: React.FC<SuppliersPanelProps> = ({ session, businessId, sh
       </div>
       <p className="team__note">Private to this business: suppliers, their contacts and their prices are never shown to customers.</p>
 
-      {list.isLoading && <p className="team__state" role="status">Loading the suppliers…</p>}
+      {list.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the suppliers…</p>}
       {list.isError && <OpsRefusal error={list.error} lead="Couldn’t load the suppliers." />}
       {list.data && list.data.suppliers.length === 0 && (
         <p className="team__state" role="status" data-testid="suppliers-empty">This business has no suppliers yet.</p>

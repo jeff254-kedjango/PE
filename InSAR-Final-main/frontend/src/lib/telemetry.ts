@@ -24,10 +24,10 @@ let _building: number | null = null;
 // the visitor didn't arrive from a Weespas deep-link (chip stays hidden).
 let _return: string | null = null;
 
-// The access gate runs initTelemetryFromUrl() before RiskMap does, and the function
+// The access gate runs initTelemetryFromUrl() before the workspace does, and the function
 // strips the integration params from the URL on its first call — so a naive second call
 // would see a clean URL and lose the deep-link target. Memoize the parsed result: the
-// URL is read+stripped exactly once, and every caller (gate, then RiskMap) gets the same
+// URL is read+stripped exactly once, and every caller (gate, then the workspace) gets the same
 // deep-link back. O(1) on every call after the first.
 let _parsed: { aoi: string | null; building: number | null } | null = null;
 

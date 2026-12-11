@@ -180,16 +180,29 @@ checked with Weespas on every request (`POST /internal/auth/introspect`, `INSAR_
 data endpoints unauthenticated; with `INSAR_ENV=production` the app refuses to start without one.
 
 ### 4. Frontend (MapLibre + deck.gl)
-A React + TypeScript app (`frontend/src/`) renders footprints as data-driven
-extrusions over an offline PMTiles basemap:
+A React + TypeScript app (`frontend/src/`). There is one geospatial screen, the
+**city workspace** (`components/workspace/`): a single MapLibre + deck.gl scene in
+which the twin's terrain and 3D buildings and the offline PMTiles basemap (roads,
+water, vegetation) are the city, and the InSAR study areas are layers of it, drawn
+on the same terrain.
 
-- `RiskMap.tsx` — MapLibre GL + deck.gl polygon/extrusion layer.
-- `ThreatSidebar.tsx` — worst-first building list, confidence pills, WATCH toggle.
-- `TimeSlider.tsx` — scrub/play the deformation story over ~24 months.
-- `TopBar.tsx` — AOI picker and legend.
+- `workspace/CityWorkspace.tsx` — the screen: cities, the layer panel, the
+  collapsible detail cards, the small-screen sheet, 2D/3D, fullscreen.
+- `workspace/WorkspaceMap.tsx` — the WebGL scene (terrain, basemap style, the
+  twin's building tiles, the analysis layers handed in).
+- `workspace/useInsarLayers.ts` — the study area as deck.gl layers: footprints
+  as data-driven extrusions, the time series, watch cohort, block summary, shops.
+- `workspace/LayerPanel.tsx` + `lib/workspace/layers.ts` — every layer with its
+  legend, source and its availability *here*; a dataset PE does not have is
+  listed with what is missing and cannot be switched on.
+- `ThreatSidebar.tsx` — the analysis panels (study-area summary, legend of the
+  reading shown, the selected building's analysis, data provenance).
+- `identity/IdentityWorkbench.tsx` — the staff identity-review tool (`?view=identity`).
 
-At idle the map paints the **composite-risk percentile** (green → red). Pressing
-play switches to the **velocity story**; the legend switches with it.
+The study area is coloured by the reading chosen in the layer panel: the
+**screening rank** within the area (green → red) by default, or the measured
+**vertical velocity** / **east-west drift** month by month (pressing play shows
+the velocity story); the legend follows.
 
 ---
 
@@ -225,8 +238,8 @@ backend/
   requirements.txt
   ARCHITECTURE_*.md      design notes
 frontend/
-  src/components/        RiskMap, ThreatSidebar, TimeSlider, TopBar
-  src/lib/               data bundle + AOI hooks
+  src/components/        workspace/ (the city workspace), ThreatSidebar, identity/, twin3d/, ui/
+  src/lib/               data bundle + AOI hooks, twin3d/ (tile stream), workspace/ (layers, map style)
   public/tiles/          PMTiles basemap (git-ignored)
 docs/                    risk_model, plans, runbooks
 screenshots/             README images

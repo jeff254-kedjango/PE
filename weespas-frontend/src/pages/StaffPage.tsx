@@ -13,6 +13,7 @@ import { isStaffOrAdmin as checkStaffOrAdmin } from '../utils/roles';
 import { formatDate } from '../utils/format';
 import './StatsPage.css';
 import './AdminPage.css';
+import RadarLoader from '../components/ui/RadarLoader';
 
 // Recharts is ~130 KB gzipped — lazy-load it so the Staff dashboard's first
 // paint isn't gated on it. The Suspense fallback renders a lightweight
@@ -78,7 +79,7 @@ const StaffDashboard: React.FC<{ user: StaffUser; token: string }> = ({ user, to
 
         <SponsoredCapQueueCard />
 
-        <Suspense fallback={<div className="chart-card chart-card--loading">Loading engagement charts…</div>}>
+        <Suspense fallback={<div className="chart-card chart-card--loading"><RadarLoader size="sm" decorative inline />Loading engagement charts…</div>}>
           <EngagementCharts token={token} />
         </Suspense>
 
@@ -98,7 +99,7 @@ const StaffDashboard: React.FC<{ user: StaffUser; token: string }> = ({ user, to
             </div>
           </div>
           {drLoading ? (
-            <div className="stats-chart-empty">Loading your requests…</div>
+            <div className="stats-chart-empty"><RadarLoader size="sm" decorative inline />Loading your requests…</div>
           ) : drError ? (
             <div className="stats-properties-error">
               <Icon name="alertTriangle" size={18} />

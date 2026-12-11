@@ -9,6 +9,7 @@ import { useMyInquiries } from '../../../hooks/useMyInquiries';
 import { useMarkInquiryRead } from '../../../hooks/useReachMutations';
 import { displayName, type CommerceSession, type InquiryOut } from '../../../api/commerce';
 import './InquiriesInbox.css';
+import RadarLoader from '../../ui/RadarLoader';
 
 interface InquiriesInboxProps {
   session: CommerceSession | null;
@@ -29,7 +30,7 @@ const InquiriesInbox: React.FC<InquiriesInboxProps> = ({ session }) => {
     markRead.mutate(id, { onError: (err) => toast.error(err.message || 'Could not mark as read.') });
   };
 
-  if (isLoading) return <div className="inbox__state" role="status">Loading your inbox…</div>;
+  if (isLoading) return <div className="inbox__state" role="status"><RadarLoader size="sm" decorative inline />Loading your inbox…</div>;
   if (isError) {
     return <div className="inbox__state inbox__state--error" role="alert">Couldn’t load your inbox. {error?.message ?? ''}</div>;
   }

@@ -8,6 +8,7 @@ import TeamShell from '../components/trade/seller/team/TeamShell';
 import MyRoles from '../components/trade/seller/team/MyRoles';
 import MyInvitations from '../components/trade/seller/team/MyInvitations';
 import Refusal from '../components/trade/seller/team/Refusal';
+import RadarLoader from '../components/ui/RadarLoader';
 
 const TeamContent: React.FC<{ session: CommerceSession }> = ({ session }) => {
   const memberships = useMyMemberships(session);
@@ -18,7 +19,7 @@ const TeamContent: React.FC<{ session: CommerceSession }> = ({ session }) => {
   return (
     <>
       <MyInvitations session={session} profiles={profiles} />
-      {memberships.isLoading && <p className="team__state" role="status">Loading your roles…</p>}
+      {memberships.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading your roles…</p>}
       {memberships.isError && <Refusal error={memberships.error} lead="Couldn’t load your roles." />}
       {memberships.data && <MyRoles data={memberships.data} profiles={profiles} />}
     </>

@@ -28,6 +28,7 @@ import {
   type ReviewOut, type ShopProfile,
 } from '../../api/commerce';
 import './Storefront.css';
+import RadarLoader from '../ui/RadarLoader';
 
 type Tab = 'catalogue' | 'reviews';
 
@@ -212,7 +213,7 @@ const ReviewsTab: React.FC<{
 }> = ({ session, sellerId }) => {
   const q = useSellerReviews(session, sellerId);
   if (q.isLoading) {
-    return <div className="storefront__reviews-loading" data-testid="storefront-reviews-loading">Loading reviews…</div>;
+    return <div className="storefront__reviews-loading" data-testid="storefront-reviews-loading"><RadarLoader size="sm" decorative inline />Loading reviews…</div>;
   }
   if (q.isError) {
     return <div className="storefront__empty" data-testid="storefront-reviews-error"><p>Couldn't load reviews.</p></div>;

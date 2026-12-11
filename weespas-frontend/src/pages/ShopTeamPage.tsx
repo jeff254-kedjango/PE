@@ -13,6 +13,7 @@ import TeamShell from '../components/trade/seller/team/TeamShell';
 import MyPermissions from '../components/trade/seller/team/MyPermissions';
 import ApprovalsPanel from '../components/trade/seller/team/ApprovalsPanel';
 import Refusal from '../components/trade/seller/team/Refusal';
+import RadarLoader from '../components/ui/RadarLoader';
 
 const ShopTeam: React.FC<{ session: CommerceSession; shopId: string }> = ({ session, shopId }) => {
   const mine = useMyShopPermissions(session, shopId);
@@ -20,7 +21,7 @@ const ShopTeam: React.FC<{ session: CommerceSession; shopId: string }> = ({ sess
   const permitted = mine.data;
   const catalogue = usePermissionCatalogue(session, !!permitted); // titles only
 
-  if (mine.isLoading) return <p className="team__state" role="status">Checking your role in this shop…</p>;
+  if (mine.isLoading) return <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Checking your role in this shop…</p>;
   if (mine.isError || !permitted) {
     return <Refusal error={mine.error} lead="This page cannot be shown." />;
   }

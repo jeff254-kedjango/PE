@@ -24,6 +24,7 @@ import { useLowStock, LOW_STOCK_DEFAULT_FLOOR } from '../../../hooks/useLowStock
 import { lowStockCount } from '../../../api/commerce';
 import type { CommerceSession, ListingOut } from '../../../api/commerce';
 import './LowStockCard.css';
+import RadarLoader from '../../ui/RadarLoader';
 
 /** Upper bound on the threshold input, mirroring the server's accepted range. */
 const MAX_FLOOR = 200;
@@ -75,7 +76,7 @@ const LowStockCard: React.FC<LowStockCardProps> = ({ session, onRestock }) => {
       </header>
 
       <div className="low-stock-card__body">
-        {isLoading && <p className="low-stock-card__state" role="status">Checking stock…</p>}
+        {isLoading && <p className="low-stock-card__state" role="status"><RadarLoader size="sm" decorative inline />Checking stock…</p>}
         {isError && (
           <p className="low-stock-card__state low-stock-card__state--error" role="alert">
             Couldn’t load stock alerts. {error?.message ?? ''}

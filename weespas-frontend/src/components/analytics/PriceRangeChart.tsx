@@ -5,6 +5,7 @@ import {
 import { usePriceStats } from '../../hooks/useAnalytics';
 import type { SinceWindow } from '../../types/analytics';
 import './analytics.css';
+import RadarLoader from '../ui/RadarLoader';
 
 interface Props {
   token: string | null;
@@ -46,7 +47,7 @@ const PriceRangeChart: React.FC<Props> = ({ token, since }) => {
     setMode(next);
   };
 
-  if (isLoading) return <div className="chart-card chart-card--loading">Loading prices…</div>;
+  if (isLoading) return <div className="chart-card chart-card--loading"><RadarLoader size="sm" decorative inline />Loading prices…</div>;
   if (error) return <div className="chart-card chart-card--error">Failed to load prices.</div>;
 
   const rows = mode === 'sale' ? saleRows : rentRows;

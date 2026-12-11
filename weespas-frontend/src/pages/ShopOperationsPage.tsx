@@ -33,6 +33,7 @@ import { OpsRefusal, ProvisionalNotice } from '../components/trade/ops/OpsRefusa
 import { SHOP_OPS_TABS, shopBasketPath, shopOpsPath, suppliersPath, type ShopOpsTab } from '../components/trade/ops/opsPaths';
 import { permits } from '../components/trade/ops/opsText';
 import '../components/trade/ops/ops.css';
+import RadarLoader from '../components/ui/RadarLoader';
 
 const TAB_LABELS: Record<ShopOpsTab, string> = {
   branch: 'Branch', hours: 'Hours', catalogue: 'Catalogue', offers: 'Offers', stock: 'Stock', transfers: 'Transfers', orders: 'Orders',
@@ -63,7 +64,7 @@ const ShopOperations: React.FC<{ session: CommerceSession; shopId: string; tab: 
   const memberships = useMyMemberships(session);
   const permitted = mine.data;
 
-  if (mine.isLoading) return <p className="team__state" role="status">Checking your role in this shop…</p>;
+  if (mine.isLoading) return <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Checking your role in this shop…</p>;
   if (mine.isError || !permitted) return <OpsRefusal error={mine.error} lead="This page cannot be shown." />;
 
   const me = memberships.data?.user_uuid ?? null;

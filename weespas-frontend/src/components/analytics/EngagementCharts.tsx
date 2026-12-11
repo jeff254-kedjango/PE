@@ -28,6 +28,7 @@ import type {
 } from '../../types/analytics';
 import './analytics.css';
 import './EngagementCharts.css';
+import RadarLoader from '../ui/RadarLoader';
 
 const SINCE_WINDOWS: { value: SinceWindow; label: string }[] = [
   { value: '7d', label: '7 days' },
@@ -197,7 +198,7 @@ const EngagementCharts: React.FC<Props> = ({ token }) => {
       </div>
 
       {isLoading && (
-        <div className="chart-card chart-card--loading">Loading engagement data…</div>
+        <div className="chart-card chart-card--loading"><RadarLoader size="sm" decorative inline />Loading engagement data…</div>
       )}
       {error && !isLoading && (
         <div className="chart-card chart-card--error">Failed to load engagement data.</div>

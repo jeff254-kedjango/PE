@@ -32,6 +32,7 @@ import '../components/trade/seller/team/team.css';
 import PageMeta from '../components/ui/PageMeta';
 import type { ListingOut, ShopOut } from '../api/commerce';
 import './SellerConsolePage.css';
+import RadarLoader from '../components/ui/RadarLoader';
 
 const SellerConsolePage: React.FC = () => {
   const { isAuthenticated, token } = useAuth();
@@ -79,7 +80,7 @@ const SellerConsolePage: React.FC = () => {
         <OpsNav session={session} />
       </header>
 
-      {sessionLoading && <p className="seller-console__state">Connecting…</p>}
+      {sessionLoading && <p className="seller-console__state"><RadarLoader size="sm" decorative inline />Connecting…</p>}
       {sessionError && (
         <p className="seller-console__state seller-console__state--error" role="alert">
           Couldn’t start a seller session. {sessionError.message}

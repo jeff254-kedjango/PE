@@ -6,6 +6,7 @@ import { useShortsFeed } from '../../hooks/useShortsFeed';
 import { useActiveIndex } from '../../hooks/useVideoAutoplay';
 import type { PropertyShort } from '../../api/shorts';
 import './VerticalVideoFeed.css';
+import RadarLoader from '../ui/RadarLoader';
 
 interface VerticalVideoFeedProps {
   token: string | null;
@@ -216,7 +217,7 @@ const VerticalVideoFeed: React.FC<VerticalVideoFeedProps> = ({
   if (isLoading && visible.length === 0) {
     return (
       <div className={`${rootClass} vertical-video-feed--state`}>
-        <div className="vertical-video-feed__spinner" aria-label="Loading short videos" />
+        <RadarLoader size="lg" tone="onDark" label="Loading short videos" />
       </div>
     );
   }

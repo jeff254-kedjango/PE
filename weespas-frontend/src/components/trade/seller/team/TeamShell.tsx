@@ -11,6 +11,7 @@ import { TEAM_PATH } from './teamPaths';
 import '../sellerForm.css';
 import '../../../../pages/SellerConsolePage.css';
 import './team.css';
+import RadarLoader from '../../../ui/RadarLoader';
 
 interface TeamShellProps {
   title: string;
@@ -60,7 +61,7 @@ const TeamShell: React.FC<TeamShellProps> = ({
         )}
       </header>
 
-      {isLoading && <p className="seller-console__state" role="status">Connecting…</p>}
+      {isLoading && <p className="seller-console__state" role="status"><RadarLoader size="sm" decorative inline />Connecting…</p>}
       {error && (
         <p className="seller-console__state seller-console__state--error" role="alert">
           Couldn’t start a seller session. {error.message}

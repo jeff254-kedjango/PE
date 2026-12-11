@@ -1,0 +1,351 @@
+/**
+ * The layers of the city workspace: what each one is, where its data comes from, what its colours mean, and whether
+ * it has anything to show HERE (this instance, this city).
+ *
+ * Three kinds of entry:
+ *   map       drawn on the map; can be switched on and off (and faded) when it is available
+ *   colour    one of the mutually exclusive ways the InSAR study-area buildings are coloured
+ *   status    a dataset PE does not have, or one whose service returns coverage states only: it is listed so that the
+ *             gap is visible, it says exactly what is missing, and it can NOT be switched on — nothing is ever drawn
+ *             for it
+ *
+ * Availability is derived from facts the client holds (the basemap archive's own bounds and layer list, the twin's
+ * scene description, the InSAR registry and bundle); it is never asserted from a constant.
+ */
+import type { Bundle } from "../bundle";
+import type { Scene3D } from "../twinApi";
+import type { AoiSummary } from "../useAois";
+import { basemapCovers, type BasemapInfo } from "./basemap";
+import { aoisOfCity, cityOf, type CityKey } from "./cities";
+import { BUILDING_RGB, ELEVATION_STOPS, PALETTE, SELECTED_RGB, rgbCss, type Theme } from "./palette";
+
+export type LayerId =
+  // base and spatial context
+  | "relief" | "elevationTint" | "twinBuildings" | "footprints" | "roads" | "labels" | "identities" | "shops"
+  // water and hydrology
+  | "waterBodies" | "waterways" | "wetlands" | "waterPoints" | "drainageNetwork" | "waterDistribution" | "groundwater" | "floodScreening"
+  // environment
+  | "treeCover" | "greenSpace" | "scrubFarm" | "mappedTrees" | "canopyRaster" | "landslideScreening"
+  // InSAR observations
+  | "insarBuildings" | "insarReference" | "insarWatch"
+  // risk and screening
+  | "insarBlocks";
+
+export type GroupId = "base" | "water" | "environment" | "insar" | "risk";
+export const GROUPS: readonly { id: GroupId; label: string; blurb: string }[] = [
+  { id: "base", label: "Base & spatial context", blurb: "Terrain, buildings, streets" },
+  { id: "water", label: "Water & hydrology", blurb: "Rivers, water bodies, water points" },
+  { id: "environment", label: "Environment", blurb: "Tree cover and green space" },
+  { id: "insar", label: "InSAR observations", blurb: "Satellite-measured ground movement" },
+  { id: "risk", label: "Risk & screening", blurb: "Derived indicators — not validated" },
+];
+
+export type Swatch =
+  | { kind: "fill"; colour: string; edge?: string }
+  | { kind: "hatch"; colour: string; edge: string }
+  | { kind: "line"; colour: string; width?: number; casing?: string }
+  | { kind: "dash"; colour: string; width?: number }
+  | { kind: "dot"; colour: string; width?: number }
+  | { kind: "point"; colour: string; edge?: string }
+  | { kind: "ring"; colour: string }
+  | { kind: "outline"; colour: string }
+  | { kind: "gradient"; colours: readonly string[] };
+export interface LegendItem { swatch: Swatch; label: string }
+
+export type Availability =
+  | { state: "available"; note?: string }
+  /** Something to show, with a stated restriction (e.g. only inside a study area). */
+  | { state: "limited"; note: string }
+  /** The source exists but has nothing for this city / is not answering: cannot be switched on. */
+  | { state: "unavailable"; reason: string }
+  /** PE has no dataset or no service for it. `dependency` names what would have to exist. */
+  | { state: "missing"; reason: string; dependency: string }
+  /** A service answers with coverage states and metadata only — there is no value to draw. */
+  | { state: "status_only"; note: string }
+  | { state: "loading"; note: string };
+
+export interface LayerDef {
+  id: LayerId;
+  group: GroupId;
+  kind: "map" | "status";
+  label: string;
+  /** One line under the label: what the layer is. */
+  summary: string;
+  /** Where the data comes from, as the legend states it. */
+  source: string;
+  /** What the layer does not tell you. */
+  limitation?: string;
+  defaultOn: boolean;
+  /** An opacity control makes sense for it. */
+  fade?: boolean;
+  legend: (theme: Theme) => LegendItem[];
+}
+
+export interface LayerState { on: boolean; opacity: number }
+export type LayerStates = Record<LayerId, LayerState>;
+
+const OSM = "OpenStreetMap contributors, via the installed basemap archive (Protomaps schema)";
+const DSM = "Copernicus GLO-30 surface model, served by the twin";
+
+export const LAYERS: readonly LayerDef[] = [
+  // ---- base ----------------------------------------------------------------------------------------------------------
+  { id: "relief", group: "base", kind: "map", label: "Terrain relief", summary: "Hills and valleys as shaded relief on the 3D ground surface",
+    source: DSM, limitation: "A surface model: it includes buildings and tree canopy and is not bare earth. 30 m grid.", defaultOn: true, fade: true,
+    legend: (t) => [{ swatch: { kind: "gradient", colours: [PALETTE[t].hillShadow, PALETTE[t].land, PALETTE[t].hillHighlight] }, label: "Shaded slope → lit slope (light from the north-west)" }] },
+  { id: "elevationTint", group: "base", kind: "map", label: "Elevation tint", summary: "Ground height as colour, low to high",
+    source: DSM, limitation: "Colour shows height only — it is not land cover or vegetation. Heights are WGS 84 ellipsoidal (12–30 m off sea-level heights here); a surface model, not bare earth.", defaultOn: false, fade: true,
+    legend: () => [{ swatch: { kind: "gradient", colours: ELEVATION_STOPS.map(([, c]) => c) },
+                     label: `Sea level → ${ELEVATION_STOPS[ELEVATION_STOPS.length - 1][0].toLocaleString()} m (green → khaki → brown → pale); height only, not land cover` }] },
+  { id: "twinBuildings", group: "base", kind: "map", label: "Buildings (3D)", summary: "Every building of the twin's inventory as a 3D block on the terrain",
+    source: "Twin building inventory (Google Open Buildings, Microsoft Building Footprints, OpenStreetMap), LoD1",
+    limitation: "A building without a stated height is drawn 3 m tall so that it is visible — that is not its height. Stated heights are unverified.", defaultOn: true,
+    legend: (t) => [
+      { swatch: { kind: "fill", colour: rgbCss(BUILDING_RGB[t].unknown), edge: "#8b8b8b" }, label: "Height unknown — drawn at a nominal height" },
+      { swatch: { kind: "fill", colour: rgbCss(BUILDING_RGB[t].stated), edge: "#8b8b8b" }, label: "Height stated by a source (unverified)" },
+      { swatch: { kind: "fill", colour: rgbCss(SELECTED_RGB) }, label: "Selected" },
+    ] },
+  { id: "footprints", group: "base", kind: "map", label: "Building footprints (flat)", summary: "Outlines of mapped buildings on the ground",
+    source: OSM, limitation: "Only buildings mapped in OpenStreetMap; no heights.", defaultOn: false, fade: true,
+    legend: (t) => [{ swatch: { kind: "fill", colour: PALETTE[t].footprint, edge: PALETTE[t].footprintEdge }, label: "Mapped building" }] },
+  { id: "roads", group: "base", kind: "map", label: "Roads & streets", summary: "The street network by class, with railways and footpaths",
+    source: OSM, defaultOn: true, fade: true,
+    legend: (t) => [
+      { swatch: { kind: "line", colour: PALETTE[t].roadHighway, width: 5, casing: PALETTE[t].roadHighwayCasing }, label: "Highway" },
+      { swatch: { kind: "line", colour: PALETTE[t].roadMajor, width: 4, casing: PALETTE[t].roadCasing }, label: "Main road" },
+      { swatch: { kind: "line", colour: PALETTE[t].roadMinor, width: 3, casing: PALETTE[t].roadCasing }, label: "Street" },
+      { swatch: { kind: "dash", colour: PALETTE[t].path, width: 1.5 }, label: "Footpath" },
+      { swatch: { kind: "dash", colour: PALETTE[t].rail, width: 2 }, label: "Railway" },
+    ] },
+  { id: "labels", group: "base", kind: "map", label: "Place & street names", summary: "Names of places, streets and rivers",
+    source: OSM, defaultOn: true, legend: () => [] },
+  { id: "identities", group: "base", kind: "map", label: "Registered identities", summary: "Footprints of buildings that hold a permanent Weespas identity",
+    source: "Twin identity registry (GET /v1/assets)", limitation: "Shown when zoomed in to 1 km² or less — the registry's own limit for one request.", defaultOn: false,
+    legend: () => [
+      { swatch: { kind: "outline", colour: "#7c3aed" }, label: "Active identity" },
+      { swatch: { kind: "outline", colour: "#ef4444" }, label: "Ended identity" },
+    ] },
+  { id: "shops", group: "base", kind: "map", label: "Shops", summary: "Weespas shops, pinned on the building they are in",
+    source: "Weespas commerce, resolved to study-area buildings", limitation: "Only inside an InSAR study area, and only for a signed-in session.", defaultOn: true,
+    legend: () => [
+      { swatch: { kind: "point", colour: "#facc15", edge: "#0c0f14" }, label: "Shop" },
+      { swatch: { kind: "point", colour: "#fde047", edge: "#0c0f14" }, label: "Shop on a footprint with a recorded structural assessment (provenance, not a safety claim)" },
+    ] },
+
+  // ---- water ---------------------------------------------------------------------------------------------------------
+  { id: "waterBodies", group: "water", kind: "map", label: "Water bodies", summary: "Lakes, reservoirs, basins, docks and the ocean",
+    source: OSM, defaultOn: true, fade: true,
+    legend: (t) => [{ swatch: { kind: "fill", colour: PALETTE[t].water, edge: PALETTE[t].waterEdge }, label: "Open water" }] },
+  { id: "waterways", group: "water", kind: "map", label: "Rivers & streams", summary: "Rivers, streams, canals and mapped open drains",
+    source: OSM, limitation: "Mapped watercourses only. This is not a drainage-network dataset and says nothing about flow or flooding.", defaultOn: true, fade: true,
+    legend: (t) => [
+      { swatch: { kind: "line", colour: PALETTE[t].river, width: 4 }, label: "River" },
+      { swatch: { kind: "line", colour: PALETTE[t].stream, width: 2 }, label: "Stream" },
+      { swatch: { kind: "dash", colour: PALETTE[t].canal, width: 3 }, label: "Canal" },
+      { swatch: { kind: "dot", colour: PALETTE[t].canal, width: 2 }, label: "Open drain or ditch (where mapped)" },
+    ] },
+  { id: "wetlands", group: "water", kind: "map", label: "Wetlands", summary: "Marsh, swamp and mangrove areas",
+    source: OSM, defaultOn: true, fade: true,
+    legend: (t) => [{ swatch: { kind: "hatch", colour: PALETTE[t].wetland, edge: PALETTE[t].wetlandEdge }, label: "Wetland" }] },
+  { id: "waterPoints", group: "water", kind: "map", label: "Water points", summary: "Public drinking-water points, kiosks, wells and fountains",
+    source: OSM, limitation: "Community-mapped points, not the utility's network: completeness varies by neighbourhood. Shown from zoom 13.", defaultOn: false,
+    legend: (t) => [{ swatch: { kind: "point", colour: PALETTE[t].waterPoint, edge: "#ffffff" }, label: "Water point" }] },
+  { id: "drainageNetwork", group: "water", kind: "status", label: "Urban drainage network", summary: "Storm drains and sewers as a network",
+    source: "—", defaultOn: false, legend: () => [] },
+  { id: "waterDistribution", group: "water", kind: "status", label: "Water distribution network", summary: "Mains, pipes and service areas",
+    source: "—", defaultOn: false, legend: () => [] },
+  { id: "groundwater", group: "water", kind: "status", label: "Groundwater / water table", summary: "Depth to water table, groundwater anomaly",
+    source: "—", defaultOn: false, legend: () => [] },
+  { id: "floodScreening", group: "water", kind: "status", label: "Flood screening", summary: "Regional terrain and rainfall screening indices",
+    source: "Twin flood contract (GET /v1/flood/coverage)", defaultOn: false, legend: () => [] },
+
+  // ---- environment ---------------------------------------------------------------------------------------------------
+  { id: "treeCover", group: "environment", kind: "map", label: "Tree cover", summary: "Mapped woodland and forest",
+    source: OSM, limitation: "Areas mapped as wood or forest — not a canopy measurement. Street trees and garden trees are not in it.", defaultOn: true, fade: true,
+    legend: (t) => [{ swatch: { kind: "fill", colour: PALETTE[t].treeCover, edge: PALETTE[t].treeCoverEdge }, label: "Woodland / forest" }] },
+  { id: "greenSpace", group: "environment", kind: "map", label: "Parks & green space", summary: "Parks, gardens, grass, sports grounds, cemeteries, reserves",
+    source: OSM, defaultOn: true, fade: true,
+    legend: (t) => [
+      { swatch: { kind: "fill", colour: PALETTE[t].greenSpace }, label: "Park, garden, grass, sports ground" },
+      { swatch: { kind: "dash", colour: PALETTE[t].protectedEdge, width: 2 }, label: "Protected area boundary" },
+    ] },
+  { id: "scrubFarm", group: "environment", kind: "map", label: "Scrub & farmland", summary: "Scrubland, farmland and orchards",
+    source: OSM, defaultOn: true, fade: true,
+    legend: (t) => [
+      { swatch: { kind: "fill", colour: PALETTE[t].scrub }, label: "Scrub" },
+      { swatch: { kind: "fill", colour: PALETTE[t].farmland }, label: "Farmland / orchard" },
+    ] },
+  { id: "mappedTrees", group: "environment", kind: "map", label: "Individual trees", summary: "Single trees someone has mapped",
+    source: OSM, limitation: "Very incomplete: only trees individually mapped in OpenStreetMap. An empty street is not a treeless street. Shown from zoom 14.", defaultOn: true,
+    legend: (t) => [{ swatch: { kind: "point", colour: PALETTE[t].tree, edge: PALETTE[t].treeEdge }, label: "Mapped tree" }] },
+  { id: "canopyRaster", group: "environment", kind: "status", label: "Tree-canopy / land-cover raster", summary: "Measured canopy cover from satellite land cover",
+    source: "—", defaultOn: false, legend: () => [] },
+  { id: "landslideScreening", group: "environment", kind: "status", label: "Landslide screening", summary: "Regional terrain screening factors",
+    source: "Twin landslide contract (GET /v1/landslide/coverage)", defaultOn: false, legend: () => [] },
+
+  // ---- InSAR ---------------------------------------------------------------------------------------------------------
+  { id: "insarBuildings", group: "insar", kind: "map", label: "Study-area buildings", summary: "Buildings of the selected InSAR study area, coloured by the reading chosen below",
+    source: "InSAR read service (AOI bundle)", limitation: "Where a study area's footprints are real, they replace the twin's blocks of the same buildings. Synthetic footprints are demonstration shapes: they stand for no real building.", defaultOn: true,
+    legend: () => [] },
+  { id: "insarReference", group: "insar", kind: "map", label: "Reference point", summary: "The stable point every velocity is measured against",
+    source: "InSAR read service (AOI bundle)", defaultOn: true,
+    legend: () => [{ swatch: { kind: "ring", colour: "#38bdf8" }, label: "InSAR reference point" }] },
+  { id: "insarWatch", group: "insar", kind: "map", label: "Watch cohort", summary: "Buildings whose movement is trustworthy but not linear",
+    source: "InSAR classification (MIXED_SIGNAL)", limitation: "A cohort to look at, not a confirmed threat.", defaultOn: false,
+    legend: () => [{ swatch: { kind: "outline", colour: "#fbbf24" }, label: "Watch — accelerating or curving movement" }] },
+
+  // ---- risk ----------------------------------------------------------------------------------------------------------
+  { id: "insarBlocks", group: "risk", kind: "map", label: "Block summary", summary: "Each grid block coloured by its fastest-sinking building",
+    source: "InSAR read service (block aggregates of the AOI bundle)", limitation: "An aggregate of the building readings — not a separate assessment.", defaultOn: false,
+    legend: () => [{ swatch: { kind: "gradient", colours: ["#ef4444", "#f59e0b", "#22c55e"] }, label: "Worst vertical velocity in the block: −10 → +5 mm/yr" }] },
+];
+
+export const LAYER: Record<LayerId, LayerDef> = Object.fromEntries(LAYERS.map((l) => [l.id, l])) as Record<LayerId, LayerDef>;
+export const layersOf = (group: GroupId): LayerDef[] => LAYERS.filter((l) => l.group === group);
+
+export function defaultLayerStates(): LayerStates {
+  return Object.fromEntries(LAYERS.map((l) => [l.id, { on: l.kind === "map" && l.defaultOn, opacity: 1 }])) as LayerStates;
+}
+
+// ---- availability ----------------------------------------------------------------------------------------------------
+
+/** How a hazard-screening service answered for the city (the twin's flood / landslide coverage routes). */
+export type HazardCoverage =
+  | { state: "loading" }
+  | { state: "error"; message: string }
+  | { state: "ready"; statement: string; layers: { layer: string; title: string; state: string; products: number }[] };
+
+export interface AvailabilityContext {
+  city: CityKey;
+  /** null while the archive is being looked at. */
+  basemap: BasemapInfo | null;
+  /** The twin's scene description; `sceneState` says whether it is still awaited or was refused. */
+  scene: Scene3D | null;
+  sceneState: "loading" | "ready" | "error";
+  sceneError?: string | null;
+  aois: readonly AoiSummary[] | null;
+  insarError?: string | null;
+  activeAoi: AoiSummary | null;
+  bundle: Bundle | null;
+  shops: { count: number; partial: boolean; signedIn: boolean };
+  flood: HazardCoverage;
+  landslide: HazardCoverage;
+  /** Zoom of the map and the area in view (km²): the identity layer has a request limit. */
+  viewKm2: number | null;
+  /** Why the identity registry's last answer for the view failed, or null. */
+  identitiesError?: string | null;
+}
+
+const BASEMAP_LAYER: Partial<Record<LayerId, string>> = {
+  footprints: "buildings", roads: "roads", labels: "places", waterBodies: "water", waterways: "water", wetlands: "landuse", waterPoints: "pois",
+  treeCover: "landuse", greenSpace: "landuse", scrubFarm: "landuse", mappedTrees: "pois",
+};
+
+function hazard(c: HazardCoverage, what: string): Availability {
+  if (c.state === "loading") return { state: "loading", note: `Asking the twin for ${what} coverage…` };
+  if (c.state === "error") {
+    return { state: "unavailable", reason: `The twin's ${what} coverage could not be read (${c.message}). Nothing is known here — which is not a statement of low or no hazard.` };
+  }
+  const produced = c.layers.filter((l) => l.products > 0).length;
+  return { state: "status_only",
+           note: `${produced} of ${c.layers.length} ${what} layers have a produced product for this county. The service returns coverage states and product metadata only: `
+             + "no value, class or raster is served, so nothing is drawn." };
+}
+
+export function availability(id: LayerId, ctx: AvailabilityContext): Availability {
+  const city = cityOf(ctx.city);
+  const sourceLayer = BASEMAP_LAYER[id];
+  if (sourceLayer) {
+    if (!ctx.basemap) return { state: "loading", note: "Looking for the basemap archive…" };
+    if (!ctx.basemap.available) return { state: "unavailable", reason: ctx.basemap.reason ?? "No basemap archive is installed." };
+    if (!ctx.basemap.layers.has(sourceLayer)) return { state: "unavailable", reason: `The installed basemap archive has no "${sourceLayer}" layer.` };
+    if (!basemapCovers(ctx.basemap, city.center[0], city.center[1])) {
+      const b = ctx.basemap.bounds;
+      return { state: "unavailable",
+               reason: `The installed basemap archive does not reach ${city.label}`
+                 + (b ? ` (it covers ${b[0].toFixed(2)}°E–${b[2].toFixed(2)}°E, ${Math.abs(b[1]).toFixed(2)}°S–${Math.abs(b[3]).toFixed(2)}°${b[3] < 0 ? "S" : "N"})` : "")
+                 + ". Re-extract it with a bounding box that includes the county." };
+    }
+    return { state: "available", note: ctx.basemap.osmDate ? `OpenStreetMap data as of ${ctx.basemap.osmDate}` : undefined };
+  }
+
+  switch (id) {
+    case "relief":
+    case "elevationTint": {
+      if (ctx.sceneState === "loading") return { state: "loading", note: "Asking the twin what terrain it serves…" };
+      if (ctx.sceneState === "error") return { state: "unavailable", reason: `The twin did not answer (${ctx.sceneError ?? "unreachable"}): no terrain. The map is drawn flat.` };
+      const t = ctx.scene?.terrain;
+      if (!t?.available) return { state: "unavailable", reason: "This instance serves no terrain. The map is drawn flat." };
+      const extent = t.counties?.[ctx.city]?.extent;
+      if (t.counties && !extent) return { state: "unavailable", reason: `The terrain served here does not include ${city.label}.` };
+      return { state: "available", note: t.surface ?? undefined };
+    }
+    case "twinBuildings": {
+      if (ctx.sceneState === "loading") return { state: "loading", note: "Asking the twin what buildings it serves…" };
+      if (ctx.sceneState === "error") return { state: "unavailable", reason: `The twin did not answer (${ctx.sceneError ?? "unreachable"}): no 3D buildings.` };
+      const b = ctx.scene?.buildings;
+      if (!b?.available || !b.tileset) return { state: "unavailable", reason: "This instance does not serve the 3D building tiles." };
+      const county = b.counties?.[ctx.city];
+      if (!county) return { state: "unavailable", reason: `No building tiles for ${city.label} on this instance.` };
+      return { state: "available", note: `${county.buildings.toLocaleString()} buildings in ${city.label}` };
+    }
+    case "identities": {
+      if (ctx.sceneState === "error") return { state: "unavailable", reason: "The twin is not answering: the identity registry cannot be read." };
+      if (ctx.viewKm2 !== null && ctx.viewKm2 > 1) return { state: "limited", note: "Zoom in: the registry answers for views of 1 km² or less." };
+      if (ctx.identitiesError) return { state: "limited", note: `The identity registry did not answer (${ctx.identitiesError}): no footprint can be shown. This is not a statement that no building here has an identity.` };
+      return { state: "available" };
+    }
+    case "shops": {
+      if (!ctx.shops.signedIn) return { state: "unavailable", reason: "Shops are shown to a signed-in Weespas session only." };
+      if (!ctx.activeAoi) return { state: "unavailable", reason: `Shops are resolved to study-area buildings, and ${city.label} has no InSAR study area.` };
+      if (ctx.shops.partial) return { state: "limited", note: "The shop list could not be read completely — shops may be missing." };
+      return { state: "available", note: `${ctx.shops.count} in this study area` };
+    }
+    case "insarBuildings":
+    case "insarReference":
+    case "insarWatch":
+    case "insarBlocks": {
+      if (ctx.insarError) return { state: "unavailable", reason: `The InSAR service did not answer (${ctx.insarError}).` };
+      if (!ctx.aois) return { state: "loading", note: "Asking the InSAR service for its study areas…" };
+      const here = aoisOfCity(ctx.aois, ctx.city);
+      if (here.length === 0) {
+        return { state: "unavailable",
+                 reason: `No InSAR study area has been processed for ${city.label}. County-wide processing is planned, not run. `
+                   + "No observation here is not an observation of no movement." };
+      }
+      if (!ctx.bundle) return { state: "loading", note: `Loading ${ctx.activeAoi?.name ?? "the study area"}…` };
+      return { state: "limited",
+               note: `${here.length} study area${here.length === 1 ? "" : "s"} in ${city.label}, each about ${((ctx.activeAoi?.side_m ?? 2000) / 1000).toFixed(0)} km across — not the whole city.` };
+    }
+    case "drainageNetwork":
+      return { state: "missing", reason: "PE holds no drainage-network dataset. The twin's flood contract lists it as a layer that was never acquired.",
+               dependency: "A drainage-network dataset and a twin route that serves it (flood layer flood_urban_drainage_network)." };
+    case "waterDistribution":
+      return { state: "missing", reason: "PE holds no water-distribution dataset: no pipes, mains or service areas exist in any PE service.",
+               dependency: "A utility network dataset and a service that serves it." };
+    case "groundwater":
+      return { state: "missing", reason: "No PE service exposes groundwater. The InSAR database has a groundwater-anomaly column, but no endpoint returns it.",
+               dependency: "An InSAR or twin endpoint that serves groundwater observations with their source and dates." };
+    case "canopyRaster":
+      return { state: "missing", reason: "ESA WorldCover land cover is held as a processing input on disk, but no PE service serves it to a client.",
+               dependency: "A raster or vector-tile route for the land-cover / canopy layer." };
+    case "floodScreening": return hazard(ctx.flood, "flood");
+    case "landslideScreening": return hazard(ctx.landslide, "landslide");
+    default:
+      return { state: "available" };
+  }
+}
+
+/** Can the layer be switched on at all? */
+export function isSwitchable(a: Availability): boolean {
+  return a.state === "available" || a.state === "limited";
+}
+
+export const AVAILABILITY_LABEL: Record<Availability["state"], string> = {
+  available: "Available", limited: "Limited", unavailable: "No data here", missing: "Not in PE", status_only: "Status only", loading: "Checking…",
+};
+
+/** The text a row shows for its availability (the reason, or the note). */
+export function availabilityText(a: Availability): string | null {
+  if (a.state === "unavailable" || a.state === "missing") return a.reason;
+  return a.note ?? null;
+}

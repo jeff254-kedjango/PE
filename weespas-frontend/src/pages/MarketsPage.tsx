@@ -27,6 +27,7 @@ import { marketMoney, marketScore } from '../components/trade/market/marketForma
 import { categoryLabel } from '../utils/categories';
 import PageMeta from '../components/ui/PageMeta';
 import './MarketsPage.css';
+import RadarLoader from '../components/ui/RadarLoader';
 
 /** How many of the strongest sellers lead the "Top" strip. Bounded and tiny — the strip is
  *  a glance, not a ranking. */
@@ -73,7 +74,7 @@ const MarketsPage: React.FC = () => {
         </span>
       </header>
 
-      {sessionLoading && <p className="markets-page__state">Connecting…</p>}
+      {sessionLoading && <p className="markets-page__state"><RadarLoader size="sm" decorative inline />Connecting…</p>}
       {sessionError && (
         <p className="markets-page__state markets-page__state--error" role="alert">
           Couldn’t start a market session. {sessionError.message}
@@ -85,7 +86,7 @@ const MarketsPage: React.FC = () => {
         </p>
       )}
       {isLoading && !data && (
-        <p className="markets-page__state" role="status">Reading the market…</p>
+        <p className="markets-page__state" role="status"><RadarLoader size="sm" decorative inline />Reading the market…</p>
       )}
 
       {data && (

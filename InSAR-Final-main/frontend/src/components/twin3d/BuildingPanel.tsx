@@ -1,5 +1,5 @@
 /**
- * Detail panel of the building selected in the 3D view.
+ * Detail panel of a building of the 3D city model (a block of the twin's building tiles) selected in the workspace.
  *
  * Two different things can be selected and the panel never blurs them:
  *   - a building with a PERMANENT identity (wsp_id): its identity record is read through the twin API's lookup by
@@ -39,10 +39,10 @@ export function BuildingPanel({ building, identityScope, onClose }: {
   const height = describeHeight(p);
   const elevation = describeElevation(p);
   return (
-    <div className="h-full overflow-y-auto p-4 text-sm" data-testid="building-panel" data-ref={p.buildingRef} data-kind={building.ref.kind}>
+    <div className="text-sm" data-testid="building-panel" data-ref={p.buildingRef} data-kind={building.ref.kind}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="text-[10px] uppercase tracking-[0.25em] text-slate-500">Selected building</div>
+          <div className="text-[11px] uppercase tracking-[0.25em] text-slate-400">Selected building</div>
           {wspId ? (
             <>
               <div className="mt-1 break-all font-semibold text-slate-100" data-testid="building-wsp-id">{wspId}</div>
@@ -71,11 +71,11 @@ export function BuildingPanel({ building, identityScope, onClose }: {
             <Spinner label="Reading the identity record…" />
           ) : (
             <dl className="grid grid-cols-[8rem,1fr] gap-x-2 gap-y-1 text-xs" data-testid="building-asset" data-wsp={asset.wsp_id}>
-              <dt className="text-slate-500">Status</dt>
+              <dt className="text-slate-400">Status</dt>
               <dd data-testid="building-asset-status"><Chip tone={statusTone(asset.status)}>{asset.status}</Chip></dd>
-              <dt className="text-slate-500">Kind</dt><dd>{fmt(asset.kind)}</dd>
-              <dt className="text-slate-500">Issued</dt><dd>{when(asset.identity?.issued_at ?? asset.created_at)}</dd>
-              <dt className="text-slate-500">Geometry version</dt><dd>{fmt(asset.geometry_version)}</dd>
+              <dt className="text-slate-400">Kind</dt><dd>{fmt(asset.kind)}</dd>
+              <dt className="text-slate-400">Issued</dt><dd>{when(asset.identity?.issued_at ?? asset.created_at)}</dd>
+              <dt className="text-slate-400">Geometry version</dt><dd>{fmt(asset.geometry_version)}</dd>
             </dl>
           )
         ) : (
@@ -100,9 +100,9 @@ export function BuildingPanel({ building, identityScope, onClose }: {
         </div>
         <p className="mt-1 text-xs leading-relaxed text-slate-400">{height.detail}</p>
         <dl className="mt-2 grid grid-cols-[8rem,1fr] gap-x-2 gap-y-1 text-xs">
-          <dt className="text-slate-500">Floors</dt>
+          <dt className="text-slate-400">Floors</dt>
           <dd data-testid="building-levels">{p.levels === null ? "not stated" : `${p.levels} (stated by OpenStreetMap, unverified)`}</dd>
-          <dt className="text-slate-500">Surface elevation</dt>
+          <dt className="text-slate-400">Surface elevation</dt>
           <dd data-testid="building-elevation" data-unknown={elevation.unknown ? "true" : "false"} title={elevation.detail}>
             {elevation.unknown ? "Unknown — the surface model has no value here" : `${elevation.label} (surface model, not bare earth)`}
           </dd>
@@ -114,14 +114,14 @@ export function BuildingPanel({ building, identityScope, onClose }: {
 
       <Section title="Evidence">
         <dl className="grid grid-cols-[8rem,1fr] gap-x-2 gap-y-1 text-xs">
-          <dt className="text-slate-500">State</dt><dd data-testid="building-evidence">{evidenceLabel(p.evidenceStatus)}</dd>
-          <dt className="text-slate-500">Sources</dt>
+          <dt className="text-slate-400">State</dt><dd data-testid="building-evidence">{evidenceLabel(p.evidenceStatus)}</dd>
+          <dt className="text-slate-400">Sources</dt>
           <dd data-testid="building-sources">{Number.isFinite(p.sources) ? `${p.sources} of 3 footprint sources` : "not available"}</dd>
-          <dt className="text-slate-500">Footprint drawn</dt><dd>{sourceLabel(p.canonicalSource)}</dd>
-          <dt className="text-slate-500">Footprint record</dt><dd className="break-all" title={p.canonicalFootprintId}>{p.canonicalFootprintId || "not available"}</dd>
-          {wspId && <><dt className="text-slate-500">Inventory candidate</dt><dd title={p.candidateId}>{shortId(p.candidateId)}</dd></>}
+          <dt className="text-slate-400">Footprint drawn</dt><dd>{sourceLabel(p.canonicalSource)}</dd>
+          <dt className="text-slate-400">Footprint record</dt><dd className="break-all" title={p.canonicalFootprintId}>{p.canonicalFootprintId || "not available"}</dd>
+          {wspId && <><dt className="text-slate-400">Inventory candidate</dt><dd title={p.candidateId}>{shortId(p.candidateId)}</dd></>}
         </dl>
-        <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+        <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
           The footprint is the source's own polygon; the other sources' polygons are kept in the inventory. A building
           recorded by one source only is shown like any other.
         </p>

@@ -15,6 +15,7 @@ import { useCommerceSession } from '../../hooks/useCommerceSession';
 import { usePendingSponsoredCaps, useDecideSponsoredCap } from '../../hooks/useSponsoredCap';
 import type { CapOverrideOut } from '../../api/commerce';
 import './SponsoredCapQueueCard.css';
+import RadarLoader from '../ui/RadarLoader';
 
 const SponsoredCapQueueCard: React.FC = () => {
   const { session } = useCommerceSession();
@@ -65,7 +66,7 @@ const SponsoredCapQueueCard: React.FC = () => {
       </p>
 
       {isLoading ? (
-        <div className="spcapq__empty">Loading…</div>
+        <div className="spcapq__empty"><RadarLoader size="sm" decorative inline />Loading…</div>
       ) : overrides.length === 0 ? (
         <div className="spcapq__empty">Nothing awaiting review ✨</div>
       ) : (

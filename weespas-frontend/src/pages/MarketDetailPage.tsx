@@ -25,6 +25,7 @@ import { marketMoney, marketPct, marketScore, marketTenure, trendDelta, growthPr
 import { categoryLabel } from '../utils/categories';
 import PageMeta from '../components/ui/PageMeta';
 import './MarketDetailPage.css';
+import RadarLoader from '../components/ui/RadarLoader';
 
 const MarketDetailPage: React.FC = () => {
   const { isAuthenticated } = useAuth();
@@ -48,7 +49,7 @@ const MarketDetailPage: React.FC = () => {
       <PageMeta title="WeesStock Markets" description="Verified trading history of consenting shops on Weespas." />
       <Link to="/markets" className="market-detail__back" data-testid="market-detail-back">← Markets</Link>
 
-      {sessionLoading && <p className="market-detail__state">Connecting…</p>}
+      {sessionLoading && <p className="market-detail__state"><RadarLoader size="sm" decorative inline />Connecting…</p>}
       {sessionError && (
         <p className="market-detail__state market-detail__state--error" role="alert">
           Couldn’t start a market session. {sessionError.message}
@@ -59,7 +60,7 @@ const MarketDetailPage: React.FC = () => {
           This shop isn’t on WeesStock Markets.
         </div>
       )}
-      {isLoading && !data && <p className="market-detail__state" role="status">Reading the market…</p>}
+      {isLoading && !data && <p className="market-detail__state" role="status"><RadarLoader size="sm" decorative inline />Reading the market…</p>}
 
       {data && (
         <>

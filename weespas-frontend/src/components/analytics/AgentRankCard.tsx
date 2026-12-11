@@ -2,6 +2,7 @@ import React from 'react';
 import { useAgentRank } from '../../hooks/useAnalytics';
 import type { SinceWindow } from '../../types/analytics';
 import './analytics.css';
+import RadarLoader from '../ui/RadarLoader';
 
 interface Props {
   token: string | null;
@@ -12,7 +13,7 @@ const AgentRankCard: React.FC<Props> = ({ token, since }) => {
   const { data, isLoading, error } = useAgentRank(token, since);
 
   if (isLoading) {
-    return <div className="chart-card chart-card--loading">Loading rank…</div>;
+    return <div className="chart-card chart-card--loading"><RadarLoader size="sm" decorative inline />Loading rank…</div>;
   }
   if (error) {
     return <div className="chart-card chart-card--error">Failed to load rank.</div>;

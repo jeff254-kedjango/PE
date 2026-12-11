@@ -18,6 +18,7 @@ import SellerModal from '../SellerModal';
 import PersonId from './PersonId';
 import Refusal from './Refusal';
 import { dutyProfileLabel, formatWhen, roleLabel, scopeLabel, stateLabel } from './teamText';
+import RadarLoader from '../../../ui/RadarLoader';
 
 const STATES: InvitationState[] = ['pending', 'accepted', 'declined', 'revoked', 'expired'];
 
@@ -75,7 +76,7 @@ const InvitationsPanel: React.FC<InvitationsPanelProps> = ({ session, businessId
         </label>
       </div>
 
-      {isLoading && <p className="team__state" role="status">Loading invitations…</p>}
+      {isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading invitations…</p>}
       {isError && <Refusal error={error} lead="Couldn’t load the invitations." />}
       {data && invitations.length === 0 && (
         <p className="team__state" role="status" data-testid="invitations-empty">

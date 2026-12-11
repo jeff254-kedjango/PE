@@ -14,6 +14,7 @@ import { formatWhen } from '../team/teamText';
 import OpsField from '../../ops/OpsField';
 import { NotAllowed, OpsRefusal } from '../../ops/OpsRefusal';
 import { formatMoney, offerStateLabel, permits } from '../../ops/opsText';
+import RadarLoader from '../../../ui/RadarLoader';
 
 interface OffersPanelProps {
   session: CommerceSession;
@@ -107,7 +108,7 @@ const OffersPanel: React.FC<OffersPanelProps> = ({ session, shopId, mine, me }) 
         stack. Prices shown to customers and on orders are the service’s.
       </p>
 
-      {offers.isLoading && <p className="team__state" role="status">Loading the offers…</p>}
+      {offers.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the offers…</p>}
       {offers.isError && <OpsRefusal error={offers.error} lead="Couldn’t load the offers." />}
       {offers.data && offers.data.offers.length === 0 && (
         <p className="team__state" role="status" data-testid="offers-empty">No offers{state ? ` in state “${offerStateLabel(state)}”` : ''}.</p>

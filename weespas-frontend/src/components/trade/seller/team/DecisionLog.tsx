@@ -9,6 +9,7 @@ import type { ShopRef } from '../../../../api/governance';
 import PersonId from './PersonId';
 import Refusal from './Refusal';
 import { formatWhen, outcomeLabel, roleLabel, scopeLabel } from './teamText';
+import RadarLoader from '../../../ui/RadarLoader';
 
 interface DecisionLogProps {
   session: CommerceSession;
@@ -42,7 +43,7 @@ const DecisionLog: React.FC<DecisionLogProps> = ({ session, businessId, shops, m
         Every sensitive action and every refusal, with the person who acted. This record cannot be edited.
       </p>
 
-      {isLoading && <p className="team__state" role="status">Loading the log…</p>}
+      {isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the log…</p>}
       {isError && rows.length === 0 && <Refusal error={error} lead="Couldn’t load the log." />}
       {data && rows.length === 0 && (
         <p className="team__state" role="status" data-testid="log-empty">Nothing has been recorded yet.</p>

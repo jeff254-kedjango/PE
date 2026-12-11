@@ -10,6 +10,7 @@ import {
 import { formatLastSeen } from '../../utils/format';
 import TrustedImage from '../ui/TrustedImage';
 import './StaffDirectoryCard.css';
+import RadarLoader from '../ui/RadarLoader';
 
 interface Props {
   token: string | null;
@@ -130,7 +131,7 @@ const StaffDirectoryCard: React.FC<Props> = ({ token, onOpenSearch }) => {
       </div>
 
       {isLoading ? (
-        <div className="staff-directory__state">Loading {mode}…</div>
+        <div className="staff-directory__state"><RadarLoader size="sm" decorative inline className="radar-loader--flush" />Loading {mode}…</div>
       ) : error ? (
         <div className="staff-directory__state staff-directory__state--error">
           <Icon name="alertTriangle" size={16} /> Failed to load {mode}.

@@ -15,6 +15,7 @@ import OpenStatus from '../../ops/OpenStatus';
 import OpsField from '../../ops/OpsField';
 import { NotAllowed, OpsRefusal } from '../../ops/OpsRefusal';
 import { permits, weekdayName } from '../../ops/opsText';
+import RadarLoader from '../../../ui/RadarLoader';
 
 interface HoursPanelProps {
   session: CommerceSession;
@@ -42,7 +43,7 @@ const HoursPanel: React.FC<HoursPanelProps> = ({ session, shopId, mine }) => {
   const draft = draftOrNone ?? [];
 
   if (!canRead) return <NotAllowed mine={mine} what="seeing this branch’s opening hours" permission={OPS_PERMISSION.storefrontRead} />;
-  if (branch.isLoading) return <p className="team__state" role="status">Loading the opening hours…</p>;
+  if (branch.isLoading) return <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the opening hours…</p>;
   if (branch.isError || !branch.data) return <OpsRefusal error={branch.error} lead="Couldn’t load the opening hours." />;
 
   const { hours, status, settings } = branch.data;

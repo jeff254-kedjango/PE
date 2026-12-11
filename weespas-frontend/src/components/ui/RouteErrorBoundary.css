@@ -88,25 +88,3 @@
   border-color: var(--color-primary);
   color: var(--color-primary);
 }
-
-/* ── Route Loading Spinner ── */
-.route-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 60vh;
-  animation: fadeIn var(--duration-normal) var(--ease-out);
-}
-
-.route-loading__spinner {
-  width: 40px;
-  height: 40px;
-  border: 3px solid rgba(2, 44, 34, 0.1);
-  border-top-color: var(--color-primary);
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}

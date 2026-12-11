@@ -4,6 +4,21 @@
 
 html, body, #root { height: 100%; margin: 0; }
 
+/* `hidden` means hidden. Without this a layout utility on the same element (.flex, .grid) wins over the attribute and
+   a collapsed panel stays on screen: collapsing in the workspace is done with the attribute, so that the content stays
+   mounted (and assistive technology sees the same state the eye does). */
+[hidden] { display: none !important; }
+
+/* The map's own zoom and compass buttons are 29 px: too small to tap. On small screens and coarse pointers they are
+   40 px, like the workspace's other map tools. */
+@media (max-width: 1023px), (pointer: coarse) {
+  /* (two classes: MapLibre's own stylesheet arrives with the map's chunk, after this one, and would otherwise win) */
+  .maplibregl-map .maplibregl-ctrl-group button { width: 40px; height: 40px; }
+}
+
+/* The radar loader (components/ui/RadarLoader) reads its accent from here: signal cyan on this dark client. */
+:root { --color-accent: #22d3ee; --color-primary: #0b0f14; }
+
 /* Slider styling: tight, command-center look. */
 input[type="range"] {
   appearance: none;

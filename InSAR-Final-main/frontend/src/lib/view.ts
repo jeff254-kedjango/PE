@@ -1,16 +1,20 @@
 /**
- * Which surface of the twin client is shown: the risk map (the default), the identity-review workbench, or the 3D
- * city model (`?view=3d`, M6).
+ * Which surface of the client is shown: the city workspace (the default — the one geospatial screen: the 3D city with
+ * the InSAR study areas and every other layer on it), or the identity-review workbench (`?view=identity`).
  *
- * The client has no router and needs none for two views. The view lives in the URL (`?view=identity`, with the
+ * `?view=3d` is the address the 3D city model had when it was a view of its own; it still opens the workspace, so
+ * that existing links (and `ref`, the selected building; `at`, the place to open on) keep working. "map" and "3d"
+ * are therefore two names of the same screen.
+ *
+ * The client has no router and needs none for two surfaces. The view lives in the URL (`?view=identity`, with the
  * optional deep-link targets `proposal` and `wsp`) so that a view can be linked to and survives a reload of the
  * address bar's state, and it is switched IN PLACE with history.pushState: the Weespas token is held in memory
- * only (lib/telemetry.ts), so a full page navigation between the two views would lose the session.
+ * only (lib/telemetry.ts), so a full page navigation between the two would lose the session.
  */
 import { useSyncExternalStore } from "react";
 
 export type View = "map" | "identity" | "3d";
-/** `ref` is the building selected in the 3D view: a permanent wsp_id, or an M4 candidate reference (which is not an
+/** `ref` is the twin building selected in the workspace: a permanent wsp_id, or an M4 candidate reference (which is not an
  *  identity and is never accepted as `wsp`). */
 export interface ViewState { view: View; proposal: string | null; wsp: string | null; ref: string | null }
 
@@ -38,7 +42,7 @@ export function initialCamera(search: string = typeof window === "undefined" ? "
   return { center: [lon, lat], zoom: zoom !== undefined && zoom >= 9 && zoom <= 19 ? zoom : null };
 }
 
-/** The view a query string opens: `?view=identity`, `?view=3d`, anything else the risk map. */
+/** The view a query string opens: `?view=identity`, `?view=3d`, anything else "map" (the workspace, like `3d`). */
 export function viewOf(search: string): View {
   const view = new URLSearchParams(search).get("view");
   return view === "identity" ? "identity" : view === "3d" ? "3d" : "map";

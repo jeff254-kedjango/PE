@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
 #
-# Fetch a PMTiles basemap covering both AOIs (Huruma + Mombasa) into
-# frontend/public/tiles/nairobi.pmtiles. The MapLibre style in RiskMap.tsx
-# auto-detects this file at boot and lights up the road/building base
-# layers; without it the demo still runs on a flat dark canvas.
+# Fetch a PMTiles basemap covering the Nairobi and Mombasa study areas into
+# frontend/public/tiles/nairobi.pmtiles. The city workspace reads this file
+# at boot (src/lib/workspace/basemap.ts) and draws its roads, water, land
+# use, vegetation, mapped trees and water points from it; without it the
+# workspace still runs on terrain and buildings alone, and says so.
+#
+# NAKURU IS NOT IN THE DEFAULT BOX: the county lies west and north of it
+# (35.41..36.60 E, -1.16..0.24 N), so the workspace reports "the basemap
+# archive does not reach Nakuru" for every basemap layer there. To include
+# it, pass a wider box, e.g.
+#     BBOX=35.35,-4.30,39.90,0.30 scripts/fetch_pmtiles.sh --force
+# (a larger download — the default is left as it was).
 #
 # Strategy: use the official `pmtiles` CLI to extract a Kenya bounding box
 # from the Protomaps public daily PMTiles archive. The extract for the
@@ -29,6 +37,13 @@ BBOX_MINLON=36.60
 BBOX_MINLAT=-4.30
 BBOX_MAXLON=39.90
 BBOX_MAXLAT=-1.05
+# Optional override: BBOX="minlon,minlat,maxlon,maxlat" (four decimal numbers).
+if [[ -n "${BBOX:-}" ]]; then
+  if [[ ! "$BBOX" =~ ^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$ ]]; then
+    echo "BBOX must be minlon,minlat,maxlon,maxlat" >&2; exit 1
+  fi
+  IFS=, read -r BBOX_MINLON BBOX_MINLAT BBOX_MAXLON BBOX_MAXLAT <<< "$BBOX"
+fi
 
 # Protomaps publishes a daily global PMTiles build. URL is stable.
 SRC_URL="https://build.protomaps.com/$(date -u +%Y%m%d).pmtiles"

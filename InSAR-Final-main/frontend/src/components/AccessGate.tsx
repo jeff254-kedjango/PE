@@ -12,6 +12,7 @@
  * than an instant jump, and it keeps a manual "Sign in" button for anyone who prefers it.
  */
 import { useEffect, useState } from "react";
+import RadarLoader from "./ui/RadarLoader";
 import {
   verifyAccess, redirectToLogin, loginUrl, onAccessRevoked, claimRevokedRedirect, type AccessState,
 } from "../lib/access";
@@ -56,13 +57,7 @@ export function AccessGate({ children }: { children: React.ReactNode }) {
   return (
     <div className="h-screen w-screen grid place-items-center bg-ink-950 text-slate-200 font-mono px-6">
       {state === "checking" ? (
-        <div className="flex flex-col items-center gap-3 text-center">
-          <div
-            className="h-8 w-8 rounded-full border-2 border-slate-700 border-t-[#22d3ee] animate-spin"
-            aria-hidden
-          />
-          <p className="text-sm text-slate-400">Checking your access…</p>
-        </div>
+        <RadarLoader size="lg" label="Checking your access…" showLabel />
       ) : (
         <div
           className="max-w-sm w-full flex flex-col items-center gap-5 text-center"

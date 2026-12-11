@@ -24,6 +24,7 @@ import FlashSales from '../components/trade/FlashSales';
 import PageMeta from '../components/ui/PageMeta';
 import { widenNoteText } from '../components/trade/widenNote';
 import './TradePage.css';
+import RadarLoader from '../components/ui/RadarLoader';
 
 // Default centre when the buyer hasn't granted location yet. The feed still renders (so the page
 // isn't empty), and a banner invites enabling precise location. This is an HONEST default (clearly
@@ -263,7 +264,7 @@ const TradePage: React.FC = () => {
 
       {/* Before the commerce session resolves there's no rail/feed yet — keep the page from being
           blank with a minimal connecting state (header lives in the feed column once session lands). */}
-      {!session && sessionLoading && <p className="trade-page__state">Connecting…</p>}
+      {!session && sessionLoading && <p className="trade-page__state"><RadarLoader size="sm" decorative inline />Connecting…</p>}
       {!session && sessionError && (
         <p className="trade-page__state trade-page__state--error" role="alert">
           Couldn’t start a trade session. {sessionError.message}

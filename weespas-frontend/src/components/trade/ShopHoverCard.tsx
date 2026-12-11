@@ -19,6 +19,7 @@ import ShopAvatar from './ShopAvatar';
 import TrustedImage from '../ui/TrustedImage';
 import type { CommerceSession } from '../../api/commerce';
 import './ShopHoverCard.css';
+import RadarLoader from '../ui/RadarLoader';
 
 interface ShopHoverCardProps {
   session: CommerceSession | null;
@@ -108,7 +109,7 @@ const ShopHoverCard: React.FC<ShopHoverCardProps> = ({ session, shopId, children
           aria-label="Shop profile"
           data-testid="shop-hovercard"
         >
-          {isLoading && <p className="shop-hovercard__state">Loading…</p>}
+          {isLoading && <p className="shop-hovercard__state"><RadarLoader size="sm" decorative inline />Loading…</p>}
           {isError && <p className="shop-hovercard__state" role="alert">Couldn’t load this shop.</p>}
           {data && (
             <>

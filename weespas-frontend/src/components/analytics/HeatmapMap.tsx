@@ -6,6 +6,7 @@ import {
 import { useAccessHeatmap, useInterestHeatmap } from '../../hooks/useAnalytics';
 import type { HeatmapPoint, HeatmapResponse, SinceWindow } from '../../types/analytics';
 import './analytics.css';
+import RadarLoader from '../ui/RadarLoader';
 
 interface Props {
   token: string | null;
@@ -49,7 +50,7 @@ interface ChartProps {
 const HeatmapScatter: React.FC<ChartProps> = ({
   title, subtitle, data, isLoading, error, color, names, zDomain, onPointClick,
 }) => {
-  if (isLoading) return <div className="chart-card chart-card--loading">Loading {title.toLowerCase()}…</div>;
+  if (isLoading) return <div className="chart-card chart-card--loading"><RadarLoader size="sm" decorative inline />Loading {title.toLowerCase()}…</div>;
   if (error) return <div className="chart-card chart-card--error">Failed to load {title.toLowerCase()}.</div>;
 
   const points = data?.points ?? [];

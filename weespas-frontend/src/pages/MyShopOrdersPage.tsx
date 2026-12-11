@@ -19,6 +19,7 @@ import { LoadMore, OpsRefusal } from '../components/trade/ops/OpsRefusal';
 import { MY_ORDERS_PATH, myOrderPath, shopBasketPath } from '../components/trade/ops/opsPaths';
 import { formatMoney, fulfilmentLabel, methodLabel } from '../components/trade/ops/opsText';
 import '../components/trade/ops/ops.css';
+import RadarLoader from '../components/ui/RadarLoader';
 
 const MONEY_NOTE =
   'No payment is taken or recorded for these orders on Weespas. An order’s state here is about fulfilment only.';
@@ -70,7 +71,7 @@ const OrdersList: React.FC<{ session: CommerceSession }> = ({ session }) => {
           </label>
         </div>
         <p className="team__notice" role="note" data-testid="my-orders-money-note">{MONEY_NOTE}</p>
-        {orders.isLoading && <p className="team__state" role="status">Loading your orders…</p>}
+        {orders.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading your orders…</p>}
         {orders.isError && <OpsRefusal error={orders.error} lead="Couldn’t load your orders." />}
         {orders.data && rows.length === 0 && (
           <p className="team__state" role="status" data-testid="my-orders-empty">
@@ -112,7 +113,7 @@ const OrderDetail: React.FC<{ session: CommerceSession; orderId: string }> = ({ 
   const [note, setNote] = useState('');
   const [cancelling, setCancelling] = useState(false);
 
-  if (query.isLoading) return <p className="team__state" role="status">Loading the order…</p>;
+  if (query.isLoading) return <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the order…</p>;
   if (query.isError || !query.data) return <OpsRefusal error={query.error} lead="This order cannot be shown." />;
 
   const order = query.data;

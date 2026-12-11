@@ -20,6 +20,7 @@ import { APPROVAL_STATES, REASON_MAX_LEN, type ApprovalState } from '../../../..
 import PersonId from './PersonId';
 import Refusal from './Refusal';
 import { formatWhen, roleLabel, stateLabel } from './teamText';
+import RadarLoader from '../../../ui/RadarLoader';
 
 interface ApprovalsPanelProps {
   session: CommerceSession;
@@ -84,7 +85,7 @@ const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({ session, shopId, me, ca
         Owner or a Manager of the shop — never by the person who asked.
       </p>
 
-      {list.isLoading && <p className="team__state" role="status">Loading requests…</p>}
+      {list.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading requests…</p>}
       {list.isError && <Refusal error={list.error} lead="Couldn’t load the requests." />}
       {list.data && approvals.length === 0 && (
         <p className="team__state" role="status" data-testid="approvals-empty">
@@ -135,7 +136,7 @@ const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({ session, shopId, me, ca
               Close
             </button>
           </div>
-          {detail.isLoading && <p className="team__state" role="status">Loading the request…</p>}
+          {detail.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the request…</p>}
           {detail.isError && <Refusal error={detail.error} lead="Couldn’t load this request." />}
           {a && (
             <>

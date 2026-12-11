@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { formatDate } from '../../utils/format';
 import type { FlagReview, FlagReviewState } from '../../api/flagReviews';
 import './FlagReviewQueueCard.css';
+import RadarLoader from '../ui/RadarLoader';
 
 const STATE_LABEL: Record<FlagReviewState, string> = {
   1: 'Cleared',
@@ -65,7 +66,7 @@ const FlagReviewQueueCard: React.FC = () => {
       </p>
 
       {isLoading ? (
-        <div className="flagq__empty">Loading…</div>
+        <div className="flagq__empty"><RadarLoader size="sm" decorative inline />Loading…</div>
       ) : reviews.length === 0 ? (
         <div className="flagq__empty">
           {showAll ? 'No flags recorded yet.' : 'Nothing awaiting review ✨'}

@@ -22,6 +22,7 @@ import PropertyDetails from './components/property/PropertyDetails';
 import RouteErrorBoundary from './components/ui/RouteErrorBoundary';
 import PageTransition from './components/ui/PageTransition';
 import PageMeta from './components/ui/PageMeta';
+import { RadarLoaderBlock } from './components/ui/RadarLoader';
 
 // Lazy-loaded pages (route-level code splitting)
 const FavoritesPage = lazy(() => import('./pages/FavoritesPage'));
@@ -69,11 +70,7 @@ import { Property, PropertyFilterParams } from './types/propertyApi';
 import { openDirections } from './utils/safeUrl';
 import './App.css';
 
-const RouteLoader = () => (
-  <div className="route-loading">
-    <div className="route-loading__spinner" />
-  </div>
-);
+const RouteLoader = () => <RadarLoaderBlock minHeight="page" label="Loading page" />;
 
 const AppContent: React.FC = () => {
   const { toast } = useToast();

@@ -495,7 +495,7 @@ const _DANGER_LABEL = ["STABLE", "LOW", "ELEVATED", "HIGH", "CRITICAL"] as const
 export const NO_DATA_LEGEND = {
   label: "No data",
   detail: "not measured by InSAR — unobserved, not stable and not safe",
-  /** The fill RiskMap paints unmeasured buildings and unmeasured drift with (slate, low alpha). */
+  /** The fill the map paints unmeasured buildings and unmeasured drift with (slate, low alpha). */
   css: "rgba(71, 85, 105, 0.55)",
 } as const;
 

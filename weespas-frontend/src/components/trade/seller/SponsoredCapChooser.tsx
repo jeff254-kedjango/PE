@@ -17,6 +17,7 @@ import type { CommerceSession, ShopOut } from '../../../api/commerce';
 import SellerModal from './SellerModal';
 import './ReachChooser.css';
 import './SponsoredCapChooser.css';
+import RadarLoader from '../../ui/RadarLoader';
 
 interface SponsoredCapChooserProps {
   session: CommerceSession | null;
@@ -75,7 +76,7 @@ const SponsoredCapChooser: React.FC<SponsoredCapChooserProps> = ({ session, shop
           cap — it buys more <strong>reach, not rank</strong>, and a reviewer decides.
         </p>
 
-        {isLoading && <p className="reach__state" role="status">Loading your cap…</p>}
+        {isLoading && <p className="reach__state" role="status"><RadarLoader size="sm" decorative inline />Loading your cap…</p>}
         {isError && <p className="reach__state" role="alert">Couldn’t load your cap right now.</p>}
 
         {status && (

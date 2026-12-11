@@ -18,6 +18,7 @@ import { submitContactForm } from '../../api/contact';
 import type { PolicySignals } from '../../api/policy';
 import type { User } from '../../types/auth';
 import './ProScaleModal.css';
+import RadarLoader from '../ui/RadarLoader';
 
 type Phase = 'idle' | 'sending' | 'sent' | 'failed';
 
@@ -125,7 +126,7 @@ const ProScaleModal: React.FC<Props> = ({ user, signals, onClose }) => {
               onClick={onSeePlans}
               disabled={busy}
             >
-              {busy && <span className="proscale__spinner" aria-hidden />}
+              {busy && <RadarLoader size="xs" tone="current" decorative inline className="radar-loader--flush" />}
               {busy ? 'Sending…' : phase === 'failed' ? 'Try again' : 'See business plans'}
             </button>
           </>

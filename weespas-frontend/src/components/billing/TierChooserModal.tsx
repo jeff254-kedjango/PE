@@ -10,6 +10,7 @@ import Icon from '../ui/Icon';
 import type { Tier } from '../../api/billing';
 import type { CheckoutPhase } from '../../context/RevealContext';
 import './TierChooserModal.css';
+import RadarLoader from '../ui/RadarLoader';
 
 interface Props {
   tiers: Tier[];
@@ -60,7 +61,7 @@ const TierChooserModal: React.FC<Props> = ({ tiers, phase, message, onChoose, on
         {/* Pending / initiating / failed status panel */}
         {phase !== 'idle' && (
           <div className={`tier-chooser__status tier-chooser__status--${phase}`} role="status">
-            {busy && <span className="tier-chooser__spinner" aria-hidden />}
+            {busy && <RadarLoader size="sm" tone="current" decorative inline className="radar-loader--flush" />}
             <span>{message}</span>
           </div>
         )}

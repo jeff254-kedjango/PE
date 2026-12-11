@@ -15,6 +15,7 @@ import { hasRole } from '../utils/roles';
 import { formatDate } from '../utils/format';
 import './StatsPage.css';
 import './AdminPage.css';
+import RadarLoader from '../components/ui/RadarLoader';
 
 const AdminPage: React.FC = () => {
   const { user, token, isAuthenticated } = useAuth();
@@ -207,7 +208,7 @@ const AdminPage: React.FC = () => {
             </div>
           </div>
           {appLoading ? (
-            <div className="stats-chart-empty">Loading…</div>
+            <div className="stats-chart-empty"><RadarLoader size="sm" decorative inline />Loading…</div>
           ) : appError ? (
             <div className="stats-properties-error">
               <Icon name="alertTriangle" size={18} />
@@ -296,7 +297,7 @@ const AdminPage: React.FC = () => {
             </div>
           </div>
           {drLoading ? (
-            <div className="stats-chart-empty">Loading...</div>
+            <div className="stats-chart-empty"><RadarLoader size="sm" decorative inline />Loading...</div>
           ) : drError ? (
             <div className="stats-properties-error">
               <Icon name="alertTriangle" size={18} />

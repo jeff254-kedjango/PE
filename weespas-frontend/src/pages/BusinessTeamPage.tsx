@@ -26,6 +26,7 @@ import DecisionLog from '../components/trade/seller/team/DecisionLog';
 import PermissionCatalogue from '../components/trade/seller/team/PermissionCatalogue';
 import Refusal from '../components/trade/seller/team/Refusal';
 import { isSafeMinimum, roleLabel } from '../components/trade/seller/team/teamText';
+import RadarLoader from '../components/ui/RadarLoader';
 
 type Tab = 'members' | 'invitations' | 'log' | 'permissions';
 const TABS: { id: Tab; label: string }[] = [
@@ -53,7 +54,7 @@ const BusinessTeam: React.FC<{ session: CommerceSession; businessId: string }> =
   // invite form's choices, the Permissions tab).
   const catalogue = usePermissionCatalogue(session, !!permitted);
 
-  if (mine.isLoading) return <p className="team__state" role="status">Checking your role in this business…</p>;
+  if (mine.isLoading) return <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Checking your role in this business…</p>;
   if (mine.isError || !permitted) {
     return <Refusal error={mine.error} lead="This page cannot be shown." />;
   }

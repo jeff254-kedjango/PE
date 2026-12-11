@@ -1,8 +1,13 @@
-import { useEffect, useRef } from "react";
+/**
+ * The InSAR analysis panels: the study-area summary, the legend of the reading shown, the selected building's full
+ * analysis and the data-provenance note. They were one fixed sidebar of the risk map; the city workspace
+ * (components/workspace) now places each of them in a collapsible card.
+ */
 import { Bundle, BundleHeader, Classification, DataProvenance, FailureMode, DangerLevel, velocityAt, displacementAt, coherenceAt, horizontalVelocityAt, buildingSeries, bundleToCsv, isUnmeasured, freshnessState, generationLabel, qualityDisclosure, NO_DATA_LEGEND, wspIdOf, identityLine } from "../lib/bundle";
 import { AoiSummary } from "../lib/useAois";
 import { meterExport } from "../lib/telemetry";
-import { ViewMode } from "./TopBar";
+/** The measured movement a legend or a reading describes. */
+export type ViewMode = "subsidence" | "drift";
 
 // Movement thresholds — MIRROR the backend named constants in
 // backend/scripts/postprocess.py so the sidebar's wording/styling never
@@ -13,52 +18,6 @@ const ACCEL_HIGH_MM_YR2 = -8;   // DANGER_ACCEL_HIGH — accelerating subsidence
 const ACCEL_DECEL_MM_YR2 = 8;   // symmetric upper edge — decelerating
 const VEL_SEVERE_MM_YR = -8;    // DANGER_VEL_ELEVATED — "severe" velocity tint starts here
 
-export function ThreatSidebar({
-  bundle, selectedRow, monthIdx, activeAoi, mode, idle,
-  watchOrder, onFocusBuilding, deepLinkFocusNonce,
-}: {
-  bundle: Bundle | null;
-  selectedRow: number | null;
-  monthIdx: number;
-  activeAoi: AoiSummary | null;
-  mode: ViewMode;
-  idle: boolean;
-  watchOrder: number[];
-  onFocusBuilding: (row: number) => void;
-  deepLinkFocusNonce: number;
-}) {
-  // When the user arrives via Weespas "View Building Risk Analysis", scroll the divider
-  // directly above the Structural Threat section to the top of the sidebar so that
-  // building's analysis is immediately in view. Gated on the nonce (0 on ordinary visits),
-  // so a plain map click or WATCH-stepper select never moves the scroll position.
-  const threatAnchorRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!deepLinkFocusNonce) return;
-    threatAnchorRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
-  }, [deepLinkFocusNonce]);
-
-  if (!bundle || !activeAoi) return <SkeletonSidebar />;
-
-  return (
-    <aside className="w-full lg:w-[380px] flex-1 lg:flex-none min-h-0 shrink-0 border-t lg:border-t-0 lg:border-l border-wire-800 bg-ink-950 p-4 sm:p-5 flex flex-col gap-4 sm:gap-5 overflow-y-auto">
-      <NarrativeCard
-        aoi={activeAoi} bundle={bundle}
-        watchOrder={watchOrder} selectedRow={selectedRow} onFocusBuilding={onFocusBuilding}
-      />
-      <ExportButton bundle={bundle} aoiCode={activeAoi.aoi_code} />
-      <PhenomenonLegend aoi={activeAoi} mode={mode} idle={idle} />
-      <div ref={threatAnchorRef}><Divider /></div>
-      {selectedRow === null ? (
-        <NoSelection />
-      ) : (
-        <SelectedBuilding bundle={bundle} row={selectedRow} monthIdx={monthIdx} />
-      )}
-      <DataProvenanceNote provenance={bundle.header.data_provenance} header={bundle.header} />
-    </aside>
-  );
-}
-
-
 /**
  * "Download CSV" — exports the current AOI's per-building screening table, built
  * client-side from the in-memory bundle (no backend call; the read app is untouched).
@@ -67,7 +26,7 @@ export function ThreatSidebar({
  * lib/telemetry.ts). An individual checking one building never clicks this; a bank
  * pulling the whole portfolio does.
  */
-function ExportButton({ bundle, aoiCode }: { bundle: Bundle; aoiCode: string }) {
+export function ExportButton({ bundle, aoiCode }: { bundle: Bundle; aoiCode: string }) {
   const onDownload = () => {
     const csv = bundleToCsv(bundle, aoiCode);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
@@ -129,19 +88,19 @@ export function DataProvenanceNote({ provenance, header, today }: {
       : { cls: "border-amber-500/40 bg-amber-950/20 text-amber-300", label: "synthetic preview" };
 
   return (
-    <div className="mt-auto text-[10px] leading-relaxed">
+    <div className="mt-auto text-[11px] leading-relaxed">
       <div className={[
-        "inline-block px-1.5 py-0.5 mb-1 border uppercase tracking-widest text-[9px]",
+        "inline-block px-1.5 py-0.5 mb-1 border uppercase tracking-widest text-[11px]",
         badge.cls,
       ].join(" ")}>
         {badge.label}
       </div>
       {header && (
-        <div className="text-wire-500" data-testid="dataset-generation">
+        <div className="text-slate-400" data-testid="dataset-generation">
           Dataset generation: {generationLabel(header)}
         </div>
       )}
-      <div className="text-wire-500">
+      <div className="text-slate-400">
         {provenance === "insar"
           ? <>Source: Sentinel-1 SLC → HyP3 InSAR → MintPy SBAS.<br /></>
           : <>Deformation values are generated, not processed from satellite data.<br /></>}
@@ -168,7 +127,7 @@ export function DataProvenanceNote({ provenance, header, today }: {
         See <code className="text-slate-400">docs/risk_model.md</code>.
       </div>
       {disclosure.length > 0 && (
-        <ul className="mt-1 list-none text-wire-500" data-testid="quality-disclosure">
+        <ul className="mt-1 list-none text-slate-400" data-testid="quality-disclosure">
           {disclosure.map((line) => (
             <li key={line} className={line.startsWith("STALE") || line.startsWith("Flagged") ? "text-amber-300" : undefined}>
               {line}
@@ -181,19 +140,7 @@ export function DataProvenanceNote({ provenance, header, today }: {
 }
 
 
-function SkeletonSidebar() {
-  return (
-    <aside className="w-full lg:w-[380px] flex-1 lg:flex-none shrink-0 border-t lg:border-t-0 lg:border-l border-wire-800 bg-ink-950 p-4 sm:p-5">
-      <div className="text-xs uppercase tracking-[0.3em] text-slate-600 animate-pulse">awaiting bundle…</div>
-    </aside>
-  );
-}
-
-
-function Divider() { return <div className="border-t border-wire-800" />; }
-
-
-function NarrativeCard({
+export function NarrativeCard({
   aoi, bundle, watchOrder, selectedRow, onFocusBuilding,
 }: {
   aoi: AoiSummary; bundle: Bundle;
@@ -227,8 +174,9 @@ function NarrativeCard({
 
   return (
     <div>
-      <div className="text-xs uppercase tracking-[0.25em] text-slate-500">{aoi.name}</div>
-      <div className="mt-2 grid grid-cols-4 gap-2 text-xs">
+      <div className="text-xs uppercase tracking-[0.25em] text-slate-400">{aoi.name}</div>
+      {/* four across where the card is wide (the sheet on a tablet); two by two in the narrow details column and on a phone */}
+      <div className="mt-2 grid grid-cols-2 gap-2 text-xs sm:max-lg:grid-cols-4">
         <Stat label="buildings" value={n.toString()} />
         <Stat label="confirmed" value={confirmed.toString()} severe={confirmed > n * 0.1} />
         <Stat
@@ -239,7 +187,7 @@ function NarrativeCard({
         <Stat label="noise"     value={noise.toString()} />
       </div>
       {watchOrder.length > 0 && (
-        <div className="mt-2 flex items-center gap-2 text-[10px] text-amber-300/90">
+        <div className="mt-2 flex items-center gap-2 text-[11px] text-amber-300/90">
           <button
             onClick={() => stepWatch(-1)}
             className="px-1.5 py-0.5 border border-amber-500/40 hover:bg-amber-950/40 leading-none"
@@ -253,7 +201,7 @@ function NarrativeCard({
             className="px-1.5 py-0.5 border border-amber-500/40 hover:bg-amber-950/40 leading-none"
             title="Next WATCH building"
           >›</button>
-          <span className="text-slate-500 normal-case">trustworthy · non-linear movers</span>
+          <span className="text-slate-400 normal-case">trustworthy · non-linear movers</span>
         </div>
       )}
       <p className="mt-3 text-[11px] text-slate-400 leading-relaxed">{aoi.narrative}</p>
@@ -270,7 +218,7 @@ function NarrativeCard({
  */
 export function NoDataLegend({ drift = false }: { drift?: boolean }) {
   return (
-    <div className="mt-2 flex items-start gap-2 text-[10px] text-slate-400" data-testid="legend-no-data">
+    <div className="mt-2 flex items-start gap-2 text-[11px] text-slate-400" data-testid="legend-no-data">
       <span className="mt-0.5 inline-block h-2 w-4 shrink-0 rounded-sm border border-slate-500"
             style={{ background: NO_DATA_LEGEND.css }} aria-hidden="true" />
       <span>
@@ -281,7 +229,7 @@ export function NoDataLegend({ drift = false }: { drift?: boolean }) {
   );
 }
 
-function PhenomenonLegend({ aoi, mode, idle }: { aoi: AoiSummary; mode: ViewMode; idle: boolean }) {
+export function PhenomenonLegend({ aoi, mode, idle }: { aoi: AoiSummary; mode: ViewMode; idle: boolean }) {
   const isDrift = mode === "drift";
   // At rest the map paints each building's composite-risk RANK within this AOI
   // (green = lowest, red = highest), not month-0 velocity — so the legend must
@@ -289,27 +237,27 @@ function PhenomenonLegend({ aoi, mode, idle }: { aoi: AoiSummary; mode: ViewMode
   if (idle) {
     return (
       <div>
-        <div className="text-[10px] uppercase tracking-widest text-slate-500 mb-2">
-          Showing: overall risk rank
+        <div className="text-[11px] uppercase tracking-widest text-slate-400 mb-2">
+          Showing: screening rank within this area
         </div>
         <div className="h-2 w-full rounded-sm" style={{
           background: "linear-gradient(90deg, #22c55e 0%, #f59e0b 50%, #ef4444 100%)",
         }} />
-        <div className="flex justify-between text-[10px] text-slate-500 mt-1">
+        <div className="flex justify-between text-[11px] text-slate-400 mt-1">
           <span>lowest risk</span><span>highest in this area</span>
         </div>
         <NoDataLegend />
-        <div className="mt-2 text-[10px] text-slate-500 italic">
-          Each building is ranked against the others here — a composite verdict,
-          not a velocity. Press play or scrub the timeline to switch this map to
-          month-by-month {isDrift ? "drift" : "velocity"}, where the colour scale
-          (and its meaning) changes.
+        <div className="mt-2 text-[11px] text-slate-400 italic">
+          Each building is ranked against the others here — a composite screening
+          indicator, not a velocity and not a validated risk class. Choose a measured
+          movement in the layer panel (or press play) to see month-by-month velocity
+          or drift, where the colour scale (and its meaning) changes.
         </div>
-        <div className="mt-3 text-[10px] text-slate-500">
+        <div className="mt-3 text-[11px] text-slate-400">
           Footprints: <span className="text-slate-300">{aoi.footprint_source}</span> ·{" "}
           Phenomenon: <span className="text-slate-300">{aoi.phenomenon.replace(/_/g, " ")}</span>
         </div>
-        <div className="mt-2 text-[10px] text-slate-500 italic">
+        <div className="mt-2 text-[11px] text-slate-400 italic">
           Low-coherence footprints are desaturated — interpretation is uncertain.
         </div>
       </div>
@@ -317,7 +265,7 @@ function PhenomenonLegend({ aoi, mode, idle }: { aoi: AoiSummary; mode: ViewMode
   }
   return (
     <div>
-      <div className="text-[10px] uppercase tracking-widest text-slate-500 mb-2">
+      <div className="text-[11px] uppercase tracking-widest text-slate-400 mb-2">
         Showing: {isDrift ? "horizontal drift (east-west)" : "vertical velocity"}
       </div>
       <div className="h-2 w-full rounded-sm" style={{
@@ -325,33 +273,33 @@ function PhenomenonLegend({ aoi, mode, idle }: { aoi: AoiSummary; mode: ViewMode
           ? "linear-gradient(90deg, #38bdf8 0%, #64748b 50%, #f97316 100%)"
           : "linear-gradient(90deg, #ef4444 0%, #f59e0b 55%, #22c55e 100%)",
       }} />
-      {/* Endpoint labels MUST match the ramp saturation bounds in RiskMap.tsx
+      {/* Endpoint labels MUST match the ramp saturation bounds in lib/workspace/insarPaint.ts
           (EW_VELOCITY_BOUND = 5, VELOCITY_FLOOR_MM_YR = -10, CEIL = +5), which are
           tuned to the real InSAR value range. Keep in sync if those change. */}
-      <div className="flex justify-between text-[10px] text-slate-500 mt-1 tabular-nums">
+      <div className="flex justify-between text-[11px] text-slate-400 mt-1 tabular-nums">
         {isDrift
           ? <><span>← 5 mm/yr west</span><span>0 (measured)</span><span>east 5 →</span></>
           : <><span>-10 mm/yr</span><span>0</span><span>+5</span></>}
       </div>
       <NoDataLegend drift={isDrift} />
       {isDrift ? (
-        <div className="mt-2 text-[10px] text-slate-500 italic">
+        <div className="mt-2 text-[11px] text-slate-400 italic">
           Diverging scale: mid grey = measured, no drift; colour intensity = drift speed —
           <span className="text-sky-400"> blue moving west</span>,
           <span className="text-orange-500"> orange moving east</span>. Footprint
           offset echoes it: taller building × faster drift = larger visual lean.
         </div>
       ) : (
-        <div className="mt-2 text-[10px] text-slate-500 italic">
+        <div className="mt-2 text-[11px] text-slate-400 italic">
           Signed velocity: red = subsiding fastest, green = measured, not subsiding. This is
           the opposite direction from the overall risk-rank scale shown at rest.
         </div>
       )}
-      <div className="mt-3 text-[10px] text-slate-500">
+      <div className="mt-3 text-[11px] text-slate-400">
         Footprints: <span className="text-slate-300">{aoi.footprint_source}</span> ·{" "}
         Phenomenon: <span className="text-slate-300">{aoi.phenomenon.replace(/_/g, " ")}</span>
       </div>
-      <div className="mt-2 text-[10px] text-slate-500 italic">
+      <div className="mt-2 text-[11px] text-slate-400 italic">
         Low-coherence footprints are desaturated — interpretation is uncertain.
       </div>
     </div>
@@ -359,17 +307,17 @@ function PhenomenonLegend({ aoi, mode, idle }: { aoi: AoiSummary; mode: ViewMode
 }
 
 
-function NoSelection() {
+export function NoSelection() {
   return (
     <div>
-      <div className="text-xs uppercase tracking-[0.25em] text-slate-500">Structural Threat</div>
+      <div className="text-xs uppercase tracking-[0.25em] text-slate-400">Structural Threat</div>
       <div className="text-sm text-slate-400 mt-2">Click a building to inspect.</div>
     </div>
   );
 }
 
 
-function SelectedBuilding({
+export function SelectedBuilding({
   bundle, row, monthIdx,
 }: { bundle: Bundle; row: number; monthIdx: number }) {
   const m_last = bundle.header.n_months - 1;
@@ -453,17 +401,17 @@ function SelectedBuilding({
   const driftSevere = Math.abs(ew_now) > 5;
   return (
     <div>
-      <div className="text-xs uppercase tracking-[0.25em] text-slate-500">Structural Threat</div>
+      <div className="text-xs uppercase tracking-[0.25em] text-slate-400">Structural Threat</div>
       <div className="mt-2 flex items-center justify-between gap-2">
         <div className="text-sm text-slate-400">Building #{bid}</div>
         {groundConfirmed && <ConfirmedBadge />}
       </div>
       {/* Canonical identity (wsp_id) — from the twin's identity map of THIS dataset; "as linked": the twin's
           current lifecycle (retired / withdrawn) is not visible here. Unresolved buildings say so. */}
-      <div data-testid="building-identity" className="mt-0.5 text-[10px] text-slate-500 break-all"
+      <div data-testid="building-identity" className="mt-0.5 text-[11px] text-slate-400 break-all"
            title={identityLine(bundle, row)}>
         {wspIdOf(bundle, row)
-          ? <>{wspIdOf(bundle, row)} <span className="text-slate-600">· as linked, status not checked</span></>
+          ? <>{wspIdOf(bundle, row)} <span className="text-slate-400">· as linked, status not checked</span></>
           : "No permanent identity linked (unresolved)"}
       </div>
 
@@ -499,12 +447,12 @@ function SelectedBuilding({
       />
 
       <div className="mt-4">
-        <div className="flex justify-between text-[10px] uppercase tracking-widest text-slate-500">
+        <div className="flex justify-between text-[11px] uppercase tracking-widest text-slate-400">
           <span>Collapse score</span>
           <span className="tabular-nums text-slate-300">{scored ? `${(composite * 100).toFixed(0)}%` : "No data"}</span>
         </div>
         {!scored ? (
-          <p className="mt-1 text-[10px] text-slate-500 leading-snug">
+          <p className="mt-1 text-[11px] text-slate-400 leading-snug">
             No collapse score: InSAR has no coherent measurement of this building, so
             there is no movement to score. This is not a low score.
           </p>
@@ -519,7 +467,7 @@ function SelectedBuilding({
         {/* Declutter: only legend the drivers that are actually present in this
             building's bar, plus the amplify/floor segment when it shows. Inline
             flex-wrap (not a fixed 4-col grid) so empty cells never leave gaps. */}
-        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-500">
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-400">
           {RISK_SEGMENTS.map((seg, i) =>
             [subsScore, accelScore, shearScore, curveScore][i] > 0 ? (
               <span key={seg.key}><Dot c={seg.color} /> {seg.label}</span>
@@ -529,7 +477,7 @@ function SelectedBuilding({
             <span><Dot c={UPLIFT_COLOR} /> amplify/floor</span>
           )}
         </div>
-        <p className="mt-1 text-[10px] text-slate-500 leading-snug">
+        <p className="mt-1 text-[11px] text-slate-400 leading-snug">
           Bar fills to the score; InSAR movement drives it, ground susceptibility{" "}
           <span className="tabular-nums text-slate-400">×{(1 + suscUplift).toFixed(2)}</span>{" "}
           only amplifies a building already moving.
@@ -552,11 +500,11 @@ function SelectedBuilding({
       </div>
 
       <div className="mt-4">
-        <div className="text-[10px] uppercase tracking-widest text-slate-500 mb-1">
+        <div className="text-[11px] uppercase tracking-widest text-slate-400 mb-1">
           {bundle.header.n_months}-mo displacement (mm) · trend overlay
         </div>
         {unmeasured
-          ? <div data-testid="no-series" className="px-2 py-1.5 border border-wire-800 bg-ink-800/40 text-[10px] text-slate-400">
+          ? <div data-testid="no-series" className="px-2 py-1.5 border border-wire-800 bg-ink-800/40 text-[11px] text-slate-400">
               No displacement series — this building was not measured by InSAR.
             </div>
           : <Sparkline values={series} trend={trendSeries} highlightIdx={monthIdx} />}
@@ -604,7 +552,7 @@ function ConfirmedBadge() {
   return (
     <span
       title="Confirmed by an on-the-ground assessment"
-      className="inline-flex items-center gap-1 px-2 py-0.5 border border-green-500/40 bg-green-950/20 text-green-300 text-[10px] uppercase tracking-widest whitespace-nowrap"
+      className="inline-flex items-center gap-1 px-2 py-0.5 border border-green-500/40 bg-green-950/20 text-green-300 text-[11px] uppercase tracking-widest whitespace-nowrap"
     >
       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"
            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -676,7 +624,7 @@ export function ClassificationBadge({
   return (
     <div className="mt-2">
       <div className="flex items-stretch gap-1.5">
-        <div className={["flex-1 px-2 py-1 border text-[10px] uppercase tracking-widest", bg].join(" ")}>
+        <div className={["flex-1 px-2 py-1 border text-[11px] uppercase tracking-widest", bg].join(" ")}>
           {text}
         </div>
         <ConfidencePill vSigma={vSigma} sigmaMax={sigmaMax} />
@@ -687,20 +635,20 @@ export function ClassificationBadge({
           C class) do not move the ground first and are invisible here. State the
           scope so a green badge can never be read as "this building is safe". */}
       {noData && (
-        <div className="mt-1 px-2 py-1 border border-wire-700 bg-ink-800/50 text-[9px] leading-snug text-slate-400 normal-case tracking-normal">
+        <div className="mt-1 px-2 py-1 border border-wire-700 bg-ink-800/50 text-[11px] leading-snug text-slate-400 normal-case tracking-normal">
           No coherent satellite measurement for this building. The absence of data
           is not evidence that it is stable — inspect on the ground.
         </div>
       )}
       {insufficient && dangerLevel === DangerLevel.STABLE && (
-        <div data-testid="insufficient-evidence-note" className="mt-1 px-2 py-1 border border-wire-700 bg-ink-800/50 text-[9px] leading-snug text-slate-400 normal-case tracking-normal">
+        <div data-testid="insufficient-evidence-note" className="mt-1 px-2 py-1 border border-wire-700 bg-ink-800/50 text-[11px] leading-snug text-slate-400 normal-case tracking-normal">
           The satellite series for this building is too noisy or too non-linear to
           support a trend. That is not a finding that the ground is stable — inspect
           on the ground.
         </div>
       )}
       {dangerLevel === DangerLevel.STABLE && !noData && !insufficient && (
-        <div className="mt-1 px-2 py-1 border border-wire-700 bg-ink-800/50 text-[9px] leading-snug text-slate-400 normal-case tracking-normal">
+        <div className="mt-1 px-2 py-1 border border-wire-700 bg-ink-800/50 text-[11px] leading-snug text-slate-400 normal-case tracking-normal">
           Scope: ground/foundation movement only. Not a structural-capacity
           assessment — overload, under-design or material failure are not
           visible to InSAR.
@@ -740,7 +688,7 @@ function ConfidencePill({ vSigma, sigmaMax }: { vSigma: number; sigmaMax: number
   }
   return (
     <div
-      className={["px-2 py-1 border text-[10px] tracking-wider whitespace-nowrap self-center", tint].join(" ")}
+      className={["px-2 py-1 border text-[11px] tracking-wider whitespace-nowrap self-center", tint].join(" ")}
       title="Velocity error margin (σ). Green = within this area's reliability gate."
     >
       ±{num} mm/yr
@@ -762,7 +710,7 @@ export function TrendMetric({ accel, unmeasured = false }: { accel: number; unme
   if (unmeasured || !Number.isFinite(accel)) {
     return (
       <div className="p-3 border border-wire-800 bg-ink-800/40" data-testid="trend-no-data">
-        <div className="text-[10px] uppercase tracking-widest text-slate-500">Trend</div>
+        <div className="text-[11px] uppercase tracking-widest text-slate-400">Trend</div>
         <div className="text-base text-slate-400">No data</div>
       </div>
     );
@@ -778,13 +726,13 @@ export function TrendMetric({ accel, unmeasured = false }: { accel: number; unme
       "p-3 border",
       accelerating ? "border-red-500/60 bg-red-950/30" : "border-wire-800 bg-ink-800/40",
     ].join(" ")}>
-      <div className="text-[10px] uppercase tracking-widest text-slate-500">Trend</div>
+      <div className="text-[11px] uppercase tracking-widest text-slate-400">Trend</div>
       <div className={[
         "text-base tabular-nums",
         accelerating ? "text-red-300" : "text-slate-100",
       ].join(" ")}>
         {label}
-        <span className="text-xs text-slate-500 ml-1">
+        <span className="text-xs text-slate-400 ml-1">
           {accel >= 0 ? "+" : ""}{accel.toFixed(1)} mm/yr²
         </span>
       </div>
@@ -839,7 +787,7 @@ function HeightCard({
   const shared = Number.isFinite(pixelShare) && pixelShare > 1;
   return (
     <div className="mt-4 border border-wire-800 bg-ink-800/40 p-3">
-      <div className="text-[10px] uppercase tracking-widest text-slate-500">Building height</div>
+      <div className="text-[11px] uppercase tracking-widest text-slate-400">Building height</div>
       {hasInsar ? (
         <div className="mt-2 grid grid-cols-3 gap-2 text-[11px]">
           <HeightLine label="Floor-count"   value={`${floor.toFixed(1)} m`} />
@@ -855,19 +803,19 @@ function HeightCard({
         </div>
       )}
       {disagreeHigh && (
-        <div className="mt-2 text-[10px] text-amber-400/80 italic">
+        <div className="mt-2 text-[11px] text-amber-400/80 italic">
           Footprint and InSAR disagree by more than 2σ. Likely noisy phase
           fringes (small footprint or low coherence).
         </div>
       )}
       {imputed && (
-        <div className="mt-2 text-[10px] text-amber-400/80 italic">
+        <div className="mt-2 text-[11px] text-amber-400/80 italic">
           Height absent from the source footprint — imputed from the
           neighbourhood. The collapse-score load factor uses this estimate.
         </div>
       )}
       {shared && (
-        <div className="mt-2 text-[10px] text-slate-500 italic">
+        <div className="mt-2 text-[11px] text-slate-400 italic">
           InSAR cell shared by {pixelShare} buildings (~78 m Sentinel-1
           resolution). Velocity &amp; coherence here are the cell average — the
           footprint is exact, the movement signal is not building-specific.
@@ -883,7 +831,7 @@ function HeightLine({
 }: { label: string; value: string; accent?: boolean; flagged?: boolean }) {
   return (
     <div>
-      <div className="text-[9px] uppercase tracking-widest text-slate-500">{label}</div>
+      <div className="truncate text-[11px] uppercase tracking-wide text-slate-400">{label}</div>
       <div className={[
         "tabular-nums",
         accent ? "text-signal-cyan" : flagged ? "text-amber-300" : "text-slate-200",
@@ -945,7 +893,7 @@ function Stat({
   const base = `p-2 border text-left w-full ${severe ? "border-red-500/50 bg-red-950/20" : "border-wire-800 bg-ink-800/50"}`;
   const inner = (
     <>
-      <div className="text-[9px] uppercase tracking-widest text-slate-500">{label}</div>
+      <div className="truncate text-[11px] uppercase tracking-wide text-slate-400">{label}</div>
       <div className={`tabular-nums text-base ${severe ? "text-red-300" : "text-slate-100"}`}>{value}</div>
     </>
   );
@@ -977,13 +925,13 @@ function Metric({
   return (
     <div className={`p-3 border ${severe ? "border-red-500/60 bg-red-950/30" : "border-wire-800 bg-ink-800/40"}`}>
       <div className="flex items-center justify-between gap-1">
-        <span className="text-[10px] uppercase tracking-widest text-slate-500">{label}</span>
+        <span className="text-[11px] uppercase tracking-widest text-slate-400">{label}</span>
       </div>
       <div className={`text-base tabular-nums ${severe ? "text-red-300" : "text-slate-100"}`}>
         {value}
         {sigmaText
-          ? <span className="text-[10px] text-slate-500 ml-1 tabular-nums">{sigmaText}</span>
-          : unit && <span className="text-xs text-slate-500 ml-1">{unit}</span>}
+          ? <span className="text-[11px] text-slate-400 ml-1 tabular-nums">{sigmaText}</span>
+          : unit && <span className="text-xs text-slate-400 ml-1">{unit}</span>}
       </div>
     </div>
   );
@@ -1059,20 +1007,20 @@ export function FailureModeLine({
   // a measurement (or without the decomposition's numbers) no failure mode is named.
   if (unmeasured || ![trendSlope, seasonalAmp, r2].every(Number.isFinite)) {
     return (
-      <div data-testid="failure-mode-not-assessed" className="mt-2 px-2 py-1.5 border border-wire-800 bg-ink-800/40 text-[10px] leading-snug text-slate-400">
-        <div className="uppercase tracking-widest text-[9px] text-slate-500">Failure mode</div>
+      <div data-testid="failure-mode-not-assessed" className="mt-2 px-2 py-1.5 border border-wire-800 bg-ink-800/40 text-[11px] leading-snug text-slate-400">
+        <div className="uppercase tracking-widest text-[11px] text-slate-400">Failure mode</div>
         <div className="mt-0.5">Not assessed — no displacement series for this building.</div>
       </div>
     );
   }
   return (
     <div className={[
-      "mt-2 px-2 py-1.5 border text-[10px] leading-snug",
+      "mt-2 px-2 py-1.5 border text-[11px] leading-snug",
       isPlastic
         ? "border-red-500/50 bg-red-950/30 text-red-200"
         : "border-wire-800 bg-ink-800/40 text-slate-300",
     ].join(" ")}>
-      <div className="uppercase tracking-widest text-[9px] text-slate-500">
+      <div className="uppercase tracking-widest text-[11px] text-slate-400">
         Failure mode (STL · {nMonths ?? 24} mo)
       </div>
       <div className="mt-0.5 tabular-nums">
@@ -1080,7 +1028,7 @@ export function FailureModeLine({
           ? <><span className="text-red-300">PLASTIC</span> · progressive foundation failure</>
           : <><span className="text-slate-200">ELASTIC</span> · seasonal soil response</>}
       </div>
-      <div className="mt-0.5 text-slate-500 tabular-nums">
+      <div className="mt-0.5 text-slate-400 tabular-nums">
         trend {trendSlope >= 0 ? "+" : ""}{trendSlope.toFixed(1)} mm/yr  ·
         seasonal ±{(seasonalAmp / 2).toFixed(1)} mm  ·
         {r2 < 0
@@ -1109,7 +1057,7 @@ function CohortContext({
 }: { compositePct: number; shearPct: number; cohortN: number }) {
   if (cohortN <= 1) {
     return (
-      <div className="mt-1 text-[10px] text-slate-500 italic">
+      <div className="mt-1 text-[11px] text-slate-400 italic">
         No peer cohort (unique height × soil bucket — percentile suppressed).
       </div>
     );
@@ -1119,12 +1067,12 @@ function CohortContext({
   const hot = compositePct >= 75 || shearPct >= 75;
   return (
     <div className={[
-      "mt-2 px-2 py-1.5 border text-[10px] leading-snug tabular-nums",
+      "mt-2 px-2 py-1.5 border text-[11px] leading-snug tabular-nums",
       hot
         ? "border-amber-500/50 bg-amber-950/20 text-amber-200"
         : "border-wire-800 bg-ink-800/40 text-slate-300",
     ].join(" ")}>
-      <div className="uppercase tracking-widest text-[9px] text-slate-500">
+      <div className="uppercase tracking-widest text-[11px] text-slate-400">
         Peer cohort · height-band × soil ({cohortN} buildings)
       </div>
       <div className="mt-0.5">
@@ -1153,12 +1101,12 @@ function BlockContext({
   const hot = confirmed > 0 || worstVelocity < VEL_SEVERE_MM_YR;
   return (
     <div className={[
-      "mt-2 px-2 py-1.5 border text-[10px] leading-snug tabular-nums",
+      "mt-2 px-2 py-1.5 border text-[11px] leading-snug tabular-nums",
       hot
         ? "border-red-500/40 bg-red-950/20 text-red-200"
         : "border-wire-800 bg-ink-800/40 text-slate-300",
     ].join(" ")}>
-      <div className="uppercase tracking-widest text-[9px] text-slate-500">
+      <div className="uppercase tracking-widest text-[11px] text-slate-400">
         Block context · ~170 m grid ({count} building{count === 1 ? "" : "s"})
       </div>
       <div className="mt-0.5">

@@ -283,7 +283,7 @@ function Shell({ me, children }: { me: Me | null; children: React.ReactNode }) {
     <div className="flex h-screen w-screen flex-col bg-ink-950 font-mono text-slate-200" data-testid="identity-workbench">
       <header className="flex items-center gap-3 border-b border-wire-800 px-4 py-2">
         <button type="button" onClick={() => navigate({ view: "map" })} className="text-xs text-slate-400 hover:text-white" data-testid="back-to-map">
-          ← Risk map
+          ← City workspace
         </button>
         <div>
           <div className="text-[10px] uppercase tracking-[0.3em] text-slate-500">digital twin / permanent identity</div>

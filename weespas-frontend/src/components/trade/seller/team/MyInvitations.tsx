@@ -11,6 +11,7 @@ import type { CommerceSession } from '../../../../api/commerce';
 import type { DutyProfileOut, InvitationOut } from '../../../../api/governance';
 import Refusal from './Refusal';
 import { dutyProfileLabel, formatWhen, roleLabel, stateLabel } from './teamText';
+import RadarLoader from '../../../ui/RadarLoader';
 
 interface MyInvitationsProps {
   session: CommerceSession;
@@ -52,7 +53,7 @@ const MyInvitations: React.FC<MyInvitationsProps> = ({ session, profiles }) => {
         </label>
       </div>
 
-      {isLoading && <p className="team__state" role="status">Loading your invitations…</p>}
+      {isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading your invitations…</p>}
       {isError && <Refusal error={error} lead="Couldn’t load your invitations." />}
       {data && invitations.length === 0 && (
         <p className="team__state" role="status" data-testid="my-invitations-empty">

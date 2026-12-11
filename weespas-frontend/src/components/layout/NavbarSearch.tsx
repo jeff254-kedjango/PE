@@ -38,6 +38,7 @@ import { formatPrice as formatTradePrice, type TradeSearchResult } from '../../a
 import Icon from '../ui/Icon';
 import TrustedImage from '../ui/TrustedImage';
 import './NavbarSearch.css';
+import RadarLoader from '../ui/RadarLoader';
 
 // Trade search proximity fallback — the Kilimani demo centroid, identical to TradePage's DEFAULT_*
 // so a signed-in user who hasn't granted geolocation still gets sensibly-ranked trade results near
@@ -170,7 +171,7 @@ const NavbarSearch: React.FC<NavbarSearchProps> = ({ isAuthenticated, variant = 
       );
     }
     if (anyLoading && propertyCount === 0 && tradeCount === 0) {
-      return <div className="navbar-search__hint"><p>Searching…</p></div>;
+      return <div className="navbar-search__hint"><p><RadarLoader size="sm" decorative inline />Searching…</p></div>;
     }
     if (propertyCount === 0 && tradeCount === 0) {
       return (

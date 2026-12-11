@@ -19,6 +19,7 @@ import { formatWhen } from '../team/teamText';
 import OpsField from '../../ops/OpsField';
 import { LoadMore, NotAllowed, OpsRefusal } from '../../ops/OpsRefusal';
 import { actorLabel, catalogueStatusLabel, ledgerReasonLabel, permits, unitKey, unitName } from '../../ops/opsText';
+import RadarLoader from '../../../ui/RadarLoader';
 
 interface InventoryPanelProps {
   session: CommerceSession;
@@ -131,7 +132,7 @@ const InventoryPanel: React.FC<InventoryPanelProps> = ({ session, shopId, mine, 
         </label>
       </div>
 
-      {stock.isLoading && <p className="team__state" role="status">Loading the stock…</p>}
+      {stock.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the stock…</p>}
       {stock.isError && <OpsRefusal error={stock.error} lead="Couldn’t load the stock." />}
       {stock.data && rows.length === 0 && (
         <p className="team__state" role="status" data-testid="inventory-empty">
@@ -238,7 +239,7 @@ const InventoryPanel: React.FC<InventoryPanelProps> = ({ session, shopId, mine, 
           </label>
         </div>
       </div>
-      {ledger.isLoading && <p className="team__state" role="status">Loading the ledger…</p>}
+      {ledger.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the ledger…</p>}
       {ledger.isError && <OpsRefusal error={ledger.error} lead="Couldn’t load the ledger." />}
       {ledger.data && entries.length === 0 && <p className="team__state" role="status" data-testid="ledger-empty">No ledger entries match.</p>}
       {entries.length > 0 && <LedgerTable entries={entries} units={units} me={me} />}

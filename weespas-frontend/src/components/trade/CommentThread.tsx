@@ -15,6 +15,7 @@ import useHeartPop from '../../hooks/useHeartPop';
 import Icon from '../ui/Icon';
 import EmojiPalette from './EmojiPalette';
 import './CommentThread.css';
+import RadarLoader from '../ui/RadarLoader';
 
 interface CommentThreadProps {
   session: CommerceSession | null;
@@ -132,7 +133,7 @@ const CommentThread: React.FC<CommentThreadProps> = ({ session, listingId }) => 
         <p className="comment-thread__error" role="alert">Couldn’t post your comment. Try again.</p>
       )}
 
-      {isLoading && <p className="comment-thread__state">Loading comments…</p>}
+      {isLoading && <p className="comment-thread__state"><RadarLoader size="sm" decorative inline />Loading comments…</p>}
       {isError && <p className="comment-thread__state" role="alert">Couldn’t load comments.</p>}
       {!isLoading && !isError && comments.length === 0 && (
         <p className="comment-thread__state">No comments yet — be the first.</p>

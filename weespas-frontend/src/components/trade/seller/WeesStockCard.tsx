@@ -40,6 +40,7 @@ import {
   trendDelta,
 } from '../market/marketFormat';
 import './WeesStockCard.css';
+import RadarLoader from '../../ui/RadarLoader';
 
 interface WeesStockCardProps {
   session: CommerceSession | null;
@@ -108,7 +109,7 @@ const WeesStockCard: React.FC<WeesStockCardProps> = ({ session }) => {
 
       <div className="weesstock-card__body">
         {isLoading && (
-          <p className="weesstock-card__state" role="status">Reading your trading record…</p>
+          <p className="weesstock-card__state" role="status"><RadarLoader size="sm" decorative inline />Reading your trading record…</p>
         )}
         {isError && (
           <p className="weesstock-card__state weesstock-card__state--error" role="alert">

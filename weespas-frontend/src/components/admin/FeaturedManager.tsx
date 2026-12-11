@@ -18,6 +18,7 @@ import Icon from '../ui/Icon';
 import { listFeaturedProperties, setPropertyFeatured } from '../../api/admin';
 import { filterProperties } from '../../api/properties';
 import type { Property } from '../../types/propertyApi';
+import RadarLoader from '../ui/RadarLoader';
 
 const DURATION_OPTIONS: { label: string; days: number | null }[] = [
   { label: '7 days', days: 7 },
@@ -162,7 +163,7 @@ const FeaturedManager: React.FC<{ token: string }> = ({ token }) => {
         <h4 className="featured-block__title">
           Active promotions{active ? ` (${active.total})` : ''}
         </h4>
-        {activeLoading && <p className="featured-muted">Loading…</p>}
+        {activeLoading && <p className="featured-muted"><RadarLoader size="sm" decorative inline />Loading…</p>}
         {activeError && <p className="featured-muted">Could not load featured listings.</p>}
         {active && active.items.length === 0 && (
           <p className="featured-muted">No active promotions. Feature a listing below.</p>

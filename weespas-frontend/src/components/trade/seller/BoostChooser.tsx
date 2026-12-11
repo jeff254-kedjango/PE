@@ -19,6 +19,7 @@ import type {
 } from '../../../api/commerce';
 import SellerModal from './SellerModal';
 import './ReachChooser.css';
+import RadarLoader from '../../ui/RadarLoader';
 
 interface BoostChooserProps {
   session: CommerceSession | null;
@@ -94,7 +95,7 @@ const BoostChooser: React.FC<BoostChooserProps> = ({ session, listing, onClose }
           fair. You get a few free boosts a day per tier.
         </p>
 
-        {isLoading && <p className="reach__state" role="status">Loading your daily boosts…</p>}
+        {isLoading && <p className="reach__state" role="status"><RadarLoader size="sm" decorative inline />Loading your daily boosts…</p>}
 
         {grant && (
           <div className="reach__active" role="status">

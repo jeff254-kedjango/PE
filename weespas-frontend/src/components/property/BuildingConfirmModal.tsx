@@ -17,6 +17,7 @@ import {
   useConfirmListingBuilding,
 } from '../../hooks/useListingCandidates';
 import './BuildingConfirmModal.css';
+import RadarLoader from '../ui/RadarLoader';
 
 interface BuildingConfirmModalProps {
   listingId: string;
@@ -85,7 +86,7 @@ const BuildingConfirmModal: React.FC<BuildingConfirmModalProps> = ({ listingId, 
               </p>
 
               {isLoading && (
-                <p className="bcm-modal__status" aria-busy="true">Loading nearby buildings…</p>
+                <p className="bcm-modal__status" aria-busy="true"><RadarLoader size="sm" decorative inline />Loading nearby buildings…</p>
               )}
               {isError && (
                 <p className="bcm-modal__status bcm-modal__status--err" role="alert">

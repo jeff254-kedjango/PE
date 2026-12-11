@@ -18,13 +18,14 @@ import SuppliersPanel from '../components/trade/seller/ops/SuppliersPanel';
 import { NotAllowed, OpsRefusal, ProvisionalNotice } from '../components/trade/ops/OpsRefusal';
 import { permits } from '../components/trade/ops/opsText';
 import '../components/trade/ops/ops.css';
+import RadarLoader from '../components/ui/RadarLoader';
 
 const Suppliers: React.FC<{ session: CommerceSession; businessId: string }> = ({ session, businessId }) => {
   const mine = useMyBusinessPermissions(session, businessId);
   const memberships = useMyMemberships(session);
   const permitted = mine.data;
 
-  if (mine.isLoading) return <p className="team__state" role="status">Checking your role in this business…</p>;
+  if (mine.isLoading) return <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Checking your role in this business…</p>;
   if (mine.isError || !permitted) return <OpsRefusal error={mine.error} lead="This page cannot be shown." />;
 
   const here = (memberships.data?.authorities ?? []).filter((a) => a.business_id === businessId);

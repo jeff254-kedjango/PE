@@ -15,6 +15,7 @@ import { formatWhen } from '../team/teamText';
 import OrderView from '../../ops/OrderView';
 import { LoadMore, NotAllowed, OpsRefusal } from '../../ops/OpsRefusal';
 import { formatMoney, fulfilmentLabel, methodLabel, permits, transitionAction } from '../../ops/opsText';
+import RadarLoader from '../../../ui/RadarLoader';
 
 interface ShopOrdersPanelProps {
   session: CommerceSession;
@@ -31,7 +32,7 @@ const OrderDetail: React.FC<ShopOrdersPanelProps & { orderId: string; onClose: (
   const [reason, setReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
 
-  if (query.isLoading) return <p className="team__state" role="status">Loading the order…</p>;
+  if (query.isLoading) return <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the order…</p>;
   if (query.isError || !query.data) return <OpsRefusal error={query.error} lead="Couldn’t load the order." />;
 
   const order = query.data;
@@ -147,7 +148,7 @@ const ShopOrdersPanel: React.FC<ShopOrdersPanelProps> = ({ session, shopId, mine
         order’s state here says nothing about money.
       </p>
 
-      {orders.isLoading && <p className="team__state" role="status">Loading the orders…</p>}
+      {orders.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the orders…</p>}
       {orders.isError && <OpsRefusal error={orders.error} lead="Couldn’t load the orders." />}
       {orders.data && rows.length === 0 && (
         <p className="team__state" role="status" data-testid="shop-orders-empty">
@@ -192,7 +193,7 @@ const ShopOrdersPanel: React.FC<ShopOrdersPanelProps> = ({ session, shopId, mine
       {canBaskets && (
         <>
           <h3>Open baskets</h3>
-          {baskets.isLoading && <p className="team__state" role="status">Loading the open baskets…</p>}
+          {baskets.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the open baskets…</p>}
           {baskets.isError && <OpsRefusal error={baskets.error} lead="Couldn’t load the open baskets." />}
           {baskets.data && baskets.data.baskets.length === 0 && (
             <p className="team__state" role="status" data-testid="shop-baskets-empty">No customer has an open basket in this branch.</p>

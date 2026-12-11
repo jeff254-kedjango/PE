@@ -103,17 +103,6 @@
   color: var(--color-error, #c0392b);
 }
 
-.tier-chooser__spinner {
-  width: 18px;
-  height: 18px;
-  border: 2.5px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-  animation: tier-spin 0.7s linear infinite;
-  flex: 0 0 auto;
-}
-@keyframes tier-spin { to { transform: rotate(360deg); } }
-
 /* Tier ladder */
 .tier-chooser__grid {
   display: grid;

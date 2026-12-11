@@ -5,6 +5,7 @@ import {
 import { useCategoryStats } from '../../hooks/useAnalytics';
 import type { SinceWindow } from '../../types/analytics';
 import './analytics.css';
+import RadarLoader from '../ui/RadarLoader';
 
 interface Props {
   token: string | null;
@@ -16,7 +17,7 @@ const BAR_COLORS = ['#84cc16', '#65a30d', '#16a34a', '#059669', '#0d9488', '#089
 const CategoryInterestChart: React.FC<Props> = ({ token, since }) => {
   const { data, isLoading, error } = useCategoryStats(token, since);
 
-  if (isLoading) return <div className="chart-card chart-card--loading">Loading categories…</div>;
+  if (isLoading) return <div className="chart-card chart-card--loading"><RadarLoader size="sm" decorative inline />Loading categories…</div>;
   if (error) return <div className="chart-card chart-card--error">Failed to load categories.</div>;
 
   const rows = (data ?? []).slice(0, 10);

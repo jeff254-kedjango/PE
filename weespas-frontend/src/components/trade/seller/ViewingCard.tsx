@@ -32,6 +32,7 @@ import type { CommerceSession, LiveViewerOut, ShopOut } from '../../../api/comme
 import { trustedMediaUrl } from '../../../utils/media';
 import TrustedImage from '../../ui/TrustedImage';
 import './ViewingCard.css';
+import RadarLoader from '../../ui/RadarLoader';
 
 type Tab = 'live' | 'history';
 
@@ -229,7 +230,7 @@ const ViewingCard: React.FC<ViewingCardProps> = ({ session, shop }) => {
 
         {shop && tab === 'live' && (
           <div className="viewing-card__live">
-            {live.isLoading && <p className="viewing-card__state" role="status">Counting…</p>}
+            {live.isLoading && <p className="viewing-card__state" role="status"><RadarLoader size="sm" decorative inline />Counting…</p>}
             {live.isError && (
               <p className="viewing-card__state viewing-card__state--error" role="alert">
                 Couldn’t load live viewers. {live.error?.message ?? ''}
@@ -274,7 +275,7 @@ const ViewingCard: React.FC<ViewingCardProps> = ({ session, shop }) => {
                 />
               </label>
             </div>
-            {history.isLoading && <p className="viewing-card__state" role="status">Loading history…</p>}
+            {history.isLoading && <p className="viewing-card__state" role="status"><RadarLoader size="sm" decorative inline />Loading history…</p>}
             {history.isError && (
               <p className="viewing-card__state viewing-card__state--error" role="alert">
                 Couldn’t load history. {history.error?.message ?? ''}

@@ -24,6 +24,7 @@ import { LoadMore, NotAllowed, OpsRefusal } from '../../ops/OpsRefusal';
 import {
   catalogueStatusLabel, formatAttributes, formatMoney, historyEventLabel, parseAttributes, permits,
 } from '../../ops/opsText';
+import RadarLoader from '../../../ui/RadarLoader';
 
 interface PanelProps {
   session: CommerceSession;
@@ -83,7 +84,7 @@ const ItemDetail: React.FC<PanelProps & { listingId: string; categories: Product
   const item = query.data;
   const [edit, setEdit, acceptEdit] = useServerForm(item ? detailsOf(item) : undefined);
 
-  if (query.isLoading) return <p className="team__state" role="status">Loading the item…</p>;
+  if (query.isLoading) return <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the item…</p>;
   if (query.isError || !item) return <OpsRefusal error={query.error} lead="Couldn’t load the item." />;
   // The read succeeded; the form is filled from it by the effect above, one render later. Not a refusal.
   if (!edit) return null;
@@ -390,7 +391,7 @@ const CataloguePanel: React.FC<PanelProps> = ({ session, shopId, mine, me }) => 
         </label>
       </div>
 
-      {list.isLoading && <p className="team__state" role="status">Loading the catalogue…</p>}
+      {list.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the catalogue…</p>}
       {list.isError && <OpsRefusal error={list.error} lead="Couldn’t load the catalogue." />}
       {list.data && items.length === 0 && (
         <p className="team__state" role="status" data-testid="catalogue-empty">

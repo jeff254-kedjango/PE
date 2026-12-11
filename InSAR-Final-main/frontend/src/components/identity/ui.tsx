@@ -1,6 +1,7 @@
 /** Small shared pieces of the identity workbench: labels, formatters, chips. No state, no data fetching. */
 import type { ReactNode } from "react";
 import type { Band, ProposalState } from "../../lib/twinApi";
+import RadarLoader from "../ui/RadarLoader";
 
 export const BAND_LABEL: Record<Band, string> = {
   auto_match_band: "High-score band",
@@ -58,7 +59,7 @@ const TONE = {
 
 export function Chip({ tone = "neutral", children, title }: { tone?: keyof typeof TONE; children: ReactNode; title?: string }) {
   return (
-    <span title={title} className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] uppercase tracking-wider whitespace-nowrap ${TONE[tone]}`}>
+    <span title={title} className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] uppercase tracking-wider whitespace-nowrap ${TONE[tone]}`}>
       {children}
     </span>
   );
@@ -76,7 +77,7 @@ export function Section({ title, children, aside }: { title: string; children: R
   return (
     <section className="border-t border-wire-800 pt-3 mt-3 first:border-t-0 first:pt-0 first:mt-0">
       <div className="flex items-baseline justify-between gap-2 mb-2">
-        <h3 className="text-[10px] uppercase tracking-[0.25em] text-slate-500">{title}</h3>
+        <h3 className="text-[11px] uppercase tracking-[0.25em] text-slate-400">{title}</h3>
         {aside}
       </div>
       {children}
@@ -87,7 +88,7 @@ export function Section({ title, children, aside }: { title: string; children: R
 export function Spinner({ label }: { label: string }) {
   return (
     <div className="flex items-center gap-2 text-sm text-slate-400" role="status" aria-live="polite">
-      <span className="h-4 w-4 rounded-full border-2 border-slate-700 border-t-[#22d3ee] animate-spin" aria-hidden />
+      <RadarLoader size="sm" decorative inline className="radar-loader--flush" />
       {label}
     </div>
   );
@@ -98,7 +99,7 @@ export function ErrorNote({ title, message, requestId, onRetry }: { title: strin
     <div role="alert" className="rounded border border-signal-red/50 bg-signal-red/10 p-3 text-sm text-slate-200">
       <div className="font-semibold text-signal-red">{title}</div>
       <p className="mt-1 text-slate-300">{message}</p>
-      {requestId && <p className="mt-1 text-[10px] text-slate-500">reference {requestId}</p>}
+      {requestId && <p className="mt-1 text-[11px] text-slate-400">reference {requestId}</p>}
       {onRetry && (
         <button type="button" onClick={onRetry} className="mt-2 rounded border border-wire-600 px-2 py-1 text-xs text-slate-200 hover:border-[#22d3ee]">
           Try again

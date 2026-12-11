@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Fetch the Noto Sans Regular glyph ranges (.pbf) into
-# frontend/public/fonts/. The MapLibre style in RiskMap.tsx serves these at
+# frontend/public/fonts/. The MapLibre style (src/lib/workspace/mapStyle.ts) serves these at
 # `/fonts/{fontstack}/{range}.pbf`; without them, the street-name and
 # locality label layers render *nothing* (a symbol layer with a text-field
 # needs a glyph source — there is no fallback).
@@ -22,7 +22,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# The single stack referenced by `text-font` in RiskMap.tsx. Add more here
+# The single stack referenced by `text-font` in src/lib/workspace/mapStyle.ts. Add more here
 # only if a layer starts using them (e.g. "Noto Sans Medium").
 FONTSTACK="Noto Sans Regular"
 OUT_DIR="public/fonts/${FONTSTACK}"

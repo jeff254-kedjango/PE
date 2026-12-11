@@ -1,0 +1,179 @@
+/* ==========================================================================
+   RADAR LOADER — the shared Weespas loading indicator.
+   A radar display: bezel + concentric rings, a rotating sweep, soft "detections".
+
+   Base state is fully visible (animation only modulates it), so the emblem
+   still reads where keyframes never run: reduced motion, print, old browsers.
+   Only transform and opacity are animated.
+   ========================================================================== */
+
+.radar-loader {
+  --radar-size: 40px;
+  --radar-ring: var(--color-primary, #022C22);
+  --radar-beam: var(--color-primary, #022C22);
+  --radar-sweep: var(--color-accent, #BFFF00);
+  --radar-glow: var(--color-accent, #BFFF00);
+  --radar-core: var(--color-primary, #022C22);
+  --radar-period: 2.4s;
+
+  color: var(--radar-ring);
+  line-height: 1;
+}
+
+.radar-loader--block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3, 12px);
+}
+
+.radar-loader--inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  vertical-align: middle;
+  /* Sits before a line of text ("Loading…"); one shared gap instead of per-site CSS. */
+  margin-inline-end: 0.5em;
+}
+
+/* Inside a flex/grid parent that already provides its own gap. */
+.radar-loader--flush {
+  margin-inline-end: 0;
+}
+
+/* ── Sizes ── */
+.radar-loader--xs { --radar-size: 16px; }
+.radar-loader--sm { --radar-size: 20px; }
+.radar-loader--md { --radar-size: 40px; }
+.radar-loader--lg { --radar-size: 72px; }
+.radar-loader--xl { --radar-size: 120px; }
+
+/* ── Tones ── */
+.radar-loader--onDark {
+  --radar-ring: rgba(255, 255, 255, 0.72);
+  --radar-beam: var(--color-accent, #BFFF00);
+  --radar-core: var(--color-accent, #BFFF00);
+}
+
+.radar-loader--onAccent,
+.radar-loader--current {
+  --radar-ring: currentColor;
+  --radar-beam: currentColor;
+  --radar-sweep: currentColor;
+  --radar-glow: currentColor;
+  --radar-core: currentColor;
+  color: inherit;
+}
+
+/* ── Drawing ── */
+.radar-loader__svg {
+  display: block;
+  flex: 0 0 auto;
+  width: var(--radar-size);
+  height: var(--radar-size);
+  overflow: visible;
+}
+
+.radar-loader__dish,
+.radar-loader__hub { fill: var(--radar-ring); }
+
+.radar-loader__ring,
+.radar-loader__crosshair { stroke: var(--radar-ring); }
+
+.radar-loader__ring--bezel { stroke-opacity: 0.6; }
+
+.radar-loader__beam { stroke: var(--radar-beam); }
+.radar-loader__stop-sweep { stop-color: var(--radar-sweep); }
+.radar-loader__stop-glow { stop-color: var(--radar-glow); }
+.radar-loader__blip-core { fill: var(--radar-core); }
+
+.radar-loader__sweep {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+  animation: radar-loader-sweep var(--radar-period) linear infinite;
+}
+
+/* Each detection brightens just after the sweep crosses its bearing, then fades.
+   The negative delays put each one in phase from the first frame. */
+.radar-loader__blip {
+  opacity: 0.6;
+  animation: radar-loader-blip var(--radar-period) ease-out infinite;
+}
+.radar-loader__blip--1 { animation-delay: -2s; }      /*  60° → crossed at 0.40s */
+.radar-loader__blip--2 { animation-delay: -1.067s; }  /* 200° → crossed at 1.33s */
+.radar-loader__blip--3 { animation-delay: -0.4s; }    /* 300° → crossed at 2.00s */
+
+@keyframes radar-loader-sweep {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes radar-loader-blip {
+  0%   { opacity: 0.12; }
+  12%  { opacity: 0.9; }
+  70%  { opacity: 0.12; }
+  100% { opacity: 0.12; }
+}
+
+/* ── Label ── */
+.radar-loader__label {
+  font-family: var(--font-body, inherit);
+  font-size: var(--text-sm, 0.875rem);
+  line-height: 1.4;
+  color: var(--color-text-secondary, #5a6069);
+}
+
+.radar-loader--inline .radar-loader__label,
+.radar-loader--onAccent .radar-loader__label,
+.radar-loader--current .radar-loader__label {
+  font: inherit;
+  color: inherit;
+}
+
+.radar-loader--onDark .radar-loader__label {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.radar-loader__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── Centred block (route / section fallbacks) ── */
+.radar-loader-block {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
+.radar-loader-block--page { min-height: 60vh; }
+.radar-loader-block--section { min-height: 160px; }
+
+/* ── Reduced motion: a deliberate still frame, not a frozen animation.
+      (styles/reset.css also cuts every animation short; this states the result.) ── */
+@media (prefers-reduced-motion: reduce) {
+  .radar-loader__sweep {
+    animation: none;
+    transform: rotate(-45deg);
+  }
+
+  .radar-loader__blip {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+
+@media print {
+  .radar-loader__sweep,
+  .radar-loader__blip {
+    animation: none;
+  }
+}

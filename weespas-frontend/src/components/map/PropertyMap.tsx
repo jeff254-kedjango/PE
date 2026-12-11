@@ -10,6 +10,7 @@ import './PropertyMap.css';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
+import RadarLoader from '../ui/RadarLoader';
 
 delete (L.Icon.Default.prototype as unknown as Record<string, unknown>)._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -123,10 +124,7 @@ const PropertyMap: React.FC<PropertyMapProps> = ({ properties, onSelect, loading
   if (loading) {
     return (
       <div className="property-map property-map--loading">
-        <div className="property-map__skeleton">
-          <div className="property-map__skeleton-pulse" />
-          <p>Loading map...</p>
-        </div>
+        <RadarLoader size="lg" label="Loading map…" showLabel />
       </div>
     );
   }

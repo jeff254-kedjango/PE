@@ -11,6 +11,7 @@ import PageMeta from '../components/ui/PageMeta';
 import { hasRole } from '../utils/roles';
 import TrustedImage from '../components/ui/TrustedImage';
 import './ProfilePage.css';
+import { RadarLoaderBlock } from '../components/ui/RadarLoader';
 
 // Phase 1+ profile panels are lazy-loaded so users who never open them pay
 // zero bundle cost on the main profile screen.
@@ -115,7 +116,13 @@ const ProfilePage: React.FC = () => {
     return (
       <div className="profile-page">
         <PageMeta title="Preferences" description="Manage your Weespas privacy and notification preferences." />
-        <Suspense fallback={<div className="profile-card" aria-busy="true" />}>
+        <Suspense
+          fallback={
+            <div className="profile-card" aria-busy="true">
+              <RadarLoaderBlock minHeight="section" label="Loading preferences" />
+            </div>
+          }
+        >
           <PreferencesPanel onClose={() => setView('main')} />
         </Suspense>
       </div>
@@ -126,7 +133,13 @@ const ProfilePage: React.FC = () => {
     return (
       <div className="profile-page">
         <PageMeta title="Edit Profile" description="Update your Weespas avatar, name, phone, email and password." />
-        <Suspense fallback={<div className="profile-card" aria-busy="true" />}>
+        <Suspense
+          fallback={
+            <div className="profile-card" aria-busy="true">
+              <RadarLoaderBlock minHeight="section" label="Loading profile editor" />
+            </div>
+          }
+        >
           <EditProfilePanel onClose={() => setView('main')} />
         </Suspense>
       </div>

@@ -10,6 +10,7 @@ import { usePermissionCatalogue } from '../../../../hooks/useGovernance';
 import type { CommerceSession } from '../../../../api/commerce';
 import Refusal from './Refusal';
 import { isSafeMinimum, outcomeLabel } from './teamText';
+import RadarLoader from '../../../ui/RadarLoader';
 
 interface PermissionCatalogueProps {
   session: CommerceSession;
@@ -24,7 +25,7 @@ const PermissionCatalogue: React.FC<PermissionCatalogueProps> = ({ session }) =>
         <h2 id="team-catalogue-h">Permissions</h2>
       </div>
 
-      {isLoading && <p className="team__state" role="status">Loading the permission catalogue…</p>}
+      {isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the permission catalogue…</p>}
       {isError && <Refusal error={error} lead="Couldn’t load the permission catalogue." />}
 
       {data && (

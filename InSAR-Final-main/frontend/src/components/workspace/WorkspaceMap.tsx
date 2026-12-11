@@ -1,36 +1,49 @@
 /**
- * The WebGL scene of the 3D city model: MapLibre (camera, terrain) + deck.gl (buildings), as the 2D views (ADR-0007).
+ * The one WebGL scene of the city workspace: MapLibre (camera, terrain, the basemap's roads / water / vegetation) +
+ * deck.gl (the twin's 3D buildings, and whatever analysis layers the workspace hands in) — ADR-0007.
  *
  *   terrain    MapLibre's own terrain over the Terrarium tiles of the twin API (the Copernicus GLO-30 surface model),
- *              with a hillshade so that the relief is visible on the otherwise empty dark ground;
+ *              shaded, optionally tinted by elevation (lib/workspace/mapStyle);
+ *   basemap    the installed vector archive, when there is one: its layers follow the workspace's layer states;
  *   buildings  OGC 3D Tiles streamed by lib/twin3d/tileStream and drawn tile by tile as pre-triangulated meshes
  *              (deck.gl SolidPolygonLayer in binary mode, 64-bit lon/lat/height positions): the GLB's own triangles,
  *              no client-side extrusion;
+ *   overlay    deck.gl layers of the workspace (the InSAR study area), drawn in the same scene, on the same terrain;
  *   picking    deck.gl returns the tile's layer and the BUILDING index; the building's row of tile metadata gives
  *              its reference (lib/twin3d/identity). Nothing is resolved by position, list order or guesswork.
  *
- * Every request carries the session (lib/twinApi.twinFetch); a 401 ends the session for the whole client.
+ * The scene works with whatever is there: without the twin it is a flat map of the basemap and the study area;
+ * without a basemap it is terrain and buildings. Every request to the twin carries the session
+ * (lib/twinApi.twinFetch); a 401 ends the session for the whole client.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { Protocol } from "pmtiles";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { SolidPolygonLayer } from "@deck.gl/layers";
 import { twinFetch, type Scene3D } from "../../lib/twinApi";
 import { takePrefetched, terrainTileUrl } from "../../lib/twin3d/terrainPrefetch";
 import { viewGeometry } from "../../lib/twin3d/geodesy";
 import { heightColourKind, indexOfRef, readBuilding, type PickedBuilding } from "../../lib/twin3d/identity";
-import { colourTile, type Rgb } from "../../lib/twin3d/mesh";
+import { colourTile } from "../../lib/twin3d/mesh";
 import { E2E_HOOKS, twin3dOptions } from "../../lib/twin3d/options";
 import { fitTerrainMesh } from "../../lib/twin3d/terrainMesh";
 import type { DrawableTile, StreamStats, TileSource } from "../../lib/twin3d/tileStream";
-import { INITIAL_PITCH, initialView, type Place } from "./places";
+import type { BasemapInfo } from "../../lib/workspace/basemap";
+import type { Bbox } from "../../lib/workspace/cities";
+import { indicesOutside } from "../../lib/workspace/clip";
+import type { LayerStates } from "../../lib/workspace/layers";
+import { IDENTITY_FILL_LAYER, TERRAIN_PROTOCOL, buildStyle, ownerOf, type IdentityCollection } from "../../lib/workspace/mapStyle";
+import { BUILDING_RGB, SELECTED_RGB, type Theme } from "../../lib/workspace/palette";
+import { insarDeckLayers } from "./insarDeckLayers";
+import type { InsarOverlay } from "./insarOverlay";
 
-const UNKNOWN_HEIGHT: Rgb = [120, 134, 150];
-const STATED_HEIGHT: Rgb = [214, 170, 96];
-const SELECTED: Rgb = [34, 211, 238];
+export const INITIAL_PITCH = 60;
+export const INITIAL_BEARING = -20;
 const LAYER_PREFIX = "twin3d-buildings:";
-const TERRAIN_PROTOCOL = "twin-terrain";
+const MIN_ZOOM = 9;
+const MAX_ZOOM = 19;
 
 let flatTile: Promise<ArrayBuffer> | null = null;
 /** A Terrarium tile of elevation 0 (R 128, G 0, B 0), for map tiles outside the terrain's coverage. */
@@ -76,83 +89,124 @@ function registerTerrainProtocol(terrain: Scene3D["terrain"]): void {
   });
 }
 
-function styleFor(terrain: Scene3D["terrain"]): maplibregl.StyleSpecification {
-  const style: Record<string, unknown> = {
-    version: 8, sources: {},
-    layers: [{ id: "ground", type: "background", paint: { "background-color": "#0b0f14" } }],
-  };
-  if (terrain.available && terrain.tiles) {
-    style.sources = { "twin-dem": { type: "raster-dem", tiles: [`${TERRAIN_PROTOCOL}://{z}/{x}/{y}`], tileSize: terrain.tile_size ?? 256,
-                                    minzoom: terrain.min_zoom ?? 8, maxzoom: terrain.max_zoom ?? 12, encoding: "terrarium" } };
-    (style.layers as unknown[]).push({ id: "relief", type: "hillshade", source: "twin-dem",
-      paint: { "hillshade-exaggeration": 0.55, "hillshade-shadow-color": "#03060a", "hillshade-highlight-color": "#3d4d61", "hillshade-accent-color": "#18222e" } });
-    style.terrain = { source: "twin-dem", exaggeration: 1 };
-  }
-  return style as unknown as maplibregl.StyleSpecification;
+let pmtilesUsers = 0;
+function usePmtilesProtocol(): () => void {
+  if (pmtilesUsers++ === 0) maplibregl.addProtocol("pmtiles", new Protocol().tile);
+  return () => { if (--pmtilesUsers === 0) maplibregl.removeProtocol("pmtiles"); };
 }
 
-export interface Twin3DMapProps {
-  scene: Scene3D;
-  /** The scene's tile stream — already running: it was started when the scene became known (sceneStream.ts). */
-  stream: TileSource;
+export interface ViewReport { center: [number, number]; zoom: number; pitch: number; bearing: number; bbox: Bbox; km2: number }
+export interface SceneHandle { map: maplibregl.Map; overlay: MapboxOverlay }
+
+export interface WorkspaceMapProps {
+  /** What the twin serves; null when it did not answer (the scene is then flat and has no 3D buildings). */
+  scene: Scene3D | null;
+  /** The scene's building-tile stream — already running: it was started when the scene became known (sceneStream.ts). */
+  stream: TileSource | null;
+  basemap: BasemapInfo | null;
+  theme: Theme;
+  layerStates: LayerStates;
+  dimension: "3d" | "2d";
+  /** Where the scene opens (a place linked in the URL, the selected city or study area). Read once per scene. */
+  start: { center: [number, number]; zoom: number };
   selectedRef: string | null;
-  place: { place: Place; n: number } | null;
+  goTo: { center: [number, number]; zoom: number; n: number } | null;
   retry: number;
+  /** What the workspace draws with the buildings: the InSAR study area and its overlays, as plain data
+   *  (insarOverlay.ts) — the deck.gl layers are made here, in the map's chunk. */
+  overlay: InsarOverlay | null;
+  getTooltip?: (info: { layer?: { id?: string } | null; object?: unknown; index?: number }) => { text: string } | null;
+  /** The twin's buildings whose centre lies in this box are not drawn. */
+  clip: { key: string; bbox: Bbox } | null;
+  /** Footprints of registered identities in view (the "identities" layer), or null. */
+  identities: IdentityCollection | null;
   onPick: (b: PickedBuilding | null) => void;
   onResolved: (b: PickedBuilding | null) => void;
   onStats: (s: StreamStats) => void;
+  onView?: (v: ViewReport) => void;
+  onIdentity?: (wspId: string) => void;
+  /** The live map and overlay, for hooks that need a render-buffer pick; null when the scene is torn down. */
+  onScene?: (handle: SceneHandle | null) => void;
 }
 
-export function Twin3DMap({ scene, stream, selectedRef, place, retry, onPick, onResolved, onStats }: Twin3DMapProps) {
+export function WorkspaceMap({
+  scene, stream, basemap, theme, layerStates, dimension, start, selectedRef, goTo, retry, overlay, getTooltip, clip, identities,
+  onPick, onResolved, onStats, onView, onIdentity, onScene,
+}: WorkspaceMapProps) {
   const el = useRef<HTMLDivElement>(null);
+  const overlayLayers = useMemo(() => insarDeckLayers(overlay), [overlay]);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapboxOverlay | null>(null);
   const streamRef = useRef<TileSource | null>(null);
   const layerData = useRef(new Map<string, { key: string; data: unknown }>());
+  const clipped = useRef(new Map<string, { key: string; indices: Uint32Array }>());
   const usable = useRef<number | null>(null);
   const layerCount = useRef(0);
+  const camera = useRef<{ center: [number, number]; zoom: number; pitch: number; bearing: number } | null>(null);
   const [version, setVersion] = useState(0);
-  const cb = useRef({ onPick, onResolved, onStats });
-  cb.current = { onPick, onResolved, onStats };
+  const cb = useRef({ onPick, onResolved, onStats, onView, onIdentity, onScene });
+  cb.current = { onPick, onResolved, onStats, onView, onIdentity, onScene };
   const selected = useRef<{ ref: string | null; tileId: string | null; index: number }>({ ref: null, tileId: null, index: -1 });
+  const terrain = scene?.terrain ?? null;
+  const styleInput = { theme, basemap, terrain, layers: layerStates, identities };
+  const styleRef = useRef(styleInput);
+  styleRef.current = styleInput;
+  const dimensionRef = useRef(dimension);
+  dimensionRef.current = dimension;
+  const startRef = useRef(start);
+  startRef.current = start;
+  /** The view mode the live map's camera is in. */
+  const applied = useRef<"3d" | "2d">(dimension);
 
   // ---- map, overlay, stream ------------------------------------------------------------------------------------------
   useEffect(() => {
-    if (!el.current || !scene.buildings.tileset) return;
-    const hasTerrain = !!(scene.terrain.available && scene.terrain.tiles);
-    if (hasTerrain) registerTerrainProtocol(scene.terrain);
-    const start = initialView(scene);                     // a place linked in the URL, else the first county with tiles
+    if (!el.current) return;
+    const hasTerrain = !!(terrain?.available && terrain.tiles);
+    if (hasTerrain && terrain) registerTerrainProtocol(terrain);
+    const releasePmtiles = usePmtilesProtocol();
+    // the camera of the scene this one replaces (the twin answered late, or was asked again), else where it opens
+    const at = camera.current ?? { ...startRef.current, pitch: dimensionRef.current === "2d" ? 0 : INITIAL_PITCH, bearing: dimensionRef.current === "2d" ? 0 : INITIAL_BEARING };
     const map = new maplibregl.Map({
-      container: el.current, style: styleFor(scene.terrain), center: start.center, zoom: start.zoom, pitch: start.pitch,
-      bearing: start.bearing, maxPitch: 75, maxZoom: 19, minZoom: Math.max(8, (scene.terrain.min_zoom ?? 8) + 1), attributionControl: false,
+      container: el.current, style: buildStyle(styleRef.current), center: at.center, zoom: at.zoom, pitch: at.pitch, bearing: at.bearing,
+      maxPitch: 75, maxZoom: MAX_ZOOM, minZoom: Math.max(MIN_ZOOM, (terrain?.min_zoom ?? 8) + 1), attributionControl: false,
     });
     mapRef.current = map;
-    map.on("error", () => { /* a failed terrain tile is not fatal: the relief is simply missing there */ });
-    if (hasTerrain && twin3dOptions().fitTerrainMesh) {
+    applied.current = at.pitch === 0 ? "2d" : dimensionRef.current;
+    map.on("error", () => { /* a failed tile is not fatal: the relief or the basemap is simply missing there */ });
+    if (hasTerrain && terrain && twin3dOptions().fitTerrainMesh) {
       // the terrain mesh at the density of the elevation data (lib/twin3d/terrainMesh): fitted when MapLibre has
       // made its terrain — before its first frame — and again should the terrain be made anew
-      const fit = () => { fitTerrainMesh(map as unknown as { terrain?: unknown }, scene.terrain.max_zoom ?? 12, scene.terrain.tile_size ?? 256); };
+      const fit = () => { fitTerrainMesh(map as unknown as { terrain?: unknown }, terrain.max_zoom ?? 12, terrain.tile_size ?? 256); };
       map.on("terrain", fit);
       map.on("styledata", fit);
     }
     const overlay = new MapboxOverlay({
       interleaved: false, layers: [],
-      onClick: (info: { layer?: { id: string } | null; index: number }) => {
+      onClick: (info: { layer?: { id: string } | null; index: number; x: number; y: number }) => {
         const tileId = info.layer?.id.startsWith(LAYER_PREFIX) ? info.layer.id.slice(LAYER_PREFIX.length) : null;
         const tile = tileId ? streamRef.current?.tile(tileId) : undefined;
-        cb.current.onPick(tile && info.index >= 0 ? readBuilding(tile.id, tile.columns, info.index) : null);
+        if (tile && info.index >= 0) { cb.current.onPick(readBuilding(tile.id, tile.columns, info.index)); return; }
+        // no building under the pointer: a registered identity's footprint, or nothing
+        if (map.getLayer(IDENTITY_FILL_LAYER) && Number.isFinite(info.x) && Number.isFinite(info.y)) {
+          const hit = map.queryRenderedFeatures([info.x, info.y], { layers: [IDENTITY_FILL_LAYER] })[0];
+          const wspId = hit?.properties?.wsp_id;
+          if (typeof wspId === "string" && wspId) { cb.current.onIdentity?.(wspId); return; }
+        }
+        cb.current.onPick(null);
       },
     } as never);
     overlayRef.current = overlay;
     map.addControl(overlay as unknown as maplibregl.IControl);
-    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
+    cb.current.onScene?.({ map, overlay });
 
     streamRef.current = stream;
-    stream.setOnChange(() => setVersion((v) => v + 1));
+    stream?.setOnChange(() => setVersion((v) => v + 1));
 
     let frame = 0;
-    const camera = () => {
+    const follow = () => {
       frame = 0;
+      if (!stream) return;
       // The camera and the ground it sees, from the view's own parameters (lib/twin3d/geodesy viewGeometry) — NOT from
       // map.unproject / map.getBounds: with terrain on, those read a pixel back from the GPU for every point, every
       // frame the camera moves. The camera's height is the map's (terrain under the centre included).
@@ -163,29 +217,95 @@ export function Twin3DMap({ scene, stream, selectedRef, place, retry, onPick, on
       const g = viewGeometry({ center: [c.lng, c.lat], zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing(), width: cw || 1, height: ch || 1, fovy });
       stream.update({ lon: g.lon, lat: g.lat, height: tr.getCameraAltitude(), viewportHeight: ch || 1, fovy, box: g.box, footprint: g.footprint });
     };
-    const schedule = () => { if (!frame) frame = requestAnimationFrame(camera); };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(follow); };
+    const report = () => {
+      const c = map.getCenter();
+      camera.current = { center: [c.lng, c.lat], zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() };
+      if (!cb.current.onView) return;
+      const { clientWidth: cw, clientHeight: ch } = map.getContainer();
+      const g = viewGeometry({ center: [c.lng, c.lat], zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing(), width: cw || 1, height: ch || 1,
+                               fovy: (map.getVerticalFieldOfView() * Math.PI) / 180 });
+      const [w, s, e, n] = g.box;
+      const midLat = ((s + n) / 2) * (Math.PI / 180);
+      cb.current.onView({ ...camera.current, bbox: [w, s, e, n], km2: (e - w) * 111.32 * Math.cos(midLat) * (n - s) * 110.57 });
+    };
     map.on("move", schedule);
     map.on("load", schedule);
+    map.on("moveend", report);
+    map.on("load", report);
     map.on("idle", () => setVersion((v) => v + 1));
+    // the map measures its container once: follow it when panels collapse, the sheet moves or the map goes fullscreen
+    const resize = new ResizeObserver(() => map.resize());
+    resize.observe(el.current);
     setVersion((v) => v + 1);                               // draw what the stream already has
     return () => {
       if (frame) cancelAnimationFrame(frame);
-      stream.setOnChange(() => {});                         // the stream belongs to the view (Twin3DView), not to the map
+      resize.disconnect();
+      stream?.setOnChange(() => {});                        // the stream belongs to the workspace, not to the map
+      cb.current.onScene?.(null);
       map.remove();
+      releasePmtiles();
       if (hasTerrain) maplibregl.removeProtocol(TERRAIN_PROTOCOL);
       mapRef.current = null; overlayRef.current = null; streamRef.current = null;
-      layerData.current.clear();
+      layerData.current.clear(); clipped.current.clear();
       usable.current = null;
     };
-  }, [scene, stream]);
+  }, [terrain, stream]);
 
-  useEffect(() => { if (place) mapRef.current?.flyTo({ center: place.place.center, zoom: place.place.zoom, pitch: INITIAL_PITCH, essential: true }); }, [place]);
+  // ---- the style follows the layer states, the theme and what is installed -----------------------------------------
+  const styleKey = JSON.stringify([theme, basemap?.available ? [basemap.url, [...basemap.layers]] : null, layerStates, identities ? identities.features.length : -1]);
+  const identitiesRef = useRef(identities);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.setStyle(buildStyle(styleRef.current));
+    identitiesRef.current = styleRef.current.identities;
+  }, [styleKey, terrain]);
+  useEffect(() => {                                         // the same count of other identities: only the data changed
+    const map = mapRef.current;
+    if (!map || identitiesRef.current === identities) return;
+    identitiesRef.current = identities;
+    map.setStyle(buildStyle(styleRef.current));
+  }, [identities]);
+
+  // ---- 2D / 3D: one scene, two ways of looking at it ---------------------------------------------------------------
+  // (The camera is moved only when the mode really changes: a move while the terrain is still arriving would freeze
+  // the ground level the camera stands on — MapLibre does not follow the terrain during a camera animation.)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const flat = dimension === "2d";
+    for (const h of [map.dragRotate, map.touchPitch] as { enable: () => void; disable: () => void }[]) (flat ? h.disable() : h.enable());
+    if (flat) { map.touchZoomRotate.disableRotation(); map.keyboard.disableRotation(); }
+    else { map.touchZoomRotate.enableRotation(); map.keyboard.enableRotation(); }
+    if (applied.current === dimension) return;              // the scene opened in this mode already
+    applied.current = dimension;
+    const still = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    map.easeTo({ pitch: flat ? 0 : INITIAL_PITCH, bearing: flat ? 0 : INITIAL_BEARING, duration: still ? 0 : 700, essential: true });
+  }, [dimension, terrain, stream]);
+
+  useEffect(() => {
+    if (!goTo) return;
+    const map = mapRef.current;
+    if (!map) return;
+    const flat = dimensionRef.current === "2d";
+    const to = { center: goTo.center, zoom: goTo.zoom, pitch: flat ? 0 : INITIAL_PITCH, bearing: flat ? 0 : map.getBearing() };
+    // a visitor who prefers reduced motion is taken there at once, not flown there
+    if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) map.jumpTo(to);
+    else map.flyTo({ ...to, essential: true });
+  }, [goTo]);
   useEffect(() => { if (retry) streamRef.current?.retry(); }, [retry]);
 
   // ---- layers, selection, status -------------------------------------------------------------------------------------
+  const showBuildings = layerStates.twinBuildings?.on ?? true;
   useEffect(() => {
     const stream = streamRef.current, overlay = overlayRef.current, map = mapRef.current;
-    if (!stream || !overlay || !map) return;
+    if (!overlay || !map) return;
+    if (!stream) {
+      overlay.setProps({ layers: overlayLayers as never, getTooltip: getTooltip as never });
+      layerCount.current = 0;
+      return;
+    }
     const tiles = stream.tiles();
 
     // where is the selected building? (a pick names its tile; a deep link is found when its tile has loaded)
@@ -204,24 +324,33 @@ export function Twin3DMap({ scene, stream, selectedRef, place, retry, onPick, on
     // on, not destroyed and uploaded again. What is held is bounded by the stream's cache budget.
     const shown = new Set(tiles.map((t) => t.id));
     const held = stream.cached();
+    const colours = BUILDING_RGB[theme];
+    const clipKey = clip?.key ?? "";
     const layers = held.map((t) => {
       const chosen = t.id === sel.tileId ? sel.index : -1;
-      const key = String(chosen);
+      const key = `${chosen}|${theme}|${clipKey}`;
       let cached = layerData.current.get(t.id);
       if (!cached || cached.key !== key) {
         const kinds = t.columns.height_kind as string[] | undefined;
-        const colours = colourTile(t.mesh, (k) => (k === chosen ? SELECTED : heightColourKind(kinds?.[k]) === "stated" ? STATED_HEIGHT : UNKNOWN_HEIGHT));
+        const rgba = colourTile(t.mesh, (k) => (k === chosen ? SELECTED_RGB : heightColourKind(kinds?.[k]) === "stated" ? colours.stated : colours.unknown));
+        let indices = t.mesh.indices;
+        if (clip) {
+          let c = clipped.current.get(t.id);
+          if (!c || c.key !== clipKey) { c = { key: clipKey, indices: indicesOutside(t.mesh, clip.bbox) }; clipped.current.set(t.id, c); }
+          indices = c.indices;
+        }
         cached = { key, data: { length: t.mesh.count, startIndices: t.mesh.startIndices,
-                                attributes: { getPolygon: { value: t.mesh.positions, size: 3 }, indices: { value: t.mesh.indices, size: 1 },
-                                              getFillColor: { value: colours, size: 4 } } } };
+                                attributes: { getPolygon: { value: t.mesh.positions, size: 3 }, indices: { value: indices, size: 1 },
+                                              getFillColor: { value: rgba, size: 4 } } } };
         layerData.current.set(t.id, cached);
       }
       return new SolidPolygonLayer({ id: LAYER_PREFIX + t.id, data: cached.data, _normalize: false, extruded: false, filled: true,
-                                     positionFormat: "XYZ", pickable: true, visible: shown.has(t.id), parameters: { depthCompare: "less-equal", depthWriteEnabled: true } } as never);
+                                     positionFormat: "XYZ", pickable: true, visible: showBuildings && shown.has(t.id),
+                                     parameters: { depthCompare: "less-equal", depthWriteEnabled: true } } as never);
     });
     const live = new Set(held.map((t) => t.id));
-    for (const id of layerData.current.keys()) if (!live.has(id)) layerData.current.delete(id);
-    overlay.setProps({ layers });
+    for (const id of layerData.current.keys()) if (!live.has(id)) { layerData.current.delete(id); clipped.current.delete(id); }
+    overlay.setProps({ layers: [...layers, ...overlayLayers] as never, getTooltip: getTooltip as never });
     layerCount.current = shown.size;
 
     const stats = stream.stats();
@@ -235,11 +364,11 @@ export function Twin3DMap({ scene, stream, selectedRef, place, retry, onPick, on
       });
       return () => cancelAnimationFrame(mark);
     }
-  }, [version, selectedRef]);
+  }, [version, selectedRef, overlayLayers, getTooltip, theme, clip, showBuildings, terrain, stream]);
 
-  /* e2e hook (the pattern of the 2D views; see E2E_HOOKS): lets a browser test read what was really streamed and
-   * drawn, where a building is on screen, and what a pick at a pixel resolves to. Tree-shaken out of a normal
-   * production build. */
+  /* e2e hook (see E2E_HOOKS): lets a browser test read what was really streamed and drawn, where a building is on
+   * screen, what a pick at a pixel resolves to, and which layers of the style are visible. Tree-shaken out of a
+   * normal production build. */
   useEffect(() => {
     if (!E2E_HOOKS || typeof window === "undefined") return;
     const viewport = () => (overlayRef.current as unknown as { _deck?: { getViewports: () => { project: (p: number[]) => number[] }[] } } | null)?._deck?.getViewports()[0];
@@ -286,6 +415,10 @@ export function Twin3DMap({ scene, stream, selectedRef, place, retry, onPick, on
           return t && hit && hit.index >= 0 ? readBuilding(t.id, t.columns, hit.index)?.properties.buildingRef ?? null : null;
         } catch { return null; }
       },
+      /** What deck.gl draws at a pixel, whichever layer it belongs to: `{ layer, index }` or null. */
+      pickAny: (x: number, y: number, radius = 1) => {
+        try { const hit = overlayRef.current?.pickObject({ x, y, radius }); return hit?.layer ? { layer: hit.layer.id, index: hit.index } : null; } catch { return null; }
+      },
       terrainElevation: (lon: number, lat: number) => mapRef.current?.queryTerrainElevation([lon, lat]) ?? null,
       // where MapLibre itself puts a ground position on screen (on the terrain surface when there is terrain)
       groundPoint: (lon: number, lat: number) => { const p = mapRef.current?.project([lon, lat]); return p ? { x: p.x, y: p.y } : null; },
@@ -293,11 +426,19 @@ export function Twin3DMap({ scene, stream, selectedRef, place, retry, onPick, on
       easeTo: (o: maplibregl.EaseToOptions) => mapRef.current?.easeTo(o),
       flyTo: (o: maplibregl.FlyToOptions) => mapRef.current?.flyTo(o),
       selected: () => selected.current.ref,
+      /** The style's drawn layers with the workspace layer each belongs to and whether it is visible. */
+      styleLayers: () => (mapRef.current?.getStyle().layers ?? []).map((l) => ({ id: l.id, type: l.type, owner: ownerOf(l as { metadata?: unknown }),
+        visible: (l.layout as { visibility?: string } | undefined)?.visibility !== "none" })),
+      /** How many features of a style layer are drawn in the view now (0 when the layer is hidden or has none here). */
+      rendered: (layerId: string) => { const m = mapRef.current; return m && m.getLayer(layerId) ? m.queryRenderedFeatures({ layers: [layerId] }).length : 0; },
+      overlayLayers: () => ((overlayRef.current as unknown as { _deck?: { props: { layers: { id: string; props: { visible?: boolean } }[] } } } | null)?._deck?.props.layers ?? [])
+        .filter((l) => l.props.visible !== false).map((l) => l.id),
       map: () => mapRef.current,
       deck: () => (overlayRef.current as unknown as { _deck?: unknown } | null)?._deck ?? null,
     };
     return () => { delete (window as unknown as { __twin3dE2E?: unknown }).__twin3dE2E; };
   }, []);
 
-  return <div ref={el} className="h-full w-full" data-testid="twin3d-map" aria-label="3D scene of buildings over the terrain" />;
+  return <div ref={el} className="h-full w-full" data-testid="twin3d-map" data-dimension={dimension}
+    aria-label="City map: terrain, buildings and the layers that are switched on" />;
 }

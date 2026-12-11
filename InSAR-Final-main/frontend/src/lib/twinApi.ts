@@ -173,6 +173,25 @@ export interface Scene3D {
   note: string;
 }
 
+/** One InSAR observation of a building, as the twin stores it (GET /v1/assets/{wsp_id}/observations): the value, its
+ *  unit, its uncertainty, when it was observed and where it came from — returned exactly as stored. */
+export interface Observation {
+  observation_uid: string; subject_ref: string; generation_id: string | null; quantity: string; value: number | null; value_text: string | null;
+  unit: string | null; uncertainty: number | null; uncertainty_kind: string | null; observed_at: string | null; observed_from: string | null;
+  observed_to: string | null; origin_class: string | null; method: string | null; provenance_uid: string | null;
+  reference_match_method: string | null; reference_review_state: string | null;
+}
+export interface ObservationPage { wsp_id: string; observations: Observation[]; count: number; truncated: boolean; note: string }
+
+/** One layer × county entry of a hazard-screening coverage answer (GET /v1/flood/coverage, /v1/landslide/coverage).
+ *  The twin returns the coverage STATE and product metadata — never a hazard value, class or raster. */
+export interface HazardCoverageEntry {
+  layer: string; title: string; kind: string; units: string | null; county: string; county_name: string; state: string; state_source: string;
+  products: number; reason?: string | null; acquisition_status?: string | null; external_dependency?: string | null;
+  value?: null; value_status?: string; value_reason?: string;
+}
+export interface HazardCoverageAnswer { statement: string; coverage: HazardCoverageEntry[] }
+
 // ---- calls ---------------------------------------------------------------------------------------------------------
 export const twinApi = {
   me: () => get<Me>("/v1/me"),
@@ -183,6 +202,11 @@ export const twinApi = {
   xrefs: (wspId: string) => get<{ items: Xref[]; next_cursor: string | null }>(`/v1/assets/${encodeURIComponent(wspId)}/xrefs`, { limit: 100 }),
   lineage: (wspId: string) => get<{ events: LineageEvent[]; successors: AssetIdentity["successors"] }>(`/v1/assets/${encodeURIComponent(wspId)}/lineage`),
   geometryVersions: (wspId: string) => get<{ versions: GeometryVersion[] }>(`/v1/assets/${encodeURIComponent(wspId)}/geometry-versions`),
+  observations: (wspId: string) => get<ObservationPage>(`/v1/assets/${encodeURIComponent(wspId)}/observations`, { limit: 50 }),
+  /** Coverage state of every flood-screening layer for a county (ISO 3166-2, e.g. KE-30). States only, never values. */
+  floodCoverage: (county: string) => get<HazardCoverageAnswer>("/v1/flood/coverage", { county }),
+  /** Coverage state of every landslide-screening layer for a county. States only, never values. */
+  landslideCoverage: (county: string) => get<HazardCoverageAnswer>("/v1/landslide/coverage", { county }),
   hierarchy: (wspId: string) => get<Hierarchy>(`/v1/assets/${encodeURIComponent(wspId)}/hierarchy`),
   assetDecisions: (wspId: string) => get<{ decisions: DecisionHistoryItem[] }>(`/v1/assets/${encodeURIComponent(wspId)}/adjudications`),
   queue: (opts: { band?: Band | null; cursor?: string | null; limit?: number } = {}) =>

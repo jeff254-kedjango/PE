@@ -33,6 +33,7 @@ import {
 } from '../../hooks/useSavedSearches';
 import { useNavigate } from 'react-router';
 import './PreferencesPanel.css';
+import RadarLoader from '../ui/RadarLoader';
 
 const DISMISSALS_KEY = ['me', 'dismissals'] as const;
 const SESSIONS_KEY = ['me', 'sessions'] as const;
@@ -364,7 +365,7 @@ const PreferencesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           )}
         </h3>
         {savedSearches.isLoading ? (
-          <p className="prefs-empty">Loading…</p>
+          <p className="prefs-empty"><RadarLoader size="sm" decorative inline />Loading…</p>
         ) : (savedSearches.data?.length ?? 0) === 0 ? (
           <p className="prefs-empty">
             No saved searches yet. Save your current filters from the home page to access them here.
@@ -438,7 +439,7 @@ const PreferencesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           )}
         </h3>
         {hidden.isLoading ? (
-          <p className="prefs-empty">Loading…</p>
+          <p className="prefs-empty"><RadarLoader size="sm" decorative inline />Loading…</p>
         ) : (hidden.data?.length ?? 0) === 0 ? (
           <p className="prefs-empty">You haven't hidden any properties.</p>
         ) : (
@@ -491,7 +492,7 @@ const PreferencesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       <section className="prefs-section">
         <h3 className="prefs-section__title">Active devices</h3>
         {sessionsQ.isLoading ? (
-          <p className="prefs-empty">Loading…</p>
+          <p className="prefs-empty"><RadarLoader size="sm" decorative inline />Loading…</p>
         ) : (sessionsQ.data?.length ?? 0) === 0 ? (
           <p className="prefs-empty">No active sessions found.</p>
         ) : (

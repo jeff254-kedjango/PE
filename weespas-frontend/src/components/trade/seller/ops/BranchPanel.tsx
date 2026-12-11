@@ -17,6 +17,7 @@ import OpenStatus from '../../ops/OpenStatus';
 import OpsField from '../../ops/OpsField';
 import { NotAllowed, OpsRefusal } from '../../ops/OpsRefusal';
 import { permits } from '../../ops/opsText';
+import RadarLoader from '../../../ui/RadarLoader';
 
 interface BranchPanelProps {
   session: CommerceSession;
@@ -61,7 +62,7 @@ const BranchPanel: React.FC<BranchPanelProps> = ({ session, shopId, mine }) => {
   const [settings, setSettings, acceptSettings] = useServerForm(data ? settingsOf(data) : undefined);
 
   if (!canRead) return <NotAllowed mine={mine} what="seeing this branch’s profile and settings" permission={OPS_PERMISSION.storefrontRead} />;
-  if (branch.isLoading) return <p className="team__state" role="status">Loading the branch…</p>;
+  if (branch.isLoading) return <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the branch…</p>;
   if (branch.isError || !data) return <OpsRefusal error={branch.error} lead="Couldn’t load the branch." />;
   if (!profile || !location || !settings) return null;
 

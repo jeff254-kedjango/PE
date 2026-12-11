@@ -2,6 +2,7 @@ import React from 'react';
 import { useAgentFunnel } from '../../hooks/useAnalytics';
 import type { SinceWindow } from '../../types/analytics';
 import './analytics.css';
+import RadarLoader from '../ui/RadarLoader';
 
 interface Props {
   token: string | null;
@@ -26,7 +27,7 @@ function delta(agent: number | null, platform: number | null): { label: string; 
 const ConversionFunnelCard: React.FC<Props> = ({ token, since }) => {
   const { data, isLoading, error } = useAgentFunnel(token, since);
 
-  if (isLoading) return <div className="chart-card chart-card--loading">Loading funnel…</div>;
+  if (isLoading) return <div className="chart-card chart-card--loading"><RadarLoader size="sm" decorative inline />Loading funnel…</div>;
   if (error) return <div className="chart-card chart-card--error">Failed to load funnel.</div>;
   if (!data) return null;
 

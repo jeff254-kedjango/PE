@@ -13,6 +13,7 @@ import SellerModal from '../SellerModal';
 import PersonId from './PersonId';
 import Refusal from './Refusal';
 import { dutyProfileLabel, formatWhen, roleLabel, scopeLabel, stateLabel } from './teamText';
+import RadarLoader from '../../../ui/RadarLoader';
 
 interface MembersPanelProps {
   session: CommerceSession;
@@ -71,7 +72,7 @@ const MembersPanel: React.FC<MembersPanelProps> = ({ session, businessId, shops,
         </label>
       </div>
 
-      {isLoading && <p className="team__state" role="status">Loading members…</p>}
+      {isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading members…</p>}
       {isError && <Refusal error={error} lead="Couldn’t load the members." />}
 
       {data && (

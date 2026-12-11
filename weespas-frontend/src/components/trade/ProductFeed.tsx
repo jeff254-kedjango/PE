@@ -12,6 +12,7 @@ import ProductCard from './ProductCard';
 import { widenNoteText } from './widenNote';
 import type { CommerceSession, FeedItem } from '../../api/commerce';
 import './ProductFeed.css';
+import RadarLoader from '../ui/RadarLoader';
 
 interface ProductFeedProps {
   session: CommerceSession | null;
@@ -60,7 +61,7 @@ const ProductFeed: React.FC<ProductFeedProps> = ({
   }
 
   if (isLoading) {
-    return <div className="product-feed__state" role="status">Finding what’s near you…</div>;
+    return <div className="product-feed__state" role="status"><RadarLoader size="md" decorative className="radar-loader--flush" />Finding what’s near you…</div>;
   }
 
   if (isError) {

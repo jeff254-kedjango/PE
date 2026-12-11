@@ -19,6 +19,7 @@ import { useAuth } from '../../context/AuthContext';
 import { isStaffOrAdmin } from '../../utils/roles';
 import type { AppNotification } from '../../api/notifications';
 import './NotificationBell.css';
+import RadarLoader from '../ui/RadarLoader';
 
 const NotificationBell: React.FC = () => {
   const [open, setOpen] = useState(false);
@@ -116,7 +117,7 @@ const NotificationBell: React.FC = () => {
               </button>
             )}
             {isLoading ? (
-              <div className="notif__empty">Loading…</div>
+              <div className="notif__empty"><RadarLoader size="sm" decorative inline />Loading…</div>
             ) : (!items || items.length === 0) && openFlags === 0 ? (
               <div className="notif__empty">You're all caught up ✨</div>
             ) : (

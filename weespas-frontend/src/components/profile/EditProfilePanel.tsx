@@ -32,6 +32,7 @@ import {
   confirmEmailChange,
 } from '../../api/auth';
 import './EditProfilePanel.css';
+import RadarLoader from '../ui/RadarLoader';
 
 type Status = { kind: 'idle' } | { kind: 'busy' } | { kind: 'error'; msg: string } | { kind: 'ok'; msg: string };
 
@@ -415,7 +416,7 @@ const EditProfilePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   if (!me) {
     return (
       <div className="edit-profile-panel" aria-busy="true">
-        <div className="edit-profile-panel__loading">Loading…</div>
+        <div className="edit-profile-panel__loading"><RadarLoader size="sm" decorative inline />Loading…</div>
       </div>
     );
   }

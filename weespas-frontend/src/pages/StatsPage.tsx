@@ -31,6 +31,7 @@ import TrustedImage from '../components/ui/TrustedImage';
 import { hasRole, primaryRole } from '../utils/roles';
 import type { Property } from '../types/propertyApi';
 import './StatsPage.css';
+import RadarLoader from '../components/ui/RadarLoader';
 
 const PAGE_SIZE = 10;
 
@@ -351,7 +352,7 @@ const StatsDashboard: React.FC<{ user: DashboardUser; token: string }> = ({ user
           <div className="stats-chart-card">
             <h3 className="stats-chart-card__title">Top Properties by Views</h3>
             {propsLoading ? (
-              <div className="stats-chart-empty">Loading...</div>
+              <div className="stats-chart-empty"><RadarLoader size="sm" decorative inline />Loading...</div>
             ) : sortedByViews.length === 0 || sortedByViews.every(p => (p.view_count ?? 0) === 0) ? (
               <div className="stats-chart-empty">No view data yet</div>
             ) : (

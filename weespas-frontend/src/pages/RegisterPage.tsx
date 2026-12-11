@@ -9,6 +9,7 @@ import { AuthError, authErrorMessage } from '../api/authErrors';
 import { PHONE_INPUT_MAX_LENGTH, isKenyanMobileLocal, kenyanLocalDigits } from '../utils/phone';
 import { useAfterAuthRedirect } from '../hooks/useAfterAuthRedirect';
 import './RegisterPage.css';
+import RadarLoader from '../components/ui/RadarLoader';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -352,7 +353,7 @@ const RegisterPage: React.FC = () => {
           <button type="submit" className="register-submit" disabled={!isFormValid || isLoading}>
             {isLoading ? (
               <span className="register-submit__loading">
-                <span className="register-submit__spinner" />
+                <RadarLoader size="xs" tone="current" decorative inline className="radar-loader--flush" />
                 Sending code…
               </span>
             ) : (

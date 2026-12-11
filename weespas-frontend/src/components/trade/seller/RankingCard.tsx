@@ -19,6 +19,7 @@ import React, { useState } from 'react';
 import { useSellerRanking } from '../../../hooks/useSellerRanking';
 import type { CommerceSession, RankingResponse } from '../../../api/commerce';
 import './RankingCard.css';
+import RadarLoader from '../../ui/RadarLoader';
 
 interface RankingCardProps {
   session: CommerceSession | null;
@@ -61,7 +62,7 @@ const RankingCard: React.FC<RankingCardProps> = ({ session }) => {
 
       <div className="ranking-card__body">
         {isLoading && (
-          <p className="ranking-card__state" role="status">Reading your peer set…</p>
+          <p className="ranking-card__state" role="status"><RadarLoader size="sm" decorative inline />Reading your peer set…</p>
         )}
         {isError && (
           <p className="ranking-card__state ranking-card__state--error" role="alert">

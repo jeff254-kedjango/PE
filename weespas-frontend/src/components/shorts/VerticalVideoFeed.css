@@ -187,16 +187,3 @@
   opacity: 0.35;
   cursor: default;
 }
-
-.vertical-video-feed__spinner {
-  width: 36px;
-  height: 36px;
-  border: 3px solid rgba(255, 255, 255, 0.2);
-  border-top-color: var(--color-accent, #BFFF00);
-  border-radius: 50%;
-  animation: vertical-video-spin 0.9s linear infinite;
-}
-
-@keyframes vertical-video-spin {
-  to { transform: rotate(360deg); }
-}

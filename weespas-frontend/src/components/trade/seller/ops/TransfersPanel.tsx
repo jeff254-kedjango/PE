@@ -16,6 +16,7 @@ import { formatWhen } from '../team/teamText';
 import OpsField from '../../ops/OpsField';
 import { LoadMore, NotAllowed, OpsRefusal } from '../../ops/OpsRefusal';
 import { actorLabel, ledgerReasonLabel, permits, unitKey, unitName } from '../../ops/opsText';
+import RadarLoader from '../../../ui/RadarLoader';
 
 interface TransfersPanelProps {
   session: CommerceSession;
@@ -134,7 +135,7 @@ const TransfersPanel: React.FC<TransfersPanelProps> = ({ session, shopId, mine, 
         <NotAllowed mine={mine} what="transferring stock" permission={OPS_PERMISSION.transferManage} />
       )}
 
-      {transfers.isLoading && <p className="team__state" role="status">Loading the transfers…</p>}
+      {transfers.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the transfers…</p>}
       {transfers.isError && <OpsRefusal error={transfers.error} lead="Couldn’t load the transfers." />}
       {transfers.data && rows.length === 0 && (
         <p className="team__state" role="status" data-testid="transfers-empty">No stock has been transferred into or out of this branch.</p>

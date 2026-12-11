@@ -24,6 +24,7 @@ import { LoadMore, OpsRefusal } from '../components/trade/ops/OpsRefusal';
 import { MY_ORDERS_PATH, myOrderPath } from '../components/trade/ops/opsPaths';
 import { basketProblemLabel, formatMoney, methodLabel, offerTerms, weekdayName } from '../components/trade/ops/opsText';
 import '../components/trade/ops/ops.css';
+import RadarLoader from '../components/ui/RadarLoader';
 
 const CustomerNav: React.FC = () => (
   <nav className="team-nav" aria-label="Shopping">
@@ -141,7 +142,7 @@ const ShopFront: React.FC<{ session: CommerceSession; shopId: string }> = ({ ses
   const [method, setMethod] = useState<FulfilmentMethod | ''>('');
   const [note, setNote] = useState('');
 
-  if (hours.isLoading) return <p className="team__state" role="status">Loading the shop…</p>;
+  if (hours.isLoading) return <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the shop…</p>;
   if (hours.isError || !hours.data) return <OpsRefusal error={hours.error} lead="This shop cannot be shown." />;
 
   const list = items.data?.pages.flatMap((p) => p.items) ?? [];
@@ -195,7 +196,7 @@ const ShopFront: React.FC<{ session: CommerceSession; shopId: string }> = ({ ses
 
       <section className="team__panel" aria-labelledby="shop-items-h" data-testid="shop-items">
         <div className="team__panel-head"><h2 id="shop-items-h">Items</h2></div>
-        {items.isLoading && <p className="team__state" role="status">Loading the items…</p>}
+        {items.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the items…</p>}
         {items.isError && <OpsRefusal error={items.error} lead="Couldn’t load the items." />}
         {items.data && list.length === 0 && <p className="team__state" role="status" data-testid="shop-items-empty">This shop has nothing on offer right now.</p>}
         {list.length > 0 && (
@@ -218,7 +219,7 @@ const ShopFront: React.FC<{ session: CommerceSession; shopId: string }> = ({ ses
             </button>
           )}
         </div>
-        {basket.isLoading && <p className="team__state" role="status">Loading your basket…</p>}
+        {basket.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading your basket…</p>}
         {basket.isError && <OpsRefusal error={basket.error} lead="Couldn’t load your basket." />}
         {abandon.isError && <OpsRefusal error={abandon.error} lead="The basket was not emptied." />}
         {mine && mine.lines.length === 0 && <p className="team__state" role="status" data-testid="basket-empty">Your basket in this shop is empty.</p>}

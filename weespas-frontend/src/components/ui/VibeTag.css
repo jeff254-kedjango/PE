@@ -6,7 +6,7 @@
   padding: 3px 8px;
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   background: var(--color-accent-muted);
   border-radius: var(--radius-full);
   white-space: nowrap;

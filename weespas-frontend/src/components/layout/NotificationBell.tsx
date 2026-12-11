@@ -69,6 +69,7 @@ const NotificationBell: React.FC = () => {
         aria-haspopup="true"
         aria-expanded={open}
         title="Notifications"
+        data-icon-motion="bell"
         onClick={() => setOpen((v) => !v)}
       >
         <Icon name="bell" size={20} />

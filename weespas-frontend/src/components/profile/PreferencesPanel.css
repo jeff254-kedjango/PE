@@ -79,7 +79,7 @@
   cursor: pointer;
   transition: border-color 120ms ease, background 120ms ease;
 }
-.prefs-toggle:hover { border-color: var(--color-primary); background: var(--color-bg-subtle); }
+.prefs-toggle:hover { border-color: var(--color-primary-border); background: var(--color-bg-subtle); }
 
 .prefs-toggle__copy {
   display: flex;
@@ -132,10 +132,10 @@
   box-shadow: 0 1px 3px rgba(0,0,0,0.2);
   transition: transform 160ms ease;
 }
-.prefs-toggle__input:checked + .prefs-toggle__switch { background: var(--color-primary); }
+.prefs-toggle__input:checked + .prefs-toggle__switch { background: var(--action-bg); }
 .prefs-toggle__input:checked + .prefs-toggle__switch::after { transform: translateX(18px); }
 .prefs-toggle__input:focus-visible + .prefs-toggle__switch {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 30%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary-border) 30%, transparent);
 }
 .prefs-toggle__input:disabled + .prefs-toggle__switch { opacity: 0.6; cursor: not-allowed; }
 
@@ -202,15 +202,16 @@
   color: var(--color-text, #222);
   font-size: 0.85rem;
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease,
+    scale var(--press-duration) var(--ease-out);
 }
 .prefs-chip:hover:not(:disabled) {
   background: var(--color-surface-alt, #f3f4f6);
 }
 .prefs-chip--on {
-  background: var(--color-primary, #2d7ff9);
-  color: #fff;
-  border-color: var(--color-primary, #2d7ff9);
+  background: var(--selected-bg, #2d7ff9);
+  color: var(--selected-fg);
+  border-color: var(--selected-bg, #2d7ff9);
 }
 .prefs-chip:disabled { opacity: 0.55; cursor: not-allowed; }
 
@@ -287,7 +288,7 @@
 }
 
 .prefs-session--current {
-  border-color: var(--color-primary, #2d7ff9);
+  border-color: var(--color-primary-border, #2d7ff9);
   background: var(--color-primary-soft, rgba(45, 127, 249, 0.06));
 }
 
@@ -308,7 +309,7 @@
   display: inline-block;
   margin-left: 8px;
   font-size: 0.7rem;
-  color: var(--color-primary, #2d7ff9);
+  color: var(--color-primary-text, #2d7ff9);
   font-weight: 600;
 }
 
@@ -321,7 +322,7 @@
 .prefs-link-btn {
   background: transparent;
   border: none;
-  color: var(--color-primary, #2d7ff9);
+  color: var(--color-primary-text, #2d7ff9);
   cursor: pointer;
   font-size: 0.85rem;
   padding: 4px 6px;

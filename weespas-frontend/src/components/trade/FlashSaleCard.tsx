@@ -91,6 +91,10 @@ const FlashSaleCard: React.FC<FlashSaleCardProps> = ({ item, session, onSelectSe
         onClick={handleBuy}
         disabled={state === 'placing' || state === 'placed'}
         aria-label={state === 'placed' ? `Order placed for ${item.title}` : `Buy ${item.title} now`}
+        aria-busy={state === 'placing' || undefined}
+        // 'placed' is only ever set once the order request resolves: confirmed, not optimistic.
+        data-feedback={state === 'placed' ? 'success' : undefined}
+        data-icon-motion="cart"
         data-testid="flash-sale-buy"
       >
         <Icon name="cart" size={15} />

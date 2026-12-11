@@ -111,7 +111,7 @@
 
 .toast__close:hover {
   color: var(--color-text);
-  background: rgba(0, 0, 0, 0.06);
+  background: rgba(var(--tint-rgb), 0.06);
 }
 
 /* ── Progress bar — shrinks from left to right over duration ── */

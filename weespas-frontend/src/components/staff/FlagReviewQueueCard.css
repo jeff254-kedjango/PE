@@ -102,7 +102,7 @@
 }
 
 .flagq__note { margin: 0.4rem 0 0.6rem; font-style: italic; }
-.flagq__note--empty { color: var(--color-text-muted, #9ca3af); }
+.flagq__note--empty { color: var(--color-text-tertiary); }
 
 .flagq__facts {
   display: grid;

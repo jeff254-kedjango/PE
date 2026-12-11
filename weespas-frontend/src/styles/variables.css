@@ -198,4 +198,146 @@
   --short-card-gap: var(--space-3);
   --short-card-w: 200px;              /* fallback only; shelf overrides   */
   --short-feed-max: 480px;            /* used by the vertical feed page   */
+
+  /* ══════════════════════════════════════════════════════════════════════
+     SEMANTIC ROLE TOKENS (theme layer)
+     Everything below names a ROLE rather than a colour, so a theme can re-point it
+     (see styles/theme-sunset.css). In Light every value equals what the component
+     rendered before the roles existed — the brand tokens above are unchanged.
+     ══════════════════════════════════════════════════════════════════════ */
+
+  /* ── Channel tokens: used as rgba(var(--x-rgb), alpha) ── */
+  --ink-rgb: 2, 44, 34;              /* hairlines, hover tints, focus halos drawn in the text colour */
+  --ink-shadow-rgb: 2, 44, 34;       /* tinted drop shadows and emerald scrims — dark in every theme */
+  --tint-rgb: 0, 0, 0;               /* neutral hover / pressed tints and hairlines */
+  --accent-rgb: 191, 255, 0;         /* glows and halos in the call-to-action colour */
+  --surface-rgb: 255, 255, 255;      /* translucent chips drawn in the surface colour */
+  --scrim-rgb: 0, 0, 0;              /* dialog / drawer backdrops */
+  --color-accent-rgb: 16, 185, 129;  /* legacy "success halo" channel (previously only a fallback) */
+
+  /* ── Brand colour used as TEXT / ICON / BORDER on the current surface ── */
+  --color-primary-text: #022C22;         /* headings, links, icons */
+  --color-primary-text-hover: #064E3B;
+  --color-primary-text-strong: #011A14;
+  --color-primary-border: #022C22;
+  --color-primary-border-hover: #064E3B;
+  --color-accent-text: #BFFF00;          /* accent as text / icon (on dark fills) */
+  --color-accent-text-hover: #A8E600;
+  --color-accent-border: #BFFF00;
+  --color-indicator: #BFFF00;            /* thin "active" bars, dots, progress fills */
+
+  /* ── Filled roles: each has its own foreground ── */
+  --action-bg: #022C22;                  /* primary action (submit / confirm / buy) */
+  --action-bg-hover: #064E3B;
+  --action-bg-active: #011A14;
+  --action-fg: #FFFFFF;
+  --cta-bg: #BFFF00;                     /* call-to-action + count badges */
+  --cta-bg-hover: #A8E600;
+  --cta-fg: #022C22;
+  --selected-bg: #022C22;                /* selected segment / chip, inverted hover of secondary buttons */
+  --selected-bg-hover: #064E3B;
+  --selected-fg: #FFFFFF;
+  --selected-ring: transparent;          /* extra edge for the selected state where the fill alone is weak */
+  --fill-strong: #022C22;                /* icon chips, avatars, tooltips, meter fills */
+  --fill-strong-fg: #FFFFFF;
+  --fill-strong-accent: #BFFF00;         /* accent glyph on a strong fill */
+  --media-placeholder-from: #022C22;     /* gradient behind media that has not loaded / is missing */
+  --media-placeholder-to: #064E3B;
+  --media-backdrop: #011A14;             /* letterbox behind photos and video */
+  --hero-gradient-from: #064E3B;         /* gallery hero band */
+  --hero-gradient-to: #022C22;
+
+  /* ── Shell ── */
+  --navbar-bg: rgba(255, 255, 255, 0.95);
+  --nav-shell-bg: #022C22;               /* mobile bottom navigation */
+  --color-section-bg: #FFFFFF;           /* full-width page bands (hero) */
+  --color-surface-promo: #FFFFFF;        /* promotional / marketing cards (WeesStock, flash sales, quick buys) */
+  --drawer-bg: #FFFFFF;                  /* mobile navigation drawer */
+  --brand-wordmark-color: #022C22;       /* "weespas" in the navbar */
+  --brand-mark-color: currentColor;      /* the crosshair glyph; follows the wordmark unless a theme splits them */
+  --footer-bg: #31806E;
+  --footer-heading: #fff;
+  --footer-text: rgba(255, 255, 255, 0.8);
+  --footer-text-muted: rgba(255, 255, 255, 0.6);
+  --footer-link: rgba(255, 255, 255, 0.55);
+  --footer-link-hover: #BFFF00;
+  --footer-icon: rgba(255, 255, 255, 0.7);
+  --footer-text-faint-strong: rgba(255, 255, 255, 0.5);
+  --footer-text-faint: rgba(255, 255, 255, 0.4);
+  --footer-placeholder: rgba(255, 255, 255, 0.35);
+  --footer-divider: rgba(255, 255, 255, 0.08);
+  --footer-chip-bg: rgba(255, 255, 255, 0.08);
+  --footer-field-bg: rgba(255, 255, 255, 0.06);
+  --footer-field-bg-focus: rgba(255, 255, 255, 0.1);
+  --footer-field-border: rgba(255, 255, 255, 0.15);
+  --footer-field-border-hover: rgba(255, 255, 255, 0.35);
+  --footer-success: #6ee7b7;
+  --footer-error: #fca5a5;
+
+  /* ── Focus ring ── two-tone so it survives every surface: the ring colour plus a halo in the
+     colour of whatever is behind it (see styles/interactions.css). */
+  --focus-ring-color: #022C22;
+  --focus-ring-color-soft: #064E3B;
+  --focus-ring-color-accent: #BFFF00;
+  --focus-ring-halo: #FFFFFF;
+
+  /* ── Skeletons ── */
+  --skeleton-base: #e5e7eb;
+  --skeleton-shine: #f3f4f6;
+
+  /* ── Loader (RadarLoader `brand` tone). The component reads --radar-*; the theme layer feeds them. ── */
+  --loader-ring: #022C22;
+  --loader-beam: #022C22;
+  --loader-core: #022C22;
+  --loader-sweep: #BFFF00;
+  --loader-glow: #BFFF00;
+
+  /* ── Neutral ramp ── replaces grey literals; a theme flips it per surface. ── */
+  --gray-50: #f9fafb;
+  --gray-100: #f3f4f6;
+  --gray-200: #e5e7eb;
+  --gray-300: #d1d5db;
+  --gray-400: #9ca3af;
+  --gray-500: #6b7280;
+  --gray-600: #4b5563;
+  --gray-700: #374151;
+  --gray-800: #1f2937;
+  --gray-900: #111827;
+  --slate-50: #f8fafc;
+  --slate-100: #f1f5f9;
+  --slate-200: #e2e8f0;
+  --slate-300: #cbd5e1;
+  --slate-400: #94a3b8;
+  --slate-500: #64748b;
+  --slate-600: #475569;
+  --slate-700: #334155;
+  --slate-800: #1e293b;
+  --slate-900: #0f172a;
+
+  /* ── Previously UNDEFINED tokens ── these were referenced with per-call-site fallbacks (or none).
+     Each now has one definition: the fallback most call sites used. ── */
+  --color-text-primary: #1A1A1A;
+  --color-text-strong: #111827;
+  --color-text-muted: #6b7280;
+  --color-border: #e5e7eb;
+  --color-border-subtle: #f3f4f6;
+  --color-border-strong: #c8ccd6;
+  --color-surface-sunken: #f3f4f6;
+  --color-surface-hover: #f9fafb;
+  --color-surface-muted: #f3f4f6;
+  --color-bg-subtle: #f5f7f6;
+  --color-bg-elevated: #f3f4f6;
+  --color-emerald-deep: #064e3b;
+  --color-danger-strong: #7f1d1d;
+  --color-success-fg: #08745e;
+  --color-success-bg: rgba(16, 185, 129, 0.14);
+  --color-warn: #8a6a00;
+  --color-warn-soft: #fff4d6;
+  --color-warning-dark: #b45309;
+  --color-primary-soft: #eff6ff;
+  --color-primary-strong: #1e40af;
+  /* Deliberately NOT defined here: --color-danger, --color-surface-alt, --color-surface-2 and
+     --color-muted. Their call sites disagree on the fallback (three reds, ten greys), so a single
+     Light value would visibly shift most of them; Light keeps each site's own fallback, and the
+     Sunset theme defines all four per surface. */
 }

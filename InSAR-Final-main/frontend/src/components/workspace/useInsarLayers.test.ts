@@ -77,8 +77,9 @@ describe("the InSAR study area as layers of the scene", () => {
     expect(all.ids()).toEqual(["block-overlay", "buildings-3d", "watch-overlay", "reference-ring", "reference-label", "shop-pins", "shop-confirmed-shield"]);
     expect((all.layers().find((l) => l.id === "reference-ring") as DeckLayer).props.data).toHaveLength(1);
     const none = setup({ show: { buildings: false, blocks: false, watch: false, reference: false, shops: false } });
-    expect(none.ids()).toEqual(["reference-ring", "reference-label"]);
-    expect((none.layers().find((l) => l.id === "reference-ring") as DeckLayer).props.data).toHaveLength(0);       // the anchor is not drawn
+    expect(none.ids()).toEqual([]);                                  // off is off: no (empty) layer is left on the map
+    const onlyReference = setup({ show: { buildings: false, blocks: false, watch: false, reference: true, shops: false } });
+    expect(onlyReference.ids()).toEqual(["reference-ring", "reference-label"]);
   });
 
   it("puts the watch cohort's outline at roof level and lists it worst first", () => {

@@ -15,7 +15,7 @@
 /* ── Skeleton Card ── */
 .property-card--skeleton {
   background: var(--color-bg-white);
-  border: 1px solid rgba(2, 44, 34, 0.08);
+  border: 1px solid rgba(var(--ink-rgb), 0.08);
   border-radius: var(--radius-xl);
   padding: var(--space-5);
   min-height: 240px;
@@ -26,9 +26,9 @@
 .skeleton-block {
   background: linear-gradient(
     90deg,
-    rgba(2, 44, 34, 0.04),
-    rgba(2, 44, 34, 0.08),
-    rgba(2, 44, 34, 0.04)
+    rgba(var(--ink-rgb), 0.04),
+    rgba(var(--ink-rgb), 0.08),
+    rgba(var(--ink-rgb), 0.04)
   );
   border-radius: var(--radius-md);
   animation: shimmer 1.5s infinite ease;
@@ -51,7 +51,7 @@
 /* ── Empty / Error States ── */
 .empty-state {
   background: var(--color-bg-white);
-  border: 1px dashed rgba(2, 44, 34, 0.16);
+  border: 1px dashed rgba(var(--ink-rgb), 0.16);
   border-radius: var(--radius-xl);
   padding: var(--space-10) var(--space-8);
   text-align: center;

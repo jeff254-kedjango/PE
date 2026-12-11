@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from PE.weespas.core.config import settings
-from PE.weespas.core import health, metrics
+from PE.weespas.core import health, media_storage, metrics
 from PE.ops.observability import RequestContext, configure_logging
 from PE.weespas.core.database import authority_engine, create_tables, engine, get_authority_db
 from PE.weespas.core.schema_check import verify_database
@@ -142,6 +142,9 @@ async def startup_event():
     # Commerce / InSAR authorize from the session authority (SECURITY.md §11.12). Retire the
     # pre-M3 Redis checkpoint so an un-upgraded commerce / InSAR instance refuses every token
     # instead of trusting markers that may be stale. Best-effort; nothing here depends on it.
+    # Which media root this process serves and what it holds: an empty or misplaced root is said
+    # here, in the log, instead of showing only as broken images (core/media_storage.py).
+    media_storage.log_storage(logger)
     if settings.retired_settings_in_use:
         logger.warning("Retired settings are set and IGNORED (SECURITY.md §11.12 — there is no "
                        "revocation propagation any more): %s. Remove them.",
@@ -217,9 +220,15 @@ mimetypes.add_type("image/webp", ".webp")
 # "uploads"). Serving a different directory than the one written to would make a recovered
 # deployment (UPLOAD_DIR = the restored media root, ops/RUNBOOKS.md) serve the process directory's
 # uploads/ instead — silently. Unset, the behaviour is unchanged.
-_uploads_dir = Path(os.getenv("UPLOAD_DIR", "uploads"))
-_uploads_dir.mkdir(exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=str(_uploads_dir)), name="uploads")
+#
+# The root is resolved in ONE place (core/media_storage.py): UPLOAD_DIR, else <this package>/uploads —
+# never the bare working-directory-relative "uploads" it used to be, which made the served directory
+# depend on where the process was started and was silently created empty when it was the wrong one.
+# MediaFiles is StaticFiles (content types, conditional and byte-range requests) that also logs a
+# request for a file that is not there.
+_uploads_dir = media_storage.upload_root()
+_uploads_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/uploads", media_storage.MediaFiles(directory=str(_uploads_dir)), name="uploads")
 
 
 # ===================== HEALTH CHECK =====================

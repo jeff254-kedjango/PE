@@ -35,7 +35,7 @@
 .seller-field select,
 .seller-field textarea {
   padding: var(--space-2) var(--space-3);
-  border: 1px solid rgba(2, 44, 34, 0.16);
+  border: 1px solid rgba(var(--ink-rgb), 0.16);
   border-radius: var(--radius-md, 8px);
   font-family: inherit;
   font-size: 0.9rem;
@@ -46,8 +46,8 @@
 .seller-field input:focus-visible,
 .seller-field select:focus-visible,
 .seller-field textarea:focus-visible {
-  outline: none;
-  border-color: var(--color-primary-light);
+  /* no `outline: none` here: the shared focus ring (styles/interactions.css) applies */
+  border-color: var(--color-primary-border-hover);
 }
 
 .seller-field__textarea {
@@ -85,17 +85,17 @@
   font-size: 0.9rem;
   font-weight: var(--weight-semibold);
   cursor: pointer;
-  border: 1px solid var(--color-primary);
+  border: 1px solid var(--color-primary-border);
 }
 
 .seller-btn--primary {
-  background: var(--color-primary);
-  color: var(--color-text-inverse);
+  background: var(--action-bg);
+  color: var(--action-fg);
 }
 
 .seller-btn--ghost {
   background: transparent;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 /* Destructive action (delete a listing) — red outline/fill, distinct from the primary CTA. */
@@ -169,7 +169,7 @@
   color: var(--color-text-secondary);
   font-family: monospace;
   font-size: 0.85rem;
-  background: var(--color-surface-alt, rgba(0, 0, 0, 0.04));
+  background: var(--color-surface-alt, rgba(var(--tint-rgb), 0.04));
   border-radius: var(--radius-sm, 6px);
 }
 
@@ -191,7 +191,7 @@
 
 .seller-field__handle-badge--probing {
   color: var(--color-text-secondary);
-  background: var(--color-surface-alt, rgba(0, 0, 0, 0.04));
+  background: var(--color-surface-alt, rgba(var(--tint-rgb), 0.04));
 }
 
 .seller-field__handle-badge--ok {

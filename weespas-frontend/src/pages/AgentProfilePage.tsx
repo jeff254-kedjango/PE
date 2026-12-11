@@ -9,6 +9,8 @@ import PageMeta from '../components/ui/PageMeta';
 import PropertyDetailsById from '../components/property/PropertyDetailsById';
 import RelatedProperties from '../components/ui/RelatedProperties';
 import TrustedImage from '../components/ui/TrustedImage';
+import MediaUnavailable from '../components/ui/MediaUnavailable';
+import { useMediaFailure } from '../hooks/useMediaFailure';
 import { useAgentProfile } from '../hooks/useAgentProfile';
 import { useAgentPublicProperties } from '../hooks/useAgentPublicProperties';
 import { useRelatedProperties } from '../hooks/useRelatedProperties';
@@ -171,6 +173,7 @@ const AgentProfilePage: React.FC = () => {
   // and dropped related clicks on the floor.
   const [selectedProperty, setSelectedProperty] = useState<Property | null>(null);
   const [videoPlayerOpen, setVideoPlayerOpen] = useState<string | null>(null);
+  const [playerFailed, onPlayerError] = useMediaFailure(videoPlayerOpen ?? undefined);
   const videoRef = useRef<HTMLVideoElement>(null);
   const listingsRef = useRef<HTMLElement>(null);
 
@@ -419,16 +422,21 @@ const AgentProfilePage: React.FC = () => {
             >
               <Icon name="x" size={22} />
             </button>
-            <video
-              ref={videoRef}
-              src={videoPlayerOpen}
-              controls
-              autoPlay
-              playsInline
-              className="ap-video-modal__player"
-            >
-              Your browser does not support video playback.
-            </video>
+            {playerFailed ? (
+              <MediaUnavailable kind="video" className="ap-video-modal__player" />
+            ) : (
+              <video
+                ref={videoRef}
+                src={videoPlayerOpen}
+                controls
+                autoPlay
+                playsInline
+                className="ap-video-modal__player"
+                onError={onPlayerError}
+              >
+                Your browser does not support video playback.
+              </video>
+            )}
           </div>
         </div>
       )}

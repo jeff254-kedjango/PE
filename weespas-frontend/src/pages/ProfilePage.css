@@ -33,7 +33,7 @@
   font-family: var(--font-heading);
   font-size: var(--text-2xl);
   font-weight: var(--weight-bold);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   text-decoration: none;
   letter-spacing: -0.02em;
   display: inline-block;
@@ -76,7 +76,7 @@
   width: 88px;
   height: 88px;
   border-radius: var(--radius-full);
-  background: var(--color-primary);
+  background: var(--fill-strong);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -94,7 +94,7 @@
   font-family: var(--font-heading);
   font-size: var(--text-3xl);
   font-weight: var(--weight-bold);
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   letter-spacing: 0.02em;
 }
 
@@ -205,7 +205,7 @@ a.profile-stat-card:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .profile-stat-card__count {
@@ -227,7 +227,7 @@ a.profile-stat-card:hover {
 .profile-menu {
   display: flex;
   flex-direction: column;
-  border: 1.5px solid rgba(2, 44, 34, 0.08);
+  border: 1.5px solid rgba(var(--ink-rgb), 0.08);
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
@@ -239,7 +239,7 @@ a.profile-stat-card:hover {
   padding: var(--space-4);
   background: none;
   border: none;
-  border-bottom: 1px solid rgba(2, 44, 34, 0.06);
+  border-bottom: 1px solid rgba(var(--ink-rgb), 0.06);
   font-family: var(--font-body);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
@@ -280,16 +280,16 @@ a.profile-stat-card:hover {
 
 /* ── Agent Dashboard accent ── */
 .profile-menu-item--agent {
-  border-left: 3px solid var(--color-accent);
+  border-left: 3px solid var(--color-accent-border);
   background: var(--color-accent-muted);
 }
 
 .profile-menu-item--agent svg:first-child {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .profile-menu-item--agent:hover {
-  background: rgba(191, 255, 0, 0.22);
+  background: rgba(var(--accent-rgb), 0.22);
 }
 
 .profile-menu-item__badge {
@@ -334,34 +334,35 @@ a.profile-stat-card:hover {
   text-decoration: none;
   text-align: center;
   transition: background var(--duration-fast) var(--ease-out),
-              transform var(--duration-fast) var(--ease-out);
+              transform var(--duration-fast) var(--ease-out),
+    scale var(--press-duration) var(--ease-out);
 }
 
 .profile-btn--primary {
-  background: var(--color-primary);
-  color: var(--color-text-inverse);
+  background: var(--action-bg);
+  color: var(--action-fg);
 }
 
 .profile-btn--primary:hover {
-  background: var(--color-primary-light);
+  background: var(--action-bg-hover);
   transform: translateY(-1px);
 }
 
 .profile-btn--secondary {
   background: var(--color-bg);
   color: var(--color-text);
-  border: 1.5px solid rgba(2, 44, 34, 0.12);
+  border: 1.5px solid rgba(var(--ink-rgb), 0.12);
 }
 
 .profile-btn--secondary:hover {
-  border-color: rgba(2, 44, 34, 0.25);
+  border-color: rgba(var(--ink-rgb), 0.25);
   box-shadow: var(--shadow-sm);
 }
 
 .profile-btn--logout {
   background: none;
   color: var(--color-text-secondary);
-  border: 1.5px solid rgba(2, 44, 34, 0.12);
+  border: 1.5px solid rgba(var(--ink-rgb), 0.12);
 }
 
 .profile-btn--logout:hover {
@@ -384,7 +385,7 @@ a.profile-stat-card:hover {
 .profile-section--logout {
   margin-bottom: 0;
   padding-top: var(--space-4);
-  border-top: 1px solid rgba(2, 44, 34, 0.08);
+  border-top: 1px solid rgba(var(--ink-rgb), 0.08);
 }
 
 .profile-logout-confirm {

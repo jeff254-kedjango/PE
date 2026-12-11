@@ -16,6 +16,7 @@ import Icon from '../ui/Icon';
 import TrustedImage from '../ui/TrustedImage';
 import { useMe, useUpdateMe } from '../../hooks/useMe';
 import { useAuth } from '../../context/AuthContext';
+import { THEMES, THEME_LABELS, useTheme } from '../../theme/theme';
 import {
   fetchHiddenListings,
   unhideAllDismissals,
@@ -102,6 +103,7 @@ const ToggleRow: React.FC<{
 );
 
 const PreferencesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const { theme, setTheme } = useTheme();
   const { data: me } = useMe();
   const updateMe = useUpdateMe();
   const { token, adoptToken, logout } = useAuth();
@@ -299,6 +301,30 @@ const PreferencesPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         {updateMe.isError && (
           <p className="prefs-error" role="alert">Couldn't save that. Please try again.</p>
         )}
+      </section>
+
+      {/* Appearance — a device preference kept in this browser (localStorage), not on the account:
+          it must work signed out, apply before the first paint, and never wait on the network. */}
+      <section className="prefs-section">
+        <h3 className="prefs-section__title">Appearance</h3>
+        <div className="prefs-field">
+          <span className="prefs-field__label" id="prefs-theme-label">Theme</span>
+          <div className="prefs-chip-row" role="radiogroup" aria-labelledby="prefs-theme-label">
+            {THEMES.map((name) => (
+              <button
+                key={name}
+                type="button"
+                role="radio"
+                aria-checked={theme === name}
+                className={`prefs-chip ui-press ${theme === name ? 'prefs-chip--on' : ''}`}
+                onClick={() => setTheme(name)}
+              >
+                {THEME_LABELS[name]}
+              </button>
+            ))}
+          </div>
+          <span className="prefs-field__label">Saved on this device. Light is the default.</span>
+        </div>
       </section>
 
       {/* Search defaults */}

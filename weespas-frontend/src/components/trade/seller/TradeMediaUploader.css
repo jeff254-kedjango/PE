@@ -44,7 +44,7 @@
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-md, 8px);
   overflow: hidden;
-  border: 1px solid rgba(2, 44, 34, 0.1);
+  border: 1px solid rgba(var(--ink-rgb), 0.1);
 }
 
 .trade-uploader__thumb img {
@@ -85,10 +85,10 @@
   place-items: center;
   aspect-ratio: 1 / 1;
   min-height: 84px;
-  border: 1px dashed rgba(2, 44, 34, 0.3);
+  border: 1px dashed rgba(var(--ink-rgb), 0.3);
   border-radius: var(--radius-md, 8px);
-  background: rgba(2, 44, 34, 0.02);
-  color: var(--color-primary);
+  background: rgba(var(--ink-rgb), 0.02);
+  color: var(--color-primary-text);
   font-family: inherit;
   font-size: 0.82rem;
   font-weight: var(--weight-semibold);
@@ -97,7 +97,7 @@
 }
 
 .trade-uploader__add:hover:not(:disabled) {
-  background: rgba(2, 44, 34, 0.06);
+  background: rgba(var(--ink-rgb), 0.06);
 }
 
 .trade-uploader__add:disabled {

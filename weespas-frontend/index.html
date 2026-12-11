@@ -8,6 +8,23 @@
          prefers-color-scheme rule so the glyph stays visible on dark browser chrome. -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#ffffff" />
+    <!-- Pre-paint theme. Runs before the first frame so a saved "sunset" choice never flashes
+         Light. Light is the default: an unknown value or blocked storage leaves it; the OS colour
+         scheme is deliberately not consulted. Mirrors src/theme/theme.ts (key + values). -->
+    <script id="theme-prepaint">
+      (function () {
+        var theme = 'light';
+        try {
+          if (window.localStorage.getItem('weespas_theme') === 'sunset') theme = 'sunset';
+        } catch (e) { /* storage unavailable: Light */ }
+        document.documentElement.setAttribute('data-theme', theme);
+        if (theme === 'sunset') {
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', '#003049');
+        }
+      })();
+    </script>
     <title>Weespas</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

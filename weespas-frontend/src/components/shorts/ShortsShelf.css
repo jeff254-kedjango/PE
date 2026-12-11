@@ -29,7 +29,7 @@
   padding: var(--space-2) var(--space-3);
   border: none;
   background: transparent;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-family: var(--font-heading);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
@@ -39,7 +39,7 @@
 }
 
 .shorts-shelf__see-all:hover {
-  background: rgba(2, 44, 34, 0.06);
+  background: rgba(var(--ink-rgb), 0.06);
 }
 
 /* Viewport wraps just the track now — nav lives below as a sibling. Kept as
@@ -99,8 +99,8 @@
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  border: 1px solid rgba(2, 44, 34, 0.12);
-  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(var(--ink-rgb), 0.12);
+  background: rgba(var(--surface-rgb), 0.92);
   color: var(--color-text);
   cursor: pointer;
   pointer-events: auto;
@@ -108,13 +108,14 @@
   transition:
     transform var(--duration-fast) var(--ease-out),
     background var(--duration-fast) var(--ease-out),
-    opacity var(--duration-fast) var(--ease-out);
+    opacity var(--duration-fast) var(--ease-out),
+    scale var(--press-duration) var(--ease-out);
   -webkit-tap-highlight-color: transparent;
   backdrop-filter: blur(6px);
 }
 
 .shorts-shelf__nav-btn:hover:not(:disabled) {
-  background: #fff;
+  background: var(--color-surface);
   transform: translateY(-1px);
 }
 
@@ -138,7 +139,7 @@
 .shorts-shelf__skeleton {
   aspect-ratio: 9 / 16;
   border-radius: var(--radius-lg);
-  background: linear-gradient(90deg, rgba(2,44,34,0.06), rgba(2,44,34,0.12), rgba(2,44,34,0.06));
+  background: linear-gradient(90deg, rgba(var(--ink-rgb), 0.06), rgba(var(--ink-rgb), 0.12), rgba(var(--ink-rgb), 0.06));
   background-size: 200% 100%;
   animation: shorts-shelf-shimmer 1.4s linear infinite;
 }

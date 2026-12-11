@@ -20,7 +20,7 @@ Run (live PG):
   PYTHONPATH=/home/jeff /home/jeff/PE/commerce/.venv/bin/python -m PE.commerce.scripts.seed_trade_videos
 
 Env knobs:
-  WEESPAS_UPLOADS_DIR  override the uploads root (default: /home/jeff/PE/weespas/uploads)
+  WEESPAS_UPLOADS_DIR  override the uploads root (default: UPLOAD_DIR, else weespas/uploads of this checkout)
   SEED_VIDEOS_LAT/LNG  demo centre (default Nairobi CBD -1.2921, 36.8219)
   SEED_VIDEOS_RADIUS_M radius around the centre to seed (default 60000 m)
   SEED_VIDEOS_LIMIT    cap on listings to touch (default 40)
@@ -42,7 +42,10 @@ from PE.commerce.services.proximity import _M_PER_DEG
 logger = logging.getLogger("seed_trade_videos")
 
 # Where the weespas media pipeline serves /uploads from (StaticFiles mount in weespas/main.py).
-_UPLOADS_DIR = Path(os.environ.get("WEESPAS_UPLOADS_DIR", "/home/jeff/PE/weespas/uploads"))
+# Default: the Weespas media root of THIS checkout (weespas/core/media_storage.py's default) — not a path in any
+# one developer's home directory. UPLOAD_DIR (the variable the Weespas API itself reads) is honoured first.
+_UPLOADS_DIR = Path(os.environ.get("WEESPAS_UPLOADS_DIR") or os.environ.get("UPLOAD_DIR")
+                    or Path(__file__).resolve().parents[2] / "weespas" / "uploads")
 _TRADE_VIDEOS_SUBDIR = Path("trade") / "videos"  # mirrors the real upload pipeline's layout
 
 _LAT = float(os.environ.get("SEED_VIDEOS_LAT", "-1.2921"))

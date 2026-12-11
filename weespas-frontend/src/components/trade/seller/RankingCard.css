@@ -154,11 +154,11 @@
 }
 
 .ranking-card__cta-btn:hover {
-  border-color: var(--color-primary, #2563eb);
+  border-color: var(--color-primary-border, #2563eb);
 }
 
 .ranking-card__cta-btn[aria-pressed='true'] {
-  border-color: var(--color-primary, #2563eb);
+  border-color: var(--color-primary-border, #2563eb);
   background: var(--color-primary-soft, #eff6ff);
 }
 

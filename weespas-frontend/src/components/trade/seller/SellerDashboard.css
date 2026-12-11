@@ -17,7 +17,7 @@
 
 .seller-dash__rating {
   font-weight: var(--weight-semibold);
-  color: var(--color-accent, #c08a2d);
+  color: var(--color-accent-text, #c08a2d);
 }
 
 .seller-dash__rating em {
@@ -47,7 +47,7 @@
 
 /* ── Shop block ── */
 .seller-dash__shop {
-  border: 1px solid rgba(2, 44, 34, 0.08);
+  border: 1px solid rgba(var(--ink-rgb), 0.08);
   border-radius: var(--radius-lg);
   background: var(--color-bg-white, #fff);
   overflow: hidden;
@@ -59,7 +59,7 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-5);
-  border-bottom: 1px solid rgba(2, 44, 34, 0.07);
+  border-bottom: 1px solid rgba(var(--ink-rgb), 0.07);
 }
 
 .seller-dash__shop-head h3 {
@@ -96,7 +96,7 @@
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-5);
-  border-bottom: 1px solid rgba(2, 44, 34, 0.05);
+  border-bottom: 1px solid rgba(var(--ink-rgb), 0.05);
 }
 
 .seller-dash__row:last-child { border-bottom: none; }
@@ -110,7 +110,7 @@
   overflow: hidden;
   display: grid;
   place-items: center;
-  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-light));
+  background: linear-gradient(135deg, var(--media-placeholder-from), var(--media-placeholder-to));
   color: var(--color-text-inverse);
   font-weight: var(--weight-bold);
 }
@@ -151,7 +151,7 @@
 
 .seller-dash__promo {
   font-style: normal;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-weight: var(--weight-semibold);
 }
 
@@ -162,7 +162,7 @@
 }
 
 .seller-dash__stock--is-ok { color: var(--color-success, #2e7d32); }
-.seller-dash__stock--is-low { color: var(--color-accent, #c08a2d); }
+.seller-dash__stock--is-low { color: var(--color-accent-text, #c08a2d); }
 .seller-dash__stock--is-out { color: var(--color-danger, #b3261e); }
 
 /* ── Row actions (POS + reach) ── */
@@ -180,9 +180,9 @@
 
 .seller-dash__reach-btn {
   padding: 4px 12px;
-  border: 1px solid var(--color-primary);
+  border: 1px solid var(--color-primary-border);
   background: transparent;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   border-radius: var(--radius-pill, 999px);
   font-family: inherit;
   font-size: 0.78rem;
@@ -191,7 +191,7 @@
   white-space: nowrap;
 }
 
-.seller-dash__reach-btn:hover { background: rgba(2, 44, 34, 0.06); }
+.seller-dash__reach-btn:hover { background: rgba(var(--ink-rgb), 0.06); }
 
 /* ── Stock control (inline POS) ── */
 .stock-control {
@@ -204,7 +204,7 @@
 .stock-control__step {
   width: 30px;
   height: 30px;
-  border: 1px solid rgba(2, 44, 34, 0.18);
+  border: 1px solid rgba(var(--ink-rgb), 0.18);
   border-radius: var(--radius-md, 8px);
   background: var(--color-bg-white, #fff);
   font-size: 1.1rem;
@@ -229,7 +229,7 @@
 .stock-control__set input {
   width: 56px;
   padding: 4px 6px;
-  border: 1px solid rgba(2, 44, 34, 0.18);
+  border: 1px solid rgba(var(--ink-rgb), 0.18);
   border-radius: var(--radius-md, 8px);
   font-family: inherit;
   font-size: 0.82rem;
@@ -237,9 +237,9 @@
 
 .stock-control__set button {
   padding: 4px 10px;
-  border: 1px solid var(--color-primary);
+  border: 1px solid var(--color-primary-border);
   background: transparent;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   border-radius: var(--radius-md, 8px);
   font-family: inherit;
   font-size: 0.8rem;

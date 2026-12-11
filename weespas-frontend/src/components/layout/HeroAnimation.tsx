@@ -78,6 +78,7 @@ const HeroAnimation: React.FC = () => {
             <path
               d="M 40 0 L 0 0 0 40"
               fill="none"
+              className="hero-map__grid-line"
               stroke="rgba(2,44,34,0.05)"
               strokeWidth="1"
             />
@@ -96,6 +97,7 @@ const HeroAnimation: React.FC = () => {
             width={b.w}
             height={b.h}
             rx="4"
+            className="hero-map__block"
             fill="rgba(2,44,34,0.03)"
           />
         ))}
@@ -105,6 +107,7 @@ const HeroAnimation: React.FC = () => {
           ref={pathRef}
           d={PATH_DATA}
           fill="none"
+          className="hero-map__path"
           stroke="rgba(2,44,34,0.1)"
           strokeWidth="2"
           strokeDasharray="6 4"

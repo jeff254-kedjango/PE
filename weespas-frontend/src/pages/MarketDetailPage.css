@@ -33,7 +33,7 @@
 
 .market-detail__back:hover,
 .market-detail__back:focus-visible {
-  color: var(--color-primary, #2563eb);
+  color: var(--color-primary-text, #2563eb);
 }
 
 .market-detail__state {
@@ -240,7 +240,7 @@
 .market-detail__bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--color-primary, #2563eb);
+  background: var(--fill-strong, #2563eb);
   transition: width 240ms ease-out;
 }
 
@@ -298,8 +298,8 @@
   flex: 0 0 auto;
   padding: 8px 14px;
   border-radius: 999px;
-  background: var(--color-primary, #2563eb);
-  color: #ffffff;
+  background: var(--action-bg, #2563eb);
+  color: var(--action-fg);
   font-size: var(--fs-sm, 14px);
   font-weight: 600;
   text-decoration: none;
@@ -307,5 +307,5 @@
 
 .market-detail__visit:hover,
 .market-detail__visit:focus-visible {
-  background: var(--color-primary-dark, #1d4ed8);
+  background: var(--action-bg-active, #1d4ed8);
 }

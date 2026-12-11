@@ -12,6 +12,8 @@ import { formatPrice, formatDistance, getVibeTags } from '../../utils/format';
 import { resolveMediaUrl } from '../../utils/media';
 import Icon from '../ui/Icon';
 import TrustedImage from '../ui/TrustedImage';
+import MediaUnavailable from '../ui/MediaUnavailable';
+import { useMediaFailure } from '../../hooks/useMediaFailure';
 import FavoriteButton from '../ui/FavoriteButton';
 import ListingTypeBadge from '../ui/ListingTypeBadge';
 import VerifiedBadge from '../ui/VerifiedBadge';
@@ -39,6 +41,8 @@ const PropertyDetails: React.FC<PropertyDetailsProps> = ({ property, onClose }) 
   const [currentSlide, setCurrentSlide] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [videoPlayerOpen, setVideoPlayerOpen] = useState<string | null>(null);
+  const playerSrc = videoPlayerOpen ? resolveMediaUrl(videoPlayerOpen) : undefined;
+  const [playerFailed, onPlayerError] = useMediaFailure(playerSrc);
   const videoRef = useRef<HTMLVideoElement>(null);
   // Ref on the scrollable panel so ArrowUp/Down can drive its scroll directly,
   // even when PropertyDetails layers over a scroll-locked parent (the shorts
@@ -467,7 +471,7 @@ const PropertyDetails: React.FC<PropertyDetailsProps> = ({ property, onClose }) 
 
           {/* Actions: Share + Favorite */}
           <div className="pd-actions">
-            <button className="pd-actions__share" onClick={handleShare}>
+            <button type="button" className="pd-actions__share ui-press" data-icon-motion="share" onClick={handleShare}>
               <Icon name="share" size={16} />
               Share
             </button>
@@ -682,16 +686,21 @@ const PropertyDetails: React.FC<PropertyDetailsProps> = ({ property, onClose }) 
             >
               <Icon name="x" size={20} />
             </button>
-            <video
-              ref={videoRef}
-              src={resolveMediaUrl(videoPlayerOpen)}
-              controls
-              autoPlay
-              playsInline
-              className="pd-video-modal__player"
-            >
-              Your browser does not support video playback.
-            </video>
+            {playerFailed ? (
+              <MediaUnavailable kind="video" label={property.title} className="pd-video-modal__player" />
+            ) : (
+              <video
+                ref={videoRef}
+                src={playerSrc}
+                controls
+                autoPlay
+                playsInline
+                className="pd-video-modal__player"
+                onError={onPlayerError}
+              >
+                Your browser does not support video playback.
+              </video>
+            )}
           </div>
         </div>
       )}

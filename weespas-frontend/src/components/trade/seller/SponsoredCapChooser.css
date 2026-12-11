@@ -9,7 +9,7 @@
   gap: 2px;
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md, 8px);
-  background: rgba(2, 44, 34, 0.05);
+  background: rgba(var(--ink-rgb), 0.05);
   font-size: 0.9rem;
   color: var(--color-text-primary);
 }
@@ -38,7 +38,7 @@
 .spcap__field input {
   width: 100%;
   padding: var(--space-3);
-  border: 1px solid rgba(2, 44, 34, 0.18);
+  border: 1px solid rgba(var(--ink-rgb), 0.18);
   border-radius: var(--radius-md, 8px);
   font-size: 0.95rem;
 }

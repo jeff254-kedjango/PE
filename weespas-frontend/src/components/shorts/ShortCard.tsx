@@ -4,6 +4,7 @@ import Icon from '../ui/Icon';
 import DismissButton from '../ui/DismissButton';
 import ListingTypeBadge from '../ui/ListingTypeBadge';
 import TrustedImage from '../ui/TrustedImage';
+import { useMediaFailure } from '../../hooks/useMediaFailure';
 import { formatPrice } from '../../utils/format';
 import { resolveMediaUrl, trustedMediaUrl } from '../../utils/media';
 import type { PropertyShort } from '../../api/shorts';
@@ -37,6 +38,8 @@ const ShortCard: React.FC<ShortCardProps> = ({
   const videoPoster = posterFromVideo && !poster
     ? resolveMediaUrl(short.video.streaming_url || short.video.url)
     : undefined;
+  // A still whose file cannot be loaded gives way to the same placeholder as "no poster at all".
+  const [stillFailed, onStillError] = useMediaFailure(videoPoster);
 
   return (
     <div
@@ -54,8 +57,13 @@ const ShortCard: React.FC<ShortCardProps> = ({
       {onDismiss && <DismissButton onDismiss={() => onDismiss(short.id)} />}
       <div className="short-card__poster">
         {poster ? (
-          <TrustedImage src={poster} alt={short.title} loading="lazy" />
-        ) : videoPoster ? (
+          <TrustedImage
+            src={poster}
+            alt={short.title}
+            loading="lazy"
+            fallback={<span className="short-card__poster-placeholder" data-media-state="unavailable">{short.title.slice(0, 1)}</span>}
+          />
+        ) : videoPoster && !stillFailed ? (
           // First-frame still — muted/preload=metadata, never autoplays. The shelf is a poster wall;
           // playback happens in the vertical feed on tap.
           <video
@@ -66,6 +74,7 @@ const ShortCard: React.FC<ShortCardProps> = ({
             preload="metadata"
             tabIndex={-1}
             aria-hidden="true"
+            onError={onStillError}
           />
         ) : (
           <span className="short-card__poster-placeholder">{short.title.slice(0, 1)}</span>

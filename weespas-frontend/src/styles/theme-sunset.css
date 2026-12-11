@@ -1,0 +1,826 @@
+/* ==========================================================================
+   SUNSET (DARK) THEME
+   Active when <html data-theme="sunset">. The Light theme is variables.css and is
+   never touched from here: every rule in this file is scoped to
+   :root[data-theme="sunset"].
+
+   HOW IT WORKS
+   1. The seven Owner colours are kept verbatim as raw brand tokens (--sunset-*).
+   2. Semantic role tokens (the same names Light defines in variables.css) are
+      re-pointed on top of them. Derived shades complement the seven — they never
+      replace one in its brand role.
+   3. SURFACE SCOPES. Sunset puts cream cards on a navy page, so the right text
+      colour depends on the surface the text sits on. Each surface kind has a
+      "bundle" of token values, declared below on a .theme-scope-* class. The
+      generator (scripts/theme-scopes.mjs) finds every component rule that paints
+      one of those surfaces and applies the matching bundle to it in
+      theme-sunset.scopes.css — nothing is hand-listed per component.
+      The .theme-scope-* classes can also be used directly in markup.
+
+   Contrast for every foreground/background pair declared here is computed in
+   src/styles/themeContrast.test.ts (WCAG 2.2 AA).
+   ========================================================================== */
+
+:root[data-theme="sunset"] {
+  color-scheme: dark;
+  accent-color: #c1121f;            /* native checkboxes, radios, range thumbs, progress */
+
+  /* ── The seven Owner colours, verbatim ── */
+  --sunset-bg-main: #003049;        /* main background */
+  --sunset-logo-mark: #c1121f;      /* mainbar logo mark */
+  --sunset-wordmark: #ffffff;       /* wordmark in the mainbar */
+  --sunset-cream: #fdf0d5;          /* secondary surfaces + text on dark backgrounds */
+  --sunset-brand-red: #c1121f;      /* footer + primary brand actions */
+  --sunset-accent-blue: #669bbc;    /* accent, WeesStock and marketing cards */
+  --sunset-gradient-deep: #780000;  /* additional gradient colour */
+
+  /* ── Derived shades (complement the seven; each is used where an Owner colour
+        would fail contrast in that specific pairing, or for a state) ── */
+  --sunset-navy-deep: #001d2d;      /* text on blue; media letterbox */
+  --sunset-navy-raised: #0b4264;    /* lighter end of navy gradients */
+  --sunset-cream-sunken: #f3e2bf;   /* inputs / wells on a cream surface */
+  --sunset-cream-hover: #f8e9c9;
+  --sunset-cream-dim: #bec0b2;      /* secondary text on navy (cream 75%) */
+  --sunset-cream-faint: #b1b6ab;    /* tertiary text on navy (cream 70%) */
+  --sunset-navy-soft: #3f606c;      /* secondary text on cream (navy 75%) */
+  --sunset-navy-faint: #456570;     /* tertiary text on cream (navy 73%) */
+  --sunset-blue-light: #8fb9d3;     /* blue as TEXT on navy (the Owner blue is 4.59:1; this is 6.6:1) */
+  --sunset-blue-deep: #285c7b;      /* blue as TEXT on cream (the Owner blue is 2.67:1 there) */
+  --sunset-blue-hover: #7babc8;
+  --sunset-red-hover: #a30f1a;      /* pressed / hovered red action */
+  --sunset-red-active: #8a0c15;
+  --sunset-coral: #ff9d94;          /* error / danger TEXT on navy (the Owner red is 2.22:1 there) */
+
+  /* ── Theme-wide (not surface-dependent) ── */
+  --color-bg-white: var(--sunset-cream);
+  --color-surface: #fdf0d5;                 /* opaque — see surfaceToken.test.ts */
+  --color-surface-promo: var(--sunset-accent-blue);
+  --color-section-bg: var(--sunset-bg-main);
+  --drawer-bg: var(--sunset-bg-main);
+  --navbar-bg: rgba(0, 48, 73, 0.94);
+  --nav-shell-bg: var(--sunset-bg-main);
+  --surface-rgb: 253, 240, 213;
+  --accent-rgb: 193, 18, 31;
+  --ink-shadow-rgb: 0, 12, 20;
+  --scrim-rgb: 0, 14, 22;
+  --color-text-inverse: #ffffff;            /* text on photos and saturated fills */
+  --color-bg-dark: #001d2d;
+
+  /* Legacy brand tokens — only the shared loader and the dark media chrome still read these. */
+  --color-primary: var(--sunset-bg-main);
+  --color-primary-light: var(--sunset-navy-raised);
+  --color-primary-dark: var(--sunset-navy-deep);
+  --color-accent: var(--sunset-cream);
+  --color-accent-hover: #ffffff;
+  --color-text-on-accent: var(--sunset-bg-main);
+
+  --brand-wordmark-color: var(--sunset-wordmark);
+  --brand-mark-color: var(--sunset-logo-mark);
+
+  --footer-bg: var(--sunset-brand-red);
+  --footer-heading: #ffffff;
+  --footer-text: var(--sunset-cream);
+  --footer-text-muted: var(--sunset-cream);
+  --footer-link: var(--sunset-cream);
+  --footer-link-hover: #ffffff;
+  --footer-icon: var(--sunset-cream);
+  --footer-text-faint-strong: var(--sunset-cream);
+  --footer-text-faint: var(--sunset-cream);
+  --footer-placeholder: rgba(253, 240, 213, 0.92);
+  --footer-divider: rgba(253, 240, 213, 0.28);
+  --footer-chip-bg: rgba(120, 0, 0, 0.5);
+  --footer-field-bg: rgba(120, 0, 0, 0.45);
+  --footer-field-bg-focus: rgba(120, 0, 0, 0.7);
+  --footer-field-border: rgba(253, 240, 213, 0.78);
+  --footer-field-border-hover: #fdf0d5;
+  --footer-success: #ffffff;
+  --footer-error: #ffffff;
+
+  --media-placeholder-from: var(--sunset-bg-main);
+  --media-placeholder-to: var(--sunset-navy-raised);
+  --media-backdrop: var(--sunset-navy-deep);
+  --hero-gradient-from: var(--sunset-gradient-deep);
+  --hero-gradient-to: var(--sunset-brand-red);
+
+  --shadow-sm: 0 1px 2px rgba(0, 10, 16, 0.4);
+  --shadow-md: 0 4px 12px rgba(0, 10, 16, 0.42);
+  --shadow-lg: 0 8px 24px rgba(0, 10, 16, 0.5);
+  --shadow-xl: 0 16px 48px rgba(0, 10, 16, 0.58);
+  --shadow-card: 0 2px 8px rgba(0, 10, 16, 0.36), 0 0 1px rgba(0, 10, 16, 0.5);
+  --shadow-card-hover: 0 10px 28px rgba(0, 10, 16, 0.55), 0 0 1px rgba(0, 10, 16, 0.6);
+  --shadow-hero: 0 4px 16px rgba(0, 10, 16, 0.4);
+
+  --color-sale: var(--sunset-bg-main);
+  --color-sale-bg: rgba(253, 240, 213, 0.94);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   SURFACE BUNDLES
+   One block per surface kind. The first one is also the page default.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* ── NAVY: the page, the navigation shell, large dark sections. Cream foreground. ── */
+:root[data-theme="sunset"],
+:root[data-theme="sunset"] .theme-scope-page {
+  --color-bg: #003049;
+  --color-text: #fdf0d5;
+  --color-text-primary: #fdf0d5;
+  --color-text-strong: #ffffff;
+  --color-text-secondary: #bec0b2;
+  --color-text-muted: #bec0b2;
+  --color-muted: #bec0b2;
+  --color-text-tertiary: #b1b6ab;
+  --color-primary-text: #fdf0d5;
+  --color-primary-text-hover: #8fb9d3;
+  --color-primary-text-strong: #ffffff;
+  --color-primary-border: #fdf0d5;
+  --color-primary-border-hover: #ffffff;
+  --color-emerald-deep: #fdf0d5;
+  --color-accent-text: #8fb9d3;
+  --color-accent-text-hover: #b3d2e4;
+  --color-accent-border: #669bbc;
+  --color-indicator: #669bbc;
+  --color-accent-muted: rgba(102, 155, 188, 0.2);
+  --ink-rgb: 253, 240, 213;
+  --tint-rgb: 253, 240, 213;
+  --color-border: rgba(253, 240, 213, 0.22);
+  --color-border-subtle: rgba(253, 240, 213, 0.07);
+  --color-border-strong: rgba(253, 240, 213, 0.5);
+  --color-surface-alt: rgba(253, 240, 213, 0.08);
+  --color-surface-2: rgba(253, 240, 213, 0.06);
+  --color-surface-sunken: rgba(253, 240, 213, 0.08);
+  --color-surface-hover: rgba(253, 240, 213, 0.12);
+  --color-surface-muted: rgba(253, 240, 213, 0.08);
+  --color-bg-subtle: rgba(253, 240, 213, 0.06);
+  --color-bg-elevated: rgba(253, 240, 213, 0.1);
+  --glass-bg-light: rgba(253, 240, 213, 0.05);
+  --glass-border-light: 1.5px solid rgba(253, 240, 213, 0.18);
+  --field-bg: #fdf0d5;              /* un-styled native inputs: cream with navy text */
+  --field-fg: #003049;
+  --field-border: rgba(253, 240, 213, 0.5);
+
+  --action-bg: #c1121f;
+  --action-bg-hover: #a30f1a;
+  --action-bg-active: #8a0c15;
+  --action-fg: #ffffff;
+  --action-fg-rgb: 255, 255, 255;
+  --cta-bg: #c1121f;
+  --cta-bg-hover: #a30f1a;
+  --cta-fg: #ffffff;
+  --cta-fg-rgb: 255, 255, 255;
+  --selected-bg: #669bbc;
+  --selected-bg-hover: #7babc8;
+  --selected-fg: #001d2d;
+  --selected-fg-rgb: 0, 29, 45;
+  --selected-ring: transparent;
+  --fill-strong: #fdf0d5;
+  --fill-strong-fg: #003049;
+  --fill-strong-fg-rgb: 0, 48, 73;
+  --fill-strong-accent: #c1121f;
+
+  --color-success: #34d399;
+  --color-success-fg: #5fd4a8;
+  --color-success-bg: rgba(52, 211, 153, 0.16);
+  --color-error: #ff9d94;
+  --color-danger: #ff9d94;
+  --color-danger-strong: #ffc2bc;
+  --color-warning: #f5c26b;
+  --color-warn: #f5c26b;
+  --color-warning-dark: #f5c26b;
+  --color-warn-soft: rgba(245, 194, 107, 0.16);
+  --color-info: #8fb9d3;
+  --color-primary-strong: #8fb9d3;
+  --color-primary-soft: rgba(102, 155, 188, 0.16);
+  --color-rent: #b9d3ff;
+  --color-heart: #e5383b;
+  --color-heart-bg: rgba(229, 56, 59, 0.16);
+  --color-cat-general: #fdf0d5;
+  --color-cat-hardware: #a9b4c2;
+
+  --focus-ring-color: #fdf0d5;
+  --focus-ring-color-soft: #fdf0d5;
+  --focus-ring-color-accent: #fdf0d5;
+  --focus-ring-halo: #003049;
+
+  --skeleton-base: rgba(253, 240, 213, 0.1);
+  --skeleton-shine: rgba(253, 240, 213, 0.2);
+
+  /* Loader: cream-led on navy, with the red as the sweep's glow. */
+  --loader-ring: #fdf0d5;
+  --loader-beam: #fdf0d5;
+  --loader-core: #c1121f;
+  --loader-sweep: #fdf0d5;
+  --loader-glow: #c1121f;
+
+  --gray-50: rgba(253, 240, 213, 0.05);
+  --gray-100: rgba(253, 240, 213, 0.09);
+  --gray-200: rgba(253, 240, 213, 0.2);
+  --gray-300: rgba(253, 240, 213, 0.34);
+  --gray-400: #b1b6ab;
+  --gray-500: #bec0b2;
+  --gray-600: #cacab9;
+  --gray-700: #fdf0d5;
+  --gray-800: #fdf0d5;
+  --gray-900: #ffffff;
+  --slate-50: rgba(253, 240, 213, 0.05);
+  --slate-100: rgba(253, 240, 213, 0.09);
+  --slate-200: rgba(253, 240, 213, 0.2);
+  --slate-300: rgba(253, 240, 213, 0.34);
+  --slate-400: #b1b6ab;
+  --slate-500: #bec0b2;
+  --slate-600: #cacab9;
+  --slate-700: #fdf0d5;
+  --slate-800: #fdf0d5;
+  --slate-900: #ffffff;
+
+  /* Short-name tokens used by the profile editor (undefined in Light: its fallbacks apply there). */
+  --text: #fdf0d5;
+  --text-muted: #bec0b2;
+  --border: rgba(253, 240, 213, 0.22);
+  --surface: #fdf0d5;
+  --surface-alt: rgba(253, 240, 213, 0.08);
+  --surface-hover: rgba(253, 240, 213, 0.12);
+  --accent: #c1121f;
+  --accent-hover: #a30f1a;
+  --accent-soft: rgba(193, 18, 31, 0.12);
+  --danger: #ff9d94;
+  --danger-hover: #ffc2bc;
+  --success: #5fd4a8;
+}
+
+/* ── CREAM: cards, panels, sheets, dialogs, inputs, secondary buttons. Navy foreground. ── */
+:root[data-theme="sunset"] .theme-scope-surface {
+  --color-bg: #f3e2bf;
+  --color-text: #003049;
+  --color-text-primary: #003049;
+  --color-text-strong: #001d2d;
+  --color-text-secondary: #3f606c;
+  --color-text-muted: #3f606c;
+  --color-muted: #3f606c;
+  --color-text-tertiary: #456570;
+  --color-primary-text: #003049;
+  --color-primary-text-hover: #c1121f;
+  --color-primary-text-strong: #001d2d;
+  --color-primary-border: #003049;
+  --color-primary-border-hover: #001d2d;
+  --color-emerald-deep: #003049;
+  --color-accent-text: #c1121f;
+  --color-accent-text-hover: #780000;
+  --color-accent-border: #c1121f;
+  --color-indicator: #c1121f;
+  --color-accent-muted: rgba(193, 18, 31, 0.1);
+  --ink-rgb: 0, 48, 73;
+  --tint-rgb: 0, 48, 73;
+  --color-border: rgba(0, 48, 73, 0.18);
+  --color-border-subtle: rgba(0, 48, 73, 0.07);
+  --color-border-strong: rgba(0, 48, 73, 0.55);
+  --color-surface-alt: #f3e2bf;
+  --color-surface-2: rgba(0, 48, 73, 0.05);
+  --color-surface-sunken: #f3e2bf;
+  --color-surface-hover: #f8e9c9;
+  --color-surface-muted: #f3e2bf;
+  --color-bg-subtle: #f8e9c9;
+  --color-bg-elevated: #f3e2bf;
+  --glass-bg-light: rgba(0, 48, 73, 0.04);
+  --glass-border-light: 1.5px solid rgba(0, 48, 73, 0.16);
+  --field-bg: #f3e2bf;
+  --field-fg: #003049;
+  --field-border: rgba(0, 48, 73, 0.55);
+
+  --action-bg: #c1121f;
+  --action-bg-hover: #a30f1a;
+  --action-bg-active: #8a0c15;
+  --action-fg: #ffffff;
+  --action-fg-rgb: 255, 255, 255;
+  --cta-bg: #c1121f;
+  --cta-bg-hover: #a30f1a;
+  --cta-fg: #ffffff;
+  --cta-fg-rgb: 255, 255, 255;
+  --selected-bg: #669bbc;
+  --selected-bg-hover: #7babc8;
+  --selected-fg: #001d2d;
+  --selected-fg-rgb: 0, 29, 45;
+  --selected-ring: #003049;       /* blue on cream is 2.67:1, so the selected state also gets a navy edge */
+  --fill-strong: #003049;
+  --fill-strong-fg: #fdf0d5;
+  --fill-strong-fg-rgb: 253, 240, 213;
+  --fill-strong-accent: #8fb9d3;
+
+  --color-success: #076a56;
+  --color-success-fg: #076a56;
+  --color-success-bg: rgba(8, 116, 94, 0.14);
+  --color-error: #c1121f;
+  --color-danger: #a30f1a;
+  --color-danger-strong: #780000;
+  --color-warning: #8a5a00;
+  --color-warn: #7a5200;
+  --color-warning-dark: #7a5200;
+  --color-warn-soft: rgba(245, 158, 11, 0.22);
+  --color-info: #285c7b;
+  --color-primary-strong: #285c7b;
+  --color-primary-soft: rgba(102, 155, 188, 0.22);
+  --color-rent: #1e40af;
+  --color-heart: #c1121f;
+  --color-heart-bg: rgba(193, 18, 31, 0.1);
+  --color-cat-general: #003049;
+  --color-cat-hardware: #475569;
+
+  --focus-ring-color: #003049;
+  --focus-ring-color-soft: #003049;
+  --focus-ring-color-accent: #003049;
+  --focus-ring-halo: #fdf0d5;
+
+  --skeleton-base: #ecd9b3;
+  --skeleton-shine: #f8ead0;
+
+  /* Loader: red-led on cream. */
+  --loader-ring: #c1121f;
+  --loader-beam: #c1121f;
+  --loader-core: #780000;
+  --loader-sweep: #c1121f;
+  --loader-glow: #c1121f;
+
+  --gray-50: rgba(0, 48, 73, 0.04);
+  --gray-100: rgba(0, 48, 73, 0.08);
+  --gray-200: rgba(0, 48, 73, 0.16);
+  --gray-300: rgba(0, 48, 73, 0.3);
+  --gray-400: #456570;
+  --gray-500: #3f606c;
+  --gray-600: #335665;
+  --gray-700: #264d5e;
+  --gray-800: #003049;
+  --gray-900: #001d2d;
+  --slate-50: rgba(0, 48, 73, 0.04);
+  --slate-100: rgba(0, 48, 73, 0.08);
+  --slate-200: rgba(0, 48, 73, 0.16);
+  --slate-300: rgba(0, 48, 73, 0.3);
+  --slate-400: #456570;
+  --slate-500: #3f606c;
+  --slate-600: #335665;
+  --slate-700: #264d5e;
+  --slate-800: #003049;
+  --slate-900: #001d2d;
+
+  --text: #003049;
+  --text-muted: #3f606c;
+  --border: rgba(0, 48, 73, 0.18);
+  --surface: #fdf0d5;
+  --surface-alt: #f3e2bf;
+  --surface-hover: #f8e9c9;
+  --accent: #c1121f;
+  --accent-hover: #a30f1a;
+  --accent-soft: rgba(193, 18, 31, 0.1);
+  --danger: #a30f1a;
+  --danger-hover: #780000;
+  --success: #076a56;
+}
+
+/* ── BLUE: WeesStock and marketing / promotional cards. Navy foreground
+      (white or cream on #669bbc is 3.0 / 2.7:1 — both fail AA). ── */
+:root[data-theme="sunset"] .theme-scope-promo {
+  --color-bg: #9bb9c5;
+  --color-text: #001d2d;
+  --color-text-primary: #001d2d;
+  --color-text-strong: #001d2d;
+  --color-text-secondary: #003049;
+  --color-text-muted: #003049;
+  --color-muted: #003049;
+  --color-text-tertiary: #003049;
+  --color-primary-text: #001d2d;
+  --color-primary-text-hover: #003049;
+  --color-primary-text-strong: #001d2d;
+  --color-primary-border: #003049;
+  --color-primary-border-hover: #001d2d;
+  --color-emerald-deep: #001d2d;
+  --color-accent-text: #001d2d;
+  --color-accent-text-hover: #003049;
+  --color-accent-border: #003049;
+  --color-indicator: #003049;
+  --color-accent-muted: rgba(0, 48, 73, 0.14);
+  --ink-rgb: 0, 29, 45;
+  --tint-rgb: 0, 29, 45;
+  --color-border: rgba(0, 29, 45, 0.26);
+  --color-border-subtle: rgba(0, 29, 45, 0.16);
+  --color-border-strong: rgba(0, 29, 45, 0.78);
+  --color-surface-alt: rgba(253, 240, 213, 0.3);
+  --color-surface-2: rgba(253, 240, 213, 0.22);
+  --color-surface-sunken: rgba(253, 240, 213, 0.3);
+  --color-surface-hover: rgba(253, 240, 213, 0.4);
+  --color-surface-muted: rgba(253, 240, 213, 0.3);
+  --color-bg-subtle: rgba(253, 240, 213, 0.22);
+  --color-bg-elevated: rgba(253, 240, 213, 0.3);
+  --glass-bg-light: rgba(253, 240, 213, 0.18);
+  --glass-border-light: 1.5px solid rgba(0, 29, 45, 0.22);
+  --field-bg: #fdf0d5;
+  --field-fg: #003049;
+  --field-border: rgba(0, 29, 45, 0.78);
+
+  --action-bg: #c1121f;
+  --action-bg-hover: #a30f1a;
+  --action-bg-active: #8a0c15;
+  --action-fg: #ffffff;
+  --action-fg-rgb: 255, 255, 255;
+  --cta-bg: #c1121f;
+  --cta-bg-hover: #a30f1a;
+  --cta-fg: #ffffff;
+  --cta-fg-rgb: 255, 255, 255;
+  --selected-bg: #003049;
+  --selected-bg-hover: #001d2d;
+  --selected-fg: #fdf0d5;
+  --selected-fg-rgb: 253, 240, 213;
+  --selected-ring: transparent;
+  --fill-strong: #003049;
+  --fill-strong-fg: #fdf0d5;
+  --fill-strong-fg-rgb: 253, 240, 213;
+  --fill-strong-accent: #8fb9d3;
+
+  --color-success: #002f23;
+  --color-success-fg: #002f23;
+  --color-success-bg: rgba(253, 240, 213, 0.3);
+  --color-error: #5c0000;
+  --color-danger: #5c0000;
+  --color-danger-strong: #5c0000;
+  --color-warning: #3d2800;
+  --color-warn: #3d2800;
+  --color-warning-dark: #3d2800;
+  --color-warn-soft: rgba(253, 240, 213, 0.3);
+  --color-info: #001d2d;
+  --color-primary-strong: #001d2d;
+  --color-primary-soft: rgba(253, 240, 213, 0.3);
+  --color-rent: #001d2d;
+  --color-heart: #780000;
+  --color-heart-bg: rgba(120, 0, 0, 0.12);
+  --color-cat-general: #001d2d;
+  --color-cat-hardware: #001d2d;
+
+  --focus-ring-color: #001d2d;
+  --focus-ring-color-soft: #001d2d;
+  --focus-ring-color-accent: #001d2d;
+  --focus-ring-halo: #fdf0d5;
+
+  --skeleton-base: rgba(0, 29, 45, 0.14);
+  --skeleton-shine: rgba(0, 29, 45, 0.06);
+
+  --loader-ring: #001d2d;
+  --loader-beam: #001d2d;
+  --loader-core: #001d2d;
+  --loader-sweep: #fdf0d5;
+  --loader-glow: #fdf0d5;
+
+  --gray-50: rgba(253, 240, 213, 0.2);
+  --gray-100: rgba(253, 240, 213, 0.3);
+  --gray-200: rgba(0, 29, 45, 0.2);
+  --gray-300: rgba(0, 29, 45, 0.32);
+  --gray-400: #003049;
+  --gray-500: #003049;
+  --gray-600: #003049;
+  --gray-700: #001d2d;
+  --gray-800: #001d2d;
+  --gray-900: #001d2d;
+  --slate-50: rgba(253, 240, 213, 0.2);
+  --slate-100: rgba(253, 240, 213, 0.3);
+  --slate-200: rgba(0, 29, 45, 0.2);
+  --slate-300: rgba(0, 29, 45, 0.32);
+  --slate-400: #003049;
+  --slate-500: #003049;
+  --slate-600: #003049;
+  --slate-700: #001d2d;
+  --slate-800: #001d2d;
+  --slate-900: #001d2d;
+
+  --text: #001d2d;
+  --text-muted: #003049;
+  --border: rgba(0, 29, 45, 0.26);
+  --surface-alt: rgba(253, 240, 213, 0.3);
+  --surface-hover: rgba(253, 240, 213, 0.4);
+  --danger: #5c0000;
+  --danger-hover: #5c0000;
+  --success: #002f23;
+}
+
+/* ── RED: the footer (and any other brand-red surface). White / cream foreground;
+      actions invert to cream so they never rely on red-on-red or lime. ── */
+:root[data-theme="sunset"] .theme-scope-brand {
+  --color-bg: rgba(120, 0, 0, 0.45);
+  --color-text: #ffffff;
+  --color-text-primary: #ffffff;
+  --color-text-strong: #ffffff;
+  --color-text-secondary: #fdf0d5;
+  --color-text-muted: #fdf0d5;
+  --color-muted: #fdf0d5;
+  --color-text-tertiary: #fdf0d5;
+  --color-primary-text: #ffffff;
+  --color-primary-text-hover: #fdf0d5;
+  --color-primary-text-strong: #ffffff;
+  --color-primary-border: #fdf0d5;
+  --color-primary-border-hover: #ffffff;
+  --color-emerald-deep: #ffffff;
+  --color-accent-text: #ffffff;
+  --color-accent-text-hover: #fdf0d5;
+  --color-accent-border: #fdf0d5;
+  --color-indicator: #fdf0d5;
+  --color-accent-muted: rgba(253, 240, 213, 0.18);
+  --accent-rgb: 253, 240, 213;
+  --ink-rgb: 255, 255, 255;
+  --tint-rgb: 255, 255, 255;
+  --color-border: rgba(253, 240, 213, 0.4);
+  --color-border-subtle: rgba(253, 240, 213, 0.24);
+  --color-border-strong: rgba(253, 240, 213, 0.7);
+  --color-surface-alt: rgba(120, 0, 0, 0.45);
+  --color-surface-2: rgba(120, 0, 0, 0.35);
+  --color-surface-sunken: rgba(120, 0, 0, 0.45);
+  --color-surface-hover: rgba(120, 0, 0, 0.6);
+  --color-surface-muted: rgba(120, 0, 0, 0.45);
+  --color-bg-subtle: rgba(120, 0, 0, 0.35);
+  --color-bg-elevated: rgba(120, 0, 0, 0.45);
+  --glass-bg-light: rgba(253, 240, 213, 0.1);
+  --glass-border-light: 1.5px solid rgba(253, 240, 213, 0.4);
+  --field-bg: #fdf0d5;
+  --field-fg: #780000;
+  --field-border: rgba(253, 240, 213, 0.78);
+
+  --action-bg: #fdf0d5;
+  --action-bg-hover: #ffffff;
+  --action-bg-active: #f3e2bf;
+  --action-fg: #780000;
+  --action-fg-rgb: 120, 0, 0;
+  --cta-bg: #fdf0d5;
+  --cta-bg-hover: #ffffff;
+  --cta-fg: #780000;
+  --cta-fg-rgb: 120, 0, 0;
+  --selected-bg: #fdf0d5;
+  --selected-bg-hover: #ffffff;
+  --selected-fg: #780000;
+  --selected-fg-rgb: 120, 0, 0;
+  --selected-ring: transparent;
+  --fill-strong: #fdf0d5;
+  --fill-strong-fg: #780000;
+  --fill-strong-fg-rgb: 120, 0, 0;
+  --fill-strong-accent: #c1121f;
+
+  --color-success: #ffffff;
+  --color-success-fg: #ffffff;
+  --color-success-bg: rgba(120, 0, 0, 0.45);
+  --color-error: #ffffff;
+  --color-danger: #ffffff;
+  --color-danger-strong: #ffffff;
+  --color-warning: #ffffff;
+  --color-warn: #ffffff;
+  --color-warning-dark: #ffffff;
+  --color-warn-soft: rgba(120, 0, 0, 0.45);
+  --color-info: #ffffff;
+  --color-primary-strong: #ffffff;
+  --color-primary-soft: rgba(120, 0, 0, 0.45);
+  --color-rent: #ffffff;
+  --color-heart: #ffffff;
+  --color-heart-bg: rgba(253, 240, 213, 0.18);
+  --color-cat-general: #ffffff;
+  --color-cat-hardware: #ffffff;
+
+  --focus-ring-color: #ffffff;
+  --focus-ring-color-soft: #ffffff;
+  --focus-ring-color-accent: #ffffff;
+  --focus-ring-halo: #780000;
+
+  --skeleton-base: rgba(253, 240, 213, 0.16);
+  --skeleton-shine: rgba(253, 240, 213, 0.3);
+
+  --loader-ring: #fdf0d5;
+  --loader-beam: #ffffff;
+  --loader-core: #ffffff;
+  --loader-sweep: #fdf0d5;
+  --loader-glow: #fdf0d5;
+
+  --gray-50: rgba(120, 0, 0, 0.3);
+  --gray-100: rgba(120, 0, 0, 0.45);
+  --gray-200: rgba(253, 240, 213, 0.3);
+  --gray-300: rgba(253, 240, 213, 0.45);
+  --gray-400: #fdf0d5;
+  --gray-500: #fdf0d5;
+  --gray-600: #fdf0d5;
+  --gray-700: #ffffff;
+  --gray-800: #ffffff;
+  --gray-900: #ffffff;
+  --slate-50: rgba(120, 0, 0, 0.3);
+  --slate-100: rgba(120, 0, 0, 0.45);
+  --slate-200: rgba(253, 240, 213, 0.3);
+  --slate-300: rgba(253, 240, 213, 0.45);
+  --slate-400: #fdf0d5;
+  --slate-500: #fdf0d5;
+  --slate-600: #fdf0d5;
+  --slate-700: #ffffff;
+  --slate-800: #ffffff;
+  --slate-900: #ffffff;
+
+  --brand-mark-color: currentColor;   /* the footer logo stays one colour on red */
+
+  --text: #ffffff;
+  --text-muted: #fdf0d5;
+  --border: rgba(253, 240, 213, 0.4);
+  --surface-alt: rgba(120, 0, 0, 0.45);
+  --surface-hover: rgba(120, 0, 0, 0.6);
+  --danger: #ffffff;
+  --danger-hover: #ffffff;
+  --success: #ffffff;
+}
+
+/* ── ON A FILL: the element paints a filled role (action / call-to-action / selected /
+      strong fill), so text and glyphs inside it take that role's own foreground.
+      These bundles never re-define the fill they sit on. ── */
+:root[data-theme="sunset"] .theme-scope-on-action {
+  --color-text: var(--action-fg);
+  --color-text-primary: var(--action-fg);
+  --color-text-strong: var(--action-fg);
+  --color-text-secondary: var(--action-fg);
+  --color-text-muted: var(--action-fg);
+  --color-text-tertiary: var(--action-fg);
+  --color-primary-text: var(--action-fg);
+  --color-primary-text-hover: var(--action-fg);
+  --color-accent-text: var(--action-fg);
+  --color-accent-text-hover: var(--action-fg);
+  --color-indicator: var(--action-fg);
+  --ink-rgb: var(--action-fg-rgb);
+  --tint-rgb: var(--action-fg-rgb);
+  --loader-ring: var(--action-fg);
+  --loader-beam: var(--action-fg);
+  --loader-core: var(--action-fg);
+  --loader-sweep: var(--action-fg);
+  --loader-glow: var(--action-fg);
+}
+
+:root[data-theme="sunset"] .theme-scope-on-cta {
+  --color-text: var(--cta-fg);
+  --color-text-primary: var(--cta-fg);
+  --color-text-strong: var(--cta-fg);
+  --color-text-secondary: var(--cta-fg);
+  --color-text-muted: var(--cta-fg);
+  --color-text-tertiary: var(--cta-fg);
+  --color-primary-text: var(--cta-fg);
+  --color-primary-text-hover: var(--cta-fg);
+  --color-accent-text: var(--cta-fg);
+  --color-accent-text-hover: var(--cta-fg);
+  --color-indicator: var(--cta-fg);
+  --ink-rgb: var(--cta-fg-rgb);
+  --tint-rgb: var(--cta-fg-rgb);
+  --loader-ring: var(--cta-fg);
+  --loader-beam: var(--cta-fg);
+  --loader-core: var(--cta-fg);
+  --loader-sweep: var(--cta-fg);
+  --loader-glow: var(--cta-fg);
+}
+
+:root[data-theme="sunset"] .theme-scope-on-selected {
+  --color-text: var(--selected-fg);
+  --color-text-primary: var(--selected-fg);
+  --color-text-strong: var(--selected-fg);
+  --color-text-secondary: var(--selected-fg);
+  --color-text-muted: var(--selected-fg);
+  --color-text-tertiary: var(--selected-fg);
+  --color-primary-text: var(--selected-fg);
+  --color-primary-text-hover: var(--selected-fg);
+  --color-accent-text: var(--selected-fg);
+  --color-accent-text-hover: var(--selected-fg);
+  --color-indicator: var(--selected-fg);
+  --ink-rgb: var(--selected-fg-rgb);
+  --tint-rgb: var(--selected-fg-rgb);
+  --loader-ring: var(--selected-fg);
+  --loader-beam: var(--selected-fg);
+  --loader-core: var(--selected-fg);
+  --loader-sweep: var(--selected-fg);
+  --loader-glow: var(--selected-fg);
+}
+
+:root[data-theme="sunset"] .theme-scope-on-fill {
+  --color-text: var(--fill-strong-fg);
+  --color-text-primary: var(--fill-strong-fg);
+  --color-text-strong: var(--fill-strong-fg);
+  --color-text-secondary: var(--fill-strong-fg);
+  --color-text-muted: var(--fill-strong-fg);
+  --color-text-tertiary: var(--fill-strong-fg);
+  --color-primary-text: var(--fill-strong-fg);
+  --color-primary-text-hover: var(--fill-strong-fg);
+  --color-accent-text: var(--fill-strong-accent);
+  --color-accent-text-hover: var(--fill-strong-accent);
+  --color-indicator: var(--fill-strong-accent);
+  --ink-rgb: var(--fill-strong-fg-rgb);
+  --tint-rgb: var(--fill-strong-fg-rgb);
+  --loader-ring: var(--fill-strong-fg);
+  --loader-beam: var(--fill-strong-fg);
+  --loader-core: var(--fill-strong-fg);
+  --loader-sweep: var(--fill-strong-accent);
+  --loader-glow: var(--fill-strong-accent);
+}
+
+/* ── MEDIA: gradients and letterboxes behind photos / video / avatars. Always dark. ── */
+:root[data-theme="sunset"] .theme-scope-media {
+  --color-text: #ffffff;
+  --color-text-primary: #ffffff;
+  --color-text-strong: #ffffff;
+  --color-text-secondary: #fdf0d5;
+  --color-text-muted: #fdf0d5;
+  --color-text-tertiary: #fdf0d5;
+  --color-primary-text: #ffffff;
+  --color-primary-text-hover: #fdf0d5;
+  --color-accent-text: #fdf0d5;
+  --color-accent-text-hover: #ffffff;
+  --color-accent-border: #fdf0d5;
+  --color-indicator: #fdf0d5;
+  --ink-rgb: 255, 255, 255;
+  --tint-rgb: 255, 255, 255;
+  --focus-ring-color: #ffffff;
+  --focus-ring-halo: #001d2d;
+  --loader-ring: #fdf0d5;
+  --loader-beam: #fdf0d5;
+  --loader-core: #fdf0d5;
+  --loader-sweep: #ffffff;
+  --loader-glow: #ffffff;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   COMPONENT-LEVEL TREATMENTS
+   Only what a token cannot express.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* The shared RadarLoader (kept byte-identical with the InSAR app) reads --radar-*.
+   Its `brand` tone is fed from the loader role tokens of whatever surface it sits on. */
+:root[data-theme="sunset"] .radar-loader--brand {
+  --radar-ring: var(--loader-ring);
+  --radar-beam: var(--loader-beam);
+  --radar-core: var(--loader-core);
+  --radar-sweep: var(--loader-sweep);
+  --radar-glow: var(--loader-glow);
+}
+
+/* Navigation shell: on navy the bar would melt into the page, so it gets a cream hairline. */
+:root[data-theme="sunset"] .navbar {
+  box-shadow: 0 1px 0 rgba(253, 240, 213, 0.14), 0 6px 20px rgba(0, 10, 16, 0.35);
+}
+
+/* Only while open: the drawer is parked off-canvas, and its shadow must not leak onto the page edge. */
+:root[data-theme="sunset"] .drawer--open {
+  box-shadow: -1px 0 0 rgba(253, 240, 213, 0.16), -16px 0 40px rgba(0, 10, 16, 0.5);
+}
+
+:root[data-theme="sunset"] .bottom-nav {
+  box-shadow: 0 -1px 0 rgba(253, 240, 213, 0.16);
+}
+
+/* The landing hero stays navy (a major dark surface) with a soft blue glow for depth. Image only:
+   its background-COLOR remains var(--color-section-bg) = #003049, and cream text on the lightest
+   point of the glow is still > 9:1. */
+:root[data-theme="sunset"] .hero {
+  background-image:
+    radial-gradient(90% 70% at 85% 8%, rgba(102, 155, 188, 0.2), rgba(102, 155, 188, 0) 62%),
+    linear-gradient(180deg, rgba(0, 29, 45, 0) 55%, rgba(0, 29, 45, 0.55) 100%);
+}
+
+/* A little depth at the foot of the red footer (red only; text contrast is checked on both ends). */
+:root[data-theme="sunset"] .footer {
+  /* image only: the footer's background-COLOR stays var(--footer-bg) = #c1121f */
+  background-image: linear-gradient(180deg, var(--sunset-brand-red) 0%, var(--sunset-brand-red) 62%, #a80f1b 100%);
+}
+
+/* Trending rail: the category hue stays in the card tint and its edge (data colour), but the
+   price — text — takes the surface's text colour: a category hue darkened for a white card drops
+   to 4.36:1 once the card is tinted cream. */
+:root[data-theme="sunset"] .trending-rail__price {
+  color: var(--color-text-primary);
+}
+
+/* Third-party map tiles (OpenStreetMap raster) are left exactly as served — the tile host is part
+   of the image CSP. They are framed as an inset "paper" panel so the light map reads as content. */
+:root[data-theme="sunset"] .leaflet-container {
+  outline: 1px solid rgba(253, 240, 213, 0.22);
+  outline-offset: -1px;
+  background: #d9d4c7;
+}
+
+:root[data-theme="sunset"] .leaflet-bar a,
+:root[data-theme="sunset"] .leaflet-control-attribution {
+  color: #003049;
+}
+
+/* Native text fields whose background no component sets (they would otherwise take the dark
+   colour-scheme's grey field): cream with navy text, on every surface. Limited to class-less
+   fields plus the listed ones, because a field whose component DOES paint its own background relies
+   on inheriting the text colour of its surface. Element specificity only (the theme attribute sits
+   inside :where()), which out-ranks the reset's `color: inherit` — this file is imported after
+   reset.css — and nothing else. */
+:where(:root[data-theme="sunset"]) :is(input, textarea, select):where(:not([class]), .bulk-stock__textarea):where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="submit"], [type="button"], [type="image"])) {
+  background-color: var(--field-bg);
+  color: var(--field-fg);
+  border-color: var(--field-border);
+  color-scheme: light;
+}
+
+/* Placeholders follow the field's own text colour (72% of it passes 4.5:1 on navy, cream and blue). */
+:where(:root[data-theme="sunset"]) :is(input, textarea)::placeholder {
+  color: color-mix(in srgb, currentColor 72%, transparent);
+  opacity: 1;
+}
+
+/* Native form controls on a cream surface must not pick up the dark colour-scheme. */
+:root[data-theme="sunset"] .theme-scope-surface,
+:root[data-theme="sunset"] .theme-scope-promo {
+  color-scheme: light;
+}

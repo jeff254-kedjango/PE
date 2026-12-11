@@ -50,7 +50,7 @@
 /* The region is focusable (tabIndex=0) so it can be scrolled by keyboard; without a visible
    ring, keyboard users lose their place entirely. */
 .low-stock-card__scroll:focus-visible {
-  outline: 2px solid var(--color-primary, #2563eb);
+  outline: 2px solid var(--focus-ring-color, #2563eb);
   outline-offset: 2px;
   border-radius: var(--radius-md, 8px);
 }
@@ -132,8 +132,8 @@
   padding: 4px 10px;
   font-size: var(--fs-xs, 12px);
   font-weight: 600;
-  background: var(--color-primary, #2563eb);
-  color: #fff;
+  background: var(--action-bg, #2563eb);
+  color: var(--action-fg);
   border: none;
   border-radius: var(--radius-md, 8px);
   cursor: pointer;

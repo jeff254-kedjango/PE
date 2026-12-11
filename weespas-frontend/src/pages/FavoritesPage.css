@@ -36,7 +36,7 @@
 /* ── Empty State ── */
 .favorites-empty {
   background: var(--color-bg-white);
-  border: 1px dashed rgba(2, 44, 34, 0.16);
+  border: 1px dashed rgba(var(--ink-rgb), 0.16);
   border-radius: var(--radius-xl);
   padding: var(--space-16) var(--space-8);
   text-align: center;
@@ -47,7 +47,7 @@
 }
 
 .favorites-empty__icon {
-  color: rgba(2, 44, 34, 0.2);
+  color: rgba(var(--ink-rgb), 0.2);
   margin-bottom: var(--space-2);
 }
 
@@ -59,10 +59,11 @@
   font-weight: var(--weight-semibold);
   padding: var(--space-3) var(--space-8);
   border-radius: var(--radius-full);
-  background: var(--color-primary);
-  color: var(--color-text-inverse);
+  background: var(--action-bg);
+  color: var(--action-fg);
   text-decoration: none;
-  transition: opacity var(--duration-fast) var(--ease-out);
+  transition: opacity var(--duration-fast) var(--ease-out),
+    scale var(--press-duration) var(--ease-out);
 }
 
 .favorites-empty__cta:hover {

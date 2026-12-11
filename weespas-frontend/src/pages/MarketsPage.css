@@ -101,7 +101,7 @@
 
 .markets-page__chip:hover,
 .markets-page__chip:focus-visible {
-  border-color: var(--color-primary, #2563eb);
+  border-color: var(--color-primary-border, #2563eb);
 }
 
 /* ---- the ticker list ---- */
@@ -130,7 +130,7 @@
 
 .markets-page__row:hover,
 .markets-page__row:focus-visible {
-  border-color: var(--color-primary, #2563eb);
+  border-color: var(--color-primary-border, #2563eb);
 }
 
 /* Identity block takes the left, sparkline the middle, change+value the right — the exact
@@ -194,7 +194,7 @@
 }
 
 .markets-page__crumb a {
-  color: var(--color-primary, #2563eb);
+  color: var(--color-primary-text, #2563eb);
   text-decoration: none;
   font-weight: 600;
 }

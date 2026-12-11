@@ -11,6 +11,8 @@
 // this component (or `trustedMediaUrl` for a <video poster>). `imageSinks.test.ts` enforces it.
 import React from 'react';
 import { localPreviewUrl, trustedMediaUrl } from '../../utils/media';
+import MediaUnavailable from './MediaUnavailable';
+import { useMediaFailure } from '../../hooks/useMediaFailure';
 
 /** One `srcSet` candidate: an untrusted URL and its descriptor ("200w", "2x"). */
 export interface TrustedImageCandidate {
@@ -29,7 +31,12 @@ export interface TrustedImageProps
    * (URL.createObjectURL). Set only where `src` can be such a preview.
    */
   localPreview?: boolean;
-  /** Rendered instead of the image when there is no URL or it is refused. Default: nothing. */
+  /**
+   * Rendered instead of the image when there is no URL, it is refused, or the file could not be
+   * loaded. Default: nothing when there is no usable URL; when a real URL FAILED to load, the
+   * "Image unavailable" state (never the browser's broken-image glyph) — except for a decorative
+   * image (empty alt), which then renders nothing.
+   */
   fallback?: React.ReactNode;
 }
 
@@ -43,6 +50,33 @@ const TrustedImage = React.forwardRef<HTMLImageElement, TrustedImageProps>(funct
 ) {
   const url = (localPreview ? localPreviewUrl(src) : undefined) ?? trustedMediaUrl(src);
   if (!url) return <>{fallback}</>;
+  return <CheckedImage ref={ref} url={url} srcSet={srcSet} fallback={fallback} imgProps={imgProps} />;
+});
+
+interface CheckedImageProps {
+  /** A URL the policy has ALREADY accepted (TrustedImage above is the only caller). */
+  url: string;
+  srcSet?: ReadonlyArray<TrustedImageCandidate>;
+  fallback: React.ReactNode;
+  imgProps: Omit<React.ImgHTMLAttributes<HTMLImageElement>, 'src' | 'srcSet'>;
+}
+
+/**
+ * The <img> itself, for a URL that passed the check — and what is shown when the FILE behind that
+ * URL does not arrive (a 404 from the media root, a network failure): the caller's fallback, else
+ * the "Image unavailable" state. Never the browser's broken-image glyph, never another picture.
+ * Not exported: an <img> is only ever reached through TrustedImage's check.
+ */
+const CheckedImage = React.forwardRef<HTMLImageElement, CheckedImageProps>(function CheckedImage(
+  { url, srcSet, fallback, imgProps },
+  ref,
+) {
+  const [failed, markFailed] = useMediaFailure(url);
+  if (failed) {
+    if (fallback !== null && fallback !== undefined) return <>{fallback}</>;
+    if (!imgProps.alt) return null;       // decorative: nothing to announce
+    return <MediaUnavailable kind="image" label={imgProps.alt} className={imgProps.className} compact />;
+  }
 
   // Only the structured form is honoured: a raw srcset string (possible from untyped code) is ignored.
   const candidates = (Array.isArray(srcSet) ? srcSet : [])
@@ -62,6 +96,10 @@ const TrustedImage = React.forwardRef<HTMLImageElement, TrustedImageProps>(funct
       {...imgProps}
       ref={ref}
       src={url}
+      onError={(event) => {
+        markFailed();
+        imgProps.onError?.(event);
+      }}
       srcSet={candidates.length > 0 ? candidates.join(', ') : undefined}
     />
   );

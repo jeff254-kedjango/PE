@@ -11,6 +11,8 @@ import React, { useRef, useState } from 'react';
 import { resolveMediaUrl, isVideoUrl } from '../../utils/media';
 import Icon from '../ui/Icon';
 import TrustedImage from '../ui/TrustedImage';
+import MediaUnavailable from '../ui/MediaUnavailable';
+import { useMediaFailure } from '../../hooks/useMediaFailure';
 import './MediaCarousel.css';
 
 interface MediaCarouselProps {
@@ -54,6 +56,8 @@ const MediaCarousel: React.FC<MediaCarouselProps> = ({ urls, title, onSelect }) 
   const isVideo = isVideoUrl(current);
   // Video sources keep their existing resolver; an image slide goes through TrustedImage below.
   const videoSrc = isVideo ? resolveMediaUrl(current) : undefined;
+  // A video whose file cannot be loaded says so, instead of an empty black player.
+  const [videoFailed, onVideoError] = useMediaFailure(videoSrc);
 
   const go = (next: number) => {
     if (count === 0) return;
@@ -87,7 +91,9 @@ const MediaCarousel: React.FC<MediaCarouselProps> = ({ urls, title, onSelect }) 
       style={firstRatio ? ({ '--media-ratio': String(firstRatio) } as React.CSSProperties) : undefined}
     >
       <div className="media-carousel__stage" role="presentation" onClick={onSelect}>
-        {isVideo ? (
+        {isVideo && videoFailed ? (
+          <MediaUnavailable kind="video" label={title} />
+        ) : isVideo ? (
           // Inline playback; stop a tap on the controls from also opening the storefront.
           <video
             key={current}
@@ -98,6 +104,7 @@ const MediaCarousel: React.FC<MediaCarouselProps> = ({ urls, title, onSelect }) 
             className="media-carousel__video"
             onClick={(e) => e.stopPropagation()}
             onLoadedMetadata={isFirstSlide ? onFirstVideoMeta : undefined}
+            onError={onVideoError}
             data-testid="carousel-video"
           />
         ) : (

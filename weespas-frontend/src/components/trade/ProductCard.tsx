@@ -108,9 +108,10 @@ const ProductCard: React.FC<ProductCardProps> = ({ item, confirmed, session, onS
   const { popping, pop } = useHeartPop();
   const handleSave = () => {
     if (!session || toggleSave.isPending) return;
-    pop(); // tap feedback fires on the gesture, independent of the request's outcome
+    // The heart pops once the server has confirmed the save — never on the gesture: a pop
+    // followed by a failed request would tell the buyer the opposite of what happened.
     toggleSave.mutate(undefined, {
-      onSuccess: (r) => { setSaved(r.saved); setSaveCount(r.save_count); },
+      onSuccess: (r) => { setSaved(r.saved); setSaveCount(r.save_count); pop(); },
     });
   };
 
@@ -260,6 +261,9 @@ const ProductCard: React.FC<ProductCardProps> = ({ item, confirmed, session, onS
           onClick={handleSave}
           disabled={!session || toggleSave.isPending}
           aria-pressed={saved}
+          aria-busy={toggleSave.isPending || undefined}
+          data-feedback={popping ? 'success' : undefined}
+          data-feedback-kind="heart"
           data-testid="save-btn"
         >
           <Icon name={saved ? 'heartFilled' : 'heart'} size={18} className={popping ? 'animate-heart' : ''} />
@@ -270,6 +274,7 @@ const ProductCard: React.FC<ProductCardProps> = ({ item, confirmed, session, onS
           type="button"
           className="product-card__action"
           onClick={handleShare}
+          data-icon-motion="share"
           data-testid="share-btn"
         >
           <Icon name="share" size={18} />

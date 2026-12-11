@@ -16,9 +16,10 @@ Why this is worth a test rather than a one-line fix left to trust:
     can appear on one machine and vanish on another. Asserting it pins behaviour to the explicit
     registration in main.py instead of to whatever /etc/mime.types happens to contain.
 
-The mount is rooted at the process CWD (``Path("uploads")``), so these tests write their fixture
-files into the real uploads tree under a uniquely-named subdirectory and remove it afterwards —
-that is the only way to exercise the actual mount rather than a re-mounted copy of it.
+The mount is rooted at the media root (``core/media_storage.upload_root()`` — the same directory
+whatever the working directory is), so these tests write their fixture files into the real uploads
+tree under a uniquely-named subdirectory and remove it afterwards — that is the only way to
+exercise the actual mount rather than a re-mounted copy of it.
 """
 import mimetypes
 import shutil
@@ -42,20 +43,28 @@ _PNG = bytes.fromhex(
 )
 
 
+def _mounted_uploads_dir() -> Path:
+    for route in app.routes:
+        if getattr(route, "path", None) == "/uploads":
+            return Path(route.app.directory)
+    raise AssertionError("the application has no /uploads mount")
+
+
 @pytest.fixture
 def served(tmp_path_factory):
     """Write fixture files into the REAL mounted uploads tree, then clean up.
 
     Returns a callable: (filename, bytes) -> URL path served by the mount.
     """
-    # Must match main.py's mount root exactly (CWD-relative), or we would be testing a
+    # Must be the directory main.py's mount actually serves, or we would be testing a
     # directory nothing serves.
-    root = Path("uploads") / f"_mimetest-{uuid.uuid4().hex[:8]}"
+    sub = f"_mimetest-{uuid.uuid4().hex[:8]}"
+    root = _mounted_uploads_dir() / sub
     root.mkdir(parents=True, exist_ok=True)
 
     def _put(name: str, blob: bytes) -> str:
         (root / name).write_bytes(blob)
-        return f"/{root.as_posix()}/{name}"
+        return f"/uploads/{sub}/{name}"
 
     yield _put
     shutil.rmtree(root, ignore_errors=True)

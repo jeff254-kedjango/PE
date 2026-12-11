@@ -7,7 +7,7 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-nested-modal, 550);
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(var(--scrim-rgb), 0.45);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: flex-end;
@@ -65,7 +65,7 @@
   display: grid;
   place-items: center;
   background: var(--color-accent-muted, #e8f0ff);
-  color: var(--color-accent, #2f6bff);
+  color: var(--color-accent-text, #2f6bff);
 }
 
 .proscale__title {
@@ -100,7 +100,7 @@
   gap: 5px;
   font-size: 0.8rem;
   font-weight: 600;
-  color: var(--color-primary-dark, #1d4ed8);
+  color: var(--color-primary-text-strong, #1d4ed8);
 }
 
 .proscale__status {
@@ -129,14 +129,15 @@
   justify-content: center;
   gap: 8px;
   border: none;
-  background: var(--color-accent, #2f6bff);
+  background: var(--cta-bg, #2f6bff);
   color: #fff;
   font-size: 0.95rem;
   font-weight: 700;
   padding: 13px;
   border-radius: 12px;
   cursor: pointer;
-  transition: opacity 120ms, transform 120ms;
+  transition: opacity 120ms, transform 120ms,
+    scale var(--press-duration) var(--ease-out);
 }
 .proscale__cta:hover { opacity: 0.92; transform: translateY(-1px); }
 .proscale__cta:disabled { opacity: 0.7; cursor: progress; transform: none; }

@@ -66,6 +66,21 @@ describe("layer availability", () => {
     expect(availabilityText(noPois)).toContain('no "pois" layer');
   });
 
+  it("says to zoom in where the archive holds a layer only at close zooms — instead of an empty map that looks like 'none here'", () => {
+    for (const id of ["mappedTrees", "waterPoints"] as LayerId[]) {
+      const far = availability(id, ctx({ zoom: 13.2 }));
+      expect(far.state).toBe("limited");
+      expect(availabilityText(far)).toMatch(/Zoom in/);
+      expect(state(id, ctx({ zoom: 15 }))).toBe("available");
+      expect(state(id, ctx({ zoom: 17.4 }))).toBe("available");
+      expect(state(id, ctx({ zoom: null }))).toBe("available");       // no camera yet: nothing to say
+    }
+    // a layer without a zoom floor is not affected by the zoom
+    expect(state("roads", ctx({ zoom: 9 }))).toBe("available");
+    // and an unavailable layer stays unavailable however close the view is
+    expect(state("mappedTrees", ctx({ zoom: 17, basemap: NO_BASEMAP }))).toBe("unavailable");
+  });
+
   it("never offers a dataset PE does not have, and names what is missing", () => {
     for (const id of ["drainageNetwork", "waterDistribution", "groundwater", "canopyRaster"] as LayerId[]) {
       const a = availability(id, ctx());

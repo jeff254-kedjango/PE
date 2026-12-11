@@ -441,6 +441,15 @@ class Settings(BaseSettings):
     # models/property_document.py, services/property_document_service.py. The files are stored in
     # the PRIVATE directory named by the PRIVATE_DOCUMENT_DIR environment variable (default
     # "private_documents"), which must never be inside UPLOAD_DIR — the public /uploads mount.
+    # ---- Media storage locations (core/media_storage.py resolves and documents them) ----
+    # UPLOAD_DIR: the PUBLIC media root served at /uploads (property photos and videos, avatars,
+    # trade / advertisement media). PRIVATE_DOCUMENT_DIR: the private document directory (never
+    # served statically). Both are read from the process environment FIRST and, failing that, from
+    # these fields — which is what lets weespas/.env set them. (Before they were declared here a
+    # UPLOAD_DIR line in weespas/.env stopped the application from starting: "Extra inputs are not
+    # permitted".) Unset ⇒ <weespas package>/uploads and <weespas package>/private_documents.
+    upload_dir: Optional[str] = None
+    private_document_dir: Optional[str] = None
     # Largest accepted document, enforced while the upload is streamed to disk.
     property_document_max_bytes: int = 20 * 1024 * 1024      # 20 MB
     # Most non-deleted documents one listing may hold.

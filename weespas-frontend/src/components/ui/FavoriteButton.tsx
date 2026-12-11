@@ -31,6 +31,10 @@ const FavoriteButton: React.FC<FavoriteButtonProps> = ({ active, onToggle, class
       className={`favorite-btn ${active ? 'favorite-btn--active' : ''} ${className}`}
       onClick={handleClick}
       aria-label={active ? 'Remove from favorites' : 'Add to favorites'}
+      aria-pressed={active}
+      // A favourite is a local toggle: the state has already changed when the pop plays.
+      data-feedback={popping ? 'success' : undefined}
+      data-feedback-kind="heart"
     >
       <Icon name={active ? 'heartFilled' : 'heart'} size={20} className={popping ? 'animate-heart' : ''} />
     </button>

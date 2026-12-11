@@ -56,6 +56,7 @@ const ShopPage = lazy(() => import('./pages/ShopPage'));
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { RevealProvider, useReveal } from './context/RevealContext';
+import ThemeProvider from './theme/ThemeProvider';
 import ToastContainer from './components/ui/Toast';
 import SoftGate from './components/billing/SoftGate';
 import SessionGate from './components/auth/SessionGate';
@@ -461,18 +462,20 @@ const AppContent: React.FC = () => {
 
 const App: React.FC = () => {
   return (
-    <Router>
-      <ScrollToTop />
-      <AuthProvider>
-        <ToastProvider>
-          <RevealProvider>
-            <AppContent />
-            <ToastContainer />
-            <SoftGate />
-          </RevealProvider>
-        </ToastProvider>
-      </AuthProvider>
-    </Router>
+    <ThemeProvider>
+      <Router>
+        <ScrollToTop />
+        <AuthProvider>
+          <ToastProvider>
+            <RevealProvider>
+              <AppContent />
+              <ToastContainer />
+              <SoftGate />
+            </RevealProvider>
+          </ToastProvider>
+        </AuthProvider>
+      </Router>
+    </ThemeProvider>
   );
 };
 

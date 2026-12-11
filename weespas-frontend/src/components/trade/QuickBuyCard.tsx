@@ -93,6 +93,10 @@ const QuickBuyCard: React.FC<QuickBuyCardProps> = ({ item, session, onSelectSell
             ? `Negotiate for ${item.title}`
             : state === 'placed' ? `Order placed for ${item.title}` : `Buy ${item.title} now`
         }
+        aria-busy={state === 'placing' || undefined}
+        // 'placed' is only ever set from the order request's .then(): confirmed, not optimistic.
+        data-feedback={state === 'placed' ? 'success' : undefined}
+        data-icon-motion="cart"
         data-testid="quick-buy-cart"
       >
         <Icon name="cart" size={15} />

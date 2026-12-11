@@ -34,7 +34,7 @@
 
 .profile-menu__trigger:hover .navbar__avatar,
 .profile-menu__trigger:focus-visible .navbar__avatar {
-  box-shadow: 0 0 0 2px var(--color-accent), 0 0 12px rgba(191, 255, 0, 0.35);
+  box-shadow: 0 0 0 2px var(--color-accent-border), 0 0 12px rgba(var(--accent-rgb), 0.35);
 }
 
 .profile-menu__trigger:focus-visible {
@@ -50,7 +50,7 @@
   min-width: 148px;
   padding: var(--space-2);
   background: var(--color-surface, #fff);
-  border: 1px solid rgba(2, 44, 34, 0.1);
+  border: 1px solid rgba(var(--ink-rgb), 0.1);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-card-hover, 0 8px 24px rgba(0, 0, 0, 0.16));
   animation: profile-menu-in var(--duration-fast, 0.12s) var(--ease-out, ease-out);
@@ -75,6 +75,6 @@
 
 .profile-menu__item:hover,
 .profile-menu__item:focus-visible {
-  background: rgba(2, 44, 34, 0.06);
-  outline: none;
+  background: rgba(var(--ink-rgb), 0.06);
+  /* no `outline: none` here: the shared focus ring (styles/interactions.css) applies */
 }

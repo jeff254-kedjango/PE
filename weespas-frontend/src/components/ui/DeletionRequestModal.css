@@ -38,7 +38,7 @@
   width: 100%;
   min-height: 80px;
   padding: var(--space-3);
-  border: 1.5px solid rgba(2, 44, 34, 0.12);
+  border: 1.5px solid rgba(var(--ink-rgb), 0.12);
   border-radius: var(--radius-md);
   font-family: var(--font-body);
   font-size: var(--text-sm);
@@ -82,7 +82,8 @@
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   cursor: pointer;
-  transition: opacity var(--duration-fast) var(--ease-out);
+  transition: opacity var(--duration-fast) var(--ease-out),
+    scale var(--press-duration) var(--ease-out);
 }
 
 .deletion-request-modal__submit:hover { opacity: 0.9; }

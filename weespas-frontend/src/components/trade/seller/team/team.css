@@ -49,14 +49,14 @@ a.team__btn {
 }
 
 .team__tab[aria-selected='true'] {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
+  border-color: var(--color-primary-border);
+  color: var(--color-primary-text);
 }
 
 .team__tab:focus-visible,
 .team__btn:focus-visible,
 .team-nav a:focus-visible {
-  outline: 2px solid var(--color-primary-light, #10b981);
+  outline: 2px solid var(--focus-ring-color-soft, #10b981);
   outline-offset: 2px;
 }
 
@@ -105,7 +105,7 @@ a.team__btn {
 
 .team__filter select {
   padding: var(--space-1, 4px) var(--space-2, 8px);
-  border: 1px solid rgba(2, 44, 34, 0.16);
+  border: 1px solid rgba(var(--ink-rgb), 0.16);
   border-radius: var(--radius-md, 8px);
   font: inherit;
   background: var(--color-bg-white, #fff);
@@ -128,7 +128,7 @@ a.team__btn {
   margin: 0;
   padding: var(--space-3, 12px);
   border-radius: var(--radius-md, 8px);
-  background: var(--color-surface-alt, rgba(0, 0, 0, 0.04));
+  background: var(--color-surface-alt, rgba(var(--tint-rgb), 0.04));
   border-left: 3px solid var(--color-warning, #b45309);
   font-size: 0.88rem;
   line-height: 1.5;
@@ -182,7 +182,7 @@ a.team__btn {
 }
 
 .team__table tr[aria-current='true'] {
-  background: var(--color-surface-alt, rgba(0, 0, 0, 0.04));
+  background: var(--color-surface-alt, rgba(var(--tint-rgb), 0.04));
 }
 
 .team__table td[data-outcome='allowed'] { color: var(--color-success-fg, #08745e); }
@@ -316,7 +316,7 @@ a.team__btn {
   white-space: pre-wrap;
   word-break: break-word;
   font-size: 0.8rem;
-  background: var(--color-surface-alt, rgba(0, 0, 0, 0.04));
+  background: var(--color-surface-alt, rgba(var(--tint-rgb), 0.04));
   border-radius: var(--radius-sm, 6px);
 }
 

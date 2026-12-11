@@ -26,7 +26,7 @@
   gap: 0.75rem;
   flex-wrap: wrap;
   padding: 0.6rem 0.75rem;
-  border: 1px solid rgba(2, 44, 34, 0.10);
+  border: 1px solid rgba(var(--ink-rgb), 0.10);
   border-radius: var(--radius-md, 8px);
 }
 
@@ -43,7 +43,7 @@
 .spcapq__amount input {
   width: 4rem;
   padding: 0.3rem 0.4rem;
-  border: 1px solid rgba(2, 44, 34, 0.18);
+  border: 1px solid rgba(var(--ink-rgb), 0.18);
   border-radius: var(--radius-md, 6px);
   font-size: 0.85rem;
 }

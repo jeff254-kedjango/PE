@@ -14,6 +14,7 @@
 // the feed.
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useShopProfile, useToggleShopFollow } from '../../hooks/useShopProfile';
+import useSuccessFeedback from '../../hooks/useSuccessFeedback';
 import Icon from '../ui/Icon';
 import ShopAvatar from './ShopAvatar';
 import TrustedImage from '../ui/TrustedImage';
@@ -80,9 +81,10 @@ const ShopHoverCard: React.FC<ShopHoverCardProps> = ({ session, shopId, children
   // Touch: the trigger toggles the card.
   const onTriggerClick = () => { if (coarse.current) setOpen((o) => !o); };
 
+  const followFeedback = useSuccessFeedback();
   const handleFollow = () => {
     if (!session || toggleFollow.isPending) return;
-    toggleFollow.mutate();
+    toggleFollow.mutate(undefined, { onSuccess: followFeedback.confirm });
   };
 
   const handleProfile = () => { setOpen(false); onOpenProfile(); };
@@ -154,6 +156,9 @@ const ShopHoverCard: React.FC<ShopHoverCardProps> = ({ session, shopId, children
                   onClick={handleFollow}
                   disabled={!session || toggleFollow.isPending}
                   aria-pressed={data.following}
+                  aria-busy={toggleFollow.isPending || undefined}
+                  {...followFeedback.feedbackProps}
+                  data-icon-motion="bell"
                   data-testid="shop-hovercard-notify"
                 >
                   <Icon name="bell" size={15} />

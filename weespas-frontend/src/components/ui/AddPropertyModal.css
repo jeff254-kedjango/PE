@@ -26,7 +26,7 @@
   width: 100%;
   min-height: 80px;
   border-radius: var(--radius-md);
-  border: 1.5px solid rgba(2, 44, 34, 0.12);
+  border: 1.5px solid rgba(var(--ink-rgb), 0.12);
   padding: var(--space-3);
   color: var(--color-text);
   background: var(--color-bg);
@@ -40,7 +40,7 @@
 
 .prop-textarea:focus {
   outline: none;
-  border-color: var(--color-accent);
+  border-color: var(--color-accent-border);
   box-shadow: 0 0 0 3px var(--color-accent-muted);
   background: var(--color-bg-white);
 }
@@ -54,7 +54,7 @@
   width: 100%;
   min-height: 44px;
   border-radius: var(--radius-md);
-  border: 1.5px solid rgba(2, 44, 34, 0.12);
+  border: 1.5px solid rgba(var(--ink-rgb), 0.12);
   padding: 0 var(--space-3);
   color: var(--color-text);
   background: var(--color-bg);
@@ -68,7 +68,7 @@
 
 .prop-select:focus {
   outline: none;
-  border-color: var(--color-accent);
+  border-color: var(--color-accent-border);
   box-shadow: 0 0 0 3px var(--color-accent-muted);
   background: var(--color-bg-white);
 }
@@ -108,21 +108,21 @@
   font-family: var(--font-body);
   font-weight: var(--weight-semibold);
   font-size: var(--text-sm);
-  border: 1.5px dashed rgba(2, 44, 34, 0.2);
+  border: 1.5px dashed rgba(var(--ink-rgb), 0.2);
   background: var(--color-bg);
-  color: var(--color-primary-light);
+  color: var(--color-primary-text-hover);
   cursor: pointer;
   transition: all var(--duration-fast) var(--ease-out);
 }
 
 .prop-location-btn:hover {
-  border-color: var(--color-primary-light);
+  border-color: var(--color-primary-border-hover);
   background: rgba(6, 78, 59, 0.04);
 }
 
 .prop-location-btn.locating {
-  border-color: var(--color-accent);
-  color: var(--color-primary);
+  border-color: var(--color-accent-border);
+  color: var(--color-primary-text);
   animation: prop-pulse 1.2s ease-in-out infinite;
 }
 
@@ -161,7 +161,7 @@
   content: '';
   flex: 1;
   height: 1px;
-  background: rgba(2, 44, 34, 0.08);
+  background: rgba(var(--ink-rgb), 0.08);
 }
 
 /* ── Submit button disabled state ── */
@@ -204,7 +204,7 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  border: 1.5px dashed rgba(2, 44, 34, 0.15);
+  border: 1.5px dashed rgba(var(--ink-rgb), 0.15);
   border-radius: var(--radius-md);
   padding: var(--space-5) var(--space-4);
   cursor: pointer;
@@ -215,14 +215,14 @@
 }
 
 .prop-upload-zone:hover {
-  border-color: var(--color-primary-light);
+  border-color: var(--color-primary-border-hover);
   background: rgba(6, 78, 59, 0.03);
-  color: var(--color-primary-light);
+  color: var(--color-primary-text-hover);
 }
 
 .prop-upload-zone--active {
-  border-color: var(--color-accent);
-  background: rgba(191, 255, 0, 0.04);
+  border-color: var(--color-accent-border);
+  background: rgba(var(--accent-rgb), 0.04);
 }
 
 .prop-upload-zone__label {
@@ -253,7 +253,7 @@
   overflow: hidden;
   aspect-ratio: 1;
   background: var(--color-bg-elevated);
-  border: 1px solid rgba(2, 44, 34, 0.08);
+  border: 1px solid rgba(var(--ink-rgb), 0.08);
 }
 
 .prop-preview-item img {
@@ -301,7 +301,7 @@
   padding: var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-bg-elevated);
-  border: 1px solid rgba(2, 44, 34, 0.08);
+  border: 1px solid rgba(var(--ink-rgb), 0.08);
   margin-top: var(--space-3);
 }
 
@@ -330,7 +330,7 @@
   height: 28px;
   border-radius: var(--radius-sm);
   background: none;
-  border: 1px solid rgba(2, 44, 34, 0.1);
+  border: 1px solid rgba(var(--ink-rgb), 0.1);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -359,13 +359,13 @@
 .prop-upload-progress__bar {
   height: 4px;
   border-radius: 2px;
-  background: rgba(2, 44, 34, 0.08);
+  background: rgba(var(--ink-rgb), 0.08);
   overflow: hidden;
 }
 
 .prop-upload-progress__fill {
   height: 100%;
-  background: var(--color-accent);
+  background: var(--color-indicator);
   border-radius: 2px;
   transition: width 0.3s ease;
 }
@@ -389,7 +389,7 @@
   background: none;
   border: none;
   padding: 0;
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   font: inherit;
   text-transform: none;
   letter-spacing: 0;

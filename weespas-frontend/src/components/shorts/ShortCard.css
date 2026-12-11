@@ -19,14 +19,14 @@
 .short-card:focus-visible {
   transform: translateY(-2px);
   box-shadow: var(--shadow-card-hover);
-  outline: none;
+  /* no `outline: none` here: the shared focus ring (styles/interactions.css) applies */
 }
 
 .short-card__poster {
   position: relative;
   width: 100%;
   aspect-ratio: 9 / 16;
-  background: rgba(2, 44, 34, 0.08);
+  background: rgba(var(--ink-rgb), 0.08);
   overflow: hidden;
 }
 
@@ -200,7 +200,7 @@
   font-size: var(--text-sm);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
   white-space: nowrap;
   overflow: hidden;

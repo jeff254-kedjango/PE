@@ -347,6 +347,27 @@ describe("the InSAR study areas in the city workspace", () => {
     expect(screen.queryByTestId("time-bar")).toBeNull();
   });
 
+  it("follows the camera: a map moved into another city shows that city's study area and availability, not the one left", async () => {
+    await open();
+    expect(screen.getByTestId("goto-nairobi")).toHaveAttribute("aria-current", "true");
+    const move = (center: [number, number]) => act(() => (mapProps.current?.onView as (v: unknown) => void)({ center, zoom: 13, pitch: 60, bearing: 0, bbox: [center[0] - 0.02, center[1] - 0.02, center[0] + 0.02, center[1] + 0.02], km2: 20 }));
+    move([39.668, -4.05]);                                                         // dragged to Mombasa — no button pressed
+    expect(screen.getByTestId("goto-mombasa")).toHaveAttribute("aria-current", "true");
+    expect(screen.getByTestId("goto-nairobi")).not.toHaveAttribute("aria-current");
+    expect(insarInput.current?.activeCode).toBe("mombasa");
+    expect(stub()).toHaveAttribute("data-place", "");                              // the camera is the user's: no fly-to is asked for
+    move([36.07, -0.3]);                                                           // on to Nakuru: no study area — said, not Mombasa's kept
+    expect(insarInput.current?.activeCode).toBeNull();
+    expect(screen.getByTestId("layer-insarBuildings")).toHaveAttribute("data-availability", "unavailable");
+    expect(screen.getByTestId("layer-roads")).toHaveAttribute("data-availability", "unavailable");
+    move([36.874, -1.251]);                                                        // and back to Nairobi
+    expect(insarInput.current?.activeCode).toBe("huruma");
+    expect(screen.getByTestId("layer-roads")).toHaveAttribute("data-availability", "available");
+    move([38.0, -2.6]);                                                            // open country between the cities: nothing changes
+    expect(screen.getByTestId("goto-nairobi")).toHaveAttribute("aria-current", "true");
+    expect(insarInput.current?.activeCode).toBe("huruma");
+  });
+
   it("switches layers on and off on the same map, and shows a layer's legend, source and limits", async () => {
     await open();
     const before = stub();
@@ -363,7 +384,7 @@ describe("the InSAR study areas in the city workspace", () => {
     const detail = screen.getByTestId("layer-detail-waterways");
     for (const label of ["River", "Stream", "Canal", "Open drain or ditch (where mapped)"]) expect(detail).toHaveTextContent(label);
     expect(detail).toHaveTextContent("OpenStreetMap contributors");
-    expect(detail).toHaveTextContent("not a drainage-network dataset");
+    expect(detail).toHaveTextContent("not an engineered drainage network");
     expect(within(detail).getByTestId("layer-opacity-waterways")).toHaveValue("100");
     // the key lists what is on — and only that
     expect(screen.getByTestId("map-key")).toHaveTextContent("Water points");
@@ -616,7 +637,7 @@ describe("the workspace's panels, modes and fullscreen", () => {
     screen.getByTestId("card-key-toggle").focus();
     await user.keyboard("{Enter}");
     expect(screen.getByTestId("card-key")).toHaveAttribute("data-collapsed", "true");
-    expect(screen.getByTestId("layer-switch-treeCover")).toHaveAccessibleName("Tree cover: off");
+    expect(screen.getByTestId("layer-switch-treeCover")).toHaveAccessibleName("Woodland & forest (mapped): off");
     expect(screen.getByTestId("fullscreen-toggle")).toHaveAccessibleName("Fullscreen map");
     expect(screen.getByTestId("time-slider")).toHaveAccessibleName("Observation date");
     for (const b of screen.getAllByRole("button")) expect(b, b.outerHTML.slice(0, 120)).toHaveAccessibleName();

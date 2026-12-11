@@ -33,6 +33,7 @@ from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
 from PE.weespas.core import db_context
+from PE.weespas.core import media_storage
 from PE.weespas.models.analytics import Favorite
 from PE.weespas.models.property_document import (
     AVAILABLE_VISIBILITIES, DEFAULT_VISIBILITY, EVENT_DELETED, KIND_FLOOR_PLAN,
@@ -446,8 +447,9 @@ def private_document_dir() -> Path:
     Refuses — RuntimeError — a private directory that is the public upload directory or lies
     inside it: main.py serves UPLOAD_DIR to everyone at /uploads, so that misconfiguration would
     publish every document."""
-    private = Path(os.getenv("PRIVATE_DOCUMENT_DIR", "private_documents"))
-    uploads = Path(os.getenv("UPLOAD_DIR", "uploads"))
+    # both resolved in core/media_storage.py (absolute; the same whatever the working directory is)
+    private = media_storage.private_document_root()
+    uploads = media_storage.upload_root()
     resolved, public_root = private.resolve(), uploads.resolve()
     if resolved == public_root or public_root in resolved.parents:
         raise RuntimeError(

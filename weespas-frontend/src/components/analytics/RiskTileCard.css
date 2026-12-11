@@ -22,7 +22,7 @@
   font-size: 2rem;
   font-weight: var(--weight-bold, 700);
   line-height: 1;
-  color: #475569;
+  color: var(--slate-600);
 }
 
 .risk-tile__alarm--hot .risk-tile__alarm-value {

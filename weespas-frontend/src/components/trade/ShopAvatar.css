@@ -18,7 +18,7 @@
 .shop-avatar--initial {
   display: grid;
   place-items: center;
-  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-light));
+  background: linear-gradient(135deg, var(--media-placeholder-from), var(--media-placeholder-to));
   color: var(--color-text-inverse);
   font-weight: var(--weight-bold);
 }

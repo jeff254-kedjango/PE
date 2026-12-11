@@ -70,8 +70,8 @@
   padding: 6px 16px;
   font-size: var(--fs-sm, 14px);
   font-weight: 600;
-  background: var(--color-primary, #2563eb);
-  color: #fff;
+  background: var(--action-bg, #2563eb);
+  color: var(--action-fg);
   border: none;
   border-radius: var(--radius-md, 8px);
   cursor: pointer;

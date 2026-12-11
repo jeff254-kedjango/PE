@@ -1,7 +1,7 @@
 """
 Media upload endpoints for property images and videos.
-Files are stored on the local filesystem under /uploads and served as static files.
-Swap the storage path for S3/Cloudinary in production via UPLOAD_DIR env var.
+Files are stored on the local filesystem under the media root and served as static files at /uploads.
+The media root is resolved in one place — core/media_storage.py (UPLOAD_DIR, or <package>/uploads).
 """
 
 import os
@@ -14,6 +14,7 @@ from PE.weespas.services.image_processing import process_property_images_batch, 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Path as PathParam, status
 from sqlalchemy.orm import Session
 
+from PE.weespas.core import media_storage
 from PE.weespas.core.database import get_db
 from PE.weespas.services.auth_service import require_agent, verify_property_ownership, get_current_user
 from PE.weespas.models.user import User
@@ -22,7 +23,7 @@ from PE.weespas.models.property import Property, PropertyImage, PropertyVideo
 router = APIRouter()
 
 # ── Storage config ──
-UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "uploads"))
+UPLOAD_DIR = media_storage.ensure_upload_tree()      # absolute: the same directory whatever the working directory
 IMAGE_DIR = UPLOAD_DIR / "images"
 VIDEO_DIR = UPLOAD_DIR / "videos"
 # Commerce listing media (the §8 seller console) — a SEPARATE subtree from property media so the two
@@ -183,8 +184,11 @@ def delete_image(
 
     # Remove file from disk
     if image.url:
-        filepath = UPLOAD_DIR.parent / image.url.lstrip("/")
-        if filepath.exists():
+        # The file the stored reference names UNDER THE MEDIA ROOT (None for an external URL or a
+        # reference that would leave the root). It used to be built from the root's PARENT, which
+        # is only right when the media root directory happens to be called "uploads".
+        filepath = media_storage.path_for_reference(image.url, UPLOAD_DIR)
+        if filepath is not None and filepath.exists():
             filepath.unlink(missing_ok=True)
 
     db.delete(image)
@@ -291,8 +295,11 @@ def delete_video(
         raise HTTPException(status_code=404, detail="Video not found")
 
     if video.url:
-        filepath = UPLOAD_DIR.parent / video.url.lstrip("/")
-        if filepath.exists():
+        # The file the stored reference names UNDER THE MEDIA ROOT (None for an external URL or a
+        # reference that would leave the root). It used to be built from the root's PARENT, which
+        # is only right when the media root directory happens to be called "uploads".
+        filepath = media_storage.path_for_reference(video.url, UPLOAD_DIR)
+        if filepath is not None and filepath.exists():
             filepath.unlink(missing_ok=True)
 
     db.delete(video)

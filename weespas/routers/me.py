@@ -38,6 +38,7 @@ from PE.weespas.schemas.auth import UserResponse
 from PE.weespas.core.database import get_db
 from PE.weespas.models.analytics import PropertyDismissal, UserSession
 from PE.weespas.models.property import Address, Agent, Property, PropertyImage
+from PE.weespas.core import media_storage
 from PE.weespas.models.user import User
 from PE.weespas.services import otp_service, session_service
 from PE.weespas.services.auth_service import (
@@ -56,7 +57,7 @@ router = APIRouter(prefix="/me", tags=["Me"])
 # Avatar storage (mirrors routers.media layout so /uploads/avatars/*
 # is served by the existing StaticFiles mount in main.py)
 # ─────────────────────────────────────────────────────────────────────
-UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "uploads"))
+UPLOAD_DIR = media_storage.upload_root()             # absolute; resolved in core/media_storage.py
 AVATAR_DIR = UPLOAD_DIR / "avatars"
 AVATAR_DIR.mkdir(parents=True, exist_ok=True)
 

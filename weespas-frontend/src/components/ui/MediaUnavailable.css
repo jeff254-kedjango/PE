@@ -1,0 +1,38 @@
+/* The "this file could not be loaded" state of an image or a video. Semantic tokens only, so it
+   follows the theme. It fills the box the media would have filled. */
+.media-unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-height: 48px;
+  padding: 8px;
+  text-align: center;
+  background: var(--color-surface-muted, #f3f4f6);
+  color: var(--color-text-secondary, #6b7280);
+  border: 1px dashed var(--color-border-strong, #c8ccd6);
+  border-radius: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  overflow: hidden;
+}
+.media-unavailable__title { font-weight: 600; color: var(--color-text, #1a1a1a); }
+.media-unavailable__detail { font-size: 0.75rem; }
+.media-unavailable--compact { font-size: 0.6875rem; padding: 4px; min-height: 0; }
+.media-unavailable--video { min-height: 120px; }
+.media-unavailable--compact.media-unavailable--video { min-height: 0; }
+/* Over a poster (the vertical feed): a caption on the poster, not a replacement for it. */
+.media-unavailable--overlay {
+  position: absolute;
+  inset: auto 0 50% 0;
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  max-width: 260px;
+  transform: translateY(50%);
+  border-radius: 8px;
+}

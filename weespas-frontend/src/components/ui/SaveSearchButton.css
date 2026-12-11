@@ -10,7 +10,8 @@
   font-size: 0.85rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 120ms, border-color 120ms;
+  transition: background-color 120ms, border-color 120ms,
+    scale var(--press-duration) var(--ease-out);
 }
 
 .save-search-btn:hover:not(:disabled) {
@@ -24,13 +25,13 @@
 }
 
 .save-search-btn--primary {
-  background: var(--color-primary, #ff6a3d);
-  border-color: var(--color-primary, #ff6a3d);
-  color: #fff;
+  background: var(--action-bg, #ff6a3d);
+  border-color: var(--action-bg, #ff6a3d);
+  color: var(--action-fg);
 }
 
 .save-search-btn--primary:hover:not(:disabled) {
-  background: var(--color-primary-dark, #e55a2e);
+  background: var(--action-bg-active, #e55a2e);
 }
 
 .save-search-btn--ghost {
@@ -75,7 +76,7 @@
 }
 
 .save-search-modal__inner input:focus {
-  border-color: var(--color-primary, #ff6a3d);
+  border-color: var(--color-primary-border, #ff6a3d);
 }
 
 .save-search-modal__actions {

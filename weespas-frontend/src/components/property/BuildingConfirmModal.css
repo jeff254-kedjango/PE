@@ -4,7 +4,7 @@
 .bcm-modal__status {
   margin: 8px 0;
   font-size: 0.9rem;
-  color: #64748b;
+  color: var(--slate-500);
 }
 
 .bcm-modal__status--err {

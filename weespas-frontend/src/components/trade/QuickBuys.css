@@ -35,19 +35,20 @@
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-full, 9999px);
-  border: 1px solid rgba(2, 44, 34, 0.12);
-  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(var(--ink-rgb), 0.12);
+  background: rgba(var(--surface-rgb), 0.92);
   color: var(--color-text, #1a1a1a);
   cursor: pointer;
   transition: background var(--duration-fast, 150ms) var(--ease-out, ease),
-    transform var(--duration-fast, 150ms) var(--ease-out, ease);
+    transform var(--duration-fast, 150ms) var(--ease-out, ease),
+    scale var(--press-duration) var(--ease-out);
 }
 
-.quick-buys__filter-btn:hover { background: #fff; transform: translateY(-1px); }
+.quick-buys__filter-btn:hover { background: var(--color-surface); transform: translateY(-1px); }
 .quick-buys__filter-btn.is-active {
   /* A dot of primary tint marks that a filter is applied. */
-  border-color: var(--color-primary, #022c22);
-  color: var(--color-primary, #022c22);
+  border-color: var(--color-primary-border, #022c22);
+  color: var(--color-primary-text, #022c22);
 }
 
 /* 3 columns × up to 3 rows (page_size = 9). Fixed 3 columns so the grid reads as the requested
@@ -82,9 +83,9 @@
   flex-direction: column;
   gap: 4px;
   padding: 4px;
-  border: 1px solid rgba(2, 44, 34, 0.08);
+  border: 1px solid rgba(var(--ink-rgb), 0.08);
   border-radius: var(--radius-sm, 6px);
-  background: #fff;
+  background: var(--color-surface-promo);
   cursor: pointer;
   min-width: 0;  /* let children truncate inside the grid track */
   transition: border-color var(--duration-fast, 150ms) var(--ease-out, ease),
@@ -92,7 +93,7 @@
 }
 
 .quick-buy-card:hover {
-  border-color: rgba(2, 44, 34, 0.18);
+  border-color: rgba(var(--ink-rgb), 0.18);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
 }
 
@@ -148,7 +149,7 @@
 .quick-buy-card__price {
   font-size: var(--text-xs, 0.75rem);
   font-weight: var(--weight-bold, 700);
-  color: var(--color-primary, #022c22);
+  color: var(--color-primary-text, #022c22);
   white-space: nowrap;
 }
 
@@ -168,16 +169,17 @@
   padding: 4px 6px;
   border: none;
   border-radius: var(--radius-sm, 6px);
-  background: var(--color-primary, #022c22);
-  color: var(--color-text-inverse, #fff);
+  background: var(--action-bg, #022c22);
+  color: var(--action-fg, #fff);
   font-size: 0.6875rem;
   font-weight: var(--weight-semibold, 600);
   cursor: pointer;
   transition: background var(--duration-fast, 150ms) var(--ease-out, ease),
-    opacity var(--duration-fast, 150ms) var(--ease-out, ease);
+    opacity var(--duration-fast, 150ms) var(--ease-out, ease),
+    scale var(--press-duration) var(--ease-out);
 }
 
-.quick-buy-card__cart:hover:not(:disabled) { background: var(--color-primary-light, #064e3b); }
+.quick-buy-card__cart:hover:not(:disabled) { background: var(--action-bg-hover, #064e3b); }
 .quick-buy-card__cart:disabled { cursor: default; }
 
 /* Placed = success (green check state); error = a muted warning tint; placing = dimmed. */
@@ -213,15 +215,16 @@
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-full, 9999px);
-  border: 1px solid rgba(2, 44, 34, 0.12);
-  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(var(--ink-rgb), 0.12);
+  background: rgba(var(--surface-rgb), 0.92);
   color: var(--color-text, #1a1a1a);
   cursor: pointer;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
   transition: transform var(--duration-fast, 150ms) var(--ease-out, ease),
     background var(--duration-fast, 150ms) var(--ease-out, ease),
-    opacity var(--duration-fast, 150ms) var(--ease-out, ease);
+    opacity var(--duration-fast, 150ms) var(--ease-out, ease),
+    scale var(--press-duration) var(--ease-out);
 }
 
-.quick-buys__nav-btn:hover:not(:disabled) { background: #fff; transform: translateY(-1px); }
+.quick-buys__nav-btn:hover:not(:disabled) { background: var(--color-surface); transform: translateY(-1px); }
 .quick-buys__nav-btn:disabled { opacity: 0.4; cursor: default; pointer-events: none; }

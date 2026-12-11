@@ -2,6 +2,8 @@
 import React, { useEffect, useRef } from 'react';
 import Icon from '../ui/Icon';
 import TrustedImage from '../ui/TrustedImage';
+import MediaUnavailable from '../ui/MediaUnavailable';
+import { useMediaFailure } from '../../hooks/useMediaFailure';
 import { formatPrice } from '../../utils/format';
 import { resolveMediaUrl, trustedMediaUrl } from '../../utils/media';
 import { recordShortView } from '../../utils/shortsAnalytics';
@@ -137,6 +139,7 @@ const ShortItemBase: React.FC<ShortItemBaseProps> = ({
   // The poster is an IMAGE (the <img> below and the <video poster>): untrusted until checked.
   const rawPoster = short.video.thumbnail_url || short.main_image?.thumbnail_url || short.main_image?.url;
   const shouldMountSrc = preload !== 'none';
+  const [videoFailed, onVideoError] = useMediaFailure(videoSrc);
 
   return (
     <article
@@ -158,7 +161,10 @@ const ShortItemBase: React.FC<ShortItemBaseProps> = ({
           decoding="async"
           aria-hidden="true"
         />
-        {shouldMountSrc && videoSrc && (
+        {shouldMountSrc && videoSrc && videoFailed && (
+          <MediaUnavailable kind="video" label={short.title} className="media-unavailable--overlay" />
+        )}
+        {shouldMountSrc && videoSrc && !videoFailed && (
           <video
             ref={videoRef}
             className="short-item__video"
@@ -172,6 +178,7 @@ const ShortItemBase: React.FC<ShortItemBaseProps> = ({
             // eslint-disable-next-line react/no-unknown-property
             disableRemotePlayback
             aria-label={short.title}
+            onError={onVideoError}
           />
         )}
       </div>

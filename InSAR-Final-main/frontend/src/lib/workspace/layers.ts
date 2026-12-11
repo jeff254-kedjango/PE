@@ -17,11 +17,12 @@ import type { Scene3D } from "../twinApi";
 import type { AoiSummary } from "../useAois";
 import { basemapCovers, type BasemapInfo } from "./basemap";
 import { aoisOfCity, cityOf, type CityKey } from "./cities";
+import { POINT_MIN_ZOOM } from "./mapStyle";
 import { BUILDING_RGB, ELEVATION_STOPS, PALETTE, SELECTED_RGB, rgbCss, type Theme } from "./palette";
 
 export type LayerId =
   // base and spatial context
-  | "relief" | "elevationTint" | "twinBuildings" | "footprints" | "roads" | "labels" | "identities" | "shops"
+  | "relief" | "elevationTint" | "landUse" | "twinBuildings" | "footprints" | "roads" | "boundaries" | "labels" | "identities" | "shops"
   // water and hydrology
   | "waterBodies" | "waterways" | "wetlands" | "waterPoints" | "drainageNetwork" | "waterDistribution" | "groundwater" | "floodScreening"
   // environment
@@ -35,7 +36,7 @@ export type GroupId = "base" | "water" | "environment" | "insar" | "risk";
 export const GROUPS: readonly { id: GroupId; label: string; blurb: string }[] = [
   { id: "base", label: "Base & spatial context", blurb: "Terrain, buildings, streets" },
   { id: "water", label: "Water & hydrology", blurb: "Rivers, water bodies, water points" },
-  { id: "environment", label: "Environment", blurb: "Tree cover and green space" },
+  { id: "environment", label: "Environment", blurb: "Mapped woodland, green space and trees" },
   { id: "insar", label: "InSAR observations", blurb: "Satellite-measured ground movement" },
   { id: "risk", label: "Risk & screening", blurb: "Derived indicators — not validated" },
 ];
@@ -78,6 +79,9 @@ export interface LayerDef {
   defaultOn: boolean;
   /** An opacity control makes sense for it. */
   fade?: boolean;
+  /** The map zoom from which the layer's data exists (the archive carries point features at its deepest level only).
+   *  Below it nothing is drawn, and the layer says "zoom in" instead of looking empty. */
+  minZoom?: number;
   legend: (theme: Theme) => LegendItem[];
 }
 
@@ -96,6 +100,14 @@ export const LAYERS: readonly LayerDef[] = [
     source: DSM, limitation: "Colour shows height only — it is not land cover or vegetation. Heights are WGS 84 ellipsoidal (12–30 m off sea-level heights here); a surface model, not bare earth.", defaultOn: false, fade: true,
     legend: () => [{ swatch: { kind: "gradient", colours: ELEVATION_STOPS.map(([, c]) => c) },
                      label: `Sea level → ${ELEVATION_STOPS[ELEVATION_STOPS.length - 1][0].toLocaleString()} m (green → khaki → brown → pale); height only, not land cover` }] },
+  { id: "landUse", group: "base", kind: "map", label: "Land-use tint", summary: "Residential, industrial, institutional and sandy ground as soft tints",
+    source: OSM, limitation: "Mapped land-use areas only: an untinted area is unmapped, not unused.", defaultOn: true, fade: true,
+    legend: (t) => [
+      { swatch: { kind: "fill", colour: PALETTE[t].residential, edge: PALETTE[t].roadCasing }, label: "Residential" },
+      { swatch: { kind: "fill", colour: PALETTE[t].developed, edge: PALETTE[t].roadCasing }, label: "Industrial, commercial, rail, airfield, military" },
+      { swatch: { kind: "fill", colour: PALETTE[t].institutional, edge: PALETTE[t].roadCasing }, label: "School, university, hospital" },
+      { swatch: { kind: "fill", colour: PALETTE[t].sand, edge: PALETTE[t].roadCasing }, label: "Beach, sand" },
+    ] },
   { id: "twinBuildings", group: "base", kind: "map", label: "Buildings (3D)", summary: "Every building of the twin's inventory as a 3D block on the terrain",
     source: "Twin building inventory (Google Open Buildings, Microsoft Building Footprints, OpenStreetMap), LoD1",
     limitation: "A building without a stated height is drawn 3 m tall so that it is visible — that is not its height. Stated heights are unverified.", defaultOn: true,
@@ -116,10 +128,13 @@ export const LAYERS: readonly LayerDef[] = [
       { swatch: { kind: "dash", colour: PALETTE[t].path, width: 1.5 }, label: "Footpath" },
       { swatch: { kind: "dash", colour: PALETTE[t].rail, width: 2 }, label: "Railway" },
     ] },
-  { id: "labels", group: "base", kind: "map", label: "Place & street names", summary: "Names of places, streets and rivers",
-    source: OSM, defaultOn: true, legend: () => [] },
+  { id: "boundaries", group: "base", kind: "map", label: "Administrative boundaries", summary: "County, region and locality lines",
+    source: OSM, limitation: "Lines as mapped in OpenStreetMap — not a legal or cadastral boundary.", defaultOn: true, fade: true,
+    legend: (t) => [{ swatch: { kind: "dash", colour: PALETTE[t].boundary, width: 1.5 }, label: "Administrative boundary" }] },
+  { id: "labels", group: "base", kind: "map", label: "Place & street names", summary: "Names of places, and of the streets and rivers that are switched on",
+    source: OSM, limitation: "A street's or river's name is drawn only while its own layer is on.", defaultOn: true, fade: true, legend: () => [] },
   { id: "identities", group: "base", kind: "map", label: "Registered identities", summary: "Footprints of buildings that hold a permanent Weespas identity",
-    source: "Twin identity registry (GET /v1/assets)", limitation: "Shown when zoomed in to 1 km² or less — the registry's own limit for one request.", defaultOn: false,
+    source: "Twin identity registry (GET /v1/assets)", limitation: "Shown when zoomed in to 1 km² or less — the registry's own limit for one request.", defaultOn: false, fade: true,
     legend: () => [
       { swatch: { kind: "outline", colour: "#7c3aed" }, label: "Active identity" },
       { swatch: { kind: "outline", colour: "#ef4444" }, label: "Ended identity" },
@@ -136,7 +151,7 @@ export const LAYERS: readonly LayerDef[] = [
     source: OSM, defaultOn: true, fade: true,
     legend: (t) => [{ swatch: { kind: "fill", colour: PALETTE[t].water, edge: PALETTE[t].waterEdge }, label: "Open water" }] },
   { id: "waterways", group: "water", kind: "map", label: "Rivers & streams", summary: "Rivers, streams, canals and mapped open drains",
-    source: OSM, limitation: "Mapped watercourses only. This is not a drainage-network dataset and says nothing about flow or flooding.", defaultOn: true, fade: true,
+    source: OSM, limitation: "Mapped watercourses only — not an engineered drainage network, and nothing about flow or flooding. Streams appear from zoom 13; the few mapped open drains and ditches from zoom 15.", defaultOn: true, fade: true,
     legend: (t) => [
       { swatch: { kind: "line", colour: PALETTE[t].river, width: 4 }, label: "River" },
       { swatch: { kind: "line", colour: PALETTE[t].stream, width: 2 }, label: "Stream" },
@@ -146,8 +161,9 @@ export const LAYERS: readonly LayerDef[] = [
   { id: "wetlands", group: "water", kind: "map", label: "Wetlands", summary: "Marsh, swamp and mangrove areas",
     source: OSM, defaultOn: true, fade: true,
     legend: (t) => [{ swatch: { kind: "hatch", colour: PALETTE[t].wetland, edge: PALETTE[t].wetlandEdge }, label: "Wetland" }] },
-  { id: "waterPoints", group: "water", kind: "map", label: "Water points", summary: "Public drinking-water points, kiosks, wells and fountains",
-    source: OSM, limitation: "Community-mapped points, not the utility's network: completeness varies by neighbourhood. Shown from zoom 13.", defaultOn: false,
+  { id: "waterPoints", group: "water", kind: "map", label: "Water points", summary: "Mapped public drinking-water points and fountains",
+    source: OSM, limitation: "Community-mapped points — not the water-distribution network, and far from complete (dense in some Nairobi settlements, almost none in Mombasa). Wells, tanks and treatment works are not in the installed archive.",
+    defaultOn: false, fade: true, minZoom: POINT_MIN_ZOOM,
     legend: (t) => [{ swatch: { kind: "point", colour: PALETTE[t].waterPoint, edge: "#ffffff" }, label: "Water point" }] },
   { id: "drainageNetwork", group: "water", kind: "status", label: "Urban drainage network", summary: "Storm drains and sewers as a network",
     source: "—", defaultOn: false, legend: () => [] },
@@ -159,7 +175,7 @@ export const LAYERS: readonly LayerDef[] = [
     source: "Twin flood contract (GET /v1/flood/coverage)", defaultOn: false, legend: () => [] },
 
   // ---- environment ---------------------------------------------------------------------------------------------------
-  { id: "treeCover", group: "environment", kind: "map", label: "Tree cover", summary: "Mapped woodland and forest",
+  { id: "treeCover", group: "environment", kind: "map", label: "Woodland & forest (mapped)", summary: "Areas mapped as wood or forest — not measured canopy",
     source: OSM, limitation: "Areas mapped as wood or forest — not a canopy measurement. Street trees and garden trees are not in it.", defaultOn: true, fade: true,
     legend: (t) => [{ swatch: { kind: "fill", colour: PALETTE[t].treeCover, edge: PALETTE[t].treeCoverEdge }, label: "Woodland / forest" }] },
   { id: "greenSpace", group: "environment", kind: "map", label: "Parks & green space", summary: "Parks, gardens, grass, sports grounds, cemeteries, reserves",
@@ -174,8 +190,9 @@ export const LAYERS: readonly LayerDef[] = [
       { swatch: { kind: "fill", colour: PALETTE[t].scrub }, label: "Scrub" },
       { swatch: { kind: "fill", colour: PALETTE[t].farmland }, label: "Farmland / orchard" },
     ] },
-  { id: "mappedTrees", group: "environment", kind: "map", label: "Individual trees", summary: "Single trees someone has mapped",
-    source: OSM, limitation: "Very incomplete: only trees individually mapped in OpenStreetMap. An empty street is not a treeless street. Shown from zoom 14.", defaultOn: true,
+  { id: "mappedTrees", group: "environment", kind: "map", label: "Individual trees", summary: "Single trees someone has mapped — not a street-tree inventory",
+    source: OSM, limitation: "Very incomplete: only trees individually mapped in OpenStreetMap (about a hundred in all of Nairobi county's sampled tiles, a handful in Mombasa). An empty street is not a treeless street. Separate from the woodland polygons.",
+    defaultOn: true, fade: true, minZoom: POINT_MIN_ZOOM,
     legend: (t) => [{ swatch: { kind: "point", colour: PALETTE[t].tree, edge: PALETTE[t].treeEdge }, label: "Mapped tree" }] },
   { id: "canopyRaster", group: "environment", kind: "status", label: "Tree-canopy / land-cover raster", summary: "Measured canopy cover from satellite land cover",
     source: "—", defaultOn: false, legend: () => [] },
@@ -198,6 +215,20 @@ export const LAYERS: readonly LayerDef[] = [
     source: "InSAR read service (block aggregates of the AOI bundle)", limitation: "An aggregate of the building readings — not a separate assessment.", defaultOn: false,
     legend: () => [{ swatch: { kind: "gradient", colours: ["#ef4444", "#f59e0b", "#22c55e"] }, label: "Worst vertical velocity in the block: −10 → +5 mm/yr" }] },
 ];
+
+/**
+ * Workspace layers drawn by deck.gl rather than by the map style, with the deck layer ids each one controls (a prefix
+ * ends in ":"). Together with the map style's own owner metadata (mapStyle.describeStyle) this is the complete
+ * parent → child relationship of the layer panel: every drawn layer of kind "map" is in exactly one of the two.
+ */
+export const DECK_LAYERS: Partial<Record<LayerId, readonly string[]>> = {
+  twinBuildings: ["twin3d-buildings:"],
+  insarBuildings: ["buildings-3d"],
+  insarReference: ["reference-ring", "reference-label"],
+  insarWatch: ["watch-overlay"],
+  insarBlocks: ["block-overlay"],
+  shops: ["shop-pins", "shop-confirmed-shield"],
+};
 
 export const LAYER: Record<LayerId, LayerDef> = Object.fromEntries(LAYERS.map((l) => [l.id, l])) as Record<LayerId, LayerDef>;
 export const layersOf = (group: GroupId): LayerDef[] => LAYERS.filter((l) => l.group === group);
@@ -233,10 +264,12 @@ export interface AvailabilityContext {
   viewKm2: number | null;
   /** Why the identity registry's last answer for the view failed, or null. */
   identitiesError?: string | null;
+  /** The map's zoom, or null before the map has reported its view. */
+  zoom?: number | null;
 }
 
 const BASEMAP_LAYER: Partial<Record<LayerId, string>> = {
-  footprints: "buildings", roads: "roads", labels: "places", waterBodies: "water", waterways: "water", wetlands: "landuse", waterPoints: "pois",
+  landUse: "landuse", boundaries: "boundaries", footprints: "buildings", roads: "roads", labels: "places", waterBodies: "water", waterways: "water", wetlands: "landuse", waterPoints: "pois",
   treeCover: "landuse", greenSpace: "landuse", scrubFarm: "landuse", mappedTrees: "pois",
 };
 
@@ -264,6 +297,10 @@ export function availability(id: LayerId, ctx: AvailabilityContext): Availabilit
                reason: `The installed basemap archive does not reach ${city.label}`
                  + (b ? ` (it covers ${b[0].toFixed(2)}°E–${b[2].toFixed(2)}°E, ${Math.abs(b[1]).toFixed(2)}°S–${Math.abs(b[3]).toFixed(2)}°${b[3] < 0 ? "S" : "N"})` : "")
                  + ". Re-extract it with a bounding box that includes the county." };
+    }
+    const minZoom = LAYER[id].minZoom;
+    if (minZoom !== undefined && ctx.zoom !== null && ctx.zoom !== undefined && ctx.zoom < minZoom) {
+      return { state: "limited", note: `Zoom in: the archive holds these from zoom ${minZoom} (the map is at ${ctx.zoom.toFixed(1)}). Nothing is drawn at this zoom — that is not an absence of them.` };
     }
     return { state: "available", note: ctx.basemap.osmDate ? `OpenStreetMap data as of ${ctx.basemap.osmDate}` : undefined };
   }

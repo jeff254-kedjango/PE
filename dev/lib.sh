@@ -101,6 +101,10 @@ pe_weespas_env() {
   pe_default_env APP_ENV "${PE_WEESPAS_APP_ENV:-}" "$f"
   pe_default_env SMS_PROVIDER "${PE_WEESPAS_SMS_PROVIDER:-}" "$f"
   pe_default_env SMS_TEST_OUTBOX_PATH "${PE_WEESPAS_SMS_TEST_OUTBOX_PATH:-}" "$f"
+  # Where the uploaded media is (weespas/core/media_storage.py). Unset ⇒ weespas/uploads and weespas/private_documents
+  # of THIS checkout. Set them when the media lives outside the checkout (shared storage).
+  pe_default_env UPLOAD_DIR "${PE_WEESPAS_UPLOAD_DIR:-}" "$f"
+  pe_default_env PRIVATE_DOCUMENT_DIR "${PE_WEESPAS_PRIVATE_DOCUMENT_DIR:-}" "$f"
   for v in DATABASE_URL SECRET_KEY; do
     pe_env_is_set "$v" "$f" && continue
     echo "✗ weespas: $v is not configured (no weespas/.env sets it, and PE_WEESPAS_$v is not in dev/dev.env)." >&2

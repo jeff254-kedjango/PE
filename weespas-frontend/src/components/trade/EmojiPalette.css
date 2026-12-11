@@ -27,9 +27,9 @@
   overscroll-behavior: contain; /* a scroll at the palette's edge doesn't bleed to the page */
   padding: var(--space-2);
   background: var(--color-surface, #fff);
-  border: 1px solid rgba(2, 44, 34, 0.12);
+  border: 1px solid rgba(var(--ink-rgb), 0.12);
   border-radius: var(--radius-md, 10px);
-  box-shadow: var(--shadow-lg, 0 12px 32px rgba(2, 44, 34, 0.2));
+  box-shadow: var(--shadow-lg, 0 12px 32px rgba(var(--ink-shadow-rgb), 0.2));
 }
 
 /* Portaled variant: rendered at <body> with fixed positioning supplied inline (top/left computed
@@ -57,6 +57,6 @@
 
 .emoji-palette__item:hover,
 .emoji-palette__item:focus-visible {
-  background: rgba(2, 44, 34, 0.08);
-  outline: none;
+  background: rgba(var(--ink-rgb), 0.08);
+  /* no `outline: none` here: the shared focus ring (styles/interactions.css) applies */
 }

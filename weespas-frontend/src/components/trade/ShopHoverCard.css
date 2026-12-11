@@ -33,7 +33,7 @@
   max-width: min(280px, calc(100vw - 32px));
   padding: var(--space-4);
   background: var(--color-surface, #fff);
-  border: 1px solid rgba(2, 44, 34, 0.1);
+  border: 1px solid rgba(var(--ink-rgb), 0.1);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card-hover, 0 8px 24px rgba(0, 0, 0, 0.16));
   animation: shop-hovercard-in var(--duration-fast, 0.12s) var(--ease-out, ease-out);
@@ -60,7 +60,7 @@
   height: 76px;
   overflow: visible;  /* let the avatar overhang the bottom edge */
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-light));
+  background: linear-gradient(135deg, var(--media-placeholder-from), var(--media-placeholder-to));
 }
 
 .shop-hovercard__cover-img {
@@ -86,7 +86,7 @@
   border: 3px solid var(--color-surface, #fff);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
   object-fit: cover;  /* when it's an <img>, fill the circle without distortion */
-  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-light));
+  background: linear-gradient(135deg, var(--media-placeholder-from), var(--media-placeholder-to));
   color: var(--color-text-inverse);
   font-weight: var(--weight-bold);
   font-size: 1.4rem;
@@ -109,7 +109,7 @@
 
 .shop-hovercard__rating {
   font-size: 0.78rem;
-  color: var(--color-accent, #c08a2d);
+  color: var(--color-accent-text, #c08a2d);
   font-weight: var(--weight-semibold);
 }
 
@@ -159,18 +159,19 @@
   gap: 6px;
   padding: 8px 10px;
   border-radius: var(--radius-pill, 999px);
-  border: 1px solid var(--color-primary);
+  border: 1px solid var(--color-primary-border);
   background: transparent;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-family: inherit;
   font-size: 0.83rem;
   font-weight: var(--weight-semibold);
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out),
+    scale var(--press-duration) var(--ease-out);
 }
 
 .shop-hovercard__btn:hover:not(:disabled) {
-  background: rgba(2, 44, 34, 0.06);
+  background: rgba(var(--ink-rgb), 0.06);
 }
 
 .shop-hovercard__btn:disabled {
@@ -180,17 +181,17 @@
 
 /* "Notify" (not yet following) — filled primary to invite the action. */
 .shop-hovercard__btn--primary {
-  background: var(--color-primary);
-  color: var(--color-text-inverse);
+  background: var(--action-bg);
+  color: var(--action-fg);
 }
 
 .shop-hovercard__btn--primary:hover:not(:disabled) {
   filter: brightness(1.05);
-  background: var(--color-primary);
+  background: var(--action-bg);
 }
 
 /* "Following" — accent outline to show the subscribed state. */
 .shop-hovercard__btn--following {
-  border-color: var(--color-accent, #c08a2d);
-  color: var(--color-accent, #c08a2d);
+  border-color: var(--color-accent-border, #c08a2d);
+  color: var(--color-accent-text, #c08a2d);
 }

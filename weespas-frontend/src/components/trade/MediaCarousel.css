@@ -23,7 +23,7 @@
   width: 100%;
   aspect-ratio: var(--media-ratio-clamped);
   max-height: calc(100vh - var(--nav-real) - var(--media-vspace));
-  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-light));
+  background: linear-gradient(135deg, var(--media-placeholder-from), var(--media-placeholder-to));
   overflow: hidden;
 }
 
@@ -123,6 +123,6 @@
 }
 
 .media-carousel__dot--on {
-  background: #fff;
+  background: var(--color-surface);
   transform: scale(1.25);
 }

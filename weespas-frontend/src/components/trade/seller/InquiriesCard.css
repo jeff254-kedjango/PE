@@ -33,7 +33,7 @@
 .inquiries-card__unread {
   font-size: var(--fs-sm, 14px);
   font-weight: 500;
-  color: var(--color-primary, #2563eb);
+  color: var(--color-primary-text, #2563eb);
 }
 
 .inquiries-card__body {

@@ -294,11 +294,12 @@ def main(argv=None) -> int:
         print(f"[twin-e2e] 3D content: tiles {content['tiles']} · terrain {content['terrain']} · {state['twin3d']['buildings']} "
               f"synthetic buildings, {state['twin3d']['wsp_id_rows']} with a TEST identity", flush=True)
         priv, pub = write_keys(work)
-        authority_port, api_port, web_port = free_ports(3)
+        authority_port, api_port, web_port, insar_port = free_ports(4)
         secret = "twin-e2e-introspection-secret-" + os.urandom(12).hex()
         web = f"http://127.0.0.1:{web_port}"
         authority = f"http://127.0.0.1:{authority_port}"
         api = f"http://127.0.0.1:{api_port}"
+        insar = f"http://127.0.0.1:{insar_port}"
         py = sys.executable
         spawn("authority", [py, "-m", "uvicorn", "PE.twin.e2e.authority_stub:app", "--host", "127.0.0.1", "--port", authority_port,
                             "--log-level", "warning"],
@@ -319,8 +320,11 @@ def main(argv=None) -> int:
                "TWIN_TILES3D_SERVE_STALE": "true"})
         spawn("adjudication-worker", [py, "-m", "PE.twin.identity", "adjudications", "--watch", "--poll-s", "0.1"],
               {**base, "TWIN_DATABASE_URL": db.url(db.model.readwrite[0])})
+        # The workspace asks the InSAR read app for its study areas on every page; this stack has none (see the stub).
+        spawn("insar-absent", [py, "-m", "uvicorn", "PE.twin.e2e.insar_absent_stub:app", "--host", "127.0.0.1", "--port", insar_port,
+                               "--log-level", "warning"], {})
         web_env = {"VITE_WEESPAS_API": f"{authority}/api/v1", "VITE_WEESPAS_LOGIN_URL": f"{authority}/login",
-                   "VITE_TWIN_API_TARGET": api}
+                   "VITE_TWIN_API_TARGET": api, "VITE_INSAR_API_TARGET": insar}
         if a.web_build:
             dist = work / "web-dist"
             with open(logs / "web-build.log", "w") as log:
@@ -334,6 +338,7 @@ def main(argv=None) -> int:
                   cwd=FRONTEND)
         wait_http(f"{authority}/login", name="test authority")
         wait_http(f"{api}/readyz", name="twin API")
+        wait_http(f"{insar}/healthz", name="InSAR stand-in (no study areas)")
         wait_http(f"{web}/", name="web client")
         state.update({"web_url": web, "authority_url": authority, "api_url": api, "scope": SCOPE})
         (out / "state.json").write_text(json.dumps(state, indent=1, default=str) + "\n")

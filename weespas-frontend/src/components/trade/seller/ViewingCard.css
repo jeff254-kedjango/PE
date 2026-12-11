@@ -47,7 +47,7 @@
 
 .viewing-card__tab.is-active {
   background: var(--color-primary-soft, #eff6ff);
-  color: var(--color-primary, #2563eb);
+  color: var(--color-primary-text, #2563eb);
   font-weight: 600;
 }
 
@@ -111,7 +111,7 @@
   color: var(--color-text-secondary, #6b7280);
 }
 
-.viewing-card__state--empty { color: var(--color-text-muted, #9ca3af); font-style: italic; }
+.viewing-card__state--empty { color: var(--color-text-tertiary); font-style: italic; }
 
 .viewing-card__viewers {
   list-style: none;
@@ -228,7 +228,7 @@
   white-space: nowrap;
 }
 
-.viewing-card__viewer-sep { color: var(--color-text-muted, #9ca3af); font-weight: 400; }
+.viewing-card__viewer-sep { color: var(--color-text-tertiary); font-weight: 400; }
 
 .viewing-card__viewer-area {
   color: var(--color-text-secondary, #6b7280);
@@ -245,7 +245,7 @@
 
 .viewing-card__viewer-phone {
   font-size: var(--fs-xs, 12px);
-  color: var(--color-primary, #2563eb);
+  color: var(--color-primary-text, #2563eb);
   text-decoration: none;
 }
 .viewing-card__viewer-phone:hover { text-decoration: underline; }
@@ -341,8 +341,8 @@
 
 .viewing-card__promote-btn {
   padding: var(--space-2, 8px) var(--space-4, 16px);
-  background: var(--color-primary, #2563eb);
-  color: #fff;
+  background: var(--action-bg, #2563eb);
+  color: var(--action-fg);
   border: none;
   border-radius: var(--radius-md, 8px);
   font-size: var(--fs-sm, 14px);

@@ -34,7 +34,7 @@ import type { BasemapInfo } from "../../lib/workspace/basemap";
 import type { Bbox } from "../../lib/workspace/cities";
 import { indicesOutside } from "../../lib/workspace/clip";
 import type { LayerStates } from "../../lib/workspace/layers";
-import { IDENTITY_FILL_LAYER, TERRAIN_PROTOCOL, buildStyle, ownerOf, type IdentityCollection } from "../../lib/workspace/mapStyle";
+import { IDENTITY_FILL_LAYER, TERRAIN_PROTOCOL, buildStyle, describeStyle, type IdentityCollection } from "../../lib/workspace/mapStyle";
 import { BUILDING_RGB, SELECTED_RGB, type Theme } from "../../lib/workspace/palette";
 import { insarDeckLayers } from "./insarDeckLayers";
 import type { InsarOverlay } from "./insarOverlay";
@@ -426,9 +426,10 @@ export function WorkspaceMap({
       easeTo: (o: maplibregl.EaseToOptions) => mapRef.current?.easeTo(o),
       flyTo: (o: maplibregl.FlyToOptions) => mapRef.current?.flyTo(o),
       selected: () => selected.current.ref,
-      /** The style's drawn layers with the workspace layer each belongs to and whether it is visible. */
-      styleLayers: () => (mapRef.current?.getStyle().layers ?? []).map((l) => ({ id: l.id, type: l.type, owner: ownerOf(l as { metadata?: unknown }),
-        visible: (l.layout as { visibility?: string } | undefined)?.visibility !== "none" })),
+      /** The style's drawn layers as the MAP holds them now: the workspace layer each belongs to, the layers it also
+       *  needs, whether it is visible, and the current value of every paint property its opacity control drives. */
+      styleLayers: () => { const m = mapRef.current; if (!m) return [];
+        return describeStyle(m.getStyle()).map((l) => ({ ...l, paint: Object.fromEntries(l.opacity.map((p) => [p, m.getPaintProperty(l.id, p)])) })); },
       /** How many features of a style layer are drawn in the view now (0 when the layer is hidden or has none here). */
       rendered: (layerId: string) => { const m = mapRef.current; return m && m.getLayer(layerId) ? m.queryRenderedFeatures({ layers: [layerId] }).length : 0; },
       overlayLayers: () => ((overlayRef.current as unknown as { _deck?: { props: { layers: { id: string; props: { visible?: boolean } }[] } } } | null)?._deck?.props.layers ?? [])

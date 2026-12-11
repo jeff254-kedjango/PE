@@ -63,7 +63,9 @@ export function insarDeckLayers(o: InsarOverlay | null): unknown[] {
         } as never),
       ] : []),
 
-      // the InSAR reference point (⚓): the stable anchor every velocity is measured against
+      // the InSAR reference point (⚓): the stable anchor every velocity is measured against. Like every other layer
+      // here it is in the list only while it is on — "off" leaves no (empty) layer behind on the map.
+      ...(o.reference.length ? [
       new ScatterplotLayer({
         id: "reference-ring", data: o.reference, getPosition: (d: { position: [number, number, number] }) => d.position,
         getRadius: 9, radiusUnits: "pixels", stroked: true, filled: false,
@@ -74,6 +76,7 @@ export function insarDeckLayers(o: InsarOverlay | null): unknown[] {
         getText: () => "⚓", getSize: 16, sizeUnits: "pixels", getColor: [2, 132, 199, 255],
         getTextAnchor: "middle", getAlignmentBaseline: "center", parameters: { depthTest: false }, pickable: true,
       } as never),
+      ] : []),
 
       // shop pins: a dot on each shop's footprint; amber (off the data ramp). Clicking selects its building.
       ...(o.shops ? [

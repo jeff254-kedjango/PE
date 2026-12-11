@@ -46,7 +46,7 @@
   align-items: flex-start;
   gap: var(--space-3);
   padding: var(--space-3);
-  border: 1px solid rgba(2, 44, 34, 0.12);
+  border: 1px solid rgba(var(--ink-rgb), 0.12);
   border-radius: var(--radius-md, 8px);
   cursor: pointer;
 }
@@ -65,7 +65,7 @@
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md, 8px);
-  background: rgba(2, 44, 34, 0.05);
+  background: rgba(var(--ink-rgb), 0.05);
   font-size: 0.88rem;
   color: var(--color-text-primary);
 }
@@ -85,7 +85,7 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid rgba(2, 44, 34, 0.12);
+  border: 1px solid rgba(var(--ink-rgb), 0.12);
   border-radius: var(--radius-md, 8px);
 }
 
@@ -98,7 +98,7 @@
 .reach__tier-quota {
   font-size: 0.78rem;
   font-weight: var(--weight-semibold);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .reach__tier--spent .reach__tier-quota { color: var(--color-danger, #b3261e); }

@@ -8,7 +8,7 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-overlay, 400);
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(var(--scrim-rgb), 0.5);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   animation: fadeIn var(--duration-normal, 250ms) var(--ease-out);
@@ -112,7 +112,7 @@
   position: relative;
   width: 100%;
   aspect-ratio: 4 / 3;
-  background: var(--color-primary-dark, #011A14);
+  background: var(--media-backdrop, #011A14);
   overflow: hidden;
 }
 
@@ -146,7 +146,7 @@
   justify-content: center;
   width: 100%;
   height: 100%;
-  color: var(--color-text-muted, #9aa3ad);
+  color: var(--color-text-tertiary, #9aa3ad);
   background: var(--color-surface-alt, #eef1f4);
 }
 
@@ -338,7 +338,7 @@
   align-items: center;
   gap: var(--space-1, 4px);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  border: 1px solid rgba(var(--tint-rgb), 0.1);
   border-radius: var(--radius-full);
   background: transparent;
   color: var(--color-text-secondary);
@@ -350,7 +350,7 @@
 }
 
 .pd-actions__share:hover {
-  border-color: var(--color-primary);
+  border-color: var(--color-primary-border);
   color: var(--color-text);
 }
 
@@ -386,7 +386,7 @@
 }
 
 .pd-spec__icon {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .pd-spec__value {
@@ -488,7 +488,7 @@
 }
 
 .pd-confirm-cta small {
-  color: #475569;
+  color: var(--slate-600);
   font-size: var(--text-xs);
   margin-top: 2px;
 }
@@ -524,11 +524,12 @@
   font-family: var(--font-heading);
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
-  color: var(--color-text-inverse);
-  background: var(--color-primary);
+  color: var(--action-fg);
+  background: var(--action-bg);
   border-radius: var(--radius-full);
   text-decoration: none;
-  transition: opacity var(--duration-fast) var(--ease-out);
+  transition: opacity var(--duration-fast) var(--ease-out),
+    scale var(--press-duration) var(--ease-out);
   align-self: flex-start;
 }
 
@@ -557,17 +558,18 @@
   font-family: var(--font-heading);
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   background: transparent;
-  border: 1.5px solid var(--color-primary);
+  border: 1.5px solid var(--color-primary-border);
   border-radius: var(--radius-full);
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out),
+    scale var(--press-duration) var(--ease-out);
   align-self: flex-start;
 }
 .pd-location__risk-map:hover {
-  background: var(--color-primary);
-  color: var(--color-text-inverse);
+  background: var(--selected-bg);
+  color: var(--selected-fg);
 }
 
 .pd-location__approx {
@@ -590,7 +592,7 @@
   color: var(--color-text-tertiary);
   font-family: var(--font-body);
   font-size: var(--text-sm);
-  border: 1px dashed rgba(0, 0, 0, 0.1);
+  border: 1px dashed rgba(var(--tint-rgb), 0.1);
 }
 
 /* ---------- Agent card ---------- */
@@ -608,7 +610,7 @@
   height: 56px;
   border-radius: var(--radius-full);
   object-fit: cover;
-  background: var(--color-primary-light);
+  background: var(--media-placeholder-to);
   flex-shrink: 0;
 }
 
@@ -665,12 +667,12 @@
 }
 
 .pd-agent__cta--call {
-  background: var(--color-primary);
-  color: var(--color-text-inverse);
+  background: var(--action-bg);
+  color: var(--action-fg);
 }
 
 .pd-agent__cta--call:hover {
-  background: var(--color-primary-light);
+  background: var(--action-bg-hover);
 }
 
 .pd-agent__cta--whatsapp {
@@ -711,7 +713,7 @@
   aspect-ratio: 16 / 10;
   border-radius: var(--radius-md, 10px);
   overflow: hidden;
-  background: var(--color-primary-dark, #011A14);
+  background: var(--media-backdrop, #011A14);
   border: none;
   padding: 0;
   cursor: pointer;
@@ -863,7 +865,7 @@
 .pd-divider {
   width: 100%;
   height: 1px;
-  background: rgba(0, 0, 0, 0.06);
+  background: rgba(var(--tint-rgb), 0.06);
   border: none;
   margin: 0;
 }

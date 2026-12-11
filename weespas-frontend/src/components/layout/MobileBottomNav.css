@@ -14,7 +14,7 @@
   align-items: stretch;
   height: var(--bottom-nav-height, 64px);
   padding-bottom: var(--safe-area-bottom, env(safe-area-inset-bottom, 0px));
-  background: var(--color-primary, #022C22);
+  background: var(--nav-shell-bg, #022C22);
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow: 0 -2px 16px rgba(0, 0, 0, 0.25);
 }
@@ -38,7 +38,8 @@
   color: rgba(255, 255, 255, 0.5);
   text-decoration: none;
   position: relative;
-  transition: color var(--duration-fast, 150ms) var(--ease-out, ease-out);
+  transition: color var(--duration-fast, 150ms) var(--ease-out, ease-out),
+    scale var(--press-duration) var(--ease-out);
   -webkit-tap-highlight-color: transparent;
   user-select: none;
 }
@@ -49,7 +50,7 @@
 
 /* Active tab text + icon color */
 .bottom-nav__tab--active {
-  color: var(--color-accent, #BFFF00);
+  color: var(--color-accent-text, #BFFF00);
 }
 
 /* Electric Lime underline indicator */
@@ -62,7 +63,7 @@
   width: 32px;
   height: 3px;
   border-radius: 0 0 var(--radius-sm, 4px) var(--radius-sm, 4px);
-  background: var(--color-accent, #BFFF00);
+  background: var(--color-indicator, #BFFF00);
   animation: scaleIn var(--duration-fast, 150ms) var(--ease-out, ease-out);
 }
 
@@ -100,8 +101,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--color-accent, #BFFF00);
-  color: var(--color-primary, #022C22);
+  background: var(--cta-bg, #BFFF00);
+  color: var(--cta-fg, #022C22);
   font-family: var(--font-body, 'Nunito', sans-serif);
   font-size: 0.625rem; /* 10px */
   font-weight: 800;

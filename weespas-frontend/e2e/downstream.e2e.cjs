@@ -236,8 +236,13 @@ async function openRiskMapViaUi(page, isMobile) {
 /** A Weespas-style deep-link to one building (same format Weespas builds: ?wt&aoi&building). */
 async function focusBuilding(page, wt, buildingId) {
   await page.goto(`${INSAR_WEB}/?wt=${encodeURIComponent(wt)}&aoi=${FIXTURE.aoi}&building=${buildingId}`);
-  const side = page.locator('aside');
-  await expect(side.getByText(`Building #${buildingId}`)).toBeVisible({ timeout: 30_000 });
+  // The city workspace: the building's readings are in the Details panel (a side panel on a wide screen, the
+  // bottom sheet on a narrow one). `insar-building` is the selected study-area building's panel; the container
+  // returned is the whole Details panel, because the block and study-area statements sit beside it.
+  const building = page.getByTestId('insar-building');
+  await expect(building).toBeVisible({ timeout: 30_000 });
+  await expect(building.getByText(`Building #${buildingId}`).first()).toBeVisible();
+  const side = page.locator('aside[aria-label="Details"], [data-testid="sheet"]').filter({ has: building }).first();
   return side;
 }
 
@@ -355,8 +360,16 @@ test.describe('InSAR with a revoked Weespas session', () => {
     });
     const loginLoads = recordLoginLoads(page);
     await page.getByRole('button', { name: /Download CSV/ }).waitFor();
-    await page.locator('[aria-haspopup="listbox"]').first().click();     // the area picker
-    await page.getByRole('option', { selected: false }).first().getByRole('button').click();
+    // the area picker: now the study-area <select> of the workspace's layer panel (opened first when collapsed)
+    const picker = page.getByTestId('aoi-select');
+    if (!(await picker.isVisible())) {
+      const open = page.getByTestId('layers-open').or(page.getByTestId('sheet-tab-layers')).first();
+      await open.click();
+    }
+    const other = await picker.locator('option').evaluateAll(
+      (options, current) => options.map((o) => o.value).find((v) => v && v !== current), await picker.inputValue());
+    expect(other, 'a second study area to switch to').toBeTruthy();
+    await picker.selectOption(other);
     await expect(page.getByRole('alert')).toContainText('Your session has ended');
     await expect(page.getByRole('button', { name: /Download CSV/ })).toHaveCount(0);
 

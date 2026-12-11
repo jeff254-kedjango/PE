@@ -25,7 +25,7 @@
   display: flex;
   flex-direction: column;
   background: var(--color-surface, #fff);  /* OPAQUE — dialog surfaces must never be see-through */
-  border: 1px solid rgba(2, 44, 34, 0.1);
+  border: 1px solid rgba(var(--ink-rgb), 0.1);
   border-radius: var(--radius-lg, 16px);
   box-shadow: var(--shadow-card-hover, 0 12px 36px rgba(0, 0, 0, 0.18));
   overflow: hidden;
@@ -42,7 +42,7 @@
   align-items: center;
   justify-content: space-between;
   padding: var(--space-3, 12px) var(--space-4, 16px);
-  border-bottom: 1px solid rgba(2, 44, 34, 0.08);
+  border-bottom: 1px solid rgba(var(--ink-rgb), 0.08);
 }
 
 .qb-popover__header-left { display: inline-flex; align-items: center; gap: var(--space-2, 8px); }
@@ -65,7 +65,7 @@
   border-radius: var(--radius-full, 9999px);
   cursor: pointer;
 }
-.qb-popover__close:hover { background: rgba(0, 0, 0, 0.05); }
+.qb-popover__close:hover { background: rgba(var(--tint-rgb), 0.05); }
 
 .qb-popover__body {
   padding: var(--space-3, 12px) var(--space-4, 16px);
@@ -90,14 +90,14 @@
 .qb-search__input {
   width: 100%;
   padding: 8px 30px 8px 32px;  /* room for the leading icon + trailing clear button */
-  border: 1px solid rgba(2, 44, 34, 0.15);
+  border: 1px solid rgba(var(--ink-rgb), 0.15);
   border-radius: var(--radius-full, 9999px);
   font-size: var(--text-sm, 0.875rem);
   font-family: inherit;
   color: var(--color-text, #1a1a1a);
-  background: #fff;
+  background: var(--color-surface);
 }
-.qb-search__input:focus { outline: 2px solid var(--color-primary, #022c22); outline-offset: 0; }
+.qb-search__input:focus { outline: 2px solid var(--focus-ring-color, #022c22); outline-offset: 0; }
 /* Hide the native search "x" clear — we render our own for a consistent look. */
 .qb-search__input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
 .qb-search__clear {
@@ -114,7 +114,7 @@
   border-radius: var(--radius-full, 9999px);
   cursor: pointer;
 }
-.qb-search__clear:hover { background: rgba(0, 0, 0, 0.06); }
+.qb-search__clear:hover { background: rgba(var(--tint-rgb), 0.06); }
 
 .qb-section__title {
   display: inline-flex;
@@ -135,31 +135,32 @@
 .qb-field input {
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid rgba(2, 44, 34, 0.15);
+  border: 1px solid rgba(var(--ink-rgb), 0.15);
   border-radius: var(--radius-sm, 6px);
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-text, #1a1a1a);
-  background: #fff;
+  background: var(--color-surface);
 }
-.qb-field input:focus { outline: 2px solid var(--color-primary, #022c22); outline-offset: 0; }
+.qb-field input:focus { outline: 2px solid var(--focus-ring-color, #022c22); outline-offset: 0; }
 
 .qb-chips { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); }
 .qb-chip {
   padding: 5px 11px;
-  border: 1px solid rgba(2, 44, 34, 0.15);
+  border: 1px solid rgba(var(--ink-rgb), 0.15);
   border-radius: var(--radius-full, 9999px);
-  background: #fff;
+  background: var(--color-surface);
   color: var(--color-text, #1a1a1a);
   font-size: var(--text-xs, 0.75rem);
   cursor: pointer;
   transition: background var(--duration-fast, 150ms) var(--ease-out, ease),
-    border-color var(--duration-fast, 150ms) var(--ease-out, ease);
+    border-color var(--duration-fast, 150ms) var(--ease-out, ease),
+    scale var(--press-duration) var(--ease-out);
 }
-.qb-chip:hover { border-color: rgba(2, 44, 34, 0.3); }
+.qb-chip:hover { border-color: rgba(var(--ink-rgb), 0.3); }
 .qb-chip.active {
-  background: var(--color-primary, #022c22);
-  border-color: var(--color-primary, #022c22);
-  color: var(--color-text-inverse, #fff);
+  background: var(--selected-bg, #022c22);
+  border-color: var(--selected-bg, #022c22);
+  color: var(--selected-fg, #fff);
 }
 
 .qb-popover__footer {
@@ -168,7 +169,7 @@
   justify-content: space-between;
   gap: var(--space-3, 12px);
   padding: var(--space-3, 12px) var(--space-4, 16px);
-  border-top: 1px solid rgba(2, 44, 34, 0.08);
+  border-top: 1px solid rgba(var(--ink-rgb), 0.08);
 }
 
 .qb-popover__clear {
@@ -189,13 +190,13 @@
   padding: 8px 18px;
   border: none;
   border-radius: var(--radius-full, 9999px);
-  background: var(--color-primary, #022c22);
-  color: var(--color-text-inverse, #fff);
+  background: var(--action-bg, #022c22);
+  color: var(--action-fg, #fff);
   font-size: var(--text-sm, 0.875rem);
   font-weight: var(--weight-semibold, 600);
   cursor: pointer;
 }
-.qb-popover__apply:hover { background: var(--color-primary-light, #064e3b); }
+.qb-popover__apply:hover { background: var(--action-bg-hover, #064e3b); }
 
 .qb-popover__badge {
   display: inline-flex;

@@ -116,7 +116,7 @@ export function IconButton({ label, onClick, pressed, children, testId, disabled
   return (
     <button type="button" onClick={onClick} aria-label={label} title={label} aria-pressed={pressed} data-testid={testId} disabled={disabled}
       className={[
-        "grid h-9 min-w-9 place-items-center rounded-md border px-2 text-xs transition-colors motion-reduce:transition-none max-lg:h-10 max-lg:min-w-10",
+        "grid h-9 min-w-9 place-items-center rounded-md border px-2 text-xs transition-[color,background-color,border-color,transform] duration-150 motion-reduce:transition-none enabled:active:scale-95 motion-reduce:enabled:active:scale-100 max-lg:h-10 max-lg:min-w-10",
         "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-signal-cyan disabled:cursor-not-allowed disabled:opacity-40",
         pressed ? "border-signal-cyan bg-signal-cyan/15 text-signal-cyan" : "border-wire-600 bg-ink-900/90 text-slate-200 hover:border-signal-cyan hover:text-white",
         className,

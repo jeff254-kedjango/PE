@@ -1,0 +1,401 @@
+/* ==========================================================================
+   INTERACTION SYSTEM — one interaction language for both themes.
+
+   Everything here is opt-in through a class or an attribute hook; there is no
+   blanket `button {}` or `svg {}` rule. The hooks:
+
+     .ui-press                       press feedback (also granted to the shared button
+                                     families listed under PRESS below)
+     :focus-visible                  one ring, drawn in the focus tokens of the surface
+                                     the control sits on (zero specificity: a component's
+                                     own ring still wins)
+     disabled / aria-disabled        one "unavailable" look
+     aria-busy="true" (on a control) one "working" look
+     data-feedback="success"         a single pop, set by code AFTER the app has confirmed
+                                     the action (never optimistically) — see
+                                     hooks/useSuccessFeedback.ts
+     data-icon-motion="…"            small, meaning-related motion for icon controls
+
+   Motion rules: only `scale` / `rotate` / `translate` / `transform` / `opacity`
+   are animated (compositor-only, no layout); nothing loops at rest; hover-only
+   effects sit behind `@media (hover: hover)` so they never stick on touch; and
+   every animation has a reduced-motion rule at the bottom of this file (state
+   is still shown there — by colour, icon and ARIA — just without movement).
+   ========================================================================== */
+
+:root {
+  --press-scale: 0.97;
+  --press-duration: 120ms;
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --disabled-opacity: 0.55;
+  --busy-opacity: 0.7;
+}
+
+/* ── FOCUS ─────────────────────────────────────────────────────────────────
+   Two tones: the ring in --focus-ring-color, and a halo in --focus-ring-halo
+   (the colour of the surface behind the control), so the ring survives navy,
+   cream, blue and red. The halo is a box-shadow at zero specificity: a control
+   that already has its own shadow keeps it and shows the ring alone. */
+:where(
+  a[href],
+  button,
+  input,
+  select,
+  textarea,
+  summary,
+  [role="button"],
+  [role="tab"],
+  [role="radio"],
+  [role="checkbox"],
+  [role="switch"],
+  [role="menuitem"],
+  [role="menuitemradio"],
+  [role="option"],
+  [tabindex]:not([tabindex="-1"])
+):focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  box-shadow: 0 0 0 calc(var(--focus-ring-offset) + var(--focus-ring-width) + 2px) var(--focus-ring-halo);
+}
+
+/* Explicit hook, for anything focusable that the list above cannot see. */
+.ui-focus:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* ── PRESS ─────────────────────────────────────────────────────────────────
+   The standalone `scale` property is used (not `transform`) so it composes with
+   whatever transform a component already uses for placement or hover lift. */
+:where(
+  .ui-press,
+  .btn,
+  .secondary-button,
+  .primary-button,
+  .navbar__icon-btn,
+  .navbar__link--cta,
+  .navbar__hamburger,
+  .navbar__mobile-search,
+  .drawer__close,
+  .drawer__link,
+  .drawer__sublink,
+  .bottom-nav__tab,
+  .login-submit,
+  .register-submit,
+  .login-social__btn,
+  .register-social__btn,
+  .code-entry__submit,
+  .footer__submit,
+  .footer__social,
+  .save-search-btn,
+  .favorite-btn,
+  .dismiss-btn,
+  .pagination__btn,
+  .view-toggle__btn,
+  .content-mode-toggle__btn,
+  .feed-kind-toggle__btn,
+  .toggle-pill,
+  .search-filter__trigger,
+  .search-filter__locate,
+  .adv-modal__apply,
+  .adv-modal__reset,
+  .adv-toggle-chip,
+  .confirm-dialog__cancel,
+  .confirm-dialog__delete,
+  .role-app-modal__submit,
+  .deletion-request-modal__submit,
+  .sf-modal__submit,
+  .proscale__cta,
+  .tier-card,
+  .profile-btn,
+  .prefs-chip,
+  .prefs-secondary-btn,
+  .product-card__action,
+  .product-feed__cta,
+  .quick-buy-card__cart,
+  .flash-sale-card__buy,
+  .quick-buys__nav-btn,
+  .flash-sales__nav-btn,
+  .quick-buys__filter-btn,
+  .qb-chip,
+  .qb-popover__apply,
+  .storefront__follow,
+  .storefront__card-btn,
+  .shop-hovercard__btn,
+  .comment-thread__send,
+  .composer__shop-cta,
+  .trade-page__cta,
+  .trade-page__rail-btn,
+  .seller-btn,
+  .stock-control__step,
+  .ranking-card__cta-btn,
+  .viewing-card__promote-btn,
+  .low-stock-card__restock,
+  .bulk-stock__submit,
+  .market-detail__visit,
+  .markets-page__chip,
+  .map-popup__cta,
+  .map-popup__directions,
+  .pd-agent__cta,
+  .pd-location__directions,
+  .pd-location__risk-map,
+  .ap-action-btn,
+  .ap-back,
+  .cc-action,
+  .cc-agent-btn,
+  .favorites-empty__cta,
+  .route-error__retry,
+  .rp-arrow,
+  .shorts-shelf__nav-btn,
+  .stats-action-btn,
+  .theme-switch__item
+) {
+  transition: scale var(--press-duration) var(--ease-out);
+}
+
+:where(
+  .ui-press,
+  .btn,
+  .secondary-button,
+  .primary-button,
+  .navbar__icon-btn,
+  .navbar__link--cta,
+  .navbar__hamburger,
+  .navbar__mobile-search,
+  .drawer__close,
+  .drawer__link,
+  .drawer__sublink,
+  .bottom-nav__tab,
+  .login-submit,
+  .register-submit,
+  .login-social__btn,
+  .register-social__btn,
+  .code-entry__submit,
+  .footer__submit,
+  .footer__social,
+  .save-search-btn,
+  .favorite-btn,
+  .dismiss-btn,
+  .pagination__btn,
+  .view-toggle__btn,
+  .content-mode-toggle__btn,
+  .feed-kind-toggle__btn,
+  .toggle-pill,
+  .search-filter__trigger,
+  .search-filter__locate,
+  .adv-modal__apply,
+  .adv-modal__reset,
+  .adv-toggle-chip,
+  .confirm-dialog__cancel,
+  .confirm-dialog__delete,
+  .role-app-modal__submit,
+  .deletion-request-modal__submit,
+  .sf-modal__submit,
+  .proscale__cta,
+  .tier-card,
+  .profile-btn,
+  .prefs-chip,
+  .prefs-secondary-btn,
+  .product-card__action,
+  .product-feed__cta,
+  .quick-buy-card__cart,
+  .flash-sale-card__buy,
+  .quick-buys__nav-btn,
+  .flash-sales__nav-btn,
+  .quick-buys__filter-btn,
+  .qb-chip,
+  .qb-popover__apply,
+  .storefront__follow,
+  .storefront__card-btn,
+  .shop-hovercard__btn,
+  .comment-thread__send,
+  .composer__shop-cta,
+  .trade-page__cta,
+  .trade-page__rail-btn,
+  .seller-btn,
+  .stock-control__step,
+  .ranking-card__cta-btn,
+  .viewing-card__promote-btn,
+  .low-stock-card__restock,
+  .bulk-stock__submit,
+  .market-detail__visit,
+  .markets-page__chip,
+  .map-popup__cta,
+  .map-popup__directions,
+  .pd-agent__cta,
+  .pd-location__directions,
+  .pd-location__risk-map,
+  .ap-action-btn,
+  .ap-back,
+  .cc-action,
+  .cc-agent-btn,
+  .favorites-empty__cta,
+  .route-error__retry,
+  .rp-arrow,
+  .shorts-shelf__nav-btn,
+  .stats-action-btn,
+  .theme-switch__item
+):active:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) {
+  scale: var(--press-scale);
+}
+
+/* ── DISABLED / BUSY ───────────────────────────────────────────────────────
+   Zero specificity: a component that already styles its disabled state keeps it. */
+:where(button, input, select, textarea):disabled,
+:where(button, a, [role="button"])[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+:where(button):disabled {
+  opacity: var(--disabled-opacity);
+}
+
+/* "Working": only on controls — aria-busy on a region (a loading panel) is not a button state. */
+:where(button, a, [role="button"])[aria-busy="true"] {
+  cursor: progress;
+  opacity: var(--busy-opacity);
+}
+
+/* ── SUCCESS FEEDBACK ──────────────────────────────────────────────────────
+   One pop when code sets data-feedback="success" after a confirmed action. The
+   hook removes the attribute again, so the animation can replay next time. */
+@keyframes ui-success-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.1); }
+  70% { transform: scale(0.98); }
+  100% { transform: scale(1); }
+}
+
+[data-feedback="success"] {
+  animation: ui-success-pop 420ms var(--ease-out) 1;
+}
+
+/* Hearts keep their own pop (animations.css → heartPop) on the glyph, so the control
+   itself stays still: one animation per confirmation, never two. */
+[data-feedback="success"][data-feedback-kind="heart"] {
+  animation: none;
+}
+
+/* ── ICON CONTROLS ─────────────────────────────────────────────────────────
+   Small motion that says what the control does. Hover-only parts are gated on a
+   hover-capable pointer; press parts work everywhere. Nothing runs at rest. */
+[data-icon-motion] svg {
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+/* Bell: a single ring. */
+@keyframes ui-bell-ring {
+  0%, 100% { transform: rotate(0); }
+  25% { transform: rotate(-14deg); }
+  55% { transform: rotate(10deg); }
+  80% { transform: rotate(-4deg); }
+}
+
+[data-icon-motion="bell"] svg {
+  transform-origin: 50% 10%;
+}
+
+[data-icon-motion="bell"]:focus-visible svg {
+  animation: ui-bell-ring 520ms var(--ease-out) 1;
+}
+
+/* Search: the lens leans in. Share: the glyph sends up-and-out. Cart: it tips forward.
+   Close: a quarter turn. Menu: the bars spread. (Expand / collapse chevrons already rotate
+   with aria-expanded in their own components — Navbar.css, PropertyGallery.css.) */
+[data-icon-motion="search"]:active svg {
+  transform: scale(0.9);
+}
+
+[data-icon-motion="share"]:active svg {
+  transform: translate(2px, -2px);
+}
+
+[data-icon-motion="cart"]:active svg {
+  transform: translateX(2px) rotate(-8deg);
+}
+
+[data-icon-motion="close"]:active svg {
+  transform: rotate(90deg) scale(0.9);
+}
+
+[data-icon-motion="menu"] > span {
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+[data-icon-motion="menu"]:active > span:first-child {
+  transform: translateY(-2px);
+}
+
+[data-icon-motion="menu"]:active > span:last-child {
+  transform: translateY(2px);
+}
+
+@media (hover: hover) {
+  [data-icon-motion="bell"]:hover svg {
+    animation: ui-bell-ring 520ms var(--ease-out) 1;
+  }
+
+  [data-icon-motion="search"]:hover svg {
+    transform: scale(1.1) rotate(-8deg);
+  }
+
+  [data-icon-motion="share"]:hover svg {
+    transform: translate(1px, -1px);
+  }
+
+  [data-icon-motion="cart"]:hover svg {
+    transform: translateX(1px);
+  }
+
+  [data-icon-motion="close"]:hover svg {
+    transform: rotate(90deg);
+  }
+
+  [data-icon-motion="menu"]:hover > span:first-child {
+    transform: translateY(-1px);
+  }
+
+  [data-icon-motion="menu"]:hover > span:last-child {
+    transform: translateY(1px);
+  }
+}
+
+/* ── THEME SWITCH ──────────────────────────────────────────────────────────
+   theme/theme.ts sets data-theme-switching on <html> for the frame in which the theme attribute
+   changes. With transitions suspended for that frame the whole page changes colour at once — no
+   element lags behind in a 250 ms cross-fade because it happens to declare `transition: all`.
+   Nothing is animated, reloaded or remounted; the attribute is removed two frames later. */
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
+}
+
+/* ── REDUCED MOTION ────────────────────────────────────────────────────────
+   reset.css already collapses every animation and transition to ~0ms. These
+   rules go further and remove the movement itself, so nothing jumps even for
+   one frame. The state each one signalled is still carried by colour, the icon
+   swap and ARIA (aria-pressed / aria-expanded / aria-busy / the live toast). */
+@media (prefers-reduced-motion: reduce) {
+  /* same pseudo-classes as the press rule above, so this later rule wins at equal specificity */
+  :where(.ui-press, [class]):active:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) {
+    scale: none;
+  }
+
+  [data-feedback="success"],
+  [data-icon-motion="bell"]:hover svg,
+  [data-icon-motion="bell"]:focus-visible svg {
+    animation: none;
+  }
+
+  [data-icon-motion] svg,
+  [data-icon-motion="menu"] > span,
+  [data-icon-motion]:hover svg,
+  [data-icon-motion]:active svg,
+  [data-icon-motion="menu"]:hover > span,
+  [data-icon-motion="menu"]:active > span {
+    transform: none;
+    transition: none;
+  }
+}

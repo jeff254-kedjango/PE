@@ -26,8 +26,8 @@
   width: 76px;
   height: 76px;
   border-radius: var(--radius-full);
-  background: var(--color-primary);
-  color: var(--color-accent);
+  background: var(--fill-strong);
+  color: var(--color-accent-text);
   margin-bottom: var(--space-4);
 }
 
@@ -35,7 +35,7 @@
   font-family: var(--font-heading);
   font-size: clamp(var(--text-2xl), 4vw, var(--text-4xl));
   font-weight: var(--weight-bold);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   margin-bottom: var(--space-3);
   letter-spacing: -0.02em;
 }

@@ -33,7 +33,7 @@
   font-family: var(--font-heading);
   font-size: var(--text-2xl);
   font-weight: var(--weight-bold);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   text-decoration: none;
   letter-spacing: -0.02em;
   display: inline-block;
@@ -80,14 +80,14 @@
   font-weight: var(--weight-medium);
   /* #4b5563 rather than the secondary/tertiary text tokens: those measure 4.4:1 and 2.5:1 here
      (WCAG AA needs 4.5:1). Scoped to the auth screens; the tokens themselves are unchanged. */
-  color: #4b5563;
+  color: var(--gray-600);
   cursor: pointer;
   transition: all var(--duration-fast) var(--ease-out);
 }
 
 .login-toggle__btn--active {
   background: var(--color-bg-white);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   box-shadow: var(--shadow-sm);
   font-weight: var(--weight-semibold);
 }
@@ -141,14 +141,14 @@
   font-family: var(--font-body);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
-  color: #4b5563;
+  color: var(--gray-600);
   pointer-events: none;
 }
 
 .login-field__input {
   width: 100%;
   padding: var(--space-3) var(--space-4);
-  border: 1.5px solid rgba(2, 44, 34, 0.12);
+  border: 1.5px solid rgba(var(--ink-rgb), 0.12);
   border-radius: var(--radius-md);
   font-family: var(--font-body);
   font-size: var(--text-base);
@@ -164,8 +164,8 @@
 }
 
 .login-field__input:focus {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px rgba(2, 44, 34, 0.08);
+  border-color: var(--color-primary-border);
+  box-shadow: 0 0 0 3px rgba(var(--ink-rgb), 0.08);
 }
 
 .login-field__input--prefixed {
@@ -189,14 +189,14 @@
   font-family: var(--font-body);
   font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   cursor: pointer;
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
 .login-field__toggle:hover {
-  color: var(--color-primary-light);
+  color: var(--color-primary-text-hover);
 }
 
 /* ── OTP info ── */
@@ -218,24 +218,25 @@
   padding: var(--space-3) var(--space-6);
   border: none;
   border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-text-inverse);
+  background: var(--action-bg);
+  color: var(--action-fg);
   font-family: var(--font-heading);
   font-size: var(--text-base);
   font-weight: var(--weight-semibold);
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out),
-              transform var(--duration-fast) var(--ease-out);
+              transform var(--duration-fast) var(--ease-out),
+    scale var(--press-duration) var(--ease-out);
   margin-top: var(--space-2);
 }
 
 .login-submit:hover:not(:disabled) {
-  background: var(--color-primary-light);
+  background: var(--action-bg-hover);
   transform: translateY(-1px);
 }
 
 .login-submit:active:not(:disabled) {
-  background: var(--color-primary-dark);
+  background: var(--action-bg-active);
   transform: translateY(0);
 }
 
@@ -259,7 +260,7 @@
 }
 
 .login-resend:hover:not(:disabled) {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .login-resend:disabled {
@@ -271,8 +272,8 @@
 /* ── Dev OTP badge (only visible in debug mode) ── */
 /* Guidance that is not an error (e.g. "verify your phone to continue"). */
 .login-notice {
-  background: rgba(2, 44, 34, 0.05);
-  border: 1px solid rgba(2, 44, 34, 0.18);
+  background: rgba(var(--ink-rgb), 0.05);
+  border: 1px solid rgba(var(--ink-rgb), 0.18);
   border-radius: var(--radius-md);
   padding: var(--space-3) var(--space-4);
   margin-bottom: var(--space-4);
@@ -301,12 +302,12 @@
   content: '';
   flex: 1;
   height: 1px;
-  background: rgba(2, 44, 34, 0.1);
+  background: rgba(var(--ink-rgb), 0.1);
 }
 
 .login-divider span {
   font-size: var(--text-xs);
-  color: #4b5563;
+  color: var(--gray-600);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   font-weight: var(--weight-medium);
@@ -326,7 +327,7 @@
   justify-content: center;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
-  border: 1.5px solid rgba(2, 44, 34, 0.12);
+  border: 1.5px solid rgba(var(--ink-rgb), 0.12);
   border-radius: var(--radius-md);
   background: var(--color-bg-white);
   font-family: var(--font-heading);
@@ -336,11 +337,12 @@
   cursor: pointer;
   transition: border-color var(--duration-fast) var(--ease-out),
               box-shadow var(--duration-fast) var(--ease-out),
-              transform var(--duration-fast) var(--ease-out);
+              transform var(--duration-fast) var(--ease-out),
+    scale var(--press-duration) var(--ease-out);
 }
 
 .login-social__btn:hover {
-  border-color: rgba(2, 44, 34, 0.25);
+  border-color: rgba(var(--ink-rgb), 0.25);
   box-shadow: var(--shadow-sm);
   transform: translateY(-1px);
 }
@@ -358,7 +360,7 @@
 }
 
 .login-footer__link {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-weight: var(--weight-semibold);
   text-decoration: none;
 }

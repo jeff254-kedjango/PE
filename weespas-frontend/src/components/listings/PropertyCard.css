@@ -10,7 +10,7 @@
   background: var(--color-bg-white);
   border-radius: var(--radius-lg);
   padding: var(--space-5);
-  border: 1px solid rgba(2, 44, 34, 0.08);
+  border: 1px solid rgba(var(--ink-rgb), 0.08);
   box-shadow: var(--shadow-card);
   cursor: pointer;
   transition: all var(--duration-fast) var(--ease-out);
@@ -20,7 +20,7 @@
 
 .property-card:hover {
   transform: translateY(-4px);
-  border-color: var(--color-primary-light);
+  border-color: var(--color-primary-border-hover);
   box-shadow: var(--shadow-card-hover);
 }
 
@@ -30,7 +30,7 @@
   width: 100%;
   aspect-ratio: 16 / 10;
   border-radius: var(--radius-lg);
-  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-light));
+  background: linear-gradient(135deg, var(--media-placeholder-from), var(--media-placeholder-to));
   display: grid;
   place-items: center;
   overflow: hidden;
@@ -84,7 +84,7 @@
 
 .property-card__location svg {
   flex-shrink: 0;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   opacity: 0.85;
 }
 
@@ -117,7 +117,7 @@
 
 .tag {
   display: inline-flex;
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   background: var(--color-accent-muted);
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-full);
@@ -169,7 +169,7 @@
 }
 
 .property-card__footer strong {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-family: var(--font-heading);
   font-weight: var(--weight-bold);
 }

@@ -28,7 +28,7 @@
   display: flex;
   flex-direction: column;
   background: var(--color-bg-white);
-  border: 1px solid rgba(2, 44, 34, 0.08);
+  border: 1px solid rgba(var(--ink-rgb), 0.08);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
   /* Below the navbar and below the storefront panel (z-modal:1000, which intentionally
@@ -42,7 +42,7 @@
   flex-direction: column;
   gap: 4px;
   padding: var(--space-4) var(--space-4) var(--space-3);
-  border-bottom: 1px solid rgba(2, 44, 34, 0.07);
+  border-bottom: 1px solid rgba(var(--ink-rgb), 0.07);
 }
 
 /* Title on the left, the search toggle pinned to the far right (the spec's #7 placement). */
@@ -79,10 +79,10 @@
   border-radius: var(--radius-full, 9999px);
   cursor: pointer;
 }
-.trending-rail__search-btn:hover { background: rgba(0, 0, 0, 0.05); }
-.trending-rail__search-btn.is-active { color: var(--color-primary, #022c22); }
+.trending-rail__search-btn:hover { background: rgba(var(--tint-rgb), 0.05); }
+.trending-rail__search-btn.is-active { color: var(--color-primary-text, #022c22); }
 .trending-rail__search-btn:focus-visible {
-  outline: 2px solid var(--color-primary, #022c22);
+  outline: 2px solid var(--focus-ring-color, #022c22);
   outline-offset: 1px;
 }
 
@@ -101,7 +101,7 @@
 .trending-rail__search-input {
   width: 100%;
   padding: 6px 10px 6px 28px;  /* room for the leading icon */
-  border: 1px solid rgba(2, 44, 34, 0.15);
+  border: 1px solid rgba(var(--ink-rgb), 0.15);
   border-radius: var(--radius-full, 9999px);
   font-size: 0.8rem;
   font-family: inherit;
@@ -109,7 +109,7 @@
   background: var(--color-bg-white, #fff);
 }
 .trending-rail__search-input:focus {
-  outline: 2px solid var(--color-primary, #022c22);
+  outline: 2px solid var(--focus-ring-color, #022c22);
   outline-offset: 0;
 }
 /* Hide the native search "x" — the toggle in the head owns clear/close. */
@@ -160,7 +160,7 @@
 .trending-rail__placeholder-title {
   font-size: 0.82rem;
   font-weight: var(--weight-semibold);
-  color: var(--color-text-primary, #111827);
+  color: var(--color-text-strong);
 }
 
 .trending-rail__placeholder-sub {
@@ -283,7 +283,7 @@
 }
 
 .trending-rail__card:focus-visible {
-  outline: 2px solid var(--cat-accent, var(--color-primary));
+  outline: 2px solid var(--cat-accent, var(--focus-ring-color));
   outline-offset: 2px;
 }
 
@@ -367,11 +367,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--color-accent, #bfff00);
+  color: var(--color-accent-text, #bfff00);
   /* The whole card is the click target; the glyph must not intercept the press or hover. */
   pointer-events: none;
   /* A subtle dark outline keeps the bright accent glyph legible on any category tint. */
-  filter: drop-shadow(0 0 1px rgba(2, 44, 34, 0.45));
+  filter: drop-shadow(0 0 1px rgba(var(--ink-shadow-rgb), 0.45));
 }
 
 /* Respect reduced-motion: no swap-in animation (the rotation itself is also frozen in the hook, so

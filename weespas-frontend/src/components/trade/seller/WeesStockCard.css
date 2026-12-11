@@ -17,7 +17,7 @@
   padding: var(--space-4, 16px);
   border: 1px solid var(--color-border, #e5e7eb);
   border-radius: 16px;
-  background: var(--color-surface, #ffffff);
+  background: var(--color-surface-promo);
 }
 
 .weesstock-card__head {
@@ -86,7 +86,7 @@
 }
 
 .weesstock-card__listed input[type='checkbox']:focus-visible {
-  outline: 2px solid var(--color-primary, #2563eb);
+  outline: 2px solid var(--focus-ring-color, #2563eb);
   outline-offset: 2px;
 }
 
@@ -276,7 +276,7 @@
 .weesstock-card__bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--color-primary, #2563eb);
+  background: var(--fill-strong, #2563eb);
   /* Width is the only animated property (compositor-friendly); a bar that snaps between
      refreshes reads as a glitch rather than as progress. */
   transition: width 240ms ease-out;
@@ -325,7 +325,7 @@
    doesn't compete with the fields that DO count. */
 .weesstock-card__fact-note {
   font-style: italic;
-  color: var(--color-text-muted, #9ca3af);
+  color: var(--color-text-tertiary);
 }
 
 .weesstock-card__footnote {

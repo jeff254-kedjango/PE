@@ -15,6 +15,7 @@ import MegaMenu from './MegaMenu';
 import NavbarSearch from './NavbarSearch';
 import NotificationBell from './NotificationBell';
 import ProfileMenu from './ProfileMenu';
+import ThemeSwitch from '../ui/ThemeSwitch';
 import './Navbar.css';
 
 const Navbar: React.FC = () => {
@@ -199,6 +200,10 @@ const Navbar: React.FC = () => {
               </button>
             </div>
 
+            {/* Theme: Light / Sunset (Dark). Here, not in the profile menu, so anonymous visitors
+                (including on /login and /register) can reach it. */}
+            <ThemeSwitch variant="menu" triggerClassName="navbar__icon-btn" />
+
             {isAuthenticated ? (
               <ProfileMenu user={user} pendingBadge={adminPendingTotal} />
             ) : (
@@ -232,6 +237,7 @@ const Navbar: React.FC = () => {
               className="navbar__mobile-search"
               onClick={() => setSearchOpen(true)}
               aria-label="Search"
+              data-icon-motion="search"
             >
               <Icon name="search" size={22} />
             </button>
@@ -241,6 +247,9 @@ const Navbar: React.FC = () => {
               className="navbar__hamburger"
               onClick={() => setDrawerOpen(true)}
               aria-label="Open menu"
+              aria-haspopup="dialog"
+              aria-expanded={drawerOpen}
+              data-icon-motion="menu"
             >
               <span className="navbar__hamburger-line" />
               <span className="navbar__hamburger-line" />
@@ -264,6 +273,7 @@ const Navbar: React.FC = () => {
             className="drawer__close"
             onClick={() => setDrawerOpen(false)}
             aria-label="Close menu"
+            data-icon-motion="close"
           >
             <Icon name="x" size={24} />
           </button>
@@ -382,6 +392,11 @@ const Navbar: React.FC = () => {
             </>
           )}
         </nav>
+
+        <div className="drawer__theme">
+          <span className="drawer__theme-label">Theme</span>
+          <ThemeSwitch variant="inline" />
+        </div>
 
         <div className="drawer__footer">
           <p>+254 713 083 378</p>

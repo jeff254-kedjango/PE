@@ -26,15 +26,15 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid rgba(2, 44, 34, 0.08);
+  border: 1px solid rgba(var(--ink-rgb), 0.08);
   border-radius: var(--radius-md, 8px);
   background: var(--color-bg-white, #fff);
 }
 
 /* Unread: a left accent rail + slightly stronger surface — clearly "new" without shouting. */
 .inbox__row--unread {
-  border-left: 3px solid var(--color-primary);
-  background: rgba(2, 44, 34, 0.03);
+  border-left: 3px solid var(--color-primary-border);
+  background: rgba(var(--ink-rgb), 0.03);
 }
 
 .inbox__meta {
@@ -55,7 +55,7 @@
 
 .inbox__row--unread .inbox__title::after {
   content: '•';
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   margin-left: var(--space-2);
 }
 

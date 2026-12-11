@@ -49,7 +49,7 @@
   height: 64px;
   border-radius: var(--radius-full);
   background: var(--color-accent-muted);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -87,7 +87,7 @@
 }
 
 .admin-feature-list li svg {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   flex-shrink: 0;
 }
 
@@ -157,7 +157,7 @@
 }
 .featured-row__expiry {
   font-size: var(--text-xs);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-weight: var(--weight-medium);
 }
 .featured-row__actions {

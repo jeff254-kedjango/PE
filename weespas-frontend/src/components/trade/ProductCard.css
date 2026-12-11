@@ -11,7 +11,7 @@
   text-align: left;
   background: var(--color-bg-white);
   border-radius: var(--radius-lg);
-  border: 1px solid rgba(2, 44, 34, 0.08);
+  border: 1px solid rgba(var(--ink-rgb), 0.08);
   box-shadow: var(--shadow-card);
   width: 100%;
   font-family: var(--font-body);
@@ -26,7 +26,7 @@
 /* A sponsored post carries a subtle accent border in addition to its explicit "Boosted" label
    (the label is the contract; this is reinforcement). */
 .product-card--sponsored {
-  border-color: var(--color-accent, #c08a2d);
+  border-color: var(--color-accent-border, #c08a2d);
 }
 
 /* ── Header: seller identity ── */
@@ -52,7 +52,7 @@
   height: 40px;
   flex-shrink: 0;
   border-radius: var(--radius-full, 999px);
-  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-light));
+  background: linear-gradient(135deg, var(--media-placeholder-from), var(--media-placeholder-to));
   color: var(--color-text-inverse);
   font-weight: var(--weight-bold);
   font-size: 1.1rem;
@@ -115,14 +115,14 @@
 }
 
 .product-card__boosted {
-  background: var(--color-accent, #c08a2d);
+  background: var(--cta-bg, #c08a2d);
   color: #fff;
   text-transform: capitalize;
 }
 
 .product-card__selling-now {
-  background: var(--color-primary);
-  color: var(--color-text-inverse);
+  background: var(--fill-strong);
+  color: var(--fill-strong-fg);
   font-weight: var(--weight-semibold);
 }
 
@@ -140,7 +140,7 @@
   position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
-  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-light));
+  background: linear-gradient(135deg, var(--media-placeholder-from), var(--media-placeholder-to));
   display: grid;
   place-items: center;
   overflow: hidden;
@@ -200,7 +200,7 @@
   flex-shrink: 0;
   font-size: 1.05rem;
   font-weight: var(--weight-bold);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   white-space: nowrap;
 }
 
@@ -236,7 +236,7 @@
   padding: 0;
   font: inherit;
   font-weight: var(--weight-semibold);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   cursor: pointer;
 }
 
@@ -250,7 +250,7 @@
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-2) var(--space-3);
-  border-top: 1px solid rgba(2, 44, 34, 0.07);
+  border-top: 1px solid rgba(var(--ink-rgb), 0.07);
 }
 
 .product-card__action {
@@ -270,11 +270,12 @@
   color: var(--color-text-secondary);
   transition:
     background var(--duration-fast) var(--ease-out),
-    color var(--duration-fast) var(--ease-out);
+    color var(--duration-fast) var(--ease-out),
+    scale var(--press-duration) var(--ease-out);
 }
 
 .product-card__action:hover:not(:disabled) {
-  background: rgba(2, 44, 34, 0.05);
+  background: rgba(var(--ink-rgb), 0.05);
   color: var(--color-text-primary);
 }
 
@@ -285,7 +286,7 @@
 
 /* Active state (asked / comments-open) — accent the toggle. */
 .product-card__action--on {
-  color: var(--color-accent, #c08a2d);
+  color: var(--color-accent-text, #c08a2d);
 }
 
 /* The "Save"/love toggle is a HEART — it must read RED when active, consistent with every other
@@ -310,7 +311,7 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: var(--color-accent, #c08a2d);
+  color: var(--color-accent-text, #c08a2d);
   font-weight: var(--weight-semibold);
   font-size: 0.78rem;
 }

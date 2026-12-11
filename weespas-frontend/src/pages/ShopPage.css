@@ -41,11 +41,11 @@
 }
 
 .shop-page__back:hover {
-  background: var(--color-surface-alt, rgba(0, 0, 0, 0.04));
+  background: var(--color-surface-alt, rgba(var(--tint-rgb), 0.04));
 }
 
 .shop-page__back:focus-visible {
-  outline: 2px solid var(--color-primary-light);
+  outline: 2px solid var(--focus-ring-color-soft);
   outline-offset: 2px;
 }
 

@@ -320,7 +320,8 @@ export function CityWorkspace() {
   const ctx: AvailabilityContext = useMemo(() => ({
     city, basemap, scene, sceneState, sceneError: fatal?.message ?? null, aois, insarError, activeAoi, bundle: ground ? bundle : null,
     shops: { ...shopsSeen, signedIn }, flood, landslide, viewKm2: view?.km2 ?? null, identitiesError: assetsError,
-  }), [city, basemap, scene, sceneState, fatal, aois, insarError, activeAoi, bundle, ground, shopsSeen, signedIn, flood, landslide, view?.km2, assetsError]);
+    zoom: view ? Math.round(view.zoom * 10) / 10 : null,
+  }), [view?.zoom, city, basemap, scene, sceneState, fatal, aois, insarError, activeAoi, bundle, ground, shopsSeen, signedIn, flood, landslide, view?.km2, assetsError]);
   const avail = useMemo(() => Object.fromEntries(LAYERS.map((l) => [l.id, availability(l.id, ctx)])) as Record<LayerId, Availability>, [ctx]);
   const isOn = useCallback((id: LayerId) => layerStates[id].on && isSwitchable(avail[id]), [layerStates, avail]);
   /** What the map draws: a layer that has nothing to show here is off, whatever its switch says. */
@@ -405,6 +406,20 @@ export function CityWorkspace() {
     setActiveCode(code);
     fly([a.center_lon, a.center_lat], AOI_ZOOM, code);
   };
+  // The city follows the camera: when the map is moved (by hand) into another city's county frame, the city tab, the
+  // study areas offered and every layer's availability are that city's — not the one the user left. (Availability is
+  // stated per city; without this, a map dragged from Nakuru to Nairobi would keep saying "no data here".)
+  const followRef = useRef({ city, aois });
+  followRef.current = { city, aois };
+  useEffect(() => {
+    if (!view) return;
+    const here = cityAt(view.center[0], view.center[1]);
+    if (!here || here === followRef.current.city) return;
+    const there = aoisOfCity(followRef.current.aois, here);
+    const under = there.find((a) => a.bbox[0] <= view.center[0] && view.center[0] <= a.bbox[2] && a.bbox[1] <= view.center[1] && view.center[1] <= a.bbox[3]);
+    setCity(here);
+    setActiveCode((under ?? there[0])?.aoi_code ?? null);
+  }, [view]);
   const settled = sceneState !== "loading" && basemap !== null && (aois !== null || regErr !== null);
   const cityHasNothing = (key: CityKey) => {
     const c = cityOf(key);
@@ -623,7 +638,7 @@ export function CityWorkspace() {
                 title={nothing ? "No tiles for this county on this instance" : county ? `${county.buildings.toLocaleString()} buildings` : c.label}
                 onClick={() => goCity(c.key)}
                 className={[
-                  "min-h-9 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors motion-reduce:transition-none max-lg:min-h-10 sm:px-3",
+                  "min-h-9 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-[color,background-color,border-color,transform] duration-150 motion-reduce:transition-none enabled:active:scale-95 motion-reduce:enabled:active:scale-100 max-lg:min-h-10 sm:px-3",
                   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-signal-cyan disabled:cursor-not-allowed disabled:opacity-40",
                   city === c.key ? "border-signal-cyan bg-signal-cyan/15 text-signal-cyan" : "border-wire-600 text-slate-200 hover:border-signal-cyan",
                 ].join(" ")}>

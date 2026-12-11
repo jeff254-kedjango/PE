@@ -15,6 +15,7 @@
 // per mount, both cached for 60s.
 import React, { useState } from 'react';
 import { useShopProfile, useToggleShopFollow } from '../../hooks/useShopProfile';
+import useSuccessFeedback from '../../hooks/useSuccessFeedback';
 import { useStorefront, useStorefrontByHandle } from '../../hooks/useStorefront';
 import { useSellerReviews } from '../../hooks/useSellerReviews';
 import { useShopHeartbeat } from '../../hooks/useShopHeartbeat';
@@ -67,7 +68,9 @@ const IdentityHeader: React.FC<{
   canFollow: boolean;
   onToggleFollow: () => void;
   followPending: boolean;
-}> = ({ storefront, profile, canFollow, onToggleFollow, followPending }) => {
+  /** True for a moment after the server confirms a follow / unfollow. */
+  followConfirmed?: boolean;
+}> = ({ storefront, profile, canFollow, onToggleFollow, followPending, followConfirmed = false }) => {
   const shopName = storefront.shops[0]?.shop.name ?? storefront.display_name;
   // Only a banner on a trusted media origin counts; anything else renders the empty banner.
   const bannerUrl = trustedMediaUrl(profile?.banner_url);
@@ -122,6 +125,8 @@ const IdentityHeader: React.FC<{
             onClick={onToggleFollow}
             disabled={followPending}
             aria-pressed={following}
+            aria-busy={followPending || undefined}
+            data-feedback={followConfirmed ? 'success' : undefined}
             data-testid="storefront-follow"
           >
             {following ? 'Following' : 'Follow'}
@@ -274,9 +279,10 @@ const Storefront: React.FC<StorefrontProps> = ({ session, entry, onSelectListing
   // Its mutation only runs when we call .mutate(), gated by `canFollow` in the button.
   const toggleFollow = useToggleShopFollow(session, shopId ?? '');
   const canFollow = !!session && !!shopId;
+  const followFeedback = useSuccessFeedback();
   const onToggleFollow = () => {
     if (!canFollow || toggleFollow.isPending) return;
-    toggleFollow.mutate();
+    toggleFollow.mutate(undefined, { onSuccess: followFeedback.confirm });
   };
 
   // §8 Chunk C: ping the shop's heartbeat every 30s while this page is mounted so the seller's
@@ -330,6 +336,7 @@ const Storefront: React.FC<StorefrontProps> = ({ session, entry, onSelectListing
         canFollow={canFollow}
         onToggleFollow={onToggleFollow}
         followPending={toggleFollow.isPending}
+        followConfirmed={followFeedback.active}
       />
       {/* Tab strip — Catalogue / Reviews. role=tablist for screen-readers; the panels below
           declare their tab via aria-labelledby so the association survives when the buyer

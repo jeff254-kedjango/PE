@@ -28,7 +28,7 @@
   width: 100%;
   min-height: 40px;
   padding: var(--space-2) calc(var(--space-3) + 28px) var(--space-2) calc(var(--space-3) + 28px);
-  border: 1.5px solid rgba(2, 44, 34, 0.12);
+  border: 1.5px solid rgba(var(--ink-rgb), 0.12);
   border-radius: var(--radius-full);
   font-family: var(--font-body);
   font-size: var(--text-sm);
@@ -45,7 +45,7 @@
 }
 
 .navbar-search__input:focus {
-  border-color: var(--color-accent);
+  border-color: var(--color-accent-border);
   background: var(--color-bg-white);
   box-shadow: 0 0 0 3px var(--color-accent-muted);
 }
@@ -62,14 +62,14 @@
   height: 26px;
   border: none;
   border-radius: var(--radius-full);
-  background: rgba(2, 44, 34, 0.08);
+  background: rgba(var(--ink-rgb), 0.08);
   color: var(--color-text-secondary);
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out);
 }
 
 .navbar-search__clear:hover {
-  background: rgba(2, 44, 34, 0.15);
+  background: rgba(var(--ink-rgb), 0.15);
   color: var(--color-text);
 }
 
@@ -97,7 +97,7 @@
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   background: var(--color-bg-white, #fff);
-  border: 1px solid rgba(2, 44, 34, 0.08);
+  border: 1px solid rgba(var(--ink-rgb), 0.08);
   border-radius: var(--radius-xl, 20px);
   box-shadow: var(--shadow-xl, 0 12px 40px rgba(0, 0, 0, 0.16));
   padding: var(--space-2, 8px);
@@ -114,7 +114,7 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-overlay, 400);
-  background: rgba(0, 0, 0, 0.4);
+  background: rgba(var(--scrim-rgb), 0.4);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
   animation: fadeIn var(--duration-normal, 250ms) var(--ease-out);
@@ -145,7 +145,7 @@
   align-items: center;
   gap: var(--space-2, 8px);
   padding: var(--space-4, 16px);
-  border-bottom: 1px solid rgba(2, 44, 34, 0.06);
+  border-bottom: 1px solid rgba(var(--ink-rgb), 0.06);
   flex-shrink: 0;
 }
 
@@ -166,7 +166,7 @@
 }
 
 .navbar-search__overlay-close:hover {
-  background: rgba(2, 44, 34, 0.08);
+  background: rgba(var(--ink-rgb), 0.08);
   color: var(--color-text);
 }
 
@@ -185,7 +185,7 @@
 .navbar-search__section + .navbar-search__section {
   margin-top: var(--space-2, 8px);
   padding-top: var(--space-2, 8px);
-  border-top: 1px solid rgba(2, 44, 34, 0.06);
+  border-top: 1px solid rgba(var(--ink-rgb), 0.06);
 }
 
 .navbar-search__section-title {
@@ -230,7 +230,7 @@
   border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--color-accent-muted);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   display: flex;
   align-items: center;
   justify-content: center;

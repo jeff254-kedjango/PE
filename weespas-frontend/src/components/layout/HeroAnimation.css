@@ -35,3 +35,18 @@
     animation: none;
   }
 }
+
+/* The map sketch is drawn in the ink colour of whatever the hero sits on. The SVG attributes
+   carry the Light values as a fallback; these rules make the same strokes follow the theme
+   (a presentation attribute cannot read a custom property). */
+.hero-map__grid-line {
+  stroke: rgba(var(--ink-rgb), 0.05);
+}
+
+.hero-map__block {
+  fill: rgba(var(--ink-rgb), 0.03);
+}
+
+.hero-map__path {
+  stroke: rgba(var(--ink-rgb), 0.1);
+}

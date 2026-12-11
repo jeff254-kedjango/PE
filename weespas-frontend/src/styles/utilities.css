@@ -133,24 +133,24 @@
 }
 
 .btn-primary {
-  background: var(--color-accent);
-  color: var(--color-text-on-accent);
+  background: var(--cta-bg);
+  color: var(--cta-fg);
 }
 
 .btn-primary:hover {
-  background: var(--color-accent-hover);
-  box-shadow: 0 0 20px rgba(191, 255, 0, 0.3);
+  background: var(--cta-bg-hover);
+  box-shadow: 0 0 20px rgba(var(--accent-rgb), 0.3);
 }
 
 .btn-secondary {
   background: var(--color-bg-white);
-  color: var(--color-primary);
-  border: 1.5px solid var(--color-primary);
+  color: var(--color-primary-text);
+  border: 1.5px solid var(--color-primary-border);
 }
 
 .btn-secondary:hover {
-  background: var(--color-primary);
-  color: var(--color-text-inverse);
+  background: var(--selected-bg);
+  color: var(--selected-fg);
 }
 
 .btn-ghost {
@@ -159,7 +159,7 @@
 }
 
 .btn-ghost:hover {
-  background: rgba(0, 0, 0, 0.05);
+  background: rgba(var(--tint-rgb), 0.05);
 }
 
 .btn-lg {
@@ -191,6 +191,9 @@
   height: 0.5em;
   flex: none;             /* never let a flex parent stretch or shrink it */
   align-self: center;
+  /* Its own colour role, so a theme can colour the mark and the wordmark independently.
+     Light leaves it at currentColor, i.e. the wordmark's colour, exactly as before. */
+  color: var(--brand-mark-color);
 }
 
 /* The SVG fills the box exactly, so the box IS the glyph's aspect ratio.

@@ -77,7 +77,7 @@
 .shop-video-strip__placeholder-title {
   font-size: 0.82rem;
   font-weight: var(--weight-semibold);
-  color: var(--color-text-primary, #111827);
+  color: var(--color-text-strong);
 }
 
 .shop-video-strip__placeholder-sub {

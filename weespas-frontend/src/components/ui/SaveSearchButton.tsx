@@ -8,6 +8,7 @@
 // invalidation on success so the PreferencesPanel list refreshes the
 // next time it mounts without a refetch on this page.
 import { useCallback, useState } from 'react';
+import useSuccessFeedback from '../../hooks/useSuccessFeedback';
 import { useAuth } from '../../context/AuthContext';
 import { useCreateSavedSearch } from '../../hooks/useSavedSearches';
 import { useToast } from '../../context/ToastContext';
@@ -39,6 +40,7 @@ export default function SaveSearchButton({ filters, searchApplied }: Props) {
   const save = useCreateSavedSearch();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
+  const saved = useSuccessFeedback();
 
   const canSave = !!token && searchApplied && isMeaningful(filters);
 
@@ -47,13 +49,14 @@ export default function SaveSearchButton({ filters, searchApplied }: Props) {
     if (!trimmed) return;
     try {
       await save.mutateAsync({ name: trimmed.slice(0, 80), filters });
+      saved.confirm(); // only reached once the request resolved
       toast.success(`Saved “${trimmed}”`);
       setOpen(false);
       setName('');
     } catch (e: any) {
       toast.error(e?.message ?? 'Could not save search');
     }
-  }, [name, filters, save, toast]);
+  }, [name, filters, save, toast, saved]);
 
   if (!canSave) return null;
 
@@ -65,6 +68,8 @@ export default function SaveSearchButton({ filters, searchApplied }: Props) {
         onClick={() => setOpen(true)}
         title="Save this search to your profile"
         aria-label="Save current search"
+        {...saved.feedbackProps}
+        data-icon-motion="search"
       >
         <Icon name="search" size={14} />
         <span>Save search</span>
@@ -107,6 +112,7 @@ export default function SaveSearchButton({ filters, searchApplied }: Props) {
                 className="save-search-btn save-search-btn--primary"
                 onClick={handleSubmit}
                 disabled={save.isPending || name.trim().length === 0}
+                aria-busy={save.isPending || undefined}
               >
                 {save.isPending ? 'Saving…' : 'Save'}
               </button>

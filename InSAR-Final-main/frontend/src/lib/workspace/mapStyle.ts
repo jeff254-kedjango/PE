@@ -53,23 +53,37 @@ export const PROTECTED_KINDS = ["nature_reserve", "national_park", "protected_ar
 export const WATER_BODY_KINDS = ["water", "lake", "ocean", "basin", "dock", "reservoir", "river", "swimming_pool"];
 export const WATERWAY_KINDS = ["river", "stream", "canal"];
 export const DRAIN_KINDS = ["drain", "ditch"];
-export const WATER_POINT_KINDS = ["drinking_water", "water_point", "fountain", "water_well", "water_tower", "water_works"];
+/** Point kinds of the archive's `pois` layer that are drinking-water points. (The installed archive holds
+ *  drinking_water, water_point and fountain; wells, towers and works are not in it and are not claimed.) */
+export const WATER_POINT_KINDS = ["drinking_water", "water_point", "fountain"];
+/** Individually mapped trees: POINT features — a different thing from the woodland / forest POLYGONS of tree cover. */
+export const TREE_POINT_KINDS = ["tree"];
+export const RESIDENTIAL_KINDS = ["residential"];
+export const DEVELOPED_KINDS = ["industrial", "commercial", "railway", "aerodrome", "military", "pier"];
+export const INSTITUTIONAL_KINDS = ["school", "university", "college", "hospital", "kindergarten"];
+export const SAND_KINDS = ["beach", "sand"];
+/** The zoom from which the archive carries point features (trees, water points) and open drains: its deepest level.
+ *  Read from the installed archive (max zoom 15): at 14 and below these kinds are absent from its tiles. */
+export const POINT_MIN_ZOOM = 15;
+export const DRAIN_MIN_ZOOM = 15;
 
 export function buildStyle({ theme, basemap, terrain, layers, identities }: StyleInput): StyleSpecification {
   const c = PALETTE[theme];
   const sources: Record<string, unknown> = {};
   const out: Layer[] = [{ id: "land", type: "background", paint: { "background-color": c.land } }];
   const state = (id: LayerId) => layers[id] ?? { on: false, opacity: 1 };
-  /** A layer of the map that belongs to workspace layer `owner`: its visibility and opacity follow that layer. */
-  const add = (owner: LayerId, layer: Layer, opacityProps: string[] = []) => {
+  /** A layer of the map that belongs to workspace layer `owner`: its visibility and opacity follow that layer.
+   *  `requires`: workspace layers that must be on as well — a name is not drawn for a feature that is switched off. */
+  const add = (owner: LayerId, layer: Layer, opacityProps: string[] = [], requires: LayerId[] = []) => {
     const s = state(owner);
+    const shown = s.on && requires.every((r) => state(r).on);
     const paint = { ...(layer.paint as Record<string, unknown> | undefined) };
     for (const prop of opacityProps) {
       const base = paint[prop];
       paint[prop] = typeof base === "number" ? base * s.opacity : base === undefined ? s.opacity : ["*", base, s.opacity];
     }
-    out.push({ ...layer, paint, metadata: { layer: owner },
-               layout: { ...(layer.layout as Record<string, unknown> | undefined), visibility: s.on ? "visible" : "none" } });
+    out.push({ ...layer, paint, metadata: { layer: owner, opacity: opacityProps, ...(requires.length ? { requires } : {}) },
+               layout: { ...(layer.layout as Record<string, unknown> | undefined), visibility: shown ? "visible" : "none" } });
   };
   const has = (sourceLayer: string) => !!basemap?.available && basemap.layers.has(sourceLayer);
   const hasTerrain = !!(terrain?.available && terrain.tiles);
@@ -85,12 +99,10 @@ export function buildStyle({ theme, basemap, terrain, layers, identities }: Styl
 
   // ---- ground: land use (part of the base map) ---------------------------------------------------------------------
   if (has("landuse")) {
-    out.push(base("landuse-residential", "landuse", { type: "fill", filter: kindIn("residential"), paint: { "fill-color": c.residential } }));
-    out.push(base("landuse-developed", "landuse", { type: "fill", filter: kindIn("industrial", "commercial", "railway", "aerodrome", "military", "pier"),
-      paint: { "fill-color": c.developed } }));
-    out.push(base("landuse-institutional", "landuse", { type: "fill", filter: kindIn("school", "university", "college", "hospital", "kindergarten"),
-      paint: { "fill-color": c.institutional } }));
-    out.push(base("landuse-sand", "landuse", { type: "fill", filter: kindIn("beach", "sand"), paint: { "fill-color": c.sand } }));
+    add("landUse", base("landuse-residential", "landuse", { type: "fill", filter: kindIn(...RESIDENTIAL_KINDS), paint: { "fill-color": c.residential, "fill-opacity": 1 } }), ["fill-opacity"]);
+    add("landUse", base("landuse-developed", "landuse", { type: "fill", filter: kindIn(...DEVELOPED_KINDS), paint: { "fill-color": c.developed, "fill-opacity": 1 } }), ["fill-opacity"]);
+    add("landUse", base("landuse-institutional", "landuse", { type: "fill", filter: kindIn(...INSTITUTIONAL_KINDS), paint: { "fill-color": c.institutional, "fill-opacity": 1 } }), ["fill-opacity"]);
+    add("landUse", base("landuse-sand", "landuse", { type: "fill", filter: kindIn(...SAND_KINDS), paint: { "fill-color": c.sand, "fill-opacity": 1 } }), ["fill-opacity"]);
   }
 
   // ---- elevation tint: under the vegetation, so mapped green space stays readable on top of it ----------------------
@@ -135,8 +147,8 @@ export function buildStyle({ theme, basemap, terrain, layers, identities }: Styl
       paint: { "line-color": c.stream, "line-width": zoomWidth(11, 0.8, 15, 2, 18, 4), "line-opacity": 1 } }), ["line-opacity"]);
     add("waterways", base("waterway-canal", "water", { type: "line", filter: ["all", isLine, kindIn("canal")], minzoom: 10,
       paint: { "line-color": c.canal, "line-width": zoomWidth(10, 1, 15, 2.6, 18, 5), "line-dasharray": [4, 2], "line-opacity": 1 } }), ["line-opacity"]);
-    add("waterways", base("waterway-drain", "water", { type: "line", filter: ["all", isLine, kindIn(...DRAIN_KINDS)], minzoom: 13,
-      paint: { "line-color": c.canal, "line-width": zoomWidth(13, 0.8, 18, 2.4), "line-dasharray": [1, 2], "line-opacity": 1 } }), ["line-opacity"]);
+    add("waterways", base("waterway-drain", "water", { type: "line", filter: ["all", isLine, kindIn(...DRAIN_KINDS)], minzoom: DRAIN_MIN_ZOOM,
+      paint: { "line-color": c.canal, "line-width": zoomWidth(DRAIN_MIN_ZOOM, 1, 18, 2.6), "line-dasharray": [1, 2], "line-opacity": 1 } }), ["line-opacity"]);
   }
 
   // ---- building footprints of the basemap (flat) ---------------------------------------------------------------------
@@ -167,17 +179,18 @@ export function buildStyle({ theme, basemap, terrain, layers, identities }: Styl
       paint: { "line-color": c.rail, "line-width": zoomWidth(10, 0.8, 15, 1.8, 18, 3), "line-dasharray": [5, 3], "line-opacity": 1 } }), ["line-opacity"]);
   }
   if (has("boundaries")) {
-    out.push(base("boundaries", "boundaries", { type: "line", paint: { "line-color": c.boundary, "line-dasharray": [3, 2], "line-width": 0.8 } }));
+    add("boundaries", base("boundaries", "boundaries", { type: "line", paint: { "line-color": c.boundary, "line-dasharray": [3, 2], "line-width": 0.8, "line-opacity": 1 } }), ["line-opacity"]);
   }
 
   // ---- points: mapped trees, water points --------------------------------------------------------------------------
   if (has("pois")) {
-    add("mappedTrees", base("trees", "pois", { type: "circle", minzoom: 14, filter: kindIn("tree"),
-      paint: { "circle-color": c.tree, "circle-radius": zoomWidth(14, 2, 18, 6), "circle-stroke-color": c.treeEdge, "circle-stroke-width": 1, "circle-opacity": 1,
-               "circle-pitch-alignment": "map" } }), ["circle-opacity"]);
-    add("waterPoints", base("water-points", "pois", { type: "circle", minzoom: 13, filter: kindIn(...WATER_POINT_KINDS),
-      paint: { "circle-color": c.waterPoint, "circle-radius": zoomWidth(13, 2.2, 18, 5.5), "circle-stroke-color": "#ffffff", "circle-stroke-width": 1.2, "circle-opacity": 1 } }),
-      ["circle-opacity"]);
+    // (point features are in the archive at its deepest level only — POINT_MIN_ZOOM — whatever the layer is asked for)
+    add("mappedTrees", base("trees", "pois", { type: "circle", minzoom: POINT_MIN_ZOOM, filter: kindIn(...TREE_POINT_KINDS),
+      paint: { "circle-color": c.tree, "circle-radius": zoomWidth(POINT_MIN_ZOOM, 3, 18, 6), "circle-stroke-color": c.treeEdge, "circle-stroke-width": 1, "circle-opacity": 1,
+               "circle-stroke-opacity": 1, "circle-pitch-alignment": "map" } }), ["circle-opacity", "circle-stroke-opacity"]);
+    add("waterPoints", base("water-points", "pois", { type: "circle", minzoom: POINT_MIN_ZOOM, filter: kindIn(...WATER_POINT_KINDS),
+      paint: { "circle-color": c.waterPoint, "circle-radius": zoomWidth(POINT_MIN_ZOOM, 3, 18, 5.5), "circle-stroke-color": "#ffffff", "circle-stroke-width": 1.2, "circle-opacity": 1,
+               "circle-stroke-opacity": 1 } }), ["circle-opacity", "circle-stroke-opacity"]);
   }
 
   // ---- registered identities: footprints from the twin's registry, on the ground ---------------------------------
@@ -196,13 +209,13 @@ export function buildStyle({ theme, basemap, terrain, layers, identities }: Styl
   if (has("water")) {
     add("labels", base("water-labels", "water", { type: "symbol", minzoom: 12, filter: ["all", isLine, ["has", "name"]],
       layout: { ...text, "symbol-placement": "line", "text-field": name, "text-size": 11, "text-max-angle": 30, "symbol-spacing": 320 },
-      paint: { "text-color": c.waterLabel, "text-halo-color": c.labelHalo, "text-halo-width": 1.3, "text-opacity": 1 } }), ["text-opacity"]);
+      paint: { "text-color": c.waterLabel, "text-halo-color": c.labelHalo, "text-halo-width": 1.3, "text-opacity": 1 } }), ["text-opacity"], ["waterways"]);
   }
   if (has("roads")) {
     add("labels", base("road-labels", "roads", { type: "symbol", minzoom: 13, filter: ["has", "name"],
       layout: { ...text, "symbol-placement": "line", "text-field": name, "text-size": ["interpolate", ["linear"], ["zoom"], 13, 10, 18, 14],
                 "text-max-angle": 30, "symbol-spacing": 280 },
-      paint: { "text-color": c.label, "text-halo-color": c.labelHalo, "text-halo-width": 1.4, "text-opacity": 1 } }), ["text-opacity"]);
+      paint: { "text-color": c.label, "text-halo-color": c.labelHalo, "text-halo-width": 1.4, "text-opacity": 1 } }), ["text-opacity"], ["roads"]);
   }
   if (has("places")) {
     add("labels", base("place-labels", "places", { type: "symbol", minzoom: 9, filter: ["has", "name"],
@@ -222,4 +235,25 @@ export function buildStyle({ theme, basemap, terrain, layers, identities }: Styl
 /** The workspace layer a drawn layer of the style belongs to (tests, and the "what is drawn" hook). */
 export function ownerOf(layer: { metadata?: unknown }): LayerId | null {
   return ((layer.metadata as { layer?: LayerId } | undefined)?.layer) ?? null;
+}
+
+/** The one style layer that belongs to no workspace layer: the ground colour everything is drawn on. */
+export const CANVAS_LAYER = "land";
+
+export interface StyleLayerInfo {
+  id: string; type: string; owner: LayerId | null;
+  /** Workspace layers that must ALSO be on for it to be drawn (a river's name needs the rivers). */
+  requires: LayerId[];
+  /** Paint properties the owner's opacity control scales. */
+  opacity: string[];
+  visible: boolean;
+}
+
+/** Every layer of a built style with the workspace layer that controls it — the parent → child relationship the layer
+ *  panel relies on, as data (regression tests and the browser hook read it; nothing is inferred from layer ids). */
+export function describeStyle(style: { layers: readonly unknown[] }): StyleLayerInfo[] {
+  return (style.layers as { id: string; type: string; metadata?: { layer?: LayerId; requires?: LayerId[]; opacity?: string[] }; layout?: { visibility?: string } }[]).map((l) => ({
+    id: l.id, type: l.type, owner: l.metadata?.layer ?? null, requires: l.metadata?.requires ?? [], opacity: l.metadata?.opacity ?? [],
+    visible: l.layout?.visibility !== "none",
+  }));
 }

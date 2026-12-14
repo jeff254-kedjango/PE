@@ -76,12 +76,13 @@ describe('Sunset theme — the seven Owner colours', () => {
     expect(resolved('--color-bg')).toBe('#003049');
     expect(resolved('--nav-shell-bg')).toBe('#003049');
     expect(resolved('--drawer-bg')).toBe('#003049');
-    expect(resolved('--brand-mark-color')).toBe('#c1121f');
-    expect(resolved('--brand-wordmark-color')).toBe('#ffffff');
+    // Owner, 2026-12: the crosshair mark and the mainbar wordmark are cream.
+    expect(resolved('--brand-mark-color')).toBe('#fdf0d5');
+    expect(resolved('--brand-wordmark-color')).toBe('#fdf0d5');
     expect(resolved('--color-surface')).toBe('#fdf0d5');
     expect(resolved('--color-bg-white')).toBe('#fdf0d5');
     expect(resolved('--color-text')).toBe('#fdf0d5');
-    expect(resolved('--footer-bg')).toBe('#c1121f');
+    expect(resolved('--footer-bg')).toBe('#669bbc'); // Owner, 2026-12: the blue footer
     expect(resolved('--action-bg')).toBe('#c1121f');
     expect(resolved('--cta-bg')).toBe('#c1121f');
     expect(resolved('--color-surface-promo')).toBe('#669bbc');
@@ -90,9 +91,9 @@ describe('Sunset theme — the seven Owner colours', () => {
   });
 
   it('keeps the mark and the wordmark on separate tokens, so either can be swapped in one line', () => {
-    expect(sunsetRoot['--brand-mark-color']).toBe('var(--sunset-logo-mark)');
-    expect(sunsetRoot['--brand-wordmark-color']).toBe('var(--sunset-wordmark)');
-    // the footer logo stays one colour on red
+    expect(sunsetRoot['--brand-mark-color']).toBe('var(--sunset-cream)');
+    expect(sunsetRoot['--brand-wordmark-color']).toBe('var(--sunset-cream)');
+    // the footer crosshair follows the footer logo's colour
     expect(bundle('brand')['--brand-mark-color']).toBe('currentColor');
   });
 

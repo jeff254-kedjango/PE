@@ -9,5 +9,7 @@ banner "InSAR pipeline Celery worker (queue: insar — task_default_queue; broke
 cd "$INSAR_DIR"
 pe_require_tool "$INSAR_VENV" celery insar INSAR_VENV
 pe_require_redis_for_celery "${INSAR_CELERY_BROKER_URL:-${REDIS_URL:-redis://localhost:6379/2}}"
-exec "$INSAR_VENV/celery" -A scripts.pipeline.celery_app:app worker \
+# Development pool size: Celery defaults to one process per CPU (8 here — 9 processes, 223 MB measured 2026-12-14)
+# for a queue that only runs a rare pipeline rebuild. INSAR_CELERY_CONCURRENCY overrides it.
+exec "$INSAR_VENV/celery" -A scripts.pipeline.celery_app:app worker --concurrency "${INSAR_CELERY_CONCURRENCY:-2}" \
   --loglevel="${LOGLEVEL:-info}" -n insar@%h

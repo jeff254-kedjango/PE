@@ -190,3 +190,9 @@ class Listing(Base):
         # M9 (F-22): stock is never negative, whoever writes it.
         CheckConstraint("stock_qty >= 0", name="ck_listings_stock_nonnegative"),
     )
+
+
+# The public trending rail is cached per locality; its invalidation hooks (any committed change of a listing's
+# is_active / catalogue_status abandons every cached slate) are registered by importing the cache module wherever
+# listings are loaded — not only in processes that serve the trending route.
+from PE.commerce.services import trending_cache as _trending_cache  # noqa: E402,F401

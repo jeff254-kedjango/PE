@@ -133,3 +133,22 @@
 
 .team__table td,
 .team__table th { overflow-wrap: anywhere; }
+
+/* The confirm step of a destructive action (ConfirmAction): the question and its two answers stay on
+   one line where there is room and wrap on a phone. */
+.ops-confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding: var(--space-1, 4px) var(--space-2, 8px);
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--color-danger, #c0392b);
+  background: rgba(192, 57, 43, 0.06);
+}
+
+.ops-confirm__prompt {
+  font-size: 0.85rem;
+  font-weight: var(--weight-semibold, 600);
+  color: var(--color-text-primary);
+}

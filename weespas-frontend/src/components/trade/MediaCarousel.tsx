@@ -7,7 +7,7 @@
 // Controlled-free: it owns only the current index. A single-media post still renders here (no
 // arrows/dots), so the card has ONE media code path. The parent decides whether to mount it at all
 // (a text-only post has no media block).
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { resolveMediaUrl, isVideoUrl } from '../../utils/media';
 import Icon from '../ui/Icon';
 import TrustedImage from '../ui/TrustedImage';
@@ -50,6 +50,25 @@ const MediaCarousel: React.FC<MediaCarouselProps> = ({ urls, title, onSelect }) 
   };
 
   const count = urls.length;
+
+  // The box's measured width, published as `--media-box-w` (+ `data-box-w`) for layouts that size
+  // the media from it — the trade social column trims every post image by 10px (TradePage.css),
+  // which CSS alone cannot express without changing how the column sizes itself. One
+  // ResizeObserver per card; nothing re-renders (the value goes straight to the element's style).
+  const boxRef = useRef<HTMLDivElement>(null);
+  const hasMedia = count > 0;
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const width = entries[entries.length - 1].contentRect.width;
+      el.style.setProperty('--media-box-w', `${width}px`);
+      el.setAttribute('data-box-w', '');
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasMedia]);
+
   // Clamp defensively (a parent re-render with fewer urls shouldn't strand the index out of range).
   const safeIndex = Math.min(index, Math.max(0, count - 1));
   const current = urls[safeIndex];
@@ -82,6 +101,7 @@ const MediaCarousel: React.FC<MediaCarouselProps> = ({ urls, title, onSelect }) 
 
   return (
     <div
+      ref={boxRef}
       className="media-carousel"
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}

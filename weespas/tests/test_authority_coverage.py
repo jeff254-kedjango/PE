@@ -64,5 +64,5 @@ def test_every_route_is_authorized_by_the_session_authority_or_explicitly_public
             elif (m, path) not in PUBLIC:
                 unprotected.append(f"{m} {path}")
     assert unprotected == []
-    assert counts["telemetry"] == 6      # + GET /insar/shops/by-building (M5.2 Workstream 2)
+    assert counts["telemetry"] == 7      # + GET /insar/shops/by-building (M5.2 Workstream 2), GET /insar/shops/by-buildings
     print(f"\n[weespas coverage] {counts} + {len(SERVICE)} service-to-service + {len(PUBLIC)} public")

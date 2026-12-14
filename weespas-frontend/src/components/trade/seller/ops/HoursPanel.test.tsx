@@ -397,6 +397,7 @@ describe("HoursPanel — date exceptions", () => {
     });
     renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "Remove the exception on 2026-12-25" }));
+    fireEvent.click(screen.getByTestId("exception-remove-confirm"));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Exception removed."));
     expect(deleteException.mock.calls).toStrictEqual([[SESSION, SHOP, "2026-12-25"]]);
     expect(putException).not.toHaveBeenCalled();
@@ -409,6 +410,7 @@ describe("HoursPanel — date exceptions", () => {
     deleteException.mockRejectedValue(opsRefusal(404, "exception-not-found"));
     renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "Remove the exception on 2026-12-25" }));
+    fireEvent.click(screen.getByTestId("exception-remove-confirm"));
     const alert = await screen.findByTestId("ops-refusal");
     expect(alert).toHaveAttribute("data-code", "exception-not-found");
     expect(alert).toHaveTextContent("Not saved. There is no exception on that date.");

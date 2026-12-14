@@ -172,9 +172,29 @@ def test_the_governance_schema_arrives_additively_with_no_data_loss(pre_c8):
     _run(_current_root(), pre_c8, _BOOT)                               # the WP-C8 release boots on it
 
     after = _dump(pre_c8)
-    assert set(after) - set(before) == set(GOVERNANCE)                  # five new tables, nothing else, nothing gone
+    # the five governance tables, plus — since M9 / WP-C9 (retained) — the core shop-operations tables the current
+    # release's create_tables() also installs (models/operations.py); nothing else, nothing gone
+    from PE.commerce.models import operations as _ops
+    m9 = {m.__tablename__ for m in vars(_ops).values() if isinstance(m, type) and hasattr(m, "__tablename__")}
+    assert set(after) - set(before) == set(GOVERNANCE) | m9
+    # M9 (retained) also ADDS columns to existing tables (core/rls_operations.py OPERATIONS_ADDITIVE_DDL — e.g.
+    # listings.catalogue_status DEFAULT 'published'). The rule stays exact: every column and every value of the
+    # previous release survives unchanged, and the only new columns are the ones that DDL declares.
+    import re as _re
+    from PE.commerce.core.rls_operations import OPERATIONS_ADDITIVE_DDL
+    m9_columns: dict = {}
+    for stmt in OPERATIONS_ADDITIVE_DDL:
+        m = _re.match(r"ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+)", stmt)
+        if m:
+            m9_columns.setdefault(m.group(1), set()).add(m.group(2))
     for table, (cols, rows) in before.items():
-        assert after[table] == (cols, rows), f"{table}: a row or a column of the previous release changed"
+        after_cols, after_rows = after[table]
+        added = [c for c in after_cols if c not in cols]
+        assert set(added) <= m9_columns.get(table, set()), f"{table}: unexpected new column(s) {added}"
+        keep = [after_cols.index(c) for c in cols]
+        projected = sorted(tuple(r[i] for i in keep) for r in after_rows)
+        assert (after_cols[:0] + [after_cols[i] for i in keep], projected) == (cols, rows), \
+            f"{table}: a row or a column of the previous release changed"
     for table in GOVERNANCE:
         assert after[table][1] == [], f"{table}: the upgrade wrote rows"
     # the Owner authority is untouched and is still the only one

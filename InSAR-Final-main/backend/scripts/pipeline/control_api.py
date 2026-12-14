@@ -44,16 +44,44 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="InSAR pipeline control", version="0.1.0", lifespan=lifespan)
+# The interactive docs and the OpenAPI schema (the full route and request map, /internal/* included) are a
+# development aid: a production instance serves neither (as the twin API: twin/api/app.py).
+# Same production rule as the read API (app/config.py is_production: INSAR_ENV starting "prod").
+_API_DOCS = not os.getenv("INSAR_ENV", "development").strip().lower().startswith("prod")
+app = FastAPI(title="InSAR pipeline control", version="0.1.0", lifespan=lifespan,
+              docs_url="/docs" if _API_DOCS else None, redoc_url="/redoc" if _API_DOCS else None,
+              openapi_url="/openapi.json" if _API_DOCS else None)
+
+
+def _admin_refusal(token: str | None) -> tuple[int, str] | None:
+    """(status, detail) when the caller is NOT the administrator, None when it is."""
+    expected = os.environ.get("INSAR_ADMIN_TOKEN")
+    if not expected:
+        return 503, "refresh disabled: INSAR_ADMIN_TOKEN not configured"
+    # Constant-time: the comparison must not leak how much of a guessed token was right.
+    if not token or not hmac.compare_digest(token.encode(), expected.encode()):
+        return 401, "invalid or missing X-Admin-Token"
+    return None
 
 
 def _require_admin(token: str | None) -> None:
-    expected = os.environ.get("INSAR_ADMIN_TOKEN")
-    if not expected:
-        raise HTTPException(503, "refresh disabled: INSAR_ADMIN_TOKEN not configured")
-    # Constant-time: the comparison must not leak how much of a guessed token was right.
-    if not token or not hmac.compare_digest(token.encode(), expected.encode()):
-        raise HTTPException(401, "invalid or missing X-Admin-Token")
+    refusal = _admin_refusal(token)
+    if refusal:
+        raise HTTPException(*refusal)
+
+
+@app.middleware("http")
+async def _authenticate_before_validation(request, call_next):
+    """Every state-changing /admin/ request is authenticated BEFORE its body is parsed or validated. FastAPI
+    validates a request body before the handler (and its _require_admin) runs, so without this an anonymous
+    caller received the endpoint's field-level validation errors (HTTP 422: which fields exist, their types)
+    instead of a refusal. The handlers keep their own check as a second line."""
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path.startswith("/admin/"):
+        refusal = _admin_refusal(request.headers.get("x-admin-token"))
+        if refusal:
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=refusal[0], content={"detail": refusal[1]})
+    return await call_next(request)
 
 
 class RefreshRequest(BaseModel):

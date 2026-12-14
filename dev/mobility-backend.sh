@@ -19,4 +19,5 @@ if [ -z "${MOBILITY_JWT_PUBLIC_KEY_INLINE:-}" ] \
   echo "    request will answer 503 (fail closed). Create the pair once as dev/keys/.gitignore describes." >&2
 fi
 
-exec "$MOBILITY_VENV/uvicorn" PE.mobility.main:app --reload --port "$PORT"
+mapfile -t RELOAD < <(pe_reload_args "$MOBILITY_DIR")   # PE_DEV_RELOAD=1 for auto-reload (dev/lib.sh)
+exec "$MOBILITY_VENV/uvicorn" PE.mobility.main:app --port "$PORT" "${RELOAD[@]}"

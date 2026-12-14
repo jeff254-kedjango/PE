@@ -4,6 +4,9 @@ import { fetchFeaturedProperties } from '../../api/properties';
 import { trustedMediaUrl } from '../../utils/media';
 import Icon from '../ui/Icon';
 import TrustedImage, { type TrustedImageCandidate } from '../ui/TrustedImage';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
+import MobileAdvertStack from './MobileAdvertStack';
+import { MOBILE_ADVERT_QUERY } from './mobileAdvert';
 import './PropertyGallery.css';
 
 interface PropertyGalleryProps {
@@ -11,6 +14,8 @@ interface PropertyGalleryProps {
   onSelect: (property: Property) => void;
   /** When set, featured listings are filtered/ranked relative to this location. */
   userLocation?: { latitude: number; longitude: number };
+  /** The property details panel is open (the phone carousel holds its autoplay while it is). */
+  detailsOpen?: boolean;
 }
 
 /** Format price as KES shorthand (e.g. "5M", "25K") */
@@ -76,7 +81,8 @@ function computeDotWindow(count: number, active: number): {
   return { indices, moreBefore: start > 0, moreAfter: start + MAX_DOTS < count };
 }
 
-const PropertyGallery: React.FC<PropertyGalleryProps> = ({ selectedPropertyId, onSelect, userLocation }) => {
+const PropertyGallery: React.FC<PropertyGalleryProps> = ({ selectedPropertyId, onSelect, userLocation, detailsOpen = false }) => {
+  const isMobile = useMediaQuery(MOBILE_ADVERT_QUERY);
   const [featuredProperties, setFeaturedProperties] = useState<Property[]>([]);
   const [loading, setLoading] = useState(true);
   // `pos` is the TRACK position in card-steps, ranging 0..N (N = clone boundary).
@@ -203,7 +209,8 @@ const PropertyGallery: React.FC<PropertyGalleryProps> = ({ selectedPropertyId, o
   const goNextRef = useRef(goNext);
   goNextRef.current = goNext;
   useEffect(() => {
-    if (paused || loading || !looping) {
+    // On a phone the stacked carousel owns its own (visibility-gated) autoplay: no interval here.
+    if (paused || loading || !looping || isMobile) {
       if (autoplayTimer.current) { clearInterval(autoplayTimer.current); autoplayTimer.current = null; }
       return;
     }
@@ -211,7 +218,7 @@ const PropertyGallery: React.FC<PropertyGalleryProps> = ({ selectedPropertyId, o
     return () => {
       if (autoplayTimer.current) { clearInterval(autoplayTimer.current); autoplayTimer.current = null; }
     };
-  }, [paused, loading, looping]);
+  }, [paused, loading, looping, isMobile]);
 
   // Pause on hover
   const handleMouseEnter = () => setPaused(true);
@@ -289,6 +296,17 @@ const PropertyGallery: React.FC<PropertyGalleryProps> = ({ selectedPropertyId, o
   }
 
   if (!count) return null;
+
+  if (isMobile) {
+    return (
+      <MobileAdvertStack
+        items={items}
+        onOpen={onSelect}
+        detailsOpen={detailsOpen}
+        eyebrow={userLocation ? 'Featured stay near you' : 'Featured listings'}
+      />
+    );
+  }
 
   return (
     <section

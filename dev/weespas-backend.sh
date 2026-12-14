@@ -50,4 +50,5 @@ if ! pe_default_key_path INSAR_JWT_PRIVATE_KEY_PATH "$PE_DEV_JWT_PRIVATE_KEY" "$
   echo "    Create the pair once as dev/keys/.gitignore describes." >&2
 fi
 
-exec "$WEESPAS_VENV/uvicorn" PE.weespas.main:app --reload --port "$PORT"
+mapfile -t RELOAD < <(pe_reload_args "$WEESPAS_DIR")   # PE_DEV_RELOAD=1 for auto-reload (dev/lib.sh)
+exec "$WEESPAS_VENV/uvicorn" PE.weespas.main:app --port "$PORT" "${RELOAD[@]}"

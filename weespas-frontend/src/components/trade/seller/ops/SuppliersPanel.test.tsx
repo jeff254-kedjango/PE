@@ -452,6 +452,7 @@ describe("SuppliersPanel — supplier prices", () => {
     await openSupplier();
     mockGet.mockResolvedValue(supplier({ updated_at: "2026-12-07T12:00:00Z", prices: [] }));
     fireEvent.click(screen.getByTestId("supplier-price-remove"));
+    fireEvent.click(screen.getByTestId("supplier-price-remove-confirm"));
     await waitFor(() => expect(mockDeletePrice).toHaveBeenCalledTimes(1));
     expect(mockDeletePrice).toHaveBeenCalledWith(SESSION, BUSINESS, SUPPLIER, "price-1");
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Price removed."));
@@ -462,6 +463,7 @@ describe("SuppliersPanel — supplier prices", () => {
     mockDeletePrice.mockRejectedValue(opsRefusal(404, "price-not-found"));
     const detail = await openSupplier();
     fireEvent.click(screen.getByTestId("supplier-price-remove"));
+    fireEvent.click(screen.getByTestId("supplier-price-remove-confirm"));
     const alert = await within(detail).findByTestId("ops-refusal");
     expect(alert).toHaveAttribute("data-code", "price-not-found");
     expect(alert).toHaveTextContent("Nothing was changed. That supplier price no longer exists.");

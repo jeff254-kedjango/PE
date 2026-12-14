@@ -258,6 +258,7 @@ describe("OffersPanel — ending and renaming", () => {
     endOffer.mockImplementation(async () => { listOffers.mockResolvedValue({ offers: [ended] }); return ended; });
     await ready();
     fireEvent.click(screen.getByRole("button", { name: "End now December 10%" }));
+    fireEvent.click(screen.getByTestId("offer-end-confirm"));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Offer ended."));
     expect(endOffer.mock.calls).toStrictEqual([[SESSION, SHOP, OFFER]]);
     expect(updateOffer).not.toHaveBeenCalled();
@@ -271,6 +272,7 @@ describe("OffersPanel — ending and renaming", () => {
     endOffer.mockRejectedValue(opsRefusal(409, "offer-ended"));
     await ready();
     fireEvent.click(screen.getByRole("button", { name: "End now December 10%" }));
+    fireEvent.click(screen.getByTestId("offer-end-confirm"));
     const alert = await screen.findByTestId("ops-refusal");
     expect(alert).toHaveAttribute("data-code", "offer-ended");
     expect(alert).toHaveTextContent("Nothing was changed. This offer has ended and can no longer be changed.");

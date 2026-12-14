@@ -81,9 +81,9 @@ const ShopOperations: React.FC<{ session: CommerceSession; shopId: string; tab: 
         {shopName ? <strong>{shopName}</strong> : 'This shop'}{' · '}your role: {roleLabel(permitted.role)}
       </p>
       <nav className="team-nav" aria-label="Related pages">
-        <Link to={shopBasketPath(shopId)} className="seller-btn seller-btn--ghost team__btn" data-testid="shop-ops-public">What customers see</Link>
-        <Link to={shopTeamPath(shopId)} className="seller-btn seller-btn--ghost team__btn">Permissions and approvals</Link>
-        {businessWide && <Link to={suppliersPath(permitted.business_id)} className="seller-btn seller-btn--ghost team__btn" data-testid="shop-ops-suppliers">Suppliers</Link>}
+        <Link to={shopBasketPath(shopId)} className="seller-btn seller-btn--tertiary team__btn" data-testid="shop-ops-public">What customers see</Link>
+        <Link to={shopTeamPath(shopId)} className="seller-btn seller-btn--tertiary team__btn">Permissions and approvals</Link>
+        {businessWide && <Link to={suppliersPath(permitted.business_id)} className="seller-btn seller-btn--tertiary team__btn" data-testid="shop-ops-suppliers">Suppliers</Link>}
       </nav>
       <ProvisionalNotice mine={permitted} />
 
@@ -113,7 +113,7 @@ const ShopOperationsPage: React.FC = () => {
   const { shopId = '', tab } = useParams<{ shopId: string; tab?: string }>();
   const active = (SHOP_OPS_TABS as readonly string[]).includes(tab ?? '') ? (tab as ShopOpsTab) : 'branch';
   return (
-    <TeamShell title="Run the shop" eyebrow="Shop operations" backToRoles gateText="Sign in to run your shop.">
+    <TeamShell title="Run the shop" eyebrow="Shop operations" backToRoles admin gateText="Sign in to run your shop.">
       {(session) => <ShopOperations session={session} shopId={shopId} tab={active} />}
     </TeamShell>
   );

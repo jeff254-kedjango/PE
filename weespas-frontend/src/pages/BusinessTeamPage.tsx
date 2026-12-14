@@ -126,7 +126,7 @@ const BusinessTeam: React.FC<{ session: CommerceSession; businessId: string }> =
 const BusinessTeamPage: React.FC = () => {
   const { businessId = '' } = useParams<{ businessId: string }>();
   return (
-    <TeamShell title="Manage people" backToRoles>
+    <TeamShell title="Manage people" backToRoles admin>
       {(session) => <BusinessTeam session={session} businessId={businessId} />}
     </TeamShell>
   );

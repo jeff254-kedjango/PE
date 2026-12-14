@@ -10,6 +10,11 @@
  *   details (right)     collapsible cards: the selected building, the study area, the map key, data and sources
  *   small screens       the map stays the screen; layers and details live in a bottom sheet that collapses to a tab bar
  *
+ * The buildings are drawn one way at a time (lib/workspace/layers BUILDING_REPRESENTATION): the twin's inventory as the
+ * 3D city — where InSAR is an analysis read per building (its status for every building, lib/workspace/insarStatus;
+ * the readings of a building whose identity a generation links) — or the standalone study-area view, the InSAR
+ * study area's own footprints, its time series, CSV export and deep links. InSAR never clips or hides the twin.
+ *
  * The workspace degrades by source, never as a whole: without the twin it is a flat map with the InSAR study areas;
  * without the InSAR service it is the 3D city; without a basemap archive it is terrain and buildings. Each layer says
  * which of those it is missing.
@@ -33,17 +38,22 @@ import { basemapCovers, probeBasemap, type BasemapInfo } from "../../lib/workspa
 import { CITIES, aoisOfCity, cityAt, cityOf, cityOfAoi, type CityKey } from "../../lib/workspace/cities";
 import { DemSampler, groundHeights, type GroundHeights } from "../../lib/workspace/dem";
 import {
-  GROUPS, LAYER, LAYERS, availability, defaultLayerStates, isSwitchable,
+  GROUPS, LAYER, LAYERS, availability, deckLayersAllowed, defaultLayerStates, isSwitchable, switchLayer,
   type Availability, type AvailabilityContext, type HazardCoverage, type LayerId, type LayerStates, type LegendItem,
 } from "../../lib/workspace/layers";
+import {
+  INSAR_STATE_LABEL, aoiAt, buildInsarIndex, buildingAnchor, centreOf, classifyTwinBuilding, countStates, identitiesOf, type InsarCounts,
+} from "../../lib/workspace/insarStatus";
+import { useBuildingShops } from "../../lib/workspace/twinShops";
 import type { IdentityCollection } from "../../lib/workspace/mapStyle";
 import type { Theme } from "../../lib/workspace/palette";
 import { DataProvenanceNote, ExportButton, NarrativeCard, PhenomenonLegend } from "../ThreatSidebar";
 import { Chip, ErrorNote } from "../identity/ui";
 import RadarLoader from "../ui/RadarLoader";
 import { BuildingInspector, type Selection } from "./BuildingInspector";
+import { BuildingShopsDialog } from "./BuildingShops";
 import { LayerPanel, type MetricOption } from "./LayerPanel";
-import type { SceneHandle, ViewReport } from "./WorkspaceMap";
+import type { SceneHandle, ShopMarker, ViewReport } from "./WorkspaceMap";
 import { InsarScene, NO_INSAR_INFO, type InsarInfo } from "./InsarScene";
 import type { InsarLayersInput, Metric } from "./useInsarLayers";
 import { Card, Icon, IconButton, LegendList } from "./ui";
@@ -142,7 +152,10 @@ export function CityWorkspace() {
   const roomy = useWide("(min-width: 1280px)");
   const [theme, setTheme] = useState<Theme>("natural");
   const [dimension, setDimension] = useState<"3d" | "2d">("3d");
-  const [layerStates, setLayerStates] = useState<LayerStates>(defaultLayerStates);
+  // A Weespas deep link to a study-area building (?aoi=&building=) opens the study-area view: the building is one of
+  // the study area's own footprints.
+  const [layerStates, setLayerStates] = useState<LayerStates>(() => (deepLink.current.building !== null && deepLink.current.aoi
+    ? switchLayer(defaultLayerStates(), "insarBuildings", true) : defaultLayerStates()));
   const [metric, setMetric] = useState<Metric>("rank");
   const [monthIdx, setMonthIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -195,6 +208,14 @@ export function CityWorkspace() {
     reveal();
   }, [reveal]);
   const clearSelection = useCallback(() => { setInsarRow(null); setIdentityWsp(null); setPicked(null); navigate({ ref: null }, true); }, []);
+  /** Select a twin building by its reference (the map finds it in the tiles in view and reports it: onResolved). */
+  const selectTwinRef = useCallback((ref: string) => {
+    setInsarRow(null);
+    setIdentityWsp(null);
+    setPicked(null);
+    navigate({ ref }, true);
+    reveal();
+  }, [reveal]);
 
   // a study area's rows, month and playback belong to it: leaving it leaves them
   useEffect(() => { setInsarRow(null); setMonthIdx(0); setPlaying(false); }, [activeCode]);
@@ -317,22 +338,36 @@ export function CityWorkspace() {
   const [shopsSeen, setShopsSeen] = useState({ count: 0, partial: false });
   // ---- availability of every layer, here ---------------------------------------------------------------------------
   const signedIn = !!getTelemetryToken();
-  const ctx: AvailabilityContext = useMemo(() => ({
-    city, basemap, scene, sceneState, sceneError: fatal?.message ?? null, aois, insarError, activeAoi, bundle: ground ? bundle : null,
-    shops: { ...shopsSeen, signedIn }, flood, landslide, viewKm2: view?.km2 ?? null, identitiesError: assetsError,
-    zoom: view ? Math.round(view.zoom * 10) / 10 : null,
-  }), [view?.zoom, city, basemap, scene, sceneState, fatal, aois, insarError, activeAoi, bundle, ground, shopsSeen, signedIn, flood, landslide, view?.km2, assetsError]);
+  const [twinShopsSeen, setTwinShopsSeen] = useState({ count: 0, partial: false });
+  const ctx: AvailabilityContext = useMemo(() => {
+    const base: AvailabilityContext = {
+      city, basemap, scene, sceneState, sceneError: fatal?.message ?? null, aois, insarError, activeAoi, bundle: ground ? bundle : null,
+      shops: { ...shopsSeen, signedIn }, flood, landslide, viewKm2: view?.km2 ?? null, identitiesError: assetsError,
+      zoom: view ? Math.round(view.zoom * 10) / 10 : null,
+    };
+    // the building representation: the twin's 3D buildings when they are switched on and there are any here
+    const twinShown = layerStates.twinBuildings.on && isSwitchable(availability("twinBuildings", base));
+    return { ...base, twinBuildingsShown: twinShown, shops: { ...(twinShown ? twinShopsSeen : shopsSeen), signedIn } };
+  }, [view?.zoom, city, basemap, scene, sceneState, fatal, aois, insarError, activeAoi, bundle, ground, shopsSeen, twinShopsSeen, signedIn, flood, landslide, view?.km2, assetsError,
+      layerStates.twinBuildings.on]);
+  const twinShown = !!ctx.twinBuildingsShown;
+  const mode: "twin" | "insar" = twinShown ? "twin" : "insar";
   const avail = useMemo(() => Object.fromEntries(LAYERS.map((l) => [l.id, availability(l.id, ctx)])) as Record<LayerId, Availability>, [ctx]);
-  const isOn = useCallback((id: LayerId) => layerStates[id].on && isSwitchable(avail[id]), [layerStates, avail]);
-  /** What the map draws: a layer that has nothing to show here is off, whatever its switch says. */
-  const effective = useMemo(() => Object.fromEntries(LAYERS.map((l) => [l.id, { on: l.kind === "map" && layerStates[l.id].on && isSwitchable(avail[l.id]), opacity: layerStates[l.id].opacity }])) as LayerStates,
-    [layerStates, avail]);
+  /** What the map draws: a layer that has nothing to show here is off, whatever its switch says — and the buildings are
+   *  drawn one way only: while the twin's 3D buildings are drawn, the study area's footprints are not. */
+  const effective = useMemo(() => {
+    const e = Object.fromEntries(LAYERS.map((l) => [l.id, { on: l.kind === "map" && layerStates[l.id].on && isSwitchable(avail[l.id]), opacity: layerStates[l.id].opacity }])) as LayerStates;
+    if (e.twinBuildings.on) e.insarBuildings = { ...e.insarBuildings, on: false };
+    return e;
+  }, [layerStates, avail]);
+  const isOn = useCallback((id: LayerId) => effective[id].on, [effective]);
   // without the twin's blocks, the basemap's flat footprints stand in for the buildings (once, when the twin has answered)
   const footprintsDefaulted = useRef(false);
   useEffect(() => {
     if (footprintsDefaulted.current || sceneState === "loading") return;
     footprintsDefaulted.current = true;
-    if (!twinBuildings) setLayerStates((s) => ({ ...s, footprints: { ...s.footprints, on: true } }));
+    // … and the study area's own footprints are the buildings: the study-area view is the only one there is
+    if (!twinBuildings) setLayerStates((s) => ({ ...s, footprints: { ...s.footprints, on: true }, insarBuildings: { ...s.insarBuildings, on: true } }));
   }, [sceneState, twinBuildings]);
 
   // Where the basemap archive does not reach, there are no roads, water or vegetation to give the ground a face: the
@@ -357,9 +392,13 @@ export function CityWorkspace() {
     return h ? { pickObjects: (o: { x: number; y: number; width: number; height: number; layerIds: string[] }) => h.overlay.pickObjects(o) as { object?: unknown }[],
                  canvas: h.map.getCanvas() } : null;
   }, []);
+  // what the InSAR overlay may draw in this representation: in the 3D city, no study-area footprints (nor their watch
+  // outlines or shop pins) — no second set of buildings over the twin's
+  const allowed = deckLayersAllowed(mode);
   const insarInput: InsarLayersInput = {
     bundle, activeCode, metric, monthIdx, selectedRow: insarRow, onSelect: selectInsar,
-    show: { buildings: isOn("insarBuildings"), blocks: isOn("insarBlocks"), watch: isOn("insarWatch"), reference: isOn("insarReference"), shops: isOn("shops") && isOn("insarBuildings") },
+    show: { buildings: isOn("insarBuildings") && allowed.includes("insarBuildings"), blocks: isOn("insarBlocks"), watch: isOn("insarWatch") && isOn("insarBuildings") && allowed.includes("insarWatch"),
+            reference: isOn("insarReference"), shops: isOn("shops") && isOn("insarBuildings") && allowed.includes("shops") },
     ground, groundAt, flyTo: fly, deepLinkBuilding: deepLink.current.building, onDeepLinkFocus, scene: insarScene,
   };
   const onInsarInfo = useCallback((info: InsarInfo) => {
@@ -374,13 +413,72 @@ export function CityWorkspace() {
     reveal();
     buildingCard.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
   }, [deepLinkFocus, reveal]);
-  // Where a study area's footprints are REAL building footprints, they take the place of the twin's blocks of the same
-  // buildings (no building is drawn twice). Synthetic footprints are demonstration shapes that stand for no real
-  // building: the real city stays drawn around and under them, and the map says that they are simulated.
+  // Synthetic footprints are demonstration shapes that stand for no real building; simulated values are no
+  // observation: the map says so wherever they are shown.
   const syntheticFootprints = !!bundle && (bundle.header.data_provenance === "synthetic" || bundle.header.aoi.footprint_source === "synthetic");
   const simulated = !!bundle && deformationWord(bundle.header) === "simulated";
-  const clip = useMemo(() => (bundle && ground && isOn("insarBuildings") && activeCode && !syntheticFootprints ? { key: activeCode, bbox: bundle.header.aoi.bbox } : null),
-    [bundle, ground, isOn, activeCode, syntheticFootprints]);
+
+  // ---- InSAR per twin building (the 3D city): its status, from identity links and the study areas' extents ---------
+  const insarIndex = useMemo(() => buildInsarIndex({
+    aois, registryError: errorText(regErr),
+    bundles: bundle && activeCode ? new Map([[activeCode, bundle]]) : new Map(),
+    bundleErrors: activeCode && bundleErr ? new Map([[activeCode, errorText(bundleErr) ?? "error"]]) : undefined,
+  }), [aois, regErr, bundle, activeCode, bundleErr]);
+  const pickedTile = picked && stream ? stream.tile(picked.tileId) : undefined;
+  const pickedCentre = useMemo(() => (pickedTile && picked ? centreOf(pickedTile.mesh, picked.index) : null), [pickedTile, picked]);
+  const pickedAnchor = useMemo(() => (pickedTile && picked ? buildingAnchor(pickedTile.mesh, picked.index) : null), [pickedTile, picked]);
+  const twinInsar = useMemo(() => (picked ? classifyTwinBuilding(insarIndex, picked.ref, pickedCentre) : null), [picked, insarIndex, pickedCentre]);
+  // a building selected inside another study area: that study area's data is read (its status is "unavailable" until then)
+  const pickedAoi = pickedCentre ? aoiAt(aois, pickedCentre[0], pickedCentre[1])?.aoi_code ?? null : null;
+  useEffect(() => { if (pickedAoi) setActiveCode((cur) => (cur === pickedAoi ? cur : pickedAoi)); }, [pickedAoi]);
+  // every twin building in view, counted by state (a tile is evaluated once per index: lib/workspace/insarStatus)
+  const insarCounts: InsarCounts | null = useMemo(() => (twinShown && stream && stats?.ready ? countStates(insarIndex, stream.tiles()) : null),
+    [twinShown, stream, stats, insarIndex]);
+
+  // ---- Weespas shops in the twin's buildings: one batched request per settled view, cart markers over the roofs ------
+  const twinShopsOn = twinShown && layerStates.shops.on && signedIn;
+  const inView = useMemo(() => {
+    if (!twinShopsOn || !stream || !stats?.ready) return { ids: [] as string[], key: "" };
+    const ids = new Set<string>();
+    for (const t of stream.tiles()) for (const { wsp } of identitiesOf(t)) ids.add(wsp);
+    const sorted = [...ids].sort();
+    return { ids: sorted, key: sorted.join(",") };
+  }, [twinShopsOn, stream, stats]);
+  const buildingShops = useBuildingShops(inView.ids, inView.key, twinShopsOn);
+  const markersMemo = useRef<{ sig: string; list: ShopMarker[] }>({ sig: "", list: [] });
+  const shopMarkers = useMemo(() => {
+    if (!twinShopsOn || !stream || buildingShops.byWsp.size === 0) return null;
+    const list: ShopMarker[] = [];
+    const seen = new Set<string>();
+    for (const t of stream.tiles()) {
+      for (const { k, wsp } of identitiesOf(t)) {
+        const shops = buildingShops.byWsp.get(wsp);
+        if (!shops || shops.length === 0 || seen.has(wsp)) continue;
+        const a = buildingAnchor(t.mesh, k);
+        if (!a) continue;
+        seen.add(wsp);
+        list.push({ wspId: wsp, lon: a.lon, lat: a.lat, top: a.top, count: shops.length });
+      }
+    }
+    const sig = list.map((m) => `${m.wspId}:${m.count}:${m.lon.toFixed(7)}:${m.lat.toFixed(7)}:${m.top.toFixed(2)}`).join("|");
+    if (sig !== markersMemo.current.sig) markersMemo.current = { sig, list };
+    return markersMemo.current.list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `stats` is the reason the tiles in view are read again
+  }, [twinShopsOn, stream, stats, buildingShops.byWsp]);
+  useEffect(() => {
+    const next = { count: shopMarkers?.length ?? 0, partial: buildingShops.partial };
+    setTwinShopsSeen((cur) => (cur.count === next.count && cur.partial === next.partial ? cur : next));
+  }, [shopMarkers, buildingShops.partial]);
+  // leaving the 3D city for the study-area view leaves its building selection too (its building is no longer drawn)
+  const wasTwinShown = useRef(twinShown);
+  useEffect(() => {
+    if (wasTwinShown.current && !twinShown && (picked || selectedRef)) { setPicked(null); navigate({ ref: null }, true); }
+    wasTwinShown.current = twinShown;
+  }, [twinShown, picked, selectedRef]);
+  const [shopsOf, setShopsOf] = useState<string | null>(null);
+  const openShops = useCallback((wspId: string) => setShopsOf(wspId), []);
+  const closeShops = useCallback(() => setShopsOf(null), []);
+  useEffect(() => { if (!twinShopsOn) setShopsOf(null); }, [twinShopsOn]);
 
   // ---- playback ------------------------------------------------------------------------------------------------------
   useEffect(() => {
@@ -463,7 +561,8 @@ export function CityWorkspace() {
 
   // ---- e2e hook (see E2E_HOOKS): what the workspace holds, for a browser test --------------------------------------
   const hookState = { city, activeCode, metric, dimension, theme, fullscreen, monthIdx, selection, effective, avail, sheet, sheetTab, collapsed, layersOpen, detailsOpen,
-                      groundFromTerrain: ground?.fromTerrain ?? null, insarDrawn: insarInfo.drawn, wide };
+                      groundFromTerrain: ground?.fromTerrain ?? null, insarDrawn: insarInfo.drawn, wide, mode, twinInsar: twinInsar ? { state: twinInsar.state, simulated: twinInsar.simulated } : null,
+                      insarCounts, shopMarkers: shopMarkers?.map((m) => ({ wspId: m.wspId, count: m.count })) ?? [] };
   const hookRef = useRef(hookState);
   hookRef.current = hookState;
   useEffect(() => {
@@ -495,7 +594,7 @@ export function CityWorkspace() {
 
   const layerPanel = (
     <LayerPanel theme={theme} onTheme={setTheme} states={layerStates} availability={avail}
-      onToggle={(id, on) => { if (id === "elevationTint") tintTouched.current = true; setLayerStates((s) => ({ ...s, [id]: { ...s[id], on } })); }}
+      onToggle={(id, on) => { if (id === "elevationTint") tintTouched.current = true; setLayerStates((s) => switchLayer(s, id, on)); }}
       onOpacity={(id, opacity) => setLayerStates((s) => ({ ...s, [id]: { ...s[id], opacity } }))}
       legendOf={legendOf} cityLabel={cityOf(city).label} aois={cityAois} activeCode={activeCode} onAoi={goAoi}
       metric={metric} metricOptions={metricOptions} onMetric={setMetric} hazards={{ floodScreening: flood, landslideScreening: landslide }} />
@@ -505,9 +604,21 @@ export function CityWorkspace() {
     <div className="text-sm text-slate-400" data-testid="building-none">
       <div className="font-semibold text-slate-100">No building selected</div>
       <p className="m-0 mt-1.5 leading-relaxed">
-        Select a building on the map. Inside an InSAR study area it shows the building’s movement readings and screening;
-        elsewhere, its identity, its sources and what is known about its height.
+        Select a building on the map: its identity, its sources, what is known about its height, and its InSAR status —
+        with the building’s movement readings where an InSAR generation links them to its permanent identity.
       </p>
+      {insarCounts && insarCounts.total > 0 && (
+        <div className="mt-2 rounded border border-wire-800 px-2 py-1.5 text-xs" data-testid="insar-status-summary"
+          data-analysed={insarCounts.analysed} data-awaiting={insarCounts.awaiting} data-outside={insarCounts.outside} data-unavailable={insarCounts.unavailable}>
+          <div className="mb-1 text-[11px] uppercase tracking-[0.18em] text-slate-400">InSAR status of the {insarCounts.total.toLocaleString()} buildings in view</div>
+          <ul className="m-0 list-none p-0 leading-relaxed text-slate-300">
+            {(["analysed", "awaiting", "outside", "unavailable"] as const).map((st) => (
+              <li key={st}><span className="tabular-nums text-slate-100">{insarCounts[st].toLocaleString()}</span> · {INSAR_STATE_LABEL[st]}</li>
+            ))}
+          </ul>
+          {insarCounts.simulated > 0 && <p className="m-0 mt-1 text-[11px] text-signal-amber">{insarCounts.simulated.toLocaleString()} of them are covered by simulated, unvalidated data.</p>}
+        </div>
+      )}
       {insarError && <p className="m-0 mt-2 text-xs text-signal-amber" data-testid="insar-unavailable">The InSAR service is not answering ({insarError}): no movement readings can be shown.</p>}
       {b?.available && (
         <div className="mt-3 flex flex-wrap gap-1">
@@ -528,7 +639,7 @@ export function CityWorkspace() {
       <Card id="building" title="Building" summary={selectionSummary} collapsed={collapsed.building} onToggle={() => toggleCard("building")} tone={selection ? "accent" : "plain"}>
         <BuildingInspector selection={selection} picked={picked} bundle={bundle} aoi={activeAoi} monthIdx={monthIdx} identityScope={b?.identity_scope}
           groundM={selection?.kind === "insar" && ground?.fromTerrain ? ground.mean[selection.row] : null} isReviewer={false}
-          onClear={clearSelection} onSelectIdentity={selectIdentity} empty={emptyBuilding} />
+          onClear={clearSelection} onSelectIdentity={selectIdentity} empty={emptyBuilding} twinInsar={twinInsar} twinAnchor={pickedAnchor} />
       </Card>
     </div>
   );
@@ -675,9 +786,15 @@ export function CityWorkspace() {
               : mapReady
                 ? <InsarScene input={insarInput} onInfo={onInsarInfo} focusRef={focusRef} Map={WorkspaceMap} mapProps={{
                     scene: given.current.scene, stream: given.current.stream, basemap, theme, layerStates: effective, dimension, start: startView(),
-                    selectedRef, goTo, retry, clip, identities, onPick, onResolved, onStats: setStats, onView: setView, onIdentity: selectIdentity, onScene }} />
+                    selectedRef, goTo, retry, identities, onPick, onResolved, onStats: setStats, onView: setView, onIdentity: selectIdentity, onScene,
+                    shopMarkers: twinShopsOn ? shopMarkers : null, onShopMarker: openShops }} />
                 : <div className="grid h-full place-items-center" data-testid="twin3d-priming"><RadarLoader size="lg" label="Loading the 3D scene…" showLabel /></div>}
           </Suspense>
+
+          {shopsOf && (buildingShops.byWsp.get(shopsOf)?.length ?? 0) > 0 && (
+            <BuildingShopsDialog wspId={shopsOf} shops={buildingShops.byWsp.get(shopsOf) ?? []} onClose={closeShops}
+              onSelectBuilding={(w) => { closeShops(); selectTwinRef(w); }} />
+          )}
 
           {/* map tools: above the map's own canvases and controls (MapLibre gives its control container z-index 2) */}
           <div className="pointer-events-none absolute left-2 top-2 z-10 flex flex-col items-start gap-2 sm:left-3 sm:top-3">
@@ -773,6 +890,15 @@ export function CityWorkspace() {
               )}
               {assetsError && identitiesOn && (
                 <div className="rounded border border-amber-300/30 bg-ink-950/90 px-2 py-1 text-[11px] text-amber-300" data-testid="identities-unavailable" title={assetsError}>Identities unavailable</div>
+              )}
+              {twinShown && insarCounts && simulated && insarCounts.awaiting + insarCounts.analysed > 0 && (
+                <div className="rounded border border-signal-amber/60 bg-ink-950/90 px-2 py-1 text-[11px] font-medium text-signal-amber" data-testid="twin-insar-simulated-flag"
+                  title="The InSAR data of the study area in view is generated demonstration data, not satellite observations of these buildings.">
+                  InSAR here: simulated data
+                </div>
+              )}
+              {twinShown && buildingShops.partial && layerStates.shops.on && (
+                <div className="rounded border border-amber-300/30 bg-ink-950/90 px-2 py-1 text-[11px] text-amber-300" data-testid="twin-shops-unavailable">Shops unavailable</div>
               )}
               {insarInfo.shops.partial && isOn("insarBuildings") && (
                 <div className="rounded border border-amber-300/30 bg-ink-950/90 px-2 py-1 text-[11px] text-amber-300" data-testid="shops-unavailable">Shops unavailable</div>

@@ -210,3 +210,143 @@
 .seller-field input[aria-invalid="true"] {
   border-color: var(--color-danger, #c0392b);
 }
+
+/* ==========================================================================
+   SHOP ADMINISTRATION — action hierarchy (Owner, 2026-12).
+   Scoped to the screens where a shop is run (.seller-console--admin: the seller console, run the
+   shop, its people and approvals, suppliers) and to the seller's own modals (.seller-modal). The
+   same .seller-btn on customer pages (basket, my orders, the trade composer) is untouched.
+
+     primary      .seller-btn--primary      one filled action per group — the thing to do next
+     secondary    .seller-btn--ghost        outlined — an alternative, a navigation, "Cancel"
+     tertiary     .seller-btn--tertiary     text only — close, related pages, local undo
+     destructive  .seller-btn--danger       red outline, filled on hover; always asks first
+                  .seller-btn--danger-solid the confirm step of a destructive action
+   ========================================================================== */
+:is(.seller-console--admin, .seller-modal) .seller-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 var(--space-5);
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  letter-spacing: 0.01em;
+  vertical-align: middle;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+/* Row-sized: inside tables, cards and inline forms. */
+:is(.seller-console--admin, .seller-modal) .seller-btn.team__btn {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+}
+
+:is(.seller-console--admin, .seller-modal) .seller-btn:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+:is(.seller-console--admin, .seller-modal) .seller-btn--primary {
+  border-color: var(--action-bg);
+  box-shadow: 0 1px 2px rgba(var(--ink-shadow-rgb, 0, 0, 0), 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+:is(.seller-console--admin, .seller-modal) .seller-btn--primary:hover:not(:disabled) {
+  background: var(--action-bg-hover);
+  border-color: var(--action-bg-hover);
+}
+
+:is(.seller-console--admin, .seller-modal) .seller-btn--primary:active:not(:disabled) {
+  background: var(--action-bg-active);
+  border-color: var(--action-bg-active);
+}
+
+:is(.seller-console--admin, .seller-modal) .seller-btn--ghost:hover:not(:disabled) {
+  background: rgba(var(--ink-rgb), 0.06);
+}
+
+:is(.seller-console--admin, .seller-modal) .seller-btn--tertiary {
+  background: transparent;
+  border-color: transparent;
+  color: var(--color-primary-text);
+  padding: 0 var(--space-2);
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+}
+
+:is(.seller-console--admin, .seller-modal) .seller-btn--tertiary:hover:not(:disabled) {
+  text-decoration-color: currentColor;
+}
+
+:is(.seller-console--admin, .seller-modal) .seller-btn--danger {
+  background: transparent;
+}
+
+:is(.seller-console--admin, .seller-modal) .seller-btn--danger-solid {
+  background: var(--color-danger, #c0392b);
+  border-color: var(--color-danger, #c0392b);
+  color: var(--color-text-inverse, #fff);
+}
+
+:is(.seller-console--admin, .seller-modal) .seller-btn--danger-solid:hover:not(:disabled) {
+  filter: brightness(0.9);
+}
+
+/* The console header: title on the left, the navigation as one grouped toolbar. Groups are
+   separated by a hairline; a group the backend gives nothing to (no shops, no team) collapses. */
+.seller-console--admin .seller-console__header {
+  align-items: center;
+}
+
+.seller-console__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2) 0;
+  margin-left: auto;
+}
+
+.seller-console__actions > .team-nav {
+  align-items: center;
+  padding: 0 var(--space-3);
+}
+
+.seller-console__actions > .team-nav + .team-nav {
+  border-left: 1px solid var(--color-border, rgba(0, 0, 0, 0.12));
+}
+
+.seller-console__actions > .team-nav:last-child {
+  padding-right: 0;
+}
+
+.seller-console__actions > .team-nav:empty {
+  display: none;
+}
+
+.seller-console--admin .seller-console__header .seller-btn:not(.seller-btn--tertiary) {
+  min-height: 36px;
+  padding: 0 var(--space-4);
+}
+
+@media (max-width: 767px) {
+  .seller-console__actions {
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+
+  .seller-console__actions > .team-nav {
+    padding: 0;
+    width: 100%;
+  }
+
+  .seller-console__actions > .team-nav + .team-nav {
+    border-left: 0;
+    border-top: 1px solid var(--color-border, rgba(0, 0, 0, 0.12));
+    padding-top: var(--space-2);
+  }
+}

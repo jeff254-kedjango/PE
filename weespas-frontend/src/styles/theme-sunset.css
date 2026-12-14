@@ -74,27 +74,32 @@
   --color-accent-hover: #ffffff;
   --color-text-on-accent: var(--sunset-bg-main);
 
-  --brand-wordmark-color: var(--sunset-wordmark);
-  --brand-mark-color: var(--sunset-logo-mark);
+  /* Owner, 2026-12: the crosshair mark and the mainbar wordmark are both cream (#fdf0d5). They stay
+     two tokens so either can be re-pointed alone. (--sunset-logo-mark / --sunset-wordmark keep the
+     original Owner values verbatim; nothing paints with them any more.) */
+  --brand-wordmark-color: var(--sunset-cream);
+  --brand-mark-color: var(--sunset-cream);
 
-  --footer-bg: var(--sunset-brand-red);
-  --footer-heading: #ffffff;
-  --footer-text: var(--sunset-cream);
-  --footer-text-muted: var(--sunset-cream);
-  --footer-link: var(--sunset-cream);
-  --footer-link-hover: #ffffff;
-  --footer-icon: var(--sunset-cream);
-  --footer-text-faint-strong: var(--sunset-cream);
-  --footer-text-faint: var(--sunset-cream);
-  --footer-placeholder: rgba(253, 240, 213, 0.92);
-  --footer-divider: rgba(253, 240, 213, 0.28);
-  --footer-chip-bg: rgba(120, 0, 0, 0.5);
-  --footer-field-bg: rgba(120, 0, 0, 0.45);
-  --footer-field-bg-focus: rgba(120, 0, 0, 0.7);
-  --footer-field-border: rgba(253, 240, 213, 0.78);
-  --footer-field-border-hover: #fdf0d5;
-  --footer-success: #ffffff;
-  --footer-error: #ffffff;
+  /* Owner, 2026-12: the footer is the accent blue #669bbc. Its foreground is navy — white or cream
+     text on #669bbc is 3.0 / 2.6:1 and fails AA (the same reason the blue promo cards use navy). */
+  --footer-bg: var(--sunset-accent-blue);
+  --footer-heading: #001d2d;
+  --footer-text: #001d2d;
+  --footer-text-muted: #001d2d;
+  --footer-link: #001d2d;
+  --footer-link-hover: #003049;
+  --footer-icon: #001d2d;
+  --footer-text-faint-strong: #001d2d;
+  --footer-text-faint: #003049;
+  --footer-placeholder: rgba(0, 29, 45, 0.86);
+  --footer-divider: rgba(0, 29, 45, 0.28);
+  --footer-chip-bg: rgba(253, 240, 213, 0.3);
+  --footer-field-bg: rgba(253, 240, 213, 0.3);
+  --footer-field-bg-focus: rgba(253, 240, 213, 0.5);
+  --footer-field-border: rgba(0, 29, 45, 0.78);
+  --footer-field-border-hover: #001d2d;
+  --footer-success: #002f23;
+  --footer-error: #5c0000;
 
   --media-placeholder-from: var(--sunset-bg-main);
   --media-placeholder-to: var(--sunset-navy-raised);
@@ -498,130 +503,129 @@
   --success: #002f23;
 }
 
-/* ── RED: the footer (and any other brand-red surface). White / cream foreground;
-      actions invert to cream so they never rely on red-on-red or lime. ── */
+/* ── BLUE FOOTER (Owner, 2026-12: #669bbc). Navy foreground — the same bundle as the blue promo
+      surfaces (white or cream on #669bbc fails AA); filled actions are the brand red. ── */
 :root[data-theme="sunset"] .theme-scope-brand {
-  --color-bg: rgba(120, 0, 0, 0.45);
-  --color-text: #ffffff;
-  --color-text-primary: #ffffff;
-  --color-text-strong: #ffffff;
-  --color-text-secondary: #fdf0d5;
-  --color-text-muted: #fdf0d5;
-  --color-muted: #fdf0d5;
-  --color-text-tertiary: #fdf0d5;
-  --color-primary-text: #ffffff;
-  --color-primary-text-hover: #fdf0d5;
-  --color-primary-text-strong: #ffffff;
-  --color-primary-border: #fdf0d5;
-  --color-primary-border-hover: #ffffff;
-  --color-emerald-deep: #ffffff;
-  --color-accent-text: #ffffff;
-  --color-accent-text-hover: #fdf0d5;
-  --color-accent-border: #fdf0d5;
-  --color-indicator: #fdf0d5;
-  --color-accent-muted: rgba(253, 240, 213, 0.18);
-  --accent-rgb: 253, 240, 213;
-  --ink-rgb: 255, 255, 255;
-  --tint-rgb: 255, 255, 255;
-  --color-border: rgba(253, 240, 213, 0.4);
-  --color-border-subtle: rgba(253, 240, 213, 0.24);
-  --color-border-strong: rgba(253, 240, 213, 0.7);
-  --color-surface-alt: rgba(120, 0, 0, 0.45);
-  --color-surface-2: rgba(120, 0, 0, 0.35);
-  --color-surface-sunken: rgba(120, 0, 0, 0.45);
-  --color-surface-hover: rgba(120, 0, 0, 0.6);
-  --color-surface-muted: rgba(120, 0, 0, 0.45);
-  --color-bg-subtle: rgba(120, 0, 0, 0.35);
-  --color-bg-elevated: rgba(120, 0, 0, 0.45);
-  --glass-bg-light: rgba(253, 240, 213, 0.1);
-  --glass-border-light: 1.5px solid rgba(253, 240, 213, 0.4);
+  --color-bg: #9bb9c5;
+  --color-text: #001d2d;
+  --color-text-primary: #001d2d;
+  --color-text-strong: #001d2d;
+  --color-text-secondary: #003049;
+  --color-text-muted: #003049;
+  --color-muted: #003049;
+  --color-text-tertiary: #003049;
+  --color-primary-text: #001d2d;
+  --color-primary-text-hover: #003049;
+  --color-primary-text-strong: #001d2d;
+  --color-primary-border: #003049;
+  --color-primary-border-hover: #001d2d;
+  --color-emerald-deep: #001d2d;
+  --color-accent-text: #001d2d;
+  --color-accent-text-hover: #003049;
+  --color-accent-border: #003049;
+  --color-indicator: #003049;
+  --color-accent-muted: rgba(0, 48, 73, 0.14);
+  --ink-rgb: 0, 29, 45;
+  --tint-rgb: 0, 29, 45;
+  --color-border: rgba(0, 29, 45, 0.26);
+  --color-border-subtle: rgba(0, 29, 45, 0.16);
+  --color-border-strong: rgba(0, 29, 45, 0.78);
+  --color-surface-alt: rgba(253, 240, 213, 0.3);
+  --color-surface-2: rgba(253, 240, 213, 0.22);
+  --color-surface-sunken: rgba(253, 240, 213, 0.3);
+  --color-surface-hover: rgba(253, 240, 213, 0.4);
+  --color-surface-muted: rgba(253, 240, 213, 0.3);
+  --color-bg-subtle: rgba(253, 240, 213, 0.22);
+  --color-bg-elevated: rgba(253, 240, 213, 0.3);
+  --glass-bg-light: rgba(253, 240, 213, 0.18);
+  --glass-border-light: 1.5px solid rgba(0, 29, 45, 0.22);
   --field-bg: #fdf0d5;
-  --field-fg: #780000;
-  --field-border: rgba(253, 240, 213, 0.78);
+  --field-fg: #003049;
+  --field-border: rgba(0, 29, 45, 0.78);
 
-  --action-bg: #fdf0d5;
-  --action-bg-hover: #ffffff;
-  --action-bg-active: #f3e2bf;
-  --action-fg: #780000;
-  --action-fg-rgb: 120, 0, 0;
-  --cta-bg: #fdf0d5;
-  --cta-bg-hover: #ffffff;
-  --cta-fg: #780000;
-  --cta-fg-rgb: 120, 0, 0;
-  --selected-bg: #fdf0d5;
-  --selected-bg-hover: #ffffff;
-  --selected-fg: #780000;
-  --selected-fg-rgb: 120, 0, 0;
+  --action-bg: #c1121f;
+  --action-bg-hover: #a30f1a;
+  --action-bg-active: #8a0c15;
+  --action-fg: #ffffff;
+  --action-fg-rgb: 255, 255, 255;
+  --cta-bg: #c1121f;
+  --cta-bg-hover: #a30f1a;
+  --cta-fg: #ffffff;
+  --cta-fg-rgb: 255, 255, 255;
+  --selected-bg: #003049;
+  --selected-bg-hover: #001d2d;
+  --selected-fg: #fdf0d5;
+  --selected-fg-rgb: 253, 240, 213;
   --selected-ring: transparent;
-  --fill-strong: #fdf0d5;
-  --fill-strong-fg: #780000;
-  --fill-strong-fg-rgb: 120, 0, 0;
-  --fill-strong-accent: #c1121f;
+  --fill-strong: #003049;
+  --fill-strong-fg: #fdf0d5;
+  --fill-strong-fg-rgb: 253, 240, 213;
+  --fill-strong-accent: #8fb9d3;
 
-  --color-success: #ffffff;
-  --color-success-fg: #ffffff;
-  --color-success-bg: rgba(120, 0, 0, 0.45);
-  --color-error: #ffffff;
-  --color-danger: #ffffff;
-  --color-danger-strong: #ffffff;
-  --color-warning: #ffffff;
-  --color-warn: #ffffff;
-  --color-warning-dark: #ffffff;
-  --color-warn-soft: rgba(120, 0, 0, 0.45);
-  --color-info: #ffffff;
-  --color-primary-strong: #ffffff;
-  --color-primary-soft: rgba(120, 0, 0, 0.45);
-  --color-rent: #ffffff;
-  --color-heart: #ffffff;
-  --color-heart-bg: rgba(253, 240, 213, 0.18);
-  --color-cat-general: #ffffff;
-  --color-cat-hardware: #ffffff;
+  --color-success: #002f23;
+  --color-success-fg: #002f23;
+  --color-success-bg: rgba(253, 240, 213, 0.3);
+  --color-error: #5c0000;
+  --color-danger: #5c0000;
+  --color-danger-strong: #5c0000;
+  --color-warning: #3d2800;
+  --color-warn: #3d2800;
+  --color-warning-dark: #3d2800;
+  --color-warn-soft: rgba(253, 240, 213, 0.3);
+  --color-info: #001d2d;
+  --color-primary-strong: #001d2d;
+  --color-primary-soft: rgba(253, 240, 213, 0.3);
+  --color-rent: #001d2d;
+  --color-heart: #780000;
+  --color-heart-bg: rgba(120, 0, 0, 0.12);
+  --color-cat-general: #001d2d;
+  --color-cat-hardware: #001d2d;
 
-  --focus-ring-color: #ffffff;
-  --focus-ring-color-soft: #ffffff;
-  --focus-ring-color-accent: #ffffff;
-  --focus-ring-halo: #780000;
+  --focus-ring-color: #001d2d;
+  --focus-ring-color-soft: #001d2d;
+  --focus-ring-color-accent: #001d2d;
+  --focus-ring-halo: #fdf0d5;
 
-  --skeleton-base: rgba(253, 240, 213, 0.16);
-  --skeleton-shine: rgba(253, 240, 213, 0.3);
+  --skeleton-base: rgba(0, 29, 45, 0.14);
+  --skeleton-shine: rgba(0, 29, 45, 0.06);
 
-  --loader-ring: #fdf0d5;
-  --loader-beam: #ffffff;
-  --loader-core: #ffffff;
+  --loader-ring: #001d2d;
+  --loader-beam: #001d2d;
+  --loader-core: #001d2d;
   --loader-sweep: #fdf0d5;
   --loader-glow: #fdf0d5;
 
-  --gray-50: rgba(120, 0, 0, 0.3);
-  --gray-100: rgba(120, 0, 0, 0.45);
-  --gray-200: rgba(253, 240, 213, 0.3);
-  --gray-300: rgba(253, 240, 213, 0.45);
-  --gray-400: #fdf0d5;
-  --gray-500: #fdf0d5;
-  --gray-600: #fdf0d5;
-  --gray-700: #ffffff;
-  --gray-800: #ffffff;
-  --gray-900: #ffffff;
-  --slate-50: rgba(120, 0, 0, 0.3);
-  --slate-100: rgba(120, 0, 0, 0.45);
-  --slate-200: rgba(253, 240, 213, 0.3);
-  --slate-300: rgba(253, 240, 213, 0.45);
-  --slate-400: #fdf0d5;
-  --slate-500: #fdf0d5;
-  --slate-600: #fdf0d5;
-  --slate-700: #ffffff;
-  --slate-800: #ffffff;
-  --slate-900: #ffffff;
+  --gray-50: rgba(253, 240, 213, 0.2);
+  --gray-100: rgba(253, 240, 213, 0.3);
+  --gray-200: rgba(0, 29, 45, 0.2);
+  --gray-300: rgba(0, 29, 45, 0.32);
+  --gray-400: #003049;
+  --gray-500: #003049;
+  --gray-600: #003049;
+  --gray-700: #001d2d;
+  --gray-800: #001d2d;
+  --gray-900: #001d2d;
+  --slate-50: rgba(253, 240, 213, 0.2);
+  --slate-100: rgba(253, 240, 213, 0.3);
+  --slate-200: rgba(0, 29, 45, 0.2);
+  --slate-300: rgba(0, 29, 45, 0.32);
+  --slate-400: #003049;
+  --slate-500: #003049;
+  --slate-600: #003049;
+  --slate-700: #001d2d;
+  --slate-800: #001d2d;
+  --slate-900: #001d2d;
 
-  --brand-mark-color: currentColor;   /* the footer logo stays one colour on red */
+  --text: #001d2d;
+  --text-muted: #003049;
+  --border: rgba(0, 29, 45, 0.26);
+  --surface-alt: rgba(253, 240, 213, 0.3);
+  --surface-hover: rgba(253, 240, 213, 0.4);
+  --danger: #5c0000;
+  --danger-hover: #5c0000;
+  --success: #002f23;
 
-  --text: #ffffff;
-  --text-muted: #fdf0d5;
-  --border: rgba(253, 240, 213, 0.4);
-  --surface-alt: rgba(120, 0, 0, 0.45);
-  --surface-hover: rgba(120, 0, 0, 0.6);
-  --danger: #ffffff;
-  --danger-hover: #ffffff;
-  --success: #ffffff;
+  --brand-mark-color: currentColor;   /* the footer crosshair follows the footer logo's colour */
 }
 
 /* ── ON A FILL: the element paints a filled role (action / call-to-action / selected /
@@ -774,10 +778,55 @@
     linear-gradient(180deg, rgba(0, 29, 45, 0) 55%, rgba(0, 29, 45, 0.55) 100%);
 }
 
-/* A little depth at the foot of the red footer (red only; text contrast is checked on both ends). */
-:root[data-theme="sunset"] .footer {
-  /* image only: the footer's background-COLOR stays var(--footer-bg) = #c1121f */
-  background-image: linear-gradient(180deg, var(--sunset-brand-red) 0%, var(--sunset-brand-red) 62%, #a80f1b 100%);
+/* Owner, 2026-12: the footer logo (wordmark + crosshair) is cream on the blue footer. The mark
+   follows it (--brand-mark-color is currentColor inside the footer). Decorative brand art: cream on
+   #669bbc is 2.6:1 — recorded in themeContrast.test.ts as an Owner-directed exception. */
+:root[data-theme="sunset"] .footer__logo {
+  color: var(--sunset-cream);
+}
+
+/* Owner, 2026-12: the PAGE's vertical scrollbar — a navy track (the theme's own navy gradient) and a
+   cream thumb. Only the root scroller is styled: component scrollers keep their own (or the
+   platform's) scrollbars, and the page never scrolls sideways (#root clips horizontal overflow). */
+:root[data-theme="sunset"]::-webkit-scrollbar {
+  width: 12px;
+}
+
+:root[data-theme="sunset"]::-webkit-scrollbar-track:vertical {
+  background: linear-gradient(180deg, var(--sunset-navy-raised) 0%, var(--sunset-bg-main) 45%, var(--sunset-navy-deep) 100%);
+}
+
+:root[data-theme="sunset"]::-webkit-scrollbar-thumb:vertical {
+  min-height: 48px;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: var(--sunset-cream) padding-box;
+}
+
+:root[data-theme="sunset"]::-webkit-scrollbar-thumb:vertical:hover {
+  background: #ffffff padding-box;
+}
+
+:root[data-theme="sunset"]::-webkit-scrollbar-thumb:vertical:active {
+  background: var(--sunset-cream-sunken) padding-box;
+}
+
+/* Browsers without ::-webkit-scrollbar (Firefox): the standard property, on the root only. Chromium
+   would let it override the rules above, so it is kept out of its way. */
+@supports not selector(::-webkit-scrollbar) {
+  :root[data-theme="sunset"] {
+    scrollbar-color: var(--sunset-cream) var(--sunset-bg-main);
+  }
+}
+
+/* Owner, 2026-12: the landing hero's signals — the location pins along the moving pointer's path —
+   are the brand red in Sunset. Geometry, opacity and the pulse timing are unchanged. */
+:root[data-theme="sunset"] .hero-map__signal {
+  fill: var(--sunset-brand-red);
+}
+
+:root[data-theme="sunset"] .hero-map__signal-ring {
+  stroke: var(--sunset-brand-red);
 }
 
 /* Trending rail: the category hue stays in the card tint and its edge (data colour), but the

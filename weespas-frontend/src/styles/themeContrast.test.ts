@@ -62,7 +62,8 @@ const SUNSET_SURFACES: Surface[] = [
   { name: 'navy page (#003049)', tokens: scope('page'), paint: '--sunset-bg-main' },
   { name: 'cream surface (#fdf0d5)', tokens: scope('surface'), paint: '--sunset-cream' },
   { name: 'blue promo surface (#669bbc)', tokens: scope('promo'), paint: '--sunset-accent-blue' },
-  { name: 'red brand surface (#c1121f)', tokens: scope('brand'), paint: '--sunset-brand-red' },
+  // The brand bundle paints the footer, which is the accent blue since the Owner's 2026-12 change.
+  { name: 'blue footer surface (#669bbc)', tokens: scope('brand'), paint: '--footer-bg' },
 ];
 
 describe('Sunset — the Owner pairings that fail, and their derived treatments', () => {
@@ -101,15 +102,13 @@ describe('Sunset — the Owner pairings that fail, and their derived treatments'
     }
   });
 
-  it('the navbar logo: the white wordmark passes; the red mark on navy is the Owner-specified exception', () => {
+  it('the navbar logo: the cream wordmark and the cream crosshair both pass on the navy bar', () => {
+    // Owner, 2026-12: wordmark and crosshair are both #fdf0d5 (the red mark on navy, 2.2:1, is gone).
     const bar = colour(t, '--navbar-bg');
+    expect(colour(t, '--brand-wordmark-color').toLowerCase()).toBe('#fdf0d5');
+    expect(colour(t, '--brand-mark-color').toLowerCase()).toBe('#fdf0d5');
     expect(renderedContrast(colour(t, '--brand-wordmark-color'), bar, colour(t, '--sunset-bg-main'))).toBeGreaterThanOrEqual(TEXT);
-    // #c1121f on #003049: below 3:1. It is the Owner's explicit brand choice for the mark; the
-    // glyph is decorative (aria-hidden) and the name is carried by the white wordmark beside it.
-    // Pinned so that the exception stays exactly this one pairing and is re-examined if it moves.
-    const mark = renderedContrast(colour(t, '--brand-mark-color'), bar, colour(t, '--sunset-bg-main'));
-    expect(mark).toBeGreaterThan(2.1);
-    expect(mark).toBeLessThan(2.4);
+    expect(renderedContrast(colour(t, '--brand-mark-color'), bar, colour(t, '--sunset-bg-main'))).toBeGreaterThanOrEqual(UI);
   });
 });
 
@@ -169,9 +168,9 @@ describe('Sunset — shell, footer, media', () => {
   it.each([
     '--footer-heading', '--footer-text', '--footer-text-muted', '--footer-link', '--footer-link-hover',
     '--footer-icon', '--footer-text-faint-strong', '--footer-text-faint', '--footer-success', '--footer-error',
-  ])('footer %s >= 4.5 on the red footer, including the darker foot of its gradient', (role) => {
+  ])('footer %s >= 4.5 on the blue footer (#669bbc)', (role) => {
+    expect(colour(brand, '--footer-bg').toLowerCase()).toBe('#669bbc');
     expect(ratio(brand, role, '--footer-bg', '--footer-bg')).toBeGreaterThanOrEqual(TEXT);
-    expect(ratio(brand, role, '#a80f1b', '#a80f1b')).toBeGreaterThanOrEqual(TEXT);
   });
 
   it('footer form: typed text, placeholder and the field edge on the field fill', () => {
@@ -183,11 +182,22 @@ describe('Sunset — shell, footer, media', () => {
     expect(ratio(brand, '--footer-field-border', '--footer-bg', '--footer-bg')).toBeGreaterThanOrEqual(UI);
   });
 
-  it('footer hover / focus states do not rely on red or lime', () => {
-    for (const role of ['--footer-link-hover', '--cta-bg', '--action-bg', '--color-accent-text', '--color-accent-border', '--focus-ring-color']) {
-      const value = colour(brand, role).toLowerCase();
-      expect(['#ffffff', '#fdf0d5'], `${role} = ${value}`).toContain(value);
+  it('footer hover / focus states and filled actions stay legible on the blue footer', () => {
+    for (const role of ['--footer-link-hover', '--color-accent-text', '--color-text']) {
+      expect(ratio(brand, role, '--footer-bg', '--footer-bg'), role).toBeGreaterThanOrEqual(TEXT);
     }
+    for (const role of ['--focus-ring-color', '--color-accent-border']) {
+      expect(ratio(brand, role, '--footer-bg', '--footer-bg'), role).toBeGreaterThanOrEqual(UI);
+    }
+    expect(ratio(brand, '--action-fg', '--action-bg', '--footer-bg')).toBeGreaterThanOrEqual(TEXT);
+    expect(ratio(brand, '--cta-fg', '--cta-bg', '--footer-bg')).toBeGreaterThanOrEqual(TEXT);
+  });
+
+  // Owner-directed exception, pinned so a change shows up: the footer LOGO (decorative brand art,
+  // not running text) is cream #fdf0d5 on the #669bbc footer by instruction — 2.6:1.
+  it('pins the Owner-directed cream footer logo on the blue footer (~2.6:1)', () => {
+    const value = ratio(brand, '--sunset-cream', '--footer-bg', '--footer-bg');
+    expect(Math.abs(value - 2.6)).toBeLessThan(0.15);
   });
 
   it('white text on media placeholders, the letterbox and the red hero gradient', () => {

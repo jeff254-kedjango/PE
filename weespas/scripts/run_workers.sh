@@ -34,26 +34,28 @@ cd "$WEESPAS_DIR"
 
 APP="PE.weespas.core.celery_app"
 LOGLEVEL=${LOGLEVEL:-info}
+# Pool sizes: WEESPAS_CELERY_{AUTH,ANALYTICS,FEEDS,MEDIA}_CONCURRENCY. Unset = the sizes this script has always used
+# (4 / 2 / 4 / 2). dev/weespas-celery.sh lowers them for a development machine.
 
 # The pools' PIDs. A supervisor (systemd, supervisord, `docker stop`) signals THIS script only; a
 # background job does not receive that signal. See the end of the file.
 pids=()
 
 # auth: OTP send, last_seen touch — short, latency-sensitive, retry-friendly.
-celery -A "$APP" worker -Q auth -c 4 -n auth@%h --loglevel="$LOGLEVEL" &
+celery -A "$APP" worker -Q auth -c "${WEESPAS_CELERY_AUTH_CONCURRENCY:-4}" -n auth@%h --loglevel="$LOGLEVEL" &
 pids+=($!)
 
 # analytics: log writes + Beat aggregators — mixed; cap concurrency so a slow
 # nightly benchmark doesn't run 8 wide and exhaust DB connections.
-celery -A "$APP" worker -Q analytics -c 2 -n analytics@%h --loglevel="$LOGLEVEL" &
+celery -A "$APP" worker -Q analytics -c "${WEESPAS_CELERY_ANALYTICS_CONCURRENCY:-2}" -n analytics@%h --loglevel="$LOGLEVEL" &
 pids+=($!)
 
 # feeds: cache warmers, invalidations, prewarms — short, Redis-heavy.
-celery -A "$APP" worker -Q feeds -c 4 -n feeds@%h --loglevel="$LOGLEVEL" &
+celery -A "$APP" worker -Q feeds -c "${WEESPAS_CELERY_FEEDS_CONCURRENCY:-4}" -n feeds@%h --loglevel="$LOGLEVEL" &
 pids+=($!)
 
 # media: image WebP conversion, ffmpeg thumbnails — CPU-bound, keep narrow.
-celery -A "$APP" worker -Q media,default -c 2 -n media@%h --loglevel="$LOGLEVEL" &
+celery -A "$APP" worker -Q media,default -c "${WEESPAS_CELERY_MEDIA_CONCURRENCY:-2}" -n media@%h --loglevel="$LOGLEVEL" &
 pids+=($!)
 
 # Catch-all for the `default` queue and anything the router missed.

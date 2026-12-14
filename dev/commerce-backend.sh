@@ -43,4 +43,5 @@ if [ -z "${COMMERCE_JWT_PUBLIC_KEY_INLINE:-}" ] \
   echo "    request will answer 503 (fail closed). Create the pair once as dev/keys/.gitignore describes." >&2
 fi
 
-exec "$COMMERCE_VENV/uvicorn" PE.commerce.main:app --reload --port "$PORT"
+mapfile -t RELOAD < <(pe_reload_args "$COMMERCE_DIR")   # PE_DEV_RELOAD=1 for auto-reload (dev/lib.sh)
+exec "$COMMERCE_VENV/uvicorn" PE.commerce.main:app --port "$PORT" "${RELOAD[@]}"

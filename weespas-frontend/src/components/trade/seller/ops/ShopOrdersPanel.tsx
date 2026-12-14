@@ -47,7 +47,7 @@ const OrderDetail: React.FC<ShopOrdersPanelProps & { orderId: string; onClose: (
     <div className="team__detail" data-testid="shop-order-detail">
       <div className="team__panel-head">
         <h3>Order</h3>
-        <button type="button" className="seller-btn seller-btn--ghost team__btn" onClick={onClose}>Close</button>
+        <button type="button" className="seller-btn seller-btn--tertiary team__btn" onClick={onClose}>Close</button>
       </div>
       <OrderView order={order} me={me} />
 
@@ -57,8 +57,9 @@ const OrderDetail: React.FC<ShopOrdersPanelProps & { orderId: string; onClose: (
         <div className="ops__stack" data-testid="order-actions">
           {canFulfil ? (
             <div className="ops__actions">
-              {moves.map((to) => (
-                <button key={to} type="button" className="seller-btn seller-btn--primary" disabled={busy} data-testid="order-move" data-to={to}
+              {/* One primary: the first move the service offers; any alternative is secondary. */}
+              {moves.map((to, i) => (
+                <button key={to} type="button" className={`seller-btn ${i === 0 ? 'seller-btn--primary' : 'seller-btn--ghost'}`} disabled={busy} data-testid="order-move" data-to={to}
                         onClick={() => action.mutate({ kind: 'move', to, note: note.trim() || undefined },
                           { onSuccess: () => { toast.success(`Order is now “${fulfilmentLabel(to)}”.`); setNote(''); } })}>
                   {transitionAction(to)}

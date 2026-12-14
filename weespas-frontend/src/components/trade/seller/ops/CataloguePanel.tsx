@@ -21,6 +21,7 @@ import PersonId from '../team/PersonId';
 import { formatWhen, roleLabel } from '../team/teamText';
 import OpsField from '../../ops/OpsField';
 import { LoadMore, NotAllowed, OpsRefusal } from '../../ops/OpsRefusal';
+import ConfirmAction from '../../ops/ConfirmAction';
 import {
   catalogueStatusLabel, formatAttributes, formatMoney, historyEventLabel, parseAttributes, permits,
 } from '../../ops/opsText';
@@ -154,7 +155,7 @@ const ItemDetail: React.FC<PanelProps & { listingId: string; categories: Product
     <div className="team__detail" data-testid="item-detail" data-item-id={item.id}>
       <div className="team__panel-head">
         <h3>{item.title} <StatusBadge item={item} /></h3>
-        <button type="button" className="seller-btn seller-btn--ghost team__btn" onClick={onClose}>Close</button>
+        <button type="button" className="seller-btn seller-btn--tertiary team__btn" onClick={onClose}>Close</button>
       </div>
       <p className="team__note" data-testid="item-visibility" data-public={String(item.is_public)}>
         Visible to customers: <strong>{item.is_public ? 'yes' : 'no'}</strong> (as the service reports).
@@ -176,10 +177,10 @@ const ItemDetail: React.FC<PanelProps & { listingId: string; categories: Product
                 <label htmlFor="item-withdraw-reason">Reason <span className="seller-field__hint">(optional)</span></label>
                 <input id="item-withdraw-reason" maxLength={200} value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)} />
               </span>
-              <button type="button" className="seller-btn seller-btn--danger" disabled={busy} data-testid="item-withdraw"
-                      onClick={() => run('publish', { kind: 'withdraw', listingId, reason: reason.trim() || undefined }, 'Withdrawn.', () => setReason(''))}>
+              <ConfirmAction disabled={busy} testId="item-withdraw" prompt="Withdraw this item from customers?" confirmLabel="Withdraw"
+                             onConfirm={() => run('publish', { kind: 'withdraw', listingId, reason: reason.trim() || undefined }, 'Withdrawn.', () => setReason(''))}>
                 Withdraw
-              </button>
+              </ConfirmAction>
             </>
           )}
           {item.status === 'removed' && <span className="team__muted">A removed item cannot be published again.</span>}
@@ -255,10 +256,10 @@ const ItemDetail: React.FC<PanelProps & { listingId: string; categories: Product
                                   onClick={() => setEditing({ id: v.id, name: v.name, price: centsToMajor(v.price_cents), sku: v.sku ?? '' })}>
                             Edit<span className="team__sr"> variant {v.name}</span>
                           </button>
-                          <button type="button" className="seller-btn seller-btn--danger team__btn" disabled={busy} data-testid="variant-archive"
-                                  onClick={() => run('variant', { kind: 'variant-archive', listingId, variantId: v.id }, 'Variant archived.')}>
+                          <ConfirmAction compact disabled={busy} testId="variant-archive" prompt={`Archive variant ${v.name}?`} confirmLabel="Archive"
+                                         onConfirm={() => run('variant', { kind: 'variant-archive', listingId, variantId: v.id }, 'Variant archived.')}>
                             Archive<span className="team__sr"> variant {v.name}</span>
-                          </button>
+                          </ConfirmAction>
                         </span>
                       )}
                       {editing?.id === v.id && (

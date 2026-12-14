@@ -49,7 +49,7 @@ const Suppliers: React.FC<{ session: CommerceSession; businessId: string }> = ({
 const SuppliersPage: React.FC = () => {
   const { businessId = '' } = useParams<{ businessId: string }>();
   return (
-    <TeamShell title="Suppliers" eyebrow="Shop operations" backToRoles gateText="Sign in to see your business’s suppliers.">
+    <TeamShell title="Suppliers" eyebrow="Shop operations" backToRoles admin gateText="Sign in to see your business’s suppliers.">
       {(session) => <Suppliers session={session} businessId={businessId} />}
     </TeamShell>
   );

@@ -60,9 +60,12 @@ def test_role_model_counts_and_shape():
     # the model — this suite failed on that commit as it stood.
     # building_reviewer_designations: append-only and migration-only since OD-27 / OD-28 (2026-12-05).
     # permission_decisions, service_purpose_records: the attribution and purpose logs of WP-C8 (M8).
+    # M9 operations (models/operations.py): stock, catalogue and shop-order history is append-only too.
     assert set(P.COMMERCE.append_only) == {"order_events", "receipts", "business_identity_events",
                                            "building_reviewer_designations", "permission_decisions",
-                                           "service_purpose_records"}
+                                           "service_purpose_records",
+                                           "inventory_ledger", "stock_transfers", "catalogue_events",
+                                           "shop_order_lines", "shop_order_events"}
     # every Weespas guard has its trigger SHAPE pinned (events + level), not only its name
     assert all(g.tgtype is not None for g in P.WEESPAS.guards)
     shapes = {}

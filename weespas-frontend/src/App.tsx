@@ -250,6 +250,7 @@ const AppContent: React.FC = () => {
                 <PropertyGallery
                   selectedPropertyId={activeProperty?.id ?? null}
                   onSelect={(property) => setSelectedPropertyId(property.id)}
+                  detailsOpen={selectedPropertyId !== null}
                   userLocation={
                     filters.latitude !== undefined && filters.longitude !== undefined
                       ? { latitude: filters.latitude, longitude: filters.longitude }

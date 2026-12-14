@@ -43,17 +43,18 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import hmac
+import json
 import logging
 import weakref
 from typing import Optional
 
 import anyio
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 import jwt
 from jwt import PyJWTError as JWTError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from PE.ops.db import assertions
@@ -143,11 +144,20 @@ def _limiter() -> anyio.CapacityLimiter:
     return lim
 
 
-@router.post("/introspect")
-async def introspect(body: IntrospectRequest,
+@router.post("/introspect", openapi_extra={"requestBody": {"required": True, "content": {"application/json": {
+    "schema": IntrospectRequest.model_json_schema(ref_template="#/components/schemas/{model}")}}}})
+async def introspect(request: Request,
                      x_service_secret: Optional[str] = Header(default=None),
                      db: Session = Depends(get_authority_db)):
+    # The caller is authenticated BEFORE the body is read: an unauthenticated request learns 401/503, never the
+    # request schema or which of its fields failed validation (a declared body parameter is validated first).
     caller = _authenticate(x_service_secret)
+    try:
+        body = IntrospectRequest.model_validate(await request.json())
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=json.loads(exc.json(include_url=False, include_input=False)))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Request body must be JSON")
     return await anyio.to_thread.run_sync(_introspect, caller, body.token, db, body.cnf, body.purpose,
                                           limiter=_limiter())
 

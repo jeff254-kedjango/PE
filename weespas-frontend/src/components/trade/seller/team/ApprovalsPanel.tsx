@@ -19,6 +19,7 @@ import type { CommerceSession } from '../../../../api/commerce';
 import { APPROVAL_STATES, REASON_MAX_LEN, type ApprovalState } from '../../../../api/governance';
 import PersonId from './PersonId';
 import Refusal from './Refusal';
+import ConfirmAction from '../../ops/ConfirmAction';
 import { formatWhen, roleLabel, stateLabel } from './teamText';
 import RadarLoader from '../../../ui/RadarLoader';
 
@@ -132,7 +133,7 @@ const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({ session, shopId, me, ca
         <div className="team__detail" role="region" aria-label="Request detail" data-testid="approval-detail">
           <div className="team__panel-head">
             <h3>Request</h3>
-            <button type="button" className="seller-btn seller-btn--ghost team__btn" onClick={() => setSelected(null)}>
+            <button type="button" className="seller-btn seller-btn--tertiary team__btn" onClick={() => setSelected(null)}>
               Close
             </button>
           </div>
@@ -188,10 +189,10 @@ const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({ session, shopId, me, ca
                             onClick={() => run('approve')} data-testid="approval-approve">
                       Approve
                     </button>
-                    <button type="button" className="seller-btn seller-btn--danger team__btn" disabled={act.isPending}
-                            onClick={() => run('reject')} data-testid="approval-reject">
+                    <ConfirmAction compact disabled={act.isPending} testId="approval-reject" prompt="Reject this request?"
+                                   confirmLabel="Reject" onConfirm={() => run('reject')}>
                       Reject
-                    </button>
+                    </ConfirmAction>
                   </div>
                 </div>
               )}

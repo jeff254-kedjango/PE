@@ -15,6 +15,7 @@ vi.mock("./WorkspaceMap", () => ({
     return <div data-testid="scene-stub" data-selected={(p.selectedRef as string | null) ?? ""} data-place={go ? `${go.key}:${go.n}` : ""} data-retry={String(p.retry)}
       data-identities={ids ? ids.features.map((f) => f.properties.wsp_id + (f.properties.selected ? "*" : "")).join(",") : "off"}
       data-dimension={String(p.dimension)} data-theme={String(p.theme)} data-clip={(p.clip as { key: string } | null)?.key ?? ""} data-on={on}
+      data-carts={((p.shopMarkers as { wspId: string; count: number }[] | null) ?? []).map((m) => `${m.wspId}:${m.count}`).join(",")}
       data-terrain={String(!!(p.scene as { terrain?: { available?: boolean } } | null)?.terrain?.available)} />;
   },
 }));
@@ -73,6 +74,12 @@ const selectInsar = (row: number) => act(() => (insarInput.current?.onSelect as 
 const open = async () => { const view = render(<CityWorkspace />); await screen.findByTestId("scene-stub"); return view; };
 const stub = () => screen.getByTestId("scene-stub");
 const layersOn = () => (stub().getAttribute("data-on") ?? "").split(",").filter(Boolean);
+/** Switch to the standalone study-area view (the study area's own footprints in place of the 3D city's buildings). */
+const studyAreaView = async () => {
+  await waitFor(() => expect(screen.getByTestId("layer-switch-insarBuildings")).not.toBeDisabled());
+  await userEvent.click(screen.getByTestId("layer-switch-insarBuildings"));
+  await waitFor(() => expect(layersOn()).toContain("insarBuildings"));
+};
 /** Put the client at a URL the way a page load or the back button does (the view state follows popstate). */
 const goto = (url: string) => { window.history.replaceState({}, "", url); window.dispatchEvent(new PopStateEvent("popstate")); };
 const allCounties = { nairobi: { buildings: 1000, tiles: 3 }, mombasa: { buildings: 234, tiles: 1 }, nakuru: { buildings: 500, tiles: 2 } };
@@ -300,28 +307,49 @@ describe("the InSAR study areas in the city workspace", () => {
     api.scene3d.mockResolvedValue(scene({ counties: allCounties }, allTerrain));
   });
 
-  it("opens on the city's first study area, with the twin's city and the InSAR layers in one scene", async () => {
+  it("opens on the city's first study area in the 3D city: InSAR is read per building, not drawn as a second set of buildings", async () => {
     await open();
     expect(insarInput.current?.activeCode).toBe("huruma");
     expect((mapProps.current?.start as { center: number[] }).center).toEqual([AOI_HURUMA.center_lon, AOI_HURUMA.center_lat]);
-    await waitFor(() => expect(layersOn()).toEqual(expect.arrayContaining(["relief", "twinBuildings", "roads", "waterBodies", "waterways", "treeCover", "greenSpace", "insarBuildings"])));
+    await waitFor(() => expect(layersOn()).toEqual(expect.arrayContaining(["relief", "twinBuildings", "roads", "waterBodies", "waterways", "treeCover", "greenSpace"])));
+    expect(layersOn()).not.toContain("insarBuildings");
+    const show = () => insarInput.current?.show as { buildings: boolean; watch: boolean; shops: boolean };
+    expect([show().buildings, show().watch, show().shops]).toEqual([false, false, false]);   // no study-area footprints over the twin
+    expect(screen.getByTestId("layer-insarBuildings")).toHaveAttribute("data-availability", "limited");
+    // the study area itself — its narrative, its export — is still there
     expect(screen.getByTestId("card-area")).toHaveTextContent("Huruma, Nairobi");
     expect(screen.getByTestId("card-area")).toHaveTextContent("Download CSV (2 buildings)");
-    expect(screen.getByTestId("key-insar")).toHaveTextContent("screening rank within this area");
-    expect((insarInput.current?.show as { buildings: boolean }).buildings).toBe(true);
-    expect(screen.getByTestId("risk-disclaimer")).toHaveTextContent("not validated");
+    expect(screen.queryByTestId("key-insar")).toBeNull();
+    expect(screen.queryByTestId("time-bar")).toBeNull();
   });
 
-  it("replaces the twin's blocks only where the study area's footprints are real, and flags simulated data on the map", async () => {
+  it("keeps the standalone study-area view: its own footprints in place of the 3D buildings, its key, time series and export", async () => {
     await open();
-    await waitFor(() => expect(stub()).toHaveAttribute("data-clip", "huruma"));
+    await studyAreaView();
+    expect(layersOn()).not.toContain("twinBuildings");                             // one building layer at a time
+    expect((insarInput.current?.show as { buildings: boolean }).buildings).toBe(true);
+    expect(screen.getByTestId("key-insar")).toHaveTextContent("screening rank within this area");
+    expect(screen.getByTestId("time-bar")).toBeInTheDocument();
+    expect(screen.getByTestId("card-area")).toHaveTextContent("Download CSV (2 buildings)");
+    expect(screen.getByTestId("risk-disclaimer")).toHaveTextContent("not validated");
+    // … and back to the 3D city
+    await userEvent.click(screen.getByTestId("layer-switch-twinBuildings"));
+    await waitFor(() => expect(layersOn()).toContain("twinBuildings"));
+    expect(layersOn()).not.toContain("insarBuildings");
+    expect((insarInput.current?.show as { buildings: boolean }).buildings).toBe(false);
+  });
+
+  it("never clips the twin's buildings, and flags simulated data in the study-area view", async () => {
+    await open();
+    await studyAreaView();
+    expect(mapProps.current).not.toHaveProperty("clip");                         // the map is never told to leave buildings out
     expect(screen.queryByTestId("simulated-flag")).toBeNull();
     insar.bundles = { huruma: bundle({ data_provenance: "synthetic", dataset: { generation_id: "gen-s", layers: {}, processing_mode: null,
       quality: { deformation_origin: "simulated", external_validation: "NOT VALIDATED" } } } as never) };
     await userEvent.selectOptions(screen.getByTestId("aoi-select"), "kilimani");   // (no bundle: nothing to draw)
     await userEvent.selectOptions(screen.getByTestId("aoi-select"), "huruma");
     expect(await screen.findByTestId("simulated-flag")).toHaveTextContent("Simulated study-area data · synthetic footprints");
-    expect(stub()).toHaveAttribute("data-clip", "");                               // the real city stays drawn under synthetic shapes
+    expect(stub()).toHaveAttribute("data-clip", "");
   });
 
   it("switches city: the study areas, the camera and the availability follow; Nakuru has no study area and says so", async () => {
@@ -462,6 +490,7 @@ describe("the InSAR study areas in the city workspace", () => {
 
   it("colours the study area by the reading chosen; playing the time series shows the measured movement", async () => {
     await open();
+    await studyAreaView();
     expect(insarInput.current?.metric).toBe("rank");
     await userEvent.click(screen.getByTestId("metric-subsidence"));
     expect(insarInput.current?.metric).toBe("subsidence");
@@ -627,6 +656,7 @@ describe("the workspace's panels, modes and fullscreen", () => {
 
   it("offers every control to the keyboard, with a name", async () => {
     await open();
+    await studyAreaView();
     const user = userEvent.setup();
     screen.getByTestId("mode-2d").focus();
     await user.keyboard("{Enter}");

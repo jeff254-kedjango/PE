@@ -5,7 +5,10 @@ import { AOIS, AOI_HURUMA, basemap, bundle } from "../../test-utils/workspaceFix
 import { scene } from "../../test-utils/twin3dFixtures";
 import { NO_BASEMAP } from "./basemap";
 import { aoisOfCity, cityAt, cityOfAoi } from "./cities";
-import { LAYERS, availability, availabilityText, defaultLayerStates, isSwitchable, type AvailabilityContext, type LayerId } from "./layers";
+import {
+  BUILDING_REPRESENTATION, DECK_LAYERS, LAYERS, availability, availabilityText, deckLayersAllowed, defaultLayerStates, isSwitchable, switchLayer,
+  type AvailabilityContext, type LayerId,
+} from "./layers";
 
 const ctx = (over: Partial<AvailabilityContext> = {}): AvailabilityContext => ({
   city: "nairobi", basemap: basemap(), scene: scene({ counties: { nairobi: { buildings: 10, tiles: 1 }, mombasa: { buildings: 5, tiles: 1 }, nakuru: { buildings: 7, tiles: 1 } } },
@@ -126,12 +129,55 @@ describe("layer availability", () => {
 
   it("starts with the city, its water and its vegetation on; status entries are never on", () => {
     const s = defaultLayerStates();
-    for (const id of ["relief", "twinBuildings", "roads", "waterBodies", "waterways", "treeCover", "greenSpace", "insarBuildings"] as LayerId[]) expect(s[id].on, id).toBe(true);
+    for (const id of ["relief", "twinBuildings", "roads", "waterBodies", "waterways", "treeCover", "greenSpace"] as LayerId[]) expect(s[id].on, id).toBe(true);
+    expect(s.insarBuildings.on).toBe(false);          // the 3D city is the building layer; the study-area view is chosen
     for (const l of LAYERS.filter((x) => x.kind === "status")) expect(s[l.id].on, l.id).toBe(false);
     // every layer states a source and has a label; every drawn layer but the names has a legend
     for (const l of LAYERS) {
       expect(l.label.length).toBeGreaterThan(2);
       if (l.kind === "map" && l.id !== "labels" && l.id !== "insarBuildings") expect(l.legend("natural").length, l.id).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("one building layer at a time: the 3D city, or the study-area view", () => {
+  it("switching one representation on switches the other off; switching one off leaves the other as it was", () => {
+    expect(BUILDING_REPRESENTATION).toEqual(["twinBuildings", "insarBuildings"]);
+    const d = defaultLayerStates();
+    const studyArea = switchLayer(d, "insarBuildings", true);
+    expect([studyArea.insarBuildings.on, studyArea.twinBuildings.on]).toEqual([true, false]);
+    const city = switchLayer(studyArea, "twinBuildings", true);
+    expect([city.insarBuildings.on, city.twinBuildings.on]).toEqual([false, true]);
+    const none = switchLayer(city, "twinBuildings", false);
+    expect([none.insarBuildings.on, none.twinBuildings.on]).toEqual([false, false]);
+    const roads = switchLayer(d, "roads", false);                            // any other layer: only itself
+    expect(LAYERS.filter((l) => roads[l.id].on !== d[l.id].on).map((l) => l.id)).toEqual(["roads"]);
+  });
+
+  it("draws no InSAR building layer in the 3D city, and the twin's buildings never in the study-area view", () => {
+    const deckIds = (mode: "twin" | "insar") => deckLayersAllowed(mode).flatMap((id) => DECK_LAYERS[id] ?? []);
+    expect(deckIds("twin")).not.toContain("buildings-3d");
+    expect(deckIds("twin")).not.toContain("watch-overlay");                 // the footprints' outlines are footprints too
+    expect(deckIds("twin")).not.toContain("shop-pins");
+    expect(deckIds("twin")).toContain("twin3d-buildings:");
+    expect(deckIds("insar")).toContain("buildings-3d");
+    expect(deckIds("insar")).not.toContain("twin3d-buildings:");
+    // every allowed owner is a registered parent of deck layers (the parent → child relationship is unchanged)
+    for (const mode of ["twin", "insar"] as const) for (const id of deckLayersAllowed(mode)) expect(DECK_LAYERS[id]?.length, id).toBeGreaterThan(0);
+  });
+
+  it("says, in the 3D city, that the study-area footprints are a view of their own and that InSAR is read per building", () => {
+    const a = availability("insarBuildings", ctx({ twinBuildingsShown: true }));
+    expect(a.state).toBe("limited");
+    expect(availabilityText(a)).toContain("select a building for its InSAR status");
+    expect(isSwitchable(a)).toBe(true);
+    expect(availabilityText(availability("insarWatch", ctx({ twinBuildingsShown: true })))).toContain("study-area view");
+  });
+
+  it("offers shops in the 3D city by permanent identity, to a signed-in session, without a study area", () => {
+    expect(state("shops", ctx({ twinBuildingsShown: true, city: "nakuru", activeAoi: null, shops: { count: 2, partial: false, signedIn: true } }))).toBe("available");
+    expect(availabilityText(availability("shops", ctx({ twinBuildingsShown: true, shops: { count: 2, partial: false, signedIn: true } })))).toContain("2 buildings in view with shops");
+    expect(state("shops", ctx({ twinBuildingsShown: true, shops: { count: 0, partial: false, signedIn: false } }))).toBe("unavailable");
+    expect(state("shops", ctx({ twinBuildingsShown: true, shops: { count: 0, partial: true, signedIn: true } }))).toBe("limited");
   });
 });

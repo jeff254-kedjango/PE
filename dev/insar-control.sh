@@ -14,4 +14,5 @@ fi
 banner "InSAR control API → http://127.0.0.1:$PORT"
 cd "$INSAR_DIR"
 pe_require_tool "$INSAR_VENV" uvicorn insar INSAR_VENV
-exec "$INSAR_VENV/uvicorn" scripts.pipeline.control_api:app --reload --port "$PORT"
+mapfile -t RELOAD < <(pe_reload_args "$INSAR_DIR")   # PE_DEV_RELOAD=1 for auto-reload (dev/lib.sh)
+exec "$INSAR_VENV/uvicorn" scripts.pipeline.control_api:app --port "$PORT" "${RELOAD[@]}"

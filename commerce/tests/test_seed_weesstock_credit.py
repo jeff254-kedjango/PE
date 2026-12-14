@@ -483,24 +483,42 @@ class TestIdempotency:
 
 class TestPurge:
     def test_purge_removes_everything_it_created(self, shop_with_catalogue):
+        """Everything the seeder created is gone from every public and customer surface; what the append-only
+        history names (M9 catalogue events, inventory ledger …; guard triggers refuse every role) is RETIRED, never
+        deleted — and the history itself is never shortened."""
+        from PE.commerce.models.business import Business, BusinessIdentityEvent
+        from PE.commerce.models.listing import CATALOGUE_REMOVED
+        from PE.commerce.models.operations import CatalogueEvent
         db, seller = shop_with_catalogue
         seeder.seed(db, now=NOW)
         assert db.query(Receipt).count() > 0
+        history_before = {e.id for e in db.query(CatalogueEvent).all()}
+        thin = [s.id for s in db.query(Seller).filter(Seller.user_uuid.like(f"{seeder.THIN_PREFIX}%")).all()]
+        assert thin, "the seeder created its demo sellers"
 
-        seeder.purge(db)
+        result = seeder.purge(db)
 
         assert db.query(Receipt).count() == 0
-        assert db.query(Order).filter(
-            Order.buyer_uuid.like(f"{seeder.BUYER_PREFIX}%")).count() == 0
-        assert db.query(Seller).filter(
-            Seller.user_uuid.like(f"{seeder.THIN_PREFIX}%")).count() == 0
-        # M7: … including the demo sellers' initial businesses and their attribution events
-        from PE.commerce.models.business import Business, BusinessIdentityEvent
-        assert db.query(Business).filter(
-            Business.owner_user_uuid.like(f"{seeder.THIN_PREFIX}%")).count() == 0
+        assert db.query(Order).filter(Order.buyer_uuid.like(f"{seeder.BUYER_PREFIX}%")).count() == 0
+        # no demo listing is public any more: gone, or retired with its own appended 'removed' event
+        for listing in db.query(Listing).filter(Listing.seller_id.in_(thin)).all():
+            assert listing.is_active is False and listing.catalogue_status == CATALOGUE_REMOVED
+            events = db.query(CatalogueEvent).filter(CatalogueEvent.listing_id == listing.id) \
+                       .order_by(CatalogueEvent.id).all()
+            assert events and events[-1].to_status == CATALOGUE_REMOVED
+        # the append-only history is complete: every earlier event is still there
+        assert history_before <= {e.id for e in db.query(CatalogueEvent).all()}
+        # a demo row is kept ONLY because history names it (directly or through a retained row), and the result says so
+        kept = result.get("retained_append_only_history", {})
+        assert kept.get("listings_retired", 0) == db.query(Listing).filter(Listing.seller_id.in_(thin)).count()
+        assert kept.get("sellers", 0) == db.query(Seller).filter(Seller.id.in_(thin)).count()
+        named = {e.business_id for e in db.query(CatalogueEvent).all()}
+        for b in db.query(Business).filter(Business.owner_user_uuid.like(f"{seeder.THIN_PREFIX}%")).all():
+            assert b.id in named, f"demo business {b.id} kept although no history names it"
         remaining = {b.id for b in db.query(Business).all()}
-        assert remaining == {s.business_id for s in db.query(Shop).all()}          # the real seller's only
         assert {e.business_id for e in db.query(BusinessIdentityEvent).all()} <= remaining
+        # the real seller is untouched
+        assert db.query(Listing).filter(Listing.seller_id == seller.id, Listing.is_active.is_(True)).count() == 3
 
     def test_purge_leaves_a_real_buyers_history_alone(self, shop_with_catalogue):
         """Scoped strictly to the demo prefixes: a real buyer's settled order, its receipt and its

@@ -9,6 +9,8 @@
  *              (deck.gl SolidPolygonLayer in binary mode, 64-bit lon/lat/height positions): the GLB's own triangles,
  *              no client-side extrusion;
  *   overlay    deck.gl layers of the workspace (the InSAR study area), drawn in the same scene, on the same terrain;
+ *   shops      a cart marker (DOM) over every building that holds shops, kept over the building's roof as the camera
+ *              moves (placed after every deck.gl frame from the frame's own viewport; nothing is requested per frame);
  *   picking    deck.gl returns the tile's layer and the BUILDING index; the building's row of tile metadata gives
  *              its reference (lib/twin3d/identity). Nothing is resolved by position, list order or guesswork.
  *
@@ -16,7 +18,7 @@
  * without a basemap it is terrain and buildings. Every request to the twin carries the session
  * (lib/twinApi.twinFetch); a 401 ends the session for the whole client.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { Protocol } from "pmtiles";
@@ -32,10 +34,10 @@ import { fitTerrainMesh } from "../../lib/twin3d/terrainMesh";
 import type { DrawableTile, StreamStats, TileSource } from "../../lib/twin3d/tileStream";
 import type { BasemapInfo } from "../../lib/workspace/basemap";
 import type { Bbox } from "../../lib/workspace/cities";
-import { indicesOutside } from "../../lib/workspace/clip";
 import type { LayerStates } from "../../lib/workspace/layers";
 import { IDENTITY_FILL_LAYER, TERRAIN_PROTOCOL, buildStyle, describeStyle, type IdentityCollection } from "../../lib/workspace/mapStyle";
 import { BUILDING_RGB, SELECTED_RGB, type Theme } from "../../lib/workspace/palette";
+import { ShopCartButton } from "./BuildingShops";
 import { insarDeckLayers } from "./insarDeckLayers";
 import type { InsarOverlay } from "./insarOverlay";
 
@@ -96,6 +98,8 @@ function usePmtilesProtocol(): () => void {
 }
 
 export interface ViewReport { center: [number, number]; zoom: number; pitch: number; bearing: number; bbox: Bbox; km2: number }
+/** A twin building that holds shops: where its roof is, and how many shops. */
+export interface ShopMarker { wspId: string; lon: number; lat: number; top: number; count: number }
 export interface SceneHandle { map: maplibregl.Map; overlay: MapboxOverlay }
 
 export interface WorkspaceMapProps {
@@ -116,8 +120,9 @@ export interface WorkspaceMapProps {
    *  (insarOverlay.ts) — the deck.gl layers are made here, in the map's chunk. */
   overlay: InsarOverlay | null;
   getTooltip?: (info: { layer?: { id?: string } | null; object?: unknown; index?: number }) => { text: string } | null;
-  /** The twin's buildings whose centre lies in this box are not drawn. */
-  clip: { key: string; bbox: Bbox } | null;
+  /** Cart markers over the twin buildings that hold shops (null: none are drawn). */
+  shopMarkers?: readonly ShopMarker[] | null;
+  onShopMarker?: (wspId: string) => void;
   /** Footprints of registered identities in view (the "identities" layer), or null. */
   identities: IdentityCollection | null;
   onPick: (b: PickedBuilding | null) => void;
@@ -130,8 +135,8 @@ export interface WorkspaceMapProps {
 }
 
 export function WorkspaceMap({
-  scene, stream, basemap, theme, layerStates, dimension, start, selectedRef, goTo, retry, overlay, getTooltip, clip, identities,
-  onPick, onResolved, onStats, onView, onIdentity, onScene,
+  scene, stream, basemap, theme, layerStates, dimension, start, selectedRef, goTo, retry, overlay, getTooltip, identities,
+  shopMarkers = null, onShopMarker, onPick, onResolved, onStats, onView, onIdentity, onScene,
 }: WorkspaceMapProps) {
   const el = useRef<HTMLDivElement>(null);
   const overlayLayers = useMemo(() => insarDeckLayers(overlay), [overlay]);
@@ -139,7 +144,27 @@ export function WorkspaceMap({
   const overlayRef = useRef<MapboxOverlay | null>(null);
   const streamRef = useRef<TileSource | null>(null);
   const layerData = useRef(new Map<string, { key: string; data: unknown }>());
-  const clipped = useRef(new Map<string, { key: string; indices: Uint32Array }>());
+  // ---- shop markers: DOM nodes placed over their roofs after every frame -----------------------------------------
+  const markerEls = useRef(new Map<string, HTMLDivElement>());
+  const markersRef = useRef(shopMarkers);
+  markersRef.current = shopMarkers;
+  const placeMarkers = useCallback(() => {
+    const list = markersRef.current, map = mapRef.current;
+    if (!list || list.length === 0 || !map) return;
+    const vp = (overlayRef.current as unknown as { _deck?: { getViewports?: () => { project: (p: number[]) => number[] }[] } } | null)?._deck?.getViewports?.()[0];
+    const { clientWidth: w, clientHeight: h } = map.getContainer();
+    for (const m of list) {
+      const node = markerEls.current.get(m.wspId);
+      if (!node) continue;
+      let p: number[] | null = null;
+      try { p = vp ? vp.project([m.lon, m.lat, m.top]) : null; } catch { p = null; }
+      if (!p) { const q = map.project([m.lon, m.lat]); p = [q.x, q.y]; }
+      const shown = Number.isFinite(p[0]) && Number.isFinite(p[1]) && p[0] > -40 && p[0] < w + 40 && p[1] > -40 && p[1] < h + 60;
+      node.style.display = shown ? "" : "none";
+      if (shown) node.style.transform = `translate(${p[0].toFixed(1)}px, ${p[1].toFixed(1)}px) translate(-50%, calc(-100% - 12px))`;
+    }
+  }, []);
+  useEffect(() => { placeMarkers(); }, [shopMarkers, placeMarkers]);
   const usable = useRef<number | null>(null);
   const layerCount = useRef(0);
   const camera = useRef<{ center: [number, number]; zoom: number; pitch: number; bearing: number } | null>(null);
@@ -182,6 +207,7 @@ export function WorkspaceMap({
     }
     const overlay = new MapboxOverlay({
       interleaved: false, layers: [],
+      onAfterRender: () => placeMarkers(),
       onClick: (info: { layer?: { id: string } | null; index: number; x: number; y: number }) => {
         const tileId = info.layer?.id.startsWith(LAYER_PREFIX) ? info.layer.id.slice(LAYER_PREFIX.length) : null;
         const tile = tileId ? streamRef.current?.tile(tileId) : undefined;
@@ -247,10 +273,10 @@ export function WorkspaceMap({
       releasePmtiles();
       if (hasTerrain) maplibregl.removeProtocol(TERRAIN_PROTOCOL);
       mapRef.current = null; overlayRef.current = null; streamRef.current = null;
-      layerData.current.clear(); clipped.current.clear();
+      layerData.current.clear();
       usable.current = null;
     };
-  }, [terrain, stream]);
+  }, [terrain, stream, placeMarkers]);
 
   // ---- the style follows the layer states, the theme and what is installed -----------------------------------------
   const styleKey = JSON.stringify([theme, basemap?.available ? [basemap.url, [...basemap.layers]] : null, layerStates, identities ? identities.features.length : -1]);
@@ -325,22 +351,16 @@ export function WorkspaceMap({
     const shown = new Set(tiles.map((t) => t.id));
     const held = stream.cached();
     const colours = BUILDING_RGB[theme];
-    const clipKey = clip?.key ?? "";
     const layers = held.map((t) => {
       const chosen = t.id === sel.tileId ? sel.index : -1;
-      const key = `${chosen}|${theme}|${clipKey}`;
+      const key = `${chosen}|${theme}`;
       let cached = layerData.current.get(t.id);
       if (!cached || cached.key !== key) {
         const kinds = t.columns.height_kind as string[] | undefined;
         const rgba = colourTile(t.mesh, (k) => (k === chosen ? SELECTED_RGB : heightColourKind(kinds?.[k]) === "stated" ? colours.stated : colours.unknown));
-        let indices = t.mesh.indices;
-        if (clip) {
-          let c = clipped.current.get(t.id);
-          if (!c || c.key !== clipKey) { c = { key: clipKey, indices: indicesOutside(t.mesh, clip.bbox) }; clipped.current.set(t.id, c); }
-          indices = c.indices;
-        }
+        // every building of the tile is drawn: InSAR never clips, replaces or hides the twin's geometry
         cached = { key, data: { length: t.mesh.count, startIndices: t.mesh.startIndices,
-                                attributes: { getPolygon: { value: t.mesh.positions, size: 3 }, indices: { value: indices, size: 1 },
+                                attributes: { getPolygon: { value: t.mesh.positions, size: 3 }, indices: { value: t.mesh.indices, size: 1 },
                                               getFillColor: { value: rgba, size: 4 } } } };
         layerData.current.set(t.id, cached);
       }
@@ -349,7 +369,7 @@ export function WorkspaceMap({
                                      parameters: { depthCompare: "less-equal", depthWriteEnabled: true } } as never);
     });
     const live = new Set(held.map((t) => t.id));
-    for (const id of layerData.current.keys()) if (!live.has(id)) { layerData.current.delete(id); clipped.current.delete(id); }
+    for (const id of layerData.current.keys()) if (!live.has(id)) layerData.current.delete(id);
     overlay.setProps({ layers: [...layers, ...overlayLayers] as never, getTooltip: getTooltip as never });
     layerCount.current = shown.size;
 
@@ -364,7 +384,7 @@ export function WorkspaceMap({
       });
       return () => cancelAnimationFrame(mark);
     }
-  }, [version, selectedRef, overlayLayers, getTooltip, theme, clip, showBuildings, terrain, stream]);
+  }, [version, selectedRef, overlayLayers, getTooltip, theme, showBuildings, terrain, stream]);
 
   /* e2e hook (see E2E_HOOKS): lets a browser test read what was really streamed and drawn, where a building is on
    * screen, what a pick at a pixel resolves to, and which layers of the style are visible. Tree-shaken out of a
@@ -440,6 +460,20 @@ export function WorkspaceMap({
     return () => { delete (window as unknown as { __twin3dE2E?: unknown }).__twin3dE2E; };
   }, []);
 
-  return <div ref={el} className="h-full w-full" data-testid="twin3d-map" data-dimension={dimension}
-    aria-label="City map: terrain, buildings and the layers that are switched on" />;
+  return (
+    <div className="relative h-full w-full">
+      <div ref={el} className="h-full w-full" data-testid="twin3d-map" data-dimension={dimension}
+        aria-label="City map: terrain, buildings and the layers that are switched on" />
+      {shopMarkers && shopMarkers.length > 0 && onShopMarker && (
+        <div className="pointer-events-none absolute inset-0 z-[3] overflow-hidden" data-testid="shop-carts">
+          {shopMarkers.map((m) => (
+            <div key={m.wspId} className="absolute left-0 top-0" style={{ display: "none" }}
+              ref={(node) => { if (node) markerEls.current.set(m.wspId, node); else markerEls.current.delete(m.wspId); }}>
+              <ShopCartButton wspId={m.wspId} count={m.count} onOpen={onShopMarker} />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }

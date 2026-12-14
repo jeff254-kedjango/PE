@@ -29,10 +29,21 @@ if str(_REPO_ROOT) not in sys.path:
 # Tests must never reach for whatever Redis the developer runs on localhost: off here, and
 # exercised explicitly by the tests that cover it.
 os.environ.setdefault("LEGACY_STORE_FENCE_ON_STARTUP", "false")
+# The same for Celery: the default broker (redis://localhost:6379/1) — and a developer's weespas/.env — is the
+# broker of the LOCAL STACK, whose workers write to the real database: a test's .delay() then ran there (observed:
+# metering events for test users reaching the development database). Tests publish into Celery's in-process memory
+# transport instead; WEESPAS_TEST_CELERY_BROKER_URL selects a disposable broker explicitly. Assigned, not
+# defaulted: an exported CELERY_BROKER_URL must not route a test run to live workers either.
+os.environ["CELERY_BROKER_URL"] = os.environ.get("WEESPAS_TEST_CELERY_BROKER_URL", "memory://")
+os.environ["CELERY_RESULT_BACKEND"] = os.environ.get("WEESPAS_TEST_CELERY_RESULT_BACKEND", "cache+memory://")
 # This suite IS a test stack: a SQLite file whose schema start-up builds with create_all. Declared,
 # because the setting defaults to production, where start-up only VERIFIES a PostgreSQL schema and
 # connection (core/schema_check.py). Tests of production behaviour build their own Settings.
 os.environ.setdefault("APP_ENV", "test")
+# A developer's weespas/.env (DATABASE_SCHEMA_STARTUP=verify, for the local PostgreSQL stack) would otherwise make
+# every app start-up in this suite refuse its SQLite database. Empty — set, so it outranks the .env file — means
+# "from APP_ENV" (config.schema_startup_mode): create here, verify in the tests that build production Settings.
+os.environ.setdefault("DATABASE_SCHEMA_STARTUP", "")
 
 # A disposable SQLite DB just for the test process. Created lazily by
 # SQLAlchemy; removed at session end (see _cleanup fixture below). The directory is

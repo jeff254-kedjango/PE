@@ -600,6 +600,71 @@ def shops_by_building(
     return answer("resolved", building, [shops[k] for k in sorted(shops)])
 
 
+# ----------------------------------------------- shops of SEVERAL buildings at once (the city map's markers)
+# The InSAR client's 3D city marks every building in view that has shops. Asking /shops/by-building
+# once per building would be one request per building per view; this is the same question for up to
+# SHOPS_BY_BUILDINGS_MAX permanent identities in ONE request and ONE bounded commerce read. Same
+# rules as /shops/by-building with a wsp_id: canonical identities only, only shops commerce
+# attributes to exactly one of the ASKED buildings, never by proximity, AOI or property stitch.
+
+SHOPS_BY_BUILDINGS_MAX = commerce_read_client.SHOPS_BY_BUILDING_BATCH_MAX
+
+
+class ShopsByBuildingsResponse(BaseModel):
+    # Asked building (wsp_id) -> its shops, ordered by shop id. A building without shops is absent.
+    buildings: dict[str, list[ShopInBuilding]] = Field(default_factory=dict)
+    # True when the commerce read could not be completed: the answer is then EMPTY and incomplete
+    # (same degrade convention as ShopsByBuildingResponse.partial) — not a statement of "no shops".
+    partial: bool = False
+
+
+@router.get("/shops/by-buildings", response_model=ShopsByBuildingsResponse, response_model_exclude_unset=True)
+def shops_by_buildings(
+    wsp_id: list[str] = Query(...),
+    principal: TelemetryPrincipal = Depends(require_insar_telemetry_principal),
+) -> ShopsByBuildingsResponse:
+    """The shops of up to ``SHOPS_BY_BUILDINGS_MAX`` buildings, each named by its canonical
+    permanent identity (``?wsp_id=…&wsp_id=…``; a repeated identity counts once). Zero, more than
+    the cap, or any non-canonical identity → 422. Telemetry-scoped and per-sub rate-limited like
+    /insar/shops/by-building. A commerce failure degrades to no buildings with ``partial=true``."""
+    asked = list(dict.fromkeys(wsp_id))
+    if not 1 <= len(asked) <= SHOPS_BY_BUILDINGS_MAX:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            f"give 1 to {SHOPS_BY_BUILDINGS_MAX} wsp_id values")
+    if not all(building_reference_service.is_canonical_wsp_id(w) for w in asked):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "every wsp_id must be a canonical permanent identifier")
+    _sub = principal.sub
+    if not entitlement_service.check_rate_limit(
+        "shops_by_buildings", _sub,
+        max_hits=settings.shops_on_map_rate_max,
+        window_seconds=settings.shops_on_map_rate_window_s,
+    ):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many requests. Please slow down.")
+    try:
+        raw = commerce_read_client.shops_by_building(
+            _sub, "user", asked, sid=principal.sid, epoch=principal.epoch)
+    except commerce_read_client.CommerceReadError as e:
+        logger.warning("shops-by-buildings commerce read failed: %s", e)
+        return ShopsByBuildingsResponse(buildings={}, partial=True)
+
+    wanted = set(asked)
+    found: dict[str, dict[str, ShopInBuilding]] = {}
+    for s in raw:
+        building, sid_, name = s.get("wsp_id"), s.get("shop_id"), s.get("name")
+        # Only shops commerce attributes to one of the ASKED buildings; a malformed row is skipped.
+        if building not in wanted or not isinstance(sid_, str) or not isinstance(name, str):
+            continue
+        category = s.get("category")
+        extra = {k: s[k] for k in ("business_id", "floor", "unit", "shop_number", "entrance", "wayfinding")
+                 if isinstance(s.get(k), str)}
+        found.setdefault(building, {}).setdefault(sid_, ShopInBuilding(
+            shop_id=sid_, name=name, wsp_id=building,
+            category=category if isinstance(category, str) else None, **extra))
+    return ShopsByBuildingsResponse(
+        buildings={b: [shops[k] for k in sorted(shops)] for b, shops in found.items()}, partial=False)
+
+
 # --------------------------------------------------------------------------- confirm flow
 # The "bad pin" disambiguation: when a clustered pin can't be auto-resolved, the listing
 # owner taps the right building. These two endpoints power that flow.

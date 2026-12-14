@@ -24,13 +24,17 @@ interface TeamShellProps {
   nav?: React.ReactNode;
   /** Where the sign-in link returns to (the `next` of /login; default: the seller console). */
   gateNext?: string;
+  /** A shop-administration screen (run the shop, its people, suppliers): the action hierarchy of
+   *  sellerForm.css (`.seller-console--admin`) applies. Customer-facing pages leave it off. */
+  admin?: boolean;
   children: (session: CommerceSession) => React.ReactNode;
 }
 
 const TeamShell: React.FC<TeamShellProps> = ({
   title, eyebrow = 'Staff and roles', backToRoles, gateText = 'Sign in to see your roles and invitations.', nav,
-  gateNext = 'trade/sell', children,
+  gateNext = 'trade/sell', admin = false, children,
 }) => {
+  const rootClass = admin ? 'seller-console seller-console--admin' : 'seller-console';
   const { isAuthenticated } = useAuth();
   const { session, isLoading, error } = useCommerceSession();
 
@@ -46,7 +50,7 @@ const TeamShell: React.FC<TeamShellProps> = ({
   }
 
   return (
-    <div className="seller-console">
+    <div className={rootClass}>
       <PageMeta title={title} description="Staff and roles of a business on Weespas." />
       <header className="seller-console__header">
         <div>

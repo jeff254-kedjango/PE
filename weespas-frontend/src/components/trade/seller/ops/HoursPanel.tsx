@@ -14,6 +14,7 @@ import { OPS_PERMISSION, type WeeklyInterval, type WeeklyIntervalIn } from '../.
 import OpenStatus from '../../ops/OpenStatus';
 import OpsField from '../../ops/OpsField';
 import { NotAllowed, OpsRefusal } from '../../ops/OpsRefusal';
+import ConfirmAction from '../../ops/ConfirmAction';
 import { permits, weekdayName } from '../../ops/opsText';
 import RadarLoader from '../../../ui/RadarLoader';
 
@@ -131,7 +132,7 @@ const HoursPanel: React.FC<HoursPanelProps> = ({ session, shopId, mine }) => {
                     <label className="team__sr" htmlFor={`hours-${d}-${n}-closes`}>{weekdayName(d)} interval {n + 1} closes</label>
                     <input id={`hours-${d}-${n}-closes`} type="time" required value={row.closes} disabled={busy}
                            onChange={(e) => setRow(index, { closes: e.target.value })} />
-                    <button type="button" className="seller-btn seller-btn--ghost team__btn" disabled={busy}
+                    <button type="button" className="seller-btn seller-btn--tertiary team__btn" disabled={busy}
                             onClick={() => setDraft(draft.filter((_, i) => i !== index))}>
                       Remove<span className="team__sr"> {weekdayName(d)} interval {n + 1}</span>
                     </button>
@@ -180,10 +181,10 @@ const HoursPanel: React.FC<HoursPanelProps> = ({ session, shopId, mine }) => {
                   <td>{x.note ?? '—'}</td>
                   {canManage && (
                     <td>
-                      <button type="button" className="seller-btn seller-btn--danger team__btn" disabled={busy}
-                              onClick={() => removeException(x.date)} data-testid="exception-remove">
+                      <ConfirmAction compact disabled={busy} testId="exception-remove" prompt={`Remove the exception on ${x.date}?`}
+                                     confirmLabel="Remove" onConfirm={() => removeException(x.date)}>
                         Remove<span className="team__sr"> the exception on {x.date}</span>
-                      </button>
+                      </ConfirmAction>
                     </td>
                   )}
                 </tr>

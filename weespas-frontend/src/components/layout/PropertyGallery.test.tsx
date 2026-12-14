@@ -164,3 +164,34 @@ describe('PropertyGallery featured carousel', () => {
     expect(mockFetch).toHaveBeenCalledWith(undefined, { latitude: -1.29, longitude: 36.82 });
   });
 });
+
+describe('PropertyGallery on a phone (< 768px)', () => {
+  const original = window.matchMedia;
+  const stub = (mobile: boolean) => {
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(max-width: 767px)' ? mobile : false,
+      media: query,
+      addEventListener() { return undefined; },
+      removeEventListener() { return undefined; },
+    })) as unknown as typeof window.matchMedia;
+  };
+  afterEach(() => { window.matchMedia = original; });
+
+  it('renders the stacked-card carousel instead of the hero + strip, with no gallery interval', async () => {
+    stub(true);
+    await renderResolved(makeListings(5));
+    expect(document.querySelector('.mad')).not.toBeNull();
+    expect(document.querySelector('.gallery-card')).toBeNull();
+    expect(document.querySelectorAll('.carousel-item')).toHaveLength(0);
+    // Only the stack's own single autoplay timeout is pending — the gallery's interval is off.
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('at 768px and up renders the unchanged gallery', async () => {
+    stub(false);
+    await renderResolved(makeListings(5));
+    expect(document.querySelector('.mad')).toBeNull();
+    expect(document.querySelector('.gallery-card')).not.toBeNull();
+    expect(document.querySelectorAll('.carousel-item')).toHaveLength(10);
+  });
+});

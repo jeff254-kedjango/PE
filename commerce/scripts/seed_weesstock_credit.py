@@ -638,6 +638,29 @@ def _skipped_sellers(db) -> list[tuple[Seller, str]]:
     return out
 
 
+# The append-only tables whose rows this purge never deletes (guard triggers refuse every role, the owner included).
+# ``order_events``, ``receipts`` and ``business_identity_events`` are the purge's documented DEMO exceptions above.
+_PURGE_EXCEPTIONS = ("order_events", "receipts", "business_identity_events")
+
+
+def _referenced_by_history(db, table: str, ids: list[str]) -> set[str]:
+    """The ``ids`` of ``table`` that a protected append-only table refers to (from the models' own foreign keys and
+    the privilege model's append-only list — ops/db/privileges.py COMMERCE.append_only)."""
+    if not ids:
+        return set()
+    from sqlalchemy import select
+    from PE.commerce.core.database import Base
+    from PE.ops.db.privileges import COMMERCE
+    protected = [t for t in Base.metadata.tables.values()
+                 if t.name in COMMERCE.append_only and t.name not in _PURGE_EXCEPTIONS]
+    found: set[str] = set()
+    for t in protected:
+        for fk in t.foreign_keys:
+            if fk.column.table.name == table:
+                found |= {str(r[0]) for r in db.execute(select(fk.parent).where(fk.parent.in_(ids)).distinct())}
+    return found
+
+
 def purge(db) -> dict:
     """Remove everything this script created, and nothing else.
 
@@ -649,6 +672,14 @@ def purge(db) -> dict:
     there. Purging a DEMO order's events is a deliberate exception, sound because the chain is
     per-order: removing an entire order's chain leaves every other order's chain intact and
     verifying. A real order's events are never in scope here.
+
+    M9 / WP-C9 (and the M8 decision log): the catalogue history, inventory ledger, transfers, shop-order lines and
+    events and the permission decisions are append-only for EVERY role, the owner included (guard triggers) — a demo
+    listing created through the catalogue already has its ``created`` event there. Nothing those tables reference is
+    deleted: such a demo listing is RETIRED instead (catalogue status ``removed``, inactive, with its own ``removed``
+    event appended — in no public or customer response again), and its shop, business and seller are kept because
+    the history names them. The result says how many rows were retained and why. On SQLite (tests), which does not
+    enforce the foreign keys, the same rule applies: the purge never orphans history.
     """
     if settings.is_production():
         raise RuntimeError("refusing to purge in production")
@@ -675,29 +706,52 @@ def purge(db) -> dict:
         db.query(Seller.id).filter(Seller.user_uuid.like(f"{THIN_PREFIX}%")).all()
     ]
     if thin_ids:
-        counts["thin_listings"] = db.execute(
-            delete(Listing).where(Listing.seller_id.in_(thin_ids))).rowcount
+        thin_listing_ids = [str(r[0]) for r in db.query(Listing.id).filter(Listing.seller_id.in_(thin_ids)).all()]
+        kept_listings = _referenced_by_history(db, "listings", thin_listing_ids)
+        from PE.commerce.models.listing import CATALOGUE_REMOVED
+        from PE.commerce.services import catalogue_items
+        owners = {str(s.id): s.user_uuid for s in db.query(Seller).filter(Seller.id.in_(thin_ids)).all()}
+        for listing in db.query(Listing).filter(Listing.id.in_(kept_listings)).all():
+            listing.is_active = False
+            if listing.catalogue_status != CATALOGUE_REMOVED:
+                catalogue_items.record_removed(db, listing, owners.get(str(listing.seller_id), THIN_PREFIX))
+        gone = [i for i in thin_listing_ids if i not in kept_listings]
+        counts["thin_listings"] = db.execute(delete(Listing).where(Listing.id.in_(gone))).rowcount if gone else 0
         # M7: a demo seller's shops belong to its INITIAL business (created with its first shop —
         # models/seller.py), which this script therefore created too. In FK order: the shops' building
         # reviews, the shops, the business's attribution events, the business, then the seller. Only
         # a business whose origin is one of the demo sellers is in scope. ``business_identity_events``
         # is append-only for the runtime role, like ``order_events`` above: purging a DEMO business's
         # events is the same deliberate exception, and this tool runs with the owner's credential.
-        thin_shop_ids = [str(r[0]) for r in db.query(Shop.id).filter(Shop.seller_id.in_(thin_ids)).all()]
-        thin_business_ids = [
+        all_shop_ids = [str(r[0]) for r in db.query(Shop.id).filter(Shop.seller_id.in_(thin_ids)).all()]
+        all_business_ids = [
             str(r[0]) for r in db.query(Business.id).filter(Business.origin_seller_id.in_(thin_ids)).all()
         ]
+        # a shop / business stays when history names it, or when it still holds a retained row
+        kept_shops = _referenced_by_history(db, "shops", all_shop_ids) | {
+            str(r[0]) for r in db.query(Listing.shop_id).filter(Listing.id.in_(kept_listings)).all() if r[0]}
+        kept_businesses = _referenced_by_history(db, "businesses", all_business_ids) | {
+            str(r[0]) for r in db.query(Shop.business_id).filter(Shop.id.in_(kept_shops)).all() if r[0]}
+        thin_shop_ids = [i for i in all_shop_ids if i not in kept_shops]
+        thin_business_ids = [i for i in all_business_ids if i not in kept_businesses]
         if thin_shop_ids:
             db.execute(delete(ShopBuildingReview).where(ShopBuildingReview.shop_id.in_(thin_shop_ids)))
         counts["thin_shops"] = db.execute(
-            delete(Shop).where(Shop.seller_id.in_(thin_ids))).rowcount
+            delete(Shop).where(Shop.id.in_(thin_shop_ids))).rowcount if thin_shop_ids else 0
         if thin_business_ids:
             db.execute(delete(BusinessIdentityEvent).where(
                 BusinessIdentityEvent.business_id.in_(thin_business_ids)))
             counts["thin_businesses"] = db.execute(
                 delete(Business).where(Business.id.in_(thin_business_ids))).rowcount
+        kept_sellers = {str(r[0]) for r in db.query(Shop.seller_id).filter(Shop.id.in_(kept_shops)).all()} | {
+            str(r[0]) for r in db.query(Listing.seller_id).filter(Listing.id.in_(kept_listings)).all()}
+        gone_sellers = [i for i in thin_ids if i not in kept_sellers]
         counts["thin_sellers"] = db.execute(
-            delete(Seller).where(Seller.id.in_(thin_ids))).rowcount
+            delete(Seller).where(Seller.id.in_(gone_sellers))).rowcount if gone_sellers else 0
+        if kept_listings or kept_shops or kept_businesses or kept_sellers:
+            counts["retained_append_only_history"] = {
+                "listings_retired": len(kept_listings), "shops": len(kept_shops),
+                "businesses": len(kept_businesses), "sellers": len(kept_sellers)}
     db.commit()
     return counts
 

@@ -164,6 +164,16 @@ pe_require_redis_for_celery() {
   fi
 }
 
+# pe_reload_args CODE_DIR → uvicorn's auto-reload arguments, ONLY when PE_DEV_RELOAD=1 (default: none — no reload).
+# Measured 2026-12-14: without the `watchfiles` package (not in the Weespas / Commerce locks) uvicorn falls back to
+# StatReload, which polls every file of the tree several times a second — 16 % (Weespas) and 12 % (Commerce) of a CPU
+# core while idle — runs an extra reloader process per service, and restarted the API whenever ANY file changed
+# (tests included). When enabled, only CODE_DIR is watched and tests/ are excluded.
+pe_reload_args() {
+  [ "${PE_DEV_RELOAD:-0}" = "1" ] || return 0
+  printf '%s\n' --reload --reload-dir "$1" --reload-exclude 'tests/*' --reload-exclude '*/tests/*'
+}
+
 # Refuse to start if a port is already taken — clearer than a uvicorn stacktrace.
 require_port_free() {
   local port="$1" name="$2"

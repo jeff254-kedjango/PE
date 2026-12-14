@@ -145,6 +145,7 @@ describe("ApprovalsPanel — deciding", () => {
     renderPanel();
     await openFirst();
     fireEvent.click(screen.getByTestId("approval-reject"));
+    fireEvent.click(screen.getByTestId("approval-reject-confirm"));
     await waitFor(() => expect(mockDecide).toHaveBeenCalledWith(SESSION, SHOP, "ap-1", "reject", undefined));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Rejected."));
   });

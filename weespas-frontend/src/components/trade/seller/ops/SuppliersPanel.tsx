@@ -11,6 +11,7 @@ import type { SupplierCreate, SupplierOut } from '../../../../api/shopOperations
 import { formatWhen } from '../team/teamText';
 import OpsField from '../../ops/OpsField';
 import { OpsRefusal } from '../../ops/OpsRefusal';
+import ConfirmAction from '../../ops/ConfirmAction';
 import { formatMoney, unitKey, unitName } from '../../ops/opsText';
 import RadarLoader from '../../../ui/RadarLoader';
 
@@ -79,7 +80,7 @@ const SupplierDetail: React.FC<SuppliersPanelProps & { supplierId: string; onClo
     <div className="team__detail" data-testid="supplier-detail">
       <div className="team__panel-head">
         <h3>{supplier.name} {!supplier.is_active && <span className="ops__badge">Inactive</span>}</h3>
-        <button type="button" className="seller-btn seller-btn--ghost team__btn" onClick={onClose}>Close</button>
+        <button type="button" className="seller-btn seller-btn--tertiary team__btn" onClick={onClose}>Close</button>
       </div>
       <form className="ops__form" onSubmit={submitEdit} aria-label="Supplier details" data-testid="supplier-edit-form">
         <div className="ops__row">
@@ -121,10 +122,10 @@ const SupplierDetail: React.FC<SuppliersPanelProps & { supplierId: string; onClo
                     <td>{p.note ?? '—'}</td>
                     <td>{formatWhen(p.updated_at)}</td>
                     <td>
-                      <button type="button" className="seller-btn seller-btn--danger team__btn" disabled={busy} data-testid="supplier-price-remove"
-                              onClick={() => change.mutate({ kind: 'price-remove', supplierId, priceId: p.id }, { onSuccess: () => toast.success('Price removed.') })}>
+                      <ConfirmAction compact disabled={busy} testId="supplier-price-remove" prompt="Remove this price?" confirmLabel="Remove"
+                                     onConfirm={() => change.mutate({ kind: 'price-remove', supplierId, priceId: p.id }, { onSuccess: () => toast.success('Price removed.') })}>
                         Remove<span className="team__sr"> this price</span>
-                      </button>
+                      </ConfirmAction>
                     </td>
                   </tr>
                 );

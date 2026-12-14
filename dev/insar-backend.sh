@@ -36,4 +36,5 @@ if [ -z "${INSAR_JWT_PUBLIC_KEY:-}" ] && [ -z "${INSAR_JWT_PUBLIC_KEY_PATH:-}" ]
     echo "    production (INSAR_ENV=production) refuses to start without the key." >&2
   fi
 fi
-exec "$INSAR_VENV/uvicorn" app.main:app --reload --port "$PORT"
+mapfile -t RELOAD < <(pe_reload_args "$INSAR_DIR")   # PE_DEV_RELOAD=1 for auto-reload (dev/lib.sh)
+exec "$INSAR_VENV/uvicorn" app.main:app --port "$PORT" "${RELOAD[@]}"

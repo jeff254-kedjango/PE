@@ -119,7 +119,12 @@ if settings.is_production() or os.environ.get("LOG_FORMAT"):
     configure_logging("commerce")
 
 
-app = FastAPI(title="Commerce API", version=VERSION, lifespan=lifespan)
+# The interactive docs and the OpenAPI schema (the full route and request map, /internal/* included) are a
+# development aid: a production instance serves neither (as the twin API: twin/api/app.py).
+_API_DOCS = not settings.is_production()
+app = FastAPI(title="Commerce API", version=VERSION, lifespan=lifespan,
+              docs_url="/docs" if _API_DOCS else None, redoc_url="/redoc" if _API_DOCS else None,
+              openapi_url="/openapi.json" if _API_DOCS else None)
 
 
 # Commerce's database unreachable / too slow — connection refused or dropped, statement or pool-wait

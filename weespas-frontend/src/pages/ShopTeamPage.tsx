@@ -48,7 +48,7 @@ const ShopTeam: React.FC<{ session: CommerceSession; shopId: string }> = ({ sess
 const ShopTeamPage: React.FC = () => {
   const { shopId = '' } = useParams<{ shopId: string }>();
   return (
-    <TeamShell title="Permissions and approvals" backToRoles>
+    <TeamShell title="Permissions and approvals" backToRoles admin>
       {(session) => <ShopTeam session={session} shopId={shopId} />}
     </TeamShell>
   );

@@ -353,6 +353,7 @@ describe("CataloguePanel — publishing is an action the service decides", () =>
     withdrawItem.mockImplementation(async () => { getItem.mockResolvedValue(withdrawn); return withdrawn; });
     type(detail().getByLabelText(/^Reason/), "  Out of season ");
     fireEvent.click(detail().getByRole("button", { name: "Withdraw" }));
+    fireEvent.click(detail().getByTestId("item-withdraw-confirm"));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Withdrawn."));
     expect(withdrawItem.mock.calls).toStrictEqual([[SESSION, SHOP, ITEM, "Out of season"]]);
     expect(publishItem).not.toHaveBeenCalled();
@@ -365,6 +366,7 @@ describe("CataloguePanel — publishing is an action the service decides", () =>
     await openItem(catalogueItem({ status: "published", is_public: true }));
     withdrawItem.mockResolvedValue(catalogueItem({ status: "withdrawn" }));
     fireEvent.click(detail().getByRole("button", { name: "Withdraw" }));
+    fireEvent.click(detail().getByTestId("item-withdraw-confirm"));
     await waitFor(() => expect(withdrawItem).toHaveBeenCalled());
     expect(withdrawItem.mock.calls).toStrictEqual([[SESSION, SHOP, ITEM, undefined]]);
   });
@@ -402,6 +404,7 @@ describe("CataloguePanel — publishing is an action the service decides", () =>
     await openItem(catalogueItem({ status: "published", is_public: true }));
     withdrawItem.mockRejectedValue(opsRefusal(409, "not-published"));
     fireEvent.click(detail().getByRole("button", { name: "Withdraw" }));
+    fireEvent.click(detail().getByTestId("item-withdraw-confirm"));
     const alert = await detail().findByTestId("ops-refusal");
     expect(alert).toHaveAttribute("data-code", "not-published");
     expect(alert).toHaveTextContent("Nothing was changed. This item is not published, so it cannot be withdrawn.");
@@ -617,6 +620,7 @@ describe("CataloguePanel — variants", () => {
     const answered = catalogueItem({ has_variants: true, stock_qty: 0, variants: [variant({ is_active: false, stock_qty: 0 })] });
     archiveVariant.mockImplementation(async () => { getItem.mockResolvedValue(answered); return answered; });
     fireEvent.click(screen.getByRole("button", { name: "Archive variant M / Blue" }));
+    fireEvent.click(screen.getByTestId("variant-archive-confirm"));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Variant archived."));
     expect(archiveVariant.mock.calls).toStrictEqual([[SESSION, SHOP, ITEM, VARIANT]]);
     await waitFor(() => expect(screen.getByTestId("variant-row")).toHaveAttribute("data-active", "false"));
@@ -628,6 +632,7 @@ describe("CataloguePanel — variants", () => {
     await openItem(catalogueItem(WITH_VARIANT));
     archiveVariant.mockRejectedValue(opsRefusal(409, "variant-has-stock"));
     fireEvent.click(screen.getByRole("button", { name: "Archive variant M / Blue" }));
+    fireEvent.click(screen.getByTestId("variant-archive-confirm"));
     const alert = await detail().findByTestId("ops-refusal");
     expect(alert).toHaveAttribute("data-code", "variant-has-stock");
     expect(alert).toHaveTextContent("Nothing was changed. This variant still holds stock. Adjust its stock to 0 first.");

@@ -931,7 +931,12 @@ async def lifespan(_app: FastAPI):
         db.identity = {}
 
 
-app = FastAPI(title="infra-proptech MVP", version="0.2.0", lifespan=lifespan)
+# The interactive docs and the OpenAPI schema (the full route and request map, /internal/* included) are a
+# development aid: a production instance serves neither (as the twin API: twin/api/app.py).
+_API_DOCS = not config.is_production()
+app = FastAPI(title="infra-proptech MVP", version="0.2.0", lifespan=lifespan,
+              docs_url="/docs" if _API_DOCS else None, redoc_url="/redoc" if _API_DOCS else None,
+              openapi_url="/openapi.json" if _API_DOCS else None)
 # Admission control (app/admission.py): at most INSAR_ADMISSION_MAX_INFLIGHT requests in the app per
 # worker; one that cannot start within INSAR_ADMISSION_MAX_WAIT_MS is a 503 + Retry-After at once,
 # not a queue past every client's timeout (dev/bench/RESULTS.md). Added before CORS so it sits

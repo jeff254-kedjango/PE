@@ -74,7 +74,19 @@ def test_the_key_profiles_bind_issuers_to_purposes_and_presenters():
     assert p["weespas-api"]["presenters"] == ("weespas_app",) and "retention" not in p["weespas-api"]["purposes"]
     assert p["weespas-worker"]["presenters"] == ("weespas_worker",) and "user" not in p["weespas-worker"]["purposes"]
     assert p["twin-session"]["presenters"] == ("twin_reviewer", "twin_contributor")
-    assert len({(v["issuer"], v["audience"]) for v in p.values()}) == len(p)
+    # OD-30: the building-review profile shares the authority's issuer and the commerce audience on purpose (same
+    # private key, SECOND kid) — so the invariant is not one profile per (issuer, audience) but: within one
+    # (issuer, audience), no purpose and no presenter belongs to two profiles. A tenant assertion can then never be
+    # presented by commerce_references, nor a review assertion by commerce_app.
+    assert p["commerce-review"]["presenters"] == ("commerce_references",) and \
+        p["commerce-review"]["purposes"] == ("building_review",)
+    by_target: dict = {}
+    for name, v in p.items():
+        by_target.setdefault((v["issuer"], v["audience"]), []).append(v)
+    for target, profiles in by_target.items():
+        for field in ("purposes", "presenters"):
+            values = [x for v in profiles for x in v[field]]
+            assert len(values) == len(set(values)), (target, field, values)
 
 
 def test_a_configured_key_that_cannot_be_read_fails_closed(tmp_path):

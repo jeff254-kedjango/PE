@@ -13,6 +13,7 @@ import PersonId from '../team/PersonId';
 import { formatWhen } from '../team/teamText';
 import OpsField from '../../ops/OpsField';
 import { NotAllowed, OpsRefusal } from '../../ops/OpsRefusal';
+import ConfirmAction from '../../ops/ConfirmAction';
 import { formatMoney, offerStateLabel, permits } from '../../ops/opsText';
 import RadarLoader from '../../../ui/RadarLoader';
 
@@ -147,10 +148,10 @@ const OffersPanel: React.FC<OffersPanelProps> = ({ session, shopId, mine, me }) 
                                   onClick={() => setRetime({ id: o.id, name: o.name, ends: '' })}>
                             Rename / re-time<span className="team__sr"> {o.name}</span>
                           </button>
-                          <button type="button" className="seller-btn seller-btn--danger team__btn" disabled={busy} data-testid="offer-end"
-                                  onClick={() => { setActing('row'); change.mutate({ kind: 'end', offerId: o.id }, { onSuccess: () => toast.success('Offer ended.') }); }}>
+                          <ConfirmAction compact disabled={busy} testId="offer-end" prompt="End this offer now?" confirmLabel="End now"
+                                         onConfirm={() => { setActing('row'); change.mutate({ kind: 'end', offerId: o.id }, { onSuccess: () => toast.success('Offer ended.') }); }}>
                             End now<span className="team__sr"> {o.name}</span>
-                          </button>
+                          </ConfirmAction>
                         </span>
                       )}
                     </td>

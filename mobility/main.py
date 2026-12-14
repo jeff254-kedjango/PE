@@ -49,7 +49,12 @@ async def lifespan(_app: FastAPI):
     await event_bus.aclose()
 
 
-app = FastAPI(title="Mobility API", version=VERSION, lifespan=lifespan)
+# The interactive docs and the OpenAPI schema (the full route and request map, /internal/* included) are a
+# development aid: a production instance serves neither (as the twin API: twin/api/app.py).
+_API_DOCS = not settings.is_production()
+app = FastAPI(title="Mobility API", version=VERSION, lifespan=lifespan,
+              docs_url="/docs" if _API_DOCS else None, redoc_url="/redoc" if _API_DOCS else None,
+              openapi_url="/openapi.json" if _API_DOCS else None)
 
 # Origin-locked CORS (mirrors commerce). allow_credentials so a frontend may send the mobility
 # bearer with a credentialed fetch.

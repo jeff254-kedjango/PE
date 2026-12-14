@@ -235,3 +235,24 @@
     align-self: flex-start;
   }
 }
+
+/* Owner, 2026-12: in the social column (the feed between the rails) every post image is exactly
+   10px shorter than its natural fit. MediaCarousel publishes its measured width as --media-box-w
+   (with data-box-w once measured; until then the original aspect-ratio box applies). The box's usual
+   height is min(width / clamped ratio, the viewport cap) — what aspect-ratio + max-height gave — and
+   it becomes that minus 10px, and the picture is capped at its width minus 10px x its ratio, i.e. its
+   height minus 10px (whether it fills the box's height or, past the 1.91 clamp, its width). Contain
+   still applies (nothing cropped or stretched), so the picture is also proportionally narrower. The
+   image cap is a percentage, so the column's intrinsic width (below 1101px it is sized from the
+   pictures) is unchanged. Card layout, column, scroller and the other columns are not touched. */
+.trade-page__feed-col .media-carousel[data-box-w] {
+  aspect-ratio: auto;
+  max-height: none;
+  height: calc(min(var(--media-box-w) / var(--media-ratio-clamped), 100vh - var(--nav-real) - var(--media-vspace)) - 10px);
+}
+
+/* The picture's cap: its usual width minus 10px x its ratio = its usual height minus 10px. (The
+   image's max-height: 100% does not bind inside the auto-sized stage grid, so the width carries it.) */
+.trade-page__feed-col .media-carousel[data-box-w] .media-carousel__img {
+  max-width: calc(100% - 10px * var(--media-ratio, 1));
+}

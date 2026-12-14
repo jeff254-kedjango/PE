@@ -62,22 +62,28 @@ const SellerConsolePage: React.FC = () => {
   const shops = storefront?.shops ?? [];
 
   return (
-    <div className="seller-console">
+    <div className="seller-console seller-console--admin">
       <PageMeta title="Sell on Weespas" description="Open a shop and sell to neighbours near you." />
       <header className="seller-console__header">
         <div>
           <p className="eyebrow">Your shop</p>
           <h1>Sell on Weespas</h1>
         </div>
-        <Link to="/trade" className="seller-btn seller-btn--ghost">View feed</Link>
-        {/* §F4: the investor market, one tap away from the seller's own WeesStock card. */}
-        <Link to="/markets" className="seller-btn seller-btn--ghost">View markets</Link>
-        {/* M8 / WP-C8: staff and roles. Drawn from the backend's introspection — nothing for a person the
-            backend lists no authority (and no waiting invitation) for. */}
-        <TeamNav session={session} />
-        {/* M9 / WP-C9: core shop operations — one entry per shop (and per business, for suppliers) the backend
-            lists an authority in force for. Navigation only: each page asks the backend what the caller may do. */}
-        <OpsNav session={session} />
+        {/* The header's navigation, in three groups (run the shop · people · browse), so a dozen links
+            read as a toolbar instead of competing equally across the row. */}
+        <div className="seller-console__actions">
+          {/* M9 / WP-C9: core shop operations — one entry per shop (and per business, for suppliers) the backend
+              lists an authority in force for. Navigation only: each page asks the backend what the caller may do. */}
+          <OpsNav session={session} />
+          {/* M8 / WP-C8: staff and roles. Drawn from the backend's introspection — nothing for a person the
+              backend lists no authority (and no waiting invitation) for. */}
+          <TeamNav session={session} />
+          <nav className="team-nav" aria-label="Browse">
+            <Link to="/trade" className="seller-btn seller-btn--tertiary">View feed</Link>
+            {/* §F4: the investor market, one tap away from the seller's own WeesStock card. */}
+            <Link to="/markets" className="seller-btn seller-btn--tertiary">View markets</Link>
+          </nav>
+        </div>
       </header>
 
       {sessionLoading && <p className="seller-console__state"><RadarLoader size="sm" decorative inline />Connecting…</p>}

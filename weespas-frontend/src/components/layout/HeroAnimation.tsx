@@ -117,26 +117,26 @@ const HeroAnimation: React.FC = () => {
         {PINS.map((pin, i) =>
           pin.size === 'lg' ? (
             <g key={i} className="hero-map__pin" transform={`translate(${pin.x},${pin.y})`}>
-              <circle r="4" fill="var(--color-accent)" />
+              <circle r="4" fill="var(--color-accent)" className="hero-map__signal" />
               <circle
                 r="7"
                 fill="none"
                 stroke="var(--color-accent)"
                 strokeWidth="1"
                 opacity="0.4"
-                className="hero-map__pin-pulse"
+                className="hero-map__pin-pulse hero-map__signal-ring"
               />
             </g>
           ) : (
             <g key={i} transform={`translate(${pin.x},${pin.y})`}>
-              <circle r="3" fill="var(--color-primary)" opacity="0.5" />
+              <circle r="3" fill="var(--color-primary)" opacity="0.5" className="hero-map__signal" />
             </g>
           )
         )}
 
-        {/* Moving marker */}
+        {/* Moving marker. The pointer body is #669bbc in both themes (Owner, 2026-12). */}
         <g ref={carRef}>
-          <polygon points="-6,-4 6,0 -6,4" fill="var(--color-primary)" />
+          <polygon points="-6,-4 6,0 -6,4" fill="#669bbc" className="hero-map__pointer" />
           <circle r="3" fill="var(--color-accent)" opacity="0.7" />
         </g>
       </svg>

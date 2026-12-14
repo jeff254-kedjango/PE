@@ -7,7 +7,9 @@
  *                                  linked" — the twin's current lifecycle was not checked.
  *   a twin building                a block of the 3D city model: a permanent identity (wsp_id) or an inventory
  *                                  candidate (no identity). Height and evidence come from the tile's own metadata.
- *                                  InSAR observations are shown only where the twin itself links them to the identity.
+ *                                  Its InSAR status (lib/workspace/insarStatus) is stated for every twin building;
+ *                                  readings of an InSAR generation are shown only where the generation links its record
+ *                                  to the building's permanent identity. The twin's own observations as well.
  *   a registered identity          a footprint of the twin's registry, selected on the identities layer.
  *
  * Nothing is joined by position: a twin building that happens to stand where a study-area building does is not given
@@ -15,6 +17,7 @@
  */
 import { useEffect, useState } from "react";
 import { deformationWord, generationLabel, type Bundle } from "../../lib/bundle";
+import { INSAR_STATE_LABEL, type BuildingAnchor, type InsarStatus } from "../../lib/workspace/insarStatus";
 import { TwinApiError, twinApi, type Observation } from "../../lib/twinApi";
 import type { PickedBuilding } from "../../lib/twin3d/identity";
 import type { AoiSummary } from "../../lib/useAois";
@@ -116,6 +119,53 @@ export function TwinObservations({ wspId }: { wspId: string }) {
   );
 }
 
+const STATE_CLASS: Record<InsarStatus["state"], string> = {
+  analysed: "border-[#22d3ee]/60 text-[#22d3ee]", awaiting: "border-signal-amber/60 text-signal-amber",
+  outside: "border-wire-600 text-slate-300", unavailable: "border-signal-amber/60 text-signal-amber",
+};
+
+/** Size of a footprint's extent in metres (east–west × north–south). */
+function extentM(b: BuildingAnchor["bbox"]): string {
+  const lat = ((b[1] + b[3]) / 2) * (Math.PI / 180);
+  const ew = (b[2] - b[0]) * 111_320 * Math.cos(lat), ns = (b[3] - b[1]) * 110_574;
+  return `${ew.toFixed(0)} m × ${ns.toFixed(0)} m`;
+}
+
+/** The InSAR status of a twin building, and — when a generation links its records to the building — those readings. */
+export function TwinInsarSection({ status, anchor, monthIdx, wspId }: { status: InsarStatus; anchor: BuildingAnchor | null; monthIdx: number; wspId: string | null }) {
+  return (
+    <Section title="InSAR analysis">
+      <div data-testid="twin-insar" data-state={status.state} data-simulated={status.simulated ? "true" : "false"}>
+        <div className="flex flex-wrap items-center gap-1">
+          <span className={`inline-flex rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${STATE_CLASS[status.state]}`} data-testid="twin-insar-state">{INSAR_STATE_LABEL[status.state]}</span>
+          {status.simulated && <Chip tone="amber" title="Generated demonstration data: not satellite observations of this building, and not validated">Simulated · not validated</Chip>}
+        </div>
+        <p className="m-0 mt-1.5 text-xs leading-relaxed text-slate-300" data-testid="twin-insar-reason">{status.reason}</p>
+        {status.state !== "analysed" && (
+          <p className="m-0 mt-1 text-[11px] leading-relaxed text-slate-400">No InSAR result is shown for this building. A missing analysis is not a low risk.</p>
+        )}
+        <dl className="m-0 mt-2 grid grid-cols-[8.5rem,minmax(0,1fr)] gap-x-2 gap-y-1 text-xs [overflow-wrap:anywhere]" data-testid="twin-insar-trace">
+          {row("Twin identity", wspId ?? "none (inventory candidate)")}
+          {anchor && row("Footprint", `${anchor.lon.toFixed(5)}, ${anchor.lat.toFixed(5)} · extent ${extentM(anchor.bbox)}`, "twin-insar-footprint")}
+          {row("Study area", status.aoi ? `${status.aoi.name} (${status.aoi.aoi_code})` : "none", "twin-insar-aoi")}
+          {status.links.flatMap((l) => l.rows.map((r) => (
+            <div key={`${l.aoiCode}:${r}`} className="contents">
+              {row("InSAR record", `#${l.bundle.buildingId[r]} of ${l.aoiCode} · generation ${generationLabel(l.bundle.header)} · ${deformationWord(l.bundle.header) === "measured" ? "measured" : "simulated"} (${l.bundle.header.data_provenance})`, "twin-insar-record")}
+            </div>
+          )))}
+          {status.links.length > 0 && row("Link", `the generation's identity map${status.links[0].bundle.header.identity?.lifecycle_checked ? "" : " (as linked; the twin's current lifecycle was not checked)"} — never by position`)}
+        </dl>
+      </div>
+      {status.links.flatMap((l) => l.rows.map((r) => (
+        <div key={`${l.aoiCode}:${r}`} className="mt-3 rounded border border-wire-800 p-2" data-testid="twin-insar-result" data-building={l.bundle.buildingId[r]}>
+          <SelectedBuilding bundle={l.bundle} row={r} monthIdx={Math.min(monthIdx, Math.max(0, l.bundle.header.n_months - 1))} />
+          <InsarReadingContext bundle={l.bundle} aoi={status.aoi} monthIdx={Math.min(monthIdx, Math.max(0, l.bundle.header.n_months - 1))} groundM={null} />
+        </div>
+      )))}
+    </Section>
+  );
+}
+
 export interface BuildingInspectorProps {
   selection: Selection | null;
   /** The twin building the scene resolved for a `twin` selection (null while its tile is still loading). */
@@ -131,9 +181,12 @@ export interface BuildingInspectorProps {
   onSelectIdentity: (wspId: string) => void;
   /** What to say when nothing is selected (the workspace knows what can be selected here). */
   empty: React.ReactNode;
+  /** The InSAR status of the selected twin building, and where it stands (null while unknown). */
+  twinInsar?: InsarStatus | null;
+  twinAnchor?: BuildingAnchor | null;
 }
 
-export function BuildingInspector({ selection, picked, bundle, aoi, monthIdx, identityScope, groundM, isReviewer, onClear, onSelectIdentity, empty }: BuildingInspectorProps) {
+export function BuildingInspector({ selection, picked, bundle, aoi, monthIdx, identityScope, groundM, isReviewer, onClear, onSelectIdentity, empty, twinInsar = null, twinAnchor = null }: BuildingInspectorProps) {
   if (!selection) return <>{empty}</>;
 
   if (selection.kind === "insar") {
@@ -169,14 +222,15 @@ export function BuildingInspector({ selection, picked, bundle, aoi, monthIdx, id
   return (
     <div>
       <BuildingPanel building={picked} identityScope={identityScope} onClose={onClear} />
+      {twinInsar && <TwinInsarSection status={twinInsar} anchor={twinAnchor} monthIdx={monthIdx} wspId={picked.ref.kind === "wsp" ? picked.ref.wspId : null} />}
       {picked.ref.kind === "wsp" ? (
         <TwinObservations wspId={picked.ref.wspId} />
       ) : (
         <Section title="InSAR observations">
           <p className="m-0 text-xs leading-relaxed text-slate-400" data-testid="twin-candidate-insar">
             None can be shown for this building: it is an inventory candidate without a permanent identity, and InSAR
-            readings are linked to buildings by identity — never by position. Inside a study area, switch on
-            “Study-area buildings” to see the InSAR footprints and their readings.
+            readings are linked to buildings by identity — never by position. The study-area view (“Study-area
+            buildings”) shows the study area's own footprints and their readings.
           </p>
         </Section>
       )}

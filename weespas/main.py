@@ -52,10 +52,15 @@ if (settings.app_env or "").strip().lower() not in {"development", "test"} or os
     configure_logging("weespas")
 
 # Initialize FastAPI app
+# The interactive docs and the OpenAPI schema (the full route and request map, /internal/* included) are a
+# development aid: a production instance serves neither (as the twin API: twin/api/app.py).
+_API_DOCS = (settings.app_env or "").strip().lower() in {"development", "test"}
 app = FastAPI(
     title="Weespas API",
     description="Enterprise-scale property marketplace API for millions of concurrent users",
-    version="2.0.0"
+    version="2.0.0",
+    docs_url="/docs" if _API_DOCS else None, redoc_url="/redoc" if _API_DOCS else None,
+    openapi_url="/openapi.json" if _API_DOCS else None,
 )
 
 

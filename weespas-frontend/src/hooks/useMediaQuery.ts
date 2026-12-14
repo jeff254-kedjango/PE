@@ -9,9 +9,11 @@ import { useEffect, useState } from 'react';
  * first-paint flash (this is a client-only Vite SPA — `window` always exists).
  */
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  // An environment without matchMedia (jsdom in unit tests) matches nothing.
+  const [matches, setMatches] = useState(() => typeof window.matchMedia === 'function' && window.matchMedia(query).matches);
 
   useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
     const mql = window.matchMedia(query);
     const onChange = (e: MediaQueryListEvent) => setMatches(e.matches);
     // Resync in case `query` changed between render and effect.

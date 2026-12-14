@@ -5,6 +5,12 @@
  * Three kinds of entry:
  *   map       drawn on the map; can be switched on and off (and faded) when it is available
  *   colour    one of the mutually exclusive ways the InSAR study-area buildings are coloured
+ *
+ * The buildings are drawn ONE way at a time (BUILDING_REPRESENTATION): the twin's inventory as the 3D city, or — the
+ * standalone study-area view — the InSAR study area's own footprints. In the 3D city InSAR is not a second set of
+ * buildings: it is read per twin building (lib/workspace/insarStatus.ts). The twin's geometry is never clipped,
+ * replaced or hidden by InSAR; switching to the study-area view is the user's choice (or the only view there is,
+ * where the twin serves no buildings).
  *   status    a dataset PE does not have, or one whose service returns coverage states only: it is listed so that the
  *             gap is visible, it says exactly what is missing, and it can NOT be switched on — nothing is ever drawn
  *             for it
@@ -108,7 +114,7 @@ export const LAYERS: readonly LayerDef[] = [
       { swatch: { kind: "fill", colour: PALETTE[t].institutional, edge: PALETTE[t].roadCasing }, label: "School, university, hospital" },
       { swatch: { kind: "fill", colour: PALETTE[t].sand, edge: PALETTE[t].roadCasing }, label: "Beach, sand" },
     ] },
-  { id: "twinBuildings", group: "base", kind: "map", label: "Buildings (3D)", summary: "Every building of the twin's inventory as a 3D block on the terrain",
+  { id: "twinBuildings", group: "base", kind: "map", label: "Buildings (3D)", summary: "Every building of the twin's inventory as a 3D block on the terrain; select one for its InSAR status",
     source: "Twin building inventory (Google Open Buildings, Microsoft Building Footprints, OpenStreetMap), LoD1",
     limitation: "A building without a stated height is drawn 3 m tall so that it is visible — that is not its height. Stated heights are unverified.", defaultOn: true,
     legend: (t) => [
@@ -139,10 +145,12 @@ export const LAYERS: readonly LayerDef[] = [
       { swatch: { kind: "outline", colour: "#7c3aed" }, label: "Active identity" },
       { swatch: { kind: "outline", colour: "#ef4444" }, label: "Ended identity" },
     ] },
-  { id: "shops", group: "base", kind: "map", label: "Shops", summary: "Weespas shops, pinned on the building they are in",
-    source: "Weespas commerce, resolved to study-area buildings", limitation: "Only inside an InSAR study area, and only for a signed-in session.", defaultOn: true,
+  { id: "shops", group: "base", kind: "map", label: "Shops", summary: "Weespas shops, marked on the building they are in",
+    source: "Weespas commerce: shops linked to a building's permanent identity (3D city); resolved to study-area buildings (study-area view)",
+    limitation: "Only for a signed-in session. In the 3D city a building is marked only when commerce links a shop to its permanent identity — never by proximity; a building without a permanent identity is never marked.", defaultOn: true,
     legend: () => [
-      { swatch: { kind: "point", colour: "#facc15", edge: "#0c0f14" }, label: "Shop" },
+      { swatch: { kind: "point", colour: "#C1121F", edge: "#ffffff" }, label: "Cart: the building holds shops (3D city) — select it to list them" },
+      { swatch: { kind: "point", colour: "#facc15", edge: "#0c0f14" }, label: "Shop (study-area view)" },
       { swatch: { kind: "point", colour: "#fde047", edge: "#0c0f14" }, label: "Shop on a footprint with a recorded structural assessment (provenance, not a safety claim)" },
     ] },
 
@@ -200,14 +208,14 @@ export const LAYERS: readonly LayerDef[] = [
     source: "Twin landslide contract (GET /v1/landslide/coverage)", defaultOn: false, legend: () => [] },
 
   // ---- InSAR ---------------------------------------------------------------------------------------------------------
-  { id: "insarBuildings", group: "insar", kind: "map", label: "Study-area buildings", summary: "Buildings of the selected InSAR study area, coloured by the reading chosen below",
-    source: "InSAR read service (AOI bundle)", limitation: "Where a study area's footprints are real, they replace the twin's blocks of the same buildings. Synthetic footprints are demonstration shapes: they stand for no real building.", defaultOn: true,
+  { id: "insarBuildings", group: "insar", kind: "map", label: "Study-area buildings", summary: "The study-area view: the InSAR study area's own footprints, coloured by the reading chosen below",
+    source: "InSAR read service (AOI bundle)", limitation: "One building layer at a time: switching this on switches the 3D city's buildings off (and the reverse). In the 3D city, select a building for its InSAR status. Synthetic footprints are demonstration shapes: they stand for no real building.", defaultOn: false,
     legend: () => [] },
   { id: "insarReference", group: "insar", kind: "map", label: "Reference point", summary: "The stable point every velocity is measured against",
     source: "InSAR read service (AOI bundle)", defaultOn: true,
     legend: () => [{ swatch: { kind: "ring", colour: "#38bdf8" }, label: "InSAR reference point" }] },
   { id: "insarWatch", group: "insar", kind: "map", label: "Watch cohort", summary: "Buildings whose movement is trustworthy but not linear",
-    source: "InSAR classification (MIXED_SIGNAL)", limitation: "A cohort to look at, not a confirmed threat.", defaultOn: false,
+    source: "InSAR classification (MIXED_SIGNAL)", limitation: "A cohort to look at, not a confirmed threat. Drawn on the study-area buildings, in the study-area view.", defaultOn: false,
     legend: () => [{ swatch: { kind: "outline", colour: "#fbbf24" }, label: "Watch — accelerating or curving movement" }] },
 
   // ---- risk ----------------------------------------------------------------------------------------------------------
@@ -229,6 +237,23 @@ export const DECK_LAYERS: Partial<Record<LayerId, readonly string[]>> = {
   insarBlocks: ["block-overlay"],
   shops: ["shop-pins", "shop-confirmed-shield"],
 };
+
+/** The ways the buildings can be drawn: exactly one of them at a time (switching one on switches the other off). */
+export const BUILDING_REPRESENTATION: readonly LayerId[] = ["twinBuildings", "insarBuildings"];
+
+/** The layer states after a switch: a building representation switched on switches the other one off. */
+export function switchLayer(states: LayerStates, id: LayerId, on: boolean): LayerStates {
+  const next = { ...states, [id]: { ...states[id], on } };
+  if (on && BUILDING_REPRESENTATION.includes(id)) for (const other of BUILDING_REPRESENTATION) if (other !== id) next[other] = { ...next[other], on: false };
+  return next;
+}
+
+/** Which deck.gl layers each owner may put on the map in each building representation ("twin": the 3D city; "insar":
+ *  the study-area view). The study-area footprints, their watch outlines and their shop pins exist in the study-area
+ *  view only; the twin's buildings in the 3D city only. */
+export function deckLayersAllowed(mode: "twin" | "insar"): LayerId[] {
+  return mode === "twin" ? ["twinBuildings", "insarReference", "insarBlocks"] : ["insarBuildings", "insarReference", "insarWatch", "insarBlocks", "shops"];
+}
 
 export const LAYER: Record<LayerId, LayerDef> = Object.fromEntries(LAYERS.map((l) => [l.id, l])) as Record<LayerId, LayerDef>;
 export const layersOf = (group: GroupId): LayerDef[] => LAYERS.filter((l) => l.group === group);
@@ -266,6 +291,8 @@ export interface AvailabilityContext {
   identitiesError?: string | null;
   /** The map's zoom, or null before the map has reported its view. */
   zoom?: number | null;
+  /** The twin's 3D buildings are the building layer drawn now (the 3D city); false/absent: the study-area view. */
+  twinBuildingsShown?: boolean;
 }
 
 const BASEMAP_LAYER: Partial<Record<LayerId, string>> = {
@@ -333,6 +360,10 @@ export function availability(id: LayerId, ctx: AvailabilityContext): Availabilit
     }
     case "shops": {
       if (!ctx.shops.signedIn) return { state: "unavailable", reason: "Shops are shown to a signed-in Weespas session only." };
+      if (ctx.twinBuildingsShown) {
+        if (ctx.shops.partial) return { state: "limited", note: "The shops of some buildings could not be read — shops may be missing." };
+        return { state: "available", note: `${ctx.shops.count} building${ctx.shops.count === 1 ? "" : "s"} in view with shops linked to ${ctx.shops.count === 1 ? "its" : "their"} permanent identity` };
+      }
       if (!ctx.activeAoi) return { state: "unavailable", reason: `Shops are resolved to study-area buildings, and ${city.label} has no InSAR study area.` };
       if (ctx.shops.partial) return { state: "limited", note: "The shop list could not be read completely — shops may be missing." };
       return { state: "available", note: `${ctx.shops.count} in this study area` };
@@ -350,6 +381,12 @@ export function availability(id: LayerId, ctx: AvailabilityContext): Availabilit
                    + "No observation here is not an observation of no movement." };
       }
       if (!ctx.bundle) return { state: "loading", note: `Loading ${ctx.activeAoi?.name ?? "the study area"}…` };
+      if (ctx.twinBuildingsShown && (id === "insarBuildings" || id === "insarWatch")) {
+        return { state: "limited",
+                 note: id === "insarBuildings"
+                   ? "The 3D city is shown: InSAR is read per building — select a building for its InSAR status. Switch this on for the study-area view (it takes the place of the 3D buildings)."
+                   : "Drawn on the study-area buildings: switch on “Study-area buildings” for the study-area view." };
+      }
       return { state: "limited",
                note: `${here.length} study area${here.length === 1 ? "" : "s"} in ${city.label}, each about ${((ctx.activeAoi?.side_m ?? 2000) / 1000).toFixed(0)} km across — not the whole city.` };
     }

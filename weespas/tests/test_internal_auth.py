@@ -277,3 +277,27 @@ def test_only_commerce_may_ask_for_a_building_review_assertion_and_only_for_the_
     db_assertions.override(authority=None)
     assert _assertion(ctx, w["commerce"], C_SECRET, cnf=w["cnf"], purpose="building_review") is None
     assert _assertion(ctx, w["commerce"], C_SECRET, cnf=w["cnf"]) is None
+
+
+# --- authentication precedes body validation (an anonymous caller never learns the request schema) -----------------
+@pytest.mark.parametrize("body", [b"{}", b"not json", b'{"token": ""}', b'{"token": 5}', b""])
+@pytest.mark.parametrize("secret", [None, "wrong-secret"])
+def test_unauthenticated_introspect_is_401_before_validation(ctx, world, body, secret):
+    headers = {"Content-Type": "application/json"}
+    if secret:
+        headers["X-Service-Secret"] = secret
+    r = ctx.client.post("/internal/auth/introspect", content=body, headers=headers)
+    assert r.status_code == 401, r.text
+    assert "token" not in r.text and "loc" not in r.text
+
+
+@pytest.mark.parametrize("body", [b"{}", b"not json", b'{"token": 5}'])
+def test_authenticated_invalid_body_is_still_422(ctx, world, body):
+    r = ctx.client.post("/internal/auth/introspect", content=body,
+                        headers={"Content-Type": "application/json", "X-Service-Secret": C_SECRET})
+    assert r.status_code == 422, r.text
+
+
+def test_introspect_request_schema_still_documented(ctx):
+    op = ctx.client.get("/openapi.json").json()["paths"]["/internal/auth/introspect"]["post"]
+    assert "token" in op["requestBody"]["content"]["application/json"]["schema"]["properties"]

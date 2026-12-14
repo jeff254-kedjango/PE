@@ -98,8 +98,11 @@ def backup(source, media_dir, passphrase, tmp_path_factory):
 
 
 def _app_env(store) -> dict:
+    # M7: the restored API signs its document assertions; verify mode refuses to start without its key.
+    from .conftest import assertion_env
     return {"PYTHONPATH": _import_root(), "APP_ENV": "production", "SECRET_KEY": secrets.token_urlsafe(48),
-            "REDIS_URL": store.url(), "LEGACY_STORE_FENCE_ON_STARTUP": "false", "COOKIE_SECURE": "false"}
+            "REDIS_URL": store.url(), "LEGACY_STORE_FENCE_ON_STARTUP": "false", "COOKIE_SECURE": "false",
+            **assertion_env()}
 
 
 def _prefix(source) -> str:

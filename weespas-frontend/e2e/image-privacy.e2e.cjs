@@ -323,9 +323,19 @@ test('an approved image URL that redirects to an unapproved host is stopped at t
     expect(violation.directive).toBe('img-src');
     expect(violation.disposition).toBe('enforce');
   }
-  // The redirected card has no pixels; the two legitimate cards do.
-  const redirected = page.locator(`.property-card__image img[src="${images[0]}"]`).first();
-  await expect.poll(() => imageState(redirected), { message: 'the redirected image has no pixels' }).toBe('broken');
+  // The redirected cards have no pixels; the legitimate cards do. Since TrustedImage handles a failed image (749af00),
+  // the failed <img> is REPLACED once its error is handled — on a property card by the card's own fallback (the
+  // listing's initial), elsewhere by the "Image unavailable" placeholder — so it is gone, or for the instant before,
+  // broken. It never decodes. plantListImages gives item i the image images[i % 3]: ceil(cards / 3) cards carry the
+  // redirected URL, and exactly those cards end with no <img>.
+  const redirected = page.locator(`.property-card__image img[src="${images[0]}"]`);
+  await expect.poll(async () => {
+    const states = await Promise.all((await redirected.all()).map((img) => imageState(img).catch(() => 'replaced')));
+    return states.every((state) => state === 'broken' || state === 'replaced') ? 'no pixels' : states.join(',');
+  }, { message: 'the redirected image has no pixels' }).toBe('no pixels');
+  const cards = await realCards(page).count();
+  await expect(page.locator('.property-card__image:not(:has(img))'),
+    'exactly the cards given the redirected URL show their fallback instead of an image').toHaveCount(Math.ceil(cards / 3));
   await expectLoaded(page.locator(`.property-card__image img[src="${images[1]}"]`).first(), 'configured media origin');
   await expectLoaded(page.locator(`.property-card__image img[src="${API_ORIGIN}${images[2]}"]`).first(), 'relative upload');
 

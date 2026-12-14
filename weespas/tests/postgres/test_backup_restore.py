@@ -125,8 +125,11 @@ def test_the_backup_role_can_read_everything_and_change_nothing(source):
 
 
 def _app_env(store) -> dict:
+    # M7: the restored API signs its document assertions; verify mode refuses to start without its key.
+    from .conftest import assertion_env
     return {"PYTHONPATH": _import_root(), "APP_ENV": "production", "SECRET_KEY": secrets.token_urlsafe(48),
-            "REDIS_URL": store.url(), "LEGACY_STORE_FENCE_ON_STARTUP": "false", "COOKIE_SECURE": "false"}
+            "REDIS_URL": store.url(), "LEGACY_STORE_FENCE_ON_STARTUP": "false", "COOKIE_SECURE": "false",
+            **assertion_env()}
 
 
 def test_a_full_restore_drill_into_an_isolated_cluster(source, backup, target_cluster, passphrase, store):

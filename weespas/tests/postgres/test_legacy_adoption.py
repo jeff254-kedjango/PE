@@ -250,7 +250,8 @@ def test_adopt_legacy_reaches_head_and_preserves_every_record(pg_cluster, legacy
         code = ("from PE.weespas.core.database import engine\n"
                 "from PE.weespas.core.schema_check import verify_database\n"
                 "verify_database(engine); print('VERIFIED')\n")
-        r = _run(["-c", code], _env(app_url, APP_ENV="production", DATABASE_SCHEMA_STARTUP="verify"))
+        from .conftest import assertion_env                  # M7: the API's own document-assertion key
+        r = _run(["-c", code], _env(app_url, APP_ENV="production", DATABASE_SCHEMA_STARTUP="verify", **assertion_env()))
         assert r.returncode == 0 and "VERIFIED" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
 
         # Repeated status checks after the upgrade: stable, compliant, read-only.

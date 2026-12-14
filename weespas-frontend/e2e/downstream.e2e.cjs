@@ -293,7 +293,10 @@ test.describe('InSAR presentation of measured zero vs. no data', () => {
     let side = await focusBuilding(page, wt, FIXTURE.zero);
     await expect(metric(side, 'Subsidence V')).toContainText('0.0');
     await expect(side.getByText('No data · ground movement not measured')).toHaveCount(0);
-    if (hoverTooltips) expect(await tooltipFor(page, FIXTURE.zero)).toContain('velocity: 0.0 mm/yr (measured)');
+    // The word in brackets is the data's ORIGIN (lib/bundle.ts deformationWord): "measured" for satellite-derived data,
+    // "simulated" for generated demonstration data — the fixture is a copy of whichever generation is active. What this
+    // test is about is that a measured zero reads 0.0 and never "no data".
+    if (hoverTooltips) expect(await tooltipFor(page, FIXTURE.zero)).toMatch(/velocity: 0\.0 mm\/yr \((measured|simulated)\)/);
 
     // Unmeasured: explicitly no data — no reading, no collapse score, no ranks, not "stable".
     side = await focusBuilding(page, wt, FIXTURE.dead);

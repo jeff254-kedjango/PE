@@ -57,6 +57,11 @@ DOWNSTREAM="${E2E_DOWNSTREAM:-0}"
 COMMERCE_PORT="${E2E_COMMERCE_PORT:-18013}"    # commerce API          (E2E_DOWNSTREAM=1)
 INSAR_API_PORT="${E2E_INSAR_API_PORT:-18012}"  # InSAR read API        (E2E_DOWNSTREAM=1)
 INSAR_WEB_PORT="${E2E_INSAR_WEB_PORT:-15183}"  # InSAR SPA             (E2E_DOWNSTREAM=1)
+# The InSAR SPA proxies /twin-api to the twin API (InSAR-Final-main/frontend/vite.config.ts), whose default target is
+# the DEVELOPMENT port :8005. This stack starts no twin API, so the SPA is pointed at a private port on which nothing
+# may listen: the twin is "not answering", exactly as on a CI runner. Left at :8005, a developer's REAL twin API
+# answered this stack's tokens with 401 and the SPA ended the session (2026-12-14: four downstream specs failed).
+TWIN_ABSENT_PORT="${E2E_TWIN_ABSENT_PORT:-18015}"
 PIDS=()
 
 cleanup() {
@@ -234,7 +239,13 @@ if [ "$DOWNSTREAM" = "1" ]; then
   PIDS+=($!)
 
   # The InSAR SPA's dev server is what proxies /api to the read API (vite.config.ts).
+  if (exec 3<>"/dev/tcp/127.0.0.1/$TWIN_ABSENT_PORT") 2>/dev/null; then
+    echo "port $TWIN_ABSENT_PORT is in use: the InSAR SPA's twin target must be a port nothing listens on" \
+         "(set E2E_TWIN_ABSENT_PORT)" >&2
+    exit 2
+  fi
   ( cd "$INSAR_FE_DIR" && exec env VITE_INSAR_API_TARGET="http://127.0.0.1:$INSAR_API_PORT" \
+      VITE_TWIN_API_TARGET="http://127.0.0.1:$TWIN_ABSENT_PORT" \
       VITE_WEESPAS_API="http://127.0.0.1:$API_PORT/api/v1" \
       VITE_WEESPAS_LOGIN_URL="http://127.0.0.1:$WEB_PORT/login" \
       node "$INSAR_FE_DIR/node_modules/vite/bin/vite.js" --host 127.0.0.1 --port "$INSAR_WEB_PORT" --strictPort ) \

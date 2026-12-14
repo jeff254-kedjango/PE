@@ -167,6 +167,10 @@ def test_the_backup_identity_has_no_membership_administration_or_ownership(clust
         absent = {f"guard {g.trigger} on {g.table} is MISSING" for g in model.guards if _absent(g.table)}
         absent |= {f"migration-only table {t} does not exist" for t in model.migration_only if _absent(t)}
         absent |= {f"restricted-read table {t} does not exist" for t in model.restricted_read if _absent(t)}
+        # … and the table a purpose role files its records into (Commerce M8 / WP-C8: service_purpose_records, the
+        # submitter grants of commerce_ranking and the other purpose roles), again only when that table is absent.
+        absent |= {f"submitter table {t} of {role} does not exist"
+                   for role, tables in model.submitters for t in tables if _absent(t)}
         assert [f for f in P.audit(c, model) if not f.startswith("append-only table") and f not in absent] == []
     eng.dispose()
     eng = create_engine(cluster.url(svc).replace("pgtest@", f"{b}@"))
@@ -431,7 +435,9 @@ def _restore_plain(target, svc: str, manifest: Path, passphrase: Path, tdb: str)
     target.admin(f"CREATE DATABASE {tdb}")
     eng = create_engine(target.url(tdb))
     with eng.begin() as c:
-        P.provision(c, SERVICES[svc], log=lambda *_: None)
+        # the roles, not the verifier schema — exactly as the drill does (pg_restore_drill.py provision): the dump
+        # carries pe_auth with its registered keys, and the provision after the restore re-installs and audits it
+        P.provision(c, SERVICES[svc], log=lambda *_: None, install_verifier=False)
     env = libpq_env(target.url(tdb))
     run_tool([pg_tool("pg_restore"), "--single-transaction", "--exit-on-error", "--no-password",
               "--dbname", env["PGDATABASE"], str(clear)], env=env)
@@ -496,8 +502,10 @@ def test_backup_by_the_restricted_identity_restores_completely(cluster, target, 
     # Restore into the ISOLATED target cluster by an authorized restore identity (its superuser).
     tdb = f"restored_{svc}_{uuid.uuid4().hex[:6]}"
     if svc == "weespas":
+        from .conftest import assertion_env                  # M7: the restored API's document-assertion key
         app_env = {"PYTHONPATH": _import_root(), "APP_ENV": "production", "SECRET_KEY": secrets.token_urlsafe(48),
-                   "REDIS_URL": store.url(), "LEGACY_STORE_FENCE_ON_STARTUP": "false", "COOKIE_SECURE": "false"}
+                   "REDIS_URL": store.url(), "LEGACY_STORE_FENCE_ON_STARTUP": "false", "COOKIE_SECURE": "false",
+                   **assertion_env()}
         report = pg_restore_drill.drill(bk["manifest"], "weespas", tdb, target.url(), str(pf), app_env=app_env)
         assert report["ok"] is True, json.dumps(report, indent=2)
         assert report["phases"]["data"]["large_objects"] == 1
@@ -572,9 +580,12 @@ def _privileges(url: str, roles: list[str]) -> dict:
     database (relations, schemas, database, large objects, functions, default privileges)."""
     eng = create_engine(url)
     with eng.connect() as c:
-        attrs = {r: tuple(c.execute(text("""SELECT rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin,
-                                                   rolreplication, rolbypassrls FROM pg_roles WHERE rolname = :r"""),
-                                    {"r": r}).one()) for r in roles}
+        # None for a role this installation does not have: the previous release provisioned no verifier role
+        # (weespas_verifier arrived with M7), so the state BEFORE the upgrade has none.
+        attrs = {r: (lambda row: tuple(row) if row is not None else None)(c.execute(text(
+                     """SELECT rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin,
+                               rolreplication, rolbypassrls FROM pg_roles WHERE rolname = :r"""), {"r": r}).first())
+                 for r in roles}
         closure = {r: P._membership_closure(c, r) for r in roles}
         acl = sorted(tuple(map(str, row)) for row in c.execute(text("""
             SELECT 'rel', x.oid::regclass::text, pg_get_userbyid(a.grantee), a.privilege_type, a.is_grantable
@@ -590,9 +601,13 @@ def _privileges(url: str, roles: list[str]) -> dict:
               WHERE x.proname IN ('lo_create', 'lo_creat', 'lo_from_bytea')
             UNION ALL SELECT 'def:' || x.defaclobjtype, pg_get_userbyid(x.defaclrole), pg_get_userbyid(a.grantee),
                              a.privilege_type, a.is_grantable FROM pg_default_acl x, aclexplode(x.defaclacl) a""")))
+        # The APPLICATION's guards (tables of schema public). The identity-assertion verifier's own triggers on
+        # pe_auth.issuer_key (M7, ops/db/assertions.py) are re-installed by every provision by design — they are checked
+        # by the privilege audit (P.audit) that this test asserts, not by trigger identity.
         guards = sorted(tuple(map(str, r)) for r in c.execute(text(
             """SELECT t.oid, t.tgname, t.tgenabled, md5(p.prosrc) FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
-                WHERE NOT t.tgisinternal""")))
+                 JOIN pg_class r ON r.oid = t.tgrelid
+                WHERE NOT t.tgisinternal AND r.relnamespace = 'public'::regnamespace""")))
     eng.dispose()
     return {"attrs": attrs, "closure": closure, "acl": acl, "guards": guards}
 
@@ -648,6 +663,8 @@ def test_an_existing_installation_is_upgraded_safely_and_idempotently(tmp_path):
             "guard trg_property_document_access_log_no_update on property_document_access_log is MISSING",
             "guard trg_property_document_access_log_no_truncate on property_document_access_log is MISSING",
             "guard trg_property_documents_guard on property_documents is MISSING",
+            # d2e3f4a5b6c7 (M7): the listing-state guard of the document history
+            "guard trg_property_document_events_listing_state on property_document_events is MISSING",
         ]
         runs = []
         for _ in range(2):                                                     # 2 consecutive applications
@@ -691,7 +708,9 @@ def test_an_existing_installation_is_upgraded_safely_and_idempotently(tmp_path):
             "trg_property_document_events_no_update", "trg_property_document_events_no_truncate",
             # c1d2e3f4a5b6: the access log's two guards and the document row guard
             "trg_property_document_access_log_no_update", "trg_property_document_access_log_no_truncate",
-            "trg_property_documents_guard"}
+            "trg_property_documents_guard",
+            # d2e3f4a5b6c7 (M7): the listing-state guard of the document history
+            "trg_property_document_events_listing_state"}
         assert _data(url) == data_before
     finally:
         legacy.stop()

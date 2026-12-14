@@ -211,8 +211,10 @@ def test_a_valid_set_still_restores_through_the_drill(source, backup, target_clu
         return d
     monkeypatch.setattr(pg_restore_drill.tempfile, "mkdtemp", recording_mkdtemp)
     tdb = "drill_" + uuid.uuid4().hex[:8]
+    from .conftest import assertion_env                      # M7: the restored API's document-assertion key
     app_env = {"PYTHONPATH": _import_root(), "APP_ENV": "production", "SECRET_KEY": secrets.token_urlsafe(48),
-               "REDIS_URL": store.url(), "LEGACY_STORE_FENCE_ON_STARTUP": "false", "COOKIE_SECURE": "false"}
+               "REDIS_URL": store.url(), "LEGACY_STORE_FENCE_ON_STARTUP": "false", "COOKIE_SECURE": "false",
+               **assertion_env()}
     rep = pg_restore_drill.drill(backup["manifest"], "weespas", tdb, target_cluster.url(), str(backup["pf"]),
                                  prefix=source.model.owner[: -len("weespas_owner")], app_env=app_env, keep=False)
     assert rep["ok"] is True, json.dumps(rep, indent=2)

@@ -1254,3 +1254,41 @@ thresholds and a positional-validation protocol (default: provisional; never PAS
 (default: nobody); ADR-0008 and per-source licence verification (default: no source ingestible); a reclassification
 path between classes (default: none — the register is append-only). The external dependencies (agencies, agreements,
 the independent reference sample) are listed there too; risk R-01 is unchanged.
+
+# Update — 2026-12-15 (second engineering pass on `e2b7e038`): corrections made, decisions still the Owner's
+
+Baseline: published commit `e2b7e038` (it supersedes `10b4fa9` as the starting point; entries above that describe the
+M9/M10/C9/C10 work as "uncommitted" refer to the tree before that commit). The work of this pass is on the working
+tree and is **uncommitted**. **Nothing below is an Owner decision; no recommendation here is approved.**
+
+## The financial-authority mechanism no longer trusts a text (affects the "decision that precedes all four" above)
+
+The `COMMERCE_FINANCIAL_AUTHORITY_FILE` mechanism described above accepted any non-empty `approval_reference`, and
+PostgreSQL did not check Manager actions at all. It is **retired** (a configured file refuses the start). A financial
+authority is now an Owner decision recorded in the Commerce database only under an assertion signed by a
+**Project-Owner key** (issuer `pe-project-owner`, purpose `owner_decision`) that PostgreSQL verifies itself, and both
+the database policies/guards and the application read the same view of it
+([financial-authority](../../commerce/financial-authority.md)). **No Project-Owner key is registered anywhere:
+default deny remains in force.** The same mechanism (profile `twin-owner-decision`) gates M10 C4 access and public
+generalisation (doc 23).
+
+## Decisions kept open (status: NEEDS OWNER DECISION), with the safe default in force
+
+| Decision | Safe default in force | Where stated |
+| --- | --- | --- |
+| **Project-Owner signing key** — generate, register (provisioning), record key id + SPKI fingerprint here | none registered → no Owner decision can be recorded | commerce/financial-authority.md §5 |
+| Manager financial authority (which `payments.*` writes; `staff.delegation.grant`; which are lendable) | deny for everybody (application and PostgreSQL) | idem |
+| OD-29 Staff duty-profile mappings | six profiles, six EMPTY bundles; proposal only | commerce/staff-duty-profile-proposal.md |
+| OD-31 delegation limits (durations, KES caps, uses, shifts, thresholds) | mechanism OFF; no values | commerce/od-31-od-32-proposals.md |
+| OD-32 WeeStock protected fields | contract `/1` unchanged; proposal (b) | idem |
+| OD-33 receipt / notification policy (channels, consent, retry) | in-app only; external channels off; SMS only with consent, no fallback | commerce/receipts-and-notifications.md, wp-c10 record |
+| OD-34 eTIMS applicability | disabled; "NOT A TAX INVOICE" on every receipt; zero connections | wp-c10 record §5 |
+| **New shop-order commission** | **not assessed**: 0 deducted, `commission_status='not_assessed'`; legacy single-listing commission unchanged | commerce/financial-authority.md §4 |
+| Financial visibility (does a Manager read financial records; reporting screens) | Owner reads; Manager/delegate see only their own write's response; no reporting screen | wp-c10 record §6 |
+| Infrastructure classification and disclosure (which assets C0 / C4; dam-internal components always C4) | nothing real ingested; dam-internal C4 floor enforced at every layer | 23-m10 |
+| Data-source licences and agreements (per source) | no source ingested; catalogue marks NOT VERIFIED / PARTNER-DEPENDENT | 03 catalogue, 23-m10 |
+| ODbL / ADR-0008 (OpenStreetMap) | OSM not ingested | 23-m10 |
+| C4 access grants and public generalisation of C4 presence | default deny; requires a verified Owner decision | 23-m10 |
+| Infrastructure quality targets and freshness | provisional engineering targets only; never PASS on synthetic data | 05, 23-m10 |
+| Real database migrations (Twin `0026`+, Commerce C9/C10 upgrade) | prepared and tested on disposable databases; **not applied** (Twin standing DB at version 25) | runbooks in 23-m10 and wp-c10 record |
+| M9 registration and independent validation | 0 M9 products / coverage / generations in the standing DB; validation DATA-BLOCKED | 22-m9 |

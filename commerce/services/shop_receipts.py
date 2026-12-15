@@ -52,8 +52,9 @@ def statutory_reference(db: Session, receipt_kind: str, receipt_id: str) -> Opti
 
 def _hash(r: ShopReceipt) -> str:
     canonical = "|".join([str(r.id), str(r.shop_order_id), str(r.shop_id), r.buyer_uuid, r.lines, r.currency,
-                          str(r.gross_cents), str(r.commission_cents), str(r.net_to_shop_cents), r.payment_method,
-                          r.rail_ref or "", r.chain_tip_hash])
+                          str(r.gross_cents), str(r.commission_cents), str(r.net_to_shop_cents)
+                          + ("" if r.commission_status is None else f"|commission_status={r.commission_status}"),
+                          r.payment_method, r.rail_ref or "", r.chain_tip_hash])
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -84,7 +85,8 @@ def issue(db: Session, order: ShopOrder, payment: FinancialRecord, settlement: F
         currency=order.currency, lines=json.dumps(lines, sort_keys=True), line_count=len(lines),
         subtotal_cents=int(order.subtotal_cents), discount_cents=int(order.discount_cents),
         gross_cents=int(settlement.amount_cents), commission_cents=int(settlement.commission_cents),
-        net_to_shop_cents=int(settlement.net_to_shop_cents), payment_method=payment.method,
+        net_to_shop_cents=int(settlement.net_to_shop_cents), commission_status=settlement.commission_status,
+        payment_method=payment.method,
         rail_ref=payment.rail_ref, chain_tip_hash=settlement.row_hash, issued_at=fa.now())
     receipt.receipt_hash = _hash(receipt)
     db.add(receipt)
@@ -111,10 +113,14 @@ def receipt_out(db: Session, r: ShopReceipt, *, viewer: str) -> dict:
             "receipt_hash": r.receipt_hash, "financial_state": financial_records.state_of(rows),
             "returned_cents": t["paid_cents"] - t["net_cents"],
             **tax_fields(db, RECEIPT_KIND_SHOP_ORDER, str(r.id)),
+            "commission_status": None,
             "buyer_uuid": None, "commission_cents": None, "net_to_shop_cents": None, "rail_ref": None,
             "issued_by": None, "payment_record_id": None, "settlement_record_id": None, "delivery": None}
     if viewer == "member":
+        # whether a commission was assessed (never a policy claim: 'not_assessed' while the Owner has approved none
+        # for shop-order sales — services/financial_records.py COMMISSION_STATUS); the shop's side only
         body.update(buyer_uuid=r.buyer_uuid, commission_cents=int(r.commission_cents),
+                    commission_status=r.commission_status,
                     net_to_shop_cents=int(r.net_to_shop_cents), rail_ref=r.rail_ref, issued_by=r.issued_by,
                     payment_record_id=str(r.payment_record_id), settlement_record_id=str(r.settlement_record_id),
                     delivery=receipt_outbox.status_of_receipt(db, RECEIPT_KIND_SHOP_ORDER, str(r.id)))

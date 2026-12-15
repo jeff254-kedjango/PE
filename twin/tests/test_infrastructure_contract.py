@@ -101,12 +101,24 @@ def test_a_utility_asset_is_sensitive_infrastructure_and_cannot_be_declared_publ
     (lambda d: d.update(crs="EPSG:3857"), "is not one of"),
     (lambda d: d.update(crs="WGS84"), "is not one of"),
     (lambda d: d.pop("synthetic"), "field 'synthetic' is missing"),
-    (lambda d: d.update(labels=["TEST FIXTURE"]), "a synthetic dataset names the source"),
-    (lambda d: d.update(source_id="roads.krb"), "a synthetic dataset names the source"),
-    (lambda d: d.update(licence_state="verified_permits_ingestion"), "a synthetic dataset names the source"),
+    (lambda d: d.update(labels=["TEST FIXTURE"]), "a synthetic dataset names a synthetic source"),
+    (lambda d: d.update(source_id="roads.krb"), "a synthetic dataset names a synthetic source"),
+    (lambda d: d.update(licence_state="verified_permits_ingestion"), "a synthetic dataset names a synthetic source"),
+    (lambda d: d.pop("evidence_kind"), "field 'evidence_kind' is missing"),
+    (lambda d: d.update(evidence_kind="osm"), "evidence_kind is one of"),
+    (lambda d: d.update(source_id="m10.synthetic_candidate"), "simulates evidence kind 'observed_feature_candidate' only"),
     (lambda d: d.pop("generator"), "records its generator"),
     (lambda d: d.update(c4_public_disclosure="exact"), "c4_public_disclosure is one of"),
-    (lambda d: d.update(c4_public_disclosure="generalised"), "needs the reference of the decision"),
+    (lambda d: d.update(c4_public_disclosure="generalised"), "needs c4_disclosure_decision_uid"),
+    # a TEXT reference is not proof, and a bundle cannot declare itself approved
+    (lambda d: d.update(c4_public_disclosure="generalised", c4_disclosure_decision_ref="OWNER-APPROVED-2026-12-15"),
+     "an approval or authorisation is never a field of a bundle"),
+    (lambda d: d.update(c4_public_disclosure="generalised", c4_disclosure_decision_uid="approved by the Owner"),
+     "needs c4_disclosure_decision_uid"),
+    (lambda d: d.update(owner_approval={"approved": True, "by": "Project Owner", "reference": "OD-M10-3"}),
+     "an approval or authorisation is never a field of a bundle"),
+    (lambda d: d.update(c4_disclosure_decision_uid="7d6c1f5e-0000-4000-8000-000000000001"),
+     "only with c4_public_disclosure = 'generalised'"),
 ])
 def test_a_dataset_header_without_source_licence_date_crs_or_synthetic_flag_is_refused(bundle, change, fragment):
     _refused(changed(bundle, lambda d: change(d["dataset"])), fragment)
@@ -143,7 +155,8 @@ def test_a_bundle_is_bound_to_its_hash_format_and_contract_version(bundle):
     _rec(edited)["sensitivity_class"] = "C4"                               # edited after signing
     _refused(edited, "does not match its declared SHA-256")
     _refused(changed(bundle, lambda d: d.update(format="pe-infrastructure-bundle/0")), "bundle format")
-    _refused(changed(bundle, lambda d: d.update(contract_version="pe-infrastructure-contract/2")), "contract version")
+    _refused(changed(bundle, lambda d: d.update(contract_version="pe-infrastructure-contract/1")), "contract version")
+    _refused(changed(bundle, lambda d: d.update(format="pe-infrastructure-bundle/1")), "bundle format")
     _refused(changed(bundle, lambda d: d.update(records=[])), "no records")
     _refused(changed(bundle, lambda d: d["records"].append(copy.deepcopy(d["records"][0]))), "appears more than once")
     _refused(sign({"format": C.BUNDLE_FORMAT, "contract_version": C.CONTRACT_VERSION, "dataset": None, "records": [{}]}),
@@ -192,3 +205,72 @@ def test_positional_accuracy_is_never_pass_and_has_no_target_for_families_the_sp
     for fam in ("bridge", "dam_reservoir", "utility"):
         out = QUALITY.positional_accuracy(fam, [1.0] * 60, REAL)
         assert out["status"] == "NOT VERIFIED" and any("no positional target" in r for r in out["reasons"])
+        # the ≥ 50-per-class-per-county rule is the roads' and point facilities' only: none is invented for this family
+        assert out["required_n"] is None and any("no reference-sample rule" in r for r in out["reasons"])
+    assert QUALITY.positional_accuracy("road", [1.0] * 60, REAL)["required_n"] == 50
+    assert QUALITY.positional_accuracy("facility", [1.0] * 60, REAL)["required_n"] == 50
+    assert C.QUALITY_TARGETS["reference_sample_families"] == ("road", "facility")
+
+
+# ---- dam-internal components: C4 by type, bound to ONE physical dam ----------------------------------------------------
+
+def _dam_bundle(**component):
+    dam = {"source_record_id": "SYN-DAM-1", "family": "dam_reservoir", "asset_type": "dam", "sensitivity_class": "C0",
+           "sensitivity_basis": "synthetic fixture rule", "county_iso": "KE-31", "asset_class": "SYNTHETIC", "owner_operator": "SYNTHETIC",
+           "source_date": "2026-06-30", "missing_metadata": [],
+           "geometry": {"type": "Polygon", "coordinates": [[[36.1, -0.3], [36.102, -0.3], [36.102, -0.298], [36.1, -0.298], [36.1, -0.3]]]}}
+    gate = {**dam, "source_record_id": "SYN-DAM-1-GATE", "asset_type": "dam_spillway_gate", "sensitivity_class": "C4",
+            "component_of": {"source_record_id": "SYN-DAM-1"}, "geometry": {"type": "Point", "coordinates": [36.101, -0.299]}}
+    gate.update(component)
+    return synthetic_bundle(records=[dam, gate])
+
+
+def test_a_dam_internal_component_is_c4_bound_to_one_physical_dam_and_never_c0():
+    assert set(C.DAM_INTERNAL_TYPES) <= set(C.FAMILIES["dam_reservoir"]["types"])
+    assert all(C.must_be("dam_reservoir", t) == "C4" for t in C.DAM_INTERNAL_TYPES)
+    assert C.must_be("dam_reservoir", "dam") is None and C.must_be("utility", "other") == "C4"
+    assert I.check_bundle(_dam_bundle())                                                    # positive: C4, linked, a point
+    for change, fragment in (
+            ({"sensitivity_class": "C0"}, "a dam-internal component (dam_spillway_gate) is C4"),
+            ({"sensitivity_class": None}, "sensitivity_class is mandatory"),
+            ({"component_of": None}, "names the ONE physical dam it belongs to"),
+            ({"component_of": {"source_record_id": "SYN-DAM-1-GATE"}}, "is not its own dam"),
+            ({"component_of": {"wsp_id": "wsp:dam_reservoir:X"}}, "component_of is {source_record_id}"),
+            ({"asset_type": "dam_outlet_works", "sensitivity_class": "C0"}, "is C4"),
+            ({"asset_type": "dam_instrumentation", "sensitivity_class": "C0"}, "is C4"),
+            ({"asset_type": "dam_internal_gallery", "sensitivity_class": "C0"}, "is C4"),
+            ({"county_iso": "KE-30", "geometry": {"type": "Point", "coordinates": [36.8, -1.3]}}, "county of its dam")):
+        _refused(_dam_bundle(**change), fragment)
+    # the dam a component names must be a PHYSICAL dam; a reservoir or another component is not
+    def as_reservoir(d):
+        d["records"][0]["asset_type"] = "reservoir"
+    _refused(changed(_dam_bundle(), as_reservoir), "not a physical dam")
+    # only a dam-internal component names a component_of
+    def dam_with_parent(d):
+        d["records"][0]["component_of"] = {"source_record_id": "SYN-OTHER"}
+    _refused(changed(_dam_bundle(), dam_with_parent), "only a dam-internal component names a component_of")
+    # anything but C0 is nothing for a public reader
+    assert C.disclosure("C4")["geometry"] == "withheld_or_generalised_cell"
+    assert C.TYPE_RULES["dam_spillway_gate"]["generalisable"] is False
+
+
+@pytest.mark.parametrize("change, fragment", [
+    (lambda r: r.update(same_as=[{"source_id": "m10.synthetic_fixture", "source_record_id": "X"}]), "names a record of ANOTHER source"),
+    (lambda r: r.update(same_as=[]), "same_as is a list of 1 to 10"),
+    (lambda r: r.update(same_as=[{"source_id": "m10.synthetic_register"}]), "a same_as entry is"),
+    (lambda r: r.update(geometry_uncertainty_m=-1), "geometry_uncertainty_m"),
+    (lambda r: r.update(geometry_uncertainty_m=float("nan")), "geometry_uncertainty_m"),
+    (lambda r: r.update(source_attributes={"k": {"nested": 1}}), "source_attributes"),
+])
+def test_reconciliation_inputs_are_checked(bundle, change, fragment):
+    _refused(changed(bundle, lambda d: change(_rec(d))), fragment)
+
+
+def test_coverage_states_are_the_eight_of_the_api_and_fail_closed():
+    assert C.COVERAGE_STATES == ("acquired", "processing", "processed_awaiting_qc", "unavailable", "not_acquired", "restricted",
+                                 "outside_coverage", "invalid_inconsistent")
+    assert C.coverage_state("validated", "road") == "invalid_inconsistent" == C.coverage_state("whatever", "road")
+    assert C.coverage_state("acquired", "road", refused=True) == "invalid_inconsistent"
+    assert C.coverage_state("acquired", "utility") == "restricted" and C.coverage_state("acquired", "road") == "acquired"
+    assert C.coverage_state("acquisition_requested", "road") == "not_acquired"
+    assert {C.coverage_state(s, f) for s in C.STATE_ORDER for f in C.FAMILIES} <= set(C.COVERAGE_STATES)

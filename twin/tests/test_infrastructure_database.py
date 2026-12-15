@@ -25,8 +25,9 @@ from PE.twin import schema_check
 
 from .conftest import REPO
 from .helpers import simulated_provenance
-from .infrastructure_support import (AUTHORITY, OTHER_AUTHORITY, STAFF, USER, county_squares, grant, ingest, q, read,
-                                     read_request, restricted, reviewer_engine, synthetic_bundle)
+from .infrastructure_support import (AUTHORITY, OTHER_AUTHORITY, STAFF, USER, county_squares, generalisation_decision, grant,
+                                     ingest, publish_generalised, q, read, read_request, restricted, reviewer_engine,
+                                     revoke_owner_key, synthetic_bundle)
 
 PER_CELL = 12
 N = PER_CELL * 5 * 3
@@ -34,7 +35,9 @@ N_C4 = (PER_CELL + 4) * 3
 N_C0 = N - N_C4
 TABLES = ("infrastructure_dataset", "infrastructure_public_generalised", "infrastructure_asset", "infrastructure_access_grant",
           "infrastructure_read_request")
+TABLES_27 = ("twin_owner_decision", "infrastructure_disclosure_policy", "infrastructure_component", "infrastructure_observation")
 MIGRATION = REPO / "twin" / "migrations" / "0026_m10_infrastructure.sql"
+MIGRATION_27 = REPO / "twin" / "migrations" / "0027_m10_infrastructure_reconciliation.sql"
 
 
 @pytest.fixture(scope="module")
@@ -67,23 +70,29 @@ def _one(db, family: str, cls: str, iso: str = "KE-30") -> tuple:
 
 # ---- schema -----------------------------------------------------------------------------------------------------------
 
-def test_migration_0026_is_ready_audited_and_creates_no_infrastructure(twin):
+def test_migrations_0026_and_0027_are_ready_audited_and_create_no_infrastructure(twin):
     with twin.superuser().connect() as c:
         assert schema_check.findings(c, twin.model) == []
         assert P.audit(c, twin.model) == []
         src = c.execute(text("""SELECT source_id, origin_class::text, licence_verified, internal_use, catalogue_ref, notes
                                   FROM data_source WHERE source_id LIKE 'm10.%' OR catalogue_ref LIKE 'DS-INF%'
                                     OR catalogue_ref LIKE '%DS-FLD-011%' OR catalogue_ref LIKE '%DS-FLD-012%'""")).all()
-        counts = [c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in TABLES]
+        counts = [c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in TABLES + TABLES_27]
         infra_assets = c.execute(text("SELECT count(*) FROM asset WHERE kind = ANY(:k)"), {"k": list(P.TWIN_INFRASTRUCTURE_KINDS)}).scalar()
         cov = c.execute(text("SELECT count(*) FROM coverage_record WHERE layer LIKE 'infrastructure\\_%'")).scalar()
-    # the ONLY infrastructure source is the synthetic fixture: no real source is registered, none is authorised
-    assert len(src) == 1 and src[0][:5] == ("m10.synthetic_fixture", "simulated", True, "not_authorized", "NOT APPLICABLE")
-    assert "SYNTHETIC" in src[0][5] and "NOT ACQUIRED" in src[0][5]
-    assert counts == [0, 0, 0, 0, 0] and infra_assets == 0 and cov == 0       # no dataset, asset, cell, grant, request, coverage
-    assert schema_check.TABLES_BY_VERSION[26] == TABLES and M.latest_version() == 26
+    # the ONLY infrastructure sources are the three SIMULATED fixtures: no real source is registered, none is authorised
+    assert sorted(r[0] for r in src) == ["m10.synthetic_candidate", "m10.synthetic_fixture", "m10.synthetic_register"]
+    for r in src:
+        assert r[1:5] == ("simulated", True, "not_authorized", "NOT APPLICABLE") and "SYNTHETIC" in r[5], r
+    assert "NOT ACQUIRED" in next(r[5] for r in src if r[0] == "m10.synthetic_fixture")
+    # no dataset, asset, cell, grant, request, Owner decision, disclosure policy, component, observation, coverage
+    assert counts == [0] * 9 and infra_assets == 0 and cov == 0
+    assert schema_check.TABLES_BY_VERSION[26] == TABLES and schema_check.TABLES_BY_VERSION[27] == TABLES_27
+    assert M.latest_version() == 27
     assert (26, "ix_infrastructure_public_generalised_cell", "infrastructure_public_generalised", "gist") in schema_check.SPATIAL_INDEXES
-    assert set(TABLES) <= set(P.TWIN.append_only)
+    assert set(TABLES + TABLES_27) <= set(P.TWIN.append_only)
+    assert {"twin_owner_decision", "infrastructure_disclosure_policy"} <= set(P.TWIN.migration_only)
+    assert {"twin_owner_decision", "infrastructure_component"} <= set(P.TWIN.restricted_read)
     assert {"infrastructure_access_grant", "infrastructure_read_request"} <= set(P.TWIN.migration_only) & set(P.TWIN.restricted_read)
     assert not {"infrastructure_asset", "infrastructure_dataset", "infrastructure_public_generalised"} & set(P.TWIN.migration_only)
     assert dict(P.TWIN.definer_functions)[P.TWIN_INFRASTRUCTURE_READ_FUNCTION] == ("twin_reviewer",)
@@ -104,7 +113,7 @@ def test_migration_0026_is_ready_audited_and_creates_no_infrastructure(twin):
 def test_migration_0026_is_forward_only_and_touches_nothing_earlier():
     mig = REPO / "twin" / "migrations"
     names = sorted(p.name for p in mig.glob("00*.sql"))
-    assert names[-1] == MIGRATION.name and [n[:4] for n in names] == [f"{i:04d}" for i in range(1, 27)]
+    assert names[-2:] == [MIGRATION.name, MIGRATION_27.name] and [n[:4] for n in names] == [f"{i:04d}" for i in range(1, 28)]
     sql = re.sub(r"--[^\n]*", "", MIGRATION.read_text(encoding="utf-8"))
     # nothing of an earlier migration is dropped, altered, replaced, updated or deleted
     assert not re.search(r"\bDROP\b|\bCREATE OR REPLACE\b|\bUPDATE\s+\w+\s+SET\b|\bDELETE\s+FROM\b|\bTRUNCATE\s+TABLE\b|\bDISABLE\b", sql)
@@ -135,7 +144,7 @@ def test_upgrade_from_25_hides_unregistered_infrastructure_and_ends_as_a_fresh_i
         with su.connect() as c:
             assert schema_check.findings(c, db.model, expected_version=25) == []
             now = schema_check.findings(c, db.model)                          # what THIS release's readiness check says
-            assert any("this release expects 0..26" in f for f in now) and any("infrastructure_asset" in f for f in now)
+            assert any("this release expects 0..27" in f for f in now) and any("infrastructure_asset" in f for f in now)
         with api.connect() as c:
             assert schema_check.ready(c, db.model) != []                      # the twin API of this code refuses a version-25 database
         with worker.begin() as c:                                             # allowed at 25: an unclassified facility
@@ -149,11 +158,11 @@ def test_upgrade_from_25_hides_unregistered_infrastructure_and_ends_as_a_fresh_i
         before = q(db, "SELECT wsp_id, asset_uid::text, kind FROM asset ORDER BY 1")
         with su.connect() as c:
             tables_before = set(M.own_tables(c))
-        assert db.migrate() == [26]
+        assert db.migrate() == [26, 27]
         assert db.migrate() == []                                             # a second run applies nothing
         with su.connect() as c:
             assert schema_check.findings(c, db.model) == [] and P.audit(c, db.model) == []
-            assert set(M.own_tables(c)) - tables_before == set(TABLES)
+            assert set(M.own_tables(c)) - tables_before == set(TABLES + TABLES_27)
         assert q(db, "SELECT wsp_id, asset_uid::text, kind FROM asset ORDER BY 1") == before          # every row is kept
         with worker.connect() as c:
             assert c.execute(text("SELECT count(*) FROM asset")).scalar() == 2
@@ -218,7 +227,8 @@ def test_a_database_whose_infrastructure_protection_was_weakened_is_not_ready(tw
 # ---- 100 % sensitivity: the database refuses an unclassified infrastructure asset ---------------------------------------
 
 def _register(c, db, *, family="road", kind="road_segment", asset_type="road_segment", cls="C0", geom="LINESTRING(36.80 -1.30, 36.81 -1.29)",
-              origin="simulated", is_synthetic=True, iso="KE-30", missing="{}", with_register=True, columns=None):
+              origin="simulated", is_synthetic=True, iso="KE-30", missing="{}", with_register=True, columns=None,
+              with_observation=True):
     """One asset of an infrastructure kind written BY HAND as the registrar, with the dataset and provenance of the
     ingested synthetic bundle. `cls=None` leaves the class out of the INSERT altogether."""
     uid = str(uuid.uuid4())
@@ -241,6 +251,16 @@ def _register(c, db, *, family="road", kind="road_segment", asset_type="road_seg
         c.execute(text(f"INSERT INTO infrastructure_asset ({', '.join(cols)}) VALUES ({', '.join(cols.values())})"),
                   {"u": uid, "d": ref[0], "au": db.units[iso], "f": family, "k": kind, "t": asset_type, "cls": cls, "mm": missing,
                    "rid": "BYHAND-" + uid[:8], "syn": is_synthetic, "p": ref[1]})
+        if geom and with_observation:                      # 0027: every register row keeps its source observation
+            c.execute(text("""INSERT INTO infrastructure_observation (dataset_uid, source_id, source_record_id, source_version,
+                                  record_sha256, geometry_sha256, family, asset_type, sensitivity_class, admin_unit_uid, attributes,
+                                  geom, asset_uid, reconciliation, review_state, is_synthetic, provenance_uid)
+                              SELECT d.dataset_uid, d.source_id, :rid, d.source_version, repeat('a', 64), repeat('b', 64), :f, :t,
+                                     :cls, CAST(:au AS uuid), '{}', ST_GeomFromText(:g, 4326), CAST(:u AS uuid), 'new_identity',
+                                     'not_required', d.is_synthetic, CAST(:p AS uuid)
+                                FROM infrastructure_dataset d WHERE d.dataset_uid = CAST(:d AS uuid)"""),
+                      {"rid": "BYHAND-" + uid[:8], "f": family, "t": asset_type, "cls": cls, "au": db.units[iso], "g": geom,
+                       "u": uid, "d": ref[0], "p": ref[1]})
     return uid
 
 
@@ -266,6 +286,12 @@ def _register(c, db, *, family="road", kind="road_segment", asset_type="road_seg
     ({"origin": "external_reference"}, "23000", "synthetic flag"),                       # a 'real' asset on a synthetic dataset
     ({"columns": {"owner_operator": "NULL"}}, "23514", "infrastructure_asset_missing_operator"),
     ({"missing": "{source_date}"}, "23514", "infrastructure_asset_missing_source_date"),
+    # 0027: dam-internal components are C4 by CHECK; a register row keeps its source observation
+    ({"family": "dam_reservoir", "kind": "dam_reservoir", "asset_type": "dam_spillway_gate", "cls": "C0",
+      "geom": "POINT(36.8 -1.3)"}, "23514", "infrastructure_asset_dam_internal_is_c4"),
+    ({"family": "dam_reservoir", "kind": "dam_reservoir", "asset_type": "dam_spillway_gate", "cls": "C4",
+      "geom": "POINT(36.8 -1.3)"}, "23000", "names no physical dam"),                # C4, but linked to no dam: at COMMIT
+    ({"with_observation": False}, "23000", "has no source observation"),
 ])
 def test_the_database_refuses_an_infrastructure_asset_without_class_register_row_geometry_or_honest_labels(infra_db, kw, state, fragment):
     w = infra_db.worker()
@@ -595,7 +621,7 @@ def test_sensitive_geometry_is_public_only_as_a_grid_cell_and_only_by_a_recorded
     ingest(withheld, bundle)                                                  # the default: nothing public at all
     assert q(withheld, "SELECT count(*) FROM infrastructure_public_generalised") == [(0,)]
     ingest(generalised, synthetic_bundle(per_cell=PER_CELL, c4_public_disclosure="generalised",
-                                         decision_ref="TEST FIXTURE: stands in for an Owner decision (synthetic)"))
+                                         decision_uid=generalisation_decision(generalised)))   # a SYNTHETIC verified decision
     cells = q(generalised, """SELECT g.family, g.cell_size_m, ST_Area(ST_Transform(g.cell, 32737)), ST_NPoints(g.cell), g.is_synthetic,
                                      (SELECT count(*) FROM infrastructure_asset i JOIN asset_geometry_version v USING (asset_uid)
                                        WHERE i.sensitivity_class = 'C4' AND i.family = g.family AND i.admin_unit_uid = g.admin_unit_uid
@@ -612,13 +638,20 @@ def test_sensitive_geometry_is_public_only_as_a_grid_cell_and_only_by_a_recorded
                                  WHERE g.family = i.family AND ST_Covers(g.cell, ST_Centroid(v.geom)))""") == [(0,)]
     cols = {r[0] for r in q(generalised, "SELECT column_name FROM information_schema.columns WHERE table_name = 'infrastructure_public_generalised'")}
     assert cols == {"generalised_uid", "dataset_uid", "admin_unit_uid", "family", "cell", "cell_size_m", "is_synthetic", "recorded_at"}
-    api = generalised.api()
-    try:
-        with api.connect() as c:                                              # the public reader: cells, and still no C4 row
-            assert c.execute(text("SELECT count(*) FROM infrastructure_public_generalised")).scalar() == len(cells)
-            assert c.execute(text("SELECT count(*) FROM infrastructure_asset WHERE sensitivity_class = 'C4'")).scalar() == 0
-    finally:
-        api.dispose()
+    def public_cells():
+        api = generalised.api()
+        try:
+            with api.connect() as c:                                          # the public reader: cells, and still no C4 row
+                assert c.execute(text("SELECT count(*) FROM infrastructure_asset WHERE sensitivity_class = 'C4'")).scalar() == 0
+                return c.execute(text("SELECT count(*) FROM infrastructure_public_generalised")).scalar()
+        finally:
+            api.dispose()
+    # 0027: a decided dataset alone shows nothing — an ACTIVE disclosure policy for the family and county must be in force too
+    assert public_cells() == 0
+    publish_generalised(generalised)
+    assert public_cells() == len(cells)
+    revoke_owner_key(generalised)                                             # the Owner key is withdrawn: every decision with it
+    assert public_cells() == 0
     # a finer cell, a shifted cell or a raw geometry cannot be stored as "generalised" — even with the guard bypassed
     su = generalised.superuser()
     try:
@@ -638,9 +671,9 @@ def test_sensitive_geometry_is_public_only_as_a_grid_cell_and_only_by_a_recorded
         c.execute(text("SET LOCAL search_path = ''"))
         assert c.execute(text("SELECT count(*) FROM public.infrastructure_public_generalised g "
                               "WHERE public.ST_AsBinary(g.cell) = public.ST_AsBinary(public.twin_infrastructure_generalise(g.cell))")).scalar() == len(cells)
-    # the decision is part of the dataset: 'generalised' without its reference is not storable
+    # the decision is part of the dataset: 'generalised' without a verified decision is not storable
     assert _state(generalised.superuser(), lambda c: c.execute(text(
         "INSERT INTO infrastructure_dataset (generation_uid, source_id, catalogue_ref, contract_version, source_version, source_date, "
         "licence, licence_state, is_synthetic, labels, crs_declared, bundle_sha256, record_count, c4_public_disclosure) "
         "SELECT generation_uid, source_id, catalogue_ref, contract_version, 'v2', source_date, licence, licence_state, is_synthetic, "
-        "labels, crs_declared, bundle_sha256, 1, 'generalised' FROM infrastructure_dataset"))) == "23514"
+        "labels, crs_declared, bundle_sha256, 1, 'generalised' FROM infrastructure_dataset"))) == "42501"

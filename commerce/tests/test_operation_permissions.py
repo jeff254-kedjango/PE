@@ -18,6 +18,8 @@ without one fails ``test_every_m9_operation_has_a_probe``.
 
 Runs on SQLite and on PostgreSQL (restricted runtime role, production row-level security).
 """
+import ast
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -332,30 +334,236 @@ def test_ac_c9_5_each_operation_is_allowed_for_staff_when_a_test_only_grid_grant
 
 # ----------------------------- 3. the fixture is not production policy -----------------------------
 
-def test_ac_c9_5_the_test_grid_is_not_loaded_in_production():
-    assert perms.grid_in_force() is None                                    # nothing left in force by any test
+# The synthetic grid of the ``grid`` fixture, as a document: what a test applies in memory, and what must never be
+# loadable as policy.
+_TEST_GRID_DOCUMENT = {"approval_reference": "TEST-ONLY synthetic grid (AC-C9-5)",
+                       "grid": {k: {"staff:stock_assistant": "allowed"} for k in sorted(M9_KEYS)}}
+
+
+# start-up only checks that a key is configured; nothing is verified with this synthetic value
+_SYNTHETIC_PUBLIC_KEY = "-----BEGIN PUBLIC KEY-----\\nsynthetic\\n-----END PUBLIC KEY-----"
+
+
+class _ReachedSchemaStep(Exception):
+    """Raised in place of the schema step of the start-up: everything before it — the grid loader — has run."""
+
+
+def _production_settings(monkeypatch, grid_file: str = ""):
+    """A Settings object built the way a production instance builds it: from the environment (COMMERCE_ENV,
+    COMMERCE_PERMISSION_GRID_FILE), no .env file, every start-up guard satisfied (a public key, the session
+    authority), so that the permission-grid step is what decides the start."""
+    from PE.commerce.core.config import Settings
+    monkeypatch.setenv("COMMERCE_ENV", "production")
+    monkeypatch.setenv("COMMERCE_PERMISSION_GRID_FILE", grid_file)
+    explicit = dict(database_url="sqlite://", database_schema_startup="verify",
+                    commerce_jwt_public_key_inline=_SYNTHETIC_PUBLIC_KEY,
+                    commerce_jwt_public_key_path="", session_authority_mode="required",
+                    weespas_introspection_secret="synthetic-introspection-secret",
+                    commerce_sweeper_database_url="", commerce_references_database_url="",
+                    commerce_staff_database_url="", commerce_ranking_database_url="",
+                    commerce_weesstock_database_url="", commerce_financial_authority_file="")
+    explicit = {k: v for k, v in explicit.items() if k in Settings.model_fields}
+    production = Settings(_env_file=None, **explicit)
+    assert production.is_production() and production.auth_enabled and production.session_authority_required
+    assert production.commerce_permission_grid_file == grid_file
+    return production
+
+
+def _start_production(monkeypatch, grid_file: str = ""):
+    """Run the application's start-up (main.lifespan) with production settings, up to the schema step."""
+    import asyncio
+    from PE.commerce import main as main_module
+    monkeypatch.setattr(main_module, "settings", _production_settings(monkeypatch, grid_file))
+
+    def _schema_step(*_a, **_k):
+        raise _ReachedSchemaStep()
+    monkeypatch.setattr(main_module, "verify_database", _schema_step)
+    monkeypatch.setattr(main_module, "create_tables", _schema_step)
+
+    async def _start():
+        async with main_module.lifespan(main_module.app):
+            pass                                                            # pragma: no cover - the step raises
+    asyncio.run(_start())
+
+
+def _write(tmp_path, name, document) -> str:
+    path = tmp_path / name
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return str(path)
+
+
+def _apply_grid_references(tree):
+    """(calls, other references) of ``apply_grid`` in a module: each call with its enclosing function, and every
+    reference that is not a direct call (an import, an alias, a getattr by name, the function passed as a value)."""
+    calls, others, stack = [], [], []
+
+    class Visitor(ast.NodeVisitor):
+        def _function(self, node):
+            stack.append(node)
+            self.generic_visit(node)
+            stack.pop()
+        visit_FunctionDef = visit_AsyncFunctionDef = _function
+
+        def visit_Call(self, node):
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
+            if name == "apply_grid":
+                calls.append((stack[-1] if stack else None, node))
+                for child in [*node.args, *node.keywords]:
+                    self.visit(child)
+                if isinstance(func, ast.Attribute):
+                    self.visit(func.value)
+                return
+            if isinstance(func, ast.Name) and func.id in ("getattr", "setattr", "hasattr") and any(
+                    isinstance(a, ast.Constant) and a.value == "apply_grid" for a in node.args):
+                others.append(("getattr", node.lineno))
+            self.generic_visit(node)
+
+        def visit_Name(self, node):
+            if node.id == "apply_grid":
+                others.append(("name", node.lineno))
+
+        def visit_Attribute(self, node):
+            if node.attr == "apply_grid":
+                others.append(("attribute", node.lineno))
+            self.generic_visit(node)
+
+        def visit_ImportFrom(self, node):
+            for alias in node.names:
+                if alias.name in ("apply_grid", "*") and (node.module or "").endswith("permissions"):
+                    others.append(("import", node.lineno))
+
+    Visitor().visit(tree)
+    return calls, others
+
+
+def test_ac_c9_5_the_test_grid_is_not_loaded_in_production(monkeypatch, tmp_path):
+    # --- nothing is in force: the approved safe default, six duty profiles, six EMPTY bundles -----------------------
+    assert perms.grid_in_force() is None and perms.policy_label() == perms.POLICY_SAFE_MINIMUM
+    assert set(perms.PROFILE_BUNDLES) == set(perms.DUTY_PROFILES) and len(perms.DUTY_PROFILES) == 6
     assert all(bundle == frozenset() for bundle in perms.PROFILE_BUNDLES.values())
     assert settings.commerce_permission_grid_file.strip() == ""            # no grid file is configured
-    # the only grid document in the repository is the PROPOSAL — marked NOT POLICY and refused by the loader
+
+    # --- production start-up WITHOUT a grid file: the safe minimum is what it starts with --------------------------
+    with pytest.raises(_ReachedSchemaStep):
+        _start_production(monkeypatch)
+    assert perms.grid_in_force() is None and perms.policy_label() == perms.POLICY_SAFE_MINIMUM
+    for key_ in sorted(M9_KEYS):
+        assert {perms.evaluate(key_, "staff", p) for p in perms.DUTY_PROFILES} == {"denied"}, key_
+    assert all(bundle == frozenset() for bundle in perms.PROFILE_BUNDLES.values())
+
+    # --- production configuration cannot activate a proposal or a test grid: start-up and loader refuse -----------
     proposal = REPO / "docs" / "commerce" / "permission-grid-proposal.json"
-    with pytest.raises(perms.GridError):
-        perms.load_grid_file(str(proposal))
+    proposal_document = json.loads(proposal.read_text(encoding="utf-8"))
+    assert str(proposal_document["status"]).startswith("PROPOSAL") and proposal_document["approval_reference"] == ""
     assert "NOT POLICY" in (REPO / "docs" / "commerce" / "permission-grid-proposal.md").read_text(encoding="utf-8")
-    # the synthetic grid of this suite lives in the tests only: no module of the service applies a grid but the
-    # start-up loader of an Owner-approved file (main.py)
-    offenders = []
-    for path in (REPO / "commerce").rglob("*.py"):
+    test_grid = _write(tmp_path, "synthetic-test-grid.json", _TEST_GRID_DOCUMENT)
+    refused = {
+        "the repository's proposal": str(proposal),
+        "the synthetic test grid of this suite": test_grid,
+        "the proposal, signed only TEST-ONLY": _write(tmp_path, "proposal-test-only.json", {
+            **proposal_document, "status": "approved", "approval_reference": "TEST-ONLY"}),
+        "a test grid, 'test only' spelled otherwise": _write(tmp_path, "test-only-variant.json", {
+            **_TEST_GRID_DOCUMENT, "approval_reference": "synthetic fixture - Test_Only"}),
+        "a grid still marked PROPOSAL, whatever its reference": _write(tmp_path, "status-proposal.json", {
+            **_TEST_GRID_DOCUMENT, "status": "PROPOSAL", "approval_reference": "Owner decision OD-29"}),
+        "a grid naming no approval": _write(tmp_path, "no-reference.json", {
+            **_TEST_GRID_DOCUMENT, "approval_reference": "   "}),
+        "a grid touching a governance permission": _write(tmp_path, "governance.json", {
+            "approval_reference": "Owner decision OD-29", "grid": {
+                "staff.manager.appoint": {"staff:sales_assistant": "allowed"}}}),
+        "a grid touching staff management": _write(tmp_path, "staff-management.json", {
+            "approval_reference": "Owner decision OD-29", "grid": {
+                "staff.staff.assign": {"staff:sales_assistant": "allowed"}}}),
+        "a grid touching a financial permission": _write(tmp_path, "financial.json", {
+            "approval_reference": "Owner decision OD-29", "grid": {
+                "payments.cash.record": {"staff:cashier": "allowed"}}}),
+    }
+    for what, path in refused.items():
+        with pytest.raises(perms.GridError):
+            perms.load_grid_file(path)
+        with pytest.raises(perms.GridError):
+            _start_production(monkeypatch, path)                            # start-up refused before the schema step
+        assert perms.grid_in_force() is None and perms.policy_label() == perms.POLICY_SAFE_MINIMUM, what
+        assert all(bundle == frozenset() for bundle in perms.PROFILE_BUNDLES.values()), what
+
+    # --- a test-only grid cannot be mistaken for an Owner-approved one ---------------------------------------------
+    in_memory = perms.validate_grid(_TEST_GRID_DOCUMENT)                    # what the ``grid`` fixture applies
+    assert perms.is_test_only(in_memory) and "TEST-ONLY" in in_memory.approval_reference
+    previous = perms.apply_grid(in_memory)
+    try:
+        assert previous is None and "TEST-ONLY" in perms.policy_label()    # visibly a test grid while in force
+    finally:
+        perms.apply_grid(None)
+    assert perms.grid_in_force() is None
+    # (control: the refusals above are the guard's — the same content with a non-test reference IS a valid file,
+    # so the loader refuses the test marker, not the shape. It is not applied.)
+    control = perms.load_grid_file(_write(tmp_path, "control.json", {
+        **_TEST_GRID_DOCUMENT, "approval_reference": "control reference (not applied)"}))
+    assert not perms.is_test_only(control) and control.outcomes == in_memory.outcomes
+    assert perms.grid_in_force() is None
+
+    # --- apply_grid is called by main.py's start-up loader alone (AST call sites, not text) ------------------------
+    call_sites, indirect = [], []
+    for path in sorted((REPO / "commerce").rglob("*.py")):
         rel = path.relative_to(REPO / "commerce").as_posix()
-        if rel.startswith("tests/") or rel in ("main.py", "core/permissions.py"):
+        if rel.startswith("tests/"):
             continue
-        if re.search(r"apply_grid\(|TEST-ONLY", path.read_text(encoding="utf-8")):
-            offenders.append(rel)
-    assert offenders == []
-    # every M9 operation is a proposal entry for OD-29 — still unapproved
+        calls, others = _apply_grid_references(ast.parse(path.read_text(encoding="utf-8"), filename=rel))
+        call_sites += [(rel, function, node) for function, node in calls]
+        indirect += [(rel, *o) for o in others]
+    assert indirect == [], f"apply_grid referenced other than by a direct call: {indirect}"
+    assert [(rel, function.name if function else None) for rel, function, _n in call_sites] == [
+        ("main.py", "lifespan")], [(rel, node.lineno) for rel, _f, node in call_sites]
+    _rel, lifespan, call = call_sites[0]
+    # its one argument is the grid the configured file's loader returned …
+    assert len(call.args) == 1 and not call.keywords and isinstance(call.args[0], ast.Name)
+    sources = [node.value for node in ast.walk(lifespan) if isinstance(node, ast.Assign)
+               and any(isinstance(t, ast.Name) and t.id == call.args[0].id for t in node.targets)]
+    assert len(sources) == 1 and isinstance(sources[0], ast.Call) and isinstance(sources[0].func, ast.Attribute)
+    assert sources[0].func.attr == "load_grid_file"
+    # … under the condition that a grid file is configured
+    guards = [node for node in ast.walk(lifespan) if isinstance(node, ast.If) and call in ast.walk(node)]
+    assert guards and any("commerce_permission_grid_file" in ast.unparse(g.test) for g in guards)
+    # apply_grid is DEFINED in core/permissions.py and called nowhere there
+    definitions = [n for n in ast.walk(ast.parse((REPO / "commerce" / "core" / "permissions.py").read_text(
+        encoding="utf-8"))) if isinstance(n, ast.FunctionDef) and n.name == "apply_grid"]
+    assert len(definitions) == 1
+
+    # --- every M9 operation is a proposal entry for OD-29 — still unapproved ---------------------------------------
     from PE.commerce.scripts import permission_docs
     document = permission_docs.proposal_document()
     assert document["status"].startswith("PROPOSAL") and document["approval_reference"] == ""
     assert M9_KEYS <= set(document["grid"]), sorted(M9_KEYS - set(document["grid"]))
+
+
+def test_the_staff_duty_profile_proposal_names_catalogue_operation_keys_only_and_is_not_in_force():
+    """docs/commerce/staff-duty-profile-proposal.md: a PROPOSAL for the Owner (OD-29) — every key exists, nothing
+    financial / governance / Staff administration / approval is proposed for a profile, and nothing is in force."""
+    text = (REPO / "docs" / "commerce" / "staff-duty-profile-proposal.md").read_text(encoding="utf-8")
+    assert "NOT APPROVED" in text and "NOT ACTIVATED" in text
+    block = re.search(r"<!-- staff-duty-profile-proposal:begin -->\s*```json\n(.*?)\n```", text, re.S)
+    document = json.loads(block.group(1))
+    assert document["status"].startswith("PROPOSAL") and document["approval_reference"] == ""
+    assert "grid" not in document                                           # not a grid file: nothing to load
+    assert set(document["profiles"]) == set(perms.DUTY_PROFILES)
+    operation_keys = {p.key for p in perms.CATALOGUE if p.kind == perms.OPERATION}
+    fixed = {p.key for p in perms.CATALOGUE if p.kind not in (perms.OPERATION, perms.MEMBER)}
+    assert set(document["never_in_any_profile"]) == fixed
+    business_scoped = {d.permission for _m, t, d in _m9_operations() if "{business_id}" in t}
+    for profile, row in document["profiles"].items():
+        allowed, approval, prohibited = (set(row[k]) for k in ("allowed", "approval_required", "prohibited"))
+        named = [*row["allowed"], *row["approval_required"], *row["prohibited"]]
+        assert set(named) <= set(perms.PERMISSIONS), (profile, sorted(set(named) - set(perms.PERMISSIONS)))
+        assert len(named) == len(set(named)) and set(named) == operation_keys, profile     # a partition
+        granted = allowed | approval
+        assert granted <= operation_keys and not granted & fixed, profile
+        assert {perms.PERMISSIONS[k].kind for k in granted} == {perms.OPERATION}, profile
+        assert not granted & business_scoped, profile                       # nothing business-wide
+        # proposed only: the bundle in force is empty and every Staff outcome is still "denied"
+        assert perms.PROFILE_BUNDLES[profile] == frozenset()
+        assert {perms.evaluate(k, "staff", profile) for k in granted} == {"denied"}, profile
+    assert "staff.permission.change" in text and "staff.permission.change" in fixed     # kept visible for the Owner
 
 
 # ----------------------------- 4. Managers: their own scope only -----------------------------

@@ -264,8 +264,10 @@ Same pattern as M8 ([20 §1.8](20-m8-flood-hazard-screening.md#18-twin-integrati
 The API never returns a factor or index value, a statistic of the values, a class or a file: products show labels,
 scenario, epoch, validation gate, CRS, resolution, NoData, checksum, method, inputs, limitations and the valid /
 NoData cell counts. A point outside the three counties answers `no_coverage_record`, with the statement that this is
-not low susceptibility. The real run was **not** ingested into any standing database (none exists; tests use
-throwaway clusters and a synthetic run).
+not low susceptibility. The real run was **not** ingested into any standing database (tests use throwaway clusters
+and a synthetic run). *[Corrected 2026-12-15: this sentence originally said that no standing database exists. That
+is not the case — a standing development twin database exists (since 2026-12-12) at schema version 25 with
+`0025_m9_landslide_screening` applied and holds no M9 record; see §10.3 and §11.3.]*
 
 ## 7. Tests and evidence
 
@@ -549,3 +551,104 @@ registered product can have, and the twin has no path above it (twin schema 25, 
    model id and version for a different method. Nothing was done to it.
 3. **§10.4 is uncommitted** working-tree change (`twin/ingest_landslide.py`, `twin/tests/test_ingest_landslide.py`).
 4. Items 1 – 5 of §9 are unchanged.
+
+## 11. Reconciliation 2026-12-15 — current published commit `e2b7e038`
+
+- **Date:** 2026-12-15 (afternoon, EAT) · **Kind:** engineering re-verification, read-only. The counties were **not**
+  processed again; no M9 product was registered and no geography was created in any database; nothing was downloaded.
+- **Current published commit:** `e2b7e038a0cc725afc9b583ec6e19679a10f7b8f` ("Advance M9, M10 and Commerce C9/C10
+  implementation"). §10 was written on base `10b4fa9` plus then-uncommitted work; that work — including the lineage
+  correction of §10.4 (`twin/ingest_landslide.py`, `twin/tests/test_ingest_landslide.py`) and
+  `landslideScreening.test.ts` — is now **published in `e2b7e038`**, so §10.10 item 3 ("uncommitted") is superseded.
+- Sections 1 – 10 are historical records and are left as written (apart from the marked correction of the stale
+  "no standing database" sentence in §6). Where this section differs, this section is the current statement.
+- **Engineering verification is not Owner acceptance.** Nothing here accepts M9 or takes an Owner decision.
+
+Evidence directory: `~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/`. Files `10-` … `70-` are the
+**historical** evidence of the morning (base `10b4fa9`); files prefixed **`r2-`** are this afternoon's.
+
+### 11.1 Re-verified today (exact) versus carried from history
+
+| Item | Re-verified today on `e2b7e038` | Result | Evidence (`r2-…`) |
+|---|---|---|---|
+| Run bundle located | yes | `~/.local/share/pe-m9-landslide/runs/m9l-411a46d3a3c5f7207fac` (39 files, 601 MB) | `r2-20-…`, `r2-21-…` |
+| Project verify (`landslide.pipeline.verify`) | yes — the same read-only script as `20-verify-run-readonly.py`, byte-identical copy | ok; **36 / 36** manifest files re-hashed; manifest and bundle self-hashes ok; bundle agrees with manifest; 0 contract findings; 0 files outside the manifest | `r2-20-verify-run-readonly.{py,json,meta,time}` (exit 0, 47 s, 602 MB peak) |
+| Identity hashes | yes | manifest SHA-256 `4ba649015d1231802c76089f072735cf18433bd540ae413bc4e6df68c36b0f61`; bundle SHA-256 (declared, re-computed) `4ee130e8cf7b1a8921b059abd80ed58912a5888d8855b2345ac050c5b92fa5e9`; bundle file SHA-256 `33ce3e88c6dbc8bed0a9f4d4992194e1d3d7aa5db56926eed7fc4cffb6dfe9c7` | `r2-20-…json` |
+| Complete run directory | yes — every one of the 39 files streamed through SHA-256 | 36 manifest files identical; 3 files not in the manifest by design (`landslide-manifest.json`, `landslide-bundle.json`, `run-log.json`); tree digest `05c2cedd4be044bbe079e2d65e61d1201f596328fd51e8f0ed46aac6f6d60921` (SHA-256 over sorted `sha256  path` lines) | `r2-21-verify-supplement-readonly.{py,json,meta,time}` (exit 0) |
+| Product files | yes | **15 / 15** COGs hash-identical to the bundle's product records | `r2-21-…` |
+| Declared inputs | yes — re-hashed on disk | **9 / 9** identical; M3 derived manifest still `24df20dc…`; bundle inputs = manifest inputs | `r2-20-…` |
+| Run id | yes — recomputed from manifest and from working-tree parameters | `m9l-411a46d3a3c5f7207fac` both ways | `r2-20-…` |
+| Counties and per-county runs | yes — lineage plan derived offline from the bundle with the rule of `twin/ingest_landslide.ingest` (no database) | **3 / 3** counties: Nakuru `KE-31`, Mombasa `KE-28`, Nairobi `KE-30`; one processing run per county, 5 products each; each county run's lineage = 4 product inputs + 1 run-level input = 5; all 9 inputs covered; the county-boundary archive `m3-inputs:boundaries/geoboundaries/geoBoundaries-KEN-ADM1-all.zip` (role `run_level:county_boundary_for_cell_counts_only`) is in the lineage of **every** county run | `r2-21-…` (`H_*`) |
+| Twin ingestion contract | yes — `twin/ingest_landslide.check_bundle(doc, run_dir)`, no database | ACCEPTED | `r2-21-…` (`G_*`) |
+| COG properties | yes, each file opened | **15 / 15**: EPSG:32737, grid equal to the county's M3 surface model, 30 m north-up, Float32, NoData −9999, no non-finite cell, COG layout, valid cells / min / max equal to the manifest; index in [0, 1], aspect in [0, 360) | `r2-20-…` (`D_*`) |
+| Labelling | yes | **15 / 15** products and the bundle labelled `REGIONAL, PROVISIONAL, UNVALIDATED` (file tags and bundle records); product class `regional_screening`; resolution label `regional` | `r2-20-…`, `r2-21-…` |
+| No probability / class / threshold / validation claim | yes — scan of 23 JSON files (bundle, manifest, 21 STAC) for `probability`, `classes`, `class_breaks`, `thresholds`, `risk_class`, `hazard_class(es)`, `susceptibility_class(es)`, `auc_threshold` | **0** hits; **0** non-null AUC; 15 / 15 products validation `NOT VERIFIED`, evidence class `none`; all 9 statement flags false on 15 / 15 (incl. `probability_of_occurrence`, `hazard_classification`, `risk_classes`, `validated`); training and calibration `performed: false` | `r2-21-…` (`I_*`) |
+| DSM versus bare earth | yes | 15 / 15: "Digital SURFACE Model (Copernicus DEM GLO-30) — not bare earth", `bare_earth_terrain: false`, file tag names the surface model | `r2-20-…`, `r2-21-…` |
+| Stored reproductions | yes | 38 / 38 files identical in each of the 3 reproduction directories | `r2-20-…` (`E_*`) |
+| Comparison with the morning | yes | `r2-20-…json` equals `20-verify-run-readonly.json` in every key except `C_software_today` (environment report) | — |
+| Partial bitwise recomputation (`21-window-recompute`) | **no — carried from history** | 45 / 45 identical (morning) | `21-window-recompute.*` |
+| Real bundle ingested into disposable PostgreSQL | **no — carried from history** (not repeated: this task registers nothing in any database) | 15 products, 30 `processing_input`, 90 coverage records, idempotent (morning) | `45-real-bundle-rehearsal-disposable.*` |
+| Validation gate CLI | **no — carried from history** | `50-…`, `51-…` | — |
+| Full recomputation of the three counties | **not run** (not required; host shared) | last full reproductions 2026-12-07 / 08 | — |
+
+### 11.2 Tests run today
+
+One process at a time under the host-wide test lock; the CI no-skip guard (`pytest_pe_guard`) on the twin suites.
+Disposable PostgreSQL = throwaway clusters of `twin/tests/conftest.py`, PostgreSQL 14.24 (Ubuntu) + PostGIS 3.2,
+`TWIN_REQUIRE_PG_TESTS=1` (a missing server fails instead of skipping).
+
+| Suite | Tree tested | Executed | Passed | Failed | Errors | Skipped | Exit | Duration | Evidence |
+|---|---|---|---|---|---|---|---|---|---|
+| `dev/landslide/tests` (`unittest discover`, system Python 3.10 + GDAL, synthetic fixtures) | shared checkout; `dev/landslide` identical to `e2b7e038` | 62 | 62 | 0 | 0 | 0 | 0 | 4.8 s | `r2-30-dev-landslide-unittest.*` |
+| `twin/tests/test_ingest_landslide.py` | shared checkout while another workstream added uncommitted migration `0027_m10_infrastructure_reconciliation.sql` (15:02) | 104 | 71 | 0 | 33 | 0 | 1 | 1,212 s | `r2-43-…`, `r2-45-clean-tree.NOTE.txt` |
+| `twin/tests/test_twin_api_landslide.py` | same | 12 | 0 | 0 | 12 | 0 | 1 | 66 s | `r2-44-…` |
+| `twin/tests/test_ingest_landslide.py` | **published `e2b7e038`**, exported with `git archive` | **104** | **104** | 0 | 0 | 0 | 0 | 277.6 s | `r2-46-twin-ingest-landslide-published-tree.*` |
+| `twin/tests/test_twin_api_landslide.py` | **published `e2b7e038`**, exported | **12** | **12** | 0 | 0 | 0 | 0 | 126.1 s | `r2-47-twin-api-landslide-published-tree.*` |
+| `landslideScreening.test.ts` + `layers.test.ts` (vitest, mocked frontend) | shared checkout (others' uncommitted `layers.ts`) | 21 | 21 | 0 | 0 | 0 | 0 | 4.3 s | `r2-60-frontend-landslide-vitest.*` |
+| same | **published `e2b7e038`**, exported | **21** (6 landslide + 15 layers) | **21** | 0 | 0 | 0 | 0 | 2.9 s | `r2-61-frontend-landslide-vitest-published-tree.*` |
+
+Every one of the 45 errors of `r2-43` / `r2-44` is in fixture set-up, in `db.migrate()` applying the uncommitted
+`0027` (`operator does not exist: text = text[]` in `CREATE POLICY infrastructure_public_generalised_public`); no
+landslide assertion failed. They are reported as they happened and are **not** counted as passes. `r2-41` / `r2-42`
+are an invocation error of the test wrapper (exit 127, pytest never started; NOTE files). Note also that in the shared
+checkout `twin/tests/test_ingest_landslide.py` has been edited by the M10 workstream (uncommitted) to pin
+`0027`; the published file pins `0026` only.
+
+The evidence directory also holds `r2-` files written by a **parallel verification session** of the same afternoon
+(`r2-10-standing-twin-db-readonly.log`, `r2-25-…`, `r2-26-…`, `r2-35b-…`, `r2-45b-…`, `r2-46b-…`, `r2-65b-…`). They are
+not part of the table above; their recorded outcomes are consistent with it (standing cluster not running; verify
+exit 0; 62 / 62; 104 / 104 and 12 / 12 on the shared checkout; vitest exit 0).
+
+### 11.3 Standing Twin database — boundary
+
+A standing development twin database **exists** (PostgreSQL 14, `127.0.0.1:5433`, database `twin`, since
+2026-12-12). As last read-only observed (`10-real-twin-db-readonly.log`, `11-real-twin-db-population-readonly.log`,
+2026-12-15 00:57 EAT, role `twin_api`, `read_only = on`):
+
+| Fact | Value |
+|---|---|
+| Schema version | **25** (versions 0 – 25); `0025_m9_landslide_screening` applied 2026-12-12 |
+| Registered M9 `landslide_product` records | **0** |
+| Landslide coverage records | **0** |
+| Landslide dataset generations | **0** (and 0 processing runs, provenance rows, publication events) |
+| Required county geography (`admin_unit`, `admin_boundary_version`) | **absent** (0 / 0) |
+
+Not re-read this afternoon: the cluster was down after a host restart and was deliberately not started
+(`r2-10-standing-db-readonly-attempt.log`). Registration of `m9l-411a…` there requires the M3 county geography first
+(a landslide bundle never creates geography) and **explicit Project Owner authorisation**; neither exists, and
+nothing was written.
+
+Validation stays **NOT VERIFIED — DATA-BLOCKED**: no independent, licensed and authorised landslide inventory is
+available (§10.9). ROC AUC ≥ 0.75 (05 §6.7) is a **provisional target, not an approved acceptance criterion**.
+
+### 11.4 Outstanding Owner decisions
+
+1. **M9 registration** — whether and when `m9l-411a…` is registered in the standing twin database (after the M3
+   geography is ingested).
+2. **Independent validation protocol** — the inventory source and its licence / authorisation (DS-LS-004, or
+   DS-LS-001 / DS-LS-002), the metric and acceptance threshold, sampling and hold-out rules, and whether an
+   exploratory AUC may be computed before approval (§10.7, §10.9).
+3. **Geography** — authorisation to ingest the M3 county boundaries (Nakuru, Mombasa, Nairobi) into the standing
+   twin database, the prerequisite of registration and of `/v1/landslide/at`.
+4. Unchanged from §9 / §10.10: index weights, the second run directory `m9l-942e…`, authorisation of the derived
+   products (data source `m9.landslide_terrain_screening`: licence not verified, internal use not authorised).

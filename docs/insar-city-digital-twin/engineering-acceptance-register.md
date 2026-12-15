@@ -794,3 +794,33 @@ fixtures only. The machine carried load from processes outside this session for 
 | M7E-M6 | M6 P-07 / P-08 / P-09 (targets unchanged) — separate acceptance track | `run-profile.sh LC … p07-deck p08-deck` on the final client build | P-07 n = 100: P75 10.6 s, P95 15.9 s; P-08 20 runs, 16,358 frames (< 30,000 required): 20 FPS, P95 133.3 ms; P-09 P95 442.9 MB. **Disturbed rig** (the idle check never passed in 3 h; CPU probe 43 % of samples > 4 × the fastest) | P-07 **FAIL**, P-08 **FAIL** as measured; P-09 **PASS**; reference device **NOT VERIFIED**; SC **BLOCKED**. Record: 14 §15 |
 | M7E-REAL | Real HyP3 / Sentinel-1 checks, D-3, phones | — | deliberately sequenced after engineering (`InSAR-Final-main/docs/REAL_DATA_CHECKS.md`) | **NOT RUN** |
 
+
+## 14. Second engineering pass on `e2b7e038` (2026-12-15) — current verification
+
+**Reconciliation.** §11.2 above names "tree `10b4fa9` + the uncommitted M9 / M10 work"; that work was published as
+**`e2b7e038`**, the current published baseline. This section records work on the working tree after `e2b7e038`
+(**uncommitted**). Engineering PASS here is **not** Project Owner acceptance; synthetic results are not real-world
+quality. Evidence root: `~/.local/share/pe-evidence/2026-12-15-m9-m10/`; the files belonging to this tree are listed in
+`coordinator/r2-lead-evidence-index.md` — a separate session (isolated worktree `dbeed92d`) wrote other `r2-*` files
+there, which are **excluded**. Host: WSL2, 8 CPU, ≈ 4 GB available, load 4–7 during the runs; disposable PostgreSQL
+14.24 + PostGIS 3.2; all runs sequential under one lock.
+
+| ID | Scope | Evidence | Result | Status |
+| --- | --- | --- | --- | --- |
+| R2-M9-VERIFY | Run `m9l-411a46d3a3c5f7207fac`, read-only, no reprocessing: 36/36 manifest files, 9/9 inputs, 3/3 counties (boundary archive in every county lineage), 15/15 COGs, 3 reproductions × 38/38 identical, labels REGIONAL / PROVISIONAL / UNVALIDATED, 0 probability / class / threshold keys | `m9-landslide/r2-20-*`, `r2-21-*` | as stated | **PASS** |
+| R2-M9-TESTS | landslide processing 62; ingest 104; twin API 12; frontend 21 (published-tree export for the twin runs) | `m9-landslide/r2-30-*`, `r2-46-*`, `r2-47-*`, `r2-61-*` | 0 failed, 0 skipped | **PASS** (on the published tree; the shared-tree runs `r2-43/44` errored in setup on an interim `0027`, since fixed) |
+| R2-M9-STANDING | Standing Twin DB re-read | — | cluster down after a host reboot; not started | **NOT RUN** (state carried: v25, 0025 applied, 0 M9 products / coverage / generations, no county geography) |
+| R2-M9-VALID | Independent validation | — | no licensed inventory, no approved protocol | **BLOCKED** |
+| R2-C9 | Production-grid test corrected; 39/39 ops; 273/273 Staff refusals; OD-29 / OD-30 app + DB | `wp-c9/r2-c9ops-01…06` | 6+6, 175+175, 160, 37 | **PASS** |
+| R2-C9-UI | Mocked seller console; tsc; browser journeys (real stack) | `wp-c9/r2-c9ops-07…14` | 1042/1042; 0 errors; 27/27 across attempts 3 and 5 | **PASS WITH LIMITATIONS** (two intermittent failures unexplained) |
+| R2-M10-BE | Dam-internal C4 at every layer; Owner-decision-gated C4 access / generalisation; multi-source reconciliation (7 scenarios); 20-source catalogue × 19 fields; 15/15 coverage states; six routes; migration 25→27 (`0027` forward-only, `0026` unchanged) | `m10-infrastructure/r2-01-contract-sources`, `r2-02-…`, `r2-03-api`, `r2-04-neighbour-modules`, `r2-coverage-15.json`, `r2-access-matrix.json` | 105 / 72 / 15 / 222, 0 skipped | **PASS** (synthetic only) |
+| R2-M10-PERF | 30,000 synthetic assets, 15 public reads after warm-up, 8 audited | `m10-infrastructure/r2-be-*` | medians −7 % … +14 %; generalised cells **+138 %**; ingest +77 % | **NOT VERIFIED** — host not comparable; generalised-cell regression real (Owner-key check twice per query) |
+| R2-M10-FE | Infrastructure layers in the Twin workspace; C4 withheld; bridges first-class; 15-cell coverage | `m10-infrastructure/r2-frontend-10/11/12` | tsc 0; vitest 436/436; headless Chromium 2/2 (intercepted synthetic API) | **PASS WITH LIMITATIONS** (not against a live twin API) |
+| R2-C10-AUTH | One financial authority at app + DB; 13 mandatory direct-SQL refusals; positive TEST-ONLY paths; app = DB (12/12 cases); Owner-decision forgery refused; key revocation; e2b7e038-shape upgrade | `wp-c10/r2-c10-authority-postgres-final` | 43/43, 0 skipped, real `commerce_app` | **PASS** |
+| R2-C10-SUITES | Financial suites SQLite; PostgreSQL mode; pins | `wp-c10/r2-c10-financial-sqlite-try1`, `r2-c10-suites-postgres`, `r2-c10-pins-rerun`, `r2-c10-pool-leak-rerun` | 22/22; 76/76; 65+1 after one environmental timeout | **PASS** |
+| R2-C10-INT | Commerce dispatcher → real Weespas consumer, 151 injected transport failures | `wp-c10/r2-integration-*` | 6/6 × 4 runs | **PASS WITH LIMITATIONS** (in-process transport; Weespas DB not under its restricted role) |
+| R2-C10-RCPT-UI | Customer receipt screen | `wp-c10/r2-receipt-ui-*` | 100/100 mocked; browser **BLOCKED** (no authority can exist in e2e) | **PASS WITH LIMITATIONS** |
+| R2-FULL | Full Commerce PostgreSQL, Weespas, Weespas-PostgreSQL, Twin suites | — | host memory (≈ 4 GB, shared) | **NOT RUN** |
+
+Not applied anywhere real: Twin `0026`/`0027`, the Commerce C9/C10 upgrade. Outstanding Owner decisions: owner
+decision register, "Update — 2026-12-15 (second engineering pass)".

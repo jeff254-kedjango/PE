@@ -93,12 +93,45 @@ def test_ingesting_the_same_bundle_again_changes_nothing(infra_db, bundle):
     assert _counts(infra_db) == before
 
 
-def test_a_source_record_is_never_given_a_second_identity(infra_db, bundle):
-    """A new version of the same source: matching it to the existing assets is identity matching, which is not built —
-    the ingestion refuses instead of minting duplicates."""
+def test_a_new_source_version_is_an_observation_of_the_same_identity_never_a_second_one(infra_db, bundle):
+    """0027: a new version of the same source names the same source record ids — each becomes an observation of the
+    EXISTING identity (exact source-id match); no wsp_id is minted; re-ingesting it is a no-op; another bundle that claims
+    the same version is refused."""
     before = _counts(infra_db)
-    _refused(infra_db, changed(bundle, lambda d: d["dataset"].update(source_version="synthetic-2")), "already registered")
-    assert _counts(infra_db) == before
+    v2 = changed(bundle, lambda d: d["dataset"].update(source_version="synthetic-2"))
+    rep = ingest(infra_db, v2)
+    assert rep["assets"] == 0 and rep["observations"] == N
+    assert rep["reconciliation"] == {"new_identity": 0, "same_source_record": N, "declared_cross_reference": 0, "unmerged_review": 0}
+    after = _counts(infra_db)
+    assert after[0] == before[0] and after[1] == before[1] and after[2] == before[2] and after[3] == before[3]   # no new identity
+    assert after[4] == before[4] + 1                                                                         # one more dataset
+    assert ingest(infra_db, copy.deepcopy(v2))["status"] == "already ingested"
+    _refused(infra_db, changed(v2, lambda d: d["records"].pop()), "is already ingested from another bundle")
+    assert q(infra_db, """SELECT count(*) FROM (SELECT d.source_id, i.source_record_id FROM infrastructure_asset i
+                            JOIN infrastructure_dataset d USING (dataset_uid) GROUP BY 1, 2 HAVING count(*) > 1) x""") == [(0,)]
+    # every version of every record is kept as an observation, with its checksum and lineage
+    assert q(infra_db, "SELECT count(*), count(DISTINCT source_version), count(DISTINCT record_sha256) FROM infrastructure_observation") == [(2 * N, 2, N)]
+    # the database itself refuses a second identity for the same source record (without the ingestion code)
+    w = infra_db.worker()
+    try:
+        with pytest.raises(DBAPIError) as exc:
+            with w.begin() as c:
+                c.execute(text("""INSERT INTO asset (wsp_id, kind, origin_class) VALUES (twin_mint_wsp_id('road_segment'), 'road_segment', 'simulated')"""))
+                c.execute(text("""INSERT INTO asset_geometry_version (asset_uid, version, geom, provenance_uid)
+                                  SELECT a.asset_uid, 1, ST_GeomFromText('LINESTRING(36.80 -1.30, 36.81 -1.29)', 4326), i.provenance_uid
+                                    FROM asset a, infrastructure_asset i WHERE a.asset_uid NOT IN (SELECT asset_uid FROM infrastructure_asset)
+                                     AND a.kind = 'road_segment' AND i.family = 'road' LIMIT 1"""))
+                c.execute(text("""INSERT INTO infrastructure_asset (asset_uid, dataset_uid, admin_unit_uid, family, asset_kind, asset_type,
+                                      sensitivity_class, sensitivity_basis, asset_class, owner_operator, source_date, missing_metadata,
+                                      source_record_id, geometry_type, is_synthetic, provenance_uid)
+                                  SELECT a.asset_uid, i.dataset_uid, i.admin_unit_uid, 'road', 'road_segment', 'road_segment', 'C0', 'by hand',
+                                         i.asset_class, i.owner_operator, i.source_date, i.missing_metadata, i.source_record_id, 'x', true,
+                                         i.provenance_uid
+                                    FROM asset a, infrastructure_asset i WHERE a.asset_uid NOT IN (SELECT asset_uid FROM infrastructure_asset)
+                                     AND a.kind = 'road_segment' AND i.family = 'road' LIMIT 1"""))
+        assert exc.value.orig.pgcode == "23505" and "already has an identity" in str(exc.value.orig)
+    finally:
+        w.dispose()
 
 
 def test_a_refused_bundle_writes_nothing(twin, bundle):
@@ -194,9 +227,10 @@ def test_no_real_source_is_ingested_by_the_contract_or_by_the_database(twin, bun
                                         RETURNING generation_uid""")).scalar()
                 c.execute(text("""INSERT INTO infrastructure_dataset (generation_uid, source_id, catalogue_ref, contract_version,
                                       source_version, source_date, licence, licence_state, is_synthetic, labels, crs_declared,
-                                      bundle_sha256, record_count)
+                                      bundle_sha256, record_count, evidence_kind)
                                   VALUES (:g, 'infra.test_unverified', 'DS-INF-001', 'pe-infrastructure-contract/1', 'v', '2017-01-01',
-                                          'claimed', 'verified_permits_ingestion', false, '{official}', 'EPSG:4326', repeat('a', 64), 1)"""),
+                                          'claimed', 'verified_permits_ingestion', false, '{official}', 'EPSG:4326', repeat('a', 64), 1,
+                                          'authoritative_register')"""),
                           {"g": gen})
         assert exc.value.orig.pgcode == "42501" and "may not be ingested" in str(exc.value.orig)
         # a synthetic dataset cannot be stored as real, nor a real one as synthetic
@@ -211,15 +245,16 @@ def test_no_real_source_is_ingested_by_the_contract_or_by_the_database(twin, bun
                                             RETURNING generation_uid""")).scalar()
                     c.execute(text("""INSERT INTO infrastructure_dataset (generation_uid, source_id, catalogue_ref, contract_version,
                                           source_version, source_date, licence, licence_state, is_synthetic, labels, crs_declared,
-                                          bundle_sha256, record_count)
+                                          bundle_sha256, record_count, evidence_kind)
                                       VALUES (:g, :s, 'NOT APPLICABLE', 'pe-infrastructure-contract/1', 'v', '2026-01-01', 'x', :ls,
-                                              :syn, CAST(:lab AS text[]), 'EPSG:4326', repeat('a', 64), 1)"""),
+                                              :syn, CAST(:lab AS text[]), 'EPSG:4326', repeat('a', 64), 1, 'authoritative_register')"""),
                               {"g": gen, "s": values[0], "syn": values[1], "lab": values[2], "ls": values[3]})
             assert name in str(exc.value.orig), (values, str(exc.value.orig))
     finally:
         w.dispose()
     assert q(twin, "SELECT count(*) FROM infrastructure_dataset") == [(0,)]
-    assert q(twin, "SELECT count(*) FROM data_source WHERE source_id LIKE 'm10.%' OR catalogue_ref LIKE 'DS-INF%'") == [(2,)]
+    # the three SIMULATED sources of 0026 / 0027 and the test's own unverified row — no real source
+    assert q(twin, "SELECT count(*) FROM data_source WHERE source_id LIKE 'm10.%' OR catalogue_ref LIKE 'DS-INF%'") == [(4,)]
 
 
 # ---- quality and completeness -------------------------------------------------------------------------------------------

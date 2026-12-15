@@ -157,11 +157,17 @@ def _pg_template():
     # authority answer (the fixed test principal) get an assertion through tenancy.ASSERTION_SOURCE (test-only hook).
     from PE.ops.db import assertions as A
     signer, public_pem = A.generate_signer(f"test-authority-{tag}", A.ISSUER_AUTHORITY)
+    # 2026-12-15: a SYNTHETIC Project Owner (tests/owner_decision_support.py) — its key registered in this disposable
+    # template only, presented by the migrator — so the suites can record TEST-ONLY financial authorities
+    from .owner_decision_support import TestOwner
+    test_owner = TestOwner(tag)
     with eng.begin() as c:
         P.provision(c, model, log=lambda *_: None)          # roles, PostGIS, ownership, grants, the verifier
         A.register_key(c, kid=signer.kid, issuer=A.ISSUER_AUTHORITY, audience=A.AUD_COMMERCE, public_pem=public_pem,
                        purposes=["tenant"], presenters=[model.readwrite[0]], max_lifetime_s=300)
+        test_owner.register(c, model.migrator)
     eng.dispose()
+    _PG_TEST_OWNER[tag] = test_owner
     from PE.commerce.core import tenancy as _t
     _t.ASSERTION_SOURCE = lambda sub: signer.mint(audience=A.AUD_COMMERCE, purpose="tenant", subject=sub,
                                                   cnf=A.process_presenter().jwk())
@@ -228,6 +234,7 @@ def _pg_template():
             break
         _time.sleep(0.05)
     assert left == 0, f"{left} connection(s) left open on the template database {name}: dispose every engine on it"
+    _PG_TEST_OWNER["current"] = test_owner
     yield admin, tmpl_url, name, model
     _t.ASSERTION_SOURCE = None
     _ra.ASSERTION_SOURCE = None
@@ -239,6 +246,7 @@ def _pg_template():
 
 
 _FIXTURE_SESSION = "pe_test_fixture_session"
+_PG_TEST_OWNER: dict = {}
 
 
 def _fixture_context(session, connection, scope):
@@ -304,9 +312,14 @@ def _pg_db_session(request):
         purpose_engines = {p: create_engine(tmpl_url.set(database=name, username=prefix + r, password=None))
                            for p, r in roles.items()}
     tenancy.override_purpose_engines(purpose_engines)
+    from . import owner_decision_support as _ods
+    decisions = _ods.owner_engine(tmpl_url.set(database=name), model.migrator, model.owner)
+    previous, _ods.RECORDER = _ods.RECORDER, _ods.pg_recorder(decisions, _PG_TEST_OWNER["current"])
     try:
         yield db
     finally:
+        _ods.RECORDER = previous
+        decisions.dispose()
         tenancy.override_purpose_engines({})
         db.close()
         engine.dispose()
@@ -335,9 +348,12 @@ def db_session(request):
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine)
     db = Session()
+    from . import owner_decision_support as _ods
+    previous, _ods.RECORDER = _ods.RECORDER, _ods.sqlite_recorder(db)
     try:
         yield db
     finally:
+        _ods.RECORDER = previous
         db.close()
         engine.dispose()
 

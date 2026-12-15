@@ -6,7 +6,7 @@
  * tell you, and an opacity control where fading makes sense. A layer with nothing to show cannot be switched on, and
  * a dataset PE does not have is listed with exactly what is missing — never as an empty switch.
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { AoiSummary } from "../../lib/useAois";
 import {
   AVAILABILITY_LABEL, GROUPS, LAYER, availabilityText, isSwitchable, layersOf,
@@ -53,10 +53,12 @@ export interface LayerPanelProps {
   metricOptions: MetricOption[];
   onMetric: (m: Metric) => void;
   hazards: { floodScreening: HazardCoverage; landslideScreening: HazardCoverage };
+  /** The infrastructure group's own panel (coverage of every family and county, export, quality), when there is one. */
+  infrastructure?: ReactNode;
 }
 
 export function LayerPanel(p: LayerPanelProps) {
-  const [open, setOpen] = useState<Record<GroupId, boolean>>({ base: true, water: true, environment: true, insar: true, risk: true });
+  const [open, setOpen] = useState<Record<GroupId, boolean>>({ base: true, water: true, environment: true, infrastructure: true, insar: true, risk: true });
   const [detail, setDetail] = useState<LayerId | null>(null);
   const measured = p.metricOptions.filter((m) => m.value !== "rank");
   const derived = p.metricOptions.filter((m) => m.value === "rank");
@@ -125,6 +127,7 @@ export function LayerPanel(p: LayerPanelProps) {
                       onOpen={() => setDetail((d) => (d === l.id ? null : l.id))} onToggle={(v) => p.onToggle(l.id, v)} onOpacity={(v) => p.onOpacity(l.id, v)}
                       legend={p.legendOf(l.id)} hazard={l.id === "floodScreening" || l.id === "landslideScreening" ? p.hazards[l.id] : undefined} />
                   ))}
+                  {g.id === "infrastructure" && p.infrastructure}
                   {g.id === "risk" && (
                     <>
                       {p.aois.length > 0 && metricPicker(derived, "Derived screening")}
@@ -146,7 +149,7 @@ export function LayerPanel(p: LayerPanelProps) {
 }
 
 const GROUP_DOT: Record<GroupId, string> = {
-  base: "bg-slate-300", water: "bg-sky-400", environment: "bg-green-500", insar: "bg-signal-cyan", risk: "bg-signal-amber",
+  base: "bg-slate-300", water: "bg-sky-400", environment: "bg-green-500", infrastructure: "bg-orange-400", insar: "bg-signal-cyan", risk: "bg-signal-amber",
 };
 
 function countOn(p: LayerPanelProps): number {

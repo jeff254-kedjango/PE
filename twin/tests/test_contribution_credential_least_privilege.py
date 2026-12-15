@@ -476,7 +476,7 @@ def test_a_version_21_database_upgrades_additively_to_the_privileges_of_a_fresh_
             # and a guard on landslide coverage records)
             # (26 — M10 infrastructure — likewise: its own tables, one synthetic reference row, guards on asset and on
             # infrastructure coverage records; nothing of the contribution path)
-            assert M.apply(eng.begin, db.model, database=db.name, log=lambda *_: None) == [22, 23, 24, 25, 26]
+            assert M.apply(eng.begin, db.model, database=db.name, log=lambda *_: None) == [22, 23, 24, 25, 26, 27]
         finally:
             eng.dispose()
         assert q(con, "SELECT count(*) FROM contribution_submission") == [(0,)]

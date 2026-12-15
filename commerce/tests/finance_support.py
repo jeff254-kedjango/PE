@@ -4,9 +4,12 @@ Everything here is SYNTHETIC and for software tests only: the businesses, shops,
 fixtures in a disposable database; no real account, membership, money or message exists or is touched, no payment
 rail and no notification provider is contacted (fakes below).
 
-``TEST_AUTHORITY`` is a TEST-ONLY financial authority — NOT policy, never a file the service loads: in production no
-financial authority is approved and nobody holds a financial write (default deny). The suites apply it for a test
-and remove it (``authority()``), as the WP-C9 suites do with their synthetic permission grid.
+``TEST_AUTHORITY`` is a TEST-ONLY financial authority — NOT policy. Since 2026-12-15 a financial authority is an Owner
+decision recorded in the DATABASE (models/owner_decisions.py) and, on PostgreSQL, verified there under the Project
+Owner's signature: ``authority()`` records it as a decision of the SYNTHETIC Project Owner of the test database
+(tests/owner_decision_support.py — a key registered in that disposable database only) and, on leaving the block,
+records a withdrawal (an empty authority: default deny again). In production no Owner key is registered: nothing can
+be recorded and nobody holds a financial write.
 """
 from __future__ import annotations
 
@@ -25,7 +28,7 @@ from .governance_support import API, auth, member
 from .operations_support import basket_put, build_world, checkout, create_item, key, ok
 
 TEST_AUTHORITY = {
-    "approval_reference": "TEST-ONLY synthetic financial authority (tests/finance_support.py) — not policy",
+    "note": "TEST-ONLY synthetic financial authority (tests/finance_support.py) — not policy",
     "manager": {k: "allowed" for k in sorted(fa.MANAGER_KEYS)},
     "delegable": sorted(fa.PAYMENT_ACTIONS),
 }
@@ -33,14 +36,28 @@ CASH, RAIL = "payments.cash.record", "payments.payment.take"
 REFUND, REVERSAL = "payments.refund.issue", "payments.reversal.issue"
 
 
+WITHDRAWN = {"note": "TEST-ONLY withdrawal — default deny", "manager": {}, "delegable": []}
+
+
+def decide(document: dict) -> int:
+    """Record ``document`` as a decision of the SYNTHETIC Project Owner of the active test database."""
+    from . import owner_decision_support as ODS
+    assert ODS.RECORDER is not None, "no test database is active (db_session / serving) to record the decision in"
+    return ODS.RECORDER("financial_authority", ODS.text_of(document))
+
+
 @contextmanager
-def authority(document: dict | None = None):
-    """Put a TEST-ONLY financial authority in force for the block; default deny is restored afterwards."""
-    previous = fa.apply(fa.validate(document or TEST_AUTHORITY))
+def authority(*args):
+    """Put a TEST-ONLY financial authority in force for the block (``authority()`` | ``authority(document)``; a
+    leading db session argument is accepted and ignored); default deny is recorded again afterwards."""
+    args = [a for a in args if isinstance(a, dict) or a is None]
+    document = args[0] if args and args[0] is not None else TEST_AUTHORITY
+    fa.validate(document)
+    decide(document)
     try:
         yield
     finally:
-        fa.apply(previous)
+        decide(WITHDRAWN)
 
 
 class Clock:

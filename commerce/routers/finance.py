@@ -286,7 +286,7 @@ def my_financial_authority(shop_id: str, db: Session = Depends(scoped_db), ctx: 
             if outcome == perms.DENIED:
                 reasons[key] = why
         held = [d for d in financial_delegation.mine(db, ctx.authority.user_uuid) if d["shop_id"] == shop_id]
-        return {"shop_id": shop_id, "role": ctx.authority.role, "policy": fa.policy_label(), "permissions": outcomes,
+        return {"shop_id": shop_id, "role": ctx.authority.role, "policy": fa.policy_label(fa.current(db)), "permissions": outcomes,
                 "reasons": reasons, "delegations": held,
                 "limits_enabled": bool(settings.financial_delegation_limits_enabled)}
     return _run(db, run)

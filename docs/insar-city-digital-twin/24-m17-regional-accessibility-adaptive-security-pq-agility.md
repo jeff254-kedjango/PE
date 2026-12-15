@@ -453,3 +453,59 @@ M2 – M16 are unchanged in number, order, objective and acceptance. The Commerc
 unchanged. No code, schema, configuration, credential or user-visible text was changed for M17. The starting
 evidence of §2.2, §3.2, §4.2 and §5.2 describes existing behaviour; the on-load location read of §3.2 is recorded
 here for the M17-B investigation and is **not** altered by the assignment that defined M17.
+
+## 11. Reconciliation — 2026-12-15 (published commit `e2b7e038`)
+
+- **Base of this section:** `main` at `e2b7e038a0cc725afc9b583ec6e19679a10f7b8f` ("Advance M9, M10 and Commerce
+  C9/C10 implementation"), the current published commit. The header of this document names `10b4fa9`; that was the
+  base when the definition was written and is left as written. Sections 0 – 10 are not re-decided here.
+- **Position, unchanged.** M17 remains a **documented future milestone after M16** — the final milestone. It is
+  **DEFINED — NOT STARTED**: there is no M17 implementation, and nothing in this section is evidence that any M17
+  feature works. No acceptance criterion of M17 has been approved by the Project Owner.
+
+### 11.1 No M17 production code exists in the tree (checked)
+
+Checked on 2026-12-15 by `grep -rIl` over the working tree at `e2b7e038` (excluding `docs/`, `.git`, `node_modules`,
+`.ci-work`, build output):
+
+| Search | Result |
+|---|---|
+| `M17`, `AC-17`, `OD-40` … `OD-45` | only `README.md` (roadmap rows pointing to this document) and SVG path data (`d="M17…"`) in three Weespas components — no M17 code |
+| `ML-KEM` / `ML-DSA` / `SLH-DSA` / Kyber / Dilithium / SPHINCS+ / liboqs | no source, configuration or requirement file; two frontend `package-lock.json` files match a case-insensitive `oqs` only inside base64 integrity hashes (no `\boqs\b` match) |
+| i18n libraries (`i18next`, `react-intl`, FormatJS, Lingui, gettext / `babel.support`, MessageFormat) | none |
+| Locale literals `sw-TZ`, `fr-CD`, `so-SO`, `am-ET` | none |
+| A LAN / language / locale selector component | none; both `index.html` files still declare `lang="en"` |
+| A location-consent component or state | none; `weespas-frontend/src/App.tsx` still reads device location silently on load when the browser permission is already granted (§3.2 unchanged) |
+| A language-model SDK in service requirements | none (§4.2 unchanged) |
+
+### 11.2 Engineering concept versus approved acceptance criterion
+
+Every proposed feature of §2 – §5 is an **engineering concept (E)** derived from an Owner-directed requirement (D).
+**Every AC-17x-n of §2.4, §3.4, §4.4 and §5.4 is a proposed criterion, not an approved one**: the thresholds, scope
+and evidence kinds are the Owner's to confirm (§8). Until that confirmation none of them can be used to accept M17.
+
+| Workstream | Directed requirement (D) — what is fixed | Engineering concept (E) — open to review | Acceptance criterion status |
+|---|---|---|---|
+| A — regional multilingual accessibility | five initial locale combinations: **Kenyan English** (`en-KE`), **Tanzanian Kiswahili** (`sw-TZ`), **DRC French** (`fr-CD`), **Somali** (`so-SO`), **Ethiopian Amharic** (`am-ET`, never "Ethiopian", never "Amhara"); LAN selector beside the Weespas logo; language chosen before sign-in, never forced from nationality, IP or GPS; whole product covered; human review of financial, legal, contractual, privacy and security text; originals of user content preserved | A1 – A8: shared catalogue format, negotiation order (stored → account → `en-KE`), pluralisation and Ethiopic font support, server-side templates, review-status release gate, translation records beside originals, pseudo-locale expansion proof | AC-17A-1 … 8 **proposed**; translator / reviewer sourcing (OD-40) and listing translation (OD-41) open |
+| B — location awareness and informed consent | **no location request on page load**; explicit, **purpose-bound** consent (Allow / Not now / Choose manually / Privacy Notice / change or revoke); a **manual city / town / area alternative**; **no lock-out for declining**; technically accurate VPN wording; minimisation | B1 – B6: data-flow inventory, consent state per device and per account, removal of the silent on-load read, coarse-by-default precision, server enforcement, counsel alignment | AC-17B-1 … 7 **proposed**; purposes, precision, retention and final wording (OD-42) open |
+| C — AI-era cybersecurity and compartmentalisation | least privilege; tenant and service separation (`wsp_id`, `business_id`, `shop_id` kept distinct; no universal credential); prompt-injection and malicious **retrieved-content** threats treated as untrusted input; revocation, isolation and containment without destroying records; **AI never independently grants or changes permissions or authority, and never approves financial actions** — enforcement stays with deterministic policy and approved human authority | C1 – C9: threat model, compartment map, key and credential drills, cross-service security event record, adaptive policy table with lock-out resistance, audited containment runbooks, upload quarantine, AI guardrail standard (only if AI is introduced), external assessment | AC-17C-1 … 8 **proposed**; adaptive thresholds and permitted automated responses (OD-43) and the assessor (OD-44) open |
+| D — post-quantum cryptographic agility | inventory and **algorithm / key versioning**; assessment of **ML-KEM** (FIPS 203), **ML-DSA** (FIPS 204) and **SLH-DSA** (FIPS 205); compatibility analysis; **isolated prototypes only**; **no experimental or unverified cryptography in production**; existing issuer / audience / expiry / purpose / revocation checks preserved | D1 – D10: generated + reviewed inventory, per-row risk and migration assessment, compatibility on the M16 deployment, isolated ML-KEM hybrid and ML-DSA prototypes, SLH-DSA for long-lived signatures, versioned identifiers with downgrade protection, size / latency / lifecycle tests, migration plan, independent review | AC-17D-1 … 7 **proposed**; first purposes to migrate and any production enablement (OD-45) and the cryptographic reviewer (OD-44) open |
+
+### 11.3 Clarification to Workstream B — VPN-derived location versus device geolocation
+
+§3.1 states the VPN behaviour for **device** location. The two location sources the platform already handles are
+different things and must stay distinguishable in the consent text, in storage and in analysis (engineering
+concept; to be confirmed through OD-42):
+
+| Source | How it is obtained today | What it reflects | M17-B treatment (E) |
+|---|---|---|---|
+| **IP-derived location** (`geo_source = "ip"`) | server-side GeoIP lookup of the request address (`weespas/services/geoip_service.py`, `weespas/middleware/session.py`, `weespas/services/session_tasks.py`) | the network egress point — with a VPN, the **VPN exit**, not the device; coarse and possibly in another country | labelled as network-derived and coarse; never presented to the person or used by the platform as "your location"; never used to choose a language (AC-17A-2) |
+| **Device geolocation** (`geo_source = "browser"`) | browser Geolocation API (`navigator.geolocation`) in `weespas-frontend/src/App.tsx`, search "use my location", `useShopHeartbeat`, `useGeolocation` | the device's actual position (satellite / Wi-Fi / cell), **whether or not a VPN is connected** | requested only after the explicit "Allow location" action; purpose-bound; revocable; the notice says plainly that a VPN does not hide it |
+
+A VPN therefore changes the IP-derived value but not the device value. The product must not imply that a VPN
+protects coordinates a person explicitly shares, nor treat a VPN-exit location as the person's whereabouts.
+
+### 11.4 What this reconciliation did not do
+
+No code, schema, configuration, dependency, credential or user-visible text was changed for M17. No prototype was
+built. No decision of §8 was taken. Owner acceptance of M17 is neither requested nor implied.

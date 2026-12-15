@@ -15,12 +15,14 @@ import time
 
 from PE.twin.api import infrastructure as API
 
-from .infrastructure_support import AUTHORITY, compact_box, county_squares, grant, ingest, q, restricted, reviewer_engine, synthetic_bundle
+from .infrastructure_support import (AUTHORITY, compact_box, county_squares, generalisation_decision, grant, ingest,
+                                     publish_generalised, q, restricted, reviewer_engine, synthetic_bundle)
 
 PER_CELL = int(os.environ.get("TWIN_M10_PERF_PER_CELL", "1000"))
-REPEATS = 15
+REPEATS = int(os.environ.get("TWIN_M10_PERF_REPEATS", "15"))
 BOX = compact_box("KE-30")                       # about 87 km² (the API's largest configurable box is 100 km²)
 GENEROUS_MS = 1500.0                             # a regression guard, not a target
+AUDITED_REPEATS = 8                              # as in the 2026-12-15 baseline (06-performance-30000.json)
 
 
 def _timed(fn, k=REPEATS) -> dict:
@@ -30,16 +32,32 @@ def _timed(fn, k=REPEATS) -> dict:
         t0 = time.perf_counter()
         fn()
         ms.append((time.perf_counter() - t0) * 1000)
-    return {"runs": k, "median_ms": round(statistics.median(ms), 2), "p95_ms": round(sorted(ms)[int(0.95 * (k - 1))], 2),
-            "max_ms": round(max(ms), 2)}
+    return {"warmup_runs": 1, "runs": k, "median_ms": round(statistics.median(ms), 2),
+            "p95_ms": round(sorted(ms)[int(0.95 * (k - 1))], 2), "max_ms": round(max(ms), 2),
+            "samples_ms": [round(x, 3) for x in ms]}
+
+
+def _host() -> dict:
+    """The host conditions at the time of the measurement (Linux /proc; nothing is changed)."""
+    out = {"nproc": os.cpu_count()}
+    try:
+        out["loadavg"] = open("/proc/loadavg").read().split()[:3]
+        mem = {ln.split(":")[0]: ln.split(":")[1].strip() for ln in open("/proc/meminfo") if ":" in ln}
+        out["mem"] = {k: mem.get(k) for k in ("MemTotal", "MemFree", "MemAvailable", "SwapTotal", "SwapFree")}
+        out["cpu_model"] = next((ln.split(":", 1)[1].strip() for ln in open("/proc/cpuinfo") if ln.startswith("model name")), None)
+    except OSError as exc:                       # pragma: no cover
+        out["error"] = str(exc)
+    return out
 
 
 def test_the_bounded_infrastructure_reads_on_a_synthetic_workload(twin):
     twin.units = county_squares(twin)
+    host_before = _host()
+    decision = generalisation_decision(twin)                 # SYNTHETIC verified decision (test key, disposable database)
     t0 = time.perf_counter()
-    rep = ingest(twin, synthetic_bundle(per_cell=PER_CELL, spread=True, c4_public_disclosure="generalised",
-                                        decision_ref="TEST FIXTURE: stands in for an Owner decision (synthetic)"))
+    rep = ingest(twin, synthetic_bundle(per_cell=PER_CELL, spread=True, c4_public_disclosure="generalised", decision_uid=decision))
     ingest_s = time.perf_counter() - t0
+    publish_generalised(twin)                                # active disclosure policies: the cells are public (0027)
     n = PER_CELL * 15
     assert rep["assets"] == n
     with twin.superuser().connect() as c:
@@ -51,7 +69,17 @@ def test_the_bounded_infrastructure_reads_on_a_synthetic_workload(twin):
            "workload": {"records": n, "per_county_per_family": PER_CELL, "counties": 3, "families": 5,
                         "c4_records": rep["by_sensitivity_class"]["C4"], "placement": "uniform over three synthetic county squares",
                         "generalised_cells": q(twin, "SELECT count(*) FROM infrastructure_public_generalised")[0][0]},
-           "ingest_seconds": round(ingest_s, 2), "bbox": BOX, "queries": {}}
+           "ingest_seconds": round(ingest_s, 2), "bbox": BOX, "queries": {}, "host_before": host_before,
+           "reconciliation": rep["reconciliation"], "observations": rep["observations"]}
+    with twin.superuser().connect() as c:
+        out["db"] = {"server_version": c.exec_driver_sql("SHOW server_version").scalar(),
+                     "postgis": c.exec_driver_sql("SELECT postgis_lib_version()").scalar(),
+                     "settings_not_default": {r[0]: r[1] for r in c.exec_driver_sql(
+                         "SELECT name, setting || coalesce(' ' || unit, '') FROM pg_settings "
+                         "WHERE source NOT IN ('default', 'override') ORDER BY 1")},
+                     "shared_buffers": c.exec_driver_sql("SHOW shared_buffers").scalar(),
+                     "work_mem": c.exec_driver_sql("SHOW work_mem").scalar(),
+                     "schema_version": c.exec_driver_sql("SELECT max(version) FROM twin_schema_migrations").scalar()}
     try:
         cur = api.cursor()
 
@@ -77,8 +105,13 @@ def test_the_bounded_infrastructure_reads_on_a_synthetic_workload(twin):
         wsp = q(twin, "SELECT a.wsp_id FROM infrastructure_asset i JOIN asset a USING (asset_uid) WHERE i.sensitivity_class = 'C0' LIMIT 1")[0][0]
         assert measure("one public asset by permanent identifier", API.ASSET_BY_ID_SQL, (wsp, True)) == 1
         cells = (*BOX, None, None, None, None, True, 101)
-        measure("generalised cells of sensitive assets in a bounding box", API.GENERALISED_IN_BBOX_SQL, cells,
-                "ix_infrastructure_public_generalised_cell")
+        assert measure("generalised cells of sensitive assets in a bounding box", API.GENERALISED_IN_BBOX_SQL, cells,
+                       "ix_infrastructure_public_generalised_cell") > 0
+        # 0027: the public sources of one page of 100 assets (the additive `sources` field)
+        cur.execute(API.ASSETS_IN_BBOX_SQL, page)
+        uids = [r[20] for r in cur.fetchall()[:100]]
+        measure("sources of a page of 100 public assets (0027, additive)", API.SOURCES_SQL, (uids, True),
+                "ix_infrastructure_observation_asset")
         # the public reader finds no sensitive row however large the table is
         cur.execute("SELECT count(*) FROM infrastructure_asset WHERE sensitivity_class = 'C4'")
         assert cur.fetchone()[0] == 0
@@ -92,13 +125,14 @@ def test_the_bounded_infrastructure_reads_on_a_synthetic_workload(twin):
                              "performance measurement (synthetic)", f"req-perf-{k[0]:06d}", AUTHORITY, "authority")
             assert 0 < doc["count"] <= 100
             return doc
-        t = _timed(audited, k=8)
+        t = _timed(audited, k=AUDITED_REPEATS)
         out["queries"]["audited read of sensitive assets in a bounding box (page of 100, incl. audit rows)"] = {
             "role": "twin_reviewer + verified session + grant", "rows": audited()["count"], **t}
         assert t["median_ms"] < 4 * GENEROUS_MS, t
     finally:
         api.close()
         rev.dispose()
+    out["host_after"] = _host()
     path = os.environ.get("TWIN_M10_PERF_OUT")
     if path:
         with open(path, "w", encoding="utf-8") as f:

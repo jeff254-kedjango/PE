@@ -169,16 +169,24 @@ def parse_answer(body) -> DeliveryResult:
 
 
 class WeespasTransport:
-    """POST the event to the Weespas consumer with Commerce's own service secret. Never raises."""
+    """POST the event to the Weespas consumer with Commerce's own service secret. Never raises.
+
+    ``client``: the ``httpx.Client`` to send with (None: a one-off ``httpx.post``). The cross-service test
+    (tests/test_receipt_integration_weespas.py) passes one whose transport is the REAL Weespas application in-process,
+    behind a fault injector — the code path, the URL, the header and the answer handling are this class's own."""
+
+    def __init__(self, client: Optional[httpx.Client] = None):
+        self._client = client
 
     def deliver(self, event: dict) -> DeliveryResult:
         secret = settings.weespas_introspection_secret
         if not secret:
             return DeliveryResult(False, failure_code="not-configured")
         base = (settings.weespas_authority_url or settings.weespas_url or "").rstrip("/")
+        post = self._client.post if self._client is not None else httpx.post
         try:
-            r = httpx.post(base + CONSUMER_PATH, json=event, headers={"X-Service-Secret": secret},
-                           timeout=settings.receipt_events_timeout_s)
+            r = post(base + CONSUMER_PATH, json=event, headers={"X-Service-Secret": secret},
+                     timeout=settings.receipt_events_timeout_s)
         except httpx.TimeoutException:
             return DeliveryResult(False, failure_code="timeout")
         except httpx.HTTPError:

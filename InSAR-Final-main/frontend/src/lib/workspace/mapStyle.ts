@@ -14,6 +14,7 @@
 import type { StyleSpecification } from "maplibre-gl";
 import type { Scene3D } from "../twinApi";
 import type { BasemapInfo } from "./basemap";
+import { BRIDGE_KIND_COLOUR, FAMILY_COLOUR, type InfraCollection } from "./infrastructure";
 import type { LayerId, LayerStates } from "./layers";
 import { ELEVATION_STOPS, PALETTE, type Theme } from "./palette";
 
@@ -22,6 +23,10 @@ export const DEM_SOURCE = "twin-dem";
 export const BASEMAP_SOURCE = "basemap";
 export const IDENTITY_SOURCE = "identities";
 export const IDENTITY_FILL_LAYER = "identities-fill";
+export const INFRA_SOURCE = "infrastructure";
+/** The style layers a click on the map may select an infrastructure record from (each draws admitted C0 records only). */
+export const INFRA_PICK_LAYERS = ["infra-bridges-line", "infra-bridges-fill", "infra-bridges-point", "infra-roads", "infra-dams-fill", "infra-dams-line",
+  "infra-facilities-fill", "infra-facilities-point"] as const;
 
 /** Footprints of registered identities (GeoJSON, EPSG:4326), each carrying its `wsp_id` and `status`. */
 export interface IdentityCollection {
@@ -36,6 +41,9 @@ export interface StyleInput {
   layers: LayerStates;
   /** Registered identities in view (the "identities" layer): drawn on the ground, draped over the terrain. */
   identities?: IdentityCollection | null;
+  /** Public infrastructure records in view (lib/workspace/infrastructure.ts infraCollection — admitted C0 records only).
+   *  Absent: no source and no layer (as for every other source). */
+  infrastructure?: InfraCollection | null;
 }
 
 type Layer = Record<string, unknown>;
@@ -67,7 +75,7 @@ export const SAND_KINDS = ["beach", "sand"];
 export const POINT_MIN_ZOOM = 15;
 export const DRAIN_MIN_ZOOM = 15;
 
-export function buildStyle({ theme, basemap, terrain, layers, identities }: StyleInput): StyleSpecification {
+export function buildStyle({ theme, basemap, terrain, layers, identities, infrastructure }: StyleInput): StyleSpecification {
   const c = PALETTE[theme];
   const sources: Record<string, unknown> = {};
   const out: Layer[] = [{ id: "land", type: "background", paint: { "background-color": c.land } }];
@@ -202,6 +210,35 @@ export function buildStyle({ theme, basemap, terrain, layers, identities }: Styl
     add("identities", { id: "identities-edge", type: "line", source: IDENTITY_SOURCE,
       paint: { "line-color": ["case", ["boolean", ["get", "selected"], false], "#0891b2", ended, "#ef4444", "#7c3aed"],
                "line-width": ["case", ["boolean", ["get", "selected"], false], 3, 1.6], "line-opacity": 1 } }, ["line-opacity"]);
+  }
+
+  // ---- critical infrastructure (M10): the twin's public records — each family its own layer, bridges first-class ----
+  // (no source, no layer: drawn only when the workspace hands a collection — empty when nothing is in view)
+  if (infrastructure) {
+  sources[INFRA_SOURCE] = { type: "geojson", data: infrastructure };
+  const fam = (f: string) => ["==", ["get", "family"], f];
+  const geom = (...types: string[]) => ["in", ["geometry-type"], ["literal", types]];
+  const sel = (on: unknown, off: unknown) => ["case", ["boolean", ["get", "selected"], false], on, off];
+  const bridgeColour = ["match", ["get", "kind"], ...Object.entries(BRIDGE_KIND_COLOUR).filter(([k]) => k !== "other").flat(), BRIDGE_KIND_COLOUR.other];
+  add("infraRoads", { id: "infra-roads", type: "line", source: INFRA_SOURCE, filter: ["all", fam("road"), geom("LineString", "MultiLineString")],
+    paint: { "line-color": sel("#22d3ee", FAMILY_COLOUR.road), "line-width": sel(5, 3), "line-opacity": 0.95, "line-dasharray": [3, 1] } }, ["line-opacity"]);
+  add("infraDams", { id: "infra-dams-fill", type: "fill", source: INFRA_SOURCE, filter: ["all", fam("dam_reservoir"), geom("Polygon", "MultiPolygon")],
+    paint: { "fill-color": sel("#22d3ee", FAMILY_COLOUR.dam_reservoir), "fill-opacity": 0.45 } }, ["fill-opacity"]);
+  add("infraDams", { id: "infra-dams-line", type: "line", source: INFRA_SOURCE, filter: ["all", fam("dam_reservoir")],
+    paint: { "line-color": sel("#0891b2", "#1e3a8a"), "line-width": sel(4, 2), "line-opacity": 1 } }, ["line-opacity"]);
+  add("infraFacilities", { id: "infra-facilities-fill", type: "fill", source: INFRA_SOURCE, filter: ["all", fam("facility"), geom("Polygon", "MultiPolygon")],
+    paint: { "fill-color": sel("#22d3ee", FAMILY_COLOUR.facility), "fill-opacity": 0.4 } }, ["fill-opacity"]);
+  add("infraFacilities", { id: "infra-facilities-point", type: "circle", source: INFRA_SOURCE, filter: ["all", fam("facility"), geom("Point", "MultiPoint")],
+    paint: { "circle-color": sel("#22d3ee", FAMILY_COLOUR.facility), "circle-radius": 6, "circle-stroke-color": "#ffffff", "circle-stroke-width": 1.5,
+             "circle-opacity": 1, "circle-stroke-opacity": 1 } }, ["circle-opacity", "circle-stroke-opacity"]);
+  // bridges last of the infrastructure: a bridge is drawn over the road it carries
+  add("infraBridges", { id: "infra-bridges-fill", type: "fill", source: INFRA_SOURCE, filter: ["all", fam("bridge"), geom("Polygon", "MultiPolygon")],
+    paint: { "fill-color": sel("#22d3ee", bridgeColour), "fill-opacity": 0.55 } }, ["fill-opacity"]);
+  add("infraBridges", { id: "infra-bridges-line", type: "line", source: INFRA_SOURCE, filter: ["all", fam("bridge"), geom("LineString", "MultiLineString", "Polygon", "MultiPolygon")],
+    paint: { "line-color": sel("#22d3ee", bridgeColour), "line-width": sel(8, 5), "line-opacity": 1 } }, ["line-opacity"]);
+  add("infraBridges", { id: "infra-bridges-point", type: "circle", source: INFRA_SOURCE, filter: ["all", fam("bridge"), geom("Point", "MultiPoint")],
+    paint: { "circle-color": sel("#22d3ee", bridgeColour), "circle-radius": 6, "circle-stroke-color": "#0c0f14", "circle-stroke-width": 1.5,
+             "circle-opacity": 1, "circle-stroke-opacity": 1 } }, ["circle-opacity", "circle-stroke-opacity"]);
   }
 
   // ---- labels (last) -------------------------------------------------------------------------------------------------

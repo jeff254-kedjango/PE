@@ -192,6 +192,37 @@ export interface HazardCoverageEntry {
 }
 export interface HazardCoverageAnswer { statement: string; coverage: HazardCoverageEntry[] }
 
+/** M10 critical infrastructure (PE/twin/api/infrastructure.py). The client reads these answers through
+ *  lib/workspace/infrastructure.ts ONLY, which admits public (class C0) records and drops anything else — the shapes
+ *  here are what the API documents, not what the client trusts. */
+export interface InfraCoverageEntry {
+  family: string; layer?: string; title?: string; county: string; county_name?: string; state: string; state_source?: string;
+  reason?: string | null; external_dependency?: string | null; acquisition_status?: string | null; catalogue_sources?: string[];
+  public_records?: { real?: number; synthetic?: number; note?: string }; positional_accuracy?: string; meaning?: string;
+  dimensions?: Record<string, unknown>;
+}
+export interface InfraCoverageAnswer {
+  statement: string; counties?: Record<string, string>; families?: Record<string, string>; dimensions?: string[]; contract?: string;
+  classification?: Record<string, { name: string; default_access: string }>; validation?: string; coverage: InfraCoverageEntry[];
+}
+export interface InfraSource { source_id?: string | null; catalogue_ref?: string | null; source_version?: string | null; source_date?: string | null; licence?: string | null }
+export interface InfraAssetRecord {
+  wsp_id: string; status?: string; family: string; asset_type: string; sensitivity_class: string; sensitivity?: string;
+  attributes?: { asset_class?: string | null; owner_operator?: string | null; source_date?: string | null; missing?: string[]; note?: string };
+  county?: string; geometry_type?: string; geometry_version?: number; geometry: Geometry | null; crs?: string; positional_accuracy?: string;
+  source?: InfraSource; synthetic?: boolean; synthetic_note?: string;
+}
+export interface InfraAssetsPage {
+  features: InfraAssetRecord[]; count: number; next_cursor: string | null;
+  bounds?: { limit: number; page_max: number; max_bbox_km2: number; crs: string; families: string[] };
+  restricted?: { class: string; disclosure?: string; cell_size_m?: number; cells?: { family: string; county: string }[]; truncated?: boolean; note?: string };
+  note?: string; coverage?: { family: string; county: string; state: string; state_source?: string; reason?: string | null }[];
+}
+export interface InfraExport {
+  type: "FeatureCollection"; features: { type: "Feature"; id: string; geometry: Geometry | null; properties: Record<string, unknown> }[];
+  count: number; next_cursor: string | null; crs?: string; restricted?: { class: string; exported: boolean }; note?: string;
+}
+
 // ---- calls ---------------------------------------------------------------------------------------------------------
 export const twinApi = {
   me: () => get<Me>("/v1/me"),
@@ -207,6 +238,18 @@ export const twinApi = {
   floodCoverage: (county: string) => get<HazardCoverageAnswer>("/v1/flood/coverage", { county }),
   /** Coverage state of every landslide-screening layer for a county. States only, never values. */
   landslideCoverage: (county: string) => get<HazardCoverageAnswer>("/v1/landslide/coverage", { county }),
+  /** Coverage state of every infrastructure family in every county (M10). States and counts of PUBLIC records only. */
+  infrastructureCoverage: () => get<InfraCoverageAnswer>("/v1/infrastructure/coverage"),
+  /** Public (class C0) infrastructure in a bounding box (the API refuses a box larger than its limit: 413). */
+  infrastructureAssets: (bbox: [number, number, number, number], limit = 500) =>
+    get<InfraAssetsPage>("/v1/infrastructure/assets", { bbox: bbox.map((v) => v.toFixed(7)).join(","), limit }),
+  /** One infrastructure asset. No X-Access-Reason is ever sent: this client asks for public records only. */
+  infrastructureAsset: (wspId: string) => get<InfraAssetRecord>(`/v1/infrastructure/assets/${encodeURIComponent(wspId)}`),
+  /** A GeoJSON page of public infrastructure in a bounding box. `include_restricted` is never asked for. */
+  infrastructureExport: (bbox: [number, number, number, number], limit = 500) =>
+    get<InfraExport>("/v1/infrastructure/export", { bbox: bbox.map((v) => v.toFixed(7)).join(","), limit }),
+  /** [reviewer] The quality report over the public records (the API answers 403 to anyone else). */
+  infrastructureQuality: () => get<Record<string, unknown>>("/v1/infrastructure/quality"),
   hierarchy: (wspId: string) => get<Hierarchy>(`/v1/assets/${encodeURIComponent(wspId)}/hierarchy`),
   assetDecisions: (wspId: string) => get<{ decisions: DecisionHistoryItem[] }>(`/v1/assets/${encodeURIComponent(wspId)}/adjudications`),
   queue: (opts: { band?: Band | null; cursor?: string | null; limit?: number } = {}) =>

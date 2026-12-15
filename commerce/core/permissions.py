@@ -53,6 +53,7 @@ the application start (``check_routes`` in main.py). The generated reference: do
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Mapping, Optional
 
@@ -342,9 +343,27 @@ def grid_in_force() -> Optional[Grid]:
     return _grid
 
 
+# A grid a TEST builds in memory names itself test-only in its approval_reference (e.g. "TEST-ONLY synthetic grid").
+# Such a grid is never an Owner-approved record: the configuration entry (COMMERCE_PERMISSION_GRID_FILE, read by
+# load_grid_file at start-up) refuses it, in every environment, so a test fixture written to a file cannot be put in
+# force as policy. Tests apply their synthetic grids in memory only (validate_grid + apply_grid).
+_TEST_ONLY_REFERENCE = re.compile(r"test[\s_-]*only", re.IGNORECASE)
+
+
+def is_test_only(grid: Optional["Grid"]) -> bool:
+    """True when ``grid`` names itself a test-only grid (its approval_reference carries the TEST-ONLY marker)."""
+    return grid is not None and bool(_TEST_ONLY_REFERENCE.search(grid.approval_reference))
+
+
 def load_grid_file(path: str) -> Grid:
+    """The configured grid file → Grid, or GridError: a proposal, a document naming no approval, one that touches a
+    fixed permission (validate_grid) — or a TEST-ONLY grid, which is never the Owner's approval."""
     with open(path, "r", encoding="utf-8") as fh:
-        return validate_grid(json.load(fh))
+        grid = validate_grid(json.load(fh))
+    if is_test_only(grid):
+        raise GridError("this grid names itself TEST-ONLY: a test grid is never an Owner-approved record (OD-29) "
+                        "and is not loaded from configuration")
+    return grid
 
 
 def policy_label() -> str:

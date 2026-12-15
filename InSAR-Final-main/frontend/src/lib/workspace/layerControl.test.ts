@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { basemap } from "../../test-utils/workspaceFixtures";
 import { scene } from "../../test-utils/twin3dFixtures";
 import { DECK_LAYERS, LAYER, LAYERS, defaultLayerStates, type LayerId, type LayerStates } from "./layers";
+import type { InfraCollection } from "./infrastructure";
 import {
   BASEMAP_SOURCE, CANVAS_LAYER, GREEN_SPACE_KINDS, POINT_MIN_ZOOM, TREE_COVER_KINDS, TREE_POINT_KINDS, WATER_POINT_KINDS, buildStyle, describeStyle,
   type IdentityCollection,
@@ -14,8 +15,9 @@ import {
 const terrain = scene().terrain;
 const identities: IdentityCollection = { type: "FeatureCollection", features: [] };
 const allOn = (): LayerStates => Object.fromEntries(LAYERS.map((l) => [l.id, { on: l.kind === "map", opacity: 1 }])) as LayerStates;
-/** The style with every source present (archive with all its layers, terrain, registry footprints). */
-const build = (layers: LayerStates, theme: "natural" | "dark" = "natural") => buildStyle({ theme, basemap: basemap(), terrain, layers, identities });
+/** The style with every source present (archive with all its layers, terrain, registry footprints, infrastructure records). */
+const infrastructure: InfraCollection = { type: "FeatureCollection", features: [] };
+const build = (layers: LayerStates, theme: "natural" | "dark" = "natural") => buildStyle({ theme, basemap: basemap(), terrain, layers, identities, infrastructure });
 const full = () => describeStyle(build(allOn()));
 const childrenOf = (owner: LayerId) => full().filter((l) => l.owner === owner).map((l) => l.id);
 const styleOwners = () => [...new Set(full().map((l) => l.owner).filter((o): o is LayerId => o !== null))];
@@ -34,6 +36,10 @@ describe("every generated style layer has a parent control", () => {
       footprints: ["footprints-fill", "footprints-edge"],
       greenSpace: ["veg-green", "veg-protected"],
       identities: ["identities-fill", "identities-edge"],
+      infraBridges: ["infra-bridges-fill", "infra-bridges-line", "infra-bridges-point"],
+      infraDams: ["infra-dams-fill", "infra-dams-line"],
+      infraFacilities: ["infra-facilities-fill", "infra-facilities-point"],
+      infraRoads: ["infra-roads"],
       labels: ["water-labels", "road-labels", "place-labels"],
       landUse: ["landuse-residential", "landuse-developed", "landuse-institutional", "landuse-sand"],
       mappedTrees: ["trees"],

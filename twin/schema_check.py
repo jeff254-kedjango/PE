@@ -62,6 +62,9 @@ TABLES_BY_VERSION = {
     # the generalised public cells of C4 assets, the Owner's grants to read C4 and the committed restricted-read requests.
     26: ("infrastructure_dataset", "infrastructure_public_generalised", "infrastructure_asset",
          "infrastructure_access_grant", "infrastructure_read_request"),
+    # 27 (M10 reconciliation, 2026-12-15): the verified Project-Owner decisions, the restricted disclosure policies, the
+    # dam-internal component links and every source observation of an infrastructure asset.
+    27: ("twin_owner_decision", "infrastructure_disclosure_policy", "infrastructure_component", "infrastructure_observation"),
 }
 # The spatial indexes queries depend on: (version, index, table, access method).
 SPATIAL_INDEXES = (
@@ -77,6 +80,8 @@ SPATIAL_INDEXES = (
     (25, "ix_landslide_product_footprint", "landslide_product", "gist"),
     # 26: the bounded public read of generalised C4 cells; the asset reads use ix_asset_geometry_geom (version 2)
     (26, "ix_infrastructure_public_generalised_cell", "infrastructure_public_generalised", "gist"),
+    # 27: every source observation's geometry (reconciliation candidates; review)
+    (27, "ix_infrastructure_observation_geom", "infrastructure_observation", "gist"),
 )
 
 
@@ -146,6 +151,8 @@ def findings(conn: Connection, model: P.RoleModel = P.TWIN, *, expected_version:
         out += contribution_row_security_findings(conn, model)
     if want >= P.TWIN_INFRASTRUCTURE_VERSION:
         out += infrastructure_row_security_findings(conn, model)
+    if want >= P.TWIN_INFRASTRUCTURE_RECONCILIATION_VERSION:
+        out += infrastructure_reconciliation_findings(conn, model)
     # A transformation round trip proves the PROJ grids and pipelines the schema relies on work.
     try:
         err = _scalar(conn, """SELECT ST_Distance(p, ST_Transform(ST_Transform(p, 32737), 4326))
@@ -343,6 +350,55 @@ def infrastructure_row_security_findings(conn: Connection, model: P.RoleModel = 
             out.append(f"the audited infrastructure read {signature} is missing")
         elif tuple(fn) != (True, owner, True):
             out.append(f"{signature.split('(')[0]} is not a SECURITY DEFINER function of {owner} with a pinned search_path")
+    return out
+
+
+def infrastructure_reconciliation_findings(conn: Connection, model: P.RoleModel = P.TWIN) -> list[str]:
+    """Migration 0027 (M10 reconciliation): the generalised public cells and the source observations are hidden by the
+    database itself — row security ENABLED and FORCED with exactly the three policies of the 0018 pattern, the public
+    one bound to what decides (the verified decisions in force; the caller's readable C4-free register). The dam-internal
+    CHECK must be present, and the Owner-decision verifier must read pe_auth. Catalogs only."""
+    out: list[str] = []
+    s = model.schema
+    worker, owner = model.readwrite[0], model.owner
+    tables = list(P.TWIN_INFRASTRUCTURE_ROW_SECURITY_0027)
+    flags = {n: (r, f) for n, r, f in conn.execute(text("""
+        SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = :s AND c.relname = ANY(:t) AND c.relkind IN ('r', 'p')"""), {"s": s, "t": tables})}
+    policies: dict = {}
+    for table, name, cmd, permissive, roles, qual in conn.execute(text("""
+            SELECT c.relname, p.polname, p.polcmd::text, p.polpermissive,
+                   ARRAY(SELECT CASE WHEN r = 0 THEN 'public' ELSE pg_get_userbyid(r) END FROM unnest(p.polroles) r ORDER BY 1),
+                   coalesce(pg_get_expr(p.polqual, p.polrelid), '')
+              FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = :s AND c.relname = ANY(:t)"""), {"s": s, "t": tables}):
+        policies.setdefault(table, {})[name] = (cmd, permissive, list(roles), qual)
+    for t, binds in P.TWIN_INFRASTRUCTURE_ROW_SECURITY_0027.items():
+        rls, force = flags.get(t, (False, False))
+        if not rls:
+            out.append(f"row-level security is not enabled on {t} (C4 infrastructure would be readable by every credential)")
+        if not force:
+            out.append(f"row-level security is not FORCED on {t}")
+        have = policies.get(t, {})
+        expect = {f"{t}_public": ("r", ["public"]), f"{t}_registrar": ("*", [worker]), f"{t}_owner": ("*", [owner])}
+        for extra in sorted(set(have) - set(expect)):
+            out.append(f"unexpected row-security policy {extra} on {t}")
+        for name, (cmd, roles) in expect.items():
+            if name not in have:
+                out.append(f"row-security policy {name} on {t} is missing")
+                continue
+            got_cmd, permissive, got_roles, qual = have[name]
+            if (got_cmd, got_roles, permissive) != (cmd, roles, True):
+                out.append(f"row-security policy {name} on {t} applies to {got_cmd}/{','.join(got_roles)}, expected {cmd}/{','.join(roles)}")
+            if name.endswith("_public") and (binds not in qual or " OR " in qual.upper()):
+                out.append(f"row-security policy {name} on {t} is not bound to {binds}")
+    if not _scalar(conn, """SELECT 1 FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
+                             WHERE n.nspname = :s AND t.relname = 'infrastructure_asset' AND c.conname = 'infrastructure_asset_dam_internal_is_c4'
+                               AND c.contype = 'c' AND c.convalidated""", s=s):
+        out.append("infrastructure_asset_dam_internal_is_c4 is missing: a dam-internal component could be stored as C0")
+    src = _scalar(conn, "SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure(:f)", f=f"{s}.twin_owner_decision_verify()")
+    if not src or "pe_auth.claims('pe-db:twin')" not in src or "pe-project-owner" not in src:
+        out.append("twin_owner_decision_verify() does not verify the Project Owner's assertion (pe_auth.claims)")
     return out
 
 

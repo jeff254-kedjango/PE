@@ -1,0 +1,23 @@
+.receipt__tax-notice {
+  margin: 0;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: none;
+}
+.receipt__meta,
+.receipt__totals {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0.5rem 0;
+}
+.receipt__meta dd,
+.receipt__totals dd {
+  margin: 0;
+}
+.receipt__totals dd {
+  font-variant-numeric: tabular-nums;
+}
+.receipt__hash code {
+  word-break: break-all;
+}

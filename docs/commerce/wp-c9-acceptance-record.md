@@ -402,3 +402,35 @@ workstream: `staff.member.deactivate`, `staff.staff.deactivate`, `staff.staff.re
 the route table (+2 routes by this workstream); the policy set of `memberships` (3 → 4) and of
 `membership_invitations` (4 → 6); two views; three columns and one CHECK on `memberships`; the policy label
 (`permissions.POLICY_SAFE_MINIMUM` — its text changed, the constant did not).
+
+## 8. Reconciliation 2026-12-15 (second engineering pass on `e2b7e038`) — engineering record, not Owner acceptance
+
+§7 above was written on baseline `10b4fa9` with the work uncommitted; it was published as **`e2b7e038`**. This pass
+is on the working tree after `e2b7e038`, uncommitted. The evidence directory named in this record's header
+(`m9-sfa1fc89/m9-commerce/`) does not exist on this machine and is **not** current evidence. Current evidence:
+`~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/r2-c9ops-*` (one line per run in `r2-c9ops-runs.tsv`); other
+`wp-c9/r2-*` files come from a separate session's isolated worktree (see `coordinator/r2-lead-evidence-index.md`).
+
+**Corrected:** `test_operation_permissions.py::test_ac_c9_5_the_test_grid_is_not_loaded_in_production` — the textual
+`TEST-ONLY` grep (a false positive on another module's docstring) is replaced by behavioural checks: production
+start-up (`main.lifespan` with production settings) starts on the safe minimum; nine grid files (the proposal, the
+suite's synthetic grid, TEST-ONLY variants, PROPOSAL status, blank reference, governance / staff-management /
+financial keys) are refused by the loader and by the production start; a syntax-tree check proves `apply_grid` has
+exactly one non-test call site (main.py start-up). `core/permissions.load_grid_file` now refuses a grid naming
+itself TEST-ONLY. Policy content unchanged: six profiles, six EMPTY bundles.
+
+| Run | Count | Status |
+| --- | --- | --- |
+| `r2-c9ops-01` operation permissions, SQLite / `-02` PostgreSQL | 6 / 6 each (39/39 operations declared; 273/273 Staff refusals; synthetic-grid positives; Manager scope; cross-shop / cross-business refused) | **PASS** |
+| `r2-c9ops-03` / `-04` governance API (OD-29 / OD-30), SQLite / PostgreSQL | 175 / 175 each | **PASS** |
+| `r2-c9ops-05` governance, database real roles | 160 / 160 | **PASS** |
+| `r2-c9ops-06` WP-C9 database real roles | 37 / 37 | **PASS** |
+| `r2-c9ops-07` seller console vitest (mocked component tests) | 1042 / 1042 | PASS (mocked — not browser) |
+| `r2-c9ops-08` `tsc --noEmit` | 0 errors | **PASS** |
+| Browser journeys, real stack (disposable PG/Redis, Weespas API, Commerce as `commerce_app`, production SPA build, Chromium desktop): team-governance 7, team-od30 5 (new), basket-orders 5, shop-operations 10 | **27 / 27**, but across attempts: 3 (team, od30, basket) and 5 (shop-operations); attempts 2–4 had failures (one test bug, two stale clicks fixed; one basket-orders "still placed after 200" and one session-authority 503 **not explained**) | **PASS WITH LIMITATIONS** |
+
+Proposed least-privilege Staff matrix: [staff-duty-profile-proposal](staff-duty-profile-proposal.md) — PROPOSAL,
+NOT ACTIVATED; `staff.permission.change` kept visible for the Owner. **Remaining limitation:** the OD-29 grid loader
+still accepts an ordinary-looking text `approval_reference` (it now refuses test / proposal markers only). No grid is
+configured in production. Recommendation: record the OD-29 grid as a verified Owner decision, the mechanism now used
+for financial authority ([financial-authority](financial-authority.md)).

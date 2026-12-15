@@ -24,6 +24,12 @@ territories of Nairobi, Mombasa and Nakuru counties**.
 > that date. The current state of every milestone — M7, M8 and M9 implemented by engineering and not accepted; M10 in
 > progress; M11 – M16 not started; **M17 added after M16** (Owner-directed, defined, not started) — is
 > [07 §2.1](07-milestone-dependencies-and-risk-register.md#21-current-development-status-reconciled-2026-12-15).
+>
+> **Reconciliation (second pass, 2026-12-15).** The "uncommitted M9 / M10 work" above was published as **`e2b7e038`**
+> ("Advance M9, M10 and Commerce C9/C10 implementation"); `e2b7e038` — not `10b4fa9` — is the current published
+> baseline. A second engineering pass on that commit (financial authority at the database, M10 dam-internal C4 and
+> multi-source reconciliation, integrated receipts, documentation) is on the working tree, **uncommitted**, and is
+> recorded in [acceptance register §14](engineering-acceptance-register.md). Nothing here is Owner acceptance.
 > Records added since: [16](16-m7-csv-data-contribution.md) – [18](18-m7-security-hardening-2026-12-06.md) (M7),
 > [20](20-m8-flood-hazard-screening.md) – [21](21-m8-hardening-completion-2026-12-07.md) (M8),
 > [22](22-m9-landslide-susceptibility-screening.md) (M9), [23](23-m10-critical-infrastructure.md) (M10),

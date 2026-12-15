@@ -225,6 +225,8 @@ def test_fresh_install_and_every_later_boot(new_db):
         ("listings", "trg_listings_party_write_guard"),
         ("membership_invitations", "trg_membership_invitations_guard"),
         ("memberships", "trg_memberships_guard"),
+        ("owner_decisions", "trg_owner_decisions_append_only"),
+        ("owner_decisions", "trg_owner_decisions_guard"),
         ("permission_approvals", "trg_permission_approvals_guard"),
         ("permission_decisions", "trg_permission_decisions_append_only"),
         ("permission_decisions", "trg_permission_decisions_guard"),

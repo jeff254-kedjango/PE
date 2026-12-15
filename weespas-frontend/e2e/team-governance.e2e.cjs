@@ -10,8 +10,9 @@
 //     form; a second invitation of the same person is the backend's 409, shown in place;
 //   * only the invited person can accept (another account and the Owner get the uniform 404); after
 //     accepting, /me/memberships and …/permissions/mine say "Staff" and the screens show exactly that;
-//   * a Staff member and a Manager are refused the Owner's operations by the backend (403 permission-denied)
-//     and the screens offer none of them — also after forging a role in localStorage and in the URL;
+//   * a Staff member is refused the Owner's operations by the backend (403 permission-denied) and the screens
+//     offer none of them — also after forging a role in localStorage and in the URL; a Manager (OD-30) is offered
+//     and allowed Staff administration only — never a Manager appointment, never the activity log;
 //   * another business's Owner gets the uniform 404 for every team route of this business, in the browser
 //     (the refusal is the page; nothing of the business is rendered) and at the API;
 //   * the Owner removes the Staff member; that person's NEXT request is refused while their Weespas session
@@ -19,8 +20,8 @@
 //   * approvals: no production route is approval-required under the policy in force, so no request exists —
 //     the list is empty and deciding / cancelling an unknown request is refused (404 / 403).
 //
-// The detailed permission grid (OD-29) and the governance details (OD-30) are NOT decided: the spec asserts
-// only what the backend enforces today and that the screens label it as awaiting the Project Owner.
+// OD-29 / OD-30 are decided (2026-12-08); the CONTENT of each duty profile is not: the spec asserts only what the
+// backend enforces today (six empty bundles) and that the screens label it as awaiting the Project Owner.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -336,7 +337,12 @@ test('only the invited person accepts; then the backend says Staff and the scree
   await api.dispose();
 });
 
-test('a Manager is refused the Owner’s operations — the screen offers none of them (the safe minimum in force)', async ({ browser }) => {
+// Reconciled 2026-12-15 with OD-30 (decided by the Project Owner on 2026-12-08): until then this scenario asserted
+// that a Manager is refused every Staff-management operation. Since the decision a Manager manages the STAFF of its
+// scope (commerce/core/permissions.py STAFF_MANAGEMENT) and is still refused the Owner's: appointing or removing a
+// Manager, the activity log. The Manager's own Staff administration — invite, deactivate, reactivate, remove, and
+// the refusals outside its scope — is team-od30.e2e.cjs.
+test('a Manager is refused the Owner’s operations (OD-30: Staff administration only) — the screen offers exactly that', async ({ browser }) => {
   const api = await commerceApi(S.manager);
   const accepted = await api.post(`me/invitations/${S.managerInvitation}/accept`);
   expect(accepted.status(), await accepted.text()).toBe(201);
@@ -347,16 +353,21 @@ test('a Manager is refused the Owner’s operations — the screen offers none o
   const s = `shops/${S.owner.business.shopId}`;
   const mine = await (await api.get(`${b}/permissions/mine`)).json();
   expect(mine.role).toBe('manager');
-  for (const p of ['staff.invitation.create', 'staff.member.read', 'staff.member.remove', 'staff.audit.read']) {
+  for (const p of ['staff.invitation.create', 'staff.member.read', 'staff.member.remove', 'staff.member.deactivate']) {
+    expect(mine.permissions[p], p).toBe('allowed');
+  }
+  for (const p of ['staff.manager.appoint', 'staff.manager.remove', 'staff.audit.read']) {
     expect(mine.permissions[p], p).toBe('denied');
   }
   expect(mine.permissions['staff.approval.decide']).toBe('allowed');
-  expect(await answer(await api.post(`${b}/invitations`, { data: { invitee_user_uuid: S.stranger.uuid, role: 'staff', duty_profile: 'cashier' } })))
-    .toEqual([403, 'permission-denied']);
+  // The Owner's operations stay refused: a Manager appointment, the activity log, its own membership (404).
   expect(await answer(await api.post(`${b}/invitations`, { data: { invitee_user_uuid: S.stranger.uuid, role: 'manager' } })))
     .toEqual([403, 'permission-denied']);
-  expect(await answer(await api.get(`${b}/members`))).toEqual([403, 'permission-denied']);
-  expect(await answer(await api.post(`${b}/members/${membership.membership_id}/revoke`, { data: {} }))).toEqual([403, 'permission-denied']);
+  expect(await answer(await api.get(`${b}/permission-decisions`))).toEqual([403, 'permission-denied']);
+  expect(await answer(await api.post(`${b}/members/${membership.membership_id}/revoke`, { data: {} }))).toEqual([404, 'not-found']);
+  // The members it may read are the Staff of its scope — the Staff member, never the Owner or itself.
+  const listed = await (await api.get(`${b}/members`)).json();
+  expect(listed.members.map((m) => [m.user_uuid, m.role])).toEqual([[S.staff.uuid, 'staff']]);
   // Deciding is a Manager's permission — but there is no request to decide: the unknown id is the uniform 404.
   const unknown = crypto.randomUUID();
   expect((await (await api.get(`${s}/approvals`)).json()).approvals).toEqual([]);
@@ -376,10 +387,14 @@ test('a Manager is refused the Owner’s operations — the screen offers none o
   await signInViaUi(page, S.manager);
   await page.goto(teamUrl('businesses', S.owner.business.id));
   await expect(page.getByTestId('business-team-role')).toContainText('your role: Manager');
+  await expect(page.getByTestId('member-row')).toHaveCount(1);
   await page.getByRole('tab', { name: 'Invitations' }).click();
-  await expect(page.getByTestId('invite-form')).toHaveCount(0);
-  await expect(page.getByTestId('team-not-allowed').first()).toContainText('does not include inviting people');
-  expect(log.filter((c) => /\/businesses\/[^/]+\/(members|invitations|permission-decisions)/.test(c.path))).toEqual([]);
+  await expect(page.getByTestId('invite-form')).toBeVisible();
+  await expect(page.getByTestId('invite-staff-only')).toBeVisible();          // never a Manager
+  await expect(page.getByRole('radio', { name: /Manager/ })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Activity log' }).click();
+  await expect(page.getByTestId('team-not-allowed')).toHaveAttribute('data-permission', 'staff.audit.read');
+  expect(log.filter((c) => /\/businesses\/[^/]+\/permission-decisions/.test(c.path))).toEqual([]);
   // The shop page: deciding is offered by the backend's introspection; nothing waits.
   await page.goto(teamUrl('shops', S.owner.business.shopId));
   await expect(page.getByTestId('my-permissions-role')).toContainText('Your role: Manager');

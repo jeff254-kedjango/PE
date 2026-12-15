@@ -65,10 +65,9 @@ class Settings(BaseSettings):
     # refused at start-up.
     commerce_permission_grid_file: str = ""
     # ---- M10 / WP-C10 — orders to money (docs/commerce/financial-records.md) --------------------------------------
-    # An Owner-APPROVED financial authority: which financial writes a MANAGER holds, and which of them a Manager may
-    # lend to Staff (core/financial_authority.py). Empty = nobody holds a financial write (default deny): no payment
-    # can be recorded and no delegation granted until the Owner approves one. A proposal, or a file that names no
-    # approval, refuses the start. The Owner never holds a financial write, whatever a file says.
+    # RETIRED (2026-12-15): the financial authority (which financial writes a MANAGER holds and may lend) is an Owner
+    # decision recorded in the database under the Project Owner's verified signature (core/financial_authority.py).
+    # A non-empty value REFUSES the start (main.py): a file and a text reference are not proof of an Owner decision.
     commerce_financial_authority_file: str = ""
     # OD-31 (OPEN): amount caps, transaction limits, shift restrictions, extra approvals of a delegation. The
     # mechanism exists (services/financial_delegation.py) and is OFF: a grant that carries a limit is refused, and

@@ -276,7 +276,9 @@ def test_ac_c10_3_the_database_refuses_a_staff_record_without_a_delegation_in_fo
         _refused(c, INSERT, (RLS, "ck_financial_records_actor"), **_record(fin, unpaid, **staff))
         _refused(c, INSERT, (RLS, "not in force for this person"), **_record(fin, unpaid, delegation_id=fin.revoked["id"],
                                                                            **staff))
-        _refused(c, INSERT, "not in force for this person, shop and action", **_record(
+        # (2026-12-15: a payment row naming another action's permission is now refused first, as a forged name)
+        _refused(c, INSERT, ("not in force for this person, shop and action",
+                             "the permission is the one this kind of record is written under"), **_record(
             fin, unpaid, delegation_id=fin.grant["id"], permission="payments.reversal.issue", **staff))
         c.rollback()
     # a colleague cannot use the cashier's delegation
@@ -502,13 +504,15 @@ def test_the_m10_upgrade_is_additive_idempotent_and_leaves_a_baseline_database_u
         # … made a BASELINE database: the M10 objects removed (as if this release had never been installed)
         with owner.begin() as c:
             c.execute(text("DROP VIEW commerce_financial_delegations_in_force CASCADE"))
+            c.execute(text("DROP VIEW commerce_financial_authority_in_force CASCADE"))
             for table in reversed(TABLES):
                 c.execute(text(f"DROP TABLE {table} CASCADE"))
+            c.execute(text("DROP TABLE owner_decisions CASCADE"))           # 2026-12-15: also not in the baseline
             for fn in rls_financial.FINANCIAL_FUNCTIONS:
                 c.execute(text(f"DROP FUNCTION IF EXISTS {fn}()"))
         with it.engine("commerce_app").connect() as c:
             missing = [f for f in __import__("PE.commerce.core.schema_check", fromlist=["x"]).schema_findings(c)]
-            assert sorted(missing) == sorted(f"missing table {t}" for t in TABLES)     # the baseline is NOT ready
+            assert sorted(missing) == sorted(f"missing table {t}" for t in (*TABLES, "owner_decisions"))
         # baseline data, written through the API as the people themselves (M7 – M9 only)
         with serving(it) as make_client:
             client = make_client()
@@ -519,7 +523,7 @@ def test_the_m10_upgrade_is_additive_idempotent_and_leaves_a_baseline_database_u
                                           "pricing_mode": "fixed"}), 201)["id"]
         existing = [r[0] for r in rows(it, "SELECT tablename FROM pg_tables WHERE schemaname = 'public' "
                                            "AND tablename <> 'spatial_ref_sys' ORDER BY 1")]
-        assert not set(existing) & set(TABLES) and "shop_orders" in existing
+        assert not set(existing) & {*TABLES, "owner_decisions"} and "shop_orders" in existing
 
         def snapshot():
             return {t: rows(it, f"SELECT md5(string_agg(md5(x::text), '' ORDER BY md5(x::text))), count(*) "
@@ -562,6 +566,6 @@ def test_the_m10_upgrade_is_additive_idempotent_and_leaves_a_baseline_database_u
                            headers={**auth("up-legacy"), "Idempotency-Key": "up-settle"}))
         assert scalar(it, "SELECT count(*) FROM financial_records") == 3
         assert sorted(r[0] for r in rows(it, "SELECT receipt_kind FROM receipt_outbox")) == ["order", "shop_order"]
-        assert fa.in_force() is None
+        assert rows(it, "SELECT action FROM commerce_financial_authority_in_force") == []     # withdrawn: deny
     finally:
         drop_database(it)

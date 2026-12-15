@@ -69,7 +69,9 @@ def positional_accuracy(family: str, offsets_m: Sequence[float], reference: Opti
     positions are. A status better than NOT VERIFIED needs a NAMED, INDEPENDENT, REAL reference of at least 50
     positions; even then the result is MEASURED, never PASS: the 05 §6.8 thresholds are provisional."""
     target = C.QUALITY_TARGETS["positional_rmse_m"].get(family)
-    need = C.QUALITY_TARGETS["reference_sample_min_per_class_per_county"]
+    # the ≥ 50-per-class-per-county rule is stated for roads and point facilities ONLY (05 §6.8); none is invented
+    need = (C.QUALITY_TARGETS["reference_sample_min_per_class_per_county"]
+            if family in C.QUALITY_TARGETS["reference_sample_families"] else None)
     reasons = []
     vals = list(offsets_m or [])
     usable = bool(vals) and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0 for v in vals)
@@ -86,7 +88,9 @@ def positional_accuracy(family: str, offsets_m: Sequence[float], reference: Opti
                            "software test, never accuracy")
         if reference.get("independent") is not True:
             reasons.append("the reference sample is not independent of the dataset it would validate")
-    if len(vals) < need:
+    if need is None:
+        reasons.append(f"05 §6.8 defines no reference-sample rule for the family {family!r} (an Owner decision; none is invented)")
+    elif len(vals) < need:
         reasons.append(f"{len(vals)} reference positions; at least {need} per class per county are required")
     if target is None:
         reasons.append(f"05 §6.8 defines no positional target for the family {family!r}")
@@ -141,9 +145,55 @@ def _cell(family: str, iso: str, synthetic: Optional[bool], row, today: dt.date)
                                     "provisional_target_rmse_m": C.QUALITY_TARGETS["positional_rmse_m"].get(family)}}
 
 
+# one row per ingested dataset: identity, version, checksums, evidence kind and what its records became (0027)
+DATASETS_SQL = """
+    SELECT d.dataset_uid::text, d.source_id, d.catalogue_ref, d.source_version, d.source_date, d.evidence_kind, d.is_synthetic,
+           d.bundle_sha256, d.record_count, d.c4_public_disclosure, d.recorded_at,
+           count(o.observation_uid), count(*) FILTER (WHERE o.reconciliation = 'new_identity'),
+           count(*) FILTER (WHERE o.reconciliation = 'same_source_record'),
+           count(*) FILTER (WHERE o.reconciliation = 'declared_cross_reference'),
+           count(*) FILTER (WHERE o.reconciliation = 'unmerged_review'), count(*) FILTER (WHERE o.review_state = 'pending_review'),
+           count(*) FILTER (WHERE o.conflicts <> '{}'::jsonb), count(*) FILTER (WHERE o.sensitivity_class = 'C4'),
+           count(*) FILTER (WHERE o.geometry_uncertainty_m IS NULL),
+           count(*) FILTER (WHERE o.attributes ->> 'asset_class' IS NOT NULL), count(*) FILTER (WHERE o.attributes ->> 'owner_operator' IS NOT NULL),
+           count(*) FILTER (WHERE o.observed_on IS NOT NULL), min(o.observed_on), max(o.observed_on)
+      FROM infrastructure_dataset d LEFT JOIN infrastructure_observation o ON o.dataset_uid = d.dataset_uid
+     GROUP BY d.dataset_uid ORDER BY d.recorded_at, d.dataset_uid"""
+
+
+def dataset_quality(rows, today: dt.date) -> list:
+    """The quality fields of each acquired (or synthetic) dataset — measured, never a verdict on synthetic records."""
+    out = []
+    target = C.QUALITY_TARGETS["attribute_completeness_min"]
+    for r in rows:
+        n = r[11] or 0
+        per = {"asset_class": _fraction(r[20], n), "owner_operator": _fraction(r[21], n), "source_date": _fraction(r[22], n)}
+        meets = n > 0 and all(v is not None and v >= target for v in per.values())
+        synthetic = bool(r[6])
+        out.append({
+            "dataset_uid": r[0], "source_id": r[1], "catalogue_ref": r[2], "source_version": r[3], "source_date": r[4],
+            "evidence_kind": r[5], "evidence": EVIDENCE[synthetic], "bundle_sha256": r[7], "record_count": r[8],
+            "c4_public_disclosure": r[9], "recorded_at": r[10],
+            "observations": n, "reconciliation": {"new_identity": r[12], "same_source_record": r[13],
+                                                  "declared_cross_reference": r[14], "unmerged_review": r[15]},
+            "pending_review": r[16], "observations_with_conflicts": r[17], "c4_observations": r[18],
+            "positional_uncertainty": {"stated_by_source": n - (r[19] or 0), "not_stated": r[19] or 0,
+                                       "status": NOT_VERIFIED, "reason": _NO_REFERENCE},
+            "attribute_completeness": {"per_attribute": per, "target": target, "target_status": C.QUALITY_TARGETS["status"],
+                                       "status": (NOT_VERIFIED if synthetic else (PASS if meets else FAIL)) if n else NOT_RUN,
+                                       **({"reason": "synthetic fixture: software verification only"} if synthetic else {})},
+            "freshness": {"status": NOT_VERIFIED, "reason": _NO_SLA, "dataset_source_date": r[4],
+                          "dataset_age_days": (today - r[4]).days if r[4] else None,
+                          "observed_on": {"oldest": r[23], "newest": r[24]}},
+            "positional_accuracy": {"status": NOT_VERIFIED, "reason": _NO_REFERENCE}})
+    return out
+
+
 def report(conn, *, today: Optional[dt.date] = None, scope: str = "registrar (every row)") -> dict:
     """The report over what THIS connection can read. `conn`: a SQLAlchemy connection."""
-    return build(conn.execute(text(CELLS_SQL)).all(), conn.execute(text(UNCLASSIFIED_SQL)).all(), today=today, scope=scope)
+    out = build(conn.execute(text(CELLS_SQL)).all(), conn.execute(text(UNCLASSIFIED_SQL)).all(), today=today, scope=scope)
+    out["datasets"] = dataset_quality(conn.execute(text(DATASETS_SQL)).all(), today or dt.date.today())
+    return out
 
 
 def build(cell_rows, unclassified_rows, *, today: Optional[dt.date] = None, scope: str) -> dict:

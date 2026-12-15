@@ -113,7 +113,23 @@ PROFILES: dict[str, dict] = {
                     "purposes": ("user", "listing_state"), "presenters": ("weespas_app",)},
     "weespas-worker": {"service": "weespas", "issuer": ISSUER_WEESPAS_WORKER, "audience": AUD_WEESPAS,
                        "purposes": ("retention", "listing_state"), "presenters": ("weespas_worker",)},
+    # PROJECT-OWNER DECISIONS (2026-12-15 engineering, NOT an Owner decision itself). A decision that changes who may
+    # do something the Owner reserved (a Manager's financial authority; a C4 infrastructure grant or public
+    # generalisation) is recorded ONLY under an assertion signed by the PROJECT OWNER's own key — issuer
+    # ``pe-project-owner``, purpose ``owner_decision`` — whose claims carry the SHA-256 of the exact decision document
+    # (``dsh``) and its kind (``dkd``). The private key is the Owner's alone (never on a server); its PUBLIC key is
+    # registered by the provisioning (superuser) credential under one of these profiles. It is presented by the
+    # MIGRATION credential (the administration process that records decisions), so possession of that credential
+    # alone records nothing, and a text reference, a JSON file declaring itself approved or a configuration flag is
+    # never enough. NO key of this issuer is registered anywhere today: every decision of this kind is UNVERIFIABLE
+    # and every dependent authority is default-deny (commerce/core/owner_decisions.py; twin migration 0026).
+    "commerce-owner-decision": {"service": "commerce", "issuer": "pe-project-owner", "audience": AUD_COMMERCE,
+                                "purposes": ("owner_decision",), "presenters": ("commerce_migrator",)},
+    "twin-owner-decision": {"service": "twin", "issuer": "pe-project-owner", "audience": AUD_TWIN,
+                            "purposes": ("owner_decision",), "presenters": ("twin_migrator",)},
 }
+ISSUER_PROJECT_OWNER = "pe-project-owner"
+PURPOSE_OWNER_DECISION = "owner_decision"
 
 # The verifier functions a runtime role may EXECUTE (the only SECURITY DEFINER functions of pe_auth).
 DEFINER_FUNCTIONS = ("establish(text, text, text)", "claims(text)", "clear()", "key_status(text)")

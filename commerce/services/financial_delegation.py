@@ -151,8 +151,9 @@ def grant(db: Session, authority: Authority, *, staff_user_uuid: str, actions: l
     """POST /shops/{shop_id}/financial-delegations — the route's engine already admitted ``staff.delegation.grant``
     for this caller; everything a grant must satisfy is checked again here."""
     now = fa.now()
+    approved = fa.current(db)                             # the Owner-approved authority in force (the database's)
     if authority.role != perms.MANAGER or authority.membership_id is None or authority.shop_id is None \
-            or fa.evaluate(fa.GRANT, authority.role) != perms.ALLOWED:
+            or fa.evaluate(fa.GRANT, authority.role, approved) != perms.ALLOWED:
         raise OperationError(403, "permission-denied", permission=fa.GRANT)      # the Owner and Staff never grant
     if not isinstance(actions, list) or not actions or len(set(actions)) != len(actions):
         raise OperationError(422, "actions-invalid")
@@ -161,7 +162,7 @@ def grant(db: Session, authority: Authority, *, staff_user_uuid: str, actions: l
             raise OperationError(403, "onward-delegation-refused", action=action)
         if action not in fa.PAYMENT_ACTIONS:
             raise OperationError(422, "action-unknown", action=str(action)[:80])
-        if not fa.delegable(action):                      # not held outright by the Manager, or not lendable
+        if not fa.delegable(action, approved):            # not held outright by the Manager, or not lendable
             raise OperationError(403, "delegation-wider-than-authority", action=action)
     reason = _reason(reason)
     starts_at = _aware(starts_at) if starts_at is not None else now
@@ -203,7 +204,8 @@ def _of_shop(db: Session, authority: Authority, delegation_id: str) -> Financial
 
 def revoke(db: Session, authority: Authority, delegation_id: str, reason: Optional[str]) -> FinancialDelegation:
     """The Owner, or a Manager covering the shop who may grant, ends a delegation early: who, when, why — once."""
-    if authority.role not in (perms.OWNER, perms.MANAGER) or fa.evaluate(fa.REVOKE, authority.role) != perms.ALLOWED:
+    if authority.role not in (perms.OWNER, perms.MANAGER) \
+            or fa.evaluate(fa.REVOKE, authority.role, fa.current(db)) != perms.ALLOWED:
         raise OperationError(403, "permission-denied", permission=fa.REVOKE)
     row = _of_shop(db, authority, delegation_id)
     reason = _reason(reason)
@@ -239,6 +241,7 @@ def usable(db: Session, authority: Authority, action: str,
         FinancialDelegation.shop_id == authority.shop_id, FinancialDelegation.staff_user_uuid == authority.user_uuid,
         FinancialDelegation.business_id == authority.business_id).order_by(FinancialDelegation.expires_at).all()
     why = "delegation-required"
+    approved = fa.current(db)
     rank = {"delegation-required": 0, "delegation-not-started": 1, "delegation-expired": 2,
             "delegation-revoked": 3, "delegation-granter-ended": 4, "delegation-wider-than-authority": 5}
     for row in rows:
@@ -249,7 +252,7 @@ def usable(db: Session, authority: Authority, action: str,
                   STATE_SCHEDULED: "delegation-not-started"}.get(current)
         if reason is None and str(row.staff_membership_id) != str(authority.membership_id):
             reason = "delegation-required"                 # granted to a membership that is no longer this one
-        if reason is None and not fa.delegable(action):
+        if reason is None and not fa.delegable(action, approved):
             reason = "delegation-wider-than-authority"     # the Manager no longer holds what it lent
         if reason is None and not _granter_in_force(db, row, now):
             reason = "delegation-granter-ended"

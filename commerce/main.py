@@ -99,16 +99,17 @@ async def lifespan(_app: FastAPI):
         permissions.apply_grid(grid)
         logger.warning("commerce: permission grid in force: %s (%d permission(s) adjusted)",
                        grid.approval_reference, len(grid.outcomes))
-    # M10 / WP-C10: an Owner-APPROVED financial authority, if one is configured (core/financial_authority.py) — a
-    # proposal or an unapproved file refuses the start. None configured: nobody holds a financial write (default
-    # deny). OD-34: there is no eTIMS adapter — ETIMS_ENABLED=true refuses the start (services/etims.py).
-    from PE.commerce.core import financial_authority
+    # M10 / WP-C10: the financial authority is an Owner decision recorded in the DATABASE and verified there
+    # (core/financial_authority.py ``current``; models/owner_decisions.py) — never a file. The retired
+    # COMMERCE_FINANCIAL_AUTHORITY_FILE refuses the start, so nobody believes a file is in force. Nothing recorded:
+    # nobody holds a financial write (default deny). OD-34: there is no eTIMS adapter — ETIMS_ENABLED=true refuses
+    # the start (services/etims.py).
     from PE.commerce.services import etims
     if settings.commerce_financial_authority_file.strip():
-        approved = financial_authority.load_file(settings.commerce_financial_authority_file.strip())
-        financial_authority.apply(approved)
-        logger.warning("commerce: financial authority in force: %s (%d Manager outcome(s), %d delegable)",
-                       approved.approval_reference, len(approved.manager), len(approved.delegable))
+        raise RuntimeError(
+            "COMMERCE_FINANCIAL_AUTHORITY_FILE is retired: a financial authority is an Owner decision recorded in the "
+            "database under the Project Owner's verified signature (docs/commerce/financial-authority.md). "
+            "Unset it.")
     etims.get_adapter()
     # Schema (DATABASE_SCHEMA_STARTUP, config.py): "create" builds / upgrades it (development);
     # "verify" (production) changes nothing and refuses to start unless it is complete and the

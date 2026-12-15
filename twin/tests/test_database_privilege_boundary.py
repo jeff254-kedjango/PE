@@ -207,8 +207,9 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     assert (rev_t["update"], rev_t["delete"]) == (0, 0) and R["twin_reviewer"]["sequences_usage_or_update"] == 0
     # … except the three restricted-read tables, which neither reads: the original bytes of a contributed file (M7),
     # since 0018 (OD-12 (b)) the audit of restricted reads, and since 0021 the committed restricted-read requests
-    # (twin 0026, M10: two more — the Owner's grants to read C4 infrastructure and the committed requests of such reads)
-    assert rev_t["select"] == api_t["select"] == rev_t["total"] - 5 == api_t["total"] - 5
+    # (twin 0026, M10: two more — the Owner's grants to read C4 infrastructure and the committed requests of such reads;
+    # twin 0027, M10: two more — the verified Owner decisions and the links of C4 dam-internal components to their dam)
+    assert rev_t["select"] == api_t["select"] == rev_t["total"] - 7 == api_t["total"] - 7
     # twin_contributor (M7): INSERT into exactly its two tables; no UPDATE / DELETE; no sequence. Until twin 0022 it
     # held "the same reads" as twin_api (83 of 86 tables, every view, every sequence's state). Now it reads FOUR tables
     # — the two readiness records, and (rows of the verified session only: row security) its submissions and its
@@ -272,8 +273,9 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     # restricted credential holds a view) with five policies; the contributor's two are bound to the verified session.
     # Nothing else has.
     # (twin 0026, M10: + the infrastructure register — enabled and forced, three policies — and ONE restrictive policy
-    # on each of asset and wsp_identity_ledger: 11 tables, 9 forced, 29 + 3 + 2 = 34 policies)
-    assert m["row_security"] == {"tables_with_row_security": 11, "tables_forced": 9, "policies": 34}
+    # on each of asset and wsp_identity_ledger: 11 tables, 9 forced, 29 + 3 + 2 = 34 policies; twin 0027, M10: + the
+    # generalised public cells and the source observations — enabled and forced, three policies each: 13, 11, 40)
+    assert m["row_security"] == {"tables_with_row_security": 13, "tables_forced": 11, "policies": 40}
     mine = {(p["table"], p["policy"]): p for p in m["row_security_policies"] if p["table"] in ("contribution_submission",
                                                                                                "twin_operator_designation")}
     assert {k: (p["command"], p["roles"]) for k, p in mine.items()} == {

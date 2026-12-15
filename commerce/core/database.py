@@ -134,6 +134,7 @@ def _create_tables(bind, model=None) -> None:
         _upgrade_sqlite_operations(bind)
         _upgrade_sqlite_shop_view_key(bind)
         _upgrade_sqlite_staff_management(bind)
+        _upgrade_sqlite_finance(bind)
 
     # Seed the Nairobi-metro neighbourhood rectangles (§8 Chunk C+). Idempotent: INSERT OR
     # IGNORE / ON CONFLICT DO NOTHING per slug — a restart on an already-seeded DB is a
@@ -555,6 +556,12 @@ from PE.commerce.core.rls_governance import GOVERNANCE_ADDITIVE_DDL  # noqa: E40
 
 _ADDITIVE_DDL = _ADDITIVE_DDL + GOVERNANCE_ADDITIVE_DDL
 
+# M10 / WP-C10 correction (2026-12-15): the commission status of a settlement and of a shop receipt — literal
+# statements in core/rls_financial.py (FINANCIAL_ADDITIVE_DDL). SQLite: _upgrade_sqlite_finance.
+from PE.commerce.core.rls_financial import FINANCIAL_ADDITIVE_DDL  # noqa: E402
+
+_ADDITIVE_DDL = _ADDITIVE_DDL + FINANCIAL_ADDITIVE_DDL
+
 
 # Global trade-search trigram indexes (navbar unified search) — a PERFORMANCE optimisation applied
 # SEPARATELY from the hard additive DDL above, and fail-SOFT. services.search matches a
@@ -758,6 +765,17 @@ def _upgrade_sqlite_staff_management(bind) -> None:
         for table, stmt in SQLITE_GOVERNANCE_DDL:
             if table == "memberships":
                 conn.exec_driver_sql(stmt)
+
+
+def _upgrade_sqlite_finance(bind) -> None:
+    """The 2026-12-15 WP-C10 correction of a SQLite (development / test) database built by the first M10 release: the
+    NULLable ``commission_status`` of financial_records and shop_receipts (SQLite cannot add a CHECK to an existing
+    table; the service writes 'not_assessed' on every new settlement and receipt). Idempotent."""
+    with bind.begin() as conn:
+        for table in ("financial_records", "shop_receipts"):
+            columns = [r[1] for r in conn.exec_driver_sql(f"PRAGMA table_info({table})")]
+            if columns and "commission_status" not in columns:
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN commission_status VARCHAR(16)")
 
 
 def apply_row_security(bind=None, model=None) -> dict:

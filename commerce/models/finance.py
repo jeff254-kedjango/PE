@@ -104,6 +104,10 @@ class FinancialRecord(Base):
     currency = Column(String(3), nullable=False)
     commission_cents = Column(Integer, nullable=True)            # a settlement: the split of the gross
     net_to_shop_cents = Column(Integer, nullable=True)
+    # a settlement: whether a commission was ASSESSED. The Owner has not approved a commission for shop-order sales
+    # (the legacy single-listing 3 % is not inherited): every settlement is 'not_assessed' — commission 0, the shop's
+    # net the gross — until an Owner decision says otherwise (services/financial_records.py COMMISSION_STATUS).
+    commission_status = Column(String(16), nullable=True)
     rail_ref = Column(String(64), nullable=True)
 
     reason = Column(String(REASON_MAX), nullable=True)           # mandatory for every correction
@@ -139,6 +143,12 @@ class FinancialRecord(Base):
                         "AND net_to_shop_cents = amount_cents - commission_cents) "
                         "OR (record_type <> 'settlement' AND commission_cents IS NULL AND net_to_shop_cents IS NULL)",
                         name="ck_financial_records_settlement"),
+        # no commission is deducted unless one was assessed — and none is, while the Owner has approved none
+        CheckConstraint("(record_type = 'settlement' AND commission_status IS NOT NULL "
+                        "AND commission_status IN ('not_assessed', 'assessed') "
+                        "AND (commission_status = 'assessed' OR commission_cents = 0)) "
+                        "OR (record_type <> 'settlement' AND commission_status IS NULL)",
+                        name="ck_financial_records_commission_status"),
         # a correction says why; a refund, a reversal and a chargeback take money back
         CheckConstraint("record_type IN ('payment', 'settlement') OR (reason IS NOT NULL AND length(reason) >= 3)",
                         name="ck_financial_records_reason"),
@@ -231,6 +241,10 @@ class ShopReceipt(Base):
     gross_cents = Column(Integer, nullable=False)                # what the customer paid = the order total
     commission_cents = Column(Integer, nullable=False)
     net_to_shop_cents = Column(Integer, nullable=False)
+    # whether the settlement's commission was assessed (copied from it; 'not_assessed' for every shop-order sale while
+    # the Owner has approved no commission). NULL only on a receipt issued before this column existed (an upgraded
+    # database: the receipt is append-only and is not rewritten; the CHECK binds every NEW receipt).
+    commission_status = Column(String(16), nullable=True)
     payment_method = Column(String(8), nullable=False)
     rail_ref = Column(String(64), nullable=True)
 
@@ -243,6 +257,9 @@ class ShopReceipt(Base):
         UniqueConstraint("receipt_hash", name="uq_shop_receipts_hash"),
         CheckConstraint("gross_cents > 0 AND commission_cents >= 0 AND net_to_shop_cents = gross_cents - "
                         "commission_cents AND line_count >= 1", name="ck_shop_receipts_money"),
+        CheckConstraint("commission_status IS NOT NULL AND commission_status IN ('not_assessed', 'assessed') "
+                        "AND (commission_status = 'assessed' OR commission_cents = 0)",
+                        name="ck_shop_receipts_commission_status"),
         Index("ix_shop_receipts_buyer_issued", "buyer_uuid", "issued_at"),
         Index("ix_shop_receipts_shop_issued", "shop_id", "issued_at"),
     )

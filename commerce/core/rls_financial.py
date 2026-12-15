@@ -52,7 +52,27 @@ purpose role reach NO row of these tables (docs/commerce/weestock-financial-reco
 """
 from __future__ import annotations
 
+import re
+
 from sqlalchemy import text
+
+from PE.commerce.core import permissions as _perms
+
+# ----------------------------- the ONE financial authority (2026-12-15) -----------------------------
+# Which financial writes a Manager holds, and which it may lend, is an Owner decision recorded in ``owner_decisions``
+# (models/owner_decisions.py) and verified by the DATABASE (pe_auth). ``commerce_financial_authority_in_force`` — an
+# owner-owned security-barrier view — is the only reading of it, for the policies and guards below AND for the
+# application (core/financial_authority.py ``current``). No copy exists anywhere else that could disagree.
+# No decision (production: no Project-Owner key is registered) → the view is EMPTY → every Manager financial write,
+# every delegation and every Staff use is refused here, whatever the application decides.
+_GRANT_KEY = "staff.delegation.grant"
+_PAYMENT_KEYS = tuple(sorted(p.key for p in _perms.CATALOGUE
+                             if p.kind == _perms.FINANCIAL_WRITE and not p.planned and p.area == "payments"))
+assert all(re.fullmatch(r"[a-z][a-z_.]*", k) for k in (*_PAYMENT_KEYS, _GRANT_KEY))   # literal SQL below
+_SQL_PAYMENT_KEYS = "ARRAY[" + ", ".join(f"'{k}'" for k in _PAYMENT_KEYS) + "]::text[]"
+_SQL_MANAGER_KEYS = "ARRAY[" + ", ".join(f"'{k}'" for k in (*_PAYMENT_KEYS, _GRANT_KEY)) + "]::text[]"
+OWNER_ISSUER, OWNER_PURPOSE, COMMERCE_AUDIENCE = "pe-project-owner", "owner_decision", "pe-db:commerce"
+AUTHORITY_VIEW = "commerce_financial_authority_in_force"
 
 # 06 §2 holds no class letter for a shop's financial records; plan 15 §8 item 7 names their class: confidential.
 CLASSIFICATION: dict[str, str] = {
@@ -77,6 +97,19 @@ _MANAGED = ("(SELECT s.id FROM commerce_manager_scopes ms JOIN shops s ON s.busi
 # the shops where the verified principal holds a financial delegation in force
 _DELEGATED = "(SELECT v.shop_id FROM commerce_financial_delegations_in_force v)"
 _GOVERNED = "shop_id IN " + _OWNED + " OR shop_id IN " + _MANAGED
+
+# the Manager HOLDS the record's action under the Owner-approved authority in force (the guard then requires, for an
+# ``approval_required`` outcome, the in-app approval consumed in this very transaction)
+_HELD = ("permission IN (SELECT a.action FROM " + AUTHORITY_VIEW + " a WHERE a.manager_outcome IN "
+         "('allowed', 'approval_required'))")
+# the action is lendable now (a Staff member's use: the Manager's authority is judged again at every use)
+_LENDABLE = "permission IN (SELECT a.action FROM " + AUTHORITY_VIEW + " a WHERE a.delegable)"
+# a Manager may grant (and therefore revoke) delegations
+_MAY_GRANT = ("EXISTS (SELECT 1 FROM " + AUTHORITY_VIEW + " a WHERE a.action = '" + _GRANT_KEY
+              + "' AND a.manager_outcome = 'allowed')")
+# every action a delegation lends is lendable now
+_ALL_LENDABLE = ("NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text((actions)::jsonb) x "
+                 "WHERE x NOT IN (SELECT a.action FROM " + AUTHORITY_VIEW + " a WHERE a.delegable))")
 
 _RECEIPT_VISIBLE = (
     "(receipt_kind = 'shop_order' AND EXISTS (SELECT 1 FROM shop_receipts r WHERE r.id = {t}.receipt_id)) "
@@ -106,18 +139,23 @@ FINANCIAL_POLICIES: tuple[tuple, ...] = (
      _GOVERNED + " OR shop_id IN " + _DELEGATED + " OR actor_user_uuid = " + _P + _OWN_ORDER, None, "app"),
     ("financial_records", "pe_writer_insert", "INSERT", None,
      "actor_user_uuid = " + _P + " AND shop_id NOT IN " + _OWNED + " AND ((" + _AS_MANAGER + "shop_id IN " + _MANAGED
-     + ") OR " + _AS_DELEGATE + ")", "app"),
+     + " AND " + _HELD + ") OR (" + _AS_DELEGATE + " AND " + _LENDABLE + "))", "app"),
 
     # --- delegations and their revocations (append-only) ---------------------------------------------------------
     ("financial_delegations", "pe_party_select", "SELECT",
      "granted_by = " + _P + " OR staff_user_uuid = " + _P + " OR " + _GOVERNED, None, "app"),
     ("financial_delegations", "pe_manager_insert", "INSERT", None,
-     "granted_by = " + _P + " AND shop_id IN " + _MANAGED, "app"),
+     "granted_by = " + _P + " AND shop_id IN " + _MANAGED + " AND " + _MAY_GRANT + " AND " + _ALL_LENDABLE, "app"),
     ("financial_delegation_revocations", "pe_delegation_select", "SELECT",
      "EXISTS (SELECT 1 FROM financial_delegations d WHERE d.id = financial_delegation_revocations.delegation_id)",
      None, "app"),
     ("financial_delegation_revocations", "pe_governor_insert", "INSERT", None,
-     "revoked_by = " + _P + " AND (" + _GOVERNED + ")", "app"),
+     "revoked_by = " + _P + " AND (shop_id IN " + _OWNED + " OR (shop_id IN " + _MANAGED + " AND " + _MAY_GRANT
+     + "))", "app"),
+
+    # --- the Owner decisions: every runtime role READS them (the authority view is their reading); only the
+    #     migration credential, under the Project Owner's verified assertion, appends (owner_decisions_guard) ---------
+    ("owner_decisions", "pe_read", "SELECT", "true", None, "app"),
 
     # --- the receipt of a shop-order sale (append-only) ----------------------------------------------------------
     ("shop_receipts", "pe_party_select", "SELECT",
@@ -161,9 +199,43 @@ FINANCIAL_GUARDS: tuple[tuple[str, str, str, int], ...] = (
      2 | 8 | 16 | 32),
 )
 
-FINANCIAL_VIEWS: tuple[str, ...] = ("commerce_financial_delegations_in_force",)
+# The Owner decisions (not financial data: the Owner's rule about it) — append-only for every role, and a row only
+# under the Project Owner's verified assertion. Registered in ops/db/privileges.py COMMERCE.guards as well.
+OWNER_DECISION_GUARDS: tuple[tuple[str, str, str, int], ...] = (
+    ("owner_decisions", "trg_owner_decisions_append_only", "commerce_append_only", 2 | 8 | 16 | 32),
+    ("owner_decisions", "trg_owner_decisions_guard", "owner_decisions_guard", 1 | 2 | 4),
+)
+
+FINANCIAL_VIEWS: tuple[str, ...] = ("commerce_financial_delegations_in_force", AUTHORITY_VIEW)
 FINANCIAL_FUNCTIONS: tuple[str, ...] = ("financial_records_guard", "financial_delegations_guard",
-                                        "financial_delegation_revocations_guard", "shop_receipts_guard")
+                                        "financial_delegation_revocations_guard", "shop_receipts_guard",
+                                        "owner_decisions_guard")
+
+
+# The upgrade of a database built by the first M10 release (e2b7e03): the commission status of a settlement and of a
+# receipt (2026-12-15: no unapproved commission on shop-order sales). Additive and idempotent; the CHECKs are added
+# NOT VALID — they bind every NEW row, and the rows already written (append-only: never rewritten) keep NULL, i.e.
+# "written before the status was recorded". core/database.py runs these with the other additive statements.
+FINANCIAL_ADDITIVE_DDL: tuple[str, ...] = (
+    "ALTER TABLE financial_records ADD COLUMN IF NOT EXISTS commission_status VARCHAR(16)",
+    "ALTER TABLE shop_receipts ADD COLUMN IF NOT EXISTS commission_status VARCHAR(16)",
+    """DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_financial_records_commission_status'
+                      AND conrelid = 'financial_records'::regclass) THEN
+        ALTER TABLE financial_records ADD CONSTRAINT ck_financial_records_commission_status CHECK (
+            (record_type = 'settlement' AND commission_status IS NOT NULL
+             AND commission_status IN ('not_assessed', 'assessed')
+             AND (commission_status = 'assessed' OR commission_cents = 0))
+            OR (record_type <> 'settlement' AND commission_status IS NULL)) NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_shop_receipts_commission_status'
+                      AND conrelid = 'shop_receipts'::regclass) THEN
+        ALTER TABLE shop_receipts ADD CONSTRAINT ck_shop_receipts_commission_status CHECK (
+            commission_status IS NOT NULL AND commission_status IN ('not_assessed', 'assessed')
+            AND (commission_status = 'assessed' OR commission_cents = 0)) NOT VALID;
+    END IF;
+END $$""",
+)
 
 
 def _append_only_trigger(table: str) -> str:
@@ -191,7 +263,97 @@ def _row_trigger(table: str, function: str) -> str:
 
 # Plain plpgsql running with the CALLER's rights (never SECURITY DEFINER). ``commerce_append_only()`` and the view
 # ``commerce_manager_scopes`` are core/rls_governance.py's (installed before these).
-FINANCIAL_GUARD_DDL: tuple[str, ...] = (
+OWNER_DECISION_DDL: tuple[str, ...] = (
+    # ---- an Owner decision is recorded only under the Project Owner's DATABASE-VERIFIED assertion --------------
+    r"""
+CREATE OR REPLACE FUNCTION owner_decisions_guard() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, public AS $fn$
+DECLARE
+    c jsonb := pe_auth.claims('pe-db:commerce');
+    d jsonb;
+BEGIN
+    IF c IS NULL OR c ->> 'iss' IS DISTINCT FROM 'pe-project-owner' OR c ->> 'pur' IS DISTINCT FROM 'owner_decision' THEN
+        RAISE EXCEPTION 'owner_decisions: an Owner decision is recorded only under a database-verified assertion of the Project Owner (issuer pe-project-owner, purpose owner_decision)'
+            USING ERRCODE = '42501';
+    END IF;
+    IF NEW.document_sha256 IS DISTINCT FROM encode(sha256(convert_to(NEW.document, 'UTF8')), 'hex')
+       OR c ->> 'dsh' IS DISTINCT FROM NEW.document_sha256 OR c ->> 'dkd' IS DISTINCT FROM NEW.kind THEN
+        RAISE EXCEPTION 'owner_decisions: the verified assertion does not sign this decision (kind, document digest)'
+            USING ERRCODE = '42501';
+    END IF;
+    IF c ->> 'okid' IS DISTINCT FROM NEW.owner_kid OR NOT EXISTS (
+           SELECT 1 FROM pe_auth.key_status('pe-db:commerce') k
+            WHERE k.kid = NEW.owner_kid AND k.issuer = 'pe-project-owner' AND 'owner_decision' = ANY (k.purposes)
+              AND k.in_force) THEN
+        RAISE EXCEPTION 'owner_decisions: the decision names the Project-Owner key, in force, it was signed with'
+            USING ERRCODE = '42501';
+    END IF;
+    -- pe_auth.claims does not return the key id the signature was verified with: with two Project-Owner keys in
+    -- force, the claimed okid could name the OTHER key (and revoking the signer would not withdraw the decision).
+    -- A decision is therefore recorded only while exactly ONE Project-Owner key is in force — then okid IS the signer.
+    IF (SELECT count(*) FROM pe_auth.key_status('pe-db:commerce') k
+         WHERE k.issuer = 'pe-project-owner' AND 'owner_decision' = ANY (k.purposes) AND k.in_force) <> 1 THEN
+        RAISE EXCEPTION 'owner_decisions: a decision is recorded only while exactly one Project-Owner key is in force (key rotation: revoke the old key first)'
+            USING ERRCODE = '42501';
+    END IF;
+    BEGIN
+        d := NEW.document::jsonb;
+    EXCEPTION WHEN others THEN
+        RAISE EXCEPTION 'owner_decisions: a decision document is a JSON object' USING ERRCODE = '23514';
+    END;
+    IF jsonb_typeof(d) IS DISTINCT FROM 'object' THEN
+        RAISE EXCEPTION 'owner_decisions: a decision document is a JSON object' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.kind = 'financial_authority' THEN
+        IF EXISTS (SELECT 1 FROM jsonb_object_keys(d) x
+                    WHERE x NOT IN ('manager', 'delegable', 'note', 'approval_reference', 'status'))
+           OR lower(coalesce(d ->> 'status', '')) LIKE 'proposal%'
+           OR jsonb_typeof(coalesce(d -> 'manager', '{}'::jsonb)) IS DISTINCT FROM 'object'
+           OR jsonb_typeof(coalesce(d -> 'delegable', '[]'::jsonb)) IS DISTINCT FROM 'array' THEN
+            RAISE EXCEPTION 'owner_decisions: a financial authority holds manager {action: outcome} and delegable [actions] only, and is no proposal'
+                USING ERRCODE = '23514';
+        END IF;
+        IF EXISTS (SELECT 1 FROM jsonb_each(coalesce(d -> 'manager', '{}'::jsonb)) m
+                    WHERE NOT (m.key = ANY (@MANAGER_KEYS@)) OR jsonb_typeof(m.value) IS DISTINCT FROM 'string'
+                       OR (m.value #>> '{}') NOT IN ('allowed', 'denied', 'approval_required')
+                       OR (m.key = 'staff.delegation.grant' AND (m.value #>> '{}') = 'approval_required')) THEN
+            RAISE EXCEPTION 'owner_decisions: a Manager holds only the financial writes of the catalogue, with a known outcome (nothing for the Owner or Staff by role)'
+                USING ERRCODE = '23514';
+        END IF;
+        IF EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(d -> 'delegable', '[]'::jsonb)) x
+                    WHERE jsonb_typeof(x) IS DISTINCT FROM 'string' OR NOT ((x #>> '{}') = ANY (@PAYMENT_KEYS@))
+                       OR (d -> 'manager' ->> (x #>> '{}')) IS DISTINCT FROM 'allowed') THEN
+            RAISE EXCEPTION 'owner_decisions: a Manager lends only payment actions it holds outright (no onward delegation)'
+                USING ERRCODE = '23514';
+        END IF;
+    END IF;
+    NEW.verified_issuer := c ->> 'iss';
+    NEW.verified_subject := c ->> 'sub';
+    NEW.verified_at := statement_timestamp();
+    NEW.recorded_by := session_user;
+    NEW.recorded_at := statement_timestamp();
+    RETURN NEW;
+END $fn$
+""".replace("@MANAGER_KEYS@", _SQL_MANAGER_KEYS).replace("@PAYMENT_KEYS@", _SQL_PAYMENT_KEYS),
+    # ---- THE financial authority in force: the latest decision, while the Owner key it was signed with is in force
+    r"""
+CREATE OR REPLACE VIEW commerce_financial_authority_in_force WITH (security_barrier = true) AS
+WITH latest AS (
+    SELECT od.id, od.owner_kid, od.document::jsonb AS doc FROM owner_decisions od
+     WHERE od.kind = 'financial_authority' ORDER BY od.id DESC LIMIT 1)
+SELECT l.id AS decision_id, m.key AS action, m.value AS manager_outcome,
+       (m.value = 'allowed' AND m.key = ANY (@PAYMENT_KEYS@)
+        AND coalesce(l.doc -> 'delegable', '[]'::jsonb) ? m.key) AS delegable
+  FROM latest l
+  CROSS JOIN LATERAL jsonb_each_text(coalesce(l.doc -> 'manager', '{}'::jsonb)) m
+ WHERE m.key = ANY (@MANAGER_KEYS@) AND m.value IN ('allowed', 'denied', 'approval_required')
+   AND EXISTS (SELECT 1 FROM pe_auth.key_status('pe-db:commerce') k
+                WHERE k.kid = l.owner_kid AND k.issuer = 'pe-project-owner' AND 'owner_decision' = ANY (k.purposes)
+                  AND k.in_force)
+""".replace("@MANAGER_KEYS@", _SQL_MANAGER_KEYS).replace("@PAYMENT_KEYS@", _SQL_PAYMENT_KEYS),
+)
+
+FINANCIAL_GUARD_DDL: tuple[str, ...] = OWNER_DECISION_DDL + (
     # ---- the delegations of the VERIFIED principal that are usable NOW (owner-owned security-barrier view) -------
     r"""
 CREATE OR REPLACE VIEW commerce_financial_delegations_in_force WITH (security_barrier = true) AS
@@ -221,7 +383,9 @@ DECLARE
     last record;
     pay  record;
     d    record;
+    held record;
     net  bigint;
+    pay_permission text;
 BEGIN
     SELECT x.shop_id, x.business_id, x.currency, x.total_cents INTO o FROM shop_orders x WHERE x.id = NEW.shop_order_id;
     IF NOT FOUND OR o.shop_id IS DISTINCT FROM NEW.shop_id OR o.business_id IS DISTINCT FROM NEW.business_id THEN
@@ -250,11 +414,12 @@ BEGIN
             RAISE EXCEPTION 'financial_records: an order has one payment; what follows is a linked record'
                 USING ERRCODE = '23514';
         END IF;
-        SELECT r.id, r.amount_cents INTO pay FROM financial_records r
+        SELECT r.id, r.amount_cents, r.permission INTO pay FROM financial_records r
          WHERE r.id = NEW.payment_record_id AND r.shop_order_id = NEW.shop_order_id AND r.record_type = 'payment';
         IF NOT FOUND THEN
             RAISE EXCEPTION 'financial_records: a linked record names the payment of its order' USING ERRCODE = '23514';
         END IF;
+        pay_permission := pay.permission;
         IF NOT EXISTS (SELECT 1 FROM financial_records r
                         WHERE r.id = NEW.original_record_id AND r.shop_order_id = NEW.shop_order_id) THEN
             RAISE EXCEPTION 'financial_records: a correction references a record of the same order' USING ERRCODE = '23514';
@@ -281,6 +446,7 @@ BEGIN
         || '|' || NEW.currency
         || '|' || coalesce(NEW.commission_cents::text, '')
         || '|' || coalesce(NEW.net_to_shop_cents::text, '')
+        || coalesce('|commission_status=' || NEW.commission_status, '')
         || '|' || coalesce(NEW.rail_ref, '')
         || '|' || coalesce(NEW.reason, '')
         || '|' || NEW.actor_user_uuid
@@ -302,6 +468,20 @@ BEGIN
         RAISE EXCEPTION 'financial_records: the Owner reads the financial records of the business and writes none'
             USING ERRCODE = '42501';
     END IF;
+    -- the action IS the record: a caller cannot name another permission than the one its kind of record is written
+    -- under (a settlement carries the permission of the payment it settles)
+    IF NEW.permission IS DISTINCT FROM (CASE
+           WHEN NEW.record_type = 'payment' AND NEW.method = 'cash' THEN 'payments.cash.record'
+           WHEN NEW.record_type = 'payment' AND NEW.method = 'rail' THEN 'payments.payment.take'
+           WHEN NEW.record_type = 'settlement' THEN pay_permission
+           WHEN NEW.record_type = 'refund' THEN 'payments.refund.issue'
+           WHEN NEW.record_type = 'reversal' THEN 'payments.reversal.issue'
+           WHEN NEW.record_type = 'correction' THEN 'payments.correction.record'
+           WHEN NEW.record_type = 'adjustment' THEN 'payments.adjustment.record'
+           WHEN NEW.record_type = 'chargeback' THEN 'payments.chargeback.record' END) THEN
+        RAISE EXCEPTION 'financial_records: the permission is the one this kind of record is written under'
+            USING ERRCODE = '42501';
+    END IF;
     IF NEW.delegation_id IS NOT NULL THEN
         SELECT x.* INTO d FROM financial_delegations x WHERE x.id = NEW.delegation_id;
         IF NOT FOUND OR d.staff_user_uuid IS DISTINCT FROM NEW.actor_user_uuid OR d.shop_id IS DISTINCT FROM NEW.shop_id
@@ -314,6 +494,24 @@ BEGIN
             RAISE EXCEPTION 'financial_records: the delegation is not in force for this person, shop and action'
                 USING ERRCODE = '42501';
         END IF;
+    END IF;
+    -- the Owner-approved authority IN FORCE (commerce_financial_authority_in_force), judged here for every writer:
+    -- none in force → no Manager writes and no delegation is usable
+    SELECT a.manager_outcome, a.delegable INTO held FROM commerce_financial_authority_in_force a
+     WHERE a.action = NEW.permission;
+    IF NEW.actor_role = 'manager' THEN
+        IF NOT FOUND OR held.manager_outcome = 'denied' OR (held.manager_outcome = 'approval_required' AND NOT EXISTS (
+               SELECT 1 FROM permission_approvals pa
+                WHERE pa.requested_by = NEW.actor_user_uuid AND pa.shop_id = NEW.shop_id
+                  AND pa.permission = NEW.permission AND pa.state = 'approved' AND pa.consumed_at IS NOT NULL
+                  AND pa.xmin::text = (pg_current_xact_id()::text::numeric % 4294967296)::text)) THEN
+            RAISE EXCEPTION 'financial_records: the Manager does not hold this financial action under an Owner-approved authority in force'
+                USING ERRCODE = '42501';
+        END IF;
+    ELSIF NEW.delegation_id IS NOT NULL AND (NOT FOUND OR NOT held.delegable) THEN
+        -- (a Staff record naming no delegation is refused by CHECK ck_financial_records_actor and the policy)
+        RAISE EXCEPTION 'financial_records: the action is not lendable under the Owner-approved authority in force'
+            USING ERRCODE = '42501';
     END IF;
     RETURN NEW;
 END $fn$
@@ -352,6 +550,18 @@ BEGIN
         RAISE EXCEPTION 'financial_delegations: a delegation lends payment actions only (no onward delegation)'
             USING ERRCODE = '23514';
     END IF;
+    -- the Owner-approved authority IN FORCE: the Manager may grant, and every action lent is one it holds outright
+    -- and may lend — none in force → no delegation at all
+    IF NOT EXISTS (SELECT 1 FROM commerce_financial_authority_in_force a
+                    WHERE a.action = 'staff.delegation.grant' AND a.manager_outcome = 'allowed') THEN
+        RAISE EXCEPTION 'financial_delegations: no Owner-approved authority in force lets a Manager grant a delegation'
+            USING ERRCODE = '42501';
+    END IF;
+    IF EXISTS (SELECT 1 FROM jsonb_array_elements_text((NEW.actions)::jsonb) x
+                WHERE x NOT IN (SELECT a.action FROM commerce_financial_authority_in_force a WHERE a.delegable)) THEN
+        RAISE EXCEPTION 'financial_delegations: a Manager lends only actions it holds and may lend under the Owner-approved authority in force'
+            USING ERRCODE = '42501';
+    END IF;
     RETURN NEW;
 END $fn$
 """,
@@ -379,6 +589,10 @@ BEGIN
                          AND m.revoked_at IS NULL AND m.suspended_at IS NULL
                          AND (m.ends_at IS NULL OR m.ends_at > statement_timestamp())) THEN
         RAISE EXCEPTION 'financial_delegation_revocations: not a Manager whose membership in force covers the shop' USING ERRCODE = '42501';
+    ELSIF NOT EXISTS (SELECT 1 FROM commerce_financial_authority_in_force a
+                       WHERE a.action = 'staff.delegation.grant' AND a.manager_outcome = 'allowed') THEN
+        RAISE EXCEPTION 'financial_delegation_revocations: a Manager revokes a delegation only while it may grant one (the Owner always may)'
+            USING ERRCODE = '42501';
     END IF;
     RETURN NEW;
 END $fn$
@@ -395,7 +609,9 @@ BEGIN
      WHERE r.id = NEW.settlement_record_id AND r.shop_order_id = NEW.shop_order_id AND r.record_type = 'settlement';
     IF NOT FOUND OR s.shop_id IS DISTINCT FROM NEW.shop_id OR s.business_id IS DISTINCT FROM NEW.business_id
        OR s.payment_record_id IS DISTINCT FROM NEW.payment_record_id OR s.amount_cents <> NEW.gross_cents
-       OR s.commission_cents <> NEW.commission_cents OR s.net_to_shop_cents <> NEW.net_to_shop_cents
+       OR s.commission_cents IS DISTINCT FROM NEW.commission_cents
+       OR s.net_to_shop_cents IS DISTINCT FROM NEW.net_to_shop_cents
+       OR s.commission_status IS DISTINCT FROM NEW.commission_status
        OR s.currency IS DISTINCT FROM NEW.currency OR s.row_hash IS DISTINCT FROM NEW.chain_tip_hash THEN
         RAISE EXCEPTION 'shop_receipts: a receipt states the settlement record it binds, exactly' USING ERRCODE = '23514';
     END IF;
@@ -412,7 +628,9 @@ END $fn$
     + _row_trigger("financial_records", "financial_records_guard")
     + _row_trigger("financial_delegations", "financial_delegations_guard")
     + _row_trigger("financial_delegation_revocations", "financial_delegation_revocations_guard")
-    + _row_trigger("shop_receipts", "shop_receipts_guard") + "\nEND $$",
+    + _row_trigger("shop_receipts", "shop_receipts_guard")
+    + _append_only_trigger("owner_decisions") + _row_trigger("owner_decisions", "owner_decisions_guard")
+    + "\nEND $$",
 )
 
 

@@ -13,8 +13,8 @@ from sqlalchemy import text
 from PE.twin import infrastructure_contract as C
 
 from .api_support import Api, keys, mint  # noqa: F401
-from .infrastructure_support import (AUTHORITY, OTHER_AUTHORITY, compact_box, county_squares, grant, ingest, q,
-                                     synthetic_bundle)
+from .infrastructure_support import (AUTHORITY, OTHER_AUTHORITY, compact_box, county_squares, generalisation_decision, grant,
+                                     ingest, insert_grant, publish_generalised, q, revoke_owner_key, synthetic_bundle)
 from .test_twin_api_residual_hardening import prod_env
 
 PER_CELL = 12
@@ -258,9 +258,12 @@ def test_the_quality_report_route_is_for_reviewers_and_says_what_it_cannot_see(i
 def test_generalised_presence_of_sensitive_assets_is_a_cell_and_nothing_else(twin, keys):
     twin.units = county_squares(twin)
     ingest(twin, synthetic_bundle(per_cell=PER_CELL, c4_public_disclosure="generalised",
-                                  decision_ref="TEST FIXTURE: stands in for an Owner decision (synthetic)"))
+                                  decision_uid=generalisation_decision(twin)))        # a SYNTHETIC verified Owner decision
     api = _api(twin, keys)
     try:
+        # 0027: a decided dataset shows nothing until a disclosure policy for the family and county is active too
+        assert api.get("/v1/infrastructure/assets", headers=api.user(), bbox=BOX).json()["restricted"]["cells"] == []
+        publish_generalised(twin)
         body = api.get("/v1/infrastructure/assets", headers=api.user(), bbox=BOX).json()
         cells = body["restricted"]["cells"]
         assert cells and body["restricted"]["cell_size_m"] == 1000 and {c["family"] for c in cells} == {"utility", "facility"}
@@ -270,14 +273,17 @@ def test_generalised_presence_of_sensitive_assets_is_a_cell_and_nothing_else(twi
             xs = [p[0] for p in c["cell"]["coordinates"][0]]
             assert 0.008 < max(xs) - min(xs) < 0.010                    # about 1 km of longitude at the equator, not a position
         assert not any(s in str(body) for s in FORBIDDEN_IN_PUBLIC) and {f["sensitivity_class"] for f in body["features"]} == {"C0"}
+        # the Owner key is revoked: every decision signed with it falls, and the cells with them
+        revoke_owner_key(twin)
+        assert api.get("/v1/infrastructure/assets", headers=api.user(), bbox=BOX).json()["restricted"]["cells"] == []
     finally:
         api.close()
 
 
 def test_a_production_instance_serves_no_synthetic_record(twin, keys):
     twin.units = county_squares(twin)
-    ingest(twin, synthetic_bundle(per_cell=PER_CELL, c4_public_disclosure="generalised",
-                                  decision_ref="TEST FIXTURE: stands in for an Owner decision (synthetic)"))
+    ingest(twin, synthetic_bundle(per_cell=PER_CELL, c4_public_disclosure="generalised", decision_uid=generalisation_decision(twin)))
+    publish_generalised(twin)
     c0, _ = _one(twin, "road", "C0")
     api = _api(twin, keys, **{k: v for k, v in prod_env(keys).items() if k not in ("TWIN_JWT_PUBLIC_KEY_PATH", "TWIN_JWT_SCOPE")})
     try:
@@ -296,3 +302,100 @@ def test_the_openapi_contract_documents_the_infrastructure_paths(bare):
     for p in ("/v1/infrastructure/coverage", "/v1/infrastructure/assets", "/v1/infrastructure/assets/{wsp_id}",
               "/v1/infrastructure/restricted", "/v1/infrastructure/export", "/v1/infrastructure/quality"):
         assert set(paths[p]) == {"get"}, p
+
+
+# ---- 2026-12-15 reconciliation (0027): additive response fields, verified authority, restricted status ------------------------
+
+def test_the_coverage_answer_has_fifteen_explained_states_with_sources_and_the_additive_fields(bare):
+    body = bare.get("/v1/infrastructure/coverage", headers=bare.user()).json()
+    assert body["coverage_states"] == list(C.COVERAGE_STATES)
+    rows = body["coverage"]
+    assert len(rows) == 15
+    for r in rows:
+        assert r["coverage_state"] in C.COVERAGE_STATES and r["coverage_state"] in ("not_acquired", "unavailable")
+        assert "never 'no infrastructure'" in r["explanation"] and r["pathways"] and r["sources"]
+        for s_ in r["sources"]:
+            assert set(s_) == {"source", "provider", "evidence_kind", "catalogue_refs", "acquisition_date", "acquisition_possible",
+                               "outstanding", "ingestion_permitted"}
+            assert s_["ingestion_permitted"] is False and s_["acquisition_date"] == "NOT ACQUIRED"
+    bridge = next(r for r in rows if r["family"] == "bridge" and r["county"] == "KE-30")
+    assert set(bridge["pathways"]) == {"observed_feature_candidate", "authoritative_register"}
+    out = __import__("os").environ.get("TWIN_M10_COVERAGE_OUT")
+    if out:                                                       # the 15 family × county states, as the API answers them
+        with open(out, "w", encoding="utf-8") as fh:
+            __import__("json").dump({"evidence": "disposable PostgreSQL with NO infrastructure record (the state of every standing "
+                                                 "database); answered by GET /v1/infrastructure/coverage",
+                                     "coverage_states": body["coverage_states"],
+                                     "rows": [{k: r[k] for k in ("family", "county", "state", "coverage_state", "state_source",
+                                                                 "explanation", "pathways")} | {"sources": [x["source"] for x in r["sources"]]}
+                                              for r in rows]}, fh, indent=1)
+    # the listing carries the eight-value state too (additive)
+    listing = bare.get("/v1/infrastructure/assets", headers=bare.user(), bbox=BOX).json()
+    assert {c["coverage_state"] for c in listing["coverage"]} <= {"not_acquired", "unavailable"}
+
+
+def test_public_features_carry_the_additive_fields_and_nothing_restricted(infra_api):
+    body = infra_api.get("/v1/infrastructure/assets", headers=infra_api.user(), bbox=BOX).json()
+    for f in body["features"]:
+        assert {"bridge_subtype", "evidence_kind", "bridge_evidence", "sources", "review_pending"} <= set(f)
+        assert f["evidence_kind"] == "authoritative_register" and len(f["sources"]) == 1
+        src = f["sources"][0]
+        assert set(src) == {"source_id", "source_record_id", "source_version", "observed_on", "evidence_kind", "reconciliation",
+                            "review_state", "synthetic"}
+        assert src["reconciliation"] == "new_identity" and src["synthetic"] is True
+        assert (f["bridge_subtype"] == "road") == (f["family"] == "bridge")
+        assert (f["bridge_evidence"] == "structural_register_record") == (f["family"] == "bridge")
+    one = infra_api.get(f"/v1/infrastructure/assets/{body['features'][0]['wsp_id']}", headers=infra_api.user()).json()
+    assert one["sources"] and "bridge_subtype" in one
+    fc = infra_api.get("/v1/infrastructure/export", headers=infra_api.user(), bbox=BOX).json()
+    assert all("sources" in f["properties"] for f in fc["features"]) and not any(s in str(fc) for s in FORBIDDEN_IN_PUBLIC)
+    rep = infra_api.get("/v1/infrastructure/quality", headers=infra_api.staff()).json()
+    assert len(rep["datasets"]) == 1 and rep["datasets"][0]["evidence"] == "synthetic_fixture"
+    d = rep["datasets"][0]
+    assert d["observations"] == sum(N_C0_CELL.values()) * 3 and d["c4_observations"] == 0     # what the read credential sees
+    assert d["positional_accuracy"]["status"] == "NOT VERIFIED" and d["attribute_completeness"]["status"] == "NOT VERIFIED"
+
+
+def test_a_text_approval_is_no_grant_and_a_revoked_owner_key_ends_every_c4_read(infra_api):
+    from PE.ops.db import assertions as A  # noqa: F401
+    api = infra_api
+    area = dict(county="KE-30", family="utility")
+    why = "network outage coordination (synthetic test)"
+    hdr = _as(api, AUTHORITY, "authority", why)
+    # a non-empty approval_reference alone is refused by the database (no Owner decision)
+    import pytest as _pytest
+    from sqlalchemy.exc import DBAPIError
+    with _pytest.raises(DBAPIError) as exc:
+        insert_grant(api.db, AUTHORITY, "utility", "KE-30", approval_reference="OWNER APPROVED 2026-12-15 (text)")
+    assert exc.value.orig.pgcode == "42501" and "verified Project-Owner decision" in str(exc.value.orig)
+    refused = api.get("/v1/infrastructure/restricted", headers=hdr, **area)
+    assert err(refused) == (403, "forbidden") and "SYN-" not in refused.text and "wsp:" not in refused.text
+    grant(api.db, AUTHORITY, "utility", "KE-30")                       # on a SYNTHETIC verified decision
+    ok = api.get("/v1/infrastructure/restricted", headers=hdr, **area).json()
+    assert ok["count"] == PER_CELL and ok["authority"]["owner_decision_uid"] and ok["authority"]["grant_uid"]
+    revoke_owner_key(api.db)                                          # the Owner key is withdrawn
+    gone = api.get("/v1/infrastructure/restricted", headers=hdr, **area)
+    assert err(gone) == (403, "forbidden") and "SYN-" not in gone.text and "wsp:" not in gone.text
+    c4, _ = _one(api.db, "utility", "C4")
+    assert err(api.get(f"/v1/infrastructure/assets/{c4}", headers=hdr)) == (403, "forbidden")
+
+
+def test_every_route_answers_errors_without_disclosing_anything(infra_api):
+    api = infra_api
+    for path, params, want in (
+            ("/v1/infrastructure/assets", {"bbox": "a,b,c,d"}, (422, "invalid_input")),
+            ("/v1/infrastructure/assets", {"bbox": BOX, "limit": 0}, (422, "invalid_input")),
+            ("/v1/infrastructure/assets", {"bbox": BOX, "county": "KE-99"}, (422, "invalid_input")),
+            ("/v1/infrastructure/export", {"bbox": BOX, "family": "x"}, (422, "invalid_input")),
+            ("/v1/infrastructure/export", {"bbox": BOX, "cursor": "wsp:x"}, (422, "invalid_input")),
+            ("/v1/infrastructure/restricted", {"county": "KE-30"}, (422, "invalid_input")),
+            ("/v1/infrastructure/restricted", {"county": "KE-99", "family": "utility"}, (422, "invalid_input")),
+            ("/v1/infrastructure/coverage", {"family": "bridges"}, (422, "invalid_input"))):
+        r = api.get(path, headers=api.user(), **params)
+        assert err(r) == want, (path, params, r.text)
+        assert not any(s in r.text for s in FORBIDDEN_IN_PUBLIC)
+    # a page of the export is bounded and continues by cursor
+    page = api.get("/v1/infrastructure/export", headers=api.user(), bbox=BOX, family="road", limit=5).json()
+    assert page["count"] == 5 and page["next_cursor"] and page["bounds"]["limit"] == 5
+    nxt = api.get("/v1/infrastructure/export", headers=api.user(), bbox=BOX, family="road", limit=5, cursor=page["next_cursor"]).json()
+    assert not {f["id"] for f in nxt["features"]} & {f["id"] for f in page["features"]}

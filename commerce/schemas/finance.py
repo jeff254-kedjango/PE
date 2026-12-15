@@ -79,6 +79,7 @@ class RecordOut(BaseModel):
     currency: str
     commission_cents: Optional[int] = None
     net_to_shop_cents: Optional[int] = None
+    commission_status: Optional[str] = None             # a settlement: 'not_assessed' (no Owner-approved commission)
     rail_ref: Optional[str] = None
     reason: Optional[str] = None
     actor_user_uuid: str
@@ -181,6 +182,7 @@ class ShopReceiptOut(MyShopReceiptOut):
     buyer_uuid: Optional[str] = None
     commission_cents: Optional[int] = None
     net_to_shop_cents: Optional[int] = None
+    commission_status: Optional[str] = None
     rail_ref: Optional[str] = None
     issued_by: Optional[str] = None
     payment_record_id: Optional[str] = None

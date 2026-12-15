@@ -249,3 +249,62 @@ Until then **Commerce refuses to start against the real `commerce` database** (r
 tables are missing). Proven on disposable PostgreSQL, including the upgrade of a baseline database holding rows
 (`test_the_m10_upgrade_is_additive_idempotent_and_leaves_a_baseline_database_untouched`). Weespas: no migration.
 Twin: untouched (schema version 25 in the real database).
+
+## 8. Reconciliation 2026-12-15 (second engineering pass on `e2b7e038`) — engineering record, not Owner acceptance
+
+The header of this record says the work was "uncommitted, on `10b4fa9`": it was published as **`e2b7e038`**. The
+work below is on the working tree after `e2b7e038`, **uncommitted**. Evidence: `~/.local/share/pe-evidence/
+2026-12-15-m9-m10/wp-c10/` — **only** the files listed in `coordinator/r2-lead-evidence-index.md`; other `r2-*` files
+there come from a separate session's isolated worktree and are not evidence for this tree.
+
+### 8.1 Confirmed defects fixed
+
+| Defect | Fix | Proving test (evidence) |
+| --- | --- | --- |
+| PostgreSQL admitted any in-scope Manager financial write (`pe_writer_insert`) and any delegation (`pe_manager_insert`) without an approved action; app and DB used different policy sources | One source: `owner_decisions` + view `commerce_financial_authority_in_force`, read by policies, guards (every writer) and the application (`fa.current`) — [financial-authority](financial-authority.md) | `test_financial_authority_postgres.py` 01–13, agreement matrix (`r2-c10-authority-postgres-final`) |
+| `financial_authority.validate()` trusted any non-empty `approval_reference` | Authority only from a decision PostgreSQL verified under a `pe-project-owner` key (pe_auth); file setting retired (refuses start) | `test_an_owner_decision_needs_…_signature`, `test_revoking_the_owner_key_…` |
+| A different permission name could be written on a record | Guard: permission must be the one its record type / method is written under | test 12 |
+| Staff use stayed valid in the DB after the Manager's authority was withdrawn | Guard: action must be lendable under the authority in force at every statement | test 03, P1 after withdrawal |
+| Manager revocation not tied to grant authority in the DB | Guard + policy | `test_the_database_holds_grants_and_revocations_to_their_rules` |
+| New shop-order sales inherited the legacy 3 % commission | `commission_status='not_assessed'`, 0 deducted, no rail commission call; legacy flow unchanged | `test_a_shop_order_sale_does_not_inherit_the_unapproved_legacy_commission` |
+| (found in review) With two Owner keys in force, a claimed `okid` could name the non-signing key | A decision is recorded only while exactly one Project-Owner key is in force | revocation test, two-key case |
+
+### 8.2 Test evidence of this pass (this working tree only)
+
+| Run | Engine / role | Count | Status |
+| --- | --- | --- | --- |
+| `r2-c10-authority-postgres-final` — new direct-SQL authority module + existing append-only module | disposable PostgreSQL 14.24, production role model, real `commerce_app` (not superuser, no BYPASSRLS), migrator | 43 / 43, 0 skipped | **PASS** |
+| `r2-c10-financial-sqlite-try1` — records, delegation, permissions | SQLite | 22 / 22 | **PASS** |
+| `r2-c10-suites-postgres` — records, delegation, permissions, refunds, outbox, eTIMS, WeeStock contract, memberships | PostgreSQL mode | 76 / 76, 0 skipped | **PASS** |
+| `r2-c10-suites-sqlite-and-pins` — same + schema / privilege / tenant / governance isolation pins | SQLite + disposable PG | 313 passed, 6 failed (pins listing tables/triggers, missing `owner_decisions`) | FAIL → corrected |
+| `r2-c10-pins-rerun` — the two pin modules after correction | disposable PG | 65 passed, 1 failed (pool-checkout timeout under host load ≈ 7; isolation invariants held) | FAIL (environmental) |
+| `r2-c10-pool-leak-rerun` — that one test alone | disposable PG | 1 / 1 (2400 / 2400 transactions, 0 leaks) | **PASS** |
+| `r2-integration-{sqlite,postgres,-2}` — Commerce dispatcher → real Weespas consumer (in-process transport) | SQLite; PostgreSQL with `commerce_sweeper` | 6 / 6 each | **PASS WITH LIMITATIONS** (in-process, not separate processes) |
+| `r2-receipt-ui-*` — customer receipt screen | tsc; vitest (component, mocked) | 0 errors; 100 / 100 | PASS (mocked) |
+| Browser journey for receipts | — | — | **BLOCKED**: no Owner key / authority can exist in the e2e stack, so no sale can be recorded |
+
+Integrated-flow measurements (identical on both engines): 30 sales → 30 receipts, 30 events, 30 in-app
+notifications; **151 injected transport failures** (+4 consumer-side), 185 attempts, 26 duplicate deliveries
+answered `duplicate`; 0 events at the retry bound; terminal case: 3 events × 8 attempts → `failed`, 0
+notifications; failed transaction → 0 records / receipts / events; 0 amounts, items, payment details or
+"commission" in any preview; 0 real HTTP calls; 0 eTIMS calls; 0 statutory references.
+
+### 8.3 Upgrade and runbook (Commerce; not applied anywhere real)
+
+Order: back up and verify the backup (`pg_restore --list` succeeds; row counts recorded) → read-only preflight:
+`SELECT count(*) FROM financial_records; SELECT count(*) FROM shop_receipts; SELECT to_regclass('owner_decisions');
+SELECT kid, issuer, in_force FROM pe_auth.key_status('pe-db:commerce');` → code at this pass's commit →
+`python -m PE.commerce.scripts.db_migrate apply` (migration credential) → `db_migrate status` (exit 0) → start the
+service (`verify` readiness) → `python -m PE.commerce.scripts.owner_decision status` (expect: no decision, no key,
+nothing in force). Expected after upgrade: `owner_decisions` exists and is empty; `ck_*_commission_status` present
+(NOT VALID on an upgraded database); existing financial rows and hashes unchanged (proven:
+`test_the_upgrade_from_the_first_m10_release_…`, two idempotent runs). **Stop immediately** if readiness reports any
+finding, if any existing `row_hash` changes, or if a `pe-project-owner` key is present that the Owner did not
+register. Recovery: restore the verified backup; the change is additive (new table, nullable columns, NOT VALID
+CHECKs, replaced functions/policies) — no data rewrite to reverse.
+
+### 8.4 Still open (NEEDS OWNER DECISION)
+
+Owner signing key; Manager financial authority; OD-31 ([proposal](od-31-od-32-proposals.md)); OD-32 (idem);
+OD-33 channels ([receipts-and-notifications](receipts-and-notifications.md)); OD-34 eTIMS (disabled); shop-order
+commission; financial visibility; applying the Commerce upgrade to the real database.

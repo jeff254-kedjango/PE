@@ -274,7 +274,9 @@ PRIVATE_ZERO = {t: 0 for t in ("businesses", "business_identity_events", "shop_b
                                # tests/test_financial_records_append_only_postgres.py)
                                "financial_records", "financial_delegations", "financial_delegation_revocations",
                                "shop_receipts", "receipt_outbox", "receipt_delivery_attempts",
-                               "receipt_statutory_references")}
+                               "receipt_statutory_references",
+                               # 2026-12-15: the Project-Owner decisions — readable by commerce_app, NONE recorded
+                               "owner_decisions")}
 NO_CONTEXT = {**PUBLIC, **PRIVATE_ZERO, "boost_grants": 1, "shop_sponsored_cap_overrides": 1}
 EXPECTED = {
     None: NO_CONTEXT,

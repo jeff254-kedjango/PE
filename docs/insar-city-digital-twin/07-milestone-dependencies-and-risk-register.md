@@ -138,6 +138,9 @@ database.
 ### 2.1 Current development status (reconciled 2026-12-15)
 
 Published baseline: `main` at `10b4fa9` ("Implement PE security and experience hardening"), equal to `origin/main`.
+*Reconciliation (second pass, 2026-12-15): the M9 / M10 / WP-C9 / WP-C10 work described below as on top of `10b4fa9`
+was published as `e2b7e038`, the current published baseline. A further engineering pass on `e2b7e038` is uncommitted
+(acceptance register §14). The rows below are kept as written.*
 This table is the current-status view of the roadmap; the milestone rows of §2 and the dated notes above are the
 plan and its history and are not rewritten. "Engineering" statuses are not Owner acceptances. Test evidence for the
 work of 2026-12-15: [acceptance register §11.2](engineering-acceptance-register.md#112-m9-completion-and-m10--rows-added-2026-12-15).

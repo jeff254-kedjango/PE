@@ -691,7 +691,7 @@ Engineering record, not an acceptance by the Project Owner; M10 is not complete.
 [`docs/commerce/wp-c10-acceptance-record.md`](../commerce/wp-c10-acceptance-record.md); design and HTTP contract:
 [`financial-records.md`](../commerce/financial-records.md); the WeeStock contract:
 [`weestock-financial-record-contract.md`](../commerce/weestock-financial-record-contract.md). Built on `10b4fa9`,
-uncommitted at the time of this note. §8 above is the plan as written on 2026-12-04 and is unchanged. All evidence
+uncommitted at the time of this note (published since as `e2b7e038`; a second engineering pass — financial authority enforced at the database, shop-order commission not assessed, integrated receipts — is recorded in the WP-C10 record §8). §8 above is the plan as written on 2026-12-04 and is unchanged. All evidence
 is SQLite or disposable PostgreSQL with fake providers; no live rail, no external message, no real account.
 
 | Criterion | Recorded status | Note |

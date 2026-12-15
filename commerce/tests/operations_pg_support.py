@@ -23,6 +23,7 @@ from PE.commerce.core.database import create_tables
 from PE.ops.db import assertions as A
 from PE.ops.db import privileges as P
 
+from .owner_decision_support import TestOwner
 from .test_schema_postgis import _admin
 from .test_tenant_isolation_postgres import Iso
 
@@ -33,11 +34,14 @@ def build_database(prefix: str) -> Iso:
     _admin(f"CREATE DATABASE {it.name}")
     eng = create_engine(it.url())
     it.signer, public_pem = A.generate_signer(f"authority-{tag}", A.ISSUER_AUTHORITY)
+    # 2026-12-15: the SYNTHETIC Project Owner of this disposable database (tests/owner_decision_support.py)
+    it.test_owner = TestOwner(tag)
     with eng.begin() as c:
         P.provision(c, it.model, log=lambda *_: None)
         A.register_key(c, kid=it.signer.kid, issuer=A.ISSUER_AUTHORITY, audience=A.AUD_COMMERCE,
                        public_pem=public_pem, purposes=["tenant"], presenters=[it.role("commerce_app")],
                        max_lifetime_s=300)
+        it.test_owner.register(c, it.model.migrator)
     eng.dispose()
     owner = it.engine("owner")
     create_tables(bind=owner, model=it.model)              # the migration path, as db_migrate runs it
@@ -72,6 +76,14 @@ def serving(it: Iso, pool_size: int = 8):
         finally:
             db.close()
 
+    from . import owner_decision_support as ODS
+    if getattr(it, "test_owner", None) is None:          # a database built by a test of its own (e.g. an upgrade)
+        it.test_owner = TestOwner(uuid.uuid4().hex[:8])
+        admin = create_engine(it.url())
+        with admin.begin() as c:
+            it.test_owner.register(c, it.model.migrator)
+        admin.dispose()
+    previous_recorder, ODS.RECORDER = ODS.RECORDER, ODS.pg_recorder(it.engine("owner"), it.test_owner)
     previous = tenancy.ASSERTION_SOURCE
     tenancy.ASSERTION_SOURCE = lambda sub: it.signer.mint(audience=A.AUD_COMMERCE, purpose="tenant", subject=sub,
                                                           cnf=A.process_presenter().jwk())
@@ -82,6 +94,7 @@ def serving(it: Iso, pool_size: int = 8):
     finally:
         app.dependency_overrides.clear()
         tenancy.ASSERTION_SOURCE = previous
+        ODS.RECORDER = previous_recorder
         eng.dispose()
 
 

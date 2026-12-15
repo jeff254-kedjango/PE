@@ -30,6 +30,7 @@ Every route needs the Weespas session (auth.authenticate), like the rest of /v1.
 """
 from __future__ import annotations
 
+import datetime
 import json
 from typing import Optional
 
@@ -56,7 +57,8 @@ NOT_NO_INFRASTRUCTURE = ("this list holds only what is registered AND public (cl
 
 _ASSET_COLUMNS = """a.wsp_id, a.status, i.family, i.asset_type, i.asset_class, i.owner_operator, i.source_date,
            i.missing_metadata, i.is_synthetic, i.geometry_type, v.version, ST_AsGeoJSON(v.geom, 7)::json, d.source_id,
-           d.catalogue_ref, d.source_version, d.source_date, d.licence, u.code, i.sensitivity_class"""
+           d.catalogue_ref, d.source_version, d.source_date, d.licence, u.code, i.sensitivity_class, d.evidence_kind,
+           a.asset_uid::text"""
 _ASSET_FROM = """FROM asset_geometry_version v
       JOIN infrastructure_asset i ON i.asset_uid = v.asset_uid
       JOIN asset a ON a.asset_uid = v.asset_uid
@@ -81,15 +83,33 @@ GENERALISED_IN_BBOX_SQL = """
       FROM infrastructure_public_generalised g JOIN admin_unit u ON u.admin_unit_uid = g.admin_unit_uid
      WHERE g.cell && ST_MakeEnvelope(%s, %s, %s, %s, 4326)
        AND (%s::text IS NULL OR g.family = %s) AND (%s::text IS NULL OR u.code = %s) AND (%s OR NOT g.is_synthetic)
+       AND (g.dataset_uid::text || '|' || g.family || '|' || g.admin_unit_uid::text) = ANY (CAST((SELECT twin_infrastructure_public_cell_keys()) AS text[]))
      ORDER BY g.family, u.code, g.generalised_uid LIMIT %s"""
+
+
+# the public sources of a page of public assets (0027): every C0 observation of each, with its evidence kind
+SOURCES_SQL = """
+    SELECT o.asset_uid::text, o.source_id, o.source_record_id, o.source_version, o.observed_on, d.evidence_kind,
+           o.reconciliation, o.review_state, o.is_synthetic
+      FROM infrastructure_observation o JOIN infrastructure_dataset d ON d.dataset_uid = o.dataset_uid
+     WHERE o.asset_uid = ANY(%s::uuid[]) AND o.sensitivity_class = 'C0' AND (%s OR NOT o.is_synthetic)
+     ORDER BY o.asset_uid, o.recorded_at, o.observation_uid"""
 
 
 def _synthetic(flag: bool) -> dict:
     return {"synthetic": bool(flag), **({"synthetic_note": C.SYNTHETIC_NOTE} if flag else {})}
 
 
-def _feature(r) -> dict:
+def _feature(r, sources: Optional[list] = None) -> dict:
+    kinds = sorted({x["evidence_kind"] for x in (sources or [])} | {r[19]})
+    bridge_evidence = None
+    if r[2] == "bridge":
+        bridge_evidence = ("structural_register_record" if "authoritative_register" in kinds
+                           else "observed_feature_candidate" if "observed_feature_candidate" in kinds else None)
     return {"wsp_id": r[0], "status": r[1], "family": r[2], "asset_type": r[3],
+            "bridge_subtype": C.bridge_subtype(r[2], r[3]), "evidence_kind": r[19], "bridge_evidence": bridge_evidence,
+            "sources": [{k: v for k, v in x.items()} for x in (sources or [])],
+            "review_pending": any(x["review_state"] == "pending_review" for x in (sources or [])),
             "sensitivity_class": r[18], "sensitivity": C.SENSITIVITY[r[18]]["name"],
             "attributes": {"asset_class": r[4], "owner_operator": r[5], "source_date": r[6],
                            "missing": list(r[7] or []),
@@ -162,6 +182,9 @@ def coverage(cur, county: Optional[str] = None, family: Optional[str] = None, *,
             n = counts.get((fam, iso), {})
             out.append({"family": fam, "layer": spec["layer"], "title": spec["title"], "county": iso, "county_name": name,
                         "state": state, "state_source": source, "dimensions": shown,
+                        "coverage_state": C.coverage_state(state, fam, refused=source == "coverage_record_refused"),
+                        "explanation": default["explanation"], "pathways": default["pathways"],
+                        "sources": C.family_sources(fam),
                         "acquisition_status": default["acquisition_status"], "reason": default["reason"],
                         "external_dependency": default["external_dependency"], "catalogue_sources": default["catalogue_sources"],
                         "public_records": {"real": n.get("real", 0),
@@ -179,10 +202,22 @@ def register(app, settings, *, reading, review_engine, rid, audit_fields, check_
     def _limit(limit: Optional[int], cap: int = PAGE_MAX, default: int = PAGE_DEFAULT) -> int:
         return min(default if limit is None else limit, cap, settings.max_features)
 
+    def _sources(cur, rows) -> dict:
+        if not rows:
+            return {}
+        cur.execute(SOURCES_SQL, ([r[20] for r in rows], serve_synthetic))
+        out: dict = {}
+        for a, sid, rid, ver, obs, ek, rec, rev, syn in cur.fetchall():
+            out.setdefault(a, []).append({"source_id": sid, "source_record_id": rid, "source_version": ver,
+                                          "observed_on": obs, "evidence_kind": ek, "reconciliation": rec,
+                                          "review_state": rev, "synthetic": bool(syn)})
+        return out
+
     def _page(cur, bbox: list, family, county, cursor, n: int) -> dict:
         cur.execute(ASSETS_IN_BBOX_SQL, (*bbox, family, family, county, county, serve_synthetic, cursor, cursor, n + 1))
         rows = cur.fetchall()
-        feats = [_feature(r) for r in rows[:n]]
+        src = _sources(cur, rows[:n])
+        feats = [_feature(r, src.get(r[20], [])) for r in rows[:n]]
         return {"features": feats, "count": len(feats), "next_cursor": feats[-1]["wsp_id"] if len(rows) > n else None}
 
     def _generalised(cur, bbox: list, family, county, n: int) -> dict:
@@ -236,6 +271,12 @@ def register(app, settings, *, reading, review_engine, rid, audit_fields, check_
             if code in ("22023", "22P02"):
                 raise ApiError(422, "invalid_input", "The request is not valid") from None
             raise
+        # application-level second lock (0027): a C4 answer rests on a grant whose VERIFIED Owner decision the database
+        # re-checked in force; an answer that does not name one is refused, whatever the database returned
+        authority = doc.get("authority") or {}
+        if not authority.get("owner_decision_uid") or not authority.get("grant_uid"):
+            raise ApiError(403, "forbidden", "This account may not read restricted infrastructure",
+                           audit={"reason": "restricted_infrastructure_without_owner_decision", "action": action})
         # the durable record is the database's audit rows; this line is for detection (the reason stays in the database)
         audit.emit("infrastructure.restricted_read", action=action, request_uid=doc.get("request_uid"),
                    detail=f"family={doc.get('family')} returned={doc.get('count')}", **audit_fields(request))
@@ -244,10 +285,12 @@ def register(app, settings, *, reading, review_engine, rid, audit_fields, check_
     def _restricted_view(doc: dict) -> dict:
         return {"sensitivity_class": "C4", "sensitivity": C.SENSITIVITY["C4"]["name"], "audited": True,
                 "capability": doc["capability"], "family": doc["family"], "count": doc["count"], "limit": doc["limit"],
+                "authority": {"grant_uid": doc["authority"]["grant_uid"],
+                              "owner_decision_uid": doc["authority"]["owner_decision_uid"]},
                 "next_cursor": doc["next_after"], "positional_accuracy": C.NOT_VERIFIED,
                 "assets": [{**{k: v for k, v in a.items() if k != "synthetic"}, **_synthetic(a["synthetic"]),
                             "crs": C.STORAGE_CRS, "positional_accuracy": C.NOT_VERIFIED} for a in doc["assets"]],
-                "note": "restricted infrastructure, read under an Owner grant; every asset returned is recorded with the "
+                "note": "restricted infrastructure, read under a grant resting on a verified Owner decision; every asset returned is recorded with the "
                         "reader, the reason and the time. Do not redistribute."}
 
     @app.get("/v1/infrastructure/coverage", tags=["infrastructure"], responses=responses,
@@ -257,7 +300,7 @@ def register(app, settings, *, reading, review_engine, rid, audit_fields, check_
         with reading() as cur:
             rows = coverage(cur, _county(county), _family(family), include_synthetic=serve_synthetic)
         return {"statement": C.STATEMENT, "counties": C.COUNTIES, "families": {k: v["title"] for k, v in C.FAMILIES.items()},
-                "dimensions": list(C.DIMENSIONS), "contract": C.CONTRACT_VERSION,
+                "dimensions": list(C.DIMENSIONS), "contract": C.CONTRACT_VERSION, "coverage_states": list(C.COVERAGE_STATES),
                 "classification": {k: {"name": v["name"], "default_access": v["default_access"]} for k, v in C.SENSITIVITY.items()},
                 "validation": f"{C.NOT_VERIFIED} — no independent reference sample; thresholds provisional (05 §6.8)",
                 "coverage": rows}
@@ -275,7 +318,7 @@ def register(app, settings, *, reading, review_engine, rid, audit_fields, check_
             cells = _generalised(cur, box, family, county, n)
             states = coverage(cur, county, family, include_synthetic=serve_synthetic)
         return {**out, "bounds": _bounds(n), "restricted": cells, "note": NOT_NO_INFRASTRUCTURE,
-                "coverage": [{k: c[k] for k in ("family", "county", "state", "state_source", "reason")} for c in states]}
+                "coverage": [{k: c[k] for k in ("family", "county", "state", "state_source", "reason", "coverage_state")} for c in states]}
 
     @app.get("/v1/infrastructure/export", tags=["infrastructure"], responses=responses,
              summary="GeoJSON page of public (class C0) infrastructure assets — sensitive infrastructure is never exported")
@@ -320,12 +363,16 @@ def register(app, settings, *, reading, review_engine, rid, audit_fields, check_
             cells = cur.fetchall()
             cur.execute(QUALITY.UNCLASSIFIED_SQL)
             unclassified = cur.fetchall()
+            cur.execute(QUALITY.DATASETS_SQL)
+            datasets = cur.fetchall()
         out = QUALITY.build(cells, unclassified,
                             scope="twin API read credential: class C0 records only — class C4 records are not visible to "
                                   "this credential and are NOT counted; the full report is "
                                   "`python -m PE.twin.infrastructure_quality` as the registrar")
+        out["datasets"] = QUALITY.dataset_quality(datasets, datetime.date.today())
         if not serve_synthetic:
             out["cells"] = [c for c in out["cells"] if c["evidence"] != "synthetic_fixture"]
+            out["datasets"] = [d for d in out["datasets"] if d["evidence"] != "synthetic_fixture"]
         return out
 
     @app.get("/v1/infrastructure/assets/{wsp_id}", tags=["infrastructure"], responses=responses,
@@ -340,8 +387,9 @@ def register(app, settings, *, reading, review_engine, rid, audit_fields, check_
         with reading() as cur:
             cur.execute(ASSET_BY_ID_SQL, (wsp_id, serve_synthetic))
             row = cur.fetchone()
+            src = _sources(cur, [row]) if row is not None else {}
         if row is not None:
-            return _feature(row)
+            return _feature(row, src.get(row[20], []))
         # not public: it does not exist, has no class, is synthetic on a production instance — or is class C4. The
         # read credential cannot tell which (row security); only the audited read can.
         doc = _restricted(p, request, {"mode": "asset", "wsp_id": wsp_id}, x_access_reason, hide_as_not_found=True)

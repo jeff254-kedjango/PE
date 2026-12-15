@@ -35,7 +35,8 @@ import type { DrawableTile, StreamStats, TileSource } from "../../lib/twin3d/til
 import type { BasemapInfo } from "../../lib/workspace/basemap";
 import type { Bbox } from "../../lib/workspace/cities";
 import type { LayerStates } from "../../lib/workspace/layers";
-import { IDENTITY_FILL_LAYER, TERRAIN_PROTOCOL, buildStyle, describeStyle, type IdentityCollection } from "../../lib/workspace/mapStyle";
+import { IDENTITY_FILL_LAYER, INFRA_PICK_LAYERS, TERRAIN_PROTOCOL, buildStyle, describeStyle, type IdentityCollection } from "../../lib/workspace/mapStyle";
+import type { InfraCollection } from "../../lib/workspace/infrastructure";
 import { BUILDING_RGB, SELECTED_RGB, type Theme } from "../../lib/workspace/palette";
 import { ShopCartButton } from "./BuildingShops";
 import { insarDeckLayers } from "./insarDeckLayers";
@@ -125,6 +126,10 @@ export interface WorkspaceMapProps {
   onShopMarker?: (wspId: string) => void;
   /** Footprints of registered identities in view (the "identities" layer), or null. */
   identities: IdentityCollection | null;
+  /** Public infrastructure records in view (admitted C0 records only — lib/workspace/infrastructure.ts), or null. */
+  infrastructure?: InfraCollection | null;
+  /** A click on an infrastructure record: its permanent identifier (the workspace checks it against its registry). */
+  onInfrastructure?: (wspId: string) => void;
   onPick: (b: PickedBuilding | null) => void;
   onResolved: (b: PickedBuilding | null) => void;
   onStats: (s: StreamStats) => void;
@@ -135,8 +140,8 @@ export interface WorkspaceMapProps {
 }
 
 export function WorkspaceMap({
-  scene, stream, basemap, theme, layerStates, dimension, start, selectedRef, goTo, retry, overlay, getTooltip, identities,
-  shopMarkers = null, onShopMarker, onPick, onResolved, onStats, onView, onIdentity, onScene,
+  scene, stream, basemap, theme, layerStates, dimension, start, selectedRef, goTo, retry, overlay, getTooltip, identities, infrastructure = null,
+  shopMarkers = null, onShopMarker, onPick, onResolved, onStats, onView, onIdentity, onInfrastructure, onScene,
 }: WorkspaceMapProps) {
   const el = useRef<HTMLDivElement>(null);
   const overlayLayers = useMemo(() => insarDeckLayers(overlay), [overlay]);
@@ -169,11 +174,11 @@ export function WorkspaceMap({
   const layerCount = useRef(0);
   const camera = useRef<{ center: [number, number]; zoom: number; pitch: number; bearing: number } | null>(null);
   const [version, setVersion] = useState(0);
-  const cb = useRef({ onPick, onResolved, onStats, onView, onIdentity, onScene });
-  cb.current = { onPick, onResolved, onStats, onView, onIdentity, onScene };
+  const cb = useRef({ onPick, onResolved, onStats, onView, onIdentity, onInfrastructure, onScene });
+  cb.current = { onPick, onResolved, onStats, onView, onIdentity, onInfrastructure, onScene };
   const selected = useRef<{ ref: string | null; tileId: string | null; index: number }>({ ref: null, tileId: null, index: -1 });
   const terrain = scene?.terrain ?? null;
-  const styleInput = { theme, basemap, terrain, layers: layerStates, identities };
+  const styleInput = { theme, basemap, terrain, layers: layerStates, identities, infrastructure };
   const styleRef = useRef(styleInput);
   styleRef.current = styleInput;
   const dimensionRef = useRef(dimension);
@@ -212,7 +217,12 @@ export function WorkspaceMap({
         const tileId = info.layer?.id.startsWith(LAYER_PREFIX) ? info.layer.id.slice(LAYER_PREFIX.length) : null;
         const tile = tileId ? streamRef.current?.tile(tileId) : undefined;
         if (tile && info.index >= 0) { cb.current.onPick(readBuilding(tile.id, tile.columns, info.index)); return; }
-        // no building under the pointer: a registered identity's footprint, or nothing
+        // no building under the pointer: an infrastructure record, a registered identity's footprint, or nothing
+        const infraLayers = INFRA_PICK_LAYERS.filter((id) => map.getLayer(id));
+        if (infraLayers.length > 0 && Number.isFinite(info.x) && Number.isFinite(info.y)) {
+          const wspId = map.queryRenderedFeatures([info.x, info.y], { layers: infraLayers })[0]?.properties?.wsp_id;
+          if (typeof wspId === "string" && wspId) { cb.current.onInfrastructure?.(wspId); return; }
+        }
         if (map.getLayer(IDENTITY_FILL_LAYER) && Number.isFinite(info.x) && Number.isFinite(info.y)) {
           const hit = map.queryRenderedFeatures([info.x, info.y], { layers: [IDENTITY_FILL_LAYER] })[0];
           const wspId = hit?.properties?.wsp_id;
@@ -279,14 +289,23 @@ export function WorkspaceMap({
   }, [terrain, stream, placeMarkers]);
 
   // ---- the style follows the layer states, the theme and what is installed -----------------------------------------
-  const styleKey = JSON.stringify([theme, basemap?.available ? [basemap.url, [...basemap.layers]] : null, layerStates, identities ? identities.features.length : -1]);
+  const styleKey = JSON.stringify([theme, basemap?.available ? [basemap.url, [...basemap.layers]] : null, layerStates, identities ? identities.features.length : -1,
+                                   infrastructure ? infrastructure.features.length : -1]);
   const identitiesRef = useRef(identities);
+  const infrastructureRef = useRef(infrastructure);
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     map.setStyle(buildStyle(styleRef.current));
     identitiesRef.current = styleRef.current.identities;
+    infrastructureRef.current = styleRef.current.infrastructure;
   }, [styleKey, terrain]);
+  useEffect(() => {                                         // the same count of other records: only the data changed
+    const map = mapRef.current;
+    if (!map || infrastructureRef.current === infrastructure) return;
+    infrastructureRef.current = infrastructure;
+    map.setStyle(buildStyle(styleRef.current));
+  }, [infrastructure]);
   useEffect(() => {                                         // the same count of other identities: only the data changed
     const map = mapRef.current;
     if (!map || identitiesRef.current === identities) return;

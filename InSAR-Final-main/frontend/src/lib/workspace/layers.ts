@@ -23,6 +23,9 @@ import type { Scene3D } from "../twinApi";
 import type { AoiSummary } from "../useAois";
 import { basemapCovers, type BasemapInfo } from "./basemap";
 import { aoisOfCity, cityOf, type CityKey } from "./cities";
+import {
+  BRIDGE_KIND_COLOUR, BRIDGE_KIND_LABEL, FAMILY_COLOUR, infraAvailability, type BridgeKind, type InfraContext, type InfraLayerId,
+} from "./infrastructure";
 import { POINT_MIN_ZOOM } from "./mapStyle";
 import { BUILDING_RGB, ELEVATION_STOPS, PALETTE, SELECTED_RGB, rgbCss, type Theme } from "./palette";
 
@@ -33,16 +36,19 @@ export type LayerId =
   | "waterBodies" | "waterways" | "wetlands" | "waterPoints" | "drainageNetwork" | "waterDistribution" | "groundwater" | "floodScreening"
   // environment
   | "treeCover" | "greenSpace" | "scrubFarm" | "mappedTrees" | "canopyRaster" | "landslideScreening"
+  // critical infrastructure (M10): public (class C0) records of the twin; sensitive (C4) ones only as a status
+  | InfraLayerId
   // InSAR observations
   | "insarBuildings" | "insarReference" | "insarWatch"
   // risk and screening
   | "insarBlocks";
 
-export type GroupId = "base" | "water" | "environment" | "insar" | "risk";
+export type GroupId = "base" | "water" | "environment" | "infrastructure" | "insar" | "risk";
 export const GROUPS: readonly { id: GroupId; label: string; blurb: string }[] = [
   { id: "base", label: "Base & spatial context", blurb: "Terrain, buildings, streets" },
   { id: "water", label: "Water & hydrology", blurb: "Rivers, water bodies, water points" },
   { id: "environment", label: "Environment", blurb: "Mapped woodland, green space and trees" },
+  { id: "infrastructure", label: "Critical infrastructure", blurb: "Bridges, roads, dams, facilities — public records of the twin" },
   { id: "insar", label: "InSAR observations", blurb: "Satellite-measured ground movement" },
   { id: "risk", label: "Risk & screening", blurb: "Derived indicators — not validated" },
 ];
@@ -96,6 +102,8 @@ export type LayerStates = Record<LayerId, LayerState>;
 
 const OSM = "OpenStreetMap contributors, via the installed basemap archive (Protomaps schema)";
 const DSM = "Copernicus GLO-30 surface model, served by the twin";
+const INFRA_SOURCE = "Twin infrastructure register (GET /v1/infrastructure/assets): public (class C0) records, each with its source, version, date and licence";
+const INFRA_LIMITS = "Only records registered AND public: an empty map is not ‘no infrastructure’ — see the coverage state. Positional accuracy NOT VERIFIED. Records read for views of 1 km² or less.";
 
 export const LAYERS: readonly LayerDef[] = [
   // ---- base ----------------------------------------------------------------------------------------------------------
@@ -207,6 +215,24 @@ export const LAYERS: readonly LayerDef[] = [
   { id: "landslideScreening", group: "environment", kind: "status", label: "Landslide screening", summary: "Regional terrain screening factors",
     source: "Twin landslide contract (GET /v1/landslide/coverage)", defaultOn: false, legend: () => [] },
 
+  // ---- critical infrastructure (M10) ---------------------------------------------------------------------------------
+  { id: "infraBridges", group: "infrastructure", kind: "map", label: "Bridges & culverts", summary: "Road, railway and pedestrian bridges, and culverts",
+    source: INFRA_SOURCE, limitation: INFRA_LIMITS, defaultOn: true, fade: true,
+    legend: () => (Object.keys(BRIDGE_KIND_LABEL) as BridgeKind[]).map((k) => ({ swatch: { kind: "line", colour: BRIDGE_KIND_COLOUR[k], width: 4, casing: "#0c0f14" }, label: BRIDGE_KIND_LABEL[k] })) },
+  { id: "infraRoads", group: "infrastructure", kind: "map", label: "Road segments (register)", summary: "Road segments registered in the twin — not the basemap's streets",
+    source: INFRA_SOURCE, limitation: INFRA_LIMITS, defaultOn: false, fade: true,
+    legend: () => [{ swatch: { kind: "line", colour: FAMILY_COLOUR.road, width: 3, casing: "#0c0f14" }, label: "Registered road segment" }] },
+  { id: "infraDams", group: "infrastructure", kind: "map", label: "Dams & reservoirs", summary: "Dams and reservoirs registered in the twin",
+    source: INFRA_SOURCE, limitation: `${INFRA_LIMITS} Internal dam components are sensitive (class C4) and are never shown.`, defaultOn: false, fade: true,
+    legend: () => [{ swatch: { kind: "fill", colour: FAMILY_COLOUR.dam_reservoir, edge: "#1e3a8a" }, label: "Dam or reservoir" }] },
+  { id: "infraFacilities", group: "infrastructure", kind: "map", label: "Facilities", summary: "Health facilities, schools and other public facilities",
+    source: INFRA_SOURCE, limitation: INFRA_LIMITS, defaultOn: false, fade: true,
+    legend: () => [{ swatch: { kind: "point", colour: FAMILY_COLOUR.facility, edge: "#ffffff" }, label: "Facility" }] },
+  { id: "infraUtilities", group: "infrastructure", kind: "status", label: "Utility networks", summary: "Power, water and sanitation assets — sensitive (C4)",
+    source: "Twin infrastructure contract (GET /v1/infrastructure/coverage)", defaultOn: false, legend: () => [] },
+  { id: "infraRestricted", group: "infrastructure", kind: "status", label: "Sensitive infrastructure (C4)", summary: "Withheld from this map — its status only",
+    source: "Twin infrastructure contract (06 §2 class C4)", defaultOn: false, legend: () => [] },
+
   // ---- InSAR ---------------------------------------------------------------------------------------------------------
   { id: "insarBuildings", group: "insar", kind: "map", label: "Study-area buildings", summary: "The study-area view: the InSAR study area's own footprints, coloured by the reading chosen below",
     source: "InSAR read service (AOI bundle)", limitation: "One building layer at a time: switching this on switches the 3D city's buildings off (and the reverse). In the 3D city, select a building for its InSAR status. Synthetic footprints are demonstration shapes: they stand for no real building.", defaultOn: false,
@@ -293,6 +319,8 @@ export interface AvailabilityContext {
   zoom?: number | null;
   /** The twin's 3D buildings are the building layer drawn now (the 3D city); false/absent: the study-area view. */
   twinBuildingsShown?: boolean;
+  /** M10 infrastructure: the twin's coverage answer and the public records in view (absent: still being asked). */
+  infrastructure?: InfraContext;
 }
 
 const BASEMAP_LAYER: Partial<Record<LayerId, string>> = {
@@ -404,6 +432,13 @@ export function availability(id: LayerId, ctx: AvailabilityContext): Availabilit
                dependency: "A raster or vector-tile route for the land-cover / canopy layer." };
     case "floodScreening": return hazard(ctx.flood, "flood");
     case "landslideScreening": return hazard(ctx.landslide, "landslide");
+    case "infraBridges":
+    case "infraRoads":
+    case "infraDams":
+    case "infraFacilities":
+    case "infraUtilities":
+    case "infraRestricted":
+      return infraAvailability(id, ctx.infrastructure, city.county, ctx.viewKm2);
     default:
       return { state: "available" };
   }

@@ -155,8 +155,11 @@ unset AT_API_KEY || true
 if [ "$DOWNSTREAM" = "1" ]; then
   [ -n "${PGBIN:-}" ] || { echo "E2E_DOWNSTREAM=1 needs initdb (commerce runs on Postgres + PostGIS)" >&2; exit 2; }
   # The dev RS256 pair: Weespas signs commerce / InSAR tokens with it, both services verify.
-  export INSAR_JWT_PRIVATE_KEY_PATH="$REPO_ROOT/dev/keys/insar_jwt_private.pem"
-  export INSAR_JWT_PUBLIC_KEY_PATH="$REPO_ROOT/dev/keys/insar_jwt_public.pem"
+  # E2E_JWT_KEY_DIR: a directory OUTSIDE the checkout holding a throwaway pair of the same two names (a checkout
+  # whose dev/keys must stay empty); default: dev/keys.
+  KEY_DIR="${E2E_JWT_KEY_DIR:-$REPO_ROOT/dev/keys}"
+  export INSAR_JWT_PRIVATE_KEY_PATH="$KEY_DIR/insar_jwt_private.pem"
+  export INSAR_JWT_PUBLIC_KEY_PATH="$KEY_DIR/insar_jwt_public.pem"
   # Each downstream service's own credential for the session authority (throwaway, per run).
   export COMMERCE_INTROSPECTION_SECRET="$("$PY" -c 'import secrets; print(secrets.token_urlsafe(32))')"
   export INSAR_INTROSPECTION_SECRET="$("$PY" -c 'import secrets; print(secrets.token_urlsafe(32))')"
@@ -199,7 +202,11 @@ if [ "$DOWNSTREAM" = "1" ]; then
   COMMERCE_PY="${COMMERCE_PYTHON:-$REPO_ROOT/commerce/.venv/bin/python}"
   INSAR_PY="${INSAR_PYTHON:-$REPO_ROOT/InSAR-Final-main/backend/.venv/bin/python}"
   INSAR_FE_DIR="$REPO_ROOT/InSAR-Final-main/frontend"
-  [ -f "$INSAR_FE_DIR/node_modules/vite/bin/vite.js" ] || { echo "run npm ci in InSAR-Final-main/frontend first" >&2; exit 2; }
+  # E2E_COMMERCE_ONLY=1: start commerce but NOT the InSAR read API / SPA — for the commerce specs only, on a machine
+  # without a published InSAR dataset. The InSAR specs then fail (no E2E_INSAR_* URL): run them without it.
+  COMMERCE_ONLY="${E2E_COMMERCE_ONLY:-0}"
+  [ "$COMMERCE_ONLY" = "1" ] || [ -f "$INSAR_FE_DIR/node_modules/vite/bin/vite.js" ] \
+    || { echo "run npm ci in InSAR-Final-main/frontend first" >&2; exit 2; }
   "$PGBIN/createdb" -h 127.0.0.1 -p "$PG_PORT" -U weespas_e2e commerce_e2e
   mkdir -p "$RUN_DIR/ccwd"
   # Commerce under the same model: provisioned roles + PostGIS, schema applied by commerce_migrator
@@ -227,6 +234,7 @@ if [ "$DOWNSTREAM" = "1" ]; then
     >"$RUN_DIR/commerce.log" 2>&1 &
   PIDS+=($!)
 
+  if [ "$COMMERCE_ONLY" != "1" ]; then
   # A throwaway copy of the demo DB with a measured-zero, an unmeasured and a flagged-unmeasured
   # building; the real InSAR app serves it.
   INSAR_FIXTURE="$( cd "$REPO_ROOT/InSAR-Final-main/backend" && \
@@ -251,6 +259,7 @@ if [ "$DOWNSTREAM" = "1" ]; then
       node "$INSAR_FE_DIR/node_modules/vite/bin/vite.js" --host 127.0.0.1 --port "$INSAR_WEB_PORT" --strictPort ) \
     >"$RUN_DIR/insar-web.log" 2>&1 &
   PIDS+=($!)
+  fi
 fi
 
 # Frontend: a PRODUCTION build served by `vite preview` — what users would actually get, and
@@ -286,13 +295,15 @@ wait_http "http://127.0.0.1:$API_PORT/health" "API" 120
 wait_http "http://127.0.0.1:$WEB_PORT/" "frontend" 120
 if [ "$DOWNSTREAM" = "1" ]; then
   wait_http "http://127.0.0.1:$COMMERCE_PORT/health" "commerce" 120
-  wait_http "http://127.0.0.1:$INSAR_API_PORT/health" "InSAR API" 240
-  wait_http "http://127.0.0.1:$INSAR_WEB_PORT/" "InSAR SPA" 120
   export E2E_DOWNSTREAM=1
   export E2E_COMMERCE_URL="http://127.0.0.1:$COMMERCE_PORT"
-  export E2E_INSAR_API_URL="http://127.0.0.1:$INSAR_API_PORT"
-  export E2E_INSAR_WEB_URL="http://127.0.0.1:$INSAR_WEB_PORT"
-  export E2E_INSAR_FIXTURE="$INSAR_FIXTURE"
+  if [ "$COMMERCE_ONLY" != "1" ]; then
+    wait_http "http://127.0.0.1:$INSAR_API_PORT/health" "InSAR API" 240
+    wait_http "http://127.0.0.1:$INSAR_WEB_PORT/" "InSAR SPA" 120
+    export E2E_INSAR_API_URL="http://127.0.0.1:$INSAR_API_PORT"
+    export E2E_INSAR_WEB_URL="http://127.0.0.1:$INSAR_WEB_PORT"
+    export E2E_INSAR_FIXTURE="$INSAR_FIXTURE"
+  fi
 else
   export E2E_DOWNSTREAM=0
 fi

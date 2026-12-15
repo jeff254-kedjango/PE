@@ -5,7 +5,9 @@
 //
 // Self routes only (/me/shop-orders…): another person's order is the backend's 404. The shop's people appear
 // as "The shop" because that is all the customer view carries. FULFILMENT IS NOT PAYMENT: nothing here says
-// an order is paid — M9 takes no payment, and the page states that on every order.
+// an order is paid — M9 takes no payment, and the page states that on every order. Once the order reports a money
+// state (M10: a payment recorded by the shop), its RECEIPT is shown below it (components/trade/receipts — NOT A
+// TAX INVOICE); the in-app receipt notice links here.
 import React, { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { useToast } from '../context/ToastContext';
@@ -15,6 +17,7 @@ import { CANCEL_REASON_MAX, CANCEL_REASON_MIN, FULFILMENT_STATUSES, ORDER_NOTE_M
 import TeamShell from '../components/trade/seller/team/TeamShell';
 import { formatWhen } from '../components/trade/seller/team/teamText';
 import OrderView from '../components/trade/ops/OrderView';
+import MyOrderReceipt from '../components/trade/receipts/MyOrderReceipt';
 import { LoadMore, OpsRefusal } from '../components/trade/ops/OpsRefusal';
 import { MY_ORDERS_PATH, myOrderPath, shopBasketPath } from '../components/trade/ops/opsPaths';
 import { formatMoney, fulfilmentLabel, methodLabel } from '../components/trade/ops/opsText';
@@ -126,6 +129,7 @@ const OrderDetail: React.FC<{ session: CommerceSession; orderId: string }> = ({ 
     <section className="team__panel" aria-labelledby="my-order-h" data-testid="my-order">
       <div className="team__panel-head"><h2 id="my-order-h">Your order</h2></div>
       <OrderView order={order} />
+      <MyOrderReceipt session={session} orderId={order.id} financialState={order.financial_state} />
 
       {mayCancel && !cancelling && (
         <div>

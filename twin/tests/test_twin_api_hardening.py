@@ -524,8 +524,10 @@ def test_every_database_role_holds_exactly_what_the_role_model_gives_it(api):
             ap = table_privs(api_role)
             # (twin 0021: + the committed restricted-read requests)
             # (twin 0026, M10: + the Owner's grants to read C4 infrastructure and the committed requests of such reads)
+            # (twin 0027, M10: + the verified Owner decisions and the dam-internal component links)
             assert m.restricted_read == ("contribution_original", "restricted_access_audit", "restricted_read_request",
-                                         "infrastructure_access_grant", "infrastructure_read_request") \
+                                         "infrastructure_access_grant", "infrastructure_read_request",
+                                         "twin_owner_decision", "infrastructure_component") \
                 and all(ap[t] == set() for t in m.restricted_read)
             assert {frozenset(v) for t, v in ap.items() if t not in m.restricted_read} == {frozenset({"SELECT"})}
             assert {frozenset(v) for v in sequence_privs(api_role).values()} <= {frozenset({"SELECT"}), frozenset()}

@@ -17,8 +17,11 @@ no fulfilment move writes a financial record. An order may be collected and unpa
     record, the receipt (services/shop_receipts.py) and its outbox event (services/receipt_outbox.py) are written.
     All of it commits, or none of it.
   * SETTLEMENT — the split of the payment under the locked trade model (party-direct, no wallet, zero float: the
-    customer paid the shop; the 3 % commission — settings.commission_bps, the legacy formula — is recorded as an
-    obligation; nothing is held or moved by the platform).
+    customer paid the shop; nothing is held or moved by the platform). COMMISSION (2026-12-15 correction): the
+    legacy single-listing 3 % (settings.commission_bps) is NOT inherited by shop-order sales — the Owner has not
+    approved a commission for them. Every settlement is therefore ``commission_status = 'not_assessed'``:
+    commission 0, the shop's net the gross, no deduction, and the receipt claims no commission policy
+    (``COMMISSION_STATUS``). The legacy single-listing order and settlement are unchanged.
   * CORRECTIONS — refund, reversal, correction, chargeback, adjustment: each a NEW row that references the record it
     corrects and the payment it belongs to, with actor, shop, time, amount, currency, reason, order and correlation
     id. THE ORIGINAL IS NEVER UPDATED OR DELETED — there is no code path that does, the runtime role holds no such
@@ -50,7 +53,6 @@ from sqlalchemy.orm import Session
 
 from PE.commerce.core import financial_authority as fa
 from PE.commerce.core import permissions as perms
-from PE.commerce.core.config import settings
 from PE.commerce.models.finance import (
     CORRECTION_TYPES, METHOD_CASH, METHOD_RAIL, METHODS, RECORD_ADJUSTMENT, RECORD_CHARGEBACK, RECORD_CORRECTION,
     RECORD_PAYMENT, RECORD_REFUND, RECORD_REVERSAL, RECORD_SETTLEMENT, REASON_MAX, STATE_NONE, STATE_PAID,
@@ -61,6 +63,11 @@ from PE.commerce.services import operations, payment_rail
 from PE.commerce.services.operations import OperationError
 
 CORRELATION_MAX = 64
+# The commission of a shop-order sale: NOT ASSESSED until the Project Owner approves its applicability (owner-decision
+# register, "new shop-order commission"). The database refuses a deduction without an assessment (CHECK
+# ck_financial_records_commission_status); nothing in the service assesses one.
+COMMISSION_NOT_ASSESSED = "not_assessed"
+COMMISSION_STATUS = COMMISSION_NOT_ASSESSED
 INCREASE, DECREASE = "increase", "decrease"
 # the permission each kind of record is written under (core/permissions.py)
 PERMISSION_OF = {
@@ -80,7 +87,8 @@ def canonical(r: FinancialRecord) -> str:
     return "|".join([
         str(r.id), str(r.shop_order_id), str(r.seq), r.record_type, s(r.method), s(r.original_record_id),
         s(r.payment_record_id), str(r.amount_cents), str(r.effect_cents), r.currency, s(r.commission_cents),
-        s(r.net_to_shop_cents), s(r.rail_ref), s(r.reason), r.actor_user_uuid, r.actor_role, r.permission,
+        s(r.net_to_shop_cents) + ("" if r.commission_status is None else f"|commission_status={r.commission_status}"),
+        s(r.rail_ref), s(r.reason), r.actor_user_uuid, r.actor_role, r.permission,
         s(r.delegation_id), r.correlation_id, r.state_before, r.state_after, s(r.prev_hash)])
 
 
@@ -135,6 +143,7 @@ def record_out(r: FinancialRecord) -> dict:
             "original_record_id": r.original_record_id, "payment_record_id": r.payment_record_id,
             "amount_cents": int(r.amount_cents), "effect_cents": int(r.effect_cents), "currency": r.currency,
             "commission_cents": r.commission_cents, "net_to_shop_cents": r.net_to_shop_cents,
+            "commission_status": r.commission_status,
             "rail_ref": r.rail_ref, "reason": r.reason, "actor_user_uuid": r.actor_user_uuid,
             "actor_role": r.actor_role, "permission": r.permission, "delegation_id": r.delegation_id,
             "correlation_id": r.correlation_id, "state_before": r.state_before, "state_after": r.state_after,
@@ -186,6 +195,7 @@ def _append(db: Session, order: ShopOrder, ctx, rows: list[FinancialRecord], *, 
             effect_cents: int, state_after: str, correlation_id: str, method: Optional[str] = None,
             original: Optional[FinancialRecord] = None, payment: Optional[FinancialRecord] = None,
             commission_cents: Optional[int] = None, net_to_shop_cents: Optional[int] = None,
+            commission_status: Optional[str] = None,
             rail_ref: Optional[str] = None, reason: Optional[str] = None) -> FinancialRecord:
     last = rows[-1] if rows else None
     record = FinancialRecord(
@@ -194,7 +204,7 @@ def _append(db: Session, order: ShopOrder, ctx, rows: list[FinancialRecord], *, 
         method=method, original_record_id=str(original.id) if original is not None else None,
         payment_record_id=str(payment.id) if payment is not None else None, amount_cents=amount_cents,
         effect_cents=effect_cents, currency=order.currency, commission_cents=commission_cents,
-        net_to_shop_cents=net_to_shop_cents, rail_ref=rail_ref, reason=reason,
+        net_to_shop_cents=net_to_shop_cents, commission_status=commission_status, rail_ref=rail_ref, reason=reason,
         actor_user_uuid=ctx.authority.user_uuid, actor_role=ctx.actor_role, permission=ctx.permission,
         delegation_id=ctx.delegation_id, correlation_id=correlation_id,
         state_before=last.state_after if last is not None else STATE_NONE, state_after=state_after,
@@ -260,7 +270,7 @@ def record_payment(db: Session, ctx, shop_order_id: str, *, method: str, amount_
         raise OperationError(422, "amount-mismatch", order_total_cents=int(order.total_cents))
     if ctx.delegation is not None:
         financial_delegation.check_limits(db, ctx.delegation, amount_cents)
-    commission = amount_cents * settings.commission_bps // 10_000
+    commission = 0                                        # not assessed: no unapproved commission is deducted
     rail_ref = None
     if method == METHOD_RAIL:
         # The rail seam of the legacy settlement (services/payment_rail.py): the inert stub, or a test's fake. A
@@ -268,7 +278,8 @@ def record_payment(db: Session, ctx, shop_order_id: str, *, method: str, amount_
         rail = payment_rail.get_rail()
         obligation = rail.record_obligation(order_id=str(order.id), locked_price_cents=amount_cents,
                                             seller_id=str(order.shop_id))
-        if not obligation.ok or not rail.collect_commission(order_id=str(order.id), commission_cents=commission).ok:
+        # no commission is collected: none is assessed for a shop-order sale (COMMISSION_STATUS)
+        if not obligation.ok:
             db.rollback()
             raise OperationError(502, "rail-failed")
         rail_ref = (obligation.ref or "")[:64] or None
@@ -278,7 +289,7 @@ def record_payment(db: Session, ctx, shop_order_id: str, *, method: str, amount_
     settlement = _append(db, order, ctx, rows, record_type=RECORD_SETTLEMENT, amount_cents=amount_cents,
                          effect_cents=0, state_after=STATE_SETTLED, correlation_id=correlation_id, original=payment,
                          payment=payment, commission_cents=commission, net_to_shop_cents=amount_cents - commission,
-                         rail_ref=rail_ref)
+                         commission_status=COMMISSION_STATUS, rail_ref=rail_ref)
     receipt = shop_receipts.issue(db, order, payment, settlement, issued_by=ctx.authority.user_uuid)
     receipt_outbox.enqueue_shop_receipt(db, receipt)      # the SAME transaction as the records and the receipt
     operations.remember(db, scope, key, str(payment.id), 201)

@@ -326,7 +326,9 @@ test('(b) a draft with three variants is invisible to a visitor and to another c
 
   // ---- WITHDRAW (with a reason) → gone again; nothing is deleted.
   await detail.locator('#item-withdraw-reason').fill('e2e: end of season');
-  const withdrawn = await clickAndWait(page, detail.getByTestId('item-withdraw'), 'POST', /\/withdraw$/);
+  // Withdrawing asks once (ConfirmAction, since the 10b4fa9 hardening): the first press sends nothing.
+  await detail.getByTestId('item-withdraw').click();
+  const withdrawn = await clickAndWait(page, detail.getByTestId('item-withdraw-confirm'), 'POST', /\/withdraw$/);
   expect(withdrawn.status()).toBe(200);
   await expect(detail.getByTestId('item-status')).toHaveAttribute('data-status', 'withdrawn');
   await expect(detail.getByTestId('item-visibility')).toHaveAttribute('data-public', 'false');
@@ -581,7 +583,8 @@ test('offers: the Owner creates one through the form; the customer’s price is 
   await expect(card.getByTestId('item-offer')).toContainText(name);
 
   // Ended by the Owner: the state is the server's, and the list price is back.
-  expect((await clickAndWait(page, row.getByTestId('offer-end'), 'POST', /\/offers\/[^/]+\/end$/)).status()).toBe(200);
+  await row.getByTestId('offer-end').click();                                 // ConfirmAction: asks once first
+  expect((await clickAndWait(page, row.getByTestId('offer-end-confirm'), 'POST', /\/offers\/[^/]+\/end$/)).status()).toBe(200);
   await expect(row).toHaveAttribute('data-state', 'ended');
   await expect(row.getByTestId('offer-end')).toHaveCount(0);
   expect(await priceOfS()).toEqual([120000, 120000, null, null]);

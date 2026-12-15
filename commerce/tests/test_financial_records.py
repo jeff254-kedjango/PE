@@ -48,10 +48,11 @@ def _count(db, model, **by):
 # ----------------------------- production: default deny -----------------------------
 
 def test_production_policy_nobody_holds_a_financial_write(client, w, db_session):
-    assert fa.in_force() is None and fa.policy_label() == fa.POLICY_DEFAULT_DENY
+    in_force = fa.current(db_session)
+    assert in_force is None and fa.policy_label(in_force) == fa.POLICY_DEFAULT_DENY
     assert settings.commerce_financial_authority_file == "" and not settings.financial_delegation_limits_enabled
     for key_ in sorted(perms.FINANCIAL_BOUND - {fa.REVOKE, fa.READ}):
-        assert {fa.evaluate(key_, role) for role in perms.ROLES} == {"denied"}, key_
+        assert {fa.evaluate(key_, role, in_force) for role in perms.ROLES} == {"denied"}, key_
         assert {perms.evaluate(key_, role, "cashier") for role in perms.ROLES} == {"denied"}, key_
     order = place(client, w)
     for who in (w["owner"], w["manager"], w["manager_a"], w["cashier"]):
@@ -72,12 +73,11 @@ def test_production_policy_nobody_holds_a_financial_write(client, w, db_session)
     db_session.rollback()
 
 
-def test_a_proposal_or_an_unapproved_or_overreaching_financial_authority_is_refused():
+def test_a_proposal_or_an_unapproved_or_overreaching_financial_authority_is_refused(client, db_session):
     good = {"approval_reference": "x", "manager": {"payments.cash.record": "allowed"},
             "delegable": ["payments.cash.record"]}
     assert fa.validate(good).delegable == frozenset({"payments.cash.record"})
     for bad, word in (
-            ({**good, "approval_reference": ""}, "approval"),
             ({**good, "status": "PROPOSAL — not policy"}, "PROPOSAL"),
             ({**good, "owner": {"payments.cash.record": "allowed"}}, "unknown entries"),
             ({**good, "staff": {"payments.cash.record": "allowed"}}, "unknown entries"),
@@ -89,13 +89,18 @@ def test_a_proposal_or_an_unapproved_or_overreaching_financial_authority_is_refu
             ({**good, "manager": {"payments.cash.record": "approval_required"}}, "holds outright")):
         with pytest.raises(fa.FinancialAuthorityError, match=word):
             fa.validate(bad)
+    # a valid SHAPE is not an approval: nothing is in force until a decision is recorded in the database
+    assert fa.current(db_session) is None
     # whatever a document says, the Owner and Staff hold no financial write by role
     with authority():
+        in_force = fa.current(db_session)
+        assert in_force is not None
         for key_ in sorted(fa.MANAGER_KEYS):
-            assert fa.evaluate(key_, perms.OWNER) == "denied" and fa.evaluate(key_, perms.STAFF) == "denied"
-            assert fa.evaluate(key_, perms.MANAGER) == "allowed"
+            assert fa.evaluate(key_, perms.OWNER, in_force) == "denied"
+            assert fa.evaluate(key_, perms.STAFF, in_force) == "denied"
+            assert fa.evaluate(key_, perms.MANAGER, in_force) == "allowed"
             assert perms.evaluate(key_, perms.MANAGER) == "denied"          # the general engine never opens one
-    assert fa.in_force() is None
+    assert fa.current(db_session) is None                                # the withdrawal: default deny again
 
 
 # ----------------------------- the engine: a payment completes the sale -----------------------------
@@ -113,11 +118,12 @@ def test_a_cash_payment_completes_the_sale_in_one_transaction(client, w, db_sess
         assert (rec["actor_user_uuid"], rec["actor_role"], rec["delegation_id"]) == (w["manager_a"], "manager", None)
         assert rec["permission"] == "payments.cash.record" and rec["classification"] == "confidential"
         assert rec["shop_id"] == w["a"] and rec["business_id"] == w["business_id"] and rec["correlation_id"]
-        # the settlement: the locked 3 % model, recorded as an obligation — nothing held, nothing moved
-        commission = total * settings.commission_bps // 10_000
+        # the settlement: nothing held, nothing moved — and NO commission: the Owner has approved none for a
+        # shop-order sale, so it is NOT ASSESSED (the legacy 3 % is not inherited; see the regression test below)
         assert (settlement["record_type"], settlement["seq"], settlement["prev_hash"]) == ("settlement", 1,
                                                                                            rec["row_hash"])
-        assert (settlement["commission_cents"], settlement["net_to_shop_cents"]) == (commission, total - commission)
+        assert (settlement["commission_cents"], settlement["net_to_shop_cents"]) == (0, total)
+        assert settlement["commission_status"] == "not_assessed" and rec["commission_status"] is None
         assert settlement["effect_cents"] == 0 and settlement["original_record_id"] == rec["id"]
         assert settlement["correlation_id"] == rec["correlation_id"] and settlement["state_after"] == "settled"
         # the receipt of that settled sale, bound to the chain
@@ -256,7 +262,7 @@ def test_the_rail_is_the_inert_stub_and_a_rail_failure_writes_nothing(client, w,
         out = pay(client, w["manager"], w["a"], order["id"], order["total_cents"], method="rail").json()
         assert out["record"]["method"] == "rail" and out["record"]["rail_ref"].startswith("fake-rail-")
         assert out["record"]["permission"] == "payments.payment.take"
-        assert [c[0] for c in working.calls] == ["obligation", "commission"]
+        assert [c[0] for c in working.calls] == ["obligation"]          # no commission is collected (not assessed)
         # a chargeback is a rail matter: refused on a cash payment
         cash = place(client, w, customer=w["customer2"])
         pay(client, w["manager"], w["a"], cash["id"], cash["total_cents"])
@@ -286,3 +292,49 @@ def test_the_customer_sees_its_own_money_state_and_nothing_of_the_shops_side(cli
     assert r.status_code == 404
     r = client.get(f"{API}/me/shop-orders/{order['id']}/receipt", headers=auth(w["customer2"]))
     assert r.status_code == 404
+
+
+# ----------------------------- commission: not inherited by shop-order sales (2026-12-15) -----------------------------
+
+def test_a_shop_order_sale_does_not_inherit_the_unapproved_legacy_commission(client, w, db_session):
+    """The Owner has approved no commission for shop-order sales: the settlement and the receipt deduct nothing and
+    say 'not_assessed' (no commission policy is claimed) — while the LEGACY single-listing order keeps settling under
+    its own commission (settings.commission_bps), unchanged."""
+    from PE.commerce.services import financial_records as FR
+    assert settings.commission_bps > 0                         # a legacy commission exists to be (not) inherited
+    assert FR.COMMISSION_STATUS == "not_assessed"
+    order = place(client, w, quantity=4)
+    total = order["total_cents"]
+    with authority():
+        out = pay(client, w["manager_a"], w["a"], order["id"], total).json()
+    settlement, receipt = out["settlement"], out["receipt"]
+    assert (settlement["commission_cents"], settlement["net_to_shop_cents"], settlement["commission_status"]) == (
+        0, total, "not_assessed")
+    assert (receipt["commission_cents"], receipt["net_to_shop_cents"], receipt["commission_status"]) == (
+        0, total, "not_assessed")
+    row = db_session.query(ShopReceipt).filter_by(shop_order_id=order["id"]).one()
+    assert (row.commission_cents, row.net_to_shop_cents, row.commission_status) == (0, total, "not_assessed")
+    db_session.rollback()
+    # the customer's receipt claims no commission policy at all
+    mine = ok(client.get(f"{API}/me/shop-receipts/{receipt['id']}", headers=auth(w["customer"])))
+    assert not {"commission_cents", "commission_status", "net_to_shop_cents"} & {k for k, v in mine.items()
+                                                                                 if v is not None}
+    assert "commission" not in FR.canonical(db_session.query(FinancialRecord).filter_by(
+        shop_order_id=order["id"], record_type="payment").one()).lower()
+    db_session.rollback()
+    # the LEGACY single-listing flow, in the same database: unchanged — it settles with its own commission
+    from PE.commerce.models.receipt import Receipt
+    listing = ok(client.post(f"{API}/shops/{w['a']}/listings", headers=auth(w["owner"]),
+                             json={"title": "Synthetic legacy item", "price_cents": 10000, "stock_qty": 3,
+                                   "pricing_mode": "fixed"}), 201)["id"]
+    buyer = "c10-legacy-commission-buyer"
+    opened = ok(client.post(f"{API}/orders", json={"listing_id": listing},
+                            headers={**auth(buyer), "Idempotency-Key": "c10-legacy-open"}), 201)
+    settled = ok(client.post(f"{API}/orders/{opened['id']}/settle",
+                             headers={**auth(buyer), "Idempotency-Key": "c10-legacy-settle"}))
+    legacy_commission = 10000 * settings.commission_bps // 10_000
+    assert settled["status"] == "SETTLED" and settled["commission_cents"] == legacy_commission > 0
+    legacy = db_session.query(Receipt).filter_by(order_id=opened["id"]).one()
+    assert (legacy.gross_cents, legacy.commission_cents, legacy.net_to_seller_cents) == (
+        10000, legacy_commission, 10000 - legacy_commission)
+    db_session.rollback()

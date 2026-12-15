@@ -424,10 +424,13 @@ COMMERCE = RoleModel(
                  # the receipts of shop-order sales, the receipt outbox with its delivery attempts, and the statutory
                  # invoice references — every one append-only for every runtime and purpose role.
                  "financial_records", "financial_delegations", "financial_delegation_revocations", "shop_receipts",
-                 "receipt_outbox", "receipt_delivery_attempts", "receipt_statutory_references"),
+                 "receipt_outbox", "receipt_delivery_attempts", "receipt_statutory_references",
+                 # 2026-12-15: the Project-Owner decisions the service enforces (commerce/models/owner_decisions.py)
+                 "owner_decisions"),
     # Written by the migration credential only (building_references designate-reviewer / withdraw-reviewer): no
-    # runtime or service role can designate a reviewer, itself included.
-    migration_only=("building_reviewer_designations",),
+    # runtime or service role can designate a reviewer, itself included. owner_decisions (2026-12-15): the migration
+    # credential presents the Project Owner's VERIFIED assertion — it records nothing on its own (owner_decisions_guard).
+    migration_only=("building_reviewer_designations", "owner_decisions"),
     # shops.location_revision (WP-C7 hardening; commerce/core/database.py POSTGRES_LOCATION_REVISION_DDL):
     # the database counts every change of a shop's point and refuses a lower value, for every writer.
     # A twin reference result is applied only to the revision it was exported for, so a database
@@ -504,6 +507,11 @@ COMMERCE = RoleModel(
               APPEND_ONLY_TGTYPE),
         Guard("receipt_statutory_references", "trg_receipt_statutory_references_append_only", "commerce_append_only",
               APPEND_ONLY_TGTYPE),
+        # 2026-12-15 (commerce/core/rls_financial.py OWNER_DECISION_GUARDS): an Owner decision is never rewritten, and
+        # is recorded only under the Project Owner's database-verified assertion. Without them the migration
+        # credential alone could put a financial authority in force.
+        Guard("owner_decisions", "trg_owner_decisions_append_only", "commerce_append_only", APPEND_ONLY_TGTYPE),
+        Guard("owner_decisions", "trg_owner_decisions_guard", "owner_decisions_guard", 1 | 2 | 4),
     ),
     # PostGIS is not a trusted extension (superuser only); pg_trgm backs the search indexes.
     extensions=("postgis", "pg_trgm"),
@@ -526,6 +534,8 @@ COMMERCE_ROW_SECURITY = (
     # M10 / WP-C10: orders to money (confidential: commerce/core/rls_financial.py CLASSIFICATION)
     "financial_records", "financial_delegations", "financial_delegation_revocations", "shop_receipts",
     "receipt_outbox", "receipt_delivery_attempts", "receipt_statutory_references",
+    # 2026-12-15: the Project-Owner decisions (read by commerce_app; written by the migration credential only)
+    "owner_decisions",
 )
 
 # The digital-twin spatial core (docs/insar-city-digital-twin/08-m2-spatial-foundation.md): its own
@@ -575,7 +585,11 @@ _TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publicatio
                      # sensitivity class, the generalised public cells of C4 assets, the Owner's grants to read C4 and
                      # the committed requests of restricted infrastructure reads
                      "infrastructure_dataset", "infrastructure_public_generalised", "infrastructure_asset",
-                     "infrastructure_access_grant", "infrastructure_read_request")
+                     "infrastructure_access_grant", "infrastructure_read_request",
+                     # 0027 (M10 reconciliation, 2026-12-15): the VERIFIED Project-Owner decisions, the restricted disclosure
+                     # policies, the dam-internal component links and every source observation of an infrastructure asset
+                     "twin_owner_decision", "infrastructure_disclosure_policy", "infrastructure_component",
+                     "infrastructure_observation")
 # (ROW_BEFORE_UPDATE_DELETE_TGTYPE — the row guard on the mutable identity tables — is defined above.)
 # Deferred lineage checks: CONSTRAINT TRIGGER AFTER INSERT, FOR EACH ROW.
 ROW_AFTER_INSERT_TGTYPE = 1 | 4
@@ -632,6 +646,13 @@ TWIN_INFRASTRUCTURE_RESTRICTIVE_POLICIES = {"asset": "asset_infrastructure",
                                             "wsp_identity_ledger": "wsp_identity_ledger_infrastructure"}
 TWIN_INFRASTRUCTURE_READ_REQUEST_FUNCTION = "twin_infrastructure_read_request(jsonb, text, text)"
 TWIN_INFRASTRUCTURE_READ_FUNCTION = "twin_infrastructure_read(uuid)"
+# twin 0027 (M10 reconciliation, 2026-12-15): row-level security (ENABLED and FORCED, exactly the three policies of the
+# 0018 pattern) on the generalised public cells — public only while a VERIFIED Owner decision for the dataset AND an
+# active disclosure policy for the family and county are in force — and on the source observations — public only for a
+# C0 observation of an identity whose C0 register row the caller can read. (table → what its public policy must read)
+TWIN_INFRASTRUCTURE_RECONCILIATION_VERSION = 27
+TWIN_INFRASTRUCTURE_ROW_SECURITY_0027 = {"infrastructure_public_generalised": "twin_infrastructure_public_cell_keys()",
+                                         "infrastructure_observation": "infrastructure_asset"}
 
 TWIN = RoleModel(
     service="twin",
@@ -657,7 +678,10 @@ TWIN = RoleModel(
     # infrastructure_access_grant / infrastructure_read_request (0026, M10): who the Owner granted a read of C4
     # infrastructure, and who asked to read which and why — not readable by the API's credentials either.
     restricted_read=("contribution_original", "restricted_access_audit", "restricted_read_request",
-                     "infrastructure_access_grant", "infrastructure_read_request"),
+                     "infrastructure_access_grant", "infrastructure_read_request",
+                     # 0027 (M10): the Owner's decisions (they name grant subjects and agreements) and the links of C4
+                     # dam-internal components to their dam — not readable by the API's credentials
+                     "twin_owner_decision", "infrastructure_component"),
     # twin 0021: the reviewer reads a dwelling ONLY through these two functions — a committed request, then the read
     # (0018's single function took the reviewer as arguments and is dropped).
     # twin 0026 (M10): C4 infrastructure is read ONLY through the two infrastructure functions — the same two steps,
@@ -689,7 +713,10 @@ TWIN = RoleModel(
     migration_only=("twin_schema_migrations", "twin_database_identity", "data_source", "identity_policy",
                     "match_validation", "match_config_promotion", "identity_operation_authority",
                     "twin_operator_designation", "restricted_read_request", "match_label_set_legacy",
-                    "flood_validation_approval", "infrastructure_access_grant", "infrastructure_read_request"),
+                    "flood_validation_approval", "infrastructure_access_grant", "infrastructure_read_request",
+                    # 0027 (M10): the Owner's decisions — the migration credential PRESENTS the Owner's verified assertion,
+                    # it records nothing on its own — and the activation of restricted disclosure policies
+                    "twin_owner_decision", "infrastructure_disclosure_policy"),
     guards=(
         *(Guard(t, f"trg_{t}_append_only", "twin_meta_append_only" if t == "twin_schema_migrations"
                 else "twin_append_only", APPEND_ONLY_TGTYPE) for t in _TWIN_APPEND_ONLY),
@@ -819,6 +846,25 @@ TWIN = RoleModel(
         Guard("coverage_record", "trg_coverage_record_infrastructure_check", "twin_infrastructure_coverage_check",
               ROW_BEFORE_INSERT_TGTYPE),
         Guard("infrastructure_access_grant", "trg_infrastructure_access_grant_stamp", "twin_infrastructure_access_grant_stamp",
+              ROW_BEFORE_INSERT_TGTYPE),
+        # 0027 (M10 reconciliation): a decision only under the Owner's verified assertion; a grant, a generalised dataset
+        # and an activated disclosure policy only on a decision in force that authorises exactly them; a dam-internal
+        # component only C4 and linked to ONE dam; every register row with its source observation; an observation joins
+        # an identity only by an identifier. Without them a migration credential alone could open C4.
+        Guard("twin_owner_decision", "trg_twin_owner_decision_verify", "twin_owner_decision_verify", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("infrastructure_access_grant", "trg_infrastructure_access_grant_authorised",
+              "twin_infrastructure_access_grant_authorised", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("infrastructure_dataset", "trg_infrastructure_dataset_decision", "twin_infrastructure_dataset_decision",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("infrastructure_disclosure_policy", "trg_infrastructure_disclosure_policy_check",
+              "twin_infrastructure_disclosure_policy_check", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("infrastructure_component", "trg_infrastructure_component_check", "twin_infrastructure_component_check",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("infrastructure_asset", "trg_infrastructure_asset_component_required", "twin_infrastructure_component_required",
+              ROW_AFTER_INSERT_TGTYPE),
+        Guard("infrastructure_asset", "trg_infrastructure_asset_observation_required",
+              "twin_infrastructure_observation_required", ROW_AFTER_INSERT_TGTYPE),
+        Guard("infrastructure_observation", "trg_infrastructure_observation_check", "twin_infrastructure_observation_check",
               ROW_BEFORE_INSERT_TGTYPE),
     ),
     # PostGIS is not a trusted extension: the provisioning superuser creates it.

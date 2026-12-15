@@ -49,7 +49,7 @@ def _membership_id(client, w, person) -> str:
 
 
 def test_production_policy_no_delegation_can_be_granted(client, w, db_session):
-    assert fa.in_force() is None
+    assert fa.current(db_session) is None
     for who, code in ((w["manager_a"], "permission-denied"), (w["manager"], "permission-denied"),
                       (w["owner"], "permission-denied"), (w["cashier"], "permission-denied")):
         r = delegate(client, who, w["a"], w["cashier"] if who != w["cashier"] else w["staff_a"], [CASH], expect=403)
@@ -260,4 +260,4 @@ def test_od_31_the_mechanism_binds_each_use_when_a_test_switches_it_on(client, w
         assert done["record"]["actor_user_uuid"] == w["cashier"] and done["record"]["delegation_id"]
     assert db_session.query(FinancialRecord).filter_by(shop_order_id=orders[3]["id"]).count() == 0
     db_session.rollback()
-    assert TEST_AUTHORITY["approval_reference"].startswith("TEST-ONLY")
+    assert TEST_AUTHORITY["note"].startswith("TEST-ONLY")

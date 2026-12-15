@@ -30,10 +30,13 @@ vi.mock("./useInsarLayers", () => ({
 }));
 
 const api = { scene3d: vi.fn(), asset: vi.fn(), observations: vi.fn(), floodCoverage: vi.fn(), landslideCoverage: vi.fn(), assetsInBbox: vi.fn(),
-              xrefs: vi.fn(), lineage: vi.fn(), geometryVersions: vi.fn(), hierarchy: vi.fn() };
+              xrefs: vi.fn(), lineage: vi.fn(), geometryVersions: vi.fn(), hierarchy: vi.fn(),
+              infrastructureCoverage: vi.fn(), infrastructureAssets: vi.fn(), infrastructureAsset: vi.fn(), infrastructureExport: vi.fn(), infrastructureQuality: vi.fn() };
+/** Every twin API function the workspace asked for (to show that no other route — e.g. a restricted read — is called). */
+const asked = new Set<string>();
 vi.mock("../../lib/twinApi", async (orig) => {
   const actual = await orig<typeof import("../../lib/twinApi")>();
-  return { ...actual, twinApi: new Proxy({}, { get: (_t, k: string) => (...a: unknown[]) => (api as Record<string, (...x: unknown[]) => unknown>)[k](...a) }) };
+  return { ...actual, twinApi: new Proxy({}, { get: (_t, k: string) => (...a: unknown[]) => { asked.add(k); return (api as Record<string, (...x: unknown[]) => unknown>)[k](...a); } }) };
 });
 
 // The InSAR service and the basemap archive, as the test sets them.
@@ -55,6 +58,7 @@ import type { StreamStats } from "../../lib/twin3d/tileStream";
 import { WSP_A, WSP_B, asset, feature } from "../../test-utils/identityFixtures";
 import { TILE_INFO, countyTileset, rootTileset, scene, tileBytes } from "../../test-utils/twin3dFixtures";
 import { AOIS, AOI_HURUMA, AOI_MOMBASA, basemap, bundle } from "../../test-utils/workspaceFixtures";
+import { C0_BRIDGES, C4_BRIDGE, FORBIDDEN, assetsPage, coverageAnswer, exportAnswer } from "../../test-utils/infrastructureFixtures";
 import { CityWorkspace } from "./CityWorkspace";
 
 // The workspace opens its map once the twin, the InSAR registry and the tile stream have answered — several lazily
@@ -98,6 +102,9 @@ beforeEach(() => {
   api.floodCoverage.mockRejectedValue(new TwinApiError(503, "database_unavailable", "The twin database is not available"));
   api.landslideCoverage.mockRejectedValue(new TwinApiError(503, "database_unavailable", "The twin database is not available"));
   api.assetsInBbox.mockResolvedValue({ features: [], count: 0, next_cursor: null });
+  api.infrastructureCoverage.mockRejectedValue(new TwinApiError(503, "database_unavailable", "The twin database is not available"));
+  api.infrastructureAssets.mockResolvedValue({ features: [], count: 0, next_cursor: null });
+  asked.clear();
   api.observations.mockResolvedValue({ wsp_id: "", observations: [], count: 0, truncated: false, note: "" });
 });
 
@@ -746,5 +753,114 @@ describe("the workspace on a small screen", () => {
     expect(screen.getByTestId("twin3d-view")).toHaveAttribute("data-fullscreen", "false");
     expect(screen.getByTestId("sheet")).toHaveAttribute("data-size", "half");      // as it was left
     expect(stub()).toBe(before);
+  });
+});
+
+// ---- M10 critical infrastructure (SYNTHETIC answers of the twin's infrastructure routes; mocked twin, no browser) ----
+describe("critical infrastructure in the workspace (M10)", () => {
+  const RECORDS = { synthetic: { "bridge|KE-30": 6, "road|KE-30": 1, "dam_reservoir|KE-30": 1, "facility|KE-30": 1 } };
+  const smallView = () => act(() => (mapProps.current?.onView as (v: unknown) => void)({ center: [36.81, -1.29], zoom: 17, pitch: 60, bearing: 0,
+    bbox: [36.809, -1.291, 36.811, -1.289], km2: 0.05 }));
+  const drawn = () => (mapProps.current?.infrastructure as { features: { properties: { wsp_id: string; family: string; kind: string } }[] }).features;
+  const pickInfra = (wsp: string) => act(() => (mapProps.current?.onInfrastructure as (w: string) => void)(wsp));
+  const noForbidden = (text: string) => { for (const f of FORBIDDEN) expect(text, f).not.toContain(f); };
+
+  it("draws the bridges from admitted public records only: C4 is not in the map's data, cannot be selected, and is not exported", async () => {
+    api.infrastructureCoverage.mockResolvedValue(coverageAnswer(RECORDS));
+    api.infrastructureAssets.mockResolvedValue(assetsPage({ extra: true, cells: true }));
+    api.infrastructureAsset.mockImplementation(async (w: string) => C0_BRIDGES.find((b) => b.wsp_id === w));
+    api.infrastructureExport.mockResolvedValue(exportAnswer());
+    await open();
+    await waitFor(() => expect(screen.getByTestId("layer-infraBridges")).toHaveAttribute("data-availability", "limited"));
+    expect(layersOn()).toContain("infraBridges");                                   // first-class, on by default
+    smallView();
+    await waitFor(() => expect(drawn()).toHaveLength(9));
+    expect(api.infrastructureAssets).toHaveBeenCalledWith([36.809, -1.291, 36.811, -1.289]);
+    expect(drawn().filter((f) => f.properties.family === "bridge").map((f) => f.properties.kind)).toEqual(["road", "railway", "railway", "pedestrian", "pedestrian", "culvert"]);
+    noForbidden(JSON.stringify(mapProps.current?.infrastructure));
+
+    // a query on a C4 identifier selects nothing; a public bridge opens its record
+    pickInfra(C4_BRIDGE.wsp_id);
+    expect(screen.queryByTestId("infra-info")).toBeNull();
+    pickInfra(C0_BRIDGES[1].wsp_id);
+    const info = await screen.findByTestId("infra-info");
+    expect(screen.getByTestId("infra-info-type")).toHaveTextContent("Railway bridge");
+    expect(info).toHaveTextContent("SYNTHETIC — SYNTHETIC TEST FIXTURE");
+    expect(info).toHaveTextContent("m10.synthetic_fixture");
+    expect(info).toHaveTextContent("synthetic_no_licence");
+    expect(screen.getByTestId("infra-info-accuracy")).toHaveTextContent("NOT VERIFIED");
+    expect(screen.getByTestId("infra-info-missing")).toHaveTextContent("Not supplied by the source: owner operator — missing, not a value");
+    await waitFor(() => expect(api.infrastructureAsset).toHaveBeenCalledWith(C0_BRIDGES[1].wsp_id));
+    await waitFor(() => expect(drawn().find((f) => f.properties.wsp_id === C0_BRIDGES[1].wsp_id)).toMatchObject({ properties: { selected: true } }));
+
+    // the C4 status row: withheld, the generalised cells named but not drawn, the dropped records counted — nothing of them shown
+    await userEvent.click(screen.getByTestId("layer-details-infraRestricted"));
+    expect(screen.getByTestId("layer-detail-infraRestricted")).toHaveTextContent("8 records that this client may not show reached it and were dropped unseen");
+
+    // export: the API's file, re-checked — the C4 and the unclassified record are left out
+    await userEvent.click(screen.getByTestId("infra-export"));
+    await waitFor(() => expect(screen.getByTestId("infra-export-result")).toHaveTextContent("9 public records exported (9 SYNTHETIC)"));
+    expect(screen.getByTestId("infra-export-result")).toHaveTextContent("2 records were not public and left out");
+    expect(api.infrastructureExport).toHaveBeenCalledWith([36.809, -1.291, 36.811, -1.289]);
+
+    noForbidden(document.body.textContent ?? "");
+    noForbidden(document.body.innerHTML);
+    expect([...asked].filter((k) => k.startsWith("infrastructure")).sort()).toEqual(["infrastructureAsset", "infrastructureAssets", "infrastructureCoverage", "infrastructureExport"]);
+  });
+
+  it("a record the twin answers for as class C4 is dropped from the map and the panel at once", async () => {
+    api.infrastructureCoverage.mockResolvedValue(coverageAnswer(RECORDS));
+    api.infrastructureAssets.mockResolvedValue(assetsPage());
+    api.infrastructureAsset.mockResolvedValue({ ...C0_BRIDGES[0], sensitivity_class: "C4", attributes: { owner_operator: "FORBIDDEN-OPERATOR-1" } });
+    await open();
+    smallView();
+    await waitFor(() => expect(drawn()).toHaveLength(9));
+    pickInfra(C0_BRIDGES[0].wsp_id);
+    await waitFor(() => expect(drawn().map((f) => f.properties.wsp_id)).not.toContain(C0_BRIDGES[0].wsp_id));
+    expect(screen.queryByTestId("infra-info")).toBeNull();
+    noForbidden(document.body.innerHTML);
+  });
+
+  it("data unavailable / not acquired is said as such for every family and county — never as 'no infrastructure'", async () => {
+    api.infrastructureCoverage.mockResolvedValue(coverageAnswer());
+    await open();
+    await waitFor(() => expect(screen.getByTestId("layer-infraBridges")).toHaveAttribute("data-availability", "unavailable"));
+    expect(screen.getByTestId("layer-switch-infraBridges")).toBeDisabled();
+    expect(layersOn()).not.toContain("infraBridges");
+    await userEvent.click(screen.getByTestId("layer-details-infraBridges"));
+    expect(screen.getByTestId("layer-detail-infraBridges")).toHaveTextContent("Nairobi: Data unavailable. No public record is registered for this family.");
+    expect(screen.getByTestId("layer-detail-infraBridges")).toHaveTextContent("not ‘no infrastructure’");
+    expect(screen.getByTestId("layer-infraUtilities")).toHaveAttribute("data-availability", "status_only");
+    expect(screen.queryByTestId("layer-switch-infraUtilities")).toBeNull();
+    expect(screen.getAllByTestId("infra-coverage-cell")).toHaveLength(5);                    // this county's families
+    await userEvent.click(screen.getByTestId("infra-coverage-all"));
+    const cells = screen.getAllByTestId("infra-coverage-cell");
+    expect(cells).toHaveLength(15);                                                          // every family × county
+    expect(cells.map((c) => c.getAttribute("data-category")).sort()).toEqual([...Array(12).fill("not_acquired"), ...Array(3).fill("unavailable")]);
+    for (const c of cells) expect(c.textContent?.replace(/‘no infrastructure’/g, "")).not.toMatch(/no infrastructure/i);
+    smallView();
+    expect(api.infrastructureAssets).not.toHaveBeenCalled();                                 // nothing to ask for: no request
+    expect(screen.getByTestId("infra-export")).toBeDisabled();
+  });
+
+  it("when the twin's coverage cannot be read, nothing is known — and the layers cannot be switched on", async () => {
+    await open();
+    await waitFor(() => expect(screen.getByTestId("layer-infraBridges")).toHaveAttribute("data-availability", "unavailable"));
+    expect(screen.getByTestId("infra-coverage-error")).toHaveTextContent("Infrastructure coverage could not be read (The twin database is not available)");
+    expect(screen.getByTestId("infra-coverage-error")).toHaveTextContent("this is not ‘no infrastructure’");
+  });
+
+  it("the quality report is the reviewers': a 403 says so; a report shows its statuses, no percentage", async () => {
+    api.infrastructureCoverage.mockResolvedValue(coverageAnswer());
+    api.infrastructureQuality.mockRejectedValueOnce(new TwinApiError(403, "forbidden", "Reviewer role required"));
+    await open();
+    await userEvent.click(screen.getByTestId("infra-quality"));
+    expect(await screen.findByTestId("infra-quality-error")).toHaveTextContent("The quality report is for reviewers.");
+    api.infrastructureQuality.mockResolvedValueOnce({ scope: "class C0 records only", summary: { real_records: 0, synthetic_records: 108,
+      attribute_completeness: "NOT RUN", sensitivity_assignment: "NOT RUN", positional_accuracy: "NOT VERIFIED", freshness: "NOT VERIFIED" } });
+    await userEvent.click(screen.getByTestId("infra-quality"));
+    const rep = await screen.findByTestId("infra-quality-report");
+    expect(rep).toHaveTextContent("Attribute completeness: NOT RUN");
+    expect(rep.textContent).not.toMatch(/%/);
   });
 });

@@ -46,6 +46,7 @@ import {
 } from "../../lib/workspace/insarStatus";
 import { useBuildingShops } from "../../lib/workspace/twinShops";
 import type { IdentityCollection } from "../../lib/workspace/mapStyle";
+import { INFRA_MAX_VIEW_KM2 } from "../../lib/workspace/infrastructure";
 import type { Theme } from "../../lib/workspace/palette";
 import { DataProvenanceNote, ExportButton, NarrativeCard, PhenomenonLegend } from "../ThreatSidebar";
 import { Chip, ErrorNote } from "../identity/ui";
@@ -53,6 +54,8 @@ import RadarLoader from "../ui/RadarLoader";
 import { BuildingInspector, type Selection } from "./BuildingInspector";
 import { BuildingShopsDialog } from "./BuildingShops";
 import { LayerPanel, type MetricOption } from "./LayerPanel";
+import { InfrastructureInfo, InfrastructurePanel } from "./Infrastructure";
+import { useInfrastructure } from "./useInfrastructure";
 import type { SceneHandle, ShopMarker, ViewReport } from "./WorkspaceMap";
 import { InsarScene, NO_INSAR_INFO, type InsarInfo } from "./InsarScene";
 import type { InsarLayersInput, Metric } from "./useInsarLayers";
@@ -334,6 +337,10 @@ export function CityWorkspace() {
     features: assets.map((a) => ({ type: "Feature", geometry: a.geometry, properties: { wsp_id: a.wsp_id, status: a.status, selected: a.wsp_id === identityWsp } })),
   }), [identitiesOn, assets, identityWsp]);
 
+  // ---- critical infrastructure (M10): coverage of every family and county, public records in view -------------------
+  const infra = useInfrastructure({ sceneState, layerStates, county: cityOf(city).county, viewKm2: view?.km2 ?? null,
+                                    viewBox: view && view.km2 <= INFRA_MAX_VIEW_KM2 ? [...view.bbox] as [number, number, number, number] : null });
+
   // (what the InSAR scene last reported about shops: declared here, set further down)
   const [shopsSeen, setShopsSeen] = useState({ count: 0, partial: false });
   // ---- availability of every layer, here ---------------------------------------------------------------------------
@@ -343,13 +350,13 @@ export function CityWorkspace() {
     const base: AvailabilityContext = {
       city, basemap, scene, sceneState, sceneError: fatal?.message ?? null, aois, insarError, activeAoi, bundle: ground ? bundle : null,
       shops: { ...shopsSeen, signedIn }, flood, landslide, viewKm2: view?.km2 ?? null, identitiesError: assetsError,
-      zoom: view ? Math.round(view.zoom * 10) / 10 : null,
+      zoom: view ? Math.round(view.zoom * 10) / 10 : null, infrastructure: infra.context,
     };
     // the building representation: the twin's 3D buildings when they are switched on and there are any here
     const twinShown = layerStates.twinBuildings.on && isSwitchable(availability("twinBuildings", base));
     return { ...base, twinBuildingsShown: twinShown, shops: { ...(twinShown ? twinShopsSeen : shopsSeen), signedIn } };
   }, [view?.zoom, city, basemap, scene, sceneState, fatal, aois, insarError, activeAoi, bundle, ground, shopsSeen, twinShopsSeen, signedIn, flood, landslide, view?.km2, assetsError,
-      layerStates.twinBuildings.on]);
+      layerStates.twinBuildings.on, infra.context]);
   const twinShown = !!ctx.twinBuildingsShown;
   const mode: "twin" | "insar" = twinShown ? "twin" : "insar";
   const avail = useMemo(() => Object.fromEntries(LAYERS.map((l) => [l.id, availability(l.id, ctx)])) as Record<LayerId, Availability>, [ctx]);
@@ -597,7 +604,9 @@ export function CityWorkspace() {
       onToggle={(id, on) => { if (id === "elevationTint") tintTouched.current = true; setLayerStates((s) => switchLayer(s, id, on)); }}
       onOpacity={(id, opacity) => setLayerStates((s) => ({ ...s, [id]: { ...s[id], opacity } }))}
       legendOf={legendOf} cityLabel={cityOf(city).label} aois={cityAois} activeCode={activeCode} onAoi={goAoi}
-      metric={metric} metricOptions={metricOptions} onMetric={setMetric} hazards={{ floodScreening: flood, landslideScreening: landslide }} />
+      metric={metric} metricOptions={metricOptions} onMetric={setMetric} hazards={{ floodScreening: flood, landslideScreening: landslide }}
+      infrastructure={<InfrastructurePanel coverage={infra.context.coverage} county={cityOf(city).county} exportState={infra.exportState}
+        onExport={infra.exportView} quality={infra.quality} onQuality={infra.loadQuality} />} />
   );
 
   const emptyBuilding = (
@@ -787,6 +796,7 @@ export function CityWorkspace() {
                 ? <InsarScene input={insarInput} onInfo={onInsarInfo} focusRef={focusRef} Map={WorkspaceMap} mapProps={{
                     scene: given.current.scene, stream: given.current.stream, basemap, theme, layerStates: effective, dimension, start: startView(),
                     selectedRef, goTo, retry, identities, onPick, onResolved, onStats: setStats, onView: setView, onIdentity: selectIdentity, onScene,
+                    infrastructure: infra.collection, onInfrastructure: infra.select,
                     shopMarkers: twinShopsOn ? shopMarkers : null, onShopMarker: openShops }} />
                 : <div className="grid h-full place-items-center" data-testid="twin3d-priming"><RadarLoader size="lg" label="Loading the 3D scene…" showLabel /></div>}
           </Suspense>
@@ -888,6 +898,7 @@ export function CityWorkspace() {
                   <span className="max-sm:hidden">{[simulated ? "Simulated study-area data" : null, syntheticFootprints ? "synthetic footprints" : null].filter(Boolean).join(" · ")}</span>
                 </div>
               )}
+              {infra.selected && <InfrastructureInfo feature={infra.selected} detail={infra.detail} onClose={infra.clear} />}
               {assetsError && identitiesOn && (
                 <div className="rounded border border-amber-300/30 bg-ink-950/90 px-2 py-1 text-[11px] text-amber-300" data-testid="identities-unavailable" title={assetsError}>Identities unavailable</div>
               )}

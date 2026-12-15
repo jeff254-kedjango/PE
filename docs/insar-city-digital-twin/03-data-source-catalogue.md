@@ -214,10 +214,54 @@ Read-only check; **nothing was downloaded or acquired for M10**, and no source w
   roads (DS-INF-003) and OSM bridge / school tags are not ingested — and are in any case not an official register.
 - Dams and reservoirs have no row in this section: the candidate sources are in §E (DS-FLD-011, DS-FLD-012).
 - The M10 data contract lists every one of these sources with ingestion **not permitted**; ingestion of a real
-  dataset is refused until its source row records a verified licence and an authorisation. The only source the M10
-  migration adds is `m10.synthetic_fixture` (tests only; never publishable as real).
+  dataset is refused until its source row records a verified licence and an authorisation. The only sources the M10
+  migrations add are SIMULATED: `m10.synthetic_fixture` (0026) and, for multi-source reconciliation tests,
+  `m10.synthetic_register` / `m10.synthetic_candidate` (0027) — tests only; never publishable as real.
 - Coverage state for every infrastructure family and county is therefore `not_acquired` / unavailable — never
   "no infrastructure".
+
+#### G.2 M10 candidate-source catalogue — every source, every field (2026-12-15)
+
+Engineering record of 2026-12-15 (M10 reconciliation; [23 §4.1](23-m10-critical-infrastructure.md)). **Nothing was
+downloaded, requested or checked online for this table**; every value is taken from this document (rows above, §B, §E,
+§I), ADR-0008, document 06 or document 23, cited in brackets, or is marked **NOT VERIFIED / UNAVAILABLE /
+PARTNER-DEPENDENT**. No URL below is new: each is one this document already records. The machine-readable form —
+19 fields per source — is `SOURCE_CATALOGUE` in `twin/infrastructure_contract.py`;
+`twin/tests/test_infrastructure_sources.py` asserts that 100 % of the fields are evidence-backed or marked, that no
+source permits ingestion and that every URL appears in this document. The table shows the key fields; the contract
+holds all of them (provider, dataset, official URL, acquisition method and date, version / source date, licence,
+permitted uses, attribution, share-alike, internal storage / derivative restrictions, redistribution / public display,
+coverage, geometry types, CRS, attributes / limitations, provenance / checksums, acquisition possible, outstanding).
+
+| ID | Provider | Families | Evidence kind | Licence | Acquisition possible | Outstanding agreement / licence / Owner decision |
+|---|---|---|---|---|---|---|
+| SRC-OSM-INF | OpenStreetMap contributors, HOT export [03 §G DS-INF-003] | road, bridge | observed_feature_candidate | ODbL [03 §G DS-INF-003; ADR-0008] | BLOCKED — ADR-0008 is open and no Owner authorisation exists [ADR-0008; 23 §11] | ADR-0008 legal decision (Q-08); Owner authorisation to acquire and use; registration of the source by a reviewed migration [ADR-0008; 23 §11] |
+| SRC-OSM-FAC | OpenStreetMap contributors [03 §I DS-COM-002; 03 §G DS-INF-008] | facility | observed_feature_candidate | ODbL [03 §G DS-INF-008; 03 §I DS-COM-002] | BLOCKED — ADR-0008 is open and no Owner authorisation exists [ADR-0008] | ADR-0008 decision; Owner authorisation; an official register is preferred [03 §G DS-INF-008] |
+| SRC-KRB | Kenya Roads Board via ENERGYDATA.INFO [03 §G DS-INF-001] | road | authoritative_register | CC BY 4.0 as recorded (S) — licence page not read [03 §G DS-INF-001] | NOT VERIFIED — a public route is recorded but its licence is unverified; needs an Owner authorisation [23 §11] | Licence verification; Owner authorisation to acquire; registration by a reviewed migration [23 §11] |
+| SRC-KENHA | Kenya National Highways Authority (KeNHA) [03 §G DS-INF-002, DS-INF-004] | road, bridge | authoritative_register | PARTNER-DEPENDENT — set by the data-sharing agreement, none exists [03 §G; risk R-01] | PARTNER-DEPENDENT — only under a data-sharing agreement and an Owner authorisation | A data-sharing agreement (risk R-01); classification of bridge records (C0 / C4); Owner authorisation [03 §G; 23 §11] |
+| SRC-KURA | Kenya Urban Roads Authority (KURA) [03 §G DS-INF-002, DS-INF-004] | road, bridge | authoritative_register | PARTNER-DEPENDENT — set by the data-sharing agreement, none exists [03 §G; risk R-01] | PARTNER-DEPENDENT — only under a data-sharing agreement and an Owner authorisation | A data-sharing agreement (risk R-01); Owner authorisation [03 §G; 23 §11] |
+| SRC-KERRA | Kenya Rural Roads Authority (KeRRA) [03 §G DS-INF-002, DS-INF-004] | road, bridge | authoritative_register | PARTNER-DEPENDENT — set by the data-sharing agreement, none exists [03 §G; risk R-01] | PARTNER-DEPENDENT — only under a data-sharing agreement and an Owner authorisation | A data-sharing agreement (risk R-01); Owner authorisation [03 §G; 23 §11] |
+| SRC-COUNTY-INFRA | NOT VERIFIED — the county infrastructure / roads departments of Nairobi, Mombasa and Nakuru; which department holds records is unknown | road, bridge | authoritative_register | PARTNER-DEPENDENT — set by the data-sharing agreement, none exists [03 §G; risk R-01] | PARTNER-DEPENDENT — only under a data-sharing agreement and an Owner authorisation | PARTNER-DEPENDENT — identify the holder in each county; a data-sharing agreement; Owner authorisation [23 §11] |
+| SRC-RAIL-BRIDGE | NOT VERIFIED — Kenya Railways and other authorised bridge-register holders | bridge | authoritative_register | PARTNER-DEPENDENT — set by the data-sharing agreement, none exists [03 §G; risk R-01] | PARTNER-DEPENDENT — only under a data-sharing agreement and an Owner authorisation | PARTNER-DEPENDENT — identify the register holder; a data-sharing agreement; Owner authorisation [23 §11] |
+| SRC-NWHSA | National Water Harvesting and Storage Authority (NWHSA) [03 §E DS-FLD-011] | dam_reservoir | authoritative_register | PARTNER-DEPENDENT — set by the data-sharing agreement, none exists [03 §G; risk R-01] | PARTNER-DEPENDENT — only under a data-sharing agreement and an Owner authorisation | A partnership / data-sharing agreement; which dam information is C4 (OD-M10-2); Owner authorisation [03 §E; 23 §11] |
+| SRC-WRA | Water Resources Authority (WRA) [03 §E DS-FLD-011] | dam_reservoir | authoritative_register | PARTNER-DEPENDENT — set by the data-sharing agreement, none exists [03 §G; risk R-01] | PARTNER-DEPENDENT — only under a data-sharing agreement and an Owner authorisation | A partnership / data-sharing agreement; Owner authorisation [03 §E; 23 §11] |
+| SRC-AQUASTAT | FAO AQUASTAT [03 §E DS-FLD-012] | dam_reservoir | authoritative_register | NOT VERIFIED | NOT VERIFIED — licence unverified; needs an Owner authorisation [23 §11] | Licence verification; Owner authorisation [03 §E; 23 §11] |
+| SRC-KPLC | Kenya Power (KPLC) via ENERGYDATA.INFO [03 §G DS-INF-005] | utility | operator_network_record | One layer reported CC0 (S); others NOT VERIFIED [03 §G DS-INF-005] | NOT VERIFIED — licence per layer unverified; needs an operator agreement for C4 use and an Owner authorisation [23 §11] | Licence per layer; agreement with KPLC / KETRACO on C4 use; Owner authorisation [03 §G; 23 §11] |
+| SRC-KETRACO | Kenya Electricity Transmission Company (KETRACO) [23 §11] | utility | operator_network_record | PARTNER-DEPENDENT — set by the data-sharing agreement, none exists [03 §G; risk R-01] | PARTNER-DEPENDENT — only under a data-sharing agreement and an Owner authorisation | An operator agreement on C4 network data; Owner authorisation [23 §11] |
+| SRC-COUNTY-WSS | The water and sewerage companies of Nairobi, Mombasa and Nakuru (legal names NOT VERIFIED) [03 §G DS-INF-006] | utility | operator_network_record | PARTNER-DEPENDENT — set by the data-sharing agreement, none exists [03 §G; risk R-01] | PARTNER-DEPENDENT — only under a data-sharing agreement and an Owner authorisation | Data-sharing agreements with the three companies; C4 access decisions; Owner authorisation [03 §G; 23 §11] |
+| SRC-WTP-OPERATORS | NOT VERIFIED — the operators of water / wastewater treatment and pumping plants in each county | utility | operator_network_record | PARTNER-DEPENDENT — set by the data-sharing agreement, none exists [03 §G; risk R-01] | PARTNER-DEPENDENT — only under a data-sharing agreement and an Owner authorisation | PARTNER-DEPENDENT — identify the operators; agreements; Owner authorisation [23 §11] |
+| SRC-KMHFR | Ministry of Health — Kenya Master Health Facility Registry [03 §G DS-INF-007] | facility | facility_registry | NOT VERIFIED | NOT VERIFIED — terms of use and API access unverified; needs an Owner authorisation [23 §11] | Ministry of Health terms of use; API access; Owner authorisation [03 §G; 23 §11] |
+| SRC-MOH-REGISTERS | NOT VERIFIED — Ministry of Health registers other than KMHFR | facility | facility_registry | PARTNER-DEPENDENT — set by the data-sharing agreement, none exists [03 §G; risk R-01] | PARTNER-DEPENDENT — only under a data-sharing agreement and an Owner authorisation | NOT VERIFIED — identify the register; terms of use; Owner authorisation [23 §11] |
+| SRC-MOE-REGISTERS | Ministry of Education [03 §G DS-INF-008] | facility | facility_registry | PARTNER-DEPENDENT — set by the data-sharing agreement, none exists [03 §G; risk R-01] | NOT VERIFIED — the official register is unknown [03 §G DS-INF-008] | Identify the official register; terms of use; Owner authorisation [03 §G; 23 §11] |
+| SRC-MICROSOFT | Microsoft [03 §B DS-BLD-004, DS-BLD-005] | — (not an infrastructure source) | observed_feature_candidate | ODbL as recorded in 03 (S); the acquired LICENSE file states CDLA-Permissive-2.0 — NOT VERIFIED [ADR-0008 D-1 note] | NO for M10 — not an infrastructure record; its licence grants no infrastructure permission [ADR-0008 D-1 note] | None for M10 (not a candidate infrastructure source); ADR-0008 for any other use [ADR-0008] |
+| SRC-GOOGLE | Google [ADR-0008 D-1 note; 03 §B DS-BLD-002] | — (not an infrastructure source) | observed_feature_candidate | NOT VERIFIED — map-service terms not read; Open Buildings (buildings only) CC BY 4.0 or ODbL as recorded [03 §B DS-BLD-002] | NO — no scraping; no Google infrastructure dataset is a candidate [ADR-0008 D-1 note] | None — excluded by rule [ADR-0008 D-1 note] |
+
+**Bridges have two independently governed pathways** (contract `PATHWAYS`): an *observable-feature candidate*
+(SRC-OSM-INF: OSM `bridge` / `culvert` tags — ODbL, **BLOCKED** until ADR-0008 and an Owner authorisation; a candidate
+says something is mapped there, never what it is structurally) and an *authorised register* (SRC-KENHA, SRC-KURA,
+SRC-KERRA, SRC-COUNTY-INFRA, SRC-RAIL-BRIDGE — **PARTNER-DEPENDENT**, a structural register record). Building
+footprints (SRC-MICROSOFT) are not infrastructure records and their licence is no infrastructure permission; Google
+map services (SRC-GOOGLE) are never scraped. The acquisition date of every source is **NOT ACQUIRED**.
 
 ### H. Property and professional information
 

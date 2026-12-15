@@ -85,7 +85,7 @@ class FinancialContext:
 def decide(db: Session, authority: Authority, permission: str) -> tuple[str, Optional[object], str]:
     """(outcome, the delegation used, the refusal word) of ``permission`` for ``authority`` at this moment."""
     from PE.commerce.services import financial_delegation
-    outcome = fa.evaluate(permission, authority.role)
+    outcome = fa.evaluate(permission, authority.role, fa.current(db))
     if authority.role != perms.STAFF or permission not in fa.PAYMENT_ACTIONS:
         return outcome, None, "permission-denied"
     grant, why = financial_delegation.usable(db, authority, permission)
